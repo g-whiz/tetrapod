@@ -3,13 +3,13 @@ use core::{error::Error, fmt, ops::Range};
 use vave_kernels::LOG_REGISTER;
 
 use crate::{
-    block::CORE_ADDRESSES,
+    block::{CLOCK_TICKS, CORE_ADDRESSES, clock_ticks, clock_ticks_at, with_clock_ticks},
     board::{Board, Stop},
 };
 
 pub(crate) const FLASH_WINDOW: u32 = 0x0200_0000;
 pub(crate) const ENTRY_OFFSET: u16 = 0x120;
-const NOMINAL_MHZ: u64 = 240;
+const NOMINAL_MHZ: u32 = 240;
 const INSTRUCTIONS_PER_STEP: u32 = 100_000;
 const DESCRIBED_BYTES: usize = 128;
 
@@ -125,13 +125,21 @@ impl Error for RecordError {}
 /// Boots `image`, the raw contents of the application flash, and records it
 /// until `stop` happens.
 ///
+/// An image that expects the ticks of 320 MHz runs with the ticks of the
+/// emulated clock. Any other image runs as it is.
+///
 /// # Errors
 ///
 /// Returns [`RecordError::Fault`] when the processor faults, and
 /// [`RecordError::Timeout`] when `stop` has not happened after `limit_ms`
 /// milliseconds of emulated time.
 pub fn record(image: &[u8], stop: StopAt<'_>, limit_ms: u64) -> Result<Recording, RecordError> {
-    let mut board = Board::power_on(image, NOMINAL_MHZ);
+    let mut board = if clock_ticks(image) == Some(CLOCK_TICKS) {
+        let image = with_clock_ticks(image, clock_ticks_at(NOMINAL_MHZ));
+        Board::power_on(&image, NOMINAL_MHZ)
+    } else {
+        Board::power_on(image, NOMINAL_MHZ)
+    };
     loop {
         let reason = match board.run(INSTRUCTIONS_PER_STEP) {
             Ok(Stop::Budget) => None,

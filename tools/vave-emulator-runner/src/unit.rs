@@ -7,22 +7,30 @@ use fm1_core::Bus as _;
 use fm1_soc::{Action, Soc, p33::P33};
 
 use crate::{
+    block::{clock_ticks_at, with_clock_ticks},
     board::{Board, Stop},
     bridge::Bridge,
     bus::{BoardBus, DOWNLOAD_MODE, State, Words},
+    clock::ClockRegisters,
 };
 
 /// The processor clock of the scenarios. The recovery core takes its time from
-/// the crystal, so a slow processor changes nothing but the time that the
-/// emulation takes.
-const MHZ: u64 = 24;
+/// the crystal, so a slow processor only shortens the emulation for it. The check
+/// of the clock measures the processor, so [`Unit::new`] gives the image the ticks
+/// that match this clock.
+pub(crate) const MHZ: u32 = 24;
 const INSTRUCTIONS_PER_STEP: u32 = 2_400;
 
 const RECORD_MARKER: u32 = u32::from_le_bytes(*b"VBBR");
 const RECORD_VERSION: u32 = 1;
+/// The record that the clock switch leaves: marker, version, result, ticks, the
+/// seven registers as it found them, and a check word.
+const CLOCK_RECORD_ADDRESS: u32 = 0x01c7_f080;
+const CLOCK_RECORD_MARKER: u32 = u32::from_le_bytes(*b"VBCK");
+const CLOCK_RECORD_VERSION: u32 = 1;
 const RETAINED_WORDS: core::ops::Range<u32> = 0x01c7_c000 / 4..0x01c7_fd00 / 4;
 
-const TIMER4_CONTROL: u32 = 0x1_0800;
+pub(crate) const TIMER4_CONTROL: u32 = 0x1_0800;
 /// The core waits for 100 ms before it tries the second reset.
 const SECOND_RESET: RangeInclusive<u64> = 99..=102;
 
@@ -32,24 +40,27 @@ pub(crate) const WATCHDOG_RESET: u8 = 1 << 2;
 const SOFTWARE_RESET: u8 = 1 << 6;
 
 const REC_KEY: u8 = 13;
+const BATTERY_CHANNEL: usize = 3;
 
 /// How often a bridge that is busy at the start of the image reads busy.
 const PRESELECTED_BUSY_READS: u32 = 500;
 
 const KEEP_ALIVE: [u8; 6] = [0xf0, 0x7d, 0x56, 0x42, 0x01, 0xf7];
+const STATUS: [u8; 6] = [0xf0, 0x7d, 0x56, 0x42, 0x03, 0xf7];
 const DOWNLOAD: [u8; 6] = [0xf0, 0x22, 0x24, 0x35, 0x7d, 0xf7];
 
 /// The words of a boot record, computed apart from the code of the firmware.
 pub(crate) fn record_words(count: u32, reason: u32) -> Words {
-    let mix = |state: u32, word: u32| {
-        let product = (state ^ word).wrapping_mul(0x9e37_79b1);
-        product ^ (product >> 15)
-    };
-    let mut check = 0x5aa5_c33c;
-    for word in [RECORD_MARKER, RECORD_VERSION, count, reason] {
-        check = mix(check, word);
-    }
+    let check = check_word(&[RECORD_MARKER, RECORD_VERSION, count, reason]);
     [RECORD_MARKER, RECORD_VERSION, count, reason, check]
+}
+
+/// The word that covers the others in both records.
+fn check_word(words: &[u32]) -> u32 {
+    words.iter().fold(0x5aa5_c33c, |check, word| {
+        let product = (check ^ word).wrapping_mul(0x9e37_79b1);
+        product ^ (product >> 15)
+    })
 }
 
 /// What an answer to a keep-alive message says.
@@ -60,6 +71,26 @@ pub(crate) struct Answer {
     pub(crate) count: u8,
     pub(crate) reason: u8,
     pub(crate) failures: u8,
+}
+
+/// What an answer to a status request says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StatusAnswer {
+    /// How the image came to its clock.
+    pub(crate) origin: u8,
+    /// The measured clock in units of 0.1 MHz.
+    pub(crate) clock: u16,
+    /// The two bytes of the battery count.
+    pub(crate) battery: [u8; 2],
+    pub(crate) supply: u8,
+    pub(crate) seconds: u32,
+}
+
+/// An answer of either kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reply {
+    KeepAlive(Answer),
+    Status(StatusAnswer),
 }
 
 /// What ended a run early.
@@ -74,20 +105,36 @@ enum Event {
     Reset { cause: u8 },
 }
 
-pub(crate) struct Unit(Board);
+pub(crate) struct Unit {
+    board: Board,
+    mhz: u64,
+    /// How many writes the switch of the clock made in each start that a reset
+    /// has ended.
+    clock_writes: Vec<usize>,
+}
 
 impl Unit {
-    /// Switches a unit on. The bootloader has left the key matrix off, and the
+    /// Switches a unit on at the clock of the scenarios, and gives the image the
+    /// ticks that match it. The bootloader has left the key matrix off, and the
     /// watchdog in the mode in which its expiry resets nothing.
     pub(crate) fn new(image: &[u8]) -> Self {
-        let mut unit = Self(Board::power_on(image, MHZ));
+        Self::at(&with_clock_ticks(image, clock_ticks_at(MHZ)), MHZ)
+    }
+
+    /// Switches a unit on at a clock of `mhz` with the image as it is.
+    pub(crate) fn at(image: &[u8], mhz: u32) -> Self {
+        let mut unit = Self {
+            board: Board::power_on(image, mhz),
+            mhz: mhz.into(),
+            clock_writes: Vec::new(),
+        };
         unit.bus().disable_matrix();
         unit.bus().set_expiry_keeps_running();
         unit
     }
 
     pub(crate) const fn bus(&mut self) -> &mut BoardBus {
-        self.0.bus()
+        self.board.bus()
     }
 
     const fn soc(&mut self) -> &mut Soc {
@@ -129,7 +176,8 @@ impl Unit {
 
     fn schedule_rec(&mut self, ms: u64, down: bool) {
         let action = Action::Key { id: REC_KEY, down };
-        self.soc().periph.schedule(ms * MHZ * 1000, action);
+        let cycle = ms * self.mhz * 1000;
+        self.soc().periph.schedule(cycle, action);
     }
 
     pub(crate) fn stop_timer4(&mut self) {
@@ -194,11 +242,11 @@ impl Unit {
     }
 
     fn ms(&self) -> u64 {
-        self.0.soc().periph.cycles / (MHZ * 1000)
+        self.board.soc().periph.cycles / (self.mhz * 1000)
     }
 
     fn step(&mut self) -> Result<Option<Event>, String> {
-        Ok(match self.0.run(INSTRUCTIONS_PER_STEP)? {
+        Ok(match self.board.run(INSTRUCTIONS_PER_STEP)? {
             Stop::Budget => None,
             Stop::CoreReset {
                 state,
@@ -208,7 +256,9 @@ impl Unit {
                 interrupts_enabled,
             }),
             Stop::ResetDue => {
-                self.0.reset();
+                let writes = self.bus().clock.writes();
+                self.clock_writes.push(writes);
+                self.board.reset();
                 let cause = self.soc().p33.reg(P33::RST_SRC, false);
                 Some(Event::Reset { cause })
             }
@@ -370,36 +420,11 @@ impl Unit {
         self.expect_silent_host_side()?;
         self.send(&KEEP_ALIVE);
         self.expect_no_reset(20)?;
-        let messages = self.soc().usb.midi_take();
+        let messages = self.take_messages();
         let [message] = messages.as_slice() else {
             return Err(format!("expected one answer, found {messages:02x?}"));
         };
-        let [
-            0xf0,
-            0x7d,
-            0x56,
-            0x42,
-            0x02,
-            1,
-            cause,
-            system_cause,
-            count,
-            reason,
-            failures,
-            0xf7,
-        ] = message[..]
-        else {
-            return Err(format!(
-                "expected an answer of version 1, found {message:02x?}"
-            ));
-        };
-        Ok(Answer {
-            cause,
-            system_cause,
-            count,
-            reason,
-            failures,
-        })
+        read_answer(message)
     }
 
     pub(crate) fn expect_answer(&mut self, expected: Answer) -> Result<(), String> {
@@ -411,11 +436,207 @@ impl Unit {
         }
     }
 
+    pub(crate) fn send_status_request(&mut self) {
+        self.send(&STATUS);
+    }
+
+    pub(crate) fn send_keep_alive(&mut self) {
+        self.send(&KEEP_ALIVE);
+    }
+
+    /// Returns the messages that the image has sent since the last call.
+    pub(crate) fn take_messages(&mut self) -> Vec<Vec<u8>> {
+        self.soc().usb.midi_take()
+    }
+
+    /// Returns the answers that the image has sent since the last call, and fails
+    /// on anything else.
+    pub(crate) fn take_replies(&mut self) -> Result<Vec<Reply>, String> {
+        self.take_messages()
+            .iter()
+            .map(|message| match message.get(4) {
+                Some(0x02) => read_answer(message).map(Reply::KeepAlive),
+                _ => read_status(message).map(Reply::Status),
+            })
+            .collect()
+    }
+
+    /// Sends a status request and returns the one answer.
+    pub(crate) fn status(&mut self) -> Result<StatusAnswer, String> {
+        self.expect_silent_host_side()?;
+        self.send_status_request();
+        self.expect_no_reset(20)?;
+        let messages = self.take_messages();
+        let [message] = messages.as_slice() else {
+            return Err(format!("expected one status, found {messages:02x?}"));
+        };
+        read_status(message)
+    }
+
+    /// Sets the count that the ADC reads from the battery.
+    pub(crate) fn set_battery(&mut self, count: u16) {
+        self.soc().periph.adc_value[BATTERY_CHANNEL] = count;
+    }
+
+    /// Checks the number of writes of the clock switch in each start that a reset
+    /// has ended, and in the last start.
+    pub(crate) fn expect_clock_writes(
+        &mut self,
+        ended: &[usize],
+        last: usize,
+    ) -> Result<(), String> {
+        let found = self.bus().clock.writes();
+        if self.clock_writes == ended && found == last {
+            Ok(())
+        } else {
+            Err(format!(
+                "the clock switches made {:?} and {found} writes, expected {ended:?} and {last}",
+                self.clock_writes
+            ))
+        }
+    }
+
+    /// Checks the record that the clock switch keeps in RAM over a reset.
+    pub(crate) fn expect_clock_record(
+        &mut self,
+        result: u32,
+        ticks: RangeInclusive<u32>,
+        found: ClockRegisters,
+    ) -> Result<(), String> {
+        let mut address = CLOCK_RECORD_ADDRESS;
+        let words = [(); 12].map(|()| {
+            let word = self.soc().read32(address);
+            address += 4;
+            word
+        });
+        let [
+            marker,
+            version,
+            found_result,
+            found_ticks,
+            registers @ ..,
+            check,
+        ] = words;
+        if [marker, version, check]
+            != [
+                CLOCK_RECORD_MARKER,
+                CLOCK_RECORD_VERSION,
+                check_word(&words[..11]),
+            ]
+        {
+            return Err(format!("{words:08x?} is no record of the clock switch"));
+        }
+        if found_result == result && ticks.contains(&found_ticks) && registers == found.values() {
+            Ok(())
+        } else {
+            Err(format!(
+                "the clock switch recorded the result {found_result:#x}, {found_ticks} ticks, and the registers {registers:08x?}, expected {result:#x}, {ticks:?}, and {:08x?}",
+                found.values()
+            ))
+        }
+    }
+
+    /// Stops or resumes the host's reads of its MIDI input.
+    pub(crate) fn pause_host_reads(&mut self, paused: bool) {
+        self.bus().host_reads.paused = paused;
+    }
+
+    /// Pulls the cable, waits, and plugs it in again.
+    pub(crate) fn reconnect(&mut self) -> Result<(), String> {
+        self.soc().usb.cable = false;
+        self.bus().host_reads.disconnect();
+        self.expect_no_reset(100)?;
+        if self.soc().usb.product().is_some() {
+            return Err("the host still sees the USB device".to_owned());
+        }
+        self.connect()
+    }
+
+    pub(crate) fn expect_clock(&mut self, expected: ClockRegisters) -> Result<(), String> {
+        let found = ClockRegisters::read(self.soc());
+        if found == expected {
+            Ok(())
+        } else {
+            Err(format!(
+                "the clock registers are {found:x?}, expected {expected:x?}"
+            ))
+        }
+    }
+
     pub(crate) fn expect_unchanged_flash(&self) -> Result<(), String> {
-        if self.0.flash_has_changed() {
+        if self.board.flash_has_changed() {
             Err("the image wrote to flash".to_owned())
         } else {
             Ok(())
         }
     }
+}
+
+/// Reads an answer to a keep-alive message.
+pub(crate) fn read_answer(message: &[u8]) -> Result<Answer, String> {
+    let [
+        0xf0,
+        0x7d,
+        0x56,
+        0x42,
+        0x02,
+        1,
+        cause,
+        system_cause,
+        count,
+        reason,
+        failures,
+        0xf7,
+    ] = *message
+    else {
+        return Err(format!(
+            "expected an answer of version 1, found {message:02x?}"
+        ));
+    };
+    Ok(Answer {
+        cause,
+        system_cause,
+        count,
+        reason,
+        failures,
+    })
+}
+
+/// Reads an answer to a status request.
+pub(crate) fn read_status(message: &[u8]) -> Result<StatusAnswer, String> {
+    let [
+        0xf0,
+        0x7d,
+        0x56,
+        0x42,
+        0x04,
+        1,
+        origin,
+        clock @ ..,
+        battery_high,
+        battery_low,
+        supply,
+        seconds_high,
+        seconds_middle,
+        seconds_low,
+        0xf7,
+    ] = message
+    else {
+        return Err(format!(
+            "expected a status of version 1, found {message:02x?}"
+        ));
+    };
+    let &[clock_high, clock_low] = clock else {
+        return Err(format!(
+            "expected a status of 16 bytes, found {message:02x?}"
+        ));
+    };
+    let join = |high: u32, low: u8| high << 7 | u32::from(low);
+    Ok(StatusAnswer {
+        origin: *origin,
+        clock: u16::from(clock_high) << 7 | u16::from(clock_low),
+        battery: [*battery_high, *battery_low],
+        supply: *supply,
+        seconds: join(join((*seconds_high).into(), *seconds_middle), *seconds_low),
+    })
 }

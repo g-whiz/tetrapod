@@ -96,3 +96,118 @@ fn a_long_log_is_described_by_its_length_and_its_end() {
     assert!(description.ends_with("ab\""));
     assert!(description.len() < 200, "{description}");
 }
+
+/// `r0 = address; r1 = value; [r0+0] = r1`
+fn store(address: u32, value: u32) -> Vec<u8> {
+    let load = |register, constant: u32| {
+        let [a, b, c, d] = constant.to_le_bytes();
+        [register, 0xff, a, b, c, d]
+    };
+    [&load(0xc0, address)[..], &load(0xc1, value), &[0x81, 0x60]].concat()
+}
+
+/// `r0 = address; b[r0+0] = r1`
+fn store_byte(address: u32) -> Vec<u8> {
+    let [code @ .., _, _] = &store(address, 0)[..] else {
+        panic!("a store has more than two bytes");
+    };
+    [code, &[0x89, 0x40]].concat()
+}
+
+/// Lets the image write what only the board support crate writes.
+fn after_the_switch() -> Vec<u8> {
+    store(0x01ee_f100, 0)
+}
+
+/// Writes one register of the power domain, and reads the bridge after each byte
+/// for as long as it is busy: `r2 = [r0+0]`, three times.
+fn store_in_power_domain(register: u8, value: u8) -> Vec<u8> {
+    const CONTROL: u32 = 0x1_3e08;
+    const DATA: u32 = 0x1_3e0c;
+    let mut code = store(CONTROL, 0x01);
+    for byte in [0, register, value] {
+        code.extend(store(DATA, byte.into()));
+        code.extend(store(CONTROL, 0x11));
+        code.extend([0x02, 0x60].repeat(3));
+    }
+    code.extend(store(CONTROL, 0));
+    code
+}
+
+fn then_loop(code: Vec<u8>) -> Vec<u8> {
+    [code, ENDLESS_LOOP.to_vec()].concat()
+}
+
+#[test]
+fn a_write_to_a_clock_or_power_register_that_no_source_allows_is_a_fault() {
+    for (address, value) in [
+        (0x1_0008, 0x0001_0100),
+        (0x1_000c, 0x1c0),
+        (0x1_0010, 0x4),
+        (0x1_0014, 0x0150_0002),
+        (0x1_1900, 1),
+        (0x1_19a8, 0),
+        (0x4_0200, 0x8088_03b5),
+    ] {
+        for start in [Vec::new(), after_the_switch()] {
+            let code = [start, store(address, value)].concat();
+            let reason = fault_reason(&then_loop(code));
+            assert!(reason.contains("clock or power register"), "{reason}");
+        }
+    }
+    for (register, value) in [
+        (0x00, 0x03),
+        (0x05, 0x07),
+        (0x06, 0x02),
+        (0x09, 0x0f),
+        (0x17, 0x01),
+        (0x18, 0x00),
+        (0x80, 0x1c),
+    ] {
+        let reason = fault_reason(&then_loop(store_in_power_domain(register, value)));
+        assert!(reason.contains("of the power domain"), "{reason}");
+    }
+}
+
+#[test]
+fn a_write_that_a_source_allows_is_no_fault() {
+    let code = [
+        after_the_switch(),
+        store(0x1_0014, 0x0150_0006),
+        store_in_power_domain(0x06, 0x01),
+        store_in_power_domain(0x09, 0x01),
+        store_in_power_domain(0x80, 0x4d),
+    ]
+    .concat();
+    let error = record(&then_loop(code), StopAt::Frames(1), 20).unwrap_err();
+    assert!(matches!(error, RecordError::Timeout { .. }), "{error}");
+}
+
+#[test]
+fn a_clock_switch_that_goes_on_in_flash_is_a_fault() {
+    let reason = fault_reason(&then_loop(store(0x1_000c, 0xc1)));
+    assert!(reason.contains("outside RAM"), "{reason}");
+}
+
+#[test]
+fn a_write_that_only_the_board_support_crate_makes_is_a_fault_before_the_switch() {
+    let reason = fault_reason(&then_loop(store(0x1_0014, 0x0150_0006)));
+    assert!(reason.contains("clock or power register"), "{reason}");
+}
+
+#[test]
+fn a_write_of_a_part_of_a_clock_or_power_register_is_a_fault() {
+    for address in [0x1_000c, 0x1_19a9, 0x1_3e08, 0x1_3e0c] {
+        let reason = fault_reason(&then_loop(store_byte(address)));
+        assert!(reason.contains("a part of the register"), "{reason}");
+    }
+}
+
+#[test]
+fn a_fault_does_not_hide_the_forbidden_write_before_it() {
+    let jump_over_two_bytes = vec![0x04, 0x81, 0, 0];
+    let code = [store(0x1_0008, 0), jump_over_two_bytes, vec![0xff; 16]].concat();
+    let reason = fault_reason(&code);
+    assert!(reason.contains("clock or power register"), "{reason}");
+    assert!(reason.contains("UnknownInstruction"), "{reason}");
+}

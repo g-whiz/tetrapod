@@ -3,7 +3,8 @@
 //!
 //! [`record`] runs an image without a display and returns its [`Recording`],
 //! which holds the audio and the log. [`check_tone`] and [`check_results`] judge
-//! a recording. [`check_recovery`] and [`check_block`] judge the recovery core.
+//! a recording. [`check_recovery`] and [`check_block`] judge the recovery core,
+//! the switch of the clock, and the status message.
 //! The crate runs on the host only. It is a workspace of its own, so that the
 //! firmware never depends on the emulator.
 //!
@@ -21,6 +22,9 @@ mod block;
 mod board;
 mod bridge;
 mod bus;
+mod clock;
+mod clock_and_status;
+mod host_reads;
 mod machine;
 mod recovery;
 mod results;

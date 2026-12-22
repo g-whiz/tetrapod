@@ -74,6 +74,7 @@ expect changed scripts/device-build 's/-verify-machineinstrs/-verify-machineinst
 expect changed scripts/device-pins.bash '2i\# another pin'
 expect changed scripts/recovery-build-inputs '2i\# another selection'
 expect changed crates/vave-firmware/build.rs '2i\// another script'
+expect changed crates/vave-firmware/src/clock.rs '2i\// another clock'
 expect changed crates/vave-firmware/src/service.rs '2i\// another service'
 expect changed Cargo.toml 's/^opt-level = "s"/opt-level = "z"/'
 expect changed Cargo.toml '/^\[profile.firmware]/i\[profile.release]\ndebug-assertions = true\n'
@@ -123,7 +124,19 @@ copy "${work}/unlisted"
 rejected "does not name crates/vave-recovery-core/another.ld crates/vave-recovery/src/another.rs" \
     "${work}/unlisted/scripts/recovery-hashes" --inputs
 
-count="$((${#cases[@]} + 4))"
+copy "${work}/module"
+sed --in-place '/status.rs$/d' "${work}/module/scripts/recovery-dependencies.txt"
+rejected "does not name crates/vave-firmware/src/status.rs, which crates/vave-firmware/src/service.rs uses" \
+    "${work}/module/scripts/recovery-hashes" --inputs
+
+copy "${work}/nested"
+mkdir "${work}/nested/crates/vave-firmware/src/another"
+: >"${work}/nested/crates/vave-firmware/src/another/mod.rs"
+printf 'use crate::another::Thing;\n' >>"${work}/nested/crates/vave-firmware/src/status.rs"
+rejected "does not name crates/vave-firmware/src/another/mod.rs, which crates/vave-firmware/src/status.rs uses" \
+    "${work}/nested/scripts/recovery-hashes" --inputs
+
+count="$((${#cases[@]} + 6))"
 for case in "${cases[@]}"; do
     wait "${case}" || status=1
 done

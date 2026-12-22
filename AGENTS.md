@@ -48,25 +48,26 @@ There is one FM-1, called the unit, and no spare. An agent MUST read `docs/desig
 
 ## Project Status
 
-As of 2026-12-22, milestone M1 of `docs/design/roadmap.md` is done. The code of M2 and the recovery core exist, and the emulator checks of both pass locally and in CI. M3 is partly done.
+As of 2026-12-22, milestone M1 of `docs/design/roadmap.md` is done. The code of M2, the recovery core, the switch to 320 MHz, and the status message exist, and their emulator checks pass locally and in CI. M3 is partly done.
 
 What exists:
 
 - The checks, git hooks, and CI for Rust code on the host.
 - The crate `vave-dsp`, with a parameter ramp and a sine.
-- The pinned device toolchain, the crates `vave-kernels` and `vave-firmware`, the emulator runner, and the recipes that build the images and check them in the emulator. The firmware plays a test tone and answers the messages of the recovery core over USB MIDI.
+- The pinned device toolchain, the crates `vave-kernels` and `vave-firmware`, the emulator runner, and the recipes that build the images and check them in the emulator. The firmware plays a test tone and answers the keep-alive message and the status request over USB MIDI.
 - The recovery core in the crates `vave-recovery` and `vave-recovery-core`, its glue in `vave-firmware`, and the test build, whose analogue output is silent.
-- Three matching full backups of the unit, made on the Raspberry Pi 2 and stored there and on one computer, outside the repository. They meet condition 1 of Section 5.1 and condition 1 of Section 5.4 of `docs/design/device-access.md`. The unit runs stock V15.
+- The switch from 360 to 320 MHz, which leaves a record of a refused start in RAM, and the status message, both in `vave-firmware`. The emulator runs at a fixed rate, so it shows the register writes and not the clock of the chip.
+- Three matching full backups of the unit, and one made after M-Bootloader was installed. All are stored on the Raspberry Pi 2 and on one computer, outside the repository. They meet condition 1 of Section 5.1 and condition 1 of Section 5.4 of `docs/design/device-access.md`. The unit runs stock V15.
 - M-Bootloader 3.1 in the boot area of the unit. REC at power-on has reached download mode, which meets condition 2 of Section 5.1 of `docs/design/device-access.md`.
 - The first measurements by this project on the unit (Sections 4.5 and 4.6 of `docs/research/device-safety.md` and Section 4.2 of `docs/research/hardware.md`).
 - The research and design documents. The design documents are drafts, and their proposals are not confirmed.
 
 What does not exist:
 
-- A package that can be flashed. The images are for the emulator only. They leave the clock alone.
-- The switch to 320 MHz, the recipe that checks and flashes a build, and the owner's attestation. No agent may flash the unit.
+- A package that can be flashed. The images are for the emulator only.
+- The host tools that read the clock record and the status, the recipe that checks and flashes a build, and the owner's attestation. No agent may flash the unit.
 - A tested recovery dongle. Only a damaged boot area needs one.
-- Any run of this project's code on a unit. The only flash writes by this project are a restored test sector and M-Bootloader. The recovery core has run only in the emulator, which cannot show that the unit reaches download mode.
+- Any run of this project's code on a unit. The only flash writes by this project are a restored test sector and M-Bootloader. The recovery core and the clock switch have run only in the emulator, which cannot show that the unit reaches download mode or survives the switch.
 
 An agent MUST NOT assume that a planned crate, recipe, or tool exists. The change that alters what exists updates this section and its date.
 
@@ -97,6 +98,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | `docs/avoiding-claudelish.md` | Prose habits to avoid |
 | `docs/rust-coding-standards.md` | Rust code |
 | `docs/design/architecture.md` | Features, crates, data flow, and budgets |
+| `docs/design/clock-and-status.md` | The switch to 320 MHz, the status message, and their emulator tests |
 | `docs/design/device-access.md` | What may be done to the unit, and how |
 | `docs/design/device-toolchain.md` | Toolchain pins, emulator checks, and their acceptance limits |
 | `docs/design/modulation.md` | Parameters, modulators, connections, and automation curves |
@@ -127,7 +129,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | Before every merge | `just check` |
 | Before a merge that touches code that the device builds | `just check-device` |
 | Once per clone, and after `scripts/device-pins.bash` or either `Cargo.lock` changes | `just toolchain-install`, which `just check-device` needs |
-| The recovery core, its glue, or its scenarios | `just check-device-recovery`, `just check-device-recovery-block`. `just recovery-inputs` shows why the dependency hash changed. |
+| The recovery core, its glue, the clock switch, the status message, or their scenarios | `just check-device-recovery`, `just check-device-recovery-block`, `just check-device-clock-code`. `just recovery-inputs` shows why the dependency hash changed. |
 | Rust code, for everything that compiles on the host | `just check-host` |
 | One part of it | `just check-host-clippy`, `just check-host-doc`, `just check-host-doctest`, `just test-host` |
 | Rust code, for the checks that no target affects | `just check-rust` |

@@ -11,9 +11,9 @@ must be proven on the unit again.
 The core hash covers the linked recovery core in target/device, which must be
 built. The dependency hash covers the build inputs: the hash of each file that
 scripts/recovery-dependencies.txt names, and the parts of the Cargo manifests
-and of Cargo.lock and of Cargo.lock that scripts/recovery-build-inputs selects. A source file of
-vave-recovery, a build script, or a linker script that the list leaves out is an
-error.
+and of Cargo.lock that scripts/recovery-build-inputs selects. It is an error if
+the list leaves out a source file of vave-recovery, a build script, a linker
+script, or a module of vave-firmware that a listed file other than main.rs uses.
 
 With --inputs, prints the build inputs instead, so that two versions can be
 compared to find out why the dependency hash differs.
@@ -49,6 +49,24 @@ sources="$(find crates/vave-recovery/src -type f
 unlisted="$(LC_ALL=C comm -13 <(printf '%s\n' "${files[@]}" | LC_ALL=C sort) <(LC_ALL=C sort <<<"${sources}"))"
 [[ -z "${unlisted}" ]] \
     || die "scripts/recovery-dependencies.txt does not name ${unlisted//$'\n'/ }"
+
+# A module that a listed file uses can stop a recovery function too. The main
+# file uses every module, and no image that is flashed holds the emulator log.
+firmware=crates/vave-firmware/src
+users=()
+for file in "${files[@]}"; do
+    [[ "${file}" != "${firmware}"/* || "${file}" == "${firmware}/main.rs" ]] || users+=("${file}")
+done
+while IFS= read -r file; do
+    [[ $'\n'"$(printf '%s\n' "${files[@]}")"$'\n' != *$'\n'"${file}"$'\n'* ]] || continue
+    module="${file%/mod.rs}"
+    module="${module%.rs}"
+    module="${module##*/}"
+    if user="$(grep --files-with-matches --extended-regexp \
+        "(^|[^:[:alnum:]_]|(crate|self|super)::)${module}(::| as )" "${users[@]}")"; then
+        die "scripts/recovery-dependencies.txt does not name ${file}, which ${user//$'\n'/ } uses"
+    fi
+done < <(find "${firmware}" -type f -name '*.rs' ! -name main.rs ! -name emulator_log.rs)
 
 tree() {
     (cd / && "${toolchain}/cargo/bin/cargo" tree --quiet --locked --manifest-path "${root}/Cargo.toml" \

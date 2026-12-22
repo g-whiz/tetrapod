@@ -1,24 +1,22 @@
 //! Commands of the host that make a test build fail on purpose.
 
 use fm1::time::{Timers, cycles};
-use vave_recovery::{MESSAGE_BYTES, MESSAGE_HEADER, Record, SysExReader, sysex_bytes};
+use vave_recovery::{MESSAGE_BYTES, MESSAGE_HEADER, Record};
 
 use crate::stop;
 
 const HOLD_SECONDS: u32 = 4;
 const FAILING_STARTS: u32 = 3;
 
-/// Reads the commands from the packets that the main loop takes.
+/// Obeys the commands among the messages that the main loop takes.
 #[derive(Debug)]
 pub(crate) struct TestCommands {
-    reader: SysExReader,
     audio_reports: bool,
 }
 
 impl TestCommands {
     pub(crate) const fn new() -> Self {
         Self {
-            reader: SysExReader::new(),
             audio_reports: true,
         }
     }
@@ -28,16 +26,8 @@ impl TestCommands {
         self.audio_reports
     }
 
-    pub(crate) fn take(&mut self, packet: [u8; 4]) {
-        for &byte in sysex_bytes(&packet) {
-            if let Some(message) = self.reader.push(byte) {
-                self.obey(message);
-            }
-        }
-    }
-
     #[expect(clippy::panic, reason = "one command asks for a panic")]
-    fn obey(&mut self, message: [u8; MESSAGE_BYTES]) {
+    pub(crate) fn take(&mut self, message: [u8; MESSAGE_BYTES]) {
         let Some(&[command, 0xf7]) = message.strip_prefix(&MESSAGE_HEADER) else {
             return;
         };

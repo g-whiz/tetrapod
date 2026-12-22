@@ -100,9 +100,9 @@ Project Status of `AGENTS.md` says which crates exist. The names of crates that 
 | `vave-recovery-core` | Hardware | The recovery core, a program linked on its own and embedded in the firmware image |
 | `vave-firmware` | Hardware | The binary: start-up, scheduling, screen, controls, and USB. Its package also holds the test binary `vave-dsp-check`, which runs the test kernels as target code. |
 | `vave-kernels` | Portable | Test kernels that the host and the target both run, and the log contract between the images and the runner |
-| `tools/vave-emulator-runner` | Host tool, in its own workspace | Boots images in the emulator and checks their audio, their log, and the recovery functions |
+| `tools/vave-emulator-runner` | Host tool, in its own workspace | Boots images in the emulator and checks their audio, their log, the recovery functions, the clock switch, and the status message |
 
-Section 4 of `docs/design/device-toolchain.md` specifies `vave-dsp-check`, `vave-kernels`, and the runner. `docs/design/recovery-core.md` specifies the two recovery crates.
+Section 4 of `docs/design/device-toolchain.md` specifies `vave-dsp-check`, `vave-kernels`, and the runner. `docs/design/recovery-core.md` specifies the two recovery crates, and `docs/design/clock-and-status.md` specifies the clock switch and the status message in `vave-firmware`.
 
 Dependencies point downwards only. `vave-dsp` and `vave-recovery` depend on no other crate of the project, `vave-engine`, `vave-seq`, and `vave-project` use `vave-mod`, which uses `vave-dsp`, and only `vave-firmware` depends on `vave-hal`. `vave-recovery-core` uses `vave-recovery`. `vave-firmware` embeds the linked program `vave-recovery-core` and takes the interface to it from `vave-recovery`. `vave-kernels` and `vave-firmware` use `vave-dsp`. The runner uses `vave-kernels`, and `vave-firmware` uses it only with its feature `emulator-log`. Until `vave-hal` exists, `vave-firmware` depends on `fm1`, the board support crate of fm1-rust, directly.
 
@@ -114,7 +114,7 @@ Portable crates use `no_std` and allocate nothing. They take buffers and tables 
 | --- | --- | --- | --- |
 | PROP-1 | Block | 128 frames, as in most FM-1 firmware | Benchmark |
 | PROP-2 | Control tick | 32 frames, which is 0.73 ms, with ramps between ticks | Benchmark and listening |
-| PROP-3 | Clock | 320 MHz at first, set by the firmware at start-up because M-Bootloader, like the V15 bootloader, hands over 360 MHz | Stability test of this unit |
+| PROP-3 | Clock | 320 MHz at first, set by the firmware at start-up because the V15 bootloader hands over 360 MHz, and M-Bootloader 3.1 does too according to its source code (`docs/design/clock-and-status.md`) | Stability test of this unit |
 | PROP-4 | Cores | CPU0 runs interrupts, USB, screen, controls, sequencing, and note effects. CPU1 renders. CPU0 takes over part of the rendering if CPU1 is too full. | Benchmark |
 | PROP-5 | Budget | The slowest block of the heaviest supported project uses at most 80% of a block, which is 2,320 us, on each core | Owner |
 | PROP-6 | Fallback | If CPU1 fails its checks, CPU0 renders with fewer voices | Benchmark |
@@ -128,9 +128,9 @@ Portable crates use `no_std` and allocate nothing. They take buffers and tables 
 | PROP-14 | Tuning | An offset per degree, so that intervals can be unequal (Section 6.6) | Owner |
 | PROP-15 | Precedence of key, mode, and tuning | The setting of a scene replaces that of the project, and a track override wins over both | Owner |
 | PROP-16 | Tuning change during a note | A sounding note keeps its pitch, and the next note uses the new tuning | Owner |
-| PROP-17 | Battery information | A SysEx request that the main loop answers, outside the recovery core. The answer holds the battery count or level and, if the hardware shows it, whether the unit charges. No charging signal is confirmed (Section 8 of `docs/research/hardware.md`). | Owner, and a test of the charging signal on the unit |
+| PROP-17 | Battery information | A SysEx request that the main loop answers, outside the recovery core. The answer holds the battery count and the raw supply flags of the chip. No charging signal is confirmed (Section 8 of `docs/research/hardware.md`), so it does not say whether the unit charges. Section 4 of `docs/design/clock-and-status.md` specifies the message. | Owner, and a test of the charging signal on the unit |
 
-The battery check in Section 8.1 of `docs/design/device-access.md` uses the answer of PROP-17. The request joins the message list in Section 6.2 of that document before an agent sends it. Stock firmware does not answer it.
+The battery check in Section 8.1 of `docs/design/device-access.md` uses the answer of PROP-17. The request is in the message list in Section 6.2 of that document, as a proposal. Stock firmware does not answer it.
 
 ## 6. Audio Path
 

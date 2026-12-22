@@ -4,6 +4,8 @@
 use fm1_core::Bus as _;
 use fm1_soc::{Soc, p33::P33};
 
+use crate::clock::may_write_power;
+
 const SELECT: u32 = 1;
 const BUSY: u32 = 1 << 1;
 const START: u32 = 1 << 4;
@@ -13,6 +15,7 @@ const READ: u8 = 1 << 7;
 const FEED: u8 = 1 << 6;
 const CHIP_RESET: u8 = 1 << 4;
 const RTC_REGISTERS: u16 = 0x400;
+const SUPPLY: u16 = 0xa1;
 
 /// How often the bridge reads busy after each byte.
 const BUSY_READS: u32 = 2;
@@ -32,7 +35,10 @@ pub(crate) struct Bridge {
     pub(crate) ignores_reset: bool,
     /// The number of times that the watchdog was fed.
     pub(crate) feeds: u32,
+    /// The number of times that the image read the flag of the 5 V supply.
+    pub(crate) supply_reads: u32,
     used_while_busy: bool,
+    forbidden_write: Option<String>,
     busy_reads: u32,
     position: u8,
     command: u8,
@@ -47,6 +53,11 @@ impl Bridge {
     /// Returns whether the image used the bridge before it was ready.
     pub(crate) const fn was_used_while_busy(&self) -> bool {
         self.used_while_busy
+    }
+
+    /// Returns a description of the first write that no source allows.
+    pub(crate) fn forbidden_write(&self) -> Option<String> {
+        self.forbidden_write.clone()
     }
 
     /// Leaves the bridge as code does that sent the first byte of a transfer to
@@ -97,6 +108,24 @@ impl Bridge {
         }
     }
 
+    /// Checks the last byte of a write against the writes that the image may make.
+    fn judge(&mut self, soc: &Soc, byte: u8) {
+        let real_time_clock = self.address & RTC_REGISTERS != 0;
+        let old = soc.p33.reg(self.address & !RTC_REGISTERS, real_time_clock);
+        let value = match self.command >> 5 & 3 {
+            0 => byte,
+            1 => old | byte,
+            2 => old & byte,
+            _ => old ^ byte,
+        };
+        if real_time_clock || !may_write_power(self.address, old, value) {
+            self.forbidden_write.get_or_insert(format!(
+                "the image wrote {value:#04x} to register {:#x} of the power domain, which held {old:#04x}",
+                self.address
+            ));
+        }
+    }
+
     /// Follows the transfer by one byte, and returns whether that byte arrives.
     fn takes_effect(&mut self, soc: &mut Soc, control: u32) -> bool {
         let [byte, ..] = soc.read32(P33::DAT).to_le_bytes();
@@ -114,8 +143,13 @@ impl Bridge {
                 return true;
             }
             2 if self.command & READ == 0 => {}
+            2 => {
+                self.supply_reads += u32::from(self.address == SUPPLY);
+                return true;
+            }
             _ => return true,
         }
+        self.judge(soc, byte);
         if self.address == P33::PR_PWR && byte & CHIP_RESET != 0 && self.ignores_reset {
             return false;
         }

@@ -6,7 +6,11 @@ use core::ops::Range;
 use fm1_core::{Bus, JitMem};
 use fm1_soc::{Soc, p33::P33};
 
-use crate::bridge::Bridge;
+use crate::{
+    bridge::Bridge,
+    clock::ClockWatch,
+    host_reads::{ENDPOINT_ACCESS, HostReads},
+};
 
 const COPY_CONTROL: u32 = 0x4_1300;
 const COPY_TASK: u32 = 0x4_1304;
@@ -53,8 +57,13 @@ pub(crate) const SYSTEM_POWER_ON: u8 = 1;
 /// every reset.
 pub(crate) const SYSTEM_RESET: u8 = 1 << 5;
 
-const INTERRUPT_CONFIGURATION: u32 = 0x01ee_f100;
+/// The first interrupt configuration word, which the image clears only after the
+/// switch of the clock.
+pub(crate) const INTERRUPT_CONFIGURATION: u32 = 0x01ee_f100;
 const EXCEPTION_SETTING: u32 = 0xf << 4;
+
+const ADC_CONTROL: u32 = 0x1_3100;
+const ADC_DONE: u32 = 1 << 7;
 
 const PORT_A_OUTPUT: u32 = 0x5_0000;
 const PORT_A_INPUT: u32 = 0x5_0004;
@@ -115,6 +124,10 @@ pub(crate) struct BoardBus {
     pub(crate) soc: Soc,
     pub(crate) bridge: Bridge,
     pub(crate) retained_ram: RetainedRam,
+    pub(crate) clock: ClockWatch,
+    pub(crate) host_reads: HostReads,
+    /// No conversion of the ADC finishes.
+    pub(crate) adc_is_stuck: bool,
     received_bytes: usize,
     copy_control: u32,
     copy_task: u32,
@@ -128,9 +141,14 @@ pub(crate) struct BoardBus {
 }
 
 impl BoardBus {
-    pub(crate) fn new(soc: Soc) -> Self {
+    pub(crate) fn new(mut soc: Soc) -> Self {
+        let mut clock = ClockWatch::default();
+        clock.reset(&mut soc);
         Self {
             soc,
+            clock,
+            host_reads: HostReads::default(),
+            adc_is_stuck: false,
             bridge: Bridge::default(),
             retained_ram: RetainedRam::default(),
             received_bytes: 0,
@@ -155,6 +173,8 @@ impl BoardBus {
         self.wrong_mode_since = None;
         self.system_reset_cause = SYSTEM_RESET;
         self.bridge.close_transfer(&mut self.soc);
+        self.host_reads.disconnect();
+        self.clock.reset(&mut self.soc);
     }
 
     /// Returns the state at the first request to reset the cores, once.
@@ -173,7 +193,10 @@ impl BoardBus {
         {
             return Some("the watchdog runs, but its expiry would not reset the chip".to_owned());
         }
-        self.misuse.clone()
+        self.misuse
+            .clone()
+            .or_else(|| self.bridge.forbidden_write())
+            .or_else(|| self.clock.misuse())
     }
 
     fn watchdog_runs(&self) -> bool {
@@ -246,13 +269,19 @@ impl BoardBus {
 
     /// Makes the expiry of the watchdog raise an exception and not a reset.
     pub(crate) fn set_expiry_keeps_running(&mut self) {
+        self.set_power_register(WATCHDOG_MODE, EXPIRY_KEEPS_RUNNING);
+    }
+
+    /// Sets a register of the power domain, below 0x100, as other code or the
+    /// hardware does.
+    pub(crate) fn set_power_register(&mut self, register: u16, value: u8) {
         for (address, value) in [
             (P33::CON, 0x01),
             (P33::DAT, 0x00),
             (P33::CON, 0x11),
-            (P33::DAT, WATCHDOG_MODE.into()),
+            (P33::DAT, register.into()),
             (P33::CON, 0x11),
-            (P33::DAT, EXPIRY_KEEPS_RUNNING.into()),
+            (P33::DAT, value.into()),
             (P33::CON, 0x11),
             (P33::CON, 0x00),
         ] {
@@ -359,13 +388,18 @@ fn usb_crc(data: &[u8]) -> u16 {
 
 impl Bus for BoardBus {
     fn read8(&mut self, address: u32) -> u8 {
+        self.clock.note_read(address);
         self.soc.read8(address)
     }
     fn read16(&mut self, address: u32) -> u16 {
+        self.clock.note_read(address);
         self.soc.read16(address)
     }
     fn read32(&mut self, address: u32) -> u32 {
+        self.clock.note_read(address);
         match address {
+            ADC_CONTROL if self.adc_is_stuck => self.soc.read32(address) & !ADC_DONE,
+            ENDPOINT_ACCESS => self.host_reads.read(&mut self.soc),
             COPY_CONTROL => self.copy_control,
             COPY_TASK => self.copy_task,
             ACCESS_KEY => self.access_is_open.into(),
@@ -385,17 +419,23 @@ impl Bus for BoardBus {
         self.soc.fetch32(address)
     }
     fn write8(&mut self, address: u32, value: u8) {
+        self.clock.note_narrow_write(address);
         if !self.drops_write(address) {
             self.soc.write8(address, value);
         }
     }
     fn write16(&mut self, address: u32, value: u16) {
+        self.clock.note_narrow_write(address);
         if !self.drops_write(address) {
             self.soc.write16(address, value);
         }
     }
     fn write32(&mut self, address: u32, value: u32) {
+        if !self.clock.takes_effect(&mut self.soc, address, value) {
+            return;
+        }
         match address {
+            ENDPOINT_ACCESS => self.host_reads.write(&mut self.soc, value),
             COPY_CONTROL | COPY_TASK => self.write_copy_unit(address, value),
             ACCESS_KEY => self.access_is_open ^= value == ACCESS_TOGGLE,
             CPU1_CONTROL if self.cpu1_control.is_some() => self.cpu1_control = Some(value),
@@ -407,13 +447,13 @@ impl Bus for BoardBus {
         }
     }
     fn tick(&mut self) -> bool {
-        self.soc.tick()
+        self.soc.tick() || self.clock.is_switching()
     }
     fn irq_pending(&self) -> bool {
         self.soc.irq_pending()
     }
     fn jit_mem(&mut self) -> Option<JitMem> {
-        if self.retained_ram == RetainedRam::Works {
+        if self.retained_ram == RetainedRam::Works && !self.clock.may_switch(&self.soc) {
             self.soc.jit_mem()
         } else {
             None
