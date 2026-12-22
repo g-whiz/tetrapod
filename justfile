@@ -288,7 +288,7 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-recovery check-device-recovery-block check-device-clock-code check-device-flash-code check-device-self-test device-size
+check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-recovery check-device-recovery-block check-device-clock-code check-device-flash-code check-device-ram-reader check-device-self-test device-size
 
 # Check that the firmware plays a sine of 1,000 Hz at -40 dBFS on both channels, that its emulator build also logs, and that its default build holds no address of the log register
 [group('device')]
@@ -331,6 +331,12 @@ check-device-flash-code: (device-build "vave-firmware") (device-build "vave-firm
 [group('device')]
 ram-reader-build:
     @scripts/ram-reader-build
+
+# Check that the program that reads RAM in download mode is small, stores only where it may, and holds no peripheral address, and that it answers only reads of 0x01C7F000..0x01C7F800 when it is called as the ROM calls it
+[group('device')]
+check-device-ram-reader: ram-reader-build
+    @scripts/check-ram-reader target/device/ram-reader.bin
+    @scripts/emulator-runner run -- ram-reader target/device/ram-reader.bin
 
 # Print what the dependency hash of the recovery core covers, so that two versions can be compared
 [group('device')]

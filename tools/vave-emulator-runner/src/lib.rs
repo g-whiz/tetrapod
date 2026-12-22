@@ -4,7 +4,8 @@
 //! [`record`] runs an image without a display and returns its [`Recording`],
 //! which holds the audio and the log. [`check_tone`] and [`check_results`] judge
 //! a recording. [`check_recovery`] and [`check_block`] judge the recovery core,
-//! the switch of the clock, and the status message.
+//! the switch of the clock, and the status message. [`check_ram_reader`] judges
+//! the program that reads RAM in download mode, without booting an image.
 //! The crate runs on the host only. It is a workspace of its own, so that the
 //! firmware never depends on the emulator.
 //!
@@ -26,6 +27,7 @@ mod clock;
 mod clock_and_status;
 mod host_reads;
 mod machine;
+mod ram_reader;
 mod recovery;
 mod results;
 mod tone;
@@ -33,6 +35,7 @@ mod unit;
 
 pub use block::{BlockError, check_block};
 pub use machine::{RecordError, Recording, StopAt, describe_log, holds_log_register, record};
+pub use ram_reader::{RamReaderError, check_ram_reader};
 pub use recovery::{RecoveryError, check_recovery};
 pub use results::{ResultsError, check_results};
 pub use tone::{SILENT_FRAMES, TONE_FRAMES, Tone, ToneError, check_tone};

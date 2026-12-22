@@ -1,0 +1,158 @@
+#!/usr/bin/env -S python3 -I
+import re
+import sys
+
+USAGE = """usage: ram-reader-code BASE SIZE < DISASSEMBLY
+
+Follows every path through the program that reads RAM in download mode, and
+tracks what each register holds. The program has SIZE bytes at BASE, and the
+disassembly leaves out its last word. Prints the first broken rule and exits 1.
+check-ram-reader describes the rules."""
+
+WINDOW = 0x01C7F000
+BLOCK_BYTES = 31
+REGISTER = r"r([0-7])"
+SAVED = range(4, 8)
+LINE = re.compile(r"^\s*([0-9a-f]+):\s+(.*?)\s*$")
+# What the ROM passes, or what is loaded from it. A register that holds
+# anything else is unknown, unless it holds a constant.
+PARAMETERS, SEND, PLACE, COMMAND = "parameters", "send function", "place", "command block"
+FORMS = {
+    name: re.compile(pattern.replace("R", REGISTER))
+    for name, pattern in {
+        "constant": r"R = (\d+)",
+        "copy": r"R = R",
+        "load": r"R = \[R\+(\d+)\]",
+        "load byte": r"R = b\[R\+(\d+)\] \(u\)",
+        "store": r"\[R\+(\d+)\] = R",
+        "compute": r"R = R [+-] R",
+        "shift": r"R = R << \d+",
+        "or": r"R \|= R",
+        "order": r"csync",
+        "push": r"\[--sp\] = \{rets, r7-r4\}",
+        "pop": r"\{pc, r7-r4\} = \[sp\+\+\]",
+        "return": r"rts",
+        "call": r"call R",
+        "branch": r"if \(R (?:==|!=|>=|>|<=|<) (?:R|0)\) goto (-?\d+)(?: <.*>)?",
+    }.items()
+}
+
+
+class Rejection(Exception):
+    pass
+
+
+def parse(text, end):
+    lines = [match.groups() for match in map(LINE.match, text.splitlines()) if match]
+    addresses = [int(address, 16) for address, _ in lines] + [end]
+    code = {}
+    for address, after, (_, instruction) in zip(addresses, addresses[1:], lines):
+        for form, pattern in FORMS.items():
+            match = pattern.fullmatch(instruction)
+            if match:
+                code[address] = (form, match.groups(), after, instruction)
+                break
+        else:
+            raise Rejection(f"it holds the instruction {instruction!r} at {address:#x}")
+    return code
+
+
+def run(form, fields, registers, saved, code, word):
+    """Changes registers, and returns whether the registers are saved on the
+    stack and the address of a new function, if the instruction names one."""
+    function = None
+    target = None
+    value = None
+    if form == "constant":
+        target, value = int(fields[0]), int(fields[1])
+        if value > 0xFFFF and value not in (WINDOW, word) and value not in code:
+            raise Rejection(f"it holds the address {value:#x}")
+    elif form == "copy":
+        target, value = int(fields[0]), registers[int(fields[1])]
+    elif form in ("load", "load byte"):
+        target, source, offset = map(int, fields)
+        place = (form, registers[source], offset)
+        if place in (("load", word, 0), ("load", PARAMETERS, 0)):
+            value = SEND
+        elif place == ("load", PARAMETERS, 8):
+            value = PLACE
+        elif place[:2] != ("load byte", COMMAND) or offset >= BLOCK_BYTES:
+            raise Rejection("it loads from another address")
+    elif form == "store":
+        target_register, offset, source = map(int, fields)
+        place, stored = registers[target_register], registers[source]
+        if offset != 0 or (place, stored) != (word, SEND) and not (place == PLACE and stored in code):
+            raise Rejection("it stores to another address, or another value")
+        if place == PLACE:
+            function = stored
+    elif form in ("compute", "shift", "or"):
+        target = int(fields[0])
+    elif form == "push":
+        if saved:
+            raise Rejection("it saves its registers twice")
+        saved = True
+    elif form in ("return", "pop"):
+        if saved != (form == "pop"):
+            raise Rejection("it returns with the wrong stack")
+    elif form == "call":
+        if registers[int(fields[0])] != SEND or not saved:
+            raise Rejection("it calls another function, or has not saved its registers")
+        registers[:4] = [None] * 4
+    if target is not None:
+        if target in SAVED and not saved:
+            raise Rejection("it changes a register that it has not saved")
+        registers[target] = value
+    return saved, function
+
+
+def follow(code, base, size):
+    word = base + size - 4
+    states = {}
+    waiting = [(base, [PARAMETERS] + [None] * 7, False)]
+    while waiting:
+        address, registers, saved = waiting.pop()
+        if address not in code:
+            raise Rejection(f"it runs into {address:#x}, where no instruction starts")
+        if address in states:
+            known, known_saved = states[address]
+            if known_saved != saved:
+                raise Rejection(f"it reaches {address:#x} with two stacks")
+            registers = [a if a == b else None for a, b in zip(known, registers)]
+            if registers == known:
+                continue
+        states[address] = (registers, saved)
+        form, fields, after, instruction = code[address]
+        registers = list(registers)
+        try:
+            saved, function = run(form, fields, registers, saved, code, word)
+        except Rejection as rejection:
+            raise Rejection(f"{rejection}: {instruction!r} at {address:#x}") from None
+        if function is not None:
+            waiting.append((function, [COMMAND] + [None] * 7, False))
+        if form == "branch":
+            waiting.append((after + int(fields[-1]), list(registers), saved))
+        if form not in ("return", "pop"):
+            waiting.append((after, registers, saved))
+    unused = sorted(code.keys() - states.keys())
+    if unused:
+        raise Rejection(f"it holds an instruction that no path reaches, at {unused[0]:#x}")
+
+
+def main(arguments):
+    if arguments in (["-h"], ["--help"]):
+        print(USAGE)
+        return 0
+    if len(arguments) != 2:
+        print(USAGE, file=sys.stderr)
+        return 2
+    base, size = map(int, arguments)
+    try:
+        follow(parse(sys.stdin.read(), base + size - 4), base, size)
+    except Rejection as rejection:
+        print(rejection)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -9,8 +9,8 @@ use std::{
 };
 
 use vave_emulator_runner::{
-    SILENT_FRAMES, StopAt, TONE_FRAMES, check_block, check_recovery, check_results, check_tone,
-    describe_log, holds_log_register, record,
+    SILENT_FRAMES, StopAt, TONE_FRAMES, check_block, check_ram_reader, check_recovery,
+    check_results, check_tone, describe_log, holds_log_register, record,
 };
 use vave_kernels::{RESULTS_END, TONE_LINE};
 
@@ -32,6 +32,9 @@ FM-1 emulator and checks what they do. CHECK is one of:
   recovery-block RELEASE TEST CORE
                   both builds hold the linked recovery core CORE, and the
                   parameters of their kind
+  ram-reader PROGRAM
+                  the program that reads RAM in download mode answers its
+                  command within its limits, and leaves all else to the ROM
 Exits 1 when an image fails the check, and 2 when one cannot be read.
 ";
 
@@ -60,6 +63,7 @@ fn main() -> io::Result<ExitCode> {
         ("results", [image]) => results(image),
         ("recovery", [release, test]) => recovery(release, test),
         ("recovery-block", [release, test, core]) => recovery_block(release, test, core),
+        ("ram-reader", [program]) => ram_reader(program),
         _ => return usage(),
     };
     let names = paths.join(" ");
@@ -91,6 +95,11 @@ fn recovery_block(release: &[u8], test: &[u8], core: &[u8]) -> Result<String, St
         "the same recovery core of {} bytes, with the parameters of each build",
         core.len()
     ))
+}
+
+fn ram_reader(program: &[u8]) -> Result<String, String> {
+    let commands = check_ram_reader(program).map_err(|error| error.to_string())?;
+    Ok(format!("{commands} commands went as expected"))
 }
 
 fn silence(image: &[u8]) -> Result<String, String> {

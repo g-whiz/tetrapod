@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOT'
+usage: check-ram-reader FILE.bin ...
+
+Disassembles the program that reads RAM in download mode, from the bytes that
+M-Flasher uploads, and follows every path through it from its first byte at
+0x01C30000. Exits 1 when a file breaks one of these rules:
+
+  - It has at most 256 bytes. The last 4 hold the send function and are zero.
+  - It holds only the instructions that ram-reader-code lists. None of them
+    reaches a special register or an interrupt.
+  - It holds no address outside itself except 0x01C7F000.
+  - It stores only to its last word, to the place of the handler that the ROM
+    names, and to the stack, where it saves its registers once.
+  - It loads only from the parameters of the ROM, the command block, its last
+    word, and the stack.
+  - It calls only the send function.
+
+It cannot tell which addresses the program passes to the send function. The
+check ram-reader of the emulator runner does that.
+EOT
+}
+
+case "${1:-}" in
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    "")
+        usage >&2
+        exit 2
+        ;;
+esac
+
+# shellcheck source=scripts/device-toolchain.bash
+source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
+use_toolchain
+
+base=0x01c30000
+limit=256
+tools="${toolchain}/llvm/bin"
+work="$(mktemp -d)"
+trap 'rm -rf -- "${work}"' EXIT
+
+for file in "$@"; do
+    cp -- "${file}" "${work}/program.bin"
+    size="$(stat --format=%s "${work}/program.bin")"
+    [[ "${size}" -le "${limit}" ]] || die "${file}: rejected, it has ${size} bytes, the limit is ${limit}"
+    [[ "${size}" -gt 4 && "$((size % 4))" -eq 0 ]] || die "${file}: rejected, it has ${size} bytes"
+    [[ "$(tail -c 4 "${work}/program.bin" | od -An -tx1 | tr -d ' \n')" == 00000000 ]] ||
+        die "${file}: rejected, its last word is not zero"
+    # The disassembler reads no raw file.
+    (cd "${work}" && "${tools}/clang" --target=pi32v2 -c -x assembler -o program.o - <<<'.incbin "program.bin"')
+    "${tools}/ld.lld" --image-base=0 --section-start=.text="${base}" --entry=0 -o "${work}/program.elf" "${work}/program.o"
+    "${tools}/llvm-objdump" --disassemble --no-show-raw-insn --stop-address="$((base + size - 4))" \
+        "${work}/program.elf" >"${work}/code"
+    if ! reason="$(python3 -I "${scripts}/ram-reader-code" "$((base))" "${size}" <"${work}/code")"; then
+        die "${file}: rejected, ${reason:-the check itself failed}"
+    fi
+    printf '%s: %s bytes, SHA-256 %s, no access outside its limits\n' "${file}" "${size}" \
+        "$(sha256sum "${work}/program.bin" | cut -d ' ' -f 1)"
+done
