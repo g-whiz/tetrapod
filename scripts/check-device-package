@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+usage: check-device-package
+
+Packs the release build and the test build, checks both packages, and runs the
+checks of the tone, the silence, the recovery core, the clock switch, and the
+status message on the applications in them. Deletes both packages at the end, so
+that nobody can flash one of them by mistake. The images must be built.
+EOF
+}
+
+if [[ $# -gt 0 ]]; then
+    usage
+    [[ "$1" == "-h" || "$1" == "--help" ]] && exit 0
+    exit 2
+fi
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+images="${root}/target/device"
+work="$(mktemp -d "${images}/check-package.XXXXXX")"
+trap 'rm -rf -- "${work:?}"' EXIT
+
+for image in vave-firmware vave-firmware-test; do
+    "${root}/scripts/device-package" "${image}" "${work}/${image}"
+done
+release="${work}/vave-firmware/vave-firmware.bin"
+test="${work}/vave-firmware-test/vave-firmware-test.bin"
+
+check() {
+    "${root}/scripts/emulator-runner" run -- "$@"
+}
+check tone "${release}"
+check silence "${test}"
+check recovery-block "${release}" "${test}" "${images}/vave-recovery-core.bin"
+check recovery "${release}" "${test}"

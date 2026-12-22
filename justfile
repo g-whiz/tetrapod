@@ -288,7 +288,7 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-recovery check-device-recovery-block check-device-clock-code check-device-flash-code check-device-self-test device-size
+check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-recovery check-device-recovery-block check-device-clock-code check-device-flash-code check-device-package check-device-self-test device-size
 
 # Check that the firmware plays a sine of 1,000 Hz at -40 dBFS on both channels, that its emulator build also logs, and that its default build holds no address of the log register
 [group('device')]
@@ -326,6 +326,16 @@ check-device-clock-code: (device-build "vave-firmware") (device-build "vave-firm
 [group('device')]
 check-device-flash-code: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator")
     @scripts/check-flash-code target/device/vave-firmware.elf target/device/vave-firmware-test.elf target/device/vave-firmware-emulator.elf
+
+# Pack vave-firmware or vave-firmware-test for M-Flasher into target/device/package and check the package, without flashing anything
+[group('device')]
+device-package IMAGE: (device-build IMAGE)
+    @scripts/device-package "$1" target/device/package
+
+# Check that the packages of the release build and the test build hold their application and nothing else, and run the checks in the emulator on what they hold
+[group('device')]
+check-device-package: (device-build "vave-firmware") (device-build "vave-firmware-test")
+    @scripts/check-device-package
 
 # Print what the dependency hash of the recovery core covers, so that two versions can be compared
 [group('device')]

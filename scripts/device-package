@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+usage: device-package IMAGE DIRECTORY
+
+Packs the linked file target/device/IMAGE.elf into DIRECTORY/IMAGE.fwsc, the
+format that M-Flasher installs, and writes the application that the package holds
+to DIRECTORY/IMAGE.bin. Leaves neither file when the package fails its check.
+IMAGE is vave-firmware or vave-firmware-test. No other image may be flashed, because the emulator log writes to a register that
+reports faults on the chip. Removes an earlier package of either image from
+DIRECTORY first, so that nobody can take the wrong one. Flashes nothing.
+EOF
+}
+
+case "${1:-}" in
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    vave-firmware | vave-firmware-test) image="$1" ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
+if [[ $# -ne 2 ]]; then
+    usage >&2
+    exit 2
+fi
+
+# shellcheck source=scripts/device-toolchain.bash
+source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
+use_packager
+
+mkdir -p -- "$2"
+directory="$(cd -- "$2" && pwd)"
+rm -f -- "${directory:?}"/{vave-firmware,vave-firmware-test}.{fwsc,bin}
+work="$(mktemp -d)"
+trap 'rm -rf -- "${work:?}"' EXIT
+
+# The packager writes beside its input and would replace the raw image there.
+cp -- "${root}/target/device/${image}.elf" "${work}/"
+"${packager}/bin/fm1" package "${work}/${image}.elf" --app-only --product-id FM-1_901 >&2
+"${scripts}/check-package" "${work}/${image}.fwsc" "${work}/${image}.elf" "${directory}/${image}.bin" >&2
+chmod 644 -- "${work}/${image}.fwsc"
+mv -- "${work}/${image}.fwsc" "${directory}/"
+say "wrote ${directory}/${image}.fwsc"

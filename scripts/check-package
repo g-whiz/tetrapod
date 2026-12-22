@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+usage: check-package PACKAGE FILE.elf OUTPUT
+
+Checks that PACKAGE writes one application to the application area of the flash
+and nothing else, and that this application is the one in the linked file.
+Writes the application to OUTPUT, so that the checks in the emulator can boot it.
+Exits 1 and leaves no OUTPUT when the package fails.
+EOF
+}
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    usage
+    exit 0
+fi
+if [[ $# -ne 3 ]]; then
+    usage >&2
+    exit 2
+fi
+package="$1" linked="$2" output="$3"
+
+# shellcheck source=scripts/device-toolchain.bash
+source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
+use_toolchain
+
+rm -f -- "${output:?}"
+work="$(mktemp -d)"
+trap 'rm -rf -- "${work:?}"' EXIT
+
+"${scripts}/emulator-runner" run -- package "${package}" "${work}/application.bin"
+# The packager fills the gaps between segments like erased flash, and the linker
+# leaves zeros between the sections inside one. A byte of a section is the same in
+# both extracts, so one that differs from both is not in the linked file.
+for fill in 0x00 0xff; do
+    "${toolchain}/llvm/bin/llvm-objcopy" --output-target=binary --gap-fill="${fill}" "${linked}" "${work}/${fill}.bin"
+    # Offsets that differ are expected here, so the status says nothing.
+    { cmp --verbose "${work}/application.bin" "${work}/${fill}.bin" || true; } 2>/dev/null \
+        | awk '{ print $1 }' | LC_ALL=C sort >"${work}/${fill}.differences"
+done
+size() {
+    stat --format=%s "$1"
+}
+if [[ "$(size "${work}/application.bin")" != "$(size "${work}/0x00.bin")" \
+    || -n "$(LC_ALL=C comm -12 "${work}/0x00.differences" "${work}/0xff.differences")" ]]; then
+    die "${package}: rejected, its application differs from ${linked}"
+fi
+mv -- "${work}/application.bin" "${output}"
