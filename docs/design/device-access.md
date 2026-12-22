@@ -8,7 +8,7 @@
 
 ## Abstract
 
-Agents may flash the application area of the unit without asking, but only after several conditions are met. The owner requires backups, a tested recovery dongle, emulator tests, and recovery functions in every build. This document proposes further conditions, above all that the recovery functions have first been proven on the unit with the owner present. Writes to the boot area or to the unit's own data always need the owner's approval, and a full-chip erase never happens. The document states the rules, the first session, the checks on each build, and the ways an agent gets feedback.
+Agents may flash the application area of the unit without asking, but only after several conditions are met. The owner requires backups, M-Bootloader with a tested REC button, emulator tests, and recovery functions in every build. This document proposes further conditions, above all that the recovery functions have first been proven on the unit with the owner present. Writes to the boot area or to the unit's own data always need the owner's approval, and a full-chip erase never happens. The document states the rules, the first session, the checks on each build, and the ways an agent gets feedback.
 
 ## 1. Introduction
 
@@ -32,7 +32,8 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 - unit data: Flash `0xE8000..0xEA000` and `0xFF000..0x100000`, with radio calibration, the Bluetooth address, and `key_mac`.
 - store: The part of the application area that the running firmware may erase and program (Section 9.2).
 - download mode: The state in which the mask ROM of the chip accepts commands over USB. The unit then shows the USB identifier `4c4a:8057`.
-- recovery dongle: An RP2040 board that sends the USB key signal, which puts the chip into download mode at power-on.
+- M-Bootloader: The open-source bootloader that replaces the stock one in the boot area. It enters download mode when REC is held at power-on, before it starts the application.
+- recovery dongle: An RP2040 board that sends the USB key signal, which puts the chip into download mode at power-on. It is needed only when the boot area is damaged.
 - recovery computer: The computer that makes backups, restores them, and flashes builds. It is the Raspberry Pi 2. An x86-64 Linux computer is the fallback, and it is the recovery computer while the unit is connected to it.
 - `7D` message: The SysEx message `F0 22 24 35 7D F7`, which asks the running firmware to enter download mode.
 - `7F` message: The SysEx message `F0 22 24 35 7F F7`, which starts an update through the running firmware and erases flash.
@@ -49,9 +50,9 @@ SAFE-1 to SAFE-7 are owner decisions of 2026-12-22, except for the additions tha
 
 | Rule | Requirement | Reason |
 | --- | --- | --- |
-| SAFE-1 | An agent MUST NOT flash the unit before every condition of Section 5.1 is met. | Without a backup and a dongle, a failed flash can be final. |
-| SAFE-2 | An agent MAY flash the application area without asking once those conditions are met. | The application area is recoverable with the dongle and a person at the power switch. |
-| SAFE-3 | An agent MUST get the owner's approval before each write to the boot area or to unit data. | Loss of either can be permanent. |
+| SAFE-1 | An agent MUST NOT flash the unit before every condition of Section 5.1 is met. | Without a backup and a way back into download mode, a failed flash can be final. |
+| SAFE-2 | An agent MAY flash the application area without asking once those conditions are met. | The application area is recoverable with M-Bootloader and a person who holds REC at power-on. |
+| SAFE-3 | An agent MUST get the owner's approval before each write to the boot area or to unit data. | Loss of either can be permanent. The boot area holds M-Bootloader, so damage there also removes REC at power-on. |
 | SAFE-4 | Nobody runs a full-chip erase. | It destroys the boot area and the unit data together. |
 | SAFE-5 | Nothing except the USB host is connected to the unit. No headphones or speakers are connected while test firmware runs. Addition to the owner's decision (proposal): the recovery dongle is the one exception, while the owner tests or uses it. | A bug can produce full-scale noise. The unit has a built-in speaker, so an empty headphone jack does not make it silent (Section 9.4). |
 | SAFE-6 | Backup, recovery, and flashing run from the recovery computer. Addition to the owner's decision (proposal): an agent MUST NOT write flash from the Raspberry Pi 2 unless every condition of Section 5.4 is met. | Undervoltage or a dropped SSH session can interrupt a write. |
@@ -61,9 +62,9 @@ SAFE-1 to SAFE-7 are owner decisions of 2026-12-22, except for the additions tha
 | SAFE-10 | An agent MUST stop and tell the owner when the unit does not return after a flash, as Section 5.3 defines it. | A second attempt can remove evidence or make the state worse. |
 | SAFE-11 | One agent uses the unit at a time. | Two sessions can interrupt a write. |
 | SAFE-12 | A command that reads or writes flash MUST stop unless exactly one unit is in download mode. | Every FM-1 shows the same USB identifier in download mode, so the identifier does not say which unit it is. |
-| SAFE-13 | Firmware of this project MUST set the CPU clock to 320 MHz at start-up. A higher clock, or core voltages above those that fm1-rust sets at start-up, need approval. | The V15 bootloader hands over 360 MHz, so a build that leaves the clock alone exceeds the limit. Units have crashed at higher clocks. |
+| SAFE-13 | Firmware of this project MUST set the CPU clock to 320 MHz at start-up. A higher clock, or core voltages above those that fm1-rust sets at start-up, need approval. | M-Bootloader, like the V15 bootloader, hands over 360 MHz, so a build that leaves the clock alone exceeds the limit. Units have crashed at higher clocks. |
 | SAFE-14 | An agent MUST NOT send the SysEx message `F0 22 24 35 7F F7` or run an installer that sends it. Only the owner can lift this rule, by approving writes to `0xE0000..0xE5000`. | The message alone erases that range, even when no host answers afterwards. |
-| SAFE-15 | While the unit is in download mode with an incomplete write, an agent MUST NOT restart it or switch it off (Section 5.3). | The bootloader may start half an application, which can leave no USB at all. |
+| SAFE-15 | While the unit is in download mode with an incomplete write, an agent MUST NOT restart it or switch it off (Section 5.3). | The stock bootloader may start half an application, which can leave no USB at all. M-Bootloader checks the application first, but this has not been tried on the unit. |
 | SAFE-16 | The first flash of a build of this project, and the first flash after a change to the recovery core or to a listed file that it depends on, takes place only in a bootstrap session (Section 5.2). An agent MUST NOT give the owner's confirmation in their place. | The emulator cannot prove that the recovery core reaches download mode. |
 | SAFE-17 | An agent MUST flash only the exact package that passed the gate of Section 8, compared by SHA-256. | A rebuilt package is an untested package. |
 | SAFE-18 | An agent MUST send only the MIDI messages that Section 6.2 lists. | Some messages erase flash. |
@@ -78,11 +79,13 @@ Approval means a message from the owner in the current session that names the wr
 ### 5.1. Conditions Set by the Owner
 
 1. Two matching backups of the whole 1 MiB are stored.
-2. The recovery dongle has been tested on the unit.
+2. M-Bootloader is installed, and REC at power-on has been shown to reach download mode on the unit.
 3. The build has passed the emulator tests.
 4. The build is confirmed to contain the watchdog, the failed-boot counter, and the USB recovery command.
 
-Conditions 1 and 2 are met once. Conditions 3 and 4 apply to every build.
+Conditions 1 and 2 are met once, but condition 2 has to be met again after any change to the boot area. Conditions 3 and 4 apply to every build.
+
+On 2026-12-22 the owner approved M-Bootloader in place of the recovery dongle. M-Bootloader covers an application that is absent or corrupt, or that hangs. It does not cover a damaged boot area, for which only a dongle helps. Section 4.6 of `docs/research/device-safety.md` holds the test and the limits.
 
 ### 5.2. Bootstrap Rule
 
@@ -109,9 +112,11 @@ In the session each of these is triggered on the unit and ends in the stated res
 | USB recovery command | The `7D` message, sent while a test command holds the main loop for less than the watchdog period | The unit enters download mode |
 | REC button | REC held while the unit is switched on | The unit enters download mode |
 
+M-Bootloader reads REC before the recovery core does. The last trigger therefore proves that REC still reaches download mode with a build of this project installed, and it does not test the core's own check (open question 9 in Section 11).
+
 The keep-alive timer of Section 9.1 SHOULD be triggered in the same session, by stopping the host's keep-alive messages.
 
-Unattended flashing starts only after all four have succeeded and the owner has recorded both hashes and the dates in the attestation. If a function fails, nothing is recorded. The owner recovers the unit with the dongle if it is unreachable, and the corrected version needs a new bootstrap session.
+Unattended flashing starts only after all four have succeeded and the owner has recorded both hashes and the dates in the attestation. If a function fails, nothing is recorded. If the unit is unreachable, the owner switches it off and on with REC held. The corrected version needs a new bootstrap session.
 
 ### 5.3. Failed or Interrupted Write
 
@@ -124,7 +129,7 @@ If `m-flasher firmware` reports an error, or the cable, the host, or the tool fa
 3. Stop if the command fails again, or if the unit no longer shows `4c4a:8057`. Leave the unit on. Tell the owner.
 4. Restart the unit only after M-Flasher has verified the whole write.
 
-If the unit has not returned 60 s after a restart that followed a verified write, the agent stops and tells the owner (SAFE-10).
+If the unit has not returned 60 s after a restart that followed a verified write, the agent stops and tells the owner (SAFE-10). The owner can then switch the unit off and on with REC held. REC does not interrupt a hang while the unit stays on.
 
 ### 5.4. Writes From the Raspberry Pi 2
 
@@ -166,9 +171,10 @@ Repeating a failed or interrupted write (Section 5.3) is also a write. After an 
 | Restart the unit through its own firmware, or with `m-flasher restart` when no write is incomplete | Allowed |
 | Enter download mode and read the flash | Allowed after the first session |
 | First flash of a build of this project, or a build whose core hash or dependency hash is not attested | Only in a bootstrap session (Section 5.2) |
-| `m-flasher restore`, with or without `--keep-bootloader` | Approval, because it can write unit data and, without the option, the boot area |
+| `m-flasher restore --keep-bootloader` | Approval, because it can write unit data |
+| `m-flasher restore` without that option | Approval that names the boot area. A backup from before the installation of M-Bootloader removes it, so every other restore uses the option. |
 | Install a factory or third-party package | Approval |
-| Install M-Bootloader | Approval, because it writes the boot area |
+| Install or update M-Bootloader, or put the stock bootloader back | Approval each time, because it writes the boot area |
 | Update through the running firmware | Forbidden to agents (SAFE-14). If the owner lifts that rule, each update still needs approval, because it writes outside the application area. |
 | M-Unbricker | Approval, and only with a verified backup, because it erases `0xE8000..0xEA000` |
 | Full-chip erase, or a key write | Never |
@@ -204,11 +210,11 @@ The gate of Section 8 is therefore the only protection for the calibration and B
 
 ## 7. First Session
 
-This procedure backs up the unit, tests the dongle, and checks that a backup can be read for a restore. It is a proposal and starts from stock V15. Section 4.5 of `docs/research/device-safety.md` holds the results of the first backups, and Project Status of `AGENTS.md` says which parts are still open.
+This procedure backs up the unit, checks that a backup can be read for a restore, installs M-Bootloader, and tests REC. It is a proposal and starts from stock V15 with the stock bootloader. Sections 4.5 and 4.6 of `docs/research/device-safety.md` hold the results, and Project Status of `AGENTS.md` says which parts are still open.
 
-The procedure itself writes no flash. V15 may write to flash when it starts, in the ranges that it uses for its own data (Section 4.2 of `docs/research/hardware.md`).
+Only step 11 writes flash. V15 may write to flash when it starts, in the ranges that it uses for its own data (Section 4.2 of `docs/research/hardware.md`).
 
-The dongle may be tested in a later session than the first two backups. That session takes step 1 and then steps 10 to 12, and `FIRST` names a directory with a stored copy of the first backup.
+M-Bootloader may be installed in a later session than the first two backups. That session takes step 1 and then steps 10 to 12, and `FIRST` names a directory with a stored copy of the first backup.
 
 If a stop condition applies, the agent changes nothing further, leaves the unit as it is unless the step says otherwise, keeps every backup made so far, and tells the owner. The session then ends without a complete attestation, so no agent flashes the unit.
 
@@ -223,12 +229,12 @@ If a stop condition applies, the agent changes nothing further, leaves the unit 
 - The kernel module `sg` is loaded with `sudo modprobe sg`.
 - The commands `lsusb` and `xxd` are installed.
 - A USB data cable runs to a port of the computer itself, with no hub. The one exception is a hub with its own power supply, if the owner uses it to fix the undervoltage. It helps only if the test in condition 2 of Section 5.4 passes with it.
-- The recovery dongle carries its firmware and is wired by its own instructions.
+- For step 11, the owner has approved the write to the boot area in the current session. On the Raspberry Pi 2, the conditions of Section 5.4 are met.
 - Two separate storage devices are ready for the backups.
 
 ### 7.2. Procedure
 
-The owner moves the cable and works the switches and buttons. All commands run in one shell, because they share the variables `FIRST`, `SECOND`, and `THIRD`. `mktemp -d` makes a new, empty directory for each backup, so each directory holds exactly one image. A repeated attempt runs `mktemp -d` again and never reuses a directory.
+The owner moves the cable and works the switches and buttons. All commands run in one shell, because they share the variables `FIRST`, `SECOND`, `THIRD`, and `FOURTH`. `mktemp -d` makes a new, empty directory for each backup, so each directory holds exactly one image. A repeated attempt runs `mktemp -d` again and never reuses a directory.
 
 On the Raspberry Pi 2, the agent checks the kernel log after each backup, and makes the backup again if the log shows an undervoltage event during it.
 
@@ -313,11 +319,7 @@ On the Raspberry Pi 2, the agent checks the kernel log after each backup, and ma
 
    Stop if V15 does not start. Write nothing to the unit.
 
-10. Test the dongle. Switch the unit off. Connect the dongle. Switch the unit on. When the dongle shows that the unit has answered, move the cable to the recovery computer and run the download mode check of step 2.
-
-    Stop if the dongle gets no answer, or if the check fails. Switch the unit off and keep it off. Tell the owner that condition 2 of Section 5.1 is not met.
-
-11. Make a third backup:
+10. Enter download mode again as in step 2, and make a third backup:
 
     ```sh
     THIRD="$(mktemp -d /tmp/fm1-backup-XXXXXX)"
@@ -334,15 +336,32 @@ On the Raspberry Pi 2, the agent checks the kernel log after each backup, and ma
 
     No output means that nothing changed. Stop at a change in the boot area or in unit data. A start of V15 may explain changes in `0x93000..0xE8000` and `0xEA000..0xFC000`, where it keeps its configuration and the user patches. Record any other change and ask the owner.
 
-12. End the session. Run `m-flasher restart`. Confirm that V15 runs, as in step 9.
+11. Install M-Bootloader in the same download mode session. The command shows its plan first. Type `yes` only if the plan names M-Bootloader for the FM-1 and no sector outside `0x00000..0x04000`:
 
-    Stop if V15 does not start. Write nothing to the unit. Leave the backups where they are, in `/tmp` and on the two storage devices. Tell the owner, who decides on a restore.
+    ```sh
+    m-flasher bootloader
+    ```
 
-    If V15 runs, disconnect the dongle if it is still connected. The owner then writes the first part of the attestation (Section 8.2).
+    If the command reports an error, follow Section 5.3 and do not restart the unit. Otherwise make a fourth backup and compare it with the third:
+
+    ```sh
+    FOURTH="$(mktemp -d /tmp/fm1-backup-XXXXXX)"
+    m-flasher backup "$FOURTH"
+    cmp -l "$THIRD"/*.bin "$FOURTH"/*.bin |
+        awk '{ printf "0x%05X\n", int(($1 - 1) / 4096) * 4096 }' | uniq
+    ```
+
+    Stop if the output names a sector other than `0x00000`, `0x01000`, `0x02000`, and `0x03000`. Leave the unit on and tell the owner.
+
+12. Test REC. Run `m-flasher restart`, and confirm that V15 runs, as in step 9. Then the owner switches the unit off, and switches it on with REC held for about 3 s. The screen stays dark. Run the download mode check of step 2.
+
+    If the check passes, run `m-flasher restart` and confirm again that V15 runs. The owner then writes the first part of the attestation (Section 8.2).
+
+    Stop if V15 does not start or the check fails. Write nothing to the unit. Leave the backups where they are, in `/tmp` and on the two storage devices. Tell the owner that condition 2 of Section 5.1 is not met. The owner decides on a restore.
 
 Backups never enter the repository, because they hold unit data and firmware of others.
 
-The dongle connects D+, D-, and ground. Its 5 V line stays unconnected, because the unit runs on its battery. One working design also has pull-up resistors to 3.3 V on D+ and D-, so the wiring follows the instructions of the dongle that is used.
+The procedure needs no dongle. If the owner uses one for a damaged boot area, it connects D+, D-, and ground. Its 5 V line stays unconnected, because the unit runs on its battery. One working design also has pull-up resistors to 3.3 V on D+ and D-, so the wiring follows the instructions of the dongle that is used.
 
 ## 8. Build Gate
 
@@ -357,7 +376,7 @@ The origin "Owner" marks a condition of Section 5.1. The others are proposals.
 | Check | Origin | How a machine checks it | What a machine cannot check yet |
 | --- | --- | --- | --- |
 | Two matching backups are stored | Owner | The recipe hashes both images and compares them with each other and with the attestation | That the backups come from this unit. The owner's label says so. |
-| The dongle has been tested | Owner | The attestation holds the date of the test | The test itself |
+| M-Bootloader is installed, and REC reaches download mode | Owner | The attestation holds the version of M-Bootloader and the date of the test | The test itself |
 | The emulator tests pass | Owner | The recipe runs the package: it boots, answers MIDI, and plays sound with no fault. The sound is recorded from the USB audio output, or from the mix before the silence stage. `fm1-live --usb` records USB audio to the file that `FM1_USB_WAV` names, in its `--bench` and `--shot` modes. | Speed, and faults that only the chip shows |
 | The recovery functions are present and work | Owner | Emulator tests trigger the watchdog and the failed-boot counter | Entry into download mode. The emulator ignores the core reset, and no model of the ROM's download mode was found. |
 | The recovery core is the one proven on the unit | Proposal | The core hash and the dependency hash equal the attested ones, and the attestation names the date of each trigger in Section 5.2. Bootstrap mode leaves this check out. | The triggers themselves |
@@ -371,7 +390,7 @@ The origin "Owner" marks a condition of Section 5.1. The others are proposals.
 | An audible build is approved | Proposal | The recipe refuses an audible build unless the owner confirms it at the keyboard. The recording of the analogue output shows a muted start and stays below a fixed peak level. | That the owner is the one who confirms. Section 4 forbids an agent to do it. |
 | The battery is charged | Proposal | The firmware's battery answer (PROP-17 in Section 5 of `docs/design/architecture.md`) or its log shows a battery count of at least 565 just before the unit enters download mode. fm1-rust clears its low-battery warning at that count. With no recent reading, as on the first flash of a build of this project, the check passes only when the owner confirms at the keyboard that the battery is charged. | The level in download mode |
 | A write from the Raspberry Pi 2 meets Section 5.4 | Proposal | On the Raspberry Pi 2, the kernel log shows no undervoltage event since the unit was connected, and bits 0 to 3 of the value from `vcgencmd get_throttled` are clear. `uhubctl` shows the 5 V of the USB ports as off. The process runs inside `tmux`, and its output is a terminal. Both backups are stored there, and their hashes equal the attested ones. | That the patched M-Flasher build made the backups there, that the load test of Section 5.4 took place after the power supply was changed, and that the voltage holds during the write |
-| REC works on the unit before a release build | Proposal | The recipe refuses a release build unless the attestation holds the date on which REC entered download mode on the unit. A release build has no keep-alive timer, so REC is what remains when its USB fails. | The test itself |
+| REC works on the unit before a release build | Proposal | The recipe refuses a release build unless the attestation holds the date of the REC trigger in the bootstrap session (Section 5.2), which M-Bootloader answers. A release build has no keep-alive timer, so REC is what remains when its USB fails. | The test itself |
 | One unit is in download mode | Proposal | Count the devices | - |
 | The package is the one that passed | Proposal | Compare its SHA-256 with the result of this run | - |
 
@@ -388,7 +407,7 @@ The attestation is a file that the owner writes and keeps outside the repository
 The owner writes the first part after the first session:
 
 - The SHA-256 of each backup, and the identifier of the flash chip.
-- The date of the dongle test.
+- The version of M-Bootloader on the unit, and the date on which REC at power-on reached download mode.
 
 The owner writes the second part after a successful bootstrap session:
 
@@ -458,13 +477,15 @@ fm1-rust has no failed-boot counter and no handler for the `7D` message, and its
 
 Section 11 of `docs/design/recovery-core.md` lists the emulator tests and what they cannot show, above all the entry into download mode.
 
-These functions do not cover a build that hangs before the core starts. Only the dongle and a person at the power switch cover that.
+These functions do not cover a build that hangs before the core starts. M-Bootloader covers that, with a person who switches the unit off and on with REC held.
 
 ### 9.2. Flash Allow-List
 
 The lowest-level erase and program routine holds a fixed list of writable ranges, set when the firmware is compiled. No caller can pass a different range. The list contains the store and nothing else, so the routine refuses the boot area, unit data, and everything from `0xDC000` up.
 
 The proposed store is `0xC4000..0xDC000`, the 96 KiB for projects in Section 7.2 of `docs/design/architecture.md` (calculated). A build that saves nothing has an empty list and links no code that erases or programs flash, which a check confirms (Section 11.3 of `docs/design/recovery-core.md`).
+
+M-Bootloader does not stop an application that erases the boot area. Such a build would remove the way back through REC, so this check and the allow-list protect M-Bootloader too.
 
 fm1-rust checks addresses in its storage interface, but its low-level routine takes any address. The defaults of felucca-bsp allow writes over unit data. Neither replaces this list.
 
@@ -501,7 +522,7 @@ USB audio lets an agent judge sound with nothing connected to the jack. While bu
 
 ## 11. Open Questions
 
-1. Does the patched M-Flasher build write the flash of the unit correctly? Reading works (Section 4.5 of `docs/research/device-safety.md`), and the first bootstrap session tests writing. It is also open how the recipe of Section 8 hands a package to the Raspberry Pi 2, because the emulator checks cannot run there.
+1. Does the patched M-Flasher build write a whole application correctly? Writing one test sector and the boot area worked (Section 4.6 of `docs/research/device-safety.md`), and the first bootstrap session tests the rest. It is also open how the recipe of Section 8 hands a package to the Raspberry Pi 2, because the emulator checks cannot run there.
 2. Does the USB key work after a watchdog reset? If it does, a dongle that stays connected could remove the need for a person.
 3. Does the owner lift SAFE-14 by approving writes to `0xE0000..0xE5000`? The gate would then also have to check the `VM` record and the loader mark of the package.
 4. Does the watchdog survive the reset into download mode, and what does the ROM do with it?
@@ -509,6 +530,8 @@ USB audio lets an agent judge sound with nothing connected to the jack. While bu
 6. Does the slide switch reset the chip while USB is connected?
 7. Does the owner accept the dongle exception in SAFE-5, the addition to SAFE-6 with the conditions of Section 5.4, the rule there on the 5 V, SAFE-8 to SAFE-21, and with them the limits of 5 minutes, 30 s, and 3 failed starts? Section 13 of `docs/design/recovery-core.md` asks about the limits inside the core.
 8. Does the owner accept that a new compiler version, or any other change to the toolchain pins or the compiler flags, needs a new bootstrap session? This project proposes it, because a new compiler can change the machine code of the glue while its source stays the same. The dependency hash already covers the pins and the flags (Section 9.1).
+9. Does the owner accept the REC trigger of the bootstrap session as the proof that a release build needs, although it does not test the REC check of the recovery core? This project recommends it. M-Bootloader checks REC at every start, so the trigger proves that REC still reaches download mode with a build of this project installed. The core's own check stays as a fallback for a unit whose stock bootloader has been restored, and it is untested on the unit.
+10. Does the way back to the stock bootloader work on this unit? Section 4.6 of `docs/research/device-safety.md` gives two commands, and neither has been tried.
 
 ## 12. Security Considerations
 

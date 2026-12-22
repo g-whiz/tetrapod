@@ -12,13 +12,13 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 There is one FM-1, called the unit, and no spare. An agent MUST read `docs/design/device-access.md` before it connects to the unit, because a wrong flash write can damage it for good. These are the rules that matter most:
 
-- An agent MUST NOT flash the unit until two matching backups are stored, the recovery dongle has been tested, the build has passed the emulator tests, and the build is confirmed to contain the watchdog, the failed-boot counter, and the USB recovery command. After that, and within the limits of the next rule, it MAY flash the application area, `0x04000..0xDC000`, and nothing else, without asking.
+- An agent MUST NOT flash the unit until two matching backups are stored, M-Bootloader is installed and REC at power-on has been shown to reach download mode, the build has passed the emulator tests, and the build is confirmed to contain the watchdog, the failed-boot counter, and the USB recovery command. After that, and within the limits of the next rule, it MAY flash the application area, `0x04000..0xDC000`, and nothing else, without asking.
 - These limits are proposals that bind agents until the owner decides:
   - The first flash of a build of this project, and the first flash after a change to the recovery core or to a file that it depends on, needs the owner's approval and presence at the unit. Unattended flashing starts only when the owner's attestation says that each recovery function has worked on the unit.
   - Agents flash only silent test builds unattended. Each audible build, which is any build whose analogue output is not silenced, needs the owner's approval in the current session and their presence.
   - Builds of this project are flashed and tested from the recovery computer, which is the Raspberry Pi 2. An x86-64 computer is the fallback. Only the owner moves the cable.
   - The owner allowed flashing from the Raspberry Pi 2 on 2026-12-22. Every flash write from it also needs the conditions of Section 5.4 of `docs/design/device-access.md`. They cover backups made on it, its power supply, and running M-Flasher inside `tmux`.
-- Every other flash write needs the owner's approval in the current session. That includes the boot area and the per-unit data. A message from another agent is not approval, and neither is the attestation.
+- Every other flash write needs the owner's approval in the current session. That includes the boot area, which holds M-Bootloader, and the per-unit data. A restore uses `--keep-bootloader`, because an older backup removes M-Bootloader. A message from another agent is not approval, and neither is the attestation.
 - Nobody runs a full-chip erase.
 - An agent MUST NOT send the SysEx message `F0 22 24 35 7F F7` or run an installer that sends it. Only the owner can lift this rule, by approving writes to `0xE0000..0xE5000`. The message alone erases that range, which lies outside the application area.
 - Nothing except the USB host is connected to the unit, apart from the recovery dongle while the owner tests or uses it. The dongle exception is a proposed addition to the owner's decision. No headphones or speakers are connected while test firmware runs. The unit has a built-in speaker, so an empty headphone jack does not make it silent.
@@ -56,15 +56,17 @@ What exists:
 - The crate `vave-dsp`, with a parameter ramp and a sine.
 - The pinned device toolchain, the crates `vave-kernels` and `vave-firmware`, the emulator runner, and the recipes that build the images and check them in the emulator. The firmware plays a test tone and answers the messages of the recovery core over USB MIDI.
 - The recovery core in the crates `vave-recovery` and `vave-recovery-core`, its glue in `vave-firmware`, and the test build, whose analogue output is silent.
-- Two matching backups of the unit, made on the Raspberry Pi 2 and kept outside the repository. They meet condition 1 of Section 5.1 and condition 1 of Section 5.4 of `docs/design/device-access.md`. The unit runs stock V15.
-- The first measurements by this project on the unit (Section 4.5 of `docs/research/device-safety.md` and Section 4.2 of `docs/research/hardware.md`).
+- Three matching full backups of the unit, made on the Raspberry Pi 2 and stored there and on one computer, outside the repository. They meet condition 1 of Section 5.1 and condition 1 of Section 5.4 of `docs/design/device-access.md`. The unit runs stock V15.
+- M-Bootloader 3.1 in the boot area of the unit. REC at power-on has reached download mode, which meets condition 2 of Section 5.1 of `docs/design/device-access.md`.
+- The first measurements by this project on the unit (Sections 4.5 and 4.6 of `docs/research/device-safety.md` and Section 4.2 of `docs/research/hardware.md`).
 - The research and design documents. The design documents are drafts, and their proposals are not confirmed.
 
 What does not exist:
 
 - A package that can be flashed. The images are for the emulator only. They leave the clock alone.
-- A tested recovery dongle, the third backup of Section 7.2 of `docs/design/device-access.md`, the switch to 320 MHz, the recipe that checks and flashes a build, and the owner's attestation. No agent may flash the unit.
-- Any run of this project's code on a unit, and any flash write to one by this project. The recovery core has run only in the emulator, which cannot show that the unit reaches download mode.
+- The switch to 320 MHz, the recipe that checks and flashes a build, and the owner's attestation. No agent may flash the unit.
+- A tested recovery dongle. Only a damaged boot area needs one.
+- Any run of this project's code on a unit. The only flash writes by this project are a restored test sector and M-Bootloader. The recovery core has run only in the emulator, which cannot show that the unit reaches download mode.
 
 An agent MUST NOT assume that a planned crate, recipe, or tool exists. The change that alters what exists updates this section and its date.
 

@@ -29,7 +29,7 @@ Section 2 of `docs/design/architecture.md` defines the musical and technical ter
 | --- | --- | --- | --- |
 | M1 | Repository and documents | - | `just check` passes in CI, and the founding documents are on `main` |
 | M2 | Toolchain proof in the emulator | M1 | A Rust image built from a pinned toolchain boots in the emulator, plays a tone, and logs. A DSP test gives the same result on the host and as target code. |
-| M3 | Backups and recovery dongle | The owner, an RP2040 board | Every step of Section 7 of `docs/design/device-access.md` has passed: the backups match, M-Flasher accepts a backup for a restore, and the dongle reaches download mode |
+| M3 | Backups and M-Bootloader | The owner | Every step of Section 7 of `docs/design/device-access.md` has passed: the backups match, M-Flasher accepts a backup for a restore, and REC at power-on reaches download mode with M-Bootloader |
 | M4 | Benchmark on both cores | M2, M3, the recovery core with its emulator tests, and the switch to 320 MHz | The recovery functions have worked on the unit, and the questions of Section 4 have measured answers in a research document |
 | M5 | Hardware platform | M4 | Audio, controls, screen, storage, USB audio, and recovery run together for an hour with no missed block |
 | M6 | First playable version | M5 | Section 5 is complete within the budget of the architecture document |
@@ -101,16 +101,16 @@ The owner suggested effects for a performance mode on 2026-12-22. They are a pos
 | The compiler produces wrong code | Faults that look like bugs in the firmware | Compare host and target results, pin versions, keep crates portable |
 | CPU1 of this unit is unreliable | One core for audio | Test in M4, keep a fallback with fewer voices |
 | The image grows beyond its share of flash | Fewer samples or projects | Report the size in CI from M2 on |
-| The recovery dongle does not work on this unit | No unattended flashing | Agents stay in the emulator until the owner decides |
-| A recovery function fails on the unit | No unattended flashing | The owner recovers the unit with the dongle, and the corrected recovery core goes through a new bootstrap session |
+| The boot area is damaged, and M-Bootloader with it | The unit does not start, and REC does not help | Agents never write the boot area, each build is checked for flash code, and only a recovery dongle can help afterwards |
+| A recovery function fails on the unit | No unattended flashing | The owner recovers the unit with REC at power-on, and the corrected recovery core goes through a new bootstrap session |
 
 ## 8. Open Questions
 
-1. When will an RP2040 board be available? M3 waits for it.
-2. Does writing flash from the Raspberry Pi 2 work with the unit (question 1 in Section 11 of `docs/design/device-access.md`)? If it does not, the x86-64 fallback computer takes over.
+1. Does the owner still want a recovery dongle, for a damaged boot area? No milestone waits for it.
+2. Does writing a whole application from the Raspberry Pi 2 work with the unit (question 1 in Section 11 of `docs/design/device-access.md`)? If it does not, the x86-64 fallback computer takes over.
 3. What does the owner want next after the note effects?
 4. Does glide belong to M6 or to a later milestone?
 
 ## 9. Security Considerations
 
-The roadmap adds no attack surface. It orders the work so that the backups, the tested dongle, and the recovery core exist before the first build of this project reaches the unit.
+The roadmap adds no attack surface. It orders the work so that the backups, M-Bootloader with a tested REC button, and the recovery core exist before the first build of this project reaches the unit.

@@ -94,6 +94,8 @@ The core sets up PA1 to PA4 and PA6 itself, waits 10 us after it selects the col
 
 If two equal readings show REC released, the start goes on at once. If REC stays closed for 1 s, the core enters download mode.
 
+M-Bootloader, which is installed on the unit, makes the same check before it starts the application. REC held at power-on therefore never reaches the core. The core's own check is a fallback for a unit whose stock bootloader has been restored, and it is untested on the unit (open question 9 in Section 11 of `docs/design/device-access.md`).
+
 ## 5. Watchdog
 
 ### 5.1. Setting
@@ -138,12 +140,12 @@ A hang resets the chip after about 10 s: 2 s until feeding stops, and 8 s until 
 
 The boot record starts at `0x01C7F000`, above the RAM that the linker assigns, which ends at `0x01C7C000` [BSP-LD]. It holds, as 32-bit words, a marker unique to this project, a layout version, the count, the reason for the last recovery action, and a check word over the other four.
 
-Section 8 of `docs/research/device-safety.md` holds the evidence that this RAM keeps its contents over a reset. It comes from other units, and for this address only from a unit with M-Bootloader and not with the V15 bootloader.
+Section 8 of `docs/research/device-safety.md` holds the evidence that this RAM keeps its contents over a reset. It comes from other units, and for this address only from a unit with M-Bootloader 1.2. This unit has version 3.1.
 
 - Any mismatch, or a count above 3, makes the record invalid. Power-on leaves random contents, and another firmware may leave its own record. The start then counts from 0.
 - If the record is invalid and the reset cause names the watchdog, the core enters download mode at once. The RAM has then lost the record, so failed starts cannot be counted. An unwanted entry into download mode is acceptable, because the unit stays reachable.
 - Every access is volatile. In another project, the compiler shrank a record without volatile accesses until its check no longer worked [WIKI-DEBUG].
-- The core reads each write back and reports a difference in its answer. CPU0 has a write limit for this RAM at `0x01EEE348` [BSP-FLASH], and its state after the V15 bootloader is unknown.
+- The core reads each write back and reports a difference in its answer. CPU0 has a write limit for this RAM at `0x01EEE348` [BSP-FLASH], and its state after M-Bootloader 3.1 is unknown.
 
 The count is 1 after the first start. After 3 failed starts it is 3, and the next start enters download mode before audio, the screen, or CPU1 runs. RAM can survive a short power-off, so starts that a person ended quickly may also count as failed.
 
@@ -355,7 +357,7 @@ The access key register toggles, so the core writes `0xE7` only while bit 0 read
 
 ## 13. Open Questions
 
-1. Does the V15 bootloader leave `0x01C7F000..0x01C7F800` alone, and is the write limit off when the application starts? The answer message of the first bootstrap session shows whether the record was written.
+1. Does M-Bootloader 3.1 leave `0x01C7F000..0x01C7F800` alone, and is the write limit off when the application starts? The answer message of the first bootstrap session shows whether the record was written.
 2. Does the RAM keep its contents over a watchdog reset and over `PR_PWR` on this unit? Section 5.2 of `docs/design/device-access.md` puts one watchdog reset first in the bootstrap session to find out.
 3. Does the watchdog bit of P33 register `0x12` stay set over a core reset? It very probably does. On another unit, the register still showed power-on after a core reset, which `0x100C0` did show [RIG], and P33 keeps its voltage settings over such a reset [MBOOT-SPEC]. The first bootstrap session records both causes. If the bit stays set, a start with no valid record would enter download mode although no hang came before it.
 4. Does the owner accept the limits of 2 s, 5 s, and 1 s, and the message format? Section 11 of `docs/design/device-access.md` asks about the other limits.
@@ -370,7 +372,7 @@ The threat is a faulty build and not an attacker. Any host on the USB cable can 
 - Faulty firmware can still overwrite the state of the core in RAM or stop the watchdog through P33. A build that hangs only after the count is cleared also never reaches the limit of 3 failed starts. It resets again and again, and the `7D` message works between the resets.
 - The core is written from register facts and copies no code. `fm1`, felucca-bsp, M-Bootloader, and fm1-emu have licences that OD-3 allows. evenkeel is under the AGPL and is studied only.
 
-The remaining risk is a hang before `main`, or a fault in the core itself. Only the recovery dongle and a person at the power switch cover it.
+The remaining risk is a hang before `main`, or a fault in the core itself. M-Bootloader covers it, with a person who switches the unit off and on with REC held. If a build erases the boot area, only the recovery dongle helps, so the check of Section 11.3 matters for every build.
 
 ## 15. Operational Considerations
 

@@ -8,18 +8,18 @@
 
 ## Abstract
 
-This document records what published sources say about updating, backing up, and recovering an FM-1, and how units have failed. It also holds the results of this project's first backups. A unit can recover from a broken application as long as it can reach the download mode of its mask ROM. Damage to the boot area or to the unit's own data can be permanent.
+This document records what published sources say about updating, backing up, and recovering an FM-1, and how units have failed. It also holds the results of this project's first backups and first flash writes. A unit can recover from a broken application as long as it can reach the download mode of its mask ROM. Damage to the boot area or to the unit's own data can be permanent.
 
 ## 1. Scope
 
 This document states facts and their sources. `docs/design/device-access.md` states what an agent may do.
 
-This project has backed up one unit (Section 4.5) and has not flashed or recovered any. Section 1 of `docs/research/hardware.md` explains the evidence words and the confidence levels.
+This project has backed up one unit (Section 4.5) and installed M-Bootloader on it (Section 4.6). It has flashed no application and recovered no unit. Section 1 of `docs/research/hardware.md` explains the evidence words and the confidence levels.
 
 ## 2. How the Unit Starts
 
 1. The mask ROM runs first. It is part of the chip and not of the flash. It listens for a USB key signal on the USB data lines at power-on, and it can enter download mode ([WIKI-REC], High).
-2. The bootloader in the boot area, `0x00000..0x04000`, runs next. The stock V15 bootloader checks only the file table and not the application, so it starts a corrupt application ([WIKI-BOOT], High).
+2. The bootloader in the boot area, `0x00000..0x04000`, runs next. The stock V15 bootloader checks only the file table and not the application, so it starts a corrupt application ([WIKI-BOOT], High). This unit now has M-Bootloader there instead, which checks the application first ([MBOOT], High).
 3. The application runs. The unit has one application area and no automatic rollback (inferred from the flash layout, Medium).
 
 In download mode, a host sees a USB storage device with the identifier `4c4a:8057`. Tools then read and write the flash through a loader that they upload to RAM.
@@ -76,11 +76,11 @@ These ways to enter download mode are documented:
 | The `7D` message, SysEx `F0 22 24 35 7D F7` | A running application that handles the message | Code of felucca-bsp and fm1-base. Stock V15 on this unit also obeys it (Section 4.5). Not confirmed for the h1 release, because the base version that it pins could not be read. |
 | Hold REC at power-on, on firmware built on fm1-base such as h1 | An application that starts far enough to read the button | Code of fm1-base |
 | Hold OCT- and OCT+ for 5 s | A running firmware of the Felucca family | [WIKI-REC] |
-| Hold REC at power-on, with M-Bootloader installed | M-Bootloader in the boot area | [WIKI-REC] |
+| Hold REC at power-on, with M-Bootloader installed | M-Bootloader in the boot area | [WIKI-REC], and this unit (Section 4.6) |
 | Repeated failed starts | A firmware with a watchdog and a boot guard. In fm1-base, two failed starts give a safe mode with USB on, and four give download mode. | Code of fm1-base, `device/bootguard.h`. The base version that h1 uses was not read. |
 | USB key `0x16EF` at power-on | A dongle, or a second FM-1 with M-Unbricker | [WIKI-REC] |
 
-Entering download mode through a running firmware can change flash first. fm1-base reads REC only after most of its start-up. Before that it may finish an interrupted restore, erase `0xE0000..0xE5000` when that range is not blank, store a crash record, and run the start code of the application ([BASE] `device/main_fm1.c`, code, High). h1 turns the crash history on ([H1] `app/fm1.toml`, code, High). A unit that hangs early never reads the button. The USB key avoids all of this, because the mask ROM hears it before any firmware runs.
+Entering download mode through a running firmware can change flash first. fm1-base reads REC only after most of its start-up. Before that it may finish an interrupted restore, erase `0xE0000..0xE5000` when that range is not blank, store a crash record, and run the start code of the application ([BASE] `device/main_fm1.c`, code, High). h1 turns the crash history on ([H1] `app/fm1.toml`, code, High). A unit that hangs early never reads the button. M-Bootloader avoids this, because it reads REC before it starts the application. The USB key avoids it too, because the mask ROM hears it before any firmware runs.
 
 ### 4.3. M-Flasher
 
@@ -91,6 +91,7 @@ M-Flasher is an unofficial MIT-licensed tool that works in download mode [FLASHE
 | `m-flasher backup` | No flash. It uploads a loader to RAM, runs it, and draws on the unit's screen. The loader binary was not audited. |
 | `m-flasher firmware` | The changed sectors from `0x4000` to the end of the package, and the resources that the package declares. It keeps the boot area and everything from `0xFF000` up. |
 | `m-flasher restore` | On the same unit, every difference in the whole 1 MiB, which includes the boot area. On another unit, everything except `0xFF000..0x100000`. The option `--keep-bootloader` leaves out only `0x00000..0x04000`. |
+| `m-flasher bootloader` | The changed sectors of the boot area. It installs the bundled M-Bootloader and keeps the chip key. With `--stock` and an official package, it puts the stock bootloader back. |
 | `m-flasher restart` | No flash. It resets the unit out of download mode. |
 
 On an FM-1, M-Flasher counts only `0xFF000..0x100000` as factory data (`src/boards.rs`). It does not protect the calibration and Bluetooth sectors at `0xE8000..0xEA000`:
@@ -112,13 +113,13 @@ Two reports affect backups:
 
 ### 4.4. Routes From a 32-Bit Raspberry Pi 2
 
-Of these routes, this project has used only M-Flasher with a unit, and only to read. What each tool does comes from its source code (High):
+Of these routes, this project has used only M-Flasher with a unit. What each tool does comes from its source code (High):
 
 | Route | What it does | Limits |
 | --- | --- | --- |
 | `fm1_install.py` ([BASE] and [BSP], `tools/`) | Python with mido and python-rtmidi, by the path of Section 4.1. No 64-bit code was seen. On Linux it uses the slower classic protocol. | Needs a running application that answers and a package with Felucca's loader. It writes `0xE0000..0xE5000` and makes no backup. fm1-rust can build such packages and answer the protocol. |
 | `fm1_rescue.py` ([BSP] `tools/`) | Python with pyusb, in download mode. It backs up first and never writes below `0x04000`. | Installs only stock V15 or V16, and only when the boot area matches one of them. It cannot flash other builds. |
-| M-Flasher, patched build [FLASHER-32] | The commands of Section 4.3. It runs on the Raspberry Pi 2. | It has written no flash yet. Section 4.5 holds the results of reading. |
+| M-Flasher, patched build [FLASHER-32] | The commands of Section 4.3. It runs on the Raspberry Pi 2. | It has written one test sector and the boot area, and no application yet. Sections 4.5 and 4.6 hold the results. |
 
 M-Flasher 0.13.0 does not build for 32-bit ARM, because one compile-time check of the size of a MIDI structure fails. Six of its bounds checks can also wrap at 32 bits on a corrupt flash table. The branch of [FLASHER-32] fixes both defects and adds tests for the bounds checks.
 
@@ -155,17 +156,50 @@ This project made these measurements on 2026-12-22, with the owner's approval an
 
 Section 4.2 of `docs/research/hardware.md` describes the content of the flash.
 
+### 4.6. Installing M-Bootloader on This Unit
+
+On 2026-12-22 the owner approved installing M-Bootloader 3.1 in the boot area, in place of the recovery dongle as the way back from a build that fails early. This project made these measurements on that day, with the unit and the tool of Section 4.5 and the 5 V of the USB ports off. No undervoltage occurred. These were its first flash writes to the unit.
+
+1. A third backup was identical to the first two. V15 had started in between, so that start changed no flash.
+2. A trial write of the blank sector `0xD0000..0xD1000` passed its CRC check and read back exactly. The sector was then restored to blank, and the whole flash matched the original again.
+3. `m-flasher bootloader` wrote the four sectors of `0x00000..0x04000`, and the CRC32 that the chip computed matched. A full backup afterwards differed from the original in those four sectors only.
+4. V15 started with M-Bootloader.
+5. The owner switched the unit off, and then on with REC held for about 3 s. The screen stayed dark, the unit appeared as `4c4a:8057`, and M-Flasher read the flash. `m-flasher restart` started V15 again.
+
+The installed version is `3.1-f71b87f`. The file is the one that M-Flasher 0.13.0 bundles, and its SHA-256 equals the published one [MBOOT-REL]:
+
+```text
+9e6dd8b83c0f258e1533bea9a39bf1226a6ff4315bb4b4c730df89f6e3a33393
+```
+
+M-Bootloader reads REC before it looks at the application, and it enters download mode when REC is held for 1 s ([MBOOT], High). REC at power-on therefore works with an application that is absent or corrupt, or that hangs (inferred). Only the working V15 was tried on this unit.
+
+The way back has these limits:
+
+- A damaged boot area takes M-Bootloader with it. Only a USB key helps then. M-Bootloader does not stop an application that erases the boot area (inferred from [MBOOT], High).
+- REC does not interrupt an application that hangs. Someone has to switch the unit off and on.
+- `m-flasher restore` with a backup from before the installation puts the stock bootloader back, unless `--keep-bootloader` is given (Section 4.3). An official M-VAVE update puts it back too ([MBOOT-README], High).
+
+Two ways lead back to the stock bootloader. Neither has been tried on this unit:
+
+- `m-flasher restore` with a stock backup and without `--keep-bootloader`.
+- `m-flasher bootloader --stock FM-1_015.fwsc`, with the file of Section 5.
+
+One user reports crashes on one unit with M-Bootloader when both cores ran at 360 MHz. The same unit worked with both stock bootloaders, and with M-Bootloader at 320 MHz. The cause is unknown, and the report does not name the version of M-Bootloader ([FLASHER-55], Low).
+
+No register dump of the state that version 3.1 hands to the application was found. A dump of version 2.3 on another FM-1 matches the V15 bootloader in the clock and flash registers ([MBOOT-STOCK], that project's measurement, Medium).
+
 ## 5. Recovery
 
 | Situation | Path | Confidence |
 | --- | --- | --- |
 | The application runs and answers MIDI | Install again, by Section 4.1 or 4.2 | High |
 | An update stopped and its loader is still up | Run the same install again | Medium |
-| An update stopped and the unit shows nothing on USB | USB key at power-on | Medium |
-| The unit shows `4c4a:8057` | `m-flasher firmware`, or `m-flasher restore --keep-bootloader` with this unit's backup. Plain `restore` also writes the boot area, so it comes last. MvaveFM1Unbricker is another tool. | High |
+| An update stopped and the unit shows nothing on USB | REC at power-on with M-Bootloader, if the update left the boot area alone. Otherwise the USB key at power-on. | Medium |
+| The unit shows `4c4a:8057` | `m-flasher firmware`, or `m-flasher restore --keep-bootloader` with this unit's backup. Plain `restore` also writes the boot area and can remove M-Bootloader, so it comes last. MvaveFM1Unbricker is another tool. | High |
 | A write in download mode failed or stopped | Leave the unit on, and run the same command again | High |
 | The application crashes and has a boot guard | Leave the unit on until the guard enters recovery | Medium |
-| No USB at all | USB key from a dongle, at power-on. The author of M-Unbricker reports a repaired FM-1 that hung at start with no USB [UNBRICKER]. | High |
+| No USB at all | REC at power-on with M-Bootloader (Section 4.6). If that fails, or with the stock bootloader, the USB key from a dongle at power-on. The author of M-Unbricker reports a repaired FM-1 that hung at start with no USB [UNBRICKER]. | High |
 | The boot area is damaged | USB key, which the wiki says works without the bootloader. No repaired unit was found. | Low |
 
 A dongle sends the word `0x16EF` on D+ and D-. FM-1 Transporter runs on an RP2040 board and needs three wires: D+, D-, and ground. The 5 V line stays unconnected, because the unit runs on its battery [TRANSPORTER] [WIKI-REC]. The working wiring in M-Bootloader's specification also has a pull-up resistor of 2.2 kOhm to 3.3 V on each data line [MBOOT], so the wiring depends on the dongle.
@@ -201,13 +235,13 @@ The severities are a judgement made from these sources. Flash wear, pin settings
 | The boot area is erased or half written | Critical | Not demonstrated | Write from `0x4000` up only |
 | `key_mac` is lost | Critical, where the sector holds data. It is blank on this unit. | Only from this unit's backup | Two matching backups, no full-chip erase |
 | The calibration and Bluetooth sectors are lost | High. The known loss is the stock Bluetooth. | Only from this unit's backup | The same, and a check of every write against `0xE8000..0xEA000` |
-| The running firmware erases the wrong sector | Critical in the boot area | As for that region | A fixed allow-list in the lowest-level flash routine |
+| The running firmware erases the wrong sector | Critical in the boot area, which also holds M-Bootloader | As for that region | A fixed allow-list in the lowest-level flash routine, and a check for flash code in each build |
 | The chip key or one-time memory is written | Critical | Unknown on this chip | Never send a key-write command to a loader |
 | Sudden full-scale audio | High, to hearing and to the speaker | Hearing damage is not | Nothing in the jack, muted start, limiter. An empty jack does not silence the built-in speaker, MASTER works only if the firmware applies it, and a hang repeats the last block (Section 5 of `docs/research/hardware.md`). One project reports a very loud noise bug [GM]. |
-| The application hangs before USB starts | High | Yes, with a USB key | Dongle tested before the first own build |
+| The application hangs before USB starts | High | Yes, with REC at power-on and M-Bootloader, or with a USB key | M-Bootloader installed and REC tested before the first own build (Section 4.6) |
 | Power or cable lost during a write | High | Often, with a USB key at worst | Full charge, direct cable, no restart before the write is verified |
 | Firmware does not know the newer flash chip | High | Yes, in download mode | Read the identifier first, support both chips |
-| Core voltage or clock raised | Medium to high | Instability yes, damage unknown | Set 320 MHz at start-up, given the reports in Section 9 of `docs/research/hardware.md`. The V15 bootloader hands over 360 MHz, and no code that sets the clock was found in fm1-rust. |
+| Core voltage or clock raised | Medium to high | Instability yes, damage unknown | Set 320 MHz at start-up, given the reports in Section 9 of `docs/research/hardware.md`. The V15 bootloader and M-Bootloader hand over 360 MHz, and no code that sets the clock was found in fm1-rust. |
 | Wrong pin direction or voltage | Medium to high | Unknown | Use known board settings, probe no unknown registers |
 | Flash wear from repeated writes | Medium | No | Write only changed sectors, spread project saves |
 | Battery charging and heat | Unknown | Unknown | Leave the charger registers alone |
@@ -215,7 +249,7 @@ The severities are a judgement made from these sources. Flash wear, pin settings
 ## 8. Testing Without a Person Nearby
 
 - Cutting USB power does not reset the unit, because it runs on its battery [LUNAR].
-- M-Bootloader catches an application with a bad CRC or one that returns. It does not catch one that starts and then hangs [MBOOT].
+- M-Bootloader catches an application with a bad CRC or one that returns. It does not catch one that starts and then hangs [MBOOT]. A person then has to switch the unit off and on with REC held (Section 4.6).
 - fm1-rust has a watchdog driver and a function that enters download mode ([RUST-BSP], code, High). A code search on 2026-12-22 found no failed-boot counter and no handler for the `7D` message in it (Medium).
 - The watchdog of fm1-rust can be started only after its board set-up has run, because the function belongs to the finished board ([RUST-BSP] `fm1/src/power.rs`, `fm1/src/lib.rs`, code, High). The bootloader leaves the watchdog off ([MBOOT], High).
 - fm1-rust's function for download mode does not stop the watchdog. Whether the watchdog survives that reset is unknown ([RUST-BSP] `fm1/src/lib.rs`, code, High). felucca-bsp resets through `PR_PWR` instead ([BSP] `chip/fm1_sys.h`, code, High).
@@ -229,7 +263,7 @@ The severities are a judgement made from these sources. Flash wear, pin settings
 | Topic | Conflict | Handling |
 | --- | --- | --- |
 | When the USB key is heard | At power-on [WIKI-REC], or also after a watchdog reset [TRANSPORTER-CV] | Power-on is assumed. The repository check found no support for the watchdog claim. |
-| Whether only a USB key helps a hung unit | One wiki page says so. Another lists the buttons of M-Bootloader, and firmware with a boot guard. | Both hold, for different units. A unit with the stock bootloader and no boot guard needs the USB key. |
+| Whether only a USB key helps a hung unit | One wiki page says so. Another lists the buttons of M-Bootloader, and firmware with a boot guard. | Both hold, for different units. A unit with the stock bootloader and no boot guard needs the USB key. This unit has M-Bootloader. |
 | Recovery button of h1 | REC in its README, OCT- in its research notes | REC, which the code of fm1-base confirms |
 | Damage to the boot area | One site says that nothing can erase the ROM bootloader [HUB]. One project warns that USB rescue "may stop working" if power fails during a boot area write [MAC]. | The mask ROM is separate from the boot area. Recovery from a damaged boot area counts as unproven. |
 | Protection in felucca-bsp | The web research said that the bootloader and calibration are refused. The code excludes them only by default. | This project needs its own check |
@@ -239,11 +273,11 @@ The severities are a judgement made from these sources. Flash wear, pin settings
 ## 10. Open Questions
 
 1. Is the 5 V of the USB ports really off after the `uhubctl` command of Section 4.4? A meter at a port would show it.
-2. Does a start of stock V15 change the flash? A backup after a restart, compared with the first one, would show it.
+2. Do the two ways back to the stock bootloader work on this unit (Section 4.6)?
 3. Is the data at `0xE8000..0xEA000` the original data of this unit?
-4. Does a USB key reach download mode on this unit?
+4. Does a USB key reach download mode on this unit? It is the only known way back from a damaged boot area.
 5. Does a USB key work after a watchdog reset? The answer decides whether recovery without a person is possible.
-6. Can the patched M-Flasher build write the flash of the unit from the Raspberry Pi 2 (Section 4.4)?
+6. Why did one unit crash with both cores at 360 MHz under M-Bootloader, and does version 3.1 hand over the same state as the V15 bootloader (Section 4.6)?
 7. Does the watchdog survive the reset into download mode? If it does, it could restart the unit during a flash.
 8. How do the chip's one-time memory and secure boot behave? No source describes them.
 
@@ -255,6 +289,7 @@ All pages were read on 2026-12-22. A date in an entry is the date of the source,
 - [BSP] felucca-bsp, main at c72d40e, <https://github.com/hugelton/felucca-bsp>.
 - [FLASHER] M-Flasher 0.13.0, 2026-12-20, <https://github.com/jvitkauskas/m-flasher>.
 - [FLASHER-32] Fork of M-Flasher 0.13.0, branch `fix/32-bit-arm`, 2026-12-22, <https://github.com/g-whiz/m-flasher>.
+- [FLASHER-55] M-Flasher issue 55, comments of 2026-11-14 and 2026-11-15, <https://github.com/jvitkauskas/m-flasher/issues/55>.
 - [FLASHER-61] M-Flasher issue 61, 2026-11-16, <https://github.com/jvitkauskas/m-flasher/issues/61>.
 - [GM] fm1-gm, undated, <https://raw.githubusercontent.com/jartificer/fm1-gm/main/README.md>.
 - [H1] h1, main, <https://github.com/jakehandy/h1>.
@@ -265,6 +300,9 @@ All pages were read on 2026-12-22. A date in an entry is the date of the source,
 - [LUNAR] Lunar Modulator, handoff notes, undated, <https://raw.githubusercontent.com/ip2k/lunar-modulator/main/HANDOFF.md>.
 - [MAC] fm1-mac-recovery, undated, <https://github.com/HuskiePJN/fm1-mac-recovery>.
 - [MBOOT] M-Bootloader specification, 2026-12-21, <https://raw.githubusercontent.com/jvitkauskas/m-bootloader/main/docs/SPEC.md>.
+- [MBOOT-README] M-Bootloader, `README.md`, main, <https://github.com/jvitkauskas/m-bootloader>.
+- [MBOOT-REL] M-Bootloader release 3.1, <https://github.com/jvitkauskas/m-bootloader/releases/tag/v3.1>.
+- [MBOOT-STOCK] M-Bootloader, `docs/STOCK-V15-V16.md`, probes of 2026-11-14 and 2026-11-21, <https://github.com/jvitkauskas/m-bootloader/blob/main/docs/STOCK-V15-V16.md>.
 - [OPEN] M-VAVE, FM1 Open SDK, main, <https://github.com/m-vave/fm1_open>.
 - [OPEN-20] FM1 Open issue 20, 2026-11-05, <https://github.com/m-vave/fm1_open/issues/20>.
 - [RUST-BSP] fm1-rust, `fm1/README.md`, main at d498a7d, <https://github.com/fm1-rust/fm1-rust>.

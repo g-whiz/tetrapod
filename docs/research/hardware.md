@@ -33,6 +33,7 @@ A table without an Evidence column rests on web reading. Section 3.4 of `docs/wr
 | Exact part | Probably AC7911B8 | Section 10 | Inferred | Medium |
 | Cores | 2, pi32v2 instruction set, 32-bit | [DS11] [JLSDK] | Datasheet, Web | High |
 | Clock under the V15 bootloader | 360 MHz | [BSP] `chip/fm1_clock.h` [WIKI-BOOT] | Code | High |
+| Clock under M-Bootloader, which this unit has | 360 MHz | [MBOOT] Section 3.2 | Code | High |
 | Clock under the V16 bootloader | 320 MHz | [WIKI-BOOT] [EVENKEEL] | Code | High |
 | Rated clock | Up to 320 MHz. The vendor warns of an extreme risk above 396 MHz. | [DS11] [JL-CLOCK] | Datasheet, Web | High |
 | Floating point | Single precision in hardware, double precision in software | [JL-FPU] | Web | High |
@@ -106,6 +107,8 @@ This is the stock V15 layout, as the community wiki states it ([WIKI-FLASH], cod
 V16 lays the flash out differently, and its application ends at `0xA9000` [WIKI-REC]. Community firmware uses the ranges above `0x93000` in its own ways, so data from an earlier firmware can be anywhere there.
 
 This project read the whole flash of this unit twice on 2026-12-22, with identical results. The unit ran stock V15, which the owner had reinstalled after community firmware. The method is in Section 4.5 of `docs/research/device-safety.md`. The board revision and the clock were not recorded. The flash chip is `0xB36014`.
+
+Later on the same day, M-Bootloader replaced the stock content of `0x00000..0x04000`, and nothing else changed (Section 4.6 of `docs/research/device-safety.md`). The table shows the state before that.
 
 | Range | Content on this unit |
 | --- | --- |
@@ -192,7 +195,7 @@ No source confirms a signal that shows charging:
 
 - CPU1 misreads shared RAM now and then on some units, more often under load. felucca-bsp gives each job a check word and runs only the next job number. Its default on a failure is a crash record and a reboot, with an option to continue on one core ([BSP] `chip/fm1_cpu1.h`, code, High).
 - Some units misread flash and SRAM at the bootloader's core voltages when both cores are busy (web, Medium). fm1-rust raises both supplies at start-up and states that it cannot confirm the voltages under load ([RUST-BSP], code, High).
-- One project reports that two cores at 360 MHz crashed on some units and that 320 MHz did not ([SKIFF], web, Medium).
+- One project reports that two cores at 360 MHz crashed on some units and that 320 MHz did not ([SKIFF], web, Medium). Section 4.6 of `docs/research/device-safety.md` describes a similar report under M-Bootloader.
 - 64-bit multiplies inlined among loads can leave a register one bit off. In felucca-bsp's tests on an FM-1, 16-bit loads beside such multiplies crashed the firmware within a minute, and 32-bit loads gave 2 errors in 4 billion. The same multiplies in functions that are not inlined ran for 8 minutes without a fault. The tests ran at 360 MHz, and the source does not know whether 320 MHz is free of the fault ([BSP-CPU], measured by that project, code, Medium). The Rust compiler does not avoid the pattern (Section 2.4 of `docs/research/rust-toolchain.md`).
 - Misaligned loads and stores fault ([DOCK-3], web, Medium).
 - Code that runs from flash is slow on a cache miss. DUB-1's peaks fell by 6 to 35% after its hot code moved to SRAM ([WIKI-PERF], web, Medium).
@@ -223,7 +226,7 @@ No source confirms a signal that shows charging:
 
 Questions 1 to 9 and 12 need the unit. The first five shape the design.
 
-1. Which clock does the bootloader of this unit set, and which panel revision does the unit have? M-Flasher reports the stock bootloader.
+1. Which clock does M-Bootloader 3.1 set on this unit, and which panel revision does the unit have? Section 2 gives the clock from its specification.
 2. Does its CPU1 misread shared RAM in a long two-core memory test?
 3. How fast can code stream samples from flash while code also runs from flash?
 4. What do the FFT unit, the hardware EQ, and `f32` code cost from Rust, on each core?
@@ -266,6 +269,7 @@ All pages were read on 2026-12-22. A date in an entry is the date of the source,
 - [LUNAR] Lunar Modulator, handoff notes, undated, <https://raw.githubusercontent.com/ip2k/lunar-modulator/main/HANDOFF.md>.
 - [MAN] M-VAVE, FM-1 manual, undated, <https://m.media-amazon.com/images/I/A1WOydif9HL.pdf>.
 - [MATRYOSHKA] matryoshka, `docs/measurements/2026-11-16-fpu.md`, 2026-11-16, <https://github.com/glvno/matryoshka>.
+- [MBOOT] M-Bootloader specification, 2026-12-21, <https://raw.githubusercontent.com/jvitkauskas/m-bootloader/main/docs/SPEC.md>.
 - [OPEN] M-VAVE, FM1 Open SDK, main, <https://github.com/m-vave/fm1_open>.
 - [RUST-BSP] fm1-rust, `fm1/README.md`, main at d498a7d, <https://github.com/fm1-rust/fm1-rust>.
 - [RUST-DMA] fm1-rust, USB DMA notes, main, <https://raw.githubusercontent.com/fm1-rust/fm1-rust/main/docs/usb-dma/README.md>.

@@ -114,7 +114,7 @@ Portable crates use `no_std` and allocate nothing. They take buffers and tables 
 | --- | --- | --- | --- |
 | PROP-1 | Block | 128 frames, as in most FM-1 firmware | Benchmark |
 | PROP-2 | Control tick | 32 frames, which is 0.73 ms, with ramps between ticks | Benchmark and listening |
-| PROP-3 | Clock | 320 MHz at first, set by the firmware at start-up because the V15 bootloader hands over 360 MHz | Stability test of this unit |
+| PROP-3 | Clock | 320 MHz at first, set by the firmware at start-up because M-Bootloader, like the V15 bootloader, hands over 360 MHz | Stability test of this unit |
 | PROP-4 | Cores | CPU0 runs interrupts, USB, screen, controls, sequencing, and note effects. CPU1 renders. CPU0 takes over part of the rendering if CPU1 is too full. | Benchmark |
 | PROP-5 | Budget | The slowest block of the heaviest supported project uses at most 80% of a block, which is 2,320 us, on each core | Owner |
 | PROP-6 | Fallback | If CPU1 fails its checks, CPU0 renders with fewer voices | Benchmark |
