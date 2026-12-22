@@ -1,4 +1,5 @@
-//! The recovery core and its parameters, as the images hold them.
+//! The recovery core, its parameters, and the word that the check of the clock
+//! compares with, as the images hold them.
 
 use core::{error::Error, fmt, ops::Range};
 
@@ -7,6 +8,12 @@ use crate::machine::place_in_image;
 /// The place of the recovery core in the flash window.
 pub(crate) const CORE_ADDRESSES: Range<u32> = 0x0200_0400..0x0200_1400;
 const PARAMETER_ADDRESSES: Range<u32> = 0x0200_0300..0x0200_030c;
+const CLOCK_TICKS_ADDRESSES: Range<u32> = 0x0200_0310..0x0200_0314;
+
+/// The ticks of the 24 MHz crystal in which a processor at 320 MHz makes 32,768
+/// additions, one in each cycle.
+pub(crate) const CLOCK_TICKS: u32 = 2458;
+const CLOCK_TICKS_AT_1_MHZ: u32 = 32_768 * 24;
 
 const MARKER: u32 = u32::from_le_bytes(*b"VBRC");
 const INTERFACE_VERSION: u32 = 1;
@@ -74,6 +81,14 @@ pub enum BlockError {
         /// The words that it holds.
         found: [u32; 3],
     },
+    /// The word that the check of the clock compares with is wrong, so the image
+    /// would accept another clock.
+    ClockTicks {
+        /// The build with the wrong word.
+        build: &'static str,
+        /// The word that it holds.
+        found: u32,
+    },
 }
 
 impl fmt::Display for BlockError {
@@ -94,6 +109,10 @@ impl fmt::Display for BlockError {
             } => write!(
                 f,
                 "the {build} build has the parameters {found:?}, expected {expected:?}"
+            ),
+            Self::ClockTicks { build, found } => write!(
+                f,
+                "the {build} build expects {found} ticks for its clock, and 320 MHz gives {CLOCK_TICKS}"
             ),
         }
     }
@@ -120,9 +139,29 @@ pub(crate) fn with_parameters(image: &[u8], parameters: Parameters) -> Vec<u8> {
     image
 }
 
+/// Returns the ticks that the check of the clock in `image` expects.
+pub(crate) fn clock_ticks(image: &[u8]) -> Option<u32> {
+    let [ticks] = words(image.get(place_in_image(CLOCK_TICKS_ADDRESSES))?)?;
+    Some(ticks)
+}
+
+/// Returns `image` with other expected ticks.
+pub(crate) fn with_clock_ticks(image: &[u8], ticks: u32) -> Vec<u8> {
+    let mut image = image.to_vec();
+    if let Some(place) = image.get_mut(place_in_image(CLOCK_TICKS_ADDRESSES)) {
+        place.copy_from_slice(&ticks.to_le_bytes());
+    }
+    image
+}
+
+/// Returns the ticks that match an emulated clock of `mhz`.
+pub(crate) const fn clock_ticks_at(mhz: u32) -> u32 {
+    (CLOCK_TICKS_AT_1_MHZ + mhz / 2) / mhz
+}
+
 /// Checks that a release build and a test build hold the same linked `core`, and
-/// that its table and the parameters of both are at their addresses with the
-/// expected values.
+/// that its table, the parameters of both, and the ticks with which both check
+/// their clock are at their addresses with the expected values.
 ///
 /// # Errors
 ///
@@ -159,6 +198,10 @@ pub fn check_block(release: &[u8], test: &[u8], core: &[u8]) -> Result<(), Block
                 expected,
                 found,
             });
+        }
+        let found = clock_ticks(image).ok_or(BlockError::Truncated)?;
+        if found != CLOCK_TICKS {
+            return Err(BlockError::ClockTicks { build, found });
         }
     }
     check_table(core)

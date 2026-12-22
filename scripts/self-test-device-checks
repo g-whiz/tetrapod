@@ -79,6 +79,13 @@ for image in "${release}" "${test}" "${core}"; do
     replace VBRC VBRX "${image}" "${work}/marker-${image##*/}"
 done
 
+# Makes an image accept the 360 MHz of the bootloader. The place is the word at
+# 0x02000310 of the flash window, and an image starts at 0x02000120.
+for image in "${release}" "${test}"; do
+    cp -- "${image}" "${work}/clock-${image##*/}"
+    printf '\x89\x08\x00\x00' | dd of="${work}/clock-${image##*/}" bs=1 seek=496 conv=notrunc status=none
+done
+
 # shellcheck source=scripts/device-toolchain.bash
 source "${root}/scripts/device-toolchain.bash"
 use_toolchain
@@ -101,6 +108,49 @@ assemble "${work}/none.elf" <<'EOF'
     rts
 EOF
 
+# Links a clock switch into RAM, whose loops have the given numbers of additions,
+# after the lines on standard input.
+assemble_switch() {
+    {
+        printf 'other:\n    rts\nswitch_and_measure:\n'
+        cat
+        local additions
+        for additions in "${@:2}"; do
+            printf '    .p2align 5\n1:\n    .rept %s\n    r0 = r0 + 1\n    .endr\n    if (--r1 != 0) goto 1b\n' \
+                "${additions}"
+        done
+        printf '    rts\n'
+    } | assemble "$1.o"
+    link_at 0x01c40000 "$1"
+}
+link_at() {
+    "${toolchain}/llvm/bin/ld.lld" --image-base=0 --section-start=.text="$1" --entry=0 -o "$2" "${3:-$2.o}"
+}
+assemble_switch "${work}/good.elf" 16 48 </dev/null
+"${root}/scripts/check-clock-code" "${work}/good.elf" >/dev/null
+link_at 0x02004000 "${work}/flash.elf" "${work}/good.elf.o"
+assemble_switch "${work}/one-loop.elf" 16 </dev/null
+assemble_switch "${work}/lengths.elf" 16 47 </dev/null
+assemble_switch "${work}/call.elf" 16 48 <<<"    call other"
+assemble_switch "${work}/jump.elf" 16 48 <<<"    if (r0 != 0) goto other"
+assemble_switch "${work}/indirect.elf" 16 48 <<<"    goto r4"
+assemble_switch "${work}/unaligned.elf" 16 <<'EOF'
+    .p2align 5
+    nop
+1:
+    r0 = r0 + 1
+    if (--r1 != 0) goto 1b
+EOF
+assemble_switch "${work}/filled.elf" 16 <<'EOF'
+    .p2align 5
+1:
+    .rept 47
+    r0 = r0 + 1
+    .endr
+    nop
+    if (--r1 != 0) goto 1b
+EOF
+
 expect_rejection tone "${images}/vave-firmware-emulator.bin" "the address of the log register"
 expect_rejection tone-with-log "${images}/vave-firmware.bin" "expected the log"
 expect_rejection tone "${images}/vave-dsp-check.bin" "the address of the log register"
@@ -119,9 +169,24 @@ expect_rejection recovery-block "${test}" "${release}" "${core}" "has the parame
 expect_rejection recovery-block "${work}/marker-${release##*/}" "${work}/marker-${test##*/}" \
     "${work}/marker-${core##*/}" "marker"
 
+expect_rejection recovery-block "${work}/clock-${release##*/}" "${test}" "${core}" "the release build expects 2185 ticks"
+expect_rejection recovery-block "${release}" "${work}/clock-${test##*/}" "${core}" "the test build expects 2185 ticks"
+expect_rejection recovery "${work}/clock-${release##*/}" "${test}" "do not check for a clock of 320 MHz"
+expect_rejection tone "${work}/clock-${release##*/}" "the image reset the chip"
+
 expect_failure "holds the symbol" "${root}/scripts/check-flash-code" "${work}/symbol.elf"
 expect_failure "its section .fm1_storage_ram has" "${root}/scripts/check-flash-code" "${work}/section.elf"
 expect_failure "no symbols" "${root}/scripts/check-flash-code" "${work}/none.elf"
+
+expect_failure "holds the clock switch 0 times" "${root}/scripts/check-clock-code" "${work}/none.elf"
+expect_failure "calls another function" "${root}/scripts/check-clock-code" "${work}/call.elf"
+expect_failure "jumps out of its function" "${root}/scripts/check-clock-code" "${work}/jump.elf"
+expect_failure "jumps out of its function" "${root}/scripts/check-clock-code" "${work}/indirect.elf"
+expect_failure "is not in RAM" "${root}/scripts/check-clock-code" "${work}/flash.elf"
+expect_failure "does not consist of additions" "${root}/scripts/check-clock-code" "${work}/filled.elf"
+expect_failure "a timing loop starts at" "${root}/scripts/check-clock-code" "${work}/unaligned.elf"
+expect_failure "timing loops have 16 additions" "${root}/scripts/check-clock-code" "${work}/one-loop.elf"
+expect_failure "timing loops have 16 47 additions" "${root}/scripts/check-clock-code" "${work}/lengths.elf"
 
 status=0
 count="${#cases[@]}"

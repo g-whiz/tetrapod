@@ -37,9 +37,9 @@ Section 2 of `docs/design/architecture.md` defines the musical and technical ter
 
 M3 does not depend on M2, so the two can run side by side. Interface design runs beside M4 and M5, by the owner's decision, because M6 needs its result. Settling the interface modes (OD-34 in Section 3 of `docs/design/architecture.md`) in the same work is a proposal.
 
-The recovery core, the switch to 320 MHz, and the build gate are built after M2 and tested in the emulator before M4 flashes anything. The clock switch is a separate change that follows the recovery core. The flash allow-list stays empty until the firmware saves something. Sections 8 and 9 of `docs/design/device-access.md` state the requirements, and `docs/design/recovery-core.md` specifies the recovery core.
+The recovery core, the switch to 320 MHz, and the build gate are built after M2 and tested in the emulator before M4 flashes anything. The clock switch is a separate change that follows the recovery core. The flash allow-list stays empty until the firmware saves something. Sections 8 and 9 of `docs/design/device-access.md` state the requirements, `docs/design/recovery-core.md` specifies the recovery core, and `docs/design/clock-and-status.md` specifies the clock switch.
 
-The first images for the unit, in M4, also answer the request for battery information (OD-35 and PROP-17 in `docs/design/architecture.md`). From then on the unit stays connected for long periods, and an agent needs the answer to decide when to charge it.
+The first images for the unit, in M4, also answer the status request, which returns the battery count (OD-35 and PROP-17 in `docs/design/architecture.md`, and Section 4 of `docs/design/clock-and-status.md`). From then on the unit stays connected for long periods, and an agent needs the answer to decide when to charge it.
 
 M4 starts with a bootstrap session in the owner's presence, because its first image is the first build of this project on the unit. That session triggers each recovery function on the unit (Section 5.2 of `docs/design/device-access.md`). Agents flash test builds without the owner only after it has succeeded and the owner has recorded the result in the attestation (Section 8.2 of the same document). A later change to the recovery core, or to a file that it depends on, needs another bootstrap session in any milestone.
 

@@ -16,7 +16,7 @@ Everything in this document is a proposal, except where it cites an owner decisi
 
 The switch to 320 MHz is a separate change with a risk of its own, because no source shows application code that switches this chip from 360 to 320 MHz. The core therefore starts before the clock switch, takes its time only from the 24 MHz crystal, and works at either clock.
 
-Section 9.3 of `docs/design/device-access.md` specifies the clock switch. No bootstrap session takes place until it exists.
+`docs/design/clock-and-status.md` specifies the clock switch and the status message. The core does not know the status message.
 
 ## 2. Terminology
 
@@ -37,7 +37,7 @@ Section 3 of `docs/design/device-access.md` defines download mode, test build, r
 
 | Part | Kind | Content |
 | --- | --- | --- |
-| `vave-recovery` | Portable crate, no unsafe code | All decisions as state machines: record validation and counting, the message recognizer, the feed decision, the keep-alive timer, and the REC hold. It also holds what the core and the glue share: the table of Section 3.2, the parameters, and the queue of received packets. Host tests cover them. |
+| `vave-recovery` | Portable crate, no unsafe code | All decisions as state machines: record validation and counting, the message recognizer, the feed decision, the keep-alive timer, the REC hold, and whether the connection to the host is still the same. It also holds what the core and the glue share: the table of Section 3.2, the parameters, and the queue of received packets. Host tests cover them. |
 | `vave-recovery-core` | Hardware crate, a program linked on its own | The register access, the entry points, and a compiled copy of `vave-recovery` |
 | Glue in `vave-firmware` | Hardware crate, on the dependency list | Calls the entry points, passes progress and received bytes, and queues received packets for the main loop |
 
@@ -82,7 +82,7 @@ The firmware exports its own `main` in place of the `entry!` macro of `fm1`. At 
 3. Start the watchdog. If it does not start, enter download mode (Section 5.1).
 4. Release the write limit of CPU0 with the access key (Section 12), because the limit may cover the boot record. Read the record, and either enter download mode or raise the count by one and write the record (Section 6).
 5. Read REC.
-6. Return. The glue then calls `Board::from_reset()`.
+6. Return. The glue then switches the clock (Section 3 of `docs/design/clock-and-status.md`) and calls `Board::from_reset()`.
 
 `Board::from_reset()` restarts TIMER4, clears the interrupt configuration, and enables interrupts [BSP-TIME] [BSP-LIB]. The glue therefore installs the service interrupt after it, and the first `tick` takes a new starting point from TIMER4. The board set-up of `fm1` writes no watchdog register [BSP-POWER], so the watchdog keeps running through it.
 
@@ -112,7 +112,7 @@ The core makes three attempts and then enters download mode with a reason of its
 
 A 1 kHz interrupt from TIMER2 owns the USB MIDI device. `fm1` uses TIMER4 and TIMER5 itself and hands out TIMER2 [BSP-LIB]. Rust has no interrupt calling convention for this processor [BSP-TIME], so the glue contains a short assembly entry.
 
-At each interrupt the glue polls the USB device, and it reports USB progress when the poll returns. It passes the bytes that Section 7.1 names to `receive`, and it also queues every packet unchanged for the main loop, so MIDI clock and other SysEx messages still reach the firmware. Then the glue calls `tick` and sends a pending answer.
+At each interrupt the glue polls the USB device, and it reports USB progress when the poll returns. It passes the bytes that Section 7.1 names to `receive`, and it also queues every packet unchanged for the main loop, so MIDI clock and other SysEx messages still reach the firmware. Then the glue calls `tick` and sends a pending answer of the core. If there is none, it sends a pending answer to a status request (Section 4.3 of `docs/design/clock-and-status.md`).
 
 The queue holds 64 packets. When it is full, the main loop loses a new packet, but the core still receives its bytes.
 
@@ -128,7 +128,7 @@ The device uses the identifier `1209:0001` and the product name `vave-breaker` f
 
 - The main loop, the audio path, and the USB poll have each reported progress within the last 2 s.
 - At least 250 ms have passed on TIMER4 since the last feed, so a stopped TIMER4 ends the feeding too.
-- The P33 bridge is idle. A main loop that reads the battery state uses the same bridge, and a feed in the middle of that transfer would corrupt it. The next `tick` tries again.
+- The P33 bridge is idle. A main loop that reads the supply flags uses the same bridge, and a feed in the middle of that transfer would corrupt it. The next `tick` tries again.
 
 For the first 5 s after the first `tick`, paths that have not begun do not count. After that all three count, whether they have begun or not.
 
@@ -244,7 +244,7 @@ The main loop reads the commands from the queue of Section 5.2, and the core doe
 | `15` | Make the next three starts fail by stopping |
 | `16` | Make the next three starts fail by running without a USB device |
 
-Commands `15` and `16` need state that survives a reset. The test code owns a second small record in `0x01C7F000..0x01C7F800`, clear of the boot record, with its own marker and check word. On either command it sets the number of starts to fail to 3, masks interrupts, and stops. At each start the test code runs directly after `start` returns. If the number is above 0, it lowers the number and fails the start in the chosen way.
+Commands `15` and `16` need state that survives a reset. The test code owns a second small record at `0x01C7F100..0x01C7F10C`, clear of the boot record and of the clock record (Section 3.6 of `docs/design/clock-and-status.md`), with its own marker and check word. On either command it sets the number of starts to fail to 3, masks interrupts, and stops. At each start the test code runs directly after the clock switch, before `Board::from_reset()`. If the number is above 0, it lowers the number and fails the start in the chosen way.
 
 The glue ignores both commands unless the count in the boot record is 0. Otherwise the core would reach its limit early, and a failure would be left over for the next build.
 
@@ -299,7 +299,7 @@ The runner supplies register `0x100C0`: `0x01` after power-on, and `0x20` after 
 
 The runner decides about each write to RAM in the two scenarios in which writes to the record can fail. They run without the just-in-time compiler, because compiled code writes to RAM directly.
 
-The scenarios run at the same time, one for each processor of the computer. They write short limits into their copies of the image, and they emulate a processor clock of 24 MHz. The core takes its time from the crystal, so the slower clock changes only how long the emulation takes. The release build with no host runs with its real parameters.
+The scenarios run at the same time, one for each processor of the computer. They write short limits into their copies of the image, and they emulate a processor clock of 24 MHz. The core takes its time from the crystal, so the slower clock changes only how long the emulation takes. The clock switch measures the speed, so the runner also writes the expected ticks for 24 MHz into the copies (Section 3.4 of `docs/design/clock-and-status.md`). The release build with no host runs with its real parameters.
 
 The emulator accepts one whole SysEx message at a time from its host side. The scenario that splits the `7D` message therefore puts realtime bytes inside the SysEx packets. Host tests of `vave-recovery` cover realtime bytes in packets of their own, with code index number `0xF`.
 
@@ -307,9 +307,9 @@ The runner holds its own copies of the messages, the record layout, and the 16 b
 
 ### 11.2. Block
 
-A second check compares the block in the test build with the one in the release build and fails on any difference. It also checks that the table and the parameters are at their addresses, and that the marker, the interface version, and the parameters have the expected values. The recipe then prints the core hash and the dependency hash.
+A second check compares the block in the test build with the one in the release build and fails on any difference. It also checks that the table and the parameters are at their addresses, and that the marker, the interface version, the parameters, and the expected ticks of the clock switch have the right values. The recipe then prints the core hash and the dependency hash.
 
-`scripts/recovery-hashes` computes both hashes, and Section 9.1 of `docs/design/device-access.md` says what the dependency hash covers. The self-test of the script changes copies of the repository, and it fails if a compiler flag, a pin, or a feature can change without changing the hash.
+`scripts/recovery-hashes` computes both hashes, and Section 9.1 of `docs/design/device-access.md` says what the dependency hash covers. The self-test of the script changes copies of the repository, and it fails if a compiler flag, a pin, or a feature can change without changing the hash, or if a module that the service interrupt uses can be left off the list.
 
 ### 11.3. Flash Code
 
@@ -368,11 +368,11 @@ The threat is a faulty build and not an attacker. Any host on the USB cable can 
 
 - USB bytes are untrusted input. The recognizer compares them with fixed messages, stores at most six, and allocates nothing.
 - `vave-recovery-core` and the glue contain unsafe code for registers, retained RAM, and the calls through the table. `vave-recovery` contains none (OD-22 in Section 3 of `docs/design/architecture.md`).
-- The core and the glue write no flash and no register outside Section 12, apart from what `fm1` does on their behalf. They leave the clock and the voltages alone.
+- The core and the glue write no flash and no register outside Section 12, apart from what `fm1` does on their behalf. They leave the clock and the voltages alone. The clock switch is a file of its own, with its registers in `docs/design/clock-and-status.md`.
 - Faulty firmware can still overwrite the state of the core in RAM or stop the watchdog through P33. A build that hangs only after the count is cleared also never reaches the limit of 3 failed starts. It resets again and again, and the `7D` message works between the resets.
 - The core is written from register facts and copies no code. `fm1`, felucca-bsp, M-Bootloader, and fm1-emu have licences that OD-3 allows. evenkeel is under the AGPL and is studied only.
 
-The remaining risk is a hang before `main`, or a fault in the core itself. M-Bootloader covers it, with a person who switches the unit off and on with REC held. If a build erases the boot area, only the recovery dongle helps, so the check of Section 11.3 matters for every build.
+The remaining risk is a hang before `main`, or a fault in the core itself. M-Bootloader is expected to cover it, with a person who switches the unit off and on with REC held. This is inferred, and on the unit only a working V15 was tried (Section 4.6 of `docs/research/device-safety.md`). If a build erases the boot area, only the recovery dongle helps, so the check of Section 11.3 matters for every build.
 
 ## 15. Operational Considerations
 

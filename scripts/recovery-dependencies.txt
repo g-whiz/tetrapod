@@ -15,12 +15,15 @@ crates/vave-recovery-core/build.rs
 crates/vave-recovery-core/layout.ld
 crates/vave-recovery-core/block.ld
 crates/vave-firmware/src/main.rs
+crates/vave-firmware/src/clock.rs
 crates/vave-firmware/src/recovery.rs
 crates/vave-firmware/src/service.rs
+crates/vave-firmware/src/status.rs
 crates/vave-firmware/src/vector.rs
 crates/vave-firmware/src/stop.rs
 crates/vave-firmware/src/test_commands.rs
 crates/vave-recovery/src/lib.rs
+crates/vave-recovery/src/connection.rs
 crates/vave-recovery/src/interface.rs
 crates/vave-recovery/src/packet_queue.rs
 crates/vave-recovery/src/parameters.rs

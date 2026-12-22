@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOT'
+usage: check-clock-code FILE.elf ...
+
+Checks the function that switches and measures the clock, which runs from RAM
+while the clock of the flash changes. Exits 1 in these cases:
+
+  - A file does not hold the function exactly once, or not in RAM.
+  - The function calls or jumps to another one, or jumps to an address in a
+    register.
+  - Its two timing loops do not start at a multiple of 32 bytes, or do not
+    consist of 16 and 48 additions. Their time would then depend on more than
+    the additions that the firmware counts.
+EOT
+}
+
+case "${1:-}" in
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    "")
+        usage >&2
+        exit 2
+        ;;
+esac
+
+# shellcheck source=scripts/device-toolchain.bash
+source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
+use_toolchain
+
+# The RAM that the linker assigns to the firmware.
+ram_start="$((0x01c00000))"
+ram_end="$((0x01c7c000))"
+line_pattern='^ *([0-9a-f]+):'
+loop_pattern='if \(--r1 != 0\) goto (-?[0-9]+)'
+addition_pattern=$'\t''r0 = r0 \+ 1$'
+
+for file in "$@"; do
+    code="$("${toolchain}/llvm/bin/llvm-objdump" --disassemble-all "${file}" |
+        sed -n '/switch_and_measure[^+]*>:$/,/^$/p')"
+    count="$(grep --count 'switch_and_measure[^+]*>:$' <<<"${code}" || true)"
+    [[ "${count}" -eq 1 ]] || die "${file}: rejected, it holds the clock switch ${count} times"
+    if grep --quiet --word-regexp call <<<"${code}"; then
+        die "${file}: rejected, its clock switch calls another function"
+    fi
+    if grep --word-regexp goto <<<"${code}" | grep --quiet --invert-match '<[^>]*switch_and_measure[^>]*>'; then
+        die "${file}: rejected, its clock switch jumps out of its function"
+    fi
+    loops=()
+    additions=0
+    while IFS= read -r line; do
+        [[ "${line}" =~ ${line_pattern} ]] || {
+            additions=0
+            continue
+        }
+        address="$((16#${BASH_REMATCH[1]}))"
+        [[ "${address}" -ge "${ram_start}" && "${address}" -lt "${ram_end}" ]] ||
+            die "${file}: rejected, its clock switch is not in RAM"
+        if [[ "${line}" =~ ${addition_pattern} ]]; then
+            additions="$((additions + 1))"
+            continue
+        fi
+        if [[ "${line}" =~ ${loop_pattern} ]]; then
+            # The distance counts from the end of the branch, which has 4 bytes.
+            # An addition has 2.
+            distance="${BASH_REMATCH[1]}"
+            start="$((address + 4 + distance))"
+            [[ "$((start % 32))" -eq 0 ]] ||
+                die "${file}: rejected, a timing loop starts at $(printf '%#x' "${start}")"
+            [[ "$((-distance - 4))" -eq "$((2 * additions))" ]] ||
+                die "${file}: rejected, a timing loop does not consist of additions"
+            loops+=("${additions}")
+        fi
+        additions=0
+    done <<<"${code}"
+    [[ "${loops[*]}" == "16 48" ]] ||
+        die "${file}: rejected, its timing loops have ${loops[*]:-no} additions, expected 16 48"
+    printf '%s: the clock switch stays in RAM, and its timing loops are aligned\n' "${file}"
+done

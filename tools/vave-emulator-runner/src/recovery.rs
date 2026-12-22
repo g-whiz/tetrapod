@@ -1,5 +1,6 @@
 //! The scenarios in which the recovery core must bring the unit back, and the
-//! ones in which it must leave the firmware alone.
+//! ones in which it must leave the firmware alone. They run together with those
+//! of the clock and the status message.
 
 use core::{
     error::Error,
@@ -15,17 +16,21 @@ use std::{
 use fm1_soc::p33::P33;
 
 use crate::{
-    block::{Parameters, RELEASE_PARAMETERS, TEST_PARAMETERS, parameter_words, with_parameters},
+    block::{
+        CLOCK_TICKS, Parameters, RELEASE_PARAMETERS, TEST_PARAMETERS, clock_ticks, parameter_words,
+        with_parameters,
+    },
     bus::{EXPIRY_KEEPS_RUNNING, RetainedRam, SYSTEM_POWER_ON, SYSTEM_RESET, WATCHDOG_MODE, Words},
+    clock_and_status,
     unit::{Answer, Unit, WATCHDOG_RESET, record_words},
 };
 
-const POWER_ON: u8 = 0;
+pub(crate) const POWER_ON: u8 = 0;
 
-const NO_REASON: u32 = 0;
-const MESSAGE: u32 = 1;
-const FAILED_STARTS: u32 = 2;
-const KEEP_ALIVE: u32 = 3;
+pub(crate) const NO_REASON: u32 = 0;
+pub(crate) const MESSAGE: u32 = 1;
+pub(crate) const FAILED_STARTS: u32 = 2;
+pub(crate) const KEEP_ALIVE: u32 = 3;
 const REC: u32 = 4;
 const LOST_RECORD: u32 = 5;
 const NO_WATCHDOG: u32 = 6;
@@ -36,13 +41,13 @@ const RECORD_NOT_WRITTEN: u8 = 1;
 const STOP_MAIN_LOOP: u8 = 0x10;
 const HOLD_MAIN_LOOP: u8 = 0x11;
 const STOP_AUDIO_REPORTS: u8 = 0x12;
-const MASK_AND_STOP: u8 = 0x13;
+pub(crate) const MASK_AND_STOP: u8 = 0x13;
 const PANIC: u8 = 0x14;
 const FAIL_STARTS: u8 = 0x15;
 const START_WITHOUT_USB: u8 = 0x16;
 
 /// Limits that no scenario waits for.
-const PATIENT: Parameters = Parameters {
+pub(crate) const PATIENT: Parameters = Parameters {
     keep_alive_s: 0,
     clear_after_s: 1000,
     clear_needs_exchange: true,
@@ -53,14 +58,14 @@ const QUICK_TO_CLEAR: Parameters = Parameters {
     ..PATIENT
 };
 /// Waits for only one second for a keep-alive message.
-const QUICK_KEEP_ALIVE: Parameters = Parameters {
+pub(crate) const QUICK_KEEP_ALIVE: Parameters = Parameters {
     keep_alive_s: 1,
     ..PATIENT
 };
 
 /// The watchdog expires 8 s after the last feed, which is at most 250 ms before
 /// interrupts are masked.
-const AFTER_MASKING: RangeInclusive<u64> = 7_700..=8_100;
+pub(crate) const AFTER_MASKING: RangeInclusive<u64> = 7_700..=8_100;
 /// Feeding goes on for at most 2 s after a path stops.
 const AFTER_STOPPING: RangeInclusive<u64> = 9_700..=10_100;
 /// A path that never begins counts as stopped after 5 s.
@@ -69,30 +74,30 @@ const AFTER_STARTING_WITHOUT_A_PATH: RangeInclusive<u64> = 12_700..=13_100;
 /// which then expires after 8 s.
 const AFTER_BOTH_RESETS: RangeInclusive<u64> = 8_190..=8_250;
 /// The core disconnects from USB for 30 ms before it asks for the reset.
-const AT_ONCE: RangeInclusive<u64> = 30..=60;
+pub(crate) const AT_ONCE: RangeInclusive<u64> = 30..=60;
 
-struct Images<'a> {
-    release: &'a [u8],
+pub(crate) struct Images<'a> {
+    pub(crate) release: &'a [u8],
     test: &'a [u8],
 }
 
 impl Images<'_> {
-    fn release(&self, parameters: Parameters) -> Unit {
+    pub(crate) fn release(&self, parameters: Parameters) -> Unit {
         Unit::new(&with_parameters(self.release, parameters))
     }
 
-    fn test(&self, parameters: Parameters) -> Unit {
+    pub(crate) fn test(&self, parameters: Parameters) -> Unit {
         Unit::new(&with_parameters(self.test, parameters))
     }
 
-    fn connected(&self, parameters: Parameters) -> Result<Unit, String> {
+    pub(crate) fn connected(&self, parameters: Parameters) -> Result<Unit, String> {
         let mut unit = self.test(parameters);
         unit.connect()?;
         Ok(unit)
     }
 
     /// Returns a unit that has run for a while, so that every path has reported.
-    fn running(&self) -> Result<Unit, String> {
+    pub(crate) fn running(&self) -> Result<Unit, String> {
         let mut unit = self.connected(PATIENT)?;
         unit.expect_no_reset(1_000)?;
         Ok(unit)
@@ -107,7 +112,7 @@ const PERIOD_WRITE: (u16, u8) = (P33::WDT_CON, 0x4d);
 const ENABLE_WRITE: (u16, u8) = (P33::WDT_CON, 0x10);
 const STOP_WRITE: (u16, u8) = (P33::WDT_CON, 0);
 
-type Scenario = (&'static str, fn(&Images<'_>) -> Result<Unit, String>);
+pub(crate) type Scenario = (&'static str, fn(&Images<'_>) -> Result<Unit, String>);
 
 const SCENARIOS: &[Scenario] = &[
     ("cold start with zeroed RAM", |images| {
@@ -425,7 +430,7 @@ const LOOKALIKES: &[&[u8]] = &[
     &[0xf0, 0x00, 0x22, 0x24, 0x35, 0x7d, 0xf7],
 ];
 
-fn answer(cause: u8, count: u8, reason: u32) -> Answer {
+pub(crate) fn answer(cause: u8, count: u8, reason: u32) -> Answer {
     Answer {
         cause,
         system_cause: if cause == POWER_ON {
@@ -445,7 +450,7 @@ fn with_record(images: &Images<'_>, words: Words) -> Unit {
     unit
 }
 
-fn starts_normally(mut unit: Unit) -> Result<Unit, String> {
+pub(crate) fn starts_normally(mut unit: Unit) -> Result<Unit, String> {
     unit.expect_no_reset(2_000)?;
     unit.expect_record(1, NO_REASON)?;
     unit.connect()?;
@@ -533,6 +538,8 @@ pub enum RecoveryError {
     /// The builds do not hold the parameters of a release build and of a test
     /// build, so no scenario ran.
     Parameters,
+    /// The builds do not check for a clock of 320 MHz, so no scenario ran.
+    ClockTicks,
     /// Scenarios went wrong.
     Scenarios {
         /// The name of each such scenario, and what happened.
@@ -546,6 +553,7 @@ impl fmt::Display for RecoveryError {
             Self::Parameters => {
                 write!(f, "the images do not hold the parameters of their build")
             }
+            Self::ClockTicks => write!(f, "the images do not check for a clock of 320 MHz"),
             Self::Scenarios { failures } => {
                 write!(f, "{} recovery scenarios went wrong", failures.len())?;
                 for (name, reason) in failures {
@@ -575,22 +583,27 @@ fn run(
 /// # Errors
 ///
 /// Returns [`RecoveryError::Parameters`] when the images are not those of the
-/// two builds, and [`RecoveryError::Scenarios`] when a scenario went wrong.
+/// two builds, [`RecoveryError::ClockTicks`] when they check for another clock,
+/// and [`RecoveryError::Scenarios`] when a scenario went wrong.
 pub fn check_recovery(release: &[u8], test: &[u8]) -> Result<usize, RecoveryError> {
     if parameter_words(release) != Some(RELEASE_PARAMETERS.words())
         || parameter_words(test) != Some(TEST_PARAMETERS.words())
     {
         return Err(RecoveryError::Parameters);
     }
+    if clock_ticks(release) != Some(CLOCK_TICKS) || clock_ticks(test) != Some(CLOCK_TICKS) {
+        return Err(RecoveryError::ClockTicks);
+    }
     let images = Images { release, test };
+    let scenarios: Vec<Scenario> = [SCENARIOS, clock_and_status::SCENARIOS].concat();
     let next = AtomicUsize::new(0);
     let failures = Mutex::new(Vec::new());
     let workers = thread::available_parallelism().map_or(1, usize::from);
     thread::scope(|scope| {
-        for _ in 0..workers.min(SCENARIOS.len()) {
+        for _ in 0..workers.min(scenarios.len()) {
             scope.spawn(|| {
                 while let Some((name, scenario)) =
-                    SCENARIOS.get(next.fetch_add(1, Ordering::Relaxed))
+                    scenarios.get(next.fetch_add(1, Ordering::Relaxed))
                 {
                     if let Err(error) = run(&images, *scenario) {
                         failures
@@ -606,7 +619,7 @@ pub fn check_recovery(release: &[u8], test: &[u8]) -> Result<usize, RecoveryErro
         .into_inner()
         .unwrap_or_else(PoisonError::into_inner);
     if failures.is_empty() {
-        Ok(SCENARIOS.len())
+        Ok(scenarios.len())
     } else {
         Err(RecoveryError::Scenarios { failures })
     }

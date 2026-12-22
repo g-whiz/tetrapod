@@ -99,3 +99,38 @@ fn a_packet_carries_the_bytes_that_its_code_index_says() {
         }
     }
 }
+
+#[test]
+fn a_request_is_found_however_it_is_split_over_packets() {
+    let request = [0xf0, 0x7d, 0x56, 0x42, 0x03, 0xf7];
+    let splits: [&[[u8; 4]]; 4] = [
+        &[[0x04, 0xf0, 0x7d, 0x56], [0x07, 0x42, 0x03, 0xf7]],
+        &[
+            [0x04, 0xf0, 0x7d, 0x56],
+            [0x0f, 0xf8, 0, 0],
+            [0x07, 0x42, 0x03, 0xf7],
+        ],
+        &[
+            [0x0f, 0xf0, 0, 0],
+            [0x0f, 0x7d, 0, 0],
+            [0x0f, 0x56, 0, 0],
+            [0x0f, 0x42, 0, 0],
+            [0x0f, 0x03, 0, 0],
+            [0x0f, 0xf7, 0, 0],
+        ],
+        &[
+            [0x04, 0xf0, 0x7d, 0x56],
+            [0x0f, 0x42, 0, 0],
+            [0x06, 0x03, 0xf7, 0],
+        ],
+    ];
+    for packets in splits {
+        let mut reader = SysExReader::new();
+        let found: Vec<_> = packets
+            .iter()
+            .flat_map(sysex_bytes)
+            .filter_map(|&byte| reader.push(byte))
+            .collect();
+        assert_eq!(found, [request], "{packets:02x?}");
+    }
+}
