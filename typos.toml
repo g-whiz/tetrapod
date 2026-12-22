@@ -1,6 +1,8 @@
 [default.extend-words]
 # An audio filter term.
 formant = "formant"
+# The surname of an author cited in the benchmark design.
+Nam = "Nam"
 # Part of the name of the manufacturer and of the project.
 vave = "vave"
 
