@@ -101,7 +101,9 @@ On an FM-1, M-Flasher counts only `0xFF000..0x100000` as factory data (`src/boar
 
 M-Flasher writes in ascending order from `0x04000`. If power fails during the write, the stock bootloader may start half an application. When a sector does not read back as written, M-Flasher tells the user not to switch the unit off and to try again (`src/ops.rs`). A wrong chip key is only logged.
 
-`firmware` and `restore` save a backup first. The published Linux builds are for x86-64 and 64-bit ARM. They need glibc 2.35 or newer and the `sg` kernel module. No 32-bit ARM build was found.
+`firmware` and `restore` save a backup first. The published Linux builds are for x86-64 and 64-bit ARM. They need glibc 2.35 or newer and the `sg` kernel module. There is no published 32-bit ARM build (Section 4.4).
+
+M-Flasher aborts when its output closes. This project saw that on 2026-12-22 with `--help` and a pipe that ended early. From the code, the same can happen during a write, so a dropped SSH session can stop one (inferred).
 
 Two reports affect backups:
 
@@ -110,13 +112,23 @@ Two reports affect backups:
 
 ### 4.4. Routes From a 32-Bit Raspberry Pi 2
 
-None of these routes has been shown to work on a Raspberry Pi 2 (code, High for what each tool does):
+None of these routes has been tried with a unit from a Raspberry Pi 2 (code, High for what each tool does):
 
 | Route | What it does | Limits |
 | --- | --- | --- |
 | `fm1_install.py` ([BASE] and [BSP], `tools/`) | Python with mido and python-rtmidi, by the path of Section 4.1. No 64-bit code was seen. On Linux it uses the slower classic protocol. | Needs a running application that answers and a package with Felucca's loader. It writes `0xE0000..0xE5000` and makes no backup. fm1-rust can build such packages and answer the protocol. |
 | `fm1_rescue.py` ([BSP] `tools/`) | Python with pyusb, in download mode. It backs up first and never writes below `0x04000`. | Installs only stock V15 or V16, and only when the boot area matches one of them. It cannot flash other builds. |
-| M-Flasher built from source | No check of the architecture was found, and it has a libusb feature ([FLASHER] `Cargo.toml`) | The 32-bit build is unproven and needs the libraries of the graphical interface |
+| M-Flasher, patched build [FLASHER-32] | The commands of Section 4.3. It runs on the Raspberry Pi 2. | It has never talked to a unit |
+
+M-Flasher 0.13.0 does not build for 32-bit ARM, because one compile-time check of the size of a MIDI structure fails. Six of its bounds checks can also wrap at 32 bits on a corrupt flash table. The branch of [FLASHER-32] fixes both defects and adds tests for the bounds checks.
+
+This project tested the patched build of commit `428481d3a824b8051b6c93c6698f4c9a990d825b` on 2026-12-22. The binary built from it on the Raspberry Pi 2 has the SHA-256 `6bfc61f69d1dc4d622836dcd17269f372b5e1391af34a94ff04a427989e31c05`. All 130 tests that ran passed on the Raspberry Pi 2 and on x86-64. About 20 of them skip some or all of their checks because they need vendor files, and one test that opens a MIDI port was not run.
+
+This project also checked the Raspberry Pi 2 on 2026-12-22:
+
+- The kernel log shows four undervoltage events on that day so far, each lasting 3 to 7 s. One came around power-on. Two began within about 6 s of the unit being detected on USB. The fourth lasted 6 s and came more than 11 hours later, with the unit already connected, while a login session and a package installation started. Connecting the unit is therefore not the only trigger, and the load of the computer itself is a likely one (inferred).
+- `vcgencmd get_throttled` printed `0x50000`. Undervoltage and throttling had occurred since power-on and were not present at that time.
+- The kernel has the `sg` module.
 
 ## 5. Recovery
 
@@ -205,7 +217,7 @@ The severities are a judgement made from these sources. Flash wear, pin settings
 3. Do two full backups match, and is the data at `0xE8000..0xEA000` intact?
 4. Does a USB key reach download mode on this unit?
 5. Does a USB key work after a watchdog reset? The answer decides whether recovery without a person is possible.
-6. Can the Raspberry Pi 2 flash the unit by one of the routes in Section 4.4?
+6. Can the patched M-Flasher build back up and flash the unit from the Raspberry Pi 2 (Section 4.4)?
 7. Does the watchdog survive the reset into download mode? If it does, it could restart the unit during a flash.
 8. How do the chip's one-time memory and secure boot behave? No source describes them.
 
@@ -216,6 +228,7 @@ All pages were read on 2026-12-22. A date in an entry is the date of the source,
 - [BASE] fm1-base, main, <https://github.com/charlesvestal/fm1-base>.
 - [BSP] felucca-bsp, main at c72d40e, <https://github.com/hugelton/felucca-bsp>.
 - [FLASHER] M-Flasher 0.13.0, 2026-12-20, <https://github.com/jvitkauskas/m-flasher>.
+- [FLASHER-32] Fork of M-Flasher 0.13.0, branch `fix/32-bit-arm`, 2026-12-22, <https://github.com/g-whiz/m-flasher>.
 - [FLASHER-61] M-Flasher issue 61, 2026-11-16, <https://github.com/jvitkauskas/m-flasher/issues/61>.
 - [GM] fm1-gm, undated, <https://raw.githubusercontent.com/jartificer/fm1-gm/main/README.md>.
 - [H1] h1, main, <https://github.com/jakehandy/h1>.

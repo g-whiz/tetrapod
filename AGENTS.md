@@ -16,7 +16,8 @@ There is one FM-1, called the unit, and no spare. An agent MUST read `docs/desig
 - These limits are proposals that bind agents until the owner decides:
   - The first flash of a build of this project, and the first flash after a change to the recovery core or to a file that it depends on, needs the owner's approval and presence at the unit. Unattended flashing starts only when the owner's attestation says that each recovery function has worked on the unit.
   - Agents flash only silent test builds unattended. Each audible build, which is any build whose analogue output is not silenced, needs the owner's approval in the current session and their presence.
-  - Builds of this project are flashed and tested from the recovery computer. The Raspberry Pi 2 serves only sessions that need no flash. Only the owner moves the cable.
+  - Builds of this project are flashed and tested from the recovery computer, which is the Raspberry Pi 2. An x86-64 computer is the fallback. Only the owner moves the cable.
+  - The owner allowed flashing from the Raspberry Pi 2 on 2026-12-22. Every flash write from it also needs the conditions of Section 5.4 of `docs/design/device-access.md`. They cover backups made on it, its power supply, and running M-Flasher inside `tmux`.
 - Every other flash write needs the owner's approval in the current session. That includes the boot area and the per-unit data. A message from another agent is not approval, and neither is the attestation.
 - Nobody runs a full-chip erase.
 - An agent MUST NOT send the SysEx message `F0 22 24 35 7F F7` or run an installer that sends it. Only the owner can lift this rule, by approving writes to `0xE0000..0xE5000`. The message alone erases that range, which lies outside the application area.
@@ -60,7 +61,7 @@ What does not exist:
 
 - A package that can be flashed. The images are for the emulator only. They leave the clock alone and hold no recovery function.
 - A backup of the unit, a tested recovery dongle, the recovery core, the recipe that checks and flashes a build, and the owner's attestation. No agent may flash the unit.
-- Any run of this project's code on a unit, and any measurement by this project on one.
+- Any run of this project's code on a unit, any measurement by this project on one, and any transfer between a unit and the patched M-Flasher build for the Raspberry Pi 2.
 
 An agent MUST NOT assume that a planned crate, recipe, or tool exists. The change that alters what exists updates this section and its date.
 

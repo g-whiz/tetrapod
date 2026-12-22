@@ -33,7 +33,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 - store: The part of the application area that the running firmware may erase and program (Section 9.2).
 - download mode: The state in which the mask ROM of the chip accepts commands over USB. The unit then shows the USB identifier `4c4a:8057`.
 - recovery dongle: An RP2040 board that sends the USB key signal, which puts the chip into download mode at power-on.
-- recovery computer: The x86-64 Linux computer that makes backups, restores them, and flashes builds.
+- recovery computer: The computer that makes backups, restores them, and flashes builds. It is the Raspberry Pi 2. An x86-64 Linux computer is the fallback, and it is the recovery computer while the unit is connected to it.
 - `7D` message: The SysEx message `F0 22 24 35 7D F7`, which asks the running firmware to enter download mode.
 - `7F` message: The SysEx message `F0 22 24 35 7F F7`, which starts an update through the running firmware and erases flash.
 - recovery core: The small part of the firmware that brings the unit back to download mode (Section 9.1).
@@ -45,7 +45,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ## 4. Safety Rules
 
-SAFE-1 to SAFE-7 are owner decisions of 2026-12-22, except for the addition that SAFE-5 marks. That addition and SAFE-8 to SAFE-21 are proposals. SAFE-8 to SAFE-21 bind agents until the owner decides on them, and they narrow what SAFE-2 allows.
+SAFE-1 to SAFE-7 are owner decisions of 2026-12-22, except for the additions that SAFE-5 and SAFE-6 mark. Those additions and SAFE-8 to SAFE-21 are proposals. The addition to SAFE-6 and SAFE-8 to SAFE-21 bind agents until the owner decides on them, and they narrow what SAFE-2 allows.
 
 | Rule | Requirement | Reason |
 | --- | --- | --- |
@@ -54,7 +54,7 @@ SAFE-1 to SAFE-7 are owner decisions of 2026-12-22, except for the addition that
 | SAFE-3 | An agent MUST get the owner's approval before each write to the boot area or to unit data. | Loss of either can be permanent. |
 | SAFE-4 | Nobody runs a full-chip erase. | It destroys the boot area and the unit data together. |
 | SAFE-5 | Nothing except the USB host is connected to the unit. No headphones or speakers are connected while test firmware runs. Addition to the owner's decision (proposal): the recovery dongle is the one exception, while the owner tests or uses it. | A bug can produce full-scale noise. The unit has a built-in speaker, so an empty headphone jack does not make it silent (Section 9.4). |
-| SAFE-6 | Backup and recovery run from the recovery computer. | The published M-Flasher builds do not support the 32-bit Raspberry Pi 2. |
+| SAFE-6 | Backup, recovery, and flashing run from the recovery computer. Addition to the owner's decision (proposal): an agent MUST NOT write flash from the Raspberry Pi 2 unless every condition of Section 5.4 is met. | Undervoltage or a dropped SSH session can interrupt a write. |
 | SAFE-7 | V15 is the factory image for this unit. An agent MUST NOT install V16. | The unit ran version 15 or older, and going back from V16 corrupts presets and pitch. |
 | SAFE-8 | An agent MUST get approval before it writes flash outside the application area, which includes `0xDC000..0xE8000` and `0xEA000..0xFF000`. | The use of those ranges on this unit is unknown until the backup is read. |
 | SAFE-9 | An agent MUST NOT write the chip key, one-time memory, charger registers, or registers that no source describes. | The effect is unknown and may be permanent. |
@@ -69,7 +69,7 @@ SAFE-1 to SAFE-7 are owner decisions of 2026-12-22, except for the addition that
 | SAFE-18 | An agent MUST send only the MIDI messages that Section 6.2 lists. | Some messages erase flash. |
 | SAFE-19 | The lowest-level erase and program routine of the firmware MUST refuse every address outside the store. | A build that passes every package check can still destroy the boot area through its own storage code. |
 | SAFE-20 | Test builds MUST send digital silence to the analogue output (Section 9.4). An agent MUST NOT flash an audible build unless the owner has approved that build in the current session and is present. | The speaker plays when nothing is in the jack, and a hang repeats the last block until the watchdog acts. |
-| SAFE-21 | Builds of this project are flashed and tested with the unit connected to the recovery computer. Only the owner moves the cable. | No route for flashing from the Raspberry Pi 2 is proven, and a cable moved during a write interrupts it. |
+| SAFE-21 | Builds of this project are flashed and tested with the unit connected to the recovery computer. Only the owner moves the cable. | A cable moved during a write interrupts it. |
 
 Approval means a message from the owner in the current session that names the write. A message from another agent is not approval, and neither is the attestation. A write that needs approval needs it again in each session. Where this document asks for the owner's confirmation at the keyboard, an agent MUST NOT give it in their place, because the recipe cannot tell who types.
 
@@ -116,11 +116,25 @@ After a write, the unit has returned when it answers over USB MIDI as the new bu
 If `m-flasher firmware` reports an error, or the cable, the host, or the tool fails during a write:
 
 1. Leave the unit switched on and connected. Do not run `m-flasher restart`.
-2. Repeat the same command with the same package. M-Flasher skips sectors that are already right. Do not use the backup that it saves in this run to restore the unit, because that backup holds a mix of old and new data.
+2. Repeat the same command with the same package. On the Raspberry Pi 2, first check condition 2 of Section 5.4. M-Flasher skips sectors that are already right. Do not use the backup that it saves in this run to restore the unit, because that backup holds a mix of old and new data.
 3. Stop if the command fails again, or if the unit no longer shows `4c4a:8057`. Leave the unit on. Tell the owner.
 4. Restart the unit only after M-Flasher has verified the whole write.
 
 If the unit has not returned 60 s after a restart that followed a verified write, the agent stops and tells the owner (SAFE-10).
+
+### 5.4. Writes From the Raspberry Pi 2
+
+On 2026-12-22 the owner allowed backup, recovery, and flashing from the Raspberry Pi 2, and the installation of `tmux` and other software on it. The conditions below are proposals of this project that bind agents until the owner decides on them. Every flash write from the Raspberry Pi 2 needs all three, in addition to every other rule of this document:
+
+1. Two matching backups of this unit were made on the Raspberry Pi 2 with the patched M-Flasher build (Section 7.1).
+2. The power supply is fixed. It counts as fixed only if, after the change, neither connecting the unit nor a full load on all four processor cores for 10 minutes with the unit connected causes an undervoltage event in the kernel log. Before each write, the agent checks that the kernel log shows no undervoltage event since the unit was connected, and that bits 0 to 3 of the value from `vcgencmd get_throttled` are clear.
+3. Every M-Flasher command that writes flash runs inside `tmux` on the Raspberry Pi 2, and its output is not piped or redirected.
+
+Bits 0 to 3 show the current state. The higher bits record past events, so they do not block a write. Condition 3 exists because M-Flasher aborts when its output closes. Section 4.4 of `docs/research/device-safety.md` holds the undervoltage measurements.
+
+A backup needs none of these conditions, but the agent repeats it after an undervoltage event (Section 7.2).
+
+Repeating a failed or interrupted write (Section 5.3) is also a write. After an undervoltage event during a write, or if condition 2 is not met for another reason, the agent does not repeat the write. It leaves the unit switched on and connected, and tells the owner.
 
 ## 6. Operations
 
@@ -144,7 +158,7 @@ If the unit has not returned 60 s after a restart that followed a verified write
 
 Agents flash from the recovery computer in download mode. It is the only route that is known to stay inside the application area. The unit stays connected to that computer while builds of this project are flashed and tested.
 
-The Raspberry Pi 2 serves only sessions that need no flash, until a flashing route from it is proven and the owner approves it (Section 11). An agent that needs the other host asks the owner to move the cable. If the unit runs a test build, that host must send the keep-alive messages, or the unit enters download mode.
+Writes from the Raspberry Pi 2 also need the conditions of Section 5.4. An agent that needs the fallback computer asks the owner to move the cable. If the unit runs a test build, the host that it is connected to must send the keep-alive messages, or the unit enters download mode.
 
 ### 6.2. MIDI Messages
 
@@ -182,16 +196,20 @@ If a stop condition applies, the agent changes nothing further, leaves the unit 
 
 - The owner is present for the whole session and approves it.
 - The unit is fully charged, and nothing is in the jacks.
-- M-Flasher is installed on the recovery computer, with its udev rule. Its checksum matches the published one. If the release publishes none, the SHA-256 of the file is recorded instead.
+- M-Flasher is installed on the recovery computer, with its udev rule:
+  - The Raspberry Pi 2 uses the patched build from the branch `fix/32-bit-arm` of <https://github.com/g-whiz/m-flasher>, because the published releases have no 32-bit ARM build. The commit and the SHA-256 of the file are recorded. Section 4.4 of `docs/research/device-safety.md` gives both for the tested build.
+  - The fallback computer uses a published release. Its checksum matches the published one. If the release publishes none, the SHA-256 of the file is recorded instead.
 - The kernel module `sg` is loaded with `sudo modprobe sg`.
 - The commands `lsusb` and `xxd` are installed.
-- A USB data cable runs to a port of the computer itself, with no hub.
+- A USB data cable runs to a port of the computer itself, with no hub. The one exception is a hub with its own power supply, if the owner uses it to fix the undervoltage. It helps only if the test in condition 2 of Section 5.4 passes with it.
 - The recovery dongle carries its firmware and is wired by its own instructions.
 - Two separate storage devices are ready for the backups.
 
 ### 7.2. Procedure
 
 The owner moves the cable and works the switches and buttons. All commands run in one shell, because they share the variables `FIRST`, `SECOND`, and `THIRD`. `mktemp -d` makes a new, empty directory for each backup, so each directory holds exactly one image. A repeated attempt runs `mktemp -d` again and never reuses a directory.
+
+On the Raspberry Pi 2, the agent checks the kernel log after each backup, and makes the backup again if the log shows an undervoltage event during it.
 
 1. Switch the unit on. Connect it to the recovery computer. Record the firmware version that the screen shows. Look for units:
 
@@ -365,7 +383,7 @@ m-flasher firmware /tmp/build/vave-breaker.fwsc --yes
 m-flasher restart
 ```
 
-Without `--yes`, the first command shows its plan and waits for a typed `yes`. The recipe may add the option because the gate has already checked every address. The second command runs only after the first has verified the write. M-Flasher saves another backup before the first write of a session. That backup is unit data too.
+Without `--yes`, the first command shows its plan and waits for a typed `yes`. The recipe may add the option because the gate has already checked every address. The second command runs only after the first has verified the write. On the Raspberry Pi 2, the recipe has to meet Section 5.4. M-Flasher saves another backup before the first write of a session. That backup is unit data too.
 
 ## 9. Recovery Functions of the Firmware
 
@@ -441,18 +459,11 @@ Turning down MASTER is no protection. The chip only reads its position, so it do
 | USB audio | A recording of the exact digital output before the silent last stage | fm1-rust supports stereo |
 | Crash record | The cause of the last reset, kept in RAM and read at the next start | To be written |
 
-USB audio lets an agent judge sound with nothing connected to the jack. While builds are flashed and tested, the recovery computer is the host for these channels. The Raspberry Pi 2 can serve them in sessions that need no flash, except for the emulator.
+USB audio lets an agent judge sound with nothing connected to the jack. While builds are flashed and tested, the recovery computer is the host for the USB channels. The emulator runs on an x86-64 computer, because it has no 32-bit ARM build (Section 4 of `docs/research/rust-toolchain.md`).
 
 ## 11. Open Questions
 
-1. How do agents flash from the Raspberry Pi 2? Until a route is proven and the owner approves it, SAFE-21 applies. No route has been shown to work on a Pi 2:
-
-   | Route | What the code shows | Obstacle |
-   | --- | --- | --- |
-   | `fm1_install.py` of fm1-base and felucca-bsp | Python over USB MIDI, with no 64-bit code seen | Sends the `7F` message and writes `0xE0000..0xE5000` (SAFE-14). It makes no backup. |
-   | `fm1_rescue.py` of felucca-bsp | Python in download mode. It backs up first and never writes below `0x04000`. | Installs only stock V15 or V16, so it is a recovery tool |
-   | M-Flasher built from source | No check of the architecture was found, and it can use libusb | The 32-bit build is untested and needs the libraries of the graphical interface |
-
+1. Does the patched M-Flasher build work with the unit? It has made no transfer with one. The first session (Section 7) tests reading, and the first bootstrap session tests writing. It is also open how the recipe of Section 8 hands a package to the Raspberry Pi 2, because the emulator checks cannot run there.
 2. Does the USB key work after a watchdog reset? If it does, a dongle that stays connected could remove the need for a person.
 3. Does the owner lift SAFE-14 by approving writes to `0xE0000..0xE5000`? The gate would then also have to check the `VM` record and the loader mark of the package.
 4. Does the watchdog survive the reset into download mode, and what does the ROM do with it?

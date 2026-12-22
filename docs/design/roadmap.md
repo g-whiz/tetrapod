@@ -41,7 +41,7 @@ The recovery core, the flash allow-list, and the build gate are built after M2 a
 
 M4 starts with a bootstrap session in the owner's presence, because its first image is the first build of this project on the unit. That session triggers each recovery function on the unit (Section 5.2 of `docs/design/device-access.md`). Agents flash test builds without the owner only after it has succeeded and the owner has recorded the result in the attestation (Section 8.2 of the same document). A later change to the recovery core, or to a file that it depends on, needs another bootstrap session in any milestone.
 
-From M4 on, the unit is connected to the recovery computer while builds are flashed and tested. Every audible build needs the owner's approval and presence (SAFE-20 in Section 4 of `docs/design/device-access.md`).
+From M4 on, the unit is connected to the recovery computer, which is the Raspberry Pi 2, while builds are flashed and tested. Section 5.4 of `docs/design/device-access.md` states the conditions for writes from it. Every audible build needs the owner's approval and presence (SAFE-20 in Section 4 of `docs/design/device-access.md`).
 
 ## 4. Benchmark Questions
 
@@ -105,7 +105,7 @@ The owner suggested effects for a performance mode on 2026-12-22. They are a pos
 ## 8. Open Questions
 
 1. When will an RP2040 board be available? M3 waits for it.
-2. Can the Raspberry Pi 2 replace the recovery computer for daily flashing (Section 11 of `docs/design/device-access.md`)?
+2. Does flashing from the Raspberry Pi 2 work with the unit (question 1 in Section 11 of `docs/design/device-access.md`)? If it does not, the x86-64 fallback computer takes over.
 3. What does the owner want next after the note effects?
 4. Does glide belong to M6 or to a later milestone?
 
