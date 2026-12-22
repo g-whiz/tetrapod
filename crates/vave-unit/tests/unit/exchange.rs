@@ -1,0 +1,246 @@
+use core::time::Duration;
+
+use vave_unit::Outcome;
+
+use crate::fake::{Fake, START_TIME, STATUS, STATUS_REQUEST, STATUS_TEXT, World};
+
+const DOWNLOAD_MODE: [u8; 6] = [0xf0, 0x22, 0x24, 0x35, 0x7d, 0xf7];
+
+fn with_battery(count: u8) -> [u8; 16] {
+    let mut answer = STATUS;
+    answer[9] = 0;
+    answer[10] = count;
+    answer
+}
+
+/// Creates a unit that sends these pieces 10 ms apart after a status request.
+fn answering(pieces: Vec<Vec<u8>>) -> Fake {
+    Fake::new("vave-breaker", move |world: &mut World, _| {
+        for (delay, piece) in (1..).zip(&pieces) {
+            world.answer_after(delay * 10, piece);
+        }
+    })
+}
+
+fn assert_answered(fake: &Fake) {
+    let (result, output) = fake.run(&["status"]);
+    assert_eq!(result.expect("the unit answers"), Outcome::Done);
+    let lines = output.split_once('\n').expect("the time comes first").1;
+    assert_eq!(lines, STATUS_TEXT);
+}
+
+#[test]
+fn status_prints_and_stores_the_answer_with_the_time_of_the_answer() {
+    let fake = Fake::healthy();
+    let (result, output) = fake.run(&["status"]);
+    assert_eq!(result.expect("the unit answers").exit_code(), 0);
+    assert_eq!(output, format!("time = {START_TIME}\n{STATUS_TEXT}"));
+    assert_eq!(fake.world().stored, [output]);
+    assert_eq!(fake.sent(), [STATUS_REQUEST]);
+}
+
+#[test]
+fn unknown_values_of_the_status_are_named_unknown() {
+    let mut answer = STATUS;
+    answer[6] = 2;
+    answer[9..12].copy_from_slice(&[0x7f, 0x7f, 0]);
+    let (result, output) = answering(vec![answer.to_vec()]).run(&["status"]);
+    result.expect("the unit answers");
+    for line in [
+        "clock = found-switched",
+        "battery = unknown",
+        "external_power = unknown",
+        "charger_enabled = unknown",
+        "charge_full = unknown",
+    ] {
+        assert!(output.lines().any(|found| found == line), "{line}");
+    }
+}
+
+#[test]
+fn an_answer_may_come_in_pieces_with_realtime_bytes_between() {
+    let pieces = STATUS
+        .iter()
+        .flat_map(|&byte| [vec![byte], vec![0xf8, 0xfe]]);
+    assert_answered(&answering(pieces.collect()));
+}
+
+#[test]
+fn other_messages_before_the_answer_are_ignored() {
+    let mut oversized = vec![0xf0, 0x7d, 0x56, 0x42, 0x04, 1];
+    oversized.resize(100_000, 1);
+    oversized.push(0xf7);
+    let mut answer_to_another_request = STATUS;
+    answer_to_another_request[4] = 0x02;
+    let mut other_manufacturer = STATUS;
+    other_manufacturer[1] = 0x22;
+    assert_answered(&answering(vec![
+        vec![0x90, 60, 100],
+        vec![0xf0, 0xf7, 0xf7],
+        STATUS_REQUEST.to_vec(),
+        oversized,
+        answer_to_another_request.to_vec(),
+        other_manufacturer.to_vec(),
+        STATUS[..9].to_vec(),
+        vec![0x90, 60, 100],
+        STATUS[9..].to_vec(),
+        STATUS[..5].to_vec(),
+        STATUS.to_vec(),
+    ]));
+}
+
+#[test]
+fn old_answers_that_wait_in_the_input_are_dropped() {
+    let fake = Fake::healthy();
+    fake.world().answer_after(0, &with_battery(1));
+    fake.world().answer_after(150, &with_battery(2));
+    assert_answered(&fake);
+}
+
+#[test]
+fn a_steady_midi_clock_does_not_hide_the_answer() {
+    let fake = Fake::healthy();
+    for time in (0..5000).step_by(20) {
+        fake.world().answer_after(time, &[0xf8]);
+    }
+    assert_answered(&fake);
+}
+
+#[test]
+fn an_answer_with_impossible_content_is_damaged() {
+    let changes: [(usize, u8); 6] = [(5, 2), (6, 0), (6, 3), (9, 8), (11, 0x01), (11, 0x48)];
+    for (index, value) in changes {
+        let mut answer = STATUS;
+        answer[index] = value;
+        let fake = answering(vec![answer.to_vec()]);
+        assert_eq!(fake.fail(&["status"]), 6, "byte {index} is {value}");
+        assert_eq!(fake.world().stored, [""; 0]);
+    }
+    let mut short = STATUS.to_vec();
+    short.remove(7);
+    assert_eq!(answering(vec![short]).fail(&["status"]), 6);
+}
+
+#[test]
+fn a_whole_answer_after_a_damaged_one_counts() {
+    let mut damaged = STATUS;
+    damaged[5] = 9;
+    assert_answered(&answering(vec![damaged.to_vec(), STATUS.to_vec()]));
+}
+
+#[test]
+fn no_answer_ends_the_command_after_two_seconds() {
+    let fake = Fake::new("vave-breaker", |_, _| {});
+    assert_eq!(fake.fail(&["status"]), 5);
+    let sent = fake.world().sent[0].0;
+    let waited = vave_unit::Computer::elapsed(&fake).saturating_sub(sent);
+    assert!(waited >= Duration::from_secs(2) && waited < Duration::from_millis(2100));
+}
+
+#[test]
+fn a_unit_that_leaves_during_the_exchange_is_reported() {
+    let fake = Fake::new("vave-breaker", |world, _| {
+        world.answer_after(10, &STATUS[..8]);
+        world.after(20, |world| world.names.clear());
+    });
+    assert_eq!(fake.fail(&["status"]), 7);
+}
+
+#[test]
+fn every_command_needs_exactly_one_unit() {
+    let commands: [&[&str]; 4] = [
+        &["status"],
+        &["keep-alive"],
+        &["test", "panic"],
+        &["download-mode"],
+    ];
+    for command in commands {
+        let fake = Fake::healthy();
+        fake.world().names = vec!["Some Keyboard"];
+        assert_eq!(fake.fail(command), 3, "{command:?}");
+        fake.world().names = vec!["vave-breaker", "Some Keyboard", "M-VAVE FM-1"];
+        assert_eq!(fake.fail(command), 4, "{command:?}");
+        assert_eq!(fake.sent(), [[]; 0]);
+    }
+}
+
+#[test]
+fn another_device_does_not_hide_the_unit() {
+    let fake = Fake::healthy();
+    fake.world().names = vec!["Some Keyboard", "vave-breaker", "vave-breaker 2"];
+    assert_answered(&fake);
+}
+
+#[test]
+fn other_firmware_gets_only_the_message_for_download_mode() {
+    let fake = Fake::new("FM-1", |_, _| {});
+    for command in [&["status"][..], &["keep-alive"], &["test", "panic"]] {
+        assert_eq!(fake.fail(command), 8, "{command:?}");
+    }
+    assert_eq!(fake.sent(), [[]; 0]);
+    let (result, output) = fake.run(&["download-mode"]);
+    result.expect("the message is sent");
+    assert_eq!(output, "sent = download-mode\n");
+    assert_eq!(fake.sent(), [DOWNLOAD_MODE]);
+}
+
+#[test]
+fn a_device_in_use_is_tried_again_for_a_while() {
+    let fake = Fake::healthy();
+    fake.world().busy = true;
+    fake.world().after(3000, |world| world.busy = false);
+    assert_answered(&fake);
+
+    fake.world().busy = true;
+    assert_eq!(fake.fail(&["status"]), 9);
+}
+
+#[test]
+fn a_message_goes_out_whole_when_the_device_takes_it_in_pieces() {
+    let fake = Fake::healthy();
+    fake.world().write_limit = Some(4);
+    assert_answered(&fake);
+    assert_eq!(fake.sent(), [STATUS_REQUEST]);
+
+    fake.world().write_limit = Some(0);
+    assert_eq!(fake.fail(&["status"]), 1);
+}
+
+#[test]
+fn a_status_that_cannot_be_stored_is_still_printed() {
+    let fake = Fake::healthy();
+    fake.world().storage_fails = true;
+    let (result, output) = fake.run(&["status"]);
+    assert_eq!(result.expect_err("the store is full").exit_code(), 1);
+    assert!(output.ends_with(STATUS_TEXT));
+}
+
+#[test]
+fn each_test_command_follows_an_answered_status_request() {
+    let commands = [
+        ("stop-main-loop", 0x10),
+        ("hold-main-loop", 0x11),
+        ("stop-audio", 0x12),
+        ("stop-masked", 0x13),
+        ("panic", 0x14),
+        ("fail-starts-stopped", 0x15),
+        ("fail-starts-without-usb", 0x16),
+    ];
+    for (name, number) in commands {
+        let fake = Fake::healthy();
+        let (result, output) = fake.run(&["test", name]);
+        result.expect("the command is sent");
+        assert_eq!(output, format!("sent = {name}\n"));
+        assert_eq!(
+            fake.sent(),
+            [STATUS_REQUEST, [0xf0, 0x7d, 0x56, 0x42, number, 0xf7]]
+        );
+    }
+}
+
+#[test]
+fn a_test_command_is_not_sent_without_an_answer() {
+    let fake = Fake::new("vave-breaker", |_, _| {});
+    assert_eq!(fake.fail(&["test", "panic"]), 5);
+    assert_eq!(fake.sent(), [STATUS_REQUEST]);
+}
