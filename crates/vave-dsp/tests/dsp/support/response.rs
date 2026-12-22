@@ -35,6 +35,8 @@ impl Response {
             .iter()
             .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
         assert!(end < 1e-6, "the answer is still {end} at its end");
+        let quiet = answer.iter().rev().take_while(|sample| sample.abs() < 1e-9);
+        answer.truncate(answer.len() - quiet.count());
         Self(answer)
     }
 

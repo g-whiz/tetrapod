@@ -9,7 +9,8 @@
 //!
 //! The other items describe the log of the emulator, through which an image
 //! reports: the register that it writes to, the line that announces the test
-//! tone, and the words around the results.
+//! tone, and the words around the results. The module [`record`] holds the messages
+//! that carry the results of a benchmark over USB.
 //!
 //! The crate is portable. It builds on `vave-dsp`, uses only `core`, and holds
 //! no unsafe code. The default build of the firmware does not depend on it.
