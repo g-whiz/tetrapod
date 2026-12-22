@@ -1,0 +1,1 @@
+# Crates that access hardware, whose source may hold short line comments that explain why.

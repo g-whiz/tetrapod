@@ -1,0 +1,7 @@
+crates/demo-dsp/crates/demo-hal/lib.rs:1: comment other than API documentation or a safety comment
+crates/demo-dsp/src/lib.rs:1: comment other than API documentation or a safety comment
+crates/demo-hal-extra/src/lib.rs:1: comment other than API documentation or a safety comment
+crates/demo-hal/src/lib.rs:5: comment with four or more slashes, which is not API documentation
+crates/demo-hal/src/lib.rs:6: block comment, which is neither API documentation nor a safety comment
+crates/demo-hal/src/lib.rs:7: safety comment that does not start with '// SAFETY:'
+crates/demo-hal/src/lib.rs:8: comment contains TODO

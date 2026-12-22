@@ -1,0 +1,7 @@
+[default.extend-words]
+# Part of the name of the manufacturer and of the project.
+vave = "vave"
+
+[default.extend-identifiers]
+# A fragment of the shell name pattern in the shebang checks.
+ba = "ba"

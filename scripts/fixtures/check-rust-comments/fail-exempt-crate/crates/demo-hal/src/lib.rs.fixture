@@ -1,0 +1,8 @@
+//! Crate documentation.
+
+// The clock needs two cycles to settle before the first write.
+pub fn start() {} // The order of the writes matters.
+//// A comment with four slashes.
+/* A block comment. */
+//SAFETY: a safety comment in a loose form.
+// <<TODO>> appears on this line.

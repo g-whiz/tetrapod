@@ -1,0 +1,14 @@
+# Cargo and rustfmt
+target
+**/*.rs.bk
+
+# Editors
+.idea/
+
+# Agent sessions
+.worktrees/
+.code-review/
+.claude/settings.local.json
+
+# Third-party material that the repository has no right to redistribute
+references/

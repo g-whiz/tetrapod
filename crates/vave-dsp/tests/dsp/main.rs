@@ -1,0 +1,4 @@
+//! Integration tests of `vave-dsp` through its public interface.
+
+#[cfg(test)]
+mod ramp;

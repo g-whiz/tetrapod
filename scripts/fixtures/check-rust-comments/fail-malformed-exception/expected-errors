@@ -1,0 +1,1 @@
+check-rust-comments: scripts/rust-comment-exceptions.txt:2: not a crate directory of the form crates/<name>: crates

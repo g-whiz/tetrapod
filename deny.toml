@@ -1,0 +1,23 @@
+[graph]
+all-features = true
+
+[advisories]
+unused-ignored-advisory = "deny"
+
+[licenses]
+allow = ["GPL-3.0-or-later"]
+confidence-threshold = 0.8
+include-dev = true
+unused-allowed-license = "deny"
+
+[bans]
+multiple-versions = "deny"
+multiple-versions-include-dev = true
+wildcards = "deny"
+allow-wildcard-paths = false
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

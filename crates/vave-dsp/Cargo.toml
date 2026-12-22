@@ -1,0 +1,13 @@
+[package]
+name = "vave-dsp"
+description = "Signal processing for the vave-breaker firmware, portable between the device and the host."
+publish = false
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
