@@ -6,8 +6,9 @@ usage() {
 usage: toolchain-install
 
 Installs the pinned device toolchain into .toolchain/ in the main checkout,
-where every worktree finds it: the Rust and LLVM forks, Cargo, and the crates
-and git repositories that the device images and the emulator need. Checks each
+where every worktree finds it: the Rust and LLVM forks, Cargo, the crates and git
+repositories that the device images and the emulator need, and the packager of
+the board support crate, which it builds without its USB commands. Checks each
 archive against its pinned SHA-256 every time it unpacks one, also when the
 archive was already there. Changes nothing outside .toolchain/. The device
 recipes accept the toolchain only after every step has succeeded. A second run
@@ -83,7 +84,7 @@ if [[ ! -d "${toolchain}" ]]; then
     say "installed ${toolchain}"
 fi
 
-if [[ -e "${ready}" ]]; then
+if [[ -e "${ready}" && -d "${packager}" ]]; then
     say "the toolchain and its crates are ready"
     exit 0
 fi
@@ -94,4 +95,17 @@ for manifest in "${root}/Cargo.toml" "${runner}/Cargo.toml" "${toolchain}/rust/l
     "${toolchain}/cargo/bin/cargo" fetch --quiet --locked --manifest-path "${manifest}"
 done
 touch -- "${ready}"
+
+if [[ ! -d "${packager}" ]]; then
+    work="${toolchains}/incomplete-packager"
+    rm -rf -- "${toolchains:?}/incomplete-packager"
+    # Cargo reads configuration files from the current directory and all above it.
+    (cd / && "${toolchain}/cargo/bin/cargo" install --quiet --locked --no-default-features \
+        --git "${packager_source%%\?*}" --rev "${packager_revision}" \
+        --root "${work}/root" --target-dir "${work}/target" fm1-cli)
+    "${work}/root/bin/fm1" --version >/dev/null || die "the packager does not run on this computer"
+    mv --no-target-directory -- "${work}/root" "${packager}"
+    rm -rf -- "${toolchains:?}/incomplete-packager"
+    say "installed ${packager}"
+fi
 say "the toolchain and its crates are ready"

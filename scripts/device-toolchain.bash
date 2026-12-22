@@ -27,9 +27,20 @@ cargo_home="${toolchains}/cargo"
 crates="$(cat "${root}/Cargo.lock" "${runner}/Cargo.lock" | sha256sum)"
 ready="${cargo_home}/ready-${key:0:16}-${crates:0:16}"
 
+# The packager comes from the repository and the revision that Cargo.lock pins
+# for the board support crate.
+packager_source="$(sed -n '/^name = "fm1"$/,/^$/s/^source = "git+\(.*\)"$/\1/p' "${root}/Cargo.lock")"
+packager_revision="${packager_source##*#}"
+packager="${toolchain}/packager-${packager_revision:0:16}"
+
 # Only toolchain-install may download, so everything else runs Cargo offline.
 use_toolchain() {
     [[ -d "${toolchain}" && -e "${ready}" ]] \
         || die "the device toolchain, or a crate that Cargo.lock names, is not installed, run: just toolchain-install"
     export CARGO_HOME="${cargo_home}" CARGO_NET_OFFLINE=true
+}
+
+use_packager() {
+    use_toolchain
+    [[ -d "${packager}" ]] || die "the packager is not installed, run: just toolchain-install"
 }
