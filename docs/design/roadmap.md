@@ -54,6 +54,9 @@ From M4 on, the unit is connected to the recovery computer, which is the Raspber
 5. What does a 1,024-point FFT cost from Rust, with the wait included?
 6. How large is the image?
 7. Do 64-bit multiplies beside 16-bit and 32-bit loads fail on this unit at 320 MHz, and what does the workaround in Section 9 of `docs/design/device-toolchain.md` cost?
+8. What do a modulator, a connection, and a target or lane cost per control tick (proposal)? `docs/design/modulation.md` assumes 100, 20, and 60 cycles.
+
+`docs/design/benchmark.md` proposes how each question is measured, and which result leads to which decision. The first bootstrap session does not wait for the benchmark, which needs a second one (proposal).
 
 If the answers show that the plan does not fit, sound design depth comes first (OD-5 in Section 3 of `docs/design/architecture.md`). The first things to cut are then voices, then tracks above 4.
 
@@ -83,7 +86,7 @@ The owner decided on 2026-12-22 that the note effects come first after the first
 | Filters | Acid or dirty, then comb, formant, and phaser (owner's order) |
 | Synthesizer engines | FM, then wavetable (owner's order) |
 | Glide | For the synthesizer, with a configurable curve (OD-27), unless the owner puts it into M6 |
-| Master chain | EQ, compressor, and limiter in full. A safety limiter exists from M4 on. |
+| Master chain | EQ, compressor, and limiter in full. A safety limiter comes before the first audible build, and M4 needs no audible build (proposal). |
 | Modulation | More modulator types, and more slots if they fit |
 | Sidechain | For the compressor and the gate |
 | USB audio | 4 stereo tracks beside the master |

@@ -98,6 +98,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | `docs/avoiding-claudelish.md` | Prose habits to avoid |
 | `docs/rust-coding-standards.md` | Rust code |
 | `docs/design/architecture.md` | Features, crates, data flow, and budgets |
+| `docs/design/benchmark.md` | The DSP kernels of M4, the benchmark image, and the decision rules |
 | `docs/design/clock-and-status.md` | The switch to 320 MHz, the status message, and their emulator tests |
 | `docs/design/device-access.md` | What may be done to the unit, and how |
 | `docs/design/device-toolchain.md` | Toolchain pins, emulator checks, and their acceptance limits |
