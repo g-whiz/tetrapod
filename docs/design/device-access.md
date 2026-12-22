@@ -518,9 +518,9 @@ Turning down MASTER is no protection. The chip only reads its position, so it do
 | --- | --- | --- |
 | Emulator | Screen images, audio files, MIDI replies, faults | Available upstream |
 | USB MIDI log | Text log, load figures, missed blocks, battery count | fm1-rust supports logging over it |
-| USB MIDI control | Key, button, and encoder events for scripted tests, and the keep-alive | The firmware answers the keep-alive. The host side and the events are to be written |
-| Clock record in RAM | Why the clock switch refused to start the build, or the measured ticks of a normal start (Section 3.6 of `docs/design/clock-and-status.md`) | The firmware writes it. The program and the tool that read it are to be written |
-| Status message over USB | The measured clock, the battery count, the raw supply flags, and the uptime (OD-35, Section 4 of `docs/design/clock-and-status.md`) | The firmware answers the request. The host side is to be written |
+| USB MIDI control | Key, button, and encoder events for scripted tests, and the keep-alive | The firmware answers the keep-alive, and `vave-unit keep-alive` sends it. The events are to be written |
+| Clock record in RAM | Why the clock switch refused to start the build, or the measured ticks of a normal start (Section 3.6 of `docs/design/clock-and-status.md`) | The firmware writes it, and `vave-unit records` decodes it. The program that reads it from RAM is to be written |
+| Status message over USB | The measured clock, the battery count, the raw supply flags, and the uptime (OD-35, Section 4 of `docs/design/clock-and-status.md`) | The firmware answers the request, and `vave-unit status` sends it |
 | USB audio | A recording of the exact digital output before the silent last stage | fm1-rust supports stereo |
 | Crash record | The cause of the last reset, kept in RAM and read at the next start | To be written |
 

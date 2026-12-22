@@ -57,6 +57,7 @@ What exists:
 - The pinned device toolchain, the crates `vave-kernels` and `vave-firmware`, the emulator runner, and the recipes that build the images and check them in the emulator. The firmware plays a test tone and answers the keep-alive message and the status request over USB MIDI.
 - The recovery core in the crates `vave-recovery` and `vave-recovery-core`, its glue in `vave-firmware`, and the test build, whose analogue output is silent.
 - The switch from 360 to 320 MHz, which leaves a record of a refused start in RAM, and the status message, both in `vave-firmware`. The emulator runs at a fixed rate, so it shows the register writes and not the clock of the chip.
+- The host tool `vave-unit`, which sends the messages of `docs/design/device-access.md` and decodes the answers and the records in RAM, and the recipe `unit-build`, which builds it for the Raspberry Pi 2. It has run only against a simulated unit in its tests.
 - Three matching full backups of the unit, and one made after M-Bootloader was installed. All are stored on the Raspberry Pi 2 and on one computer, outside the repository. They meet condition 1 of Section 5.1 and condition 1 of Section 5.4 of `docs/design/device-access.md`. The unit runs stock V15.
 - M-Bootloader 3.1 in the boot area of the unit. REC at power-on has reached download mode, which meets condition 2 of Section 5.1 of `docs/design/device-access.md`.
 - The first measurements by this project on the unit (Sections 4.5 and 4.6 of `docs/research/device-safety.md` and Section 4.2 of `docs/research/hardware.md`).
@@ -65,7 +66,7 @@ What exists:
 What does not exist:
 
 - A package that can be flashed. The images are for the emulator only.
-- The host tools that read the clock record and the status, the recipe that checks and flashes a build, and the owner's attestation. No agent may flash the unit.
+- The program in RAM that lets a host read the records, the recipe that checks and flashes a build, and the owner's attestation. No agent may flash the unit.
 - A tested recovery dongle. Only a damaged boot area needs one.
 - Any run of this project's code on a unit. The only flash writes by this project are a restored test sector and M-Bootloader. The recovery core and the clock switch have run only in the emulator, which cannot show that the unit reaches download mode or survives the switch.
 
@@ -137,11 +138,12 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | A Markdown file | `just check-prose <path>`, `just check-typos`, `just check-doc-references` |
 | A manifest | `just check-deny`, `just check-unused-deps`, `just check-toml`, `just check-lint-tables` |
 | Cargo features | `just check-host-features` |
+| `vave-unit`, for the Raspberry Pi 2 | `just unit-build`, which installs its pinned Rust release |
 | A shell script or a recipe | `just check-shell` |
 | A workflow | `just check-workflows`, `just check-workflow-pins` |
 | A checker | Its recipe that ends in `-self-test` |
 
-`just check` and `just check-device` need network access for the advisory database. CI also runs `check-host-features`, `check-host-msrv`, `coverage`, and `check-device`, which `just check` leaves out.
+`just check` and `just check-device` need network access for the advisory database. CI also runs `check-host-features`, `check-host-msrv`, `unit-build`, `coverage`, and `check-device`, which `just check` leaves out.
 
 ## References
 

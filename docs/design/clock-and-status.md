@@ -144,7 +144,7 @@ The address is chosen for these reasons:
 - The linker assigns no RAM from `0x01C7C000` upwards [BSP-LD]. The request for download mode and the data that M-Bootloader keeps start at `0x01C7FD80` [MBOOT-SPEC].
 - M-Bootloader works in `0x01C02000..0x01C0A800`. It unpacks its second stage and staged updates from `0x01C0A800`, and the images that it links there end by `0x01C16800` [MBOOT-SPEC] [MBOOT-MAKE]. The two slots of the flash loader end at `0x01C30000`.
 
-A host tool reads the record in download mode with `run-ram --read` of M-Flasher. This command needs a small program in RAM that answers it [MFLASH-USE]. Neither that program nor the tool that decodes the record exists yet. Section 10 of `docs/design/flash-gate.md` specifies the program and its address, which leaves the record alone. RAM may lose its contents when the unit is switched off, so the record is read before anyone restarts the unit or switches it off. A restart also runs the switch again and replaces the record.
+A host tool reads the record in download mode with `run-ram --read` of M-Flasher. This command needs a small program in RAM that answers it [MFLASH-USE]. That program does not exist yet. Section 10 of `docs/design/flash-gate.md` specifies it and its address, which leaves the record alone. `vave-unit records` decodes the record (Section 9 of that document). RAM may lose its contents when the unit is switched off, so the record is read before anyone restarts the unit or switches it off. A restart also runs the switch again and replaces the record.
 
 If the address holds no valid record, the cause is unknown. This does not mean that the start never reached the switch, because the RAM may have lost the record.
 

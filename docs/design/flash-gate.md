@@ -12,7 +12,7 @@ The flash gate turns a linked build into a package, checks that package, and wri
 
 ## 1. Introduction
 
-Everything in this document is a proposal, except where it cites an owner decision. `docs/design/device-access.md` holds the requirements: Section 5 the conditions, Section 6 the permissions, Section 8 the checks, and Section 9 the recovery functions. This document says how programs are to meet them. None of the new programs and recipes of Section 3 exists yet.
+Everything in this document is a proposal, except where it cites an owner decision. `docs/design/device-access.md` holds the requirements: Section 5 the conditions, Section 6 the permissions, Section 8 the checks, and Section 9 the recovery functions. This document says how programs are to meet them. Of the new programs and recipes of Section 3, only `crates/vave-unit` exists.
 
 One run builds, checks, and writes. It reuses nothing from an earlier run except a recent battery count, so a stale result cannot let a package through.
 
@@ -161,15 +161,53 @@ After any other end of the write, the marker stays, and the script prints the st
 | Command | Effect |
 | --- | --- |
 | `status` | Sends the status request, and prints and stores the answer with the time |
-| `keep-alive` | Sends the keep-alive message every 60 s and prints each change of the answer |
-| `wait` | Waits for an answer or for download mode |
+| `keep-alive` | Sends the keep-alive message every 60 s and prints each change of the answer, until the unit leaves |
+| `wait` | Waits up to 60 s for an answer to the status request or for download mode |
 | `test NAME` | Sends one test command, after the unit has answered the status request |
 | `download-mode` | Sends the `7D` message |
 | `records FILE` | Decodes the output of the RAM reader |
 
-The tool holds the messages of Section 6.2 of `docs/design/device-access.md` that it needs as constants, and no command takes free bytes. It refuses unless exactly one MIDI device is named `vave-breaker` or has `FM-1` in its name. It empties its input before each request, because an old answer can wait there.
+The tool holds the messages of Section 6.2 of `docs/design/device-access.md` that it needs as constants, and no command takes free bytes. It refuses unless exactly one MIDI device is named `vave-breaker` or has `FM-1` in its name. The name is the USB product name in sysfs. A unit with another name than `vave-breaker` gets only the `7D` message, because Section 6.2 of that document allows the others only for builds of this project.
 
-The development computer builds it for `armv7-unknown-linux-musleabihf`, which has not been tried. The alternative is to build it on the Raspberry Pi 2, as was done for M-Flasher.
+The tool empties its input before each request, because an old answer can wait there, and it waits 2 s for the answer. `keep-alive` opens the device only while it uses it, because the kernel lets one program at a time read it. Another command that finds the device in use tries again for 5 s.
+
+If the unit is in download mode when `wait` starts, `wait` runs beside the restart and expects the unit to leave. Only a unit that has come back in download mode, or that is still there after 60 s, counts.
+
+### 9.1. Output
+
+Each line of the output has the form `name = value`, and errors go to the standard error output. A value that the unit did not supply is `unknown`, and `time` is in seconds since 1970, by the clock of the Raspberry Pi 2.
+
+| Command | Lines |
+| --- | --- |
+| `status` | `time`, `clock` (`switched` or `found-switched`), `clock_mhz`, `battery` (0 to 1,023), `external_power`, `charger_enabled`, `charge_full` (`yes` or `no`), and `uptime_s` |
+| `keep-alive` | One block for each change, with an empty line after it: `time`, `answer` (`received`, `none`, `damaged`, or `busy`), and after `received` also `reset_cause`, `system_reset_cause`, `boot_count`, `boot_reason`, and `boot_record_written`. The causes and the reason have a second line whose name ends in `_text`. |
+| `wait` | `state` (`running` or `download-mode`), and after `running` also the lines of `status` |
+| `test NAME`, `download-mode` | `sent`, with the name of the test or `download-mode` |
+| `records FILE` | `boot_record`, `clock_record`, and `test_record` (`valid` or `unknown`), each followed by its content if it is valid |
+
+`status` replaces the file `vave-breaker/status` below `XDG_STATE_HOME`, or below `~/.local/state` if that variable holds no absolute path. The file has the same lines as the output. A failed request leaves the old file, so a script compares its `time` with the clock.
+
+### 9.2. Exit Status
+
+| Status | Meaning |
+| --- | --- |
+| 0 | Done. For `wait`, the unit answered. For `records`, the file was decoded, also if no record is valid. |
+| 1 | A file, the output, or the computer failed, or the dump does not have 268 bytes |
+| 2 | Wrong arguments |
+| 3 | No unit found |
+| 4 | More than one unit found |
+| 5 | No answer in time |
+| 6 | An answer with impossible content |
+| 7 | The unit disappeared during the command |
+| 8 | The unit does not run firmware of this project |
+| 9 | Another program uses the unit |
+| 10 | `wait` found the unit in download mode |
+
+`keep-alive` ends only with an error, normally with 3 or 7 when the unit leaves.
+
+### 9.3. Build and Charging
+
+`just unit-build` builds a static program for `armv7-unknown-linux-musleabihf` on the development computer. It needs the target from `rustup` and the linker `rust-lld`, which is part of Rust, and no C compiler. The `justfile` pins the Rust release, and `rustup` checks each download against the published SHA-256. The program has not run on the Raspberry Pi 2 yet.
 
 A separate command of this tool, or a recipe, switches the 5 V on again with `uhubctl` to charge the unit between sessions. The battery count at which charging is needed has not been measured.
 
@@ -196,7 +234,7 @@ The address lies above both places of the flash loader. At `0x01C28000`, `m-flas
 - A write with a wrong status, a missing success text, or a lost `tmux` session must not lead to `restart` or to a new attempt.
 - `flash-confirm` has to refuse with no terminal, inside `tmux`, with piped answers, and with a wrong digit. A pseudo-terminal supplies the good case.
 
-`just check-device` is also to package both builds and run the `package` check. Its self-test changes one property of a package at a time, such as the end address, the boot area, or a CRC. Host tests of `vave-unit` cover split, old, and wrong answers. The runner tests the RAM reader with a send function of its own, if the emulator library allows that, which has not been tried. These tests cannot show that the real M-Flasher accepts the package and prints these texts, or that the ROM accepts the reader. The first plan on the unit shows the former without a write.
+`just check-device` is also to package both builds and run the `package` check. Its self-test changes one property of a package at a time, such as the end address, the boot area, or a CRC. Host tests of `vave-unit` use a simulated unit and clock, and cover split, old, wrong, and oversized answers, and a unit that disappears. The runner tests the RAM reader with a send function of its own, if the emulator library allows that, which has not been tried. These tests cannot show that the real M-Flasher accepts the package and prints these texts, or that the ROM accepts the reader. The first plan on the unit shows the former without a write.
 
 ## 12. Open Questions
 
