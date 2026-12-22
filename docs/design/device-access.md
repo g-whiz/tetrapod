@@ -136,10 +136,10 @@ If the unit has not returned 60 s after a restart that followed a verified write
 On 2026-12-22 the owner allowed backup, recovery, and flashing from the Raspberry Pi 2, and the installation of `tmux` and other software on it. The conditions below are proposals of this project that bind agents until the owner decides on them. Every flash write from the Raspberry Pi 2 needs all three, in addition to every other rule of this document:
 
 1. Two matching backups of this unit were made on the Raspberry Pi 2 with the patched M-Flasher build (Section 7.1).
-2. The power supply is fixed. It counts as fixed only if, after the change and with the 5 V of the USB ports off, neither connecting the unit nor a full load on all four processor cores for 10 minutes with the unit connected causes an undervoltage event in the kernel log. Before each write, the agent checks that the kernel log shows no undervoltage event since the unit was connected, and that bits 0 to 3 of the value from `vcgencmd get_throttled` are clear.
+2. The power supply is fixed. It counts as fixed only if, after the change and with the 5 V of the USB ports off, neither connecting the unit nor a full load on all four processor cores for 10 minutes with the unit connected causes an undervoltage event in the kernel log. Before each write, the 5 V is switched off, and after a wait of 15 s the kernel log must show no further undervoltage event. Bits 0 to 3 of the value from `vcgencmd get_throttled` must be clear.
 3. Every M-Flasher command that writes flash runs inside `tmux` on the Raspberry Pi 2, and its output is not piped or redirected.
 
-Bits 0 to 3 show the current state. The higher bits record past events, so they do not block a write. Condition 3 exists because M-Flasher aborts when its output closes. Section 4.4 of `docs/research/device-safety.md` holds the undervoltage measurements.
+Events before the end of the wait do not count, because the unit charges between sessions with the 5 V on, and that always logs undervoltage on this Raspberry Pi 2 (measured by this project on 2026-12-22). Bits 0 to 3 show the current state. The higher bits record past events, so they do not block a write. Condition 3 exists because M-Flasher aborts when its output closes. Section 4.4 of `docs/research/device-safety.md` holds the undervoltage measurements.
 
 A backup needs none of these conditions, but the agent repeats it after an undervoltage event (Section 7.2).
 
@@ -150,7 +150,7 @@ uhubctl -l 1-1 -p 2 -a off
 uhubctl -l 1-1 -p 2
 ```
 
-The unit then runs on its battery and does not charge, so the battery must last for the whole session. A restart of the computer loses the setting, so the agent repeats both commands after each one. After the session, if the owner agrees, the agent switches the 5 V on again to charge the unit:
+The unit then runs on its battery and does not charge, so the battery must last for the whole session. A restart of the computer loses the setting, so the agent repeats both commands after each one. The recipe of Section 8 is to switch the 5 V off itself and to leave it off after a write (Section 8 of `docs/design/flash-gate.md`). After the session, if the owner agrees, the agent switches the 5 V on again to charge the unit:
 
 ```sh
 uhubctl -l 1-1 -p 2 -a on
@@ -170,6 +170,7 @@ Repeating a failed or interrupted write (Section 5.3) is also a write. After an 
 | Flash an audible build | Approval, and the owner at the unit |
 | Restart the unit through its own firmware, or with `m-flasher restart` when no write is incomplete | Allowed |
 | Enter download mode and read the flash | Allowed after the first session |
+| Run the RAM reader of Section 10 of `docs/design/flash-gate.md` in download mode | Allowed (proposal), because it only reads and is gone after a restart |
 | First flash of a build of this project, or a build whose core hash or dependency hash is not attested | Only in a bootstrap session (Section 5.2) |
 | `m-flasher restore --keep-bootloader` | Approval, because it can write unit data |
 | `m-flasher restore` without that option | Approval that names the boot area. A backup from before the installation of M-Bootloader removes it, so every other restore uses the option. |
@@ -392,7 +393,7 @@ The origin "Owner" marks a condition of Section 5.1. The others are proposals.
 | Test builds are silent at the analogue output | Proposal | The build-time switch is recorded with the package. A second recording, of the analogue output after the silence stage, holds only zeros. | - |
 | An audible build is approved | Proposal | The recipe refuses an audible build unless the owner confirms it at the keyboard. The recording of the analogue output shows a muted start and stays below a fixed peak level. | That the owner is the one who confirms. Section 4 forbids an agent to do it. |
 | The battery is charged | Proposal | The status message of the firmware (Section 4 of `docs/design/clock-and-status.md`) or its log shows a battery count of at least 565 just before the unit enters download mode. fm1-rust clears its low-battery warning at that count. With no recent reading, as on the first flash of a build of this project, the check passes only when the owner confirms at the keyboard that the battery is charged. | The level in download mode |
-| A write from the Raspberry Pi 2 meets Section 5.4 | Proposal | On the Raspberry Pi 2, the kernel log shows no undervoltage event since the unit was connected, and bits 0 to 3 of the value from `vcgencmd get_throttled` are clear. `uhubctl` shows the 5 V of the USB ports as off. The process runs inside `tmux`, and its output is a terminal. Both backups are stored there, and their hashes equal the attested ones. | That the patched M-Flasher build made the backups there, that the load test of Section 5.4 took place after the power supply was changed, and that the voltage holds during the write |
+| A write from the Raspberry Pi 2 meets Section 5.4 | Proposal | On the Raspberry Pi 2, the recipe switches the 5 V of the USB ports off, and `uhubctl` shows it as off. After a wait of 15 s, the kernel log shows no further undervoltage event, and bits 0 to 3 of the value from `vcgencmd get_throttled` are clear. The process runs inside `tmux`, and its output is a terminal. Both backups are stored there, and their hashes equal the attested ones. | That the patched M-Flasher build made the backups there, that the load test of Section 5.4 took place after the power supply was changed, and that the voltage holds during the write |
 | REC works on the unit before a release build | Proposal | The recipe refuses a release build unless the attestation holds the date of the REC trigger in the bootstrap session (Section 5.2), which M-Bootloader answers. A release build has no keep-alive timer, so REC is what remains when its USB fails. | The test itself |
 | One unit is in download mode | Proposal | Count the devices | - |
 | The package is the one that passed | Proposal | Compare its SHA-256 with the result of this run | - |
@@ -405,7 +406,7 @@ One quiet recording does not prove that other notes and settings are quiet. The 
 
 ### 8.2. Attestation
 
-The attestation is a file that the owner writes and keeps outside the repository, where agents can read it and cannot change it. It records facts, and it gives one standing permission. It is not an approval in the sense of Section 4.
+The attestation is a file that the owner writes and keeps outside the repository, where agents can read it. An agent MUST NOT write or change it, because it permits unattended flashing. Only this rule protects the file, because the agents' account could change it (Section 6.2 of `docs/design/flash-gate.md`). The file records facts, and it gives one standing permission. It is not an approval in the sense of Section 4.
 
 The owner writes the first part after the first session:
 
@@ -527,7 +528,7 @@ USB audio lets an agent judge sound with nothing connected to the jack. While bu
 
 ## 11. Open Questions
 
-1. Does the patched M-Flasher build write a whole application correctly? Writing one test sector and the boot area worked (Section 4.6 of `docs/research/device-safety.md`), and the first bootstrap session tests the rest. It is also open how the recipe of Section 8 hands a package to the Raspberry Pi 2, because the emulator checks cannot run there.
+1. Does the patched M-Flasher build write a whole application correctly? Writing one test sector and the boot area worked (Section 4.6 of `docs/research/device-safety.md`), and the first bootstrap session tests the rest. Section 8.1 of `docs/design/flash-gate.md` proposes how a package gets to the Raspberry Pi 2.
 2. Does the USB key work after a watchdog reset? If it does, a dongle that stays connected could remove the need for a person.
 3. Does the owner lift SAFE-14 by approving writes to `0xE0000..0xE5000`? The gate would then also have to check the `VM` record and the loader mark of the package.
 4. Does the watchdog survive the reset into download mode, and what does the ROM do with it? Does the ROM also reach download mode after a reset at 320 MHz (Section 3.5 of `docs/design/clock-and-status.md`)?
