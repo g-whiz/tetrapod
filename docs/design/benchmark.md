@@ -82,7 +82,7 @@ The helpers in `crates/vave-dsp/tests/dsp/support/` measure what the table asks 
 
 ### 3.4. Parameters and New Kernels
 
-Each kernel has a public module in `vave-dsp`, such as `vave_dsp::filter`, which holds its parameter types and later the kernel. `Frequency` is shared and lies at the root of the crate. The API documentation of each type states its range. A kernel type exists only once it works, because an empty one would look finished.
+Each kernel has a public module in `vave-dsp`, such as `vave_dsp::filter`, which holds its parameter types and the kernel. `Frequency` is shared and lies at the root of the crate. The API documentation of each type states its range. A kernel type exists only once it works, because an empty one would look finished.
 
 The constructor `new` takes the parameters in the order of this table. A function `set` takes the same ones and keeps the state, so a change goes on from the current sound. Where a jump would click, the kernel ramps it (RT-8).
 
