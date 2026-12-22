@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    printf '%s\n' "usage: self-test-ram-reader" "" \
+        "Changes one line of the program that reads RAM at a time, and exits 1 when" \
+        "its two checks accept a changed program or fail for another reason."
+}
+
+if [[ $# -gt 0 ]]; then
+    usage
+    [[ "$1" == "-h" || "$1" == "--help" ]] && exit 0
+    exit 2
+fi
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source="${root}/tools/ram-reader/ram-reader.S"
+work="$(mktemp -d)"
+trap 'rm -rf -- "${work}"' EXIT
+count=0
+
+fail() {
+    printf 'self-test-ram-reader: %s\n' "$*" >&2
+    exit 1
+}
+
+# Builds the program with the first line that equals $1, apart from its
+# indentation, replaced by $2.
+change() {
+    OLD="$1" NEW="$2" awk '
+        !done && $0 ~ /[^ ]/ { line = $0; sub(/^ +/, "", line)
+            if (line == ENVIRON["OLD"]) { print ENVIRON["NEW"]; done = 1; next } }
+        { print }
+        END { exit !done }' "${source}" >"${work}/program.S" || fail "the source holds no line \"$1\""
+    "${root}/scripts/ram-reader-build" "${work}/program.S" "${work}/program.bin"
+}
+
+reject() {
+    local reason="$1" status=0 output
+    shift
+    output="$("$@" "${work}/program.bin" 2>&1)" || status=$?
+    [[ ${status} -eq 1 && "${output}" == *"rejected, "*"${reason}"* ]] ||
+        fail "$* exited ${status}, expected a rejection with \"${reason}\": ${output}"
+    count="$((count + 1))"
+}
+
+# Each takes the old line, the new text, and the expected reason.
+reject_code() {
+    change "$1" "$2"
+    reject "$3" "${root}/scripts/check-ram-reader"
+}
+reject_run() {
+    change "$1" "$2"
+    reject "$3" "${root}/scripts/emulator-runner" run -- ram-reader
+}
+
+store='[r2+0] = r1'
+# The code keeps a multiple of 4 bytes here, because padding is a nop, which the
+# check rejects first.
+reject_code 'rts' $'rts\n.space 128' "the limit is 256"
+reject_code '.4byte 0' '.4byte 1' "its last word is not zero"
+reject_code '.globl ram_reader' $'.globl ram_reader\n.4byte 0' "it holds the instruction 'nop'"
+reject_code 'r2 = send_function' 'r2 = send_function + 0x8000' "it holds the address 0x1c3809c"
+reject_code 'r2 = send_function' 'r2 = 0x01C7F000' "it stores to another address"
+reject_code 'r2 = send_function' 'r2 = 0x1EEE244' "it holds the address 0x1eee244"
+reject_code "${store}" $'r2 = r2 + r1\n[r2+0] = r1\ncsync' "it stores to another address"
+reject_code "${store}" '[r2+4] = r1' "it stores to another address"
+reject_code "${store}" 'b[r2+0] = r1' "it holds the instruction"
+reject_code 'r3 = [r0+8]' 'r3 = [r0+4]' "it loads from another address"
+reject_code 'r1 = handler' 'r1 = handler + 4' "it holds the address 0x1c30020"
+reject_code 'csync' 'cli' "it holds the instruction 'cli'"
+reject_code 'r2 = b[r0+ADDRESS] (u)' 'r2 = b[r0+31] (u)' "it loads from another address"
+reject_code 'r2 = b[r0+ADDRESS] (u)' $'r2 = r2 << 8\nr2 = [r2+0]' "it loads from another address"
+reject_code '[--sp] = {rets, r7-r4}' 'csync' "a register that it has not saved"
+reject_code '{pc, r7-r4} = [sp++]' 'rts' "it returns with the wrong stack"
+reject_code 'call r2' 'call r4' "it calls another function"
+reject_code 'r0 = 1' $'{pc, r7-r4} = [sp++]\nr0 = 1\ncsync' "that no path reaches"
+
+reject_run 'r3 = READ_RAM' 'r3 = 0xFD07' "a read of 268 bytes"
+reject_run 'if (r2 != r3) goto leave_to_rom' '' "the command 0x0000"
+reject_run 'if (r0 >= r3) goto leave_to_rom' '' "an address below the window"
+reject_run 'if (r1 == 0) goto leave_to_rom' '' "a length of zero"
+reject_run 'if (r1 > r3) goto leave_to_rom' '' "a read across the end"
+reject_run 'r3 = r3 - r0' '' "a read across the end"
+reject_run 'r6 = PART_BYTES' 'r6 = 513' "it sent a part of 513 bytes"
+reject_run 'r4 = r4 + r6' '' "it sent the wrong bytes"
+reject_run 'r5 = r5 - r6' 'r5 = r5 - r5' "it sent the wrong bytes"
+reject_run 'r0 = 1' '' "expected 1"
+reject_run 'r5 = r1' $'r5 = r1\nr8 = r1' "a register that it must preserve"
+reject_run "${store}" '' "it jumped to 0x00000000"
+reject_run "${store}" $'r2 = 0x1EEE244\n[r2+0] = r1' "it wrote 4 bytes at 0x01eee244"
+reject_run 'r2 = b[r0+ADDRESS] (u)' $'r1 = 0x01C7F000\nr2 = b[r1+0] (u)' "it read 1 bytes at 0x01c7f000"
+
+printf 'self-test-ram-reader: passed (%s cases)\n' "${count}"

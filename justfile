@@ -288,7 +288,7 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-recovery check-device-recovery-block check-device-clock-code check-device-flash-code check-device-ram-reader check-device-self-test device-size
+check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-recovery check-device-recovery-block check-device-clock-code check-device-flash-code check-device-ram-reader check-device-ram-reader-self-test check-device-self-test device-size
 
 # Check that the firmware plays a sine of 1,000 Hz at -40 dBFS on both channels, that its emulator build also logs, and that its default build holds no address of the log register
 [group('device')]
@@ -337,6 +337,11 @@ ram-reader-build:
 check-device-ram-reader: ram-reader-build
     @scripts/check-ram-reader target/device/ram-reader.bin
     @scripts/emulator-runner run -- ram-reader target/device/ram-reader.bin
+
+# Check that the checks of the program that reads RAM reject changed programs
+[group('device')]
+check-device-ram-reader-self-test:
+    @scripts/self-test-ram-reader
 
 # Print what the dependency hash of the recovery core covers, so that two versions can be compared
 [group('device')]
