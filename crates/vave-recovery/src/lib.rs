@@ -27,6 +27,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod connection;
 pub mod interface;
 mod packet_queue;
 mod parameters;
@@ -36,6 +37,7 @@ mod record;
 mod supervisor;
 mod sysex;
 
+pub use connection::Connection;
 pub use packet_queue::PacketQueue;
 pub use parameters::Parameters;
 pub use progress::{Path, Progress, Reports};

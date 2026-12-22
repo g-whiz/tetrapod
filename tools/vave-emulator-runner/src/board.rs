@@ -40,12 +40,12 @@ pub(crate) struct Board {
 impl Board {
     /// Creates a board that has just been switched on, with `image` in its flash
     /// window and a processor clock of `mhz`.
-    pub(crate) fn power_on(image: &[u8], mhz: u64) -> Self {
+    pub(crate) fn power_on(image: &[u8], mhz: u32) -> Self {
         let mut window = vec![ERASED; usize::from(ENTRY_OFFSET)];
         window.extend_from_slice(image);
         let options = Options {
             jit: true,
-            mhz,
+            mhz: mhz.into(),
             ..Options::default()
         };
         let entry = FLASH_WINDOW + u32::from(ENTRY_OFFSET);
@@ -90,14 +90,30 @@ impl Board {
             if bus.soc.reset_due() {
                 return Ok(Stop::ResetDue);
             }
+            if bus.clock.processor_is_halted() {
+                let passed = bus.soc.tick_room().clamp(1, left.into());
+                bus.soc.add_ticks(passed);
+                left = left.saturating_sub(u32::try_from(passed).unwrap_or(u32::MAX));
+                continue;
+            }
             cpu0_between(cpu, &mut bus.soc);
-            let fault = |error, pc| format!("{error:?} at pc {pc:#010x}");
-            let (mut ran, due) = cpu
-                .run_fast(bus, left)
-                .map_err(|error| fault(error, cpu.pc))?;
+            bus.clock.check_instruction(&mut bus.soc, cpu);
+            let fault = |error, pc: u32, bus: &BoardBus| {
+                let fault = format!("{error:?} at pc {pc:#010x}");
+                match bus.misuse() {
+                    Some(misuse) => format!("{misuse}, then {fault}"),
+                    None => fault,
+                }
+            };
+            let (mut ran, due) = if bus.clock.is_switching() {
+                (0, false)
+            } else {
+                cpu.run_fast(bus, left)
+                    .map_err(|error| fault(error, cpu.pc, bus))?
+            };
             *ticked = due;
             if ran == 0 {
-                cpu.step(bus).map_err(|error| fault(error, cpu.pc))?;
+                cpu.step(bus).map_err(|error| fault(error, cpu.pc, bus))?;
                 ran = 1;
             }
             left = left.saturating_sub(ran);

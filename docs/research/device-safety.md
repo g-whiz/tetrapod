@@ -172,7 +172,7 @@ The installed version is `3.1-f71b87f`. The file is the one that M-Flasher 0.13.
 9e6dd8b83c0f258e1533bea9a39bf1226a6ff4315bb4b4c730df89f6e3a33393
 ```
 
-M-Bootloader reads REC before it looks at the application, and it enters download mode when REC is held for 1 s ([MBOOT], High). REC at power-on therefore works with an application that is absent or corrupt, or that hangs (inferred). Only the working V15 was tried on this unit.
+M-Bootloader reads REC before it looks at the application, and it enters download mode when REC is held for 1 s ([MBOOT], High). It reads REC before it touches the flash. REC at power-on therefore works with an application that is absent or corrupt, or that hangs (inferred). A run of the release binary in the emulator, with a missing and with a corrupt application, agrees with this. Only the working V15 was tried on this unit.
 
 The way back has these limits:
 
@@ -241,7 +241,7 @@ The severities are a judgement made from these sources. Flash wear, pin settings
 | The application hangs before USB starts | High | Yes, with REC at power-on and M-Bootloader, or with a USB key | M-Bootloader installed and REC tested before the first own build (Section 4.6) |
 | Power or cable lost during a write | High | Often, with a USB key at worst | Full charge, direct cable, no restart before the write is verified |
 | Firmware does not know the newer flash chip | High | Yes, in download mode | Read the identifier first, support both chips |
-| Core voltage or clock raised | Medium to high | Instability yes, damage unknown | Set 320 MHz at start-up, given the reports in Section 9 of `docs/research/hardware.md`. The V15 bootloader and M-Bootloader hand over 360 MHz, and no code that sets the clock was found in fm1-rust. |
+| Core voltage or clock raised | Medium to high | Instability yes, damage unknown | Set 320 MHz at start-up, given the reports in Section 9 of `docs/research/hardware.md`. The V15 bootloader hands over 360 MHz, and M-Bootloader 3.1 does too according to its source code (Section 4.6). Also, no code that sets the clock was found in fm1-rust. |
 | Wrong pin direction or voltage | Medium to high | Unknown | Use known board settings, probe no unknown registers |
 | Flash wear from repeated writes | Medium | No | Write only changed sectors, spread project saves |
 | Battery charging and heat | Unknown | Unknown | Leave the charger registers alone |

@@ -1,6 +1,7 @@
 use vave_emulator_runner::{BlockError, check_block};
 
 const PARAMETERS: usize = 0x1e0;
+const CLOCK_TICKS: usize = 0x1f0;
 const CORE: usize = 0x2e0;
 const CORE_END: usize = 0x12e0;
 const RELEASE: [u32; 3] = [0, 30, 0];
@@ -34,6 +35,7 @@ fn core(table: [u32; 9]) -> Vec<u8> {
 fn image(core: &[u8], parameters: [u32; 3]) -> Vec<u8> {
     let mut image = vec![0; CORE_END + 64];
     image[PARAMETERS..PARAMETERS + 12].copy_from_slice(&bytes(&parameters));
+    image[CLOCK_TICKS..CLOCK_TICKS + 4].copy_from_slice(&bytes(&[2458]));
     image[CORE..CORE + core.len()].copy_from_slice(core);
     image
 }
@@ -109,6 +111,28 @@ fn the_parameters_of_the_other_build_are_rejected() {
             found: RELEASE,
         })
     );
+}
+
+#[test]
+fn another_number_of_clock_ticks_in_either_build_is_rejected() {
+    let core = core(table());
+    let (release, test) = (image(&core, RELEASE), image(&core, TEST));
+    for found in [2457, 2459, 2185, 32_768] {
+        let change = |image: &[u8]| {
+            let mut image = image.to_vec();
+            image[CLOCK_TICKS..CLOCK_TICKS + 4].copy_from_slice(&bytes(&[found]));
+            image
+        };
+        for (release, test, build) in [
+            (change(&release), test.clone(), "release"),
+            (release.clone(), change(&test), "test"),
+        ] {
+            assert_eq!(
+                check_block(&release, &test, &core),
+                Err(BlockError::ClockTicks { build, found })
+            );
+        }
+    }
 }
 
 #[test]

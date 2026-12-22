@@ -33,7 +33,7 @@ A table without an Evidence column rests on web reading. Section 3.4 of `docs/wr
 | Exact part | Probably AC7911B8 | Section 10 | Inferred | Medium |
 | Cores | 2, pi32v2 instruction set, 32-bit | [DS11] [JLSDK] | Datasheet, Web | High |
 | Clock under the V15 bootloader | 360 MHz | [BSP] `chip/fm1_clock.h` [WIKI-BOOT] | Code | High |
-| Clock under M-Bootloader, which this unit has | 360 MHz | [MBOOT] Section 3.2 | Code | High |
+| Clock under M-Bootloader 3.1, which this unit has | 360 MHz by its source code and specification. No register dump of 3.1 was found. | [MBOOT] Section 3.2 | Code | High |
 | Clock under the V16 bootloader | 320 MHz | [WIKI-BOOT] [EVENKEEL] | Code | High |
 | Rated clock | Up to 320 MHz. The vendor warns of an extreme risk above 396 MHz. | [DS11] [JL-CLOCK] | Datasheet, Web | High |
 | Floating point | Single precision in hardware, double precision in software | [JL-FPU] | Web | High |

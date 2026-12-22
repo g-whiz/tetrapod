@@ -7,10 +7,11 @@ use fm1::{
     time::{Alarm, Timer2, Timers},
     usb_midi::{EventPacket, Identity, MidiDevice, PacketBuffer, SysExPackets, UsbPort},
 };
-use vave_recovery::{ANSWER_BYTES, PacketQueue, Path, sysex_bytes};
+use vave_recovery::{ANSWER_BYTES, Connection, PacketQueue, Path, sysex_bytes};
 
 use crate::{
     recovery::{self, Core},
+    status::{self, STATUS_BYTES},
     vector,
 };
 
@@ -29,6 +30,7 @@ pub(crate) static RECEIVED: PacketQueue<64> = PacketQueue::new();
 struct Service {
     alarm: Alarm,
     usb: Option<MidiDevice>,
+    connection: Connection,
     core: Core,
 }
 
@@ -61,7 +63,12 @@ pub(crate) unsafe fn start(timer: Timer2, usb: Option<UsbPort>, core: Core) {
     let usb = usb.map(|port| unsafe { port.into_midi_with_dma_copy(IDENTITY) });
     let mut alarm = timer.into_alarm();
     alarm.arm_after(PERIOD);
-    let service = Service { alarm, usb, core };
+    let service = Service {
+        alarm,
+        usb,
+        connection: Connection::new(),
+        core,
+    };
     // SAFETY: The interrupt is still off, so nothing else uses the cell.
     unsafe { *SERVICE.0.get() = Some(service) };
     vector::enable_service();
@@ -85,17 +92,32 @@ impl Service {
             recovery::report(Path::Usb);
         }
         self.core.tick();
-        if let Some(usb) = &mut self.usb
-            && let Some(answer) = self.core.answer()
-        {
-            let mut buffer: [EventPacket; ANSWER_BYTES.div_ceil(3)] = Default::default();
-            if let Some(mut packets) = SysExPackets::new(&answer)
-                && packets.send_with(&mut buffer, |packets| usb.send(packets)) == buffer.len()
-            {
+        let Some(usb) = &mut self.usb else {
+            return;
+        };
+        if !self.connection.continues(usb.session()) {
+            status::ANSWER.clear();
+        }
+        if let Some(answer) = self.core.answer() {
+            if send::<{ ANSWER_BYTES.div_ceil(3) }>(usb, &answer) {
                 self.core.answer_sent();
             }
+        } else if let Some(answer) = status::ANSWER.peek()
+            && send::<{ STATUS_BYTES.div_ceil(3) }>(usb, &answer)
+        {
+            status::ANSWER.clear();
         }
     }
+}
+
+/// Hands over a message of `PACKETS` packets, which fit into one transfer, and
+/// returns whether the driver has accepted all of them. It accepts none while
+/// the last transfer is under way.
+fn send<const PACKETS: usize>(usb: &mut MidiDevice, message: &[u8]) -> bool {
+    let mut buffer = [EventPacket::default(); PACKETS];
+    SysExPackets::new(message).is_some_and(|mut packets| {
+        packets.send_with(&mut buffer, |packets| usb.send(packets)) == PACKETS
+    })
 }
 
 #[expect(

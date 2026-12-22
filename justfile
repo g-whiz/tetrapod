@@ -288,7 +288,7 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-recovery check-device-recovery-block check-device-flash-code check-device-self-test device-size
+check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-recovery check-device-recovery-block check-device-clock-code check-device-flash-code check-device-self-test device-size
 
 # Check that the firmware plays a sine of 1,000 Hz at -40 dBFS on both channels, that its emulator build also logs, and that its default build holds no address of the log register
 [group('device')]
@@ -306,16 +306,21 @@ check-device-dsp: (device-build "vave-dsp-check")
 check-device-silence: (device-build "vave-firmware-test")
     @scripts/emulator-runner run -- silence target/device/vave-firmware-test.bin
 
-# Check in the emulator that the recovery core resets a build that hangs, asks for download mode when it must, and leaves a running build alone
+# Check in the emulator that the recovery core resets a build that hangs, asks for download mode when it must, and leaves a running build alone, that the clock switch works or refuses, and that the firmware answers status requests
 [group('device')]
 check-device-recovery: (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/emulator-runner run -- recovery target/device/vave-firmware.bin target/device/vave-firmware-test.bin
 
-# Check that the release build and the test build hold the same recovery core with the parameters of their kind, then print the core hash and the dependency hash
+# Check that the release build and the test build hold the same recovery core with the parameters of their kind, and that both check for a clock of 320 MHz, then print the core hash and the dependency hash
 [group('device')]
 check-device-recovery-block: (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/emulator-runner run -- recovery-block target/device/vave-firmware.bin target/device/vave-firmware-test.bin target/device/vave-recovery-core.bin
     @scripts/recovery-hashes
+
+# Check that the clock switch of each firmware image is in RAM and stays there, and that its timing loops are aligned and hold only the additions that the firmware counts
+[group('device')]
+check-device-clock-code: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator")
+    @scripts/check-clock-code target/device/vave-firmware.elf target/device/vave-firmware-test.elf target/device/vave-firmware-emulator.elf
 
 # Check that no firmware image holds code that erases or programs flash
 [group('device')]

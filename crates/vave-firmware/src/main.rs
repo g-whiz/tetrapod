@@ -11,8 +11,10 @@
 //! main loop, the audio path, and the USB poll all run. A panic or a processor
 //! exception stops the image with interrupts masked, so the watchdog resets it.
 //!
-//! The image leaves the clock as the bootloader set it, so it is for the
-//! emulator only.
+//! Directly after the core, the image brings the clock from 360 MHz to 320 MHz,
+//! or stops when it cannot. A record in RAM then tells why. The main loop answers
+//! a status request with the measured clock, the battery count, and the supply
+//! flags.
 //!
 //! The package holds a second binary, `vave-dsp-check`, which emits the results
 //! of `vave-kernels`.
@@ -29,10 +31,12 @@
 
 #![cfg_attr(target_os = "none", no_std, no_main, feature(asm_experimental_arch))]
 
+mod clock;
 #[cfg(feature = "emulator-log")]
 mod emulator_log;
 mod recovery;
 mod service;
+mod status;
 mod stop;
 #[cfg(feature = "recovery-test")]
 mod test_commands;
@@ -43,7 +47,9 @@ use fm1::{
     Board,
     audio::{BLOCK_FRAMES, Block, Refill, StartError, Stream},
 };
-use vave_recovery::Path;
+use vave_recovery::{Path, SysExReader, sysex_bytes};
+
+use crate::status::Status;
 
 #[expect(
     unsafe_code,
@@ -69,6 +75,9 @@ fn main() {
 fn run() -> ! {
     // SAFETY: The start-up code calls the program once, with interrupts masked.
     let core = unsafe { recovery::Core::start() };
+    // SAFETY: Interrupts are still masked, and the core has started the watchdog
+    // and TIMER4. No peripheral that needs a clock is in use yet.
+    let clock = unsafe { clock::set_up() };
     #[cfg(feature = "recovery-test")]
     let without_usb = test_commands::fail_start_if_told();
     // SAFETY: The start-up code has set up RAM and runs on CPU0 with interrupts
@@ -78,6 +87,7 @@ fn run() -> ! {
     let board = unsafe { Board::from_reset() };
     vector::enable_exceptions();
     let usb = board.take_usb();
+    let power = board.take_power();
     #[cfg(feature = "recovery-test")]
     let usb = usb.filter(|_| !without_usb);
     // SAFETY: The board has just cleared the interrupt configuration, and only
@@ -86,11 +96,13 @@ fn run() -> ! {
     // Nothing in the image uses the memory-copy unit but the driver.
     unsafe { service::start(board.timer2, usb, core) };
 
+    let status = Status::new(clock, board.panel, power);
+
     #[cfg(feature = "emulator-log")]
     emulator_log::write_line(vave_kernels::TONE_LINE);
 
     match board.audio.into_stream() {
-        Ok(stream) => play(stream),
+        Ok(stream) => play(stream, status),
         Err(error) => report(error),
     }
     stop::halt()
@@ -101,18 +113,23 @@ fn run() -> ! {
 /// `fm1` holds the data line of the converter low and fills its two buffers with
 /// silence before it starts the output. The first block handed over is silent
 /// too, so no sample sounds before this loop runs on time.
-fn play(mut stream: Stream) -> ! {
+fn play(mut stream: Stream, mut status: Status) -> ! {
     #[cfg(feature = "recovery-test")]
     let mut commands = test_commands::TestCommands::new();
+    let mut reader = SysExReader::new();
     let mut block: Block = [[0; 2]; BLOCK_FRAMES];
     let mut phase = 0;
     loop {
         recovery::report(Path::MainLoop);
+        status.update();
         while let Some(packet) = service::RECEIVED.pop() {
-            #[cfg(feature = "recovery-test")]
-            commands.take(packet);
-            #[cfg(not(feature = "recovery-test"))]
-            let _ = packet;
+            for &byte in sysex_bytes(&packet) {
+                if let Some(message) = reader.push(byte) {
+                    status.take(message);
+                    #[cfg(feature = "recovery-test")]
+                    commands.take(message);
+                }
+            }
         }
         if stream.try_write(&block) != Refill::WouldBlock {
             #[cfg(feature = "recovery-test")]
