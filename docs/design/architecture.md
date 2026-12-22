@@ -1,0 +1,211 @@
+# Architecture
+
+| Field | Value |
+| --- | --- |
+| Status | Draft |
+| Date | 2026-12-22 |
+| Applies to | The firmware as a whole: its features, crates, data flow, and resource budgets |
+
+## Abstract
+
+The firmware is a groovebox of four tracks with break sampling, hybrid drums, and synthesis, in which every parameter of a track can be modulated and automated. Portable Rust crates hold the audio, sequencing, modulation, and project code and run on a computer as well as on the device. A thin hardware layer connects them to the FM-1. This document records the owner's decisions and proposes a structure and budgets that the benchmark confirms or changes.
+
+## 1. Introduction
+
+Section 3 holds what the owner has decided. Sections 4 to 9 hold proposals, except where they cite an owner decision. A proposal stands until the owner or a measurement changes it.
+
+The facts behind this design are in `docs/research/hardware.md` and `docs/research/feasibility.md`. `docs/design/roadmap.md` gives the order of the work, and `docs/design/device-access.md` the rules for touching a unit.
+
+## 2. Terminology
+
+- block: 128 stereo frames, the unit of work of the audio path. It lasts 2.9 ms.
+- control tick: The interval at which modulation and automation are evaluated.
+- track: One instrument with its clips, modulator slots, insert effects, and mixer channel.
+- clip: A sequence of steps for one track.
+- scene: A selection of one clip per track.
+- insert: An effect in one of the three slots of a track.
+- send: An effect that all tracks share, fed by a level per track.
+- modulator: A source of change over time, such as a low-frequency oscillator (LFO) or an envelope.
+- automation: Parameter values that a clip stores per step.
+- render: To compute the samples of a block.
+- portable crate: A crate that builds for the host and for the device, and touches no hardware.
+- hardware crate: A crate that accesses registers, or that depends on one that does.
+
+## 3. Owner Decisions
+
+The owner made these decisions on 2026-12-22.
+
+| Decision | Subject | Content |
+| --- | --- | --- |
+| OD-1 | Language | Rust for most or all of the implementation, built with pinned versions of the community pi32v2 toolchain |
+| OD-2 | Structure | Portable crates for audio, sequencing, modulation, and the project format that run on the host, above a thin hardware layer built on fm1-rust. WaveGraph is the main source to borrow from. |
+| OD-3 | Licence | GPL-3.0-or-later. MIT, Apache-2.0, and MPL-2.0 code may be reused. GPL-3.0-only firmware is studied and not copied. |
+| OD-4 | Tracks | 4, and up to 6 only if the benchmark leaves room |
+| OD-5 | Priority | When not everything fits, depth of sound design comes before the number of tracks and voices |
+| OD-6 | Effects per track | 3 inserts, plus shared reverb and delay sends |
+| OD-7 | Insert types | Compressor, gate, distortion, multiband EQ, ring modulation, and filters |
+| OD-8 | Filters | Clean multimode first, then acid or dirty, then comb, formant, and phaser. A ladder filter was not chosen. |
+| OD-9 | Mixing | A mixer, and a master chain with EQ, compressor, and limiter. A sidechain for the compressor and the gate is nice to have. |
+| OD-10 | Break sampler | Streams compressed breaks from flash, with 2 voices that crossfade |
+| OD-11 | Tempo of breaks | Slices that keep their pitch, or a record-style speed change. Time-stretch is a later experiment. |
+| OD-12 | Drum kit | 8 configurable hits, with sampled transients and synthesized tones |
+| OD-13 | Synthesizer | Virtual analogue first, then FM, then wavetable |
+| OD-14 | Modulation | A fixed number of modulator slots per track. Each slot can drive any parameter of that track. |
+| OD-15 | Automation | A value per step, with configurable interpolation between steps |
+| OD-16 | Notes | Per-note level, pan, and one parameter that depends on the engine |
+| OD-17 | Arrangement | Scenes, with a clip chosen per track |
+| OD-18 | Storage | Several projects. The first playable version saves when playback is stopped. Saving during playback is a later feature. |
+| OD-19 | Audio format | Stereo, 44.1 kHz nominal |
+| OD-20 | USB audio | A stereo master, plus 4 stereo tracks if possible |
+| OD-21 | Flash | A balanced split, starting from about 240 KiB for samples |
+| OD-22 | Unsafe code | Allowed in hardware crates, with short comments that explain why. Not allowed in portable crates. |
+| OD-23 | Processor cores | Effective use of both CPU cores is a goal |
+| OD-24 | FFT acceleration | Effective use of the FFT acceleration is a goal |
+
+The methods for the last two goals are proposals: PROP-4 for the cores, and PROP-11 for the FFT acceleration.
+
+## 4. Crates
+
+Project Status of `AGENTS.md` says which crates exist. Every name except `vave-dsp` is a proposal.
+
+| Crate | Kind | Content |
+| --- | --- | --- |
+| `vave-dsp` | Portable | Oscillators, filters, envelopes, delay lines, codecs, and ramps |
+| `vave-mod` | Portable | Parameters, modulators, and automation curves |
+| `vave-engine` | Portable | Instruments, effects, voices, tracks, mixer, and master chain |
+| `vave-seq` | Portable | Clock, steps, clips, and scenes |
+| `vave-project` | Portable | The project format, its versions, and its validation |
+| `vave-hal` | Hardware | The interface to fm1-rust, the core mailbox, flash ranges, and the FFT unit |
+| `vave-recovery` | Hardware | The recovery core of Section 9.1 of `docs/design/device-access.md` |
+| `vave-firmware` | Hardware | The binary: start-up, scheduling, screen, controls, and USB |
+
+Dependencies point downwards only. `vave-dsp` and `vave-recovery` depend on no other crate of the project, `vave-engine` and `vave-seq` use `vave-mod`, and only `vave-firmware` depends on `vave-hal` and `vave-recovery`.
+
+Portable crates use `no_std` and allocate nothing. They take buffers and tables from their caller, so the same code runs in a host test, in the emulator, and on the unit.
+
+## 5. Proposals
+
+| Proposal | Subject | Content | Settled by |
+| --- | --- | --- | --- |
+| PROP-1 | Block | 128 frames, as in most FM-1 firmware | Benchmark |
+| PROP-2 | Control tick | 32 frames, which is 0.73 ms, with ramps between ticks | Benchmark and listening |
+| PROP-3 | Clock | 320 MHz at first, set by the firmware at start-up because the V15 bootloader hands over 360 MHz | Stability test of this unit |
+| PROP-4 | Cores | CPU0 runs interrupts, USB, screen, controls, and sequencing. CPU1 renders. CPU0 takes over part of the rendering if CPU1 is too full. | Benchmark |
+| PROP-5 | Budget | The slowest block of the heaviest supported project uses at most 80% of a block, which is 2,320 us, on each core | Owner |
+| PROP-6 | Fallback | If CPU1 fails its checks, CPU0 renders with fewer voices | Benchmark |
+| PROP-7 | Sample arithmetic | `f32` inside the engine, converted to Q23 at the output. WaveGraph's effects work in Q23, so reusing them needs conversions or a change to this proposal. | Benchmark |
+| PROP-8 | Codec | IMA ADPCM, 4-bit, in 256-byte blocks | Listening test against QOA |
+| PROP-9 | Break sample rate | 22.05 kHz by default, 44.1 kHz per sample | Listening test |
+| PROP-10 | Interpolation | Hold, linear, and smooth, chosen per automated parameter in a clip | Owner |
+| PROP-11 | FFT unit | Spectrum display first, then a test for time-stretch | Benchmark |
+
+## 6. Audio Path
+
+### 6.1. Flow of a Block
+
+1. CPU0 advances the sequencer by one block and collects the note, automation, and control events with their frame offsets.
+2. CPU0 writes a job with the events, a job number, and a check word into the mailbox, and signals CPU1.
+3. CPU1 checks the job. It runs only a job whose check word matches and whose number is the next one.
+4. For each track, CPU1 evaluates modulation at each control tick, renders the voices, and runs the three inserts and the channel level and pan.
+5. CPU1 mixes the tracks and the sends, runs the master chain, and writes the output block with its own check word.
+6. The audio interrupt on CPU0 copies the block to the DMA buffer. If no valid block is ready, it writes silence with a short fade and counts the miss.
+
+The check words exist because some units misread shared RAM on CPU1 (Section 9 of `docs/research/hardware.md`). They protect the exchange and not the audio state inside CPU1.
+
+### 6.2. Parameters
+
+Each parameter has a base value that the user sets. Its effective value at a control tick is the base plus the automation offset plus the sum of the modulation amounts, limited to the range of the parameter.
+
+A slot stores a source, a target, and an amount. Any parameter can be a target because all parameters of a track are in one indexed table. A ramp carries each audio-rate parameter to its next value.
+
+Whether automation replaces the base value or adds to it is open (Section 10).
+
+### 6.3. Effects
+
+Reverb and delay exist only as sends, because four copies do not fit in RAM. An insert that needs a delay line, such as the comb filter or the phaser, gets a small fixed buffer per slot. The slot sets the upper limit of any effect's state, so an effect that needs more does not become an insert.
+
+### 6.4. USB Audio
+
+The first version sends the stereo master, which fm1-rust supports. Ten channels need a new driver and fit in a full-speed packet (Section 6 of `docs/research/feasibility.md`). Six stereo tracks with a master do not fit, so a build with 6 tracks sends mono tracks or fewer of them.
+
+## 7. Memory
+
+### 7.1. RAM
+
+The design uses the lower figure of 464 KiB. This split is a proposal for the benchmark:
+
+| Use | KiB |
+| --- | --- |
+| Tracks: voices, inserts, and modulation, 32 KiB for each of 4 | 128 |
+| Reverb | 32 |
+| Delay, about 1 s of stereo at 22.05 kHz, 16-bit | 88 |
+| Open project | 48 |
+| Audio, USB, and screen buffers | 40 |
+| Code that runs from RAM | 64 |
+| Stacks and system | 32 |
+| Reserve | 32 |
+
+### 7.2. Flash
+
+| Use | KiB |
+| --- | --- |
+| Code and tables | 528 |
+| Samples | 240 |
+| Projects | 96 |
+| Total, `0x04000..0xDC000` | 864 |
+
+Only the sample figure comes from the owner. Two C firmwares have images of 492 and 563 KiB (Section 5.1 of `docs/research/feasibility.md`), so code size is a constraint and CI should report the size of each build.
+
+The projects take the top of the area, `0xC4000..0xDC000` (proposal). It is the only range that the running firmware may write (Section 9.2 of `docs/design/device-access.md`).
+
+### 7.3. Saving
+
+- The project store writes a new record to a free sector and marks it valid last, so a power cut leaves the old record intact.
+- Each record has a format version, a length, and a CRC.
+- Only changed records are written, to limit flash wear.
+- Nothing is written while audio plays, until a test on the unit shows that sliced erase causes no underrun.
+
+## 8. FFT Unit
+
+No firmware was found that uses the FFT unit for audio (Section 7 of `docs/research/feasibility.md`). The proposal starts with a spectrum display, where a wrong result does no harm. A test for time-stretch follows, with a software FFT as the reference on the host.
+
+Jobs from two cores run one at a time, so one core owns the FFT unit.
+
+## 9. Testing
+
+| Level | Shows | Does not show |
+| --- | --- | --- |
+| Host tests | Correct DSP, sequencing, and project handling | Target code generation, speed |
+| Instruction set simulator | The same results from target code as on the host | The rest of the device |
+| Emulator | The package boots, draws, answers USB MIDI, and produces audio | Device speed, exact FFT results, some resets |
+| The unit | Speed, stability, and sound | - |
+
+A test that compares host and target output guards against wrong code from the young compiler (Section 2.2 of `docs/research/rust-toolchain.md`).
+
+## 10. Open Questions
+
+1. How many modulator slots does each track have?
+2. Which modulators come first?
+3. Does automation replace the base value of a parameter or add to it?
+4. How many voices does each synthesizer track have?
+5. How do samples get onto the unit: built into the package, or sent over USB?
+6. Which USB identifier does the firmware use? `1209:0001` is a default that many firmwares share.
+7. How large are clips and scenes, and how many projects are stored?
+8. Which parts of WaveGraph become dependencies?
+9. How does the interface reach every feature with 27 keys, 14 buttons, and 7 encoders?
+
+## 11. Security Considerations
+
+The firmware has no network function. It leaves the radio off (proposal), so an attacker needs a USB or MIDI connection or a crafted project file.
+
+- Project and sample data are untrusted. `vave-project` checks every length, index, and version before use, and a bad record is reported and never loaded in part.
+- USB MIDI and SysEx messages are untrusted. Parsers have fixed limits and do not panic.
+- The update path accepts packages with no signature, as every FM-1 firmware found does. Anyone with USB access can replace the firmware. That risk is accepted.
+- Unsafe code is confined to hardware crates. Each block states why it is sound.
+- The compiler, LLVM, and board support come from few maintainers. Versions and checksums are pinned, which detects a changed file and not a malicious release.
+
+## 12. Operational Considerations
+
+- Overload: the audio path drops voices before it misses a block, and the missed blocks are counted and logged.
+- Crash: the watchdog resets the unit, and repeated failed boots put it into download mode (Section 9.1 of `docs/design/device-access.md`).
+- Loudness: output starts muted, rises by a ramp, and passes the limiter.

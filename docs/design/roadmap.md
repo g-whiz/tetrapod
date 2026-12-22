@@ -1,0 +1,106 @@
+# Roadmap
+
+| Field | Value |
+| --- | --- |
+| Status | Draft |
+| Date | 2026-12-22 |
+| Applies to | The order of the work, from the repository to the full feature set |
+
+## Abstract
+
+The work starts with the repository, a toolchain proof, and a safe way to recover the unit. A benchmark on both cores then decides how much sound design fits. A thin slice of the whole instrument follows, and later milestones deepen it.
+
+## 1. Introduction
+
+The owner decided the milestones, their order, and the content of the first playable version on 2026-12-22. The acceptance criteria, the work on the recovery core before M4, the bootstrap sessions, and the limits on flashing that Section 3 states are proposals. Section 6 marks the parts of its order that the owner decided.
+
+Progress is recorded in Project Status of `AGENTS.md`, never here.
+
+## 2. Terminology
+
+- milestone: A group of work with acceptance criteria that can be checked.
+- first playable version: The first firmware that makes music with all parts of the instrument present in a simple form.
+
+Section 2 of `docs/design/architecture.md` defines the musical and technical terms.
+
+## 3. Milestones
+
+| Milestone | Goal | Needs | Accepted when |
+| --- | --- | --- | --- |
+| M1 | Repository and documents | - | `just check` passes in CI, and the founding documents are on `main` |
+| M2 | Toolchain proof in the emulator | M1 | A Rust image built from a pinned toolchain boots in the emulator, plays a tone, and logs. A DSP test gives the same result on the host and as target code. |
+| M3 | Backups and recovery dongle | The owner, an RP2040 board | Every step of Section 7 of `docs/design/device-access.md` has passed: the backups match, M-Flasher accepts a backup for a restore, and the dongle reaches download mode |
+| M4 | Benchmark on both cores | M2, M3, and the recovery core with its emulator tests | The recovery functions have worked on the unit, and the questions of Section 4 have measured answers in a research document |
+| M5 | Hardware platform | M4 | Audio, controls, screen, storage, USB audio, and recovery run together for an hour with no missed block |
+| M6 | First playable version | M5 | Section 5 is complete within the budget of the architecture document |
+| M7 and later | Remaining features | M6 | Set per feature |
+
+M3 does not depend on M2, so the two can run side by side. Interface design runs beside M4 and M5, by the owner's decision, because M6 needs its result.
+
+The recovery core, the flash allow-list, and the build gate are built after M2 and tested in the emulator before M4 flashes anything. Sections 8 and 9 of `docs/design/device-access.md` specify them.
+
+M4 starts with a bootstrap session in the owner's presence, because its first image is the first build of this project on the unit. That session triggers each recovery function on the unit (Section 5.2 of `docs/design/device-access.md`). Agents flash test builds without the owner only after it has succeeded and the owner has recorded the result in the attestation (Section 8.2 of the same document). A later change to the recovery core, or to a file that it depends on, needs another bootstrap session in any milestone.
+
+From M4 on, the unit is connected to the recovery computer while builds are flashed and tested. Every audible build needs the owner's approval and presence (SAFE-20 in Section 4 of `docs/design/device-access.md`).
+
+## 4. Benchmark Questions
+
+1. How many cycles do an oscillator, a filter, a compressor, and an EQ cost per block, on each core?
+2. What do 4 tracks with 3 inserts each cost, and is there room for 6?
+3. Does the unit run both cores without errors at 320 MHz, and at 360 MHz if the owner approves that test?
+4. How fast does code read compressed samples from flash while code also runs from flash?
+5. What does a 1,024-point FFT cost from Rust, with the wait included?
+6. How large is the image?
+
+If the answers show that the plan does not fit, sound design depth comes first (OD-5 in Section 3 of `docs/design/architecture.md`). The first things to cut are then voices, then tracks above 4.
+
+## 5. First Playable Version
+
+The owner chose a thin slice of everything:
+
+- 4 tracks, with the break sampler, the drum kit, and the virtual analogue synthesizer.
+- A step sequencer with values per step.
+- A few modulators.
+- The clean filter and distortion as inserts.
+- Shared delay and reverb.
+- A basic mixer.
+- Saving when stopped.
+
+## 6. Later Features
+
+The order is a proposal, except inside the rows marked as the owner's order.
+
+| Group | Content |
+| --- | --- |
+| Arrangement | Scenes with a clip per track, several projects |
+| Insert effects | Compressor, gate, multiband EQ, and ring modulation |
+| Filters | Acid or dirty, then comb, formant, and phaser (owner's order) |
+| Synthesizer engines | FM, then wavetable (owner's order) |
+| Master chain | EQ, compressor, and limiter in full. A safety limiter exists from M4 on. |
+| Modulation | More modulator types, and more slots if they fit |
+| Sidechain | For the compressor and the gate |
+| USB audio | 4 stereo tracks beside the master |
+| Tracks | 5 and 6, if the benchmark leaves room |
+| Storage | Saving during playback |
+| Experiments | Spectrum display on the FFT unit, then time-stretch |
+
+## 7. Risks
+
+| Risk | Effect | Response |
+| --- | --- | --- |
+| Three inserts on four tracks exceed the processor | Less depth than planned | Measure in M4, before the engine is built |
+| The compiler produces wrong code | Faults that look like bugs in the firmware | Compare host and target results, pin versions, keep crates portable |
+| CPU1 of this unit is unreliable | One core for audio | Test in M4, keep a fallback with fewer voices |
+| The image grows beyond its share of flash | Fewer samples or projects | Report the size in CI from M2 on |
+| The recovery dongle does not work on this unit | No unattended flashing | Agents stay in the emulator until the owner decides |
+| A recovery function fails on the unit | No unattended flashing | The owner recovers the unit with the dongle, and the corrected recovery core goes through a new bootstrap session |
+
+## 8. Open Questions
+
+1. When will an RP2040 board be available? M3 waits for it.
+2. Can the Raspberry Pi 2 replace the recovery computer for daily flashing (Section 11 of `docs/design/device-access.md`)?
+3. What does the owner want first after M6?
+
+## 9. Security Considerations
+
+The roadmap adds no attack surface. It orders the work so that the backups, the tested dongle, and the recovery core exist before the first build of this project reaches the unit.

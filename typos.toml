@@ -1,4 +1,6 @@
 [default.extend-words]
+# An audio filter term.
+formant = "formant"
 # Part of the name of the manufacturer and of the project.
 vave = "vave"
 

@@ -1,0 +1,261 @@
+# FM-1 Hardware
+
+| Field | Value |
+| --- | --- |
+| Status | Living document |
+| Date | 2026-12-22 |
+| Applies to | The M-VAVE FM-1, for the design of the firmware and of the hardware crates |
+
+## Abstract
+
+The FM-1 is built on a JieLi AC791N system on chip with two 32-bit cores, 578 KB of SRAM, no external RAM, and 1 MiB of flash. This document records its processor, memory, audio path, controls, and connections as published sources state them, with the confidence of each claim. It lists the hazards that affect audio code, where the sources conflict, and what has to be measured on the unit.
+
+## 1. Scope
+
+This document covers the hardware. `docs/research/device-safety.md` covers flashing and recovery, and `docs/research/feasibility.md` covers what the hardware can carry.
+
+This project has measured nothing. Every figure comes from a source, and "measured" means that the source says it measured. The research was done on 2026-12-22 and has two parts. The first read web pages, mostly through a tool that summarizes them. The second read the repositories of the main projects, and its result is used wherever the two disagree.
+
+The Evidence column uses these words:
+
+- Code: read in the source code or the documentation files of the cited project's repository.
+- Datasheet: read in the chip maker's datasheet.
+- Web: read on a web page, and not checked in a repository.
+- Inferred: concluded here, and stated by no source.
+
+A table without an Evidence column rests on web reading. Section 3.4 of `docs/writing-documentation.md` defines the confidence levels.
+
+## 2. Processor
+
+| Item | Value | Source | Evidence | Confidence |
+| --- | --- | --- | --- | --- |
+| Family | JieLi AC791N, internal name WL82 | [OPEN] | Web | High |
+| Exact part | Probably AC7911B8 | Section 10 | Inferred | Medium |
+| Cores | 2, pi32v2 instruction set, 32-bit | [DS11] [JLSDK] | Datasheet, Web | High |
+| Clock under the V15 bootloader | 360 MHz | [BSP] `chip/fm1_clock.h` [WIKI-BOOT] | Code | High |
+| Clock under the V16 bootloader | 320 MHz | [WIKI-BOOT] [EVENKEEL] | Code | High |
+| Rated clock | Up to 320 MHz. The vendor warns of an extreme risk above 396 MHz. | [DS11] [JL-CLOCK] | Datasheet, Web | High |
+| Floating point | Single precision in hardware, double precision in software | [JL-FPU] | Web | High |
+| Cost of `f32` operations | Add or multiply 1.6 to 2 cycles, divide 3 to 4, a multiply followed by an add 3.0. A multiply-add in another project's test took 4.9 to 5.3 (Section 10). | [ISA-PROBE] [MATRYOSHKA] [EVENKEEL], measured by those projects | Code | High for add, multiply, and divide. Medium for multiply-add. |
+| CPU SIMD | None documented. Section 3 describes the separate vector unit. | [JLSDK] | Web | Medium |
+| Interrupts | 128 vectors, 4 priority levels, registered per core | [DS11] [JLSDK] | Datasheet, Web | High |
+
+JieLi publishes datasheets and an SDK with some binary libraries. No register manual, instruction set manual, or errata sheet was found. The community reference [ISA] fills part of that gap.
+
+## 3. FFT and Other DSP Units
+
+The chip has a fixed-point unit that computes FFTs and vector operations. Community projects have driven it on an FM-1 [EMU-102] [DOCK].
+
+| Item | Value | Source | Confidence |
+| --- | --- | --- | --- |
+| Registers | CON `0x1EE0400`, CADR `0x1EE0404`, CONST `0x1EE0408` | [DOCK] | High |
+| Operation | CADR points to a descriptor in internal RAM. CON starts the job and reports that it is done. | [DOCK] [JLSDK] | High |
+| Sizes | 10 to 2,048 points, with factors 2, 3, and 5 | [EMU-102] [JLSDK] | High |
+| Format | 32-bit integers with a 29-bit data path. Results wrap at plus or minus 2^28. | [EMU-102] | High |
+| Scaling | The forward transform is not scaled. The inverse is divided by 2^floor(log2 N). | [EMU-102] | High |
+| Time for a real FFT | 256 points in 8.6 us, 1,024 points in about 40 us | [EMU-102], measured by that project | High |
+| Vector operations | Add, multiply, complex multiply, multiply-accumulate, dot product, and maximum on 8, 16, and 32-bit integers | [JLSDK] | High |
+| Sharing | The vendor driver takes one lock for FFT and vector jobs, so jobs from two cores run one at a time | [JLSDK] | High |
+| Hardware EQ | About 26 to 34 cycles per sample and section | [EMU-102] | Medium |
+| Hardware sample rate converter | About 700 cycles per output sample and channel | [EMU-102] | Medium |
+
+The cycle counts of [EMU-102] are ticks of a 240 MHz clock, not CPU cycles. A 256-point real FFT takes 2,068 ticks, which is about 3,100 CPU cycles at 360 MHz (calculated).
+
+No source shows this unit doing audio processing on the FM-1. fm1-tona drives it for a spectrum display only [TONA].
+
+## 4. Memory
+
+### 4.1. RAM
+
+| Item | Value | Source | Evidence | Confidence |
+| --- | --- | --- | --- | --- |
+| Total SRAM | 578 KB | [JLDOC] | Web | High |
+| Main region | `0x01C00000..0x01C80000`, 512 KiB, with the top reserved | [BSP] `chip/fm1_flash_policy.h` | Code | High |
+| Usable in the h1 layout | 475,136 bytes, which is 464 KiB. h1 uses 416,220 of them. | [H1] `docs/ARCHITECTURE.md` | Code | High |
+| Usable with fm1-rust | One region of 496 KiB, of which up to 480 KiB is left after the default stacks | [RUST-BSP] | Code | High |
+| Read time | About 35 ns for a 32-bit read, perhaps with loop overhead included | [WIKI-MEM] | Web | Medium |
+| External RAM | None | [OPEN] [WIKI-HW] | Web | High |
+| Data cache as RAM | 1 to 7 of the 8 ways, 4 KiB each, at `0x01F28000` | [BSP] `chip/fm1_cache_ram.h` | Code | High |
+
+### 4.2. Flash
+
+| Item | Value | Source | Evidence | Confidence |
+| --- | --- | --- | --- | --- |
+| Size | 1 MiB of SPI NOR flash, for code, samples, projects, and the unit's own data | [BSP] | Code | High |
+| Chip identifiers | `0x856014` (Puya P25Q80) or `0xB36014` (UC25HQ80, on newer units) | [BSP] `chip/fm1_flash.h` | Code | High |
+| Execution | Code runs in place from a window at `0x02000000`, through the cache | [WIKI-MEM] [OPEN] | Web | High |
+| Cache miss | About 1.29 us for a 64-byte line, or roughly 50 MB/s (derived) | [EMU] | Web | Medium |
+| Sector erase | 4 KiB in 17 to 18 ms with interrupts off | [WIKI-FLASH] | Web | High |
+| Page program | 1.70 ms with interrupts off | [WIKI-FLASH] | Web | Medium |
+| Sliced erase | 21 to 25 ms per sector, with interrupts off for at most about 1 ms at a time | [WIKI-FLASH] | Web | Medium |
+
+Execution from flash stops while the flash is erased or programmed, so all code that runs during that time must be in RAM [BSP].
+
+This is the stock V15 layout, as the community wiki states it ([WIKI-FLASH], code, High). Each range excludes its end.
+
+| Range | Stock use |
+| --- | --- |
+| `0x00000..0x04000` | Boot area: flash header, bootloader, and configuration with the chip key |
+| `0x04000..0x93000` | Application |
+| `0x93000..0xE9000` | Configuration store. On one unit its data was at `0xE8000`, with radio calibration in it, of which one record is measured per unit. |
+| `0xE9000..0xEA000` | Bluetooth address and pairing |
+| `0xEA000..0xFC000` | User patches and resources |
+| `0xFC000..0xFF000` | None listed. Firmware of the Felucca family keeps settings here, and h1 has two sectors at `0xFC000` ([H1] `app/app.h`). |
+| `0xFF000..0x100000` | Unit data named `key_mac` |
+
+V16 lays the flash out differently, and its application ends at `0xA9000` [WIKI-REC]. Community firmware uses the ranges above `0x93000` in its own ways, so data from an earlier firmware can be anywhere there.
+
+## 5. Audio Output
+
+| Item | Value | Source | Confidence |
+| --- | --- | --- | --- |
+| Path | I2S (ALNK0) with DMA to an external stereo DAC, 24-bit | [OPEN] [BSP] | High |
+| DAC | Probably a Cirrus Logic CS4344, read from a photo | [WIKI-AUDIO] | Medium |
+| Sample rate | 44.1 kHz nominal, 24 MHz / 544 = 44,117.6 Hz actual | [BSP] `boards/fm1/fm1_audio.h` | High |
+| Block in the vendor SDK | 128 frames, which is 2.9 ms | [OPEN] | High |
+| Sample format | Interleaved stereo, signed Q23 in 32-bit words | [BSP] | High |
+| Outputs | 3.5 mm stereo jack, and a built-in speaker that a plug in the jack mutes | [MAN] | High |
+| Jack detection | PB5 reads 0 when a plug is inserted | [BSP] | High |
+| Analogue inputs | None | [OPEN] | High |
+
+With nothing plugged into the jack, the unit plays through the built-in speaker. fm1-rust states that a plug mutes the speaker ([RUST-BSP] `fm1-audio/README.md`), and an owner reports the speaker working ([WIKI-TEAR]). It was not tested here (code and web, High).
+
+Firmware can silence the speaker by sending zeros, which silences the jack too. No source shows a pin that mutes the speaker or its amplifier. PC6, which one source calls a codec reset, is the I2S data line ([WIKI-AUDIO], code, High).
+
+The chip reads MASTER through an ADC on pin PB6, so its position changes the volume only when the firmware applies it ([WIKI-CTRL], code, High). When the firmware hangs, the DMA repeats the last block and nothing silences it ([BSP] `boards/fm1/fm1_audio.h`, code, High).
+
+## 6. Controls and Display
+
+| Item | Value | Source | Confidence |
+| --- | --- | --- | --- |
+| Keys | 27, from F3 to G5, each with an LED | [MAN] [OPEN] | High |
+| Key velocity | No dedicated sensor. Community code derives velocity from the ADC on all keys, and pressure on the lower 20. | [WIKI-CTRL] | Medium |
+| Buttons | 14, each with an LED | [MAN] | High |
+| Encoders | 7, endless, with no push switch | [MAN] [WIKI-CTRL] | High |
+| MASTER | Potentiometer, 10-bit | [OPEN] [BSP] | High |
+| Screen | 1.54 inch, 240 x 240 pixels, RGB565, ST7789 class | [MAN] [OPEN] | High |
+| Screen bus | Write-only SPI with DMA. A full frame takes about 77 ms at 12 MHz. | [BSP] [EMU] | High |
+| Panel revisions | Newer units need the vendor's full start-up sequence and perhaps a 12 MHz bus | [WIKI-DISP] | Medium |
+
+The backlight pin PA2 also enables the key matrix ([BSP] [WIKI-DISP], Medium), so firmware cannot turn the backlight off and still read the keys (inferred).
+
+## 7. Connections
+
+| Item | Value | Source | Evidence | Confidence |
+| --- | --- | --- | --- | --- |
+| USB | Full speed, 12 Mbit/s, in every FM-1 project found | [BSP] `chip/fm1_usb.h` | Web | High |
+| USB endpoints | EP0 plus four in community code, which puts audio on EP4 | [BSP] | Web | High |
+| USB audio | h1 sends 10 channels at 44.1 kHz, from the unit to the host only | [H1] `README.md` | Code | High |
+| Largest audio packet | 920 bytes for 10 channels of 16-bit audio, of 1,023 allowed per 1 ms | [BSP] `chip/usb.c` | Web | High |
+| Host support for 10 channels | macOS, iPadOS, and Linux. Windows may refuse it. | [HORTATOR] | Web | Medium |
+| USB host mode | The port supplies no power | [WIKI-USB] | Web | Medium |
+| MIDI | USB, Bluetooth LE, and a 3.5 mm TRS input. There is no TRS output. | [MAN] [BSP] | Web | High |
+| Radio | Bluetooth and Wi-Fi in the chip | [DS11] | Datasheet | High |
+
+## 8. Power and Debugging
+
+| Item | Value | Source | Confidence |
+| --- | --- | --- | --- |
+| Battery | 3.7 V, 2,000 mAh. The unit runs from it, so cutting USB power does not reset the unit. | [MAN] [LUNAR] | High |
+| Power switch | Slide switch that cuts the chip's power with the battery in, according to one project | [LUNAR] | Medium |
+| PB1 | Battery measurement. Held low for 8 s it resets the chip, so firmware never drives it low. | [BSP] [DS11] | High |
+| Watchdog | 1 ms to 32 s, with a direct reset option | [JL-WDT] | Medium |
+| Debug header | None found on the board. The vendor keeps its debug interface for internal use. | [WIKI-HW] [JL-SDTAP] | Medium |
+
+With no debugger, all feedback comes through USB, the screen, the LEDs, and the audio output.
+
+## 9. Hazards for Audio Code
+
+- CPU1 misreads shared RAM now and then on some units, more often under load. felucca-bsp gives each job a check word and runs only the next job number. Its default on a failure is a crash record and a reboot, with an option to continue on one core ([BSP] `chip/fm1_cpu1.h`, code, High).
+- Some units misread flash and SRAM at the bootloader's core voltages when both cores are busy (web, Medium). fm1-rust raises both supplies at start-up and states that it cannot confirm the voltages under load ([RUST-BSP], code, High).
+- One project reports that two cores at 360 MHz crashed on some units and that 320 MHz did not ([SKIFF], web, Medium).
+- A 64-bit multiply beside a 32-bit load can give a wrong result, at 2 errors in 4 billion in felucca-bsp's measurement ([BSP-CPU], web, Medium). Whether the Rust compiler avoids the pattern is unknown.
+- Misaligned loads and stores fault ([DOCK-3], web, Medium).
+- Code that runs from flash is slow on a cache miss. DUB-1's peaks fell by 6 to 35% after its hot code moved to SRAM ([WIKI-PERF], web, Medium).
+- USB DMA can write past the end of its buffer, according to fm1-rust ([RUST-DMA], web, Medium).
+
+## 10. Conflicts Between Sources
+
+| Topic | Conflict | Handling |
+| --- | --- | --- |
+| Exact part | AC7911B [AROUM] or AC7911B8 [FELUCCA-NOTE]. The AC7911B datasheet lacks pins that working FM-1 code uses. | AC7911B8 is assumed. Nothing in the design depends on it. |
+| Clock by bootloader | The web research credited felucca-bsp with both figures. Its code names 360 MHz for M-VAVE's bootloader and does not mention V15 or V16. | The wiki and Evenkeel are cited for the versions. |
+| CPU clock in tools | FM-1-RE, fm1-tona, and fm1-emu assume 240 MHz | The device figures stand. An emulator result at the default clock is not a device timing. |
+| Raised core voltage | The web research said that felucca-bsp raises the voltage before it starts CPU1. Its code defines the functions and never calls them. | Section 9 credits fm1-rust, whose documentation describes the step. Evenkeel also raises both supplies. |
+| Core voltage values | 1.60 V and 1.38 V by register setting [BSP], or 1.40 V and 1.20 V by probe [WIKI-PWR] | Open |
+| Core count | FM-1-RE says one core | Two. The datasheet and running firmware agree. |
+| DAC | FM-1-RE describes the chip's internal DAC | External I2S DAC, as working code uses |
+| Floating point | One project says there is no FPU [FOMA] | There is one. The vendor's documentation and [ISA] agree. |
+| Data cache | 24 KB, 32 KB, and different line sizes in different sources | 32 KiB in 8 ways, from felucca-bsp's code. The line size is open. |
+| SRAM total | 578 KB in all, 512 KiB in the main region | Both can hold. No source itemizes the difference. |
+| High-speed USB | Excerpts of the AC7911B8 datasheet list it, on other pins | Full speed is assumed. No source shows those pins wired. |
+| USB endpoints | A vendor header allows 5. Community code uses EP0 to EP4. | Consistent if the 5 includes EP0 (inferred) |
+| `f32` multiply-add | 3.0 cycles for a multiply followed by an add, equal to a divide in the same test [MATRYOSHKA], or 4.9 to 5.3 cycles [EVENKEEL] | The tests differ in code and method, and the reason for the gap is unknown. The low cost of a divide is confirmed: 3.0 cycles [MATRYOSHKA] and 4 cycles [ISA-PROBE]. |
+| Address of Hortator | Version 0.25.0 at codeberg.org/armin/hortator, or version 1.0.1 at github.com/DeadActive/hortator, which the catalogue of fm1-emu also names | Open. Web research found the note on Windows at both addresses. |
+| Integer divide | 10 cycles [ISA-PROBE] or 65 to 70 [AUN] | Open |
+| Battery voltage | 3.7 V [MAN] or 5.7 V in one press review | 3.7 V. The review looks like an error. |
+
+## 11. Open Questions
+
+Questions 1 to 9 need the unit. The first five shape the design.
+
+1. Which bootloader, clock, flash chip, and panel revision does this unit have?
+2. Does its CPU1 misread shared RAM in a long two-core memory test?
+3. How fast can code stream samples from flash while code also runs from flash?
+4. What do the FFT unit, the hardware EQ, and `f32` code cost from Rust, on each core?
+5. Does 10-channel USB audio run while the DAC plays?
+6. Can CPU1 use the FFT unit, and does the unit need aligned buffers?
+7. What is the interrupt latency while both cores and DMA use SRAM?
+8. How loud is the speaker at full scale, and what does the headphone amplifier deliver?
+9. Does the slide switch cut the chip's power?
+10. Are the two addresses given for Hortator the same project?
+
+## 12. References
+
+All pages were read on 2026-12-22. A date in an entry is the date of the source, and "undated" means that it shows none. "main" and "master" are the default branches on that day.
+
+- [AROUM] fm1-custom-fw, undated, <https://github.com/aroum/fm1-custom-fw/blob/main/REVERSE_ENGINEERING.md>.
+- [AUN] aun issue 538, 2026-12-13, <https://github.com/toyoshim-i/aun/issues/538>.
+- [BSP] felucca-bsp, main at c72d40e, <https://github.com/hugelton/felucca-bsp>.
+- [BSP-CPU] felucca-bsp, `docs/CPU.md`, main, <https://raw.githubusercontent.com/hugelton/felucca-bsp/main/docs/CPU.md>.
+- [DOCK] fm1-dock, `probes/hwdsp.c`, undated, <https://raw.githubusercontent.com/joakimeriksson/fm1-dock/main/probes/hwdsp.c>.
+- [DOCK-3] fm1-dock pull request 3, 2026-10-25, <https://github.com/joakimeriksson/fm1-dock/pull/3>.
+- [DS11] JieLi, AC7911B datasheet V1.4, 2025-01-13, <https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK/raw/release/AC79NN_SDK_V1.2.0/doc/datasheet/AC791N%E8%A7%84%E6%A0%BC%E4%B9%A6/datasheet/AC7911B_Datasheet_V1.4.pdf>.
+- [EMU] fm1-emu, master, <https://github.com/joakimeriksson/fm1-emu>.
+- [EMU-102] fm1-emu pull request 102, merged 2026-10-28, <https://github.com/joakimeriksson/fm1-emu/pull/102>.
+- [EVENKEEL] Evenkeel, 2026-12-04, <https://github.com/BestChickCorea/evenkeel-fm1>.
+- [FELUCCA-NOTE] Article by Felucca's author, undated, <https://note.com/kurogedelix/n/n225a8e2374cd?hl=en>.
+- [FOMA] foma, undated, <https://github.com/konsumer/foma>.
+- [H1] h1, main, <https://github.com/jakehandy/h1>.
+- [HORTATOR] Hortator 0.25.0, 2026-10-27, <https://codeberg.org/armin/hortator>.
+- [ISA] pi32v2-isa, main, <https://github.com/jvitkauskas/pi32v2-isa>.
+- [ISA-PROBE] pi32v2-isa, exception and timing probe, 2026-11-15, <https://raw.githubusercontent.com/jvitkauskas/pi32v2-isa/main/hw/fm1-2026-11-15-excprobe/README.md>.
+- [JL-CLOCK] JieLi, system clock, undated, <https://doc.zh-jieli.com/AC79/zh-cn/master/module_example/system/system_clock.html>.
+- [JL-FPU] JieLi, hardware floating point, undated, <https://doc.zh-jieli.com/AC79/zh-cn/master/module_example/system/%E7%A1%AC%E4%BB%B6%E6%B5%AE%E7%82%B9.html>.
+- [JL-SDTAP] JieLi, SDTAP, undated, <https://doc.zh-jieli.com/AC79/zh-cn/master/module_example/system/SDTAP.html>.
+- [JL-WDT] JieLi, exceptions and watchdog, V1.1.0, <https://doc.zh-jieli.com/AC79/zh-cn/release_v1.1.0/module_example/system/exception.html>.
+- [JLDOC] JieLi, AC79 overview, V1.0.3, <https://doc.zh-jieli.com/AC79/zh-cn/release_v1.0.3/getting_started/overview/index.html>.
+- [JLSDK] JieLi SDK V1.0.3, third-party mirror, <https://raw.githubusercontent.com/jeffreywugz/fw-AC79_AIoT_SDK/release/AC79NN_SDK_V1.0.3/>.
+- [LUNAR] Lunar Modulator, handoff notes, undated, <https://raw.githubusercontent.com/ip2k/lunar-modulator/main/HANDOFF.md>.
+- [MAN] M-VAVE, FM-1 manual, undated, <https://m.media-amazon.com/images/I/A1WOydif9HL.pdf>.
+- [MATRYOSHKA] matryoshka, `docs/measurements/2026-11-16-fpu.md`, 2026-11-16, <https://github.com/glvno/matryoshka>.
+- [OPEN] M-VAVE, FM1 Open SDK, main, <https://github.com/m-vave/fm1_open>.
+- [RUST-BSP] fm1-rust, `fm1/README.md`, main at d498a7d, <https://github.com/fm1-rust/fm1-rust>.
+- [RUST-DMA] fm1-rust, USB DMA notes, main, <https://raw.githubusercontent.com/fm1-rust/fm1-rust/main/docs/usb-dma/README.md>.
+- [SKIFF] Skiff releases, note for 2.7.1, 2026-11, <https://github.com/illuminus5/skiff/releases>.
+- [TONA] fm1-tona, `hwdsp.rs`, 2026-12-21, <https://raw.githubusercontent.com/domenukk/fm1-tona/main/crates/tona-core/src/hwdsp.rs>.
+
+The community wiki at <https://fm1-dev.github.io/wiki/> is dated 2026. Its source is <https://github.com/fm1-dev/wiki>. These tags name its pages:
+
+- [WIKI-AUDIO] Audio Output.
+- [WIKI-BOOT] Boot Chain and Bootloaders.
+- [WIKI-CTRL] Controls.
+- [WIKI-DISP] Display, and Pinout.
+- [WIKI-FLASH] Flash Storage.
+- [WIKI-HW] Hardware Overview.
+- [WIKI-MEM] Memory Map.
+- [WIKI-PERF] Performance.
+- [WIKI-PWR] Clocks and Power.
+- [WIKI-REC] Recovery.
+- [WIKI-TEAR] Teardown.
+- [WIKI-USB] MIDI and USB.

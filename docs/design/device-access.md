@@ -1,0 +1,474 @@
+# Device Access
+
+| Field | Value |
+| --- | --- |
+| Status | Draft |
+| Date | 2026-12-22 |
+| Applies to | Every agent and person that connects to, reads, or flashes the unit |
+
+## Abstract
+
+Agents may flash the application area of the unit without asking, but only after several conditions are met. The owner requires backups, a tested recovery dongle, emulator tests, and recovery functions in every build. This document proposes further conditions, above all that the recovery functions have first been proven on the unit with the owner present. Writes to the boot area or to the unit's own data always need the owner's approval, and a full-chip erase never happens. The document states the rules, the first session, the checks on each build, and the ways an agent gets feedback.
+
+## 1. Introduction
+
+There is one unit and no spare. Agents need to test on it without waiting for a person, and a mistake in the wrong flash range can damage it for good. The rules allow what is recoverable and stop at what is not.
+
+An agent can follow this document without reading the research. `docs/research/device-safety.md` holds the facts and sources behind it.
+
+No agent may flash the unit unattended until the owner's attestation is complete (Section 8.2). A line in `AGENTS.md` or in this document does not replace it, because agents edit both files.
+
+## 2. Requirements Language
+
+Best Current Practice (BCP) 14 defines the key words in this section.
+
+The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all capitals, as shown here.
+
+## 3. Terminology
+
+- unit: The owner's FM-1.
+- boot area: Flash `0x00000..0x04000`.
+- application area: Flash `0x04000..0xDC000`, which holds the application, its samples, and its projects.
+- unit data: Flash `0xE8000..0xEA000` and `0xFF000..0x100000`, with radio calibration, the Bluetooth address, and `key_mac`.
+- store: The part of the application area that the running firmware may erase and program (Section 9.2).
+- download mode: The state in which the mask ROM of the chip accepts commands over USB. The unit then shows the USB identifier `4c4a:8057`.
+- recovery dongle: An RP2040 board that sends the USB key signal, which puts the chip into download mode at power-on.
+- recovery computer: The x86-64 Linux computer that makes backups, restores them, and flashes builds.
+- `7D` message: The SysEx message `F0 22 24 35 7D F7`, which asks the running firmware to enter download mode.
+- `7F` message: The SysEx message `F0 22 24 35 7F F7`, which starts an update through the running firmware and erases flash.
+- recovery core: The small part of the firmware that brings the unit back to download mode (Section 9.1).
+- bootstrap session: A session with the owner present that proves a version of the recovery core on the unit (Section 5.2).
+- test build: A build for development, with the keep-alive timer on and a silent analogue output (Section 9).
+- audible build: Any build whose analogue output is not silenced. It is never a test build. A release build is an audible build.
+- release build: A build for normal use, which runs with no host, so its keep-alive timer is off.
+- attestation: The owner's record, kept outside the repository, of what has been proven on the unit (Section 8.2). It is not an approval.
+
+## 4. Safety Rules
+
+SAFE-1 to SAFE-7 are owner decisions of 2026-12-22, except for the addition that SAFE-5 marks. That addition and SAFE-8 to SAFE-21 are proposals. SAFE-8 to SAFE-21 bind agents until the owner decides on them, and they narrow what SAFE-2 allows.
+
+| Rule | Requirement | Reason |
+| --- | --- | --- |
+| SAFE-1 | An agent MUST NOT flash the unit before every condition of Section 5.1 is met. | Without a backup and a dongle, a failed flash can be final. |
+| SAFE-2 | An agent MAY flash the application area without asking once those conditions are met. | The application area is recoverable with the dongle and a person at the power switch. |
+| SAFE-3 | An agent MUST get the owner's approval before each write to the boot area or to unit data. | Loss of either can be permanent. |
+| SAFE-4 | Nobody runs a full-chip erase. | It destroys the boot area and the unit data together. |
+| SAFE-5 | Nothing except the USB host is connected to the unit. No headphones or speakers are connected while test firmware runs. Addition to the owner's decision (proposal): the recovery dongle is the one exception, while the owner tests or uses it. | A bug can produce full-scale noise. The unit has a built-in speaker, so an empty headphone jack does not make it silent (Section 9.4). |
+| SAFE-6 | Backup and recovery run from the recovery computer. | The published M-Flasher builds do not support the 32-bit Raspberry Pi 2. |
+| SAFE-7 | V15 is the factory image for this unit. An agent MUST NOT install V16. | The unit ran version 15 or older, and going back from V16 corrupts presets and pitch. |
+| SAFE-8 | An agent MUST get approval before it writes flash outside the application area, which includes `0xDC000..0xE8000` and `0xEA000..0xFF000`. | The use of those ranges on this unit is unknown until the backup is read. |
+| SAFE-9 | An agent MUST NOT write the chip key, one-time memory, charger registers, or registers that no source describes. | The effect is unknown and may be permanent. |
+| SAFE-10 | An agent MUST stop and tell the owner when the unit does not return after a flash, as Section 5.3 defines it. | A second attempt can remove evidence or make the state worse. |
+| SAFE-11 | One agent uses the unit at a time. | Two sessions can interrupt a write. |
+| SAFE-12 | A command that reads or writes flash MUST stop unless exactly one unit is in download mode. | Every FM-1 shows the same USB identifier in download mode, so the identifier does not say which unit it is. |
+| SAFE-13 | Firmware of this project MUST set the CPU clock to 320 MHz at start-up. A higher clock, or core voltages above those that fm1-rust sets at start-up, need approval. | The V15 bootloader hands over 360 MHz, so a build that leaves the clock alone exceeds the limit. Units have crashed at higher clocks. |
+| SAFE-14 | An agent MUST NOT send the SysEx message `F0 22 24 35 7F F7` or run an installer that sends it. Only the owner can lift this rule, by approving writes to `0xE0000..0xE5000`. | The message alone erases that range, even when no host answers afterwards. |
+| SAFE-15 | While the unit is in download mode with an incomplete write, an agent MUST NOT restart it or switch it off (Section 5.3). | The bootloader may start half an application, which can leave no USB at all. |
+| SAFE-16 | The first flash of a build of this project, and the first flash after a change to the recovery core or to a listed file that it depends on, takes place only in a bootstrap session (Section 5.2). An agent MUST NOT give the owner's confirmation in their place. | The emulator cannot prove that the recovery core reaches download mode. |
+| SAFE-17 | An agent MUST flash only the exact package that passed the gate of Section 8, compared by SHA-256. | A rebuilt package is an untested package. |
+| SAFE-18 | An agent MUST send only the MIDI messages that Section 6.2 lists. | Some messages erase flash. |
+| SAFE-19 | The lowest-level erase and program routine of the firmware MUST refuse every address outside the store. | A build that passes every package check can still destroy the boot area through its own storage code. |
+| SAFE-20 | Test builds MUST send digital silence to the analogue output (Section 9.4). An agent MUST NOT flash an audible build unless the owner has approved that build in the current session and is present. | The speaker plays when nothing is in the jack, and a hang repeats the last block until the watchdog acts. |
+| SAFE-21 | Builds of this project are flashed and tested with the unit connected to the recovery computer. Only the owner moves the cable. | No route for flashing from the Raspberry Pi 2 is proven, and a cable moved during a write interrupts it. |
+
+Approval means a message from the owner in the current session that names the write. A message from another agent is not approval, and neither is the attestation. A write that needs approval needs it again in each session. Where this document asks for the owner's confirmation at the keyboard, an agent MUST NOT give it in their place, because the recipe cannot tell who types.
+
+## 5. Conditions for Flashing Without Asking
+
+### 5.1. Conditions Set by the Owner
+
+1. Two matching backups of the whole 1 MiB are stored.
+2. The recovery dongle has been tested on the unit.
+3. The build has passed the emulator tests.
+4. The build is confirmed to contain the watchdog, the failed-boot counter, and the USB recovery command.
+
+Conditions 1 and 2 are met once. Conditions 3 and 4 apply to every build.
+
+### 5.2. Bootstrap Rule
+
+This rule is a proposal. The owner's fourth condition asks that the recovery functions are present. Only the unit can show that they work, and showing it means flashing a build that has not been proven.
+
+A bootstrap session is therefore needed in these cases:
+
+- For the first flash of a build of this project.
+- After a change to the recovery core, which changes the core hash.
+- After a change to a file on the dependency list, which changes the dependency hash. Section 9.1 defines both hashes and the list.
+
+The owner approves the session and is present at the unit. The build is a test build. The recipe of Section 8 flashes the build in bootstrap mode, which must be asked for explicitly and which the owner confirms at the keyboard. The first part of the attestation must exist. Bootstrap mode leaves out only the comparison of the two hashes with the attestation and the check for the trigger dates. Every other check of Section 8.1 must pass.
+
+In the session each of these is triggered on the unit and ends in the stated result:
+
+| Function | Trigger | Result |
+| --- | --- | --- |
+| Watchdog | A test command that stops the main loop | The unit restarts, and the next start reports the watchdog as the cause |
+| Failed-boot counter | A test command that makes the next three starts fail | The unit enters download mode by itself |
+| USB recovery command | The `7D` message, sent while a test command holds the main loop for less than the watchdog period | The unit enters download mode |
+| REC button | REC held while the unit is switched on | The unit enters download mode |
+
+The keep-alive timer of Section 9.1 SHOULD be triggered in the same session, by stopping the host's keep-alive messages.
+
+Unattended flashing starts only after all four have succeeded and the owner has recorded both hashes and the dates in the attestation. If a function fails, nothing is recorded. The owner recovers the unit with the dongle if it is unreachable, and the corrected version needs a new bootstrap session.
+
+### 5.3. Failed or Interrupted Write
+
+After a write, the unit has returned when it answers over USB MIDI as the new build, or when it shows `4c4a:8057` because a recovery function acted. The second case is a failed build and not a lost unit. The agent records which function acted before it flashes anything else.
+
+If `m-flasher firmware` reports an error, or the cable, the host, or the tool fails during a write:
+
+1. Leave the unit switched on and connected. Do not run `m-flasher restart`.
+2. Repeat the same command with the same package. M-Flasher skips sectors that are already right. Do not use the backup that it saves in this run to restore the unit, because that backup holds a mix of old and new data.
+3. Stop if the command fails again, or if the unit no longer shows `4c4a:8057`. Leave the unit on. Tell the owner.
+4. Restart the unit only after M-Flasher has verified the whole write.
+
+If the unit has not returned 60 s after a restart that followed a verified write, the agent stops and tells the owner (SAFE-10).
+
+## 6. Operations
+
+### 6.1. Permissions
+
+| Operation | Permission |
+| --- | --- |
+| List USB devices, read MIDI, record USB audio, read the log | Allowed |
+| Send a message that Section 6.2 lists | Allowed |
+| Flash a test build that passes the gate of Section 8 to the application area | Allowed once the attestation is complete |
+| Flash an audible build | Approval, and the owner at the unit |
+| Restart the unit through its own firmware, or with `m-flasher restart` when no write is incomplete | Allowed |
+| Enter download mode and read the flash | Allowed after the first session |
+| First flash of a build of this project, or a build whose core hash or dependency hash is not attested | Only in a bootstrap session (Section 5.2) |
+| `m-flasher restore`, with or without `--keep-bootloader` | Approval, because it can write unit data and, without the option, the boot area |
+| Install a factory or third-party package | Approval |
+| Install M-Bootloader | Approval, because it writes the boot area |
+| Update through the running firmware | Forbidden to agents (SAFE-14). If the owner lifts that rule, each update still needs approval, because it writes outside the application area. |
+| M-Unbricker | Approval, and only with a verified backup, because it erases `0xE8000..0xEA000` |
+| Full-chip erase, or a key write | Never |
+
+Agents flash from the recovery computer in download mode. It is the only route that is known to stay inside the application area. The unit stays connected to that computer while builds of this project are flashed and tested.
+
+The Raspberry Pi 2 serves only sessions that need no flash, until a flashing route from it is proven and the owner approves it (Section 11). An agent that needs the other host asks the owner to move the cable. If the unit runs a test build, that host must send the keep-alive messages, or the unit enters download mode.
+
+### 6.2. MIDI Messages
+
+An agent sends only these messages:
+
+| Message | Allowed for |
+| --- | --- |
+| `F0 22 24 35 7D F7`, the `7D` message | Any firmware, under the permission for download mode in Section 6.1 |
+| `F0 00 32 45 00 00 00 40 7F F7`, the identity request | Any firmware |
+| Note, controller, and clock messages | Builds of this project |
+| The keep-alive and test messages of this project, once `vave-firmware` defines them | Builds of this project |
+
+Every other message that starts with `F0 00 32` is forbidden. On some stock versions one of those commands erases a flash sector with no check, and it differs from a read command by one bit. The tool that sends messages holds this list and refuses everything else. An agent does not build these messages from data.
+
+### 6.3. What M-Flasher Does Not Protect
+
+M-Flasher treats only `0xFF000..0x100000` as protected data on an FM-1. It does not protect the calibration and Bluetooth sectors at `0xE8000..0xEA000`.
+
+- `firmware` accepts a package whose image reaches up to `0xFF000`, and declared resources that lie over `0xE8000`.
+- `restore` with a backup of another unit overwrites `0xE8000..0xEA000` with that unit's data.
+- `restore` writes the whole 1 MiB when M-Flasher decides that the backup came from this unit. Two units have reported the same identifier, so a wrong backup can also replace the boot area and `key_mac`.
+- `--keep-bootloader` leaves out only `0x00000..0x04000`. Unit data is still written.
+
+The gate of Section 8 is therefore the only protection for the calibration and Bluetooth sectors.
+
+## 7. First Session
+
+This procedure backs up the unit, tests the dongle, and checks that a backup can be read for a restore. It is a proposal, assembled from the sources, and has not been tried.
+
+The procedure itself writes no flash. The installed h1 may write some each time it starts, because the firmware base that it uses can erase `0xE0000..0xE5000` and store a crash record there.
+
+If a stop condition applies, the agent changes nothing further, leaves the unit as it is unless the step says otherwise, keeps every backup made so far, and tells the owner. The session then ends without a complete attestation, so no agent flashes the unit.
+
+### 7.1. Prerequisites
+
+- The owner is present for the whole session and approves it.
+- The unit is fully charged, and nothing is in the jacks.
+- M-Flasher is installed on the recovery computer, with its udev rule. Its checksum matches the published one. If the release publishes none, the SHA-256 of the file is recorded instead.
+- The kernel module `sg` is loaded with `sudo modprobe sg`.
+- The commands `lsusb` and `xxd` are installed.
+- A USB data cable runs to a port of the computer itself, with no hub.
+- The recovery dongle carries its firmware and is wired by its own instructions.
+- Two separate storage devices are ready for the backups.
+
+### 7.2. Procedure
+
+The owner moves the cable and works the switches and buttons. All commands run in one shell, because they share the variables `FIRST`, `SECOND`, and `THIRD`. `mktemp -d` makes a new, empty directory for each backup, so each directory holds exactly one image. A repeated attempt runs `mktemp -d` again and never reuses a directory.
+
+1. Switch the unit on. Connect it to the recovery computer. Record the firmware version that the screen shows. Look for units:
+
+   ```sh
+   m-flasher find
+   ```
+
+   The expected result is one line that starts with `midi` followed by a name with "FM-1". Lines that start with `midi?` are other MIDI ports. Stop if no unit is listed, or more than one.
+
+2. Enter download mode. Switch the unit off. Hold REC while switching it on. Then run the download mode check:
+
+   ```sh
+   lsusb -d 4c4a:8057
+   m-flasher find
+   ```
+
+   The check passes when `lsusb` prints exactly one line and `m-flasher find` prints exactly one line that starts with `/dev/sg`. If `lsusb` prints a line and `m-flasher find` reports that the `sg` driver is missing, load the module as in Section 7.1 and repeat the check.
+
+   If h1 has started normally instead, send the `7D` message and run the check again:
+
+   ```sh
+   m-flasher download-mode
+   ```
+
+   Stop if the check still fails. Do not try other MIDI ports by guessing.
+
+3. Make the first backup. The command also prints what the unit is:
+
+   ```sh
+   FIRST="$(mktemp -d /tmp/fm1-backup-XXXXXX)"
+   m-flasher backup "$FIRST"
+   ```
+
+   Stop if the command fails or does not print "Backup saved". Stop unless the model is FM-1, the chip key is `0x980F`, the flash is `0x856014` or `0xB36014`, and the app is `OK`. If the model is printed as `FM-1 (probably)`, ask the owner before going on. Stop if the bootloader is `damaged or missing` or `unreadable`. M-Flasher only logs a wrong chip key and goes on.
+
+4. Make the second backup in the same download mode session:
+
+   ```sh
+   SECOND="$(mktemp -d /tmp/fm1-backup-XXXXXX)"
+   m-flasher backup "$SECOND"
+   ```
+
+   If the unit has left download mode and started h1, return to step 2 and make both backups again. Stop if the command fails for any other reason, or if this happens twice.
+
+5. Compare the two images:
+
+   ```sh
+   sha256sum "$FIRST"/*.bin "$SECOND"/*.bin
+   ```
+
+   Stop if they differ. No firmware ran between the two reads, so a difference is a read error.
+
+6. Check the size of each image. Look at the start of each part of the unit data:
+
+   ```sh
+   stat -c '%s' "$FIRST"/*.bin "$SECOND"/*.bin
+   xxd -s 0xE8000 -l 16 "$FIRST"/*.bin
+   xxd -s 0xE9000 -l 16 "$FIRST"/*.bin
+   xxd -s 0xFF000 -l 16 "$FIRST"/*.bin
+   ```
+
+   Stop unless `stat` prints `1048576` twice, which is 1,048,576 bytes for each image. On one other unit, `0xE8000` began with `55 AA AA 55`. If the output for a range holds only `FF`, record it and tell the owner. Then go on, because this backup is still the best copy that exists. The output is unit data and stays out of the repository.
+
+7. Copy both backups to each of the two storage devices, because `/tmp` may be emptied at the next restart of the computer. Keep each `.bin` with its `.json`, under a label that names the unit. Compute the SHA-256 of the copies. Stop if a copy differs.
+
+8. Check that M-Flasher accepts the backup for a restore, without writing:
+
+   ```sh
+   m-flasher restore "$FIRST"/*.bin --keep-bootloader
+   ```
+
+   Never add `--yes`. If M-Flasher lists sectors and asks for confirmation, type `no`. Stop unless the output contains "Nothing to write". This step shows that the file is accepted. It does not prove that a write works.
+
+9. Leave download mode. Confirm that h1 runs:
+
+   ```sh
+   m-flasher restart
+   ```
+
+   Stop if h1 does not start. Write nothing to the unit.
+
+10. Test the dongle. Switch the unit off. Connect the dongle. Switch the unit on. When the dongle shows that the unit has answered, move the cable to the recovery computer and run the download mode check of step 2.
+
+    Stop if the dongle gets no answer, or if the check fails. Switch the unit off and keep it off. Tell the owner that condition 2 of Section 5.1 is not met.
+
+11. Make a third backup:
+
+    ```sh
+    THIRD="$(mktemp -d /tmp/fm1-backup-XXXXXX)"
+    m-flasher backup "$THIRD"
+    stat -c '%s' "$THIRD"/*.bin
+    ```
+
+    Stop if the backup fails or the size is not `1048576`. List the sectors that changed since the first backup:
+
+    ```sh
+    cmp -l "$FIRST"/*.bin "$THIRD"/*.bin |
+        awk '{ printf "0x%05X\n", int(($1 - 1) / 4096) * 4096 }' | uniq
+    ```
+
+    No output means that nothing changed. Stop at a change in the boot area or in unit data. The start of h1 in step 9 explains changes in `0xE0000..0xE5000` and where h1 keeps its data. The source of h1 places that data in `0xC8000..0xE0000` and in two sectors from `0xFC000`. Record any other change and ask the owner.
+
+12. End the session. Run `m-flasher restart`. Confirm that h1 runs.
+
+    Stop if h1 does not start. Write nothing to the unit. Leave the backups where they are, in `/tmp` and on the two storage devices. Tell the owner, who decides on a restore.
+
+    If h1 runs, disconnect the dongle if it is still connected. The owner then writes the first part of the attestation (Section 8.2).
+
+Backups never enter the repository, because they hold unit data and firmware of others.
+
+The dongle connects D+, D-, and ground. Its 5 V line stays unconnected, because the unit runs on its battery. One working design also has pull-up resistors to 3.3 V on D+ and D-, so the wiring follows the instructions of the dongle that is used.
+
+## 8. Build Gate
+
+### 8.1. Checks
+
+A `just` recipe is to perform these checks and refuse to flash when one fails. The recipe does not exist yet, so none of the checks can run today. A check that cannot run counts as failed.
+
+The recipe has two modes. The normal mode makes every check. The bootstrap mode serves only a bootstrap session, and Section 5.2 names the checks that it leaves out. In normal mode the recipe refuses a build whose core hash or dependency hash is not in the attestation.
+
+The origin "Owner" marks a condition of Section 5.1. The others are proposals.
+
+| Check | Origin | How a machine checks it | What a machine cannot check yet |
+| --- | --- | --- | --- |
+| Two matching backups are stored | Owner | The recipe hashes both images and compares them with each other and with the attestation | That the backups come from this unit. The owner's label says so. |
+| The dongle has been tested | Owner | The attestation holds the date of the test | The test itself |
+| The emulator tests pass | Owner | The recipe runs the package: it boots, answers MIDI, and plays sound with no fault. The sound is recorded from the USB audio output, or from the mix before the silence stage. `fm1-live --usb` records USB audio to the file that `FM1_USB_WAV` names, in its `--bench` and `--shot` modes. | Speed, and faults that only the chip shows |
+| The recovery functions are present and work | Owner | Emulator tests trigger the watchdog and the failed-boot counter | Entry into download mode. The emulator ignores the core reset, and no model of the ROM's download mode was found. |
+| The recovery core is the one proven on the unit | Proposal | The core hash and the dependency hash equal the attested ones, and the attestation names the date of each trigger in Section 5.2. Bootstrap mode leaves this check out. | The triggers themselves |
+| The parameters of the recovery core are right | Proposal | Read both parameters from the package, and compare them with the table in Section 9.1. An audible build that is not a release build has the values of a test build. | - |
+| The build comes from a clean commit and the pinned toolchain | Proposal | Compare with git, and compare versions and checksums | - |
+| The package stays in the application area | Proposal | Parse the image and every declared resource, and refuse any address outside `0x04000..0xDC000` | - |
+| The running firmware writes only the store | Proposal | Run the package on a 1 MiB image whose unused part holds a known pattern, exercise saving, and fail on any change outside the store. `fm1-live --flash FILE` writes the image back when it ends. | Code paths that the test does not reach. The allow-list of Section 9.2 covers those. |
+| The flash routine refuses other addresses | Proposal | A test calls it for the boot area, for unit data, for `0xDC000`, and for the edges of the store | - |
+| The clock is 320 MHz, and only listed power registers are written | Proposal | Log the writes to the clock and power registers in the emulator, and compare them with a list | All of it, until the emulator has a small patch that logs them |
+| Test builds are silent at the analogue output | Proposal | The build-time switch is recorded with the package. A second recording, of the analogue output after the silence stage, holds only zeros. | - |
+| An audible build is approved | Proposal | The recipe refuses an audible build unless the owner confirms it at the keyboard. The recording of the analogue output shows a muted start and stays below a fixed peak level. | That the owner is the one who confirms. Section 4 forbids an agent to do it. |
+| The battery is charged | Proposal | The firmware's log shows a battery count of at least 565 just before the unit enters download mode. fm1-rust clears its low-battery warning at that count. With no recent reading, as on the first flash of a build of this project, the check passes only when the owner confirms at the keyboard that the battery is charged. | The level in download mode |
+| One unit is in download mode | Proposal | Count the devices | - |
+| The package is the one that passed | Proposal | Compare its SHA-256 with the result of this run | - |
+
+One quiet recording does not prove that other notes and settings are quiet. The gate relies on the silent output for that, and not on the measured level.
+
+### 8.2. Attestation
+
+The attestation is a file that the owner writes and keeps outside the repository, where agents can read it and cannot change it. It records facts, and it gives one standing permission. It is not an approval in the sense of Section 4.
+
+The owner writes the first part after the first session:
+
+- The SHA-256 of each backup, and the identifier of the flash chip.
+- The date of the dongle test.
+
+The owner writes the second part after a successful bootstrap session:
+
+- The core hash and the dependency hash.
+- The date on which each function of Section 5.2 was triggered.
+- The standing permission: agents may flash test builds that carry these two hashes to the application area unattended. The permission covers nothing else.
+
+Without the first part, the recipe refuses to flash in either mode. Without a second part that matches the build, it flashes only in bootstrap mode. After each later bootstrap session that succeeds, the owner replaces the second part.
+
+Neither the file nor its values enter the repository.
+
+### 8.3. Flashing
+
+After the gate passes, the recipe is to run these two commands. The package name is an example, and no package exists yet:
+
+```sh
+m-flasher firmware /tmp/build/vave-breaker.fwsc --yes
+m-flasher restart
+```
+
+Without `--yes`, the first command shows its plan and waits for a typed `yes`. The recipe may add the option because the gate has already checked every address. The second command runs only after the first has verified the write. M-Flasher saves another backup before the first write of a session. That backup is unit data too.
+
+## 9. Recovery Functions of the Firmware
+
+Every image that an agent flashes contains these functions. The owner requires the watchdog, the failed-boot counter, and the USB recovery command. The rest and all details are proposals.
+
+### 9.1. Recovery Core
+
+One small recovery core holds everything that brings the unit back to download mode. It has its own linker section at a fixed address and calls no other code of the project. Its bytes are then the same in test, audible, and release builds, so one SHA-256 identifies it. This is the core hash. M-Bootloader records a hash of its first stage for a similar purpose.
+
+- Watchdog: the core starts it in a hook that runs before fm1-rust sets up the board, because the bootloader leaves it off. The main loop, the audio path, and the USB exchange report their progress to the core. The core decides when to feed the watchdog, and does so only when all three have made progress.
+- Failed-boot counter: the core raises it at each start. It clears the counter after at least 30 s, and also waits for one confirmed exchange with the host when its parameter says so. After 3 failed starts the core enters download mode before audio, the screen, or CPU1 starts.
+- Counter record: it lives in RAM that keeps its contents over a reset. The core accepts it only with a marker, values in range, and a check word, because stale contents have sent other units to download mode by mistake.
+- USB recovery command: the USB interrupt passes the received bytes to the core. The core recognizes the `7D` message and enters download mode. A stopped main loop does not block it.
+- Keep-alive timer: when its parameter is on, the core enters download mode after 5 minutes with no keep-alive message from the host. This covers a build whose USB fails while audio and main loop go on.
+- Button: the core reads REC early in the start and enters download mode when it is held.
+
+Two parameters lie outside the core, at an address that the core reads, so they do not change the core hash. The gate checks them separately:
+
+| Parameter | Test build | Release build |
+| --- | --- | --- |
+| Keep-alive timer | On | Off |
+| Clearing the failed-boot counter | After 30 s and one confirmed exchange with the host | After 30 s |
+
+Some code that the core depends on stays outside it, such as the USB driver. A dependency list in the repository names each source file of this kind:
+
+- The USB driver and its interrupt handler. If they come from fm1-rust, the list names the files that pin its version.
+- The hook that starts the core, and the code that reports progress to it.
+- The linker script that places the core and the parameters.
+- The dependency list itself, so that nobody can shorten it unnoticed.
+
+The dependency hash is the SHA-256 over these files in the order of the list. It changes when any of them changes, and the build then needs a new bootstrap session.
+
+Before the core enters download mode, it stops the audio output and the watchdog, and then resets the chip through the power register `PR_PWR`, as felucca-bsp does. The function in fm1-rust leaves the watchdog running and uses the core reset instead. A watchdog that survives the reset could restart the unit during a flash (Section 11).
+
+fm1-rust has no failed-boot counter and no handler for the `7D` message, and its watchdog can only be started after the board is set up. This project therefore writes the recovery core itself.
+
+The emulator models the watchdog and the reset through `PR_PWR`, with RAM kept, so the watchdog and the counter can be tested there. It does not model the core reset or download mode.
+
+These functions do not cover a build that hangs before the core starts. Only the dongle and a person at the power switch cover that.
+
+### 9.2. Flash Allow-List
+
+The lowest-level erase and program routine holds a fixed list of writable ranges, set when the firmware is compiled. No caller can pass a different range. The list contains the store and nothing else, so the routine refuses the boot area, unit data, and everything from `0xDC000` up.
+
+The proposed store is `0xC4000..0xDC000`, the 96 KiB for projects in Section 7.2 of `docs/design/architecture.md` (calculated). A build that saves nothing has an empty list.
+
+fm1-rust checks addresses in its storage interface, but its low-level routine takes any address. The defaults of felucca-bsp allow writes over unit data. Neither replaces this list.
+
+The list also refuses the erase that the `7F` message causes, so the firmware leaves out the update path of fm1-rust unless the owner lifts SAFE-14.
+
+### 9.3. Clock
+
+The firmware sets the CPU clock to 320 MHz at start-up, whatever the bootloader has set. No code that sets the clock was found in fm1-rust.
+
+### 9.4. Analogue Output of Test Builds
+
+The unit plays through its built-in speaker when nothing is in the jack (stated by sources, not tested here). A build-time switch, on in every test build, writes zeros into the I2S buffer as the last stage. USB audio carries the sound instead.
+
+A build with the switch off is an audible build and not a test build. It applies a fixed limit to the gain. Agents never flash one unattended. The owner approves each audible build in the current session and is present.
+
+Digital silence also silences the jack. No source shows a pin that mutes the speaker or disables its amplifier.
+
+Turning down MASTER is no protection. The chip only reads its position, so it does nothing unless the firmware applies it.
+
+## 10. Feedback for Agents
+
+| Channel | Gives | State |
+| --- | --- | --- |
+| Emulator | Screen images, audio files, MIDI replies, faults | Available upstream |
+| USB MIDI log | Text log, load figures, missed blocks, battery count | fm1-rust supports logging over it |
+| USB MIDI control | Key, button, and encoder events for scripted tests, and the keep-alive | To be written |
+| USB audio | A recording of the exact digital output before the silent last stage | fm1-rust supports stereo |
+| Crash record | The cause of the last reset, kept in RAM and read at the next start | To be written |
+
+USB audio lets an agent judge sound with nothing connected to the jack. While builds are flashed and tested, the recovery computer is the host for these channels. The Raspberry Pi 2 can serve them in sessions that need no flash, except for the emulator.
+
+## 11. Open Questions
+
+1. How do agents flash from the Raspberry Pi 2? Until a route is proven and the owner approves it, SAFE-21 applies. No route has been shown to work on a Pi 2:
+
+   | Route | What the code shows | Obstacle |
+   | --- | --- | --- |
+   | `fm1_install.py` of fm1-base and felucca-bsp | Python over USB MIDI, with no 64-bit code seen | Sends the `7F` message and writes `0xE0000..0xE5000` (SAFE-14). It makes no backup. |
+   | `fm1_rescue.py` of felucca-bsp | Python in download mode. It backs up first and never writes below `0x04000`. | Installs only stock V15 or V16, so it is a recovery tool |
+   | M-Flasher built from source | No check of the architecture was found, and it can use libusb | The 32-bit build is untested and needs the libraries of the graphical interface |
+
+2. Does the USB key work after a watchdog reset? If it does, a dongle that stays connected could remove the need for a person.
+3. Does the owner lift SAFE-14 by approving writes to `0xE0000..0xE5000`? The gate would then also have to check the `VM` record and the loader mark of the package.
+4. Does the watchdog survive the reset into download mode, and what does the ROM do with it?
+5. Does the installed h1 version answer the `7D` message?
+6. Does the slide switch reset the chip while USB is connected?
+7. Does the owner accept the dongle exception in SAFE-5, SAFE-8 to SAFE-21, and with them the limits of 5 minutes, 30 s, and 3 failed starts?
+8. Does a new compiler version need a new bootstrap session? It can change the machine code of the files on the dependency list while the dependency hash stays the same.
+
+## 12. Security Considerations
+
+The threat here is mostly accident. An agent with access to a host can write to the unit, so the address check, the message list, and the gate belong in tools and not only in this document. An agent that runs M-Flasher directly bypasses the gate, and only the rules forbid that.
+
+Download mode accepts commands from any connected host, and packages carry no signature. Physical access to the unit is outside the threat model. M-Flasher and its loader binary run with the user's rights on the recovery computer, and nobody here has audited them.
+
+The host names, addresses, and accounts used to reach the hosts stay out of the repository.
+
+## 13. References
+
+- [RFC2119] Bradner, S., "Key words for use in RFCs to Indicate Requirement Levels", BCP 14, RFC 2119, March 1997, <https://www.rfc-editor.org/info/rfc2119>.
+- [RFC8174] Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words", BCP 14, RFC 8174, May 2017, <https://www.rfc-editor.org/info/rfc8174>.
+
+`docs/research/device-safety.md` lists the sources on the hardware and the tools.
