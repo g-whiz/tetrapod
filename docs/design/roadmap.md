@@ -35,7 +35,7 @@ Section 2 of `docs/design/architecture.md` defines the musical and technical ter
 | M6 | First playable version | M5 | Section 5 is complete within the budget of the architecture document |
 | M7 and later | Remaining features | M6 | Set per feature |
 
-M3 does not depend on M2, so the two can run side by side. Interface design runs beside M4 and M5, by the owner's decision, because M6 needs its result.
+M3 does not depend on M2, so the two can run side by side. Interface design runs beside M4 and M5, by the owner's decision, because M6 needs its result. Settling the interface modes (OD-34 in Section 3 of `docs/design/architecture.md`) in the same work is a proposal.
 
 The recovery core, the flash allow-list, and the build gate are built after M2 and tested in the emulator before M4 flashes anything. Sections 8 and 9 of `docs/design/device-access.md` specify them.
 
@@ -88,6 +88,8 @@ The owner decided on 2026-12-22 that the note effects come first after the first
 | Tracks | 5 and 6, if the benchmark leaves room |
 | Storage | Saving during playback |
 | Experiments | Spectrum display on the FFT unit, then time-stretch |
+
+The owner suggested effects for a performance mode on 2026-12-22. They are a possible later feature, and the details are open (question 14 in Section 10 of `docs/design/architecture.md`).
 
 ## 7. Risks
 

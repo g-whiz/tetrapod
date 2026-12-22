@@ -79,6 +79,7 @@ The owner made these decisions on 2026-12-22.
 | OD-31 | First maqamat | The ones with quarter tones: Rast, Bayati, Sikah, and Saba |
 | OD-32 | Changes within a song | Key, mode, and tuning can change per scene |
 | OD-33 | Note effects for drums and breaks | The drum kit and the break sampler support the rhythm effects only: note repeats, randomize/humanize, latch, and bouncing repeats |
+| OD-34 | Interface modes | The user interface has several modes, for example sound design, arrangement and sequencing, and performance. The set is not final, and the details come later. |
 
 The methods for the goals OD-23 and OD-24 are proposals: PROP-4 for the cores, and PROP-11 for the FFT acceleration. The design for OD-25 to OD-33 is also a proposal, in PROP-12 to PROP-16 and Sections 6.5 to 6.7.
 
@@ -271,6 +272,7 @@ A test that compares host and target output guards against wrong code from the y
 11. How do modulated values reach the note effects, which run on CPU0 while CPU1 evaluates modulation?
 12. Can a track override the tuning, as it can override key and mode? (Owner)
 13. Which glide curves does the synthesizer offer? (Owner)
+14. Which interface modes are there (OD-34), and which performance effects, if any, does the performance mode have? The owner's example for the effects is "loaf breaker", which no document here describes. (Owner)
 
 ## 11. Security Considerations
 
