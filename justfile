@@ -338,6 +338,15 @@ check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmw
     @scripts/self-test-device-checks
     @scripts/self-test-recovery-hashes
 
+# The Rust release that builds vave-unit for the Raspberry Pi 2. Rustup checks each download against the published SHA-256.
+unit_toolchain := "1.100.1"
+
+# Build vave-unit, the program that talks to the unit, as a static binary for the Raspberry Pi 2 into target/armv7-unknown-linux-musleabihf/release/vave-unit, after installing the pinned Rust release for it
+[group('device')]
+unit-build:
+    rustup toolchain install "{{ unit_toolchain }}" --profile minimal --no-self-update --target armv7-unknown-linux-musleabihf
+    CARGO_BUILD_WARNINGS=deny CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=rust-lld cargo "+{{ unit_toolchain }}" build --locked --release --package vave-unit --target armv7-unknown-linux-musleabihf
+
 # Report the size of each device image
 [group('device')]
 device-size: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check")

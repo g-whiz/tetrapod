@@ -64,7 +64,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        recipe: [check-host-features, check-host-msrv]
+        recipe: [check-host-features, check-host-msrv, unit-build]
     steps:
       - *checkout
       - name: Install the stable Rust toolchain
