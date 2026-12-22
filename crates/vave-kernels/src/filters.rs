@@ -1,6 +1,6 @@
 use core::hint::black_box;
 
-use vave_dsp::{Ramp, sine};
+use vave_dsp::{Ramp, exp2, sine};
 
 use crate::{ROUNDS, bits, random::Random};
 
@@ -72,5 +72,17 @@ pub(crate) fn sine_sweep(emit: &mut dyn FnMut(u32)) {
             random.word()
         };
         emit(bits(sine(black_box(phase))));
+    }
+}
+
+#[inline(never)]
+pub(crate) fn exp2_sweep(emit: &mut dyn FnMut(u32)) {
+    for special in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1.0e-40, -0.0] {
+        emit(bits(exp2(black_box(special))));
+    }
+    let mut random = Random::new();
+    for round in 0..ROUNDS {
+        let range = if round % 2 == 0 { 1.0 } else { 130.0 };
+        emit(bits(exp2(black_box(random.sample() * range))));
     }
 }

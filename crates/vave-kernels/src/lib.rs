@@ -11,8 +11,8 @@
 //! reports: the register that it writes to, the line that announces the test
 //! tone, and the words around the results.
 //!
-//! The crate is portable. It builds on `vave-dsp`, uses only `core`, and holds
-//! no unsafe code. The default build of the firmware does not depend on it.
+//! The crate is portable. It builds on `vave-dsp` and `vave-mod`, uses only
+//! `core`, and holds no unsafe code. The default build of the firmware does not depend on it.
 //!
 //! ```
 //! use vave_kernels::Kernel;
@@ -34,6 +34,7 @@
 mod filters;
 mod floats;
 mod integers;
+mod modulation;
 mod random;
 
 /// The bits that stand for every NaN in the results.
@@ -69,6 +70,9 @@ impl Kernel {
     /// - `biquad`: Low-pass filters of the second order at three settings.
     /// - `sine`: The sine of `vave-dsp` at its turning points and at random
     ///   phases.
+    /// - `exp2`: The power of two of `vave-dsp`, also of special values.
+    /// - `modulation`: A track of `vave-mod` with every modulator, connections,
+    ///   and lanes.
     /// - `saturating`: Saturating, wrapping, and checked integer arithmetic.
     /// - `wide`: 64-bit products, quotients, and shifts among 16-bit and 32-bit
     ///   loads.
@@ -76,10 +80,12 @@ impl Kernel {
     /// - `subnormal`: A decay through the subnormal numbers.
     /// - `nan`: Operations that make or meet a NaN, and the size of the smaller
     ///   and the larger zero, whose sign Rust does not define.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::new("ramp", filters::ramp),
         Self::new("biquad", filters::biquad),
         Self::new("sine", filters::sine_sweep),
+        Self::new("exp2", filters::exp2_sweep),
+        Self::new("modulation", modulation::track),
         Self::new("saturating", integers::saturating),
         Self::new("wide", integers::wide),
         Self::new("float", floats::operations),
