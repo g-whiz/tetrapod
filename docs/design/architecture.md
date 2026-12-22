@@ -80,8 +80,9 @@ The owner made these decisions on 2026-12-22.
 | OD-32 | Changes within a song | Key, mode, and tuning can change per scene |
 | OD-33 | Note effects for drums and breaks | The drum kit and the break sampler support the rhythm effects only: note repeats, randomize/humanize, latch, and bouncing repeats |
 | OD-34 | Interface modes | The user interface has several modes, for example sound design, arrangement and sequencing, and performance. The set is not final, and the details come later. |
+| OD-35 | Battery information | The firmware lets a host read battery information over USB, so that an agent can manage charging |
 
-The methods for the goals OD-23 and OD-24 are proposals: PROP-4 for the cores, and PROP-11 for the FFT acceleration. The design for OD-25 to OD-33 is also a proposal, in PROP-12 to PROP-16 and Sections 6.5 to 6.7.
+The methods for the goals OD-23 and OD-24 are proposals: PROP-4 for the cores, and PROP-11 for the FFT acceleration. The design for OD-25 to OD-33 is also a proposal, in PROP-12 to PROP-16 and Sections 6.5 to 6.7, and so is the design for OD-35, in PROP-17.
 
 ## 4. Crates
 
@@ -127,6 +128,9 @@ Portable crates use `no_std` and allocate nothing. They take buffers and tables 
 | PROP-14 | Tuning | An offset per degree, so that intervals can be unequal (Section 6.6) | Owner |
 | PROP-15 | Precedence of key, mode, and tuning | The setting of a scene replaces that of the project, and a track override wins over both | Owner |
 | PROP-16 | Tuning change during a note | A sounding note keeps its pitch, and the next note uses the new tuning | Owner |
+| PROP-17 | Battery information | A SysEx request that the main loop answers, outside the recovery core. The answer holds the battery count or level and, if the hardware shows it, whether the unit charges. No charging signal is confirmed (Section 8 of `docs/research/hardware.md`). | Owner, and a test of the charging signal on the unit |
+
+The battery check in Section 8.1 of `docs/design/device-access.md` uses the answer of PROP-17. The request joins the message list in Section 6.2 of that document before an agent sends it. Stock firmware does not answer it.
 
 ## 6. Audio Path
 

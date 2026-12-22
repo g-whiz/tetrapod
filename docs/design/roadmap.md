@@ -12,7 +12,7 @@ The work starts with the repository, a toolchain proof, and a safe way to recove
 
 ## 1. Introduction
 
-The owner decided the milestones, their order, and the content of the first playable version on 2026-12-22. The acceptance criteria, the work on the recovery core before M4, the bootstrap sessions, and the limits on flashing that Section 3 states are proposals. Section 6 marks the parts of its order that the owner decided.
+The owner decided the milestones, their order, and the content of the first playable version on 2026-12-22. The acceptance criteria, the work on the recovery core before M4, the place of the battery answer, the bootstrap sessions, and the limits on flashing that Section 3 states are proposals. Section 6 marks the parts of its order that the owner decided.
 
 Progress is recorded in Project Status of `AGENTS.md`, never here.
 
@@ -38,6 +38,8 @@ Section 2 of `docs/design/architecture.md` defines the musical and technical ter
 M3 does not depend on M2, so the two can run side by side. Interface design runs beside M4 and M5, by the owner's decision, because M6 needs its result. Settling the interface modes (OD-34 in Section 3 of `docs/design/architecture.md`) in the same work is a proposal.
 
 The recovery core, the switch to 320 MHz, and the build gate are built after M2 and tested in the emulator before M4 flashes anything. The clock switch is a separate change that follows the recovery core. The flash allow-list stays empty until the firmware saves something. Sections 8 and 9 of `docs/design/device-access.md` state the requirements, and `docs/design/recovery-core.md` specifies the recovery core.
+
+The first images for the unit, in M4, also answer the request for battery information (OD-35 and PROP-17 in `docs/design/architecture.md`). From then on the unit stays connected for long periods, and an agent needs the answer to decide when to charge it.
 
 M4 starts with a bootstrap session in the owner's presence, because its first image is the first build of this project on the unit. That session triggers each recovery function on the unit (Section 5.2 of `docs/design/device-access.md`). Agents flash test builds without the owner only after it has succeeded and the owner has recorded the result in the attestation (Section 8.2 of the same document). A later change to the recovery core, or to a file that it depends on, needs another bootstrap session in any milestone.
 
@@ -105,7 +107,7 @@ The owner suggested effects for a performance mode on 2026-12-22. They are a pos
 ## 8. Open Questions
 
 1. When will an RP2040 board be available? M3 waits for it.
-2. Does flashing from the Raspberry Pi 2 work with the unit (question 1 in Section 11 of `docs/design/device-access.md`)? If it does not, the x86-64 fallback computer takes over.
+2. Does writing flash from the Raspberry Pi 2 work with the unit (question 1 in Section 11 of `docs/design/device-access.md`)? If it does not, the x86-64 fallback computer takes over.
 3. What does the owner want next after the note effects?
 4. Does glide belong to M6 or to a later milestone?
 

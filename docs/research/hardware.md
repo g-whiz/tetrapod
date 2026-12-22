@@ -14,7 +14,7 @@ The FM-1 is built on a JieLi AC791N system on chip with two 32-bit cores, 578 KB
 
 This document covers the hardware. `docs/research/device-safety.md` covers flashing and recovery, and `docs/research/feasibility.md` covers what the hardware can carry.
 
-This project has measured nothing on an FM-1. Every figure comes from a source, and "measured" means that the source says it measured. The research was done on 2026-12-22 and has two parts. The first read web pages, mostly through a tool that summarizes them. The second read the repositories of the main projects, and its result is used wherever the two disagree.
+This project has read the flash of one unit (Section 4.2). Every other figure in this document comes from a source, and "measured" means that the source says it measured. The research was done on 2026-12-22 and has two parts. The first read web pages, mostly through a tool that summarizes them. The second read the repositories of the main projects, and its result is used wherever the two disagree.
 
 The Evidence column uses these words:
 
@@ -105,6 +105,23 @@ This is the stock V15 layout, as the community wiki states it ([WIKI-FLASH], cod
 
 V16 lays the flash out differently, and its application ends at `0xA9000` [WIKI-REC]. Community firmware uses the ranges above `0x93000` in its own ways, so data from an earlier firmware can be anywhere there.
 
+This project read the whole flash of this unit twice on 2026-12-22, with identical results. The unit ran stock V15, which the owner had reinstalled after community firmware. The method is in Section 4.5 of `docs/research/device-safety.md`. The board revision and the clock were not recorded. The flash chip is `0xB36014`.
+
+| Range | Content on this unit |
+| --- | --- |
+| `0x00000..0x94000` | In use |
+| `0x94000..0xE8000` | Blank, which means that every byte is `FF`. This includes the range where an update is staged. |
+| `0xE8000..0xF2000` | In use. `0xE8000` starts with `55 AA AA 55`, as on the unit in [WIKI-FLASH], and has 143 bytes that are not `FF`. The sector at `0xE9000` has 10. |
+| `0xF2000..0xFA000` | Blank |
+| `0xFA000..0xFE000` | In use. The settings of h1 may be what is left at `0xFC000` (inferred). |
+| `0xFE000..0x100000` | Blank, including `key_mac` |
+
+The unit works with `key_mac` blank. No source that was read says whether that is normal on an FM-1. These three come closest (code, Medium):
+
+- The stock package holds only `FF` for this sector ([BASE-BLE] Section 1).
+- With no factory address there, stock V15 makes a Bluetooth address at its first start and stores it at `0xE9000`. The fm1-base project saw this in an emulator ([BASE-BLE] Section 11).
+- M-Unbricker describes the sector as the factory Bluetooth address "where present" ([UNBRICKER] `rescue/README.md`).
+
 ## 5. Audio Output
 
 | Item | Value | Source | Confidence |
@@ -164,6 +181,13 @@ The backlight pin PA2 also enables the key matrix ([BSP] [WIKI-DISP], Medium), s
 
 With no debugger, all feedback comes through USB, the screen, the LEDs, and the audio output.
 
+Firmware reads the battery as a raw ADC count on PB1. fm1-rust samples it about ten times per second and gives no voltage for it ([RUST-BSP] `fm1/src/panel/controls.rs`, code, High). What a count means in volts is open [WIKI-PWR].
+
+No source confirms a signal that shows charging:
+
+- fm1-rust reads whether 5 V is present and the flags of the charger inside the chip. It warns that a separate charger on the board may work independently of these flags ([RUST-BSP] `fm1/src/power.rs`, code, High).
+- Stock V13 reads bit 1 of `0x51004` around each battery reading. The wiki reports that FM-1-RE takes it for a charger or USB flag, and calls that a guess ([WIKI-PWR], code, Low).
+
 ## 9. Hazards for Audio Code
 
 - CPU1 misreads shared RAM now and then on some units, more often under load. felucca-bsp gives each job a check word and runs only the next job number. Its default on a failure is a crash record and a reboot, with an option to continue on one core ([BSP] `chip/fm1_cpu1.h`, code, High).
@@ -197,9 +221,9 @@ With no debugger, all feedback comes through USB, the screen, the LEDs, and the 
 
 ## 11. Open Questions
 
-Questions 1 to 9 need the unit. The first five shape the design.
+Questions 1 to 9 and 12 need the unit. The first five shape the design.
 
-1. Which bootloader, clock, flash chip, and panel revision does this unit have?
+1. Which clock does the bootloader of this unit set, and which panel revision does the unit have? M-Flasher reports the stock bootloader.
 2. Does its CPU1 misread shared RAM in a long two-core memory test?
 3. How fast can code stream samples from flash while code also runs from flash?
 4. What do the FFT unit, the hardware EQ, and `f32` code cost from Rust, on each core?
@@ -209,6 +233,8 @@ Questions 1 to 9 need the unit. The first five shape the design.
 8. How loud is the speaker at full scale, and what does the headphone amplifier deliver?
 9. Does the slide switch cut the chip's power?
 10. Are the two addresses given for Hortator the same project?
+11. Is a blank `key_mac` normal on an FM-1, or did this unit lose its content (Section 4.2)? Backups of other units would show it.
+12. Which signal shows that the battery is charging (Section 8)? A comparison of the readings with the 5 V of the USB port on and off would show it.
 
 ## 12. References
 
@@ -216,6 +242,7 @@ All pages were read on 2026-12-22. A date in an entry is the date of the source,
 
 - [AROUM] fm1-custom-fw, undated, <https://github.com/aroum/fm1-custom-fw/blob/main/REVERSE_ENGINEERING.md>.
 - [AUN] aun issue 538, 2026-12-13, <https://github.com/toyoshim-i/aun/issues/538>.
+- [BASE-BLE] fm1-base, `docs/bt/BLE-HW-FACTS.md`, main, <https://github.com/charlesvestal/fm1-base>.
 - [BSP] felucca-bsp, main at c72d40e, <https://github.com/hugelton/felucca-bsp>.
 - [BSP-CPU] felucca-bsp, `docs/CPU.md`, main, <https://raw.githubusercontent.com/hugelton/felucca-bsp/main/docs/CPU.md>.
 - [DOCK] fm1-dock, `probes/hwdsp.c`, undated, <https://raw.githubusercontent.com/joakimeriksson/fm1-dock/main/probes/hwdsp.c>.
@@ -244,6 +271,7 @@ All pages were read on 2026-12-22. A date in an entry is the date of the source,
 - [RUST-DMA] fm1-rust, USB DMA notes, main, <https://raw.githubusercontent.com/fm1-rust/fm1-rust/main/docs/usb-dma/README.md>.
 - [SKIFF] Skiff releases, note for 2.7.1, 2026-11, <https://github.com/illuminus5/skiff/releases>.
 - [TONA] fm1-tona, `hwdsp.rs`, 2026-12-21, <https://raw.githubusercontent.com/domenukk/fm1-tona/main/crates/tona-core/src/hwdsp.rs>.
+- [UNBRICKER] M-Unbricker, main, <https://github.com/jvitkauskas/m-unbricker>.
 
 The community wiki at <https://fm1-dev.github.io/wiki/> is dated 2026. Its source is <https://github.com/fm1-dev/wiki>. These tags name its pages:
 

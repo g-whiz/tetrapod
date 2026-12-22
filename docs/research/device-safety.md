@@ -8,13 +8,13 @@
 
 ## Abstract
 
-This document records what published sources say about updating, backing up, and recovering an FM-1, and how units have failed. A unit can recover from a broken application as long as it can reach the download mode of its mask ROM. Damage to the boot area or to the unit's own data can be permanent.
+This document records what published sources say about updating, backing up, and recovering an FM-1, and how units have failed. It also holds the results of this project's first backups. A unit can recover from a broken application as long as it can reach the download mode of its mask ROM. Damage to the boot area or to the unit's own data can be permanent.
 
 ## 1. Scope
 
 This document states facts and their sources. `docs/design/device-access.md` states what an agent may do.
 
-This project has not backed up, flashed, or recovered a unit. Section 1 of `docs/research/hardware.md` explains the evidence words and the confidence levels.
+This project has backed up one unit (Section 4.5) and has not flashed or recovered any. Section 1 of `docs/research/hardware.md` explains the evidence words and the confidence levels.
 
 ## 2. How the Unit Starts
 
@@ -26,11 +26,11 @@ In download mode, a host sees a USB storage device with the identifier `4c4a:805
 
 | USB identifier | State | Source | Confidence |
 | --- | --- | --- | --- |
-| `4c4a:c755` | Factory firmware | [LINUX-UPDATE] | Medium |
+| `4c4a:c755` | Factory firmware | [LINUX-UPDATE], and this unit with V15 | High |
 | `1209:0001` | h1, and any other firmware that keeps the default of felucca-bsp | [H1] | High |
 | `4d4a:4155` | M-VAVE's update loader | [WIKI-UPDATE] | Medium |
 | `1209:0002` | Update loader of the Felucca family | [WIKI-UPDATE] | Medium |
-| `4c4a:8057` | Download mode of the mask ROM | [WIKI-REC] | High |
+| `4c4a:8057` | Download mode of the mask ROM | [WIKI-REC], and this unit | High |
 
 ## 3. Flash Regions at Risk
 
@@ -40,7 +40,7 @@ In download mode, a host sees a USB storage device with the identifier `4c4a:805
 | `0xE8000..0xEA000`, radio calibration, Bluetooth address, and pairing | One calibration record is measured per unit. The stock Bluetooth uses it. The newer Bluetooth code of fm1-base does not [WIKI-FLASH]. | Only a backup of the same unit restores it. What stock firmware does without it is unknown. |
 | `0xFF000..0x100000`, `key_mac` | Unit data | Only a backup of the same unit restores it |
 
-Section 4.2 of `docs/research/hardware.md` gives the whole layout. The author of fm1-base warns that firmware with large sample banks has probably already overwritten the sectors at `0xE8000` and `0xE9000` on some units [WIKI-FLASH]. The same may be true of this unit, because it has run community firmware (inferred).
+Section 4.2 of `docs/research/hardware.md` gives the whole layout. The author of fm1-base warns that firmware with large sample banks has probably already overwritten the sectors at `0xE8000` and `0xE9000` on some units [WIKI-FLASH]. This unit has run community firmware too. Both sectors hold data, but whether it is the original data is unknown.
 
 felucca-bsp protects none of these regions unconditionally. The application that uses it defines the writable ranges, and only the check against the size of the chip always applies. Its default ranges include `0xE7000..0xFC000`, so they allow writes over the calibration and Bluetooth sectors ([BSP] `chip/fm1_flash_policy.h`, code, High).
 
@@ -73,7 +73,7 @@ These ways to enter download mode are documented:
 
 | Way | Needs | Evidence |
 | --- | --- | --- |
-| The `7D` message, SysEx `F0 22 24 35 7D F7` | A running application that handles the message | Code of felucca-bsp and fm1-base. Not confirmed for the h1 release, because the base version that it pins could not be read. |
+| The `7D` message, SysEx `F0 22 24 35 7D F7` | A running application that handles the message | Code of felucca-bsp and fm1-base. Stock V15 on this unit also obeys it (Section 4.5). Not confirmed for the h1 release, because the base version that it pins could not be read. |
 | Hold REC at power-on, on firmware built on fm1-base such as h1 | An application that starts far enough to read the button | Code of fm1-base |
 | Hold OCT- and OCT+ for 5 s | A running firmware of the Felucca family | [WIKI-REC] |
 | Hold REC at power-on, with M-Bootloader installed | M-Bootloader in the boot area | [WIKI-REC] |
@@ -112,13 +112,13 @@ Two reports affect backups:
 
 ### 4.4. Routes From a 32-Bit Raspberry Pi 2
 
-None of these routes has been tried with a unit from a Raspberry Pi 2 (code, High for what each tool does):
+Of these routes, this project has used only M-Flasher with a unit, and only to read. What each tool does comes from its source code (High):
 
 | Route | What it does | Limits |
 | --- | --- | --- |
 | `fm1_install.py` ([BASE] and [BSP], `tools/`) | Python with mido and python-rtmidi, by the path of Section 4.1. No 64-bit code was seen. On Linux it uses the slower classic protocol. | Needs a running application that answers and a package with Felucca's loader. It writes `0xE0000..0xE5000` and makes no backup. fm1-rust can build such packages and answer the protocol. |
 | `fm1_rescue.py` ([BSP] `tools/`) | Python with pyusb, in download mode. It backs up first and never writes below `0x04000`. | Installs only stock V15 or V16, and only when the boot area matches one of them. It cannot flash other builds. |
-| M-Flasher, patched build [FLASHER-32] | The commands of Section 4.3. It runs on the Raspberry Pi 2. | It has never talked to a unit |
+| M-Flasher, patched build [FLASHER-32] | The commands of Section 4.3. It runs on the Raspberry Pi 2. | It has written no flash yet. Section 4.5 holds the results of reading. |
 
 M-Flasher 0.13.0 does not build for 32-bit ARM, because one compile-time check of the size of a MIDI structure fails. Six of its bounds checks can also wrap at 32 bits on a corrupt flash table. The branch of [FLASHER-32] fixes both defects and adds tests for the bounds checks.
 
@@ -126,9 +126,34 @@ This project tested the patched build of commit `428481d3a824b8051b6c93c6698f4c9
 
 This project also checked the Raspberry Pi 2 on 2026-12-22:
 
-- The kernel log shows four undervoltage events on that day so far, each lasting 3 to 7 s. One came around power-on. Two began within about 6 s of the unit being detected on USB. The fourth lasted 6 s and came more than 11 hours later, with the unit already connected, while a login session and a package installation started. Connecting the unit is therefore not the only trigger, and the load of the computer itself is a likely one (inferred).
+- Before the power supply was changed, the kernel log showed four undervoltage events, each lasting 3 to 7 s. One came around power-on. Two began within about 6 s of the unit being detected on USB. The fourth lasted 6 s and came more than 11 hours later, with the unit already connected, while a login session and a package installation started. Connecting the unit is therefore not the only trigger, and the load of the computer itself is a likely one (inferred).
 - `vcgencmd get_throttled` printed `0x50000`. Undervoltage and throttling had occurred since power-on and were not present at that time.
-- The kernel has the `sg` module.
+- Several other power supplies and cables still gave undervoltage with the unit connected.
+- Switching off the 5 V of the USB ports stopped the undervoltage. With the 5 V off and the unit connected, a full load on all four cores for 10 minutes caused no undervoltage event, and all 291 readings were clear. With the 5 V on, 40 s of the same load caused one event.
+
+This command switches the 5 V off:
+
+```sh
+uhubctl -l 1-1 -p 2 -a off
+```
+
+On this model it switches all four USB ports together. The network port has its own control. A restart of the computer loses the setting.
+
+With the 5 V off, the unit still communicates over USB and works from its battery, also in download mode, during backups, and after a restart. It does not charge. It left USB and came back twice, into download mode and out of it, with no undervoltage event. Plugging in the cable with the 5 V off has not been tested.
+
+`uhubctl` printed `Port 2: 0000 off`. No meter was used, so the conclusion that the 5 V is really off rests on this output and on the behaviour of the unit (inferred).
+
+### 4.5. First Backups of This Unit
+
+This project made these measurements on 2026-12-22, with the owner's approval and presence. The unit ran stock V15, and the tool was the patched build of Section 4.4 on the Raspberry Pi 2. No flash was written.
+
+- The `7D` message, sent by M-Flasher, put the unit into download mode within seconds. `m-flasher restart` started V15 again.
+- The udev rule of M-Flasher and the `sg` module of the kernel worked.
+- Two backups in one session are identical. Each has 1,048,576 bytes, and each read matched the CRC32 that the chip computed. One read took 2.3 s, which is about 455 KB/s.
+- M-Flasher reported the model FM-1, the stock bootloader, an application that is `OK`, the chip key `0x980F`, and the flash `0xB36014`, which it calls the new chip.
+- `m-flasher restore --keep-bootloader` with the first backup printed "Nothing to write".
+
+Section 4.2 of `docs/research/hardware.md` describes the content of the flash.
 
 ## 5. Recovery
 
@@ -147,7 +172,7 @@ A dongle sends the word `0x16EF` on D+ and D-. FM-1 Transporter runs on an RP204
 
 The USB key only opens download mode. M-Unbricker, which sends the key from a second FM-1, goes further: it writes a new bootloader and erases everything else up to `0xFF000` [UNBRICKER]. On an FM-1 that includes the calibration and Bluetooth sectors, so a verified backup must exist first.
 
-The factory image for this unit is V15, because the owner states that it ran version 15 or older before h1. The file is `sdk/firmware/FM-1_015.fwsc` in M-VAVE's repository [OPEN]. The wiki gives this SHA-256 for it [WIKI-REC]:
+The factory image for this unit is V15, because the owner states that it ran version 15 or older before h1. The owner reinstalled V15 on 2026-12-22. The file is `sdk/firmware/FM-1_015.fwsc` in M-VAVE's repository [OPEN]. The wiki gives this SHA-256 for it [WIKI-REC]:
 
 ```text
 db1642b2b6fa5c2cccb11ffd13878068bb28601678d3644049f99dc40e7edb8a
@@ -174,7 +199,7 @@ The severities are a judgement made from these sources. Flash wear, pin settings
 | Hazard | Severity | Reversible | Mitigation |
 | --- | --- | --- | --- |
 | The boot area is erased or half written | Critical | Not demonstrated | Write from `0x4000` up only |
-| `key_mac` is lost | Critical | Only from this unit's backup | Two matching backups, no full-chip erase |
+| `key_mac` is lost | Critical, where the sector holds data. It is blank on this unit. | Only from this unit's backup | Two matching backups, no full-chip erase |
 | The calibration and Bluetooth sectors are lost | High. The known loss is the stock Bluetooth. | Only from this unit's backup | The same, and a check of every write against `0xE8000..0xEA000` |
 | The running firmware erases the wrong sector | Critical in the boot area | As for that region | A fixed allow-list in the lowest-level flash routine |
 | The chip key or one-time memory is written | Critical | Unknown on this chip | Never send a key-write command to a loader |
@@ -213,12 +238,12 @@ The severities are a judgement made from these sources. Flash wear, pin settings
 
 ## 10. Open Questions
 
-1. Which flash chip and which bootloader does this unit have?
-2. Which version of h1 does it run, and does that version answer the `7D` message?
-3. Do two full backups match, and is the data at `0xE8000..0xEA000` intact?
+1. Is the 5 V of the USB ports really off after the `uhubctl` command of Section 4.4? A meter at a port would show it.
+2. Does a start of stock V15 change the flash? A backup after a restart, compared with the first one, would show it.
+3. Is the data at `0xE8000..0xEA000` the original data of this unit?
 4. Does a USB key reach download mode on this unit?
 5. Does a USB key work after a watchdog reset? The answer decides whether recovery without a person is possible.
-6. Can the patched M-Flasher build back up and flash the unit from the Raspberry Pi 2 (Section 4.4)?
+6. Can the patched M-Flasher build write the flash of the unit from the Raspberry Pi 2 (Section 4.4)?
 7. Does the watchdog survive the reset into download mode? If it does, it could restart the unit during a flash.
 8. How do the chip's one-time memory and secure boot behave? No source describes them.
 

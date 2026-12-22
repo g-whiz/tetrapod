@@ -55,8 +55,8 @@ SAFE-1 to SAFE-7 are owner decisions of 2026-12-22, except for the additions tha
 | SAFE-4 | Nobody runs a full-chip erase. | It destroys the boot area and the unit data together. |
 | SAFE-5 | Nothing except the USB host is connected to the unit. No headphones or speakers are connected while test firmware runs. Addition to the owner's decision (proposal): the recovery dongle is the one exception, while the owner tests or uses it. | A bug can produce full-scale noise. The unit has a built-in speaker, so an empty headphone jack does not make it silent (Section 9.4). |
 | SAFE-6 | Backup, recovery, and flashing run from the recovery computer. Addition to the owner's decision (proposal): an agent MUST NOT write flash from the Raspberry Pi 2 unless every condition of Section 5.4 is met. | Undervoltage or a dropped SSH session can interrupt a write. |
-| SAFE-7 | V15 is the factory image for this unit. An agent MUST NOT install V16. | The unit ran version 15 or older, and going back from V16 corrupts presets and pitch. |
-| SAFE-8 | An agent MUST get approval before it writes flash outside the application area, which includes `0xDC000..0xE8000` and `0xEA000..0xFF000`. | The use of those ranges on this unit is unknown until the backup is read. |
+| SAFE-7 | V15 is the factory image for this unit. An agent MUST NOT install V16. | The unit runs V15, and going back from V16 corrupts presets and pitch. |
+| SAFE-8 | An agent MUST get approval before it writes flash outside the application area, which includes `0xDC000..0xE8000` and `0xEA000..0xFF000`. | Stock V15 stages updates in the first range and keeps patches and resources in the second. A blank sector there is not free, because V15 may still use it. |
 | SAFE-9 | An agent MUST NOT write the chip key, one-time memory, charger registers, or registers that no source describes. | The effect is unknown and may be permanent. |
 | SAFE-10 | An agent MUST stop and tell the owner when the unit does not return after a flash, as Section 5.3 defines it. | A second attempt can remove evidence or make the state worse. |
 | SAFE-11 | One agent uses the unit at a time. | Two sessions can interrupt a write. |
@@ -131,12 +131,25 @@ If the unit has not returned 60 s after a restart that followed a verified write
 On 2026-12-22 the owner allowed backup, recovery, and flashing from the Raspberry Pi 2, and the installation of `tmux` and other software on it. The conditions below are proposals of this project that bind agents until the owner decides on them. Every flash write from the Raspberry Pi 2 needs all three, in addition to every other rule of this document:
 
 1. Two matching backups of this unit were made on the Raspberry Pi 2 with the patched M-Flasher build (Section 7.1).
-2. The power supply is fixed. It counts as fixed only if, after the change, neither connecting the unit nor a full load on all four processor cores for 10 minutes with the unit connected causes an undervoltage event in the kernel log. Before each write, the agent checks that the kernel log shows no undervoltage event since the unit was connected, and that bits 0 to 3 of the value from `vcgencmd get_throttled` are clear.
+2. The power supply is fixed. It counts as fixed only if, after the change and with the 5 V of the USB ports off, neither connecting the unit nor a full load on all four processor cores for 10 minutes with the unit connected causes an undervoltage event in the kernel log. Before each write, the agent checks that the kernel log shows no undervoltage event since the unit was connected, and that bits 0 to 3 of the value from `vcgencmd get_throttled` are clear.
 3. Every M-Flasher command that writes flash runs inside `tmux` on the Raspberry Pi 2, and its output is not piped or redirected.
 
 Bits 0 to 3 show the current state. The higher bits record past events, so they do not block a write. Condition 3 exists because M-Flasher aborts when its output closes. Section 4.4 of `docs/research/device-safety.md` holds the undervoltage measurements.
 
 A backup needs none of these conditions, but the agent repeats it after an undervoltage event (Section 7.2).
+
+One more proposal applies to every session with M-Flasher on the Raspberry Pi 2, backups included. Before the session, the agent switches the 5 V of the USB ports off, because several supplies and cables gave undervoltage with the 5 V on. The second command prints the state of the port, and the agent goes on only if it prints `Port 2: 0000 off`:
+
+```sh
+uhubctl -l 1-1 -p 2 -a off
+uhubctl -l 1-1 -p 2
+```
+
+The unit then runs on its battery and does not charge, so the battery must last for the whole session. A restart of the computer loses the setting, so the agent repeats both commands after each one. After the session, if the owner agrees, the agent switches the 5 V on again to charge the unit:
+
+```sh
+uhubctl -l 1-1 -p 2 -a on
+```
 
 Repeating a failed or interrupted write (Section 5.3) is also a write. After an undervoltage event during a write, or if condition 2 is not met for another reason, the agent does not repeat the write. It leaves the unit switched on and connected, and tells the owner.
 
@@ -191,9 +204,11 @@ The gate of Section 8 is therefore the only protection for the calibration and B
 
 ## 7. First Session
 
-This procedure backs up the unit, tests the dongle, and checks that a backup can be read for a restore. It is a proposal, assembled from the sources, and has not been tried.
+This procedure backs up the unit, tests the dongle, and checks that a backup can be read for a restore. It is a proposal and starts from stock V15. Section 4.5 of `docs/research/device-safety.md` holds the results of the first backups, and Project Status of `AGENTS.md` says which parts are still open.
 
-The procedure itself writes no flash. The installed h1 may write some each time it starts, because the firmware base that it uses can erase `0xE0000..0xE5000` and store a crash record there.
+The procedure itself writes no flash. V15 may write to flash when it starts, in the ranges that it uses for its own data (Section 4.2 of `docs/research/hardware.md`).
+
+The dongle may be tested in a later session than the first two backups. That session takes step 1 and then steps 10 to 12, and `FIRST` names a directory with a stored copy of the first backup.
 
 If a stop condition applies, the agent changes nothing further, leaves the unit as it is unless the step says otherwise, keeps every backup made so far, and tells the owner. The session then ends without a complete attestation, so no agent flashes the unit.
 
@@ -201,6 +216,7 @@ If a stop condition applies, the agent changes nothing further, leaves the unit 
 
 - The owner is present for the whole session and approves it.
 - The unit is fully charged, and nothing is in the jacks.
+- On the Raspberry Pi 2, `uhubctl` is installed and the 5 V of the USB ports is off (Section 5.4).
 - M-Flasher is installed on the recovery computer, with its udev rule:
   - The Raspberry Pi 2 uses the patched build from the branch `fix/32-bit-arm` of <https://github.com/g-whiz/m-flasher>, because the published releases have no 32-bit ARM build. The commit and the SHA-256 of the file are recorded. Section 4.4 of `docs/research/device-safety.md` gives both for the tested build.
   - The fallback computer uses a published release. Its checksum matches the published one. If the release publishes none, the SHA-256 of the file is recorded instead.
@@ -224,7 +240,13 @@ On the Raspberry Pi 2, the agent checks the kernel log after each backup, and ma
 
    The expected result is one line that starts with `midi` followed by a name with "FM-1". Lines that start with `midi?` are other MIDI ports. Stop if no unit is listed, or more than one.
 
-2. Enter download mode. Switch the unit off. Hold REC while switching it on. Then run the download mode check:
+2. Enter download mode with the `7D` message. No source describes REC at power-on for V15 with the stock bootloader.
+
+   ```sh
+   m-flasher download-mode
+   ```
+
+   Then run the download mode check:
 
    ```sh
    lsusb -d 4c4a:8057
@@ -232,12 +254,6 @@ On the Raspberry Pi 2, the agent checks the kernel log after each backup, and ma
    ```
 
    The check passes when `lsusb` prints exactly one line and `m-flasher find` prints exactly one line that starts with `/dev/sg`. If `lsusb` prints a line and `m-flasher find` reports that the `sg` driver is missing, load the module as in Section 7.1 and repeat the check.
-
-   If h1 has started normally instead, send the `7D` message and run the check again:
-
-   ```sh
-   m-flasher download-mode
-   ```
 
    Stop if the check still fails. Do not try other MIDI ports by guessing.
 
@@ -257,7 +273,7 @@ On the Raspberry Pi 2, the agent checks the kernel log after each backup, and ma
    m-flasher backup "$SECOND"
    ```
 
-   If the unit has left download mode and started h1, return to step 2 and make both backups again. Stop if the command fails for any other reason, or if this happens twice.
+   If the unit has left download mode and started V15, return to step 2 and make both backups again. Stop if the command fails for any other reason, or if this happens twice.
 
 5. Compare the two images:
 
@@ -276,7 +292,7 @@ On the Raspberry Pi 2, the agent checks the kernel log after each backup, and ma
    xxd -s 0xFF000 -l 16 "$FIRST"/*.bin
    ```
 
-   Stop unless `stat` prints `1048576` twice, which is 1,048,576 bytes for each image. On one other unit, `0xE8000` began with `55 AA AA 55`. If the output for a range holds only `FF`, record it and tell the owner. Then go on, because this backup is still the best copy that exists. The output is unit data and stays out of the repository.
+   Stop unless `stat` prints `1048576` twice, which is 1,048,576 bytes for each image. `0xE8000` begins with `55 AA AA 55`, and `0xFF000` is blank on this unit (Section 4.2 of `docs/research/hardware.md`). If the output for one of the other two ranges holds only `FF`, record it and tell the owner. Then go on, because this backup is still the best copy that exists. The output is unit data and stays out of the repository.
 
 7. Copy both backups to each of the two storage devices, because `/tmp` may be emptied at the next restart of the computer. Keep each `.bin` with its `.json`, under a label that names the unit. Compute the SHA-256 of the copies. Stop if a copy differs.
 
@@ -288,13 +304,14 @@ On the Raspberry Pi 2, the agent checks the kernel log after each backup, and ma
 
    Never add `--yes`. If M-Flasher lists sectors and asks for confirmation, type `no`. Stop unless the output contains "Nothing to write". This step shows that the file is accepted. It does not prove that a write works.
 
-9. Leave download mode. Confirm that h1 runs:
+9. Leave download mode. Confirm that V15 runs. Once it has started, the second command prints one line:
 
    ```sh
    m-flasher restart
+   lsusb -d 4c4a:c755
    ```
 
-   Stop if h1 does not start. Write nothing to the unit.
+   Stop if V15 does not start. Write nothing to the unit.
 
 10. Test the dongle. Switch the unit off. Connect the dongle. Switch the unit on. When the dongle shows that the unit has answered, move the cable to the recovery computer and run the download mode check of step 2.
 
@@ -315,13 +332,13 @@ On the Raspberry Pi 2, the agent checks the kernel log after each backup, and ma
         awk '{ printf "0x%05X\n", int(($1 - 1) / 4096) * 4096 }' | uniq
     ```
 
-    No output means that nothing changed. Stop at a change in the boot area or in unit data. The start of h1 in step 9 explains changes in `0xE0000..0xE5000` and where h1 keeps its data. The source of h1 places that data in `0xC8000..0xE0000` and in two sectors from `0xFC000`. Record any other change and ask the owner.
+    No output means that nothing changed. Stop at a change in the boot area or in unit data. A start of V15 may explain changes in `0x93000..0xE8000` and `0xEA000..0xFC000`, where it keeps its configuration and the user patches. Record any other change and ask the owner.
 
-12. End the session. Run `m-flasher restart`. Confirm that h1 runs.
+12. End the session. Run `m-flasher restart`. Confirm that V15 runs, as in step 9.
 
-    Stop if h1 does not start. Write nothing to the unit. Leave the backups where they are, in `/tmp` and on the two storage devices. Tell the owner, who decides on a restore.
+    Stop if V15 does not start. Write nothing to the unit. Leave the backups where they are, in `/tmp` and on the two storage devices. Tell the owner, who decides on a restore.
 
-    If h1 runs, disconnect the dongle if it is still connected. The owner then writes the first part of the attestation (Section 8.2).
+    If V15 runs, disconnect the dongle if it is still connected. The owner then writes the first part of the attestation (Section 8.2).
 
 Backups never enter the repository, because they hold unit data and firmware of others.
 
@@ -352,8 +369,8 @@ The origin "Owner" marks a condition of Section 5.1. The others are proposals.
 | The clock is 320 MHz, and only listed power registers are written | Proposal | Log the writes to the clock and power registers in the emulator, and compare them with a list | All of it, until the emulator has a small patch that logs them |
 | Test builds are silent at the analogue output | Proposal | The build-time switch is recorded with the package. A second recording, of the analogue output after the silence stage, holds only zeros. | - |
 | An audible build is approved | Proposal | The recipe refuses an audible build unless the owner confirms it at the keyboard. The recording of the analogue output shows a muted start and stays below a fixed peak level. | That the owner is the one who confirms. Section 4 forbids an agent to do it. |
-| The battery is charged | Proposal | The firmware's log shows a battery count of at least 565 just before the unit enters download mode. fm1-rust clears its low-battery warning at that count. With no recent reading, as on the first flash of a build of this project, the check passes only when the owner confirms at the keyboard that the battery is charged. | The level in download mode |
-| A write from the Raspberry Pi 2 meets Section 5.4 | Proposal | On the Raspberry Pi 2, the kernel log shows no undervoltage event since the unit was connected, and bits 0 to 3 of the value from `vcgencmd get_throttled` are clear. The process runs inside `tmux`, and its output is a terminal. Both backups are stored there, and their hashes equal the attested ones. | That the patched M-Flasher build made the backups there, that the load test of Section 5.4 took place after the power supply was changed, and that the voltage holds during the write |
+| The battery is charged | Proposal | The firmware's battery answer (PROP-17 in Section 5 of `docs/design/architecture.md`) or its log shows a battery count of at least 565 just before the unit enters download mode. fm1-rust clears its low-battery warning at that count. With no recent reading, as on the first flash of a build of this project, the check passes only when the owner confirms at the keyboard that the battery is charged. | The level in download mode |
+| A write from the Raspberry Pi 2 meets Section 5.4 | Proposal | On the Raspberry Pi 2, the kernel log shows no undervoltage event since the unit was connected, and bits 0 to 3 of the value from `vcgencmd get_throttled` are clear. `uhubctl` shows the 5 V of the USB ports as off. The process runs inside `tmux`, and its output is a terminal. Both backups are stored there, and their hashes equal the attested ones. | That the patched M-Flasher build made the backups there, that the load test of Section 5.4 took place after the power supply was changed, and that the voltage holds during the write |
 | REC works on the unit before a release build | Proposal | The recipe refuses a release build unless the attestation holds the date on which REC entered download mode on the unit. A release build has no keep-alive timer, so REC is what remains when its USB fails. | The test itself |
 | One unit is in download mode | Proposal | Count the devices | - |
 | The package is the one that passed | Proposal | Compare its SHA-256 with the result of this run | - |
@@ -476,6 +493,7 @@ Turning down MASTER is no protection. The chip only reads its position, so it do
 | Emulator | Screen images, audio files, MIDI replies, faults | Available upstream |
 | USB MIDI log | Text log, load figures, missed blocks, battery count | fm1-rust supports logging over it |
 | USB MIDI control | Key, button, and encoder events for scripted tests, and the keep-alive | The firmware answers the keep-alive. The host side and the events are to be written |
+| Battery answer over USB | The battery count, and whether the unit charges if the hardware shows it (OD-35) | To be written |
 | USB audio | A recording of the exact digital output before the silent last stage | fm1-rust supports stereo |
 | Crash record | The cause of the last reset, kept in RAM and read at the next start | To be written |
 
@@ -483,13 +501,13 @@ USB audio lets an agent judge sound with nothing connected to the jack. While bu
 
 ## 11. Open Questions
 
-1. Does the patched M-Flasher build work with the unit? It has made no transfer with one. The first session (Section 7) tests reading, and the first bootstrap session tests writing. It is also open how the recipe of Section 8 hands a package to the Raspberry Pi 2, because the emulator checks cannot run there.
+1. Does the patched M-Flasher build write the flash of the unit correctly? Reading works (Section 4.5 of `docs/research/device-safety.md`), and the first bootstrap session tests writing. It is also open how the recipe of Section 8 hands a package to the Raspberry Pi 2, because the emulator checks cannot run there.
 2. Does the USB key work after a watchdog reset? If it does, a dongle that stays connected could remove the need for a person.
 3. Does the owner lift SAFE-14 by approving writes to `0xE0000..0xE5000`? The gate would then also have to check the `VM` record and the loader mark of the package.
 4. Does the watchdog survive the reset into download mode, and what does the ROM do with it?
-5. Does the installed h1 version answer the `7D` message?
+5. How long does the battery last with the 5 V off? The answer decides how long a session may be, and how often the unit has to charge while builds are tested.
 6. Does the slide switch reset the chip while USB is connected?
-7. Does the owner accept the dongle exception in SAFE-5, the addition to SAFE-6 with the conditions of Section 5.4, SAFE-8 to SAFE-21, and with them the limits of 5 minutes, 30 s, and 3 failed starts? Section 13 of `docs/design/recovery-core.md` asks about the limits inside the core.
+7. Does the owner accept the dongle exception in SAFE-5, the addition to SAFE-6 with the conditions of Section 5.4, the rule there on the 5 V, SAFE-8 to SAFE-21, and with them the limits of 5 minutes, 30 s, and 3 failed starts? Section 13 of `docs/design/recovery-core.md` asks about the limits inside the core.
 8. Does the owner accept that a new compiler version, or any other change to the toolchain pins or the compiler flags, needs a new bootstrap session? This project proposes it, because a new compiler can change the machine code of the glue while its source stays the same. The dependency hash already covers the pins and the flags (Section 9.1).
 
 ## 12. Security Considerations

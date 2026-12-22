@@ -48,7 +48,7 @@ There is one FM-1, called the unit, and no spare. An agent MUST read `docs/desig
 
 ## Project Status
 
-As of 2026-12-22, milestone M1 of `docs/design/roadmap.md` is done. The code of M2 and the recovery core exist, and the emulator checks of both pass locally and in CI.
+As of 2026-12-22, milestone M1 of `docs/design/roadmap.md` is done. The code of M2 and the recovery core exist, and the emulator checks of both pass locally and in CI. M3 is partly done.
 
 What exists:
 
@@ -56,13 +56,15 @@ What exists:
 - The crate `vave-dsp`, with a parameter ramp and a sine.
 - The pinned device toolchain, the crates `vave-kernels` and `vave-firmware`, the emulator runner, and the recipes that build the images and check them in the emulator. The firmware plays a test tone and answers the messages of the recovery core over USB MIDI.
 - The recovery core in the crates `vave-recovery` and `vave-recovery-core`, its glue in `vave-firmware`, and the test build, whose analogue output is silent.
+- Two matching backups of the unit, made on the Raspberry Pi 2 and kept outside the repository. They meet condition 1 of Section 5.1 and condition 1 of Section 5.4 of `docs/design/device-access.md`. The unit runs stock V15.
+- The first measurements by this project on the unit (Section 4.5 of `docs/research/device-safety.md` and Section 4.2 of `docs/research/hardware.md`).
 - The research and design documents. The design documents are drafts, and their proposals are not confirmed.
 
 What does not exist:
 
 - A package that can be flashed. The images are for the emulator only. They leave the clock alone.
-- A backup of the unit, a tested recovery dongle, the switch to 320 MHz, the recipe that checks and flashes a build, and the owner's attestation. No agent may flash the unit.
-- Any run of this project's code on a unit, any measurement by this project on one, and any transfer between a unit and the patched M-Flasher build for the Raspberry Pi 2. The recovery core has run only in the emulator, which cannot show that the unit reaches download mode.
+- A tested recovery dongle, the third backup of Section 7.2 of `docs/design/device-access.md`, the switch to 320 MHz, the recipe that checks and flashes a build, and the owner's attestation. No agent may flash the unit.
+- Any run of this project's code on a unit, and any flash write to one by this project. The recovery core has run only in the emulator, which cannot show that the unit reaches download mode.
 
 An agent MUST NOT assume that a planned crate, recipe, or tool exists. The change that alters what exists updates this section and its date.
 

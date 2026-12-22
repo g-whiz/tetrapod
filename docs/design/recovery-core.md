@@ -357,7 +357,7 @@ The access key register toggles, so the core writes `0xE7` only while bit 0 read
 
 1. Does the V15 bootloader leave `0x01C7F000..0x01C7F800` alone, and is the write limit off when the application starts? The answer message of the first bootstrap session shows whether the record was written.
 2. Does the RAM keep its contents over a watchdog reset and over `PR_PWR` on this unit? Section 5.2 of `docs/design/device-access.md` puts one watchdog reset first in the bootstrap session to find out.
-3. Does the watchdog bit of P33 register `0x12` stay set over a core reset? It very probably does. On another unit, the register still showed power-on after a core reset, which `0x100C0` did show [RIG], and P33 keeps its voltage settings over such a reset [MBOOT-SPEC]. The first session on the unit records both causes. If the bit stays set, a start with no valid record would enter download mode although no hang came before it.
+3. Does the watchdog bit of P33 register `0x12` stay set over a core reset? It very probably does. On another unit, the register still showed power-on after a core reset, which `0x100C0` did show [RIG], and P33 keeps its voltage settings over such a reset [MBOOT-SPEC]. The first bootstrap session records both causes. If the bit stays set, a start with no valid record would enter download mode although no hang came before it.
 4. Does the owner accept the limits of 2 s, 5 s, and 1 s, and the message format? Section 11 of `docs/design/device-access.md` asks about the other limits.
 
 ## 14. Security Considerations
