@@ -5,6 +5,8 @@ mod block;
 #[cfg(test)]
 mod machine;
 #[cfg(test)]
+mod package;
+#[cfg(test)]
 mod recovery;
 #[cfg(test)]
 mod results;

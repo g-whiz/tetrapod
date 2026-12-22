@@ -9,12 +9,13 @@ use std::{
 };
 
 use vave_emulator_runner::{
-    SILENT_FRAMES, StopAt, TONE_FRAMES, check_block, check_recovery, check_results, check_tone,
-    describe_log, holds_log_register, record,
+    Package, SILENT_FRAMES, StopAt, TONE_FRAMES, check_block, check_recovery, check_results,
+    check_tone, describe_log, holds_log_register, record,
 };
 use vave_kernels::{RESULTS_END, TONE_LINE};
 
 const USAGE: &str = "usage: vave-emulator-runner CHECK IMAGE ...
+       vave-emulator-runner package PACKAGE OUTPUT
 
 Boots device images, each the raw contents of the application flash, in the
 FM-1 emulator and checks what they do. CHECK is one of:
@@ -32,7 +33,10 @@ FM-1 emulator and checks what they do. CHECK is one of:
   recovery-block RELEASE TEST CORE
                   both builds hold the linked recovery core CORE, and the
                   parameters of their kind
-Exits 1 when an image fails the check, and 2 when one cannot be read.
+The check package boots nothing. It accepts a .fwsc package that holds one
+application for the application area of the flash and nothing else, and writes
+the application to OUTPUT, which the other checks can boot.
+Exits 1 when a file fails the check, and 2 when one cannot be read or written.
 ";
 
 const LIMIT_MS: u64 = 10_000;
@@ -43,14 +47,17 @@ fn main() -> io::Result<ExitCode> {
     let Some((check, paths)) = arguments.split_first() else {
         return usage();
     };
+    if check == "package" {
+        return match paths {
+            [package, output] => unpack(package, output),
+            _ => usage(),
+        };
+    }
     let mut images = Vec::new();
     for path in paths {
         match fs::read(path) {
             Ok(image) => images.push(image),
-            Err(error) => {
-                writeln!(io::stderr(), "{path}: {error}")?;
-                return Ok(ExitCode::from(2));
-            }
+            Err(error) => return file_error(path, &error),
         }
     }
     let outcome = match (check.as_str(), images.as_slice()) {
@@ -62,7 +69,10 @@ fn main() -> io::Result<ExitCode> {
         ("recovery-block", [release, test, core]) => recovery_block(release, test, core),
         _ => return usage(),
     };
-    let names = paths.join(" ");
+    report(&paths.join(" "), outcome)
+}
+
+fn report(names: &str, outcome: Result<String, String>) -> io::Result<ExitCode> {
     match outcome {
         Ok(summary) => {
             writeln!(io::stdout(), "{names}: {summary}")?;
@@ -78,6 +88,33 @@ fn main() -> io::Result<ExitCode> {
 fn usage() -> io::Result<ExitCode> {
     io::stderr().write_all(USAGE.as_bytes())?;
     Ok(ExitCode::from(2))
+}
+
+fn file_error(path: &str, error: &io::Error) -> io::Result<ExitCode> {
+    writeln!(io::stderr(), "{path}: {error}")?;
+    Ok(ExitCode::from(2))
+}
+
+fn unpack(path: &str, output: &str) -> io::Result<ExitCode> {
+    let file = match fs::read(path) {
+        Ok(file) => file,
+        Err(error) => return file_error(path, &error),
+    };
+    let package = match Package::parse(&file) {
+        Ok(package) => package,
+        Err(error) => return report(path, Err(error.to_string())),
+    };
+    if let Err(error) = fs::write(output, package.application()) {
+        return file_error(output, &error);
+    }
+    let written = package.written();
+    let summary = format!(
+        "writes {:#07x}..{:#07x} of the flash, with an application of {} bytes",
+        written.start,
+        written.end,
+        package.application().len()
+    );
+    report(path, Ok(summary))
 }
 
 fn recovery(release: &[u8], test: &[u8]) -> Result<String, String> {
