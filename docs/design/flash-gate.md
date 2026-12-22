@@ -31,10 +31,11 @@ Section 3 of `docs/design/device-access.md` defines the unit, download mode, the
 | Program | Language | Runs on | Task |
 | --- | --- | --- | --- |
 | `scripts/device-package` | Shell | Development computer | Makes the package (Section 4) |
+| `scripts/check-package` | Shell | Development computer | Compares the application in the package with the linked file (Section 4.3) |
 | `scripts/flash-gate` | Shell | Development computer | Runs the checks in order, copies the files to the Raspberry Pi 2, and starts the write |
 | `scripts/flash-confirm` | Shell | Development computer | Asks the owner at the keyboard (Section 7) |
 | `scripts/flash-unit` | Shell | Raspberry Pi 2 | Checks that computer and runs M-Flasher (Section 8) |
-| New check `package` of `tools/vave-emulator-runner` | Rust | Development computer | Parses the package and extracts the application |
+| Check `package` of `tools/vave-emulator-runner` | Rust | Development computer | Parses the package and extracts the application |
 | `crates/vave-unit` | Rust | Raspberry Pi 2 | Sends messages, and decodes answers and records (Section 9) |
 | `tools/ram-reader/` | Assembly | The unit, from RAM | Answers reads of the records (Section 10) |
 
@@ -44,7 +45,7 @@ The new recipes are `flash-check IMAGE`, which contacts neither the Raspberry Pi
 
 ### 4.1. Making It
 
-The packager is `fm1-cli` of fm1-rust, at the revision that pins `fm1`. Its source is in the git checkout of the device toolchain, but its dependencies are not. `toolchain-install` is therefore to build it too, with `--locked`, and with `--no-default-features` to leave out its USB commands. The only input is the linked file `target/device/IMAGE.elf`. The packager writes a `.bin` and a `.fwsc` beside its input and would replace the raw image, so the script first copies the file to a directory of its own. The program is called `fm1`, and this is the planned command:
+The packager is `fm1-cli` of fm1-rust, at the revision that pins `fm1`. Its source is in the git checkout of the device toolchain, but its dependencies are not. `toolchain-install` therefore builds it too, with `--locked`, and with `--no-default-features` to leave out its USB commands. The only input is the linked file `target/device/IMAGE.elf`. The packager writes a `.bin` and a `.fwsc` beside its input and would replace the raw image, so `scripts/device-package` first copies the file to a directory of its own. The program is called `fm1`, and the script runs this command:
 
 ```sh
 fm1 package /tmp/package/vave-firmware-test.elf --app-only --product-id FM-1_901
@@ -56,13 +57,17 @@ M-Flasher installs a package only if the identity names the connected model befo
 
 The package holds a header with the identity, and one entry, `flash.bin`. It has no resource, no `VM` or `USR` record, and no signature. In `flash.bin`, `0x00000..0x04000` holds only `FF` in place of the boot area. The records `app_area_head` and `app.bin` start at `0x04000`, and the application starts at `0x04120`. Both are scrambled with the chip key `0x980F`, and the end is filled to a whole sector [CLI-FWSC].
 
-M-Flasher takes only the part from `0x04000` to the end of `flash.bin`, and writes the sectors that differ. This command never writes the boot area. Before the first write it saves a backup [MF-OPS]. No vendor code is in the package. The program `fm1` itself embeds the first 16 KiB of stock V15, which it uses only with `--firmware-hub` [CLI-HUB]. The gate never passes that option. The program stays in `.toolchain/` and the package in `target/`, which git ignores, and `.gitignore` also gets the entry `*.fwsc`.
+M-Flasher takes only the part from `0x04000` to the end of `flash.bin`, and writes the sectors that differ. This command never writes the boot area. Before the first write it saves a backup [MF-OPS]. No vendor code is in the package. The program `fm1` itself embeds the first 16 KiB of stock V15, which it uses only with `--firmware-hub` [CLI-HUB]. The gate never passes that option. The program stays in `.toolchain/` and the package in `target/`, which git ignores, and `.gitignore` also has the entry `*.fwsc`.
 
 ### 4.3. Unpacking and Running It
 
-The runner gets the check `package PACKAGE OUTPUT`. Its parser shares no code with `fm1-cli`, because an error in the packager would otherwise pass its own check. The parser of fm1-emu does not fit, because it needs a boot area [EMU-FWSC]. The check accepts only the shape of Section 4.2. It refuses a second entry, a further record, a wrong CRC, a boot area with another byte than `FF`, and an image that ends beyond `0xDC000` or inside a sector. It prints the written range and extracts the application.
+The runner has the check `package PACKAGE OUTPUT`. Its parser shares no code with `fm1-cli`, because an error in the packager would otherwise pass its own check. The parser of fm1-emu does not fit, because it needs a boot area [EMU-FWSC]. The check accepts only the shape of Section 4.2, and it accounts for every byte: a byte belongs to the application, or it has the one value that the format allows there. It refuses a second entry, a further record, a wrong CRC, a boot area with another byte than `FF`, and an image that ends beyond `0xDC000` or inside a sector. It prints the written range and extracts the application.
 
-The gate also extracts the bytes of the linked file with `llvm-objcopy --gap-fill=0xff` and compares them with the application. The pinned `llvm-objcopy` supports `--gap-fill` for ELF input and binary output. If the bytes are equal, the checks that read the linked file hold for the package too. Every emulator check then runs on the extracted application, with all recovery and clock scenarios. These need a release build and a test build. The one that is not packaged takes part as a raw image, so no second package exists that someone could flash by mistake.
+`scripts/check-package` also compares the application with the linked file. The packager fills the gaps between load segments with `FF`, but the linker leaves zeros between the sections inside one segment. No single value of `llvm-objcopy --gap-fill` therefore gives the bytes of the package. The script extracts the linked file twice, with `0x00` and with `0xFF` in the gaps, and refuses an application of another length or with a byte that differs from both extracts. Each byte of a section must then be equal, and a byte in a gap is one of the two fill values. The checks that read the linked file therefore hold for the package too.
+
+`just device-package IMAGE` builds, packs, and checks one image. It leaves the package and its application in `target/device/package/` only if the check passes, and it removes an earlier package of either image first.
+
+Every emulator check then runs on the extracted application, with all recovery and clock scenarios. These need a release build and a test build. The one that is not packaged takes part as a raw image, so no second package exists that someone could flash by mistake.
 
 ## 5. Checks
 
@@ -196,7 +201,7 @@ The address lies above both places of the flash loader. At `0x01C28000`, `m-flas
 - A write with a wrong status, a missing success text, or a lost `tmux` session must not lead to `restart` or to a new attempt.
 - `flash-confirm` has to refuse with no terminal, inside `tmux`, with piped answers, and with a wrong digit. A pseudo-terminal supplies the good case.
 
-`just check-device` is also to package both builds and run the `package` check. Its self-test changes one property of a package at a time, such as the end address, the boot area, or a CRC. Host tests of `vave-unit` cover split, old, and wrong answers. The runner tests the RAM reader with a send function of its own, if the emulator library allows that, which has not been tried. These tests cannot show that the real M-Flasher accepts the package and prints these texts, or that the ROM accepts the reader. The first plan on the unit shows the former without a write.
+`just check-device` packages both builds, checks both packages, runs the tone, silence, recovery, and clock checks on the applications in them, and deletes the packages. The tests of the runner build packages of their own and change one property at a time, such as the end address, the boot area, or a CRC. The self-test of the device checks damages a real package and compares one with another linked file. Host tests of `vave-unit` cover split, old, and wrong answers. The runner tests the RAM reader with a send function of its own, if the emulator library allows that, which has not been tried. These tests cannot show that the real M-Flasher accepts the package and prints these texts, or that the ROM accepts the reader. The first plan on the unit shows the former without a write.
 
 ## 12. Open Questions
 

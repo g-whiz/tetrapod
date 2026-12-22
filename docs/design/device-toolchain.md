@@ -8,7 +8,7 @@
 
 ## Abstract
 
-Milestone M2 proves that a pinned community toolchain builds Rust images that boot in the emulator, play a correct tone, log, and compute the same DSP results as the host. This document specifies how the toolchain is pinned and installed, which crates the milestone adds, what the two checks accept, and how CI runs them. The milestone produces no package that can be flashed, and its checks prove nothing about the chip.
+Milestone M2 proves that a pinned community toolchain builds Rust images that boot in the emulator, play a correct tone, log, and compute the same DSP results as the host. This document specifies how the toolchain is pinned and installed, which crates the milestone adds, what the two checks accept, and how CI runs them. The milestone itself produces no package that can be flashed, and its checks prove nothing about the chip.
 
 ## 1. Introduction
 
@@ -16,7 +16,7 @@ The owner approved milestone M2 of `docs/design/roadmap.md` and decided on Rust 
 
 The facts and measurements behind the design are in `docs/research/rust-toolchain.md`. Its Section 2.4 holds this project's own measurements, which come from a trial on a computer, called the trial in this document, from a CI run, and from the images of this repository.
 
-M2 builds raw images for the emulator only. It produces no `.fwsc` package, which is the format that M-Flasher installs, and none of its recipes can find, open, or flash a unit. The recovery core (`docs/design/recovery-core.md`), the package, and the build gate come after M2 and before M4 (Section 3 of `docs/design/roadmap.md`). Until all of them exist, a package would serve no purpose and could be flashed by mistake.
+M2 builds raw images for the emulator only, and none of its recipes can find, open, or flash a unit. The recovery core (`docs/design/recovery-core.md`), the package, and the build gate come after M2 and before M4 (Section 3 of `docs/design/roadmap.md`). Section 4 of `docs/design/flash-gate.md` specifies the `.fwsc` package, which is the format that M-Flasher installs.
 
 One third-party package does reach the disk. fm1-emu has the submodule `fm1-sid`, pinned by commit, and Cargo checks it out with the repository. The checkout lies in the ignored directory `.toolchain/` and contains the file `web/sidplayer.fwsc`. Its firmware is under GPL-3.0-only. No recipe builds the submodule or uses the package, and nobody flashes it.
 
@@ -69,8 +69,9 @@ The recipe works in this order:
 4. Rename the finished directory to its final name.
 5. Fetch the crates and git repositories of the workspace, the runner, and the standard library into `.toolchain/cargo/`.
 6. Create an empty ready file in `.toolchain/cargo/`. Its name is derived from the hashes of the three archives and from the contents of both `Cargo.lock` files.
+7. Build the packager `fm1-cli` of fm1-rust, and move it to `.toolchain/<key>/packager-<revision>/`. Its revision is the one that `Cargo.lock` pins for `fm1`, and its own lock file pins its dependencies.
 
-The recipe skips steps 1 to 4 when the toolchain is already installed, and steps 5 and 6 when the ready file exists. A download fails when no connection forms within 30 s or when it stays below 1 KiB/s for 30 s, and the recipe retries it at most three times.
+The recipe skips steps 1 to 4 when the toolchain is already installed, steps 5 and 6 when the ready file and the packager exist, and step 7 when the packager exists. A download fails when no connection forms within 30 s or when it stays below 1 KiB/s for 30 s, and the recipe retries it at most three times.
 
 The other device recipes stop unless both the toolchain and the ready file exist. An interrupted installation therefore never looks complete, and `just toolchain-install` has to run again after either `Cargo.lock` changes. A lock lets only one installation run at a time, so running the recipe twice, or from two worktrees at once, is safe.
 
@@ -108,7 +109,7 @@ The recipe links the program `vave-recovery-core` first and writes it to `target
 
 Builds in one worktree take a lock and run one at a time. The first three images come from the same binary name, so a second build could otherwise replace the binary before the first one has copied it.
 
-The image tool `fm1-cli` of fm1-rust was rejected, because its command `fm1 package --app-only` also writes a `.fwsc` package. The bytes from `llvm-objcopy` equalled those from `fm1-cli` for both images of the trial.
+The image tool `fm1-cli` of fm1-rust was rejected for raw images, because its command `fm1 package --app-only` also writes a `.fwsc` package, and only `just device-package` may make one. The bytes from `llvm-objcopy` equalled those from `fm1-cli` for both images of the trial.
 
 ## 4. Crates
 
@@ -212,7 +213,7 @@ A test of the runner flips one bit in a result of each kernel in turn and passes
 
 ## 8. Recipes and CI
 
-`just check` stays limited to the host, so it needs no device toolchain. `just check-device` runs Clippy, rustdoc, `check-feature-docs`, `cargo-deny`, and the tests on the runner, builds the four images, runs the checks of Sections 6 and 7, of Section 11 of `docs/design/recovery-core.md`, and of Section 5 of `docs/design/clock-and-status.md` with their self-tests, and reports the image sizes. `AGENTS.md` says when it is required.
+`just check` stays limited to the host, so it needs no device toolchain. `just check-device` runs Clippy, rustdoc, `check-feature-docs`, `cargo-deny`, and the tests on the runner, builds the four images, runs the checks of Sections 6 and 7, of Section 11 of `docs/design/recovery-core.md`, of Section 5 of `docs/design/clock-and-status.md`, and of Section 4 of `docs/design/flash-gate.md` with their self-tests, and reports the image sizes. `AGENTS.md` says when it is required.
 
 The CI job `device` does the following:
 
@@ -248,11 +249,11 @@ The device toolchain runs third-party code on development computers and in CI. T
 - The compiler, the LLVM fork, fm1-rust, and the emulator are young projects with few maintainers. Nobody here has audited them.
 - A committed hash proves only that a download is unchanged since it was pinned. It does not prove that the release was honest or correct at that time.
 - The hashes are checked when an archive is unpacked. Nothing checks the unpacked toolchain in `.toolchain/` again after that.
-- Build scripts and procedural macros run with the rights of the user. This project has read the build scripts of `fm1`, `fm1-audio`, `fm1-assets`, `wl82-hal`, `wl82-pac`, `rticx-pi32v2`, `fm1-core`, and `fm1-emu`, and the shell scripts of fm1-rust. Apart from one CI script of fm1-rust that downloads felucca-bsp, which this project does not run, they run only the pinned compiler tools, Cargo, and git. The build scripts of third-party crates and of `compiler_builtins` were not read.
+- Build scripts and procedural macros run with the rights of the user. This project has read the build scripts of `fm1`, `fm1-audio`, `fm1-assets`, `wl82-hal`, `wl82-pac`, `rticx-pi32v2`, `fm1-core`, and `fm1-emu`, and the shell scripts of fm1-rust. Apart from one CI script of fm1-rust that downloads felucca-bsp, which this project does not run, they run only the pinned compiler tools, Cargo, and git. The build scripts of third-party crates and of `compiler_builtins`, and the dependencies of the packager, were not read.
 - The build has no sandbox. A malicious build script can read what the user can read.
 - The checkout of `fm1-sid` contains a third-party `.fwsc` package (Section 1). No tool stops M-Flasher from installing it. Section 6.1 of `docs/design/device-access.md` requires the owner's approval for any third-party package.
 - `vave-firmware` links the unsafe code of `fm1` and has unsafe code of its own, for the write to the log register and for the glue of the recovery core (Section 14 of `docs/design/recovery-core.md`). `vave-kernels` is portable and holds none (OD-22).
-- The firmware reads messages from the USB host (Section 14 of `docs/design/recovery-core.md`). In the emulator, the runner is that host. The runner reads no untrusted input and boots only images that this repository builds.
+- The firmware reads messages from the USB host (Section 14 of `docs/design/recovery-core.md`). In the emulator, the runner is that host. The runner boots only images that this repository builds. Its parser of packages treats the file as untrusted.
 
 The remaining risk is a malicious pinned release or an unread build script. This design proposes to accept it, because upstream Rust does not support the chip. Reviewing each change of a pin limits when new code enters.
 

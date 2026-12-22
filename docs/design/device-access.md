@@ -400,7 +400,7 @@ The origin "Owner" marks a condition of Section 5.1. The others are proposals.
 
 The emulator refuses an app-only package, because it has no boot area (Section 4 of `docs/research/rust-toolchain.md`). Where a check runs the package, the gate MUST therefore run a full image that contains the application of the exact package under test, or the application unpacked from that package (proposal). An application from a separate build does not count, because the package would then be untested.
 
-The raw image that the build leaves behind does not count either. Gaps between sections hold `0x00` in that image, and `0xFF` in a package from the packager of fm1-rust. The gate therefore also runs the emulator tests of `docs/design/recovery-core.md` on the image unpacked from the package. SAFE-17 still applies to the package itself: the recipe compares its SHA-256, and an agent flashes only that package.
+The raw image that the build leaves behind does not count either. Gaps between load segments hold `0x00` in that image, and `0xFF` in a package from the packager of fm1-rust. The gate therefore also runs the emulator tests of `docs/design/recovery-core.md` on the image unpacked from the package. SAFE-17 still applies to the package itself: the recipe compares its SHA-256, and an agent flashes only that package.
 
 One quiet recording does not prove that other notes and settings are quiet. The gate relies on the silent output for that, and not on the measured level.
 
@@ -425,7 +425,7 @@ Neither the file nor its values enter the repository.
 
 ### 8.3. Flashing
 
-After the gate passes, the recipe is to run these two commands. The package name is an example, and no package exists yet:
+After the gate passes, the recipe is to run these two commands. The package name is an example:
 
 ```sh
 m-flasher firmware /tmp/build/vave-breaker.fwsc --yes

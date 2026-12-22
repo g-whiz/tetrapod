@@ -60,11 +60,11 @@ What exists:
 - Three matching full backups of the unit, and one made after M-Bootloader was installed. All are stored on the Raspberry Pi 2 and on one computer, outside the repository. They meet condition 1 of Section 5.1 and condition 1 of Section 5.4 of `docs/design/device-access.md`. The unit runs stock V15.
 - M-Bootloader 3.1 in the boot area of the unit. REC at power-on has reached download mode, which meets condition 2 of Section 5.1 of `docs/design/device-access.md`.
 - The first measurements by this project on the unit (Sections 4.5 and 4.6 of `docs/research/device-safety.md` and Section 4.2 of `docs/research/hardware.md`).
+- The recipe `just device-package`, which packs an image for M-Flasher and checks the package. No package has been flashed, and M-Flasher has not read one.
 - The research and design documents. The design documents are drafts, and their proposals are not confirmed.
 
 What does not exist:
 
-- A package that can be flashed. The images are for the emulator only.
 - The host tools that read the clock record and the status, the recipe that checks and flashes a build, and the owner's attestation. No agent may flash the unit.
 - A tested recovery dongle. Only a damaged boot area needs one.
 - Any run of this project's code on a unit. The only flash writes by this project are a restored test sector and M-Bootloader. The recovery core and the clock switch have run only in the emulator, which cannot show that the unit reaches download mode or survives the switch.
@@ -90,7 +90,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 
 `references/` is ignored by git. It may hold datasheets and other material that the repository may not redistribute.
 
-`.toolchain/` in the main checkout is also ignored. It holds the device toolchain, which every worktree shares. It contains a third-party `.fwsc` package that nobody flashes (Section 1 of `docs/design/device-toolchain.md`).
+`.toolchain/` in the main checkout is also ignored. It holds the device toolchain, which every worktree shares. It contains a third-party `.fwsc` package that nobody flashes (Section 1 of `docs/design/device-toolchain.md`), and the packager, which embeds vendor code (Section 4.2 of `docs/design/flash-gate.md`).
 
 | Document | Authoritative for |
 | --- | --- |
@@ -130,6 +130,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | Before a merge that touches code that the device builds | `just check-device` |
 | Once per clone, and after `scripts/device-pins.bash` or either `Cargo.lock` changes | `just toolchain-install`, which `just check-device` needs |
 | The recovery core, its glue, the clock switch, the status message, or their scenarios | `just check-device-recovery`, `just check-device-recovery-block`, `just check-device-clock-code`. `just recovery-inputs` shows why the dependency hash changed. |
+| The package, its scripts, or its parser | `just check-device-package`, `just test-emulator-runner`, `just check-device-self-test` |
 | Rust code, for everything that compiles on the host | `just check-host` |
 | One part of it | `just check-host-clippy`, `just check-host-doc`, `just check-host-doctest`, `just test-host` |
 | Rust code, for the checks that no target affects | `just check-rust` |
