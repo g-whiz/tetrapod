@@ -1,0 +1,16 @@
+[package]
+name = "vave-recovery-core"
+description = "The recovery core of vave-breaker, linked on its own and embedded in the firmware image."
+publish = false
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+vave-recovery.workspace = true
+
+[lints]
+workspace = true

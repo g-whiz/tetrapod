@@ -95,14 +95,15 @@ Project Status of `AGENTS.md` says which crates exist. The names of crates that 
 | `vave-seq` | Portable | Clock, steps, clips, scenes, note effects, and tunings |
 | `vave-project` | Portable | The project format, its versions, and its validation |
 | `vave-hal` | Hardware | The interface to fm1-rust, the core mailbox, flash ranges, and the FFT unit |
-| `vave-recovery` | Hardware | The recovery core of Section 9.1 of `docs/design/device-access.md` |
+| `vave-recovery` | Portable | The decisions of the recovery core, as state machines |
+| `vave-recovery-core` | Hardware | The recovery core, a program linked on its own and embedded in the firmware image |
 | `vave-firmware` | Hardware | The binary: start-up, scheduling, screen, controls, and USB. Its package also holds the test binary `vave-dsp-check`, which runs the test kernels as target code. |
 | `vave-kernels` | Portable | Test kernels that the host and the target both run, and the log contract between the images and the runner |
-| `tools/vave-emulator-runner` | Host tool, in its own workspace | Boots an image in the emulator and checks its audio and log |
+| `tools/vave-emulator-runner` | Host tool, in its own workspace | Boots images in the emulator and checks their audio, their log, and the recovery functions |
 
-Section 4 of `docs/design/device-toolchain.md` specifies `vave-dsp-check`, `vave-kernels`, and the runner.
+Section 4 of `docs/design/device-toolchain.md` specifies `vave-dsp-check`, `vave-kernels`, and the runner. `docs/design/recovery-core.md` specifies the two recovery crates.
 
-Dependencies point downwards only. `vave-dsp` and `vave-recovery` depend on no other crate of the project, `vave-engine` and `vave-seq` use `vave-mod`, and only `vave-firmware` depends on `vave-hal` and `vave-recovery`. `vave-kernels` and `vave-firmware` use `vave-dsp`. The runner uses `vave-kernels`, and `vave-firmware` uses it only with its feature `emulator-log`. Until `vave-hal` exists, `vave-firmware` depends on `fm1`, the board support crate of fm1-rust, directly.
+Dependencies point downwards only. `vave-dsp` and `vave-recovery` depend on no other crate of the project, `vave-engine` and `vave-seq` use `vave-mod`, and only `vave-firmware` depends on `vave-hal`. `vave-recovery-core` uses `vave-recovery`. `vave-firmware` embeds the linked program `vave-recovery-core` and takes the interface to it from `vave-recovery`. `vave-kernels` and `vave-firmware` use `vave-dsp`. The runner uses `vave-kernels`, and `vave-firmware` uses it only with its feature `emulator-log`. Until `vave-hal` exists, `vave-firmware` depends on `fm1`, the board support crate of fm1-rust, directly.
 
 Portable crates use `no_std` and allocate nothing. They take buffers and tables from their caller, so the same code runs in a host test, in the emulator, and on the unit.
 
@@ -264,7 +265,7 @@ A test that compares host and target output guards against wrong code from the y
 3. Does automation replace the base value of a parameter or add to it?
 4. How many voices does each synthesizer track have?
 5. How do samples get onto the unit: built into the package, or sent over USB?
-6. Which USB identifier does the firmware use? `1209:0001` is a default that many firmwares share.
+6. Which USB identifier does the firmware use? `1209:0001` is a default that many firmwares share. The firmware uses it for now, so a host tool must not rely on it (Section 5.2 of `docs/design/recovery-core.md`).
 7. How large are clips and scenes, and how many projects are stored?
 8. Which parts of WaveGraph become dependencies?
 9. How does the interface reach every feature with 27 keys, 14 buttons, and 7 encoders?

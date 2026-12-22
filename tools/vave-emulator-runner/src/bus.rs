@@ -1,0 +1,458 @@
+//! The bus of the emulated FM-1, with the parts of the chip and the faults that
+//! the emulator lacks.
+
+use core::ops::Range;
+
+use fm1_core::{Bus, JitMem};
+use fm1_soc::{Soc, p33::P33};
+
+use crate::bridge::Bridge;
+
+const COPY_CONTROL: u32 = 0x4_1300;
+const COPY_TASK: u32 = 0x4_1304;
+const COPY_START: u32 = 1 << 1;
+const COPY_CLEAR_DONE: u32 = 1 << 6;
+const COPY_DONE: u32 = 1 << 7;
+
+const USB_CONTROL_BUFFER: u32 = 0x1_1818;
+const USB_MIDI_BUFFER: u32 = 0x1_1820;
+const SETUP_BYTES: usize = 8;
+const PACKET_BYTES: usize = 4;
+
+const RECORD_ADDRESS: u32 = 0x01c7_f000;
+const RECORD: Range<u32> = RECORD_ADDRESS..RECORD_ADDRESS + 20;
+const ROM_REQUEST_ADDRESS: u32 = 0x01c7_fd80;
+/// The text that makes the ROM enter download mode.
+pub(crate) const DOWNLOAD_MODE: &[u8; 16] = b"usb_update_mode\0";
+
+const CORE_RESET: u32 = 0x1_0000;
+const RESET_CORES: u32 = 1 << 4;
+
+const USB_CONTROL: u32 = 0x1_1800;
+const USB_ENABLE: u32 = 1;
+const USB_PADS: u32 = 0x5_1000;
+const USB_PULL_UP: u32 = 1 << 6;
+
+const AUDIO_CONTROL: u32 = 0x1_2e00;
+const AUDIO_RUN: u32 = 1 << 11;
+
+const WATCHDOG_ENABLE: u8 = 1 << 4;
+/// The register in the power domain that holds what the expiry of the watchdog
+/// does.
+pub(crate) const WATCHDOG_MODE: u16 = 0x17;
+/// The bit of that register with which the expiry resets nothing.
+pub(crate) const EXPIRY_KEEPS_RUNNING: u8 = 1 << 6;
+/// How long the watchdog may run in the wrong mode until the image has read the
+/// mode back and tried again.
+const WRONG_MODE_CYCLES: u64 = 24_000;
+
+const SYSTEM_RESET_CAUSE: u32 = 0x1_00c0;
+/// The system reset cause after power-on.
+pub(crate) const SYSTEM_POWER_ON: u8 = 1;
+/// The system reset cause after a reset of the cores, which the bus shows after
+/// every reset.
+pub(crate) const SYSTEM_RESET: u8 = 1 << 5;
+
+const INTERRUPT_CONFIGURATION: u32 = 0x01ee_f100;
+const EXCEPTION_SETTING: u32 = 0xf << 4;
+
+const PORT_A_OUTPUT: u32 = 0x5_0000;
+const PORT_A_INPUT: u32 = 0x5_0004;
+const PORT_A_DIRECTION: u32 = 0x5_0008;
+const MATRIX_ENABLE: u32 = 1 << 2;
+
+const CPU1_CONTROL: u32 = 0x01ee_e004;
+const CPU1_HOLD: u32 = 1 << 1;
+const CPU1_RUN: u32 = 1 << 3;
+
+const ACCESS_KEY: u32 = 0x01ee_e240;
+const ACCESS_TOGGLE: u32 = 0xe7;
+const LOCKED_REGISTERS: Range<u32> = 0x01ee_e248..0x01ee_e400;
+const WRITE_LIMIT: u32 = 0x01ee_e348;
+const TOP_LIMIT: u32 = 1 << 2;
+
+/// The words of a boot record.
+pub(crate) type Words = [u32; 5];
+
+/// What becomes of writes to the RAM that keeps its contents over a reset.
+///
+/// Compiled code writes to RAM without the bus, so the emulator compiles nothing
+/// unless every write arrives.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum RetainedRam {
+    /// They arrive.
+    #[default]
+    Works,
+    /// They arrive only while the write limit of the processor is off.
+    ObeysWriteLimit,
+    /// Those to the boot record are lost.
+    LosesRecord,
+}
+
+/// What the ROM and the host would find at a reset.
+#[derive(Clone, Debug)]
+pub(crate) struct State {
+    pub(crate) text: [u8; 16],
+    /// The watchdog was stopped before the text asked for download mode.
+    pub(crate) watchdog_stopped_early: bool,
+    pub(crate) record: Words,
+    /// The parts of the chip that must be off by then and are not.
+    pub(crate) still_on: Vec<&'static str>,
+}
+
+/// The bus of the emulator, with what it leaves out.
+///
+/// The memory-copy unit works as that driver uses it: the task holds a length, a
+/// source, a zero, and a destination, and a copy is done at once. The USB unit
+/// stores the CRC of a received transfer after its data, and here the copy of a
+/// receive buffer gains it.
+///
+/// Most debug registers take a write only while the access key is open. The
+/// emulator ignores the reset of the cores, so the bus notes the first request
+/// for one with the state at that moment. It supplies the system reset cause, and
+/// the setting of the exception source reads as 0, as on the chip.
+pub(crate) struct BoardBus {
+    pub(crate) soc: Soc,
+    pub(crate) bridge: Bridge,
+    pub(crate) retained_ram: RetainedRam,
+    received_bytes: usize,
+    copy_control: u32,
+    copy_task: u32,
+    cpu1_control: Option<u32>,
+    access_is_open: bool,
+    core_reset: Option<State>,
+    watchdog_stopped_early: bool,
+    wrong_mode_since: Option<u64>,
+    system_reset_cause: u8,
+    misuse: Option<String>,
+}
+
+impl BoardBus {
+    pub(crate) fn new(soc: Soc) -> Self {
+        Self {
+            soc,
+            bridge: Bridge::default(),
+            retained_ram: RetainedRam::default(),
+            received_bytes: 0,
+            copy_control: 0,
+            copy_task: 0,
+            cpu1_control: None,
+            access_is_open: false,
+            core_reset: None,
+            watchdog_stopped_early: false,
+            wrong_mode_since: None,
+            system_reset_cause: SYSTEM_POWER_ON,
+            misuse: None,
+        }
+    }
+
+    /// Forgets what a reset of the chip ends.
+    pub(crate) fn reset(&mut self) {
+        (self.copy_control, self.copy_task) = (0, 0);
+        self.cpu1_control = None;
+        self.access_is_open = false;
+        self.core_reset = None;
+        self.wrong_mode_since = None;
+        self.system_reset_cause = SYSTEM_RESET;
+        self.bridge.close_transfer(&mut self.soc);
+    }
+
+    /// Returns the state at the first request to reset the cores, once.
+    pub(crate) const fn take_core_reset(&mut self) -> Option<State> {
+        self.core_reset.take()
+    }
+
+    /// Returns what the image did that the chip would not forgive.
+    pub(crate) fn misuse(&self) -> Option<String> {
+        if self.bridge.was_used_while_busy() {
+            return Some("the image used the busy bridge to the power domain".to_owned());
+        }
+        if self
+            .wrong_mode_since
+            .is_some_and(|since| self.soc.periph.cycles - since > WRONG_MODE_CYCLES)
+        {
+            return Some("the watchdog runs, but its expiry would not reset the chip".to_owned());
+        }
+        self.misuse.clone()
+    }
+
+    fn watchdog_runs(&self) -> bool {
+        self.soc.p33.reg(P33::WDT_CON, false) & WATCHDOG_ENABLE != 0
+    }
+
+    pub(crate) fn state(&mut self) -> State {
+        let cpu1 = self.read32(CPU1_CONTROL);
+        let parts = [
+            ("the watchdog", self.watchdog_runs()),
+            (
+                "USB",
+                self.soc.read32(USB_PADS) & USB_PULL_UP != 0
+                    || self.soc.read32(USB_CONTROL) & USB_ENABLE != 0,
+            ),
+            (
+                "the audio output",
+                self.soc.read32(AUDIO_CONTROL) & AUDIO_RUN != 0,
+            ),
+            (
+                "the second processor",
+                cpu1 & (CPU1_HOLD | CPU1_RUN) != CPU1_HOLD,
+            ),
+            ("the write limit", self.soc.read32(WRITE_LIMIT) != 0),
+        ];
+        State {
+            text: self.rom_request(),
+            watchdog_stopped_early: self.watchdog_stopped_early,
+            record: self.record(),
+            still_on: parts
+                .into_iter()
+                .filter_map(|(part, is_on)| is_on.then_some(part))
+                .collect(),
+        }
+    }
+
+    fn rom_request(&mut self) -> [u8; 16] {
+        let text =
+            [0, 4, 8, 12].map(|offset| self.soc.read32(ROM_REQUEST_ADDRESS + offset).to_le_bytes());
+        let mut bytes = [0; 16];
+        bytes.copy_from_slice(text.as_flattened());
+        bytes
+    }
+
+    pub(crate) fn record(&mut self) -> Words {
+        [0, 4, 8, 12, 16].map(|offset| self.soc.read32(RECORD_ADDRESS + offset))
+    }
+
+    pub(crate) fn set_record(&mut self, words: Words) {
+        for (address, word) in RECORD.step_by(4).zip(words) {
+            self.soc.write32(address, word);
+        }
+    }
+
+    /// Protects the top of RAM, as firmware that guards its vectors does.
+    pub(crate) fn set_write_limit(&mut self) {
+        self.soc.write32(WRITE_LIMIT, TOP_LIMIT);
+    }
+
+    /// Makes the second processor look as if it ran. It runs no code.
+    pub(crate) const fn start_cpu1(&mut self) {
+        self.cpu1_control = Some(CPU1_RUN);
+    }
+
+    /// Sets the pins of the key matrix so that no key would read as pressed.
+    pub(crate) fn disable_matrix(&mut self) {
+        self.soc.write32(PORT_A_OUTPUT, MATRIX_ENABLE);
+        self.soc.write32(PORT_A_DIRECTION, MATRIX_ENABLE);
+    }
+
+    /// Makes the expiry of the watchdog raise an exception and not a reset.
+    pub(crate) fn set_expiry_keeps_running(&mut self) {
+        for (address, value) in [
+            (P33::CON, 0x01),
+            (P33::DAT, 0x00),
+            (P33::CON, 0x11),
+            (P33::DAT, WATCHDOG_MODE.into()),
+            (P33::CON, 0x11),
+            (P33::DAT, EXPIRY_KEEPS_RUNNING.into()),
+            (P33::CON, 0x11),
+            (P33::CON, 0x00),
+        ] {
+            self.soc.write32(address, value);
+        }
+    }
+
+    fn matrix_is_enabled(&mut self) -> bool {
+        (self.soc.read32(PORT_A_OUTPUT) | self.soc.read32(PORT_A_DIRECTION)) & MATRIX_ENABLE == 0
+    }
+
+    fn drops_write(&mut self, address: u32) -> bool {
+        match self.retained_ram {
+            RetainedRam::Works => false,
+            RetainedRam::LosesRecord => RECORD.contains(&address),
+            RetainedRam::ObeysWriteLimit => {
+                (RECORD_ADDRESS..0x01c8_0000).contains(&address)
+                    && self.soc.read32(WRITE_LIMIT) != 0
+            }
+        }
+    }
+
+    /// Lets the peripherals catch up, and notes the length of the MIDI transfer
+    /// that arrives meanwhile.
+    pub(crate) fn advance(&mut self) {
+        let waiting = self.soc.usb.midi_pending();
+        self.soc.advance(0);
+        let packets = waiting.saturating_sub(self.soc.usb.midi_pending());
+        if packets > 0 {
+            self.received_bytes = packets * PACKET_BYTES;
+        }
+    }
+
+    fn copy(&mut self) {
+        let [length, source, _, target] =
+            [0, 4, 8, 12].map(|offset| self.soc.read32(self.copy_task + offset));
+        let mut data: Vec<u8> = (0..length)
+            .map(|offset| self.soc.read8(source + offset))
+            .collect();
+        let received = if source == self.soc.read32(USB_CONTROL_BUFFER) {
+            Some(SETUP_BYTES)
+        } else if source == self.soc.read32(USB_MIDI_BUFFER) {
+            Some(self.received_bytes)
+        } else {
+            None
+        };
+        if let Some((payload, [low, high, ..])) =
+            received.and_then(|bytes| data.split_at_mut_checked(bytes))
+        {
+            [*low, *high] = usb_crc(payload).to_le_bytes();
+        }
+        for (address, byte) in (target..).zip(data) {
+            self.soc.write8(address, byte);
+        }
+    }
+
+    fn write_bridge(&mut self, address: u32, value: u32) {
+        let ran = self.watchdog_runs();
+        self.bridge.write(&mut self.soc, address, value);
+        if ran && !self.watchdog_runs() {
+            self.watchdog_stopped_early = self.rom_request() != *DOWNLOAD_MODE;
+        }
+        let mode = self.soc.p33.reg(WATCHDOG_MODE, false);
+        self.wrong_mode_since = (self.watchdog_runs() && mode & EXPIRY_KEEPS_RUNNING != 0)
+            .then(|| self.wrong_mode_since.unwrap_or(self.soc.periph.cycles));
+    }
+
+    fn write_core_reset(&mut self, value: u32) {
+        let changed = value ^ self.soc.read32(CORE_RESET);
+        if changed == RESET_CORES {
+            self.core_reset = Some(self.state());
+        } else {
+            self.misuse = Some(format!(
+                "the image changed the bits {changed:#x} of the core reset register"
+            ));
+        }
+        self.soc.write32(CORE_RESET, value);
+    }
+
+    fn write_copy_unit(&mut self, address: u32, value: u32) {
+        if address == COPY_TASK {
+            self.copy_task = value;
+            return;
+        }
+        if address != COPY_CONTROL {
+            return;
+        }
+        let done = self.copy_control & COPY_DONE & !(value << 1);
+        self.copy_control = (value & !(COPY_CLEAR_DONE | COPY_DONE)) | done;
+        if value & COPY_START != 0 {
+            self.copy();
+            self.copy_control |= COPY_DONE;
+        }
+    }
+}
+
+fn usb_crc(data: &[u8]) -> u16 {
+    !data.iter().fold(0xffff, |crc, &byte| {
+        (0..8).fold(crc ^ u16::from(byte), |crc, _| {
+            (crc >> 1) ^ if crc & 1 == 1 { 0xa001 } else { 0 }
+        })
+    })
+}
+
+impl Bus for BoardBus {
+    fn read8(&mut self, address: u32) -> u8 {
+        self.soc.read8(address)
+    }
+    fn read16(&mut self, address: u32) -> u16 {
+        self.soc.read16(address)
+    }
+    fn read32(&mut self, address: u32) -> u32 {
+        match address {
+            COPY_CONTROL => self.copy_control,
+            COPY_TASK => self.copy_task,
+            ACCESS_KEY => self.access_is_open.into(),
+            SYSTEM_RESET_CAUSE => self.system_reset_cause.into(),
+            INTERRUPT_CONFIGURATION => self.soc.read32(address) & !EXCEPTION_SETTING,
+            CPU1_CONTROL if let Some(control) = self.cpu1_control => control,
+            PORT_A_INPUT if !self.matrix_is_enabled() => {
+                self.misuse =
+                    Some("the image read a row of the key matrix, which is not enabled".to_owned());
+                self.soc.read32(address)
+            }
+            _ if Bridge::covers(address) => self.bridge.read(&mut self.soc, address),
+            _ => self.soc.read32(address),
+        }
+    }
+    fn fetch32(&mut self, address: u32) -> u32 {
+        self.soc.fetch32(address)
+    }
+    fn write8(&mut self, address: u32, value: u8) {
+        if !self.drops_write(address) {
+            self.soc.write8(address, value);
+        }
+    }
+    fn write16(&mut self, address: u32, value: u16) {
+        if !self.drops_write(address) {
+            self.soc.write16(address, value);
+        }
+    }
+    fn write32(&mut self, address: u32, value: u32) {
+        match address {
+            COPY_CONTROL | COPY_TASK => self.write_copy_unit(address, value),
+            ACCESS_KEY => self.access_is_open ^= value == ACCESS_TOGGLE,
+            CPU1_CONTROL if self.cpu1_control.is_some() => self.cpu1_control = Some(value),
+            CORE_RESET => self.write_core_reset(value),
+            _ if Bridge::covers(address) => self.write_bridge(address, value),
+            _ if LOCKED_REGISTERS.contains(&address) && !self.access_is_open => {}
+            _ if self.drops_write(address) => {}
+            _ => self.soc.write32(address, value),
+        }
+    }
+    fn tick(&mut self) -> bool {
+        self.soc.tick()
+    }
+    fn irq_pending(&self) -> bool {
+        self.soc.irq_pending()
+    }
+    fn jit_mem(&mut self) -> Option<JitMem> {
+        if self.retained_ram == RetainedRam::Works {
+            self.soc.jit_mem()
+        } else {
+            None
+        }
+    }
+    fn tick_room(&self) -> u64 {
+        self.soc.tick_room()
+    }
+    fn add_ticks(&mut self, ticks: u64) {
+        self.soc.add_ticks(ticks);
+    }
+    fn hw_lock(&mut self, core: u32, set: bool) -> bool {
+        self.soc.hw_lock(core, set)
+    }
+    fn spin(&mut self, core: u32, address: u32) {
+        self.soc.spin(core, address);
+    }
+    fn next_tick_due(&self) -> bool {
+        self.soc.next_tick_due()
+    }
+    fn idle(&mut self, core: u32) {
+        self.soc.idle(core);
+    }
+    fn illegal(&mut self, core: u32) -> bool {
+        self.soc.illegal(core)
+    }
+    fn irq_window(&mut self) {
+        self.soc.irq_window();
+    }
+    fn service(&mut self) {
+        self.soc.service();
+    }
+    fn code_writes(&self) -> Option<u64> {
+        self.soc.code_writes()
+    }
+    fn code_mark(&mut self, low: u32, high: u32) {
+        self.soc.code_mark(low, high);
+    }
+    fn fetch_cost(&mut self, address: u32) {
+        self.soc.fetch_cost(address);
+    }
+}

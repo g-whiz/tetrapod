@@ -1,7 +1,11 @@
 //! Integration tests of `vave-emulator-runner` through its public interface.
 
 #[cfg(test)]
+mod block;
+#[cfg(test)]
 mod machine;
+#[cfg(test)]
+mod recovery;
 #[cfg(test)]
 mod results;
 #[cfg(test)]

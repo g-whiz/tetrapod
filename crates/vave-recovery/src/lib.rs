@@ -1,0 +1,48 @@
+//! Decides when the recovery core of vave-breaker feeds the watchdog, clears
+//! its failed-boot counter, or enters download mode, the state in which the ROM
+//! of the chip accepts firmware over USB.
+//!
+//! The crate uses only `core`, holds no unsafe code, and touches no hardware.
+//! Its caller reads the timer, the key, and the received bytes, passes them in,
+//! and carries out what comes back. [`Supervisor`] makes the decisions while the
+//! firmware runs, [`StartDecision`] the one at a start, and [`RecHold`] reads the
+//! key. The module [`interface`] holds what the recovery core and the firmware
+//! that embeds it must agree on.
+//!
+//! ```
+//! use vave_recovery::{Parameters, Reason, Record, Supervisor};
+//!
+//! let parameters = Parameters::new(300, 30).with_exchange_before_clearing();
+//! let mut supervisor = Supervisor::new(parameters, Record::default(), 0, 0);
+//!
+//! let message = [0xf0, 0x22, 0x24, 0x35, 0x7d, 0xf7];
+//! let entry = message.into_iter().find_map(|byte| supervisor.receive(byte));
+//! assert_eq!(entry, Some(Reason::Message));
+//! ```
+//!
+//! # Features
+//!
+//! The crate has no Cargo features.
+
+#![no_std]
+#![forbid(unsafe_code)]
+
+pub mod interface;
+mod packet_queue;
+mod parameters;
+mod progress;
+mod rec_hold;
+mod record;
+mod supervisor;
+mod sysex;
+
+pub use packet_queue::PacketQueue;
+pub use parameters::Parameters;
+pub use progress::{Path, Progress, Reports};
+pub use rec_hold::{Contact, HoldState, RecHold};
+pub use record::{Reason, Record, StartDecision};
+pub use supervisor::{ANSWER_BYTES, Bridge, Duties, Supervisor};
+pub use sysex::{MESSAGE_BYTES, MESSAGE_HEADER, SysExReader, sysex_bytes};
+
+/// Counts of the 24 MHz crystal in one millisecond.
+pub const TICKS_PER_MS: u32 = 24_000;

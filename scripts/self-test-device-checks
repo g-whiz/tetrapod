@@ -16,17 +16,90 @@ fi
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 images="${root}/target/device"
 work="$(mktemp -d)"
-trap 'rm -rf -- "${work}"' EXIT
+cases=()
 
-expect_rejection() {
-    local check="$1" image="$2" reason="$3" status=0 output
-    output="$("${root}/scripts/emulator-runner" run -- "${check}" "${image}" 2>&1)" || status=$?
+stop() {
+    local child
+    for child in $(pgrep -P "$1" || true); do
+        stop "${child}"
+    done
+    kill "$1" 2>/dev/null || true
+}
+
+# A case that still runs would read from the directory while it is removed.
+clean_up() {
+    local case
+    for case in "${cases[@]}"; do
+        stop "${case}"
+    done
+    wait
+    rm -rf -- "${work}"
+}
+trap clean_up EXIT
+
+# Runs a command that must reject its files for the given reason.
+reject() {
+    local reason="$1" status=0 output
+    shift
+    output="$("$@" 2>&1)" || status=$?
     if [[ ${status} -ne 1 || "${output}" != *"rejected, "*"${reason}"* ]]; then
-        printf 'self-test-device-checks: %s on %s exited %s, expected a rejection with "%s":\n%s\n' \
-            "${check}" "${image##*/}" "${status}" "${reason}" "${output}" >&2
+        printf 'self-test-device-checks: %s exited %s, expected a rejection with "%s":\n%s\n' \
+            "$*" "${status}" "${reason}" "${output}" >&2
         exit 1
     fi
 }
+
+# The cases run at the same time, and the end of the script waits for each one.
+expect_failure() {
+    reject "$@" &
+    cases+=("$!")
+}
+
+expect_rejection() {
+    local check="$1" reason="${*: -1}"
+    expect_failure "${reason}" "${root}/scripts/emulator-runner" run -- "${check}" "${@:2:$#-2}"
+}
+
+release="${images}/vave-firmware.bin"
+test="${images}/vave-firmware-test.bin"
+core="${images}/vave-recovery-core.bin"
+
+# Replaces text of the same length, so every address in the image stays the same.
+replace() {
+    LC_ALL=C sed "s/$1/$2/" "$3" >"$4"
+    if cmp --silent "$3" "$4"; then
+        printf 'self-test-device-checks: %s holds no "%s"\n' "${3##*/}" "$1" >&2
+        exit 1
+    fi
+}
+
+head -c 1000 "${release}" >"${work}/truncated.bin"
+replace usb_update_mode usb_update_modf "${test}" "${work}/text.bin"
+for image in "${release}" "${test}" "${core}"; do
+    replace VBRC VBRX "${image}" "${work}/marker-${image##*/}"
+done
+
+# shellcheck source=scripts/device-toolchain.bash
+source "${root}/scripts/device-toolchain.bash"
+use_toolchain
+assemble() {
+    "${toolchain}/llvm/bin/clang" --target=pi32v2 -c -x assembler -o "$1" -
+}
+assemble "${work}/symbol.elf" <<'EOF'
+    .globl fm1_storage_ram_transfer
+fm1_storage_ram_transfer:
+    rts
+EOF
+assemble "${work}/section.elf" <<'EOF'
+    .globl other
+    .section .fm1_storage_ram,"ax",@progbits
+other:
+    rts
+EOF
+assemble "${work}/none.elf" <<'EOF'
+    .text
+    rts
+EOF
 
 expect_rejection tone "${images}/vave-firmware-emulator.bin" "the address of the log register"
 expect_rejection tone-with-log "${images}/vave-firmware.bin" "expected the log"
@@ -34,7 +107,27 @@ expect_rejection tone "${images}/vave-dsp-check.bin" "the address of the log reg
 expect_rejection tone-with-log "${images}/vave-dsp-check.bin" "no end within"
 expect_rejection results "${images}/vave-firmware.bin" "no end within"
 
-head -c 1000 "${images}/vave-firmware.bin" >"${work}/truncated.bin"
 expect_rejection tone "${work}/truncated.bin" "faulted"
 
-printf 'self-test-device-checks: passed\n'
+expect_rejection silence "${images}/vave-firmware.bin" "is not silent"
+expect_rejection tone "${images}/vave-firmware-test.bin" "channel 0 is silent"
+
+expect_rejection recovery "${test}" "${release}" "the parameters of their build"
+expect_rejection recovery "${release}" "${work}/text.bin" "the ROM would read"
+expect_rejection recovery-block "${release}" "${work}/text.bin" "${core}" "in the test build differs"
+expect_rejection recovery-block "${test}" "${release}" "${core}" "has the parameters"
+expect_rejection recovery-block "${work}/marker-${release##*/}" "${work}/marker-${test##*/}" \
+    "${work}/marker-${core##*/}" "marker"
+
+expect_failure "holds the symbol" "${root}/scripts/check-flash-code" "${work}/symbol.elf"
+expect_failure "its section .fm1_storage_ram has" "${root}/scripts/check-flash-code" "${work}/section.elf"
+expect_failure "no symbols" "${root}/scripts/check-flash-code" "${work}/none.elf"
+
+status=0
+count="${#cases[@]}"
+for case in "${cases[@]}"; do
+    wait "${case}" || status=1
+done
+cases=()
+[[ ${status} -eq 0 ]] || exit 1
+printf 'self-test-device-checks: passed (%s cases)\n' "${count}"

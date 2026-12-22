@@ -1,0 +1,96 @@
+#!/usr/bin/env -S python3 -I
+import json
+import sys
+import tomllib
+from pathlib import Path
+
+USAGE = """usage: recovery-build-inputs ROOT < TREE
+
+Prints, as JSON, what the Cargo manifests and Cargo.lock of the workspace ROOT
+contribute to the machine code of the recovery core and of the firmware code
+that it depends on. TREE holds one line for each package of the firmware build:
+its name, its version, a bar, and its activated features.
+
+Lints, the list of members, and entries for crates that neither the board
+support crate nor vave-recovery uses are left out, because they change often
+and change no code of these crates. Everything else is kept, also a table that
+this program does not know. Exits 1 when the source of a crate is not pinned."""
+
+ROOTS = ("fm1", "vave-recovery")
+MANIFESTS = (
+    "crates/vave-firmware/Cargo.toml",
+    "crates/vave-recovery/Cargo.toml",
+    "crates/vave-recovery-core/Cargo.toml",
+)
+
+
+def read(path):
+    with open(path, "rb") as file:
+        return tomllib.load(file)
+
+
+def closure(packages):
+    names = set()
+    pending = list(ROOTS)
+    while pending:
+        name = pending.pop()
+        if name in names:
+            continue
+        entries = [package for package in packages if package["name"] == name]
+        if not entries:
+            sys.exit(f"recovery-build-inputs: Cargo.lock holds no package {name}")
+        names.add(name)
+        for package in entries:
+            if "source" not in package and name != "vave-recovery":
+                sys.exit(f"recovery-build-inputs: Cargo.lock pins no source for {name}")
+            pending += [dependency.split()[0] for dependency in package.get("dependencies", [])]
+    return names
+
+
+def used(dependencies, names):
+    return {
+        key: value
+        for key, value in dependencies.items()
+        if (value.get("package", key) if isinstance(value, dict) else key) in names
+    }
+
+
+def main(argv):
+    if len(argv) != 1 or argv[0] in ("-h", "--help"):
+        print(USAGE)
+        return 0 if argv and argv[0] in ("-h", "--help") else 2
+    root = Path(argv[0])
+    packages = read(root / "Cargo.lock")["package"]
+    names = closure(packages)
+
+    workspace = read(root / "Cargo.toml")
+    del workspace["workspace"]["lints"], workspace["workspace"]["members"]
+    workspace["workspace"]["dependencies"] = used(workspace["workspace"]["dependencies"], names)
+
+    manifests = {"Cargo.toml": workspace}
+    for path in MANIFESTS:
+        manifest = read(root / path)
+        manifest.pop("lints", None)
+        manifest["dependencies"] = used(manifest.get("dependencies", {}), names)
+        manifests[path] = manifest
+
+    features = set()
+    for line in filter(None, sys.stdin.read().splitlines()):
+        package, _, activated = line.partition("|")
+        name, version = package.split()[:2]
+        if name in names:
+            features.add(f"{name} {version}: {activated}")
+    if not all(any(feature.startswith(f"{name} ") for feature in features) for name in ROOTS):
+        sys.exit("recovery-build-inputs: the package tree lacks the board support crate or vave-recovery")
+
+    inputs = {
+        "features": sorted(features),
+        "lock": [package for package in packages if package["name"] in names],
+        "manifests": manifests,
+    }
+    print(json.dumps(inputs, indent=1, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

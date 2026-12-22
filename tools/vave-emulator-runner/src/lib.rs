@@ -3,8 +3,9 @@
 //!
 //! [`record`] runs an image without a display and returns its [`Recording`],
 //! which holds the audio and the log. [`check_tone`] and [`check_results`] judge
-//! a recording. The crate runs on the host only. It is a workspace of its own,
-//! so that the firmware never depends on the emulator.
+//! a recording. [`check_recovery`] and [`check_block`] judge the recovery core.
+//! The crate runs on the host only. It is a workspace of its own, so that the
+//! firmware never depends on the emulator.
 //!
 //! The emulator computes `f32` with the processor of the host. A check that
 //! passes therefore shows that the compiler generated the right code, and says
@@ -16,10 +17,18 @@
 
 #![forbid(unsafe_code)]
 
+mod block;
+mod board;
+mod bridge;
+mod bus;
 mod machine;
+mod recovery;
 mod results;
 mod tone;
+mod unit;
 
+pub use block::{BlockError, check_block};
 pub use machine::{RecordError, Recording, StopAt, describe_log, holds_log_register, record};
+pub use recovery::{RecoveryError, check_recovery};
 pub use results::{ResultsError, check_results};
 pub use tone::{SILENT_FRAMES, TONE_FRAMES, Tone, ToneError, check_tone};

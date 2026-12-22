@@ -196,6 +196,7 @@ The severities are a judgement made from these sources. Flash wear, pin settings
 - fm1-rust's function for download mode does not stop the watchdog. Whether the watchdog survives that reset is unknown ([RUST-BSP] `fm1/src/lib.rs`, code, High). felucca-bsp resets through `PR_PWR` instead ([BSP] `chip/fm1_sys.h`, code, High).
 - In fm1-base the USB interrupt only notes the `7D` message, and the main loop acts on it. A stopped main loop therefore blocks the command ([BASE] `device/main_fm1.c`, [BSP] `chip/usb.c`, code, High).
 - fm1-base counts a start as failed until the firmware has run for 30 s ([BASE] `device/main_fm1.c`, code, High). Records left in RAM by another build have sent units to download mode by mistake ([BASE] `device/bootguard.h`, [WIKI-BOOT], High).
+- RAM at `0x01C7F000..0x01C7F800` kept every sampled word over a core reset into download mode, on one FM-1 with M-Bootloader 1.2 ([ISA-APP], that project's measurement, Medium). The same project's test application kept its journal, elsewhere in RAM, over a watchdog reset ([ISA-APP2], that project's measurement, Medium). No measurement was found for a unit with the V15 bootloader, or for a reset through `PR_PWR` by itself.
 - No tested recovery of a hung unit without a person was found. Someone must be able to reach the power switch.
 
 ## 9. Conflicts Between Sources
@@ -233,6 +234,8 @@ All pages were read on 2026-12-22. A date in an entry is the date of the source,
 - [GM] fm1-gm, undated, <https://raw.githubusercontent.com/jartificer/fm1-gm/main/README.md>.
 - [H1] h1, main, <https://github.com/jakehandy/h1>.
 - [HUB] The Firmware Hub, a third-party site, undated, <https://thefirmwarehub.com/tools/rescue/>.
+- [ISA-APP] pi32v2-isa, `hw/fm1-2026-10-24-app/README.md`, 2026-10-24, <https://github.com/jvitkauskas/pi32v2-isa>.
+- [ISA-APP2] pi32v2-isa, `hw/fm1-2026-10-24-app2/README.md`, 2026-10-24, <https://github.com/jvitkauskas/pi32v2-isa>.
 - [LINUX-UPDATE] fm1-linux-update, undated, <https://raw.githubusercontent.com/fuleo/fm1-linux-update/main/README.md>.
 - [LUNAR] Lunar Modulator, handoff notes, undated, <https://raw.githubusercontent.com/ip2k/lunar-modulator/main/HANDOFF.md>.
 - [MAC] fm1-mac-recovery, undated, <https://github.com/HuskiePJN/fm1-mac-recovery>.

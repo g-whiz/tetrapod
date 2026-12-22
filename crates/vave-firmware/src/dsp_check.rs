@@ -1,7 +1,7 @@
 //! Emits the results of `vave-kernels` through the log of the emulator, so that
 //! the host can compare them with its own.
 
-#![cfg_attr(target_os = "none", no_std, no_main)]
+#![cfg_attr(target_os = "none", no_std, no_main, feature(asm_experimental_arch))]
 
 mod emulator_log;
 mod stop;
@@ -18,5 +18,5 @@ fn emit_results(_: Board) -> ! {
         kernel.run(&mut emulator_log::write_word);
     }
     RESULTS_END.into_iter().for_each(emulator_log::write_word);
-    stop::halt()
+    stop::halt_masked()
 }

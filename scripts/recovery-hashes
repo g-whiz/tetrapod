@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOT'
+usage: recovery-hashes [--inputs]
+
+Prints two SHA-256 hashes. A change of either means that the recovery functions
+must be proven on the unit again.
+
+The core hash covers the linked recovery core in target/device, which must be
+built. The dependency hash covers the build inputs: the hash of each file that
+scripts/recovery-dependencies.txt names, and the parts of the Cargo manifests
+and of Cargo.lock and of Cargo.lock that scripts/recovery-build-inputs selects. A source file of
+vave-recovery, a build script, or a linker script that the list leaves out is an
+error.
+
+With --inputs, prints the build inputs instead, so that two versions can be
+compared to find out why the dependency hash differs.
+EOT
+}
+
+case "${1:-}" in
+    "" | --inputs) ;;
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
+
+# shellcheck source=scripts/device-toolchain.bash
+source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
+use_toolchain
+cd "${root}"
+
+mapfile -t files < <(grep --invert-match '^#' scripts/recovery-dependencies.txt)
+[[ "${files[0]:-}" == scripts/recovery-dependencies.txt ]] \
+    || die "scripts/recovery-dependencies.txt must name itself first"
+
+# The linked core shows a change of its own sources, but not one of the portable
+# crate that the firmware compiles too, or of a build script or linker script.
+sources="$(find crates/vave-recovery/src -type f
+    find crates/vave-recovery crates/vave-recovery-core crates/vave-firmware -maxdepth 1 -type f \
+        \( -name build.rs -o -name '*.ld' \))"
+unlisted="$(LC_ALL=C comm -13 <(printf '%s\n' "${files[@]}" | LC_ALL=C sort) <(LC_ALL=C sort <<<"${sources}"))"
+[[ -z "${unlisted}" ]] \
+    || die "scripts/recovery-dependencies.txt does not name ${unlisted//$'\n'/ }"
+
+tree() {
+    (cd / && "${toolchain}/cargo/bin/cargo" tree --quiet --locked --manifest-path "${root}/Cargo.toml" \
+        --package vave-firmware "$@" --target all --edges normal,build --prefix none --no-dedupe --format '{p}|{f}')
+}
+trees="$(tree && tree --features recovery-test)"
+hashes="$(sha256sum -- "${files[@]}")"
+build="$(scripts/recovery-build-inputs "${root}" <<<"${trees}")"
+inputs="${hashes}"$'\n'"${build}"
+
+if [[ "${1:-}" == --inputs ]]; then
+    printf '%s\n' "${inputs}"
+    exit 0
+fi
+core="$(sha256sum <target/device/vave-recovery-core.bin)"
+dependencies="$(printf '%s\n' "${inputs}" | sha256sum)"
+printf 'core hash        %s\n' "${core%% *}"
+printf 'dependency hash  %s\n' "${dependencies%% *}"

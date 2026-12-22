@@ -281,14 +281,14 @@ coverage:
 toolchain-install:
     @scripts/toolchain-install
 
-# Build one device image for the emulator into target/device: vave-firmware, vave-firmware-emulator, or vave-dsp-check
+# Build one device image for the emulator into target/device: vave-firmware, vave-firmware-test, vave-firmware-emulator, or vave-dsp-check
 [group('device')]
 device-build IMAGE:
     @scripts/device-build "$@"
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-dsp check-device-self-test device-size
+check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-recovery check-device-recovery-block check-device-flash-code check-device-self-test device-size
 
 # Check that the firmware plays a sine of 1,000 Hz at -40 dBFS on both channels, that its emulator build also logs, and that its default build holds no address of the log register
 [group('device')]
@@ -301,14 +301,41 @@ check-device-tone: (device-build "vave-firmware") (device-build "vave-firmware-e
 check-device-dsp: (device-build "vave-dsp-check")
     @scripts/emulator-runner run -- results target/device/vave-dsp-check.bin
 
-# Check that the device checks reject images that they must not accept
+# Check that the audio output of the test build is silent, that it writes no log, and that it holds no address of the log register
 [group('device')]
-check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check")
+check-device-silence: (device-build "vave-firmware-test")
+    @scripts/emulator-runner run -- silence target/device/vave-firmware-test.bin
+
+# Check in the emulator that the recovery core resets a build that hangs, asks for download mode when it must, and leaves a running build alone
+[group('device')]
+check-device-recovery: (device-build "vave-firmware") (device-build "vave-firmware-test")
+    @scripts/emulator-runner run -- recovery target/device/vave-firmware.bin target/device/vave-firmware-test.bin
+
+# Check that the release build and the test build hold the same recovery core with the parameters of their kind, then print the core hash and the dependency hash
+[group('device')]
+check-device-recovery-block: (device-build "vave-firmware") (device-build "vave-firmware-test")
+    @scripts/emulator-runner run -- recovery-block target/device/vave-firmware.bin target/device/vave-firmware-test.bin target/device/vave-recovery-core.bin
+    @scripts/recovery-hashes
+
+# Check that no firmware image holds code that erases or programs flash
+[group('device')]
+check-device-flash-code: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator")
+    @scripts/check-flash-code target/device/vave-firmware.elf target/device/vave-firmware-test.elf target/device/vave-firmware-emulator.elf
+
+# Print what the dependency hash of the recovery core covers, so that two versions can be compared
+[group('device')]
+recovery-inputs:
+    @scripts/recovery-hashes --inputs
+
+# Check that the device checks reject images that they must not accept, and that the dependency hash changes with everything that can alter the recovery functions
+[group('device')]
+check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check")
     @scripts/self-test-device-checks
+    @scripts/self-test-recovery-hashes
 
 # Report the size of each device image
 [group('device')]
-device-size: (device-build "vave-firmware") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check")
+device-size: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check")
     @scripts/device-size
 
 # Run Clippy, rustdoc, the feature documentation check, and cargo-deny on the emulator runner, which is a workspace of its own
@@ -319,7 +346,7 @@ check-emulator-runner:
     python3 -I scripts/check-feature-docs tools/vave-emulator-runner/Cargo.toml
     scripts/emulator-runner deny
 
-# Run the tests of the emulator runner, which prove that its checks reject a wrong frequency, a wrong level, silence, and a corrupted result
+# Run the tests of the emulator runner, which prove that its checks reject a wrong frequency, a wrong level, silence, a corrupted result, and a changed or missing recovery core
 [group('device')]
 test-emulator-runner:
     CARGO_BUILD_WARNINGS=deny scripts/emulator-runner nextest run --no-tests=fail

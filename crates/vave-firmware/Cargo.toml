@@ -11,6 +11,7 @@ repository.workspace = true
 
 [features]
 emulator-log = ["dep:vave-kernels"]
+recovery-test = []
 
 [[bin]]
 name = "vave-firmware"
@@ -25,6 +26,7 @@ required-features = ["emulator-log"]
 fm1.workspace = true
 vave-dsp.workspace = true
 vave-kernels = { workspace = true, optional = true }
+vave-recovery.workspace = true
 
 [lints]
 workspace = true

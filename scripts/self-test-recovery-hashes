@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    printf '%s\n' "usage: self-test-recovery-hashes" "" \
+        "Changes copies of the repository and checks that the inputs of the dependency" \
+        "hash change with everything that can alter the recovery functions, and with" \
+        "nothing else. Needs the device toolchain. Exits 1 when a case fails."
+}
+
+if [[ $# -gt 0 ]]; then
+    usage
+    [[ "$1" == "-h" || "$1" == "--help" ]] && exit 0
+    exit 2
+fi
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+work="$(mktemp -d)"
+cases=()
+
+stop() {
+    local child
+    for child in $(pgrep -P "$1" || true); do
+        stop "${child}"
+    done
+    kill "$1" 2>/dev/null || true
+}
+
+# A case that still runs would write into the directory while it is removed.
+clean_up() {
+    local case
+    for case in "${cases[@]}"; do
+        stop "${case}"
+    done
+    wait
+    rm -rf -- "${work}"
+}
+trap clean_up EXIT
+git_dir="$(git -C "${root}" rev-parse --absolute-git-dir)"
+"${root}/scripts/recovery-hashes" --inputs >"${work}/expected"
+
+copy() {
+    local copy="$1"
+    mkdir "${copy}"
+    tar -C "${root}" -cf - Cargo.toml Cargo.lock crates scripts tools/vave-emulator-runner/Cargo.lock | tar -C "${copy}" -xf -
+    printf 'gitdir: %s\n' "${git_dir}" >"${copy}/.git"
+}
+
+# Applies a sed expression to one file of a copy and compares the inputs.
+case_with() {
+    local expected="$1" file="$2" expression="$3" copy found=same
+    copy="$(mktemp -d --dry-run "${work}/copy-XXXXXX")"
+    copy "${copy}"
+    sed --in-place "${expression}" "${copy}/${file}"
+    if cmp --silent "${root}/${file}" "${copy}/${file}"; then
+        printf 'self-test-recovery-hashes: "%s" changes nothing in %s\n' "${expression}" "${file}" >&2
+        return 1
+    fi
+    "${copy}/scripts/recovery-hashes" --inputs >"${copy}/inputs"
+    cmp --silent "${work}/expected" "${copy}/inputs" || found=changed
+    if [[ "${found}" != "${expected}" ]]; then
+        printf 'self-test-recovery-hashes: "%s" in %s left the inputs %s, expected %s\n' \
+            "${expression}" "${file}" "${found}" "${expected}" >&2
+        return 1
+    fi
+}
+
+expect() {
+    case_with "$@" &
+    cases+=("$!")
+}
+
+expect changed scripts/device-build 's/-verify-machineinstrs/-verify-machineinstrs=0/'
+expect changed scripts/device-pins.bash '2i\# another pin'
+expect changed scripts/recovery-build-inputs '2i\# another selection'
+expect changed crates/vave-firmware/build.rs '2i\// another script'
+expect changed crates/vave-firmware/src/service.rs '2i\// another service'
+expect changed Cargo.toml 's/^opt-level = "s"/opt-level = "z"/'
+expect changed Cargo.toml '/^\[profile.firmware]/i\[profile.release]\ndebug-assertions = true\n'
+expect changed Cargo.toml 's/"usb-midi-copy",/"usb-midi-copy", "flash-storage",/'
+expect changed Cargo.toml 's/^edition = .*/edition = "2021"/'
+expect changed crates/vave-firmware/Cargo.toml 's/^recovery-test = \[\]/recovery-test = ["fm1\/flash-storage"]/'
+expect same Cargo.toml 's/^todo = "warn"/todo = "deny"/'
+expect same Cargo.toml 's/^vave-dsp = .*/&\nunused = "1"/'
+expect same crates/vave-firmware/src/tone.rs '2i\// another tone'
+expect same crates/vave-dsp/Cargo.toml 's/^description = .*/description = "Another."/'
+
+# Cargo would reject these changes to Cargo.lock or to the tree in a copy.
+selection() {
+    python3 -I "${root}/scripts/recovery-build-inputs" "$1"
+}
+tree=$'fm1 v1|audio\nvave-recovery v1|'
+copy "${work}/lock"
+reference="$(selection "${work}/lock" <<<"${tree}")"
+status=0
+selected="$(selection "${work}/lock" <<<"${tree/audio/audio,display}")"
+if [[ "${selected}" == "${reference}" ]]; then
+    printf 'self-test-recovery-hashes: another feature of the board support crate left the inputs the same\n' >&2
+    status=1
+fi
+sed --in-place '/^name = "crc"/,/^$/s/^checksum = "./checksum = "x/' "${work}/lock/Cargo.lock"
+selected="$(selection "${work}/lock" <<<"${tree}")"
+if [[ "${selected}" == "${reference}" ]]; then
+    printf 'self-test-recovery-hashes: another checksum of a dependency left the inputs the same\n' >&2
+    status=1
+fi
+sed --in-place '/^name = "crc"/,/^$/{/^source/d}' "${work}/lock/Cargo.lock"
+rejected() {
+    local expected="$1" found=0 output
+    shift
+    output="$("$@" 2>&1)" || found=$?
+    if [[ ${found} -ne 1 || "${output}" != *"${expected}"* ]]; then
+        printf 'self-test-recovery-hashes: "%s" exited %s, expected 1 with "%s":\n%s\n' \
+            "$*" "${found}" "${expected}" "${output}" >&2
+        status=1
+    fi
+}
+rejected "pins no source for crc" selection "${work}/lock" <<<"${tree}"
+
+copy "${work}/unlisted"
+: >"${work}/unlisted/crates/vave-recovery/src/another.rs"
+: >"${work}/unlisted/crates/vave-recovery-core/another.ld"
+rejected "does not name crates/vave-recovery-core/another.ld crates/vave-recovery/src/another.rs" \
+    "${work}/unlisted/scripts/recovery-hashes" --inputs
+
+count="$((${#cases[@]} + 4))"
+for case in "${cases[@]}"; do
+    wait "${case}" || status=1
+done
+cases=()
+[[ ${status} -eq 0 ]] || exit 1
+printf 'self-test-recovery-hashes: passed (%s cases)\n' "${count}"

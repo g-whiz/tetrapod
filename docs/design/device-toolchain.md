@@ -4,7 +4,7 @@
 | --- | --- |
 | Status | Draft |
 | Date | 2026-12-22 |
-| Applies to | The pinned compiler, the emulator checks, and the crates of milestone M2 |
+| Applies to | The pinned compiler, the emulator checks, and the crates that they build |
 
 ## Abstract
 
@@ -16,7 +16,7 @@ The owner approved milestone M2 of `docs/design/roadmap.md` and decided on Rust 
 
 The facts and measurements behind the design are in `docs/research/rust-toolchain.md`. Its Section 2.4 holds this project's own measurements, which come from a trial on a computer, called the trial in this document, from a CI run, and from the images of this repository.
 
-M2 builds raw images for the emulator only. It produces no `.fwsc` package, which is the format that M-Flasher installs, and none of its recipes can find, open, or flash a unit. The recovery core, the package, and the build gate come after M2 and before M4 (Section 3 of `docs/design/roadmap.md`). Until they exist, a package would serve no purpose and could be flashed by mistake.
+M2 builds raw images for the emulator only. It produces no `.fwsc` package, which is the format that M-Flasher installs, and none of its recipes can find, open, or flash a unit. The recovery core (`docs/design/recovery-core.md`), the package, and the build gate come after M2 and before M4 (Section 3 of `docs/design/roadmap.md`). Until all of them exist, a package would serve no purpose and could be flashed by mistake.
 
 One third-party package does reach the disk. fm1-emu has the submodule `fm1-sid`, pinned by commit, and Cargo checks it out with the repository. The checkout lies in the ignored directory `.toolchain/` and contains the file `web/sidplayer.fwsc`. Its firmware is under GPL-3.0-only. No recipe builds the submodule or uses the package, and nobody flashes it.
 
@@ -55,7 +55,7 @@ The two forks are the pair that fm1-rust documents as tested. The hashes are com
 
 `fm1` comes from git and not from crates.io. Version 0.2.7 on crates.io also played the tone in the trial, but it has an older audio interface and gives the application 240 KiB of RAM by default instead of 496 KiB.
 
-The two `Cargo.lock` files, of the workspace and of the runner, pin all other crates. A change to a pin is a reviewed commit of its own (DEP-5 in `docs/rust-coding-standards.md`), because new compiler output can break code that has not changed.
+The two `Cargo.lock` files, of the workspace and of the runner, pin all other crates. A change to a pin is a reviewed commit of its own (DEP-5 in `docs/rust-coding-standards.md`), because new compiler output can break code that has not changed. It also changes the dependency hash of the recovery core (Section 9.1 of `docs/design/device-access.md`).
 
 ### 3.2. Installation
 
@@ -86,6 +86,7 @@ The other device recipes run Cargo offline. The one exception to working offline
 | `-machine-outliner-reruns` | Never used | LLVM 23.1.8-3 has a known miscompilation with it |
 | Profile | `opt-level = "s"`, fat LTO, one codegen unit, `panic = "abort"` | Flash is limited, and these are the settings that the trial measured |
 | Warnings | Denied, including those of the linker | A linker message can hide a broken image |
+| Settings from outside | Environment variables that start with `CARGO` or `RUST`, and Cargo configuration files outside `.toolchain/cargo/`, have no effect | They would change an image, and the repository would not show it |
 | `core` | Built from source for the target `pi32v2-none` of fm1-rust | The verifier then also checks `core` |
 
 The compiler also has a built-in target, `pi32v2-unknown-none`, with a prebuilt `core`. It built faster and passed the same tests in the trial. It was rejected for now because the project's verifier flag does not check that `core`, and fm1-rust does not use this route.
@@ -94,9 +95,18 @@ The verifier itself crashes now and then while it builds `core` (Section 2.2 of 
 
 ### 3.4. Raw Image
 
-`just device-build IMAGE` links one image and extracts its raw bytes with `llvm-objcopy` into `target/device/IMAGE.bin`. The image is `vave-firmware`, `vave-firmware-emulator`, or `vave-dsp-check`.
+`just device-build IMAGE` links one image and extracts its raw bytes with `llvm-objcopy` into `target/device/IMAGE.bin`. The image is one of these:
 
-Builds in one worktree take a lock and run one at a time. The first two images come from the same binary name, so a second build could otherwise replace the binary before the first one has copied it.
+| Image | Binary and feature |
+| --- | --- |
+| `vave-firmware` | The firmware with its default features, a release build |
+| `vave-firmware-test` | The firmware with `recovery-test`, a test build |
+| `vave-firmware-emulator` | The firmware with `emulator-log` |
+| `vave-dsp-check` | The binary `vave-dsp-check` with `emulator-log` |
+
+The recipe links the program `vave-recovery-core` first and writes it to `target/device/vave-recovery-core.bin`. The build of the firmware embeds these bytes.
+
+Builds in one worktree take a lock and run one at a time. The first three images come from the same binary name, so a second build could otherwise replace the binary before the first one has copied it.
 
 The image tool `fm1-cli` of fm1-rust was rejected, because its command `fm1 package --app-only` also writes a `.fwsc` package. The bytes from `llvm-objcopy` equalled those from `fm1-cli` for both images of the trial.
 
@@ -106,12 +116,12 @@ The image tool `fm1-cli` of fm1-rust was rejected, because its command `fm1 pack
 | --- | --- | --- |
 | `vave-dsp` | Portable | The project's DSP code: the parameter ramp, and the function `sine`, which M2 adds. The tone uses `sine`, and the kernels run both. |
 | `vave-kernels` | Portable | The kernels of Section 7, and what an image and the runner must agree on about the log: `LOG_REGISTER`, `TONE_LINE`, `RESULTS_START`, and `RESULTS_END` |
-| `vave-firmware` | Hardware | The firmware binary, which plays the tone in M2, and the second binary `vave-dsp-check`, which runs the kernels as target code and emits the results |
+| `vave-firmware` | Hardware | The firmware binary, which plays the tone in M2 and embeds the recovery core, and the second binary `vave-dsp-check`, which runs the kernels as target code and emits the results |
 | `tools/vave-emulator-runner` | Host tool | Section 5. It has its own workspace, which keeps the emulator's dependencies out of the firmware's lockfile. |
 
-`vave-hal` and `vave-recovery` are not created in M2. `vave-firmware` is the only firmware crate that accesses hardware, so an interface crate would have one user. It depends on `fm1` directly until `vave-hal` exists.
+`docs/design/recovery-core.md` specifies `vave-recovery` and `vave-recovery-core`. `vave-hal` is not created in M2, because it would have one user. The only other crate that accesses hardware is the recovery core, which must not share code with the firmware. `vave-firmware` depends on `fm1` directly until `vave-hal` exists.
 
-`vave-dsp-check` is in the package `vave-firmware` because both binaries write to the emulator's log through the same module. That module holds the only unsafe code of the project, a volatile write to a register, and a second package would need a copy of it or a crate for it. The binary requires the feature `emulator-log`, so a default build leaves it out. The same feature brings in `vave-kernels`, on which the default build of `vave-firmware` does not depend.
+`vave-dsp-check` is in the package `vave-firmware` because both binaries write to the emulator's log through the same module. That module holds unsafe code, a volatile write to a register, and a second package would need a copy of it or a crate for it. The binary requires the feature `emulator-log`, so a default build leaves it out. The same feature brings in `vave-kernels`, on which the default build of `vave-firmware` does not depend.
 
 The kernels are in a crate of their own so that both sides compile the same source. Two copies could differ, and the check would then compare two programs.
 
@@ -121,7 +131,7 @@ The runner cannot inherit from the root workspace, so it has its own `deny.toml`
 
 ## 5. Emulator Runner
 
-The runner uses `fm1-soc`, the library of fm1-emu, with its just-in-time (JIT) compiler. It boots a raw image and captures the audio and the log.
+The runner uses `fm1-soc`, the library of fm1-emu, with its just-in-time (JIT) compiler. It boots a raw image and captures the audio and the log. For the recovery scenarios it also acts as the USB host, presses keys, and lets the image run over resets (Section 11.1 of `docs/design/recovery-core.md`).
 
 | Event | Result |
 | --- | --- |
@@ -130,7 +140,16 @@ The runner uses `fm1-soc`, the library of fm1-emu, with its just-in-time (JIT) c
 | 10 s of emulated time pass first | Failure |
 | The emulated CPU faults | Failure |
 
-The tone image writes no marker, because it plays for as long as it runs.
+The tone image writes no marker, because it plays for as long as it runs. The table does not apply to the recovery scenarios, which have limits of their own.
+
+The USB driver of `fm1` needs two parts of the chip that the emulator leaves out (Section 4 of `docs/research/rust-toolchain.md`). The runner puts them on the emulated bus, with the behaviour that the driver expects [BSP-COPY]:
+
+- The memory-copy unit at `0x41300`. A copy is done at once and never fails.
+- The CRC that the USB unit stores after received data. The runner adds it when the driver copies a receive buffer.
+
+For the recovery scenarios the bus also imitates the waiting time and the faults of the bridge to the power domain, the access key, the write limit, and the core reset (Section 11.1 of `docs/design/recovery-core.md`).
+
+The alternative was the constructor of `fm1` that uses no memory-copy unit. It was rejected because the tests would then exercise a different USB path from the one that is flashed.
 
 Two alternatives were rejected:
 
@@ -161,7 +180,9 @@ A sound during these frames fails the check, and so does a tone that starts a bl
 
 The check assumes a sample rate of 44,117.647 Hz, which is 24 MHz / 544. The emulator's WAV files state 44,100 Hz. Read at that rate, a correct tone appears as 999.6 Hz and fails.
 
-`check-device-tone` checks two images. `vave-firmware-emulator` must also log the expected line. `vave-firmware` must log nothing, and its bytes must not contain the address of the log register.
+`check-device-tone` checks two images. `vave-firmware-emulator` must also log the expected line. `vave-firmware` must log nothing, and its bytes must not contain the address of the log register. The search skips the recovery core, which is the same in every image and uses two registers beside the log register.
+
+`check-device-silence` checks `vave-firmware-test`. For as long as the tone check listens, the image must play only silent frames and log nothing. Its bytes must not contain the address of the log register.
 
 The tests of the runner feed the check a wrong frequency, a wrong level, silence, an offset, a gap, a square wave, a sound before the tone, a late tone, and a recording that is too short. They pass only if the check rejects each one. `check-device-self-test` also runs the checks on images that they must reject, such as a truncated one.
 
@@ -189,7 +210,7 @@ A test of the runner flips one bit in a result of each kernel in turn and passes
 
 ## 8. Recipes and CI
 
-`just check` stays limited to the host, so it needs no device toolchain. `just check-device` runs Clippy, rustdoc, `check-feature-docs`, `cargo-deny`, and the tests on the runner, builds the three images, runs both checks with their self-tests, and reports the image sizes. `AGENTS.md` says when it is required.
+`just check` stays limited to the host, so it needs no device toolchain. `just check-device` runs Clippy, rustdoc, `check-feature-docs`, `cargo-deny`, and the tests on the runner, builds the four images, runs the checks of Sections 6 and 7 and of Section 11 of `docs/design/recovery-core.md` with their self-tests, and reports the image sizes. `AGENTS.md` says when it is required.
 
 The CI job `device` does the following:
 
@@ -208,8 +229,9 @@ The other jobs do not depend on the device toolchain, so a fault in a community 
 - The 64-bit multiply fault (Section 9 of `docs/research/hardware.md`). The compiler emits the instruction pattern, also at the `opt-level = "s"` of the images (Section 2.4 of `docs/research/rust-toolchain.md`), and no emulator reproduces the fault. `vave-firmware` contains no 64-bit multiply. Device code avoids 64-bit multiplies in audio paths until M4 has measured them. Audio code that needs one can put it in a function of its own that is never inlined. felucca-bsp reports that this form ran for 8 minutes at 360 MHz without a fault. The decoder that it tested then took 7.8 ms per frame instead of 5.1 ms, which is about 53% more time (calculated). The source calls this about 50% of the speed [BSP-CPU].
 - A muted start on the unit. The evidence for it is the source of `fm1` and the recording from the emulator (Section 6).
 - Speed. M2 measures none.
-- The clock. SAFE-13 of `docs/design/device-access.md` requires 320 MHz in firmware that is flashed. No call in fm1-rust that sets the CPU clock was found, so the M2 images leave the clock alone. The code that sets it comes with the recovery core, before the first flash.
-- Parts that no M2 image uses: CPU1, atomics between the cores, flash storage, the watchdog, the screen, and the controls.
+- The clock. SAFE-13 of `docs/design/device-access.md` requires 320 MHz in firmware that is flashed. No call in fm1-rust that sets the CPU clock was found, so the M2 images leave the clock alone. The code that sets it comes after the recovery core and before the first flash (Section 3 of `docs/design/roadmap.md`).
+- Parts that no image uses: CPU1, atomics between the cores, flash storage, the screen, and the controls apart from REC.
+- What Section 11.4 of `docs/design/recovery-core.md` lists for the recovery core and USB.
 
 A build that passes `check-device` therefore meets none of the conditions for flashing in Section 5 of `docs/design/device-access.md`.
 
@@ -227,14 +249,14 @@ The device toolchain runs third-party code on development computers and in CI. T
 - Build scripts and procedural macros run with the rights of the user. This project has read the build scripts of `fm1`, `fm1-audio`, `fm1-assets`, `wl82-hal`, `wl82-pac`, `rticx-pi32v2`, `fm1-core`, and `fm1-emu`, and the shell scripts of fm1-rust. Apart from one CI script of fm1-rust that downloads felucca-bsp, which this project does not run, they run only the pinned compiler tools, Cargo, and git. The build scripts of third-party crates and of `compiler_builtins` were not read.
 - The build has no sandbox. A malicious build script can read what the user can read.
 - The checkout of `fm1-sid` contains a third-party `.fwsc` package (Section 1). No tool stops M-Flasher from installing it. Section 6.1 of `docs/design/device-access.md` requires the owner's approval for any third-party package.
-- `vave-firmware` links the unsafe code of `fm1` and has one unsafe block of its own, the write to the log register. `vave-kernels` is portable and holds none (OD-22).
-- The images and the runner read no untrusted input. The runner boots only images that this repository builds.
+- `vave-firmware` links the unsafe code of `fm1` and has unsafe code of its own, for the write to the log register and for the glue of the recovery core (Section 14 of `docs/design/recovery-core.md`). `vave-kernels` is portable and holds none (OD-22).
+- The firmware reads messages from the USB host (Section 14 of `docs/design/recovery-core.md`). In the emulator, the runner is that host. The runner reads no untrusted input and boots only images that this repository builds.
 
 The remaining risk is a malicious pinned release or an unread build script. This design proposes to accept it, because upstream Rust does not support the chip. Reviewing each change of a pin limits when new code enters.
 
 ## 12. Operational Considerations
 
-The only Cargo feature is `emulator-log` of `vave-firmware`, which is off by default. The images build for `pi32v2-none`. `vave-kernels` also builds for the host, and so does `vave-firmware`, but only so that the host checks can compile it. The toolchain needs x86-64 Linux with glibc 2.39 or later, and a C linker for build scripts. The runner needs the host's stable Rust, and its checks need `cargo-nextest` and `cargo-deny`.
+The Cargo features are `emulator-log` and `recovery-test` of `vave-firmware`, both off by default. Section 10 of `docs/design/recovery-core.md` describes `recovery-test`. The images build for `pi32v2-none`. `vave-kernels` also builds for the host, and so does `vave-firmware`, but only so that the host checks can compile it. The toolchain needs x86-64 Linux with glibc 2.39 or later, and a C linker for build scripts. The runner needs the host's stable Rust, and its checks need `cargo-nextest` and `cargo-deny`.
 
 | Failure | Recovery |
 | --- | --- |
@@ -251,6 +273,7 @@ The only Cargo feature is `emulator-log` of `vave-firmware`, which is off by def
 All pages were read on 2026-12-22.
 
 - [BSP-AUDIO] fm1-rust, `fm1/src/audio.rs`, at d498a7d, <https://github.com/fm1-rust/fm1-rust>.
+- [BSP-COPY] fm1-rust, `fm1/src/usb_midi/copied.rs`, at d498a7d, <https://github.com/fm1-rust/fm1-rust>.
 - [BSP-CPU] felucca-bsp, `docs/CPU.md`, main, <https://github.com/hugelton/felucca-bsp>.
 - [BSP-IRQ] felucca-bsp, `chip/fm1_irq.h`, main, <https://github.com/hugelton/felucca-bsp>.
 - [EMU-SOC] fm1-emu, `crates/fm1-soc/src/lib.rs`, at c782d1e, <https://github.com/joakimeriksson/fm1-emu>.

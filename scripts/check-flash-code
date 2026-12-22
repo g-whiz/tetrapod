@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOT'
+usage: check-flash-code FILE.elf ...
+
+Checks that no linked file holds the routine of the board support crate that
+erases and programs flash. Its symbol is fm1_storage_ram_transfer, and its code
+lies in the section .fm1_storage_ram. Exits 1 when a file holds the symbol, when
+the section is not empty, or when a file has no symbols to look at.
+EOT
+}
+
+case "${1:-}" in
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    "")
+        usage >&2
+        exit 2
+        ;;
+esac
+
+# shellcheck source=scripts/device-toolchain.bash
+source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
+use_toolchain
+
+for file in "$@"; do
+    symbols="$("${toolchain}/llvm/bin/llvm-nm" --format=just-symbols "${file}")"
+    [[ -n "${symbols}" ]] || die "${file}: rejected, it has no symbols"
+    if grep --quiet --line-regexp fm1_storage_ram_transfer <<<"${symbols}"; then
+        die "${file}: rejected, it holds the symbol fm1_storage_ram_transfer"
+    fi
+    sections="$("${toolchain}/llvm/bin/llvm-size" --format=sysv "${file}")"
+    size="$(awk '$1 == ".fm1_storage_ram" { total += $2 } END { print total + 0 }' <<<"${sections}")"
+    [[ "${size}" -eq 0 ]] || die "${file}: rejected, its section .fm1_storage_ram has ${size} bytes"
+    printf '%s: no code that erases or programs flash\n' "${file}"
+done

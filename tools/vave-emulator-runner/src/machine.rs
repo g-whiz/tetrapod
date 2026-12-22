@@ -1,25 +1,42 @@
-use core::{error::Error, fmt};
+use core::{error::Error, fmt, ops::Range};
 
-use fm1_soc::machine::{Machine, Options};
 use vave_kernels::LOG_REGISTER;
 
-const FLASH_WINDOW: u32 = 0x0200_0000;
-const ENTRY_OFFSET: u16 = 0x120;
-const ERASED: u8 = 0xff;
+use crate::{
+    block::CORE_ADDRESSES,
+    board::{Board, Stop},
+};
+
+pub(crate) const FLASH_WINDOW: u32 = 0x0200_0000;
+pub(crate) const ENTRY_OFFSET: u16 = 0x120;
+const NOMINAL_MHZ: u64 = 240;
 const INSTRUCTIONS_PER_STEP: u32 = 100_000;
 const DESCRIBED_BYTES: usize = 128;
 
-/// Returns whether `image` holds the address of [`LOG_REGISTER`].
+/// Returns whether `image` holds the address of [`LOG_REGISTER`] outside the
+/// place of the recovery core.
 ///
 /// On the chip this register records the cause of a fault, so an image for the
 /// device must not write to it. Code loads the address as one constant, and any
-/// address in the 16 bytes around the register counts.
+/// address in the 16 bytes around the register counts. The recovery core uses
+/// two neighbours of the register, and the image holds the same core with and
+/// without the log, so its place is left out.
 #[must_use]
 pub fn holds_log_register(image: &[u8]) -> bool {
     let [low, upper @ ..] = LOG_REGISTER.to_le_bytes();
-    image
-        .windows(4)
-        .any(|bytes| bytes[0] & 0xf0 == low & 0xf0 && bytes[1..] == upper[..3])
+    let core = place_in_image(CORE_ADDRESSES);
+    image.windows(4).enumerate().any(|(offset, bytes)| {
+        !core.contains(&offset) && bytes[0] & 0xf0 == low & 0xf0 && bytes[1..] == upper[..3]
+    })
+}
+
+/// Returns the bytes of an image that the flash window shows at `addresses`.
+pub(crate) fn place_in_image(addresses: Range<u32>) -> Range<usize> {
+    let offset = |address: u32| {
+        let offset = address - FLASH_WINDOW - u32::from(ENTRY_OFFSET);
+        usize::try_from(offset).unwrap_or(usize::MAX)
+    };
+    offset(addresses.start)..offset(addresses.end)
 }
 
 /// Describes `log` for an error message: its length, and its end with every
@@ -69,7 +86,8 @@ impl Recording {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecordError {
-    /// The processor met an instruction or an access that it cannot perform.
+    /// The processor met an instruction or an access that it cannot perform, or
+    /// the image reset the chip.
     Fault {
         /// The description that the emulator gives.
         reason: String,
@@ -113,21 +131,17 @@ impl Error for RecordError {}
 /// [`RecordError::Timeout`] when `stop` has not happened after `limit_ms`
 /// milliseconds of emulated time.
 pub fn record(image: &[u8], stop: StopAt<'_>, limit_ms: u64) -> Result<Recording, RecordError> {
-    let mut flash = vec![ERASED; usize::from(ENTRY_OFFSET)];
-    flash.extend_from_slice(image);
-    let options = Options {
-        jit: true,
-        ..Options::default()
-    };
-    let entry = FLASH_WINDOW + u32::from(ENTRY_OFFSET);
-    let mut machine = Machine::from_image(flash, entry, &options);
-
+    let mut board = Board::power_on(image, NOMINAL_MHZ);
     loop {
-        let halted = machine.run(INSTRUCTIONS_PER_STEP).err();
-        let soc = &machine.soc;
-        let guard =
-            (soc.dbg_cause != 0).then(|| format!("a guard tripped, cause {:#x}", soc.dbg_cause));
-        if let Some(reason) = halted.or(guard) {
+        let reason = match board.run(INSTRUCTIONS_PER_STEP) {
+            Ok(Stop::Budget) => None,
+            Ok(Stop::CoreReset { .. } | Stop::ResetDue) => {
+                Some("the image reset the chip".to_owned())
+            }
+            Err(reason) => Some(reason),
+        };
+        let soc = board.soc();
+        if let Some(reason) = reason {
             return Err(RecordError::Fault {
                 reason,
                 log: soc.console.clone(),

@@ -8,10 +8,12 @@ const LOG_ONE_WORD: [u8; 12] = [
     0xc0, 0xff, 0x44, 0xe2, 0xee, 0x01, 0x11, 0x3e, 0x81, 0x60, 0xf7, 0x9f,
 ];
 
-/// `r0 = 0x1eee340; r1 = 32; [r0+0] = r1; r2 = 0; [r2+0] = r1; 1: goto 1b`,
-/// which arms the guard against invalid writes and then writes to address 0.
-const TRIP_GUARD: [u8; 16] = [
-    0xc0, 0xff, 0x40, 0xe3, 0xee, 0x01, 0x49, 0x20, 0x81, 0x60, 0x42, 0x20, 0xa1, 0x60, 0xf7, 0x9f,
+/// `r0 = 0x1eee240; r1 = 231; [r0+0] = r1; r0 = 0x1eee340; r1 = 32;
+/// [r0+0] = r1; r2 = 0; [r2+0] = r1; 1: goto 1b`, which opens access to the
+/// guard against invalid writes, arms it, and then writes to address 0.
+const TRIP_GUARD: [u8; 26] = [
+    0xc0, 0xff, 0x40, 0xe2, 0xee, 0x01, 0x79, 0x27, 0x81, 0x60, 0xc0, 0xff, 0x40, 0xe3, 0xee, 0x01,
+    0x49, 0x20, 0x81, 0x60, 0x42, 0x20, 0xa1, 0x60, 0xf7, 0x9f,
 ];
 
 fn fault_reason(image: &[u8]) -> String {
@@ -71,6 +73,19 @@ fn the_log_register_and_its_neighbours_are_found_at_any_position() {
     }
     assert!(!holds_log_register(&[0x44, 0xe2, 0xee, 0x02, 0x01]));
     assert!(!holds_log_register(&[]));
+}
+
+#[test]
+fn the_neighbours_of_the_log_register_are_allowed_in_the_recovery_core_only() {
+    let holds_it_at = |offset: usize| {
+        let mut image = vec![0; 0x2000];
+        image[offset..offset + 4].copy_from_slice(&[0x40, 0xe2, 0xee, 0x01]);
+        holds_log_register(&image)
+    };
+    assert!(holds_it_at(0x2df));
+    assert!(!holds_it_at(0x2e0));
+    assert!(!holds_it_at(0x12df));
+    assert!(holds_it_at(0x12e0));
 }
 
 #[test]

@@ -1,0 +1,31 @@
+# The files outside the recovery core that it depends on, in the order in which
+# they are hashed. A change to one of them can stop a recovery function although
+# the core stays the same. The parts of the Cargo manifests and of Cargo.lock
+# that matter are hashed too, and scripts/recovery-build-inputs selects them.
+scripts/recovery-dependencies.txt
+scripts/recovery-hashes
+scripts/recovery-build-inputs
+scripts/device-pins.bash
+scripts/device-toolchain.bash
+scripts/toolchain-install
+scripts/device-build
+crates/vave-firmware/build.rs
+crates/vave-firmware/image.ld
+crates/vave-recovery-core/build.rs
+crates/vave-recovery-core/layout.ld
+crates/vave-recovery-core/block.ld
+crates/vave-firmware/src/main.rs
+crates/vave-firmware/src/recovery.rs
+crates/vave-firmware/src/service.rs
+crates/vave-firmware/src/vector.rs
+crates/vave-firmware/src/stop.rs
+crates/vave-firmware/src/test_commands.rs
+crates/vave-recovery/src/lib.rs
+crates/vave-recovery/src/interface.rs
+crates/vave-recovery/src/packet_queue.rs
+crates/vave-recovery/src/parameters.rs
+crates/vave-recovery/src/progress.rs
+crates/vave-recovery/src/rec_hold.rs
+crates/vave-recovery/src/record.rs
+crates/vave-recovery/src/supervisor.rs
+crates/vave-recovery/src/sysex.rs

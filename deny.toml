@@ -27,6 +27,14 @@ exceptions = [
     { crate = "nb", allow = [
         "MIT",
     ] },
+    { crate = "crc", allow = [
+        "Apache-2.0",
+        "MIT",
+    ] },
+    { crate = "crc-catalog", allow = [
+        "Apache-2.0",
+        "MIT",
+    ] },
 ]
 confidence-threshold = 0.8
 include-dev = true

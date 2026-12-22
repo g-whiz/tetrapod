@@ -1,0 +1,613 @@
+//! The scenarios in which the recovery core must bring the unit back, and the
+//! ones in which it must leave the firmware alone.
+
+use core::{
+    error::Error,
+    fmt,
+    ops::RangeInclusive,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+use std::{
+    sync::{Mutex, PoisonError},
+    thread,
+};
+
+use fm1_soc::p33::P33;
+
+use crate::{
+    block::{Parameters, RELEASE_PARAMETERS, TEST_PARAMETERS, parameter_words, with_parameters},
+    bus::{EXPIRY_KEEPS_RUNNING, RetainedRam, SYSTEM_POWER_ON, SYSTEM_RESET, WATCHDOG_MODE, Words},
+    unit::{Answer, Unit, WATCHDOG_RESET, record_words},
+};
+
+const POWER_ON: u8 = 0;
+
+const NO_REASON: u32 = 0;
+const MESSAGE: u32 = 1;
+const FAILED_STARTS: u32 = 2;
+const KEEP_ALIVE: u32 = 3;
+const REC: u32 = 4;
+const LOST_RECORD: u32 = 5;
+const NO_WATCHDOG: u32 = 6;
+
+const NO_FAILURE: u8 = 0;
+const RECORD_NOT_WRITTEN: u8 = 1;
+
+const STOP_MAIN_LOOP: u8 = 0x10;
+const HOLD_MAIN_LOOP: u8 = 0x11;
+const STOP_AUDIO_REPORTS: u8 = 0x12;
+const MASK_AND_STOP: u8 = 0x13;
+const PANIC: u8 = 0x14;
+const FAIL_STARTS: u8 = 0x15;
+const START_WITHOUT_USB: u8 = 0x16;
+
+/// Limits that no scenario waits for.
+const PATIENT: Parameters = Parameters {
+    keep_alive_s: 0,
+    clear_after_s: 1000,
+    clear_needs_exchange: true,
+};
+/// Clears the counter after one second and an exchange.
+const QUICK_TO_CLEAR: Parameters = Parameters {
+    clear_after_s: 1,
+    ..PATIENT
+};
+/// Waits for only one second for a keep-alive message.
+const QUICK_KEEP_ALIVE: Parameters = Parameters {
+    keep_alive_s: 1,
+    ..PATIENT
+};
+
+/// The watchdog expires 8 s after the last feed, which is at most 250 ms before
+/// interrupts are masked.
+const AFTER_MASKING: RangeInclusive<u64> = 7_700..=8_100;
+/// Feeding goes on for at most 2 s after a path stops.
+const AFTER_STOPPING: RangeInclusive<u64> = 9_700..=10_100;
+/// A path that never begins counts as stopped after 5 s.
+const AFTER_STARTING_WITHOUT_A_PATH: RangeInclusive<u64> = 12_700..=13_100;
+/// Each of the two resets has 100 ms before the core starts the watchdog again,
+/// which then expires after 8 s.
+const AFTER_BOTH_RESETS: RangeInclusive<u64> = 8_190..=8_250;
+/// The core disconnects from USB for 30 ms before it asks for the reset.
+const AT_ONCE: RangeInclusive<u64> = 30..=60;
+
+struct Images<'a> {
+    release: &'a [u8],
+    test: &'a [u8],
+}
+
+impl Images<'_> {
+    fn release(&self, parameters: Parameters) -> Unit {
+        Unit::new(&with_parameters(self.release, parameters))
+    }
+
+    fn test(&self, parameters: Parameters) -> Unit {
+        Unit::new(&with_parameters(self.test, parameters))
+    }
+
+    fn connected(&self, parameters: Parameters) -> Result<Unit, String> {
+        let mut unit = self.test(parameters);
+        unit.connect()?;
+        Ok(unit)
+    }
+
+    /// Returns a unit that has run for a while, so that every path has reported.
+    fn running(&self) -> Result<Unit, String> {
+        let mut unit = self.connected(PATIENT)?;
+        unit.expect_no_reset(1_000)?;
+        Ok(unit)
+    }
+}
+
+/// The writes to the power domain in one attempt to start the watchdog.
+const WRITES_PER_ATTEMPT: u32 = 4;
+/// The writes to the power domain that a scenario loses.
+const MODE_WRITE: (u16, u8) = (WATCHDOG_MODE, !EXPIRY_KEEPS_RUNNING);
+const PERIOD_WRITE: (u16, u8) = (P33::WDT_CON, 0x4d);
+const ENABLE_WRITE: (u16, u8) = (P33::WDT_CON, 0x10);
+const STOP_WRITE: (u16, u8) = (P33::WDT_CON, 0);
+
+type Scenario = (&'static str, fn(&Images<'_>) -> Result<Unit, String>);
+
+const SCENARIOS: &[Scenario] = &[
+    ("cold start with zeroed RAM", |images| {
+        starts_normally(images.test(PATIENT))
+    }),
+    ("cold start with random retained RAM", |images| {
+        let mut unit = images.test(PATIENT);
+        unit.fill_retained_ram(0x2545_f491);
+        starts_normally(unit)
+    }),
+    ("record of another project", |images| {
+        let [_, version, _, reason, check] = record_words(3, MESSAGE);
+        let foreign = [u32::from_le_bytes(*b"MBLD"), version, 3, reason, check];
+        starts_normally(with_record(images, foreign))
+    }),
+    ("record with a wrong check word", |images| {
+        let [marker, version, count, reason, check] = record_words(3, MESSAGE);
+        starts_normally(with_record(
+            images,
+            [marker, version, count, reason, check ^ 1],
+        ))
+    }),
+    ("record with a count above the limit", |images| {
+        starts_normally(with_record(images, record_words(4, MESSAGE)))
+    }),
+    ("stopped main loop", |images| {
+        fails_after(images, STOP_MAIN_LOOP, AFTER_STOPPING)
+    }),
+    ("stopped audio reports", |images| {
+        fails_after(images, STOP_AUDIO_REPORTS, AFTER_STOPPING)
+    }),
+    ("masked interrupts", |images| {
+        fails_after(images, MASK_AND_STOP, AFTER_MASKING)
+    }),
+    ("panic", |images| fails_after(images, PANIC, AFTER_MASKING)),
+    ("processor exception", |images| {
+        let mut unit = images.running()?;
+        unit.raise_exception();
+        fails(unit, AFTER_MASKING)
+    }),
+    ("exception causes left by the bootloader", |images| {
+        let mut unit = images.test(PATIENT);
+        unit.leave_exception_causes();
+        unit = starts_normally(unit)?;
+        unit.expect_no_exception_causes()?;
+        Ok(unit)
+    }),
+    ("main loop held for 4 s", |images| {
+        let mut unit = images.connected(PATIENT)?;
+        unit.send_command(HOLD_MAIN_LOOP);
+        unit.expect_no_reset(14_000)?;
+        unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
+        Ok(unit)
+    }),
+    ("panic right after the main loop was held", |images| {
+        let mut unit = images.running()?;
+        unit.send_command(HOLD_MAIN_LOOP);
+        unit.send_command(PANIC);
+        fails(unit, AFTER_STOPPING)
+    }),
+    ("three failed starts", |images| {
+        three_failed_starts(images, FAIL_STARTS, AFTER_MASKING)
+    }),
+    ("three starts without a USB device", |images| {
+        three_failed_starts(images, START_WITHOUT_USB, AFTER_STARTING_WITHOUT_A_PATH)
+    }),
+    ("record lost over a watchdog reset", |images| {
+        let mut unit = images.connected(PATIENT)?;
+        unit.send_command(MASK_AND_STOP);
+        unit.expect_watchdog_reset(AFTER_MASKING)?;
+        unit.fill_retained_ram(0x6c07_8965);
+        enters_download_mode(unit, LOST_RECORD)
+    }),
+    ("writes to the boot record have no effect", |images| {
+        let mut unit = images.test(PATIENT);
+        unit.bus().retained_ram = RetainedRam::LosesRecord;
+        unit.connect()?;
+        unit.expect_answer(Answer {
+            failures: RECORD_NOT_WRITTEN,
+            ..answer(POWER_ON, 1, NO_REASON)
+        })?;
+        unit.send_command(MASK_AND_STOP);
+        unit.expect_watchdog_reset(AFTER_MASKING)?;
+        unit.expect_download_mode(AT_ONCE, None)?;
+        Ok(unit)
+    }),
+    ("write limit over the boot record", |images| {
+        let mut unit = images.test(PATIENT);
+        unit.bus().retained_ram = RetainedRam::ObeysWriteLimit;
+        unit.bus().set_write_limit();
+        unit.connect()?;
+        unit.expect_record(1, NO_REASON)?;
+        unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
+        unit.bus().set_write_limit();
+        unit.send_download();
+        enters_download_mode(unit, MESSAGE)
+    }),
+    ("transfer open at the start", |images| {
+        let mut unit = images.test(PATIENT);
+        unit.preselect_bridge();
+        unit.connect()?;
+        unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
+        unit.send_command(MASK_AND_STOP);
+        unit.expect_watchdog_reset(AFTER_MASKING)?;
+        unit.preselect_bridge();
+        unit.connect()?;
+        unit.expect_answer(answer(WATCHDOG_RESET, 2, NO_REASON))?;
+        Ok(unit)
+    }),
+    ("watchdog that starts at the third attempt", |images| {
+        let mut unit = images.test(PATIENT);
+        unit.bus().bridge.lost_writes = 2 * WRITES_PER_ATTEMPT;
+        unit.connect()?;
+        unit.send_command(MASK_AND_STOP);
+        fails(unit, AFTER_MASKING)
+    }),
+    ("watchdog whose first mode write is lost", |images| {
+        starts_after_losing(images, MODE_WRITE)
+    }),
+    ("watchdog whose first period write is lost", |images| {
+        starts_after_losing(images, PERIOD_WRITE)
+    }),
+    ("watchdog whose first enabling write is lost", |images| {
+        starts_after_losing(images, ENABLE_WRITE)
+    }),
+    (
+        "download message when the first stop of the watchdog is lost",
+        |images| {
+            let mut unit = images.connected(PATIENT)?;
+            unit.bus().bridge.lost_write = Some(STOP_WRITE);
+            unit.send_download();
+            enters_download_mode(unit, MESSAGE)
+        },
+    ),
+    ("bridge that stays busy", |images| {
+        let mut unit = images.test(PATIENT);
+        unit.bus().bridge.stuck = true;
+        unit.expect_download_request(AT_ONCE, Some(NO_WATCHDOG))?;
+        Ok(unit)
+    }),
+    ("bridge that loses every write", |images| {
+        let mut unit = images.test(PATIENT);
+        unit.bus().bridge.lost_writes = u32::MAX;
+        unit.expect_download_request(AT_ONCE, Some(NO_WATCHDOG))?;
+        Ok(unit)
+    }),
+    (
+        "failing starts refused before the counter is cleared",
+        |images| {
+            let mut unit = images.connected(PATIENT)?;
+            unit.send_command(FAIL_STARTS);
+            unit.expect_no_reset(9_000)?;
+            Ok(unit)
+        },
+    ),
+    ("counter cleared after an exchange", |images| {
+        let mut unit = images.connected(QUICK_TO_CLEAR)?;
+        unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
+        unit.expect_no_reset(500)?;
+        unit.expect_record(1, NO_REASON)?;
+        unit.expect_no_reset(600)?;
+        unit.expect_record(0, NO_REASON)?;
+        unit.expect_answer(answer(POWER_ON, 0, NO_REASON))?;
+        Ok(unit)
+    }),
+    ("counter kept without an exchange", |images| {
+        let mut unit = images.connected(QUICK_TO_CLEAR)?;
+        unit.expect_no_reset(3_000)?;
+        unit.expect_record(1, NO_REASON)?;
+        Ok(unit)
+    }),
+    ("release build without a host", |images| {
+        let mut unit = Unit::new(images.release);
+        unit.expect_no_reset(29_000)?;
+        unit.expect_record(1, NO_REASON)?;
+        unit.expect_no_reset(6_000)?;
+        unit.expect_record(0, NO_REASON)?;
+        Ok(unit)
+    }),
+    (
+        "release build with a host that sends no keep-alive message",
+        |images| {
+            let mut unit = images.release(Parameters {
+                clear_after_s: 1,
+                ..RELEASE_PARAMETERS
+            });
+            unit.connect()?;
+            unit.expect_no_reset(12_000)?;
+            unit.expect_record(0, NO_REASON)?;
+            unit.expect_silent_host_side()?;
+            Ok(unit)
+        },
+    ),
+    ("download message", |images| {
+        let mut unit = images.connected(PATIENT)?;
+        unit.send_download();
+        enters_download_mode(unit, MESSAGE)
+    }),
+    ("download message in a release build", |images| {
+        let mut unit = images.release(PATIENT);
+        unit.connect()?;
+        unit.send_download();
+        enters_download_mode(unit, MESSAGE)
+    }),
+    (
+        "download message split with realtime bytes between",
+        |images| {
+            let mut unit = images.connected(PATIENT)?;
+            for _ in 0..14 {
+                unit.send(&[0xf8]);
+            }
+            unit.send(&[
+                0xf0, 0xf8, 0x22, 0xfe, 0x24, 0xf8, 0x35, 0xff, 0x7d, 0xfa, 0xf8, 0xf7,
+            ]);
+            enters_download_mode(unit, MESSAGE)
+        },
+    ),
+    ("download message with the main loop stopped", |images| {
+        let mut unit = images.connected(PATIENT)?;
+        unit.send_command(STOP_MAIN_LOOP);
+        unit.expect_no_reset(1_000)?;
+        unit.send_download();
+        enters_download_mode(unit, MESSAGE)
+    }),
+    ("download message during an open transfer", |images| {
+        let mut unit = images.connected(PATIENT)?;
+        unit.open_transfer()?;
+        unit.send_download();
+        enters_download_mode(unit, MESSAGE)
+    }),
+    ("download message with TIMER4 stopped", |images| {
+        let mut unit = images.connected(PATIENT)?;
+        unit.stop_timer4();
+        unit.send_download();
+        enters_download_mode(unit, MESSAGE)
+    }),
+    (
+        "download message while the second processor runs",
+        |images| {
+            let mut unit = images.connected(PATIENT)?;
+            unit.bus().start_cpu1();
+            unit.send_download();
+            enters_download_mode(unit, MESSAGE)
+        },
+    ),
+    ("download message when neither reset works", |images| {
+        let mut unit = images.connected(PATIENT)?;
+        unit.bus().bridge.ignores_reset = true;
+        unit.send_download();
+        unit.expect_download_request(AT_ONCE, Some(MESSAGE))?;
+        unit.expect_watchdog_reset(AFTER_BOTH_RESETS)?;
+        Ok(unit)
+    }),
+    ("feed delayed by an open transfer", |images| {
+        let mut unit = images.running()?;
+        unit.open_transfer()?;
+        unit.close_transfer(400)?;
+        unit.expect_no_reset(9_000)?;
+        Ok(unit)
+    }),
+    (
+        "messages that only look like the download message",
+        |images| {
+            let mut unit = images.connected(PATIENT)?;
+            for message in LOOKALIKES {
+                unit.send(message);
+                unit.expect_no_reset(20)?;
+            }
+            unit.expect_no_reset(1_000)?;
+            unit.expect_silent_host_side()?;
+            unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
+            Ok(unit)
+        },
+    ),
+    ("no keep-alive message", |images| {
+        let mut unit = images.test(QUICK_KEEP_ALIVE);
+        unit.expect_download_mode(1_000..=1_100, Some(KEEP_ALIVE))?;
+        starts_again(unit, KEEP_ALIVE)
+    }),
+    ("keep-alive messages in time", |images| {
+        let mut unit = images.connected(QUICK_KEEP_ALIVE)?;
+        for _ in 0..6 {
+            unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
+            unit.expect_no_reset(800)?;
+        }
+        unit.expect_silent_host_side()?;
+        unit.expect_download_mode(100..=300, Some(KEEP_ALIVE))?;
+        Ok(unit)
+    }),
+    ("REC held", |images| {
+        let mut unit = images.test(PATIENT);
+        unit.press_rec_at(0);
+        unit.release_rec_at(1_200);
+        unit.expect_download_mode(1_000..=1_100, Some(REC))?;
+        unit.expect_no_reset(200)?;
+        starts_again(unit, REC)
+    }),
+    ("REC tapped", |images| {
+        let mut unit = images.test(PATIENT);
+        unit.press_rec_at(0);
+        unit.release_rec_at(600);
+        starts_normally(unit)
+    }),
+];
+
+const LOOKALIKES: &[&[u8]] = &[
+    &[0xf0, 0x22, 0x24, 0x35, 0x7f, 0xf7],
+    &[0xf0, 0x21, 0x24, 0x35, 0x7d, 0xf7],
+    &[0xf0, 0x22, 0x25, 0x35, 0x7d, 0xf7],
+    &[0xf0, 0x22, 0x24, 0x34, 0x7d, 0xf7],
+    &[0xf0, 0x22, 0x24, 0x35, 0x7c, 0xf7],
+    &[0xf0, 0x22, 0x24, 0x35, 0xf7],
+    &[0xf0, 0x24, 0x35, 0x7d, 0xf7],
+    &[0xf0, 0x22, 0x24, 0x35, 0x7d, 0x00, 0xf7],
+    &[0xf0, 0x00, 0x22, 0x24, 0x35, 0x7d, 0xf7],
+];
+
+fn answer(cause: u8, count: u8, reason: u32) -> Answer {
+    Answer {
+        cause,
+        system_cause: if cause == POWER_ON {
+            SYSTEM_POWER_ON
+        } else {
+            SYSTEM_RESET
+        },
+        count,
+        reason: reason.to_le_bytes()[0],
+        failures: NO_FAILURE,
+    }
+}
+
+fn with_record(images: &Images<'_>, words: Words) -> Unit {
+    let mut unit = images.test(PATIENT);
+    unit.bus().set_record(words);
+    unit
+}
+
+fn starts_normally(mut unit: Unit) -> Result<Unit, String> {
+    unit.expect_no_reset(2_000)?;
+    unit.expect_record(1, NO_REASON)?;
+    unit.connect()?;
+    unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
+    Ok(unit)
+}
+
+/// Expects a normal start after download mode, whatever cause of the reset the
+/// power domain names.
+fn starts_again(mut unit: Unit, reason: u32) -> Result<Unit, String> {
+    unit.connect()?;
+    let found = unit.exchange()?;
+    let expected = Answer {
+        cause: found.cause,
+        system_cause: SYSTEM_RESET,
+        ..answer(POWER_ON, 1, reason)
+    };
+    if found == expected {
+        Ok(unit)
+    } else {
+        Err(format!("the answer is {found:?}, expected {expected:?}"))
+    }
+}
+
+/// Loses one write of the first attempt to start the watchdog, and expects the
+/// next attempt to make up for it.
+fn starts_after_losing(images: &Images<'_>, write: (u16, u8)) -> Result<Unit, String> {
+    let mut unit = images.test(PATIENT);
+    unit.bus().bridge.lost_write = Some(write);
+    unit.connect()?;
+    unit.expect_no_reset(1_000)?;
+    unit.send_command(MASK_AND_STOP);
+    fails(unit, AFTER_MASKING)
+}
+
+fn enters_download_mode(mut unit: Unit, reason: u32) -> Result<Unit, String> {
+    unit.expect_download_mode(AT_ONCE, Some(reason))?;
+    starts_again(unit, reason)
+}
+
+/// Sends the command to a running build and expects a watchdog reset.
+fn fails_after(
+    images: &Images<'_>,
+    command: u8,
+    after: RangeInclusive<u64>,
+) -> Result<Unit, String> {
+    let mut unit = images.running()?;
+    unit.send_command(command);
+    fails(unit, after)
+}
+
+fn fails(mut unit: Unit, after: RangeInclusive<u64>) -> Result<Unit, String> {
+    unit.expect_watchdog_reset(after)?;
+    unit.connect()?;
+    unit.expect_answer(answer(WATCHDOG_RESET, 2, NO_REASON))?;
+    Ok(unit)
+}
+
+/// Sends a command that stops the build and makes its next three starts fail,
+/// each of them for `after`.
+fn three_failed_starts(
+    images: &Images<'_>,
+    command: u8,
+    after: RangeInclusive<u64>,
+) -> Result<Unit, String> {
+    let mut unit = images.connected(QUICK_TO_CLEAR)?;
+    unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
+    unit.expect_no_reset(1_000)?;
+    unit.expect_record(0, NO_REASON)?;
+    unit.send_command(command);
+    unit.expect_watchdog_reset(AFTER_MASKING)?;
+    for failed in 1..=3 {
+        unit.expect_watchdog_reset(after.clone())
+            .map_err(|error| format!("failed start {failed}: {error}"))?;
+        unit.expect_record(failed, NO_REASON)?;
+    }
+    unit.expect_download_mode(AT_ONCE, Some(FAILED_STARTS))?;
+    starts_again(unit, FAILED_STARTS)
+}
+
+/// The reason why [`check_recovery`] rejected two builds.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RecoveryError {
+    /// The builds do not hold the parameters of a release build and of a test
+    /// build, so no scenario ran.
+    Parameters,
+    /// Scenarios went wrong.
+    Scenarios {
+        /// The name of each such scenario, and what happened.
+        failures: Vec<(&'static str, String)>,
+    },
+}
+
+impl fmt::Display for RecoveryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Parameters => {
+                write!(f, "the images do not hold the parameters of their build")
+            }
+            Self::Scenarios { failures } => {
+                write!(f, "{} recovery scenarios went wrong", failures.len())?;
+                for (name, reason) in failures {
+                    write!(f, "\n{name}: {reason}")?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+impl Error for RecoveryError {}
+
+fn run(
+    images: &Images<'_>,
+    scenario: fn(&Images<'_>) -> Result<Unit, String>,
+) -> Result<(), String> {
+    scenario(images)?.expect_unchanged_flash()
+}
+
+/// Runs every scenario on a release build and a test build, and returns how
+/// many there are.
+///
+/// Scenarios run at the same time, one for each processor of the host. They
+/// write shorter limits into their own copy of an image.
+///
+/// # Errors
+///
+/// Returns [`RecoveryError::Parameters`] when the images are not those of the
+/// two builds, and [`RecoveryError::Scenarios`] when a scenario went wrong.
+pub fn check_recovery(release: &[u8], test: &[u8]) -> Result<usize, RecoveryError> {
+    if parameter_words(release) != Some(RELEASE_PARAMETERS.words())
+        || parameter_words(test) != Some(TEST_PARAMETERS.words())
+    {
+        return Err(RecoveryError::Parameters);
+    }
+    let images = Images { release, test };
+    let next = AtomicUsize::new(0);
+    let failures = Mutex::new(Vec::new());
+    let workers = thread::available_parallelism().map_or(1, usize::from);
+    thread::scope(|scope| {
+        for _ in 0..workers.min(SCENARIOS.len()) {
+            scope.spawn(|| {
+                while let Some((name, scenario)) =
+                    SCENARIOS.get(next.fetch_add(1, Ordering::Relaxed))
+                {
+                    if let Err(error) = run(&images, *scenario) {
+                        failures
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .push((*name, error));
+                    }
+                }
+            });
+        }
+    });
+    let failures = failures
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner);
+    if failures.is_empty() {
+        Ok(SCENARIOS.len())
+    } else {
+        Err(RecoveryError::Scenarios { failures })
+    }
+}

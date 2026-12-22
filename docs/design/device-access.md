@@ -92,9 +92,13 @@ A bootstrap session is therefore needed in these cases:
 
 - For the first flash of a build of this project.
 - After a change to the recovery core, which changes the core hash.
-- After a change to a file on the dependency list, which changes the dependency hash. Section 9.1 defines both hashes and the list.
+- After a change to what the dependency hash covers, such as a file on the dependency list or the compiler version. Section 9.1 defines both hashes and the list.
 
 The owner approves the session and is present at the unit. The build is a test build. The recipe of Section 8 flashes the build in bootstrap mode, which must be asked for explicitly and which the owner confirms at the keyboard. The first part of the attestation must exist. Bootstrap mode leaves out only the comparison of the two hashes with the attestation and the check for the trigger dates. Every other check of Section 8.1 must pass.
+
+The session starts with one deliberate watchdog reset, before any other test. Within 30 s of the first start, before the failed-boot counter is cleared, the owner sends the command that stops the main loop.
+
+The next keep-alive answer names the watchdog as the cause and shows the count of the boot record. A count of 2 shows that the RAM kept the record over the reset, and only then can the counter work. If the unit enters download mode instead, the record was lost, and the session ends there.
 
 In the session each of these is triggered on the unit and ends in the stated result:
 
@@ -169,7 +173,8 @@ An agent sends only these messages:
 | `F0 22 24 35 7D F7`, the `7D` message | Any firmware, under the permission for download mode in Section 6.1 |
 | `F0 00 32 45 00 00 00 40 7F F7`, the identity request | Any firmware |
 | Note, controller, and clock messages | Builds of this project |
-| The keep-alive and test messages of this project, once `vave-firmware` defines them | Builds of this project |
+| `F0 7D 56 42 01 F7`, the keep-alive message (proposal, Section 7.2 of `docs/design/recovery-core.md`) | Builds of this project |
+| `F0 7D 56 42 10 F7` to `F0 7D 56 42 16 F7`, the test commands (proposal, Section 10 of `docs/design/recovery-core.md`) | Test builds of this project |
 
 Every other message that starts with `F0 00 32` is forbidden. On some stock versions one of those commands erases a flash sector with no check, and it differs from a read command by one bit. The tool that sends messages holds this list and refuses everything else. An agent does not build these messages from data.
 
@@ -339,19 +344,23 @@ The origin "Owner" marks a condition of Section 5.1. The others are proposals.
 | The emulator tests pass | Owner | The recipe runs the package: it boots, answers MIDI, and plays sound with no fault. The sound is recorded from the USB audio output, or from the mix before the silence stage. `fm1-live --usb` records USB audio to the file that `FM1_USB_WAV` names, in its `--bench` and `--shot` modes. | Speed, and faults that only the chip shows |
 | The recovery functions are present and work | Owner | Emulator tests trigger the watchdog and the failed-boot counter | Entry into download mode. The emulator ignores the core reset, and no model of the ROM's download mode was found. |
 | The recovery core is the one proven on the unit | Proposal | The core hash and the dependency hash equal the attested ones, and the attestation names the date of each trigger in Section 5.2. Bootstrap mode leaves this check out. | The triggers themselves |
-| The parameters of the recovery core are right | Proposal | Read both parameters from the package, and compare them with the table in Section 9.1. An audible build that is not a release build has the values of a test build. | - |
+| The parameters of the recovery core are right | Proposal | Read the three parameters from the package, and compare them with the table in Section 9.1. An audible build that is not a release build has the values of a test build. | - |
 | The build comes from a clean commit and the pinned toolchain | Proposal | Compare with git, and compare versions and checksums | - |
 | The package stays in the application area | Proposal | Parse the image and every declared resource, and refuse any address outside `0x04000..0xDC000` | - |
 | The running firmware writes only the store | Proposal | Run the package on a 1 MiB image whose unused part holds a known pattern, exercise saving, and fail on any change outside the store. `fm1-live --flash FILE` writes the image back when it ends. | Code paths that the test does not reach. The allow-list of Section 9.2 covers those. |
-| The flash routine refuses other addresses | Proposal | A test calls it for the boot area, for unit data, for `0xDC000`, and for the edges of the store | - |
+| The flash routine refuses other addresses | Proposal | A test calls it for the boot area, for unit data, for `0xDC000`, and for the edges of the store. For a build with an empty list, the check is instead that the image links no flash routine (Section 9.2). | - |
 | The clock is 320 MHz, and only listed power registers are written | Proposal | Log the writes to the clock and power registers in the emulator, and compare them with a list | All of it, until the emulator has a small patch that logs them |
 | Test builds are silent at the analogue output | Proposal | The build-time switch is recorded with the package. A second recording, of the analogue output after the silence stage, holds only zeros. | - |
 | An audible build is approved | Proposal | The recipe refuses an audible build unless the owner confirms it at the keyboard. The recording of the analogue output shows a muted start and stays below a fixed peak level. | That the owner is the one who confirms. Section 4 forbids an agent to do it. |
 | The battery is charged | Proposal | The firmware's log shows a battery count of at least 565 just before the unit enters download mode. fm1-rust clears its low-battery warning at that count. With no recent reading, as on the first flash of a build of this project, the check passes only when the owner confirms at the keyboard that the battery is charged. | The level in download mode |
+| A write from the Raspberry Pi 2 meets Section 5.4 | Proposal | On the Raspberry Pi 2, the kernel log shows no undervoltage event since the unit was connected, and bits 0 to 3 of the value from `vcgencmd get_throttled` are clear. The process runs inside `tmux`, and its output is a terminal. Both backups are stored there, and their hashes equal the attested ones. | That the patched M-Flasher build made the backups there, that the load test of Section 5.4 took place after the power supply was changed, and that the voltage holds during the write |
+| REC works on the unit before a release build | Proposal | The recipe refuses a release build unless the attestation holds the date on which REC entered download mode on the unit. A release build has no keep-alive timer, so REC is what remains when its USB fails. | The test itself |
 | One unit is in download mode | Proposal | Count the devices | - |
 | The package is the one that passed | Proposal | Compare its SHA-256 with the result of this run | - |
 
-The emulator refuses an app-only package, because it has no boot area (Section 4 of `docs/research/rust-toolchain.md`). Where a check runs the package, the gate MUST therefore run a full image that contains the application of the exact package under test, or the application unpacked from that package (proposal). An application from a separate build does not count, because the package would then be untested. SAFE-17 still applies to the package itself: the recipe compares its SHA-256, and an agent flashes only that package.
+The emulator refuses an app-only package, because it has no boot area (Section 4 of `docs/research/rust-toolchain.md`). Where a check runs the package, the gate MUST therefore run a full image that contains the application of the exact package under test, or the application unpacked from that package (proposal). An application from a separate build does not count, because the package would then be untested.
+
+The raw image that the build leaves behind does not count either. Gaps between sections hold `0x00` in that image, and `0xFF` in a package from the packager of fm1-rust. The gate therefore also runs the emulator tests of `docs/design/recovery-core.md` on the image unpacked from the package. SAFE-17 still applies to the package itself: the recipe compares its SHA-256, and an agent flashes only that package.
 
 One quiet recording does not prove that other notes and settings are quiet. The gate relies on the silent output for that, and not on the measured level.
 
@@ -391,37 +400,46 @@ Every image that an agent flashes contains these functions. The owner requires t
 
 ### 9.1. Recovery Core
 
-One small recovery core holds everything that brings the unit back to download mode. It has its own linker section at a fixed address and calls no other code of the project. Its bytes are then the same in test, audible, and release builds, so one SHA-256 identifies it. This is the core hash. M-Bootloader records a hash of its first stage for a similar purpose.
+One small recovery core holds everything that brings the unit back to download mode. This section states what it must do, and `docs/design/recovery-core.md` specifies how.
 
-- Watchdog: the core starts it in a hook that runs before fm1-rust sets up the board, because the bootloader leaves it off. The main loop, the audio path, and the USB exchange report their progress to the core. The core decides when to feed the watchdog, and does so only when all three have made progress.
-- Failed-boot counter: the core raises it at each start. It clears the counter after at least 30 s, and also waits for one confirmed exchange with the host when its parameter says so. After 3 failed starts the core enters download mode before audio, the screen, or CPU1 starts.
-- Counter record: it lives in RAM that keeps its contents over a reset. The core accepts it only with a marker, values in range, and a check word, because stale contents have sent other units to download mode by mistake.
-- USB recovery command: the USB interrupt passes the received bytes to the core. The core recognizes the `7D` message and enters download mode. A stopped main loop does not block it.
-- Keep-alive timer: when its parameter is on, the core enters download mode after 5 minutes with no keep-alive message from the host. This covers a build whose USB fails while audio and main loop go on.
-- Button: the core reads REC early in the start and enters download mode when it is held.
-- Clock: the core also sets the CPU clock (Section 9.3).
+The core is linked on its own at a fixed address and calls no other code of the project. Its bytes are therefore the same in test, audible, and release builds, and one SHA-256, the core hash, identifies them.
 
-Two parameters lie outside the core, at an address that the core reads, so they do not change the core hash. The gate checks them separately:
+- Watchdog: the core starts it before fm1-rust sets up the board, and feeds it only while the main loop, the audio path, and the USB poll all make progress.
+- Failed-boot counter: the core raises it at each start and keeps it in RAM that is expected to survive a reset. After 3 failed starts, the next start enters download mode before audio, the screen, or CPU1 starts. So does the first start after a watchdog reset that lost the counter.
+- USB recovery command: the core recognizes the `7D` message in an interrupt, so a stopped main loop does not block it.
+- Keep-alive timer: when it is on, the core enters download mode after 5 minutes with no keep-alive message from the host. This covers a build whose USB fails while the audio and the main loop go on.
+- Button: the core reads REC early in the start and enters download mode when it is held for 1 s.
 
-| Parameter | Test build | Release build |
-| --- | --- | --- |
-| Keep-alive timer | On | Off |
-| Clearing the failed-boot counter | After 30 s and one confirmed exchange with the host | After 30 s |
+Three parameters lie outside the core, at an address that the core reads, so they do not change the core hash. The gate checks them separately:
 
-Some code that the core depends on stays outside it, such as the USB driver. A dependency list in the repository names each source file of this kind:
+| Parameter | Meaning | Test build | Release build |
+| --- | --- | --- | --- |
+| `keep_alive_s` | Seconds with no keep-alive message until the core enters download mode. 0 turns the timer off. | 300 | 0 |
+| `clear_after_s` | Seconds until the core clears the failed-boot counter | 30 | 30 |
+| `clear_needs_exchange` | Whether clearing also needs one confirmed exchange with the host | On | Off |
 
-- The USB driver and its interrupt handler. If they come from fm1-rust, the list names the files that pin its version.
-- The hook that starts the core, and the code that reports progress to it.
-- The linker script that places the core and the parameters.
-- The dependency list itself, so that nobody can shorten it unnoticed.
+Some code that the core depends on stays outside it, such as the USB driver. The dependency list, `scripts/recovery-dependencies.txt`, names each source file of this kind:
 
-The dependency hash is the SHA-256 over these files in the order of the list. It changes when any of them changes, and the build then needs a new bootstrap session.
+- The USB driver and the interrupt that polls it. If the driver comes from fm1-rust, the list names the files that pin its version.
+- The code that starts the core, and the code that reports progress to it.
+- The code that sets the CPU clock (Section 9.3).
+- The linker scripts that place the core and the parameters.
+- The pins of the toolchain, and the scripts that install it and pass the compiler flags.
+- The dependency list itself and the scripts that compute the hash, so that nobody can shorten it unnoticed.
 
-Before the core enters download mode, it stops the audio output and the watchdog, and then resets the chip through the power register `PR_PWR`, as felucca-bsp does. The function in fm1-rust leaves the watchdog running and uses the core reset instead. A watchdog that survives the reset could restart the unit during a flash (Section 11).
+The Cargo manifests and `Cargo.lock` also decide what the compiler produces, but they change with every new crate and every lint. The dependency hash therefore covers a selection of them: the build profile, the edition, the features, and the pinned source of each crate that the USB driver or the glue uses. The selection leaves out only lints, the list of members, and entries for other crates.
+
+The dependency hash is the SHA-256 over the hash of each listed file and this selection. `just recovery-inputs` prints what it covers. When it changes, the build needs a new bootstrap session. The build ignores Cargo settings from outside the repository (Section 3.3 of `docs/design/device-toolchain.md`), because the hash would not show them.
+
+`crates/vave-firmware/src/main.rs` is the listed file that will change most often, because it holds the main loop as well as the start of the core and the progress reports. A new feature SHOULD keep its code in files of its own, so that it needs no change there and no bootstrap session.
+
+One effect stays outside both hashes. The linker optimizes the whole firmware at once, so a change in an unlisted file can change the machine code of the glue, while its source and the compiler stay the same. The emulator scenarios therefore run on each build.
+
+Before the core resets the chip into download mode, it stops the audio output and the watchdog. A watchdog that survives the reset could restart the unit during a flash (Section 11). Section 8 of `docs/design/recovery-core.md` gives the steps, the order of the two resets, and the reasons.
 
 fm1-rust has no failed-boot counter and no handler for the `7D` message, and its watchdog can only be started after the board is set up. This project therefore writes the recovery core itself.
 
-The emulator models the watchdog and the reset through `PR_PWR`, with RAM kept, so the watchdog and the counter can be tested there. It does not model the core reset or download mode.
+Section 11 of `docs/design/recovery-core.md` lists the emulator tests and what they cannot show, above all the entry into download mode.
 
 These functions do not cover a build that hangs before the core starts. Only the dongle and a person at the power switch cover that.
 
@@ -429,7 +447,7 @@ These functions do not cover a build that hangs before the core starts. Only the
 
 The lowest-level erase and program routine holds a fixed list of writable ranges, set when the firmware is compiled. No caller can pass a different range. The list contains the store and nothing else, so the routine refuses the boot area, unit data, and everything from `0xDC000` up.
 
-The proposed store is `0xC4000..0xDC000`, the 96 KiB for projects in Section 7.2 of `docs/design/architecture.md` (calculated). A build that saves nothing has an empty list.
+The proposed store is `0xC4000..0xDC000`, the 96 KiB for projects in Section 7.2 of `docs/design/architecture.md` (calculated). A build that saves nothing has an empty list and links no code that erases or programs flash, which a check confirms (Section 11.3 of `docs/design/recovery-core.md`).
 
 fm1-rust checks addresses in its storage interface, but its low-level routine takes any address. The defaults of felucca-bsp allow writes over unit data. Neither replaces this list.
 
@@ -437,7 +455,9 @@ The list also refuses the erase that the `7F` message causes, so the firmware le
 
 ### 9.3. Clock
 
-The firmware sets the CPU clock to 320 MHz at start-up, whatever the bootloader has set (SAFE-13). The code that does this is part of the recovery core, because no call that sets the clock was found in fm1-rust and this project has to write it. A change to it therefore changes the core hash and needs a new bootstrap session.
+The firmware sets the CPU clock to 320 MHz at start-up, whatever the bootloader has set (SAFE-13). No call that sets the clock was found in fm1-rust, so this project has to write the code.
+
+The code is not part of the recovery core. It runs after the core has started, so that the watchdog and the failed-boot counter catch a clock switch that hangs. Its file is on the dependency list, so a change to it changes the dependency hash and needs a new bootstrap session. No bootstrap session takes place before this code exists, because SAFE-13 applies to every flashed build.
 
 ### 9.4. Analogue Output of Test Builds
 
@@ -455,7 +475,7 @@ Turning down MASTER is no protection. The chip only reads its position, so it do
 | --- | --- | --- |
 | Emulator | Screen images, audio files, MIDI replies, faults | Available upstream |
 | USB MIDI log | Text log, load figures, missed blocks, battery count | fm1-rust supports logging over it |
-| USB MIDI control | Key, button, and encoder events for scripted tests, and the keep-alive | To be written |
+| USB MIDI control | Key, button, and encoder events for scripted tests, and the keep-alive | The firmware answers the keep-alive. The host side and the events are to be written |
 | USB audio | A recording of the exact digital output before the silent last stage | fm1-rust supports stereo |
 | Crash record | The cause of the last reset, kept in RAM and read at the next start | To be written |
 
@@ -469,8 +489,8 @@ USB audio lets an agent judge sound with nothing connected to the jack. While bu
 4. Does the watchdog survive the reset into download mode, and what does the ROM do with it?
 5. Does the installed h1 version answer the `7D` message?
 6. Does the slide switch reset the chip while USB is connected?
-7. Does the owner accept the dongle exception in SAFE-5, SAFE-8 to SAFE-21, and with them the limits of 5 minutes, 30 s, and 3 failed starts?
-8. Does a new compiler version need a new bootstrap session? It can change the machine code of the files on the dependency list while the dependency hash stays the same.
+7. Does the owner accept the dongle exception in SAFE-5, the addition to SAFE-6 with the conditions of Section 5.4, SAFE-8 to SAFE-21, and with them the limits of 5 minutes, 30 s, and 3 failed starts? Section 13 of `docs/design/recovery-core.md` asks about the limits inside the core.
+8. Does the owner accept that a new compiler version, or any other change to the toolchain pins or the compiler flags, needs a new bootstrap session? This project proposes it, because a new compiler can change the machine code of the glue while its source stays the same. The dependency hash already covers the pins and the flags (Section 9.1).
 
 ## 12. Security Considerations
 

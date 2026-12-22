@@ -30,14 +30,14 @@ Section 2 of `docs/design/architecture.md` defines the musical and technical ter
 | M1 | Repository and documents | - | `just check` passes in CI, and the founding documents are on `main` |
 | M2 | Toolchain proof in the emulator | M1 | A Rust image built from a pinned toolchain boots in the emulator, plays a tone, and logs. A DSP test gives the same result on the host and as target code. |
 | M3 | Backups and recovery dongle | The owner, an RP2040 board | Every step of Section 7 of `docs/design/device-access.md` has passed: the backups match, M-Flasher accepts a backup for a restore, and the dongle reaches download mode |
-| M4 | Benchmark on both cores | M2, M3, and the recovery core with its emulator tests | The recovery functions have worked on the unit, and the questions of Section 4 have measured answers in a research document |
+| M4 | Benchmark on both cores | M2, M3, the recovery core with its emulator tests, and the switch to 320 MHz | The recovery functions have worked on the unit, and the questions of Section 4 have measured answers in a research document |
 | M5 | Hardware platform | M4 | Audio, controls, screen, storage, USB audio, and recovery run together for an hour with no missed block |
 | M6 | First playable version | M5 | Section 5 is complete within the budget of the architecture document |
 | M7 and later | Remaining features | M6 | Set per feature |
 
 M3 does not depend on M2, so the two can run side by side. Interface design runs beside M4 and M5, by the owner's decision, because M6 needs its result. Settling the interface modes (OD-34 in Section 3 of `docs/design/architecture.md`) in the same work is a proposal.
 
-The recovery core, the flash allow-list, and the build gate are built after M2 and tested in the emulator before M4 flashes anything. Sections 8 and 9 of `docs/design/device-access.md` specify them.
+The recovery core, the switch to 320 MHz, and the build gate are built after M2 and tested in the emulator before M4 flashes anything. The clock switch is a separate change that follows the recovery core. The flash allow-list stays empty until the firmware saves something. Sections 8 and 9 of `docs/design/device-access.md` state the requirements, and `docs/design/recovery-core.md` specifies the recovery core.
 
 M4 starts with a bootstrap session in the owner's presence, because its first image is the first build of this project on the unit. That session triggers each recovery function on the unit (Section 5.2 of `docs/design/device-access.md`). Agents flash test builds without the owner only after it has succeeded and the owner has recorded the result in the attestation (Section 8.2 of the same document). A later change to the recovery core, or to a file that it depends on, needs another bootstrap session in any milestone.
 

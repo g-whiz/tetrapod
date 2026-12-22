@@ -7,7 +7,8 @@ usage: emulator-runner COMMAND [ARGUMENT ...]
 
 Runs a Cargo command in the workspace of the emulator runner, offline and with
 the crates that toolchain-install fetched:
-  run -- CHECK IMAGE   build the runner and check one device image with it
+  run -- CHECK FILE ...
+                       build the runner and run one of its checks on the files
   clippy, doc, nextest run
                        the same as in any other workspace
   deny                 check the dependencies against the deny.toml of the

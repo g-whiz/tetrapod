@@ -1,0 +1,42 @@
+use vave_emulator_runner::{RecoveryError, check_recovery};
+
+const PARAMETERS: usize = 0x1e0;
+
+/// `1: goto 1b`
+const ENDLESS_LOOP: [u8; 2] = [0xf7, 0x9f];
+
+fn endless_loop(parameters: [u32; 3]) -> Vec<u8> {
+    let mut image = vec![0; PARAMETERS + 12];
+    image[..2].copy_from_slice(&ENDLESS_LOOP);
+    let words = parameters.map(u32::to_le_bytes);
+    image[PARAMETERS..].copy_from_slice(words.as_flattened());
+    image
+}
+
+#[test]
+fn an_image_without_a_recovery_core_fails_every_scenario() {
+    let (release, test) = (endless_loop([0, 30, 0]), endless_loop([300, 30, 1]));
+    let RecoveryError::Scenarios { failures } = check_recovery(&release, &test).unwrap_err() else {
+        panic!("the images hold the right parameters");
+    };
+    for name in [
+        "cold start with zeroed RAM",
+        "stopped main loop",
+        "three failed starts",
+        "REC held",
+    ] {
+        assert!(
+            failures.iter().any(|(failed, _)| *failed == name),
+            "{failures:?}"
+        );
+    }
+    assert_eq!(failures.len(), 45, "{failures:?}");
+}
+
+#[test]
+fn images_with_other_parameters_are_not_run() {
+    let release = endless_loop([0, 30, 0]);
+    let error = check_recovery(&release, &release).unwrap_err();
+    assert_eq!(error, RecoveryError::Parameters);
+    assert!(error.to_string().contains("parameters"), "{error}");
+}

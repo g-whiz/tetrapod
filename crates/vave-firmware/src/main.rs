@@ -1,12 +1,18 @@
 //! The firmware image of vave-breaker for the M-VAVE FM-1.
 //!
 //! The image starts silent, then plays a sine of 1,000 Hz at -40 dB relative to
-//! full scale on both channels for as long as it runs. It is a hardware crate that builds on the
-//! board support crate `fm1`. On the host it only compiles, and starting it
-//! there panics.
+//! full scale on both channels for as long as it runs. It is a hardware crate
+//! that builds on the board support crate `fm1`. On the host it only compiles,
+//! and starting it there panics.
 //!
-//! The image leaves the clock as the bootloader set it and has no watchdog and
-//! no way back to the bootloader, so it is for the emulator only.
+//! The image embeds the recovery core, a program linked on its own, which it
+//! starts before anything else. An interrupt calls the core once a millisecond
+//! and passes it what the USB host sends. The core feeds the watchdog while the
+//! main loop, the audio path, and the USB poll all run. A panic or a processor
+//! exception stops the image with interrupts masked, so the watchdog resets it.
+//!
+//! The image leaves the clock as the bootloader set it, so it is for the
+//! emulator only.
 //!
 //! The package holds a second binary, `vave-dsp-check`, which emits the results
 //! of `vave-kernels`.
@@ -14,35 +20,77 @@
 //! # Features
 //!
 //! - `emulator-log`: Writes a line at start-up, and one when the audio output
-//!   does not start or the image panics, to the log of the emulator. Off by default, because the register that the emulator reads
-//!   its log from records faults on the chip. The binary `vave-dsp-check` needs
-//!   this feature.
+//!   does not start or the image panics, to the log of the emulator. Off by
+//!   default, because the register that the emulator reads its log from records
+//!   faults on the chip. The binary `vave-dsp-check` needs this feature.
+//! - `recovery-test`: Makes a test build. It takes messages that make the image
+//!   fail on purpose, gives the recovery core the limits of a test build, and
+//!   replaces every sample of the audio output with silence. Off by default.
 
-#![cfg_attr(target_os = "none", no_std, no_main)]
+#![cfg_attr(target_os = "none", no_std, no_main, feature(asm_experimental_arch))]
 
 #[cfg(feature = "emulator-log")]
 mod emulator_log;
+mod recovery;
+mod service;
 mod stop;
+#[cfg(feature = "recovery-test")]
+mod test_commands;
+mod tone;
+mod vector;
 
 use fm1::{
     Board,
-    audio::{BLOCK_FRAMES, Block, FRAME_RATE, Refill, StartError, Stream},
-    entry,
+    audio::{BLOCK_FRAMES, Block, Refill, StartError, Stream},
 };
-use vave_dsp::sine;
+use vave_recovery::Path;
 
-const PEAK: f32 = 83_886.08;
+#[expect(
+    unsafe_code,
+    reason = "the start-up code calls the program by its name"
+)]
+#[cfg(target_os = "none")]
+#[unsafe(no_mangle)]
+extern "C" fn main() -> ! {
+    run()
+}
 
-const PHASE_STEP: u32 = phase_step(1000);
+#[cfg(not(target_os = "none"))]
+fn main() {
+    run()
+}
 
-entry!(play_tone);
+/// Starts the recovery core, then the board, then everything else, so that the
+/// watchdog covers all of it.
+#[expect(
+    unsafe_code,
+    reason = "the core and the board are taken over only once"
+)]
+fn run() -> ! {
+    // SAFETY: The start-up code calls the program once, with interrupts masked.
+    let core = unsafe { recovery::Core::start() };
+    #[cfg(feature = "recovery-test")]
+    let without_usb = test_commands::fail_start_if_told();
+    // SAFETY: The start-up code has set up RAM and runs on CPU0 with interrupts
+    // masked. The recovery core has used the timer, the bridge to the power
+    // domain, and the pins of one key, all of which the board sets up again, and
+    // has released the write limit of the processor, which the board leaves off.
+    let board = unsafe { Board::from_reset() };
+    vector::enable_exceptions();
+    let usb = board.take_usb();
+    #[cfg(feature = "recovery-test")]
+    let usb = usb.filter(|_| !without_usb);
+    // SAFETY: The board has just cleared the interrupt configuration, and only
+    // the entry of exceptions, which never returns, has been added. The
+    // confinement of USB writes is a property of the chip that no source proves.
+    // Nothing in the image uses the memory-copy unit but the driver.
+    unsafe { service::start(board.timer2, usb, core) };
 
-fn play_tone(board: Board) -> ! {
     #[cfg(feature = "emulator-log")]
     emulator_log::write_line(vave_kernels::TONE_LINE);
 
     match board.audio.into_stream() {
-        Ok(stream) => feed(stream),
+        Ok(stream) => play(stream),
         Err(error) => report(error),
     }
     stop::halt()
@@ -53,14 +101,39 @@ fn play_tone(board: Board) -> ! {
 /// `fm1` holds the data line of the converter low and fills its two buffers with
 /// silence before it starts the output. The first block handed over is silent
 /// too, so no sample sounds before this loop runs on time.
-fn feed(mut stream: Stream) -> ! {
+fn play(mut stream: Stream) -> ! {
+    #[cfg(feature = "recovery-test")]
+    let mut commands = test_commands::TestCommands::new();
     let mut block: Block = [[0; 2]; BLOCK_FRAMES];
     let mut phase = 0;
     loop {
+        recovery::report(Path::MainLoop);
+        while let Some(packet) = service::RECEIVED.pop() {
+            #[cfg(feature = "recovery-test")]
+            commands.take(packet);
+            #[cfg(not(feature = "recovery-test"))]
+            let _ = packet;
+        }
         if stream.try_write(&block) != Refill::WouldBlock {
-            phase = render(&mut block, phase);
+            #[cfg(feature = "recovery-test")]
+            let reports = commands.audio_reports();
+            #[cfg(not(feature = "recovery-test"))]
+            let reports = true;
+            if reports {
+                recovery::report(Path::Audio);
+            }
+            phase = tone::render(&mut block, phase);
+            #[cfg(feature = "recovery-test")]
+            silence(&mut block);
         }
     }
+}
+
+/// Replaces the finished block with silence, after the work to render it.
+#[cfg(feature = "recovery-test")]
+fn silence(block: &mut Block) {
+    core::hint::black_box(&*block);
+    *block = [[0; 2]; BLOCK_FRAMES];
 }
 
 fn report(error: StartError) {
@@ -72,25 +145,4 @@ fn report(error: StartError) {
     emulator_log::write_line(line);
     #[cfg(not(feature = "emulator-log"))]
     let _ = line;
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "the sine exceeds 1 by less than 0.000005, so a sample stays far inside 24 bits"
-)]
-fn render(block: &mut Block, mut phase: u32) -> u32 {
-    for frame in block {
-        *frame = [(sine(phase) * PEAK) as i32; 2];
-        phase = phase.wrapping_add(PHASE_STEP);
-    }
-    phase
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "the step of a frequency below the sample rate fits 32 bits"
-)]
-const fn phase_step(hertz: u32) -> u32 {
-    let (numerator, denominator) = (FRAME_RATE.0 as u64, FRAME_RATE.1 as u64);
-    (((((hertz as u64) * denominator) << 32) + numerator / 2) / numerator) as u32
 }

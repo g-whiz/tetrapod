@@ -152,6 +152,8 @@ It cannot show:
 - Exact FFT results, which differ from the chip by 1 to 3 units in the last place.
 - The core reset through bit 4 of register `0x10000`, which the update path and fm1-rust's entry into download mode use. The emulator ignores it. It does model the watchdog reset and the reset through the power register `PR_PWR`, with RAM kept.
 - Download mode. No model of the mask ROM's download mode was found.
+- The memory-copy unit at `0x41300`, which the USB driver of fm1-rust with the feature `usb-midi-copy` needs. Reads of its registers give 0.
+- The CRC that the USB unit stores after received data, which the same driver checks.
 
 No figure for the accuracy of the strict mode was found. The simulator in pi32v2-isa runs code without the rest of the device, which suits a comparison of DSP code between the host and the target [ISA]. It took 72 s for the DSP test of Section 2.4, and the emulator library took 0.04 s.
 

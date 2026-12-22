@@ -1,0 +1,157 @@
+const MARKER: u32 = u32::from_le_bytes(*b"VBBR");
+const LAYOUT_VERSION: u32 = 1;
+const FAILED_START_LIMIT: u32 = 3;
+const WATCHDOG_RESET: u8 = 1 << 2;
+const CHECK_SEED: u32 = 0x5aa5_c33c;
+const CHECK_FACTOR: u32 = 0x9e37_79b1;
+
+/// Why the core last entered download mode, the state in which the ROM of the
+/// chip accepts firmware over USB.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the core has no other way into download mode"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    /// The host sent the message that asks for it.
+    Message,
+    /// Three starts in a row failed.
+    FailedStarts,
+    /// No keep-alive message arrived in time.
+    KeepAlive,
+    /// The key REC was held during the start.
+    RecKey,
+    /// The watchdog reset the chip, and no boot record was left to count it.
+    LostRecord,
+    /// The watchdog did not start.
+    Watchdog,
+}
+
+impl Reason {
+    /// Returns the number that stands for the reason in the boot record and in
+    /// the answer message.
+    #[must_use]
+    pub const fn number(self) -> u32 {
+        match self {
+            Self::Message => 1,
+            Self::FailedStarts => 2,
+            Self::KeepAlive => 3,
+            Self::RecKey => 4,
+            Self::LostRecord => 5,
+            Self::Watchdog => 6,
+        }
+    }
+}
+
+/// What the core does at a start, by the boot record.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a start goes on or it does not, and the caller handles both"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartDecision {
+    /// The firmware runs, and this record replaces the one before.
+    Run(Record),
+    /// The firmware does not run, and the core enters download mode.
+    EnterDownloadMode(Reason),
+}
+
+impl StartDecision {
+    /// Decides on a start after a reset with the cause bits `reset_cause`, with
+    /// the record that was found in RAM.
+    ///
+    /// A watchdog reset leaves a valid record behind unless this RAM loses its
+    /// contents. The failed starts then cannot be counted, so the first one
+    /// already leads to download mode.
+    #[must_use]
+    pub const fn new(found: Option<Record>, reset_cause: u8) -> Self {
+        match found {
+            None if reset_cause & WATCHDOG_RESET != 0 => {
+                Self::EnterDownloadMode(Reason::LostRecord)
+            }
+            None => Record::FRESH.start(),
+            Some(record) => record.start(),
+        }
+    }
+}
+
+/// The number of starts that have not proved themselves, and the reason for the
+/// last recovery action.
+///
+/// It is kept in RAM that holds random contents after power-on, so
+/// [`from_words`](Self::from_words) takes nothing for granted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Record {
+    count: u32,
+    reason: u32,
+}
+
+impl Record {
+    /// The number of words that a record occupies.
+    pub const WORDS: usize = 5;
+
+    const FRESH: Self = Self {
+        count: 0,
+        reason: 0,
+    };
+
+    /// Returns the record that the core writes before it enters download mode.
+    /// Its count is 0, so the next start is not sent back.
+    #[must_use]
+    pub const fn entering_download_mode(reason: Reason) -> Self {
+        Self {
+            count: 0,
+            reason: reason.number(),
+        }
+    }
+
+    /// Reads a record, and returns `None` for any words that are not one.
+    #[must_use]
+    pub fn from_words(words: [u32; Self::WORDS]) -> Option<Self> {
+        let [_, _, count, reason, _] = words;
+        let record = Self { count, reason };
+        (count <= FAILED_START_LIMIT && record.to_words() == words).then_some(record)
+    }
+
+    /// Returns the words of the record, the last of which covers the others.
+    #[must_use]
+    pub fn to_words(self) -> [u32; Self::WORDS] {
+        let body = [MARKER, LAYOUT_VERSION, self.count, self.reason];
+        let check = body.into_iter().fold(CHECK_SEED, |check, word| {
+            let product = (check ^ word).wrapping_mul(CHECK_FACTOR);
+            product ^ (product >> 15)
+        });
+        let [marker, version, count, reason] = body;
+        [marker, version, count, reason, check]
+    }
+
+    /// Returns the number of starts since the counter was cleared.
+    #[must_use]
+    pub const fn count(self) -> u32 {
+        self.count
+    }
+
+    /// Returns the number of the [`Reason`] for the last recovery action, or 0
+    /// when there was none.
+    #[must_use]
+    pub const fn reason(self) -> u32 {
+        self.reason
+    }
+
+    /// Returns the same record with count 0.
+    #[must_use]
+    pub const fn cleared(self) -> Self {
+        Self { count: 0, ..self }
+    }
+
+    const fn start(self) -> StartDecision {
+        if self.count >= FAILED_START_LIMIT {
+            StartDecision::EnterDownloadMode(Reason::FailedStarts)
+        } else {
+            StartDecision::Run(Self {
+                count: self.count + 1,
+                ..self
+            })
+        }
+    }
+}

@@ -9,8 +9,11 @@ Builds one device image with the pinned toolchain and writes it to
 target/device/IMAGE.elf and, as the raw contents of the application flash, to
 target/device/IMAGE.bin. The images are for the emulator only:
   vave-firmware           the firmware with its default features
+  vave-firmware-test      the firmware as a test build, with silent audio and
+                          commands that make it fail
   vave-firmware-emulator  the firmware that also writes to the emulator's log
   vave-dsp-check          the results of the signal processing kernels
+The recovery core is linked first, and its bytes go into every firmware image.
 EOF
 }
 
@@ -20,6 +23,7 @@ case "${1:-}" in
         exit 0
         ;;
     vave-firmware) selection=(--bin vave-firmware) ;;
+    vave-firmware-test) selection=(--bin vave-firmware --features recovery-test) ;;
     vave-firmware-emulator) selection=(--bin vave-firmware --features emulator-log) ;;
     vave-dsp-check) selection=(--bin vave-dsp-check --features emulator-log) ;;
     *)
@@ -29,12 +33,15 @@ case "${1:-}" in
 esac
 image="$1"
 
+# Variables of Cargo and the compiler, such as CARGO_PROFILE_FIRMWARE_OPT_LEVEL,
+# would change the images without a trace in the repository.
+mapfile -t variables < <(compgen -e | grep -E '^(CARGO|RUST)' || true)
+unset "${variables[@]}"
+
 # shellcheck source=scripts/device-toolchain.bash
 source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
 use_toolchain
 
-# The first two would replace the flags set below, and with them the machine verifier.
-unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER
 export RUSTC="${toolchain}/rust/bin/rustc" RUSTC_BOOTSTRAP=1
 
 cargo="${toolchain}/cargo/bin/cargo"
@@ -44,21 +51,42 @@ import json, os, sys
 print(*(os.path.dirname(package["manifest_path"]) for package in json.load(sys.stdin)["packages"] if package["name"] == "fm1"))
 ' <<<"${metadata}")"
 
+# Cargo reads configuration files from the current directory and all above it.
+cd /
 export PI32V2_BIN="${toolchain}/llvm/bin"
 export CARGO_TARGET_PI32V2_NONE_LINKER="${fm1}/scripts/pi32v2-ld.sh"
-export CARGO_TARGET_PI32V2_NONE_RUSTFLAGS="-Dwarnings -Dlinker-messages -Cllvm-args=-verify-machineinstrs -Clink-arg=-Tfm1.ld"
+export CARGO_TARGET_PI32V2_NONE_RUSTFLAGS="-Dwarnings -Dlinker-messages -Cllvm-args=-verify-machineinstrs"
 
 output="${root}/target/device"
 mkdir -p "${output}"
-# Two images come from one binary name, so another build must not run between
+# Several images come from one binary name, so another build must not run between
 # Cargo and the copy.
 exec 9>"${output}/lock"
 flock 9
-"${cargo}" build --locked --manifest-path "${root}/Cargo.toml" --package vave-firmware "${selection[@]}" \
-    --profile firmware --target-dir "${output}/cargo" --target "${fm1}/targets/pi32v2-none.json" \
-    -Zjson-target-spec -Zbuild-std=core,compiler_builtins -Zbuild-std-features=compiler-builtins-mem
-cp -- "${output}/cargo/pi32v2-none/firmware/${selection[1]}" "${output}/${image}.elf.part"
-"${PI32V2_BIN}/llvm-objcopy" --output-target=binary "${output}/${image}.elf.part" "${output}/${image}.bin.part"
+
+built="${output}/cargo/pi32v2-none/firmware"
+build() {
+    "${cargo}" build --locked --manifest-path "${root}/Cargo.toml" "$@" \
+        --profile firmware --target-dir "${output}/cargo" --target "${fm1}/targets/pi32v2-none.json" \
+        -Zjson-target-spec -Zbuild-std=core,compiler_builtins -Zbuild-std-features=compiler-builtins-mem
+}
+extract() {
+    "${PI32V2_BIN}/llvm-objcopy" --output-target=binary "$1" "$2"
+}
+
+build --package vave-recovery-core
+export RECOVERY_CORE="${output}/vave-recovery-core.bin"
+extract "${built}/vave-recovery-core" "${RECOVERY_CORE}.part"
+# Cargo builds the firmware again when this file is newer, even with the same bytes.
+if cmp --silent "${RECOVERY_CORE}.part" "${RECOVERY_CORE}"; then
+    rm -- "${RECOVERY_CORE}.part"
+else
+    mv -- "${RECOVERY_CORE}.part" "${RECOVERY_CORE}"
+fi
+
+build --package vave-firmware "${selection[@]}"
+cp -- "${built}/${selection[1]}" "${output}/${image}.elf.part"
+extract "${output}/${image}.elf.part" "${output}/${image}.bin.part"
 # A check that reads an image meanwhile sees the old one or the new one.
 mv -- "${output}/${image}.elf.part" "${output}/${image}.elf"
 mv -- "${output}/${image}.bin.part" "${output}/${image}.bin"
