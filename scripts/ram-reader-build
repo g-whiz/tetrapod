@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOT'
+usage: ram-reader-build [SOURCE OUTPUT]
+
+Assembles the program that reads RAM in download mode, links it to 0x01C30000,
+and writes the raw bytes that M-Flasher uploads to target/device/ram-reader.bin.
+The self-test passes a SOURCE and an OUTPUT of its own.
+EOT
+}
+
+case "$#:${1:-}" in
+    1:-h | 1:--help)
+        usage
+        exit 0
+        ;;
+    0:* | 2:*) ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
+
+# shellcheck source=scripts/device-toolchain.bash
+source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
+use_toolchain
+
+source="${1:-${root}/tools/ram-reader/ram-reader.S}"
+output="${2:-${root}/target/device/ram-reader.bin}"
+tools="${toolchain}/llvm/bin"
+
+work="$(mktemp -d)"
+trap 'rm -rf -- "${work}"' EXIT
+mkdir -p "$(dirname "${output}")"
+
+# Clang searches the directories in variables such as CPATH.
+env --ignore-environment "${tools}/clang" --target=pi32v2 -nostdinc -Werror -c -o "${work}/program.o" "${source}"
+"${tools}/ld.lld" --fatal-warnings --image-base=0 --section-start=.text=0x01c30000 --entry=ram_reader \
+    -o "${work}/program.elf" "${work}/program.o"
+"${tools}/llvm-objcopy" --output-target=binary "${work}/program.elf" "${work}/program.bin"
+mv -- "${work}/program.bin" "${output}"

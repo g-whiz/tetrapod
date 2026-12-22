@@ -327,6 +327,11 @@ check-device-clock-code: (device-build "vave-firmware") (device-build "vave-firm
 check-device-flash-code: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator")
     @scripts/check-flash-code target/device/vave-firmware.elf target/device/vave-firmware-test.elf target/device/vave-firmware-emulator.elf
 
+# Assemble the program that reads RAM in download mode into target/device/ram-reader.bin
+[group('device')]
+ram-reader-build:
+    @scripts/ram-reader-build
+
 # Print what the dependency hash of the recovery core covers, so that two versions can be compared
 [group('device')]
 recovery-inputs:
