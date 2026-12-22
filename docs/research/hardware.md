@@ -14,7 +14,7 @@ The FM-1 is built on a JieLi AC791N system on chip with two 32-bit cores, 578 KB
 
 This document covers the hardware. `docs/research/device-safety.md` covers flashing and recovery, and `docs/research/feasibility.md` covers what the hardware can carry.
 
-This project has measured nothing. Every figure comes from a source, and "measured" means that the source says it measured. The research was done on 2026-12-22 and has two parts. The first read web pages, mostly through a tool that summarizes them. The second read the repositories of the main projects, and its result is used wherever the two disagree.
+This project has measured nothing on an FM-1. Every figure comes from a source, and "measured" means that the source says it measured. The research was done on 2026-12-22 and has two parts. The first read web pages, mostly through a tool that summarizes them. The second read the repositories of the main projects, and its result is used wherever the two disagree.
 
 The Evidence column uses these words:
 
@@ -169,7 +169,7 @@ With no debugger, all feedback comes through USB, the screen, the LEDs, and the 
 - CPU1 misreads shared RAM now and then on some units, more often under load. felucca-bsp gives each job a check word and runs only the next job number. Its default on a failure is a crash record and a reboot, with an option to continue on one core ([BSP] `chip/fm1_cpu1.h`, code, High).
 - Some units misread flash and SRAM at the bootloader's core voltages when both cores are busy (web, Medium). fm1-rust raises both supplies at start-up and states that it cannot confirm the voltages under load ([RUST-BSP], code, High).
 - One project reports that two cores at 360 MHz crashed on some units and that 320 MHz did not ([SKIFF], web, Medium).
-- A 64-bit multiply beside a 32-bit load can give a wrong result, at 2 errors in 4 billion in felucca-bsp's measurement ([BSP-CPU], web, Medium). Whether the Rust compiler avoids the pattern is unknown.
+- 64-bit multiplies inlined among loads can leave a register one bit off. In felucca-bsp's tests on an FM-1, 16-bit loads beside such multiplies crashed the firmware within a minute, and 32-bit loads gave 2 errors in 4 billion. The same multiplies in functions that are not inlined ran for 8 minutes without a fault. The tests ran at 360 MHz, and the source does not know whether 320 MHz is free of the fault ([BSP-CPU], measured by that project, code, Medium). The Rust compiler does not avoid the pattern (Section 2.4 of `docs/research/rust-toolchain.md`).
 - Misaligned loads and stores fault ([DOCK-3], web, Medium).
 - Code that runs from flash is slow on a cache miss. DUB-1's peaks fell by 6 to 35% after its hot code moved to SRAM ([WIKI-PERF], web, Medium).
 - USB DMA can write past the end of its buffer, according to fm1-rust ([RUST-DMA], web, Medium).

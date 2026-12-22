@@ -6,6 +6,28 @@ unused-ignored-advisory = "deny"
 
 [licenses]
 allow = ["GPL-3.0-or-later"]
+exceptions = [
+    { crate = "fm1", allow = [
+        "Apache-2.0",
+        "MIT",
+        "MPL-2.0",
+    ] },
+    { crate = "wl82-hal", allow = [
+        "MIT",
+    ] },
+    { crate = "wl82-pac", allow = [
+        "MIT",
+    ] },
+    { crate = "embedded-hal", allow = [
+        "MIT",
+    ] },
+    { crate = "embedded-hal-nb", allow = [
+        "MIT",
+    ] },
+    { crate = "nb", allow = [
+        "MIT",
+    ] },
+]
 confidence-threshold = 0.8
 include-dev = true
 unused-allowed-license = "deny"
@@ -20,4 +42,5 @@ allow-wildcard-paths = false
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = []
+required-git-spec = "rev"
+allow-git = ["https://github.com/fm1-rust/fm1-rust"]

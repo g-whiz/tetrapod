@@ -42,7 +42,9 @@ Rule numbers have gaps and are never reused.
 
 ## 3. Lints
 
-The root `Cargo.toml` and `clippy.toml` hold the lint configuration, and no document copies it. Each crate inherits it with `[lints] workspace = true`. The checks fail on any warning.
+The root `Cargo.toml` and `clippy.toml` hold the lint configuration, and no document copies it. Each crate of the workspace inherits it with `[lints] workspace = true`. The checks fail on any warning.
+
+The emulator runner in `tools/vave-emulator-runner` is a workspace of its own and cannot inherit, so its `Cargo.toml` holds a copy of the lint tables. A change to one copy is made in both, and `check-lint-tables`, which is part of `just check`, reports every difference.
 
 | Rule | Requirement |
 | --- | --- |
@@ -94,11 +96,13 @@ Section 7.1 of `docs/writing-documentation.md` forbids citations of project docu
 
 The workspace denies `unsafe_code`. A portable crate also sets `#![forbid(unsafe_code)]`, because the owner decided that portable crates hold none (OD-22 in Section 3 of `docs/design/architecture.md`).
 
-A hardware crate opts out at its root, after its design document has recorded the reason. This is an example of the form:
+A hardware crate may opt out only after its design document has recorded the reason. The preferred form is an `#[expect]` on the one item that needs unsafe code, as in `vave-firmware`, because the rest of the crate then stays under the lint:
 
 ```rust
-#![expect(unsafe_code, reason = "register access needs volatile reads and writes")]
+#[expect(unsafe_code, reason = "register access needs volatile reads and writes")]
 ```
+
+A crate may instead opt out at its root, with the same attribute written as `#![expect(...)]`.
 
 | Rule | Requirement |
 | --- | --- |
@@ -149,7 +153,7 @@ A hardware crate MAY contain ordinary `//` comments once `scripts/rust-comment-e
 | TEST-4 | Every bug fix comes with a regression test. |
 | TEST-6 | Failure paths are tested. |
 | TEST-9 | Tests do not restate the implementation. Formats have property tests for round trips. |
-| TEST-10 | One integration-test binary per crate, at `crates/vave-<name>/tests/<name>/main.rs`, with a module per subject. |
+| TEST-10 | One integration-test binary per crate, with a module per subject. Its root is `crates/vave-<name>/tests/<name>/main.rs`, or `tools/<name>/tests/<short name>/main.rs` for a tool, such as `tools/vave-emulator-runner/tests/runner/main.rs`. |
 | TEST-13 | Floating-point results are compared with a stated tolerance, and bit for bit only where the two values must be equal. |
 | TEST-16 | DSP code is tested for silence, full scale, extreme parameters, and a long run. |
 | TEST-17 | Logic of a hardware crate that needs no hardware moves to a portable crate, where it is tested on the host. |
@@ -169,7 +173,7 @@ The recipes with `host` in their name compile and run on the development compute
 | DEP-7 | Reused source files keep their licence notice, and the commit names the source and its revision. |
 | DEP-8 | A dependency of a portable crate works with `no_std` and needs no allocator. |
 
-`deny.toml` allows only the licences in use, because cargo-deny rejects an unused entry. The change that adds the first crate under MIT, Apache-2.0, or MPL-2.0 also adds that licence.
+`deny.toml` allows GPL-3.0-or-later for every crate, and any other licence only for the crates that its `exceptions` list names. The change that adds a crate under MIT, Apache-2.0, or MPL-2.0 also adds an exception for that crate. The emulator runner has its own `deny.toml`, which follows the same rule.
 
 ## 12. Simplicity
 

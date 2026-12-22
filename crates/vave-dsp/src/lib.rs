@@ -3,6 +3,7 @@
 //! The crate uses only `core` and holds no unsafe code, so the same code runs
 //! in the firmware and in tests on the host. [`Ramp`] moves a parameter to a
 //! new value in a straight line, which avoids the click of a sudden change.
+//! [`sine`] turns a phase into a sine.
 //!
 //! ```
 //! use vave_dsp::Ramp;
@@ -25,5 +26,7 @@
 #![forbid(unsafe_code)]
 
 mod ramp;
+mod sine;
 
 pub use ramp::Ramp;
+pub use sine::sine;

@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+usage: emulator-runner COMMAND [ARGUMENT ...]
+
+Runs a Cargo command in the workspace of the emulator runner, offline and with
+the crates that toolchain-install fetched:
+  run -- CHECK IMAGE   build the runner and check one device image with it
+  clippy, doc, nextest run
+                       the same as in any other workspace
+  deny                 check the dependencies against the deny.toml of the
+                       runner, which needs network access for the advisory
+                       database
+EOF
+}
+
+command="${1:-}"
+case "${command}" in
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    run | clippy | doc | nextest | deny) shift ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
+
+# shellcheck source=scripts/device-toolchain.bash
+source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
+use_toolchain
+
+manifest="${runner}/Cargo.toml"
+export CARGO_TARGET_DIR="${root}/target/emulator-runner"
+case "${command}" in
+    run) exec cargo run --quiet --release --locked --manifest-path "${manifest}" "$@" ;;
+    clippy | doc) exec cargo "${command}" --locked --manifest-path "${manifest}" "$@" ;;
+    nextest) exec cargo nextest "$@" --locked --manifest-path "${manifest}" ;;
+    deny) exec cargo deny --locked --manifest-path "${manifest}" --config "${runner}/deny.toml" check "$@" ;;
+esac

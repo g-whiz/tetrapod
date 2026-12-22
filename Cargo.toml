@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/vave-dsp"]
+members = ["crates/vave-dsp", "crates/vave-firmware", "crates/vave-kernels"]
 
 [workspace.package]
 authors = ["George"]
@@ -9,6 +9,20 @@ edition = "2024"
 rust-version = "1.99"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/g-whiz/vave-breaker"
+
+[workspace.dependencies]
+fm1 = { git = "https://github.com/fm1-rust/fm1-rust", rev = "d498a7dd2944b346ac76291cbf7ca35b8c6ce7a4", version = "0.3.0-pre", features = [
+    "audio",
+] }
+vave-dsp = { path = "crates/vave-dsp", version = "0.1.0" }
+vave-kernels = { path = "crates/vave-kernels", version = "0.1.0" }
+
+[profile.firmware]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

@@ -51,6 +51,7 @@ From M4 on, the unit is connected to the recovery computer while builds are flas
 4. How fast does code read compressed samples from flash while code also runs from flash?
 5. What does a 1,024-point FFT cost from Rust, with the wait included?
 6. How large is the image?
+7. Do 64-bit multiplies beside 16-bit and 32-bit loads fail on this unit at 320 MHz, and what does the workaround in Section 9 of `docs/design/device-toolchain.md` cost?
 
 If the answers show that the plan does not fit, sound design depth comes first (OD-5 in Section 3 of `docs/design/architecture.md`). The first things to cut are then voices, then tracks above 4.
 
@@ -66,16 +67,20 @@ The owner chose a thin slice of everything:
 - A basic mixer.
 - Saving when stopped.
 
+One design constraint applies to M6 and adds no feature to the owner's list (proposal). The first project format and engine interface hold pitch as a scale degree or a note, plus a fine offset (PROP-13 in Section 5 of `docs/design/architecture.md`), so that later tunings need no format change.
+
 ## 6. Later Features
 
-The order is a proposal, except inside the rows marked as the owner's order.
+The owner decided on 2026-12-22 that the note effects come first after the first playable version. The rest of the order is a proposal, except inside the rows marked as the owner's order. OD numbers refer to Section 3 of `docs/design/architecture.md`.
 
 | Group | Content |
 | --- | --- |
-| Arrangement | Scenes with a clip per track, several projects |
+| Note effects | The core effects of OD-25, with the tunings of OD-30 and OD-31, for the synthesizer. The rhythm effects of OD-33 for the drum kit and the break sampler. Bouncing repeats come later than the core effects (OD-26). The proposed order of the core effects is the one in which OD-25 lists them. |
+| Arrangement | Scenes with a clip per track, several projects. Key, mode, and tuning per scene (OD-32) need the scenes, so they arrive here and not with the note effects. |
 | Insert effects | Compressor, gate, multiband EQ, and ring modulation |
 | Filters | Acid or dirty, then comb, formant, and phaser (owner's order) |
 | Synthesizer engines | FM, then wavetable (owner's order) |
+| Glide | For the synthesizer, with a configurable curve (OD-27), unless the owner puts it into M6 |
 | Master chain | EQ, compressor, and limiter in full. A safety limiter exists from M4 on. |
 | Modulation | More modulator types, and more slots if they fit |
 | Sidechain | For the compressor and the gate |
@@ -99,7 +104,8 @@ The order is a proposal, except inside the rows marked as the owner's order.
 
 1. When will an RP2040 board be available? M3 waits for it.
 2. Can the Raspberry Pi 2 replace the recovery computer for daily flashing (Section 11 of `docs/design/device-access.md`)?
-3. What does the owner want first after M6?
+3. What does the owner want next after the note effects?
+4. Does glide belong to M6 or to a later milestone?
 
 ## 9. Security Considerations
 

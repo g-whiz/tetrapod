@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    printf '%s\n' "usage: self-test-device-checks" "" \
+        "Runs each device check on images that it must reject, and exits 1 when it" \
+        "accepts one or fails for another reason. The images must be built."
+}
+
+if [[ $# -gt 0 ]]; then
+    usage
+    [[ "$1" == "-h" || "$1" == "--help" ]] && exit 0
+    exit 2
+fi
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+images="${root}/target/device"
+work="$(mktemp -d)"
+trap 'rm -rf -- "${work}"' EXIT
+
+expect_rejection() {
+    local check="$1" image="$2" reason="$3" status=0 output
+    output="$("${root}/scripts/emulator-runner" run -- "${check}" "${image}" 2>&1)" || status=$?
+    if [[ ${status} -ne 1 || "${output}" != *"rejected, "*"${reason}"* ]]; then
+        printf 'self-test-device-checks: %s on %s exited %s, expected a rejection with "%s":\n%s\n' \
+            "${check}" "${image##*/}" "${status}" "${reason}" "${output}" >&2
+        exit 1
+    fi
+}
+
+expect_rejection tone "${images}/vave-firmware-emulator.bin" "the address of the log register"
+expect_rejection tone-with-log "${images}/vave-firmware.bin" "expected the log"
+expect_rejection tone "${images}/vave-dsp-check.bin" "the address of the log register"
+expect_rejection tone-with-log "${images}/vave-dsp-check.bin" "no end within"
+expect_rejection results "${images}/vave-firmware.bin" "no end within"
+
+head -c 1000 "${images}/vave-firmware.bin" >"${work}/truncated.bin"
+expect_rejection tone "${work}/truncated.bin" "faulted"
+
+printf 'self-test-device-checks: passed\n'

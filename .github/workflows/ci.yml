@@ -101,3 +101,34 @@ jobs:
           path: target/lcov.info
           if-no-files-found: error
           retention-days: 14
+
+  device:
+    name: Check the device images in the emulator on Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - name: Install the stable Rust toolchain
+        run: rustup toolchain install stable --profile minimal --component clippy
+      - name: Install just, cargo-nextest, and cargo-deny
+        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: just,cargo-nextest,cargo-deny
+          fallback: none
+      # Only the archives are cached, because toolchain-install checks them against the pins before it unpacks them.
+      - name: Cache the archives of the device toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .toolchain/downloads
+          key: device-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/device-pins.bash') }}
+      - name: Install the device toolchain
+        run: just toolchain-install
+      - name: Run just check-device
+        run: just check-device
+      - name: Report the image sizes
+        run: |
+          {
+            printf '```text\n'
+            just device-size
+            printf '```\n'
+          } >>"${GITHUB_STEP_SUMMARY}"

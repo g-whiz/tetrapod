@@ -9,7 +9,7 @@ default:
 
 # Run every check: prose, shell, the self-tests of the checkers, spelling, TOML formatting, workflows, references to project documents, the Rust checks that no target affects, and the Rust checks on the host
 [group('checks')]
-check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test merge-branch-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-rust check-host
+check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-rust check-host
 
 # Check the prose of Markdown files and of Rust documentation comments in the given files, or in every Markdown and Rust file when none are given
 [group('checks')]
@@ -105,6 +105,18 @@ check-feature-docs *manifests:
 check-feature-docs-self-test:
     @python3 -I scripts/self-test-checker check-feature-docs
 
+# Check that every Cargo workspace but the root one holds an exact copy of the lint tables of the root one, because Cargo shares them only within a workspace
+[group('checks')]
+[no-cd]
+[no-exit-message]
+check-lint-tables:
+    @python3 -I "{{ justfile_directory() }}/scripts/check-lint-tables"
+
+# Check that the lint table checker reports exactly the expected findings on its fixtures
+[group('checks')]
+check-lint-tables-self-test:
+    @python3 -I scripts/self-test-checker check-lint-tables
+
 # Check every GitHub Actions workflow with actionlint
 [group('checks')]
 check-workflows:
@@ -178,9 +190,9 @@ fmt:
     cargo fmt --all -- "${files[@]}"
     taplo fmt
 
-# Run the Rust checks that no target affects: comments, headings, doctest attributes, feature documentation, formatting, and unused and denied dependencies
+# Run the Rust checks that no target affects: comments, headings, doctest attributes, feature documentation, lint tables, formatting, and unused and denied dependencies
 [group('checks')]
-check-rust: check-rust-comments check-doc-headings check-doctest-attributes check-feature-docs check-fmt check-unused-deps check-deny
+check-rust: check-rust-comments check-doc-headings check-doctest-attributes check-feature-docs check-lint-tables check-fmt check-unused-deps check-deny
 
 # Run the Rust checks that compile for the host: Clippy, documentation, doctests, and tests
 [group('host')]
@@ -263,3 +275,51 @@ check-host-msrv:
 [group('host')]
 coverage:
     cargo llvm-cov nextest ${CI:+--locked} --workspace --all-features --profile default --no-tests=fail --lcov --output-path target/lcov.info
+
+# Install the pinned device toolchain into .toolchain/ of the main checkout, which every worktree shares, after checking each archive against its pinned SHA-256
+[group('device')]
+toolchain-install:
+    @scripts/toolchain-install
+
+# Build one device image for the emulator into target/device: vave-firmware, vave-firmware-emulator, or vave-dsp-check
+[group('device')]
+device-build IMAGE:
+    @scripts/device-build "$@"
+
+# Run every device check in the emulator, which needs the toolchain that toolchain-install installs
+[group('device')]
+check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-dsp check-device-self-test device-size
+
+# Check that the firmware plays a sine of 1,000 Hz at -40 dBFS on both channels, that its emulator build also logs, and that its default build holds no address of the log register
+[group('device')]
+check-device-tone: (device-build "vave-firmware") (device-build "vave-firmware-emulator")
+    @scripts/emulator-runner run -- tone target/device/vave-firmware.bin
+    @scripts/emulator-runner run -- tone-with-log target/device/vave-firmware-emulator.bin
+
+# Check that the signal processing kernels give the same results in the emulator as on the host, bit for bit
+[group('device')]
+check-device-dsp: (device-build "vave-dsp-check")
+    @scripts/emulator-runner run -- results target/device/vave-dsp-check.bin
+
+# Check that the device checks reject images that they must not accept
+[group('device')]
+check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check")
+    @scripts/self-test-device-checks
+
+# Report the size of each device image
+[group('device')]
+device-size: (device-build "vave-firmware") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check")
+    @scripts/device-size
+
+# Run Clippy, rustdoc, the feature documentation check, and cargo-deny on the emulator runner, which is a workspace of its own
+[group('device')]
+check-emulator-runner:
+    CARGO_BUILD_WARNINGS=deny scripts/emulator-runner clippy --all-targets
+    CARGO_BUILD_WARNINGS=deny scripts/emulator-runner doc --no-deps
+    python3 -I scripts/check-feature-docs tools/vave-emulator-runner/Cargo.toml
+    scripts/emulator-runner deny
+
+# Run the tests of the emulator runner, which prove that its checks reject a wrong frequency, a wrong level, silence, and a corrupted result
+[group('device')]
+test-emulator-runner:
+    CARGO_BUILD_WARNINGS=deny scripts/emulator-runner nextest run --no-tests=fail

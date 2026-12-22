@@ -12,3 +12,6 @@ target
 
 # Third-party material that the repository has no right to redistribute
 references/
+
+# The device toolchain, installed by just toolchain-install
+.toolchain/

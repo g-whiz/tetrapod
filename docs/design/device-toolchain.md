@@ -1,0 +1,258 @@
+# Device Toolchain
+
+| Field | Value |
+| --- | --- |
+| Status | Draft |
+| Date | 2026-12-22 |
+| Applies to | The pinned compiler, the emulator checks, and the crates of milestone M2 |
+
+## Abstract
+
+Milestone M2 proves that a pinned community toolchain builds Rust images that boot in the emulator, play a correct tone, log, and compute the same DSP results as the host. This document specifies how the toolchain is pinned and installed, which crates the milestone adds, what the two checks accept, and how CI runs them. The milestone produces no package that can be flashed, and its checks prove nothing about the chip.
+
+## 1. Introduction
+
+The owner approved milestone M2 of `docs/design/roadmap.md` and decided on Rust with pinned versions of the community toolchain (OD-1 in Section 3 of `docs/design/architecture.md`). Everything else in this document is a proposal by the project's agents within that milestone, except where it cites an owner decision.
+
+The facts and measurements behind the design are in `docs/research/rust-toolchain.md`. Its Section 2.4 holds this project's own measurements, which come from a trial on a computer, called the trial in this document, from a CI run, and from the images of this repository.
+
+M2 builds raw images for the emulator only. It produces no `.fwsc` package, which is the format that M-Flasher installs, and none of its recipes can find, open, or flash a unit. The recovery core, the package, and the build gate come after M2 and before M4 (Section 3 of `docs/design/roadmap.md`). Until they exist, a package would serve no purpose and could be flashed by mistake.
+
+One third-party package does reach the disk. fm1-emu has the submodule `fm1-sid`, pinned by commit, and Cargo checks it out with the repository. The checkout lies in the ignored directory `.toolchain/` and contains the file `web/sidplayer.fwsc`. Its firmware is under GPL-3.0-only. No recipe builds the submodule or uses the package, and nobody flashes it.
+
+## 2. Terminology
+
+- pin: A version or git revision, with the SHA-256 of each downloaded archive.
+- pin file: `scripts/device-pins.bash`, which holds the URL and the SHA-256 of the three archives: the Rust fork, the LLVM fork, and Cargo.
+- raw image: The bytes of the application, with no package around them.
+- runner: The host tool `tools/vave-emulator-runner`, which boots a raw image in the emulator (Section 5).
+- tone image: The raw image of `vave-firmware`, which plays the test tone.
+- DSP test image: The raw image of the binary `vave-dsp-check` (Section 4).
+- marker: A fixed text in the log. One marker precedes the DSP results, and another tells the runner that they are complete.
+- kernel: A small function that computes a fixed set of results for the DSP check.
+
+Section 2 of `docs/design/architecture.md` defines portable crate and hardware crate.
+
+## 3. Toolchain
+
+### 3.1. Pins
+
+The pin file pins the three archives. The `Cargo.toml` and `Cargo.lock` of the root workspace pin `fm1`, and those of the runner pin fm1-emu:
+
+| Part | Pin | Use |
+| --- | --- | --- |
+| Rust fork | `pi32v2-1.100.1-2` | Compiler |
+| LLVM fork | `pi32v2-23.1.8-3` | Linker, C compiler, archiver, and `llvm-objcopy` |
+| Cargo | 1.100.1, the official archive | Builds the images, because the Rust fork contains no Cargo |
+| `fm1` | Git revision `d498a7d` | Board support, linked into the images |
+| fm1-emu | Git revision `c782d1e` | Emulator library for the runner |
+
+Cargo is pinned because building `core` needs unstable flags, which another release may change. The runner is an ordinary host program, so the host's stable Rust builds it.
+
+The pin file does not repeat the git revisions. The device recipes run Cargo with `--locked`, so Cargo stops when a manifest and its `Cargo.lock` disagree.
+
+The two forks are the pair that fm1-rust documents as tested. The hashes are committed to the repository. A `SHA256SUMS` file fetched beside an archive is not trusted for this, because whoever replaces the archive can replace that file too.
+
+`fm1` comes from git and not from crates.io. Version 0.2.7 on crates.io also played the tone in the trial, but it has an older audio interface and gives the application 240 KiB of RAM by default instead of 496 KiB.
+
+The two `Cargo.lock` files, of the workspace and of the runner, pin all other crates. A change to a pin is a reviewed commit of its own (DEP-5 in `docs/rust-coding-standards.md`), because new compiler output can break code that has not changed.
+
+### 3.2. Installation
+
+The recipe `toolchain-install` installs the toolchain into `.toolchain/<key>/` in the main checkout, where the key is derived from the hashes of the three archives. Git ignores the directory. A worktree finds it through the common git directory, so all worktrees share one copy, and branches with different pins do not disturb each other. The two forks take about 725 MB, and Cargo, the archives, and the fetched crates come on top.
+
+The recipe works in this order:
+
+1. Download each archive into `.toolchain/downloads/`, unless it is already there.
+2. Compare its SHA-256 with the pin file. Stop if a new download differs. Download a stored archive again if it differs.
+3. Unpack the archives into a temporary directory, and check that the compiler, the linker, and Cargo start.
+4. Rename the finished directory to its final name.
+5. Fetch the crates and git repositories of the workspace, the runner, and the standard library into `.toolchain/cargo/`.
+6. Create an empty ready file in `.toolchain/cargo/`. Its name is derived from the hashes of the three archives and from the contents of both `Cargo.lock` files.
+
+The recipe skips steps 1 to 4 when the toolchain is already installed, and steps 5 and 6 when the ready file exists. A download fails when no connection forms within 30 s or when it stays below 1 KiB/s for 30 s, and the recipe retries it at most three times.
+
+The other device recipes stop unless both the toolchain and the ready file exist. An interrupted installation therefore never looks complete, and `just toolchain-install` has to run again after either `Cargo.lock` changes. A lock lets only one installation run at a time, so running the recipe twice, or from two worktrees at once, is safe.
+
+Nothing outside `.toolchain/` changes. The recipes pass the paths of the compiler and the linker to each command. The alternative, `rustup toolchain link`, was rejected because it changes the global Rust installation.
+
+The other device recipes run Cargo offline. The one exception to working offline is `cargo-deny`, which `check-emulator-runner` runs and which fetches the advisory database.
+
+### 3.3. Compiler Settings
+
+| Setting | Value | Reason |
+| --- | --- | --- |
+| Machine verifier | Always on, through `-Cllvm-args=-verify-machineinstrs` | It finds some invalid machine code of a young backend. In the trial the image was the same with and without it. |
+| `-machine-outliner-reruns` | Never used | LLVM 23.1.8-3 has a known miscompilation with it |
+| Profile | `opt-level = "s"`, fat LTO, one codegen unit, `panic = "abort"` | Flash is limited, and these are the settings that the trial measured |
+| Warnings | Denied, including those of the linker | A linker message can hide a broken image |
+| `core` | Built from source for the target `pi32v2-none` of fm1-rust | The verifier then also checks `core` |
+
+The compiler also has a built-in target, `pi32v2-unknown-none`, with a prebuilt `core`. It built faster and passed the same tests in the trial. It was rejected for now because the project's verifier flag does not check that `core`, and fm1-rust does not use this route.
+
+The verifier itself crashes now and then while it builds `core` (Section 2.2 of `docs/research/rust-toolchain.md`). Such a crash fails the build. No recipe retries it silently, because a retry would also hide a real finding.
+
+### 3.4. Raw Image
+
+`just device-build IMAGE` links one image and extracts its raw bytes with `llvm-objcopy` into `target/device/IMAGE.bin`. The image is `vave-firmware`, `vave-firmware-emulator`, or `vave-dsp-check`.
+
+Builds in one worktree take a lock and run one at a time. The first two images come from the same binary name, so a second build could otherwise replace the binary before the first one has copied it.
+
+The image tool `fm1-cli` of fm1-rust was rejected, because its command `fm1 package --app-only` also writes a `.fwsc` package. The bytes from `llvm-objcopy` equalled those from `fm1-cli` for both images of the trial.
+
+## 4. Crates
+
+| Crate | Kind | Content |
+| --- | --- | --- |
+| `vave-dsp` | Portable | The project's DSP code: the parameter ramp, and the function `sine`, which M2 adds. The tone uses `sine`, and the kernels run both. |
+| `vave-kernels` | Portable | The kernels of Section 7, and what an image and the runner must agree on about the log: `LOG_REGISTER`, `TONE_LINE`, `RESULTS_START`, and `RESULTS_END` |
+| `vave-firmware` | Hardware | The firmware binary, which plays the tone in M2, and the second binary `vave-dsp-check`, which runs the kernels as target code and emits the results |
+| `tools/vave-emulator-runner` | Host tool | Section 5. It has its own workspace, which keeps the emulator's dependencies out of the firmware's lockfile. |
+
+`vave-hal` and `vave-recovery` are not created in M2. `vave-firmware` is the only firmware crate that accesses hardware, so an interface crate would have one user. It depends on `fm1` directly until `vave-hal` exists.
+
+`vave-dsp-check` is in the package `vave-firmware` because both binaries write to the emulator's log through the same module. That module holds the only unsafe code of the project, a volatile write to a register, and a second package would need a copy of it or a crate for it. The binary requires the feature `emulator-log`, so a default build leaves it out. The same feature brings in `vave-kernels`, on which the default build of `vave-firmware` does not depend.
+
+The kernels are in a crate of their own so that both sides compile the same source. Two copies could differ, and the check would then compare two programs.
+
+The root `deny.toml` allows the git source of `fm1`, and allows MIT, Apache-2.0, and MPL-2.0 only for the crates that need them. The owner allows these licences for reuse (OD-3). Path dependencies between the project's crates name a version, because `deny.toml` bans wildcards.
+
+The runner cannot inherit from the root workspace, so it has its own `deny.toml` and a copy of the lint tables in its `Cargo.toml`. `check-lint-tables`, which is part of `just check`, reports every lint that differs between the two workspaces. Nothing compares the settings that the two `deny.toml` files share.
+
+## 5. Emulator Runner
+
+The runner uses `fm1-soc`, the library of fm1-emu, with its just-in-time (JIT) compiler. It boots a raw image and captures the audio and the log.
+
+| Event | Result |
+| --- | --- |
+| The tone image has played the 44,886 frames that the check needs, about 1.02 s | The runner stops, and the check judges the capture |
+| The DSP test image writes the end marker | The runner stops, and the check judges the capture |
+| 10 s of emulated time pass first | Failure |
+| The emulated CPU faults | Failure |
+
+The tone image writes no marker, because it plays for as long as it runs.
+
+Two alternatives were rejected:
+
+- The released `fm1-emu` program needs 15 to 18 s for each emulated second, prints only the first 20 log lines, and refuses a package without a boot area.
+- The simulator of pi32v2-isa needs 72 s for the DSP results that the library computes in 0.04 s. It remains useful as an occasional second opinion.
+
+The log goes through the debug-message register at `0x1EEE244`, which the emulator turns into text [EMU-SOC]. On the chip this register reports the cause of a fault [BSP-IRQ]. The code that writes it is therefore compiled only with the Cargo feature `emulator-log`, which is off by default. The images `vave-firmware-emulator` and `vave-dsp-check` turn it on, and `vave-firmware` does not. Logging over USB MIDI also worked in the trial and is the route for a real unit, but it needs an emulated USB connection.
+
+## 6. Tone Check
+
+The tone image starts silent and then plays a 1,000 Hz sine with a peak of -40 dBFS on both channels. The check compares the log first. It then expects exactly 768 silent frames, about 17 ms. It fits a sine to all of the next 44,118 frames, about 1 s, by least squares and tests each channel. One LSB is one step of a 16-bit sample:
+
+| Quantity | Expected | Limit |
+| --- | --- | --- |
+| Frequency | 1,000 Hz | Within 0.01 Hz |
+| Peak level | -40 dBFS | Within 0.01 dB |
+| Residual | 0 | At most 0.5 LSB RMS |
+| Offset | 0 | Within 1.0 LSB |
+
+The first three limits are those that the trial used. The offset limit is twice the -0.5 LSB that the trial measured. The trial measured a residual of 0.29 LSB, which is about the rounding error of 16-bit samples (calculated), so a limit of 0.5 LSB leaves little room for distortion.
+
+The silent frames are the muted start that HW-8 in `docs/rust-coding-standards.md` requires. They are three blocks of 256 frames, in this order:
+
+1. The two DMA buffers of `fm1`. At the pinned revision, `fm1` fills both with zeros and drives the data line of the converter low before it starts the output. It raises the line only once the output sends silence [BSP-AUDIO].
+2. The first block that `vave-firmware` hands over, which is silent too.
+
+A sound during these frames fails the check, and so does a tone that starts a block late.
+
+The check assumes a sample rate of 44,117.647 Hz, which is 24 MHz / 544. The emulator's WAV files state 44,100 Hz. Read at that rate, a correct tone appears as 999.6 Hz and fails.
+
+`check-device-tone` checks two images. `vave-firmware-emulator` must also log the expected line. `vave-firmware` must log nothing, and its bytes must not contain the address of the log register.
+
+The tests of the runner feed the check a wrong frequency, a wrong level, silence, an offset, a gap, a square wave, a sound before the tone, a late tone, and a recording that is too short. They pass only if the check rejects each one. `check-device-self-test` also runs the checks on images that they must reject, such as a truncated one.
+
+## 7. DSP Comparison
+
+The host and the target run the same kernels with the same inputs, and every result must match bit for bit. The check allows no tolerance, because a small tolerance would also accept a small code generation error. The trial showed that none is needed.
+
+| Kernel | Covers |
+| --- | --- |
+| Ramp of `vave-dsp` | Existing project code, with a ramp of 65,535 steps |
+| Biquad filter, 3 settings | Feedback in `f32` |
+| `sine` of `vave-dsp` | Phase arithmetic and an `f32` polynomial |
+| Saturating integer arithmetic | 16-bit and 32-bit edge cases |
+| 64-bit integer arithmetic | Multiply, divide, shift, and multiply-accumulate among 16-bit and 32-bit loads |
+| `f32` on raw bit patterns | Arithmetic, conversions, and software `f64` |
+| Decay through subnormals | Results near zero |
+| NaN results, and minimum and maximum of zeros | Special values |
+
+There are two exceptions to the raw comparison:
+
+- The kernels emit every NaN as the fixed pattern `0x7FC00000` on both sides, because the target returns `0x7F800001` where the host returns other patterns. A NaN on one side only is still a difference.
+- The NaN kernel drops the sign of the minimum and the maximum of a positive and a negative zero, because Rust leaves that sign unspecified.
+
+A test of the runner flips one bit in a result of each kernel in turn and passes only if the comparison rejects each one.
+
+## 8. Recipes and CI
+
+`just check` stays limited to the host, so it needs no device toolchain. `just check-device` runs Clippy, rustdoc, `check-feature-docs`, `cargo-deny`, and the tests on the runner, builds the three images, runs both checks with their self-tests, and reports the image sizes. `AGENTS.md` says when it is required.
+
+The CI job `device` does the following:
+
+1. Restore the downloaded archives from a cache whose key is derived from the pin file.
+2. Run `just toolchain-install`, which checks each archive against its committed hash before it unpacks it.
+3. Run `just check-device`.
+4. Write the size of each image to the job summary, because code size is a constraint (Section 7.2 of `docs/design/architecture.md`).
+
+The cache holds only the archives. A cached copy of the unpacked toolchain would be used without a check against the hashes.
+
+The other jobs do not depend on the device toolchain, so a fault in a community release cannot block them. The compiler needs glibc 2.39 or later, and Ubuntu 24.04 has exactly 2.39. Section 2.4 of `docs/research/rust-toolchain.md` reports a run of the job on GitHub Actions.
+
+## 9. What the Checks Cannot Show
+
+- Arithmetic on the chip. The emulator computes `f32` with the floating-point unit of the host. A match shows that the compiler generated correct code, and does not show that the chip computes the same result.
+- The 64-bit multiply fault (Section 9 of `docs/research/hardware.md`). The compiler emits the instruction pattern, also at the `opt-level = "s"` of the images (Section 2.4 of `docs/research/rust-toolchain.md`), and no emulator reproduces the fault. `vave-firmware` contains no 64-bit multiply. Device code avoids 64-bit multiplies in audio paths until M4 has measured them. Audio code that needs one can put it in a function of its own that is never inlined. felucca-bsp reports that this form ran for 8 minutes at 360 MHz without a fault. The decoder that it tested then took 7.8 ms per frame instead of 5.1 ms, which is about 53% more time (calculated). The source calls this about 50% of the speed [BSP-CPU].
+- A muted start on the unit. The evidence for it is the source of `fm1` and the recording from the emulator (Section 6).
+- Speed. M2 measures none.
+- The clock. SAFE-13 of `docs/design/device-access.md` requires 320 MHz in firmware that is flashed. No call in fm1-rust that sets the CPU clock was found, so the M2 images leave the clock alone. The code that sets it comes with the recovery core, before the first flash.
+- Parts that no M2 image uses: CPU1, atomics between the cores, flash storage, the watchdog, the screen, and the controls.
+
+A build that passes `check-device` therefore meets none of the conditions for flashing in Section 5 of `docs/design/device-access.md`.
+
+## 10. Open Questions
+
+1. How often does the open verifier crash occur in CI? It occurred neither in the CI run nor in the trial that Section 2.4 of `docs/research/rust-toolchain.md` reports.
+
+## 11. Security Considerations
+
+The device toolchain runs third-party code on development computers and in CI. The threats are a malicious or replaced release, and a compiler that produces wrong code. A compromised host or GitHub account is out of scope.
+
+- The compiler, the LLVM fork, fm1-rust, and the emulator are young projects with few maintainers. Nobody here has audited them.
+- A committed hash proves only that a download is unchanged since it was pinned. It does not prove that the release was honest or correct at that time.
+- The hashes are checked when an archive is unpacked. Nothing checks the unpacked toolchain in `.toolchain/` again after that.
+- Build scripts and procedural macros run with the rights of the user. This project has read the build scripts of `fm1`, `fm1-audio`, `fm1-assets`, `wl82-hal`, `wl82-pac`, `rticx-pi32v2`, `fm1-core`, and `fm1-emu`, and the shell scripts of fm1-rust. Apart from one CI script of fm1-rust that downloads felucca-bsp, which this project does not run, they run only the pinned compiler tools, Cargo, and git. The build scripts of third-party crates and of `compiler_builtins` were not read.
+- The build has no sandbox. A malicious build script can read what the user can read.
+- The checkout of `fm1-sid` contains a third-party `.fwsc` package (Section 1). No tool stops M-Flasher from installing it. Section 6.1 of `docs/design/device-access.md` requires the owner's approval for any third-party package.
+- `vave-firmware` links the unsafe code of `fm1` and has one unsafe block of its own, the write to the log register. `vave-kernels` is portable and holds none (OD-22).
+- The images and the runner read no untrusted input. The runner boots only images that this repository builds.
+
+The remaining risk is a malicious pinned release or an unread build script. This design proposes to accept it, because upstream Rust does not support the chip. Reviewing each change of a pin limits when new code enters.
+
+## 12. Operational Considerations
+
+The only Cargo feature is `emulator-log` of `vave-firmware`, which is off by default. The images build for `pi32v2-none`. `vave-kernels` also builds for the host, and so does `vave-firmware`, but only so that the host checks can compile it. The toolchain needs x86-64 Linux with glibc 2.39 or later, and a C linker for build scripts. The runner needs the host's stable Rust, and its checks need `cargo-nextest` and `cargo-deny`.
+
+| Failure | Recovery |
+| --- | --- |
+| The toolchain is missing, or the pin file or either `Cargo.lock` has changed | Run `just toolchain-install` |
+| A download stalls or fails | Run `just toolchain-install` again. It keeps the archives that are complete. |
+| A manifest and its `Cargo.lock` disagree | Update the `Cargo.lock`, and run `just toolchain-install` |
+| A checksum differs | Stop. Find out why the file changed before anyone edits the pin. |
+| The verifier crashes | Report the failed build and compare it with the known upstream issue. A person or agent may start the build again and says so. |
+| The runner reports a timeout or a CPU fault | Read the captured log. The build has failed. |
+| The DSP comparison differs | Treat it as a compiler fault or a target-dependent kernel until the cause is known. Do not add a tolerance. |
+
+## 13. References
+
+All pages were read on 2026-12-22.
+
+- [BSP-AUDIO] fm1-rust, `fm1/src/audio.rs`, at d498a7d, <https://github.com/fm1-rust/fm1-rust>.
+- [BSP-CPU] felucca-bsp, `docs/CPU.md`, main, <https://github.com/hugelton/felucca-bsp>.
+- [BSP-IRQ] felucca-bsp, `chip/fm1_irq.h`, main, <https://github.com/hugelton/felucca-bsp>.
+- [EMU-SOC] fm1-emu, `crates/fm1-soc/src/lib.rs`, at c782d1e, <https://github.com/joakimeriksson/fm1-emu>.
+
+`docs/research/rust-toolchain.md` lists the sources on the compiler, fm1-rust, and the emulator.

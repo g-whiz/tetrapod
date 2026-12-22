@@ -1,0 +1,70 @@
+#!/usr/bin/env -S python3 -I
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+USAGE = """usage: check-lint-tables
+
+Checks that each Cargo workspace of the git repository that contains the
+current directory uses the lint tables of the root workspace. Reads
+[workspace.lints] of the root Cargo.toml, and [lints] of every other
+Cargo.toml that has a [workspace] table, tracked or not ignored. Cargo
+shares lint tables only within a workspace, so the others hold a copy.
+Reports each lint that is missing, surplus, or set differently in a copy,
+as one path: message line. Exits 1 if there are findings, and 2 if a
+manifest cannot be read or the root one has no lint tables."""
+
+
+def flatten(tables):
+    return {f"{tool}.{name}": value for tool, lints in tables.items() for name, value in lints.items()}
+
+
+def read(path):
+    with open(path, "rb") as file:
+        return tomllib.load(file)
+
+
+def git(*arguments):
+    return subprocess.run(["git", *arguments], capture_output=True, check=True, text=True).stdout
+
+
+def main(argv):
+    if argv:
+        print(USAGE)
+        return 0 if argv[0] in ("-h", "--help") else 2
+    findings = []
+    try:
+        root = Path(git("rev-parse", "--show-toplevel").rstrip("\n"))
+        expected = flatten(read(root / "Cargo.toml").get("workspace", {}).get("lints", {}))
+        if not expected:
+            print("check-lint-tables: Cargo.toml has no [workspace.lints]", file=sys.stderr)
+            return 2
+        listing = git("-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*/Cargo.toml")
+        for name in sorted(set(filter(None, listing.split("\0")))):
+            if not (root / name).is_file():
+                continue
+            manifest = read(root / name)
+            if "workspace" not in manifest:
+                continue
+            found = flatten(manifest.get("lints", {}))
+            for lint in sorted(expected.keys() | found.keys()):
+                if lint not in found:
+                    findings.append(f"{name}: {lint} is missing")
+                elif lint not in expected:
+                    findings.append(f"{name}: {lint} is not in the root Cargo.toml")
+                elif found[lint] != expected[lint]:
+                    findings.append(f"{name}: {lint} differs from the root Cargo.toml")
+    except subprocess.CalledProcessError as error:
+        print(f"check-lint-tables: git failed: {error.stderr.strip()}", file=sys.stderr)
+        return 2
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        print(f"check-lint-tables: cannot read a manifest: {error}", file=sys.stderr)
+        return 2
+    for finding in findings:
+        print(finding)
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

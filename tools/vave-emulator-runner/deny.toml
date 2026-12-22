@@ -1,0 +1,35 @@
+[graph]
+all-features = true
+
+[advisories]
+unused-ignored-advisory = "deny"
+
+[licenses]
+allow = ["GPL-3.0-or-later"]
+exceptions = [
+    { crate = "fm1-core", allow = [
+        "MIT",
+    ] },
+    { crate = "fm1-isa", allow = [
+        "MIT",
+    ] },
+    { crate = "fm1-soc", allow = [
+        "MIT",
+    ] },
+]
+confidence-threshold = 0.8
+include-dev = true
+unused-allowed-license = "deny"
+
+[bans]
+multiple-versions = "deny"
+multiple-versions-include-dev = true
+wildcards = "deny"
+allow-wildcard-paths = false
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+required-git-spec = "rev"
+allow-git = ["https://github.com/joakimeriksson/fm1-emu"]

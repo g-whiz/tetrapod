@@ -3,5 +3,68 @@
 version = 4
 
 [[package]]
+name = "embedded-hal"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "361a90feb7004eca4019fb28352a9465666b24f840f5c3cddf0ff13920590b89"
+
+[[package]]
+name = "embedded-hal-nb"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fba4268c14288c828995299e59b12babdbe170f6c6d73731af1b4648142e8605"
+dependencies = [
+ "embedded-hal",
+ "nb",
+]
+
+[[package]]
+name = "fm1"
+version = "0.3.0-pre"
+source = "git+https://github.com/fm1-rust/fm1-rust?rev=d498a7dd2944b346ac76291cbf7ca35b8c6ce7a4#d498a7dd2944b346ac76291cbf7ca35b8c6ce7a4"
+dependencies = [
+ "embedded-hal",
+ "embedded-hal-nb",
+ "wl82-hal",
+ "wl82-pac",
+]
+
+[[package]]
+name = "nb"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d5439c4ad607c3c23abf66de8c8bf57ba8adcd1f129e699851a6e43935d339d"
+
+[[package]]
 name = "vave-dsp"
 version = "0.1.0"
+
+[[package]]
+name = "vave-firmware"
+version = "0.1.0"
+dependencies = [
+ "fm1",
+ "vave-dsp",
+ "vave-kernels",
+]
+
+[[package]]
+name = "vave-kernels"
+version = "0.1.0"
+dependencies = [
+ "vave-dsp",
+]
+
+[[package]]
+name = "wl82-hal"
+version = "0.3.1"
+source = "git+https://github.com/fm1-rust/fm1-rust?rev=d498a7dd2944b346ac76291cbf7ca35b8c6ce7a4#d498a7dd2944b346ac76291cbf7ca35b8c6ce7a4"
+dependencies = [
+ "embedded-hal",
+ "wl82-pac",
+]
+
+[[package]]
+name = "wl82-pac"
+version = "0.3.0"
+source = "git+https://github.com/fm1-rust/fm1-rust?rev=d498a7dd2944b346ac76291cbf7ca35b8c6ce7a4#d498a7dd2944b346ac76291cbf7ca35b8c6ce7a4"

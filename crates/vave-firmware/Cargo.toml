@@ -1,0 +1,30 @@
+[package]
+name = "vave-firmware"
+description = "The firmware image of vave-breaker for the M-VAVE FM-1."
+publish = false
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+emulator-log = ["dep:vave-kernels"]
+
+[[bin]]
+name = "vave-firmware"
+path = "src/main.rs"
+
+[[bin]]
+name = "vave-dsp-check"
+path = "src/dsp_check.rs"
+required-features = ["emulator-log"]
+
+[dependencies]
+fm1.workspace = true
+vave-dsp.workspace = true
+vave-kernels = { workspace = true, optional = true }
+
+[lints]
+workspace = true

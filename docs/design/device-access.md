@@ -333,6 +333,8 @@ The origin "Owner" marks a condition of Section 5.1. The others are proposals.
 | One unit is in download mode | Proposal | Count the devices | - |
 | The package is the one that passed | Proposal | Compare its SHA-256 with the result of this run | - |
 
+The emulator refuses an app-only package, because it has no boot area (Section 4 of `docs/research/rust-toolchain.md`). Where a check runs the package, the gate MUST therefore run a full image that contains the application of the exact package under test, or the application unpacked from that package (proposal). An application from a separate build does not count, because the package would then be untested. SAFE-17 still applies to the package itself: the recipe compares its SHA-256, and an agent flashes only that package.
+
 One quiet recording does not prove that other notes and settings are quiet. The gate relies on the silent output for that, and not on the measured level.
 
 ### 8.2. Attestation
@@ -379,6 +381,7 @@ One small recovery core holds everything that brings the unit back to download m
 - USB recovery command: the USB interrupt passes the received bytes to the core. The core recognizes the `7D` message and enters download mode. A stopped main loop does not block it.
 - Keep-alive timer: when its parameter is on, the core enters download mode after 5 minutes with no keep-alive message from the host. This covers a build whose USB fails while audio and main loop go on.
 - Button: the core reads REC early in the start and enters download mode when it is held.
+- Clock: the core also sets the CPU clock (Section 9.3).
 
 Two parameters lie outside the core, at an address that the core reads, so they do not change the core hash. The gate checks them separately:
 
@@ -416,7 +419,7 @@ The list also refuses the erase that the `7F` message causes, so the firmware le
 
 ### 9.3. Clock
 
-The firmware sets the CPU clock to 320 MHz at start-up, whatever the bootloader has set. No code that sets the clock was found in fm1-rust.
+The firmware sets the CPU clock to 320 MHz at start-up, whatever the bootloader has set (SAFE-13). The code that does this is part of the recovery core, because no call that sets the clock was found in fm1-rust and this project has to write it. A change to it therefore changes the core hash and needs a new bootstrap session.
 
 ### 9.4. Analogue Output of Test Builds
 

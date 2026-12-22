@@ -8,7 +8,7 @@
 
 ## Abstract
 
-The firmware is a groovebox of four tracks with break sampling, hybrid drums, and synthesis, in which every parameter of a track can be modulated and automated. Portable Rust crates hold the audio, sequencing, modulation, and project code and run on a computer as well as on the device. A thin hardware layer connects them to the FM-1. This document records the owner's decisions and proposes a structure and budgets that the benchmark confirms or changes.
+The firmware is a groovebox of four tracks with break sampling, hybrid drums, and synthesis, in which every parameter of a track can be modulated and automated. Note effects, such as an arpeggiator, change the notes that reach an instrument, mainly the synthesizer. Portable Rust crates hold the audio, sequencing, modulation, and project code and run on a computer as well as on the device. A thin hardware layer connects them to the FM-1. This document records the owner's decisions and proposes a structure and budgets that the benchmark confirms or changes.
 
 ## 1. Introduction
 
@@ -20,11 +20,20 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 
 - block: 128 stereo frames, the unit of work of the audio path. It lasts 2.9 ms.
 - control tick: The interval at which modulation and automation are evaluated.
-- track: One instrument with its clips, modulator slots, insert effects, and mixer channel.
+- track: One instrument with its clips, note effects, modulator slots, insert effects, and mixer channel.
 - clip: A sequence of steps for one track.
-- scene: A selection of one clip per track.
+- scene: A selection of one clip per track, which can also set the key, the mode, and the tuning.
 - insert: An effect in one of the three slots of a track.
 - send: An effect that all tracks share, fed by a level per track.
+- note effect: A function that changes, adds, or removes notes before they reach the instrument, such as an arpeggiator. It processes no audio.
+- scale degree: The position of a note in a scale, counted from the first note of the scale.
+- tuning: A table that maps notes or scale degrees to pitches.
+- maqam: A melodic mode of Arabic music. The plural is maqamat.
+- note repeats: A note effect that plays a note several times, as a ratchet, a burst, or a Euclidean pattern.
+- bouncing repeats: A note effect that repeats a note with the timing of a bouncing ball.
+- strum: A note effect that starts the notes of a chord one after another.
+- latch: A note effect that holds notes after their keys are released.
+- glide: A continuous change of pitch from one note to the next, made by the synthesizer.
 - modulator: A source of change over time, such as a low-frequency oscillator (LFO) or an envelope.
 - automation: Parameter values that a clip stores per step.
 - render: To compute the samples of a block.
@@ -61,25 +70,38 @@ The owner made these decisions on 2026-12-22.
 | OD-22 | Unsafe code | Allowed in hardware crates, with short comments that explain why. Not allowed in portable crates. |
 | OD-23 | Processor cores | Effective use of both CPU cores is a goal |
 | OD-24 | FFT acceleration | Effective use of the FFT acceleration is a goal |
+| OD-25 | Note effects | Instruments, mainly the synthesizer, support note effects on their input: arpeggiator, chords, key and mode selection, custom tunings, note repeats (ratchets, bursts, and Euclidean patterns), strum, randomize/humanize (chance, and variation of timing, velocity, pitch, or timbre per note), and latch |
+| OD-26 | Later note effects | Bouncing repeats. Harmonizing to another track, note echo, and bend were not chosen. |
+| OD-27 | Glide | The synthesizer supports glide, with a configurable glide curve |
+| OD-28 | Recording | The sequencer records notes as played, before the note effects |
+| OD-29 | Key and mode | Set for the project, and a track can override them. Drums and breaks ignore them, so all notes can be played there. |
+| OD-30 | Tunings | A built-in set. The pitch of each note can be edited on the device and saved with the project. Loading tuning files was not chosen. |
+| OD-31 | First maqamat | The ones with quarter tones: Rast, Bayati, Sikah, and Saba |
+| OD-32 | Changes within a song | Key, mode, and tuning can change per scene |
+| OD-33 | Note effects for drums and breaks | The drum kit and the break sampler support the rhythm effects only: note repeats, randomize/humanize, latch, and bouncing repeats |
 
-The methods for the last two goals are proposals: PROP-4 for the cores, and PROP-11 for the FFT acceleration.
+The methods for the goals OD-23 and OD-24 are proposals: PROP-4 for the cores, and PROP-11 for the FFT acceleration. The design for OD-25 to OD-33 is also a proposal, in PROP-12 to PROP-16 and Sections 6.5 to 6.7.
 
 ## 4. Crates
 
-Project Status of `AGENTS.md` says which crates exist. Every name except `vave-dsp` is a proposal.
+Project Status of `AGENTS.md` says which crates exist. The names of crates that do not exist yet are proposals.
 
 | Crate | Kind | Content |
 | --- | --- | --- |
 | `vave-dsp` | Portable | Oscillators, filters, envelopes, delay lines, codecs, and ramps |
 | `vave-mod` | Portable | Parameters, modulators, and automation curves |
 | `vave-engine` | Portable | Instruments, effects, voices, tracks, mixer, and master chain |
-| `vave-seq` | Portable | Clock, steps, clips, and scenes |
+| `vave-seq` | Portable | Clock, steps, clips, scenes, note effects, and tunings |
 | `vave-project` | Portable | The project format, its versions, and its validation |
 | `vave-hal` | Hardware | The interface to fm1-rust, the core mailbox, flash ranges, and the FFT unit |
 | `vave-recovery` | Hardware | The recovery core of Section 9.1 of `docs/design/device-access.md` |
-| `vave-firmware` | Hardware | The binary: start-up, scheduling, screen, controls, and USB |
+| `vave-firmware` | Hardware | The binary: start-up, scheduling, screen, controls, and USB. Its package also holds the test binary `vave-dsp-check`, which runs the test kernels as target code. |
+| `vave-kernels` | Portable | Test kernels that the host and the target both run, and the log contract between the images and the runner |
+| `tools/vave-emulator-runner` | Host tool, in its own workspace | Boots an image in the emulator and checks its audio and log |
 
-Dependencies point downwards only. `vave-dsp` and `vave-recovery` depend on no other crate of the project, `vave-engine` and `vave-seq` use `vave-mod`, and only `vave-firmware` depends on `vave-hal` and `vave-recovery`.
+Section 4 of `docs/design/device-toolchain.md` specifies `vave-dsp-check`, `vave-kernels`, and the runner.
+
+Dependencies point downwards only. `vave-dsp` and `vave-recovery` depend on no other crate of the project, `vave-engine` and `vave-seq` use `vave-mod`, and only `vave-firmware` depends on `vave-hal` and `vave-recovery`. `vave-kernels` and `vave-firmware` use `vave-dsp`. The runner uses `vave-kernels`, and `vave-firmware` uses it only with its feature `emulator-log`. Until `vave-hal` exists, `vave-firmware` depends on `fm1`, the board support crate of fm1-rust, directly.
 
 Portable crates use `no_std` and allocate nothing. They take buffers and tables from their caller, so the same code runs in a host test, in the emulator, and on the unit.
 
@@ -90,7 +112,7 @@ Portable crates use `no_std` and allocate nothing. They take buffers and tables 
 | PROP-1 | Block | 128 frames, as in most FM-1 firmware | Benchmark |
 | PROP-2 | Control tick | 32 frames, which is 0.73 ms, with ramps between ticks | Benchmark and listening |
 | PROP-3 | Clock | 320 MHz at first, set by the firmware at start-up because the V15 bootloader hands over 360 MHz | Stability test of this unit |
-| PROP-4 | Cores | CPU0 runs interrupts, USB, screen, controls, and sequencing. CPU1 renders. CPU0 takes over part of the rendering if CPU1 is too full. | Benchmark |
+| PROP-4 | Cores | CPU0 runs interrupts, USB, screen, controls, sequencing, and note effects. CPU1 renders. CPU0 takes over part of the rendering if CPU1 is too full. | Benchmark |
 | PROP-5 | Budget | The slowest block of the heaviest supported project uses at most 80% of a block, which is 2,320 us, on each core | Owner |
 | PROP-6 | Fallback | If CPU1 fails its checks, CPU0 renders with fewer voices | Benchmark |
 | PROP-7 | Sample arithmetic | `f32` inside the engine, converted to Q23 at the output. WaveGraph's effects work in Q23, so reusing them needs conversions or a change to this proposal. | Benchmark |
@@ -98,12 +120,17 @@ Portable crates use `no_std` and allocate nothing. They take buffers and tables 
 | PROP-9 | Break sample rate | 22.05 kHz by default, 44.1 kHz per sample | Listening test |
 | PROP-10 | Interpolation | Hold, linear, and smooth, chosen per automated parameter in a clip | Owner |
 | PROP-11 | FFT unit | Spectrum display first, then a test for time-stretch | Benchmark |
+| PROP-12 | Note effects | A chain per track in a fixed order, between the note sources and the instrument (Section 6.5) | Owner |
+| PROP-13 | Pitch | A scale degree or a note, plus a fine offset, from the first version of the project format and the engine interface (Section 6.6) | Design document of `vave-project`, before M6 |
+| PROP-14 | Tuning | An offset per degree, so that intervals can be unequal (Section 6.6) | Owner |
+| PROP-15 | Precedence of key, mode, and tuning | The setting of a scene replaces that of the project, and a track override wins over both | Owner |
+| PROP-16 | Tuning change during a note | A sounding note keeps its pitch, and the next note uses the new tuning | Owner |
 
 ## 6. Audio Path
 
 ### 6.1. Flow of a Block
 
-1. CPU0 advances the sequencer by one block and collects the note, automation, and control events with their frame offsets.
+1. CPU0 advances the sequencer by one block and passes the notes from the sequencer, the keys, and MIDI through the note effects of their track. It collects the resulting note events and the automation and control events with their frame offsets.
 2. CPU0 writes a job with the events, a job number, and a check word into the mailbox, and signals CPU1.
 3. CPU1 checks the job. It runs only a job whose check word matches and whose number is the next one.
 4. For each track, CPU1 evaluates modulation at each control tick, renders the voices, and runs the three inserts and the channel level and pan.
@@ -127,6 +154,53 @@ Reverb and delay exist only as sends, because four copies do not fit in RAM. An 
 ### 6.4. USB Audio
 
 The first version sends the stereo master, which fm1-rust supports. Ten channels need a new driver and fit in a full-speed packet (Section 6 of `docs/research/feasibility.md`). Six stereo tracks with a master do not fit, so a build with 6 tracks sends mono tracks or fewer of them.
+
+### 6.5. Note Effects
+
+This section is a proposal, except where it cites an owner decision. Each track has a chain of note effects between its note sources and its instrument. The note sources are the sequencer, the keys, and MIDI.
+
+The chain is portable code in `vave-seq`. It allocates nothing and runs on the sequencer's clock, so an arpeggio stays in time with the steps. The user can switch off each effect, and the order is fixed:
+
+1. Latch
+2. Chords
+3. Arpeggiator
+4. Strum
+5. Note repeats and bouncing repeats
+6. Randomize/humanize
+7. Key and mode
+8. Tuning
+
+Randomize/humanize comes before key and mode, and the tuning comes last, so a randomized pitch still lands in the key and gets the pitch that the tuning gives it. Chords come earlier but read the key and mode to choose their notes.
+
+The sequencer records before the first effect (OD-28), so recorded notes pass through the chain on playback, and a changed effect also changes how they sound.
+
+The chain of a drum kit or break sampler track holds only latch, note repeats, bouncing repeats, and randomize/humanize (OD-33). It has no key, mode, or tuning, so a randomized pitch there follows none.
+
+Randomize/humanize varies velocity through the per-note level, and timbre through the per-note parameter that depends on the engine (OD-16). It can only delay a live note, because the note has no earlier time at which it could play. A note from the sequencer can also play early if the sequencer reads ahead.
+
+Chords, and repeats or arpeggio notes that overlap, need more voices. These voices count against the voice budget of the track, which is open for the synthesizer (question 4 in Section 10).
+
+The parameters of the note effects are parameters of the track, so a modulator slot can drive them (OD-14) and a clip can automate them. CPU1 evaluates modulation (Section 6.1) and CPU0 runs the note effects, so how the modulated values reach CPU0 is open.
+
+### 6.6. Pitch and Tuning
+
+This section is a proposal, except where it cites an owner decision. The project format and the engine interface store and pass pitch as a scale degree or a note, plus a fine offset. Neither holds pitch as a whole semitone alone.
+
+This applies from their first version, although the note effects come later (Section 6 of `docs/design/roadmap.md`). Otherwise tunings would need a change of the project format.
+
+A tuning holds an offset for each degree, so it can express quarter tones and other unequal intervals. It is the last step of the chain, so the other note effects work on notes or degrees.
+
+The built-in tunings are tables in `vave-seq`. A tuning that the user edits is stored in the project (OD-30), so the first project format reserves a place for it, or a later format version adds one.
+
+PROP-15 proposes which key, mode, and tuning a track uses. The owner gave tracks an override for key and mode (OD-29), and whether a track can also override the tuning is open. PROP-16 covers a scene that changes the tuning while a note sounds.
+
+This document gives no intonation data for any maqam, because no source has been read. Such data needs a cited source before it enters the firmware. The source must name the region that it describes, because intonation is expected to vary by region.
+
+### 6.7. Glide
+
+Glide belongs to the synthesizer and is not a note effect (OD-27). The proposal places it in `vave-engine`, where a voice moves from the tuned pitch of the previous note to that of the new one.
+
+The glide time and the glide curve are parameters of the track, so they can be modulated and automated (Section 6.2). Whether glide belongs to M6 is open (Section 8 of `docs/design/roadmap.md`).
 
 ## 7. Memory
 
@@ -154,7 +228,7 @@ The design uses the lower figure of 464 KiB. This split is a proposal for the be
 | Projects | 96 |
 | Total, `0x04000..0xDC000` | 864 |
 
-Only the sample figure comes from the owner. Two C firmwares have images of 492 and 563 KiB (Section 5.1 of `docs/research/feasibility.md`), so code size is a constraint and CI should report the size of each build.
+Only the sample figure comes from the owner. Two C firmwares have images of 492 and 563 KiB (Section 5.1 of `docs/research/feasibility.md`), so code size is a constraint and CI reports the size of each device image.
 
 The projects take the top of the area, `0xC4000..0xDC000` (proposal). It is the only range that the running firmware may write (Section 9.2 of `docs/design/device-access.md`).
 
@@ -176,11 +250,11 @@ Jobs from two cores run one at a time, so one core owns the FFT unit.
 | Level | Shows | Does not show |
 | --- | --- | --- |
 | Host tests | Correct DSP, sequencing, and project handling | Target code generation, speed |
-| Instruction set simulator | The same results from target code as on the host | The rest of the device |
+| Emulator library, through the runner | The same results from target code as on the host | The chip's own `f32` arithmetic, speed |
 | Emulator | The package boots, draws, answers USB MIDI, and produces audio | Device speed, exact FFT results, some resets |
 | The unit | Speed, stability, and sound | - |
 
-A test that compares host and target output guards against wrong code from the young compiler (Section 2.2 of `docs/research/rust-toolchain.md`).
+A test that compares host and target output guards against wrong code from the young compiler (Section 2.2 of `docs/research/rust-toolchain.md`). The instruction set simulator of pi32v2-isa is an occasional second opinion on that comparison, because it is much slower (Section 5 of `docs/design/device-toolchain.md`).
 
 ## 10. Open Questions
 
@@ -193,12 +267,16 @@ A test that compares host and target output guards against wrong code from the y
 7. How large are clips and scenes, and how many projects are stored?
 8. Which parts of WaveGraph become dependencies?
 9. How does the interface reach every feature with 27 keys, 14 buttons, and 7 encoders?
+10. Which sources give the intonation of Rast, Bayati, Sikah, and Saba, and for which region?
+11. How do modulated values reach the note effects, which run on CPU0 while CPU1 evaluates modulation?
+12. Can a track override the tuning, as it can override key and mode? (Owner)
+13. Which glide curves does the synthesizer offer? (Owner)
 
 ## 11. Security Considerations
 
 The firmware has no network function. It leaves the radio off (proposal), so an attacker needs a USB or MIDI connection or a crafted project file.
 
-- Project and sample data are untrusted. `vave-project` checks every length, index, and version before use, and a bad record is reported and never loaded in part.
+- Project and sample data are untrusted, including the tunings in a project. `vave-project` checks every length, index, and version before use, and a bad record is reported and never loaded in part.
 - USB MIDI and SysEx messages are untrusted. Parsers have fixed limits and do not panic.
 - The update path accepts packages with no signature, as every FM-1 firmware found does. Anyone with USB access can replace the firmware. That risk is accepted.
 - Unsafe code is confined to hardware crates. Each block states why it is sound.

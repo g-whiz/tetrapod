@@ -1,0 +1,11 @@
+[package]
+name = "tool"
+
+[workspace]
+
+[lints.rust]
+unsafe_code = "warn"
+unreachable_pub = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

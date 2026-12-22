@@ -2,3 +2,5 @@
 
 #[cfg(test)]
 mod ramp;
+#[cfg(test)]
+mod sine;

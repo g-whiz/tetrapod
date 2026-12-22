@@ -1,0 +1,3 @@
+tool/Cargo.toml: rust.missing_docs is missing
+tool/Cargo.toml: rust.unreachable_pub is not in the root Cargo.toml
+tool/Cargo.toml: rust.unsafe_code differs from the root Cargo.toml

@@ -47,19 +47,20 @@ There is one FM-1, called the unit, and no spare. An agent MUST read `docs/desig
 
 ## Project Status
 
-As of 2026-12-22, the project is in milestone 1 of `docs/design/roadmap.md`.
+As of 2026-12-22, milestone M1 of `docs/design/roadmap.md` is done. The code of M2 exists, and its emulator checks pass locally and in CI.
 
 What exists:
 
 - The checks, git hooks, and CI for Rust code on the host.
-- The crate `vave-dsp`, with a parameter ramp.
+- The crate `vave-dsp`, with a parameter ramp and a sine.
+- The pinned device toolchain, the crates `vave-kernels` and `vave-firmware`, the emulator runner, and the recipes that build the images and check them in the emulator. The firmware plays a test tone and does nothing else.
 - The research and design documents. The design documents are drafts, and their proposals are not confirmed.
 
 What does not exist:
 
-- Any firmware image, any recipe for the device or the emulator, and the pinned device toolchain.
+- A package that can be flashed. The images are for the emulator only. They leave the clock alone and hold no recovery function.
 - A backup of the unit, a tested recovery dongle, the recovery core, the recipe that checks and flashes a build, and the owner's attestation. No agent may flash the unit.
-- Any measurement by this project.
+- Any run of this project's code on a unit, and any measurement by this project on one.
 
 An agent MUST NOT assume that a planned crate, recipe, or tool exists. The change that alters what exists updates this section and its date.
 
@@ -69,17 +70,20 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | --- | --- |
 | `AGENTS.md`, `CLAUDE.md` | These instructions, and the file that imports them |
 | `Cargo.toml`, `Cargo.lock` | The workspace, with the shared package fields and lint tables |
-| `crates/vave-<name>/` | One crate each, with its integration tests in `tests/<name>/main.rs` |
+| `crates/vave-<name>/` | One crate each. Integration tests, where a crate has them, are in `tests/<name>/main.rs`. |
+| `tools/vave-emulator-runner/` | The host tool that checks device images in the emulator. It is a workspace of its own, with its own `Cargo.lock` and `deny.toml`. |
 | `docs/` | The guides, research documents, and design documents |
-| `justfile` | Every recipe, in the groups `checks`, `host`, `rust`, and `git` |
-| `scripts/` | The custom checkers and the scripts that recipes run |
+| `justfile` | Every recipe, in the groups `checks`, `host`, `rust`, `git`, and `device` |
+| `scripts/` | The custom checkers, the scripts that recipes run, and the pins of the three toolchain archives in `device-pins.bash` |
 | `clippy.toml`, `deny.toml`, `taplo.toml`, `typos.toml`, `.config/nextest.toml` | Tool configuration |
-| `.github/workflows/ci.yml` | CI, with the jobs `check`, `ci-only`, and `coverage` |
+| `.github/workflows/ci.yml` | CI, with the jobs `check`, `ci-only`, `coverage`, and `device` |
 | `.pre-commit-config.yaml` | The git hooks |
 | `.claude/settings.json` | Claude Code settings |
 | `LICENSE` | The GNU General Public License, version 3 |
 
 `references/` is ignored by git. It may hold datasheets and other material that the repository may not redistribute.
+
+`.toolchain/` in the main checkout is also ignored. It holds the device toolchain, which every worktree shares. It contains a third-party `.fwsc` package that nobody flashes (Section 1 of `docs/design/device-toolchain.md`).
 
 | Document | Authoritative for |
 | --- | --- |
@@ -88,6 +92,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | `docs/rust-coding-standards.md` | Rust code |
 | `docs/design/architecture.md` | Features, crates, data flow, and budgets |
 | `docs/design/device-access.md` | What may be done to the unit, and how |
+| `docs/design/device-toolchain.md` | Toolchain pins, emulator checks, and their acceptance limits |
 | `docs/design/roadmap.md` | Milestones and their order |
 | `docs/research/hardware.md` | The FM-1 as sources describe it |
 | `docs/research/device-safety.md` | Update, backup, recovery, and known failures |
@@ -112,18 +117,20 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | When | Command |
 | --- | --- |
 | Before every merge | `just check` |
+| Before a merge that touches code that the device builds | `just check-device` |
+| Once per clone, and after `scripts/device-pins.bash` or either `Cargo.lock` changes | `just toolchain-install`, which `just check-device` needs |
 | Rust code, for everything that compiles on the host | `just check-host` |
 | One part of it | `just check-host-clippy`, `just check-host-doc`, `just check-host-doctest`, `just test-host` |
 | Rust code, for the checks that no target affects | `just check-rust` |
 | Format Rust and TOML files | `just fmt` |
 | A Markdown file | `just check-prose <path>`, `just check-typos`, `just check-doc-references` |
-| A manifest | `just check-deny`, `just check-unused-deps`, `just check-toml` |
+| A manifest | `just check-deny`, `just check-unused-deps`, `just check-toml`, `just check-lint-tables` |
 | Cargo features | `just check-host-features` |
 | A shell script or a recipe | `just check-shell` |
 | A workflow | `just check-workflows`, `just check-workflow-pins` |
 | A checker | Its recipe that ends in `-self-test` |
 
-`just check` needs network access for the advisory database. CI also runs `check-host-features`, `check-host-msrv`, and `coverage`, which `just check` leaves out.
+`just check` and `just check-device` need network access for the advisory database. CI also runs `check-host-features`, `check-host-msrv`, `coverage`, and `check-device`, which `just check` leaves out.
 
 ## References
 

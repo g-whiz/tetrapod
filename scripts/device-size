@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    printf '%s\n' "usage: device-size" "" \
+        "Prints the size of each built device image in bytes: what it occupies in" \
+        "flash, and its static RAM."
+}
+
+if [[ $# -gt 0 ]]; then
+    usage
+    [[ "$1" == "-h" || "$1" == "--help" ]] && exit 0
+    exit 2
+fi
+
+# shellcheck source=scripts/device-toolchain.bash
+source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
+use_toolchain
+
+printf '%-24s %10s %12s\n' image flash "static RAM"
+for image in vave-firmware vave-firmware-emulator vave-dsp-check; do
+    base="${root}/target/device/${image}"
+    flash="$(stat --format=%s "${base}.bin")"
+    read -r _ data bss _ < <("${toolchain}/llvm/bin/llvm-size" "${base}.elf" | tail -n 1)
+    printf '%-24s %10s %12s\n' "${image}" "${flash}" "$((data + bss))"
+done

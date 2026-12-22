@@ -1,0 +1,16 @@
+[package]
+name = "vave-kernels"
+description = "Signal processing kernels whose results must match between the device and the host."
+publish = false
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+vave-dsp.workspace = true
+
+[lints]
+workspace = true
