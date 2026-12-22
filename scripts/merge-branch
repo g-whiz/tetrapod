@@ -16,18 +16,24 @@ Refuses in these cases:
 - The main checkout or the branch's worktree has uncommitted or untracked changes.
 - The branch's worktree holds ignored files other than the build output in
   target/ and __pycache__/, because removing the worktree would delete them.
+- The branch's worktree holds files marked assume-unchanged or skip-worktree,
+  because git status does not show edits to them. Files that a sparse checkout
+  leaves out are no obstacle.
 - The branch adds a file over an ignored one in the main checkout.
 - The branch's worktree is locked, or the branch is checked out twice.
 - A rebase or bisect is using the branch.
 - Another merge-branch or worktree-prune is running.
 
-Then, in this order, pushes main to origin, removes the branch's worktree with
-git worktree remove, deletes the branch, and deletes BRANCH on origin when its
-tip there is part of the squash. The worktree and the branch are removed only
-while the branch still points at the squashed commit. With --no-push, or without
-an origin remote, the two steps on origin are skipped. When a step after the
-commit fails, prints the steps that remain and exits 1. A failed push leaves the
-worktree and the branch in place.
+Then, only once main holds the squash commit, does these steps in order: pushes
+main to origin, removes the branch's worktree with git worktree remove, deletes
+the branch, and deletes BRANCH on origin when its tip there is part of the
+squash. The worktree and the branch are removed only while the branch still
+points at the squashed commit and main still holds the squash. With --no-push,
+or without an origin remote, the two steps on origin are skipped. When a step
+after the commit fails, prints the steps that remain and exits 1. Those steps
+remove the worktree and the branch with just worktree-prune, which first checks
+again that nothing is lost. A failed push leaves the worktree and the branch in
+place.
 EOF
 }
 
@@ -125,14 +131,13 @@ print_remaining() {
     warn "${MAIN} ${state}"
     printf 'To finish, run these commands in %s:\n' "${PWD}"
     if [[ "${push}" == true && "${push_state}" != yes ]]; then
-        printf '    git pull --rebase origin %s\n' "${MAIN}"
+        # git pull --rebase would overwrite an ignored file that origin now tracks.
+        printf '    git fetch origin %s && git checkout --no-overwrite-ignore --detach FETCH_HEAD && git rebase FETCH_HEAD %s\n' "${MAIN}" "${MAIN}"
         printf '    git push origin %s\n' "${MAIN}"
     fi
-    if [[ "${worktree_left}" == true ]]; then
-        printf '    git worktree remove %q\n' "${worktree}"
-    fi
+    # git worktree remove deletes ignored files without a word.
     if [[ "${branch_left}" == true ]]; then
-        printf '    git update-ref -d %q %s\n' "refs/heads/${branch}" "${tip}"
+        printf '    just worktree-prune\n'
     fi
     if [[ "${remote_left}" == true ]]; then
         printf 'If origin still has %s, also run:\n' "${branch}"
@@ -233,10 +238,13 @@ squash="$(git -C "${work}/squash" rev-parse --verify HEAD)"
 
 [[ "$(git symbolic-ref --quiet HEAD)" == "refs/heads/${MAIN}" ]] || die "the main checkout is no longer on ${MAIN}"
 # A session of its own keeps an interrupt at the terminal from stopping git
-# between writing the files and moving the branch.
-if ! setsid --wait git merge --quiet --ff-only --no-overwrite-ignore --no-autostash "${squash}" 9>&-; then
+# between writing the files and moving the branch. The options --squash and
+# --strategy=ours in mergeoptions make git merge succeed without fast-forwarding.
+if ! setsid --wait git -c "branch.${MAIN}.mergeoptions=" merge --quiet --ff-only --no-overwrite-ignore --no-autostash "${squash}" 9>&- \
+    || ! git merge-base --is-ancestor "${squash}" "refs/heads/${MAIN}"; then
     changes="$(git status --porcelain)" || changes="git status failed"
-    [[ -z "${changes}" ]] || warn "the main checkout is not clean:"$'\n'"${changes}"$'\n'"To set these changes aside, run git stash push --include-untracked"
+    # Without a path, git stash push resets the files marked assume-unchanged too.
+    [[ -z "${changes}" ]] || warn "the main checkout is not clean:"$'\n'"${changes}"$'\n'"To set these changes aside, run git stash push --include-untracked -- :/"
     die "fast-forwarding ${MAIN} to ${squash} failed"
 fi
 say "squash-merged ${branch} onto ${MAIN} as ${squash}"
@@ -250,6 +258,9 @@ if [[ "${push}" == true ]]; then
     fi
     push_state=yes
 fi
+
+git merge-base --is-ancestor "${squash}" "refs/heads/${MAIN}" \
+    || die "${MAIN} no longer holds the squash commit ${squash}, so the worktree and the branch are left in place"
 
 failed=false
 now="$(git rev-parse --verify --quiet "refs/heads/${branch}")" || true

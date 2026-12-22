@@ -112,6 +112,14 @@ prune() {
     same "${status}" "${expected}"
 }
 
+# Runs every command that the merge printed, even after one fails.
+follow_steps() {
+    local steps
+    steps="$(sed -n 's/^    //p' "${log}")"
+    printf 'following:\n%s\n' "${steps}"
+    bash -c "just() { '${scripts}'/\"\$1\"; }"$'\n'"${steps}"
+}
+
 # Merges by hand, so the branch and its worktree stay.
 squash_by_hand() {
     git merge --quiet --squash "$1"
@@ -299,9 +307,21 @@ case_partial_fast_forward() {
     merge 0 feature/x
 }
 
+case_stash_advice_keeps_hidden_edits() {
+    git update-index --assume-unchanged base
+    printf 'precious\n' >base
+    wrap_git --ff-only "printf 'partial\n' >x; exit 1"
+    merge 1 feature/x
+    contains "${log}" "the main checkout is not clean"
+    bash -c "$(sed -n 's/^To set these changes aside, run //p' "${log}")"
+    same "$(<base)" precious
+    [[ ! -e x ]] || fail "the partial file was not set aside"
+    assert_untouched
+}
+
 case_signal_keeps_the_messages() {
     local pid status=0
-    wrap_git --is-ancestor "touch '${PWD}/../started'; sleep 1"
+    wrap_git --is-ancestor "[[ -d '${PWD}/../trees/feature/x' ]] || { touch '${PWD}/../started'; sleep 1; }"
     env --default-signal "${scripts}/merge-branch" feature/x >"${log}" 2>&1 &
     pid=$!
     wait_for ../started
@@ -389,6 +409,41 @@ case_ignored_files_appear_during_the_merge() {
     contains "${log}" "it has ignored files: ignored"
     same "$(<../trees/feature/x/ignored)" precious
     same "$(ref feature/x)" "${tip}"
+    follow_steps
+    same "$(<../trees/feature/x/ignored)" precious
+    same "$(ref feature/x)" "${tip}"
+    rm ../trees/feature/x/ignored
+    prune 0
+    assert_all_removed
+}
+
+case_hidden_edits_in_the_worktree() {
+    local flag
+    printf 'precious\n' >../trees/feature/x/base
+    for flag in assume-unchanged skip-worktree; do
+        git -C ../trees/feature/x update-index "--${flag}" base
+        same "$(git -C ../trees/feature/x status --porcelain)" ""
+        merge 1 feature/x
+        contains "${log}" "does not show: base"
+        assert_untouched
+        git -C ../trees/feature/x update-index "--no-${flag}" base
+    done
+    squash_by_hand feature/x
+    for flag in assume-unchanged skip-worktree; do
+        git -C ../trees/feature/x update-index "--${flag}" base
+        prune 0
+        contains "${log}" "does not show: base"
+        assert_untouched
+        git -C ../trees/feature/x update-index "--no-${flag}" base
+    done
+    same "$(<../trees/feature/x/base)" precious
+}
+
+case_sparse_worktree() {
+    git -C ../trees/feature/x sparse-checkout set --no-cone '/*' '!/base'
+    same "$(git -C ../trees/feature/x ls-files -v base)" "S base"
+    merge 0 feature/x
+    assert_all_removed
 }
 
 case_recorded_resolution() {
@@ -412,6 +467,37 @@ case_merge_configuration() {
     merge 0 feature/x
     same "$(git rev-parse main^)" "${base}"
     assert_clean
+}
+
+case_configured_merge_options() {
+    git config branch.main.mergeoptions --squash
+    merge 0 feature/x
+    same "$(git rev-parse main^)" "${base}"
+    same "$(git show main:x)" x
+    assert_all_removed
+    assert_clean
+    add_branch feature/y y y
+    git config branch.main.mergeoptions --strategy=ours
+    merge 0 feature/y
+    same "$(git show main:y)" y
+}
+
+case_fast_forward_that_moves_nothing() {
+    wrap_git --ff-only "exit 0"
+    merge 1 feature/x
+    contains "${log}" "fast-forwarding main to"
+    contains "${log}" "main is unchanged"
+    lacks "${log}" "squash-merged feature/x"
+    assert_untouched
+    same "$(ref feature/x --git-dir=../origin.git)" "${tip}"
+}
+
+case_main_reset_during_the_push() {
+    hook pre-push "git update-ref refs/heads/main ${base}"
+    merge 1 feature/x
+    contains "${log}" "main no longer holds the squash commit"
+    assert_untouched
+    same "$(ref feature/x --git-dir=../origin.git)" "${tip}"
 }
 
 case_rebase_in_progress() {
@@ -509,7 +595,7 @@ case_worktree_removal_fails() {
     hook pre-commit "git worktree lock '${PWD}/../trees/feature/x'"
     merge 1 feature/x
     contains "${log}" "was not removed, so the branch is left in place"
-    contains "${log}" "git worktree remove"
+    contains "${log}" "just worktree-prune"
     same "$(ref feature/x)" "${tip}"
     same "$(ref main --git-dir=../origin.git)" "$(ref main)"
 }
@@ -523,7 +609,6 @@ case_locked_worktree() {
 }
 
 case_rejected_push_then_recovery() {
-    local steps
     git clone --quiet ../origin.git ../other
     commit ../other other other "Move origin on"
     git -C ../other push --quiet origin main
@@ -532,14 +617,24 @@ case_rejected_push_then_recovery() {
     same "$(git rev-parse main^)" "${base}"
     same "$(ref feature/x)" "${tip}"
     [[ -d ../trees/feature/x ]] || fail "the worktree is gone"
-    steps="$(sed -n 's/^    git /git /p' "${log}")"
-    printf 'following:\n%s\n' "${steps}"
-    bash -euo pipefail -c "${steps}"
+    follow_steps
     same "$(ref main --git-dir=../origin.git)" "$(ref main)"
     same "$(ref feature/x --git-dir=../origin.git)" ""
     same "$(git show main:other)" other
     same "$(git show main:x)" x
     assert_all_removed
+}
+
+case_recovery_keeps_an_ignored_file_on_main() {
+    git clone --quiet ../origin.git ../other
+    commit ../other ignored other "Track the ignored file"
+    git -C ../other push --quiet origin main
+    printf 'precious\n' >ignored
+    merge 1 feature/x
+    follow_steps
+    same "$(<ignored)" precious
+    same "$(git symbolic-ref --short HEAD)" main
+    same "$(git show main:x)" x
 }
 
 case_blocked_branch_delete() {

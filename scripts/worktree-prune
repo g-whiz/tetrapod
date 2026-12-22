@@ -10,7 +10,9 @@ main. A branch counts as merged when its commits change something and merging it
 into main would leave the tree of main unchanged. Skips the current branch, a
 branch that a rebase or bisect is using or that is checked out twice, and the
 current worktree. Skips a worktree with uncommitted or untracked changes, or
-with ignored files other than the build output in target/ and __pycache__/. Does
+with ignored files other than the build output in target/ and __pycache__/, or
+with files marked assume-unchanged or skip-worktree, because git status does not
+show edits to them. Files that a sparse checkout leaves out are no obstacle. Does
 nothing while merge-branch is running, which also runs the post-merge hook. When
 git cannot remove a worktree or delete a branch, reports it, goes on with the
 next branch, and exits 1 at the end.

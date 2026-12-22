@@ -61,7 +61,7 @@ operation_on_branch() {
 # Prints what git worktree remove would lose in the worktree $1, or nothing.
 # Build output and empty directories are not a loss.
 worktree_loss() {
-    local worktree="$1" entry name found entries=() kept=()
+    local worktree="$1" entry name found entries=() kept=() hidden=()
     [[ -d "${worktree}" ]] || return 0
     mapfile -d '' -t entries < <(git -C "${worktree}" status --porcelain -z --ignored=matching)
     if ! wait "$!"; then
@@ -83,6 +83,23 @@ worktree_loss() {
             *) kept+=("${name}") ;;
         esac
     done
+    # ls-files -v prints a lowercase tag for assume-unchanged, and S or s for
+    # skip-worktree. A sparse checkout sets the latter on files that are absent.
+    mapfile -d '' -t entries < <(git -C "${worktree}" ls-files -v -z)
+    if ! wait "$!"; then
+        printf 'git ls-files failed there'
+        return
+    fi
+    for entry in "${entries[@]}"; do
+        [[ "${entry}" == [[:lower:]S]" "* ]] || continue
+        name="${entry:2}"
+        [[ ! -e "${worktree}/${name}" && ! -L "${worktree}/${name}" ]] || hidden+=("${name}")
+    done
+    if [[ ${#hidden[@]} -gt 0 ]]; then
+        printf 'it has files marked assume-unchanged or skip-worktree, whose edits git status does not show:'
+        printf ' %q' "${hidden[@]}"
+        return
+    fi
     if [[ ${#kept[@]} -gt 0 ]]; then
         printf 'it has ignored files:'
         printf ' %q' "${kept[@]}"
