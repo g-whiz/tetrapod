@@ -104,7 +104,7 @@ Project Status of `AGENTS.md` says which crates exist. The names of crates that 
 
 Section 4 of `docs/design/device-toolchain.md` specifies `vave-dsp-check`, `vave-kernels`, and the runner. `docs/design/recovery-core.md` specifies the two recovery crates.
 
-Dependencies point downwards only. `vave-dsp` and `vave-recovery` depend on no other crate of the project, `vave-engine` and `vave-seq` use `vave-mod`, and only `vave-firmware` depends on `vave-hal`. `vave-recovery-core` uses `vave-recovery`. `vave-firmware` embeds the linked program `vave-recovery-core` and takes the interface to it from `vave-recovery`. `vave-kernels` and `vave-firmware` use `vave-dsp`. The runner uses `vave-kernels`, and `vave-firmware` uses it only with its feature `emulator-log`. Until `vave-hal` exists, `vave-firmware` depends on `fm1`, the board support crate of fm1-rust, directly.
+Dependencies point downwards only. `vave-dsp` and `vave-recovery` depend on no other crate of the project, `vave-engine`, `vave-seq`, and `vave-project` use `vave-mod`, which uses `vave-dsp`, and only `vave-firmware` depends on `vave-hal`. `vave-recovery-core` uses `vave-recovery`. `vave-firmware` embeds the linked program `vave-recovery-core` and takes the interface to it from `vave-recovery`. `vave-kernels` and `vave-firmware` use `vave-dsp`. The runner uses `vave-kernels`, and `vave-firmware` uses it only with its feature `emulator-log`. Until `vave-hal` exists, `vave-firmware` depends on `fm1`, the board support crate of fm1-rust, directly.
 
 Portable crates use `no_std` and allocate nothing. They take buffers and tables from their caller, so the same code runs in a host test, in the emulator, and on the unit.
 
@@ -147,9 +147,9 @@ The check words exist because some units misread shared RAM on CPU1 (Section 9 o
 
 ### 6.2. Parameters
 
-Each parameter has a base value that the user sets. Its effective value at a control tick is the base plus the automation offset plus the sum of the modulation amounts, limited to the range of the parameter.
+Each parameter has a base value that the user sets. At each control tick, the automation, the note values, and the modulation are combined with it, and the result is limited to the range of the parameter. `docs/design/modulation.md` specifies the order and the arithmetic.
 
-A slot stores a source, a target, and an amount. Any parameter can be a target because all parameters of a track are in one indexed table. A ramp carries each audio-rate parameter to its next value.
+A modulator slot holds one modulator. A connection carries its output to a target with an amount, and one slot can have several connections. Any parameter can be a target because all parameters of a track are in one indexed table. A ramp carries each audio-rate parameter to its next value.
 
 Whether automation replaces the base value or adds to it is open (Section 10).
 

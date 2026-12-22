@@ -99,6 +99,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | `docs/design/architecture.md` | Features, crates, data flow, and budgets |
 | `docs/design/device-access.md` | What may be done to the unit, and how |
 | `docs/design/device-toolchain.md` | Toolchain pins, emulator checks, and their acceptance limits |
+| `docs/design/modulation.md` | Parameters, modulators, connections, and automation curves |
 | `docs/design/recovery-core.md` | The recovery core, its messages, and its emulator tests |
 | `docs/design/roadmap.md` | Milestones and their order |
 | `docs/research/hardware.md` | The FM-1 as sources describe it |
