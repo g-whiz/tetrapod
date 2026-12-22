@@ -73,6 +73,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vave-mod"
+version = "0.1.0"
+dependencies = [
+ "vave-dsp",
+]
+
+[[package]]
 name = "vave-recovery"
 version = "0.1.0"
 
