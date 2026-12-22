@@ -160,6 +160,8 @@ Two alternatives were rejected:
 
 The log goes through the debug-message register at `0x1EEE244`, which the emulator turns into text [EMU-SOC]. On the chip this register reports the cause of a fault [BSP-IRQ]. The code that writes it is therefore compiled only with the Cargo feature `emulator-log`, which is off by default. The images `vave-firmware-emulator` and `vave-dsp-check` turn it on, and `vave-firmware` does not. Logging over USB MIDI also worked in the trial and is the route for a real unit, but it needs an emulated USB connection.
 
+The command `ram-reader` of the runner boots no image. It calls the RAM reader of `tools/ram-reader/`, the program that answers the command `FD61` in download mode, as the ROM does according to Section 10 of the specification of M-Bootloader [MBOOT-SPEC]. The runner supplies the three parameter words, the send function, and command blocks with the layout that M-Flasher uses [MF-USB]. Any access outside the memory that the program may use is a failure. `check-device-ram-reader` also disassembles the program and follows every path through it, because the runner sees only the paths that its commands take. These checks cannot show that the ROM of a unit keeps to that specification.
+
 ## 6. Tone Check
 
 The tone image starts silent and then plays a 1,000 Hz sine with a peak of -40 dBFS on both channels. The check compares the log first. It then expects exactly 768 silent frames, about 17 ms. It fits a sine to all of the next 44,118 frames, about 1 s, by least squares and tests each channel. One LSB is one step of a 16-bit sample:
@@ -212,7 +214,7 @@ A test of the runner flips one bit in a result of each kernel in turn and passes
 
 ## 8. Recipes and CI
 
-`just check` stays limited to the host, so it needs no device toolchain. `just check-device` runs Clippy, rustdoc, `check-feature-docs`, `cargo-deny`, and the tests on the runner, builds the four images, runs the checks of Sections 6 and 7, of Section 11 of `docs/design/recovery-core.md`, and of Section 5 of `docs/design/clock-and-status.md` with their self-tests, and reports the image sizes. `AGENTS.md` says when it is required.
+`just check` stays limited to the host, so it needs no device toolchain. `just check-device` runs Clippy, rustdoc, `check-feature-docs`, `cargo-deny`, and the tests on the runner, builds the four images, runs the checks of Sections 6 and 7, of Section 11 of `docs/design/recovery-core.md`, of Section 5 of `docs/design/clock-and-status.md`, and of the RAM reader (Section 5) with their self-tests, and reports the image sizes. `AGENTS.md` says when it is required.
 
 The CI job `device` does the following:
 
@@ -279,5 +281,7 @@ All pages were read on 2026-12-22.
 - [BSP-CPU] felucca-bsp, `docs/CPU.md`, main, <https://github.com/hugelton/felucca-bsp>.
 - [BSP-IRQ] felucca-bsp, `chip/fm1_irq.h`, main, <https://github.com/hugelton/felucca-bsp>.
 - [EMU-SOC] fm1-emu, `crates/fm1-soc/src/lib.rs`, at c782d1e, <https://github.com/joakimeriksson/fm1-emu>.
+- [MBOOT-SPEC] M-Bootloader, `docs/SPEC.md`, main, <https://github.com/jvitkauskas/m-bootloader>.
+- [MF-USB] M-Flasher 0.13.0 with the 32-bit fixes, `src/usb.rs` and `src/jl.rs`, <https://github.com/g-whiz/m-flasher>.
 
 `docs/research/rust-toolchain.md` lists the sources on the compiler, fm1-rust, and the emulator.

@@ -57,6 +57,7 @@ What exists:
 - The pinned device toolchain, the crates `vave-kernels` and `vave-firmware`, the emulator runner, and the recipes that build the images and check them in the emulator. The firmware plays a test tone and answers the keep-alive message and the status request over USB MIDI.
 - The recovery core in the crates `vave-recovery` and `vave-recovery-core`, its glue in `vave-firmware`, and the test build, whose analogue output is silent.
 - The switch from 360 to 320 MHz, which leaves a record of a refused start in RAM, and the status message, both in `vave-firmware`. The emulator runs at a fixed rate, so it shows the register writes and not the clock of the chip.
+- The RAM reader in `tools/ram-reader/`, a program for download mode that sends the records of the firmware to the computer. It has run only in the emulator.
 - Three matching full backups of the unit, and one made after M-Bootloader was installed. All are stored on the Raspberry Pi 2 and on one computer, outside the repository. They meet condition 1 of Section 5.1 and condition 1 of Section 5.4 of `docs/design/device-access.md`. The unit runs stock V15.
 - M-Bootloader 3.1 in the boot area of the unit. REC at power-on has reached download mode, which meets condition 2 of Section 5.1 of `docs/design/device-access.md`.
 - The first measurements by this project on the unit (Sections 4.5 and 4.6 of `docs/research/device-safety.md` and Section 4.2 of `docs/research/hardware.md`).
@@ -79,6 +80,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | `Cargo.toml`, `Cargo.lock` | The workspace, with the shared package fields and lint tables |
 | `crates/vave-<name>/` | One crate each. Integration tests, where a crate has them, are in `tests/<name>/main.rs`. |
 | `tools/vave-emulator-runner/` | The host tool that checks device images in the emulator. It is a workspace of its own, with its own `Cargo.lock` and `deny.toml`. |
+| `tools/ram-reader/` | The RAM reader, a program in assembly that M-Flasher uploads to RAM with `run-ram` |
 | `docs/` | The guides, research documents, and design documents |
 | `justfile` | Every recipe, in the groups `checks`, `host`, `rust`, `git`, and `device` |
 | `scripts/` | The custom checkers, the scripts that recipes run, the pins of the three toolchain archives in `device-pins.bash`, and the dependency list of the recovery core in `recovery-dependencies.txt` |
@@ -130,6 +132,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | Before a merge that touches code that the device builds | `just check-device` |
 | Once per clone, and after `scripts/device-pins.bash` or either `Cargo.lock` changes | `just toolchain-install`, which `just check-device` needs |
 | The recovery core, its glue, the clock switch, the status message, or their scenarios | `just check-device-recovery`, `just check-device-recovery-block`, `just check-device-clock-code`. `just recovery-inputs` shows why the dependency hash changed. |
+| The RAM reader or its checks | `just check-device-ram-reader`, `just check-device-ram-reader-self-test` |
 | Rust code, for everything that compiles on the host | `just check-host` |
 | One part of it | `just check-host-clippy`, `just check-host-doc`, `just check-host-doctest`, `just test-host` |
 | Rust code, for the checks that no target affects | `just check-rust` |
