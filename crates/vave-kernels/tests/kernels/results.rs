@@ -1,5 +1,7 @@
 use vave_kernels::{CANONICAL_NAN, Kernel};
 
+use crate::dsp;
+
 const ONE: u32 = 0x3f80_0000;
 const INFINITY: u32 = 0x7f80_0000;
 
@@ -35,19 +37,21 @@ fn every_kernel_emits_its_known_results() {
         let words = results(kernel.name());
         (kernel.name(), words.len(), digest(&words))
     });
-    assert_eq!(
-        known,
-        [
-            ("ramp", 1502, 0x4167_e127_c1b0_e748),
-            ("biquad", 3000, 0x88e6_4b43_8834_74e4),
-            ("sine", 1000, 0xc3c0_5636_fc82_d74c),
-            ("saturating", 12_000, 0x935e_1fa1_7a69_70a6),
-            ("wide", 14_000, 0x05ca_3db1_5608_cc3d),
-            ("float", 16_000, 0x35a0_280c_c713_6b5f),
-            ("subnormal", 2000, 0x272c_df08_b162_3c52),
-            ("nan", 8, 0x013c_e38d_baa1_26b5),
-        ]
-    );
+    let mut expected = dsp::KNOWN.concat();
+    expected.extend([
+        ("empty", 2560, 0xd840_1ec8_80f7_01ba),
+        ("ramp", 1502, 0x4167_e127_c1b0_e748),
+        ("biquad", 3000, 0x88e6_4b43_8834_74e4),
+        ("sine", 1000, 0xc3c0_5636_fc82_d74c),
+        ("tan", 1005, 0x18f0_1c44_7574_0434),
+        ("log2", 1005, 0x838c_3938_1dfa_9786),
+        ("saturating", 12_000, 0x935e_1fa1_7a69_70a6),
+        ("wide", 14_000, 0x05ca_3db1_5608_cc3d),
+        ("float", 16_000, 0x35a0_280c_c713_6b5f),
+        ("subnormal", 2000, 0x272c_df08_b162_3c52),
+        ("nan", 8, 0x013c_e38d_baa1_26b5),
+    ]);
+    assert_eq!(known[..], expected, "the results are {known:#x?}");
 }
 
 #[test]
