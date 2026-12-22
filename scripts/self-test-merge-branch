@@ -245,9 +245,10 @@ case_edit_during_the_hook_is_kept() {
 case_interrupted_hook() {
     local pid status=0
     hook pre-commit "touch '${PWD}/../started'; sleep 30"
-    # Job control gives the merge its own process group and a default SIGINT.
+    # Job control gives the merge its own process group. Bash cannot trap a
+    # signal that was ignored when it started, so env restores the defaults.
     set -m
-    "${scripts}/merge-branch" feature/x >"${log}" 2>&1 &
+    env --default-signal "${scripts}/merge-branch" feature/x >"${log}" 2>&1 &
     pid=$!
     set +m
     wait_for ../started
@@ -266,7 +267,7 @@ case_interrupted_fast_forward() {
     git config filter.slow.smudge "case \$PWD in */repo) touch ../started; sleep 1 ;; esac; cat"
     commit ../trees/feature/x y y "Add y"
     set -m
-    "${scripts}/merge-branch" feature/x >"${log}" 2>&1 &
+    env --default-signal "${scripts}/merge-branch" feature/x >"${log}" 2>&1 &
     pid=$!
     set +m
     wait_for ../started
@@ -301,7 +302,7 @@ case_partial_fast_forward() {
 case_signal_keeps_the_messages() {
     local pid status=0
     wrap_git --is-ancestor "touch '${PWD}/../started'; sleep 1"
-    "${scripts}/merge-branch" feature/x >"${log}" 2>&1 &
+    env --default-signal "${scripts}/merge-branch" feature/x >"${log}" 2>&1 &
     pid=$!
     wait_for ../started
     kill -TERM "${pid}"
