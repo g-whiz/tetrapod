@@ -2,7 +2,6 @@ use vave_mod::{
     Access, Amount, CHANNEL_PARAMETERS, Connection, ConnectionIndex, Curve, Descriptor,
     InsertIndex, Lane, MACRO_PARAMETERS, Modulator, ModulatorKind, Norm, Patch, PatchChange,
     PatchError, Place, SLOTS, Scope, SlotIndex, Source, StepIndex, Unit, VOICE_CONNECTIONS,
-    VOICE_SLOTS,
 };
 
 use crate::{
@@ -45,13 +44,39 @@ fn connecting(index: u8, connection: Connection) -> PatchChange {
 }
 
 #[test]
+fn a_parameter_is_found_by_its_number_in_any_table() {
+    static TABLE: [Descriptor; 4] = {
+        let curve = Curve::Linear { min: 0.0, max: 1.0 };
+        [
+            Descriptor::new(2, "C", Unit::None, curve, Norm::ZERO),
+            Descriptor::new(1, "B", Unit::None, curve, Norm::ZERO),
+            Descriptor::new(0, "A", Unit::None, curve, Norm::ZERO),
+            Descriptor::new(9, "J", Unit::None, curve, Norm::ZERO),
+        ]
+    };
+    let mut track = Track::new();
+    let module = Some(leaked(&TABLE));
+    track.apply(PatchChange::Module(Place::Instrument, module));
+    let patch = track.modulation.patch();
+    let name = |number| {
+        let parameter = patch.parameter(Place::Instrument, number)?;
+        Some(patch.descriptor(parameter)?.name())
+    };
+    let names = [0, 1, 2, 3, 9, 200].map(name);
+    assert_eq!(
+        names,
+        [Some("A"), Some("B"), Some("C"), None, Some("J"), None]
+    );
+}
+
+#[test]
 fn a_slot_moves_only_higher_slots() {
     let mut track = Track::new();
-    for index in 0..8 {
+    for index in 0..4 {
         track.set_slot(index, ModulatorKind::Lfo, Scope::Track);
     }
-    for source in 0..8 {
-        for target in 0..8 {
+    for source in 0..4 {
+        for target in 0..4 {
             let rate = track.parameter(Place::Slot(slot_index(target)), 1);
             for connection in [
                 Connection::new(slot(source), rate, Amount::ONE),
@@ -113,10 +138,6 @@ fn random_change(random: &mut Random, patch: &Patch) -> Option<PatchChange> {
 }
 
 fn assert_valid(patch: &Patch) {
-    let modulators = SlotIndex::all().filter_map(|slot| patch.slot(slot));
-    let per_voice = modulators.filter(|modulator| modulator.scope() == Scope::Voice);
-    assert!(per_voice.count() <= VOICE_SLOTS);
-
     let connections: Vec<_> = ConnectionIndex::all()
         .filter_map(|index| patch.connection(index))
         .collect();
@@ -160,7 +181,7 @@ fn random_edits_never_break_a_rule() {
 }
 
 #[test]
-fn the_limits_per_voice_hold_for_connections_and_slots() {
+fn the_limit_per_voice_holds_for_new_connections_and_slots() {
     let mut track = Track::new();
     let target = track.instrument(FIRST_VOICE_PARAMETER);
     let connection = Connection::new(Source::NoteLevel, target, Amount::ONE);
@@ -180,12 +201,6 @@ fn the_limits_per_voice_hold_for_connections_and_slots() {
         refusal(&mut track, change),
         PatchError::TooManyVoiceConnections
     );
-
-    for index in 1..5 {
-        track.set_slot(index, ModulatorKind::Lfo, Scope::Voice);
-    }
-    let change = PatchChange::Slot(slot_index(5), Some(lfo(Scope::Voice)));
-    assert_eq!(refusal(&mut track, change), PatchError::TooManyVoiceSlots);
 }
 
 #[test]

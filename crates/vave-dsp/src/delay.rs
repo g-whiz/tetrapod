@@ -2,7 +2,7 @@
 
 use crate::{
     Ramp,
-    half_rate::{HalfRate, pack, settled, unpack},
+    half_rate::{Halver, LateDoubler, pack, pairs, unpack},
     parameter::parameter,
 };
 
@@ -24,9 +24,12 @@ parameter! {
 /// A delay of one sample of the line.
 const ONE: u32 = 1 << 16;
 
-/// The delay of an impulse by the filters, by the pairing of the frames, and by the
-/// frame that [`Delay`] holds back.
-const LATENCY: u32 = 3 * ONE;
+/// The number of samples by which the filters, the pairing of the frames, and the
+/// late [`LateDoubler`] delay an impulse.
+///
+/// The line is read that much earlier. The feedback then takes what was read as
+/// many samples ago, which was as far behind the input.
+const LATENCY: usize = 3;
 
 /// The number of frames that the interpolation reads on each side of a place.
 const REACH: usize = 4;
@@ -39,6 +42,21 @@ const FEEDBACK_RAMP: u16 = 64;
 
 /// The largest change of the delay in each sample of the line, in samples.
 const TOP_SPEED: f32 = 0.5;
+
+/// The number of samples of the line that one pass computes.
+const PASS: usize = 24;
+
+/// The number of frames of the line that a sample is made of.
+const READ: usize = 2 * REACH;
+
+/// The number of frames of the line that one pass reads: those for its first sample,
+/// one more for each further sample, and those that a glide adds.
+const WINDOW: usize = READ + PASS + PASS / 2;
+
+const _: () = assert!(
+    SHORTEST_LINE - REACH >= LATENCY + REACH + PASS,
+    "a pass would read what it writes"
+);
 
 /// A stereo delay with feedback, which gives only the repeats.
 ///
@@ -67,10 +85,11 @@ const TOP_SPEED: f32 = 0.5;
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub struct Delay {
-    half_rate: HalfRate<2>,
-    /// The output that waits for one frame, which makes the delay by the filters and
-    /// the pairing a whole number of samples of the line.
-    held: [f32; 2],
+    halvers: [Halver; 2],
+    doublers: [LateDoubler; 2],
+    /// The last samples that were read from the line, the oldest first.
+    echoes: [[f32; LATENCY]; 2],
+    is_second: bool,
     repeats: Repeats,
 }
 
@@ -81,7 +100,7 @@ struct Repeats {
     target: u32,
     current: u32,
     speed: f32,
-    position: usize,
+    position: u32,
 }
 
 impl Delay {
@@ -90,8 +109,10 @@ impl Delay {
     pub fn new(time: Time, feedback: Feedback) -> Self {
         let target = line_delay(time);
         Self {
-            half_rate: HalfRate::new(),
-            held: [0.0; 2],
+            halvers: [Halver::new(); 2],
+            doublers: [LateDoubler::new(); 2],
+            echoes: [[0.0; LATENCY]; 2],
+            is_second: false,
             repeats: Repeats {
                 feedback: Ramp::new(feedback.value()),
                 target,
@@ -132,11 +153,38 @@ impl Delay {
         let limit =
             u32::try_from(line.len() - REACH).map_or(u32::MAX, |frames| frames.saturating_mul(ONE));
         self.repeats.fit(line.len(), limit);
-        for (left, right) in left.iter_mut().zip(right) {
-            let output = self.half_rate.advance([*left, *right], |sums| {
-                self.repeats.exchange(sums, line, limit)
-            });
-            [*left, *right] = core::mem::replace(&mut self.held, output);
+        let mut samples = [[0.0; PASS]; 2];
+        let mut echoes = [[0.0; LATENCY + PASS]; 2];
+        let mut window = [[0.0; 2]; WINDOW];
+        for (left, right) in left.chunks_mut(2 * PASS).zip(right.chunks_mut(2 * PASS)) {
+            let frames = left.len();
+            let count = pairs(self.is_second, frames);
+            let mut channels = [left, right];
+            for ((halver, input), samples) in
+                self.halvers.iter_mut().zip(&channels).zip(&mut samples)
+            {
+                halver.process(self.is_second, 0.5, input, samples);
+            }
+            for (echoes, last) in echoes.iter_mut().zip(&self.echoes) {
+                let [first, second, third, ..] = echoes;
+                [*first, *second, *third] = *last;
+            }
+            self.repeats
+                .read(line, limit, count, &mut window, &mut echoes);
+            self.repeats.write(line, count, &samples, &echoes);
+            for (((doubler, echoes), last), output) in self
+                .doublers
+                .iter_mut()
+                .zip(&echoes)
+                .zip(&mut self.echoes)
+                .zip(&mut channels)
+            {
+                doubler.process(self.is_second, &echoes[LATENCY - 1..], output);
+                if let Some(newest) = echoes.get(count..).and_then(<[_]>::first_chunk) {
+                    *last = *newest;
+                }
+            }
+            self.is_second ^= frames % 2 == 1;
         }
     }
 }
@@ -145,30 +193,89 @@ impl Repeats {
     /// Keeps the delay and the position inside a line of `length` frames.
     fn fit(&mut self, length: usize, limit: u32) {
         self.current = self.current.min(limit);
-        if self.position >= length {
+        if self.position as usize >= length {
             self.position = 0;
         }
     }
 
-    /// Writes one sample of each channel to the line, given as twice its value, and returns the repeats that are due.
-    fn exchange(&mut self, sums: [f32; 2], line: &mut [[i16; 2]], limit: u32) -> [f32; 2] {
-        self.glide(limit);
-        let early = self.current.saturating_sub(LATENCY);
-        let weights = weights(self.current);
-        let output = read(line, self.position, early, &weights);
-        let repeat = read(line, self.position, self.current, &weights);
-        let feedback = self.feedback.advance();
-        if let Some(frame) = line.get_mut(self.position) {
-            for channel in 0..2 {
-                let sum = 0.5 * settled(sums[channel]) + feedback * repeat[channel];
-                frame[channel] = pack(sum);
+    /// Moves the delay by `count` samples and writes what the line holds at each of
+    /// them behind the first [`LATENCY`] of `echoes`.
+    fn read(
+        &mut self,
+        line: &[[i16; 2]],
+        limit: u32,
+        count: usize,
+        window: &mut [[f32; 2]; WINDOW],
+        [left, right]: &mut [[f32; LATENCY + PASS]; 2],
+    ) {
+        if count == 0 {
+            return;
+        }
+        let mut delays = [0; PASS];
+        let (mut newest, mut oldest) = (usize::MAX, 0);
+        for (number, delay) in delays.iter_mut().take(count).enumerate() {
+            self.glide(limit);
+            *delay = self.current;
+            let place = age(self.current, number);
+            (newest, oldest) = (newest.min(place), oldest.max(place));
+        }
+        self.unpack(line, oldest, oldest - newest + READ, window);
+
+        let outputs = left[LATENCY..].iter_mut().zip(&mut right[LATENCY..]);
+        for (number, ((left, right), delay)) in outputs.zip(&delays).take(count).enumerate() {
+            let frames = window
+                .get(oldest - age(*delay, number)..)
+                .and_then(<[_]>::first_chunk);
+            if let Some(frames) = frames {
+                [*left, *right] = interpolate(frames, *delay);
             }
         }
-        self.position += 1;
-        if self.position >= line.len() {
-            self.position = 0;
+    }
+
+    /// Unpacks `count` frames, of which the first was written `age` frames ago.
+    fn unpack(&self, line: &[[i16; 2]], age: usize, count: usize, window: &mut [[f32; 2]; WINDOW]) {
+        let position = self.position as usize;
+        let start = if position >= age {
+            position - age
+        } else {
+            (position + line.len()).saturating_sub(age)
+        };
+        let (window, _) = window.split_at_mut(count.min(WINDOW));
+        let packed = line.get(start..).unwrap_or_default();
+        let (first, second) = window.split_at_mut(packed.len().min(window.len()));
+        for (frames, packed) in [(first, packed), (second, line)] {
+            for (frame, packed) in frames.iter_mut().zip(packed) {
+                *frame = [unpack(packed[0]), unpack(packed[1])];
+            }
         }
-        output
+    }
+
+    /// Writes the first `count` of `samples` to the line, each with the echo that is
+    /// due, which is as far back in `echoes`.
+    fn write(
+        &mut self,
+        line: &mut [[i16; 2]],
+        count: usize,
+        samples: &[[f32; PASS]; 2],
+        echoes: &[[f32; LATENCY + PASS]; 2],
+    ) {
+        let [left, right] = samples;
+        let [left_echoes, right_echoes] = echoes;
+        let left = left.iter().zip(left_echoes);
+        let right = right.iter().zip(right_echoes);
+        for ((left, left_echo), (right, right_echo)) in left.zip(right).take(count) {
+            let feedback = self.feedback.advance();
+            if let Some(frame) = line.get_mut(self.position as usize) {
+                *frame = [
+                    pack(left + feedback * left_echo),
+                    pack(right + feedback * right_echo),
+                ];
+            }
+            self.position += 1;
+            if self.position as usize >= line.len() {
+                self.position = 0;
+            }
+        }
     }
 
     /// Moves the delay towards its target, with a speed that itself changes
@@ -185,7 +292,7 @@ impl Repeats {
         self.speed += (wanted - self.speed) / 16.0;
         self.current = self
             .current
-            .saturating_add_signed((self.speed * UNIT) as i32)
+            .wrapping_add_signed((self.speed * UNIT) as i32)
             .min(limit);
     }
 }
@@ -200,8 +307,14 @@ const fn line_delay(time: Time) -> u32 {
     (time.frames() * 32_768.0) as u32
 }
 
-/// Returns the weights of the eight frames around the end of `delay`, the newest
-/// first, for the part of `delay` after the point.
+/// Returns how many frames before the start of a pass the oldest frame was written
+/// that the sample with this `number` in the pass reads for `delay`.
+const fn age(delay: u32, number: usize) -> usize {
+    (delay / ONE) as usize + REACH - LATENCY - number
+}
+
+/// Returns the sum of eight frames, the oldest first, with the weights for the part
+/// of `delay` after the point.
 ///
 /// The weights are those of a linear interpolation plus a correction, which is 0
 /// at a whole number and does not change the gain at 0 Hz. The constants minimize
@@ -213,38 +326,27 @@ const fn line_delay(time: Time) -> u32 {
     clippy::cast_precision_loss,
     reason = "16 bits fit into an f32 without loss"
 )]
-fn weights(delay: u32) -> [f32; 2 * REACH] {
+#[inline]
+fn interpolate(frames: &[[f32; 2]; READ], delay: u32) -> [f32; 2] {
     const EVEN: [f32; REACH] = [-0.010_875_73, 0.051_085_16, -0.154_446_42, 0.114_236_99];
     const ODD: [f32; REACH] = [-0.008_023_885, 0.044_235_76, -0.050_413_73, -0.006_505_917];
     let fraction = (delay % ONE) as f32 / ONE as f32;
     let centred = fraction - 0.5;
     let correction = 4.0 * fraction * (1.0 - fraction);
     let slope = correction * centred;
-    let mut weights = [0.0; 2 * REACH];
+    let mut weights = [0.0; READ];
     for place in 0..REACH {
         let (even, odd) = (correction * EVEN[place], slope * ODD[place]);
         weights[place] = even + odd;
-        weights[2 * REACH - 1 - place] = even - odd;
+        weights[READ - 1 - place] = even - odd;
     }
     weights[REACH - 1] += 1.0 - fraction;
     weights[REACH] += fraction;
-    weights
-}
 
-/// Returns the frame that was written `delay` before the one that is next at
-/// `position`, with the `weights` of that delay.
-fn read(line: &[[i16; 2]], position: usize, delay: u32, weights: &[f32; 2 * REACH]) -> [f32; 2] {
-    let whole = usize::try_from(delay / ONE).unwrap_or(usize::MAX);
-    let newest = whole.saturating_sub(REACH - 1);
     let mut sums = [0.0; 2];
-    for (delay, weight) in (newest..).zip(weights) {
-        let place = position
-            .checked_sub(delay)
-            .unwrap_or_else(|| (position + line.len()).saturating_sub(delay));
-        let frame = line.get(place).copied().unwrap_or_default();
-        for (sum, packed) in sums.iter_mut().zip(frame) {
-            *sum += weight * unpack(packed);
-        }
+    for (weight, frame) in weights.iter().zip(frames.iter().rev()) {
+        sums[0] += weight * frame[0];
+        sums[1] += weight * frame[1];
     }
     sums
 }

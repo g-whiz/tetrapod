@@ -1,12 +1,12 @@
 use vave_mod::{ModulatorKind, Place, Scope, VoiceIndex};
 
 use super::{
-    Cores, FullLoad, Lines, LoadKernel, Stage, StagedProcess,
+    Cores, FullLoad, Lines, LoadKernel, Stage, StagedProcess, TICK_FRAMES,
     patch::{self, Filling, Slots, TICK_ADVANCE, Wires},
 };
-use crate::Kernel;
+use crate::{BLOCK_FRAMES, Kernel};
 
-const TICKS: usize = 4;
+const TICKS: usize = BLOCK_FRAMES / TICK_FRAMES;
 
 /// The voices on each track of the full load.
 const LOAD: &[usize] = &[2, 4, 4, 4];
@@ -39,7 +39,7 @@ macro_rules! kernels {
 }
 
 const fn track(kind: ModulatorKind) -> Slots {
-    Slots::Same(kind, Scope::Track, 8)
+    Slots::Same(kind, Scope::Track, 4)
 }
 
 const fn voice(kind: ModulatorKind) -> Slots {

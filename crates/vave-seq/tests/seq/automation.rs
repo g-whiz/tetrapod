@@ -1,12 +1,12 @@
 use vave_mod::{
     Interpolation, Lane, LaneIndex, Modulator, ModulatorKind, Norm, ParameterIndex, PatchChange,
-    Place, Scope, SlotIndex, TrackModulation,
+    Place, Scope, SlotIndex, TICK_FRAMES, TrackModulation,
 };
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, ClipId, ClipSettings, ClipStep, ClipSwing, Clock, Command, Degree,
     Edit, Event, Frames, Key, LaneSettings, Launch, LaunchQuantization, Level, LiveNote, Mode,
     Note, NoteLength, NoteSource, PhantomStep, Pitch, SceneIndex, SongTime, StepCount, StepLength,
-    Swing, SwingGrid, Tempo, TickIndex,
+    Swing, SwingGrid, TICKS, Tempo, TickIndex,
 };
 
 use crate::{
@@ -117,7 +117,7 @@ fn an_engine_that_applies_the_events_follows_the_lane_through_a_tempo_change() {
             stage.sequencer.command(command);
         }
         for value in engine.block(&mut stage, rate) {
-            pulses += 32.0 * 17.0 * f64::from(tempo) / 4_687_500.0;
+            pulses += f64::from(TICK_FRAMES) * 17.0 * f64::from(tempo) / 4_687_500.0;
             let half: f64 = pulses / 1_920.0;
             let phase = half.fract();
             let norm = if half.floor() % 2.0 == 0.0 {
@@ -353,15 +353,15 @@ fn a_reset_ends_the_automation_whatever_command_follows() {
             let [rate, _] = lfo(&mut stage);
             add_lane(&mut stage, 0, 0, rate, &[(0, 32_768)]);
             let mut engine = Engine::new(&stage);
-            let base = engine.block(&mut stage, rate)[3];
+            let base = engine.block(&mut stage, rate)[TICKS - 1];
             stage.play(1);
-            assert!(engine.block(&mut stage, rate)[3] > 2.0 * base);
+            assert!(engine.block(&mut stage, rate)[TICKS - 1] > 2.0 * base);
             stage.sequencer.reset();
             stage.sequencer.command(command);
             if then_starts {
                 stage.sequencer.command(Command::Start);
             }
-            assert_eq!(engine.block(&mut stage, rate), [base; 4], "{command:?}");
+            assert_eq!(engine.block(&mut stage, rate), [base; TICKS], "{command:?}");
         }
     }
 }

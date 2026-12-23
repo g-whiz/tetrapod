@@ -115,7 +115,7 @@ The image tool `fm1-cli` of fm1-rust was rejected for raw images, because its co
 
 | Crate | Kind | Content |
 | --- | --- | --- |
-| `vave-dsp` | Portable | The project's DSP code: the parameter ramp, the functions `sine`, `exp2`, `tan`, and `log2`, and the components that `docs/design/benchmark.md` specifies. The tone uses `sine`, and the kernels run all of them. |
+| `vave-dsp` | Portable | The project's DSP code: the parameter ramp, the stereo gain, the functions `sine`, `exp2`, `tan`, and `log2`, and the components that `docs/design/benchmark.md` specifies. The tone uses `sine`, and the kernels run all of them. |
 | `vave-kernels` | Portable | The kernels of Section 7, the full load, the cases, the statistics, and the records of the benchmark (`docs/design/benchmark.md`), and what an image and the runner must agree on about the log: `LOG_REGISTER`, `TONE_LINE`, `RESULTS_START`, and `RESULTS_END` |
 | `vave-firmware` | Hardware | The firmware binary, which plays the tone in M2 and embeds the recovery core, and the second binary `vave-dsp-check`, which runs the kernels as target code and emits the results |
 | `vave-ram-timing` | Portable library, hardware program | The cases and results of the timing program, and the program `ram-timing` that runs in RAM in download mode (`docs/design/ram-timing.md`) |
@@ -212,7 +212,7 @@ The host and the target run the same kernels with the same inputs, and every res
 | Song of `vave-seq` | 3,000 random edits, tuned notes, and 400 blocks of the clock and of every lane, with swing and changes of tempo. Then the events of 600 blocks with random clips, commands, and live notes, of 96 blocks with a full song, and of 2 x 48 blocks in which the swing, the tempo, and the lanes change. |
 | `tan` and `log2` of `vave-dsp` | Division, conversions through the bits of an `f32`, and special values |
 | Empty kernel | The noise and the silence that every component gets as input |
-| Each component of the sound engine | Blocks at full scale, of subnormal numbers, and of silence. Section 3.4 of `docs/design/benchmark.md` says how one joins. |
+| Each component of the sound engine | Blocks at full scale, of subnormal numbers, and of silence. The reverb runs for 100 blocks and gives one digest for each, because its moving diffusers reach the output late. Section 3.4 of `docs/design/benchmark.md` says how one joins. |
 | Full load of the benchmark, the share of each core, and the modulation cases | A digest of each block, and a word after each stage of it |
 | Saturating integer arithmetic | 16-bit and 32-bit edge cases |
 | 64-bit integer arithmetic | Multiply, divide, shift, and multiply-accumulate among 16-bit and 32-bit loads |

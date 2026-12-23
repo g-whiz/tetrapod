@@ -1,7 +1,4 @@
-use super::{
-    Cores, FullLoad, LoadKernel, kit::Start, render_all, render_cpu0, render_cpu1,
-    track::Instrument,
-};
+use super::{Cores, FullLoad, LoadKernel, render_all, render_cpu0, render_cpu1, track::Instrument};
 use crate::{Kernel, record::Core};
 
 /// How a voice of the break sampler reads its sample.
@@ -63,8 +60,8 @@ pub(crate) const KERNELS: &[Kernel] = &[
 fn start(load: &mut FullLoad) {
     load.start_with([
         Instrument::Breaks(ORIGINAL),
-        Instrument::Drums(Start::Free),
         Instrument::Synthesizer,
+        Instrument::Drums(2),
         Instrument::Synthesizer,
     ]);
 }

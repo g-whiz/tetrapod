@@ -1,6 +1,6 @@
 use vave_mod::{
     Amount, Connection, Curve, ModulatorKind, Norm, NoteValues, ParameterIndex, PatchChange, Place,
-    Scope, SlotIndex, SongPosition, Source, StepIndex, Sum, TICK_SECONDS,
+    Scope, SlotIndex, SongPosition, Source, StepIndex, Sum, TICK_FRAMES, TICK_SECONDS,
 };
 
 use crate::{
@@ -76,7 +76,7 @@ fn a_free_oscillator_keeps_its_rate() {
             }
             previous = phase;
         }
-        let expected = hertz * f64::from(count) * 32.0 * 544.0 / 24_000_000.0;
+        let expected = hertz * f64::from(count) * f64::from(TICK_FRAMES) * 544.0 / 24_000_000.0;
         let error = ((whole + previous) / expected - 1.0).abs();
         assert!(error < 1e-4, "{hertz} Hz has a relative error of {error}");
     }
@@ -200,7 +200,7 @@ fn an_oscillator_that_never_restarts_has_one_phase_for_all_notes() {
     track.set(place, 6, Norm::ZERO);
     track.note_on(6, 2);
     track.tick();
-    assert_close(track.voice_probe(probe, 6), -1.0, 2e-3);
+    assert_close(track.voice_probe(probe, 6), -1.0, 2.5 * TICK_SECONDS);
 }
 
 #[test]
@@ -211,11 +211,17 @@ fn a_new_clip_restarts_what_follows_the_clip() {
         track.set(place, 2, division(index));
         track.set(place, 6, CLIP);
         track.note_on(0, 0);
-        track.run(0.3);
-        assert!(track.voice_probe(probe, 0) > -0.9);
+        track.run(0.2);
+        track.note_on(5, 0);
+        track.run(0.1);
+        for voice in [0, 5] {
+            assert!(track.voice_probe(probe, voice) > -0.9);
+        }
         track.modulation.start_clip(track.position);
         track.tick();
-        assert_close(track.voice_probe(probe, 0), -1.0, 5e-3);
+        for voice in [0, 5] {
+            assert_close(track.voice_probe(probe, voice), -1.0, 5e-3);
+        }
         track.run(0.1);
         track.note_on(1, 1);
         track.tick();
@@ -282,14 +288,14 @@ fn a_sounding_voice_restarts_its_envelope_from_the_current_level() {
     track.run(0.7);
     track.note_on(0, 1);
     track.tick();
-    assert_close(track.voice_probe(probe, 0), 0.5, 5e-3);
+    assert_close(track.voice_probe(probe, 0), 0.5, 6.0 * TICK_SECONDS);
     track.run(0.1);
     assert_close(track.voice_probe(probe, 0), 0.75, 1e-2);
 
     track.modulation.end_voice(voice_index(0));
     track.note_on(0, 2);
     track.tick();
-    assert_close(track.voice_probe(probe, 0), 0.0, 5e-3);
+    assert_close(track.voice_probe(probe, 0), 0.0, 6.0 * TICK_SECONDS);
 }
 
 #[test]
@@ -570,7 +576,7 @@ fn free_steps_and_random_values_follow_their_rate() {
         }
         track.set(place, number, rate(10.0));
         let (mut changes, mut previous) = (0, None);
-        for _ in 0..1379 {
+        for _ in 0..44_118 / TICK_FRAMES {
             track.tick();
             let value = track.track_probe(probe).to_bits();
             changes += u32::from(previous.is_some_and(|previous| previous != value));
@@ -658,16 +664,16 @@ fn each_slot_of_a_voice_has_a_state_of_its_own() {
         track.note_on(6, 0);
         track.tick();
         for (probe, expected) in probes.into_iter().zip(expected) {
-            assert_close(track.voice_probe(probe, 6), expected, 2e-3);
+            assert_close(track.voice_probe(probe, 6), expected, 2.5 * TICK_SECONDS);
         }
     };
     expect(&mut track, [1.0, 0.5, 0.25, -1.0]);
 
     track.apply(PatchChange::Slot(SlotIndex::new(1).unwrap(), None));
-    track.set_slot(5, ModulatorKind::Steps, Scope::Voice);
-    track.apply(first_step(5, -4096));
+    track.set_slot(1, ModulatorKind::Steps, Scope::Voice);
+    track.apply(first_step(1, -4096));
     let target = track.instrument(FIRST_VOICE_PARAMETER + 1);
-    track.connect(Connection::new(slot(5), target, Amount::new(8192).unwrap()));
+    track.connect(Connection::new(slot(1), target, Amount::new(8192).unwrap()));
     expect(&mut track, [1.0, -0.25, 0.25, -1.0]);
 }
 

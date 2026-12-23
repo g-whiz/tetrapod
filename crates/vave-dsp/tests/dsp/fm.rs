@@ -201,3 +201,66 @@ fn the_state_fits_its_limit() {
     let size = size_of::<FmPair>();
     assert!(size <= 48, "the state has {size} bytes");
 }
+
+#[test]
+fn added_samples_are_those_that_are_written() {
+    let mut writing = FmPair::new(frequency(300.0), ratio(2.0), index(1.0), feedback(0.2));
+    writing.set(frequency(300.0), ratio(2.0), index(4.0), feedback(0.9));
+    let mut adding = writing;
+    let (mut written, mut sum) = ([9.0; 101], [0.25; 101]);
+    writing.render(&mut written);
+    adding.add(&mut sum);
+    assert_eq!(sum, written.map(|sample| 0.25 + sample));
+}
+
+/// Returns the step of a phase in each sample, where 2 to the power of 32 is one
+/// turn. The rounding is that of the pair, because a pitch that differs in the last
+/// digit is soon at another phase.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a pitch is positive and at most half the sample rate"
+)]
+fn phase_step(hertz: f32) -> u32 {
+    (hertz * (1.0 / SAMPLE_RATE as f32) * 4_294_967_296.0) as u32
+}
+
+/// Returns the largest error of the first 65,536 samples against the equation of the
+/// pair in `f64`.
+fn largest_error(hertz: f32, times: f32, depth: f32, own_depth: f32) -> f64 {
+    let mut pair = FmPair::new(
+        frequency(hertz),
+        ratio(times),
+        index(depth),
+        feedback(own_depth),
+    );
+    let mut samples = vec![0.0; 65_536];
+    pair.render(&mut samples);
+    let steps = [hertz, (hertz * times).min(20_000.0)].map(phase_step);
+    let mut modulator = 0.0;
+    (0_u32..)
+        .zip(samples)
+        .map(|(place, sample)| {
+            let [carrier, own] =
+                steps.map(|step| TAU * f64::from(place.wrapping_mul(step)) / 4_294_967_296.0);
+            modulator = (own + f64::from(own_depth) * modulator).sin();
+            let expected = (carrier + f64::from(depth) * modulator).sin();
+            (f64::from(sample) - expected).abs()
+        })
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn the_deepest_modulation_follows_its_equation() {
+    for (own_depth, limit) in [(0.0, 2e-5), (0.5, 6e-5), (1.0, 5e-4)] {
+        for hertz in [55.0, 86.7, 205.1, 1000.0, 5528.9] {
+            for times in [0.5, 1.0, 1.41, 3.0] {
+                let error = largest_error(hertz, times, 10.0, own_depth);
+                assert!(
+                    error < limit,
+                    "{hertz} Hz, ratio {times}, feedback {own_depth}: off by {error}"
+                );
+            }
+        }
+    }
+}

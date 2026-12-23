@@ -5,7 +5,9 @@
 
 use core::f32::consts::TAU;
 
-use crate::{Frequency, oscillator::increment, parameter::parameter, ramp::Ramps, sine};
+use crate::{
+    Frequency, TICK_FRAMES, oscillator::increment, parameter::parameter, ramp::Ramps, sine,
+};
 
 parameter! {
     /// The frequency of the modulator divided by that of the carrier, from 0.125
@@ -57,8 +59,8 @@ pub struct FmPair {
     modulator: u32,
     modulator_increment: u32,
     last: f32,
-    /// The index and the feedback in radians.
-    depths: Ramps<2, 32>,
+    /// The index and the feedback in steps of [`to_phase`].
+    depths: Ramps<2, TICK_FRAMES>,
 }
 
 impl FmPair {
@@ -74,37 +76,70 @@ impl FmPair {
             modulator: 0,
             modulator_increment: modulator_increment(frequency, ratio),
             last: 0.0,
-            depths: Ramps::new([index.radians(), feedback.radians()]),
+            depths: Ramps::new(depths(index, feedback)),
         }
     }
 
     /// Changes the parameters from the next sample on and keeps both phases.
     ///
     /// The frequencies change at once. A new `index` or `feedback` is reached in a
-    /// straight line over 32 samples, because a sudden phase shift would click.
+    /// straight line over [`TICK_FRAMES`] frames, because a sudden phase shift would click.
     /// The function is safe to call in the audio path, also for each sample.
     pub fn set(&mut self, frequency: Frequency, ratio: Ratio, index: Index, feedback: Feedback) {
         self.carrier_increment = increment(frequency.hertz());
         self.modulator_increment = modulator_increment(frequency, ratio);
-        self.depths
-            .set_target([index.radians(), feedback.radians()]);
+        self.depths.set_target(depths(index, feedback));
     }
 
     /// Writes the next samples over `output`.
     ///
     /// The function is safe to call in the audio path.
     pub fn render(&mut self, output: &mut [f32]) {
-        let mut depths = self.depths.values();
-        for sample in output {
-            self.depths.advance(&mut depths);
-            let [index, feedback] = depths;
-            let shift = to_phase(feedback * self.last);
-            self.last = sine(self.modulator.wrapping_add(shift));
-            let shift = to_phase(index * self.last);
-            *sample = sine(self.carrier.wrapping_add(shift));
-            self.modulator = self.modulator.wrapping_add(self.modulator_increment);
-            self.carrier = self.carrier.wrapping_add(self.carrier_increment);
+        self.run(output, |output, sample| *output = sample);
+    }
+
+    /// Adds the next samples to `output`, which saves the memory for a second signal.
+    ///
+    /// The function is safe to call in the audio path.
+    pub fn add(&mut self, output: &mut [f32]) {
+        self.run(output, |output, sample| *output += sample);
+    }
+
+    #[inline]
+    fn run(&mut self, output: &mut [f32], put: impl Fn(&mut f32, f32)) {
+        let frames = output.len();
+        let (moving, resting) = output.split_at_mut(self.depths.moving_frames(frames));
+        let mut line = self.depths.line();
+        self.run_with(moving, &put, || line.advance());
+        self.depths.skip(frames);
+        let depths = self.depths.values();
+        self.run_with(resting, &put, || depths);
+    }
+
+    #[inline]
+    fn run_with(
+        &mut self,
+        output: &mut [f32],
+        put: impl Fn(&mut f32, f32),
+        mut depths: impl FnMut() -> [f32; 2],
+    ) {
+        let (pairs, rest) = output.as_chunks_mut::<2>();
+        for [first, second] in pairs {
+            put(first, self.advance(depths()));
+            put(second, self.advance(depths()));
         }
+        for sample in rest {
+            put(sample, self.advance(depths()));
+        }
+    }
+
+    #[inline]
+    fn advance(&mut self, [index, feedback]: [f32; 2]) -> f32 {
+        self.last = sine(self.modulator.wrapping_add(to_phase(feedback * self.last)));
+        let sample = sine(self.carrier.wrapping_add(to_phase(index * self.last)));
+        self.modulator = self.modulator.wrapping_add(self.modulator_increment);
+        self.carrier = self.carrier.wrapping_add(self.carrier_increment);
+        sample
     }
 }
 
@@ -112,12 +147,24 @@ fn modulator_increment(frequency: Frequency, ratio: Ratio) -> u32 {
     increment((frequency.hertz() * ratio.value()).min(Frequency::MAX.hertz()))
 }
 
-/// Turns an angle of up to 50 radians into a phase, in steps of a turn divided by 2
-/// to the power of 28.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "50 radians are 8 turns, which stay below 2 to the power of 31"
-)]
-fn to_phase(radians: f32) -> u32 {
-    ((radians * (268_435_456.0 / TAU)) as i32).cast_unsigned() << 4
+/// The number of steps of [`to_phase`] in one turn, 2 to the power of 21.
+const TURN: f32 = 2_097_152.0;
+
+const _: () = assert!(
+    Index::MAX.radians() <= 2.0 * TAU && Feedback::MAX.radians() <= 2.0 * TAU,
+    "a phase shift would leave the range of `to_phase`"
+);
+
+fn depths(index: Index, feedback: Feedback) -> [f32; 2] {
+    [index.radians(), feedback.radians()].map(|radians| radians * (TURN / TAU))
+}
+
+/// Turns up to 2 turns in either direction, in steps of a turn divided by 2 to the
+/// power of 21, into a phase.
+///
+/// The sum with 1.5 times 2 to the power of 23 has the whole steps in its lowest bits.
+/// This takes one addition, where a conversion to an integer also checks the range.
+#[inline]
+fn to_phase(steps: f32) -> u32 {
+    (steps + 12_582_912.0).to_bits() << 11
 }

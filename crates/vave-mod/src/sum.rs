@@ -28,12 +28,14 @@ impl Sum {
 
     /// Adds the value of a note.
     #[must_use]
+    #[inline]
     pub fn offset(self, value: f32) -> Self {
         Self(self.0 + value)
     }
 
     /// Adds `amount` times `source`, and also times `scaling` if there is one.
     #[must_use]
+    #[inline]
     pub fn connection(self, amount: f32, source: f32, scaling: Option<f32>) -> Self {
         let product = amount * source;
         Self(self.0 + scaling.map_or(product, |scaling| product * scaling))
@@ -47,12 +49,10 @@ impl Sum {
 
     /// Returns the sum limited to the range from 0 to 1, and 0 for a NaN.
     #[must_use]
+    #[inline]
     pub fn limited(self) -> f32 {
-        if self.0 > 0.0 {
-            if self.0 < 1.0 { self.0 } else { 1.0 }
-        } else {
-            0.0
-        }
+        let sum = if self.0 > 0.0 { self.0 } else { 0.0 };
+        if sum < 1.0 { sum } else { 1.0 }
     }
 }
 

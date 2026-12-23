@@ -63,7 +63,7 @@ A voice renders the part of the tick before its stored frame with its old settin
 
 ### 3.3. Length of the Tick
 
-One constant, `TICK_FRAMES`, sets the length of the tick. `vave-engine` uses it for every buffer, ramp, and time step and contains no other number for it. Section 13 lists the changes that the other crates need, because several kernels of `vave-dsp` ramp over a literal 32 frames today. With a tick of 64 frames, those ramps would end halfway and then rest, so every moving parameter would advance in stairs.
+One constant, `TICK_FRAMES` of `vave-dsp`, sets the length of the tick. `vave-engine` uses it for every buffer, ramp, and time step and contains no other number for it. The ramps of `vave-dsp` last one tick too. A shorter ramp would end before the next tick and then rest, so every moving parameter would advance in stairs.
 
 ## 4. Instruments
 
@@ -87,7 +87,7 @@ fn limit_voices(&mut self, count: u8, modulation: &mut TrackModulation);
 - `note_on` chooses the voice before the tick is computed. All parameters of the sound, such as the recording, are read afterwards in `render`, so a value that a lane sets on the step of the note already applies to it.
 - A note at level 0 starts nothing.
 
-A voice computes one channel, and its level and pan then place it in the stereo field. The filter therefore needs a form for one channel (Section 13).
+A voice computes one channel, and its level and pan then place it in the stereo field. `Filter::process_mono` and `StereoGain` of `vave-dsp` do both for one channel.
 
 ### 4.2. Break Sampler
 
@@ -184,7 +184,7 @@ A fade over one control tick is too short. A reviewer of this project measured s
 | Linear, 441 frames | -51.3 dB |
 | Half a cosine, 441 frames | -69.4 dB |
 
-Only the fade kernel defines the length and the shape, and the engine reads the length from a constant of that kernel. The default is half a cosine over 256 frames, or 5.8 ms, in straight parts of one tick. No measurement of this fade exists. Scaled by hand from the last row, it gives about -60 dB, which is just at the provisional limit of Section 12.1.
+Only the fade kernel defines the length and the shape, and the engine reads the length from a constant of that kernel. The default is half a cosine over 256 frames, or 5.8 ms, in straight parts of 32 frames, whatever the length of a tick is. Scaled by hand from the last row, it gives about -60 dB, which is just at the provisional limit of Section 12.1. The test of `FadeOut` in `vave-dsp` computes -60.5 dB for it, in a measure that gives -27.4 dB for a straight line over 32 frames.
 
 The next table holds estimates, calculated by hand from the corners of each shape. No simulation has confirmed them. They use another measure, the energy above 2 kHz relative to a 50 Hz tone, both over 10 ms, so the two tables cannot be compared:
 
@@ -452,7 +452,7 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 
 | Part | Limit in bytes | Basis |
 | --- | --- | --- |
-| `TrackModulation` | 6,144 | About 5,100 with 4 modulators and 4 voices (see below) |
+| `TrackModulation` | 6,144 | About 5,700 with 4 voices (see below) |
 | Two instruments | 4,096 | 2 x 2,048. A kit of 4 voices and 4 tails takes about 1,200 (calculated from the limits in Section 3.2 of `docs/design/benchmark.md`). |
 | Three insert slots, two states each | 1,536 | 6 x 256. The EQ, the largest kernel, has 160. |
 | Output block with the send levels | 1,088 | 2 x 128 x 4, and 2 levels per tick |
@@ -462,7 +462,7 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 | Reserve | 1,472 | |
 | Total | 32,768 | |
 
-Section 6 of `docs/design/modulation.md` gives the size of `TrackModulation` for 8 modulators and 8 voices. By its arithmetic, 4 modulators save about 420 bytes and 4 voices about 1,100 more (calculated). No instrument needs more than 4 voices in `vave-mod`, because tails have none there.
+Section 6 of `docs/design/modulation.md` gives the size of `TrackModulation` for 8 voices. By its arithmetic, 4 voices save about 900 bytes (calculated). No instrument needs more than 4 voices in `vave-mod`, because tails have none there.
 
 Longer lines for physical modelling would take the reserve and most of the lines of the inserts. The two reserved rows can also share their memory, if a track with physical modelling may use fewer inserts with a delay line. The design of the first such effect decides.
 
@@ -504,15 +504,13 @@ The tests drive the engine with a real `Sequencer`, because only `vave-seq` can 
 
 | Crate | Change | Reason |
 | --- | --- | --- |
-| `vave-dsp` | `TICK_FRAMES` moves here, and `vave-mod` exports it again. Every kernel that ramps over 32 frames uses it. | One place for the length of the tick (OD-51). `vave-dsp` cannot read a constant of `vave-mod`, which depends on it. |
-| `vave-dsp` | The fade kernel: a fade-out for a voice of one channel and for a stereo signal, and the matching fade-in for a crossfade. Its length is a public constant, and it accepts a tick of either length. | Sections 5.3, 8, and 9 |
-| `vave-dsp` | A form of the filter for one channel, and gains that place one channel in the stereo field | A voice has one channel until its pan |
+| `vave-dsp` | The fade kernel for a stereo signal, and the matching fade-in for a crossfade. `FadeOut` covers only the fade-out of a voice of one channel. | Sections 5.3, 8, and 9 |
 | `vave-dsp` | The kernels `envelope` and `limiter`, added as Section 3.4 of `docs/design/benchmark.md` describes | Sections 6 and 8.3 |
-| `vave-mod` | `SLOTS` becomes 4 and `VOICES` becomes 4. `VOICE_SLOTS` stays 4, so every modulator can run per voice. | OD-55, and Section 11 |
+| `vave-mod` | `VOICES` becomes 4 | Section 11 |
 | `vave-mod` | `TrackModulation::load(&mut self, patch: &Patch)`, which replaces the patch, ends all voices, and clears the segments | Section 9 |
 | `vave-mod` | A function of `Patch` that returns the `ParameterIndex` of every parameter of a place in one pass | `Patch::parameter` searches the table for each number |
 
-The counts of `vave-mod` also set the number of modulators in the modulation cases of `vave-kernels`, in Section 6 of `docs/design/modulation.md`, and in Section 5 of `docs/design/benchmark.md`. The change that lowers them updates all three.
+The counts of `vave-mod` also set the number of voices in the modulation cases of `vave-kernels`, in Section 6 of `docs/design/modulation.md`, and in Section 5 of `docs/design/benchmark.md`. The change that lowers them updates all three.
 
 ### 13.1. Note Number of a Start
 
@@ -641,11 +639,11 @@ Each step is a change of its own that passes `just check`, is reviewed, and is m
 | Step | Content | After step |
 | --- | --- | --- |
 | 1 | `vave-seq`: the note number in `NoteStart`, which exists (Section 13.1) | - |
-| 2 | `vave-dsp`: `TICK_FRAMES` moves here, and the kernels use it | - |
-| 3 | `vave-mod`: 4 modulators and 4 voices, with the cases of the benchmark | 2 |
+| 2 | `vave-dsp`: one constant `TICK_FRAMES` for every kernel, which exists | - |
+| 3 | `vave-mod`: 4 voices, with the cases of the benchmark | 2 |
 | 4 | `vave-dsp`: the fade kernel, the kernel `envelope`, and the simulation of Section 12.1 | 2 |
 | 5 | `vave-dsp`: the kernel `limiter` | 2 |
-| 6 | `vave-dsp`: the filter for one channel, and gains with a pan | 2 |
+| 6 | `vave-dsp`: `Filter::process_mono` and `StereoGain`, which exist | 2 |
 | 7 | `vave-mod`: `TrackModulation::load`, and the indices of a place in one pass | 3 |
 | 8 | `vave-engine`: `counts`, `recording`, `report`, the tables, and `voices` with tails | 1, 3, 4 |
 | 9 | Module `synthesizer`, with takeover and glide | 6, 7, 8 |
@@ -693,7 +691,7 @@ Questions for a measurement or a later design:
 
 | Number | Question | Default |
 | --- | --- | --- |
-| 5 | What do tails, a whole new patch, and an insert crossfade cost in the slowest block? Section 5.4 of `docs/design/benchmark.md` has a case for the first tick after a change to modules, slots, or connections, which covers the preparation of the targets. No case covers copying a whole patch, creating the kernels of new modules, or an insert crossfade, and the full load assumes tails of one tick. | The design as it is, with the pressure of Section 10.1 |
+| 5 | What do tails, a whole new patch, and an insert crossfade cost in the slowest block? Section 5.4 of `docs/design/benchmark.md` has a case for the first tick after a change to modules, slots, or connections, which covers the preparation of the targets. No case covers copying a whole patch, creating the kernels of new modules, or an insert crossfade, and the full load has tails only for drum hits. | The design as it is, with the pressure of Section 10.1 |
 | 6 | Does the decoder read flash directly, or from a RAM buffer that is filled ahead (question 4 in Section 5.2 of `docs/design/benchmark.md`)? A buffer changes `Recording` and its caller, and no other part. | Directly |
 | 7 | How do recordings get onto the unit (question 5 in Section 10 of `docs/design/architecture.md`)? | The tests make their own recordings |
 

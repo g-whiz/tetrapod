@@ -7,7 +7,7 @@ use crate::{
 
 const _: () = {
     assert!(size_of::<TrackOutput>() == 888);
-    assert!(size_of::<BlockOutput>() == 3_600);
+    assert!(size_of::<BlockOutput>() == TRACKS * 888 + 16 + TICKS * size_of::<SongPosition>());
 };
 
 pub(crate) type Lanes = [Option<Lane>; LANES];

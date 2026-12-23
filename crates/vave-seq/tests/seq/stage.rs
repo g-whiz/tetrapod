@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
-use vave_mod::{LaneIndex, Patch, PatchChange, SongPosition};
+use vave_mod::{LaneIndex, Patch, PatchChange, SongPosition, TICK_FRAMES};
 use vave_seq::{
-    BLOCK_FRAMES, BlockOutput, ClipId, ClipIndex, ClipStart, ClipStep, Command, Edit, Event,
+    BLOCK_FRAMES, BlockOutput, ClipId, ClipIndex, ClipStart, ClipStep, Command, Edit, Event, Frame,
     Frames, InboxFull, LaneSegment, Launch, Level, LiveNote, MELODIC_EFFECTS, Note, NoteEnd,
     NoteId, NoteLength, NoteNumber, NoteSource, NoteStart, Pitch, SOUNDING_NOTES, Sequencer, Song,
     TRACKS, TickIndex, TrackIndex,
@@ -14,6 +14,11 @@ pub(crate) fn track(number: u8) -> TrackIndex {
 
 pub(crate) fn clip(number: u8) -> ClipIndex {
     ClipIndex::new(number).unwrap()
+}
+
+/// Returns the number of the tick that contains a frame.
+fn tick_of(frame: Frame) -> u8 {
+    u8::try_from(u16::from(frame.number()) / TICK_FRAMES).unwrap()
 }
 
 pub(crate) fn note(step: u8, length: u16, number: u8) -> Note {
@@ -200,14 +205,14 @@ impl Stage {
             Event::Patch(change) => played.patch_changes.push(change),
             Event::Jump(position) => played.jumps.push(position),
             Event::ClipStart(start) => {
-                assert_eq!(start.frame().number() / 32, tick.number());
+                assert_eq!(tick_of(start.frame()), tick.number());
                 played.clip_starts.push(start);
             }
             Event::Segment(lane, segment) => {
                 played.segments.push(LaneSegment::new(tick, lane, segment));
             }
             Event::NoteEnd(end) => {
-                assert_eq!(end.frame().number() / 32, tick.number());
+                assert_eq!(tick_of(end.frame()), tick.number());
                 let end_frame = frame(end.frame().number());
                 let start = self.sounding[on]
                     .remove(&end.id())
@@ -216,7 +221,7 @@ impl Stage {
                 played.ends.push((end_frame, end));
             }
             Event::NoteStart(start) => {
-                assert_eq!(start.frame().number() / 32, tick.number());
+                assert_eq!(tick_of(start.frame()), tick.number());
                 let start_frame = frame(start.frame().number());
                 let previous = self.sounding[on].insert(start.id(), start_frame);
                 assert_eq!(previous, None, "the identifier of a sounding note is taken");

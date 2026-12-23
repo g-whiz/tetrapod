@@ -1,8 +1,8 @@
 use crate::{
     Access, Amount, CONNECTIONS, ConnectionIndex, Descriptor, INSERTS, LANES, LaneIndex, MACROS,
     MacroIndex, Modulator, ModulatorKind, ModuleDescriptor, NoteValue, PARAMETERS, ParameterIndex,
-    Place, SLOTS, STEPS, Scope, SlotIndex, StepIndex, Sum, VOICE_CONNECTIONS, VOICE_SLOTS,
-    counts::NOTE_VALUES, hash::hash, number::Norm,
+    Place, SLOTS, STEPS, Scope, SlotIndex, StepIndex, Sum, VOICE_CONNECTIONS, counts::NOTE_VALUES,
+    hash::hash, number::Norm,
 };
 
 /// What a connection reads.
@@ -165,8 +165,6 @@ pub enum PatchError {
     NotASequence,
     /// A slot can only move parameters of slots with a higher number.
     SlotOrder,
-    /// Too many slots would run once per voice.
-    TooManyVoiceSlots,
     /// Too many connections would run once per voice.
     TooManyVoiceConnections,
 }
@@ -184,7 +182,6 @@ impl core::fmt::Display for PatchError {
             Self::EmptySlot => "empty modulator slot",
             Self::NotASequence => "slot holds no step modulator",
             Self::SlotOrder => "a slot can only move higher slots",
-            Self::TooManyVoiceSlots => "too many slots per voice",
             Self::TooManyVoiceConnections => "too many connections per voice",
         })
     }
@@ -327,13 +324,19 @@ impl Patch {
     }
 
     /// Finds the parameter that the module in `place` declares with `number`.
+    ///
+    /// The search is short for a table whose numbers count up from 0. In any other
+    /// table it goes through the parameters in their order.
     #[must_use]
     pub fn parameter(&self, place: Place, number: u8) -> Option<ParameterIndex> {
-        let offset = self
-            .module(place)?
-            .parameters()
-            .iter()
-            .position(|descriptor| descriptor.number() == number)?;
+        let parameters = self.module(place)?.parameters();
+        let has_number = |descriptor: &Descriptor| descriptor.number() == number;
+        let expected = usize::from(number);
+        let offset = if parameters.get(expected).is_some_and(has_number) {
+            expected
+        } else {
+            parameters.iter().position(has_number)?
+        };
         place.parameter(offset)
     }
 
@@ -544,12 +547,6 @@ impl Patch {
         };
         *entry = modulator;
 
-        let voice_slots = self
-            .slots
-            .iter()
-            .flatten()
-            .filter(|modulator| modulator.scope() == Scope::Voice)
-            .count();
         let voice_connections = self
             .connections
             .iter()
@@ -558,18 +555,11 @@ impl Patch {
             .filter(|connection| keeps_parameters || !place.contains(connection.target))
             .filter(|connection| self.runs_per_voice(*connection))
             .count();
-        let refusal = if voice_slots > VOICE_SLOTS {
-            Some(PatchError::TooManyVoiceSlots)
-        } else if voice_connections > VOICE_CONNECTIONS {
-            Some(PatchError::TooManyVoiceConnections)
-        } else {
-            None
-        };
-        if let Some(refusal) = refusal {
+        if voice_connections > VOICE_CONNECTIONS {
             if let Some(entry) = self.slots.get_mut(slot.position()) {
                 *entry = previous;
             }
-            return Err(refusal);
+            return Err(PatchError::TooManyVoiceConnections);
         }
 
         if !keeps_parameters {

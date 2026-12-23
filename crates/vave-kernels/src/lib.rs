@@ -272,7 +272,19 @@ impl Kernel {
     const fn from_blocks(name: &'static str, set_up: blocks::SetUp) -> Self {
         Self {
             name,
-            computation: Computation::Blocks(BlockKernel::new(set_up)),
+            computation: Computation::Blocks(BlockKernel::new(set_up, blocks::Results::Samples)),
+        }
+    }
+
+    /// Emits one digest for each block, of which `more_blocks` come before the usual
+    /// ones.
+    const fn from_long_blocks(name: &'static str, set_up: blocks::SetUp, more_blocks: u8) -> Self {
+        Self {
+            name,
+            computation: Computation::Blocks(BlockKernel::new(
+                set_up,
+                blocks::Results::Digests(more_blocks),
+            )),
         }
     }
 

@@ -1,40 +1,29 @@
 use vave_mod::VoiceIndex;
 
 use super::{
-    track::add_voices,
-    voices::{Hit, Mixed, Slice, VoiceValues},
+    track::mix_voices,
+    voices::{Fading, Hit, Mixed, Slice, VoiceValues},
 };
 
 /// The hits of the drum kit that sound at the same time.
-const HITS: usize = 4;
-
-/// What the hits of a kit do to those that started before them.
-#[derive(Clone, Copy, Debug)]
-pub(super) enum Start {
-    /// The earlier hits have ended.
-    Free,
-    /// Each hit takes the place of one that still sounds, which fades out over one
-    /// control tick.
-    Replacing,
-}
+pub(super) const HITS: usize = 4;
 
 /// The drum kit, which plays all of its hits at once.
 #[derive(Clone, Debug)]
 pub(super) struct Kit {
     hits: [Mixed<Hit>; HITS],
-    replaced: [Mixed<Hit>; HITS],
-    start: Start,
-    is_fading: bool,
+    replaced: [Option<Fading<Hit>>; HITS],
+    replacing: usize,
 }
 
 impl Kit {
-    pub(super) fn new(start: Start) -> Self {
-        let silent = [(); HITS].map(|()| Mixed::new(Hit::new()));
+    /// Creates a kit in which the first `replacing` hits take the places of hits that
+    /// still sound, which fade out. The others start after earlier hits have ended.
+    pub(super) fn new(replacing: usize) -> Self {
         Self {
-            hits: silent.clone(),
-            replaced: silent,
-            start,
-            is_fading: false,
+            hits: [(); HITS].map(|()| Mixed::new(Hit::new())),
+            replaced: [const { None }; HITS],
+            replacing,
         }
     }
 
@@ -43,27 +32,31 @@ impl Kit {
     }
 
     pub(super) fn start(&mut self) {
-        if matches!(self.start, Start::Replacing) {
-            self.replaced.clone_from(&self.hits);
-            self.is_fading = true;
+        let sounding = self.hits.iter().zip(&mut self.replaced);
+        for (hit, replaced) in sounding.take(self.replacing) {
+            *replaced = Some(hit.fading());
         }
-        self.hits.iter_mut().for_each(Mixed::start);
+        for hit in &mut self.hits {
+            hit.start();
+        }
     }
 
-    /// Adds the next frames to both channels.
-    pub(super) fn add_to(
+    /// Writes the next frames over both channels. What `samples` holds has no effect.
+    pub(super) fn render(
         &mut self,
         values: impl Fn(VoiceIndex) -> VoiceValues,
+        samples: &mut Slice,
         left: &mut Slice,
         right: &mut Slice,
     ) {
-        add_voices(&mut self.hits, &values, left, right);
-        if core::mem::take(&mut self.is_fading) {
-            let faded = |voice| VoiceValues {
-                level: 0.0,
-                ..values(voice)
-            };
-            add_voices(&mut self.replaced, faded, left, right);
+        mix_voices(&mut self.hits, values, samples, left, right);
+        for replaced in &mut self.replaced {
+            if let Some(hit) = replaced {
+                hit.add_to(samples, left, right);
+                if hit.is_over() {
+                    *replaced = None;
+                }
+            }
         }
     }
 }

@@ -1,6 +1,6 @@
 //! A distortion, which rounds off the peaks of a signal, and its parameter.
 
-use crate::{Ramp, decibels_to_gain, parameter::parameter};
+use crate::{Ramp, TICK_FRAMES, decibels_to_gain, parameter::parameter};
 
 parameter! {
     /// The gain ahead of the curve of a distortion, from 0 to 36 dB.
@@ -15,8 +15,6 @@ const KNEE: f32 = 1.5;
 /// The step of the driven input below which the difference of two areas would
 /// have too few digits.
 const SMALLEST_STEP: f32 = 0.01;
-
-const RAMP_FRAMES: u16 = 32;
 
 /// A stereo distortion with a soft curve.
 ///
@@ -62,13 +60,13 @@ impl Distortion {
         }
     }
 
-    /// Changes the drive, which takes effect gradually over the next 32 frames.
+    /// Changes the drive, which takes effect gradually over the next [`TICK_FRAMES`] frames.
     ///
     /// The function is safe to call in the audio path. It costs one
     /// [`decibels_to_gain`] and one division.
     pub fn set(&mut self, drive: Drive) {
         self.gain
-            .set_target(decibels_to_gain(drive.decibels()), RAMP_FRAMES);
+            .set_target(decibels_to_gain(drive.decibels()), TICK_FRAMES);
     }
 
     /// Distorts one slice of each channel in place. Both have the same length.
@@ -85,6 +83,7 @@ impl Distortion {
 }
 
 impl Channel {
+    #[inline]
     fn advance(&mut self, input: f32) -> f32 {
         let before = core::mem::replace(
             self,
@@ -102,6 +101,7 @@ impl Channel {
     }
 }
 
+#[inline]
 fn curve(x: f32) -> f32 {
     if x > KNEE {
         1.0
@@ -113,6 +113,7 @@ fn curve(x: f32) -> f32 {
 }
 
 /// Returns the integral of the curve from 0 to `x`.
+#[inline]
 fn area(x: f32) -> f32 {
     let size = x.abs();
     if size > KNEE {

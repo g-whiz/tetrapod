@@ -12,12 +12,14 @@ use crate::support::{
     stability::{assert_falls_to, assert_stays_finite},
 };
 
+const TICK: usize = vave_dsp::TICK_FRAMES as usize;
+
 const OUTPUTS: [Output; 3] = [Output::Low, Output::Band, Output::High];
 
 fn filter(output: Output, cutoff: f32, resonance: f32) -> Filter {
     let mut filter = Filter::new(output, Cutoff::MIN, Resonance::MIN);
     set(&mut filter, output, cutoff, resonance);
-    filter.process(&mut [0.0; 32], &mut [0.0; 32]);
+    filter.process(&mut [0.0; TICK], &mut [0.0; TICK]);
     filter
 }
 
@@ -104,6 +106,28 @@ fn a_split_during_a_change_changes_nothing() {
 }
 
 #[test]
+fn one_channel_sounds_like_the_left_one_of_two() {
+    let mut random = Random::new(3);
+    for (from, to) in [
+        (Output::Low, Output::High),
+        (Output::High, Output::Band),
+        (Output::Band, Output::Low),
+    ] {
+        let mut stereo = filter(from, 300.0, 4.0);
+        set(&mut stereo, to, 5000.0, 0.7);
+        let mut mono = stereo.clone();
+        for length in [5, 128, 1, 77] {
+            let mut left = vec![0.0; length];
+            random.fill(&mut left);
+            let mut samples = left.clone();
+            stereo.process(&mut left, &mut vec![0.0; length]);
+            mono.process_mono(&mut samples);
+            assert_eq!(samples, left, "{to:?}, {length} frames");
+        }
+    }
+}
+
+#[test]
 fn a_changed_filter_ends_up_like_a_new_one() {
     for output in OUTPUTS {
         let (cutoff, resonance) = (Cutoff::new(3000.0).unwrap(), Resonance::new(7.0).unwrap());
@@ -185,7 +209,7 @@ fn a_cutoff_that_moves_on_every_tick_adds_no_noise() {
                 .collect();
             let mut right = left.clone();
             for (tick, (left, right)) in
-                (0_u16..).zip(left.chunks_mut(32).zip(right.chunks_mut(32)))
+                (0_u16..).zip(left.chunks_mut(TICK).zip(right.chunks_mut(TICK)))
             {
                 let octaves = 2.0 * (f32::from(tick) * 0.02).sin();
                 set(&mut filter, output, 1000.0 * octaves.exp2(), resonance);

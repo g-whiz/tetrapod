@@ -1,5 +1,6 @@
 use core::hint::black_box;
 
+use vave_dsp::TICK_FRAMES;
 use vave_mod::{
     Amount, Connection, ConnectionIndex, Curve, Descriptor, Interpolation, Lane, LaneIndex,
     MACRO_PARAMETERS, MacroIndex, Modulator, ModulatorKind, ModuleDescriptor, ModuleKind, Norm,
@@ -7,8 +8,9 @@ use vave_mod::{
     TrackModulation, Unit, VoiceIndex,
 };
 
-/// The part of a quarter note that passes in one control tick at 120 BPM.
-pub(super) const TICK_ADVANCE: u32 = 6_230_000;
+/// The part of a quarter note that passes in one control tick at 120 BPM, which is
+/// 6,230,000 for 32 frames.
+pub(super) const TICK_ADVANCE: u32 = 6_230_000 * (TICK_FRAMES as u32) / 32;
 
 /// The first parameter that has a value for each voice.
 const VOICE_PARAMETERS: u8 = 64;
@@ -66,7 +68,8 @@ pub(super) enum Slots {
     Empty,
     /// This number of the same modulator in the same scope.
     Same(ModulatorKind, Scope, u8),
-    /// Two of each, one per voice and one for the track.
+    /// One of each kind, all of them per voice. 4 oscillators per voice cost 2 to 3%
+    /// more, but do not reach every kind.
     Full,
 }
 
@@ -78,8 +81,8 @@ pub(super) enum Wires {
     /// This number from the first slot, to parameters that lie this far apart and
     /// start at this one.
     Same(u8, u8, u8),
-    /// 16 from the slots of the voices to parameters of a voice, and 16 from the
-    /// other slots and the macros to parameters of the track. Each kind of
+    /// 16 from the slots to parameters of a voice, and 16 from the slots and the
+    /// macros to parameters of the track. Each kind of
     /// modulator reaches each kind of curve.
     Full,
 }
@@ -128,14 +131,7 @@ pub(super) fn set_up(track: &mut TrackModulation, filling: Filling) {
         let modulator = match filling.slots {
             Slots::Same(kind, scope, count) if number < count => Modulator::new(kind, scope),
             Slots::Empty | Slots::Same(..) => continue,
-            Slots::Full => {
-                let scope = if number < 4 {
-                    Scope::Voice
-                } else {
-                    Scope::Track
-                };
-                Modulator::new(KINDS[usize::from(number % 4)], scope)
-            }
+            Slots::Full => Modulator::new(KINDS[usize::from(number % 4)], Scope::Voice),
         };
         apply(track, PatchChange::Slot(slot, Some(modulator)));
     }
@@ -148,7 +144,7 @@ pub(super) fn set_up(track: &mut TrackModulation, filling: Filling) {
             }
             Wires::Empty | Wires::Same(..) => continue,
             Wires::Full if number < 16 => (slot(mixed), VOICE_PARAMETERS + number),
-            Wires::Full if number < 28 => (slot(4 + mixed), number - 16),
+            Wires::Full if number < 28 => (slot(mixed), number - 16),
             Wires::Full => {
                 let source = MacroIndex::new(number % 4).map_or(Source::NoteLevel, Source::Macro);
                 (source, number - 16)

@@ -146,6 +146,14 @@ fn set_up_patches(state: &mut State) {
     }
 }
 
+/// Returns a parameter for each lane, by its place and its number: the rate of each
+/// slot, and then its phase.
+fn lane_targets() -> impl Iterator<Item = (Place, u8)> {
+    [1, 3]
+        .into_iter()
+        .flat_map(|number| SlotIndex::all().map(move |slot| (Place::Slot(slot), number)))
+}
+
 /// Fills two clips of each track with all the notes and values of lanes that the
 /// song has room for.
 fn fill_song(state: &mut State, random: &mut Random) {
@@ -167,9 +175,8 @@ fn fill_clip(state: &mut State, random: &mut Random, place: usize, clip: ClipId)
             ClipSettings::new(steps, length, ClipSwing::Follows),
         ));
     }
-    let slots = SlotIndex::all().map(Place::Slot);
-    for (lane, slot) in LaneIndex::all().zip(slots) {
-        let Some(parameter) = state.patches[place].parameter(slot, 1) else {
+    for (lane, (slot, number)) in LaneIndex::all().zip(lane_targets()) {
+        let Some(parameter) = state.patches[place].parameter(slot, number) else {
             continue;
         };
         let settings = LaneSettings::new(parameter, Interpolation::Smooth, PhantomStep::Wrap);
@@ -364,7 +371,7 @@ fn play_edited(
         for (place, track) in TrackIndex::all().enumerate() {
             let slot = SlotIndex::all().last().map(Place::Slot);
             let parameter = slot
-                .and_then(|slot| state.patches[place].parameter(slot, if is_even { 1 } else { 2 }));
+                .and_then(|slot| state.patches[place].parameter(slot, if is_even { 3 } else { 4 }));
             if let (Ok(clip), Some(parameter), Some(lane)) =
                 (ClipIndex::new(0), parameter, LaneIndex::all().last())
             {
@@ -392,8 +399,8 @@ fn fill_edited_clip(
     let settings = ClipSettings::new(steps, step_length, ClipSwing::Follows);
     edit(Edit::Settings(clip, settings));
     let patch = &state.patches[usize::from(clip.track().number())];
-    for (lane, slot) in LaneIndex::all().zip(SlotIndex::all().map(Place::Slot)) {
-        let Some(parameter) = patch.parameter(slot, 1) else {
+    for (lane, (slot, number)) in LaneIndex::all().zip(lane_targets()) {
+        let Some(parameter) = patch.parameter(slot, number) else {
             continue;
         };
         let settings = LaneSettings::new(parameter, Interpolation::Smooth, PhantomStep::Wrap);

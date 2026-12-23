@@ -336,7 +336,7 @@ impl BlockTime {
     }
 }
 
-/// The times of a control tick, a step of 32 frames.
+/// The times of a control tick, a step of [`TICK_FRAMES`] frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TickTime {
     last_pulse: SongTime,

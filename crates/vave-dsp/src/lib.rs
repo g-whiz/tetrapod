@@ -2,7 +2,8 @@
 //!
 //! The crate uses only `core` and holds no unsafe code, so the same code runs
 //! in the firmware and in tests on the host. [`Ramp`] moves a parameter to a
-//! new value in a straight line, which avoids the click of a sudden change.
+//! new value in a straight line, which avoids the click of a sudden change, and
+//! [`StereoGain`] does so with the level and the pan of a voice.
 //! [`sine`] turns a phase into a sine, [`tan`] an angle into its tangent,
 //! [`log2`] a level into octaves, [`exp2`] octaves into a ratio, and
 //! [`decibels_to_gain`] decibels into a factor.
@@ -40,6 +41,7 @@ pub mod eq;
 mod exp2;
 pub mod filter;
 pub mod fm;
+mod gain;
 mod half_rate;
 mod log2;
 pub mod oscillator;
@@ -51,6 +53,7 @@ mod tan;
 
 pub use decibels::decibels_to_gain;
 pub use exp2::exp2;
+pub use gain::{FadeOut, StereoGain};
 pub use log2::log2;
 pub use parameter::{Frequency, RangeError};
 pub use ramp::Ramp;
@@ -61,3 +64,10 @@ pub use tan::tan;
 ///
 /// The FM-1 divides a clock of 24 MHz by 544 to make it.
 pub const SAMPLE_RATE: f32 = 24_000_000.0 / 544.0;
+
+/// The number of frames in a control tick, which is the time from one set of
+/// parameters to the next.
+///
+/// A component takes this time to move to new parameters, so that it arrives when the
+/// next ones come.
+pub const TICK_FRAMES: u16 = 32;

@@ -1,4 +1,6 @@
-const fn mixed(word: u32) -> u32 {
+#[inline]
+const fn mixed(hash: u32, word: u32) -> u32 {
+    let word = hash.wrapping_add(0x9e37_79b9) ^ word;
     let word = (word ^ word >> 16).wrapping_mul(0x85eb_ca6b);
     let word = (word ^ word >> 13).wrapping_mul(0xc2b2_ae35);
     word ^ word >> 16
@@ -21,27 +23,26 @@ const fn mixed(word: u32) -> u32 {
 /// ```
 #[must_use]
 pub fn hash(seed: u32, words: &[u32]) -> u32 {
-    words.iter().fold(seed, |hash, word| {
-        mixed(hash.wrapping_add(0x9e37_79b9) ^ word)
-    })
+    words.iter().fold(seed, |hash, word| mixed(hash, *word))
 }
 
-/// What a random value depends on, besides its place in the sequence.
+/// The random values of one slot, or of the notes themselves.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct RandomKey {
-    pub(crate) seed: u32,
-    pub(crate) stream: u8,
-    pub(crate) note: u32,
-}
+pub(crate) struct RandomStream(u32);
 
-impl RandomKey {
-    /// Returns a value from -1 to 1.
+impl RandomStream {
+    pub(crate) const fn new(seed: u32, number: u8) -> Self {
+        Self(mixed(seed, number as u32))
+    }
+
+    /// Returns the value from -1 to 1 of a note at a place in the sequence.
     #[expect(
         clippy::cast_precision_loss,
         reason = "the shift leaves 24 bits, which an f32 holds exactly"
     )]
-    pub(crate) fn value(self, index: u32) -> f32 {
-        let hash = hash(self.seed, &[u32::from(self.stream), self.note, index]);
+    #[inline]
+    pub(crate) fn value(self, note: u32, index: u32) -> f32 {
+        let hash = mixed(mixed(self.0, note), index);
         (hash.cast_signed() >> 8) as f32 / 8_388_608.0
     }
 }

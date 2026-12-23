@@ -51,6 +51,7 @@ impl Envelope {
     }
 
     /// Moves one tick ahead and returns the level from 0 to 1.
+    #[inline]
     pub(crate) fn advance(&mut self, settings: &EnvelopeSettings) -> f32 {
         let EnvelopeSettings {
             attack,

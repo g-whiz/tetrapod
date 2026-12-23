@@ -1,9 +1,9 @@
 //! The heaviest project that the firmware plans to play, as work for a benchmark.
 //!
 //! A [`FullLoad`] renders 4 tracks with every modulator, connection, and insert in
-//! use. A project may hold one track of breaks and two drum kits, and these cost
-//! more than a synthesizer, so the load plays them beside one synthesizer. Each new
-//! hit of a kit replaces one that still sounds. The tracks share nothing, so
+//! use. A project may hold two drum kits, which cost the most, and one track of
+//! breaks, so the load plays them beside one synthesizer. Each new hit of a kit
+//! replaces one that still sounds. The tracks share nothing, so
 //! two cores can render them at the same time. One core then mixes them, which adds
 //! the effects that all tracks share and the master chain. The parameters move on
 //! every control tick, and all notes start again together every few blocks.
@@ -48,7 +48,7 @@ pub use master::{Lines, Master};
 pub use track::Track;
 
 use busy::FASTEST;
-use kit::Start;
+use kit::HITS;
 use track::Instrument;
 
 /// The number of 16-bit samples in the line of the delay, which hold 1 s of both
@@ -56,12 +56,12 @@ use track::Instrument;
 pub const DELAY_SAMPLES: usize = 44_108;
 
 /// The number of tracks that CPU0 renders when both cores share the load.
-pub const CPU0_TRACKS: usize = 1;
+pub const CPU0_TRACKS: usize = 2;
 
 const TRACKS: usize = 4;
 
 /// The number of frames for which a parameter keeps its target.
-const TICK_FRAMES: usize = 32;
+const TICK_FRAMES: usize = vave_dsp::TICK_FRAMES as usize;
 
 /// The number of blocks from one start of all notes to the next.
 const BLOCKS_PER_START: u8 = 4;
@@ -244,9 +244,9 @@ impl FullLoad {
     pub fn start(&mut self) {
         self.start_with([
             Instrument::Breaks(FASTEST),
-            Instrument::Drums(Start::Replacing),
-            Instrument::Drums(Start::Replacing),
             Instrument::Synthesizer,
+            Instrument::Drums(HITS),
+            Instrument::Drums(HITS),
         ]);
     }
 
@@ -288,11 +288,15 @@ fn render_all(
 
 /// Gives the sum of the tracks of CPU0.
 fn render_cpu0(load: &mut FullLoad, drive: &mut dyn FnMut(&mut StagedProcess<'_>)) {
+    render_first(CPU0_TRACKS, load, drive);
+}
+
+/// Gives the sum of the first `count` tracks.
+fn render_first(count: usize, load: &mut FullLoad, drive: &mut dyn FnMut(&mut StagedProcess<'_>)) {
     drive(&mut |left, right, observe| {
-        let (cpu0, _, _) = load.split();
         left.fill(0.0);
         right.fill(0.0);
-        for track in cpu0 {
+        for track in load.tracks.iter_mut().take(count) {
             track.render(observe);
             let (track_left, track_right) = track.output();
             for (sum, sample) in left.iter_mut().zip(track_left) {

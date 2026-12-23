@@ -11,7 +11,8 @@ use crate::support::{
     stability::{assert_falls_to, assert_stays_finite},
 };
 
-const TICK: usize = 32;
+const TICK: usize = vave_dsp::TICK_FRAMES as usize;
+const BLOCK: usize = 128;
 const LINE_SAMPLES: usize = 44_108;
 
 fn time(frames: f32) -> Time {
@@ -72,7 +73,8 @@ fn an_impulse_returns_at_the_set_frame_and_again_after_the_same_time() {
             assert_eq!(first - start, period, "the first repeat");
             let second = period + half + loudest(&driven[period + half..2 * period + half]);
             assert_eq!(second - start, 2 * period, "the second repeat");
-            let ratio = driven[second].abs() / driven[first].abs();
+            assert!(driven[first] > 0.0, "the first repeat is negative");
+            let ratio = driven[second] / driven[first];
             assert!((0.4..=0.52).contains(&ratio), "the feedback is {ratio}");
             assert!(
                 silent.iter().all(|sample| *sample == 0.0),
@@ -158,21 +160,91 @@ fn a_new_or_modulated_time_does_not_click() {
         |tick| 2000.0 + 200.0 * (f32::from(tick) * 0.02).sin(),
     ];
     for (change, frames) in changes.into_iter().enumerate() {
-        let mut delay = Delay::new(time(frames(0)), Feedback::MIN);
-        let mut line = line();
-        let mut left = sine(440.0, 0.5, 32_768);
-        let mut right = left.clone();
-        let slices = left.chunks_mut(TICK).zip(right.chunks_mut(TICK));
-        for (tick, (left, right)) in (0..).zip(slices) {
-            delay.set(time(frames(tick)), Feedback::MIN);
-            delay.process(left, right, &mut line);
+        for slice in [TICK, BLOCK] {
+            let mut delay = Delay::new(time(frames(0)), Feedback::MIN);
+            let mut line = line();
+            let mut left = sine(440.0, 0.5, 32_768);
+            let mut right = left.clone();
+            let slices = left.chunks_mut(slice).zip(right.chunks_mut(slice));
+            for (tick, (left, right)) in (0..).step_by(slice / TICK).zip(slices) {
+                delay.set(time(frames(tick)), Feedback::MIN);
+                delay.process(left, right, &mut line);
+            }
+            assert_eq!(left, right);
+            let output = &left[16_384..];
+            let power = Spectrum::new(output).power(2000.0..22_000.0, &[]) / 0.125;
+            let above = 10.0 * power.log10();
+            println!("change {change}, slices of {slice}: {above:.1} dB");
+            assert!(
+                above < -60.0,
+                "change {change} makes {above} dB in slices of {slice}"
+            );
         }
-        assert_eq!(left, right);
-        let output = &left[16_384..];
-        let power = Spectrum::new(output).power(2000.0..22_000.0, &[]) / 0.125;
-        let above = 10.0 * power.log10();
-        println!("change {change}: {above:.1} dB");
-        assert!(above < -60.0, "change {change} makes {above} dB");
+    }
+}
+
+/// Delays up to 4,000 frames of `input` while the time glides from `from` to `to`,
+/// which starts before the first repeat.
+fn gliding_repeats(input: &[f32], from: f32, to: f32, slice: usize) -> Vec<f32> {
+    let mut delay = Delay::new(time(from), feedback(0.9));
+    let mut line = line();
+    let mut left = input.to_vec();
+    left.resize(32_000, 0.0);
+    let mut right = left.clone();
+    let slices = left.chunks_mut(slice).zip(right.chunks_mut(slice));
+    for (number, (left, right)) in slices.enumerate() {
+        let frames = if number * slice < 7936 { from } else { to };
+        delay.set(time(frames), feedback(0.9));
+        delay.process(left, right, &mut line);
+    }
+    assert_eq!(left, right);
+    left
+}
+
+#[test]
+fn a_glide_bends_the_repeats_and_keeps_the_level_that_the_feedback_sets() {
+    let input = sine(1000.0, 0.5, 4000);
+    for slice in [TICK, BLOCK] {
+        for (from, to, hertz, repeats) in [
+            (8000.0, 12_000.0, 500.0, [10_240, 22_528]),
+            (12_000.0, 8000.0, 1500.0, [11_776, 19_968]),
+        ] {
+            let output = gliding_repeats(&input, from, to, slice);
+            for (start, level) in repeats.into_iter().zip([0.5, 0.45]) {
+                let repeat = &output[start..start + 1024];
+                let actual = amplitude(repeat, hertz);
+                assert!(
+                    decibels(actual / level).abs() < 0.1,
+                    "{from} to {to} in slices of {slice}: {actual} instead of {level}"
+                );
+                let rest = Spectrum::new(repeat).peak(0.0..22_000.0, &[hertz]) / actual;
+                println!(
+                    "{from} to {to}, slices of {slice}: {:.1} dB",
+                    decibels(rest)
+                );
+                assert!(decibels(rest) < -50.0, "another sine at {rest}");
+            }
+        }
+    }
+}
+
+#[test]
+#[expect(clippy::cast_possible_truncation, reason = "a signal holds f32")]
+fn repeats_keep_their_sign_during_a_glide() {
+    let mut input = vec![0.0; 2000];
+    input.extend((0..100_u8).map(|n| (0.25 - 0.25 * (TAU * f64::from(n) / 100.0).cos()) as f32));
+    for slice in [TICK, BLOCK] {
+        for (from, to) in [(8000.0, 12_000.0), (12_000.0, 8000.0)] {
+            let output = gliding_repeats(&input, from, to, slice);
+            for (range, level) in [(11_000..13_000, 0.5), (19_000..25_000, 0.45)] {
+                let repeat = &output[range];
+                let peak = repeat[loudest(repeat)];
+                assert!(
+                    (peak - level).abs() < 0.02,
+                    "{from} to {to} in slices of {slice}: {peak} instead of {level}"
+                );
+            }
+        }
     }
 }
 

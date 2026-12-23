@@ -1,4 +1,4 @@
-use vave_seq::{Frame, SongTime, TickIndex};
+use vave_seq::{Frame, SongTime, TICKS, TickIndex};
 
 use crate::random::Random;
 
@@ -48,5 +48,5 @@ fn numbers_past_the_end_are_refused() {
     assert!(SongTime::new(0, 960).is_err());
     assert!(Frame::new(127).is_ok());
     assert!(Frame::new(128).is_err());
-    assert_eq!(TickIndex::all().count(), 4);
+    assert_eq!(TickIndex::all().count(), TICKS);
 }

@@ -1,5 +1,5 @@
 use super::{
-    Cores, FullLoad, LoadKernel, StagedProcess, TRACKS, busy::FASTEST, kit::Start, render_cpu0,
+    Cores, FullLoad, LoadKernel, StagedProcess, TRACKS, busy::FASTEST, kit::HITS, render_first,
     track::Instrument,
 };
 use crate::Kernel;
@@ -16,7 +16,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_load(
         "load-track-drums",
         LoadKernel::new(
-            |load, _, drive| render(load, Instrument::Drums(Start::Replacing), drive),
+            |load, _, drive| render(load, Instrument::Drums(HITS), drive),
             Cores::Either,
         ),
     ),
@@ -35,5 +35,5 @@ fn render(
     drive: &mut dyn FnMut(&mut StagedProcess<'_>),
 ) {
     load.start_with([instrument; TRACKS]);
-    render_cpu0(load, drive);
+    render_first(1, load, drive);
 }

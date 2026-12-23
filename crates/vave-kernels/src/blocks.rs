@@ -1,4 +1,4 @@
-use crate::{bits, random::Random};
+use crate::{Digest, bits, random::Random};
 
 /// The number of frames in a block of audio.
 pub const BLOCK_FRAMES: usize = 128;
@@ -20,11 +20,24 @@ const SILENT_BLOCKS: u8 = 3;
 /// A kernel that processes audio block by block, so that its caller chooses the
 /// input and can time single blocks.
 #[derive(Clone, Copy, Debug)]
-pub struct BlockKernel(SetUp);
+pub struct BlockKernel {
+    set_up: SetUp,
+    results: Results,
+}
+
+/// What a kernel emits for its blocks.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Results {
+    /// Every sample.
+    Samples,
+    /// One digest for each block, after this number of further loud blocks at the
+    /// start, for a kernel whose sound takes long to reach the output.
+    Digests(u8),
+}
 
 impl BlockKernel {
-    pub(crate) const fn new(set_up: SetUp) -> Self {
-        Self(set_up)
+    pub(crate) const fn new(set_up: SetUp, results: Results) -> Self {
+        Self { set_up, results }
     }
 
     /// Sets the kernel up and hands it to `drive`, which calls it once for each
@@ -50,17 +63,21 @@ impl BlockKernel {
     /// }
     /// ```
     pub fn run(self, line: &mut [i16; LINE_SAMPLES], drive: &mut dyn FnMut(&mut Process<'_>)) {
-        (self.0)(line, drive);
+        (self.set_up)(line, drive);
     }
 
-    /// Emits the output for noise at full scale, for noise of subnormal numbers,
+    /// Emits the results for noise at full scale, for noise of subnormal numbers,
     /// and for silence. `line` is as for [`run`](Self::run).
     #[inline(never)]
     pub(crate) fn emit(self, line: &mut [i16; LINE_SAMPLES], emit: &mut dyn FnMut(u32)) {
         self.run(line, &mut |process| {
             let mut random = Random::new();
+            let more_blocks = match self.results {
+                Results::Samples => 0,
+                Results::Digests(blocks) => blocks,
+            };
             for (blocks, level) in [
-                (LOUD_BLOCKS, 1.0),
+                (LOUD_BLOCKS + more_blocks, 1.0),
                 (SUBNORMAL_BLOCKS, f32::MIN_POSITIVE),
                 (SILENT_BLOCKS, 0.0),
             ] {
@@ -70,8 +87,14 @@ impl BlockKernel {
                         *sample = random.sample() * level;
                     }
                     process(&mut left, &mut right);
-                    for sample in left.into_iter().chain(right) {
-                        emit(bits(sample));
+                    let words = left.into_iter().chain(right).map(bits);
+                    match self.results {
+                        Results::Samples => words.for_each(&mut *emit),
+                        Results::Digests(_) => {
+                            let mut digest = Digest::new();
+                            words.for_each(|word| digest.add(word));
+                            emit(digest.value());
+                        }
                     }
                 }
             }

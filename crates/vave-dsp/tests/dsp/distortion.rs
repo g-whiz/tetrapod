@@ -11,6 +11,8 @@ use crate::support::{
     stability::{assert_falls_to, assert_stays_finite},
 };
 
+const TICK: usize = vave_dsp::TICK_FRAMES as usize;
+
 #[test]
 fn a_drive_keeps_its_range() {
     assert_range(Drive::new, Drive::decibels, 0.0, 36.0);
@@ -113,11 +115,11 @@ fn aliases_are_at_least_10_db_below_those_of_the_plain_curve() {
 #[test]
 fn a_new_drive_sets_in_without_a_jump() {
     let mut kernel = distortion(0.0);
-    let (mut left, mut right) = ([0.1; 64], [0.1; 64]);
+    let (mut left, mut right) = ([0.1; 2 * TICK], [0.1; 2 * TICK]);
     kernel.process(&mut left, &mut right);
-    let before = left[63];
+    let before = left[2 * TICK - 1];
     kernel.set(Drive::new(20.0).unwrap());
-    let (mut left, mut right) = ([0.1; 64], [0.1; 64]);
+    let (mut left, mut right) = ([0.1; 2 * TICK], [0.1; 2 * TICK]);
     kernel.process(&mut left, &mut right);
     let mut last = before;
     for sample in left {

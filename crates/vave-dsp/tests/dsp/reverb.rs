@@ -6,11 +6,11 @@ use crate::support::{
     SAMPLE_RATE, decibels,
     range::assert_range,
     spectrum::{Spectrum, amplitude},
-    splits::assert_splits_change_nothing,
+    splits::assert_splits_change_nothing_for,
     stability::{assert_falls_to, assert_stays_finite},
 };
 
-const TICK: usize = 32;
+const TICK: usize = vave_dsp::TICK_FRAMES as usize;
 
 fn decay(seconds: f32) -> Decay {
     Decay::new(seconds).unwrap()
@@ -165,8 +165,8 @@ fn a_line_of_any_length_is_accepted() {
 }
 
 #[test]
-fn splits_change_nothing() {
-    assert_splits_change_nothing(|| {
+fn splits_change_nothing_for_a_whole_turn_of_the_moving_diffusers() {
+    assert_splits_change_nothing_for(352, || {
         let mut reverb = Reverb::new(decay(1.3));
         let mut line = line();
         move |left: &mut [f32], right: &mut [f32]| reverb.process(left, right, &mut line)

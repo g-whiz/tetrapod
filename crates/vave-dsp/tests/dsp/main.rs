@@ -19,6 +19,8 @@ mod filter;
 #[cfg(test)]
 mod fm;
 #[cfg(test)]
+mod gain;
+#[cfg(test)]
 mod log2;
 #[cfg(test)]
 mod oscillator;

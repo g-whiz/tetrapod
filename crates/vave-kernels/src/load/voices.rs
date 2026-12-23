@@ -1,7 +1,7 @@
 use core::hint::black_box;
 
 use vave_dsp::{
-    Frequency, Ramp,
+    FadeOut, Frequency, StereoGain,
     decoder::{Decoder, Speed},
     filter::{Cutoff, Filter, Output, Resonance},
     fm::{Feedback, FmPair, Index, Ratio},
@@ -25,28 +25,32 @@ pub(super) struct VoiceValues {
 /// One control tick of one channel.
 pub(super) type Slice = [f32; TICK_FRAMES];
 
+/// A source of one channel.
 pub(super) trait Voice {
+    /// The factor between the samples of the voice and its level.
+    const GAIN: f32;
+
     /// Starts a note.
     fn start(&mut self);
 
     fn set(&mut self, values: &VoiceValues);
 
-    /// Writes the next frames over both channels.
-    fn render(&mut self, left: &mut Slice, right: &mut Slice);
+    /// Writes the next frames over `output`.
+    fn render(&mut self, output: &mut Slice);
 }
 
-/// A voice with the ramps of its gain in both channels.
+/// A voice with its gains in both channels.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Mixed<V> {
     voice: V,
-    gains: [Ramp; 2],
+    gain: StereoGain,
 }
 
 impl<V: Voice> Mixed<V> {
     pub(super) const fn new(voice: V) -> Self {
         Self {
             voice,
-            gains: [Ramp::new(0.0); 2],
+            gain: StereoGain::new(0.0, 0.0),
         }
     }
 
@@ -54,24 +58,46 @@ impl<V: Voice> Mixed<V> {
         self.voice.start();
     }
 
-    /// Adds the next frames to both channels.
-    pub(super) fn add_to(&mut self, values: &VoiceValues, left: &mut [f32], right: &mut [f32]) {
+    /// Returns the voice as it is, to fade out from its present gains.
+    pub(super) fn fading(&self) -> Fading<V>
+    where
+        V: Clone,
+    {
+        Fading {
+            voice: self.voice.clone(),
+            fade: self.gain.fade_out(),
+        }
+    }
+
+    /// Writes the next frames over `output`, and returns the gains with which they go
+    /// to both channels.
+    pub(super) fn render(&mut self, values: &VoiceValues, output: &mut Slice) -> &mut StereoGain {
         self.voice.set(values);
+        self.voice.render(output);
         let [_, _, pan] = values.positions;
-        for (ramp, share) in self.gains.iter_mut().zip([1.0 - pan, 1.0 + pan]) {
-            ramp.set_target(0.5 * values.level * share, 32);
-        }
-        let (mut voice_left, mut voice_right) = ([0.0; TICK_FRAMES], [0.0; TICK_FRAMES]);
-        self.voice.render(&mut voice_left, &mut voice_right);
-        for ((output, samples), ramp) in [left, right]
-            .into_iter()
-            .zip([&voice_left, &voice_right])
-            .zip(&mut self.gains)
-        {
-            for (output, sample) in output.iter_mut().zip(samples) {
-                *output += sample * ramp.advance();
-            }
-        }
+        let level = 0.5 * V::GAIN * values.level;
+        self.gain.set(level * (1.0 - pan), level * (1.0 + pan));
+        &mut self.gain
+    }
+}
+
+/// A voice that fades out and keeps the parameters that it had.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Fading<V> {
+    voice: V,
+    fade: FadeOut,
+}
+
+impl<V: Voice> Fading<V> {
+    /// Adds the next frames to both channels. `samples` holds the signal of the
+    /// voice afterwards.
+    pub(super) fn add_to(&mut self, samples: &mut Slice, left: &mut Slice, right: &mut Slice) {
+        self.voice.render(samples);
+        self.fade.add(samples, left, right);
+    }
+
+    pub(super) const fn is_over(&self) -> bool {
+        self.fade.is_over()
     }
 }
 
@@ -99,6 +125,8 @@ impl Break {
 }
 
 impl Voice for Break {
+    const GAIN: f32 = 1.0;
+
     fn start(&mut self) {
         self.decoder.start_at(black_box(self.reading.start));
     }
@@ -108,9 +136,8 @@ impl Voice for Break {
         self.decoder.set(Speed::new(speed).unwrap_or(Speed::MAX));
     }
 
-    fn render(&mut self, left: &mut Slice, right: &mut Slice) {
-        decode(&mut self.decoder, left);
-        *right = *left;
+    fn render(&mut self, output: &mut Slice) {
+        decode(&mut self.decoder, output);
     }
 }
 
@@ -132,6 +159,8 @@ impl Hit {
 }
 
 impl Voice for Hit {
+    const GAIN: f32 = 1.0;
+
     fn start(&mut self) {
         self.transient.start_at(black_box(0));
     }
@@ -147,13 +176,9 @@ impl Voice for Hit {
         );
     }
 
-    fn render(&mut self, left: &mut Slice, right: &mut Slice) {
-        decode(&mut self.transient, left);
-        self.tone.render(right);
-        for (left, right) in left.iter_mut().zip(right) {
-            let sum = *left + *right;
-            (*left, *right) = (sum, sum);
-        }
+    fn render(&mut self, output: &mut Slice) {
+        decode(&mut self.transient, output);
+        self.tone.add(output);
     }
 }
 
@@ -176,6 +201,8 @@ impl Synth {
 }
 
 impl Voice for Synth {
+    const GAIN: f32 = 0.5;
+
     fn start(&mut self) {}
 
     fn set(&mut self, values: &VoiceValues) {
@@ -191,14 +218,10 @@ impl Voice for Synth {
         );
     }
 
-    fn render(&mut self, left: &mut Slice, right: &mut Slice) {
+    fn render(&mut self, output: &mut Slice) {
         let [saw, pulse] = &mut self.oscillators;
-        saw.render(Shape::Saw, left);
-        pulse.render(Shape::Pulse(self.width), right);
-        for (left, right) in left.iter_mut().zip(right.iter_mut()) {
-            let sum = *left + *right;
-            (*left, *right) = (0.5 * sum, 0.5 * sum);
-        }
-        self.filter.process(left, right);
+        saw.render(Shape::Saw, output);
+        pulse.add(Shape::Pulse(self.width), output);
+        self.filter.process_mono(output);
     }
 }

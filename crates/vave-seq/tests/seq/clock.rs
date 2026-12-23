@@ -1,4 +1,4 @@
-use vave_mod::SongPosition;
+use vave_mod::{SongPosition, TICK_FRAMES};
 use vave_seq::{BLOCK_FRAMES, Clock, SongTime, Tempo, TickIndex};
 
 use crate::random::Random;
@@ -57,7 +57,8 @@ impl ExactClock {
             assert_near(block.position(self.time), self.units);
         }
         for tick in TickIndex::all().filter(|_| has_positions) {
-            let end = self.units + (u128::from(tick.number()) + 1) * 32 * units_per_frame;
+            let end = self.units
+                + (u128::from(tick.number()) + 1) * u128::from(TICK_FRAMES) * units_per_frame;
             assert_near(block.tick(self.time, tick).position(), end);
         }
         self.units += u128::from(BLOCK_FRAMES) * units_per_frame;
@@ -128,12 +129,12 @@ fn a_tick_ends_with_the_pulses_that_have_a_frame_in_it() {
         let start = SongTime::new(random.word(), 700).unwrap();
         let block = clock.next_block();
         for tick in TickIndex::all() {
-            let limit = 32 * (tick.number() + 1);
+            let limit = TICK_FRAMES * (u16::from(tick.number()) + 1);
             let last = (0..=14)
                 .rfind(|pulse| {
                     block
                         .frame(*pulse)
-                        .is_some_and(|frame| frame.number() < limit)
+                        .is_some_and(|frame| u16::from(frame.number()) < limit)
                 })
                 .unwrap();
             assert_eq!(block.tick(start, tick).last_pulse(), start.plus(last));

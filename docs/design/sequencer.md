@@ -98,7 +98,7 @@ With counts, a flag, and padding, a track takes 36 + 12 + 320 + 128 + 384 + 8 = 
 - When the tempo changes, the crate sends each active segment again with the same two keyframes, its phase at the end of the tick, and the new increment. The value does not jump, and `vave-mod` keeps a fixed increment per segment. An external clock can cause this in every block.
 - Identifiers have 16 bits and count per track. After wrapping, the crate skips those that still sound.
 
-A scene that changes the clips of all 4 tracks makes CPU1 prepare the lanes of all tracks in one tick. The targets and connections stay prepared, because they do not depend on the clip. Section 5.4 of `docs/design/benchmark.md` estimates the cost: with the 14 voices of the full load, the modulation takes 70 to 78% of that block at 320 MHz, or 56 to 63% without the change. These are 2 drum tracks with 4 voices each (OD-50, OD-52), the one break track with 2 (OD-49), and a synthesizer with 4. With 8 voices on each track, the modulation takes 106 to 118% of that block.
+A scene that changes the clips of all 4 tracks makes CPU1 prepare the lanes of all tracks in one tick. The targets and connections stay prepared, because they do not depend on the clip. Section 5.4 of `docs/design/benchmark.md` estimates the cost: with the 14 voices of the full load, the modulation takes 31% of that block at 320 MHz, or 20% without the change. The start of the notes adds 3%. These are 2 drum tracks with 4 voices each (OD-50, OD-52), the one break track with 2 (OD-49), and a synthesizer with 4. With 8 voices on each track, the modulation takes 42% of that block.
 
 The change stays in one tick, and the benchmark times this case (proposal). The deadline applies to the whole block, so spreading the work over its ticks saves nothing. Spreading it over blocks would let new notes start with the old automation.
 
@@ -147,17 +147,15 @@ The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (
 | 512 notes, and 16 lanes of 64 steps | 64 x 8 x 12 + 64 x 16 x 2 | 8,192 |
 | 16 clip headers, each with 8 lane headers of 12 bytes, of which the phantom step takes 3 | 16 x (8 x 12 + 16 + 4) | 1,856 |
 | 4 scenes (a clip per track, key, and mode), 4 user tunings, maps of free chunks and pages, the seed and whether it is frozen | 4 x (4 + 2) + 4 x 28 + 2 x 8 + 8 | 160 |
-| `Patch` of each track | 4 x 1,144 | 4,576 |
-| Content of a project, in RAM | | 14,784 |
+| `Patch` of each track | 4 x 944 | 3,776 |
+| Content of a project, in RAM | | 13,984 |
 | Held, sounding, and waiting notes, effect state, pitches for glide, returned modulation | 4 x (16 x 12 + 16 x 12 + 48 x 24 + 128 + 2 x 4 x 4 + 36 x 4) | 7,360 |
 | The movement that each lane makes, and a count of the edits of each clip | 4 x 8 x 24 + 16 x 2 | 800 |
 | Arriving notes, external clock | 32 x 12 + 128 | 512 |
 | Output of a block | Section 3.5 | 3,600 |
-| Total in RAM, 26.4 KiB | | 27,056 |
+| Total in RAM, 25.6 KiB | | 26,256 |
 
-The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. Of the 48 KiB for the open project (Section 7.1 of `docs/design/architecture.md`), 21.6 KiB stay free. Names, undo, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
-
-The `Patch` of the table has 8 modulator slots. With the limit of 4 (OD-55), it takes 944 bytes, so the content of a project falls to 13,984 bytes and the total to 26,256 (calculated).
+The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. Of the 48 KiB for the open project (Section 7.1 of `docs/design/architecture.md`), 22.4 KiB stay free. Names, undo, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
 
 These are sizes in RAM and not in flash, where a project is stored in another form. `docs/design/project-format.md` specifies that form, its size, and how a save survives a power cut.
 

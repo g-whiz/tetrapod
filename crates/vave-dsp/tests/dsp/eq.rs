@@ -15,6 +15,8 @@ use crate::support::{
     stability::{assert_falls_to, assert_stays_finite},
 };
 
+const TICK: usize = vave_dsp::TICK_FRAMES as usize;
+
 #[test]
 fn a_band_frequency_keeps_its_range() {
     assert_range(BandFrequency::new, BandFrequency::hertz, 40.0, 16_000.0);
@@ -188,7 +190,7 @@ fn a_ramp_ends_on_the_new_response() {
     ];
     let mut kernel = eq([FLAT; 4]);
     set(&mut kernel, bands);
-    kernel.process(&mut [0.0; 32], &mut [0.0; 32]);
+    kernel.process(&mut [0.0; TICK], &mut [0.0; TICK]);
     Response::of(1000, |left, right| kernel.process(left, right))
         .assert_matches(|hertz| expected(bands, hertz), 0.1);
 }

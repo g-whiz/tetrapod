@@ -12,9 +12,18 @@ pub(crate) fn assert_splits_change_nothing<K>(new: impl Fn() -> K)
 where
     K: FnMut(&mut [f32], &mut [f32]),
 {
+    assert_splits_change_nothing_for(BLOCKS, new);
+}
+
+/// Checks the same as [`assert_splits_change_nothing`] for a number of blocks of 128
+/// frames, for a kernel whose state takes longer to reach the output.
+pub(crate) fn assert_splits_change_nothing_for<K>(blocks: usize, new: impl Fn() -> K)
+where
+    K: FnMut(&mut [f32], &mut [f32]),
+{
     let mut random = Random::new(0x5eed);
     let (mut whole, mut split) = (new(), new());
-    for block in 0..BLOCKS {
+    for block in 0..blocks {
         let (mut left, mut right) = ([0.0; BLOCK], [0.0; BLOCK]);
         random.fill(&mut left);
         random.fill(&mut right);

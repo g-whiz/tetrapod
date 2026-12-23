@@ -3,6 +3,8 @@ use vave_kernels::{
     load::{CPU0_TRACKS, FullLoad, Stage},
 };
 
+const TICKS: usize = BLOCK_FRAMES / vave_dsp::TICK_FRAMES as usize;
+
 type Block = [[f32; BLOCK_FRAMES]; 2];
 
 fn render(blocks: usize, render_tracks: impl Fn(&mut FullLoad)) -> Vec<Block> {
@@ -113,21 +115,22 @@ fn every_track_sounds_and_no_two_are_alike() {
 
 #[test]
 fn both_shares_together_have_the_stages_of_the_whole() {
-    check_shares(["load", "load-cpu0", "load-cpu1"], [4, 8, 4]);
-    check_shares(["load-busy", "load-busy-cpu0", "load-busy-cpu1"], [4, 4, 8]);
+    check_shares(["load", "load-cpu0", "load-cpu1"], [1, 2, 1]);
+    check_shares(["load-busy", "load-busy-cpu0", "load-busy-cpu1"], [1, 1, 2]);
 }
 
+/// Checks the stages of a load with these numbers of tracks of each instrument.
 fn check_shares(names: [&str; 3], [breaks, drums, synthesizer]: [usize; 3]) {
     let [whole, cpu0, cpu1] = names.map(events);
     for (stage, per_block) in [
-        (Stage::Modulation, 16),
-        (Stage::Breaks, breaks),
-        (Stage::Drums, drums),
-        (Stage::Synthesizer, synthesizer),
-        (Stage::Distortion, 16),
-        (Stage::Compressor, 16),
-        (Stage::Eq, 16),
-        (Stage::Channel, 16),
+        (Stage::Modulation, 4 * TICKS),
+        (Stage::Breaks, breaks * TICKS),
+        (Stage::Drums, drums * TICKS),
+        (Stage::Synthesizer, synthesizer * TICKS),
+        (Stage::Distortion, 4 * TICKS),
+        (Stage::Compressor, 4 * TICKS),
+        (Stage::Eq, 4 * TICKS),
+        (Stage::Channel, 4 * TICKS),
         (Stage::Mix, 1),
         (Stage::Delay, 1),
         (Stage::Reverb, 1),

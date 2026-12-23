@@ -1,4 +1,4 @@
-use vave_mod::{Interpolation, LaneIndex, Norm, ParameterIndex, Segment};
+use vave_mod::{Interpolation, LaneIndex, Norm, ParameterIndex, Segment, TICK_FRAMES};
 use vave_seq::{
     ClipId, ClipIndex, ClipSettings, ClipStep, ClipSwing, Clock, Edit, LaneSettings, LaneSpan,
     LaneView, PhantomStep, Song, SongTime, StepCount, StepLength, Swing, SwingGrid, Tempo,
@@ -117,7 +117,8 @@ impl Case {
             if let Some(tempo) = change {
                 clock.set_tempo(tempo);
             }
-            let units_per_tick = 32 * 17 * i128::from(clock.tempo().hundredths());
+            let units_per_tick =
+                i128::from(TICK_FRAMES) * 17 * i128::from(clock.tempo().hundredths());
             let block = clock.next_block();
             for index in TickIndex::all() {
                 let tick = block.tick(position, index);
@@ -395,7 +396,8 @@ fn an_own_value_is_reached_within_a_tick_of_the_end() {
                 }
                 position = position.plus(block.pulses());
             }
-            let pulses_per_tick = f64::from(hundredths) * 544.0 / 4_687_500.0;
+            let pulses_per_tick =
+                f64::from(hundredths) * f64::from(TICK_FRAMES) * 17.0 / 4_687_500.0;
             let slope = 1.5 / 720.0;
             assert!(1.0 - f64::from(before_end) <= pulses_per_tick * slope + STEP);
         }
@@ -474,5 +476,6 @@ fn a_change_of_tempo_does_not_move_the_value() {
     let span = lane(&song).span(SongTime::START, case.swing, slow).unwrap();
     assert!(!span.has_ended(fast));
     let [slow, fast] = [slow, fast].map(|tick| f64::from(span.segment(tick).value()));
-    assert!((slow - 0.5).abs() < 0.0005 && (fast - 0.5).abs() < 0.003);
+    let frames = f64::from(TICK_FRAMES);
+    assert!((slow - 0.5).abs() < 0.000_015 * frames && (fast - 0.5).abs() < 0.000_1 * frames);
 }

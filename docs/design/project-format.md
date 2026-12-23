@@ -129,7 +129,7 @@ If later counts exceed 15,872 bytes, these are the options, in the order in whic
 3. A larger store at the cost of samples or code. Five flash places of 5 sectors take 100 KiB. This changes the allow-list in Section 9.2 of `docs/design/device-access.md`, so the owner decides.
 4. Fewer projects. Four flash places of 5 sectors take 80 KiB and hold 3 projects.
 
-In RAM, `Project` takes about 14 KiB on the device: 10,240 bytes for `Song`, 4 x 944 for the `Patch` of each track, and about 260 for the rest. Saving and loading also need one `Patch` for checks and one page of 256 bytes. The 944 bytes are calculated for 4 slots. With 8 slots, a `Patch` takes 1,144.
+In RAM, `Project` takes about 14 KiB on the device: 10,240 bytes for `Song`, 4 x 944 for the `Patch` of each track, and about 260 for the rest. Saving and loading also need one `Patch` for checks and one page of 256 bytes.
 
 No buffer holds a whole project, so most of the room that Section 4 of `docs/design/sequencer.md` leaves free in the 48 KiB of the open project stays free.
 
@@ -283,7 +283,7 @@ The alternative of decoding straight into the open project needs no scratch memo
 | Record | Room for each field before it is read, and a number in range and above the last one |
 | Number | The constructor of its type, such as `Tempo::new`, `Norm::new`, `TuningOffset::new`, or `Note::from_bytes`. An unknown code is refused. A field with no meaning, such as the own value of a phantom step that wraps, has to be 0. |
 | Module | The catalogue has the kind for this place. Each number whose value is not `0xFFFF` exists in it. No instrument is on more tracks than it allows. |
-| Slot | The number is 0 to 3, the kind exists, and the step modulator has 16 steps. `Patch` also limits the slots that run per voice. |
+| Slot | The number is 0 to 3, the kind exists, and the step modulator has 16 steps. |
 | Connection | `Patch::apply` accepts it, which checks the target, the slot order, and the 16 connections per voice |
 | Clip | At most 128 notes, 8 per step, and 8 lanes |
 | Lane | The parameter exists and is not `Fixed`, and no other lane of the clip moves it. `Song` does not check the first two, so this crate does. |
@@ -658,7 +658,7 @@ The crate depends on `vave-seq` and `vave-mod` and not on `vave-engine`, because
 
 The crate needs these changes elsewhere:
 
-- `SLOTS` in `crates/vave-mod/src/counts.rs` becomes 4 (OD-55). With 8, the types would accept slots that the format does not have, so this crate checks at compile time that it is 4. `PARAMETERS` then falls from 272 to 240. The table of 8 modulators in `crates/vave-kernels/src/modulation.rs` changes with it.
+- `SLOTS` in `crates/vave-mod/src/counts.rs` stays 4 (OD-55). With more, the types would accept slots that the format does not have, so this crate checks the number at compile time.
 - `Source` and `ModulatorKind` in `vave-mod` lose `#[non_exhaustive]`, which the other enums that projects store do not have. Otherwise each `match` on them in this crate needs an arm for unknown variants. A new source without a code, or a new kind with data of its own beside its parameters, would then be noticed only at run time.
 - `ModulatorKind` also gets a public list of all kinds, so that the reader finds a kind by the number in its descriptor.
 - `just test-host-long` also runs the tests of this crate. It names only `vave-seq` now.

@@ -21,13 +21,19 @@ REGISTERS = {0x10800, 0x10804, 0x10808, 0x01EEE218, 0x01EEE344}
 # look at the instructions around it before it comes into this list.
 NUMBERS = {
     0x8FFFF,  # one bit for each case without a kernel
-    0x17D7C,  # the place of the line of the delay in the memory of the kernels
+    0x17E2C,  # the place of the line of the delay in the memory of the kernels
     0x1D898,  # the bytes of the lines of delay and reverb
     0x10002, 0x02010202, 0x02000602,  # the kinds and numbers of changes to the patch of a track
     *range(0x10005, 0x10805, 0x100),  # the removal of a lane, with its number
+    0x10000,  # a part of the state of a loop over the sources of a track, on the stack
+    0x3FFF0,  # a mask for the bytes of whole groups of 4 samples in the filter
+    0x1FFFFFF,  # a limit for the place of the decoder, whose upper 8 bits count samples
 }
 DATA_NUMBERS = {
-    0x01C10198,  # 408 and 449, two steps of the decoder
+    # Entries of the table of the decoder. The lower half is the place of the next step
+    # size, and the upper half the change of the sample.
+    0x01C90200, 0x01CB0160, 0x01CF0160, 0x01D90168, 0x01DC0160, 0x01E001A8, 0x01F10180,
+    0x01F20168, 0x01F70208, 0x01F90168, 0x01FD0168, 0x02090170, 0x020A0168,
     0x02000000,  # a small number in the description of a parameter
 }
 # Addresses outside the program in RAM, among registers, or in flash.

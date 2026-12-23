@@ -1,6 +1,6 @@
 use vave_mod::{
-    Interpolation, LaneIndex, Modulator, ModulatorKind, ParameterIndex, PatchChange, Place, Scope,
-    SlotIndex,
+    Interpolation, LaneIndex, Modulator, ModulatorKind, PARAMETERS, ParameterIndex, PatchChange,
+    Place, Scope, SlotIndex,
 };
 use vave_seq::{
     CLIPS, ClipId, ClipSettings, ClipStep, ClipSwing, Command, Condition, Degree, Edit, Key,
@@ -77,7 +77,7 @@ fn clip_edit(random: &mut Random) -> Edit {
             Edit::Settings(id, ClipSettings::new(steps, step_length, swing))
         }
         3 => {
-            let parameter = u16::from(random.byte_below(255));
+            let parameter = u16::from(random.byte_below(PARAMETERS));
             let parameter = ParameterIndex::new(parameter).unwrap();
             let interpolation = Interpolation::Linear;
             let settings = LaneSettings::new(parameter, interpolation, PhantomStep::Wrap);
@@ -133,7 +133,7 @@ fn change_patch(random: &mut Random, stage: &mut Stage) {
         let module = random.item(&[None, Some(&MELODIC_EFFECTS)]);
         PatchChange::Module(Place::NoteEffects, module)
     } else {
-        let slot = SlotIndex::new(random.byte_below(8)).unwrap();
+        let slot = SlotIndex::new(random.byte_below(4)).unwrap();
         let kind = random.item(&[ModulatorKind::Lfo, ModulatorKind::Steps]);
         PatchChange::Slot(slot, Some(Modulator::new(kind, Scope::Track)))
     };

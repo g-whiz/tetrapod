@@ -1,6 +1,6 @@
 use super::random::Random;
 
-const TICK: usize = 32;
+const TICK: usize = vave_dsp::TICK_FRAMES as usize;
 const TICKS_PER_SECOND: u32 = 1379;
 
 /// Checks that the output of a kernel stays finite while its parameters jump.

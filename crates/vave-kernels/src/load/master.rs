@@ -1,3 +1,5 @@
+use core::array;
+
 use vave_dsp::{
     compressor::Compressor,
     delay::{Delay, Feedback, Time},
@@ -5,7 +7,7 @@ use vave_dsp::{
     reverb::{Decay, Reverb},
 };
 
-use super::{DELAY_SAMPLES, Stage, Track, chain};
+use super::{DELAY_SAMPLES, Stage, TRACKS, Track, chain};
 use crate::{BLOCK_FRAMES, LINE_SAMPLES};
 
 /// The memory of the shared delay and of the shared reverb.
@@ -80,27 +82,26 @@ impl Master {
     ) {
         const DELAY_SEND: f32 = 0.3;
         const REVERB_SEND: f32 = 0.2;
-        left.fill(0.0);
-        right.fill(0.0);
-        self.delay = [[0.0; BLOCK_FRAMES]; 2];
-        self.reverb = [[0.0; BLOCK_FRAMES]; 2];
-        for track in tracks.into_iter().flatten() {
-            let (track_left, track_right) = track.output();
-            let channels = [(&mut *left, track_left), (&mut *right, track_right)];
-            for (((dry, samples), delay), reverb) in channels
-                .into_iter()
-                .zip(&mut self.delay)
-                .zip(&mut self.reverb)
-            {
-                for (((dry, delay), reverb), sample) in
-                    dry.iter_mut().zip(delay).zip(reverb).zip(samples)
-                {
-                    *dry += sample;
-                    *delay += DELAY_SEND * sample;
-                    *reverb += REVERB_SEND * sample;
-                }
-            }
-        }
+        const SILENCE: &[f32; BLOCK_FRAMES] = &[0.0; BLOCK_FRAMES];
+        let mut outputs = tracks.into_iter().flatten().map(Track::output);
+        let outputs: [_; TRACKS] = array::from_fn(|_| outputs.next().unwrap_or((SILENCE, SILENCE)));
+        let sends = [(); TRACKS].map(|()| [DELAY_SEND, REVERB_SEND]);
+        let [delay_left, delay_right] = &mut self.delay;
+        let [reverb_left, reverb_right] = &mut self.reverb;
+        sum(
+            outputs.map(|(track, _)| track),
+            &sends,
+            left,
+            delay_left,
+            reverb_left,
+        );
+        sum(
+            outputs.map(|(_, track)| track),
+            &sends,
+            right,
+            delay_right,
+            reverb_right,
+        );
         observe(Stage::Mix);
 
         let Some(effects) = &mut self.effects else {
@@ -108,16 +109,14 @@ impl Master {
         };
         let [delay_left, delay_right] = &mut self.delay;
         effects.delay.process(delay_left, delay_right, lines.delay);
-        add(left, delay_left);
-        add(right, delay_right);
         observe(Stage::Delay);
 
         let [reverb_left, reverb_right] = &mut self.reverb;
         effects
             .reverb
             .process(reverb_left, reverb_right, lines.reverb);
-        add(left, reverb_left);
-        add(right, reverb_right);
+        add(left, delay_left, reverb_left);
+        add(right, delay_right, reverb_right);
         observe(Stage::Reverb);
 
         effects.eq.process(left, right);
@@ -129,8 +128,37 @@ impl Master {
     }
 }
 
-fn add(sums: &mut [f32], samples: &[f32]) {
-    for (sum, sample) in sums.iter_mut().zip(samples) {
-        *sum += sample;
+type Block = [f32; BLOCK_FRAMES];
+
+/// Writes the sum of one channel of all `tracks` over `dry`, and with the `sends` of
+/// each track over `delay` and `reverb`.
+fn sum(
+    tracks: [&Block; TRACKS],
+    sends: &[[f32; 2]; TRACKS],
+    dry: &mut Block,
+    delay: &mut Block,
+    reverb: &mut Block,
+) {
+    let [first, second, third, fourth] = tracks;
+    let [first_sends, second_sends, third_sends, fourth_sends] = sends;
+    let outputs = dry.iter_mut().zip(delay).zip(reverb);
+    let inputs = first.iter().zip(second).zip(third).zip(fourth);
+    for (((dry, delay), reverb), (((first, second), third), fourth)) in outputs.zip(inputs) {
+        *dry = first + second + third + fourth;
+        *delay = first_sends[0] * first
+            + second_sends[0] * second
+            + third_sends[0] * third
+            + fourth_sends[0] * fourth;
+        *reverb = first_sends[1] * first
+            + second_sends[1] * second
+            + third_sends[1] * third
+            + fourth_sends[1] * fourth;
+    }
+}
+
+/// Adds the output of both effects to `sums`.
+fn add(sums: &mut Block, delay: &Block, reverb: &Block) {
+    for ((sum, delay), reverb) in sums.iter_mut().zip(delay).zip(reverb) {
+        *sum = *sum + delay + reverb;
     }
 }

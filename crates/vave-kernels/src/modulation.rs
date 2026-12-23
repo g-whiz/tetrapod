@@ -11,15 +11,11 @@ use crate::{Digest, bits, random::Random};
 
 const TICKS: u32 = 300;
 
-const SLOTS: [(ModulatorKind, Scope); 8] = [
+const SLOTS: [(ModulatorKind, Scope); vave_mod::SLOTS] = [
     (ModulatorKind::Lfo, Scope::Voice),
     (ModulatorKind::Envelope, Scope::Voice),
     (ModulatorKind::Steps, Scope::Track),
-    (ModulatorKind::Random, Scope::Voice),
-    (ModulatorKind::Lfo, Scope::Track),
-    (ModulatorKind::Envelope, Scope::Track),
     (ModulatorKind::Random, Scope::Track),
-    (ModulatorKind::Steps, Scope::Voice),
 ];
 
 /// Instrument parameters that cover every curve but that of a choice, and every
@@ -102,7 +98,7 @@ fn set_up(track: &mut TrackModulation, random: &mut Random, emit: &mut dyn FnMut
         }
     }
     for place in ConnectionIndex::all() {
-        let slot = 1 + random.below(7);
+        let slot = 1 + random.below(3);
         let source = match random.below(8) {
             0 => Source::NoteLevel,
             1 => Source::KeyTracking,
@@ -121,7 +117,7 @@ fn set_up(track: &mut TrackModulation, random: &mut Random, emit: &mut dyn FnMut
         }
     }
     for lane in LaneIndex::all() {
-        let slot = random.below(8);
+        let slot = random.below(4);
         if let Some(target) = target(track, slot, random) {
             apply(track, PatchChange::Lane(lane, Some(Lane::new(target))));
             let interpolation = if random.below(2) == 0 {

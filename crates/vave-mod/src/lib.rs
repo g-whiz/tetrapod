@@ -41,8 +41,8 @@ mod voice;
 
 pub use counts::{
     CHANNEL_PARAMETERS, CONNECTIONS, INSERT_PARAMETERS, INSERTS, INSTRUMENT_PARAMETERS, LANES,
-    MACROS, NOTE_EFFECT_PARAMETERS, PARAMETERS, SLOT_PARAMETERS, SLOTS, STEPS, TICK_FRAMES,
-    TICK_SECONDS, VOICE_CONNECTIONS, VOICE_SLOTS, VOICES,
+    MACROS, NOTE_EFFECT_PARAMETERS, PARAMETERS, SLOT_PARAMETERS, SLOTS, STEPS, TICK_SECONDS,
+    VOICE_CONNECTIONS, VOICES,
 };
 pub use curve::Curve;
 pub use cycles::SongPosition;
@@ -61,4 +61,5 @@ pub use place::Place;
 pub use segment::{ClipTime, Interpolation, Keyframe, Segment};
 pub use sum::Sum;
 pub use track::TrackModulation;
+pub use vave_dsp::TICK_FRAMES;
 pub use voice::NoteValues;
