@@ -1,0 +1,16 @@
+[package]
+name = "vave-samples"
+description = "Turns WAV files into the compressed samples that vave-breaker plays."
+publish = false
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+vave-dsp.workspace = true
+
+[lints]
+workspace = true

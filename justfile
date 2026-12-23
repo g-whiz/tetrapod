@@ -276,6 +276,11 @@ check-host-features:
 check-host-msrv:
     CARGO_BUILD_WARNINGS=deny cargo hack check ${CI:+--locked} --workspace --all-targets --rust-version
 
+# Turn a part of a WAV file into compressed samples, by default of 3 bits at 22,050 Hz. ARGUMENTS are the options, the WAV file, and the file to write. Without arguments, the recipe fails and prints the options
+[group('host')]
+samples *ARGUMENTS:
+    @cargo run --quiet ${CI:+--locked} --release --package vave-samples -- "$@"
+
 # Write a coverage report of the host tests to target/lcov.info, run by CI only
 [group('host')]
 coverage:
