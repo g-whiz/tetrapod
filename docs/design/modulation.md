@@ -188,7 +188,7 @@ When the patch changes, the next tick prepares the targets and connections, so a
 
 | Item, per tick | Instructions, once per track | Instructions, per voice |
 | --- | --- | --- |
-| LFO, envelope, steps, random | 284, 182, 230, 284 | 141, 97, 104, 158 |
+| LFO, envelope, steps, random | 279, 182, 230, 284 | 136, 97, 104, 158 |
 | Common phase of a slot per voice, for the same four | 290, 210, 273, 273 | None |
 | Connection, with or without a scaling source | 14 | 14 |
 | Target with the curve `Linear` | 52 | 40 |
@@ -200,16 +200,16 @@ A full track uses all 8 slots with two of each modulator, all 32 connections, 35
 
 | Work | Instructions |
 | --- | --- |
-| Full track without voices, per tick | 5,969 |
-| Each voice of it, per tick | 1,786 |
-| 4 full tracks with 18 voices (8 drum, 2 break, 2 x 4 synthesizer), per tick | 56,112 |
-| The same for the 4 ticks of a block | 224,448 |
-| First tick of a full track with 8 voices after a change to modules, slots, or connections | 37,736 |
+| Full track without voices, per tick | 5,964 |
+| Each voice of it, per tick | 1,781 |
+| 4 full tracks with 18 voices (8 drum, 2 break, 2 x 4 synthesizer), per tick | 56,002 |
+| The same for the 4 ticks of a block | 224,008 |
+| First tick of a full track with 8 voices after a change to modules, slots, or connections | 37,691 |
 | New clip with 8 other lanes and segments on one track, in addition to the tick: 7,006 to apply the changes and 3,369 to prepare the lanes | 10,375 |
 
-The first voice of a track adds 22 instructions to its 1,786, so the total is 4 x (5,969 + 22) + 18 x 1,786.
+The first voice of a track adds 22 instructions to its 1,781, so the total is 4 x (5,964 + 22) + 18 x 1,781.
 
-An instruction takes 2.7 to 3.0 cycles on average, because calls, branches, and loads are expensive. The estimate of Section 5.5 of `docs/design/benchmark.md` gives 605,000 to 669,000 cycles per block for the full load, which is 65 to 72% of a block at 320 MHz and 82 to 90% of the budget of PROP-5. Cache misses add to it. With `opt-level = 3` for `vave-dsp` and `vave-mod`, the estimate is 438,000 to 494,000 cycles.
+An instruction takes 2.7 to 3.0 cycles on average, because calls, branches, and loads are expensive. The estimate of Section 5.5 of `docs/design/benchmark.md` gives 604,000 to 667,000 cycles per block for the full load, which is 65 to 72% of a block at 320 MHz and 82 to 90% of the budget of PROP-5. Cache misses add to it. With `opt-level = 3` for `vave-dsp` and `vave-mod`, the estimate is 437,000 to 493,000 cycles.
 
 The M4 benchmark must measure the cost of each modulator type, a connection, an exponential target, and the first tick after a change on CPU1. It must also measure the slowest block at full load with all notes starting in one tick, with the code in RAM and in flash, because one cache miss takes about 413 cycles (calculated from 1.29 us in Section 4.2 of `docs/research/hardware.md`).
 

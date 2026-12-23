@@ -114,7 +114,7 @@ The image tool `fm1-cli` of fm1-rust was rejected, because its command `fm1 pack
 
 | Crate | Kind | Content |
 | --- | --- | --- |
-| `vave-dsp` | Portable | The project's DSP code: the parameter ramp, the functions `sine`, `exp2`, `tan`, and `log2`, and the components that `docs/design/benchmark.md` specifies. The tone uses `sine`, and the kernels run all of them. |
+| `vave-dsp` | Portable | The project's DSP code: the parameter ramp, the stereo gain, the functions `sine`, `exp2`, `tan`, and `log2`, and the components that `docs/design/benchmark.md` specifies. The tone uses `sine`, and the kernels run all of them. |
 | `vave-kernels` | Portable | The kernels of Section 7, the full load, the cases, the statistics, and the records of the benchmark (`docs/design/benchmark.md`), and what an image and the runner must agree on about the log: `LOG_REGISTER`, `TONE_LINE`, `RESULTS_START`, and `RESULTS_END` |
 | `vave-firmware` | Hardware | The firmware binary, which plays the tone in M2 and embeds the recovery core, and the second binary `vave-dsp-check`, which runs the kernels as target code and emits the results |
 | `tools/vave-emulator-runner` | Host tool | Section 5. It has its own workspace, which keeps the emulator's dependencies out of the firmware's lockfile. |

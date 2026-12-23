@@ -46,7 +46,9 @@ All kernels are written from the cited descriptions, and no code is copied. The 
 | FM pair | Phase modulation of one sine by another, with feedback, on `sine` of `vave-dsp` [FM] | 48 bytes | `render(&mut self, output: &mut [f32])` |
 | Modulation | `TrackModulation` of the crate `vave-mod` | `docs/design/modulation.md` | The same |
 
-The filter computes its coefficients for groups of 8 frames, and only while a parameter moves. A control tick in the emulator takes 42 instructions per frame at rest and 64 when the cutoff moves, with the call of `set` included. These are counted instructions and not measured cycles.
+The filter computes its coefficients for groups of 8 frames, and only while a parameter moves. An output that does not change has a loop of its own, which leaves out the mix of the three outputs. `process_mono` filters one channel, so a voice pays for one channel only.
+
+The FM pair rounds its phase shift to 1/2,097,152 of a turn, which moves the phase by at most 0.0000015 radians (calculated). The error of `sine` stays below 0.000001.
 
 [PLATE] gives its delay lengths for 29,761 Hz. At 22.05 kHz they take 32.5 KiB (Section 4 of `docs/research/feasibility.md`), so the reverb shortens them by 2% to fit the 32 KiB of the architecture. It gives each delay and each output a loss for its length instead of four decay factors, because a short decay would otherwise not lower the first 150 ms.
 
@@ -56,7 +58,7 @@ Both lines hold samples in a logarithmic 16-bit format with 2,048 steps in each 
 
 The delay line clips at 4 times the full scale, which is +12 dBFS. The output of the reverb is not limited. Full-scale noise at the longest decay gave a peak of 3.1 (measured on the host), so the caller has to scale the send or the output of the reverb.
 
-The decoder reads sample by sample, because decoding a whole ADPCM block at once would make one audio block cost more than the next (RT-6). It plays at up to 4 times the speed, so it reads at most 512 samples per audio block. A slice that starts inside an ADPCM block adds up to 504 samples to its first audio block, because an ADPCM block can only be decoded from its start.
+The decoder reads one code byte with its two samples at a time, because decoding a whole ADPCM block at once would make one audio block cost more than the next (RT-6). It stores its place and the last three samples and has no buffer. A table of 4 KiB in flash gives the step and the next index for each code, so no code needs a branch or a multiplication. The decoder plays at up to 4 times the speed, so it reads at most 512 samples per audio block. A slice that starts inside an ADPCM block adds up to 504 samples to its first audio block, because an ADPCM block can only be decoded from its start.
 
 WaveGraph's effects use Q23, and its sampler uses 64-byte blocks, so it is a model here and not a dependency. Its licence, and that of the STM32F modules of Mutable Instruments, would allow reuse (Section 2 of `docs/research/prior-art.md`). `audio-codec-algorithms` is a development dependency for the tests only, under Apache-2.0, one of its two licences. It reads the block format of [RIFF], but it limits a step index above 88 where the decoder returns an error.
 
@@ -109,6 +111,8 @@ The constructor `new` takes the parameters in the order of this table. A functio
 | `reverb` | `Reverb` | `Decay` |
 | `decoder` | `Decoder` | `Speed` |
 | `fm` | `FmPair` | `Frequency`, `Ratio`, `Index`, `Feedback` |
+
+`Oscillator` and `FmPair` also have a function `add`, which adds to the output instead of replacing it. `StereoGain`, at the root of the crate, sets the level and the pan of a signal in one pass and ramps both over 32 frames. A voice can therefore stay in one channel until its last step and needs no buffer for each generator.
 
 The delay and the reverb are sends, so they give only the delayed sound. Their caller clears the line before the first call and lends the same one to each call. The two channels share it. The delay time is limited to what the line holds. A line of the delay below 72 samples cannot hold the shortest time of 64 frames, so it gives silence. After the last sample, the decoder gives silence.
 
@@ -223,7 +227,7 @@ In record 0, the number of cases, 32 bits of the commit, and the measured clock 
 
 The full load renders 4 tracks: 2 break voices, 8 drum hits, and twice 4 synthesizer voices of 2 oscillators and a filter. It adds the modulation of these 18 voices, a distortion, a compressor, and an EQ on each track, both sends, and an EQ and two compressors as the master chain. One of these compressors stands in for the limiter. It runs with a cold cache, flash reads, and all notes starting in one control tick.
 
-`vave_kernels::load` holds this load. Every parameter that the modulation reaches moves on each control tick, and all notes start again every 4 blocks. The start of a break voice decodes a whole ADPCM block. Amplitude envelopes, note effects, and the sequencer are missing.
+`vave_kernels::load` holds this load. The modulation gives every parameter that it reaches a target on each control tick. Some targets, such as those from a step pattern, often repeat, and their ramps then rest. All notes start again every 4 blocks. The start of a break voice decodes a whole ADPCM block. Amplitude envelopes, note effects, and the sequencer are missing.
 
 The proposed split gives the track with the break voices to CPU0. CPU1 renders the other three tracks and then runs the sends and the master chain, once all tracks are ready. The tracks share no state, so the result does not depend on the split.
 
@@ -262,10 +266,10 @@ A scene can change the clips of all 4 tracks (OD-37, OD-38) in one tick, which p
 
 | Voices | Change | Counted instructions per block | Estimated cycles per block (Section 5.5) | Part of a block |
 | --- | --- | --- | --- | --- |
-| 18, as in the full load | None | 224,916 | 605,000 to 669,000 | 65 to 72% |
-| 18, as in the full load | New clips | 267,852 | 727,000 to 808,000 | 78 to 87% |
-| 8 on each of 4 tracks | None | 325,912 | 873,000 to 963,000 | 94 to 104% |
-| 8 on each of 4 tracks | New clips | 368,848 | 995,000 to 1,102,000 | 107 to 119% |
+| 18, as in the full load | None | 224,476 | 604,000 to 667,000 | 65 to 72% |
+| 18, as in the full load | New clips | 267,412 | 725,000 to 806,000 | 78 to 87% |
+| 8 on each of 4 tracks | None | 325,192 | 871,000 to 960,000 | 94 to 103% |
+| 8 on each of 4 tracks | New clips | 368,128 | 992,000 to 1,099,000 | 107 to 118% |
 
 The figures are those of the kernels `mod-load`, `mod-load-scene`, `mod-dense`, and `mod-dense-scene` at `opt-level = "s"`. They leave out the start of notes in that tick. At `opt-level = 3`, the four estimates are 26 to 31% lower.
 
@@ -284,38 +288,42 @@ The table shows the slowest block in thousands of cycles, for the profile of the
 
 | Part | Instructions at `"s"`, in thousands | Estimate at `"s"` | Estimate at 3 | Limit |
 | --- | --- | --- | --- | --- |
-| Full load on one core | 1,475 | 3,523 to 4,035 | 2,288 to 2,641 | 742 |
-| Share of CPU1 | 1,141 | 2,807 to 3,206 | 1,869 to 2,155 | 742 |
-| Share of CPU0 | 335 | 718 to 832 | 422 to 489 | 371 |
-| Drums, 8 hits | 311 | 698 to 815 | 488 to 572 | |
-| Modulation, with the start of the notes | 262 | 692 to 771 | 489 to 557 | |
-| Synthesizer, 8 voices | 194 | 486 to 562 | 371 to 428 | |
-| Breaks, 2 voices | 242 | 469 to 552 | 251 to 294 | |
-| Reverb | 122 | 307 to 349 | 135 to 153 | |
-| EQ of 4 tracks | 106 | 276 to 315 | 205 to 233 | |
-| Delay | 105 | 231 to 260 | 111 to 127 | |
-| Distortion of 4 tracks | 37 | 111 to 123 | 52 to 59 | |
-| Compressor of 4 tracks | 28 | 72 to 80 | 36 to 42 | |
-| Level and pan of 4 tracks | 23 | 66 to 74 | 53 to 60 | |
+| Full load on one core | 919 | 2,198 to 2,470 | 1,563 to 1,775 | 742 |
+| Share of CPU1 | 795 | 1,911 to 2,148 | 1,338 to 1,520 | 742 |
+| Share of CPU0 | 125 | 290 to 325 | 227 to 258 | 371 |
+| Modulation, with the start of the notes | 259 | 681 to 756 | 479 to 544 | |
+| Reverb | 122 | 306 to 348 | 133 to 152 | |
+| EQ of 4 tracks | 100 | 255 to 291 | 204 to 232 | |
+| Drums, 8 hits | 117 | 234 to 258 | 226 to 252 | |
+| Delay | 105 | 229 to 258 | 111 to 127 | |
+| Synthesizer, 8 voices | 73 | 158 to 179 | 137 to 154 | |
+| Distortion of 4 tracks | 32 | 96 to 107 | 51 to 59 | |
+| Breaks, 2 voices | 41 | 70 to 78 | 68 to 76 | |
+| Master chain | 23 | 55 to 63 | 51 to 58 | |
 | Sum of the tracks and the sends | 19 | 48 to 56 | 48 to 56 | |
-| Master chain | 26 | 68 to 78 | 51 to 58 | |
+| Compressor of 4 tracks | 21 | 45 to 51 | 35 to 41 | |
+| Level and pan of 4 tracks | 9 | 23 to 25 | 21 to 23 | |
 
 The full load does not fit:
 
-- The instructions alone are above both limits together, which allow 1,114 thousand cycles, even if each took one cycle.
-- The estimate at `opt-level = "s"` is 3.2 to 3.6 times what both cores together may use, and at 3 it is 2.1 to 2.4 times that. Another split cannot help, because the sum is too large.
-- If a taken branch cost only 1 cycle, the low estimate at `"s"` would still be about 3,010 thousand cycles (calculated).
-- A block in which no note starts is not much cheaper, with 3,244 to 3,707 thousand cycles.
-- Steps 1 and 2 of Section 5.3 remove at most half of the modulation and half of the synthesizer, which are 589 to 667 thousand cycles at `"s"` and 430 to 493 at 3 (calculated).
+- The share of CPU0 is within its limit, but that of CPU1 is above it, by a factor of 2.6 to 2.9 at `"s"` and of 1.8 to 2.0 at 3.
+- The estimate at `opt-level = "s"` is 2.0 to 2.2 times what both cores together may use, which is 1,114 thousand cycles, and at 3 it is 1.4 to 1.6 times that. Another split cannot help, because the sum is too large.
+- If a taken branch cost only 1 cycle, the low estimate at `"s"` would still be about 1,980 thousand cycles (calculated).
+- A block in which no note starts is not much cheaper, with 2,096 to 2,352 thousand cycles.
+- Steps 1 and 2 of Section 5.3 remove at most half of the modulation and half of the synthesizer, which are 419 to 468 thousand cycles at `"s"` and 308 to 349 at 3 (calculated).
 
-At `"s"`, jumps and the registers that they save take 42% of the low estimate. Two patterns dominate:
+The ramps of many voice parameters rest in this load. In a trial in which the ramps of the filter shape, the FM depths, and the level and pan of each voice moved on every tick, the full load took 3% more.
 
-- Calls of small functions for each frame. A block makes 32,900 calls. The most frequent functions are the two of `Ramp` with 14,400 calls, `unpack` and `pack` of the half-rate lines with 4,700, `sine` with 2,300, `Curve::apply` with 2,100, the step size of the decoder with 2,100, and the sum of the connections with 1,900.
-- Short loops whose branch costs more than their body: the sections of the EQ with 4,600 passes, the decoder with 6,100, the voices and gains with 32 passes per tick, and `memcpy` and `memset` with 12,300.
+At `"s"`, jumps and the registers that they save take 37% of the low estimate. Two patterns dominate:
 
-With `opt-level = 3`, the compiler inlines most of the small functions. A block makes 10,500 calls, jumps fall to 30%, and the low estimate falls by 35%. The code of `vave-dsp-check` grows from 55,476 to 80,160 bytes, and the results stay the same bit for bit. With the same setting for `vave-kernels`, which here stands in for the engine, the low estimate falls by another 9% and the code grows by another 17 KB.
+- Calls of small functions for each frame. A block makes 18,600 calls. The most frequent functions are `unpack` and `pack` of the half-rate lines with 4,700 calls, `Curve::apply` with 2,100, the sum of the connections with 1,900, and the step of the distortion with 1,000.
+- Short loops whose branch costs more than their body: the sections of the EQ with 4,600 passes and `memcpy` with 5,500, most of them in the reverb.
 
-The proposal is `opt-level = 3` for `vave-dsp` and `vave-mod`. The profile belongs to the dependency list of the recovery core, so this change has to wait for the next bootstrap session. The code would still have to become about twice as fast.
+The generators avoid both. Their functions for each frame are inlined, and their loops handle 2 or 4 frames in each pass.
+
+With `opt-level = 3`, the compiler inlines most of the small functions. A block makes 3,900 calls, jumps fall to 25%, and the low estimate falls by 29%. The code of `vave-dsp-check` grows from 69,524 to 98,516 bytes, and the results stay the same bit for bit. With the same setting for `vave-kernels`, which here stands in for the engine, the low estimate falls by another 2% and the code grows by another 17 KB.
+
+The proposal is `opt-level = 3` for `vave-dsp` and `vave-mod`. The profile belongs to the dependency list of the recovery core, so this change has to wait for the next bootstrap session. The code would still have to become 1.4 to 1.6 times as fast.
 
 ## 6. What Each Level Shows
 
