@@ -371,6 +371,31 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// Checks compressed samples and returns their number.
+///
+/// Samples that pass never make [`Decoder::render`] return an error. The function reads
+/// every block, so its time grows with the length of `data`, and it is not for the audio
+/// path.
+///
+/// # Errors
+///
+/// - [`DecodeError::Truncated`] when the length of `data` is not a multiple of 256.
+/// - [`DecodeError::StepIndex`] when the header of a block holds an index above 88.
+pub fn check(data: &[u8]) -> Result<u32, DecodeError> {
+    let (blocks, rest) = data.as_chunks::<BLOCK_BYTES>();
+    if !rest.is_empty() {
+        return Err(DecodeError::Truncated);
+    }
+    if blocks
+        .iter()
+        .any(|[_, _, step_index, ..]| u32::from(*step_index) > LAST_STEP_INDEX)
+    {
+        return Err(DecodeError::StepIndex);
+    }
+    let blocks = u32::try_from(blocks.len()).unwrap_or(u32::MAX);
+    Ok(blocks.saturating_mul(BLOCK_SAMPLES))
+}
+
 /// The first sample of a block, the place in [`MOVES`] for the code after it, and
 /// all code bytes.
 struct Header<'a> {

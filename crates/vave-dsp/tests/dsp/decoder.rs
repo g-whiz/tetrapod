@@ -1,5 +1,5 @@
 use audio_codec_algorithms::decode_adpcm_ima_ms;
-use vave_dsp::decoder::{DecodeError, Decoder, Speed};
+use vave_dsp::decoder::{DecodeError, Decoder, Speed, check};
 
 use crate::support::{
     SAMPLE_RATE, decibels, random::Random, range::assert_range,
@@ -308,4 +308,21 @@ fn a_long_run_with_jumping_speeds_stays_finite() {
         decoder.set(Speed::new(random.between(0.015_625, 4.0)).unwrap());
         decoder.render(&data, left).unwrap();
     });
+}
+
+#[test]
+fn a_check_counts_the_samples_and_finds_the_faults_that_stop_a_decoder() {
+    let data = random_blocks(89);
+    assert_eq!(check(&data), Ok(89 * 505));
+    assert_eq!(check(&[]), Ok(0));
+    for length in [1, 255, 257, data.len() - 1] {
+        assert_eq!(check(&data[..length]), Err(DecodeError::Truncated));
+    }
+    for block in [0, 44, 88] {
+        for index in [89, 255] {
+            let mut damaged = data.clone();
+            damaged[256 * block + 2] = index;
+            assert_eq!(check(&damaged), Err(DecodeError::StepIndex));
+        }
+    }
 }
