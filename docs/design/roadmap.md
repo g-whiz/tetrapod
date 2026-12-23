@@ -75,6 +75,8 @@ The owner chose a thin slice of everything:
 - A basic mixer.
 - Saving when stopped.
 
+`docs/design/engine.md` proposes the design of the instruments, inserts, sends, and mixer for this version.
+
 One design constraint applies to M6 and adds no feature to the owner's list (proposal). The first project format and engine interface hold pitch as a scale degree or a note, plus a fine offset (PROP-13 in Section 5 of `docs/design/architecture.md`), so that later tunings need no format change.
 
 ## 6. Later Features

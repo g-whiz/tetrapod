@@ -122,7 +122,7 @@ Project Status of `AGENTS.md` says which crates exist. The names of crates that 
 | `vave-unit` | Host tool, for Linux | The program on the Raspberry Pi 2 that sends messages to the unit and decodes its answers and the records in RAM |
 | `tools/vave-emulator-runner` | Host tool, in its own workspace | Boots images in the emulator and checks their audio, their log, the recovery functions, the clock switch, and the status message |
 
-Section 4 of `docs/design/device-toolchain.md` specifies `vave-dsp-check`, `vave-kernels`, and the runner. `docs/design/recovery-core.md` specifies the two recovery crates, and `docs/design/clock-and-status.md` specifies the clock switch and the status message in `vave-firmware`. Section 9 of `docs/design/flash-gate.md` specifies `vave-unit`.
+Section 4 of `docs/design/device-toolchain.md` specifies `vave-dsp-check`, `vave-kernels`, and the runner. `docs/design/recovery-core.md` specifies the two recovery crates, and `docs/design/clock-and-status.md` specifies the clock switch and the status message in `vave-firmware`. Section 9 of `docs/design/flash-gate.md` specifies `vave-unit`. `docs/design/engine.md` specifies `vave-engine`, which also uses `vave-seq`.
 
 Dependencies point downwards only. `vave-dsp` and `vave-recovery` depend on no other crate of the project, `vave-engine`, `vave-seq`, and `vave-project` use `vave-mod`, which uses `vave-dsp`, and only `vave-firmware` depends on `vave-hal`. `vave-recovery-core` and `vave-unit` use `vave-recovery`, and no firmware image contains `vave-unit`. `vave-firmware` embeds the linked program `vave-recovery-core` and takes the interface to it from `vave-recovery`. `vave-kernels` and `vave-firmware` use `vave-dsp`, and `vave-kernels` also uses `vave-mod` and `vave-seq`. The runner uses `vave-kernels`, and `vave-firmware` uses it only with its feature `emulator-log`. Until `vave-hal` exists, `vave-firmware` depends on `fm1`, the board support crate of fm1-rust, directly.
 
@@ -149,9 +149,9 @@ Portable crates use `no_std` and allocate nothing. They take buffers and tables 
 | PROP-15 | Precedence of key and mode | The setting of a scene replaces that of the project, and a track override wins over both | Owner |
 | PROP-16 | Change of key, mode, or tuning during a note | A sounding note keeps its pitch, and the next note uses the new setting | Owner |
 | PROP-17 | Battery information | A SysEx request that the main loop answers, outside the recovery core. The answer holds the battery count and the raw supply flags of the chip. No charging signal is confirmed (Section 8 of `docs/research/hardware.md`), so it does not say whether the unit charges. Section 4 of `docs/design/clock-and-status.md` specifies the message. | Owner, and a test of the charging signal on the unit |
-| PROP-18 | Fifth drum hit | It takes the place of a sounding hit: the same hit of the kit if it sounds, then the quietest, then the oldest. The replaced hit fades out over one control tick, which is 0.73 ms, so that it does not click. | Owner, and listening |
+| PROP-18 | Fifth drum hit | It takes the place of a sounding hit: the same hit of the kit if it sounds, then the quietest, then the oldest. A hit that started less than one fade length ago is passed over, and if none can be replaced, the new hit is dropped. The replaced hit fades out along half a cosine over 256 frames, which is 5.8 ms, so that it does not click. A simulation and a listening test decide the length (Section 5.3 of `docs/design/engine.md`). | Owner, and listening |
 
-The fade of PROP-18 makes both hits overlap for one control tick, so a kit needs memory for 8 hits: 4 that sound and 4 that fade. All 4 hits can be replaced in the same tick. Section 5.5 of `docs/design/benchmark.md` estimates the cost.
+The fade of PROP-18 makes both hits overlap for the length of the fade, so a kit needs memory for 8 hits: 4 that sound and 4 that fade. All 4 hits can be replaced in the same tick. Section 5.5 of `docs/design/benchmark.md` estimates the cost for a fade of one control tick. The longer fade costs more, because the replaced hits then sound for 8 ticks, and it has no estimate yet.
 
 The battery check in Section 8.1 of `docs/design/device-access.md` uses the answer of PROP-17. The request is in the message list in Section 6.2 of that document, as a proposal. Stock firmware does not answer it.
 
@@ -287,7 +287,7 @@ A test that compares host and target output guards against wrong code from the y
 
 Answered questions are removed. The others keep their numbers, because other documents cite them.
 
-- Question 4: How many voices does each synthesizer track have?
+- Question 4: How many voices does each synthesizer track have? Section 4.4 of `docs/design/engine.md` proposes at most 4.
 - Question 5: How do samples get onto the unit: built into the package, or sent over USB?
 - Question 6: Which USB identifier does the firmware use? `1209:0001` is a default that many firmwares share. The firmware uses it for now, so a host tool must not rely on it (Section 5.2 of `docs/design/recovery-core.md`).
 - Question 7: How large are the pools of notes and lanes, and how many projects are stored? Section 4 of `docs/design/sequencer.md` proposes 512 notes, 16 lanes of 64 steps, and 5 projects.
@@ -308,6 +308,6 @@ The firmware has no network function. It leaves the radio off (proposal), so an 
 
 ## 12. Operational Considerations
 
-- Overload: the audio path drops voices before it misses a block, and the missed blocks are counted and logged.
+- Overload: the audio path drops voices when the load of the last blocks is high (Section 10.1 of `docs/design/engine.md`), and the missed blocks are counted and logged.
 - Crash: the watchdog resets the unit, and repeated failed boots put it into download mode (Section 9.1 of `docs/design/device-access.md`).
 - Loudness: output starts muted, rises by a ramp, and passes the limiter.

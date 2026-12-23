@@ -1,0 +1,739 @@
+# Engine
+
+| Field | Value |
+| --- | --- |
+| Status | Draft |
+| Date | 2026-12-23 |
+| Applies to | The planned portable crate `vave-engine`: tracks, instruments, voices, inserts, sends, mixer, and safety limiter |
+
+## Abstract
+
+The engine turns the events of the sequencer into sound. Each track holds its modulation, one instrument, three inserts, and its channel, and shares nothing with the other tracks, so any core can render it. A mixer adds the tracks, runs the shared delay and reverb, and limits the output. Replaced voices, instruments, and inserts fade out, and all memory has a fixed size. This document covers the first playable version and names the places where later features fit.
+
+## 1. Introduction
+
+The owner decided on 4 tracks at most (OD-4), 3 inserts and shared sends (OD-6), the instruments (OD-10 to OD-13), three values per note (OD-16), glide with two curves (OD-27, OD-47), one break track at most (OD-49), 4 sounding drum hits (OD-50), a control tick that may last 64 frames (OD-51), and 2 drum tracks at most (OD-52). Depth of sound design comes before tracks and voices (OD-5).
+
+On 2026-12-23, the owner also decided on at most 4 modulators per track, with 32 connections, 4 macros, 3 inserts, and 8 configurable drum hits as before, and on physical modelling as the fourth synthesizer engine after virtual analogue, FM, and wavetable. The 4 scenes and 4 projects of that day do not affect the engine.
+
+Everything else here is a proposal. Section 3 of `docs/design/architecture.md` holds the decisions, and its Section 5 the proposals cited as PROP.
+
+The scope is the first playable version (Section 5 of `docs/design/roadmap.md`). HW, RT, and TEST numbers refer to `docs/rust-coding-standards.md`. The mailbox between the cores, the audio interrupt, and the screen are out of scope.
+
+The estimates of the cost are in Section 5.5 of `docs/design/benchmark.md` and Section 6 of `docs/design/modulation.md`. They are not repeated here, because measurements will replace them.
+
+## 2. Terminology
+
+Section 2 of `docs/design/architecture.md` defines block, control tick, track, insert, send, and glide. Section 2 of `docs/design/modulation.md` defines module, normalized value, and scope. In this document, a tick is a control tick.
+
+- voice: The state that plays one note. It has a `VoiceIndex` of `vave-mod`.
+- hit: One of the 8 configurable sounds of a drum kit, and also a voice that plays it.
+- recording: Compressed samples in flash, for a break or a drum hit.
+- slice: One of the equal parts into which a break is divided.
+- tail: A replaced voice while it fades out. It has no `VoiceIndex` and reads no parameters.
+- takeover: A new note that continues in a sounding voice, without a tail.
+- frozen: Keeping the last parameter values and reading no new ones.
+- unit of work: A part of the engine that one core runs from start to end.
+
+## 3. Structure
+
+### 3.1. Parts
+
+| Part | Content | Reads from another part |
+| --- | --- | --- |
+| `Track`, 4 times | `TrackModulation`, instrument, inserts, channel, and its output block | Nothing |
+| `Sum` | The gains with which each track goes to the master and to the sends | The output of all tracks |
+| `DelaySend`, `ReverbSend` | A kernel, its return level, and its block | The sum |
+| `Master` | Master level and safety limiter | The sum and both sends |
+
+`Mixer` holds the last three rows. The crate uses `vave-dsp`, `vave-mod`, and `vave-seq`, because `BlockOutput` and its events belong to `vave-seq`. The rejected alternative was an event type of the engine, which the firmware would have to fill by copying every event.
+
+### 3.2. Order of a Tick
+
+`Track::render` first applies a new patch and the changes of the block (Section 9). It then repeats these steps for each tick:
+
+1. Take the events from `BlockOutput::events` in their order. Apply a patch change, a jump, a clip start, and a segment to `TrackModulation`.
+2. For a note end or a note start, choose the voice (Section 5), call `note_off`, `end_voice`, or `note_on`, and store the frame in the voice. No sound is computed yet.
+3. Call `TrackModulation::tick` with the position at the end of the tick.
+4. Read the values and render the instrument into one tick of stereo sound.
+5. Run the inserts in the order of their slots, and then the level and pan of the channel.
+6. End each voice in `vave-mod` whose envelope has finished.
+
+A voice renders the part of the tick before its stored frame with its old settings and the rest with the new ones. A note therefore starts and ends on its exact frame, although parameters change once per tick.
+
+### 3.3. Length of the Tick
+
+One constant, `TICK_FRAMES`, sets the length of the tick. `vave-engine` uses it for every buffer, ramp, and time step and contains no other number for it. Section 13 lists the changes that the other crates need, because several kernels of `vave-dsp` ramp over a literal 32 frames today. With a tick of 64 frames, those ramps would end halfway and then rest, so every moving parameter would advance in stairs.
+
+## 4. Instruments
+
+### 4.1. Shared Interface
+
+`Instrument` is an enum with the variants `Empty`, `Breaks`, `Kit`, and `Synthesizer`. FM, wavetable, and physical modelling become further variants (Section 4.6). An enum has a fixed size and needs no allocation. The rejected alternative was a trait object, which needs a place of unknown size.
+
+Each variant has these functions, with the same names and arguments:
+
+```rust
+fn note_on(&mut self, start: NoteStart, modulation: &mut TrackModulation) -> NoteResult;
+fn note_off(&mut self, end: NoteEnd, modulation: &mut TrackModulation);
+fn render(&mut self, context: &TickContext<'_>, left: &mut TickBuffer, right: &mut TickBuffer);
+fn finish_tick(&mut self, modulation: &mut TrackModulation);
+fn limit_voices(&mut self, count: u8, modulation: &mut TrackModulation);
+```
+
+- `NoteResult` is `Started` or `Dropped`. The track counts dropped notes.
+- `TickContext` holds the `TrackModulation`, the recordings, and the tempo. `TickBuffer` is `[f32; TICK_FRAMES]`. `render` writes over both buffers.
+- `limit_voices` serves the case of overload (Section 10).
+- `note_on` chooses the voice before the tick is computed. All parameters of the sound, such as the recording, are read afterwards in `render`, so a value that a lane sets on the step of the note already applies to it.
+- A note at level 0 starts nothing.
+
+A voice computes one channel, and its level and pan then place it in the stereo field. The filter therefore needs a form for one channel (Section 13).
+
+### 4.2. Break Sampler
+
+The number of a note selects the slice. The slice starts at sample number x length / count of the recording, rounded down, in 32-bit arithmetic. A number at or above the count of slices plays silence and is counted as dropped.
+
+- One slice sounds at a time, and the one that it replaces fades out as a tail. These are the 2 voices of OD-10. `vave-mod` sees one voice, because a tail reads no parameters.
+- A slice whose note is longer than the slice plays on into the next slice of the recording and stops at the end of its note (proposal). It stops earlier only if another note starts a slice or the recording ends. Stopping at the end of the slice was rejected for the first version, because the decoder does not tell its position and a long note could then not play a whole break.
+- All slices have the same length (proposal). Markers at the hits of a recording come later and need a table in `Recording`.
+- With `Keep pitch`, the speed of the decoder is the sample rate of the recording divided by `SAMPLE_RATE`. With `Follow tempo`, it is length x q / beats, where q is the number of quarter notes per frame, so the whole recording lasts as many beats as it states (OD-11).
+- The parameter `Pitch` multiplies both speeds by 2^(p / 12), and the limits of `Speed` apply last.
+
+### 4.3. Drum Kit
+
+The number of a note, from 0 to 7, selects the hit, and any other number is dropped. A hit adds a recording and an `FmPair`, multiplies the sum by a decay envelope, and applies its level and pan. The tone starts at phase 0 and at its highest pitch, which falls by `Sweep` semitones with the envelope kernel of Section 6. The feedback of the `FmPair` is a constant of the kit, 0 in the first version, and no parameter changes it.
+
+A hit ignores the end of its note and rings until its decay ends (proposal). Otherwise the length of a step would cut off cymbals, and Section 7.3 of `docs/design/sequencer.md` calls a drum hit short. The kit still passes the note end to `vave-mod`, so modulation envelopes are released.
+
+Choke groups, in which a closed hi-hat ends an open one, come later. Three numbers per hit stay free for such parameters.
+
+### 4.4. Virtual Analogue Synthesizer
+
+A voice adds two oscillators, each a saw or a pulse, filters the sum, and multiplies it by the amplitude envelope. The voice ends when the envelope has reached 0. With the envelope ahead of the filter, a high resonance would ring on after the note and occupy the voice for seconds.
+
+The pitch of each oscillator is the pitch of the note after tuning and glide, plus the parameter `Pitch`, plus the interval of the second oscillator. The frequency is 440 x 2^((p - 69) / 12) Hz, limited to the range of `Frequency`.
+
+A synthesizer track has 1 to 4 voices, set by the parameter `Voices`. With 1 voice, the track is monophonic. The maximum of 4 is a proposal. It fits the owner's theme of four of each thing, is the proposed answer to question 4 in Section 10 of `docs/design/architecture.md`, and matches the full load of the benchmark.
+
+### 4.5. Values of a Note
+
+| Value | Use in the engine | Marked in the descriptor |
+| --- | --- | --- |
+| Level v, from 0 to 1 | A gain factor of v^2, so half the level is 12 dB quieter (calculated) | No |
+| Pan, from -1 to 1 | Added to the pan of the voice in its own range, then limited to -1 to 1 | No |
+| Engine value | Breaks and kit: the parameter `Pitch`. Synthesizer: the parameter `Cutoff`. | Yes, with `NoteValue::Engine` |
+
+The level is not a term of the sum in `vave-mod`. As a term, a note at 40% on an instrument whose level is at 50% would be silent. This answers question 2 in Section 11 of `docs/design/modulation.md`. The level still drives connections through `Source::NoteLevel`.
+
+The pan is left out of that sum too, because `vave-mod` adds it to the normalized value from 0 to 1. On a range from -1 to 1, a note pan of 0.5 would already reach the right end.
+
+`Pitch` runs from -32 to 32 semitones. One step of the engine value, which has 64 on each side, is then exactly one semitone.
+
+### 4.6. Later Synthesizer Engines
+
+FM, wavetable, and physical modelling use the same functions, voices, takeover, envelopes, and glide as the virtual analogue engine. Only the source of the sound and the parameter table differ. FM and wavetable need no memory per voice beyond the state of their kernels.
+
+Physical modelling also needs a short delay line per voice, which holds one period of the lowest note:
+
+| Line of 16-bit samples | Lowest pitch (calculated) | 4 voices of a track | 4 tracks |
+| --- | --- | --- | --- |
+| 1,024 | 43.1 Hz | 8 KiB | 32 KiB |
+| 2,048 | 21.5 Hz | 16 KiB | 64 KiB |
+
+The proposal is 1,024 samples, for which Section 11 reserves the memory. A line that runs at half the rate for low notes, as the delay kernel does, reaches 21.5 Hz in the same memory.
+
+- The lines belong to the track and not to the instrument, because a slot holds two instrument states (Section 9) and lines inside them would take the memory twice. Only one instrument is rendered at a time, so one set suffices.
+- `TickContext` lends the lines to `render`, which then takes the context as `&mut`. This changes the inside of the crate and not its interface.
+- A takeover needs no second line, because the new note excites the sounding line again. A note in a free voice first writes its excitation over the part of the line that it uses, so nothing old is heard.
+
+The first version has no such lines. The number of cycles is unknown, because no kernel exists.
+
+## 5. Voices
+
+### 5.1. Choice of a Voice
+
+| Instrument | Free voice | No free voice |
+| --- | --- | --- |
+| Breaks | The one voice, if it is silent | The sounding slice becomes a tail |
+| Kit | The lowest free index, unless the same hit sounds and is old enough | The same hit of the kit if it sounds, then the quietest, then the oldest, becomes a tail (PROP-18). Hits that are too young are passed over. |
+| Synthesizer | The lowest free index | The quietest released voice, then the oldest held one, is taken over |
+
+- A new hit first replaces the same hit, even if another voice is free, so a roll on one hit uses one voice. If the same hit is too young to be replaced (Section 5.2), the new hit takes a free voice, or else the place of the quietest hit that is old enough. It is dropped only if no voice is free and none can be replaced.
+- The loudness of a voice is the present value of its envelope times all its gains, and for a voice in its attack the value that the attack ends at. Without this rule, a voice that has just started would always be the quietest. Between equal voices, the oldest is chosen.
+- The engine finds the voice of a note end by its `NoteId`. An end whose note was dropped or replaced finds none and does nothing.
+
+### 5.2. Tails
+
+A kit or a break sampler moves the replaced voice into the tail that belongs to the same index. The kit therefore has 4 voices and 4 tails, and the break sampler 1 of each. The tail keeps its kernels, its envelope, and its last values, and the fade kernel of `vave-dsp` lowers its gains to 0. The engine calls `end_voice` and then `note_on` for the index, so the modulation envelopes of the new note start from 0.
+
+- The fade begins at the start of the tick that contains the new note, and the new note starts on its exact frame. The fade is thus up to one tick early, which keeps frame offsets out of the fade kernel.
+- A voice is too young to be replaced while its tail sounds or before it is one fade length old. In a kit, the next candidate of Section 5.1 then gives way. A new note is dropped and counted only if no voice is free and none can be replaced. The break sampler has one voice, so it drops a slice that starts within one fade length of the last one.
+
+The second rule guarantees that the tail of a voice is always free when it is needed, so a fade is never cut off. It also decides what happens when more than 4 hits start in the same frame: the first 4 in the order of the events play. Because a fade lasts at least one tick, which the crate checks at compile time, a voice starts at most once per tick.
+
+The rejected alternative was a pool of tails with stealing. A stolen tail clicks, or needs a tail of its own.
+
+### 5.3. Length of a Fade
+
+A fade over one control tick is too short. A reviewer of this project measured several fades in a simulation on 2026-12-23. A full-scale sine of 55 Hz was cut at its peak. The signal was weighted with a Hann window of 2,048 frames, whose middle is the frame at which the fade begins. The table gives the energy between 500 Hz and 2 kHz relative to all energy of the weighted signal:
+
+| Fade | 500 Hz to 2 kHz (measured in simulation) |
+| --- | --- |
+| Linear, 32 frames | -23.3 dB |
+| Linear, 128 frames | -39.1 dB |
+| Linear, 441 frames | -51.3 dB |
+| Half a cosine, 441 frames | -69.4 dB |
+
+Only the fade kernel defines the length and the shape, and the engine reads the length from a constant of that kernel. The default is half a cosine over 256 frames, or 5.8 ms, in straight parts of one tick. No measurement of this fade exists. Scaled by hand from the last row, it gives about -60 dB, which is just at the provisional limit of Section 12.1.
+
+The next table holds estimates, calculated by hand from the corners of each shape. No simulation has confirmed them. They use another measure, the energy above 2 kHz relative to a 50 Hz tone, both over 10 ms, so the two tables cannot be compared:
+
+| Fade | Above 2 kHz (estimate by hand) |
+| --- | --- |
+| Linear, 32 frames | About -44 dB |
+| Half a cosine in 8 straight parts, 256 frames | About -64 dB |
+| The same without corners | About -87 dB |
+
+A simulation is therefore the first step of the test plan (Section 12). It takes the shortest of 256, 384, and 448 frames that meets the limit, or 448 if none does. These are whole numbers of ticks of 32 and of 64 frames. A longer fade also lengthens the time in which a voice cannot be replaced (Section 5.2).
+
+### 5.4. Takeover in the Synthesizer
+
+A synthesizer voice needs no tail. The oscillators keep their phase, the filter keeps its state, and the envelope starts its attack from its present level, so the signal does not jump. The engine calls `note_on` without `end_voice`, for which `vave-mod` starts its envelopes from their present level too. A tail would cost a second voice for the length of the fade.
+
+The new note can have another level v. At a takeover, the engine therefore multiplies the level of the envelope by the old v^2 and divides it by the new one, so the loudness goes on from where it is. If the result is above 1, the decay starts at once. Without this step, the gain would move over one tick, which clicks as the linear fade over 32 frames in Section 5.3 does.
+
+A voice that started in the same tick cannot be taken over, and a note that finds no other voice is dropped. A voice then stores at most three frames per tick: the end of the old note, the start of the new one, and its end.
+
+`Retrigger` decides whether the amplitude envelope starts again. When it is off, a note whose glide says `PreviousNote::Connected` keeps the envelope going in a takeover (legato). The modulators of `vave-mod` restart with every note in both cases.
+
+### 5.5. Glide
+
+The sequencer gives each note the pitch from which it glides (Section 7.4 of `docs/design/sequencer.md`). The voice holds the progress x from 0 to 1 and adds frames / (time x `SAMPLE_RATE`) in each tick, so a time that is modulated during a glide causes no jump. The pitch is to + (from - to) s(x):
+
+| Curve | s(x) | Meaning (OD-47) |
+| --- | --- | --- |
+| `Even` | 1 - x | The same interval in the same time |
+| `Settling` | (2^(-8x) - 2^-8) / (1 - 2^-8) | Starts fast, settles slowly, and ends exactly at the new pitch |
+
+- A glide time of 0 or a note without a starting pitch starts at its own pitch. With `Glide when` at `Connected`, a note after a rest does too.
+- If the note takes over the voice that still glides to the starting pitch, the glide begins at the present pitch of that voice. The pitch would otherwise jump there first.
+- The frequency changes once per tick, for the value at its end. If a listening test finds audible stairs in a fast glide, the voice divides the tick into parts while x is below 1.
+
+An adjustable curve (OD-47) becomes a further parameter.
+
+## 6. Amplitude Envelopes
+
+The amplitude envelope belongs to the engine, because it follows the frame of a note (Section 5 of `docs/design/modulation.md`). One new kernel in `vave-dsp` serves all three instruments. It computes one value per frame from the value before, so its result does not depend on how a tick is divided.
+
+- Attack: a straight line from the present level to 1. The time belongs to the way from 0 to 1.
+- Decay and release: the distance to the sustain level or to 0 falls by 60 dB in the set time, so the factor per frame is 2^(-9.966 / (time x `SAMPLE_RATE`)).
+- End: below 0.0001, or -80 dBFS, a release becomes exactly 0 and the voice ends.
+- New times apply from the next tick on and never move the level itself.
+
+The engine limits the attack to at least 1 ms and the decay of a drum hit to at least 2 ms (proposal).
+
+The simulation of Section 12.1 decides the minimum of the release, which starts at 30 ms (proposal). A release begins with a corner, and an estimate by hand gives about -45 dB for 30 ms in the measure of the first table in Section 5.3. The rule is:
+
+1. The minimum is the shortest of 30, 40, 60, 80, and 100 ms that meets the limit of Section 12.1.
+2. If none meets it, the minimum stays at 30 ms until the owner has listened to it (question 1 in Section 16). The measured value for 30 ms is then the limit of the click test for a release.
+
+The click test does not apply to an attack or to the decay of a hit, because a click can be the wanted sound there.
+
+## 7. Parameters
+
+### 7.1. Declaration
+
+Each module has one constant table, made with `ModuleDescriptor::declare`. The tables are public statics, so that the screen and `vave-project` can read them. Projects store the kind and the numbers, which are never reused. A range, a curve, or a list can never change after the first release (Section 3 of `docs/design/modulation.md`).
+
+| Place | Kinds |
+| --- | --- |
+| `Place::Instrument` | 1 break sampler, 2 drum kit, 3 virtual analogue synthesizer |
+| `Place::Insert` | 1 filter, 2 distortion |
+| `Place::Channel` | 0 channel |
+
+A later module takes the next free number of its place. A synthesizer track also holds `MELODIC_EFFECTS` of `vave-seq` in `Place::NoteEffects`. For breaks and drums, this place stays empty until the rhythm effects exist (OD-33).
+
+In the tables below, "voice" marks a parameter with `per_voice`, and "choice" one with `Curve::Choices` and `Access::AutomatedOnly`. All others exist once per track and can be modulated. The default is the `Norm` nearest to the stated value, and for a choice the result of `Norm::for_choice`. All ranges and defaults are proposals (question 2 in Section 16).
+
+### 7.2. Tables of the Instruments
+
+Break sampler:
+
+| Number | Name | Curve and range | Default | Kind |
+| --- | --- | --- | --- | --- |
+| 0 | `Sample` | `Off`, `1` to `64` | `Off` | Choice, read in the first tick of a note |
+| 1 | `Slices` | `1`, `2`, `4`, `8`, `16`, `32`, `64` | `16` | Choice, read in the first tick of a note |
+| 2 | `Speed` | `Keep pitch`, `Follow tempo` | `Keep pitch` | Choice |
+| 3 | `Pitch` | `Linear`, -32 to 32 semitones | 0 | Voice, `NoteValue::Engine` |
+| 4 | `Attack` | `Square`, 0 to 0.1 s | 1 ms | Track |
+| 5 | `Release` | `Square`, 0 to 1 s | 30 ms | Track |
+| 6 | `Level` | `Decibels`, -60 to 0 dB | 0 dB | Voice |
+| 7 | `Pan` | `Linear`, -1 to 1 | 0 | Voice |
+
+The drum kit has 12 parameters for each hit h from 0 to 7, with the number 16 h + n, and one for all hits. The names start with the number of the hit, such as `1 Decay`:
+
+| n | Name | Curve and range | Default |
+| --- | --- | --- | --- |
+| 0 | `Sample` | Choice of `Off`, `1` to `64`, read in the first tick of a note | `Off` |
+| 1 | `Smp level` | `Decibels`, -60 to 0 dB | 0 dB |
+| 2 | `Smp pitch` | `Linear`, -32 to 32 semitones | 0 |
+| 3 | `Tone level` | `Decibels`, -60 to 0 dB | 0 dB |
+| 4 | `Tone freq` | `Exponential`, 20 Hz, 8 octaves | 60 Hz |
+| 5 | `Sweep` | `Linear`, 0 to 48 semitones | 24 |
+| 6 | `Sweep time` | `Square`, 0 to 1 s | 50 ms |
+| 7 | `FM ratio` | `Exponential`, 0.125, 7 octaves | 1 |
+| 8 | `FM index` | `Linear`, 0 to 10 radians | 0 |
+| 9 | `Decay` | `Square`, 0 to 4 s | 0.4 s |
+| 10 | `Level` | `Decibels`, -60 to 0 dB | 0 dB |
+| 11 | `Pan` | `Linear`, -1 to 1 | 0 |
+
+Number 128 is `Pitch`, `Linear` from -32 to 32 semitones, per voice, with `NoteValue::Engine`. It shifts the recording and the tone of the hit that the voice plays. The parameters of the hits exist once per track, because an entry per voice for 8 hits would multiply the targets (Section 4 of `docs/design/modulation.md`).
+
+The kit has 97 parameters of the 128 that an instrument may have. A hit can grow to 15, but not to 16: 8 x 16 would leave no room for the one parameter that all hits share.
+
+Synthesizer:
+
+| Number | Name | Curve and range | Default | Kind |
+| --- | --- | --- | --- | --- |
+| 0, 2 | `Osc 1 shape`, `Osc 2 shape` | `Saw`, `Pulse` | `Saw` | Choice |
+| 1, 3 | `Osc 1 width`, `Osc 2 width` | `Linear`, 0.05 to 0.95 | 0.5 | Voice |
+| 4 | `Interval` | `Linear`, -24 to 24 semitones | 0 | Voice |
+| 5 | `Mix` | `Linear`, 0 to 1 | 0.5 | Voice |
+| 6 | `Pitch` | `Linear`, -32 to 32 semitones | 0 | Voice |
+| 7 | `Filter` | `Low`, `Band`, `High` | `Low` | Choice |
+| 8 | `Cutoff` | `Exponential`, 20 Hz, 9.965784 octaves | 2,000 Hz | Voice, `NoteValue::Engine` |
+| 9 | `Resonance` | `Exponential`, 0.5, 6.321928 octaves | 0.7 | Voice |
+| 10, 11 | `Attack`, `Decay` | `Square`, 0 to 10 s | 5 ms, 0.4 s | Track |
+| 12 | `Sustain` | `Linear`, 0 to 1 | 0.7 | Track |
+| 13 | `Release` | `Square`, 0 to 10 s | 0.2 s | Track |
+| 14 | `Voices` | `1` to `4` | `4` | Choice |
+| 15 | `Retrigger` | `On`, `Off` | `On` | Choice |
+| 16 | `Glide time` | `Square`, 0 to 5 s | 0 s | Track |
+| 17 | `Glide curve` | `Even`, `Settling` | `Even` | Choice |
+| 18 | `Glide when` | `Always`, `Connected` | `Always` | Choice |
+| 19 | `Level` | `Decibels`, -60 to 0 dB | -12 dB | Voice |
+| 20 | `Pan` | `Linear`, -1 to 1 | 0 | Voice |
+
+### 7.3. Tables of the Inserts and the Channel
+
+| Module | Number | Name | Curve and range | Default |
+| --- | --- | --- | --- | --- |
+| Both inserts | 0 | `On` | Choice of `On`, `Off` | `On` |
+| Filter | 1 | `Type` | Choice of `Low`, `Band`, `High` | `Low` |
+| Filter | 2 | `Cutoff` | As in the synthesizer, once per track | 20,000 Hz |
+| Filter | 3 | `Resonance` | As in the synthesizer, once per track | 0.7 |
+| Distortion | 1 | `Drive` | `Linear`, 0 to 36 dB | 0 dB |
+| Distortion | 2 | `Level` | `Decibels`, -60 to 0 dB | 0 dB |
+| Channel | 0 to 3 | The macros | `MACRO_PARAMETERS` | 0 |
+| Channel | 4 | `Level` | `Decibels`, -60 to 0 dB | -6 dB |
+| Channel | 5 | `Pan` | `Linear`, -1 to 1 | 0 |
+| Channel | 6, 7 | `Delay send`, `Reverb send` | `Decibels`, -60 to 0 dB | 0, which is silent |
+
+The channel uses all 8 places that `CHANNEL_PARAMETERS` allows, so a further one needs a larger count. The distortion has no mix with the dry signal, because its antialiasing delays the sound by half a sample and the sum would lose treble.
+
+### 7.4. From a Tick to the Kernels
+
+When a module enters the patch, the engine finds the `ParameterIndex` of each of its numbers once and keeps them in an array. In a tick, it calls `voice_value` for parameters per voice and `track_value` for all others, and only for modules, voices, and hits that sound.
+
+- The engine limits each value to `MIN` and `MAX` of the kernel type before it calls the constructor. A curve can end just outside the range through rounding, and a fallback to `MIN` would then turn an open filter into a closed one.
+- A new voice creates its kernels with `new`, so nothing ramps from the values of an earlier note. A sounding voice calls `set`, and the kernels and gains ramp over one tick.
+- A large jump of a level or a pan still moves over one tick only, whether the user, a lane, or a modulator causes it. On a loud low tone, it can click as the linear fade over 32 frames in Section 5.3 does. Question 1 in Section 11 of `docs/design/modulation.md` covers this.
+- The pan of a voice is an equal-power pan: the angle is (pan + 1) / 8 of a turn, the left gain its cosine, and the right gain its sine. The pan of the channel is a balance, which lowers only the opposite side: min(1, 1 - pan) on the left and min(1, 1 + pan) on the right.
+
+## 8. Effects
+
+### 8.1. Insert Slots
+
+`Insert` is an enum with the variants `Empty`, `Filter`, and `Distortion`. Compressor, gate, EQ, ring modulation, and the other filters (OD-7, OD-8) become further variants. `On` set to `Off` crossfades to the unchanged signal and then skips the kernel.
+
+An effect with a delay line, such as a comb filter, gets a fixed buffer per slot (Section 6.3 of `docs/design/architecture.md`). Section 11 reserves its memory. The first version has no such buffer. A sidechain (OD-9, OD-44) reads the output of another track, so it breaks the independence of the tracks. It will read the previous block of that track, so it is one block (2.9 ms) late.
+
+An envelope follower is only one tick late when it follows its own track, because that track has just rendered the tick before (Section 5 of `docs/design/modulation.md`). Another track may run later or on the other core, so only its previous block is sure to be complete. A follower of another track is therefore one block late too.
+
+### 8.2. Mixer
+
+The parameters of the mixer belong to no track, so no modulator and no lane reaches them (OD-14). They use the same descriptors in one public table, and `MixerChange` sets one number to a `Norm`. The screen and `vave-project` therefore treat them like all others.
+
+| Number | Name | Curve and range | Default |
+| --- | --- | --- | --- |
+| 0 | `Delay note` | Choice of `Free`, `1/32`, `1/16T`, `1/16`, `1/8T`, `1/16.`, `1/8`, `1/4T`, `1/8.`, `1/4`, `1/2` | `1/8.` |
+| 1 | `Delay time` | `Exponential`, 0.002 s, 8.965784 octaves, for `Free` | 0.35 s |
+| 2 | `Feedback` | `Linear`, 0 to 0.95 | 0.4 |
+| 3 | `Delay level` | `Decibels`, -60 to 0 dB | 0 dB |
+| 4 | `Decay` | `Exponential`, 0.2 s, 6.643856 octaves | 2 s |
+| 5 | `Reverb level` | `Decibels`, -60 to 0 dB | 0 dB |
+| 6 | `Master level` | `Decibels`, -60 to 0 dB | 0 dB |
+| 8 to 11 | `Mute 1` to `Mute 4` | Choice of `Off`, `On` | `Off` |
+
+T is a triplet, and a full stop marks a dotted note. Number 7 is free.
+
+- A mute fades the track out and in with the fade kernel.
+- The sends take the signal after the level, pan, and mute of the channel, so a quieter track also sends less.
+- The return of the reverb has a fixed factor of 0.25. Full-scale noise at the longest decay gave a peak of 3.1 (Section 3.2 of `docs/design/benchmark.md`), which this factor brings below 1.
+- The tempo is the difference between the positions of the first and the last tick of a block, divided by the ticks between them. The sequencer changes the tempo only at frame 0 of a block and a jump lies before the first of these positions, so the engine needs no further event.
+- A synchronized delay longer than the line is halved until it fits. The delay kernel glides to each new time by itself.
+- The mixer sets its kernels once per block.
+
+### 8.3. Safety Limiter
+
+The limiter is the last step, and no parameter can switch it off. It is a new kernel in `vave-dsp`. For each frame, it finds the louder channel, lowers the gain of both at once if that channel would exceed the ceiling, and lets the gain recover with a time constant of 100 ms. A final limit to the ceiling catches rounding, and a sample that is not finite becomes 0.
+
+- For every input, the output lies between -0.891 and 0.891, which is -1 dBFS (proposal).
+- It adds no delay. An instant attack distorts loud peaks, which is acceptable for a safety function.
+- After its creation, the master stays silent until its first block and then rises over 4,096 frames, or 93 ms.
+
+The rejected alternatives were the compressor of `vave-dsp`, whose attack of at least 1 ms lets peaks through, and a limiter that looks ahead, which sounds better but adds delay. The latter belongs to the full master chain (OD-9), ahead of this limiter.
+
+The ceiling limits the level of the signal and not the loudness of the speaker or the headphones. The owner chooses the first volume of an audible build.
+
+## 9. Changes During Playback
+
+The firmware owns the `Patch` of each track and passes the changes of a block in `TrackInput`. The engine applies them before the events of the first tick. A block has at most 32 changes per track.
+
+| Change | What is heard |
+| --- | --- |
+| Base value, connection, modulator | The value ramps over one tick |
+| Choice, such as a filter type | The kernel fades or spreads the step itself |
+| Insert | Old and new insert process the same signal, and the output crossfades over one fade length |
+| Instrument | The old instrument fades out, and then the new one starts |
+| Whole patch | All of the above for each module of another kind, in one block |
+
+A slot for a module holds two states: the present module and the one that leaves. The one that leaves is frozen, because its parameters are no longer in the patch.
+
+- While an instrument leaves, only the old one is rendered. The new one accepts notes, and those that wait start together when the fade ends. They are late by at most one fade length (proposal). The rejected alternative was to render both, which would make the most expensive block still more expensive.
+- An insert crossfade costs one more insert for the length of a fade. If an insert changes again during it, the present insert freezes, and the newest choice follows when the crossfade has ended. Choices in between are skipped.
+- A new instrument of the same kind keeps its voices and ramps to the new values. The sequencer ends the notes of the old instrument (rule 4 in Section 7.2 of `docs/design/sequencer.md`).
+
+A whole patch needs several hundred single changes, and the track would play a mixture of two patches while they arrive. `TrackModulation` therefore gets a function `load` that takes a `Patch` at once (Section 13). The firmware loads the patch of at most one track per block, because preparing the targets makes that tick expensive.
+
+The limits of OD-49 and OD-52 concern several tracks, which the engine renders independently. The function `check_instruments` takes the kinds of the 4 tracks and returns an error for a second break sampler or a third drum kit. `vave-project` calls it for each project and the firmware before each change of an instrument.
+
+## 10. Faults
+
+### 10.1. Overload
+
+The engine has no clock, so the firmware measures the time of each unit of work and passes a `Pressure` from 0 to 3 in `TrackInput`. The same input gives the same output, so a test can repeat every case. Voices go before anything else, down to 1 per track (proposal):
+
+| Pressure | Synthesizer voices | Drum hits | Slices |
+| --- | --- | --- | --- |
+| 0 | 4 | 4 | 1 |
+| 1 | 3 | 3 | 1 |
+| 2 | 2 | 2 | 1 |
+| 3 | 1 | 1 | 1 |
+
+A lower limit first removes the voices that Section 5.1 would replace, with a tail in the kit and with the shortest release in the synthesizer. Inserts and modulators stay (OD-5). The proposal for the firmware is to raise the pressure by 1 after a block that takes more than 90% of its time, at most once per 8 blocks, and to lower it by 1 after one second below 70%.
+
+The load of the last blocks decides. When the load rises slowly, voices therefore drop before a block is missed. When it jumps, a block can be late first, and voices drop after it. The interrupt plays silence in place of a late block (Section 6.1 of `docs/design/architecture.md`). The firmware still runs a late job, because a skipped one would lose note ends. If a job is lost, the firmware calls `release_all` for every track and loads all patches again.
+
+### 10.2. Errors
+
+No function of the audio path returns an error or panics. Each fault has a counter in `TrackReport`, which the firmware reads:
+
+| Fault | Reaction |
+| --- | --- |
+| Note without a voice, or with an unknown slice or hit | The note does not sound |
+| Patch change that `TrackModulation` refuses | It is skipped. The copies of the patch differ, so the firmware loads the whole patch. |
+| Unknown module kind | The slot stays empty |
+| Missing recording, or `DecodeError` | The recording is silent for this note, and the tone of a hit plays on |
+| Output block of a track with a sample that is not finite | The block becomes silent, and the instrument and the inserts start anew |
+
+The check of the output block keeps a faulty track out of the delay and the reverb, whose lines would repeat the fault.
+
+## 11. Memory
+
+`Engine::new` and `Track::new` are `const`, so the engine lives in a static, and all modules start as `Empty`. A kit creates its voices one by one as notes start, because the stack holds 8 KiB (Section 6 of `docs/design/modulation.md`).
+
+The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/architecture.md`). They are proposals, and the crate checks them with `size_of` at compile time:
+
+| Part | Limit in bytes | Basis |
+| --- | --- | --- |
+| `TrackModulation` | 6,144 | About 5,100 with 4 modulators and 4 voices (see below) |
+| Two instruments | 4,096 | 2 x 2,048. A kit of 4 voices and 4 tails takes about 1,200 (calculated from the limits in Section 3.2 of `docs/design/benchmark.md`). |
+| Three insert slots, two states each | 1,536 | 6 x 256. The EQ, the largest kernel, has 160. |
+| Output block with the send levels | 1,088 | 2 x 128 x 4, and 2 levels per tick |
+| Parameter indices, settings, and report | 1,024 | At most 128 indices of 2 bytes, for two modules |
+| Reserved for the delay lines of inserts | 9,216 | 768 stereo frames of 16 bits, or 17 ms, in each of 3 slots |
+| Reserved for the delay lines of physical modelling | 8,192 | 1,024 samples of 16 bits for each of 4 voices (Section 4.6) |
+| Reserve | 1,472 | |
+| Total | 32,768 | |
+
+Section 6 of `docs/design/modulation.md` gives the size of `TrackModulation` for 8 modulators and 8 voices. By its arithmetic, 4 modulators save about 420 bytes and 4 voices about 1,100 more (calculated). No instrument needs more than 4 voices in `vave-mod`, because tails have none there.
+
+Longer lines for physical modelling would take the reserve and most of the lines of the inserts. The two reserved rows can also share their memory, if a track with physical modelling may use fewer inserts with a delay line. The design of the first such effect decides.
+
+The mixer has its kernels and five stereo blocks of 1,024 bytes: three in the sum and one in each send. For these, 6 KiB of the audio buffers suffice. The caller lends the lines of the delay and the reverb. The recordings stay in flash.
+
+## 12. Host Tests
+
+### 12.1. Simulation of the Fades
+
+This simulation comes first, because the length of the fade and the limit of the click test depend on it. It is a test of `vave-dsp` with the real fade kernel and uses the measure of the first table in Section 5.3.
+
+1. Repeat the four measured fades with the window of Section 5.3, and match each value to within 1 dB.
+2. Measure half a cosine over 256, 384, and 448 frames, in straight parts of 32 and of 64 frames, for sines of 40 and 55 Hz that are cut at their peak and at their zero crossing. All of these have to meet the limit. Report sines of 110 and 200 Hz and the energy above 2 kHz as well, without a limit. The two higher tones lie so near to 500 Hz that a fade without a click also puts energy into the band.
+3. Measure a release of 30, 40, 60, 80, and 100 ms with the envelope kernel for the same sines, and a crossfade between a sine and the same sine through a filter.
+4. Write the results into Section 5.3 in place of the estimates by hand, and set the fade length, the minimum of the release by the rule of Section 6, and the limit.
+
+The provisional limit is -60 dB between 500 Hz and 2 kHz. It lies between the linear fade and the half cosine over 441 frames. No source shows that it is inaudible, so the owner listens to the chosen fade (question 1 in Section 16).
+
+### 12.2. Tests of the Engine
+
+The tests drive the engine with a real `Sequencer`, because only `vave-seq` can fill a `BlockOutput`. Live notes set the exact frame of each start and end.
+
+- Same output for any division: with constant parameters and without sweep and glide, a note that starts on any frame of a block gives the same bits as one that starts on frame 0, shifted by that number of frames. With free modulators, a whole sequence that is shifted by any number of ticks gives the same track output, shifted by as many ticks.
+- Any split between the cores: every order of the 4 tracks, and every order of the delay and the reverb, gives the same bits.
+- Tick length: the tests use `TICK_FRAMES` and no number, and pass with 32 and with 64 frames.
+- Clicks: a loud tone of 40 to 55 Hz is replaced, released, taken over by a note of another level, and muted, each at its peak and at its zero crossing, and its instrument and inserts are changed. The kit gives a sine. The synthesizer gives a saw through its low-pass filter, and the test compares it with the same sound without the event. The new sound is silent or subtracted. The energy of the difference stays below the limit of Section 12.1, in the same measure. A linear fade over 32 frames has to fail this test.
+- Voices: for random notes, no more than 4 hits, 4 synthesizer voices, and 1 slice sound beside their tails, no tail is cut off, and the replaced voice is the one that Section 5.1 names. The fifth hit in one frame is dropped, and the first four sound. A repeat of a hit that is too young takes another voice.
+- No hanging sound: after `release_all`, each synthesizer and break voice falls to 0 by its release, and each hit by its decay.
+- Glide: both curves start and end at the exact pitches, a changed time causes no jump, and a takeover during a glide goes on from the present pitch. For the stairs of a glide of 2 octaves in 20 ms, a listening test decides (question 3 in Section 16).
+- Breaks: each slice starts at its exact sample. With `Follow tempo`, a recording lasts its beats to within 0.1% at 60, 120, and 180 BPM.
+- Limiter: for random input up to 1,000 times full scale, NaN, and infinities, the output is finite and stays within the ceiling.
+- Changes: random patches, modules, and mixer changes in every block for 60 s keep the output finite, and a refused change is counted. After a change to another instrument, no note of the new one is lost, apart from those that Section 5 drops.
+- Overload: each pressure keeps its limits, and the return to 0 allows all voices again.
+- Extremes (TEST-16, TEST-18): silence, all parameters at their ends, truncated recordings, and a step index above 88 cause no panic.
+
+`vave-kernels` gets one kernel for each instrument and one for a song on 4 tracks, which play for 2 s with changes of modules. `just check-device-dsp` compares their digests with target code. The song kernel then replaces the hand-made tracks of the full load in the benchmark, so that `just device-cost` estimates the code that will ship. Until then, both exist.
+
+## 13. Needed Changes in Other Crates
+
+| Crate | Change | Reason |
+| --- | --- | --- |
+| `vave-dsp` | `TICK_FRAMES` moves here, and `vave-mod` exports it again. Every kernel that ramps over 32 frames uses it. | One place for the length of the tick (OD-51). `vave-dsp` cannot read a constant of `vave-mod`, which depends on it. |
+| `vave-dsp` | The fade kernel: a fade-out for a voice of one channel and for a stereo signal, and the matching fade-in for a crossfade. Its length is a public constant, and it accepts a tick of either length. | Sections 5.3, 8, and 9 |
+| `vave-dsp` | A form of the filter for one channel, and gains that place one channel in the stereo field | A voice has one channel until its pan |
+| `vave-dsp` | The kernels `envelope` and `limiter`, added as Section 3.4 of `docs/design/benchmark.md` describes | Sections 6 and 8.3 |
+| `vave-seq` | `NoteStart` returns the `NoteNumber` of the note beside its tuned pitch | Section 13.1 |
+| `vave-mod` | `SLOTS` becomes 4 and `VOICES` becomes 4. `VOICE_SLOTS` stays 4, so every modulator can run per voice. | The decision on 4 modulators, and Section 11 |
+| `vave-mod` | `TrackModulation::load(&mut self, patch: &Patch)`, which replaces the patch, ends all voices, and clears the segments | Section 9 |
+| `vave-mod` | A function of `Patch` that returns the `ParameterIndex` of every parameter of a place in one pass | `Patch::parameter` searches the table for each number |
+
+The counts of `vave-mod` also set the number of modulators in the modulation cases of `vave-kernels`, in Section 6 of `docs/design/modulation.md`, and in Section 5 of `docs/design/benchmark.md`. The change that lowers them updates all three.
+
+### 13.1. Note Number of a Start
+
+A drum hit or a slice is a note number, but `NoteStart` holds only the pitch after its fine offset of up to 100 cents. Note 5 with an offset of 100 cents and note 6 without one have the same pitch, so the engine could not tell which hit to play.
+
+The number is the one that `Effects::note` returns: after the key and mode effect, and before the tuning and the fine offset.
+
+| Case | Number | Pitch in semitones |
+| --- | --- | --- |
+| Drum track, hit 5, fine offset 100 cents | 5 | 6 |
+| Drum track, hit 6, no offset | 6 | 6 |
+| Synthesizer, note 64, tuning Rast in C | 64 | 63.5 |
+| Synthesizer, note 61, C major, rule `Up` | 62 | 62 |
+| Synthesizer, degree 2, C major | 64 | 64 |
+
+On a drum or break track, `Place::NoteEffects` is empty, so the number is the played hit or slice, unchanged. A pitch that is stored as a scale degree counts from note 60 there and selects no hit, so the interface enters hits and slices as note numbers. On a synthesizer track, the key and mode effect can move a played key to another note, and the number is then the note that sounds and not the key. The engine uses it on breaks and drums only. A tuning never changes it.
+
+The exact change in `vave-seq`:
+
+1. In `event.rs`, `NoteStart` gets the private field `number: NoteNumber`, and this constructor and getter:
+
+   ```rust
+   pub const fn new(frame: Frame, id: NoteId, number: NoteNumber, pitch: TunedPitch, count: u32) -> Self;
+
+   /// Returns the number of the note before tuning, which selects a drum hit or
+   /// a slice of a break.
+   pub const fn number(self) -> NoteNumber;
+   ```
+
+2. In `track.rs`, `play_live` and `play_step` pass the `number` that they already have.
+3. In `sounding.rs`, `SoundingNotes::start` loses its parameter `number` and reads `start.number()`. The number then has one source.
+4. In `output.rs`, the placeholder start uses `NoteNumber::LOWEST`. The test helper in `tests/seq/chances.rs` passes `start.number()`.
+5. The fields take 22 bytes today, so the checked sizes stay: 24 bytes for `NoteStart`, 888 for `TrackOutput`, and 3,600 for `BlockOutput`.
+6. The kernel in `vave-kernels/src/sequencer/player.rs` adds the number to its digest, so the comparison with the device covers it. The expected digest changes.
+7. In Section 3.5 of `docs/design/sequencer.md`, the row for note starts names the number.
+
+The tests cover the cases of the table, a live note on a drum track, and a sequenced note whose number a lane of the tuning leaves unchanged.
+
+On breaks and drums, the engine adds (pitch in tenths of a cent - 1,000 x number) / 1,000 semitones to the parameter `Pitch`. This is the fine offset, because these tracks have no tuning.
+
+## 14. Interface
+
+No function here allocates, and the crate forbids unsafe code.
+
+```rust
+pub const BREAK_TRACKS: usize = 1;
+pub const DRUM_TRACKS: usize = 2;
+pub const SOUNDING_HITS: usize = 4;
+pub const SYNTHESIZER_VOICES: usize = 4;
+pub const DELAY_SAMPLES: usize = 44_108;
+
+pub enum Pressure { Zero, One, Two, Three }
+pub struct MixerChange { number: u8, value: Norm }
+#[non_exhaustive]
+pub enum MixerError { UnknownParameter }
+pub struct Lines<'a> {
+    delay: &'a mut [i16; DELAY_SAMPLES],
+    reverb: &'a mut [i16; Reverb::LINE_SAMPLES],
+}
+
+impl Engine {
+    pub const fn new() -> Self;
+    pub fn split(&mut self) -> (&mut [Track; TRACKS], &mut Mixer);
+}
+impl Track {
+    pub const fn new() -> Self;
+    pub fn render(&mut self, input: &TrackInput<'_>);
+    pub const fn audio(&self) -> &TrackAudio;
+    pub const fn report(&self) -> &TrackReport;
+}
+impl<'a> TrackInput<'a> {
+    pub const fn new(track: TrackIndex, events: &'a BlockOutput, recordings: &'a [Recording<'a>]) -> Self;
+    pub const fn with_patch(self, patch: &'a Patch) -> Self;
+    pub const fn with_changes(self, changes: &'a [PatchChange]) -> Self;
+    pub const fn with_shown(self, parameters: &'a [ParameterIndex]) -> Self;
+    pub const fn with_pressure(self, pressure: Pressure) -> Self;
+}
+impl Mixer {
+    pub const fn new() -> Self;
+    pub fn apply(&mut self, change: MixerChange) -> Result<(), MixerError>;
+    pub fn split(&mut self) -> (&mut Sum, &mut DelaySend, &mut ReverbSend, &mut Master);
+    pub fn mix(&mut self, tracks: [&TrackAudio; TRACKS], events: &BlockOutput, lines: &mut Lines<'_>, output: &mut StereoBlock);
+}
+impl Sum {
+    pub fn run(&mut self, tracks: [&TrackAudio; TRACKS]);
+    pub const fn dry(&self) -> &StereoBlock;
+    pub const fn delay(&self) -> &StereoBlock;
+    pub const fn reverb(&self) -> &StereoBlock;
+}
+impl DelaySend {
+    pub fn run(&mut self, input: &StereoBlock, events: &BlockOutput, line: &mut [i16; DELAY_SAMPLES]);
+    pub const fn output(&self) -> &StereoBlock;
+}
+impl ReverbSend {
+    pub fn run(&mut self, input: &StereoBlock, line: &mut [i16; Reverb::LINE_SAMPLES]);
+    pub const fn output(&self) -> &StereoBlock;
+}
+impl Master {
+    pub fn run(&mut self, dry: &StereoBlock, delay: &StereoBlock, reverb: &StereoBlock, output: &mut StereoBlock);
+}
+impl MixerChange {
+    pub const fn new(number: u8, value: Norm) -> Self;
+}
+impl<'a> Lines<'a> {
+    pub const fn new(delay: &'a mut [i16; DELAY_SAMPLES], reverb: &'a mut [i16; Reverb::LINE_SAMPLES]) -> Self;
+}
+impl Pressure {
+    pub const fn raised(self) -> Self;
+    pub const fn lowered(self) -> Self;
+}
+impl<'a> Recording<'a> {
+    pub fn new(data: &'a [u8], sample_rate: f32, samples: u32, beats: f32) -> Result<Self, RecordingError>;
+}
+pub fn check_instruments(kinds: [Option<ModuleKind>; TRACKS]) -> Result<(), InstrumentLimit>;
+```
+
+- `TrackAudio` and `StereoBlock` hold plain numbers, are `Clone`, and contain no reference. The firmware can therefore copy them through the mailbox with a check word (HW-6, HW-7), and the engine accepts the copy.
+- `TrackAudio` holds the block after the channel and the two send levels for the end of each tick. It also suits the 4 USB tracks of OD-20.
+- `Sum::run` writes three blocks: the sum for the master and the inputs of the two sends. `output` of a send holds its sound after its return level. The units take blocks and not each other, so the firmware can copy a block to the other core.
+- `DelaySend::run` reads the tempo from the positions in `events`.
+- `Lines` holds the longest delay of 44,100 frames and the 8 more samples that the kernel asks for. The caller fills both lines with zeros before the first block and lends the same memory each time.
+- `MixerChange` names a parameter by its number in Section 8.2. `Mixer::apply` returns `MixerError::UnknownParameter` for any other number and then changes nothing.
+- `Pressure` has the levels 0 to 3 of Section 10.1. `raised` and `lowered` move it by one level and stop at the ends.
+- `TrackReport` holds the counters of Section 10.2, the peak of each channel, and the values of up to 8 shown parameters.
+- `Recording::new` checks that the data consists of whole blocks of 256 bytes, that it holds the stated samples, that every step index is at most 88, and that the rate and the beats are above 0 and finite. It runs when a project or a sample set is loaded and not in the audio path.
+
+### 14.1. Units of Work
+
+The engine offers eight units of work and does not decide which core runs them:
+
+1. The 4 tracks, in any order and at the same time.
+2. `Sum::run`, after all tracks.
+3. `DelaySend::run` and `ReverbSend::run`, after the sum, in any order and at the same time.
+4. `Master::run`, after both sends.
+
+`Mixer::mix` runs the sum, both sends, and the master in order on one core. The firmware uses `Mixer::split` only for a division that gives a send to the other core.
+
+Section 5.1 of `docs/design/benchmark.md` proposes the present division, with one track on CPU0. Another one changes only the firmware. A unit of work stays on its core while audio runs, because no source establishes the memory order between the cores (HW-7). A new division therefore needs a stop of the audio.
+
+The rejected alternative was a division by voices, which balances better but needs an exchange between the cores within each tick.
+
+### 14.2. Modules of the Crate
+
+| Modules | Content |
+| --- | --- |
+| `counts`, `recording`, `report` | Limits, recordings, and the report |
+| `tables` | The descriptors of Section 7 and of the mixer |
+| `voices` | The choice of a voice, tails, and the frames that a voice stores |
+| `breaks`, `kit`, `synthesizer`, `glide` | The instruments |
+| `insert`, `slot` | The inserts, and the two states of a module slot |
+| `track`, `mixer`, `engine` | The units of work and their owner |
+
+## 15. Order of Implementation
+
+Each step is a change of its own that passes `just check`, is reviewed, and is merged before a step that depends on it starts. Steps that touch code for the device also pass `just check-device`. A step brings its own tests from Section 12 and updates the documents that it makes wrong.
+
+| Step | Content | After step |
+| --- | --- | --- |
+| 1 | `vave-seq`: the note number in `NoteStart` (Section 13.1) | - |
+| 2 | `vave-dsp`: `TICK_FRAMES` moves here, and the kernels use it | - |
+| 3 | `vave-mod`: 4 modulators and 4 voices, with the cases of the benchmark | 2 |
+| 4 | `vave-dsp`: the fade kernel, the kernel `envelope`, and the simulation of Section 12.1 | 2 |
+| 5 | `vave-dsp`: the kernel `limiter` | 2 |
+| 6 | `vave-dsp`: the filter for one channel, and gains with a pan | 2 |
+| 7 | `vave-mod`: `TrackModulation::load`, and the indices of a place in one pass | 3 |
+| 8 | `vave-engine`: `counts`, `recording`, `report`, the tables, and `voices` with tails | 1, 3, 4 |
+| 9 | Module `synthesizer`, with takeover and glide | 6, 7, 8 |
+| 10 | Module `kit` | 6, 7, 8 |
+| 11 | Module `breaks` | 6, 7, 8 |
+| 12 | Modules `insert` and `slot`, with the crossfade | 7, 8 |
+| 13 | Module `mixer`, with sends and limiter | 5, 8 |
+| 14 | Module `track`: the order of a tick, one instrument of each kind, the inserts, the channel, and the counters | 9 to 12. A first part needs only 9. |
+| 15 | Changes of modules and patches during playback, and the overload levels | 14, complete |
+| 16 | Module `engine`: the four tracks with the mixer, and the tests for any split | 13, 14. A first part needs 13 and the first part of 14. |
+| 17 | `vave-kernels`: the four kernels and their digests, and the engine as the full load of the benchmark | 15, 16 |
+
+These steps can run in parallel:
+
+- Steps 1 and 2.
+- Steps 3 to 6. Steps 4 to 6 add separate modules to `vave-dsp` and share only its `lib.rs`.
+- Steps 9 to 13, which each own their files. The enum `Instrument` comes with step 14, so that steps 9 to 11 do not edit it at the same time.
+- Steps 15 and 16.
+
+The longest chain is 2, 3, 7, one of 9 to 11, 14, 15, 17, with step 8 beside step 7.
+
+A short path leads to a first sound in the host tests with the synthesizer alone. It takes steps 1 to 9 and 13, and then the first parts of steps 14 and 16, each merged as a change of its own:
+
+| Step | First part | Left out until later |
+| --- | --- | --- |
+| 14 | The order of a tick, `Instrument` with `Empty` and `Synthesizer`, the channel, and the counters | The variants `Kit` and `Breaks` (after steps 10 and 11), and the insert slots (after step 12). A track passes its sound from the instrument straight to the channel. |
+| 16 | `Engine` with four tracks and the whole mixer, and the tests for any split with synthesizer tracks | The same tests with kit, breaks, and inserts, and the use of `check_instruments` |
+
+In this path, the instrument is set before playback, because its change belongs to step 15.
+
+## 16. Open Questions
+
+Work does not wait for these questions, because each default applies until its question is answered.
+
+Questions for the owner, which need listening or taste:
+
+| Number | Question | Default |
+| --- | --- | --- |
+| 1 | Does the fade of a replaced voice sound free of clicks (PROP-18)? Does the shortest release? Does a dropped fifth hit disturb? | Half a cosine over 256 frames and a release of at least 30 ms, or the values that Section 12.1 selects. The note is dropped. |
+| 2 | Do the names, ranges, lists, and defaults of Sections 7 and 8.2 suit the owner? Ranges and lists are fixed after the first release. | The tables as they are |
+| 3 | Does a fast glide have audible stairs? | One pitch per tick |
+| 4 | Which ceiling and which volume does the first audible build have? | A ceiling of -1 dBFS, and `Master level` at -20 dB |
+
+Questions for a measurement or a later design:
+
+| Number | Question | Default |
+| --- | --- | --- |
+| 5 | What do tails, a whole new patch, and an insert crossfade cost in the slowest block? Section 5.4 of `docs/design/benchmark.md` has a case for the first tick after a change to modules, slots, or connections, which covers the preparation of the targets. No case covers copying a whole patch, creating the kernels of new modules, or an insert crossfade, and the full load assumes tails of one tick. | The design as it is, with the pressure of Section 10.1 |
+| 6 | Does the decoder read flash directly, or from a RAM buffer that is filled ahead (question 4 in Section 5.2 of `docs/design/benchmark.md`)? A buffer changes `Recording` and its caller, and no other part. | Directly |
+| 7 | How do recordings get onto the unit (question 5 in Section 10 of `docs/design/architecture.md`)? | The tests make their own recordings |
+
+## 17. Security Considerations
+
+The attacker supplies a crafted project or crafted samples. Neither may cause a panic, unbounded work, or an output above the ceiling. The update path and the hardware are out of scope.
+
+- `vave-project` and the constructors of `vave-mod` and `vave-seq` check a project. `Recording::new` checks samples, and the decoder checks them again as it reads.
+- The limits of Sections 5, 9, and 11 bound every loop. The engine reads every index with `get` or an iterator.
+- The crate has no unsafe code and no build script, and depends only on `vave-dsp`, `vave-mod`, and `vave-seq`.
+
+A valid project can still be as loud as the ceiling allows. The volume control of the unit covers this residual risk.
+
+## 18. Operational Considerations
+
+The crate has no Cargo features and supports the host and the device. Section 10 lists the failure modes with their recovery. The firmware shows the counters of `TrackReport`, because a dropped note is otherwise hard to tell from a wrong pattern.

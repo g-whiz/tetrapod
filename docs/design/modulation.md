@@ -315,7 +315,7 @@ Note effects run on CPU0, which knows their base values and lanes. CPU1 therefor
 ## 11. Open Questions
 
 1. Is a ramp of 32 frames free of clicks for a level (listening test), and how many active lanes does a clip need (design of `vave-seq`)?
-2. Does the per-note level suit every engine as a term of the sum, or does an engine apply it as a gain factor and leave it unmarked (design of `vave-engine`)?
+2. Does the per-note level suit every engine as a term of the sum, or does an engine apply it as a gain factor and leave it unmarked? Section 4.5 of `docs/design/engine.md` proposes that every instrument applies it as a gain factor and leaves it unmarked.
 3. Do the ranges, lists, and defaults of the modulators in Section 5 suit the owner? They are fixed after the first release. (Owner)
 
 ## 12. Security Considerations
