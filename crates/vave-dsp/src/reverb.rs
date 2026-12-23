@@ -1,8 +1,10 @@
 //! A reverb, which imitates the echoes of a room, and its parameter.
 
+use core::{array, cell::Cell};
+
 use crate::{
     SAMPLE_RATE, exp2,
-    half_rate::{HalfRate, pack, settled, unpack},
+    half_rate::{Doubler, Halver, pack, pairs, settled, unpack},
     parameter::parameter,
     ramp::Ramps,
     sine,
@@ -92,6 +94,36 @@ const fn tap(span: Span, place: usize, sign: f32) -> (Span, usize, f32) {
     (span, shortened(place), sign)
 }
 
+/// The number of samples of the line that one pass computes, piece by piece.
+///
+/// No pass reads what it writes, because every piece and every place of [`TAPS`]
+/// lies further back.
+const PASS: usize = 64;
+
+const _: () = {
+    let mut place = 0;
+    while place < SPANS.len() {
+        assert!(
+            SPANS[place].length > PASS + EXCURSION,
+            "a piece is too short"
+        );
+        place += 1;
+    }
+    let mut channel = 0;
+    while channel < 2 {
+        let mut place = 0;
+        while place < 7 {
+            let (span, delay, _) = TAPS[channel][place];
+            assert!(
+                delay >= PASS && delay + PASS <= span.length,
+                "a tap is too near to an end"
+            );
+            place += 1;
+        }
+        channel += 1;
+    }
+};
+
 const INPUT_DIFFUSION: [f32; 2] = [0.75, 0.625];
 const MOVING_DIFFUSION: f32 = -0.7;
 const TANK_DIFFUSION: f32 = 0.5;
@@ -110,6 +142,11 @@ const TAP_GAIN: f32 = 0.6;
 const MOVEMENT: u32 = 194_705;
 
 const QUARTER_TURN: u32 = 1 << 30;
+
+/// The number of samples between two places of the moving diffusers that come from
+/// [`sine`]. The places between them lie on a straight line, which is at most 0.0001
+/// samples away from the sine.
+const STRIDE: u32 = 32;
 
 /// The gains that make every path through the reverb lose the same level in the
 /// same time.
@@ -151,7 +188,9 @@ type Gains = [f32; 20];
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub struct Reverb {
-    half_rate: HalfRate<1>,
+    halver: Halver,
+    doublers: [Doubler; 2],
+    is_second: bool,
     decay: Decay,
     gains: Ramps<20, 256>,
     tank: Tank,
@@ -160,7 +199,6 @@ pub struct Reverb {
 #[derive(Clone, Copy, Debug)]
 struct Tank {
     damped: [f32; 2],
-    movement: u32,
     position: usize,
 }
 
@@ -173,12 +211,13 @@ impl Reverb {
     #[must_use]
     pub fn new(decay: Decay) -> Self {
         Self {
-            half_rate: HalfRate::new(),
+            halver: Halver::new(),
+            doublers: [Doubler::new(); 2],
+            is_second: false,
             decay,
             gains: Ramps::new(gains(decay)),
             tank: Tank {
                 damped: [0.0; 2],
-                movement: 0,
                 position: 0,
             },
         }
@@ -210,77 +249,288 @@ impl Reverb {
             right.fill(0.0);
             return;
         };
-        let mut gains = self.gains.values();
-        for (left, right) in left.iter_mut().zip(right) {
-            [*left, *right] = self.half_rate.advance([*left + *right], |[sum]| {
-                self.gains.advance(&mut gains);
-                self.tank.exchange(sum, &gains, line)
+        let cells = Cell::from_mut(line).as_array_of_cells();
+        for (left, right) in left.chunks_mut(2 * PASS).zip(right.chunks_mut(2 * PASS)) {
+            let count = pairs(self.is_second, left.len());
+            for (left, right) in left.iter_mut().zip(&*right) {
+                *left += right;
+            }
+            let mut samples = [[0.0; PASS]; 2];
+            self.halver
+                .process(self.is_second, 0.25, left, &mut samples[0]);
+            self.exchange(count, &mut samples, cells);
+            for ((doubler, samples), output) in self
+                .doublers
+                .iter_mut()
+                .zip(&samples)
+                .zip([&mut *left, right])
+            {
+                doubler.process(self.is_second, samples, output);
+            }
+            self.is_second ^= left.len() % 2 == 1;
+        }
+    }
+
+    /// Feeds the first `count` samples of the first channel to the tank and
+    /// replaces them with the echoes of both channels.
+    fn exchange(
+        &mut self,
+        count: usize,
+        [left, right]: &mut [[f32; PASS]; 2],
+        line: &[Cell<i16>; Reverb::LINE_SAMPLES],
+    ) {
+        let (Some(left), Some(right)) = (left.get_mut(..count), right.get_mut(..count)) else {
+            return;
+        };
+        let start = self.gains.values();
+        self.gains.skip(count);
+        let end = self.gains.values();
+        if start.map(f32::to_bits) == end.map(f32::to_bits) {
+            self.tank.exchange(left, right, &end.map(Rest), line);
+        } else {
+            let part = 1.0 / as_f32(count.max(1));
+            let gains = array::from_fn(|place| Glide {
+                value: start[place],
+                step: (end[place] - start[place]) * part,
             });
+            self.tank.exchange(left, right, &gains, line);
         }
     }
 }
 
+/// A gain with a value for each sample of a pass.
+trait Gain: Copy {
+    fn next(&mut self) -> f32;
+}
+
+/// A gain that does not move.
+#[derive(Clone, Copy)]
+struct Rest(f32);
+
+impl Gain for Rest {
+    #[inline]
+    fn next(&mut self) -> f32 {
+        self.0
+    }
+}
+
+/// A gain that moves by the same step in each sample.
+#[derive(Clone, Copy)]
+struct Glide {
+    value: f32,
+    step: f32,
+}
+
+impl Gain for Glide {
+    #[inline]
+    fn next(&mut self) -> f32 {
+        self.value += self.step;
+        self.value
+    }
+}
+
 impl Tank {
-    /// Feeds one sample to the tank, given as twice the sum of both channels, and
-    /// returns the echoes of each channel.
-    fn exchange(
+    /// Feeds `input` to the tank, which is the mean of both channels, and
+    /// replaces it and `other` with the echoes of the left and the right channel.
+    ///
+    /// Each step runs over all samples before the next one starts, so its loop is
+    /// short and keeps its numbers in registers.
+    fn exchange<G: Gain>(
         &mut self,
-        sum: f32,
-        gains: &Gains,
-        line: &mut [i16; Reverb::LINE_SAMPLES],
-    ) -> [f32; 2] {
+        input: &mut [f32],
+        other: &mut [f32],
+        gains: &[G; 20],
+        line: &[Cell<i16>; Reverb::LINE_SAMPLES],
+    ) {
         let [
             first_input,
             second_input,
-            moving_gain,
-            first_gain,
-            diffuser_gain,
-            second_gain,
+            moving,
+            first,
+            diffuser,
+            second,
             taps @ ..,
-        ] = gains;
-        self.position = self.position.wrapping_sub(1);
-        self.movement = self.movement.wrapping_add(MOVEMENT);
-        let mut line = Line {
+        ] = *gains;
+        let halves = [moving, first, diffuser];
+        let line = Line {
             samples: line,
-            position: self.position,
+            position: self.position.wrapping_sub(1),
         };
-
-        let mut sample = 0.25 * settled(sum);
+        line.read(RIGHT[SECOND], RIGHT[SECOND].length, other, Taken(second));
         for (place, span) in INPUT.into_iter().enumerate() {
             let pair = place / 2;
-            let delayed = [first_input, second_input][pair] * line.end(span);
-            sample = line.diffuse(span, INPUT_DIFFUSION[pair], delayed, sample);
+            line.pass(
+                span,
+                input,
+                Lattice {
+                    gain: [first_input, second_input][pair],
+                    coefficient: INPUT_DIFFUSION[pair],
+                },
+            );
         }
+        for (crossed, sample) in other.iter_mut().zip(&*input) {
+            *crossed += sample;
+        }
+        self.cross(0, halves, &line, other);
+        line.read(LEFT[SECOND], LEFT[SECOND].length, input, Added(second));
+        self.cross(1, halves, &line, input);
+        self.position = self.position.wrapping_sub(input.len());
 
-        let crossed = [RIGHT, LEFT].map(|half| second_gain * line.end(half[SECOND]));
-        for (half, [moving, first, diffuser, second]) in [LEFT, RIGHT].into_iter().enumerate() {
-            let phase = if half == 0 {
-                self.movement
-            } else {
-                self.movement.wrapping_add(QUARTER_TURN)
-            };
-            let delayed = moving_gain * line.near_end(moving, sine(phase));
-            let sum = sample + crossed[half];
-            let sum = line.diffuse(moving, MOVING_DIFFUSION, delayed, sum);
-            let delayed = first_gain * line.end(first);
-            line.write(first, sum);
-            let damped = delayed + DAMPING * (self.damped[half] - delayed);
-            self.damped[half] = settled(damped);
-            let delayed = diffuser_gain * line.end(diffuser);
-            let sum = line.diffuse(diffuser, TANK_DIFFUSION, delayed, damped);
-            line.write(second, sum);
+        let (channels, _) = taps.as_chunks();
+        for ((echoes, places), gains) in [input, other].into_iter().zip(&TAPS).zip(channels) {
+            line.tap(places, gains, echoes);
         }
+    }
 
-        let mut echoes = [0.0; 2];
-        let channels = TAPS.iter().zip(taps.as_chunks::<7>().0);
-        for (echo, (places, gains)) in echoes.iter_mut().zip(channels) {
-            *echo = places
-                .iter()
-                .zip(gains)
-                .map(|((span, place, _), gain)| gain * line.read(*span, *place))
-                .sum();
+    /// Sends `samples` through the left or the right half of the tank.
+    fn cross<G: Gain>(
+        &mut self,
+        half: usize,
+        [moving_gain, first_gain, diffuser_gain]: [G; 3],
+        line: &Line<'_>,
+        samples: &mut [f32],
+    ) {
+        let ([moving, first, diffuser, second], phase) = [(LEFT, 0), (RIGHT, QUARTER_TURN)][half];
+        let place = Movement::new(moving.length, phase, 0_usize.wrapping_sub(self.position));
+        line.move_through(moving, place, moving_gain, samples);
+        let damper = line.pass(
+            first,
+            samples,
+            Damper {
+                gain: first_gain,
+                damped: self.damped[half],
+            },
+        );
+        self.damped[half] = damper.damped;
+        line.pass(
+            diffuser,
+            samples,
+            Lattice {
+                gain: diffuser_gain,
+                coefficient: TANK_DIFFUSION,
+            },
+        );
+        line.write(second, samples);
+    }
+}
+
+/// The delay up to the moving end of a diffuser, sample by sample.
+struct Movement {
+    length: usize,
+    /// The phase of the next place that comes from [`sine`].
+    phase: u32,
+    /// The delay with [`DIGITS`](Self::DIGITS) bits after the point.
+    delay: u32,
+    step: u32,
+    /// The number of samples up to the next place that comes from [`sine`].
+    left: u32,
+}
+
+impl Movement {
+    const DIGITS: u32 = 21;
+
+    /// Creates the movement of a diffuser of `length` samples after a number of
+    /// `samples`, which was at `phase` at the start.
+    ///
+    /// The places that come from [`sine`] depend only on the number of samples, so
+    /// they do not depend on the passes.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a phase wraps around, as the number of samples does"
+    )]
+    fn new(length: usize, phase: u32, samples: usize) -> Self {
+        let age = samples as u32 % STRIDE;
+        let turned = (samples as u32 - age + 1).wrapping_mul(MOVEMENT);
+        let mut movement = Self {
+            length,
+            phase: phase.wrapping_add(turned),
+            delay: 0,
+            step: 0,
+            left: 0,
+        };
+        movement.turn();
+        movement.delay = movement.delay.wrapping_add(movement.step.wrapping_mul(age));
+        movement.left -= age;
+        movement
+    }
+
+    /// Takes the next two places from [`sine`].
+    fn turn(&mut self) {
+        self.delay = self.place();
+        self.phase = self.phase.wrapping_add(MOVEMENT * STRIDE);
+        let distance = self.place().wrapping_sub(self.delay);
+        self.step = (distance.cast_signed() / STRIDE.cast_signed()).cast_unsigned();
+        self.left = STRIDE;
+    }
+
+    /// Returns the delay for the current phase, as a multiple of [`STRIDE`].
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "each diffuser is far longer than its movement and shorter than 1024 samples"
+    )]
+    fn place(&self) -> u32 {
+        const ONE: f32 = as_f32(1 << (Movement::DIGITS - STRIDE.trailing_zeros()));
+        let delay = as_f32(self.length) + as_f32(EXCURSION) * sine(self.phase);
+        (delay * ONE) as u32 * STRIDE
+    }
+
+    /// Returns the delay of the next sample in whole samples, and the rest of it.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "the bits after the point fit into an f32 without loss"
+    )]
+    #[inline]
+    fn next(&mut self) -> (usize, f32) {
+        const ONE: u32 = 1 << Movement::DIGITS;
+        if self.left == 0 {
+            self.turn();
         }
-        echoes
+        let delay = self.delay;
+        self.delay = delay.wrapping_add(self.step);
+        self.left -= 1;
+        (
+            (delay >> Self::DIGITS) as usize,
+            (delay % ONE) as f32 * (1.0 / ONE as f32),
+        )
+    }
+}
+
+/// What a piece of the line does to a signal.
+trait Step {
+    /// Takes the next sample and the one at the end of the piece. Returns the sample
+    /// for the next step and the one to write into the piece.
+    fn advance(&mut self, sample: f32, delayed: f32) -> (f32, f32);
+}
+
+/// An all-pass lattice.
+struct Lattice<G> {
+    gain: G,
+    coefficient: f32,
+}
+
+impl<G: Gain> Step for Lattice<G> {
+    #[inline]
+    fn advance(&mut self, sample: f32, delayed: f32) -> (f32, f32) {
+        let delayed = self.gain.next() * delayed;
+        let sum = sample - self.coefficient * delayed;
+        (delayed + self.coefficient * sum, sum)
+    }
+}
+
+/// A delay with a low-pass filter behind it.
+struct Damper<G> {
+    gain: G,
+    damped: f32,
+}
+
+impl<G: Gain> Step for Damper<G> {
+    #[inline]
+    fn advance(&mut self, sample: f32, delayed: f32) -> (f32, f32) {
+        let delayed = self.gain.next() * delayed;
+        let damped = delayed + DAMPING * (self.damped - delayed);
+        self.damped = settled(damped);
+        (damped, sample)
     }
 }
 
@@ -308,51 +558,241 @@ fn gains(decay: Decay) -> Gains {
     gains
 }
 
-/// The line at one moment. All pieces move through the memory together, so a
+/// What becomes of a sample when another one is read from the line.
+trait Blend {
+    fn blend(&mut self, sample: f32, delayed: f32) -> f32;
+}
+
+/// Replaces the sample with the other one times a gain.
+struct Taken<G>(G);
+
+impl<G: Gain> Blend for Taken<G> {
+    #[inline]
+    fn blend(&mut self, _: f32, delayed: f32) -> f32 {
+        self.0.next() * delayed
+    }
+}
+
+/// Adds the other sample times a gain.
+struct Added<G>(G);
+
+impl<G: Gain> Blend for Added<G> {
+    #[inline]
+    fn blend(&mut self, sample: f32, delayed: f32) -> f32 {
+        sample + self.0.next() * delayed
+    }
+}
+
+/// The line during one pass. All pieces move through the memory together, so a
 /// sample stays where it was written while the start of its piece moves on.
 struct Line<'a> {
-    samples: &'a mut [i16; Reverb::LINE_SAMPLES],
+    samples: &'a [Cell<i16>; Reverb::LINE_SAMPLES],
+    /// The place of the first sample of the pass in a piece that starts at 0. The
+    /// samples after it lie before it.
     position: usize,
 }
 
-impl Line<'_> {
-    /// Returns the sample that was written to `span` `delay` samples ago.
-    fn read(&self, span: Span, delay: usize) -> f32 {
+/// A place in the line that moves back by one with each sample.
+struct Cursor<'a> {
+    samples: &'a [Cell<i16>; Reverb::LINE_SAMPLES],
+    place: usize,
+}
+
+impl<'a> Cursor<'a> {
+    /// Returns how many samples follow before the end of the memory.
+    const fn left(&self) -> usize {
+        self.place + 1
+    }
+
+    /// Returns the next `count` samples, the last one first.
+    fn take(&mut self, count: usize) -> &'a [Cell<i16>] {
+        let end = self.left();
+        let start = end.saturating_sub(count);
+        self.place = start.wrapping_sub(1) % Reverb::LINE_SAMPLES;
+        self.samples.get(start..end).unwrap_or_default()
+    }
+}
+
+impl<'a> Line<'a> {
+    /// Returns the place that was written to `span` `delay` samples before the
+    /// first sample of the pass.
+    fn cursor(&self, span: Span, delay: usize) -> Cursor<'a> {
+        Cursor {
+            samples: self.samples,
+            place: self.position.wrapping_add(span.start + delay) % Reverb::LINE_SAMPLES,
+        }
+    }
+
+    /// Returns what was written to `span` `delay` samples before the sample that
+    /// comes `age` samples after the first one of the pass.
+    fn sample(&self, span: Span, delay: usize, age: usize) -> &Cell<i16> {
         let place = self.position.wrapping_add(span.start + delay);
-        unpack(self.samples[place % Reverb::LINE_SAMPLES])
+        &self.samples[place.wrapping_sub(age) % Reverb::LINE_SAMPLES]
     }
 
-    fn end(&self, span: Span) -> f32 {
-        self.read(span, span.length)
+    /// Passes `samples` through an all-pass lattice on `span`, whose end moves.
+    fn move_through<G: Gain>(
+        &self,
+        span: Span,
+        mut movement: Movement,
+        mut gain: G,
+        samples: &mut [f32],
+    ) {
+        let mut last = usize::MAX;
+        let mut newer = 0.0;
+        for (age, sample) in samples.iter_mut().enumerate() {
+            let (delay, part) = movement.next();
+            let older = if delay == last {
+                newer
+            } else {
+                unpack(self.sample(span, delay + 1, age).get())
+            };
+            newer = unpack(self.sample(span, delay, age).get());
+            last = delay;
+            let delayed = gain.next() * (newer + part * (older - newer));
+            let sum = *sample - MOVING_DIFFUSION * delayed;
+            self.sample(span, 0, age).set(pack(sum));
+            *sample = delayed + MOVING_DIFFUSION * sum;
+        }
     }
 
-    /// Returns the signal up to [`EXCURSION`] samples before or after the end of
-    /// `span`, for a `movement` from -1 to 1.
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "each piece is far longer than its movement, so the delay is positive"
-    )]
-    fn near_end(&self, span: Span, movement: f32) -> f32 {
-        let delay = as_f32(span.length) + as_f32(EXCURSION) * movement;
-        let whole = delay as usize;
-        let newer = self.read(span, whole);
-        newer + (delay - as_f32(whole)) * (self.read(span, whole + 1) - newer)
+    /// Blends each of `samples` with the one that was written to `span` `delay`
+    /// samples before.
+    #[inline]
+    fn read(&self, span: Span, delay: usize, mut samples: &mut [f32], mut blend: impl Blend) {
+        let mut cursor = self.cursor(span, delay);
+        while let Some((run, rest)) = split_off(samples, cursor.left()) {
+            samples = rest;
+            let (first, packed) = cursor.take(run.len()).as_rchunks::<4>();
+            let (groups, last) = run.as_chunks_mut::<4>();
+            for (group, packed) in groups.iter_mut().zip(packed.iter().rev()) {
+                group[0] = blend.blend(group[0], unpack(packed[3].get()));
+                group[1] = blend.blend(group[1], unpack(packed[2].get()));
+                group[2] = blend.blend(group[2], unpack(packed[1].get()));
+                group[3] = blend.blend(group[3], unpack(packed[0].get()));
+            }
+            for (sample, packed) in last.iter_mut().zip(first.iter().rev()) {
+                *sample = blend.blend(*sample, unpack(packed.get()));
+            }
+        }
     }
 
-    /// Writes the next sample of `span`.
-    fn write(&mut self, span: Span, sample: f32) {
-        let place = self.position.wrapping_add(span.start);
-        self.samples[place % Reverb::LINE_SAMPLES] = pack(sample);
+    /// Writes `samples` to `span`.
+    fn write(&self, span: Span, mut samples: &mut [f32]) {
+        let mut cursor = self.cursor(span, 0);
+        while let Some((run, rest)) = split_off(samples, cursor.left()) {
+            samples = rest;
+            let (first, packed) = cursor.take(run.len()).as_rchunks::<4>();
+            let (groups, last) = run.as_chunks::<4>();
+            for (group, packed) in groups.iter().zip(packed.iter().rev()) {
+                packed[3].set(pack(group[0]));
+                packed[2].set(pack(group[1]));
+                packed[1].set(pack(group[2]));
+                packed[0].set(pack(group[3]));
+            }
+            for (sample, packed) in last.iter().zip(first.iter().rev()) {
+                packed.set(pack(*sample));
+            }
+        }
     }
 
-    /// Passes `sample` through an all-pass lattice, whose delay `span` now gives
-    /// `delayed`.
-    fn diffuse(&mut self, span: Span, coefficient: f32, delayed: f32, sample: f32) -> f32 {
-        let sum = sample - coefficient * delayed;
-        self.write(span, sum);
-        delayed + coefficient * sum
+    /// Runs `step` for each of `samples` on `span` and returns it.
+    #[inline]
+    fn pass<S: Step>(&self, span: Span, mut samples: &mut [f32], mut step: S) -> S {
+        let mut reads = self.cursor(span, span.length);
+        let mut writes = self.cursor(span, 0);
+        while let Some((run, rest)) = split_off(samples, reads.left().min(writes.left())) {
+            samples = rest;
+            let (first_reads, reads) = reads.take(run.len()).as_rchunks::<4>();
+            let (first_writes, writes) = writes.take(run.len()).as_rchunks::<4>();
+            let (groups, last) = run.as_chunks_mut::<4>();
+            for ((group, reads), writes) in groups
+                .iter_mut()
+                .zip(reads.iter().rev())
+                .zip(writes.iter().rev())
+            {
+                advance(&mut step, &mut group[0], &reads[3], &writes[3]);
+                advance(&mut step, &mut group[1], &reads[2], &writes[2]);
+                advance(&mut step, &mut group[2], &reads[1], &writes[1]);
+                advance(&mut step, &mut group[3], &reads[0], &writes[0]);
+            }
+            for ((sample, read), write) in last
+                .iter_mut()
+                .zip(first_reads.iter().rev())
+                .zip(first_writes.iter().rev())
+            {
+                advance(&mut step, sample, read, write);
+            }
+        }
+        step
     }
+
+    /// Writes the sum of all `places` with their `gains` over `echoes`.
+    fn tap<G: Gain>(&self, places: &[(Span, usize, f32); 7], gains: &[G; 7], echoes: &mut [f32]) {
+        let ([(span, place, _), places @ ..], [first_gain, gains @ ..]) = (places, gains);
+        self.read(*span, *place, echoes, Taken(*first_gain));
+        let (places, _) = places.as_chunks::<3>();
+        let (gains, _) = gains.as_chunks::<3>();
+        for (places, gains) in places.iter().zip(gains) {
+            self.add(places, *gains, echoes);
+        }
+    }
+
+    /// Adds three `places` with their gains to `echoes`.
+    fn add<G: Gain>(
+        &self,
+        places: &[(Span, usize, f32); 3],
+        mut gains: [G; 3],
+        mut echoes: &mut [f32],
+    ) {
+        let [mut a, mut b, mut c] = places.map(|(span, place, _)| self.cursor(span, place));
+        while let Some((run, rest)) = split_off(echoes, a.left().min(b.left()).min(c.left())) {
+            echoes = rest;
+            let count = run.len();
+            let (groups, last) = run.as_chunks_mut::<4>();
+            let (first_a, a) = a.take(count).as_rchunks::<4>();
+            let (first_b, b) = b.take(count).as_rchunks::<4>();
+            let (first_c, c) = c.take(count).as_rchunks::<4>();
+            let packed = a.iter().rev().zip(b.iter().rev()).zip(c.iter().rev());
+            for (echoes, ((a, b), c)) in groups.iter_mut().zip(packed) {
+                add(&mut echoes[0], &mut gains, [&a[3], &b[3], &c[3]]);
+                add(&mut echoes[1], &mut gains, [&a[2], &b[2], &c[2]]);
+                add(&mut echoes[2], &mut gains, [&a[1], &b[1], &c[1]]);
+                add(&mut echoes[3], &mut gains, [&a[0], &b[0], &c[0]]);
+            }
+            let packed = first_a
+                .iter()
+                .rev()
+                .zip(first_b.iter().rev())
+                .zip(first_c.iter().rev());
+            for (echo, ((a, b), c)) in last.iter_mut().zip(packed) {
+                add(echo, &mut gains, [a, b, c]);
+            }
+        }
+    }
+}
+
+#[inline]
+fn add<G: Gain>(echo: &mut f32, gains: &mut [G; 3], packed: [&Cell<i16>; 3]) {
+    let sum = *echo + gains[0].next() * unpack(packed[0].get());
+    let sum = sum + gains[1].next() * unpack(packed[1].get());
+    *echo = sum + gains[2].next() * unpack(packed[2].get());
+}
+
+/// Splits up to `count` samples off `samples` and returns them and the rest, or
+/// `None` when `samples` is empty.
+#[inline]
+fn split_off(samples: &mut [f32], count: usize) -> Option<(&mut [f32], &mut [f32])> {
+    samples
+        .split_at_mut_checked(count.min(samples.len()))
+        .filter(|(run, _)| !run.is_empty())
+}
+
+#[inline]
+fn advance(step: &mut impl Step, sample: &mut f32, read: &Cell<i16>, write: &Cell<i16>) {
+    let (next, written) = step.advance(*sample, unpack(read.get()));
+    write.set(pack(written));
+    *sample = next;
 }
 
 #[expect(
