@@ -60,7 +60,7 @@ From M4 on, the unit is connected to the recovery computer, which is the Raspber
 
 `docs/design/benchmark.md` proposes how each question is measured, and which result leads to which decision. The first bootstrap session does not wait for the benchmark, which needs a second one (proposal).
 
-If the answers show that the plan does not fit, sound design depth comes first (OD-5). The first step is then a control tick of 64 frames, which removes no feature, and the next one is fewer voices. Section 5.3 of `docs/design/benchmark.md` gives the whole order.
+If the answers show that the plan does not fit, sound design depth comes first (OD-5). The first step is then a control tick of 64 frames (OD-51), which removes no feature, the second is one drum track instead of two (OD-52), and the third is fewer voices. Section 5.3 of `docs/design/benchmark.md` gives the whole order.
 
 ## 5. First Playable Version
 

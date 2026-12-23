@@ -42,7 +42,7 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 
 ## 3. Owner Decisions
 
-The owner made these decisions on 2026-12-22, except OD-36 to OD-48 and the present forms of OD-4 and OD-32, which date from 2026-12-23.
+The owner made these decisions on 2026-12-22, except OD-36 to OD-52 and the present forms of OD-4 and OD-32, which date from 2026-12-23.
 
 | Decision | Subject | Content |
 | --- | --- | --- |
@@ -94,8 +94,12 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-48 and the pres
 | OD-46 | First playable version | It includes glide, besides one looping clip per track with values per step. Swing, live recording, and the external clock come right after it. |
 | OD-47 | Glide curves | Two to start with: an even slide, and one that starts fast and settles slowly. An adjustable curve comes later. |
 | OD-48 | Screens and controls | Planned with the owner after the first flash of this project's firmware |
+| OD-49 | Break tracks | At most one track of a project uses the break sampler |
+| OD-50 | Sounding drum hits | At most 4 hits of a drum kit sound at the same time. The owner said "less than 8 at a time (e.g. 4)", and 4 is the value chosen from that example. The kit keeps its 8 configurable hits (OD-12). |
+| OD-51 | Longer control tick | "Option 1 sounds good if we need it." A control tick may last 64 frames instead of 32 if the load does not fit otherwise. It stays at 32 until a measurement on the unit shows that the load does not fit. |
+| OD-52 | Drum tracks | At most 2 tracks of a project use the drum kit. The owner said "you may also limit to 1 or 2 drum tracks", and 2 is the value chosen. 1 is also accepted if the load does not fit otherwise. |
 
-`docs/design/sequencer.md` proposes the details of OD-40 and OD-41 in its Section 4, and those of OD-45 in its Section 8.
+`docs/design/sequencer.md` proposes the details of OD-40 and OD-41 in its Section 4, and those of OD-45 in its Section 8. PROP-18 proposes what happens to a fifth hit (OD-50).
 
 The methods for the goals OD-23 and OD-24 are proposals: PROP-4 for the cores, and PROP-11 for the FFT acceleration. The design for OD-25 to OD-33 is also a proposal, in PROP-12 to PROP-16 and Sections 6.5 to 6.7, and so is the design for OD-35, in PROP-17.
 
@@ -114,7 +118,7 @@ Project Status of `AGENTS.md` says which crates exist. The names of crates that 
 | `vave-recovery` | Portable | The decisions of the recovery core, as state machines |
 | `vave-recovery-core` | Hardware | The recovery core, a program linked on its own and embedded in the firmware image |
 | `vave-firmware` | Hardware | The binary: start-up, scheduling, screen, controls, and USB. Its package also holds the test binary `vave-dsp-check`, which runs the test kernels as target code. |
-| `vave-kernels` | Portable | Test kernels that the host and the target both run, the log contract between the images and the runner, and the records of the benchmark |
+| `vave-kernels` | Portable | Test kernels that the host and the target both run, the log contract between the images and the runner, and the portable parts of the benchmark: the full load, the cases, the statistics, and the records |
 | `vave-unit` | Host tool, for Linux | The program on the Raspberry Pi 2 that sends messages to the unit and decodes its answers and the records in RAM |
 | `tools/vave-emulator-runner` | Host tool, in its own workspace | Boots images in the emulator and checks their audio, their log, the recovery functions, the clock switch, and the status message |
 
@@ -129,7 +133,7 @@ Portable crates use `no_std` and allocate nothing. They take buffers and tables 
 | Proposal | Subject | Content | Settled by |
 | --- | --- | --- | --- |
 | PROP-1 | Block | 128 frames, as in most FM-1 firmware | Benchmark |
-| PROP-2 | Control tick | 32 frames, which is 0.73 ms, with ramps between ticks | Benchmark and listening |
+| PROP-2 | Control tick | 32 frames, which is 0.73 ms, with ramps between ticks. OD-51 allows 64 if the load does not fit. | Benchmark and listening |
 | PROP-3 | Clock | 320 MHz at first, set by the firmware at start-up because the V15 bootloader hands over 360 MHz, and M-Bootloader 3.1 does too according to its source code (`docs/design/clock-and-status.md`) | Stability test of this unit |
 | PROP-4 | Cores | CPU0 runs interrupts, USB, screen, controls, sequencing, and note effects. CPU1 renders. CPU0 takes over part of the rendering if CPU1 is too full. | Benchmark |
 | PROP-5 | Budget | The slowest block of the heaviest supported project uses at most 80% of a block, which is 2,320 us, on each core | Owner |
@@ -145,6 +149,9 @@ Portable crates use `no_std` and allocate nothing. They take buffers and tables 
 | PROP-15 | Precedence of key and mode | The setting of a scene replaces that of the project, and a track override wins over both | Owner |
 | PROP-16 | Change of key, mode, or tuning during a note | A sounding note keeps its pitch, and the next note uses the new setting | Owner |
 | PROP-17 | Battery information | A SysEx request that the main loop answers, outside the recovery core. The answer holds the battery count and the raw supply flags of the chip. No charging signal is confirmed (Section 8 of `docs/research/hardware.md`), so it does not say whether the unit charges. Section 4 of `docs/design/clock-and-status.md` specifies the message. | Owner, and a test of the charging signal on the unit |
+| PROP-18 | Fifth drum hit | It takes the place of a sounding hit: the same hit of the kit if it sounds, then the quietest, then the oldest. The replaced hit fades out over one control tick, which is 0.73 ms, so that it does not click. | Owner, and listening |
+
+The fade of PROP-18 makes both hits overlap for one control tick, so a kit needs memory for 8 hits: 4 that sound and 4 that fade. All 4 hits can be replaced in the same tick. Section 5.5 of `docs/design/benchmark.md` estimates the cost.
 
 The battery check in Section 8.1 of `docs/design/device-access.md` uses the answer of PROP-17. The request is in the message list in Section 6.2 of that document, as a proposal. Stock firmware does not answer it.
 

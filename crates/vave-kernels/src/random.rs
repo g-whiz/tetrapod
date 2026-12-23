@@ -2,6 +2,7 @@ use core::hint::black_box;
 
 use vave_mod::Norm;
 
+#[derive(Debug)]
 pub(crate) struct Random(u32);
 
 impl Random {

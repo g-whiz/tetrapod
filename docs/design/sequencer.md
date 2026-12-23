@@ -12,7 +12,7 @@ The sequencer turns clips, keys, and MIDI notes into events with an exact frame.
 
 ## 1. Introduction
 
-The owner decided on values per step (OD-15), three values per note (OD-16), scenes (OD-17), the note effects and tunings (OD-25, OD-26, OD-29 to OD-33), recording before the note effects (OD-28), at most 4 tracks (OD-4), looping clips (OD-36), 4 clips per track to start with (OD-37), empty places in scenes (OD-38), the start of the maqam tunings (OD-39), one random seed per project (OD-40), the phantom step (OD-41), step values that replace the value of the knob (OD-42), the tuning as a note effect of each track (OD-45), the content of M6 (OD-46), and the glide curves (OD-47). Everything else here is a proposal. Section 3 of `docs/design/architecture.md` holds the decisions, and its Section 5 the proposals cited as PROP. The layout of the screen and the controls is out of scope.
+The owner decided on values per step (OD-15), three values per note (OD-16), scenes (OD-17), the note effects and tunings (OD-25, OD-26, OD-29 to OD-33), recording before the note effects (OD-28), at most 4 tracks (OD-4), looping clips (OD-36), 4 clips per track to start with (OD-37), empty places in scenes (OD-38), the start of the maqam tunings (OD-39), one random seed per project (OD-40), the phantom step (OD-41), step values that replace the value of the knob (OD-42), the tuning as a note effect of each track (OD-45), the content of M6 (OD-46), the glide curves (OD-47), at most one break track (OD-49), at most 4 sounding drum hits (OD-50), and at most 2 drum tracks (OD-52). Everything else here is a proposal. Section 3 of `docs/design/architecture.md` holds the decisions, and its Section 5 the proposals cited as PROP. The layout of the screen and the controls is out of scope.
 
 ## 2. Terminology
 
@@ -97,7 +97,7 @@ With counts, a flag, and padding, a track takes 36 + 12 + 320 + 128 + 384 + 8 = 
 - When the tempo changes, the crate sends each active segment again with the same two keyframes, its phase at the end of the tick, and the new increment. The value does not jump, and `vave-mod` keeps a fixed increment per segment. An external clock can cause this in every block.
 - Identifiers have 16 bits and count per track. After wrapping, the crate skips those that still sound.
 
-A scene that changes the clips of all 4 tracks makes CPU1 prepare the lanes of all tracks in one tick. The targets and connections stay prepared, because they do not depend on the clip. Section 5.4 of `docs/design/benchmark.md` gives the counted instructions: at 1 cycle for each, modulation takes 29% of that block at 320 MHz with the 18 voices of the full load, or 39% with 8 voices on each track, and 24% without the change.
+A scene that changes the clips of all 4 tracks makes CPU1 prepare the lanes of all tracks in one tick. The targets and connections stay prepared, because they do not depend on the clip. Section 5.4 of `docs/design/benchmark.md` estimates the cost: with the 14 voices of the full load, the modulation takes 70 to 78% of that block at 320 MHz, or 56 to 63% without the change. These are 2 drum tracks with 4 voices each (OD-50, OD-52), the one break track with 2 (OD-49), and a synthesizer with 4. With 8 voices on each track, the modulation takes 106 to 118% of that block.
 
 The change stays in one tick, and the benchmark times this case (proposal). The deadline applies to the whole block, so spreading the work over its ticks saves nothing. Spreading it over blocks would let new notes start with the old automation.
 

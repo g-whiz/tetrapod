@@ -8,6 +8,7 @@ use fm1_soc::{
 
 use crate::{
     bus::{BoardBus, State},
+    cost::Meter,
     cpu1::{Cpu1, Program},
     machine::{ENTRY_OFFSET, FLASH_WINDOW},
 };
@@ -38,6 +39,7 @@ pub(crate) struct Board {
     cpu1: Option<Cpu1>,
     bus: BoardBus,
     ticked: bool,
+    steps_singly: bool,
     flash: Vec<u8>,
 }
 
@@ -61,6 +63,7 @@ impl Board {
             flash: soc.flash.mem.clone(),
             bus: BoardBus::new(soc),
             ticked: false,
+            steps_singly: false,
         }
     }
 
@@ -94,6 +97,7 @@ impl Board {
             cpu1,
             bus,
             ticked,
+            steps_singly,
             ..
         } = self;
         let mut left = instructions;
@@ -119,7 +123,7 @@ impl Board {
                     None => fault,
                 }
             };
-            let (mut ran, due) = if bus.clock.is_switching() {
+            let (mut ran, due) = if *steps_singly || bus.clock.is_switching() {
                 (0, false)
             } else {
                 let turn = if cpu1.is_some() {
@@ -159,6 +163,27 @@ impl Board {
             }
         }
         Ok(Stop::Budget)
+    }
+
+    /// Runs one instruction and adds its cost to `meter`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description as [`run`](Self::run) does, or for a reset.
+    pub(crate) fn step(&mut self, meter: &mut Meter) -> Result<(), String> {
+        let address = self.cpu.pc;
+        self.steps_singly = true;
+        let stop = self.run(1);
+        self.steps_singly = false;
+        match stop? {
+            Stop::Budget => meter.add(address, self.cpu.pc, || {
+                (0..3).fold(0, |window, place| {
+                    let half = self.bus.read16(address + 2 * place);
+                    window | u64::from(half) << (16 * place)
+                })
+            }),
+            Stop::CoreReset { .. } | Stop::ResetDue => Err("the image reset the chip".to_owned()),
+        }
     }
 
     /// Carries out the reset that is due. RAM keeps its contents, and the second

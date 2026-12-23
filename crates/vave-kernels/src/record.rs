@@ -230,6 +230,15 @@ impl Times {
         })
     }
 
+    /// Creates the times, which the caller has put in ascending order.
+    pub(crate) const fn in_order(smallest: u32, median: u32, largest: u32) -> Self {
+        Self {
+            smallest,
+            median,
+            largest,
+        }
+    }
+
     /// Returns the time of the fastest block.
     #[must_use]
     pub const fn smallest(self) -> u32 {

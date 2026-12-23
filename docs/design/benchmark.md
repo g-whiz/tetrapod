@@ -195,7 +195,9 @@ It is unknown whether CPU1 starts under M-Bootloader 3.1 at 320 MHz, whether eac
 
 The firmware plays blocks of 256 frames today, and the architecture proposes 128 (PROP-1). The benchmark measures 128 frames, and also 256 for comparison if that costs little.
 
-No cycle counter was found in fm1-rust. Both cores can read TIMER4, so a case times single blocks with it and subtracts an empty case. It reports the smallest, median, and largest time of 1,024 blocks. A timer tick is 0.7% of a kernel that takes 2,000 cycles (calculated). The service interrupt stays on, and a case of its own measures what it adds on CPU0.
+Both cores can read TIMER4, so a case times single blocks with it and subtracts an empty case. It first runs 64 blocks without timing them, and then reports the smallest, median, and largest time of 1,024 blocks. The median is the smallest time that half of the blocks did not exceed. A timer tick is 0.7% of a kernel that takes 2,000 cycles (calculated). The service interrupt stays on, and a case of its own measures what it adds on CPU0.
+
+TIMER4 is the base method. fm1-rust offers no cycle counter, but the core has one, with counters of stalls for fetches, reads, and writes (Section 8 of `docs/research/hardware.md`). They would show how much of a time is waiting for memory. They run only while bits 0 to 2 of `DBG_CON` are set, and nobody knows whether that is safe while the firmware runs, because the bits may arm fault exceptions. They are therefore proposed as an extra measurement, which needs a safety check of its own first.
 
 | Axis | Values |
 | --- | --- |
@@ -203,6 +205,21 @@ No cycle counter was found in fm1-rust. Both cores can read TIMER4, so a case ti
 | Input | Full scale, silence, and a decaying tail (RT-6) |
 | Cache | Warm: the block before ran the same code. Cold: 64 KiB each of filler code and filler data ran in between, because fm1-rust has no public function that empties the caches. A control case with half the filler must give the same time, or 64 KiB is not enough. |
 | Other core | Idle, full load (Section 5.1), or random reads of 64-byte lines from flash |
+
+The list of cases is `vave_kernels::cases`, which the image and the host tool share. The number of a case is its place in the list of the commit, and record 0 names the commit. Not every combination has a case:
+
+- The control case and the work of the other core run with noise only.
+- Kernels of the full load and of the modulation make their own input, so they count as full scale.
+- `load-cpu0` and `load-cpu1` are the shares of Section 5.1, and each has cases on its core only. The same holds for the shares `load-busy-cpu0` and `load-busy-cpu1` of the busy load.
+- `load` beside the full load means that both cores share it. Its result is that of one core.
+- The modulation, `load-busy`, and the kernels of single tracks have no case beside the full load, because they use the same memory.
+
+Two more groups of cases settle what Section 2.1 of `docs/research/hardware.md` leaves open:
+
+- One branch that repeats in a loop, with taken, alternating, and random patterns. Equal costs mean that the core predicts no branch.
+- Loads and stores to RAM on one core while the other core is idle, and while it does the same. The difference is what the cores cost each other.
+
+One branch or load is far shorter than a timer tick, so these cases need TIMER4 over many repetitions, or the counters.
 
 ### 4.4. Time Limits
 
@@ -235,9 +252,39 @@ In record 0, the number of cases, 32 bits of the commit, and the measured clock 
 
 ### 5.1. Full Load
 
-The full load renders 4 tracks: 2 break voices, 8 drum hits, and twice 4 synthesizer voices of 2 oscillators and a filter. It adds the modulation of these 18 voices, a distortion, a compressor, and an EQ on each track, both sends, and an EQ and two compressors as the master chain. One of these compressors stands in for the limiter. It runs with a cold cache, flash reads, and all notes starting in one control tick.
+The full load renders 4 tracks. It adds the modulation of their voices, a distortion, a compressor, and an EQ on each track, both sends, and an EQ and two compressors as the master chain. One of these compressors stands in for the limiter. It runs with a cold cache, flash reads, and all notes starting in one control tick.
 
-The rules use the largest time, because the slowest block decides. A block has about 928,000 cycles at 320 MHz, and the 80% of PROP-5 are 742,400 (calculated). Rendering on CPU0 may use 40% of a block, which is 371,200 cycles. This is an assumption, because nobody has measured the interface, USB, and the sequencer.
+`vave_kernels::load` holds this load. Every parameter that the modulation reaches moves on each control tick. Amplitude envelopes, note effects, and the sequencer are missing.
+
+A track plays 2 break voices (OD-10), 4 drum hits (OD-50), or 4 synthesizer voices of 2 oscillators and a filter. The number of synthesizer voices is an assumption, because it is open. At most one track can play breaks (OD-49) and at most two can play drums (OD-52).
+
+The slowest load consists of 2 drum tracks, 1 break track, and 1 synthesizer track. By the estimate of Section 5.5, a drum track costs the most, then the break track, then a synthesizer track, so this is the most expensive combination that a project can hold. Another ranking after a change to the kernels changes the load.
+
+This load stacks worst cases that rarely meet in music:
+
+- Both drum tracks play 4 hits in every block.
+- Both break voices play at 3.8 to 4 times the speed of their recording. They start in the same control tick at sample 504, the last one of an ADPCM block, so the decoder reads that whole block at once.
+- All notes start again together every 4 blocks, which is 11.6 ms.
+- Each hit that starts takes the place of one that still sounds. The replaced hits fade out over one control tick (PROP-18 in Section 5 of `docs/design/architecture.md`), so 16 hits sound in that tick.
+
+A second load, the busy load, uses conditions that music can produce. The kernel is `load-busy`:
+
+| Condition | Busy load | Reason |
+| --- | --- | --- |
+| Tracks | One with breaks, one with drums, and two synthesizers | A project that uses each instrument, with a bass and a lead or chords |
+| Speed of the breaks | 0.8 to 1.0 | A break that was recorded near the tempo of the project plays near its original speed. |
+| Start of the breaks | Sample 0 | A break that plays from its beginning starts at the first sample of its first ADPCM block. |
+| Drum hits | 4, which replace none | A kick, a snare, and two cymbals ring at the same time, and the hits before them have ended. |
+| Start of the notes | Together every 4 blocks | All tracks can start a note on the same step. The interval is shorter than in music, but it does not change the cost of the slowest block. |
+| Synthesizers, modulation, and effects | All in use | A project can use everything that a track offers for as long as it plays. |
+
+The busy load shows how far the slowest load lies above ordinary use. It does not decide anything unless the owner changes the rule.
+
+The kernels `load-track-breaks`, `load-track-drums`, and `load-track-synthesizer` render one track of each kind as the slowest load plays it.
+
+The proposed split gives one track to CPU0, which is the break track if the project has one. CPU1 renders the other three tracks and then runs the sends and the master chain, once all tracks are ready. The tracks share no state, so the result does not depend on the split.
+
+The rules use the largest time of the slowest load, because the slowest block decides. A block has about 928,000 cycles at 320 MHz, and the 80% of PROP-5 are 742,400 (calculated). Rendering on CPU0 may use 40% of a block, which is 371,200 cycles. This is an assumption, because nobody has measured the interface, USB, and the sequencer.
 
 ### 5.2. Rules
 
@@ -254,38 +301,128 @@ The rules use the largest time, because the slowest block decides. A block has a
 
 ### 5.3. Order of Cuts
 
+The estimate of Section 5.5 is so far above the limits that steps 1 to 3 do not close the gap.
+
 Depth of sound design comes first (OD-5). If 4 tracks do not fit, the full load is measured again after each step:
 
-1. A control tick of 64 frames instead of 32. This changes a proposal (PROP-2) and removes no feature.
-2. Synthesizer voices, from 4 per track to 3 and then to 2. The owner put voices first.
-3. Anything else is the owner's decision. No agent removes an insert slot.
+1. A control tick of 64 frames instead of 32 (PROP-2), which removes no feature. The owner has already allowed it for this case (OD-51), so it needs no further question. It waits for a measurement on the unit, and the estimate of Section 5.5 is not enough for it.
+2. At most 1 drum track instead of 2. The owner has already accepted this too (OD-52), so it needs no further question.
+3. Synthesizer voices, from 4 per track to 3 and then to 2. The owner put voices first.
+4. Anything else is the owner's decision. No agent removes an insert slot.
 
 ### 5.4. Modulation
 
-Section 6 of `docs/design/modulation.md` gives the counted instructions of each item, which are not measured cycles. The full load has 88 modulators, 352 connections, 514 targets and lanes, and 16 common phases per control tick, and 4 control ticks per block. With the measured average costs m, c, t, and p and the cost e of an empty track, a block takes 4 x (88m + 352c + 514t + 16p + 4e) cycles. Cases of their own time each modulator type and an exponential target.
+Section 6 of `docs/design/modulation.md` gives the counted instructions of each item, which are not measured cycles. With its 14 voices, the slowest load has 72 modulators, 288 connections, 438 targets and lanes, and 16 common phases per control tick, and 4 control ticks per block. With the measured average costs m, c, t, and p and the cost e of an empty track, a block takes 4 x (72m + 288c + 438t + 16p + 4e) cycles. Cases of their own time each modulator type and an exponential target.
 
 One more case times the first control tick after a change to modules, slots, or connections, which also prepares the targets and connections. It reports the largest time for a track with all 35 targets and 8 lanes active, and `docs/design/modulation.md` gets the result.
 
 A scene can change the clips of all 4 tracks (OD-37, OD-38) in one tick, which prepares the lanes of all tracks at once. This change stays in one tick, because the clips have to start together. A case of its own times the whole block with 8 new lanes and segments on each track, for both rows of this table:
 
-| Voices | Counted instructions per block with the change | Part of a block at 1 cycle per instruction |
-| --- | --- | --- |
-| 18, as in the full load | 224,448 + 4 x 10,375 = 265,948 | 29% |
-| 8 on each of 4 tracks | 324,464 + 4 x 10,375 = 365,964 | 39% |
+| Voices | Change | Counted instructions per block | Estimated cycles per block (Section 5.5) | Part of a block |
+| --- | --- | --- | --- | --- |
+| 14, as in the slowest load | None | 196,055 | 523,000 to 581,000 | 56 to 63% |
+| 14, as in the slowest load | New clips | 239,627 | 646,000 to 723,000 | 70 to 78% |
+| 8 on each of 4 tracks | None | 325,907 | 863,000 to 955,000 | 93 to 103% |
+| 8 on each of 4 tracks | New clips | 369,479 | 986,000 to 1,098,000 | 106 to 118% |
 
-The counts leave out the start of notes in that tick.
+The figures are those of the kernels `mod-load`, `mod-load-scene`, `mod-dense`, and `mod-dense-scene` at `opt-level = "s"`. They leave out the start of notes in that tick. At `opt-level = 3`, the four estimates are 26 to 31% lower.
 
-The full load runs 224,448 counted instructions per block, without such a change. The rule takes 1 cycle for each of them as its limit, which is an assumption:
+An earlier version of this rule allowed the modulation 225,000 cycles, which is 1 cycle for each instruction. The sources show that this is too low, so the rule now judges the modulation only as a part of the full load:
 
-- If the modulation takes at most 225,000 cycles per block, or if the full load fits despite a higher cost, 8 slots and 32 connections per track (OD-43) stand, and `docs/design/modulation.md` gets the measured costs.
+- If the full load fits, 8 slots and 32 connections per track (OD-43) stand, and `docs/design/modulation.md` gets the measured costs.
 - Otherwise Section 5.3 applies. Fewer slots come after fewer voices, and the owner decides on them.
+
+### 5.5. Estimate Before the Measurement
+
+`just device-cost` runs both loads of Section 5.1 in the emulator, one instruction at a time, and weights each instruction with its cost from Section 2.1 of `docs/research/hardware.md`. The low and the high value use the lower and the higher figure of the sources, and both include the waits for a result. An `f32` instruction that is paired with a load or a store costs what the longer of the two costs. These are estimates from executed instructions and not measured cycles.
+
+The high value takes 10 cycles for each conditional branch that is taken. The low value takes 7.5 for a forward branch and 6.3 for a backward one, which is what regular loops on an FM-1 pay for each pass [MATRYOSHKA]. A regular loop is therefore not nearly free. The cost of a branch that changes its direction irregularly is open.
+
+The table shows the slowest block of each load in thousands of cycles, for the profile of the firmware (`opt-level = "s"`) and for a trial with `opt-level = 3` for `vave-dsp` and `vave-mod`:
+
+| Part | Instructions at `"s"`, in thousands | Estimate at `"s"` | Estimate at 3 | Limit |
+| --- | --- | --- | --- | --- |
+| Slowest load on one core | 1,423 | 3,326 to 3,858 | 2,118 to 2,477 | 742 |
+| Its share of CPU1 | 1,089 | 2,618 to 3,031 | 1,706 to 1,994 | 742 |
+| Its share of CPU0 | 335 | 710 to 831 | 415 to 486 | 371 |
+| Busy load on one core | 1,092 | 2,686 to 3,098 | 1,763 to 2,052 | 742 |
+| Its share of CPU1 | 950 | 2,329 to 2,688 | 1,520 to 1,769 | 742 |
+| Its share of CPU0 | 143 | 359 to 413 | 245 to 286 | 371 |
+
+One track costs this much, with its modulation, its three inserts, and its level and pan:
+
+| Track in its slowest form | Instructions at `"s"`, in thousands | Estimate at `"s"` | Estimate at 3 |
+| --- | --- | --- | --- |
+| 4 drum hits that replace 4 others | 306 | 727 to 845 | 501 to 589 |
+| 2 break voices | 335 | 710 to 830 | 415 to 486 |
+| 4 synthesizer voices | 207 | 529 to 610 | 378 to 439 |
+
+The order is the same at both levels, so the limits of OD-49 and OD-52 make 2 drum tracks, 1 break track, and 1 synthesizer track the most expensive combination. A synthesizer track in place of the break track would save 181 to 220 at `"s"` and only 37 to 47 at 3 (calculated).
+
+The fade of the replaced hits is the last quarter of their cost: 4 hits that replace none take 345 to 408 at `"s"`, and the fade adds 86 to 102. At 3, it adds 59 to 70 to 238 to 284. This is per track and only in the block in which the hits start. The estimate also sets the parameters of the fading hits again, which an engine can leave out.
+
+The parts of both loads, in thousands of cycles:
+
+| Part | Slowest load at `"s"` | Slowest load at 3 | Busy load at `"s"` | Busy load at 3 |
+| --- | --- | --- | --- | --- |
+| Drum hits | 862 to 1,019 | 595 to 708 | 345 to 408 | 238 to 284 |
+| Breaks | 465 to 552 | 248 to 293 | 114 to 135 | 79 to 93 |
+| Synthesizers | 238 to 281 | 179 to 209 | 476 to 561 | 357 to 418 |
+| Modulation, with the start of the notes | 602 to 676 | 428 to 493 | 592 to 665 | 419 to 481 |
+| Reverb | 301 to 348 | 132 to 151 | The same | The same |
+| EQ of 4 tracks | 270 to 314 | 200 to 230 | The same | The same |
+| Delay | 227 to 259 | 105 to 122 | The same | 107 to 124 |
+| Distortion of 4 tracks | 111 to 123 | 49 to 57 | The same | 50 to 57 |
+| Compressor of 4 tracks | 71 to 79 | 35 to 41 | The same | The same |
+| Level and pan of 4 tracks | 66 to 74 | 51 to 58 | The same | The same |
+| Sum of the tracks and the sends | 46 to 56 | 46 to 56 | The same | The same |
+| Master chain | 67 to 77 | 49 to 58 | The same | The same |
+
+Neither load fits:
+
+- The slowest load needs 3.0 to 3.5 times what both cores together may use at `"s"`, which is 1,114 thousand cycles, and 1.9 to 2.2 times that at 3. Another split cannot help, because the sum is too large.
+- The busy load needs 2.4 to 2.8 times that at `"s"` and 1.6 to 1.8 times at 3.
+- No cheaper branch closes the gap. Without any cycle for jumps, the low estimate of the slowest load is still 1,956 thousand cycles at `"s"` and 1,501 at 3. For the busy load it is 1,576 and 1,229 (calculated).
+- A block of the slowest load in which no note starts takes 2,884 to 3,335 thousand cycles at `"s"`, which is far too much as well.
+- The steps of Section 5.3 do not close the gap either. For the slowest load, they save about this much, in thousands of cycles (calculated):
+
+| Step | At `"s"` | At 3 |
+| --- | --- | --- |
+| 1. Half of the modulation | 301 to 338 | 214 to 247 |
+| 2. A synthesizer track in place of a drum track | 198 to 235 | 123 to 150 |
+| 3. Half of the voices of the 2 synthesizers that are then left | 238 to 281 | 179 to 209 |
+
+Step 1 also sets the parameters of the voices and effects half as often, which the table does not count.
+
+The true cost is probably nearer the low value. The model of [MATRYOSHKA-EMU] had mean totals within 5% of an FM-1 on its own firmware. With its instruction costs, the busy load takes about 2,780 at `"s"` and 1,900 at 3 (calculated).
+
+The estimate leaves out these costs, which come on top:
+
+| Cost | Size |
+| --- | --- |
+| Instruction cache | A block of either load runs code from 275 to 277 lines of 64 bytes at `"s"` and 404 to 409 at 3, which is about 17 and 26 KB. If none of it is cached, the misses add 132 to 199 thousand cycles at `"s"` and 194 to 294 at 3 (calculated). This takes 480 cycles for a line, as measured for sequential code, or the 720 that the model of [MATRYOSHKA-EMU] fitted. |
+| Flash reads of samples | Unknown. The estimate charges a load from flash like one from RAM. |
+| Both cores at work | The model of [MATRYOSHKA-EMU] charges 0.1 cycle more for each instruction. For the slowest load, that is 142 thousand cycles at `"s"` and 109 at 3 for both cores together, which is 4 to 5% (calculated). |
+| Sequencer | 29,600 instructions in the median block while 4 clips play, and 287,200 in the most expensive block known (Section 12 of `docs/design/sequencer.md`). Its cost in cycles is not estimated. |
+| Amplitude envelopes and note effects | Unknown |
+
+The code fits into the instruction cache of 32 KB, so later blocks find most of it there. How much stays depends on the number of ways, on which the sources disagree (Section 10 of `docs/research/hardware.md`), and on the other code that runs.
+
+At `"s"`, jumps and the registers that they save take 41% of the low estimate of the slowest load. Two patterns dominate:
+
+- Calls of small functions for each frame. A block makes 31,700 calls. Many of them go to `Ramp`, `sine`, the packing of the half-rate lines, `Curve::apply`, and the step size of the decoder.
+- Short loops whose branch costs more than their body: the sections of the EQ, the decoder, the voices and gains with 32 passes per tick, and `memcpy` and `memset`.
+
+With `opt-level = 3`, the compiler inlines most of the small functions. A block makes 9,500 calls, jumps fall to 29%, and the low estimate falls by 36%. The code of `vave-dsp-check` grows by 24,968 bytes, and the results stay the same bit for bit. With the same setting for `vave-kernels`, which here stands in for the engine, the low estimate falls by another 9% and the code of the image grows by another 28 KB.
+
+The proposal is `opt-level = 3` for `vave-dsp` and `vave-mod`. The profile belongs to the dependency list of the recovery core, so this change has to wait for the next bootstrap session. The code would still have to become 1.9 to 2.2 times as fast for the slowest load.
 
 ## 6. What Each Level Shows
 
 | Level | Shows | Does not show |
 | --- | --- | --- |
 | Host | Section 3.3, the statistics, and the record format | Target code |
-| Emulator | Equal digests, all commands and records, slices within the limits, silence, no flash write, and recovery during a run | Speed, caches, misread RAM, the multiply fault, and exact FFT results. Its times are never reported as results (RT-10). The runner can run a program on CPU1, but it still rejects an image that starts CPU1. |
+| Emulator | Equal digests, all commands and records, slices within the limits, silence, no flash write, and recovery during a run | Speed, caches, misread RAM, the multiply fault, and exact FFT results. Its times are never reported as results (RT-10), and the figures of Section 5.5 are estimates. The runner can run a program on CPU1, but it still rejects an image that starts CPU1. |
 | Unit | Times, both cores under load, flash speed, and the arithmetic of the chip | Other units |
 
 ## 7. Parts for Parallel Work
@@ -316,7 +453,7 @@ Unsafe code stays in `vave-firmware`, for CPU1, the mailbox, and the FFT unit. E
 
 ## 10. References
 
-- All pages were read on 2026-12-22.
+- All pages were read on 2026-12-22 unless an entry says otherwise.
 - [ADAA] Parker, Zavalishin, Le Bivic, "Reducing the aliasing of nonlinear waveshaping using continuous-time convolution", DAFx-16, 2016, <https://dafx16.vut.cz/dafxpapers/20-DAFx-16_paper_41-PN.pdf>.
 - [BLEP] Valimaki, Pekonen, Nam, "Perceptually informed synthesis of bandlimited classical waveforms using integrated polynomial interpolation", JASA 131(1), 2012, <https://doi.org/10.1121/1.3651227>. Not accessible, so its text was not read.
 - [BSP-CPU1] fm1-rust, `fm1/src/cpu1.rs`, `fm1/src/cpu1/boot.rs`, `fm1/README.md`, and the example `rticx-cpu1-audio`, at d498a7d, <https://github.com/fm1-rust/fm1-rust>.
@@ -325,6 +462,8 @@ Unsafe code stays in `vave-firmware`, for CPU1, the mailbox, and the FFT unit. E
 - [FM] Chowning, "The Synthesis of Complex Audio Spectra by Means of Frequency Modulation", JAES 21(7), 1973, <https://web.eecs.umich.edu/~fessler/course/100/misc/chowning-73-tso.pdf>.
 - [IMA] IMA, "Recommended Practices for Enhancing Digital Audio Compatibility in Multimedia Systems", 1992-10-21, <http://www.cs.columbia.edu/~hgs/audio/dvi/IMA_ADPCM.pdf>.
 - [ISA-APP4] pi32v2-isa, `hw/fm1-2026-10-24-app4/README.md`, at 705af5e, <https://github.com/jvitkauskas/pi32v2-isa>.
+- [MATRYOSHKA] matryoshka, `docs/measurements/2026-11-16-fpu.md`, 2026-11-16, at b890d2e, read on 2026-12-23, <https://github.com/glvno/matryoshka>.
+- [MATRYOSHKA-EMU] matryoshka, "The timing model" in `docs/EMULATOR.md`, and `tools/emu/timing.txt`, at b890d2e, read on 2026-12-23, <https://github.com/glvno/matryoshka>.
 - [PLATE] Dattorro, "Effect Design, Part 1: Reverberator and Other Filters", JAES 45(9), 1997, <https://ccrma.stanford.edu/~dattorro/EffectDesignPart1.pdf>.
 - [RIFF] Microsoft, "New Multimedia Data Types and Data Techniques", 1994-04-15, <https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/WAVE/Docs/RIFFNEW.pdf>.
 - [STMLIB] Gillet, stmlib, `dsp/polyblep.h`, 2017, MIT, <https://raw.githubusercontent.com/pichenettes/stmlib/master/dsp/polyblep.h>.

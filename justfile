@@ -370,6 +370,11 @@ check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmw
     @scripts/self-test-device-checks
     @scripts/self-test-recovery-hashes
 
+# Estimate the cycles of the slowest block and of a busy one, with each of their parts, from the instructions that the emulator runs
+[group('device')]
+device-cost: (device-build "vave-dsp-check")
+    @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin
+
 # The Rust release that builds vave-unit for the Raspberry Pi 2. Rustup checks each download against the published SHA-256.
 unit_toolchain := "1.100.1"
 

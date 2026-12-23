@@ -10,7 +10,9 @@
 //! The other items describe the log of the emulator, through which an image
 //! reports: the register that it writes to, the line that announces the test
 //! tone, and the words around the results. The module [`record`] holds the
-//! messages that carry the results of a benchmark over USB.
+//! messages that carry the results of a benchmark over USB, [`cases`] lists what it
+//! runs, [`timing`] holds its input and statistics, and [`load`] its heaviest
+//! project.
 //!
 //! The crate is portable. It builds on `vave-dsp`, `vave-mod`, and `vave-seq`,
 //! uses only `core`, and holds no unsafe code. The default build of the firmware
@@ -34,18 +36,22 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use load::{DELAY_SAMPLES, FullLoad, Lines, LoadKernel, Stage};
 use vave_mod::TrackModulation;
 
 mod blocks;
+pub mod cases;
 mod digest;
 mod dsp;
 mod filters;
 mod floats;
 mod integers;
+pub mod load;
 mod modulation;
 mod random;
 pub mod record;
 mod sequencer;
+pub mod timing;
 
 pub use blocks::{BLOCK_FRAMES, BlockKernel, LINE_SAMPLES, Process};
 pub use digest::Digest;
@@ -76,6 +82,8 @@ pub const RESULTS_END: [u32; 2] = [u32::from_le_bytes(*b"DSP "), u32::from_le_by
 pub struct Memory {
     line: [i16; LINE_SAMPLES],
     track: TrackModulation,
+    delay: [i16; DELAY_SAMPLES],
+    load: FullLoad,
     sequencer: sequencer::State,
 }
 
@@ -90,8 +98,20 @@ impl Memory {
         Self {
             line: [0; LINE_SAMPLES],
             track: TrackModulation::new(),
+            delay: [0; DELAY_SAMPLES],
+            load: FullLoad::new(),
             sequencer: sequencer::State::new(),
         }
+    }
+
+    /// Returns the full load and the memory of its shared effects, which is empty.
+    ///
+    /// [`FullLoad::start`] sets the load up.
+    pub fn full_load(&mut self) -> (&mut FullLoad, Lines<'_>) {
+        self.delay.fill(0);
+        self.line.fill(0);
+        let lines = Lines::new(&mut self.delay, &mut self.line);
+        (&mut self.load, lines)
     }
 }
 
@@ -115,6 +135,34 @@ enum Computation {
     Track(fn(&mut TrackModulation, &mut dyn FnMut(u32))),
     Sequencer(fn(&mut sequencer::State, &mut dyn FnMut(u32))),
     Blocks(BlockKernel),
+    Load(LoadKernel),
+}
+
+/// What a kernel reports while it runs.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a reader of the log has to tell every kind of word apart"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// A result.
+    Result(u32),
+    /// A block starts, whose stages follow.
+    BlockStart,
+    /// A stage of a block has ended.
+    StageEnd(Stage),
+}
+
+impl Event {
+    /// Returns the word that stands for the event among the results.
+    #[must_use]
+    pub const fn word(self) -> u32 {
+        match self {
+            Self::Result(word) => word,
+            Self::BlockStart => u32::MAX,
+            Self::StageEnd(stage) => stage as u32,
+        }
+    }
 }
 
 const GENERAL: &[Kernel] = &[
@@ -164,6 +212,14 @@ impl Kernel {
     /// The kernels of the sound engine come first, named after the modules of
     /// `vave-dsp`. These kernels follow:
     ///
+    /// - `load`: The full load of the module [`load`] on one core.
+    /// - `load-cpu0`, `load-cpu1`: The share of each core when both render it.
+    /// - `load-busy`, `load-busy-cpu0`, `load-busy-cpu1`: The same for one track of
+    ///   breaks, one drum kit, and two synthesizers, without the worst cases of
+    ///   the full load.
+    /// - `load-track-*`: One track of each instrument in its slowest form.
+    /// - `mod-*`: The modulation alone, with one kind of item, several counts of
+    ///   it, everything at once, a changed connection, and a changed scene.
     /// - `empty`: Blocks of noise and of silence that no kernel changes.
     /// - `ramp`: Parameter ramps of `vave-dsp`, including the longest one.
     /// - `biquad`: Low-pass filters of the second order at three settings.
@@ -220,6 +276,13 @@ impl Kernel {
         }
     }
 
+    const fn from_load(name: &'static str, kernel: LoadKernel) -> Self {
+        Self {
+            name,
+            computation: Computation::Load(kernel),
+        }
+    }
+
     /// Returns the name of the kernel.
     #[must_use]
     pub const fn name(self) -> &'static str {
@@ -232,29 +295,65 @@ impl Kernel {
     /// A kernel takes far longer than one audio block, so it is not for the
     /// audio path.
     pub fn run(self, memory: &mut Memory, emit: &mut dyn FnMut(u32)) {
+        self.trace(memory, &mut |event| emit(event.word()));
+    }
+
+    /// Runs the kernel like [`run`](Self::run) and says what each word means.
+    ///
+    /// Only the kernels of [`load`] report blocks and stages, followed by one
+    /// result for each block. A count of the instructions between two words then
+    /// gives the cost of a stage.
+    pub fn trace(self, memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+        let emit_word = &mut |word| emit(Event::Result(word));
         match self.computation {
-            Computation::Words(compute) => compute(emit),
+            Computation::Words(compute) => compute(emit_word),
             Computation::Track(compute) => {
                 const EMPTY: TrackModulation = TrackModulation::new();
                 memory.track = EMPTY;
-                compute(&mut memory.track, emit);
+                compute(&mut memory.track, emit_word);
             }
             Computation::Sequencer(compute) => {
-                compute(&mut memory.sequencer, emit);
+                compute(&mut memory.sequencer, emit_word);
             }
             Computation::Blocks(kernel) => {
                 memory.line.fill(0);
-                kernel.emit(&mut memory.line, emit);
+                kernel.emit(&mut memory.line, emit_word);
+            }
+            Computation::Load(kernel) => {
+                let (load, lines) = memory.full_load();
+                kernel.trace(load, lines, emit);
+            }
+        }
+    }
+
+    /// Sets the kernel up in `memory` and hands it to `drive`, which calls it once
+    /// for each block.
+    ///
+    /// A kernel that processes no blocks is not handed on. A kernel of [`load`]
+    /// takes whole blocks only and ignores a slice of another length.
+    pub fn drive(self, memory: &mut Memory, drive: &mut dyn FnMut(&mut Process<'_>)) {
+        match self.computation {
+            Computation::Words(_) | Computation::Track(_) | Computation::Sequencer(_) => {}
+            Computation::Blocks(kernel) => {
+                memory.line.fill(0);
+                kernel.run(&mut memory.line, drive);
+            }
+            Computation::Load(kernel) => {
+                let (load, lines) = memory.full_load();
+                kernel.drive(load, lines, drive);
             }
         }
     }
 
     /// Returns the kernel for use block by block, or `None` when it does not
-    /// process audio.
+    /// process the input of its caller.
     #[must_use]
     pub const fn blocks(self) -> Option<BlockKernel> {
         match self.computation {
-            Computation::Words(_) | Computation::Track(_) | Computation::Sequencer(_) => None,
+            Computation::Words(_)
+            | Computation::Track(_)
+            | Computation::Sequencer(_)
+            | Computation::Load(_) => None,
             Computation::Blocks(kernel) => Some(kernel),
         }
     }

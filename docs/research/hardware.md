@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-22 |
+| Date | 2026-12-23 |
 | Applies to | The M-VAVE FM-1, for the design of the firmware and of the hardware crates |
 
 ## Abstract
@@ -14,7 +14,7 @@ The FM-1 is built on a JieLi AC791N system on chip with two 32-bit cores, 578 KB
 
 This document covers the hardware. `docs/research/device-safety.md` covers flashing and recovery, and `docs/research/feasibility.md` covers what the hardware can carry.
 
-This project has read the flash of one unit (Section 4.2). Every other figure in this document comes from a source, and "measured" means that the source says it measured. The research was done on 2026-12-22 and has two parts. The first read web pages, mostly through a tool that summarizes them. The second read the repositories of the main projects, and its result is used wherever the two disagree.
+This project has read the flash of one unit (Section 4.2). Every other figure in this document comes from a source, and "measured" means that the source says it measured. The research was done on 2026-12-22, and Section 2.1 on 2026-12-23. It has two parts. The first read web pages, mostly through a tool that summarizes them. The second read the repositories of the main projects, and its result is used wherever the two disagree.
 
 The Evidence column uses these words:
 
@@ -37,11 +37,80 @@ A table without an Evidence column rests on web reading. Section 3.4 of `docs/wr
 | Clock under the V16 bootloader | 320 MHz | [WIKI-BOOT] [EVENKEEL] | Code | High |
 | Rated clock | Up to 320 MHz. The vendor warns of an extreme risk above 396 MHz. | [DS11] [JL-CLOCK] | Datasheet, Web | High |
 | Floating point | Single precision in hardware, double precision in software | [JL-FPU] | Web | High |
-| Cost of `f32` operations | Add or multiply 1.6 to 2 cycles, divide 3 to 4, a multiply followed by an add 3.0. A multiply-add in another project's test took 4.9 to 5.3 (Section 10). | [ISA-PROBE] [MATRYOSHKA] [EVENKEEL], measured by those projects | Code | High for add, multiply, and divide. Medium for multiply-add. |
+| Cost of `f32` operations | Add or multiply 1.6 to 2 cycles, divide 3 to 4, a multiply followed by an add 3 to 4. A multiply-add in another project's test took 4.9 to 5.3 (Section 10). | [ISA-PROBE] [ISA-PAIRS] [MATRYOSHKA] [EVENKEEL], measured by those projects | Code | High for add, multiply, and divide. Medium for multiply-add. |
+| Cost of other instructions | 1 cycle for arithmetic on integers and 6.3 to 10 for a taken branch (Section 2.1) | [ISA-LLVM] [ISA-PROBE] [EMU-COST] [MATRYOSHKA], measured by those projects | Code | High, except for branches |
 | CPU SIMD | None documented. Section 3 describes the separate vector unit. | [JLSDK] | Web | Medium |
 | Interrupts | 128 vectors, 4 priority levels, registered per core | [DS11] [JLSDK] | Datasheet, Web | High |
 
 JieLi publishes datasheets and an SDK with some binary libraries. No register manual, instruction set manual, or errata sheet was found. The community reference [ISA] fills part of that gap.
+
+### 2.1. Cost of Instructions
+
+Two groups measured single instructions on an FM-1, with code and data in SRAM. A third timed whole loops and routines from a warm cache. The figures are cycles, so they leave out cache misses.
+
+- pi32v2-isa timed blocks of 256 copies with the cycle counter of the core at 96 MHz [ISA-PROBE], and later loops with TIMER4 [ISA-LLVM].
+- fm1-emu holds a cost model from another project's probes, in eighths of a cycle of 240 MHz [EMU-COST].
+- matryoshka timed routines over blocks of 128 frames at 359.9 MHz, with interrupts off, and took the fastest of 8 runs [MATRYOSHKA].
+
+The unit of [EMU-COST] is not a cycle of the processor. Times 1.5, its figures match the other source: 10.1 cycles for a divide, 2.1 for an `f32` addition, and 7.5 for a call. This fits a processor that ran at 360 MHz while the probes counted ticks of 240 MHz (inferred). The table shows the converted figures (calculated).
+
+| Instruction | [ISA-PROBE] and [ISA-LLVM] | [EMU-COST], converted |
+| --- | --- | --- |
+| Integer arithmetic, move, shift | 1 | 0.9 |
+| 32-bit constant in 6 bytes | 1.5 | 1.7 |
+| Load | 2 | 1.9 |
+| Store | 1.5 or 2 | 2.1 |
+| 32-bit multiply | 2 | 2.8 |
+| 64-bit product | 2 | 4.7 |
+| Integer divide | 10 | 10.1 |
+| `f32` add, subtract, multiply | 2, not pipelined | 2.1 |
+| `f32` multiply-add, `f32` divide | 4, 4 | Not given, 3.9 |
+| Branch, not taken | 1 | 1.3 |
+| Branch, taken forward | 7.5 to 10 | 9.8 |
+| Branch, taken backward | 7.5 to 10 | 7.1 |
+| `goto` | 7.5 | 7.9 |
+| Call, `goto`, and return together | 22.5 | 22.9 |
+| Push and pop of one register | 6 | 6.8 |
+
+An instruction that uses a result too early waits for it [ISA-LLVM]:
+
+| Result of | Wait of a next instruction that uses the value | Wait of one that uses it in an address |
+| --- | --- | --- |
+| Integer arithmetic, move, shift, constant | 0 | 2 |
+| Load, 32-bit multiply | 1 | 3 |
+| `f32` arithmetic, 64-bit product, divide | 0 | Not measured |
+
+An `f32` instruction that is marked to run in parallel with a load or a store costs what the longer of the two costs: 2 cycles for a multiplication with a load, and 4 for a multiply-add with a load [ISA-PAIRS]. That test ran on an SMK-37, whose AC791N belongs to the same family.
+
+[MATRYOSHKA] measured these loops and routines, in cycles for each frame with the loop included:
+
+| Loop or routine | Cycles per frame |
+| --- | --- |
+| One load and one integer addition | 10.3 |
+| 8 dependent `f32` additions and subtractions | 23.2 |
+| 8 dependent `f32` multiplications | 23.3 |
+| 4 dependent `f32` divisions | 22.3 |
+| 4 times an `f32` multiplication and an addition | 22.3 |
+| One-pole filter | 18.4 |
+| State variable filter | 21.4 |
+| Oscillator with a parabolic sine | 28.5 |
+| 2 to the power of x, as a polynomial of degree 5 | 48.6 |
+| 2 biquad sections | 67.7 |
+
+Subnormal numbers cost nothing extra there. The four arithmetic loops contain no load. With 2 cycles for an addition or a multiplication and 4 for a division, they leave 6.3 to 7.3 cycles for the branch that ends each pass, with its counter (calculated). The first loop also leaves 6.3 after 4 cycles for the load, the addition, and the counter or a wait. The smaller costs that [MATRYOSHKA] gives for single operations come from subtracting this first loop, whose load and addition the others do not have (inferred).
+
+The emulator of matryoshka has a timing model with similar costs: 7.5 cycles for a taken branch, 2 for a load or a store, and 1.6 for an `f32` addition [MATRYOSHKA-EMU]. Two numbers of the model are fitted to measurements: 720 cycles for a cache miss, and 0.1 cycle more for each instruction on either core while both work. Three builds that the fit did not use had 88 to 120 phases each. The mean times of the model were 1.03, 0.95, and 0.95 times those of an FM-1, with errors of 5.5 to 9.0% rms.
+
+These waits and the price of a taken branch show that the processor is pipelined (inferred). No document of the chip maker about its pipeline was found, and the datasheet [DS11] does not mention one.
+
+Two points are open:
+
+- Irregular branches: a regular loop pays 6.3 to 7.3 cycles for each pass, so its branch does not become nearly free. No source measured a branch whose direction changes. [EMU-COST] measured 7.1 cycles for a taken backward branch and 9.8 for a forward one, and its comment explains the difference with a prediction of loops. That prediction is inferred and not measured. If it exists, it saves little. [ISA-PROBE] got 7.5 cycles for a branch to the next instruction, the same as for a `goto`, and [ISA-LLVM] gives 7.5 to 10 without a reason. The probe of [ISA-PROBE] is a straight line of copies in which no branch runs often enough to be learned, so it cannot show a predictor. The instruction set has `btbclr`, whose name suggests a branch buffer and whose effect is open [ISA-GAPS].
+- Two instructions in one cycle: two independent additions took 2 cycles [ISA-PROBE]. The compiler of [ISA-LLVM] can mark an instruction to run in parallel with a 16-bit load or store, and its authors measured a gain of about 4%.
+
+The hardware loop `rep` has no branch. One `rep` runs its body at most 32 times, and no interrupt is taken inside it [ISA-PROBE].
+
+The chip maker gives about 2.41 CoreMark/MHz and describes its runs as dual-core, at 320 MHz [JL-BENCH] (web, Medium).
 
 ## 3. FFT and Other DSP Units
 
@@ -85,7 +154,7 @@ No source shows this unit doing audio processing on the FM-1. fm1-tona drives it
 | Size | 1 MiB of SPI NOR flash, for code, samples, projects, and the unit's own data | [BSP] | Code | High |
 | Chip identifiers | `0x856014` (Puya P25Q80) or `0xB36014` (UC25HQ80, on newer units) | [BSP] `chip/fm1_flash.h` | Code | High |
 | Execution | Code runs in place from a window at `0x02000000`, through the cache | [WIKI-MEM] [OPEN] | Web | High |
-| Cache miss | About 1.29 us for a 64-byte line, or roughly 50 MB/s (derived) | [EMU] | Web | Medium |
+| Cache miss | About 1.29 us for a 64-byte line, or roughly 50 MB/s (derived). Another project cites about 480 cycles for 64 bytes of sequential code, which is 1.33 us at 360 MHz (calculated). | [EMU] [MATRYOSHKA-EMU] | Code | Medium |
 | Sector erase | 4 KiB in 17 to 18 ms with interrupts off | [WIKI-FLASH] | Web | High |
 | Page program | 1.70 ms with interrupts off | [WIKI-FLASH] | Web | Medium |
 | Sliced erase | 21 to 25 ms per sector, with interrupts off for at most about 1 ms at a time | [WIKI-FLASH] | Web | Medium |
@@ -182,6 +251,8 @@ The backlight pin PA2 also enables the key matrix ([BSP] [WIKI-DISP], Medium), s
 | Watchdog | 1 ms to 32 s, with a direct reset option | [JL-WDT] | Medium |
 | Debug header | None found on the board. The vendor keeps its debug interface for internal use. | [WIKI-HW] [JL-SDTAP] | Medium |
 
+The core has a cycle counter at `0x01EEE218`, and counters of stalls for fetches, reads, and writes at `0x01EEE200`, `0x01EEE208`, and `0x01EEE210` ([BSP] `chip/fm1_perf.h`, code, High). They stand still until bits 0 to 2 of `DBG_CON` at `0x01EEE344` are set. The file says that nobody knows whether these bits are safe while an application runs, because they may also arm fault exceptions. The chip maker's SDK has code that sets bits 0 to 2 for CPU0 and bits 8 to 10 for CPU1 and then reads the counters of both cores, but `#if 0` turns it off [JL-DEBUG]. It shows that the maker foresaw this use and not that it is safe. The probe of [ISA-PROBE] set the bits for short tests in an application of its own, which ran from RAM with one core, and reports no fault from them.
+
 With no debugger, all feedback comes through USB, the screen, the LEDs, and the audio output.
 
 Firmware reads the battery as a raw ADC count on PB1. fm1-rust samples it about ten times per second and gives no voltage for it ([RUST-BSP] `fm1/src/panel/controls.rs`, code, High). What a count means in volts is open [WIKI-PWR].
@@ -213,13 +284,14 @@ No source confirms a signal that shows charging:
 | Core count | FM-1-RE says one core | Two. The datasheet and running firmware agree. |
 | DAC | FM-1-RE describes the chip's internal DAC | External I2S DAC, as working code uses |
 | Floating point | One project says there is no FPU [FOMA] | There is one. The vendor's documentation and [ISA] agree. |
-| Data cache | 24 KB, 32 KB, and different line sizes in different sources | 32 KiB in 8 ways, from felucca-bsp's code. The line size is open. |
+| Data cache | 24 KB, 32 KB, and different ways and line sizes in different sources | 32 KiB in 8 ways, from felucca-bsp's code and the chip maker, who gives the same for the instruction cache [JL-BOARD]. The line size is open: `cache.h` of the SDK defines `CACHE_LINE_COUNT` as 32 [JL-CACHE], and a probe found 64 bytes ([EMU] `XipCache`). The model of [MATRYOSHKA-EMU] uses 4 ways of 64-byte lines, which fitted an FM-1 better than 8 ways of 32-byte lines. |
 | SRAM total | 578 KB in all, 512 KiB in the main region | Both can hold. No source itemizes the difference. |
 | High-speed USB | Excerpts of the AC7911B8 datasheet list it, on other pins | Full speed is assumed. No source shows those pins wired. |
 | USB endpoints | A vendor header allows 5. Community code uses EP0 to EP4. | Consistent if the 5 includes EP0 (inferred) |
-| `f32` multiply-add | 3.0 cycles for a multiply followed by an add, equal to a divide in the same test [MATRYOSHKA], or 4.9 to 5.3 cycles [EVENKEEL] | The tests differ in code and method, and the reason for the gap is unknown. The low cost of a divide is confirmed: 3.0 cycles [MATRYOSHKA] and 4 cycles [ISA-PROBE]. |
+| `f32` multiply-add | 3.0 cycles for a multiply followed by an add, equal to a divide in the same test [MATRYOSHKA], or 4.9 to 5.3 cycles [EVENKEEL] | 4 cycles, which [ISA-PAIRS] measured for a multiply-add and for a multiplication followed by an addition. The loop of [MATRYOSHKA] fits it when the branch costs 6.3 cycles (Section 2.1). The gap to [EVENKEEL] is unexplained. A divide also costs 4 cycles [ISA-PROBE]. |
 | Address of Hortator | Version 0.25.0 at codeberg.org/armin/hortator, or version 1.0.1 at github.com/DeadActive/hortator, which the catalogue of fm1-emu also names | Open. Web research found the note on Windows at both addresses. |
-| Integer divide | 10 cycles [ISA-PROBE] or 65 to 70 [AUN] | Open |
+| Integer divide | 10 cycles [ISA-PROBE] [EMU-COST] or 65 to 70 [AUN] | 10 cycles, because two separate probes agree (Section 2.1) |
+| Taken branch | Section 2.1 | A range of 6.3 to 10 cycles |
 | Battery voltage | 3.7 V [MAN] or 5.7 V in one press review | 3.7 V. The review looks like an error. |
 
 ## 11. Open Questions
@@ -241,7 +313,7 @@ Questions 1 to 9 and 12 need the unit. The first five shape the design.
 
 ## 12. References
 
-All pages were read on 2026-12-22. A date in an entry is the date of the source, and "undated" means that it shows none. "main" and "master" are the default branches on that day.
+Pages were read on 2026-12-22 unless an entry says otherwise. A date in an entry is the date of the source, and "undated" means that it shows none. "main" and "master" are the default branches on that day.
 
 - [AROUM] fm1-custom-fw, undated, <https://github.com/aroum/fm1-custom-fw/blob/main/REVERSE_ENGINEERING.md>.
 - [AUN] aun issue 538, 2026-12-13, <https://github.com/toyoshim-i/aun/issues/538>.
@@ -252,6 +324,7 @@ All pages were read on 2026-12-22. A date in an entry is the date of the source,
 - [DOCK-3] fm1-dock pull request 3, 2026-10-25, <https://github.com/joakimeriksson/fm1-dock/pull/3>.
 - [DS11] JieLi, AC7911B datasheet V1.4, 2025-01-13, <https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK/raw/release/AC79NN_SDK_V1.2.0/doc/datasheet/AC791N%E8%A7%84%E6%A0%BC%E4%B9%A6/datasheet/AC7911B_Datasheet_V1.4.pdf>.
 - [EMU] fm1-emu, master, <https://github.com/joakimeriksson/fm1-emu>.
+- [EMU-COST] fm1-emu, comment of `op_cost8` in `crates/fm1-core/src/lib.rs`, at c782d1e, read on 2026-12-23, <https://github.com/joakimeriksson/fm1-emu>.
 - [EMU-102] fm1-emu pull request 102, merged 2026-10-28, <https://github.com/joakimeriksson/fm1-emu/pull/102>.
 - [EVENKEEL] Evenkeel, 2026-12-04, <https://github.com/BestChickCorea/evenkeel-fm1>.
 - [FELUCCA-NOTE] Article by Felucca's author, undated, <https://note.com/kurogedelix/n/n225a8e2374cd?hl=en>.
@@ -260,7 +333,14 @@ All pages were read on 2026-12-22. A date in an entry is the date of the source,
 - [HORTATOR] Hortator 0.25.0, 2026-10-27, <https://codeberg.org/armin/hortator>.
 - [ISA] pi32v2-isa, main, <https://github.com/jvitkauskas/pi32v2-isa>.
 - [ISA-PROBE] pi32v2-isa, exception and timing probe, 2026-11-15, <https://raw.githubusercontent.com/jvitkauskas/pi32v2-isa/main/hw/fm1-2026-11-15-excprobe/README.md>.
+- [ISA-GAPS] pi32v2-isa, `docs/GAPS.md`, at 705af5e, read on 2026-12-23, <https://github.com/jvitkauskas/pi32v2-isa>.
+- [ISA-PAIRS] pi32v2-isa, hardware run on an SMK-37, 2026-12-10, at 705af5e, read on 2026-12-23, <https://github.com/jvitkauskas/pi32v2-isa/blob/main/hw/smk37-2026-12-10-fp-pairs/README.md>.
+- [ISA-LLVM] pi32v2-isa, `docs/LLVM.md`, "Instruction costs" and "Waits for a result", 2026-12-20, at 705af5e, read on 2026-12-23, <https://github.com/jvitkauskas/pi32v2-isa>.
+- [JL-BENCH] JieLi, BenchMark, undated, read on 2026-12-23, <https://doc.zh-jieli.com/AC79/zh-cn/master/module_example/system/BenchMark.html>.
+- [JL-BOARD] JieLi, overview of the board, undated, read on 2026-12-23, <https://doc.zh-jieli.com/AC79/zh-cn/master/board_description/board_overview/index.html>.
+- [JL-CACHE] JieLi SDK V1.2.0, `cache.h`, read on 2026-12-23, <https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK/tree/release/AC79NN_SDK_V1.2.0>.
 - [JL-CLOCK] JieLi, system clock, undated, <https://doc.zh-jieli.com/AC79/zh-cn/master/module_example/system/system_clock.html>.
+- [JL-DEBUG] JieLi SDK V1.2.0, `cpu_effic_init` in `cpu/wl82/debug.c`, read on 2026-12-23, <https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK/blob/release/AC79NN_SDK_V1.2.0/cpu/wl82/debug.c>.
 - [JL-FPU] JieLi, hardware floating point, undated, <https://doc.zh-jieli.com/AC79/zh-cn/master/module_example/system/%E7%A1%AC%E4%BB%B6%E6%B5%AE%E7%82%B9.html>.
 - [JL-SDTAP] JieLi, SDTAP, undated, <https://doc.zh-jieli.com/AC79/zh-cn/master/module_example/system/SDTAP.html>.
 - [JL-WDT] JieLi, exceptions and watchdog, V1.1.0, <https://doc.zh-jieli.com/AC79/zh-cn/release_v1.1.0/module_example/system/exception.html>.
@@ -268,7 +348,8 @@ All pages were read on 2026-12-22. A date in an entry is the date of the source,
 - [JLSDK] JieLi SDK V1.0.3, third-party mirror, <https://raw.githubusercontent.com/jeffreywugz/fw-AC79_AIoT_SDK/release/AC79NN_SDK_V1.0.3/>.
 - [LUNAR] Lunar Modulator, handoff notes, undated, <https://raw.githubusercontent.com/ip2k/lunar-modulator/main/HANDOFF.md>.
 - [MAN] M-VAVE, FM-1 manual, undated, <https://m.media-amazon.com/images/I/A1WOydif9HL.pdf>.
-- [MATRYOSHKA] matryoshka, `docs/measurements/2026-11-16-fpu.md`, 2026-11-16, <https://github.com/glvno/matryoshka>.
+- [MATRYOSHKA] matryoshka, `docs/measurements/2026-11-16-fpu.md`, 2026-11-16, at b890d2e, read on 2026-12-23, <https://github.com/glvno/matryoshka>.
+- [MATRYOSHKA-EMU] matryoshka, "The timing model" in `docs/EMULATOR.md`, and `tools/emu/timing.txt`, at b890d2e, read on 2026-12-23, <https://github.com/glvno/matryoshka>.
 - [MBOOT] M-Bootloader specification, 2026-12-21, <https://raw.githubusercontent.com/jvitkauskas/m-bootloader/main/docs/SPEC.md>.
 - [OPEN] M-VAVE, FM1 Open SDK, main, <https://github.com/m-vave/fm1_open>.
 - [RUST-BSP] fm1-rust, `fm1/README.md`, main at d498a7d, <https://github.com/fm1-rust/fm1-rust>.

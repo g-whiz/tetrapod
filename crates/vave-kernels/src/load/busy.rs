@@ -1,0 +1,70 @@
+use super::{
+    Cores, FullLoad, LoadKernel, kit::Start, render_all, render_cpu0, render_cpu1,
+    track::Instrument,
+};
+use crate::{Kernel, record::Core};
+
+/// How a voice of the break sampler reads its sample.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Reading {
+    /// The sample with which each note starts.
+    pub(super) start: u32,
+    /// The speed in the middle of its range, which is 0.1 wide on both sides.
+    pub(super) speed: f32,
+}
+
+/// Up to the highest speed, from the last sample of a compressed block,
+/// which makes the decoder read the whole block at once.
+pub(super) const FASTEST: Reading = Reading {
+    start: 504,
+    speed: 3.9,
+};
+
+/// Close to the speed of the recording, from its first sample.
+const ORIGINAL: Reading = Reading {
+    start: 0,
+    speed: 0.9,
+};
+
+/// The kernels of the full load with fewer worst cases at once.
+pub(crate) const KERNELS: &[Kernel] = &[
+    Kernel::from_load(
+        "load-busy",
+        LoadKernel::new(
+            |load, lines, drive| {
+                start(load);
+                render_all(load, lines, drive);
+            },
+            Cores::Either,
+        ),
+    ),
+    Kernel::from_load(
+        "load-busy-cpu0",
+        LoadKernel::new(
+            |load, _, drive| {
+                start(load);
+                render_cpu0(load, drive);
+            },
+            Cores::Only(Core::Cpu0),
+        ),
+    ),
+    Kernel::from_load(
+        "load-busy-cpu1",
+        LoadKernel::new(
+            |load, lines, drive| {
+                start(load);
+                render_cpu1(load, lines, drive);
+            },
+            Cores::Only(Core::Cpu1),
+        ),
+    ),
+];
+
+fn start(load: &mut FullLoad) {
+    load.start_with([
+        Instrument::Breaks(ORIGINAL),
+        Instrument::Drums(Start::Free),
+        Instrument::Synthesizer,
+        Instrument::Synthesizer,
+    ]);
+}

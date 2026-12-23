@@ -7,12 +7,15 @@
 //! the switch of the clock, and the status message. [`check_ram_reader`] judges
 //! the program that reads RAM in download mode, without booting an image.
 //! [`Package`] unpacks the application from a package for M-Flasher.
+//! [`measure_load`] estimates the cycles of the kernels that render a part of the
+//! full load.
 //! The crate runs on the host only. It is a workspace of its own, so that the
 //! firmware never depends on the emulator.
 //!
 //! The emulator computes `f32` with the processor of the host. A check that
 //! passes therefore shows that the compiler generated the right code, and says
-//! nothing about the arithmetic or the speed of the chip.
+//! nothing about the arithmetic of the chip. An estimate of cycles counts what the
+//! instructions take from RAM. Only a measurement on the chip shows its speed.
 //!
 //! # Features
 //!
@@ -26,9 +29,11 @@ mod bridge;
 mod bus;
 mod clock;
 mod clock_and_status;
+mod cost;
 mod cpu1;
 mod hold;
 mod host_reads;
+mod load;
 mod machine;
 mod package;
 mod ram_reader;
@@ -38,6 +43,8 @@ mod tone;
 mod unit;
 
 pub use block::{BlockError, check_block};
+pub use cost::{Cost, Meter};
+pub use load::{BlockCost, CostError, measure_load};
 pub use machine::{RecordError, Recording, StopAt, describe_log, holds_log_register, record};
 pub use package::{Package, PackageError};
 pub use ram_reader::{RamReaderError, check_ram_reader};

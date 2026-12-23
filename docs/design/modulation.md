@@ -8,7 +8,7 @@
 
 ## Abstract
 
-Engines and effects declare their parameters in constant tables. The base value, the automation of a clip, the values of a note, and the modulators combine in one normalized range, and a curve then turns the result into hertz, decibels, or seconds. A track has 8 modulator slots, 32 connections, and 4 macros. Their cost is a count of instructions in the emulator, and a benchmark has to measure the cycles.
+Engines and effects declare their parameters in constant tables. The base value, the automation of a clip, the values of a note, and the modulators combine in one normalized range, and a curve then turns the result into hertz, decibels, or seconds. A track has 8 modulator slots, 32 connections, and 4 macros. Their cost is a count of instructions in the emulator with an estimate of the cycles, and a benchmark has to measure it.
 
 ## 1. Introduction
 
@@ -157,7 +157,7 @@ A jump takes no time. These rules keep the phases of synchronized modulators def
 | Connections | 32, of which 16 per voice | OD-43. The part per voice is a proposal. |
 | Parameters | 272 | Instrument 128 (16 for each of 8 drum hits), inserts 3 x 12, note effects 36, channel 8, slots 8 x 8 |
 | Active targets | 35, of which 19 per voice | One for each connection and each of the 3 note values. Per voice, the 16 connections and the 3 note values. A parameter that only a lane moves is no target. |
-| Active lanes, voices | At most 8 each | Assumptions. The number of voices is question 4 in Section 10 of `docs/design/architecture.md`. |
+| Active lanes, voices | At most 8 each | Assumptions. A drum track uses 4 voices (OD-50) and a break track 2 (OD-10). The number for the synthesizer is question 4 in Section 10 of `docs/design/architecture.md`. |
 
 The module `counts` of `vave-mod` holds every count as a constant. Another number of macros or steps also needs their names in the tables of the channel and of the modulators, and the build fails until they match.
 
@@ -202,18 +202,18 @@ A full track uses all 8 slots with two of each modulator, all 32 connections, 35
 | --- | --- |
 | Full track without voices, per tick | 5,969 |
 | Each voice of it, per tick | 1,786 |
-| 4 full tracks with 18 voices (8 drum, 2 break, 2 x 4 synthesizer), per tick | 56,112 |
-| The same for the 4 ticks of a block | 224,448 |
+| 4 full tracks with 14 voices (2 x 4 drum, 2 break, 4 synthesizer), as in the full load, per tick | 48,968 |
+| The same for the 4 ticks of a block | 195,872 |
 | First tick of a full track with 8 voices after a change to modules, slots, or connections | 37,736 |
 | New clip with 8 other lanes and segments on one track, in addition to the tick: 7,006 to apply the changes and 3,369 to prepare the lanes | 10,375 |
 
-The first voice of a track adds 22 instructions to its 1,786, so the total is 4 x (5,969 + 22) + 18 x 1,786.
+The first voice of a track adds 22 instructions to its 1,786, so the total is 4 x (5,969 + 22) + 14 x 1,786 (calculated).
 
-With an assumed cost of 1 cycle per instruction, the full load takes 24% of a block at 320 MHz and 30% of the budget of PROP-5. The true cost is unknown. An `f32` add or multiply takes 1.6 to 2 cycles (Section 2 of `docs/research/hardware.md`), and cache misses add to it.
+An instruction takes 2.7 to 3.0 cycles on average, because calls, branches, and loads are expensive. The estimate of Section 5.5 of `docs/design/benchmark.md` gives 523,000 to 581,000 cycles per block for the full load, which is 56 to 63% of a block at 320 MHz and 70 to 78% of the budget of PROP-5. Cache misses add to it. With `opt-level = 3` for `vave-dsp` and `vave-mod`, the estimate is 377,000 to 428,000 cycles.
 
 The M4 benchmark must measure the cost of each modulator type, a connection, an exponential target, and the first tick after a change on CPU1. It must also measure the slowest block at full load with all notes starting in one tick, with the code in RAM and in flash, because one cache miss takes about 413 cycles (calculated from 1.29 us in Section 4.2 of `docs/research/hardware.md`).
 
-If the load does not fit, a tick of 64 frames comes first, which should halve the cost. Fewer voices come second and fewer slots last (OD-5).
+The estimate says that the load does not fit. If a measurement on the unit confirms it, a tick of 64 frames comes first (OD-51), which should halve the cost. One drum track instead of two comes second (OD-52), fewer voices come third, and fewer slots last (OD-5).
 
 ## 7. Automation Curves
 
