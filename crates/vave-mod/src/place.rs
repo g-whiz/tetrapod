@@ -67,7 +67,11 @@ impl Place {
     }
 
     pub(crate) fn parameter(self, offset: usize) -> Option<ParameterIndex> {
-        let position = self.positions().nth(offset)?;
+        let positions = self.positions();
+        let position = positions.start + offset;
+        if position >= positions.end {
+            return None;
+        }
         ParameterIndex::new(u16::try_from(position).ok()?).ok()
     }
 
@@ -81,9 +85,9 @@ fn small_index(position: usize) -> Option<u8> {
 }
 
 /// Returns the number of the macro whose value is `parameter`, if it is one.
-pub(crate) fn macro_number(parameter: ParameterIndex) -> Option<usize> {
+pub(crate) fn macro_number(parameter: ParameterIndex) -> Option<MacroIndex> {
     let number = parameter.position().checked_sub(CHANNEL)?;
-    (number < crate::MACROS).then_some(number)
+    MacroIndex::new(small_index(number)?).ok()
 }
 
 pub(crate) fn macro_parameter(number: MacroIndex) -> Option<ParameterIndex> {

@@ -3,6 +3,7 @@ use crate::{
     cycles::Ratio,
     modulator::{
         Restart, Shape, SlotValues,
+        clock::turn,
         tables::{DIVISIONS, RESTARTS, SHAPES, envelope, lfo, random, steps},
     },
 };
@@ -20,7 +21,8 @@ pub(crate) struct ClockSettings {
 pub(crate) struct LfoSettings {
     pub(crate) clock: ClockSettings,
     pub(crate) shape: Shape,
-    pub(crate) phase: f32,
+    /// In units of 2 to the power of -32 cycles.
+    pub(crate) phase: u32,
     /// The part of the cycle that the first half of the wave takes, which lies
     /// between 0 and 1.
     pub(crate) skew: f32,
@@ -55,13 +57,23 @@ pub(crate) enum Settings {
 }
 
 impl Settings {
+    /// The settings of a slot without a modulator.
+    pub(crate) const NONE: Self = Self::Envelope(EnvelopeSettings {
+        attack: 0.0,
+        hold: 0.0,
+        decay: 0.0,
+        sustain: 0.0,
+        release: 0.0,
+        bend: 1.0,
+    });
+
     pub(crate) fn new(kind: ModulatorKind, values: &SlotValues) -> Self {
         let value = |number| value(values, number);
         match kind {
             ModulatorKind::Lfo => Self::Lfo(LfoSettings {
                 clock: ClockSettings::new(value(lfo::RATE), value(lfo::DIVISION)),
                 shape: chosen(&SHAPES, value(lfo::SHAPE)).unwrap_or(Shape::Sine),
-                phase: value(lfo::PHASE),
+                phase: turn(value(lfo::PHASE)),
                 skew: value(lfo::SKEW),
                 fade_in: value(lfo::FADE_IN),
             }),

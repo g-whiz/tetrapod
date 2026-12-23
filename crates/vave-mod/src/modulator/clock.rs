@@ -2,8 +2,8 @@ use vave_dsp::sine;
 
 use crate::{
     TICK_SECONDS,
-    cycles::Cycles,
-    modulator::{ClockSettings, LfoSettings},
+    cycles::{Cycles, Ratio},
+    modulator::LfoSettings,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -12,6 +12,19 @@ pub(crate) enum Shape {
     Triangle,
     Saw,
     Square,
+}
+
+/// How the clocks of a slot move in a control tick.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Movement {
+    /// Each clock goes on by this part of a cycle, in units of 2 to the power of
+    /// -32.
+    By(u32),
+    /// All clocks reach the same place.
+    To(Cycles),
+    /// Each clock reaches the place that the song gives since the start of its
+    /// note.
+    SinceNote { position: Cycles, ratio: Ratio },
 }
 
 /// The time of a modulator that repeats, in its own cycles.
@@ -32,20 +45,21 @@ impl Clock {
         self.cycles
     }
 
-    /// Moves one tick ahead, or to the place that `song` gives for a synchronized
-    /// clock.
-    pub(crate) fn advance(&mut self, settings: &ClockSettings, song: Cycles) {
-        self.ticks = self.ticks.saturating_add(1);
-        self.cycles = match settings.ratio {
-            Some(ratio) => song.scaled(ratio),
-            None => self.cycles.plus(settings.step),
+    /// Moves one tick ahead, for a clock whose note started at `note_start`.
+    #[inline]
+    pub(crate) fn advance(&mut self, movement: &Movement, note_start: Cycles) {
+        self.cycles = match *movement {
+            Movement::By(step) => self.cycles.plus(step),
+            Movement::To(cycles) => cycles,
+            Movement::SinceNote { position, ratio } => position.since(note_start).scaled(ratio),
         };
     }
 
     /// Returns the wave from -1 to 1.
+    #[inline]
     pub(crate) fn wave(&self, settings: &LfoSettings) -> f32 {
         let LfoSettings { phase, skew, .. } = *settings;
-        let place = Cycles::fraction_of(self.cycles.fraction.wrapping_add(turn(phase)));
+        let place = Cycles::fraction_of(self.cycles.fraction.wrapping_add(phase));
         let bent = if place < skew {
             0.5 * place / skew
         } else {
@@ -73,12 +87,15 @@ impl Clock {
         }
     }
 
-    /// Returns the factor from 0 to 1 of a fade-in that takes `seconds`.
+    /// Counts the tick and returns the factor from 0 to 1 of a fade-in that takes
+    /// `seconds`.
     #[expect(
         clippy::cast_precision_loss,
         reason = "a fade is over long before the count needs more than 24 bits"
     )]
-    pub(crate) fn fade(&self, seconds: f32) -> f32 {
+    #[inline]
+    pub(crate) fn fade_in(&mut self, seconds: f32) -> f32 {
+        self.ticks = self.ticks.saturating_add(1);
         let elapsed = self.ticks as f32 * TICK_SECONDS;
         if elapsed < seconds {
             elapsed / seconds
@@ -91,8 +108,15 @@ impl Clock {
     /// index. The value of the step before it goes over into it during the part
     /// `slew` of the cycle. The index starts again after `count` steps, or never
     /// when `count` is 0.
+    #[inline]
     pub(crate) fn step(&self, count: u32, slew: f32, value_at: impl Fn(u32) -> f32) -> f32 {
-        let index = |step: u32| step.checked_rem(count).unwrap_or(step);
+        let index = |step: u32| {
+            if step < count {
+                step
+            } else {
+                step.checked_rem(count).unwrap_or(step)
+            }
+        };
         let current = value_at(index(self.cycles.whole));
         let place = Cycles::fraction_of(self.cycles.fraction);
         if place < slew {
@@ -115,6 +139,7 @@ impl Clock {
     clippy::cast_sign_loss,
     reason = "the product lies between 0 and 2 to the power of 24"
 )]
-fn turn(turns: f32) -> u32 {
+#[inline]
+pub(super) fn turn(turns: f32) -> u32 {
     ((turns * 16_777_216.0) as u32) << 8
 }

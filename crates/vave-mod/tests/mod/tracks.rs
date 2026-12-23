@@ -139,6 +139,105 @@ fn the_values_of_a_note_need_no_connection() {
 }
 
 #[test]
+fn a_parameter_that_only_a_note_moves_follows_its_base_its_lane_and_the_next_note() {
+    let mut track = Track::new();
+    let pan = track.instrument(PAN);
+    let start = |track: &mut Track, voice, steps| {
+        let note = NoteValues::new(0, 60.0, Norm::ONE).with_pan(amount(steps));
+        track.modulation.note_on(voice_index(voice), &note);
+    };
+    let check = |track: &mut Track, expected: [f32; 2]| {
+        for _ in 0..2 {
+            track.tick();
+            for (voice, expected) in [4, 1].into_iter().zip(expected) {
+                let value = track.modulation.voice_value(pan, voice_index(voice));
+                assert_close(value, expected, 1e-6);
+            }
+        }
+    };
+    start(&mut track, 4, 4096);
+    start(&mut track, 1, -4096);
+    check(&mut track, [0.75, 0.25]);
+    track.apply(PatchChange::Base(pan, norm(8192)));
+    check(&mut track, [0.5, 0.0]);
+    track.automate(0, pan);
+    let segment = Some(constant(norm(24_576)));
+    track.modulation.set_segment(lane_index(0), segment);
+    check(&mut track, [1.0, 0.5]);
+    track.apply(PatchChange::Lane(lane_index(0), None));
+    check(&mut track, [0.5, 0.0]);
+    start(&mut track, 1, 8192);
+    check(&mut track, [0.5, 0.75]);
+    let level = track.instrument(LEVEL);
+    track.connect(Connection::new(macro_source(0), level, Amount::ONE));
+    check(&mut track, [0.5, 0.75]);
+}
+
+#[test]
+fn a_voice_keeps_its_values_when_others_start_and_end() {
+    let mut track = Track::new();
+    let pan = track.instrument(PAN);
+    let random = track.probe(Source::NoteRandom, FIRST_VOICE_PARAMETER);
+    track.note_on(7, 7);
+    track.tick();
+    let kept = track.modulation.voice_value(random, voice_index(7));
+    let note = NoteValues::new(2, 60.0, Norm::ONE).with_pan(amount(4096));
+    let check = |track: &Track| {
+        let value = |parameter| track.modulation.voice_value(parameter, voice_index(7));
+        assert_close(value(random), kept, 0.0);
+        assert_close(value(pan), 0.5, 1e-6);
+    };
+    for voice in [0, 3] {
+        track.modulation.note_on(voice_index(voice), &note);
+        check(&track);
+        track.tick();
+        check(&track);
+    }
+    for voice in [3, 0] {
+        track.modulation.end_voice(voice_index(voice));
+        check(&track);
+        track.tick();
+        check(&track);
+    }
+}
+
+#[test]
+fn a_modulator_follows_each_change_of_its_parameters() {
+    for scope in [Scope::Track, Scope::Voice] {
+        let mut track = Track::new();
+        let place = track.set_slot(0, ModulatorKind::Envelope, scope);
+        for number in [0, 2] {
+            track.set(place, number, Norm::ZERO);
+        }
+        let sustain = track.parameter(place, 3);
+        let output = track.probe(slot(0), FIRST_VOICE_PARAMETER);
+        track.note_on(0, 0);
+        let check = |track: &mut Track, expected| {
+            for _ in 0..2 {
+                track.tick();
+                assert_close(track.voice_probe(output, 0), expected, 1e-6);
+            }
+        };
+        check(&mut track, 0.5);
+        track.apply(PatchChange::Base(sustain, norm(8192)));
+        check(&mut track, 0.25);
+        track.automate(0, sustain);
+        let segment = Some(constant(norm(24_576)));
+        track.modulation.set_segment(lane_index(0), segment);
+        check(&mut track, 0.75);
+        track.apply(PatchChange::Lane(lane_index(0), None));
+        check(&mut track, 0.25);
+        let connection = Connection::new(macro_source(0), sustain, Amount::ONE);
+        let index = track.connect(connection);
+        let number = track.parameter(Place::Channel, 0);
+        track.apply(PatchChange::Base(number, norm(16_384)));
+        check(&mut track, 0.75);
+        track.apply(PatchChange::Connection(index, None));
+        check(&mut track, 0.25);
+    }
+}
+
+#[test]
 fn a_target_of_the_track_follows_the_last_voice_and_keeps_its_value() {
     let mut track = Track::new();
     let level = track.probe(Source::NoteLevel, 0);

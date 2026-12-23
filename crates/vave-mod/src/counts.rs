@@ -64,9 +64,6 @@ pub(crate) const NOTE_VALUES: usize = 3;
 /// index a mask.
 pub(crate) const SOURCES: usize = (SLOTS + MACROS + NOTE_VALUES + 1).next_power_of_two();
 
-/// The places for what a note adds to a parameter, of which the last is always 0.
-pub(crate) const OFFSETS: usize = (NOTE_VALUES + 1).next_power_of_two();
-
 pub(crate) const TARGETS: usize = CONNECTIONS + NOTE_VALUES;
 
 pub(crate) const VOICE_TARGETS: usize = VOICE_CONNECTIONS + NOTE_VALUES;

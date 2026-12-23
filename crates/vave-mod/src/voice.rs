@@ -1,9 +1,8 @@
 use crate::{
-    Amount, ModulatorKind, Norm, VOICE_SLOTS,
-    counts::{OFFSETS, VOICE_TARGETS},
-    cycles::Cycles,
-    modulator::State,
-    source::Sources,
+    Amount, ModulatorKind, Norm, VOICE_SLOTS, VOICES, VoiceIndex,
+    counts::{NOTE_VALUES, VOICE_TARGETS},
+    modulator::{NoteStart, State},
+    source::VoiceSources,
 };
 
 const MIDDLE_PITCH: f32 = 60.0;
@@ -59,14 +58,13 @@ impl NoteValues {
     }
 
     /// Returns what the note adds to its parameters, in the order of
-    /// `NoteValue::ALL`, and 0 in the last place. A full level leaves its parameter
-    /// as it is, and a level of 0 brings it to 0.
-    pub(crate) fn offsets(&self) -> [f32; OFFSETS] {
+    /// `NoteValue::ALL`. A full level leaves its parameter as it is, and a level of
+    /// 0 brings it to 0.
+    pub(crate) fn offsets(&self) -> [f32; NOTE_VALUES] {
         [
             self.level.to_f32() - 1.0,
             self.pan.to_f32(),
             self.engine.to_f32(),
-            0.0,
         ]
     }
 }
@@ -80,27 +78,110 @@ fn key_tracking(pitch: f32) -> f32 {
     }
 }
 
-/// The state of one voice, which has a value for each target that differs
-/// between voices.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Voice {
-    pub(crate) is_sounding: bool,
-    pub(crate) note: u32,
-    pub(crate) start: Cycles,
-    pub(crate) sources: Sources,
-    pub(crate) offsets: [f32; OFFSETS],
-    pub(crate) states: [State; VOICE_SLOTS],
-    pub(crate) values: [f32; VOICE_TARGETS],
+/// The place of a voice in the tables of [`Voices`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Column(u8);
+
+impl Column {
+    #[inline]
+    pub(crate) const fn position(self) -> usize {
+        self.0 as usize % VOICES
+    }
 }
 
-impl Voice {
-    pub(crate) const IDLE: Self = Self {
-        is_sounding: false,
-        note: 0,
-        start: Cycles::ZERO,
-        sources: Sources::INITIAL,
-        offsets: [0.0; OFFSETS],
-        states: [State::new(ModulatorKind::Lfo); VOICE_SLOTS],
-        values: [0.0; VOICE_TARGETS],
+/// Exchanges two columns of a table.
+pub(crate) fn exchange<T, const ROWS: usize>(
+    table: &mut [[T; VOICES]; ROWS],
+    first: Column,
+    second: Column,
+) {
+    for row in table {
+        row.swap(first.position(), second.position());
+    }
+}
+
+/// The state of all voices, with one column for each.
+///
+/// The voices that sound have the first columns. Work for all of them is then a
+/// loop over the start of a row, which has nothing to decide for each voice.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Voices {
+    count: u8,
+    columns: [Column; VOICES],
+    pub(crate) notes: [NoteStart; VOICES],
+    pub(crate) sources: VoiceSources,
+    pub(crate) states: [[State; VOICES]; VOICE_SLOTS],
+    pub(crate) values: [[f32; VOICES]; VOICE_TARGETS],
+}
+
+impl Voices {
+    pub(crate) const IDLE: Self = {
+        let mut columns = [Column(0); VOICES];
+        let mut column = 0;
+        while column < VOICES {
+            #[expect(clippy::cast_possible_truncation, reason = "a track has 8 voices")]
+            {
+                columns[column] = Column(column as u8);
+            }
+            column += 1;
+        }
+        Self {
+            count: 0,
+            columns,
+            notes: [NoteStart::NONE; VOICES],
+            sources: VoiceSources::INITIAL,
+            states: [[State::new(ModulatorKind::Lfo); VOICES]; VOICE_SLOTS],
+            values: [[0.0; VOICES]; VOICE_TARGETS],
+        }
     };
+
+    /// Returns the number of voices that sound.
+    #[inline]
+    pub(crate) fn count(&self) -> usize {
+        usize::from(self.count)
+    }
+
+    #[inline]
+    pub(crate) fn column(&self, voice: VoiceIndex) -> Column {
+        self.columns[voice.position() % VOICES]
+    }
+
+    /// Returns the column of a voice if it sounds.
+    pub(crate) fn sounding(&self, voice: VoiceIndex) -> Option<Column> {
+        let column = self.column(voice);
+        (column.0 < self.count).then_some(column)
+    }
+
+    /// Gives a silent voice a column among those that sound, and returns it.
+    pub(crate) fn start(&mut self, voice: VoiceIndex) -> Column {
+        let column = Column(self.count);
+        self.exchange(self.column(voice), column);
+        self.count += 1;
+        column
+    }
+
+    /// Takes a voice out of those that sound.
+    pub(crate) fn end(&mut self, voice: VoiceIndex) {
+        if let Some(column) = self.sounding(voice) {
+            self.count -= 1;
+            self.exchange(column, Column(self.count));
+        }
+    }
+
+    fn exchange(&mut self, first: Column, second: Column) {
+        if first == second {
+            return;
+        }
+        for column in &mut self.columns {
+            if *column == first {
+                *column = second;
+            } else if *column == second {
+                *column = first;
+            }
+        }
+        self.notes.swap(first.position(), second.position());
+        self.sources.exchange(first, second);
+        exchange(&mut self.states, first, second);
+        exchange(&mut self.values, first, second);
+    }
 }
