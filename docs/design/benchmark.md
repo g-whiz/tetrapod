@@ -54,6 +54,8 @@ This project calculated the half-band filter of the delay and the reverb. It is 
 
 Both lines hold samples in a logarithmic 16-bit format with 2,048 steps in each octave down to -84 dBFS, equal steps below, and a largest sample of 4. Linear 16-bit samples rounded towards 0, as [PLATE] recommends, made a quiet sound decay too fast: a sine at -40 dBFS took 5 s instead of 10 s (measured on the host). The format rounds to the nearest step above -84 dBFS, where the loss of each feedback path is larger than the rounding, and towards 0 below, so the sound still ends in exact silence.
 
+Both effects compute several samples in one pass, step by step, because short loops keep their numbers in registers. A pass of the reverb has up to 64 samples of the line and one of the delay up to 24. Every place that a pass reads lies further back than its length. The feedback of the delay takes the echo that was read 3 samples earlier instead of reading the line a second time. At rest both are the same, and in a glide the feedback follows the delay time 0.14 ms late (calculated). In the reverb, the moving diffusers follow a line between points of the sine that are 32 samples apart, and new gains move in a line within each pass.
+
 The delay line clips at 4 times the full scale, which is +12 dBFS. The output of the reverb is not limited. Full-scale noise at the longest decay gave a peak of 3.1 (measured on the host), so the caller has to scale the send or the output of the reverb.
 
 The decoder reads sample by sample, because decoding a whole ADPCM block at once would make one audio block cost more than the next (RT-6). It plays at up to 4 times the speed, so it reads at most 512 samples per audio block. A slice that starts inside an ADPCM block adds up to 504 samples to its first audio block, because an ADPCM block can only be decoded from its start.
@@ -284,36 +286,38 @@ The table shows the slowest block in thousands of cycles, for the profile of the
 
 | Part | Instructions at `"s"`, in thousands | Estimate at `"s"` | Estimate at 3 | Limit |
 | --- | --- | --- | --- | --- |
-| Full load on one core | 1,475 | 3,523 to 4,035 | 2,288 to 2,641 | 742 |
-| Share of CPU1 | 1,141 | 2,807 to 3,206 | 1,869 to 2,155 | 742 |
-| Share of CPU0 | 335 | 718 to 832 | 422 to 489 | 371 |
+| Full load on one core | 1,291 | 3,018 to 3,458 | 2,084 to 2,399 | 742 |
+| Share of CPU1 | 967 | 2,332 to 2,664 | 1,678 to 1,929 | 742 |
+| Share of CPU0 | 325 | 689 to 797 | 409 to 473 | 371 |
 | Drums, 8 hits | 311 | 698 to 815 | 488 to 572 | |
 | Modulation, with the start of the notes | 262 | 692 to 771 | 489 to 557 | |
 | Synthesizer, 8 voices | 194 | 486 to 562 | 371 to 428 | |
 | Breaks, 2 voices | 242 | 469 to 552 | 251 to 294 | |
-| Reverb | 122 | 307 to 349 | 135 to 153 | |
-| EQ of 4 tracks | 106 | 276 to 315 | 205 to 233 | |
-| Delay | 105 | 231 to 260 | 111 to 127 | |
-| Distortion of 4 tracks | 37 | 111 to 123 | 52 to 59 | |
-| Compressor of 4 tracks | 28 | 72 to 80 | 36 to 42 | |
+| EQ of 4 tracks | 75 | 196 to 216 | 153 to 168 | |
+| Reverb, and the sum of both effects and the mix | 56 | 107 to 124 | 83 to 95 | |
+| Delay | 41 | 83 to 98 | 52 to 60 | |
+| Distortion of 4 tracks | 28 | 76 to 86 | 52 to 59 | |
+| Compressor of 4 tracks | 28 | 70 to 78 | 36 to 42 | |
 | Level and pan of 4 tracks | 23 | 66 to 74 | 53 to 60 | |
-| Sum of the tracks and the sends | 19 | 48 to 56 | 48 to 56 | |
-| Master chain | 26 | 68 to 78 | 51 to 58 | |
+| Sum of the tracks and the sends | 6 | 19 to 20 | 19 to 20 | |
+| Master chain | 23 | 57 to 63 | 38 to 43 | |
+
+The load keeps the settings of the delay and the reverb, and its distortion is loud. Trials with other settings show the dearer cases. While the decay moves, the reverb takes 120 to 138 thousand cycles at `"s"` and 91 to 105 at 3. A gliding delay costs no more than one at rest. When every step of the driven input is below 0.01, as in a quiet passage, the distortion of 4 tracks takes 83 to 93 at `"s"` and 54 to 63 at 3.
 
 The full load does not fit:
 
 - The instructions alone are above both limits together, which allow 1,114 thousand cycles, even if each took one cycle.
-- The estimate at `opt-level = "s"` is 3.2 to 3.6 times what both cores together may use, and at 3 it is 2.1 to 2.4 times that. Another split cannot help, because the sum is too large.
-- If a taken branch cost only 1 cycle, the low estimate at `"s"` would still be about 3,010 thousand cycles (calculated).
-- A block in which no note starts is not much cheaper, with 3,244 to 3,707 thousand cycles.
+- The estimate at `opt-level = "s"` is 2.7 to 3.1 times what both cores together may use, and at 3 it is 1.9 to 2.2 times that. Another split cannot help, because the sum is too large.
+- If a taken branch cost only 1 cycle, the low estimate at `"s"` would still be about 2,590 thousand cycles (calculated).
+- A block in which no note starts is not much cheaper, with 2,739 to 3,131 thousand cycles.
 - Steps 1 and 2 of Section 5.3 remove at most half of the modulation and half of the synthesizer, which are 589 to 667 thousand cycles at `"s"` and 430 to 493 at 3 (calculated).
 
-At `"s"`, jumps and the registers that they save take 42% of the low estimate. Two patterns dominate:
+At `"s"`, jumps and the registers that they save take 39% of the low estimate. Two patterns dominate:
 
-- Calls of small functions for each frame. A block makes 32,900 calls. The most frequent functions are the two of `Ramp` with 14,400 calls, `unpack` and `pack` of the half-rate lines with 4,700, `sine` with 2,300, `Curve::apply` with 2,100, the step size of the decoder with 2,100, and the sum of the connections with 1,900.
-- Short loops whose branch costs more than their body: the sections of the EQ with 4,600 passes, the decoder with 6,100, the voices and gains with 32 passes per tick, and `memcpy` and `memset` with 12,300.
+- Calls of small functions for each frame. A block makes 25,300 calls. The most frequent functions are the two of `Ramp`, the step size of the decoder, `sine`, `Curve::apply`, and the sum of the connections.
+- Short loops whose branch costs more than their body: the decoder, the voices and gains with 32 passes per tick, and `memcpy` and `memset`.
 
-With `opt-level = 3`, the compiler inlines most of the small functions. A block makes 10,500 calls, jumps fall to 30%, and the low estimate falls by 35%. The code of `vave-dsp-check` grows from 55,476 to 80,160 bytes, and the results stay the same bit for bit. With the same setting for `vave-kernels`, which here stands in for the engine, the low estimate falls by another 9% and the code grows by another 17 KB.
+With `opt-level = 3`, the compiler inlines most of the small functions. A block makes 10,500 calls, jumps fall to 30%, and the low estimate falls by 31%. The code of `vave-dsp-check` grows from 70,012 to 95,092 bytes, and the results stay the same bit for bit. With the same setting for `vave-kernels`, which here stands in for the engine, the low estimate falls by another 10% and the code grows by another 17 KB.
 
 The proposal is `opt-level = 3` for `vave-dsp` and `vave-mod`. The profile belongs to the dependency list of the recovery core, so this change has to wait for the next bootstrap session. The code would still have to become about twice as fast.
 
