@@ -3,9 +3,14 @@ set -euo pipefail
 # shellcheck source=scripts/fixtures/flash-gate/fake.bash
 source "${FAKE_LIBRARY}"
 [[ "$1 $2" == "run --" ]]
+if [[ "$3" == ram-timing-arguments ]]; then
+    value timing-arguments "--addr 0x01C31000 --call FC80 --call FC81 --read 0x01C31100:992"
+    exit
+fi
 record "check $3 $(cat -- "${@:4}" | tr '\n' ',')"
-# check-ram-reader is the name of the other fake.
-failure="$(value "check-${3/%ram-reader/ram-reader-run}" "")"
+# check-ram-reader and check-ram-timing are the names of other fakes.
+check="${3/%ram-reader/ram-reader-run}"
+failure="$(value "check-${check/%ram-timing/ram-timing-run}" "")"
 [[ -z "${failure}" ]] || {
     printf '%s: rejected, %s\n' "$4" "${failure}" >&2
     exit 1
@@ -13,6 +18,9 @@ failure="$(value "check-${3/%ram-reader/ram-reader-run}" "")"
 if [[ "$3" == "$(value change-at recovery)" && -e "${FAKE}/set/change-worktree" ]]; then
     printf 'changed\n' >"$(dirname "$0")/../new-file"
 fi
-if [[ "$3" == recovery && -e "${FAKE}/set/change-commit" ]]; then
+if [[ "$3" == ram-timing-report ]]; then
+    printf 'case unit counter\n'
+fi
+if [[ "$3" == "$(value commit-at recovery)" && -e "${FAKE}/set/change-commit" ]]; then
     git -C "$(dirname "$0")" commit --quiet --allow-empty --message Later
 fi

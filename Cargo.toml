@@ -5,6 +5,7 @@ members = [
     "crates/vave-firmware",
     "crates/vave-kernels",
     "crates/vave-mod",
+    "crates/vave-ram-timing",
     "crates/vave-recovery",
     "crates/vave-recovery-core",
     "crates/vave-seq",

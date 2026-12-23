@@ -6,8 +6,16 @@ use std::collections::{HashMap, HashSet, hash_map::Entry};
 use fm1_isa::pi32v2_table::{Kind, decode};
 
 /// The cost of a class in tenths of a cycle: the lowest and the highest figure of
-/// the sources.
-type Range = [u64; 2];
+/// the sources, and the calibrated one.
+///
+/// The calibrated figure is the one that single instructions gave on an FM-1, with
+/// code and data in RAM at 48 MHz. It is that of pi32v2-isa where nothing was
+/// measured, because the measured ones agree with that source, except for branches
+/// and the wait after a load.
+type Costs = [u64; 3];
+
+const LOW: usize = 0;
+const CALIBRATED: usize = 2;
 
 const TENTHS: u64 = 10;
 
@@ -15,50 +23,50 @@ const TENTHS: u64 = 10;
 const CACHE_LINE: u32 = 64;
 
 macro_rules! classes {
-    ($($(#[$doc:meta])* $class:ident = $range:expr,)+) => {
+    ($($(#[$doc:meta])* $class:ident = $costs:expr,)+) => {
         /// The kinds of instructions whose costs differ.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         enum Class {
             $($(#[$doc])* $class,)+
         }
 
-        const COSTS: &[Range] = &[$($range,)+];
+        const COSTS: &[Costs] = &[$($costs,)+];
     };
 }
 
 classes! {
-    Simple = [10, 10],
+    Simple = [10, 10, 10],
     /// Marked to run at the same time as the load or store that follows.
-    Parallel = [0, 10],
-    LongConstant = [15, 16],
-    Load = [19, 20],
-    LoadPair = [38, 40],
-    Store = [15, 21],
-    StorePair = [30, 42],
+    Parallel = [0, 10, 0],
+    LongConstant = [15, 16, 15],
+    Load = [19, 20, 20],
+    LoadPair = [38, 40, 40],
+    Store = [15, 21, 20],
+    StorePair = [30, 42, 40],
     /// A load and a store in one instruction.
-    Modify = [35, 41],
-    Multiply = [20, 29],
-    WideMultiply = [20, 48],
-    Divide = [100, 101],
+    Modify = [35, 41, 40],
+    Multiply = [20, 29, 20],
+    WideMultiply = [20, 48, 20],
+    Divide = [100, 101, 100],
     /// An addition, a subtraction, or a multiplication of `f32`.
-    Float = [20, 21],
+    Float = [20, 21, 20],
     /// A conversion, a minimum, or a maximum of `f32`.
-    FloatOther = [10, 17],
-    FloatMultiplyAdd = [40, 40],
-    FloatDivide = [40, 40],
+    FloatOther = [10, 17, 10],
+    FloatMultiplyAdd = [40, 40, 40],
+    FloatDivide = [40, 40, 40],
     /// A condition for the next instructions, without a jump.
-    Predicate = [10, 20],
-    NotTaken = [10, 13],
+    Predicate = [10, 20, 10],
+    NotTaken = [10, 13, 10],
     /// The low figure is what a loop pays for each pass, with its counter.
-    TakenBackward = [63, 100],
-    TakenForward = [75, 100],
-    Goto = [71, 78],
-    Call = [75, 75],
+    TakenBackward = [63, 100, 60],
+    TakenForward = [75, 100, 90],
+    Goto = [71, 78, 75],
+    Call = [75, 75, 75],
     /// The jump of a return.
-    Return = [75, 75],
+    Return = [75, 75, 75],
     /// A push or a pop without its registers.
-    Stack = [15, 19],
-    StackRegister = [15, 15],
+    Stack = [15, 19, 15],
+    StackRegister = [15, 15, 15],
 }
 
 /// When a result can be used: this many cycles after the end of its instruction
@@ -224,8 +232,9 @@ pub struct Cost {
     instructions: u64,
     classes: [u64; COSTS.len()],
     waits: u64,
+    calibrated_waits: u64,
     /// The time in which two paired instructions run at once.
-    shared: Range,
+    shared: Costs,
 }
 
 impl Cost {
@@ -242,12 +251,25 @@ impl Cost {
     /// other core are not in them.
     #[must_use]
     pub fn cycles(&self) -> [u64; 2] {
-        [0, 1].map(|bound| {
-            let sum: u64 = zip(self.classes, COSTS)
-                .map(|(count, costs)| count * costs[bound])
-                .sum();
-            (sum + self.waits - self.shared[bound]) / TENTHS
-        })
+        [0, 1].map(|bound| self.sum(bound, self.waits))
+    }
+
+    /// Returns the calibrated estimate in cycles, which leaves out the same as
+    /// [`cycles`](Self::cycles).
+    ///
+    /// It uses what single instructions cost on an FM-1 where that was measured. It
+    /// can lie outside the other two, because an instruction that follows a load can
+    /// use the loaded value without the wait that the sources give.
+    #[must_use]
+    pub fn calibrated_cycles(&self) -> u64 {
+        self.sum(CALIBRATED, self.calibrated_waits)
+    }
+
+    fn sum(&self, figure: usize, waits: u64) -> u64 {
+        let sum: u64 = zip(self.classes, COSTS)
+            .map(|(count, costs)| count * costs[figure])
+            .sum();
+        (sum + waits - self.shared[figure]) / TENTHS
     }
 
     /// Returns the cycles of the lowest estimate that jumps take: branches, calls,
@@ -265,12 +287,13 @@ impl Cost {
         ];
         let sum: u64 = classes
             .into_iter()
-            .map(|class| self.count(class) * COSTS[class as usize][0])
+            .map(|class| self.count(class) * COSTS[class as usize][LOW])
             .sum();
         sum / TENTHS
     }
 
-    /// Returns the cycles that instructions wait for the results of others.
+    /// Returns the cycles that instructions wait for the results of others, by the
+    /// lowest estimate.
     #[must_use]
     pub const fn waits(&self) -> u64 {
         self.waits / TENTHS
@@ -296,6 +319,7 @@ impl Cost {
     pub fn add(&mut self, other: &Self) {
         self.instructions += other.instructions;
         self.waits += other.waits;
+        self.calibrated_waits += other.calibrated_waits;
         for (sum, shared) in self.shared.iter_mut().zip(other.shared) {
             *sum += shared;
         }
@@ -304,19 +328,50 @@ impl Cost {
         }
     }
 
-    fn charge(&mut self, class: Class, count: u64) -> u64 {
+    fn charge(&mut self, class: Class, count: u64) -> Costs {
         self.classes[class as usize] += count;
-        count * COSTS[class as usize][0]
+        COSTS[class as usize].map(|cost| count * cost)
     }
 
     /// Takes back the shorter of two classes that run at the same time.
-    fn overlap(&mut self, first: Class, second: Class) -> u64 {
-        let shorter =
-            [0, 1].map(|bound| COSTS[first as usize][bound].min(COSTS[second as usize][bound]));
+    fn overlap(&mut self, first: Class, second: Class) -> Costs {
+        let (first, second) = (COSTS[first as usize], COSTS[second as usize]);
+        let shorter = [0, 1, 2].map(|figure| first[figure].min(second[figure]));
         for (sum, shared) in self.shared.iter_mut().zip(shorter) {
             *sum += shared;
         }
-        shorter[0]
+        shorter
+    }
+}
+
+/// When each register can be used, by one of the figures.
+#[derive(Debug, Default)]
+struct Timeline {
+    now: u64,
+    ready: [Delays; 16],
+}
+
+impl Timeline {
+    /// Waits until `instruction` can use what it reads, and returns that wait.
+    fn wait(&mut self, instruction: &Instruction) -> u64 {
+        let of_values = instruction.values.iter().map(|place| (place, 0));
+        let of_addresses = instruction.addresses.iter().map(|place| (place, 1));
+        let start = of_values
+            .chain(of_addresses)
+            .filter_map(|(register, use_as)| Some(self.ready.get(*register)?[use_as]))
+            .fold(self.now, u64::max);
+        let wait = start - self.now;
+        self.now = start;
+        wait
+    }
+
+    fn finish(&mut self, taken: u64, instruction: &Instruction, delays: Delays) {
+        self.now += taken;
+        for register in &instruction.results {
+            if let Some(ready) = self.ready.get_mut(*register) {
+                *ready = delays.map(|delay| self.now + delay * TENTHS);
+            }
+        }
     }
 }
 
@@ -335,8 +390,8 @@ impl Cost {
 #[derive(Debug, Default)]
 pub struct Meter {
     cost: Cost,
-    now: u64,
-    ready: [Delays; 16],
+    published: Timeline,
+    calibrated: Timeline,
     decoded: HashMap<u32, Instruction>,
     paired: Option<Class>,
     code_lines: HashSet<u32>,
@@ -368,53 +423,60 @@ impl Meter {
         self.code_lines
             .extend(address / CACHE_LINE..=(end - 1) / CACHE_LINE);
         let jumps = next != end;
-        let of_values = instruction.values.iter().map(|place| (place, 0));
-        let of_addresses = instruction.addresses.iter().map(|place| (place, 1));
-        let start = of_values
-            .chain(of_addresses)
-            .filter_map(|(register, use_as)| Some(self.ready.get(*register)?[use_as]))
-            .fold(self.now, u64::max);
-        self.cost.waits += start - self.now;
+        self.cost.waits += self.published.wait(instruction);
+        self.cost.calibrated_waits += self.calibrated.wait(instruction);
         self.cost.instructions += 1;
         let cost = &mut self.cost;
-        let mut taken = 0;
+        let mut taken = Costs::default();
+        let mut charge = |class, count| {
+            for (sum, cost) in taken.iter_mut().zip(cost.charge(class, count)) {
+                *sum += cost;
+            }
+        };
         let paired = self.paired.take();
         match instruction.kind {
             InstructionKind::Plain(class) => {
-                taken += cost.charge(class, 1);
+                charge(class, 1);
                 if let (Some(float), Class::Load | Class::Store) = (paired, class) {
-                    taken -= cost.overlap(float, class);
+                    for (sum, shared) in taken.iter_mut().zip(cost.overlap(float, class)) {
+                        *sum -= shared;
+                    }
                 }
                 self.paired = instruction.is_paired_float.then_some(class);
             }
-            InstructionKind::Branch if !jumps => taken += cost.charge(Class::NotTaken, 1),
-            InstructionKind::Branch if next < address => {
-                taken += cost.charge(Class::TakenBackward, 1);
-            }
-            InstructionKind::Branch => taken += cost.charge(Class::TakenForward, 1),
-            InstructionKind::Goto => taken += cost.charge(Class::Goto, 1),
-            InstructionKind::Call => taken += cost.charge(Class::Call, 1),
-            InstructionKind::Return => taken += cost.charge(Class::Return, 1),
+            InstructionKind::Branch if !jumps => charge(Class::NotTaken, 1),
+            InstructionKind::Branch if next <= address => charge(Class::TakenBackward, 1),
+            InstructionKind::Branch => charge(Class::TakenForward, 1),
+            InstructionKind::Goto => charge(Class::Goto, 1),
+            InstructionKind::Call => charge(Class::Call, 1),
+            InstructionKind::Return => charge(Class::Return, 1),
             InstructionKind::Push | InstructionKind::Pop => {
-                taken += cost.charge(Class::Stack, 1);
-                taken += cost.charge(Class::StackRegister, instruction.stacked);
+                charge(Class::Stack, 1);
+                charge(Class::StackRegister, instruction.stacked);
                 if jumps {
-                    taken += cost.charge(Class::Return, 1);
+                    charge(Class::Return, 1);
                 }
             }
         }
-        self.now = start + taken;
-        for register in &instruction.results {
-            if let Some(ready) = self.ready.get_mut(*register) {
-                *ready = instruction.delays.map(|delay| self.now + delay * TENTHS);
-            }
-        }
+        let delays = instruction.delays;
+        self.published.finish(taken[LOW], instruction, delays);
+        let calibrated_delays = match instruction.kind {
+            InstructionKind::Plain(Class::Load | Class::LoadPair) => [0, delays[1]],
+            _ => delays,
+        };
+        self.calibrated
+            .finish(taken[CALIBRATED], instruction, calibrated_delays);
         Ok(())
     }
 
     /// Returns the cost since the last call.
     pub fn take(&mut self) -> Cost {
         core::mem::take(&mut self.cost)
+    }
+
+    /// Returns the address of each instruction that ran, in no order.
+    pub(crate) fn executed(&self) -> impl Iterator<Item = u32> {
+        self.decoded.keys().copied()
     }
 
     /// Returns the number of cache lines of 64 bytes from which instructions ran

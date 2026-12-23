@@ -39,6 +39,29 @@ fn instructions_cost_what_the_sources_measured() {
 }
 
 #[test]
+fn the_calibrated_cost_is_what_an_fm1_took() {
+    /// `r1 = 0x12345678`
+    const LONG_CONSTANT: (u64, u32) = (0x1234_5678_ffc1, 6);
+    let calibrated = |instruction| cost(&[instruction; 10]).calibrated_cycles();
+    assert_eq!(calibrated(MOVE), 10);
+    assert_eq!(calibrated(LONG_CONSTANT), 15);
+    assert_eq!(calibrated(STORE), 20);
+    assert_eq!(calibrated(LOAD), 20);
+    assert_eq!(calibrated((LOOP_END, 4)), 10);
+    assert_eq!(calibrated((LOOP_END, 0_u32.wrapping_sub(2))), 60);
+    assert_eq!(calibrated((LOOP_END, 6)), 90);
+    assert_eq!(cost(&[LOAD, ADD]).calibrated_cycles(), 3);
+    assert_eq!(cost(&[LOAD_ADDRESS, LOAD]).calibrated_cycles(), 7);
+}
+
+#[test]
+fn a_branch_to_itself_ends_a_loop() {
+    let loop_of_one = cost(&[(LOOP_END, 0); 10]);
+    assert_eq!(loop_of_one.cycles(), [63, 100]);
+    assert_eq!(loop_of_one.calibrated_cycles(), 60);
+}
+
+#[test]
 fn a_paired_float_instruction_costs_what_the_longer_of_both_costs() {
     /// `r4 = r10 * r6 (f)`
     const MULTIPLY: (u64, u32) = (0x46a2_e53f, 4);

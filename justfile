@@ -293,7 +293,7 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-recovery check-device-recovery-block check-device-clock-code check-device-flash-code check-device-package check-device-ram-reader check-device-ram-reader-self-test check-device-self-test device-size
+check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-recovery check-device-recovery-block check-device-clock-code check-device-flash-code check-device-package check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test check-device-self-test device-size
 
 # Check that the firmware plays a sine of 1,000 Hz at -40 dBFS on both channels, that its emulator build also logs, and that its default build holds no address of the log register
 [group('device')]
@@ -348,6 +348,28 @@ check-device-ram-reader: ram-reader-build
 [group('device')]
 check-device-ram-reader-self-test:
     @scripts/self-test-ram-reader
+
+# Build the program that times instructions and kernels in the RAM of a unit in download mode, with the optimization level s or 3, into target/device/ram-timing-LEVEL.bin
+[group('device')]
+ram-timing-build LEVEL:
+    @scripts/ram-timing-build "$1"
+
+# Check that the timing program of both levels names no register but those of TIMER4 and the cycle counter, that it uses nothing else when it is called as the ROM calls it, that it puts every register back, and that each command ends in time
+[group('device')]
+check-device-ram-timing: (ram-timing-build "s") (ram-timing-build "3")
+    @scripts/check-ram-timing target/device/ram-timing-s target/device/ram-timing-3
+    @scripts/emulator-runner run -- ram-timing target/device/ram-timing-s.bin
+    @scripts/emulator-runner run -- ram-timing target/device/ram-timing-3.bin
+
+# Print the instructions of the timing program with the optimization level s or 3 that no emulator run executes, so that a review covers them
+[group('device')]
+ram-timing-unexecuted LEVEL: (ram-timing-build LEVEL)
+    @scripts/check-ram-timing --unexecuted "target/device/ram-timing-$1"
+
+# Check that the checks of the timing program reject changed programs
+[group('device')]
+check-device-ram-timing-self-test: (ram-timing-build "s")
+    @scripts/self-test-ram-timing
 
 # Pack vave-firmware or vave-firmware-test for M-Flasher into target/device/package and check the package, without flashing anything
 [group('device')]
@@ -460,6 +482,11 @@ unit-restart: unit-build ram-reader-build
 [group('unit')]
 unit-prove NAME:
     @scripts/flash-gate prove "$1"
+
+# Build and check the timing program with the optimization level s or 3 from a clean commit, run it in the RAM of the unit in download mode, start the firmware of the unit again, and print each measured cost beside the published one and the estimate. It writes no flash. If the unit hangs, a person has to switch it off and on
+[group('unit')]
+unit-timing LEVEL: unit-build
+    @scripts/flash-gate timing "$1"
 
 # Check with fake programs that the flash scripts refuse in every case in which they must, and that no failed check or failed write leads to another write or a restart
 [group('unit')]

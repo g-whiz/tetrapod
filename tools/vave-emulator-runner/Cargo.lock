@@ -35,6 +35,7 @@ dependencies = [
  "fm1-isa",
  "fm1-soc",
  "vave-kernels",
+ "vave-ram-timing",
 ]
 
 [[package]]
@@ -51,6 +52,14 @@ name = "vave-mod"
 version = "0.1.0"
 dependencies = [
  "vave-dsp",
+]
+
+[[package]]
+name = "vave-ram-timing"
+version = "0.1.0"
+dependencies = [
+ "vave-dsp",
+ "vave-kernels",
 ]
 
 [[package]]

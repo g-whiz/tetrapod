@@ -9,6 +9,7 @@ mod machine;
 #[cfg(test)]
 mod package;
 #[cfg(test)]
+mod ram_timing;
 mod recovery;
 #[cfg(test)]
 mod results;

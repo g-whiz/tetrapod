@@ -14,7 +14,7 @@ The FM-1 is built on a JieLi AC791N system on chip with two 32-bit cores, 578 KB
 
 This document covers the hardware. `docs/research/device-safety.md` covers flashing and recovery, and `docs/research/feasibility.md` covers what the hardware can carry.
 
-This project has read the flash of one unit (Section 4.2). Every other figure in this document comes from a source, and "measured" means that the source says it measured. The research was done on 2026-12-22, and Section 2.1 on 2026-12-23. It has two parts. The first read web pages, mostly through a tool that summarizes them. The second read the repositories of the main projects, and its result is used wherever the two disagree.
+This project has read the flash of one unit (Section 4.2) and timed instructions on it (Section 2.2). Every other figure in this document comes from a source, and "measured" means that the source says it measured. The research was done on 2026-12-22, and Section 2.1 on 2026-12-23. It has two parts. The first read web pages, mostly through a tool that summarizes them. The second read the repositories of the main projects, and its result is used wherever the two disagree.
 
 The Evidence column uses these words:
 
@@ -35,10 +35,11 @@ A table without an Evidence column rests on web reading. Section 3.4 of `docs/wr
 | Clock under the V15 bootloader | 360 MHz | [BSP] `chip/fm1_clock.h` [WIKI-BOOT] | Code | High |
 | Clock under M-Bootloader 3.1, which this unit has | 360 MHz by its source code and specification. No register dump of 3.1 was found. | [MBOOT] Section 3.2 | Code | High |
 | Clock under the V16 bootloader | 320 MHz | [WIKI-BOOT] [EVENKEEL] | Code | High |
+| Clock in download mode | 48 MHz, measured by this project (Section 2.2) | [MBOOT] Section 10.4 | Code | High |
 | Rated clock | Up to 320 MHz. The vendor warns of an extreme risk above 396 MHz. | [DS11] [JL-CLOCK] | Datasheet, Web | High |
 | Floating point | Single precision in hardware, double precision in software | [JL-FPU] | Web | High |
 | Cost of `f32` operations | Add or multiply 1.6 to 2 cycles, divide 3 to 4, a multiply followed by an add 3 to 4. A multiply-add in another project's test took 4.9 to 5.3 (Section 10). | [ISA-PROBE] [ISA-PAIRS] [MATRYOSHKA] [EVENKEEL], measured by those projects | Code | High for add, multiply, and divide. Medium for multiply-add. |
-| Cost of other instructions | 1 cycle for arithmetic on integers and 6.3 to 10 for a taken branch (Section 2.1) | [ISA-LLVM] [ISA-PROBE] [EMU-COST] [MATRYOSHKA], measured by those projects | Code | High, except for branches |
+| Cost of other instructions | 1 cycle for arithmetic on integers. A taken branch costs 6 cycles at the end of a loop and 9 forward on this unit in RAM (Section 2.2), and 6.3 to 10 in the sources (Section 2.1). | [ISA-LLVM] [ISA-PROBE] [EMU-COST] [MATRYOSHKA], measured by those projects | Code | High, except for branches |
 | CPU SIMD | None documented. Section 3 describes the separate vector unit. | [JLSDK] | Web | Medium |
 | Interrupts | 128 vectors, 4 priority levels, registered per core | [DS11] [JLSDK] | Datasheet, Web | High |
 
@@ -72,7 +73,7 @@ The unit of [EMU-COST] is not a cycle of the processor. Times 1.5, its figures m
 | Call, `goto`, and return together | 22.5 | 22.9 |
 | Push and pop of one register | 6 | 6.8 |
 
-An instruction that uses a result too early waits for it [ISA-LLVM]:
+An instruction that uses a result too early waits for it [ISA-LLVM]. This unit showed no wait for a loaded value (Section 2.2):
 
 | Result of | Wait of a next instruction that uses the value | Wait of one that uses it in an address |
 | --- | --- | --- |
@@ -105,12 +106,70 @@ These waits and the price of a taken branch show that the processor is pipelined
 
 Two points are open:
 
-- Irregular branches: a regular loop pays 6.3 to 7.3 cycles for each pass, so its branch does not become nearly free. No source measured a branch whose direction changes. [EMU-COST] measured 7.1 cycles for a taken backward branch and 9.8 for a forward one, and its comment explains the difference with a prediction of loops. That prediction is inferred and not measured. If it exists, it saves little. [ISA-PROBE] got 7.5 cycles for a branch to the next instruction, the same as for a `goto`, and [ISA-LLVM] gives 7.5 to 10 without a reason. The probe of [ISA-PROBE] is a straight line of copies in which no branch runs often enough to be learned, so it cannot show a predictor. The instruction set has `btbclr`, whose name suggests a branch buffer and whose effect is open [ISA-GAPS].
+- Irregular branches: a regular loop pays 6.3 to 7.3 cycles for each pass, so its branch does not become nearly free. No source measured a branch whose direction changes. [EMU-COST] measured 7.1 cycles for a taken backward branch and 9.8 for a forward one, and its comment explains the difference with a prediction of loops. That prediction is inferred and not measured. If it exists, it saves little. This project measured 6 cycles backward and 9 forward (Section 2.2), which has the same order and does not show the cause. [ISA-PROBE] got 7.5 cycles for a branch to the next instruction, the same as for a `goto`, and [ISA-LLVM] gives 7.5 to 10 without a reason. The probe of [ISA-PROBE] is a straight line of copies in which no branch runs often enough to be learned, so it cannot show a predictor. The instruction set has `btbclr`, whose name suggests a branch buffer and whose effect is open [ISA-GAPS].
 - Two instructions in one cycle: two independent additions took 2 cycles [ISA-PROBE]. The compiler of [ISA-LLVM] can mark an instruction to run in parallel with a 16-bit load or store, and its authors measured a gain of about 4%.
 
 The hardware loop `rep` has no branch. One `rep` runs its body at most 32 times, and no interrupt is taken inside it [ISA-PROBE].
 
 The chip maker gives about 2.41 CoreMark/MHz and describes its runs as dual-core, at 320 MHz [JL-BENCH] (web, Medium).
+
+### 2.2. Measurements on This Unit
+
+This project measured the figures of this section on 2026-12-23, on the unit of Section 4.6 of `docs/research/device-safety.md`. The program was `vave-ram-timing` at commit `ab7fa1e`, once built with `opt-level = "s"` and once with `opt-level = 3`. The SHA-256 of the two files start with `5220218c` and `e2ccf667`.
+
+The method is that of `docs/design/ram-timing.md`. The program ran in download mode on CPU0, with code and data in SRAM and therefore without a cache. The cycle counter of the core and TIMER4 both timed each sample. They agreed within 0.03 cycles for each instruction, and their ratio gave a clock of 48.00 MHz. Each figure is the median of 24 samples, or of 8 for `mod-full-8`, less an empty sample.
+
+A sample of single instructions holds 256 copies. The largest and the smallest sample differed by at most 3 cycles. Both builds gave the same figures within 0.02 cycles:
+
+| Instruction | Cycles |
+| --- | --- |
+| Integer addition | 1.00 |
+| 32-bit constant in 6 bytes | 1.50 |
+| Branch, not taken | 1.00 |
+| Branch, taken forward over one instruction | 9.00 |
+| Loop that is only a branch with its counter, for each pass | 6.00 |
+| Loop of an addition and a branch, for each pass | 7.00 |
+| Load from one address | 2.02 |
+| Load, and an addition that uses the value | 3.02 |
+| Store to one address | 2.01 |
+| `f32` addition, `f32` multiplication | 2.01, 2.01 |
+| `f32` multiply-add, `f32` divide | 4.01, 4.01 |
+| Call and return | 15.02 |
+
+These figures agree with those of [ISA-PROBE] and [ISA-LLVM], except for three points:
+
+- A branch that ends a loop costs 6 cycles, less than any source gives.
+- A taken forward branch costs 9 cycles, which lies between 7.5 and 10.
+- A load and an addition that uses its value cost 3 cycles, so no wait shows. The table of waits in Section 2.1 would give 4.
+
+Compiled kernels cost this much. All outputs were equal to those of the emulator, bit for bit:
+
+| Kernel | Unit | `"s"` | 3 |
+| --- | --- | --- | --- |
+| Oscillator | Cycles per frame | 54.2 | 23.6 |
+| Filter | Cycles per frame | 91.4 | 88.5 |
+| EQ | Cycles per frame | 279.9 | 269.5 |
+| Drum hit, a compressed sample with a tone of 2 oscillators | Cycles per frame | 526.7 | 340.8 |
+| Modulation of 8 voices, the kernel `mod-full-8` | Cycles per control tick | 58,025 | 36,897 |
+
+Interrupts were not masked, but the samples show no sign of a periodic one:
+
+- All 24 samples of the EQ took the same time, 0.7 ms, and so did those of the filter.
+- The samples of the drum hit and the modulation vary about as much in the emulator, which has no interrupts. The largest and the smallest sample differ by this many cycles:
+
+| Kernel | Unit at `"s"` | Emulator at `"s"` | Unit at 3 | Emulator at 3 |
+| --- | --- | --- | --- | --- |
+| Drum hit | 409 | 394 | 471 | 459 |
+| `mod-full-8` | 1,020 | 907 | 563 | 478 |
+
+An interrupt that adds the same time to every sample would not show in this comparison. The case `known-cycles` measures that directly and has not run on the unit.
+
+These limits apply:
+
+- The clock was 48 MHz. Whether a load or a store takes the same number of cycles at 320 MHz is open.
+- The figures hold no cache miss, no work of CPU1, and no DMA for audio.
+- One unit was measured, and each build ran once.
+- Every load and store used one address, and every branch had a constant direction.
 
 ## 3. FFT and Other DSP Units
 
@@ -251,7 +310,7 @@ The backlight pin PA2 also enables the key matrix ([BSP] [WIKI-DISP], Medium), s
 | Watchdog | 1 ms to 32 s, with a direct reset option | [JL-WDT] | Medium |
 | Debug header | None found on the board. The vendor keeps its debug interface for internal use. | [WIKI-HW] [JL-SDTAP] | Medium |
 
-The core has a cycle counter at `0x01EEE218`, and counters of stalls for fetches, reads, and writes at `0x01EEE200`, `0x01EEE208`, and `0x01EEE210` ([BSP] `chip/fm1_perf.h`, code, High). They stand still until bits 0 to 2 of `DBG_CON` at `0x01EEE344` are set. The file says that nobody knows whether these bits are safe while an application runs, because they may also arm fault exceptions. The chip maker's SDK has code that sets bits 0 to 2 for CPU0 and bits 8 to 10 for CPU1 and then reads the counters of both cores, but `#if 0` turns it off [JL-DEBUG]. It shows that the maker foresaw this use and not that it is safe. The probe of [ISA-PROBE] set the bits for short tests in an application of its own, which ran from RAM with one core, and reports no fault from them.
+The core has a cycle counter at `0x01EEE218`, and counters of stalls for fetches, reads, and writes at `0x01EEE200`, `0x01EEE208`, and `0x01EEE210` ([BSP] `chip/fm1_perf.h`, code, High). They stand still until bits 0 to 2 of `DBG_CON` at `0x01EEE344` are set. The file says that nobody knows whether these bits are safe while an application runs, because they may also arm fault exceptions. The chip maker's SDK has code that sets bits 0 to 2 for CPU0 and bits 8 to 10 for CPU1 and then reads the counters of both cores, but `#if 0` turns it off [JL-DEBUG]. It shows that the maker foresaw this use and not that it is safe. The probe of [ISA-PROBE] set the bits for short tests in an application of its own, which ran from RAM with one core, and reports no fault from them. The timing program of this project set them too, in the ROM of this unit at 48 MHz (Section 2.2), and no fault followed.
 
 With no debugger, all feedback comes through USB, the screen, the LEDs, and the audio output.
 
@@ -288,10 +347,10 @@ No source confirms a signal that shows charging:
 | SRAM total | 578 KB in all, 512 KiB in the main region | Both can hold. No source itemizes the difference. |
 | High-speed USB | Excerpts of the AC7911B8 datasheet list it, on other pins | Full speed is assumed. No source shows those pins wired. |
 | USB endpoints | A vendor header allows 5. Community code uses EP0 to EP4. | Consistent if the 5 includes EP0 (inferred) |
-| `f32` multiply-add | 3.0 cycles for a multiply followed by an add, equal to a divide in the same test [MATRYOSHKA], or 4.9 to 5.3 cycles [EVENKEEL] | 4 cycles, which [ISA-PAIRS] measured for a multiply-add and for a multiplication followed by an addition. The loop of [MATRYOSHKA] fits it when the branch costs 6.3 cycles (Section 2.1). The gap to [EVENKEEL] is unexplained. A divide also costs 4 cycles [ISA-PROBE]. |
+| `f32` multiply-add | 3.0 cycles for a multiply followed by an add, equal to a divide in the same test [MATRYOSHKA], or 4.9 to 5.3 cycles [EVENKEEL] | 4 cycles, which [ISA-PAIRS] measured for a multiply-add and for a multiplication followed by an addition. The loop of [MATRYOSHKA] fits it when the branch costs 6.3 cycles (Section 2.1). The gap to [EVENKEEL] is unexplained. A divide also costs 4 cycles [ISA-PROBE]. This unit gave 4.01 for both (Section 2.2). |
 | Address of Hortator | Version 0.25.0 at codeberg.org/armin/hortator, or version 1.0.1 at github.com/DeadActive/hortator, which the catalogue of fm1-emu also names | Open. Web research found the note on Windows at both addresses. |
 | Integer divide | 10 cycles [ISA-PROBE] [EMU-COST] or 65 to 70 [AUN] | 10 cycles, because two separate probes agree (Section 2.1) |
-| Taken branch | Section 2.1 | A range of 6.3 to 10 cycles |
+| Taken branch | Section 2.1 | 6 cycles at the end of a loop and 9 forward, which this unit gave in RAM (Section 2.2). A changing direction is open. |
 | Battery voltage | 3.7 V [MAN] or 5.7 V in one press review | 3.7 V. The review looks like an error. |
 
 ## 11. Open Questions
@@ -301,7 +360,7 @@ Questions 1 to 9 and 12 need the unit. The first five shape the design.
 1. Which clock does M-Bootloader 3.1 set on this unit, and which panel revision does the unit have? Section 2 gives the clock from its specification.
 2. Does its CPU1 misread shared RAM in a long two-core memory test?
 3. How fast can code stream samples from flash while code also runs from flash?
-4. What do the FFT unit, the hardware EQ, and `f32` code cost from Rust, on each core?
+4. What do the FFT unit and the hardware EQ cost from Rust, and what does `f32` code cost at 320 MHz from flash, on each core? Section 2.2 answers the last part for CPU0 at 48 MHz in RAM only.
 5. Does 10-channel USB audio run while the DAC plays?
 6. Can CPU1 use the FFT unit, and does the unit need aligned buffers?
 7. What is the interrupt latency while both cores and DMA use SRAM?

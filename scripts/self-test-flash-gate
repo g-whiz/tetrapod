@@ -1558,8 +1558,20 @@ case_restart_into_download_mode() {
     restart_fails after-restart download "the firmware did not start and the unit is in download mode"
 }
 
-case_restart_into_other_firmware() {
+case_restart_into_other_firmware_after_a_write() {
+    unattended 0 flash-gate flash vave-firmware-test
+    rm fake/restarted
     restart_fails after-restart stock "the unit runs other firmware than vave-breaker"
+}
+
+case_restart_into_other_firmware_before_any_write() {
+    build_unit_tool
+    build_ram_reader
+    printf 'download\n' >fake/unit
+    fake after-restart stock
+    unattended 0 flash-gate restart
+    contains output "the unit runs other firmware than vave-breaker, and no write has begun from this computer"
+    contains output "the unit answers"
 }
 
 case_restart_needs_a_whole_write() {
@@ -1575,6 +1587,145 @@ case_restart_needs_the_right_m_flasher() {
     setting m_flasher_sha256 "$(hash_of unit/first.bin)"
     unattended 1 flash-gate restart
     contains output "refused: M-Flasher is not the build that the settings name"
+}
+
+timing_is_ready() {
+    build_unit_tool
+    printf 'stock\n' >fake/unit
+    fake after-restart stock
+}
+
+timing_fails() {
+    unattended 1 flash-gate timing s
+    contains output "$1"
+}
+
+nothing_ran() {
+    same "$(count 'm-flasher run-ram')" 0
+    same "$(count 'vave-unit download-mode')" 0
+}
+
+case_timing_runs_and_reports() {
+    timing_is_ready
+    unattended 0 flash-gate timing s
+    contains output "case unit counter"
+    contains output "the unit runs its own firmware again"
+    in_order "check-ram-timing timing s" "check ram-timing timing s" "uhubctl off" "vave-unit download-mode" \
+        "m-flasher run-ram" "m-flasher restart" "check ram-timing-report timing s,results,"
+    same "$(count 'm-flasher restart')" 1
+    same "$(<fake/unit)" stock
+    nothing_programmed
+    unattended 0 flash-gate timing 3
+}
+
+nothing_programmed() {
+    same "$(count 'm-flasher firmware')" 0
+    same "$(count 'm-flasher restore')" 0
+    [[ ! -e "${marker}" ]] || fail "there is a write marker"
+}
+
+case_timing_starts_from_a_fresh_download_mode() {
+    timing_is_ready
+    printf 'download\n' >fake/unit
+    unattended 0 flash-gate timing s
+    in_order "m-flasher restart" "vave-unit download-mode" "m-flasher run-ram" "m-flasher restart"
+}
+
+case_timing_needs_a_clean_commit() {
+    timing_is_ready
+    printf 'changed\n' >repository/new-file
+    timing_fails "refused: the worktree has changes"
+    rm repository/new-file
+    fake commit-at ram-timing
+    fake change-commit yes
+    timing_fails "refused: the worktree has changes"
+    nothing_ran
+}
+
+case_timing_needs_every_check() {
+    timing_is_ready
+    fake ram-timing-build broken
+    timing_fails "refused: the build of the timing program failed"
+    fake ram-timing-build good
+    fake check-ram-timing broken
+    timing_fails "refused: the check of the timing program failed"
+    fake check-ram-timing good
+    fake check-ram-timing-run "it wrote 4 bytes at 0x00013e08"
+    timing_fails "refused: the emulator check ram-timing failed"
+    fake check-ram-timing-run ""
+    fake timing-arguments "--addr 0x01C31000 --call FB00 --read 0x01C31100:992"
+    timing_fails "refused: the arguments for the timing program have another form"
+    nothing_ran
+}
+
+case_timing_needs_the_program_that_passed() {
+    timing_is_ready
+    fake ssh-timing other-program
+    timing_fails "refused: the timing program is not the one that passed its check"
+    nothing_ran
+}
+
+case_timing_needs_a_unit() {
+    timing_is_ready
+    printf 'gone\n' >fake/unit
+    timing_fails "refused: the unit does not answer, so nothing was sent to it"
+    nothing_ran
+}
+
+case_timing_needs_a_whole_write() {
+    write_fails failed "failed: the write is not verified"
+    timing_fails "refused: a write is incomplete, so nothing may restart the unit"
+    same "$(count 'm-flasher run-ram')" 0
+}
+
+case_timing_leaves_a_bootstrap_session_alone() {
+    timing_is_ready
+    printf 'commit = 1\n' >"${FAKE_DIRECTORY}/bootstrap"
+    timing_fails "refused: the unit holds the build of a bootstrap session"
+    nothing_ran
+    same "$(count 'm-flasher restart')" 0
+}
+
+case_timing_leaves_a_failed_unit_alone() {
+    timing_is_ready
+    printf 'name = watchdog\n' >"${FAKE_DIRECTORY}/failed-1-2"
+    timing_fails "refused: a recovery function has failed on the unit"
+    nothing_ran
+    same "$(count 'm-flasher restart')" 0
+}
+
+case_timing_with_a_second_unit() {
+    timing_is_ready
+    fake usb-units 2
+    timing_fails "refused: found 2 units in download mode, expected 1"
+    contains output "just unit-restart"
+    same "$(count 'm-flasher run-ram')" 0
+}
+
+case_timing_that_hangs() {
+    timing_is_ready
+    fake timing hangs
+    timing_fails "failed: the unit does not answer after the timing program, which ended with status 1"
+    contains output "A person switches the unit off and on with its power switch"
+    nothing_programmed
+}
+
+case_timing_that_resets_the_unit() {
+    timing_is_ready
+    fake timing resets
+    timing_fails "failed: the timing program gave no results, with status 1"
+    contains output "the unit runs its own firmware again"
+}
+
+case_timing_without_results_here() {
+    timing_is_ready
+    fake ssh-timing elsewhere
+    timing_fails "refused: the recovery computer named no results"
+    fake ssh-timing dropped
+    timing_fails "failed: the connection ended, but the run goes on alone"
+    fake ssh-timing good
+    fake ssh-cat broken
+    timing_fails "refused: the results could not be copied from the recovery computer"
 }
 
 case_attest_needs_yes_or_no() { attest_refuses "the answer is neither yes nor no" "${attest_answers[@]}" maybe; }

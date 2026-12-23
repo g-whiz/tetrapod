@@ -6,6 +6,8 @@
 //! a recording. [`check_recovery`] and [`check_block`] judge the recovery core,
 //! the switch of the clock, and the status message. [`check_ram_reader`] judges
 //! the program that reads RAM in download mode, without booting an image.
+//! [`check_ram_timing`] does the same for the timing program, and
+//! [`report_ram_timing`] sets its results against the estimate.
 //! [`Package`] unpacks the application from a package for M-Flasher.
 //! [`measure_load`] estimates the cycles of the kernels that render a part of the
 //! full load.
@@ -37,6 +39,8 @@ mod load;
 mod machine;
 mod package;
 mod ram_reader;
+mod ram_timing;
+mod ram_timing_report;
 mod recovery;
 mod results;
 mod tone;
@@ -48,6 +52,8 @@ pub use load::{BlockCost, CostError, measure_load};
 pub use machine::{RecordError, Recording, StopAt, describe_log, holds_log_register, record};
 pub use package::{Package, PackageError};
 pub use ram_reader::{RamReaderError, check_ram_reader};
+pub use ram_timing::{RamTimingCheck, RamTimingError, check_ram_timing};
+pub use ram_timing_report::{TimingReport, report_ram_timing};
 pub use recovery::{RecoveryError, check_recovery};
 pub use results::{ResultsError, check_results};
 pub use tone::{SILENT_FRAMES, TONE_FRAMES, Tone, ToneError, check_tone};

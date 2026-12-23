@@ -176,6 +176,7 @@ Repeating a failed or interrupted write (Section 5.3) is also a write. After an 
 | Restart the unit through its own firmware, or with `m-flasher restart` when no write is incomplete | Allowed |
 | Enter download mode and read the flash | Allowed after the first session |
 | Run the RAM reader of Section 10 of `docs/design/flash-gate.md` in download mode | Allowed (proposal), because it only reads and is gone after a restart |
+| Run the timing program of `docs/design/ram-timing.md` in download mode with `just unit-timing` | Allowed by the owner on 2026-12-23, as described below |
 | First flash of a build of this project, or a build whose core hash or dependency hash is not attested | Only in a bootstrap session (Section 5.2) |
 | `m-flasher restore --keep-bootloader` | Approval, because it can write unit data |
 | `m-flasher restore` without that option | Approval that names the boot area. A backup from before the installation of M-Bootloader removes it, so every other restore uses the option. |
@@ -184,6 +185,14 @@ Repeating a failed or interrupted write (Section 5.3) is also a write. After an 
 | Update through the running firmware | Forbidden to agents (SAFE-14). If the owner lifts that rule, each update still needs approval, because it writes outside the application area. |
 | M-Unbricker | Approval, and only with a verified backup, because it erases `0xE8000..0xEA000` |
 | Full-chip erase, or a key write | Never |
+
+On 2026-12-23 the owner told the coordinating agent to go ahead with the timing program when it is ready. The agent had described two stages before: basic operations and single kernels, then the full load and the busy load. The permission covers this program with these two stages, from RAM in download mode. It covers no other program and no flash write.
+
+Agents follow these conditions for each run. They are proposals, because the owner did not state them:
+
+- The program has passed its checks and an independent review. `just unit-timing` runs the checks on the exact file, which it builds from a clean commit, and compares its SHA-256 again on the Raspberry Pi 2.
+- Any changed program passes the checks again and gets a new independent review before it runs, not only one that uses another register. The reviewer also reads the instructions that no emulator run executed (Section 7 of `docs/design/ram-timing.md`).
+- `just unit-timing` refuses while the unit holds the build of a bootstrap session, and while a failure of a recovery function is stored.
 
 Agents flash from the recovery computer in download mode. It is the only route that is known to stay inside the application area. The unit stays connected to that computer while builds of this project are flashed and tested.
 

@@ -107,6 +107,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "vave-ram-timing"
+version = "0.1.0"
+dependencies = [
+ "vave-dsp",
+ "vave-kernels",
+]
+
+[[package]]
 name = "vave-recovery"
 version = "0.1.0"
 

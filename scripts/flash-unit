@@ -21,6 +21,7 @@ usage: flash-unit prepare DIRECTORY
        flash-unit restart DIRECTORY M_FLASHER SHA256 LOCATION PORT
        flash-unit session DIRECTORY
        flash-unit prove DIRECTORY M_FLASHER SHA256 LOCATION PORT NAME
+       flash-unit timing DIRECTORY M_FLASHER SHA256 LOCATION PORT LEVEL PROGRAM_SHA256 ARGUMENT ...
 
 Runs on the recovery computer, which the unit is connected to. flash-gate copies
 it there and calls it, and nobody calls it by hand.
@@ -61,6 +62,10 @@ it there and calls it, and nobody calls it by hand.
                   and its build is not written again, unless the owner clears
                   the failure with flash-forget-failure. The one repetition of
                   an incomplete write stays possible.
+  timing          run DIRECTORY/ram-timing-LEVEL.bin in the RAM of the unit, with
+                  the arguments of M-Flasher that load and command it, print
+                  results = and the file of its results, and leave the unit with
+                  its own firmware running. Writes no flash.
 
 DIRECTORY holds:
 
@@ -87,6 +92,9 @@ copy_limit=50
 download_mode_limit=200
 keep_alive_limit=150
 normal_start_limit=3
+# In halves of a second.
+firmware_limit=60
+timing_limit_s=120
 session_programs=(flash-unit vave-unit ram-reader.bin)
 
 say() {
@@ -475,6 +483,12 @@ print_failure_steps() {
     fi
 }
 
+# Whether this computer has begun a write, so that a build of this project can be
+# expected on the unit.
+has_written() {
+    compgen -G "${directory}/runs/*/*/started" >/dev/null
+}
+
 restart_unit() {
     local restart status=0 context="$1"
     logs=("${attempt}/restart.txt" "${attempt}/wait.txt")
@@ -497,7 +511,11 @@ restart_unit() {
             ;;
         *)
             in_download_mode=""
-            [[ "${status}" -ne 8 ]] || fail "${context}the unit runs other firmware than vave-breaker"
+            if [[ "${status}" -eq 8 ]]; then
+                ! has_written || fail "${context}the unit runs other firmware than vave-breaker"
+                say "the unit runs other firmware than vave-breaker, and no write has begun from this computer"
+                return
+            fi
             fail "${context}the unit has not returned. Change nothing, and tell the owner"
             ;;
     esac
@@ -796,6 +814,65 @@ restart() {
     say "the unit answers"
 }
 
+# Waits until the unit runs its firmware, whichever that is, and restarts it from
+# download mode if it is there. Returns 1 if the firmware does not answer.
+start_firmware() {
+    local restart="" status tries
+    count_usb_units
+    if [[ "${units}" -gt 0 ]]; then
+        "${m_flasher}" restart </dev/null >>"${attempt}/restart.txt" 2>&1 9>&- &
+        restart=$!
+    fi
+    for ((tries = 0; tries < firmware_limit; tries++)); do
+        status=0
+        unit_tool status >/dev/null 2>&7 || status=$?
+        # Any other firmware than vave-breaker gives 8.
+        [[ "${status}" -ne 0 && "${status}" -ne 8 ]] || break
+        sleep 0.5
+    done
+    if [[ -n "${restart}" ]]; then
+        kill "${restart}" 2>/dev/null || true
+        wait "${restart}" 2>/dev/null || true
+    fi
+    [[ "${status}" -eq 0 || "${status}" -eq 8 ]]
+}
+
+timing() {
+    local level="$1" sum="$2" program status=0
+    begin_attempt "timing-${level}" "$3"
+    [[ ! -e "${directory}/bootstrap" ]] \
+        || refuse "the unit holds the build of a bootstrap session, and a restart would disturb its proofs. The timing program can run after the next flash write"
+    [[ -z "$(failures)" ]] \
+        || refuse "a recovery function has failed on the unit, so it stays as it is. Only the owner can clear a false failure, with just flash-forget-failure"
+    program="${attempt}/ram-timing.bin"
+    cp -- "${directory}/ram-timing-${level}.bin" "${program}"
+    matches "${program}" "${sum}" || refuse "the timing program is not the one that passed its check"
+    keep_power_off
+    # The run goes on when the connection to this computer ends, so that the unit
+    # does not stay in download mode.
+    trap '' PIPE
+    # An upload over a timing program that still answers commands would hang the
+    # unit, so each run starts from a fresh download mode.
+    start_firmware || refuse "the unit does not answer, so nothing was sent to it"
+    stop_keep_alive
+    enter_download_mode
+    [[ "${units}" -lt 2 ]] || in_download_mode=yes
+    check_one_unit
+    in_download_mode=""
+    say "the timing program runs in the RAM of the unit"
+    logs=("${attempt}/timing.txt")
+    timeout "${timing_limit_s}" "${m_flasher}" run-ram "${program}" "${@:4}" -o "${attempt}/results.bin" \
+        </dev/null >"${attempt}/timing.txt" 2>&1 || status=$?
+    if ! start_firmware; then
+        say "The timing program wrote no flash, so the firmware of the unit is unchanged."
+        say "A person switches the unit off and on with its power switch, without holding a button. It then starts as usual."
+        fail "the unit does not answer after the timing program, which ended with status ${status}"
+    fi
+    say "the unit runs its own firmware again"
+    [[ "${status}" -eq 0 && -s "${attempt}/results.bin" ]] || fail "the timing program gave no results, with status ${status}"
+    printf 'results = %s\n' "${attempt}/results.bin"
+}
+
 # Stores that the function has failed, and why. The file exists before the
 # trigger, so an end of this script that nobody expected counts as a failure too.
 # Returns 1 if a step fails, also where bash ignores a failed command.
@@ -1045,6 +1122,10 @@ main() {
         7:prove)
             directory="$2" m_flasher="$3" location="$5" port="$6"
             prove "$7" "$4"
+            ;;
+        [1-9][0-9]:timing)
+            directory="$2" run="$2" m_flasher="$3" location="$5" port="$6"
+            timing "$7" "$8" "$4" "${@:9}"
             ;;
         5:power)
             directory="$3" location="$4" port="$5"

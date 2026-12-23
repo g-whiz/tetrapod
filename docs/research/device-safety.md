@@ -8,13 +8,13 @@
 
 ## Abstract
 
-This document records what published sources say about updating, backing up, and recovering an FM-1, and how units have failed. It also holds the results of this project's first backups and first flash writes. A unit can recover from a broken application as long as it can reach the download mode of its mask ROM. Damage to the boot area or to the unit's own data can be permanent.
+This document records what published sources say about updating, backing up, and recovering an FM-1, and how units have failed. It also holds the results of this project's first backups, first flash writes, and first programs in RAM. A unit can recover from a broken application as long as it can reach the download mode of its mask ROM. Damage to the boot area or to the unit's own data can be permanent.
 
 ## 1. Scope
 
 This document states facts and their sources. `docs/design/device-access.md` states what an agent may do.
 
-This project has backed up one unit (Section 4.5) and installed M-Bootloader on it (Section 4.6). It has flashed no application and recovered no unit. Section 1 of `docs/research/hardware.md` explains the evidence words and the confidence levels.
+This project has backed up one unit (Section 4.5) and installed M-Bootloader on it (Section 4.6). It has started two programs in the RAM of the unit (Sections 4.7 and 4.8). It has flashed no application and recovered no unit. Section 1 of `docs/research/hardware.md` explains the evidence words and the confidence levels.
 
 ## 2. How the Unit Starts
 
@@ -200,6 +200,17 @@ This project made these measurements on 2026-12-23 on the unit of Section 4.6, w
 - `vave-unit records` decoded the dump on the Raspberry Pi 2, and `vave-unit status` exited with 8 under V15.
 
 These measurements do not cover a watchdog reset, which has not been tested on this unit.
+
+### 4.8. Timing Program on This Unit
+
+This project ran its timing program (`docs/design/ram-timing.md`) on 2026-12-23 on the same unit, with the same M-Flasher and M-Bootloader. The program was built from commit `ab7fa1e`, and each of its two builds ran once. No flash was written.
+
+- The `7D` message took V15 to download mode. `m-flasher run-ram` started the program at `0x01C31000`, and the program answered all 20 commands and the read of its results.
+- After each run, `m-flasher restart` started V15, which answered `vave-unit status` with exit code 8.
+- The unit neither hung nor reset. The longest command takes at most 5.4 million cycles by the highest estimate, which is 0.11 s at 48 MHz, so nothing is known about a watchdog with a longer period.
+- TIMER4 was stopped and bits 0 to 2 of `DBG_CON` were clear when the program started.
+
+Section 2.2 of `docs/research/hardware.md` holds the times.
 
 ## 5. Recovery
 

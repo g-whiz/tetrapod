@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+use core::iter::zip;
 use std::{
     env, fs,
     io::{self, Write},
@@ -9,14 +10,18 @@ use std::{
 };
 
 use vave_emulator_runner::{
-    BlockCost, Cost, Package, SILENT_FRAMES, StopAt, TONE_FRAMES, check_block, check_ram_reader,
-    check_recovery, check_results, check_tone, describe_log, holds_log_register, measure_load,
-    record,
+    BlockCost, Cost, Package, RamTimingCheck, SILENT_FRAMES, StopAt, TONE_FRAMES, check_block,
+    check_ram_reader, check_ram_timing, check_recovery, check_results, check_tone, describe_log,
+    holds_log_register, measure_load, record, report_ram_timing,
 };
 use vave_kernels::{RESULTS_END, TONE_LINE};
+use vave_ram_timing::{CASES, FIRST_COMMAND, IMAGE_START, RESULT_WORDS, RESULTS_START, Results};
 
 const USAGE: &str = "usage: vave-emulator-runner CHECK IMAGE ...
        vave-emulator-runner package PACKAGE OUTPUT
+       vave-emulator-runner ram-timing-estimate PROGRAM OUTPUT
+       vave-emulator-runner ram-timing-executed PROGRAM OUTPUT
+       vave-emulator-runner ram-timing-arguments
 
 Boots device images, each the raw contents of the application flash, in the
 FM-1 emulator and checks what they do. CHECK is one of:
@@ -39,9 +44,22 @@ FM-1 emulator and checks what they do. CHECK is one of:
   ram-reader PROGRAM
                   the program that reads RAM in download mode answers its
                   command within its limits, and leaves all else to the ROM
+  ram-timing PROGRAM
+                  the program that times instructions and kernels in download
+                  mode uses only its own memory, TIMER4, and the cycle counter,
+                  puts every register back, and ends each command in time
+  ram-timing-report PROGRAM RESULTS
+                  the results that a unit gave for PROGRAM, beside published
+                  costs and the estimate for the same instructions
 The check package boots nothing. It accepts a .fwsc package that holds one
 application for the application area of the flash and nothing else, and writes
 the application to OUTPUT, which the other checks can boot.
+ram-timing-estimate writes the results that PROGRAM would give if the lowest
+estimate were right, in the form that ram-timing-report reads.
+ram-timing-executed runs the check ram-timing, and writes the address of each
+instruction that ran to OUTPUT, one in each line.
+ram-timing-arguments prints the arguments with which the command run-ram of
+M-Flasher loads the timing program, runs every case, and reads the results.
 Exits 1 when a file fails the check, and 2 when one cannot be read or written.
 ";
 
@@ -59,6 +77,22 @@ fn main() -> io::Result<ExitCode> {
             _ => usage(),
         };
     }
+    if check == "ram-timing-estimate" {
+        return match paths {
+            [program, output] => write_estimate(program, output),
+            _ => usage(),
+        };
+    }
+    if check == "ram-timing-executed" {
+        return match paths {
+            [program, output] => write_executed(program, output),
+            _ => usage(),
+        };
+    }
+    if check == "ram-timing-arguments" {
+        writeln!(io::stdout(), "{}", ram_timing_arguments())?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let mut images = Vec::new();
     for path in paths {
         match fs::read(path) {
@@ -75,6 +109,10 @@ fn main() -> io::Result<ExitCode> {
         ("recovery", [release, test]) => recovery(release, test),
         ("recovery-block", [release, test, core]) => recovery_block(release, test, core),
         ("ram-reader", [program]) => ram_reader(program),
+        ("ram-timing", [program]) => check_ram_timing(program)
+            .map(|check| ram_timing(&check))
+            .map_err(|error| error.to_string()),
+        ("ram-timing-report", [program, results]) => ram_timing_report(program, results),
         _ => return usage(),
     };
     report(&paths.join(" "), outcome)
@@ -126,6 +164,52 @@ fn unpack(path: &str, output: &str) -> io::Result<ExitCode> {
     report(path, Ok(summary))
 }
 
+fn ram_timing_arguments() -> String {
+    let calls: Vec<String> = zip(CASES, FIRST_COMMAND..)
+        .map(|(_, command)| format!("--call {command:04X}"))
+        .collect();
+    format!(
+        "--addr 0x{IMAGE_START:08X} {} --read 0x{RESULTS_START:08X}:{}",
+        calls.join(" "),
+        4 * RESULT_WORDS
+    )
+}
+
+fn write_executed(path: &str, output: &str) -> io::Result<ExitCode> {
+    let program = match fs::read(path) {
+        Ok(program) => program,
+        Err(error) => return file_error(path, &error),
+    };
+    let check = match check_ram_timing(&program) {
+        Ok(check) => check,
+        Err(error) => return report(path, Err(error.to_string())),
+    };
+    let addresses = check
+        .executed()
+        .iter()
+        .map(|address| format!("{address:#010x}\n"));
+    if let Err(error) = fs::write(output, addresses.collect::<String>()) {
+        return file_error(output, &error);
+    }
+    report(path, Ok(ram_timing(&check)))
+}
+
+fn write_estimate(path: &str, output: &str) -> io::Result<ExitCode> {
+    let program = match fs::read(path) {
+        Ok(program) => program,
+        Err(error) => return file_error(path, &error),
+    };
+    let check = match check_ram_timing(&program) {
+        Ok(check) => check,
+        Err(error) => return report(path, Err(error.to_string())),
+    };
+    let [low, _, _] = check.estimates();
+    if let Err(error) = fs::write(output, low.to_bytes()) {
+        return file_error(output, &error);
+    }
+    report(path, Ok(format!("wrote the lowest estimate to {output}")))
+}
+
 fn recovery(release: &[u8], test: &[u8]) -> Result<String, String> {
     let scenarios = check_recovery(release, test).map_err(|error| error.to_string())?;
     Ok(format!("{scenarios} recovery scenarios went as expected"))
@@ -142,6 +226,25 @@ fn recovery_block(release: &[u8], test: &[u8], core: &[u8]) -> Result<String, St
 fn ram_reader(program: &[u8]) -> Result<String, String> {
     let commands = check_ram_reader(program).map_err(|error| error.to_string())?;
     Ok(format!("{commands} commands went as expected"))
+}
+
+fn ram_timing(check: &RamTimingCheck) -> String {
+    format!(
+        "every command went as expected, the longest takes at most {} cycles by the estimate, and {} bytes of the stack are used",
+        check.longest_command(),
+        check.stack_bytes()
+    )
+}
+
+fn ram_timing_report(program: &[u8], results: &[u8]) -> Result<String, String> {
+    let check = check_ram_timing(program).map_err(|error| error.to_string())?;
+    let results = Results::parse(results).ok_or("the results have another layout")?;
+    let report = report_ram_timing(&results, check.estimates());
+    if report.problems().is_empty() {
+        Ok(format!("\n{report}"))
+    } else {
+        Err(format!("{}\n{report}", report.problems().join(", ")))
+    }
 }
 
 fn silence(image: &[u8]) -> Result<String, String> {
@@ -185,8 +288,17 @@ fn tone(image: &[u8], expected_log: &str) -> Result<String, String> {
 fn cost(image: &[u8]) -> Result<String, String> {
     let kernels = measure_load(image, LIMIT_MS).map_err(|error| error.to_string())?;
     let mut lines = vec![format!(
-        "estimated cycles of the slowest block of 128 frames\n{:<26} {:>12} {:>9} {:>9} {:>9} {:>7} {:>8} {:>7} {:>6}",
-        "kernel", "instructions", "low", "high", "of jumps", "waits", "branches", "calls", "lines"
+        "estimated cycles of the slowest block of 128 frames\n{:<26} {:>12} {:>9} {:>9} {:>10} {:>9} {:>7} {:>8} {:>7} {:>6}",
+        "kernel",
+        "instructions",
+        "low",
+        "high",
+        "calibrated",
+        "of jumps",
+        "waits",
+        "branches",
+        "calls",
+        "lines"
     )];
     for (name, blocks) in kernels {
         let Some(slowest) = blocks.iter().max_by_key(|block| block.total().cycles()) else {
@@ -221,8 +333,9 @@ fn block_line(name: &str, block: &BlockCost) -> String {
 fn line(name: &str, cost: &Cost) -> String {
     let [low, high] = cost.cycles();
     format!(
-        "{name:<26} {:>12} {low:>9} {high:>9} {:>9} {:>7} {:>8} {:>7}",
+        "{name:<26} {:>12} {low:>9} {high:>9} {:>10} {:>9} {:>7} {:>8} {:>7}",
         cost.instructions(),
+        cost.calibrated_cycles(),
         cost.jump_cycles(),
         cost.waits(),
         cost.taken_branches(),

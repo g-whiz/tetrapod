@@ -1,0 +1,286 @@
+#!/usr/bin/env -S python3 -I
+import bisect
+import re
+import struct
+import subprocess
+import sys
+
+USAGE = """usage: ram-timing-code LLVM_BIN FILE.elf FILE.bin [EXECUTED]
+
+Follows every path through the timing program for the RAM of a unit, from the start
+of each function and through its tables of jumps, and compares each instruction
+and each constant with a list of what is allowed. Prints the first broken rule and
+exits 1. check-ram-timing describes the rules.
+
+EXECUTED holds the address of each instruction that ran, one in each line. With
+it, the program prints the other instructions, below the name of their function."""
+
+START, END = 0x01C31000, 0x01C7F000
+REGISTERS = {0x10800, 0x10804, 0x10808, 0x01EEE218, 0x01EEE344}
+# Constants of the kernels that look like an address and are none. A new one needs a
+# look at the instructions around it before it comes into this list.
+NUMBERS = {
+    0x8FFFF,  # one bit for each case without a kernel
+    0x17D7C,  # the place of the line of the delay in the memory of the kernels
+    0x1D898,  # the bytes of the lines of delay and reverb
+    0x10002, 0x02010202, 0x02000602,  # the kinds and numbers of changes to the patch of a track
+    *range(0x10005, 0x10805, 0x100),  # the removal of a lane, with its number
+}
+DATA_NUMBERS = {
+    0x01C10198,  # 408 and 449, two steps of the decoder
+    0x02000000,  # a small number in the description of a parameter
+}
+# Addresses outside the program in RAM, among registers, or in flash.
+SUSPICIOUS = [(0x10000, 0x60000), (0x01C00000, 0x02400000)]
+SECTIONS = [".entry", ".results", ".text", ".rodata", ".data"]
+
+LINE = re.compile(r"^\s*([0-9a-f]+):\s+(.*?)\s*$")
+# The name of the target of a jump, and not a comparison.
+LABEL = re.compile(r"\s*<[^<>=\s]+>\s*$")
+TABLE = re.compile(r"tb([bh]) \[r\d+\]")
+JUMP = re.compile(r"\b(?:goto|call) (-?\d+)")
+# After one of these the next instruction does not run, unless a condition before
+# them covers them.
+LEAVES = re.compile(r"goto\b|rts\b|\{[^}]*\bpc\b[^}]*\} = \[sp\+\+\]|pc = ")
+CONDITION = re.compile(r"if.*\{$")
+# More instructions than one condition can cover.
+CONDITIONAL = 16
+WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+NUMBER = re.compile(r"(?<![\w])-?(?:0x[0-9A-Fa-f]+|\d+)\b")
+# Every word that an instruction may hold. No interrupt, special register, cache,
+# sleep, or reset is among them. The compiler puts btbclr before the endless loop
+# that stands for code that never runs.
+WORDS = set(
+    """b h d l f s u x p c else if ifs iff ifeq goto call rts rets sp pc csync nop rep tbb tbh
+    uextra sextra insert umin umax smin smax fmin fmax abs sat16 clz rev8 utof itof ftou ftoi
+    ftof trunc ssat popcnt b0 b1 b2 b3 btbclr""".split()
+)
+GENERAL = re.compile(r"r(?:\d|1[0-5])(?:_r(?:\d|1[0-5]))?")
+
+
+class Rejection(Exception):
+    pass
+
+
+def tool(directory, name, *arguments):
+    command = [f"{directory}/{name}", *arguments]
+    return subprocess.run(command, check=True, capture_output=True, text=True).stdout
+
+
+def layout(directory, elf):
+    sections, functions = {}, set()
+    for line in tool(directory, "llvm-readelf", "-S", "-W", elf).splitlines():
+        match = re.match(r"\s*\[\s*\d+\]\s+(\.\S+)\s+(\S+)\s+([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)", line)
+        if match and int(match[3], 16):
+            sections[match[1]] = (int(match[3], 16), int(match[4], 16))
+    for line in tool(directory, "llvm-readelf", "-s", "-W", elf).splitlines():
+        fields = line.split()
+        if len(fields) >= 8 and fields[0].endswith(":") and fields[3] in ("FUNC", "NOTYPE") and fields[4] != "LOCAL":
+            functions.add(int(fields[1], 16))
+        elif len(fields) >= 8 and fields[0].endswith(":") and fields[3] == "FUNC":
+            functions.add(int(fields[1], 16))
+    return sections, functions
+
+
+class Code:
+    """The instructions of the program by their addresses."""
+
+    def __init__(self, directory, elf, image, sections, functions):
+        self.directory, self.elf, self.image = directory, elf, image
+        text, size = sections[".text"]
+        self.ranges = [(START, START + 0xF8), (text, text + size)]
+        starts = sorted(functions | {start for start, _ in self.ranges})
+        self.starts = [place for place in starts if self.end_of(place)]
+        self.decoded = {}
+        self.tables = set()
+
+    def end_of(self, address):
+        return next((end for start, end in self.ranges if start <= address < end), None)
+
+    def function(self, address):
+        """Returns the first address of the function that holds this one, and the
+        first after it."""
+        place = bisect.bisect_right(self.starts, address)
+        after = self.starts[place] if place < len(self.starts) else START + len(self.image)
+        return self.starts[place - 1], min(after, self.end_of(address))
+
+    def decode(self, address):
+        """Returns the text of the instruction and the address after it."""
+        if address not in self.decoded:
+            if self.end_of(address) is None:
+                raise Rejection(f"it runs code at {address:#x}, outside its code")
+            _, end = self.function(address)
+            text = tool(
+                self.directory, "llvm-objdump", "-d", "--no-show-raw-insn",
+                f"--start-address={address}", f"--stop-address={end}", self.elf,
+            )
+            found = [match.groups() for match in map(LINE.match, text.splitlines()) if match]
+            places = [int(place, 16) for place, _ in found] + [end]
+            for (_, instruction), place, after in zip(found, places, places[1:]):
+                self.decoded.setdefault(place, (instruction, after))
+            if address not in self.decoded:
+                raise Rejection(f"it has no instruction at {address:#x}")
+        return self.decoded[address]
+
+    def table(self, start, kind, reached):
+        """Yields the targets of a table of jumps. It ends before the first of its
+        targets, before code that another path reaches, and before a word that leads
+        out of the function. A word too many yields a target too many, which can
+        only reject a good program."""
+        size, place = (1 if kind == "b" else 2), start
+        first, limit = self.function(start)
+        end = limit
+        while place + size <= limit and place not in reached:
+            offset = place - START
+            entry = int.from_bytes(self.image[offset : offset + size], "little")
+            target = start + 2 * entry
+            # A table of bytes may end with a zero that fills up the halfword.
+            if entry:
+                if not first <= target < end:
+                    break
+                limit = min(limit, target)
+                yield target
+            self.tables.update(range(place, place + size))
+            place += size
+
+    def addresses(self, reached):
+        """Yields the targets of the tables of addresses that lie between the
+        instructions, and marks their places."""
+        covered = {place for start in reached for place in range(start, self.decoded[start][1])}
+        for start, end in self.ranges:
+            for place in range((start + 3) & ~3, end - 3, 4):
+                if covered.isdisjoint(range(place, place + 4)):
+                    (target,) = struct.unpack_from("<I", self.image, place - START)
+                    if self.end_of(target):
+                        self.tables.update(range(place, place + 4))
+                        yield target
+
+    def reach(self):
+        """Returns every instruction that a path from the start of a function
+        reaches."""
+        reached, tables = {}, []
+        paths = list(self.starts)
+        while paths:
+            address, since_condition = paths.pop(), CONDITIONAL
+            while address not in reached:
+                instruction, after = self.decode(address)
+                reached[address] = instruction
+                code = LABEL.sub("", instruction)
+                jump = JUMP.search(code)
+                if jump:
+                    paths.append(after + int(jump[1]))
+                table = TABLE.fullmatch(instruction)
+                if table:
+                    tables.append((after, table[1]))
+                since_condition = 0 if CONDITION.match(code) else since_condition + 1
+                if table or LEAVES.match(code) and since_condition >= CONDITIONAL:
+                    break
+                address = after
+            while not paths and tables:
+                paths.extend(self.table(*tables.pop(0), reached))
+            if not paths:
+                paths.extend(target for target in self.addresses(reached) if target not in reached)
+        self.check_rest(reached)
+        return reached
+
+    def check_rest(self, reached):
+        """Rejects bytes among the code that are neither an instruction that a path
+        reaches, nor in a table, nor zero."""
+        known = self.tables | {place for start in reached for place in range(start, self.decoded[start][1])}
+        for start, end in self.ranges:
+            for place in range(start, end):
+                if self.image[place - START] and place not in known:
+                    raise Rejection(f"no path reaches the code at {place:#x}")
+
+
+def check_instruction(address, instruction, image_end):
+    code = LABEL.sub("", instruction)
+    for word in WORD.findall(NUMBER.sub(" ", code)):
+        if word not in WORDS and not GENERAL.fullmatch(word):
+            raise Rejection(f"it holds the instruction {instruction!r} at {address:#x}")
+    if re.match(r"(?:if.*)?(?:goto|call) -?\d", code):
+        return
+    for number in NUMBER.findall(code):
+        value = int(number, 0) & 0xFFFFFFFF
+        inside = START <= value < image_end
+        if value in REGISTERS or value in NUMBERS or inside:
+            continue
+        if any(low <= value < high for low, high in SUSPICIOUS):
+            raise Rejection(f"it holds the address {value:#x}, in {instruction!r} at {address:#x}")
+
+
+def unexecuted(directory, elf, reached, path):
+    """Returns the lines that show the instructions that did not run."""
+    with open(path, encoding="ascii") as file:
+        executed = {int(line, 16) for line in file}
+    unknown = executed - reached.keys()
+    if not executed or unknown:
+        raise Rejection(f"{path} does not belong to this program")
+    names = {}
+    for line in tool(directory, "llvm-readelf", "-s", "-W", "--demangle", elf).splitlines():
+        fields = line.split(maxsplit=7)
+        if len(fields) == 8 and fields[3] in ("FUNC", "NOTYPE") and not fields[7].startswith("."):
+            names.setdefault(int(fields[1], 16), fields[7])
+    places = sorted(names)
+    lines, function = [], None
+    for address in sorted(reached.keys() - executed):
+        place = bisect.bisect_right(places, address)
+        name = names[places[place - 1]] if place else "?"
+        if name != function:
+            function = name
+            lines.append(f"{name}:")
+        lines.append(f"  {address:#x}  {reached[address]}")
+    lines.append(f"{len(reached) - len(executed)} of {len(reached)} instructions did not run")
+    return lines
+
+
+def check(directory, elf, binary):
+    with open(binary, "rb") as file:
+        image = file.read()
+    end = START + len(image)
+    sections, functions = layout(directory, elf)
+    if list(sections) != SECTIONS or sections[".entry"] != (START, 0x100):
+        raise Rejection(f"it has other sections, {sections}")
+    data_start, data_size = sections[".data"]
+    if data_start + data_size != end or end > END:
+        raise Rejection(f"it ends at {end:#x}, and the records of the firmware start at {END:#x}")
+
+    reached = Code(directory, elf, image, sections, functions).reach()
+    seen = set()
+    for address, instruction in sorted(reached.items()):
+        check_instruction(address, instruction, end)
+        seen.update(int(n, 0) for n in NUMBER.findall(instruction) if int(n, 0) in REGISTERS)
+    # A pointer in constant or variable data is aligned.
+    for section in (".rodata", ".data"):
+        start, size = sections[section]
+        for place in range(start, start + size - 3, 4):
+            (value,) = struct.unpack_from("<I", image, place - START)
+            if value in DATA_NUMBERS or START <= value < end:
+                continue
+            if 0x01C00000 <= value < 0x02100000:
+                raise Rejection(f"its data holds the address {value:#x} at {place:#x}")
+    return reached, seen
+
+
+def main(arguments):
+    if arguments in (["-h"], ["--help"]):
+        print(USAGE)
+        return 0
+    if len(arguments) not in (3, 4):
+        print(USAGE, file=sys.stderr)
+        return 2
+    try:
+        reached, seen = check(*arguments[:3])
+        lines = unexecuted(*arguments[:2], reached, arguments[3]) if len(arguments) == 4 else []
+    except Rejection as rejection:
+        print(rejection)
+        return 1
+    if lines:
+        print("\n".join(lines))
+        return 0
+    print(f"{len(reached)} instructions, registers {' '.join(f'{value:#x}' for value in sorted(seen))}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

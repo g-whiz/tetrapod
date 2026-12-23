@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOT'
+usage: ram-timing-build LEVEL
+
+Builds the timing program for the RAM of a unit in download mode, with the
+pinned toolchain and the optimization level s or 3. Writes it to
+target/device/ram-timing-LEVEL.elf and, as the raw bytes that M-Flasher uploads
+to 0x01C31000, to target/device/ram-timing-LEVEL.bin.
+EOT
+}
+
+case "$#:${1:-}" in
+    1:-h | 1:--help)
+        usage
+        exit 0
+        ;;
+    1:s | 1:3) level="$1" ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
+
+# Variables of Cargo and the compiler would change the program without a trace in
+# the repository.
+jobs="${CARGO_BUILD_JOBS:-}"
+mapfile -t variables < <(compgen -e | grep -E '^(CARGO|RUST)' || true)
+unset "${variables[@]}"
+[[ -z "${jobs}" ]] || export CARGO_BUILD_JOBS="${jobs}"
+
+# shellcheck source=scripts/device-toolchain.bash
+source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
+use_toolchain
+
+export RUSTC="${toolchain}/rust/bin/rustc" RUSTC_BOOTSTRAP=1
+cargo="${toolchain}/cargo/bin/cargo"
+fm1="$("${cargo}" metadata --quiet --locked --format-version 1 --manifest-path "${root}/Cargo.toml" \
+    | python3 -I -c '
+import json, os, sys
+print(*(os.path.dirname(package["manifest_path"]) for package in json.load(sys.stdin)["packages"] if package["name"] == "fm1"))
+')"
+
+# Cargo reads configuration files from the current directory and all above it.
+cd /
+export PI32V2_BIN="${toolchain}/llvm/bin"
+export CARGO_TARGET_PI32V2_NONE_LINKER="${fm1}/scripts/pi32v2-ld.sh"
+export CARGO_TARGET_PI32V2_NONE_RUSTFLAGS="-Dwarnings -Dlinker-messages -Cllvm-args=-verify-machineinstrs"
+
+output="${root}/target/device"
+name="ram-timing-${level}"
+mkdir -p "${output}"
+# Both levels come from one binary name, so another build must not run between
+# Cargo and the copy.
+exec 9>"${output}/ram-timing-lock"
+flock 9
+
+export CARGO_PROFILE_FIRMWARE_OPT_LEVEL="${level}"
+"${cargo}" build --locked --manifest-path "${root}/Cargo.toml" --package vave-ram-timing --bin ram-timing \
+    --profile firmware --target-dir "${output}/ram-timing" --target "${fm1}/targets/pi32v2-none.json" \
+    -Zjson-target-spec -Zbuild-std=core,compiler_builtins -Zbuild-std-features=compiler-builtins-mem
+cp -- "${output}/ram-timing/pi32v2-none/firmware/ram-timing" "${output}/${name}.elf.part"
+"${PI32V2_BIN}/llvm-objcopy" --output-target=binary "${output}/${name}.elf.part" "${output}/${name}.bin.part"
+mv -- "${output}/${name}.elf.part" "${output}/${name}.elf"
+mv -- "${output}/${name}.bin.part" "${output}/${name}.bin"

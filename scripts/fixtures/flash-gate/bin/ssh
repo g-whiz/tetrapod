@@ -54,6 +54,16 @@ case "${command}" in
             exit 255
         fi
         ;;
+    *" timing "*)
+        case "$(value ssh-timing good)" in
+            elsewhere)
+                printf 'results = /elsewhere/results.bin\n'
+                exit 0
+                ;;
+            dropped) exit 255 ;;
+            other-program) printf 'x' >>"${FAKE_DIRECTORY}/ram-timing-s.bin" ;;
+        esac
+        ;;
     *" failures "*) [[ "$(value ssh-failures good)" == good ]] || exit 255 ;;
     *hash-backups*)
         if [[ "$(value ssh-hash good)" != good ]]; then

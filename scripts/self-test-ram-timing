@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOT'
+usage: self-test-ram-timing
+
+Changes the built timing program for the RAM of a unit in one place at a time,
+and checks that its checks reject every changed program for the right reason.
+Needs the files of ram-timing-build s.
+EOT
+}
+
+case "$#:${1:-}" in
+    0:) ;;
+    1:-h | 1:--help)
+        usage
+        exit 0
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
+
+# shellcheck source=scripts/device-toolchain.bash
+source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
+use_toolchain
+
+program="${root}/target/device/ram-timing-s"
+tools="${toolchain}/llvm/bin"
+work="$(mktemp -d)"
+trap 'rm -rf -- "${work}"' EXIT
+count=0
+
+# Prints the bytes of one instruction, or of a word with the prefix word:.
+bytes_of() {
+    local source="$1"
+    [[ "${source}" != word:* ]] || source=".4byte ${source#word:}"
+    "${tools}/clang" --target=pi32v2 -c -x assembler -o "${work}/bytes.o" - <<<"${source}"
+    "${tools}/llvm-objcopy" --output-target=binary "${work}/bytes.o" "${work}/bytes.bin"
+    od -An -v -tx1 "${work}/bytes.bin" | tr -d ' \n'
+}
+
+# Replaces the first place of the bytes $1 with those of $2 in both files.
+change() {
+    python3 -I -c '
+import sys
+program, changed, old, new = sys.argv[1:]
+old, new = bytes.fromhex(old), bytes.fromhex(new)
+with open(f"{program}.bin", "rb") as file:
+    binary = file.read()
+with open(f"{program}.elf", "rb") as file:
+    linked = file.read()
+place, start = binary.find(old), linked.find(binary[:64])
+if len(old) != len(new) or place < 0 or linked[start : start + len(binary)] != binary:
+    sys.exit("self-test-ram-timing: the program does not hold the bytes to change")
+for name, data, at in (("bin", binary, place), ("elf", linked, start + place)):
+    with open(f"{changed}.{name}", "wb") as file:
+        file.write(data[:at] + new + data[at + len(old) :])
+' "${program}" "${work}/changed" "$(bytes_of "$1")" "$(bytes_of "$2")"
+}
+
+reject() {
+    local reason="$1" output
+    shift
+    if output="$("$@" 2>&1)"; then
+        die "accepted a program that must be rejected, expected: ${reason}"
+    fi
+    [[ "${output}" == *"${reason}"* ]] || die "expected: ${reason}, found: ${output}"
+    count=$((count + 1))
+}
+
+reject_code() {
+    reject "$1" "${scripts}/check-ram-timing" "${work}/changed"
+}
+
+reject_run() {
+    reject "$1" "${scripts}/emulator-runner" run -- ram-timing "${work}/changed.bin"
+}
+
+"${scripts}/check-ram-timing" "${program}" >/dev/null
+
+# Every branch of one calibration skips a nop, and the additions of another all run.
+"${scripts}/check-ram-timing" --unexecuted "${program}" >"${work}/unexecuted"
+grep --quiet '^calibrate_branch_taken:$' "${work}/unexecuted" \
+    || die "the list of instructions that did not run lacks a skipped one"
+if grep --quiet '^calibrate_add:$' "${work}/unexecuted"; then
+    die "the list of instructions that did not run holds one that ran"
+fi
+printf '0x01c31001\n' >"${work}/executed"
+reject "does not belong to this program" \
+    "${scripts}/ram-timing-code" "${tools}" "${program}.elf" "${program}.bin" "${work}/executed"
+
+# The register that holds or starts CPU1.
+change word:0x01eee344 word:0x01eee004
+reject_code "it holds the address 0x1eee004"
+reject_run "4 bytes at 0x01eee004"
+
+change word:0x01eee218 word:0x02000000
+reject_code "it holds the address 0x2000000"
+reject_run "it read 4 bytes at 0x02000000"
+
+change word:0x01eee218 word:0x01c7f000
+reject_code "it holds the address 0x1c7f000"
+reject_run "it read 4 bytes at 0x01c7f000"
+
+change csync cli
+reject_code "it holds the instruction 'cli'"
+
+# The return after it is then left over.
+change $'r0 = 0\n rts' $'rts\n rts'
+reject_code "no path reaches the code at"
+
+change "r6 = 512" "r6 = 516"
+reject_run "it sent a part of 516 bytes"
+
+# The entry returns 0 to the ROM.
+change $'r0 = 0\n rts' $'r0 = 1\n rts'
+reject_run "its start returned 0x1, expected 0"
+
+change word:0x01eee344 word:0x01eee344
+printf '\0' >>"${work}/changed.bin"
+reject_code "it does not hold what"
+
+printf 'self-test-ram-timing: %s changed programs were rejected\n' "${count}"

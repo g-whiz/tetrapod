@@ -8,6 +8,7 @@ case "$1" in
     status)
         failure="$(value status-exit 0)"
         [[ "${failure}" -eq 0 ]] || exit "${failure}"
+        [[ "${unit}" != stock ]] || exit 8
         [[ "${unit}" == running ]] || exit 3
         status="$(printf 'time = %s\nclock_mhz = 320.0\nbattery = %s' "$(($(date +%s) - $(value status-age 0)))" "$(value battery 700)")"
         printf '%s\n' "${status}"

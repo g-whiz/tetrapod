@@ -12,6 +12,7 @@ usage: flash-gate check IMAGE
        flash-gate unit COMMAND [ARGUMENT]
        flash-gate restart
        flash-gate prove NAME
+       flash-gate timing LEVEL
 
 Checks a build of this project and writes it to the unit, through the recovery
 computer, which the unit is connected to. IMAGE is vave-firmware or
@@ -40,6 +41,9 @@ vave-firmware-test.
              keep-alive, which takes 300 s, or rec. The last one tells a person
              when to switch the unit off and on with REC held. A function that
              fails ends the session.
+  timing     build the timing program with the optimization level s or 3, check it,
+             run it in the RAM of the unit, and print its results beside the
+             estimate. Writes no flash, and restarts the unit twice at most.
 
 The commands other than unit exit with 1 after a refusal or a failure. A refusal
 starts with "refused: ", and then nothing was written and nothing will be. A
@@ -67,6 +71,7 @@ case "$#:${action}" in
     1:bootstrap) image=vave-firmware-test ;;
     1:repeat | 1:restart) ;;
     2:prove) [[ "$2" =~ ^(watchdog|failed-starts|usb-recovery|keep-alive|rec)$ ]] || wrong_usage ;;
+    2:timing) [[ "$2" == s || "$2" == 3 ]] || wrong_usage ;;
     2:power) [[ "$2" == on || "$2" == off ]] || wrong_usage ;;
     2:unit) [[ "$2" =~ ^(status|keep-alive|wait|download-mode)$ ]] || wrong_usage ;;
     3:unit) [[ "$2 $3" =~ ^(test\ [a-z-]+|records\ /[A-Za-z0-9._/@-]+)$ ]] || wrong_usage ;;
@@ -398,6 +403,49 @@ flasher_command() {
     return "${status}"
 }
 
+# Runs a program that writes no flash, so it needs neither the attestation nor the
+# owner. It must come from a commit and pass its checks in this run.
+timing() {
+    local level="$1" status=0 name="ram-timing-$1" sum output file results
+    local -a arguments
+    read_settings
+    directory="${settings[host_directory]}"
+    check_worktree
+    commit="$(git -C "${root}" rev-parse HEAD)"
+    "${scripts}/ram-timing-build" "${level}" || refuse "the build of the timing program failed"
+    work="$(mktemp -d)"
+    trap 'rm -rf -- "${work:?}"' EXIT
+    cp -- "${root}/target/device/${name}".{elf,bin} "${work}/"
+    run_check "${scripts}/check-ram-timing" "${work}/${name}" || refuse "the check of the timing program failed"
+    emulate ram-timing "${work}/${name}.bin"
+    read -r -a arguments <<<"$("${scripts}/emulator-runner" run -- ram-timing-arguments)"
+    [[ "${arguments[*]}" =~ ^--addr\ 0x01C31000(\ --call\ FC[89][0-9A-F])+\ --read\ 0x01C31100:[0-9]+$ ]] \
+        || refuse "the arguments for the timing program have another form"
+    check_commit
+    sum="$(sha256sum <"${work}/${name}.bin")"
+    sum="${sum%% *}"
+    step "commit ${commit}, timing program ${sum}"
+
+    copy_program "${unit_tool}"
+    copy_program "${work}/${name}.bin"
+    output="$(remote_unit timing "${directory}" "${settings[host_m_flasher]}" "${settings[m_flasher_sha256]}" \
+        "${settings[uhubctl_location]}" "${settings[uhubctl_port]}" "${level}" "${sum}" "${arguments[@]}")" || status=$?
+    [[ -z "${output}" ]] || printf '%s\n' "${output}"
+    if [[ "${status}" -eq 255 ]]; then
+        printf 'failed: %s\n' "the connection ended, but the run goes on alone and restarts the unit. Repeat the same command in a few minutes" >&2
+    fi
+    [[ "${status}" -eq 0 ]] || exit 1
+    file="$(sed -n 's/^results = //p' <<<"${output}")"
+    [[ "${file}" == "${directory}"/runs/timing-* && "${file}" =~ ^[A-Za-z0-9._/@-]+$ ]] \
+        || refuse "the recovery computer named no results"
+    results="${root}/target/timing/${commit:0:12}-${level}-$(date +%Y%m%d-%H%M%S).bin"
+    mkdir -p -- "$(dirname "${results}")"
+    remote cat "${file}" >"${results}" || refuse "the results could not be copied from the recovery computer"
+    cp -- "${work}/${name}.bin" "${results%.bin}.program"
+    step "the results are in ${results}"
+    "${scripts}/emulator-runner" run -- ram-timing-report "${work}/${name}.bin" "${results}" || exit 1
+}
+
 # The package has passed the checks of the run that wrote it, and flash-unit
 # compares its hash again. The permission may have ended since then.
 repeat() {
@@ -460,4 +508,5 @@ case "${action}" in
         ;;
     unit) unit_command "${@:2}" ;;
     restart | prove) flasher_command "$@" ;;
+    timing) timing "$2" ;;
 esac

@@ -1,0 +1,21 @@
+[package]
+name = "vave-ram-timing"
+description = "A program for the RAM of an FM-1 in download mode that times instructions and kernels, and the layout of its results."
+publish = false
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "ram-timing"
+path = "src/main.rs"
+
+[dependencies]
+vave-dsp.workspace = true
+vave-kernels.workspace = true
+
+[lints]
+workspace = true

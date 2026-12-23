@@ -12,7 +12,7 @@ The benchmark measures what the sound engine costs on both cores of the unit. It
 
 ## 1. Introduction
 
-Everything here is a proposal, except where it cites an owner decision. Section 4 of `docs/design/roadmap.md` asks the questions. OD and PROP numbers refer to `docs/design/architecture.md`, SAFE numbers to `docs/design/device-access.md`, and RT and HW numbers to `docs/rust-coding-standards.md`. The firmware sets 320 MHz at start-up (`docs/design/clock-and-status.md`). `docs/design/flash-gate.md` describes the flash gate and the host tool `vave-unit`, which this design extends. The benchmark never writes flash.
+Everything here is a proposal, except where it cites an owner decision. Section 4 of `docs/design/roadmap.md` asks the questions. OD and PROP numbers refer to `docs/design/architecture.md`, SAFE numbers to `docs/design/device-access.md`, and RT and HW numbers to `docs/rust-coding-standards.md`. The firmware sets 320 MHz at start-up (`docs/design/clock-and-status.md`). `docs/design/flash-gate.md` describes the flash gate and the host tool `vave-unit`, which this design extends. The benchmark never writes flash. A smaller program that needs no flash write times single instructions and a few kernels earlier, in RAM and at the clock of the ROM (`docs/design/ram-timing.md`).
 
 ## 2. Terminology
 
@@ -197,7 +197,7 @@ The firmware plays blocks of 256 frames today, and the architecture proposes 128
 
 Both cores can read TIMER4, so a case times single blocks with it and subtracts an empty case. It first runs 64 blocks without timing them, and then reports the smallest, median, and largest time of 1,024 blocks. The median is the smallest time that half of the blocks did not exceed. A timer tick is 0.7% of a kernel that takes 2,000 cycles (calculated). The service interrupt stays on, and a case of its own measures what it adds on CPU0.
 
-TIMER4 is the base method. fm1-rust offers no cycle counter, but the core has one, with counters of stalls for fetches, reads, and writes (Section 8 of `docs/research/hardware.md`). They would show how much of a time is waiting for memory. They run only while bits 0 to 2 of `DBG_CON` are set, and nobody knows whether that is safe while the firmware runs, because the bits may arm fault exceptions. They are therefore proposed as an extra measurement, which needs a safety check of its own first.
+TIMER4 is the base method. fm1-rust offers no cycle counter, but the core has one, with counters of stalls for fetches, reads, and writes (Section 8 of `docs/research/hardware.md`). They would show how much of a time is waiting for memory. They run only while bits 0 to 2 of `DBG_CON` are set, and nobody knows whether that is safe while the firmware runs, because the bits may arm fault exceptions. They are therefore proposed as an extra measurement, which needs a safety check of its own first. The timing program of `docs/design/ram-timing.md` sets the same bits, but in the ROM and not while the firmware runs. No fault followed there on this unit (Section 2.2 of `docs/research/hardware.md`).
 
 | Axis | Values |
 | --- | --- |
@@ -336,7 +336,19 @@ An earlier version of this rule allowed the modulation 225,000 cycles, which is 
 
 `just device-cost` runs both loads of Section 5.1 in the emulator, one instruction at a time, and weights each instruction with its cost from Section 2.1 of `docs/research/hardware.md`. The low and the high value use the lower and the higher figure of the sources, and both include the waits for a result. An `f32` instruction that is paired with a load or a store costs what the longer of the two costs. These are estimates from executed instructions and not measured cycles.
 
-The high value takes 10 cycles for each conditional branch that is taken. The low value takes 7.5 for a forward branch and 6.3 for a backward one, which is what regular loops on an FM-1 pay for each pass [MATRYOSHKA]. A regular loop is therefore not nearly free. The cost of a branch that changes its direction irregularly is open.
+A third value is calibrated. It uses what single instructions cost on the unit (Section 2.2 of `docs/research/hardware.md`), and the figure of pi32v2-isa for an instruction that the unit has not timed. Compared with the low value, it takes 9 cycles for a taken forward branch, 6 for a backward one, 2 for a load or a store, and no wait for a loaded value. Nothing in it is fitted to a kernel. For the kernels that ran on the unit, the calibrated value differs from the measured one by this much (calculated):
+
+| Kernel | At `"s"` | At 3 |
+| --- | --- | --- |
+| Oscillator | +5% | +13% |
+| Filter | +4% | -2% |
+| EQ | -3% | -1% |
+| Drum hit | -2% | -1% |
+| Modulation of 8 voices | -8% | -3% |
+
+The errors range from -8% to +13%. Five kernels are few, so other code can lie outside that range. The low and the high value do not enclose the truth either: the measured oscillator lies below the low value at both levels, the filter does at `"s"`, and the EQ does at 3. The samples show no sign of interrupts, so the -8% of the modulation is an error of the model. The errors hold for RAM at 48 MHz, without a cache.
+
+The high value takes 10 cycles for each conditional branch that is taken. The low value takes 7.5 for a forward branch and 6.3 for a backward one, which is what regular loops on an FM-1 pay for each pass [MATRYOSHKA]. A regular loop is therefore not nearly free. The unit gave 6 cycles for each pass of the shortest loop. The cost of a branch that changes its direction irregularly is open.
 
 The table shows the slowest block of each load in thousands of cycles, for the profile of the firmware (`opt-level = "s"`) and for a trial with `opt-level = 3` for `vave-dsp` and `vave-mod`:
 
@@ -394,7 +406,9 @@ Neither load fits:
 
 Step 1 also sets the parameters of the voices and effects half as often, which the table does not count.
 
-The true cost is probably nearer the low value. The model of [MATRYOSHKA-EMU] had mean totals within 5% of an FM-1 on its own firmware. With its instruction costs, the busy load takes about 2,780 at `"s"` and 1,900 at 3 (calculated).
+The calibrated value at `"s"` is 3,361 for the slowest load and 2,695 for the busy load, close to the low one. With the errors of the five kernels, the slowest load takes about 2,970 to 3,650 (calculated), which still is 2.7 to 3.3 times what both cores together may use. This range holds only if the costs at 48 MHz in RAM also hold at 320 MHz, and it contains no cache misses.
+
+The true cost is probably nearer the low value than the high one. The model of [MATRYOSHKA-EMU] had mean totals within 5% of an FM-1 on its own firmware. With its instruction costs, the busy load takes about 2,780 at `"s"` and 1,900 at 3 (calculated).
 
 The estimate leaves out these costs, which come on top:
 

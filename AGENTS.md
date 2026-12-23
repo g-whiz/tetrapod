@@ -60,12 +60,13 @@ What exists:
 - The pinned device toolchain, the crates `vave-kernels` and `vave-firmware`, the emulator runner, and the recipes that build the images and check them in the emulator. The firmware plays a test tone and answers the keep-alive message and the status request over USB MIDI.
 - The recovery core in the crates `vave-recovery` and `vave-recovery-core`, its glue in `vave-firmware`, and the test build, whose analogue output is silent.
 - The switch from 360 to 320 MHz, which leaves a record of a refused start in RAM, and the status message, both in `vave-firmware`. The emulator runs at a fixed rate, so it shows the register writes and not the clock of the chip.
-- The host tool `vave-unit`, which sends the messages of `docs/design/device-access.md` and decodes the answers and the records in RAM, and the recipe `unit-build`, which builds it for the Raspberry Pi 2. It runs on the Raspberry Pi 2 and has decoded a dump of the unit's RAM there. It has exchanged messages only with a simulated unit in its tests.
+- The host tool `vave-unit`, which sends the messages of `docs/design/device-access.md` and decodes the answers and the records in RAM, and the recipe `unit-build`, which builds it for the Raspberry Pi 2. It runs on the Raspberry Pi 2 and has decoded a dump of the unit's RAM there. It has sent the unit the status request and the `7D` message, both to V15. It has exchanged the messages that only a build of this project answers with a simulated unit in its tests.
 - The RAM reader in `tools/ram-reader/`, a program for download mode that sends the records of the firmware to the computer. It has read the RAM of the unit (Section 4.7 of `docs/research/device-safety.md`), which held no records.
-- The scripts of the flash gate, with the recipes `flash-check`, `flash`, `flash-bootstrap`, `flash-repeat`, `flash-attest`, `flash-forget-failure`, `unit-power`, `unit`, `unit-restart`, and `unit-prove` (`docs/design/flash-gate.md`). `just flash-check` has run on both images. Everything that needs the Raspberry Pi 2 or the unit has run only against fake programs in `just flash-gate-self-test`.
+- The timing program in `crates/vave-ram-timing/`, which M-Flasher runs in the RAM of the unit in download mode, with its checks and the recipe `unit-timing` (`docs/design/ram-timing.md`). Both of its levels ran on the unit on 2026-12-23, from RAM and with no flash write (Section 2.2 of `docs/research/hardware.md`). The owner allowed it on 2026-12-23, within the limits of Section 6.1 of `docs/design/device-access.md`.
+- The scripts of the flash gate, with the recipes `flash-check`, `flash`, `flash-bootstrap`, `flash-repeat`, `flash-attest`, `flash-forget-failure`, `unit-power`, `unit`, `unit-restart`, and `unit-prove` (`docs/design/flash-gate.md`). `just flash-check` has run on both images. `flash-gate timing` with `flash-unit timing` has run on the unit twice, and `unit-restart` and `unit-power` have run on it too, all on 2026-12-23. Flashing, proving, and attesting have run only against fake programs in `just flash-gate-self-test`.
 - Three matching full backups of the unit, and one made after M-Bootloader was installed. All are stored on the Raspberry Pi 2 and on one computer, outside the repository. They meet condition 1 of Section 5.1 and condition 1 of Section 5.4 of `docs/design/device-access.md`. The unit runs stock V15.
 - M-Bootloader 3.1 in the boot area of the unit. REC at power-on has reached download mode, which meets condition 2 of Section 5.1 of `docs/design/device-access.md`.
-- The first measurements by this project on the unit (Sections 4.5 to 4.7 of `docs/research/device-safety.md` and Section 4.2 of `docs/research/hardware.md`).
+- The first measurements by this project on the unit (Sections 4.5 to 4.8 of `docs/research/device-safety.md` and Sections 2.2 and 4.2 of `docs/research/hardware.md`).
 - The recipe `just device-package`, which packs an image for M-Flasher and checks the package. No package has been flashed. The code of M-Flasher has installed one in a simulated flash.
 - The research and design documents. The design documents are drafts, and their proposals are not confirmed.
 
@@ -73,7 +74,7 @@ What does not exist:
 
 - The owner's attestation. No agent may flash the unit.
 - A tested recovery dongle. Only a damaged boot area needs one.
-- Any run of this project's firmware on a unit. The only flash writes by this project are a restored test sector and M-Bootloader. The recovery core and the clock switch have run only in the emulator, which cannot show that the unit reaches download mode or survives the switch.
+- Any run of this project's firmware on a unit. The only code of this project that has run there is the RAM reader and the timing program, both from RAM in download mode, and nothing of it has been flashed. The only flash writes by this project are a restored test sector and M-Bootloader. The recovery core and the clock switch have run only in the emulator, which cannot show that the unit reaches download mode or survives the switch.
 
 An agent MUST NOT assume that a planned crate, recipe, or tool exists. The change that alters what exists updates this section and its date.
 
@@ -112,6 +113,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | `docs/design/engine.md` | The planned crate `vave-engine`: tracks, instruments, voices, inserts, mixer, and safety limiter |
 | `docs/design/flash-gate.md` | The package, the programs that check and flash it, the attestation file, and the host tool |
 | `docs/design/modulation.md` | Parameters, modulators, connections, and automation curves |
+| `docs/design/ram-timing.md` | The timing program in download mode, its registers, its checks, and its run |
 | `docs/design/project-format.md` | The stored project, its versions, its validation, and the project store of the planned crate `vave-project` |
 | `docs/design/recovery-core.md` | The recovery core, its messages, and its emulator tests |
 | `docs/design/roadmap.md` | Milestones and their order |
@@ -144,6 +146,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | The recovery core, its glue, the clock switch, the status message, or their scenarios | `just check-device-recovery`, `just check-device-recovery-block`, `just check-device-clock-code`. `just recovery-inputs` shows why the dependency hash changed. |
 | Code of the sound engine, for an estimate of its cycles | `just device-cost` |
 | The RAM reader or its checks | `just check-device-ram-reader`, `just check-device-ram-reader-self-test` |
+| The timing program or its checks | `just check-device-ram-timing`, `just check-device-ram-timing-self-test`, `just test-emulator-runner`. `just ram-timing-unexecuted LEVEL` prints what a review has to read. |
 | The package, its scripts, or its parser | `just check-device-package`, `just test-emulator-runner`, `just check-device-self-test` |
 | Rust code, for everything that compiles on the host | `just check-host` |
 | One part of it | `just check-host-clippy`, `just check-host-doc`, `just check-host-doctest`, `just test-host` |

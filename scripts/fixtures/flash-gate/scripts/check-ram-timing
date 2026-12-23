@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=scripts/fixtures/flash-gate/fake.bash
+source "${FAKE_LIBRARY}"
+record "check-ram-timing $(<"$1.bin")"
+[[ "$(value check-ram-timing good)" == good ]]
