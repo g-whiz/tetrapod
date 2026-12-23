@@ -44,6 +44,7 @@ All kernels are written from the cited descriptions, and no code is copied. The 
 | Reverb | Four all-pass diffusers into a recirculating tank [PLATE], 16-bit at half the rate | 256 bytes, and at most 32 KiB lent | As the delay |
 | Decoder | 4-bit mono IMA ADPCM [IMA] in 256-byte blocks of 505 samples [RIFF], with linear interpolation | 32 bytes | `render(&mut self, data: &[u8], output: &mut [f32]) -> Result<(), DecodeError>` |
 | FM pair | Phase modulation of one sine by another, with feedback, on `sine` of `vave-dsp` [FM] | 48 bytes | `render(&mut self, output: &mut [f32])` |
+| Noise | Linear congruential generator into the band-pass output of the filter, with a gain that keeps the level (Section 4.3 of `docs/design/engine.md`) | 88 bytes | `render(&mut self, output: &mut [f32])` |
 | Ring-down | Two critically damped decays for each channel, which start from the last 64 samples of a voice (Section 5.6 of `docs/design/engine.md`) | 48 bytes | `stop(&mut self, last: [&[f32; 32]; 2], gain: &StereoGain)`, and `add(&mut self, left: &mut [f32], right: &mut [f32])` |
 | Envelope | A line to 1, then a constant factor per frame towards the sustain level or 0 (Section 6 of `docs/design/engine.md`) | 32 bytes | `process(&mut self, samples: &mut [f32])` |
 | Limiter | One gain for both channels, with an instant attack (Section 8.3 of `docs/design/engine.md`) | 8 bytes | Stereo |
@@ -83,6 +84,7 @@ The test profile optimizes `vave-dsp`, because some tests run minutes of sound. 
 | Delay, reverb | An impulse returns from the delay at the set frame. A repeat at any time, also between two frames, loses at most 1 dB at 8 kHz. For a 1 kHz sine at -6, -26, and -40 dBFS, the level after 30 repeats at a feedback of 0.9 is within 5% of the set fall in decibels, and the decay time of the reverb is within 20% of the setting. After 60 s of noise at the longest decay, the output is finite and then falls to exactly 0. |
 | Decoder | Equal to `audio-codec-algorithms`. At least 20 dB signal-to-noise ratio for an encoded 1 kHz sine at -6 dBFS. Truncated data and a step index above 88 return an error. |
 | FM pair | Carrier and five sidebands within 0.1 dB of the Bessel functions for indices 0.5, 2, and 5, above -60 dB |
+| Noise | Section 12.3 of `docs/design/engine.md` |
 | Ring-down | For full-scale tones that stop at any of 64 phases, relative to a full-scale sine. Click from 2 to 8 kHz: below -80 dB at 55 Hz, -72 dB at 130 Hz, and -67 dB at 200 Hz. Thump from 30 to 200 Hz: at most 2 dB above that of a hard cut for sines from 240 to 1,200 Hz and for triangles of 450 and 600 Hz, and at most 3 dB for noise above 7 kHz. Click from 500 Hz to 8 kHz of a sine of 262 Hz: below -23.1 dB, and at least 3 dB below that of a hard cut. Thump of tones with long straight flanks, for which the kernel is worse than a hard cut: FM at a ratio of 1 below -5.2 dB at 262 Hz with an index of 0.3, and below -4.5 and -3.7 dB at 300 and 350 Hz with 0.5, and triangles below -4.1 and -3.2 dB at 262 and 350 Hz. Peak: at most 1.2 times the amplitude of a sine, 1.45 times that of the FM tone of 300 Hz, and for sines and triangles from 262 Hz up that of the last 32 samples. Exact silence after 1,280 frames. |
 | Envelope | Times within 1% or one frame, and the simulation in Section 12.1 of `docs/design/engine.md` |
 | Limiter | No sample above the ceiling for random bits, NaN, infinities, and every power of two. For a sine from 40 Hz, the distortion is at most -36, -30, and -22 dB at 3, 6, and 12 dB above the ceiling. |
@@ -119,6 +121,7 @@ The constructor `new` takes the parameters in the order of this table. A functio
 | `reverb` | `Reverb` | `Decay` |
 | `decoder` | `Decoder` | `Speed` |
 | `fm` | `FmPair` | `Frequency`, `Ratio`, `Index`, `Feedback` |
+| `noise` | `Noise` | `Brightness`. Only `new` also takes a seed, as its first argument. |
 | `envelope` | `Envelope` | `Attack`, `Decay`, `Sustain`, `Release` |
 | `limiter` | `Limiter` | None, and it has no `set` |
 

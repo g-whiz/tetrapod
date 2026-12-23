@@ -29,6 +29,8 @@ mod limiter;
 #[cfg(test)]
 mod log2;
 #[cfg(test)]
+mod noise;
+#[cfg(test)]
 mod oscillator;
 #[cfg(test)]
 mod parameter;

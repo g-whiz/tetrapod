@@ -114,16 +114,38 @@ A hit ignores the end of its note and ends when both envelopes have ended. Other
 - A recording that is shorter than `Smp decay` does not end the hit early, because the decoder does not tell its position.
 - For the choice of a voice (Section 5.1), the loudness of a hit adds both parts, each as the value of its envelope times all its gains.
 
-Noise comes from a pseudo-random generator and a band-pass filter, in a new kernel `noise` of `vave-dsp`. `Smp level` sets its level and `Smp pitch` its brightness (OD-63). The mapping of the brightness and the two kinds of noise are proposals:
+Noise comes from a pseudo-random generator and a band-pass filter, in the kernel `noise` of `vave-dsp`. `Smp level` sets its level and `Smp pitch` its brightness (OD-63). The owner listened to noise at -32, -16, 0, 16, and 32 semitones on 2026-12-23 and confirmed the range of the brightness around 3,000 Hz: "brightness range is good". The other details are proposals, also the Q and the level, about which the owner said nothing:
 
 - The centre of the filter is 3,000 Hz x 2^(p / 12), where p is `Smp pitch` plus `Pitch`, limited to -32 to 32 semitones. It reaches from 472 to 19,049 Hz (calculated), and 3,000 Hz is a round value that keeps the upper end below the 20 kHz limit of `Cutoff`. The speed of a recording changes by the same interval.
 - The filter is `Filter` with the output `Band` and a Q of 0.7. A band-pass filter also removes the DC offset. A low-pass filter was rejected, because bright noise for a hi-hat would keep all its low frequencies.
-- A narrow band at a low centre holds less energy, so the kernel adjusts its gain to keep the level constant. The target is -12 dBFS (root mean square), which leaves room for peaks.
-- `Sample` offers two kinds of noise, so each hit of the kit has its own choice. Only the seed of the generator differs between them.
-- `Noise` differs each time the hit plays. Its seed is the `hash` of `vave-mod` over the seed of the track's `Patch`, a constant for the purpose, and the count of the note. While the seed of the project is frozen (OD-40), a clip therefore sounds the same after each start of playback.
-- `Noise fixed` is the same each time. Its seed is one constant of the kit, so it does not change with the seed of the project. Two hits of a kit that use it sound alike only if their settings are equal, because brightness, decay, and level still shape the noise.
+- A narrow band at a low centre holds less energy, so the kernel adjusts its gain to keep the level constant. The target is -12 dBFS (root mean square), of which the peaks need all 12 dB and up to 3 dB more (measured below).
+- The noise differs each time the hit plays. Its seed is the `hash` of `vave-mod` over the seed of the track's `Patch`, a constant for the purpose, and the count of the note. While the seed of the project is frozen (OD-40), a clip therefore sounds the same after each start of playback.
+- `Sample` offers one kind of noise. An earlier proposal had a second one, which repeated the same samples in each hit. The owner compared both on snares and closed hi-hats on 2026-12-23: "i can't hear a difference between the changing vs identical noise". An agent, and not the owner, concluded that the repeated kind goes. The changing one stays, because two hits with the same noise that play together add up like one louder sound. A second kind can still join the end of the list later.
 
-By a rough estimate, the generator takes 10 to 15 cycles per frame, and 25 to 65 with the filter. The noise of one hit would then take about 3,200 to 8,300 cycles per block, beside the cost of its tone. The estimate uses the instruction costs in Section 2.2 of `docs/research/hardware.md`, and nobody has measured the kernel.
+The kernel takes the seed and the sum p. Its generator is linear congruential: each word is the last one x 1,664,525 + 1,013,904,223, modulo 2^32. The two numbers come from Section 7.1 of [NUMREC], which names Knuth for the first and H. W. Lewis for the second. They meet the conditions for the full period of 2^32 [LCG-WIKI]. This project also ran through the whole period on the host, which lasts 27 hours of sound (calculated).
+
+An xorshift generator was rejected. Its spectrum was equally flat in a test on the host, but it needs about 2 cycles more per frame (calibrated estimate) and cannot start at 0. The first words of nearby seeds would be alike, so the kernel mixes the bits of the seed first, and each seed keeps a start of its own. The mixing has the steps of the 32-bit finalizer of MurmurHash3, which its author placed in the public domain [MURMUR].
+
+Measurements on the host show these limits of the proposed values:
+
+- Level: over 45 s, the root mean square is within 0.03 dB of the target from -32 to 32 semitones. Short bursts differ from seed to seed. At -32 semitones, 98% of the bursts of 50 ms lie within 1.1 dB, and those of 5 ms from -3.5 to 2.6 dB.
+- Peaks at a constant brightness, over 200 seeds of 10 s: 2.2 dBFS at -32 semitones, 1.6 at -16, 0.3 at 0, and 0.2 at 32.
+- Loudness: with the A-weighting, which follows the ear, the level is -11.4 dB at -8 semitones and -18.7 dB at 32. The brightest noise therefore sounds softer than its level.
+
+A jump of the brightness takes one tick. Large jumps downwards raise the level above the target, and jumps upwards do not raise it by more than 0.2 dB and lower it by up to 2.5 dB. The table shows the loudest single frame after a jump, as a mean over 20,000 seeds:
+
+| Jump in semitones | Above the target |
+| --- | --- |
+| 32 to -32 | 5.7 dB, 24 frames after the jump. The level is more than 1 dB above the target until frame 60, which is 1.4 ms. |
+| 32 to -12, 32 to 0 | 5.2 dB, 4.6 dB |
+| 24 to -24 | 1.5 dB |
+| 12 to -12 | 0.4 dB |
+
+The kernel calculates the gain for each group of 8 frames from the centre that the filter has there. A gain on a straight line between both ends was rejected, because the right gain has a minimum in between. It gave 13.8 dB for the first jump and peaks of 10.3 dBFS. What is left comes from the sound that the filter already holds.
+
+One hit therefore needs headroom above 0 dBFS. A square LFO from one end to the other, at any rate up to one change per tick, gave peaks of up to 2.8 dBFS. Four noise hits that sound together have a level of -6 dBFS before their envelopes (calculated). The engine uses `f32`, so nothing clips before the safety limiter, but the limiter acts on a single noise hit when all levels are at 0 dB. Presets of the kit leave room with `Level` or `Smp level`.
+
+By the calibrated estimate (Section 5.5 of `docs/design/benchmark.md`), the noise of one hit takes 6,700 cycles per block at `opt-level = "s"`, or 52 per frame, when it is rendered in ticks of 32 frames. If the brightness changes in every tick, it takes 12,200. The start of a hit adds 700. At level 3, these figures are 6,100, 10,200, and 400. These estimates leave out the envelope, the level, and the tone, and nobody has timed the kernel on a unit.
 
 A clap needs several bursts in a row, which one decay cannot give, so the first version plays a clap from a recording.
 
@@ -406,7 +428,7 @@ The drum kit has 15 parameters for each hit h from 0 to 7, with the number 16 h 
 
 | n | Name | Curve and range | Default |
 | --- | --- | --- | --- |
-| 0 | `Sample` | Choice of `Off`, `1` to `64`, `Noise`, `Noise fixed`, read in the first tick of a note | `Off` |
+| 0 | `Sample` | Choice of `Off`, `1` to `64`, `Noise`, read in the first tick of a note | `Off` |
 | 1 | `Smp level` | `Decibels`, -60 to 0 dB | 0 dB |
 | 2 | `Smp pitch` | `Linear`, -32 to 32 semitones | 0 |
 | 3 | `Tone level` | `Decibels`, -60 to 0 dB | 0 dB |
@@ -428,7 +450,7 @@ OD-63 decides that the parameters 12 to 14 exist. Their names, curves, ranges, l
 - `Feedback` covers the range of the type `Feedback` in `vave_dsp::fm`. The name `FM feedback` with the number of the hit would exceed the 12 characters of a name.
 - `Choke` has 4 groups, because 8 hits form at most 4 groups of two or more.
 
-`Noise` and `Noise fixed` are the last entries of `Sample`, with the indices 65 and 66, so the index of each recording stays equal to its number. The 67 entries fit in the 128 that `Curve::Choices` allows, and a project stores the index (Section 5.6 of `docs/design/project-format.md`). The `Sample` of the break sampler has no such entries.
+`Noise` is the last entry of `Sample`, with the index 65, so the index of each recording stays equal to its number. The 66 entries fit in the 128 that `Curve::Choices` allows, and a project stores the index (Section 5.6 of `docs/design/project-format.md`). The `Sample` of the break sampler has no such entry.
 
 Number 15 is `Pitch`, `Linear` from -32 to 32 semitones, per voice, with `NoteValue::Engine`. For the hit that the voice plays, it shifts the tone and either the recording or the brightness of the noise. The parameters of the hits exist once per track, because an entry per voice for 8 hits would multiply the targets (Section 4 of `docs/design/modulation.md`).
 
@@ -609,7 +631,7 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 | Part | Limit in bytes | Basis |
 | --- | --- | --- |
 | `TrackModulation` | 6,144 | About 5,700 with 4 voices (see below) |
-| Two instruments | 4,096 | 2 x 2,048. In a kit, the last two ticks of 4 voices take 1,024 and the ring-down 40. About 246 are left for each voice, of which its tone and its recording take up to 150 by the limits in Section 3.2 of `docs/design/benchmark.md`. The second envelope and the noise have to fit into the rest (calculated). |
+| Two instruments | 4,096 | 2 x 2,048. In a kit, the last two ticks of 4 voices take 1,024 and the ring-down 40. About 246 are left for each voice, of which its tone and its recording take up to 150 by the limits in Section 3.2 of `docs/design/benchmark.md`. The second envelope takes at most 32 and the noise at most 88. They fit if the noise shares its memory with the decoder, because a hit never has both (calculated). |
 | Three insert slots, two states each | 1,536 | 6 x 256. The EQ, the largest kernel, has 160. |
 | Output block with the send levels | 1,088 | 2 x 128 x 4, and 2 levels per tick |
 | Parameter indices, settings, and report | 1,024 | At most 128 indices of 2 bytes, for two modules |
@@ -658,7 +680,7 @@ The tests drive the engine with a real `Sequencer`, because only `vave-seq` can 
 - Voices: for random notes, no more than 4 hits, 4 synthesizer voices, and 1 slice sound beside the ring-down and the tail, the tail is not cut off, and the replaced voice is the one that Section 5.1 names. Of 5 hits in one frame, 4 sound, and the one that gives way is counted. A repeat of a hit always replaces it.
 - No hanging sound: after `release_all`, each synthesizer and break voice falls to 0 by its release, and each hit by its two decays.
 - Parts of a hit: with equal decays, a hit gives the same sound as the sum of both parts under one envelope, apart from rounding. A hit ends with the longer decay, and with `Decay` alone if it has neither a recording nor noise.
-- Kinds of noise: with `Noise`, two notes of a hit give different noise, and two runs with the same project seed give the same bits. With `Noise fixed` and constant parameters, every note gives the same bits, also with another project seed, and so do two hits with equal settings.
+- Noise: two notes of a hit give different noise, and two runs with the same project seed give the same bits.
 - Choke: a hit ends every other sounding hit of its group and none outside it or on another track. A choked hit leaves the same bits as a replaced one, also if it has just started. At `Off`, nothing is choked.
 - Glide: both curves start and end at the exact pitches, a changed time causes no jump, and a takeover during a glide goes on from the present pitch. For the stairs of a glide of 2 octaves in 20 ms, a listening test decides (question 3 in Section 16).
 - Breaks: each slice starts at its exact sample. With `Follow tempo`, a recording lasts its beats to within 0.1% at 60, 120, and 180 BPM.
@@ -674,9 +696,11 @@ The tests drive the engine with a real `Sequencer`, because only `vave-seq` can 
 These tests belong to `vave-dsp`, beside those that Section 3.3 of `docs/design/benchmark.md` asks of every kernel. The limits are proposals.
 
 - Splits: any split of a slice gives the same bits.
-- Seed: the same seed gives the same bits, and two seeds give different noise. Every seed gives noise, including 0.
+- Seed: the same seed gives the same bits, and two seeds give different noise, also if they are neighbours or differ in one bit. Every seed gives noise, including 0.
+- Reference: for three seeds and every whole semitone, the first 16 samples match known random words through a filter in `f64`, to 0.00002.
 - DC offset: the mean over 10 s is at most 0.0001 of full scale, at both ends and in the middle of the brightness range.
-- Level: over 10 s, the root mean square is within 1 dB of the target at every fourth semitone from -32 to 32.
+- Level: over 10 s, the root mean square is within 0.1 dB of the target at every whole semitone from -32 to 32.
+- Jumps: after a change, the noise goes on with the same random words and starts from the old sound. The mean level of no frame is more than 6.2 dB above the target after a jump from 32 to -32 semitones, and more than 0.8 dB after one from 12 to -12.
 - Brightness: the energy above 3,000 Hz, as a share of all energy, rises with every step of 4 semitones from -32 to 32.
 
 ## 13. Needed Changes in Other Crates
@@ -684,7 +708,6 @@ These tests belong to `vave-dsp`, beside those that Section 3.3 of `docs/design/
 | Crate | Change | Reason |
 | --- | --- | --- |
 | `vave-dsp` | The fade kernel for a stereo signal, and the matching fade-in for a crossfade. `FadeOut` covers only the fade-out of a voice of one channel. | Sections 5.3, 8, and 9 |
-| `vave-dsp` | The kernel `noise`, added in the same way, with a seed and a brightness in semitones | Section 4.3 |
 | `vave-mod` | `VOICES` becomes 4 | Section 11 |
 | `vave-mod` | `TrackModulation::load(&mut self, patch: &Patch)`, which replaces the patch, ends all voices, and clears the segments | Section 9 |
 | `vave-mod` | A function of `Patch` that returns the `ParameterIndex` of every parameter of a place in one pass | `Patch::parameter` searches the table for each number |
@@ -834,7 +857,7 @@ Each step is a change of its own that passes `just check`, is reviewed, and is m
 | 15 | Changes of modules and patches during playback, and the overload levels | 14, complete |
 | 16 | Module `engine`: the four tracks with the mixer, and the tests for any split | 13, 14. A first part needs 13 and the first part of 14. |
 | 17 | `vave-kernels`: the four kernels and their digests, and the engine as the full load of the benchmark | 15, 16 |
-| 18 | `vave-dsp`: the kernel `noise`, with the tests of Section 12.3. It has the last number so that the others stay as they are. | 6 |
+| 18 | `vave-dsp`: the kernel `noise`, with the tests of Section 12.3, which exists. It has the last number so that the others stay as they are. | 6 |
 
 These steps can run in parallel:
 
@@ -892,3 +915,9 @@ A valid project can still be as loud as the ceiling allows. The volume control o
 ## 18. Operational Considerations
 
 The crate has no Cargo features and supports the host and the device. Section 10 lists the failure modes with their recovery. The firmware shows the counters of `TrackReport`, because a dropped note is otherwise hard to tell from a wrong pattern.
+
+## 19. References
+
+- [LCG-WIKI] Wikipedia, "Linear congruential generator", read on 2026-12-23, <https://en.wikipedia.org/wiki/Linear_congruential_generator>. It gives the conditions after Hull and Dobell, "Random Number Generators", SIAM Review 4(3), 1962, whose text was not read.
+- [MURMUR] Appleby, `src/MurmurHash3.cpp` of SMHasher, function `fmix32`, read on 2026-12-23, <https://github.com/aappleby/smhasher>.
+- [NUMREC] Press, Teukolsky, Vetterling, Flannery, "Numerical Recipes in C", second edition, Cambridge University Press, 1992, Section 7.1, equation 7.1.6. Only the numbers are used, and no code.

@@ -46,6 +46,7 @@ mod gain;
 mod half_rate;
 pub mod limiter;
 mod log2;
+pub mod noise;
 pub mod oscillator;
 mod parameter;
 mod ramp;

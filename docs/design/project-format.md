@@ -70,7 +70,7 @@ This document does not choose instruments, effects, or parameters. It needs the 
 7. A defined behaviour for an empty place, and for a note that names no hit or slice.
 8. Later, the identity of the samples that a break sampler or a drum kit uses. Question 5 in Section 10 of `docs/design/architecture.md` has to be answered first. Section identifiers `0x15`, `0x25`, `0x35`, and `0x45` are reserved for it.
 
-The first version stores only the value of each `Sample` parameter, which is `Off` or a number from 1 to 64 (Section 7.2 of `docs/design/engine.md`). If the sample set on the unit changes, the project opens without a warning and plays whatever recording now has that number. A number without a recording is silent. In the drum kit, the parameter can also be `Noise` or `Noise fixed`, with the indices 65 and 66, which need no recording. OD-63 decides on noise, and the two kinds are a proposal.
+The first version stores only the value of each `Sample` parameter, which is `Off` or a number from 1 to 64 (Section 7.2 of `docs/design/engine.md`). If the sample set on the unit changes, the project opens without a warning and plays whatever recording now has that number. A number without a recording is silent. In the drum kit, the parameter can also be `Noise`, with the index 65, which needs no recording (OD-63).
 
 ### 3.3. Features That Come Later
 

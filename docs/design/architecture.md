@@ -116,7 +116,7 @@ For OD-62, the owner compared the full fade, a ring-down, and a hard cut on 2026
 
 On the same day, the owner heard a blind file with a cowbell, a rim shot, and high toms, once with the full fade and once with the ring-down of commit `83a3ff2`, which read only the last 32 samples of a hit. That commit is not on `main`. About both parts they said, with corrected spelling: "They sound a bit weird, but I can't hear any thump. I think I just need to get you some reference samples". The kernel was changed again after both tests, so the owner has not heard the present one. Open Question 6 of `docs/design/benchmark.md` plans the next comparison.
 
-`docs/design/project-format.md` proposes the details of OD-58 to OD-61. `docs/design/sequencer.md` proposes the details of OD-40 and OD-41 in its Section 4, and those of OD-45 in its Section 8. PROP-18 proposes what happens to a fifth hit (OD-50) and how the replaced hit ends (OD-62). Sections 4.3 and 7.2 of `docs/design/engine.md` propose the details of OD-63, such as the kinds of noise, the choke groups, and all ranges and defaults.
+`docs/design/project-format.md` proposes the details of OD-58 to OD-61. `docs/design/sequencer.md` proposes the details of OD-40 and OD-41 in its Section 4, and those of OD-45 in its Section 8. PROP-18 proposes what happens to a fifth hit (OD-50) and how the replaced hit ends (OD-62). Sections 4.3 and 7.2 of `docs/design/engine.md` propose the details of OD-63, such as the seed and the level of the noise, the choke groups, and all ranges and defaults.
 
 The methods for the goals OD-23 and OD-24 are proposals: PROP-4 for the cores, and PROP-11 for the FFT acceleration. The design for OD-25 to OD-33 is also a proposal, in PROP-12 to PROP-16 and Sections 6.5 to 6.7, and so is the design for OD-35, in PROP-17.
 
@@ -126,7 +126,7 @@ Project Status of `AGENTS.md` says which crates exist. The names of crates that 
 
 | Crate | Kind | Content |
 | --- | --- | --- |
-| `vave-dsp` | Portable | Oscillators, filters, envelopes, a limiter, delay lines, codecs, and ramps |
+| `vave-dsp` | Portable | Oscillators, noise, filters, envelopes, a limiter, delay lines, codecs, and ramps |
 | `vave-mod` | Portable | Parameters, modulators, and automation curves |
 | `vave-engine` | Portable | Instruments, effects, voices, tracks, mixer, and master chain |
 | `vave-seq` | Portable | Clock, steps, clips, scenes, note effects, and tunings |
