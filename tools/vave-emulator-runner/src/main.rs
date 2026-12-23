@@ -9,8 +9,8 @@ use std::{
 };
 
 use vave_emulator_runner::{
-    SILENT_FRAMES, StopAt, TONE_FRAMES, check_block, check_recovery, check_results, check_tone,
-    describe_log, holds_log_register, record,
+    BlockCost, Cost, SILENT_FRAMES, StopAt, TONE_FRAMES, check_block, check_recovery,
+    check_results, check_tone, describe_log, holds_log_register, measure_load, record,
 };
 use vave_kernels::{RESULTS_END, TONE_LINE};
 
@@ -25,6 +25,8 @@ FM-1 emulator and checks what they do. CHECK is one of:
   silence IMAGE   both channels play only silence, the log is empty, and the
                   image does not hold the address of the log register
   results IMAGE   the kernel results in the log match those of this computer
+  cost IMAGE      an estimate of the cycles that each block of the full load and
+                  of the modulation takes, without misses of the caches
   recovery RELEASE TEST
                   the recovery core of a release build and of a test build
                   resets a build that hangs, asks for download mode when it
@@ -58,6 +60,7 @@ fn main() -> io::Result<ExitCode> {
         ("tone-with-log", [image]) => tone_with_log(image),
         ("silence", [image]) => silence(image),
         ("results", [image]) => results(image),
+        ("cost", [image]) => cost(image),
         ("recovery", [release, test]) => recovery(release, test),
         ("recovery-block", [release, test, core]) => recovery_block(release, test, core),
         _ => return usage(),
@@ -129,6 +132,50 @@ fn tone(image: &[u8], expected_log: &str) -> Result<String, String> {
     let [left, right] =
         check_tone(recording.frames()).map_err(|error| format!("{error}, {log}"))?;
     Ok(format!("left {left}, right {right}, {log}"))
+}
+
+fn cost(image: &[u8]) -> Result<String, String> {
+    let kernels = measure_load(image, LIMIT_MS).map_err(|error| error.to_string())?;
+    let mut lines = vec![format!(
+        "estimated cycles of the slowest block of 128 frames\n{:<26} {:>12} {:>9} {:>9} {:>9} {:>7} {:>8} {:>7}",
+        "kernel", "instructions", "low", "high", "of jumps", "waits", "branches", "calls"
+    )];
+    for (name, blocks) in kernels {
+        let Some(slowest) = blocks.iter().max_by_key(|block| block.total().cycles()) else {
+            continue;
+        };
+        lines.push(line(name, &slowest.total()));
+        lines.extend(stages(slowest));
+        if let Some(fastest) = blocks.iter().min_by_key(|block| block.total().cycles())
+            && slowest.stages().len() > 1
+        {
+            lines.push(line("  (fastest block)", &fastest.total()));
+        }
+    }
+    Ok(lines.join("\n"))
+}
+
+/// Describes the stages of a block that has more than one.
+fn stages(block: &BlockCost) -> Vec<String> {
+    match block.stages() {
+        [_] => Vec::new(),
+        stages => stages
+            .iter()
+            .map(|(stage, cost)| line(&format!("  {stage:?}"), cost))
+            .collect(),
+    }
+}
+
+fn line(name: &str, cost: &Cost) -> String {
+    let [low, high] = cost.cycles();
+    format!(
+        "{name:<26} {:>12} {low:>9} {high:>9} {:>9} {:>7} {:>8} {:>7}",
+        cost.instructions(),
+        cost.jump_cycles(),
+        cost.waits(),
+        cost.taken_branches(),
+        cost.calls()
+    )
 }
 
 fn results(image: &[u8]) -> Result<String, String> {

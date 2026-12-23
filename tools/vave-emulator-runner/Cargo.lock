@@ -32,6 +32,7 @@ name = "vave-emulator-runner"
 version = "0.1.0"
 dependencies = [
  "fm1-core",
+ "fm1-isa",
  "fm1-soc",
  "vave-kernels",
 ]

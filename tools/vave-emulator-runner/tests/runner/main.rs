@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod block;
 #[cfg(test)]
+mod cost;
+#[cfg(test)]
 mod machine;
 #[cfg(test)]
 mod recovery;

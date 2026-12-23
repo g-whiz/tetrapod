@@ -122,6 +122,16 @@ impl fmt::Display for RecordError {
 
 impl Error for RecordError {}
 
+/// Creates a board with `image`, whose clock ticks fit the emulated clock.
+pub(crate) fn power_on(image: &[u8]) -> Board {
+    if clock_ticks(image) == Some(CLOCK_TICKS) {
+        let image = with_clock_ticks(image, clock_ticks_at(NOMINAL_MHZ));
+        Board::power_on(&image, NOMINAL_MHZ)
+    } else {
+        Board::power_on(image, NOMINAL_MHZ)
+    }
+}
+
 /// Boots `image`, the raw contents of the application flash, and records it
 /// until `stop` happens.
 ///
@@ -134,12 +144,7 @@ impl Error for RecordError {}
 /// [`RecordError::Timeout`] when `stop` has not happened after `limit_ms`
 /// milliseconds of emulated time.
 pub fn record(image: &[u8], stop: StopAt<'_>, limit_ms: u64) -> Result<Recording, RecordError> {
-    let mut board = if clock_ticks(image) == Some(CLOCK_TICKS) {
-        let image = with_clock_ticks(image, clock_ticks_at(NOMINAL_MHZ));
-        Board::power_on(&image, NOMINAL_MHZ)
-    } else {
-        Board::power_on(image, NOMINAL_MHZ)
-    };
+    let mut board = power_on(image);
     loop {
         let reason = match board.run(INSTRUCTIONS_PER_STEP) {
             Ok(Stop::Budget) => None,

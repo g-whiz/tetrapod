@@ -338,6 +338,11 @@ check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmw
     @scripts/self-test-device-checks
     @scripts/self-test-recovery-hashes
 
+# Estimate the cycles of each part of the full load from the instructions that the emulator runs
+[group('device')]
+device-cost: (device-build "vave-dsp-check")
+    @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin
+
 # Report the size of each device image
 [group('device')]
 device-size: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check")
