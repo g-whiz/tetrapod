@@ -1,0 +1,18 @@
+[package]
+name = "vave-engine"
+description = "Instruments, effects, and voices for the vave-breaker firmware."
+publish = false
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+vave-dsp.workspace = true
+vave-mod.workspace = true
+vave-seq.workspace = true
+
+[lints]
+workspace = true

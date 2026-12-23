@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/vave-dsp",
+    "crates/vave-engine",
     "crates/vave-firmware",
     "crates/vave-kernels",
     "crates/vave-mod",
