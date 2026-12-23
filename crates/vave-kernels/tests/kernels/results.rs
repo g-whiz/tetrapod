@@ -45,8 +45,8 @@ fn every_kernel_emits_its_known_results() {
     expected.extend([
         ("empty", 2560, 0xd840_1ec8_80f7_01ba),
         ("ramp", 1502, 0x4167_e127_c1b0_e748),
-        ("biquad", 3000, 0x88e6_4b43_8834_74e4),
-        ("sine", 1000, 0xc3c0_5636_fc82_d74c),
+        ("biquad", 3000, 0x3a92_fd4d_0204_8980),
+        ("sine", 1000, 0xa19b_a0a6_80ec_aafc),
         ("exp2", 1005, 0x5229_f4da_0149_3070),
         ("tan", 1005, 0x18f0_1c44_7574_0434),
         ("log2", 1005, 0x838c_3938_1dfa_9786),

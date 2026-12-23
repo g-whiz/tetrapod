@@ -1,5 +1,5 @@
 use vave_dsp::{
-    Ramp,
+    StereoGain,
     compressor::Compressor,
     distortion::{Distortion, Drive},
     eq::Eq,
@@ -9,7 +9,7 @@ use vave_mod::{ParameterIndex, Place, SongPosition, TrackModulation, VoiceIndex}
 use super::{
     BLOCKS_PER_START, Stage, TICK_FRAMES, chain,
     patch::{self, FULL, TICK_ADVANCE},
-    voices::{Break, Hit, Mixed, Synth, Voice, VoiceValues},
+    voices::{Break, Hit, Mixed, Slice, Synth, Voice, VoiceValues},
 };
 use crate::BLOCK_FRAMES;
 
@@ -38,12 +38,14 @@ pub struct Track {
 #[derive(Clone, Debug)]
 struct Sound {
     voices: Voices,
+    /// Memory for the samples of one voice.
+    samples: Slice,
     of_voice: [Option<ParameterIndex>; 7],
     of_track: [Option<ParameterIndex>; 13],
     distortion: Distortion,
     compressor: Compressor,
     eq: Eq,
-    gains: [Ramp; 2],
+    gain: StereoGain,
 }
 
 #[derive(Clone, Debug)]
@@ -88,8 +90,6 @@ impl Track {
         let Some(sound) = &mut self.sound else {
             return;
         };
-        self.left.fill(0.0);
-        self.right.fill(0.0);
         let starts = self.blocks == 0;
         self.blocks = (self.blocks + 1) % BLOCKS_PER_START;
         let (left, _) = self.left.as_chunks_mut::<TICK_FRAMES>();
@@ -124,36 +124,37 @@ impl Sound {
                     Voices::Synthesizer([(); 4].map(|()| Mixed::new(Synth::new())))
                 }
             },
+            samples: [0.0; TICK_FRAMES],
             of_voice: [64, 68, 72, 65, 69, 73, 66].map(find),
             of_track: [0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3].map(find),
             distortion: Distortion::new(Drive::MIN),
             compressor: chain::compressor(0.0, 1.0),
             eq: chain::equalizer([1000.0; 4], [0.0; 4]),
-            gains: [Ramp::new(0.0); 2],
+            gain: StereoGain::new(0.0, 0.0),
         }
     }
 
-    /// Renders one control tick over silence.
+    /// Renders one control tick over `left` and `right`.
     fn render(
         &mut self,
         modulation: &TrackModulation,
-        left: &mut [f32; TICK_FRAMES],
-        right: &mut [f32; TICK_FRAMES],
+        left: &mut Slice,
+        right: &mut Slice,
         observe: &mut dyn FnMut(Stage),
     ) {
         let numbers = &self.of_voice;
         let values = |voice| voice_values(modulation, numbers, voice);
         observe(match &mut self.voices {
             Voices::Breaks(voices) => {
-                add_voices(voices, values, left, right);
+                mix_voices(voices, values, &mut self.samples, left, right);
                 Stage::Breaks
             }
             Voices::Drums(voices) => {
-                add_voices(voices, values, left, right);
+                mix_voices(voices, values, &mut self.samples, left, right);
                 Stage::Drums
             }
             Voices::Synthesizer(voices) => {
-                add_voices(voices, values, left, right);
+                mix_voices(voices, values, &mut self.samples, left, right);
                 Stage::Synthesizer
             }
         });
@@ -183,16 +184,9 @@ impl Sound {
         observe(Stage::Eq);
 
         let (level, pan) = (value(10), value(7));
-        for ((samples, ramp), share) in [left, right]
-            .into_iter()
-            .zip(&mut self.gains)
-            .zip([1.0 - pan, 1.0 + pan])
-        {
-            ramp.set_target(0.5 * level * share, 32);
-            for sample in samples {
-                *sample *= ramp.advance();
-            }
-        }
+        let level = 0.5 * level;
+        self.gain.set(level * (1.0 - pan), level * (1.0 + pan));
+        self.gain.process(left, right);
         observe(Stage::Channel);
     }
 }
@@ -215,14 +209,21 @@ impl Voices {
     }
 }
 
-fn add_voices<V: Voice>(
+/// Writes the sum of `voices` over both channels. What `samples` holds has no effect.
+fn mix_voices<V: Voice>(
     voices: &mut [Mixed<V>],
     values: impl Fn(VoiceIndex) -> VoiceValues,
-    left: &mut [f32],
-    right: &mut [f32],
+    samples: &mut Slice,
+    left: &mut Slice,
+    right: &mut Slice,
 ) {
     for (voice, index) in voices.iter_mut().zip(VoiceIndex::all()) {
-        voice.add_to(&values(index), left, right);
+        let gain = voice.render(&values(index), samples);
+        if index.number() == 0 {
+            gain.render(samples, left, right);
+        } else {
+            gain.add(samples, left, right);
+        }
     }
 }
 
@@ -231,12 +232,14 @@ fn voice_values(
     parameters: &[Option<ParameterIndex>; 7],
     voice: VoiceIndex,
 ) -> VoiceValues {
-    let [cutoff, first, second, width, resonance, pan, level] = parameters.map(|parameter| {
-        parameter.map_or(0.0, |parameter| modulation.voice_value(parameter, voice))
-    });
+    let value = |parameter: &Option<ParameterIndex>| match parameter {
+        Some(parameter) => modulation.voice_value(*parameter, voice),
+        None => 0.0,
+    };
+    let [cutoff, first, second, width, resonance, pan, level] = parameters;
     VoiceValues {
-        frequencies: [cutoff, first, second],
-        positions: [width, resonance, pan],
-        level,
+        frequencies: [value(cutoff), value(first), value(second)],
+        positions: [value(width), value(resonance), value(pan)],
+        level: value(level),
     }
 }

@@ -201,3 +201,14 @@ fn the_state_fits_its_limit() {
     let size = size_of::<FmPair>();
     assert!(size <= 48, "the state has {size} bytes");
 }
+
+#[test]
+fn added_samples_are_those_that_are_written() {
+    let mut writing = FmPair::new(frequency(300.0), ratio(2.0), index(1.0), feedback(0.2));
+    writing.set(frequency(300.0), ratio(2.0), index(4.0), feedback(0.9));
+    let mut adding = writing;
+    let (mut written, mut sum) = ([9.0; 101], [0.0; 101]);
+    writing.render(&mut written);
+    adding.add(&mut sum);
+    assert_eq!(sum, written);
+}
