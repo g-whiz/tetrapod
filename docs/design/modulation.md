@@ -8,7 +8,7 @@
 
 ## Abstract
 
-Engines and effects declare their parameters in constant tables. The base value, the automation of a clip, the values of a note, and the modulators combine in one normalized range, and a curve then turns the result into hertz, decibels, or seconds. A track has 8 modulator slots, 32 connections, and 4 macros. Their cost is a count of instructions in the emulator, and a benchmark has to measure the cycles.
+Engines and effects declare their parameters in constant tables. The base value, the automation of a clip, the values of a note, and the modulators combine in one normalized range, and a curve then turns the result into hertz, decibels, or seconds. A track has 8 modulator slots, 32 connections, and 4 macros. Their cost is a count of instructions in the emulator with an estimate of the cycles, and a benchmark has to measure it.
 
 ## 1. Introduction
 
@@ -209,11 +209,11 @@ A full track uses all 8 slots with two of each modulator, all 32 connections, 35
 
 The first voice of a track adds 22 instructions to its 1,786, so the total is 4 x (5,969 + 22) + 18 x 1,786.
 
-With an assumed cost of 1 cycle per instruction, the full load takes 24% of a block at 320 MHz and 30% of the budget of PROP-5. The true cost is unknown. An `f32` add or multiply takes 1.6 to 2 cycles (Section 2 of `docs/research/hardware.md`), and cache misses add to it.
+An instruction takes 2.7 to 3.0 cycles on average, because calls, branches, and loads are expensive. The estimate of Section 5.5 of `docs/design/benchmark.md` gives 605,000 to 669,000 cycles per block for the full load, which is 65 to 72% of a block at 320 MHz and 82 to 90% of the budget of PROP-5. Cache misses add to it. With `opt-level = 3` for `vave-dsp` and `vave-mod`, the estimate is 438,000 to 494,000 cycles.
 
 The M4 benchmark must measure the cost of each modulator type, a connection, an exponential target, and the first tick after a change on CPU1. It must also measure the slowest block at full load with all notes starting in one tick, with the code in RAM and in flash, because one cache miss takes about 413 cycles (calculated from 1.29 us in Section 4.2 of `docs/research/hardware.md`).
 
-If the load does not fit, a tick of 64 frames comes first, which should halve the cost. Fewer voices come second and fewer slots last (OD-5).
+The estimate says that the load does not fit. Then a tick of 64 frames comes first, which should halve the cost. Fewer voices come second and fewer slots last (OD-5).
 
 ## 7. Automation Curves
 

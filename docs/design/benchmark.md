@@ -164,7 +164,9 @@ It is unknown whether CPU1 starts under M-Bootloader 3.1 at 320 MHz, whether eac
 
 The firmware plays blocks of 256 frames today, and the architecture proposes 128 (PROP-1). The benchmark measures 128 frames, and also 256 for comparison if that costs little.
 
-No cycle counter was found in fm1-rust. Both cores can read TIMER4, so a case times single blocks with it and subtracts an empty case. It reports the smallest, median, and largest time of 1,024 blocks. A timer tick is 0.7% of a kernel that takes 2,000 cycles (calculated). The service interrupt stays on, and a case of its own measures what it adds on CPU0.
+Both cores can read TIMER4, so a case times single blocks with it and subtracts an empty case. It first runs 64 blocks without timing them, and then reports the smallest, median, and largest time of 1,024 blocks. The median is the smallest time that half of the blocks did not exceed. A timer tick is 0.7% of a kernel that takes 2,000 cycles (calculated). The service interrupt stays on, and a case of its own measures what it adds on CPU0.
+
+TIMER4 is the base method. fm1-rust offers no cycle counter, but the core has one, with counters of stalls for fetches, reads, and writes (Section 8 of `docs/research/hardware.md`). They would show how much of a time is waiting for memory. They run only while bits 0 to 2 of `DBG_CON` are set, and nobody knows whether that is safe while the firmware runs, because the bits may arm fault exceptions. They are therefore proposed as an extra measurement, which needs a safety check of its own first.
 
 | Axis | Values |
 | --- | --- |
@@ -172,6 +174,21 @@ No cycle counter was found in fm1-rust. Both cores can read TIMER4, so a case ti
 | Input | Full scale, silence, and a decaying tail (RT-6) |
 | Cache | Warm: the block before ran the same code. Cold: 64 KiB each of filler code and filler data ran in between, because fm1-rust has no public function that empties the caches. A control case with half the filler must give the same time, or 64 KiB is not enough. |
 | Other core | Idle, full load (Section 5.1), or random reads of 64-byte lines from flash |
+
+The list of cases is `vave_kernels::cases`, which the image and the host tool share. The number of a case is its place in the list of the commit, and record 0 names the commit. Not every combination has a case:
+
+- The control case and the work of the other core run with noise only.
+- Kernels of the full load and of the modulation make their own input, so they count as full scale.
+- `load-cpu0` and `load-cpu1` are the shares of Section 5.1, and each has cases on its core only.
+- `load` beside the full load means that both cores share it. Its result is that of one core.
+- The modulation has no case beside the full load, because it uses the same memory.
+
+Two more groups of cases settle what Section 2.1 of `docs/research/hardware.md` leaves open:
+
+- One branch that repeats in a loop, with taken, alternating, and random patterns. Equal costs mean that the core predicts no branch.
+- Loads and stores to RAM on one core while the other core is idle, and while it does the same. The difference is what the cores cost each other.
+
+One branch or load is far shorter than a timer tick, so these cases need TIMER4 over many repetitions, or the counters.
 
 ### 4.4. Time Limits
 
@@ -206,6 +223,10 @@ In record 0, the number of cases, 32 bits of the commit, and the measured clock 
 
 The full load renders 4 tracks: 2 break voices, 8 drum hits, and twice 4 synthesizer voices of 2 oscillators and a filter. It adds the modulation of these 18 voices, a distortion, a compressor, and an EQ on each track, both sends, and an EQ and two compressors as the master chain. One of these compressors stands in for the limiter. It runs with a cold cache, flash reads, and all notes starting in one control tick.
 
+`vave_kernels::load` holds this load. Every parameter that the modulation reaches moves on each control tick, and all notes start again every 4 blocks. The start of a break voice decodes a whole ADPCM block. Amplitude envelopes, note effects, and the sequencer are missing.
+
+The proposed split gives the track with the break voices to CPU0. CPU1 renders the other three tracks and then runs the sends and the master chain, once all tracks are ready. The tracks share no state, so the result does not depend on the split.
+
 The rules use the largest time, because the slowest block decides. A block has about 928,000 cycles at 320 MHz, and the 80% of PROP-5 are 742,400 (calculated). Rendering on CPU0 may use 40% of a block, which is 371,200 cycles. This is an assumption, because nobody has measured the interface, USB, and the sequencer.
 
 ### 5.2. Rules
@@ -223,6 +244,8 @@ The rules use the largest time, because the slowest block decides. A block has a
 
 ### 5.3. Order of Cuts
 
+The estimate of Section 5.5 is so far above the limits that steps 1 and 2 alone do not close the gap.
+
 Depth of sound design comes first (OD-5). If 4 tracks do not fit, the full load is measured again after each step:
 
 1. A control tick of 64 frames instead of 32. This changes a proposal (PROP-2) and removes no feature.
@@ -237,24 +260,69 @@ One more case times the first control tick after a change to modules, slots, or 
 
 A scene can change the clips of all 4 tracks (OD-37, OD-38) in one tick, which prepares the lanes of all tracks at once. This change stays in one tick, because the clips have to start together. A case of its own times the whole block with 8 new lanes and segments on each track, for both rows of this table:
 
-| Voices | Counted instructions per block with the change | Part of a block at 1 cycle per instruction |
-| --- | --- | --- |
-| 18, as in the full load | 224,448 + 4 x 10,375 = 265,948 | 29% |
-| 8 on each of 4 tracks | 324,464 + 4 x 10,375 = 365,964 | 39% |
+| Voices | Change | Counted instructions per block | Estimated cycles per block (Section 5.5) | Part of a block |
+| --- | --- | --- | --- | --- |
+| 18, as in the full load | None | 224,916 | 605,000 to 669,000 | 65 to 72% |
+| 18, as in the full load | New clips | 267,852 | 727,000 to 808,000 | 78 to 87% |
+| 8 on each of 4 tracks | None | 325,912 | 873,000 to 963,000 | 94 to 104% |
+| 8 on each of 4 tracks | New clips | 368,848 | 995,000 to 1,102,000 | 107 to 119% |
 
-The counts leave out the start of notes in that tick.
+The figures are those of the kernels `mod-load`, `mod-load-scene`, `mod-dense`, and `mod-dense-scene` at `opt-level = "s"`. They leave out the start of notes in that tick. At `opt-level = 3`, the four estimates are 26 to 31% lower.
 
-The full load runs 224,448 counted instructions per block, without such a change. The rule takes 1 cycle for each of them as its limit, which is an assumption:
+An earlier version of this rule allowed the modulation 225,000 cycles, which is 1 cycle for each instruction. The sources show that this is too low, so the rule now judges the modulation only as a part of the full load:
 
-- If the modulation takes at most 225,000 cycles per block, or if the full load fits despite a higher cost, 8 slots and 32 connections per track (OD-43) stand, and `docs/design/modulation.md` gets the measured costs.
+- If the full load fits, 8 slots and 32 connections per track (OD-43) stand, and `docs/design/modulation.md` gets the measured costs.
 - Otherwise Section 5.3 applies. Fewer slots come after fewer voices, and the owner decides on them.
+
+### 5.5. Estimate Before the Measurement
+
+`just device-cost` runs the full load in the emulator, one instruction at a time, and weights each instruction with its cost from Section 2.1 of `docs/research/hardware.md`. The low and the high value use the lower and the higher figure of the sources, and both include the waits for a result. These are estimates from executed instructions and not measured cycles. They leave out cache misses, flash, and the other core, which add to them.
+
+The high value takes 10 cycles for each taken branch, and the low value 7.1 or 7.5. If the core predicts loops that repeat, which is open, its cost can lie below the low value.
+
+The table shows the slowest block in thousands of cycles, for the profile of the firmware (`opt-level = "s"`) and for a trial with `opt-level = 3` for `vave-dsp` and `vave-mod`:
+
+| Part | Instructions at `"s"`, in thousands | Estimate at `"s"` | Estimate at 3 | Limit |
+| --- | --- | --- | --- | --- |
+| Full load on one core | 1,475 | 3,523 to 4,035 | 2,288 to 2,641 | 742 |
+| Share of CPU1 | 1,141 | 2,807 to 3,206 | 1,869 to 2,155 | 742 |
+| Share of CPU0 | 335 | 718 to 832 | 422 to 489 | 371 |
+| Drums, 8 hits | 311 | 698 to 815 | 488 to 572 | |
+| Modulation, with the start of the notes | 262 | 692 to 771 | 489 to 557 | |
+| Synthesizer, 8 voices | 194 | 486 to 562 | 371 to 428 | |
+| Breaks, 2 voices | 242 | 469 to 552 | 251 to 294 | |
+| Reverb | 122 | 307 to 349 | 135 to 153 | |
+| EQ of 4 tracks | 106 | 276 to 315 | 205 to 233 | |
+| Delay | 105 | 231 to 260 | 111 to 127 | |
+| Distortion of 4 tracks | 37 | 111 to 123 | 52 to 59 | |
+| Compressor of 4 tracks | 28 | 72 to 80 | 36 to 42 | |
+| Level and pan of 4 tracks | 23 | 66 to 74 | 53 to 60 | |
+| Sum of the tracks and the sends | 19 | 48 to 56 | 48 to 56 | |
+| Master chain | 26 | 68 to 78 | 51 to 58 | |
+
+The full load does not fit:
+
+- The instructions alone are above both limits together, which allow 1,114 thousand cycles, even if each took one cycle.
+- The estimate at `opt-level = "s"` is 3.2 to 3.6 times what both cores together may use, and at 3 it is 2.1 to 2.4 times that. Another split cannot help, because the sum is too large.
+- If a taken branch cost only 1 cycle, the low estimate at `"s"` would still be about 3,010 thousand cycles (calculated).
+- A block in which no note starts is not much cheaper, with 3,244 to 3,707 thousand cycles.
+- Steps 1 and 2 of Section 5.3 remove at most half of the modulation and half of the synthesizer, which are 589 to 667 thousand cycles at `"s"` and 430 to 493 at 3 (calculated).
+
+At `"s"`, jumps and the registers that they save take 42% of the low estimate. Two patterns dominate:
+
+- Calls of small functions for each frame. A block makes 32,900 calls. The most frequent functions are the two of `Ramp` with 14,400 calls, `unpack` and `pack` of the half-rate lines with 4,700, `sine` with 2,300, `Curve::apply` with 2,100, the step size of the decoder with 2,100, and the sum of the connections with 1,900.
+- Short loops whose branch costs more than their body: the sections of the EQ with 4,600 passes, the decoder with 6,100, the voices and gains with 32 passes per tick, and `memcpy` and `memset` with 12,300.
+
+With `opt-level = 3`, the compiler inlines most of the small functions. A block makes 10,500 calls, jumps fall to 30%, and the low estimate falls by 35%. The code of `vave-dsp-check` grows from 55,476 to 80,160 bytes, and the results stay the same bit for bit. With the same setting for `vave-kernels`, which here stands in for the engine, the low estimate falls by another 9% and the code grows by another 17 KB.
+
+The proposal is `opt-level = 3` for `vave-dsp` and `vave-mod`. The profile belongs to the dependency list of the recovery core, so this change has to wait for the next bootstrap session. The code would still have to become about twice as fast.
 
 ## 6. What Each Level Shows
 
 | Level | Shows | Does not show |
 | --- | --- | --- |
 | Host | Section 3.3, the statistics, and the record format | Target code |
-| Emulator | Equal digests, all commands and records, slices within the limits, silence, no flash write, and recovery during a run | Speed, caches, misread RAM, the multiply fault, and exact FFT results. Its times are never reported as results (RT-10). Whether the runner can run code on CPU1 is unconfirmed. |
+| Emulator | Equal digests, all commands and records, slices within the limits, silence, no flash write, and recovery during a run | Speed, caches, misread RAM, the multiply fault, and exact FFT results. Its times are never reported as results (RT-10), and the figures of Section 5.5 are estimates. Whether the runner can run code on CPU1 is unconfirmed. |
 | Unit | Times, both cores under load, flash speed, and the arithmetic of the chip | Other units |
 
 ## 7. Parts for Parallel Work

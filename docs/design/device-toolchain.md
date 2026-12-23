@@ -115,7 +115,7 @@ The image tool `fm1-cli` of fm1-rust was rejected, because its command `fm1 pack
 | Crate | Kind | Content |
 | --- | --- | --- |
 | `vave-dsp` | Portable | The project's DSP code: the parameter ramp, the functions `sine`, `exp2`, `tan`, and `log2`, and the components that `docs/design/benchmark.md` specifies. The tone uses `sine`, and the kernels run all of them. |
-| `vave-kernels` | Portable | The kernels of Section 7, the records of the benchmark (Section 4.5 of `docs/design/benchmark.md`), and what an image and the runner must agree on about the log: `LOG_REGISTER`, `TONE_LINE`, `RESULTS_START`, and `RESULTS_END` |
+| `vave-kernels` | Portable | The kernels of Section 7, the full load, the cases, the statistics, and the records of the benchmark (`docs/design/benchmark.md`), and what an image and the runner must agree on about the log: `LOG_REGISTER`, `TONE_LINE`, `RESULTS_START`, and `RESULTS_END` |
 | `vave-firmware` | Hardware | The firmware binary, which plays the tone in M2 and embeds the recovery core, and the second binary `vave-dsp-check`, which runs the kernels as target code and emits the results |
 | `tools/vave-emulator-runner` | Host tool | Section 5. It has its own workspace, which keeps the emulator's dependencies out of the firmware's lockfile. |
 
@@ -159,6 +159,8 @@ Two alternatives were rejected:
 
 - The released `fm1-emu` program needs 15 to 18 s for each emulated second, prints only the first 20 log lines, and refuses a package without a boot area.
 - The simulator of pi32v2-isa needs 72 s for the DSP results that the library computes in 0.04 s. It remains useful as an occasional second opinion.
+
+`just device-cost` uses `vave-dsp-check` for an estimate. The runner steps through the image one instruction at a time, decodes each instruction with the table of pi32v2-isa in `fm1-isa`, and adds its cost and its waits. The words between the stages of a block show to which stage an instruction belongs. Section 5.5 of `docs/design/benchmark.md` holds the results. The estimate is not a check, so `just check-device` leaves it out.
 
 The log goes through the debug-message register at `0x1EEE244`, which the emulator turns into text [EMU-SOC]. On the chip this register reports the cause of a fault [BSP-IRQ]. The code that writes it is therefore compiled only with the Cargo feature `emulator-log`, which is off by default. The images `vave-firmware-emulator` and `vave-dsp-check` turn it on, and `vave-firmware` does not. Logging over USB MIDI also worked in the trial and is the route for a real unit, but it needs an emulated USB connection.
 
@@ -204,6 +206,7 @@ The host and the target run the same kernels with the same inputs, and every res
 | `tan` and `log2` of `vave-dsp` | Division, conversions through the bits of an `f32`, and special values |
 | Empty kernel | The noise and the silence that every component gets as input |
 | Each component of the sound engine | Blocks at full scale, of subnormal numbers, and of silence. Section 3.4 of `docs/design/benchmark.md` says how one joins. |
+| Full load of the benchmark, the share of each core, and the modulation cases | A digest of each block, and a word after each stage of it |
 | Saturating integer arithmetic | 16-bit and 32-bit edge cases |
 | 64-bit integer arithmetic | Multiply, divide, shift, and multiply-accumulate among 16-bit and 32-bit loads |
 | `f32` on raw bit patterns | Arithmetic, conversions, and software `f64` |
@@ -237,7 +240,7 @@ The other jobs do not depend on the device toolchain, so a fault in a community 
 - Arithmetic on the chip. The emulator computes `f32` with the floating-point unit of the host. A match shows that the compiler generated correct code, and does not show that the chip computes the same result.
 - The 64-bit multiply fault (Section 9 of `docs/research/hardware.md`). The compiler emits the instruction pattern, also at the `opt-level = "s"` of the images (Section 2.4 of `docs/research/rust-toolchain.md`), and no emulator reproduces the fault. `vave-firmware` contains no 64-bit multiply. Device code avoids 64-bit multiplies in audio paths until M4 has measured them. Audio code that needs one can put it in a function of its own that is never inlined. felucca-bsp reports that this form ran for 8 minutes at 360 MHz without a fault. The decoder that it tested then took 7.8 ms per frame instead of 5.1 ms, which is about 53% more time (calculated). The source calls this about 50% of the speed [BSP-CPU].
 - A muted start on the unit. The evidence for it is the source of `fm1` and the recording from the emulator (Section 6).
-- Speed. M2 measures none.
+- Speed. `just device-cost` gives an estimate from the costs that other projects measured, and only the unit shows the true cost.
 - The clock. SAFE-13 of `docs/design/device-access.md` requires 320 MHz in firmware that is flashed. No call in fm1-rust that sets the CPU clock was found, so `vave-firmware` has code of its own for it, which `docs/design/clock-and-status.md` specifies. `vave-dsp-check` leaves the clock alone. The emulator runs at a fixed rate whatever the clock registers say, so its checks can show the register writes but not the clock of the chip.
 - Parts that no image uses: CPU1, atomics between the cores, flash storage, the screen, and the controls apart from REC. The firmware scans the controls, but only for the battery count.
 - What Section 11.4 of `docs/design/recovery-core.md` lists for the recovery core and USB.
