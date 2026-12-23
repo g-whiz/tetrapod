@@ -99,9 +99,11 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | `docs/avoiding-claudelish.md` | Prose habits to avoid |
 | `docs/rust-coding-standards.md` | Rust code |
 | `docs/design/architecture.md` | Features, crates, data flow, and budgets |
+| `docs/design/benchmark.md` | The DSP kernels of M4, the benchmark image, and the decision rules |
 | `docs/design/clock-and-status.md` | The switch to 320 MHz, the status message, and their emulator tests |
 | `docs/design/device-access.md` | What may be done to the unit, and how |
 | `docs/design/device-toolchain.md` | Toolchain pins, emulator checks, and their acceptance limits |
+| `docs/design/flash-gate.md` | The package, the programs that check and flash it, the attestation file, and the host tool |
 | `docs/design/modulation.md` | Parameters, modulators, connections, and automation curves |
 | `docs/design/recovery-core.md` | The recovery core, its messages, and its emulator tests |
 | `docs/design/roadmap.md` | Milestones and their order |
