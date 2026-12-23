@@ -105,6 +105,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | `docs/design/flash-gate.md` | The package, the programs that check and flash it, the attestation file, and the host tool |
 | `docs/design/recovery-core.md` | The recovery core, its messages, and its emulator tests |
 | `docs/design/roadmap.md` | Milestones and their order |
+| `docs/design/sequencer.md` | The clock, clips, scenes, note effects, and tunings of the planned crate `vave-seq` |
 | `docs/research/hardware.md` | The FM-1 as sources describe it |
 | `docs/research/device-safety.md` | Update, backup, recovery, and known failures |
 | `docs/research/rust-toolchain.md` | Compiler, board support, and emulator |
