@@ -250,6 +250,7 @@ Each module has one constant table, made with `ModuleDescriptor::declare`. The t
 | `Place::Instrument` | 1 break sampler, 2 drum kit, 3 virtual analogue synthesizer |
 | `Place::Insert` | 1 filter, 2 distortion |
 | `Place::Channel` | 0 channel |
+| Shared place 0, which belongs to no track | 0 mixer (Section 8.2) |
 
 A later module takes the next free number of its place. A synthesizer track also holds `MELODIC_EFFECTS` of `vave-seq` in `Place::NoteEffects`. For breaks and drums, this place stays empty until the rhythm effects exist (OD-33).
 
@@ -287,9 +288,9 @@ The drum kit has 12 parameters for each hit h from 0 to 7, with the number 16 h 
 | 10 | `Level` | `Decibels`, -60 to 0 dB | 0 dB |
 | 11 | `Pan` | `Linear`, -1 to 1 | 0 |
 
-Number 128 is `Pitch`, `Linear` from -32 to 32 semitones, per voice, with `NoteValue::Engine`. It shifts the recording and the tone of the hit that the voice plays. The parameters of the hits exist once per track, because an entry per voice for 8 hits would multiply the targets (Section 4 of `docs/design/modulation.md`).
+Number 15 is `Pitch`, `Linear` from -32 to 32 semitones, per voice, with `NoteValue::Engine`. It shifts the recording and the tone of the hit that the voice plays. The parameters of the hits exist once per track, because an entry per voice for 8 hits would multiply the targets (Section 4 of `docs/design/modulation.md`).
 
-The kit has 97 parameters of the 128 that an instrument may have. A hit can grow to 15, but not to 16: 8 x 16 would leave no room for the one parameter that all hits share.
+The kit has 97 parameters of the 128 that an instrument may have. A hit can grow to 15, but not to 16: 8 x 16 would leave no room for the one parameter that all hits share. No hit therefore uses n = 15, and `Pitch` takes the first of these numbers. All numbers stay below 128, which keeps the stored kit within the size that `docs/design/project-format.md` allows for an instrument.
 
 Synthesizer:
 
@@ -367,6 +368,10 @@ The parameters of the mixer belong to no track, so no modulator and no lane reac
 
 T is a triplet, and a full stop marks a dotted note. Number 7 is free.
 
+A project stores the mixer as one shared module: shared place 0, kind 0, with the numbers of this table. `MixerChange` uses the same numbers, so there is nothing to convert. After a load, the firmware sends one `MixerChange` for each number of the table. If shared place 0 is empty, it sends the defaults.
+
+Shared places 1 to 7 stay empty in the first version. A shared module holds at most 12 parameters, so the EQ and the compressor of the master chain (OD-9) become modules in places of their own. `MixerChange` then also gets the place.
+
 - A mute fades the track out and in with the fade kernel.
 - The sends take the signal after the level, pan, and mute of the channel, so a quieter track also sends less.
 - The return of the reverb has a fixed factor of 0.25. Full-scale noise at the longest decay gave a peak of 3.1 (Section 3.2 of `docs/design/benchmark.md`), which this factor brings below 1.
@@ -406,7 +411,7 @@ A slot for a module holds two states: the present module and the one that leaves
 
 A whole patch needs several hundred single changes, and the track would play a mixture of two patches while they arrive. `TrackModulation` therefore gets a function `load` that takes a `Patch` at once (Section 13). The firmware loads the patch of at most one track per block, because preparing the targets makes that tick expensive.
 
-The limits of OD-49 and OD-52 concern several tracks, which the engine renders independently. The function `check_instruments` takes the kinds of the 4 tracks and returns an error for a second break sampler or a third drum kit. `vave-project` calls it for each project and the firmware before each change of an instrument.
+The limits of OD-49 and OD-52 concern several tracks, which the engine renders independently. The function `check_instruments` takes the kinds of the 4 tracks and returns an error for a second break sampler or a third drum kit. The firmware calls it before each change of an instrument. `vave-project` does not depend on this crate and does not call it. It checks the same limits in each load and save, against the catalogue that the firmware builds with `BREAK_TRACKS` and `DRUM_TRACKS` (Section 3.2 of `docs/design/project-format.md`).
 
 ## 10. Faults
 

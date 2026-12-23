@@ -282,7 +282,7 @@ The recommended use is samples, because 16 KiB hold about 1.5 s more at 22.05 kH
 - The project store writes a project to a free place and marks it valid last, so a power cut leaves the old copy intact. The store has 5 places of 4 sectors each, 4 for the projects and 1 free.
 - The firmware saves only on request (OD-59).
 - Each stored project has one header with the format version, the length of the body, and a CRC each for the header and the body.
-- Only a changed project is written, to limit flash wear.
+- After the first save since the start, a project is written again only if it has changed, to limit flash wear.
 - Nothing is written while audio plays, until a test on the unit shows that sliced erase causes no underrun.
 
 ## 8. FFT Unit
