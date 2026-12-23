@@ -104,6 +104,15 @@ The owner suggested effects for a performance mode on 2026-12-22. They are a pos
 
 On 2026-12-23 the owner offered to develop some presets once the interface is in good shape. A preset saved separately from a project is a proposal, and no design for it exists.
 
+On 2026-12-23 the owner named these features for a web tool, which is a later feature:
+
+- Export projects from the unit in the DAWproject format. The owner called this a nice-to-have.
+- Export projects in a format that can be put back onto the unit.
+- Edit presets.
+- Change the samples that are loaded on the unit.
+
+No design for the tool exists, and its place in the order is open. Changing samples depends on question 5 in Section 10 of `docs/design/architecture.md`, which asks how samples get onto the unit.
+
 ## 7. Risks
 
 | Risk | Effect | Response |
