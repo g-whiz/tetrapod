@@ -5,6 +5,8 @@
 //! channel. It starts with the first sample in 16 bits, the index of the step
 //! size, and a reserved byte, which the decoder ignores.
 
+use core::slice;
+
 use crate::parameter::parameter;
 
 parameter! {
@@ -40,11 +42,24 @@ impl core::fmt::Display for DecodeError {
 impl core::error::Error for DecodeError {}
 
 const BLOCK_BYTES: usize = 256;
-const BLOCK_SAMPLES: u16 = 505;
+const BLOCK_SAMPLES: u32 = 505;
+/// The bytes of a block after its header, with two samples in each.
+const CODE_BYTES: u16 = 252;
+
+/// What follows the data. It decodes to 0 at the same cost as any other block.
+static SILENCE: [u8; BLOCK_BYTES] = [0; BLOCK_BYTES];
 
 /// The number of bits after the binary point of a position between two samples.
 const FRACTION_BITS: u32 = 24;
-const ONE: f32 = 16_777_216.0;
+/// The distance between two samples, as a position and as its value in `f32`.
+const ONE: u32 = 1 << FRACTION_BITS;
+const ONE_AS_F32: f32 = 16_777_216.0;
+
+/// The position of the last sample of a part, counted from the first one.
+const PART_END: u32 = 2 * ONE;
+
+/// The largest position that a speed leads to, in whole samples.
+const LARGEST_AHEAD: u32 = 5;
 
 const STEP_SIZES: [u16; 89] = [
     7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,
@@ -54,6 +69,46 @@ const STEP_SIZES: [u16; 89] = [
     10_442, 11_487, 12_635, 13_899, 15_289, 16_818, 18_500, 20_350, 22_385, 24_623, 27_086, 29_794,
     32_767,
 ];
+
+/// The number of codes that differ in more than their sign.
+const CODE_SIZES: u32 = 8;
+const LAST_STEP_INDEX: u32 = 88;
+
+/// What each code does at each step index.
+///
+/// The upper 16 bits hold the distance to the next sample. The lower ones hold the
+/// place of the first entry for the step index that follows. The entries after the
+/// last step index are unused. They make the length a power of two, so that a mask
+/// replaces the check of a place.
+#[expect(clippy::cast_possible_truncation, reason = "every place is below 1024")]
+static MOVES: [u32; 1024] = {
+    let mut moves = [0; 1024];
+    let mut place = 0;
+    while place < STEP_SIZES.len() * CODE_SIZES as usize {
+        let (index, size) = (place as u32 / CODE_SIZES, place as u32 % CODE_SIZES);
+        let step = STEP_SIZES[index as usize] as u32;
+        let mut distance = step >> 3;
+        if size & 4 != 0 {
+            distance += step;
+        }
+        if size & 2 != 0 {
+            distance += step >> 1;
+        }
+        if size & 1 != 0 {
+            distance += step >> 2;
+        }
+        let next = if size < 4 {
+            index.saturating_sub(1)
+        } else if index + 2 * (size - 3) < LAST_STEP_INDEX {
+            index + 2 * (size - 3)
+        } else {
+            LAST_STEP_INDEX
+        };
+        moves[place] = (distance << 16) | (next * CODE_SIZES);
+        place += 1;
+    }
+    moves
+};
 
 /// A voice that plays one recording of compressed samples.
 ///
@@ -84,13 +139,12 @@ const STEP_SIZES: [u16; 89] = [
 #[derive(Clone, Debug)]
 pub struct Decoder {
     step: u32,
+    /// The part of the data that holds the next frame.
+    part: Part,
+    /// The position of the next frame in that part, in whole samples and in the bits
+    /// after the binary point.
+    ahead: u32,
     fraction: u32,
-    pending: u32,
-    block: u32,
-    place: u16,
-    current: i16,
-    next: i16,
-    step_index: u8,
 }
 
 impl Decoder {
@@ -99,13 +153,9 @@ impl Decoder {
     pub fn new(speed: Speed) -> Self {
         let mut decoder = Self {
             step: 0,
+            part: Part::before(0),
+            ahead: 0,
             fraction: 0,
-            pending: 0,
-            block: 0,
-            place: 0,
-            current: 0,
-            next: 0,
-            step_index: 0,
         };
         decoder.set(speed);
         decoder.start_at(0);
@@ -122,7 +172,7 @@ impl Decoder {
         reason = "a speed is positive and at most 4, so the product is at most 2 to the power of 26"
     )]
     pub fn set(&mut self, speed: Speed) {
-        self.step = (speed.value() * ONE) as u32;
+        self.step = (speed.value() * ONE_AS_F32) as u32;
     }
 
     /// Moves to `sample`, counted from 0 at the start of the data.
@@ -136,12 +186,9 @@ impl Decoder {
     /// that lie before `sample`, which are up to 504. A place after the end of the
     /// data gives silence. The function is safe to call in the audio path.
     pub fn start_at(&mut self, sample: u32) {
-        self.block = sample / u32::from(BLOCK_SAMPLES);
-        self.pending = sample % u32::from(BLOCK_SAMPLES) + 2;
-        self.place = 0;
+        self.part = Part::before(sample / BLOCK_SAMPLES);
+        self.ahead = sample % BLOCK_SAMPLES + 3;
         self.fraction = 0;
-        self.current = 0;
-        self.next = 0;
     }
 
     /// Replaces `output` with the next samples of `data`, from -1 to 1.
@@ -160,87 +207,207 @@ impl Decoder {
     ///   256. Nothing is decoded then.
     /// - [`DecodeError::StepIndex`] when playback reaches a block whose header
     ///   holds an index above 88.
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a fraction has 24 bits, which an f32 holds exactly"
-    )]
     pub fn render(&mut self, data: &[u8], output: &mut [f32]) -> Result<(), DecodeError> {
-        output.fill(0.0);
         let (blocks, rest) = data.as_chunks::<BLOCK_BYTES>();
         if !rest.is_empty() {
+            output.fill(0.0);
             return Err(DecodeError::Truncated);
         }
-        for sample in output {
-            while self.pending > 0 {
-                let next = self.read(blocks)?;
-                self.current = self.next;
-                self.next = next;
-                self.pending -= 1;
+        let mut reader = Reader::new(blocks, &self.part);
+        let mut frames = output.iter_mut();
+        loop {
+            self.play(&mut reader, &mut frames);
+            if frames.len() == 0 {
+                self.part = reader.part();
+                return Ok(());
             }
-            let (current, next) = (f32::from(self.current), f32::from(self.next));
-            *sample = (current + (next - current) * (self.fraction as f32 / ONE)) / 32_768.0;
-            let position = self.fraction + self.step;
-            self.pending = position >> FRACTION_BITS;
-            self.fraction = position & ((1 << FRACTION_BITS) - 1);
-        }
-        Ok(())
-    }
-
-    /// Decodes the sample after `next`, which is 0 after the end of the data.
-    fn read(&mut self, blocks: &[[u8; BLOCK_BYTES]]) -> Result<i16, DecodeError> {
-        let block = usize::try_from(self.block)
-            .ok()
-            .and_then(|block| blocks.get(block));
-        let Some([low, high, step_index, _, codes @ ..]) = block else {
-            return Ok(0);
-        };
-        let Some(code_place) = self.place.checked_sub(1) else {
-            step_size(*step_index)?;
-            self.step_index = *step_index;
-            self.place = 1;
-            return Ok(i16::from_le_bytes([*low, *high]));
-        };
-        let pair = codes
-            .get(usize::from(code_place / 2))
-            .copied()
-            .unwrap_or_default();
-        let code = if code_place % 2 == 0 {
-            pair & 0xf
-        } else {
-            pair >> 4
-        };
-        let sample = self.decode(code)?;
-        self.place += 1;
-        if self.place == BLOCK_SAMPLES {
-            self.place = 0;
-            self.block += 1;
-        }
-        Ok(sample)
-    }
-
-    fn decode(&mut self, code: u8) -> Result<i16, DecodeError> {
-        let step = step_size(self.step_index)?;
-        let mut difference = step >> 3;
-        for (bit, part) in [(4, step), (2, step >> 1), (1, step >> 2)] {
-            if code & bit != 0 {
-                difference += part;
+            match Header::read(blocks, reader.next_block) {
+                Ok(header) => {
+                    reader.open(&header);
+                    self.ahead -= 1;
+                }
+                Err(error) => {
+                    self.part = reader.part();
+                    frames.into_slice().fill(0.0);
+                    return Err(error);
+                }
             }
         }
-        self.step_index = match code & 7 {
-            large @ 4.. => (self.step_index + 2 * (large - 3)).min(88),
-            _ => self.step_index.saturating_sub(1),
+    }
+
+    /// Plays until all `frames` are written, or until the next one needs the header
+    /// of the next block.
+    fn play(&mut self, reader: &mut Reader<'_>, frames: &mut slice::IterMut<'_, f32>) {
+        while self.ahead > LARGEST_AHEAD && reader.advance() {
+            self.ahead -= 2;
+        }
+        if self.ahead > LARGEST_AHEAD {
+            return;
+        }
+        let mut position = (self.ahead << FRACTION_BITS) | self.fraction;
+        'frames: loop {
+            while position >= PART_END {
+                if !reader.advance() {
+                    break 'frames;
+                }
+                position -= PART_END;
+            }
+            let Some(sample) = frames.next() else {
+                break;
+            };
+            *sample = reader.interpolate(position);
+            position += self.step;
+        }
+        self.ahead = position >> FRACTION_BITS;
+        self.fraction = position & (ONE - 1);
+    }
+}
+
+/// Three samples in a row, of which the last two belong to one code byte. The part
+/// of a header has only two, which are its last ones.
+#[derive(Clone, Debug)]
+struct Part {
+    first: i16,
+    middle: i16,
+    last: i16,
+    /// The place in [`MOVES`] of the first entry for the code after the part.
+    moves: u16,
+    /// The number of code bytes of the block up to the end of the part.
+    bytes: u16,
+    /// The block after that of the part.
+    next_block: u32,
+}
+
+impl Part {
+    /// Creates a silent part that ends before `block`.
+    const fn before(block: u32) -> Self {
+        Self {
+            first: 0,
+            middle: 0,
+            last: 0,
+            moves: 0,
+            bytes: CODE_BYTES,
+            next_block: block,
+        }
+    }
+}
+
+/// A [`Part`] with the data after it, in the types for which the processor needs the
+/// fewest instructions.
+struct Reader<'a> {
+    first: i32,
+    middle: i32,
+    last: i32,
+    moves: u32,
+    codes: slice::Iter<'a, u8>,
+    next_block: u32,
+}
+
+impl<'a> Reader<'a> {
+    fn new(blocks: &'a [[u8; BLOCK_BYTES]], part: &Part) -> Self {
+        let [_, _, _, _, codes @ ..] = block_at(blocks, part.next_block.wrapping_sub(1));
+        Self {
+            first: part.first.into(),
+            middle: part.middle.into(),
+            last: part.last.into(),
+            moves: part.moves.into(),
+            codes: codes.get(part.bytes.into()..).unwrap_or_default().iter(),
+            next_block: part.next_block,
+        }
+    }
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "samples are limited to 16 bits, places are below 1024, and a block has 252 code bytes"
+    )]
+    fn part(&self) -> Part {
+        Part {
+            first: self.first as i16,
+            middle: self.middle as i16,
+            last: self.last as i16,
+            moves: self.moves as u16,
+            bytes: CODE_BYTES - self.codes.len() as u16,
+            next_block: self.next_block,
+        }
+    }
+
+    /// Goes to the part of the next code byte. Returns false if the block has none
+    /// left.
+    #[inline]
+    fn advance(&mut self) -> bool {
+        let Some(byte) = self.codes.next() else {
+            return false;
         };
-        Ok(if code & 8 == 0 {
-            self.next.saturating_add_unsigned(difference)
+        self.first = self.last;
+        (self.middle, self.moves) = follow(self.last, self.moves, *byte);
+        (self.last, self.moves) = follow(self.middle, self.moves, *byte >> 4);
+        true
+    }
+
+    /// Goes to the part of `header`, which starts with its second sample.
+    fn open(&mut self, header: &Header<'a>) {
+        self.middle = self.last;
+        self.last = header.sample;
+        self.moves = header.moves;
+        self.codes = header.codes.iter();
+        self.next_block = self.next_block.saturating_add(1);
+    }
+
+    /// Returns the value at `position`, which lies before [`PART_END`].
+    #[inline]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "samples, their differences, and fractions have at most 24 bits, which an f32 holds exactly"
+    )]
+    fn interpolate(&self, position: u32) -> f32 {
+        let (current, next) = if position < ONE {
+            (self.first, self.middle)
         } else {
-            self.next.saturating_sub_unsigned(difference)
+            (self.middle, self.last)
+        };
+        let fraction = (position & (ONE - 1)) as f32 / ONE_AS_F32;
+        (current as f32 + (next - current) as f32 * fraction) / 32_768.0
+    }
+}
+
+/// The first sample of a block, the place in [`MOVES`] for the code after it, and
+/// all code bytes.
+struct Header<'a> {
+    sample: i32,
+    moves: u32,
+    codes: &'a [u8],
+}
+
+impl<'a> Header<'a> {
+    fn read(blocks: &'a [[u8; BLOCK_BYTES]], block: u32) -> Result<Self, DecodeError> {
+        let [low, high, step_index, _, codes @ ..] = block_at(blocks, block);
+        let step_index = u32::from(*step_index);
+        if step_index > LAST_STEP_INDEX {
+            return Err(DecodeError::StepIndex);
+        }
+        Ok(Self {
+            sample: i16::from_le_bytes([*low, *high]).into(),
+            moves: step_index * CODE_SIZES,
+            codes,
         })
     }
 }
 
-fn step_size(index: u8) -> Result<u16, DecodeError> {
-    STEP_SIZES
-        .get(usize::from(index))
-        .copied()
-        .ok_or(DecodeError::StepIndex)
+fn block_at(blocks: &[[u8; BLOCK_BYTES]], block: u32) -> &[u8; BLOCK_BYTES] {
+    let block = usize::try_from(block).ok();
+    block
+        .and_then(|block| blocks.get(block))
+        .unwrap_or(&SILENCE)
+}
+
+/// Returns the sample after `sample`, and the place in [`MOVES`] for the code that
+/// follows. The code is in the lower 4 bits of `codes`, and `moves` is its place.
+#[inline]
+fn follow(sample: i32, moves: u32, codes: u8) -> (i32, u32) {
+    let place = moves as usize + usize::from(codes & 7);
+    let entry = MOVES[place % MOVES.len()];
+    let distance = (entry >> 16).cast_signed();
+    let sign = (u32::from(codes) << 28).cast_signed() >> 31;
+    let next = sample + ((distance ^ sign) - sign);
+    (next.clamp(i16::MIN.into(), i16::MAX.into()), entry & 0xffff)
 }
