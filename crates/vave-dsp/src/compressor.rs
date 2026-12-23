@@ -137,32 +137,69 @@ impl Compressor {
     /// Compresses one slice of each channel in place. Both have the same length.
     ///
     /// The function is safe to call in the audio path.
-    pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
-        for (left, right) in left.iter_mut().zip(right) {
-            let gain = self.advance(louder(left.abs(), right.abs()));
-            *left *= gain;
-            *right *= gain;
+    pub fn process(&mut self, mut left: &mut [f32], mut right: &mut [f32]) {
+        while self.gain.is_ramping()
+            && let (Some(left), Some(right)) =
+                (left.split_off_first_mut(), right.split_off_first_mut())
+        {
+            self.peak = louder(key(*left, *right), self.peak);
+            amplify(&mut self.gain, left, right);
+        }
+        let (left_groups, left_rest) = left.as_chunks_mut::<{ GROUP_FRAMES as usize }>();
+        let (right_groups, right_rest) = right.as_chunks_mut::<{ GROUP_FRAMES as usize }>();
+        for ([first_left, left @ ..], [first_right, right @ ..]) in
+            left_groups.iter_mut().zip(right_groups)
+        {
+            self.advance(first_left, first_right);
+            let (mut gain, mut peak) = (self.gain, self.peak);
+            for (left, right) in left.iter_mut().zip(right) {
+                peak = louder(key(*left, *right), peak);
+                amplify(&mut gain, left, right);
+            }
+            (self.gain, self.peak) = (gain, peak);
+        }
+        for (left, right) in left_rest.iter_mut().zip(right_rest) {
+            self.advance(left, right);
         }
     }
 
-    /// Returns the gain for the next frame, whose level is `key`.
-    fn advance(&mut self, key: f32) -> f32 {
-        self.peak = louder(key, self.peak);
+    /// Compresses one frame, which may be the first of a group.
+    #[inline]
+    fn advance(&mut self, left: &mut f32, right: &mut f32) {
+        self.peak = louder(key(*left, *right), self.peak);
         if !self.gain.is_ramping() {
-            let level = gain_to_decibels(self.peak);
-            self.peak = 0.0;
-            let goal = self.settings.reduction(level);
-            let rate = if goal > self.reduction {
-                self.settings.attack
-            } else {
-                self.settings.release
-            };
-            self.reduction += rate * (goal - self.reduction);
-            let gain = decibels_to_gain(self.makeup.advance() - self.reduction);
-            self.gain.set_target(gain, GROUP_FRAMES);
+            self.start_group();
         }
-        self.gain.advance()
+        amplify(&mut self.gain, left, right);
     }
+
+    /// Sets the gain for the next group and forgets the peak.
+    fn start_group(&mut self) {
+        let level = gain_to_decibels(self.peak);
+        self.peak = 0.0;
+        let goal = self.settings.reduction(level);
+        let rate = if goal > self.reduction {
+            self.settings.attack
+        } else {
+            self.settings.release
+        };
+        self.reduction += rate * (goal - self.reduction);
+        let gain = decibels_to_gain(self.makeup.advance() - self.reduction);
+        self.gain.set_target(gain, GROUP_FRAMES);
+    }
+}
+
+/// Returns the level of a frame.
+#[inline]
+fn key(left: f32, right: f32) -> f32 {
+    louder(left.abs(), right.abs())
+}
+
+#[inline]
+fn amplify(gain: &mut Ramp, left: &mut f32, right: &mut f32) {
+    let gain = gain.advance();
+    *left *= gain;
+    *right *= gain;
 }
 
 impl Settings {
@@ -207,6 +244,7 @@ fn rate(milliseconds: f32) -> f32 {
 }
 
 /// Returns the larger number, or `b` when `a` is a NaN.
+#[inline]
 fn louder(a: f32, b: f32) -> f32 {
     if a > b { a } else { b }
 }

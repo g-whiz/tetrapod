@@ -85,6 +85,7 @@ impl Distortion {
 }
 
 impl Channel {
+    #[inline]
     fn advance(&mut self, input: f32) -> f32 {
         let before = core::mem::replace(
             self,
@@ -102,6 +103,7 @@ impl Channel {
     }
 }
 
+#[inline]
 fn curve(x: f32) -> f32 {
     if x > KNEE {
         1.0
@@ -113,6 +115,7 @@ fn curve(x: f32) -> f32 {
 }
 
 /// Returns the integral of the curve from 0 to `x`.
+#[inline]
 fn area(x: f32) -> f32 {
     let size = x.abs();
     if size > KNEE {
