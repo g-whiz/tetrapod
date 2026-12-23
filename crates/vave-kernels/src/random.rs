@@ -1,5 +1,6 @@
 use core::hint::black_box;
 
+#[derive(Debug)]
 pub(crate) struct Random(u32);
 
 impl Random {
