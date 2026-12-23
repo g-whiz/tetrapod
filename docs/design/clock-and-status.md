@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-22 |
+| Date | 2026-12-23 |
 | Applies to | The clock switch and the status message in `vave-firmware`, and their emulator tests |
 
 ## Abstract
@@ -139,12 +139,14 @@ The code writes the record with the result `0x03` before it changes anything, an
 
 The address is chosen for these reasons:
 
-- `0x01C7F000..0x01C7F800` kept every sampled word over a core reset, the entry into download mode, and the upload of a program that reads RAM. This was measured on one FM-1 with M-Bootloader 1.2 [ISA-APP].
+- `0x01C7F000..0x01C7F800` kept every sampled word over a core reset, the entry into download mode, and the upload of a program that reads RAM. This was measured on one FM-1 with M-Bootloader 1.2 [ISA-APP]. On this unit, with M-Bootloader 3.1, the first 268 bytes kept their contents over a restart into V15 and a second entry into download mode (Section 4.7 of `docs/research/device-safety.md`).
 - The boot record ends at `0x01C7F014`, and the test build keeps its own record at `0x01C7F100..0x01C7F10C` (Sections 6 and 10 of `docs/design/recovery-core.md`).
 - The linker assigns no RAM from `0x01C7C000` upwards [BSP-LD]. The request for download mode and the data that M-Bootloader keeps start at `0x01C7FD80` [MBOOT-SPEC].
 - M-Bootloader works in `0x01C02000..0x01C0A800`. It unpacks its second stage and staged updates from `0x01C0A800`, and the images that it links there end by `0x01C16800` [MBOOT-SPEC] [MBOOT-MAKE]. The two slots of the flash loader end at `0x01C30000`.
 
-A host tool reads the record in download mode with `run-ram --read` of M-Flasher. This command needs a small program in RAM that answers it [MFLASH-USE]. Neither that program nor the tool that decodes the record exists yet. Section 10 of `docs/design/flash-gate.md` specifies the program and its address, which leaves the record alone. RAM may lose its contents when the unit is switched off, so the record is read before anyone restarts the unit or switches it off. A restart also runs the switch again and replaces the record.
+A host tool reads the record in download mode with `run-ram --read` of M-Flasher. This command needs a small program in RAM that answers it [MFLASH-USE]. That program is the RAM reader. Section 10 of `docs/design/flash-gate.md` specifies it and its address, which leaves the record alone. `vave-unit records` decodes the record (Section 9 of that document).
+
+RAM may lose its contents when the unit is switched off, so the record is read before anyone restarts the unit or switches it off. A restart also runs the switch again and replaces the record.
 
 If the address holds no valid record, the cause is unknown. This does not mean that the start never reached the switch, because the RAM may have lost the record.
 
@@ -227,7 +229,7 @@ This is the clock and power check of Section 8.1 of `docs/design/device-access.m
 ### 5.3. What Only the Unit Shows
 
 - Whether M-Bootloader on this unit leaves the V15 state, and whether the chip survives the switch and then runs at 320 MHz.
-- Whether RAM keeps the clock record on this unit with M-Bootloader 3.1.
+- Whether RAM keeps the clock record on this unit over a watchdog reset.
 - Whether the additions of the check take one cycle each in this place in RAM. No emulator check fails if the first of the two rounds is kept.
 - The highest 7 bits of the uptime, which change only after 16,384 s, about 4.6 hours (calculated).
 - Whether the flash is read without errors at the new clock, and whether the bootloader and the ROM start correctly after a reset at 320 MHz.

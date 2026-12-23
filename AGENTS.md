@@ -59,17 +59,20 @@ What exists:
 - The pinned device toolchain, the crates `vave-kernels` and `vave-firmware`, the emulator runner, and the recipes that build the images and check them in the emulator. The firmware plays a test tone and answers the keep-alive message and the status request over USB MIDI.
 - The recovery core in the crates `vave-recovery` and `vave-recovery-core`, its glue in `vave-firmware`, and the test build, whose analogue output is silent.
 - The switch from 360 to 320 MHz, which leaves a record of a refused start in RAM, and the status message, both in `vave-firmware`. The emulator runs at a fixed rate, so it shows the register writes and not the clock of the chip.
+- The host tool `vave-unit`, which sends the messages of `docs/design/device-access.md` and decodes the answers and the records in RAM, and the recipe `unit-build`, which builds it for the Raspberry Pi 2. It runs on the Raspberry Pi 2 and has decoded a dump of the unit's RAM there. It has exchanged messages only with a simulated unit in its tests.
+- The RAM reader in `tools/ram-reader/`, a program for download mode that sends the records of the firmware to the computer. It has read the RAM of the unit (Section 4.7 of `docs/research/device-safety.md`), which held no records.
+- The scripts of the flash gate, with the recipes `flash-check`, `flash`, `flash-bootstrap`, `flash-repeat`, `flash-attest`, `flash-forget-failure`, `unit-power`, `unit`, `unit-restart`, and `unit-prove` (`docs/design/flash-gate.md`). `just flash-check` has run on both images. Everything that needs the Raspberry Pi 2 or the unit has run only against fake programs in `just flash-gate-self-test`.
 - Three matching full backups of the unit, and one made after M-Bootloader was installed. All are stored on the Raspberry Pi 2 and on one computer, outside the repository. They meet condition 1 of Section 5.1 and condition 1 of Section 5.4 of `docs/design/device-access.md`. The unit runs stock V15.
 - M-Bootloader 3.1 in the boot area of the unit. REC at power-on has reached download mode, which meets condition 2 of Section 5.1 of `docs/design/device-access.md`.
-- The first measurements by this project on the unit (Sections 4.5 and 4.6 of `docs/research/device-safety.md` and Section 4.2 of `docs/research/hardware.md`).
+- The first measurements by this project on the unit (Sections 4.5 to 4.7 of `docs/research/device-safety.md` and Section 4.2 of `docs/research/hardware.md`).
+- The recipe `just device-package`, which packs an image for M-Flasher and checks the package. No package has been flashed. The code of M-Flasher has installed one in a simulated flash.
 - The research and design documents. The design documents are drafts, and their proposals are not confirmed.
 
 What does not exist:
 
-- A package that can be flashed. The images are for the emulator only.
-- The host tools that read the clock record and the status, the recipe that checks and flashes a build, and the owner's attestation. No agent may flash the unit.
+- The owner's attestation. No agent may flash the unit.
 - A tested recovery dongle. Only a damaged boot area needs one.
-- Any run of this project's code on a unit. The only flash writes by this project are a restored test sector and M-Bootloader. The recovery core and the clock switch have run only in the emulator, which cannot show that the unit reaches download mode or survives the switch.
+- Any run of this project's firmware on a unit. The only flash writes by this project are a restored test sector and M-Bootloader. The recovery core and the clock switch have run only in the emulator, which cannot show that the unit reaches download mode or survives the switch.
 
 An agent MUST NOT assume that a planned crate, recipe, or tool exists. The change that alters what exists updates this section and its date.
 
@@ -81,8 +84,9 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | `Cargo.toml`, `Cargo.lock` | The workspace, with the shared package fields and lint tables |
 | `crates/vave-<name>/` | One crate each. Integration tests, where a crate has them, are in `tests/<name>/main.rs`. |
 | `tools/vave-emulator-runner/` | The host tool that checks device images in the emulator. It is a workspace of its own, with its own `Cargo.lock` and `deny.toml`. |
+| `tools/ram-reader/` | The RAM reader, a program in assembly that M-Flasher uploads to RAM with `run-ram` |
 | `docs/` | The guides, research documents, and design documents |
-| `justfile` | Every recipe, in the groups `checks`, `host`, `rust`, `git`, and `device` |
+| `justfile` | Every recipe, in the groups `checks`, `host`, `rust`, `git`, `device`, and `unit` |
 | `scripts/` | The custom checkers, the scripts that recipes run, the pins of the three toolchain archives in `device-pins.bash`, and the dependency list of the recovery core in `recovery-dependencies.txt` |
 | `clippy.toml`, `deny.toml`, `taplo.toml`, `typos.toml`, `.config/nextest.toml` | Tool configuration |
 | `.github/workflows/ci.yml` | CI, with the jobs `check`, `ci-only`, `coverage`, and `device` |
@@ -92,7 +96,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 
 `references/` is ignored by git. It may hold datasheets and other material that the repository may not redistribute.
 
-`.toolchain/` in the main checkout is also ignored. It holds the device toolchain, which every worktree shares. It contains a third-party `.fwsc` package that nobody flashes (Section 1 of `docs/design/device-toolchain.md`).
+`.toolchain/` in the main checkout is also ignored. It holds the device toolchain, which every worktree shares. It contains a third-party `.fwsc` package that nobody flashes (Section 1 of `docs/design/device-toolchain.md`), and the packager, which embeds vendor code (Section 4.2 of `docs/design/flash-gate.md`).
 
 | Document | Authoritative for |
 | --- | --- |
@@ -135,6 +139,8 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | Before a merge that touches code that the device builds | `just check-device` |
 | Once per clone, and after `scripts/device-pins.bash` or either `Cargo.lock` changes | `just toolchain-install`, which `just check-device` needs |
 | The recovery core, its glue, the clock switch, the status message, or their scenarios | `just check-device-recovery`, `just check-device-recovery-block`, `just check-device-clock-code`. `just recovery-inputs` shows why the dependency hash changed. |
+| The RAM reader or its checks | `just check-device-ram-reader`, `just check-device-ram-reader-self-test` |
+| The package, its scripts, or its parser | `just check-device-package`, `just test-emulator-runner`, `just check-device-self-test` |
 | Rust code, for everything that compiles on the host | `just check-host` |
 | One part of it | `just check-host-clippy`, `just check-host-doc`, `just check-host-doctest`, `just test-host` |
 | Rust code, for the checks that no target affects | `just check-rust` |
@@ -142,11 +148,13 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | A Markdown file | `just check-prose <path>`, `just check-typos`, `just check-doc-references` |
 | A manifest | `just check-deny`, `just check-unused-deps`, `just check-toml`, `just check-lint-tables` |
 | Cargo features | `just check-host-features` |
+| `vave-unit`, for the Raspberry Pi 2 | `just unit-build`, which installs its pinned Rust release |
 | A shell script or a recipe | `just check-shell` |
 | A workflow | `just check-workflows`, `just check-workflow-pins` |
+| The scripts of the flash gate | `just flash-gate-self-test`, `just check-shell` |
 | A checker | Its recipe that ends in `-self-test` |
 
-`just check` and `just check-device` need network access for the advisory database. CI also runs `check-host-features`, `check-host-msrv`, `coverage`, and `check-device`, which `just check` leaves out.
+`just check` and `just check-device` need network access for the advisory database. CI also runs `check-host-features`, `check-host-msrv`, `unit-build`, `coverage`, and `check-device`, which `just check` leaves out.
 
 ## References
 

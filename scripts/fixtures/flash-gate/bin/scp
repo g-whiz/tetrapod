@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=scripts/fixtures/flash-gate/fake.bash
+source "${FAKE_LIBRARY}"
+while [[ "$1" != -- ]]; do shift; done
+shift
+target="${*: -1}"
+[[ "${target}" == unit.example:/* ]]
+[[ "$(value scp good)" == good ]] || exit 1
+cp -- "${@:1:$#-1}" "${target#*:}"
+if [[ "$(value package-copy good)" != good && -e "${target#*:}/package.fwsc" ]]; then
+    printf 'x' >>"${target#*:}/package.fwsc"
+fi
+if [[ -e "${target#*:}/package.fwsc" ]]; then
+    if [[ "$(<"${target#*:}/package.fwsc")" == *-test ]]; then echo FM-1_902; else echo FM-1_901; fi >"${FAKE}/product"
+fi
+if [[ -e "${target#*:}/expected" && -e "${FAKE}/set/drop-expected" ]]; then
+    sed -i '/^flash_chip /d' "${target#*:}/expected"
+fi

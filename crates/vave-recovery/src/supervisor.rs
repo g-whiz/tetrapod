@@ -1,12 +1,6 @@
 use crate::{
-    MESSAGE_BYTES, MESSAGE_HEADER, Parameters, Reason, Record, Reports, SysExReader, TICKS_PER_MS,
-    interface,
-};
-
-const DOWNLOAD_MESSAGE: [u8; MESSAGE_BYTES] = [0xf0, 0x22, 0x24, 0x35, 0x7d, 0xf7];
-const KEEP_ALIVE_MESSAGE: [u8; MESSAGE_BYTES] = {
-    let [start, manufacturer, v, b] = MESSAGE_HEADER;
-    [start, manufacturer, v, b, 0x01, 0xf7]
+    DOWNLOAD_MESSAGE, KEEP_ALIVE_ANSWER, KEEP_ALIVE_MESSAGE, MESSAGE_HEADER, Parameters, Reason,
+    Record, Reports, SysExReader, TICKS_PER_MS, interface,
 };
 
 /// The length of the answer to a keep-alive message.
@@ -158,7 +152,7 @@ impl Supervisor {
                 manufacturer,
                 v,
                 b,
-                0x02,
+                KEEP_ALIVE_ANSWER,
                 seven_bits(interface::VERSION),
                 self.reset_cause & 0x7f,
                 seven_bits(self.system_reset_cause),

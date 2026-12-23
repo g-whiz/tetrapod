@@ -2,6 +2,9 @@
 target
 **/*.rs.bk
 
+# Firmware packages, which may hold code of others
+*.fwsc
+
 # Editors
 .idea/
 

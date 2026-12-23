@@ -11,11 +11,14 @@ contribute to the machine code of the recovery core and of the firmware code
 that it depends on. TREE holds one line for each package of the firmware build:
 its name, its version, a bar, and its activated features.
 
-Lints, the list of members, and entries for crates that neither the board
-support crate nor vave-recovery uses are left out, because they change often
-and change no code of these crates. Everything else is kept, also a table that
+Lints, the list of members, the profiles dev and test, and entries for crates
+that neither the board support crate nor vave-recovery uses are left out,
+because they change often and change no code of these crates. A profile that the
+profile of the firmware inherits from is never left out. Everything else is kept, also a table that
 this program does not know. Exits 1 when the source of a crate is not pinned."""
 
+FIRMWARE_PROFILE = "firmware"
+HOST_PROFILES = ("dev", "test")
 ROOTS = ("fm1", "vave-recovery")
 MANIFESTS = (
     "crates/vave-firmware/Cargo.toml",
@@ -55,6 +58,19 @@ def used(dependencies, names):
     }
 
 
+def device_profiles(profiles):
+    inherited = set()
+    name = FIRMWARE_PROFILE
+    while name and name not in inherited:
+        inherited.add(name)
+        name = profiles.get(name, {}).get("inherits")
+    return {
+        name: profile
+        for name, profile in profiles.items()
+        if name not in HOST_PROFILES or name in inherited
+    }
+
+
 def main(argv):
     if len(argv) != 1 or argv[0] in ("-h", "--help"):
         print(USAGE)
@@ -66,6 +82,7 @@ def main(argv):
     workspace = read(root / "Cargo.toml")
     del workspace["workspace"]["lints"], workspace["workspace"]["members"]
     workspace["workspace"]["dependencies"] = used(workspace["workspace"]["dependencies"], names)
+    workspace["profile"] = device_profiles(workspace["profile"])
 
     manifests = {"Cargo.toml": workspace}
     for path in MANIFESTS:

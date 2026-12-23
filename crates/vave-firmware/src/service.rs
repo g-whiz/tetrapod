@@ -7,12 +7,11 @@ use fm1::{
     time::{Alarm, Timer2, Timers},
     usb_midi::{EventPacket, Identity, MidiDevice, PacketBuffer, SysExPackets, UsbPort},
 };
-use vave_recovery::{ANSWER_BYTES, Connection, PacketQueue, Path, sysex_bytes};
+use vave_recovery::{ANSWER_BYTES, Connection, PacketQueue, Path, STATUS_BYTES, sysex_bytes};
 
 use crate::{
     recovery::{self, Core},
-    status::{self, STATUS_BYTES},
-    vector,
+    status, vector,
 };
 
 const PERIOD: u32 = Timers::CRYSTAL_HZ / 1000;

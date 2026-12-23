@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=scripts/fixtures/flash-gate/fake.bash
+source "${FAKE_LIBRARY}"
+[[ "$*" == "-d 4c4a:8057" ]]
+[[ "$(value lsusb good)" == good ]] || exit 2
+count=0
+[[ "$(<"${FAKE}/unit")" != download ]] || count="$(value usb-units 1)"
+for ((number = 0; number < count; number++)); do
+    printf 'Bus 001 Device 00%s: ID 4c4a:8057 JieLi WL82 UBOOT1.00\n' "${number}"
+done
+[[ "${count}" -gt 0 ]]

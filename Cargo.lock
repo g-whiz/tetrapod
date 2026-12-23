@@ -117,6 +117,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vave-unit"
+version = "0.1.0"
+dependencies = [
+ "vave-recovery",
+]
+
+[[package]]
 name = "wl82-hal"
 version = "0.3.1"
 source = "git+https://github.com/fm1-rust/fm1-rust?rev=d498a7dd2944b346ac76291cbf7ca35b8c6ce7a4#d498a7dd2944b346ac76291cbf7ca35b8c6ce7a4"

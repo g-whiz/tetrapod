@@ -1,9 +1,6 @@
 const MARKER: u32 = u32::from_le_bytes(*b"VBBR");
 const LAYOUT_VERSION: u32 = 1;
-const FAILED_START_LIMIT: u32 = 3;
 const WATCHDOG_RESET: u8 = 1 << 2;
-const CHECK_SEED: u32 = 0x5aa5_c33c;
-const CHECK_FACTOR: u32 = 0x9e37_79b1;
 
 /// Why the core last entered download mode, the state in which the ROM of the
 /// chip accepts firmware over USB.
@@ -90,6 +87,9 @@ impl Record {
     /// The number of words that a record occupies.
     pub const WORDS: usize = 5;
 
+    /// The failed starts after which the next one enters download mode.
+    pub const FAILED_START_LIMIT: u32 = 3;
+
     const FRESH: Self = Self {
         count: 0,
         reason: 0,
@@ -110,17 +110,14 @@ impl Record {
     pub fn from_words(words: [u32; Self::WORDS]) -> Option<Self> {
         let [_, _, count, reason, _] = words;
         let record = Self { count, reason };
-        (count <= FAILED_START_LIMIT && record.to_words() == words).then_some(record)
+        (count <= Self::FAILED_START_LIMIT && record.to_words() == words).then_some(record)
     }
 
     /// Returns the words of the record, the last of which covers the others.
     #[must_use]
     pub fn to_words(self) -> [u32; Self::WORDS] {
         let body = [MARKER, LAYOUT_VERSION, self.count, self.reason];
-        let check = body.into_iter().fold(CHECK_SEED, |check, word| {
-            let product = (check ^ word).wrapping_mul(CHECK_FACTOR);
-            product ^ (product >> 15)
-        });
+        let check = body.into_iter().fold(CHECK_SEED, cover);
         let [marker, version, count, reason] = body;
         [marker, version, count, reason, check]
     }
@@ -145,7 +142,7 @@ impl Record {
     }
 
     const fn start(self) -> StartDecision {
-        if self.count >= FAILED_START_LIMIT {
+        if self.count >= Self::FAILED_START_LIMIT {
             StartDecision::EnterDownloadMode(Reason::FailedStarts)
         } else {
             StartDecision::Run(Self {
@@ -154,4 +151,18 @@ impl Record {
             })
         }
     }
+}
+
+/// What the word that covers a record is before its first word.
+pub(crate) const CHECK_SEED: u32 = 0x5aa5_c33c;
+
+/// Adds a word of a record to the word that covers it.
+#[expect(
+    clippy::inline_always,
+    reason = "the firmware calls it from RAM while the clock of the flash changes"
+)]
+#[inline(always)]
+pub(crate) const fn cover(check: u32, word: u32) -> u32 {
+    let product = (check ^ word).wrapping_mul(0x9e37_79b1);
+    product ^ (product >> 15)
 }

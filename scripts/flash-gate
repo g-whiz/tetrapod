@@ -1,0 +1,463 @@
+#!/usr/bin/env bash
+set -euo pipefail
+shopt -s inherit_errexit
+
+usage() {
+    cat <<'EOT'
+usage: flash-gate check IMAGE
+       flash-gate flash IMAGE
+       flash-gate bootstrap
+       flash-gate repeat
+       flash-gate power on|off
+       flash-gate unit COMMAND [ARGUMENT]
+       flash-gate restart
+       flash-gate prove NAME
+
+Checks a build of this project and writes it to the unit, through the recovery
+computer, which the unit is connected to. IMAGE is vave-firmware or
+vave-firmware-test.
+
+  check      build, package, and check IMAGE here, and contact no other
+             computer. Reads neither the settings nor the attestation.
+  flash      check IMAGE, compare its recovery core with the attestation, and
+             write it. An audible build needs the owner at a terminal.
+  bootstrap  the same for the test build, without comparing the recovery core with
+             the attestation. Always needs the owner at a terminal.
+  repeat     write the package of an incomplete write once more, with the same
+             permission or answers as before. After a restart of the recovery
+             computer it needs the owner at a terminal.
+  power      switch the 5 V of the USB ports on, to charge the unit, or off
+  unit       run a command of vave-unit there: status, keep-alive, wait, test
+             NAME, download-mode, or records FILE, where FILE is a path on that
+             computer.
+             The recipe unit-build must have built it. Exits with its status.
+  restart    restart the unit from download mode and wait until it answers. The
+             recipes unit-build and ram-reader-build must have run.
+  prove      in a bootstrap session, trigger the recovery function NAME, check
+             what the unit did, and store the result there for flash-attest.
+             Uses only the programs that bootstrap has copied there.
+             NAME is watchdog, which comes first, failed-starts, usb-recovery,
+             keep-alive, which takes 300 s, or rec. The last one tells a person
+             when to switch the unit off and on with REC held. A function that
+             fails ends the session.
+
+The commands other than unit exit with 1 after a refusal or a failure. A refusal
+starts with "refused: ", and then nothing was written and nothing will be. A
+write, restart, or proof that did not succeed starts with "failed: ". When the
+program cannot tell whether a write happened, it starts with "unknown: " and
+exits with 3.
+EOT
+}
+
+wrong_usage() {
+    usage >&2
+    exit 2
+}
+
+action="${1:-}"
+case "$#:${action}" in
+    1:-h | 1:--help)
+        usage
+        exit 0
+        ;;
+    2:check | 2:flash)
+        [[ "$2" == vave-firmware || "$2" == vave-firmware-test ]] || wrong_usage
+        image="$2"
+        ;;
+    1:bootstrap) image=vave-firmware-test ;;
+    1:repeat | 1:restart) ;;
+    2:prove) [[ "$2" =~ ^(watchdog|failed-starts|usb-recovery|keep-alive|rec)$ ]] || wrong_usage ;;
+    2:power) [[ "$2" == on || "$2" == off ]] || wrong_usage ;;
+    2:unit) [[ "$2" =~ ^(status|keep-alive|wait|download-mode)$ ]] || wrong_usage ;;
+    3:unit) [[ "$2 $3" =~ ^(test\ [a-z-]+|records\ /[A-Za-z0-9._/@-]+)$ ]] || wrong_usage ;;
+    *) wrong_usage ;;
+esac
+
+# shellcheck source=scripts/device-toolchain.bash
+source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
+# shellcheck source=scripts/flash-common.bash
+source "${scripts}/flash-common.bash"
+
+if [[ "${image:-}" == vave-firmware-test ]]; then
+    kind="test"
+else
+    kind=audible
+fi
+declare -A product_ids=([audible]=FM-1_901 [test]=FM-1_902)
+# Far longer than a write with its checks and the restart takes.
+result_limit_s=1200
+
+step() {
+    printf 'flash-gate: %s\n' "$*"
+}
+
+# Runs one check, shows what it prints, and keeps that in output.
+run_check() {
+    local status=0
+    output="$("$@" 2>&1)" || status=$?
+    [[ -z "${output}" ]] || printf '%s\n' "${output}"
+    return "${status}"
+}
+
+emulate() {
+    local check="$1"
+    run_check "${scripts}/emulator-runner" run -- "$@" || case "${check}:${output}" in
+        recovery:*"the image wrote to flash"*) refuse "the image wrote to flash" ;;
+        recovery-block:*" build has the parameters ["* | recovery:*"the parameters of their build"*)
+            refuse "the parameters are not those of this build"
+            ;;
+        recovery-block:*" ticks for its clock"* | recovery:*"check for a clock of"* | recovery:*$'\n'"clock "*)
+            refuse "the clock check failed"
+            ;;
+        silence:*"is not silent"*) refuse "the analogue output is not silent" ;;
+        *) refuse "the emulator check ${check} failed" ;;
+    esac
+}
+
+build_images() {
+    local name
+    check_worktree
+    commit="$(git -C "${root}" rev-parse HEAD)"
+    (use_toolchain) || refuse "the pinned toolchain is not installed"
+    for name in vave-firmware vave-firmware-test; do
+        "${scripts}/device-build" "${name}" || refuse "the build of ${name} failed"
+    done
+    mkdir -p -- "${root}/target/flash"
+    work="$(mktemp -d "${root}/target/flash/XXXXXX")"
+    # No package stays behind that someone could flash without the checks.
+    trap 'rm -rf -- "${work:?}"' EXIT
+    cp -- "${root}"/target/device/{vave-firmware.bin,vave-firmware-test.bin,vave-recovery-core.bin} "${work}/"
+    cp -- "${root}/target/device/${image}.elf" "${work}/linked.elf"
+}
+
+package_failed() {
+    case "${output}" in
+        *"beyond the application area"*) refuse "the package writes outside 0x04000..0xDC000" ;;
+        *) refuse "the package check failed" ;;
+    esac
+}
+
+# check-package runs again here, on the copy of the linked file that the other
+# checks read. Another build could have replaced the one that device-package read.
+make_package() {
+    local end
+    run_check "${scripts}/device-package" "${image}" "${work}/package" || package_failed
+    package="${work}/package/${image}.fwsc"
+    # The checks run on the application in the package. The other image takes
+    # part as it was built.
+    run_check "${scripts}/check-package" "${package}" "${work}/linked.elf" "${work}/${image}.bin" || package_failed
+    [[ "${output}" == *": ${product_ids[${kind}]}, writes "* ]] || refuse "the package names another build"
+    [[ "${output}" =~ writes\ 0x04000\.\.(0x[0-9a-f]{5})\ of\ the\ flash ]] \
+        || refuse "the package writes outside 0x04000..0xDC000"
+    end=$((BASH_REMATCH[1]))
+    ((end > 0x4000 && end <= 0xdc000 && end % 4096 == 0)) || refuse "the package writes outside 0x04000..0xDC000"
+    printf -v written_end '0x%05X' "${end}"
+    package_sha256="$(sha256sum <"${package}")" || refuse "the package check failed"
+    package_sha256="${package_sha256%% *}"
+}
+
+check_core() {
+    local linked
+    read_recovery_hashes
+    linked="$(sha256sum <"${work}/vave-recovery-core.bin")"
+    [[ "${linked%% *}" == "${core_hash}" ]] || refuse "the recovery hashes cannot be computed"
+}
+
+compare_core() {
+    [[ "${attested[core_hash]:-}" == "${core_hash}" ]] || refuse "the core hash is not attested"
+    [[ "${attested[dependency_hash]:-}" == "${dependency_hash}" ]] || refuse "the dependency hash is not attested"
+}
+
+check_image() {
+    run_check "${scripts}/check-flash-code" "${work}/linked.elf" || refuse "the image holds flash code"
+    run_check "${scripts}/check-clock-code" "${work}/linked.elf" || refuse "the clock check failed"
+    emulate silence "${work}/vave-firmware-test.bin"
+    emulate tone "${work}/vave-firmware.bin"
+    emulate recovery-block "${work}/vave-firmware.bin" "${work}/vave-firmware-test.bin" "${work}/vave-recovery-core.bin"
+    emulate recovery "${work}/vave-firmware.bin" "${work}/vave-firmware-test.bin"
+}
+
+unit_tool="${root}/target/armv7-unknown-linux-musleabihf/release/vave-unit"
+
+# Collects what runs on the recovery computer and in the RAM of the unit.
+collect_programs() {
+    just --justfile "${root}/justfile" unit-build || refuse "the build of vave-unit failed"
+    "${scripts}/ram-reader-build" || refuse "the build of the RAM reader failed"
+    install -m 0755 -- "${unit_tool}" "${work}/vave-unit"
+    cp -- "${root}/target/device/ram-reader.bin" "${scripts}/flash-unit" "${work}/"
+    flash_unit="${work}/flash-unit"
+    run_check "${scripts}/check-ram-reader" "${work}/ram-reader.bin" || refuse "the check of the RAM reader failed"
+    emulate ram-reader "${work}/ram-reader.bin"
+}
+
+# Comes after the last file for the recovery computer has been taken from the
+# worktree, so every one of them is from this commit.
+check_commit() {
+    check_worktree
+    [[ "$(git -C "${root}" rev-parse HEAD)" == "${commit}" ]] || refuse "the worktree has changes"
+}
+
+print_build() {
+    printf '  %-16s %s\n' commit "${commit}" writes "0x04000..${written_end}" "package SHA-256" "${package_sha256}" \
+        "core hash" "${core_hash}" "dependency hash" "${dependency_hash}"
+}
+
+read_owner_files() {
+    local mode
+    read_settings
+    [[ -f "${settings[attestation]}" ]] || refuse "the attestation is missing"
+    mode="$(stat --dereference --format=%a -- "${settings[attestation]}")"
+    [[ "${mode}" == 444 ]] || refuse "the attestation does not have mode 0444, as flash-attest writes it"
+    read_attestation "${settings[attestation]}"
+}
+
+# The permission of the attestation covers only builds with its recovery core,
+# and in a bootstrap session the owner gives it instead.
+check_permission() {
+    [[ "${mode}" == normal ]] || return 0
+    [[ "${kind}" == test || -n "${attested[rec_button]:-}" ]] || refuse "no date for the REC trigger"
+    compare_core
+}
+
+# The owner's answers count only for this run. Sets owner to yes after a write
+# that the owner approved. With restarted, the recovery computer has restarted
+# since the first write, so it cannot show whether the supply held.
+confirm_write() {
+    local -a question=(write "${commit}" "${kind}" "0x04000..${written_end}" "${package_sha256}")
+    local -a battery=()
+    owner=yes
+    [[ "$1" != battery ]] || battery=(battery "${battery_message}")
+    if [[ "${mode}" == bootstrap ]]; then
+        "${scripts}/flash-confirm" "${question[@]}" "${battery[@]}" \
+            || refuse "a bootstrap session needs the owner at a terminal"
+    elif [[ "${kind}" == audible ]]; then
+        "${scripts}/flash-confirm" "${question[@]}" "${battery[@]}" \
+            || refuse "an audible build needs the owner at a terminal"
+    elif [[ "$1" == restarted ]]; then
+        "${scripts}/flash-confirm" "${question[@]}" \
+            || refuse "the recovery computer restarted since the first write, so the repetition needs the owner at a terminal"
+    else
+        owner=no
+        [[ "$1" != battery ]] || "${scripts}/flash-confirm" "${battery[@]}" || refuse "${battery_message}"
+    fi
+}
+
+# Takes the attempt directory from the output of the recovery computer.
+check_attempt() {
+    local runs="${settings[host_directory]}/runs/"
+    [[ "${attempt}" == "${runs}"* && "${attempt#"${runs}"}" =~ ^[A-Za-z0-9]+/[A-Za-z0-9-]+$ ]] \
+        || refuse "the recovery computer named no directory for the run"
+}
+
+write_expected() {
+    printf '%s = %s\n' \
+        commit "${commit}" kind "${kind}" mode "${mode}" battery "$1" owner "${owner}" \
+        core_hash "${core_hash}" dependency_hash "${dependency_hash}" product_id "${product_ids[${kind}]}" \
+        package_sha256 "${package_sha256}" written_end "${written_end}" \
+        flash_chip "${attested[flash_chip]}" m_bootloader_version "${attested[m_bootloader_version]}" \
+        backup_1 "${settings[host_backup_1]}" backup_1_sha256 "${attested[backup_1_sha256]}" \
+        backup_2 "${settings[host_backup_2]}" backup_2_sha256 "${attested[backup_2_sha256]}" \
+        backup_directory "${settings[host_backup_directory]}" \
+        m_flasher "${settings[host_m_flasher]}" m_flasher_sha256 "${settings[m_flasher_sha256]}" \
+        uhubctl_location "${settings[uhubctl_location]}" uhubctl_port "${settings[uhubctl_port]}" \
+        >"${work}/expected"
+}
+
+copy_to() {
+    scp -q "${ssh_options[@]}" -- "${@:2}" "${settings[host]}:$1/" || refuse "the copy to the recovery computer failed"
+}
+
+# Nobody may take this for a refusal, which says that nothing was written.
+outcome_unknown() {
+    printf 'unknown: %s. A write may have happened or may still run. %s %s\n' "$1" \
+        "Do not restart the unit or switch it off, and look at ${attempt} on the recovery computer." \
+        "After the lost end of a write, the next step is: just flash-repeat" >&2
+    exit 3
+}
+
+show_result() {
+    printf '%s\n' "$1"
+    [[ "$1" == "done: "* ]] || exit 1
+}
+
+# Ends an attempt whose result did not come. The start may arrive there only
+# after this, so nothing is certain before the recovery computer has confirmed
+# that the attempt can no longer write.
+settle() {
+    local answer
+    step "$1, so this attempt is ended"
+    answer="$(remote bash "${attempt%/*}/flash-unit" cancel "${attempt}")" || answer=open
+    [[ "${answer}" != open ]] || outcome_unknown "$1"
+    show_result "${answer}"
+}
+
+# Starts the write in tmux there, so it does not depend on this connection, and
+# waits for the result. Nothing here starts it a second time.
+start_and_wait() {
+    local command="$1" run="${attempt%/*}" session answer start
+    session="vave-flash-${run##*/}-${attempt##*/}"
+    trap 'outcome_unknown "flash-gate was ended"' INT TERM HUP
+    step "starting the write on the recovery computer in the tmux session ${session}"
+    remote tmux new-session -d -s "${session}" bash "${run}/flash-unit" "${command}" "${attempt}" \
+        || step "the start is not confirmed, asking for the result"
+    start="$(date +%s)"
+    while (($(date +%s) - start < result_limit_s)); do
+        answer="$(remote bash "${run}/flash-unit" poll "${attempt}" "${session}")" || answer=unreachable
+        case "${answer}" in
+            running | unreachable) sleep 2 ;;
+            lost)
+                settle "flash-unit has no session and no result"
+                return
+                ;;
+            *)
+                show_result "${answer}"
+                return
+                ;;
+        esac
+    done
+    settle "no result came within $((result_limit_s / 60)) minutes"
+}
+
+flash() {
+    local answer battery confirmed=count
+    read_owner_files
+    build_images
+    check_core
+    check_permission
+    make_package
+    check_image
+    collect_programs
+    check_commit
+    print_build
+
+    attempt="$(remote_unit prepare "${settings[host_directory]}")" || refuse "the recovery computer refused the run"
+    check_attempt
+    cp -- "${package}" "${work}/package.fwsc"
+    copy_to "${attempt%/*}" "${work}"/{package.fwsc,vave-unit,ram-reader.bin,flash-unit}
+    answer="$(remote bash "${attempt%/*}/flash-unit" battery "${attempt}")" || refuse "the battery cannot be checked"
+    read -r battery battery_message <<<"${answer}"
+    case "${battery}" in
+        ok) confirm_write no-battery ;;
+        unknown)
+            confirm_write battery
+            confirmed=confirmed
+            ;;
+        *) refuse "${battery_message}" ;;
+    esac
+    write_expected "${confirmed}"
+    copy_to "${attempt}" "${work}/expected"
+    start_and_wait write
+}
+
+# Another session may run the copy of an earlier call, so the new one replaces
+# the name and not the file. Two calls may copy at the same time.
+copy_program() {
+    local copy name="${1##*/}"
+    [[ -f "$1" ]] || refuse "${name} is not built, run: just unit-build ram-reader-build"
+    copy="$(remote "mkdir -p ${directory} && mktemp ${directory}/${name}.XXXXXX")" \
+        || refuse "the recovery computer cannot make a file for ${name}"
+    [[ "${copy%.*}" == "${directory}/${name}" && "${copy##*.}" =~ ^[A-Za-z0-9]{6}$ ]] \
+        || refuse "the recovery computer named no file for ${name}"
+    if ! { scp -q "${ssh_options[@]}" -- "$1" "${settings[host]}:${copy}" \
+        && remote "chmod 700 ${copy} && mv ${copy} ${directory}/${name}"; }; then
+        remote rm -f "${copy}" || true
+        refuse "${name} could not be copied to the recovery computer"
+    fi
+}
+
+unit_command() {
+    read_settings
+    directory="${settings[host_directory]}"
+    copy_program "${unit_tool}"
+    remote_unit unit "${directory}" "$@"
+}
+
+# Runs a command of flash-unit that needs M-Flasher and restarts the unit. A proof
+# uses the programs of the bootstrap session, so no other commit can give one.
+flasher_command() {
+    local status=0 runner=remote_unit
+    local -a command
+    read_settings
+    directory="${settings[host_directory]}"
+    command=("$1" "${directory}" "${settings[host_m_flasher]}" "${settings[m_flasher_sha256]}"
+        "${settings[uhubctl_location]}" "${settings[uhubctl_port]}" "${@:2}")
+    if [[ "$1" == prove ]]; then
+        attempt="$(remote_unit session "${directory}")" || refuse "the recovery computer refused the check"
+        check_attempt
+        runner=remote
+        command=(bash "${attempt}" "${command[@]}")
+    else
+        copy_program "${unit_tool}"
+        copy_program "${root}/target/device/ram-reader.bin"
+    fi
+    "${runner}" "${command[@]}" || status=$?
+    if [[ "${status}" -eq 255 ]]; then
+        printf 'failed: %s\n' "the connection ended, but what runs on the recovery computer goes on alone, and its result counts. Repeat the same command in a few minutes" >&2
+        exit 1
+    fi
+    return "${status}"
+}
+
+# The package has passed the checks of the run that wrote it, and flash-unit
+# compares its hash again. The permission may have ended since then.
+repeat() {
+    local name value answer boot
+    local -A earlier
+    read_owner_files
+    answer="$(remote_unit prepare-repeat "${settings[host_directory]}")" || refuse "the recovery computer refused the run"
+    read -r attempt boot <<<"${answer}"
+    check_attempt
+    work="$(mktemp -d)"
+    trap 'rm -rf -- "${work:?}"' EXIT
+    remote cat "${attempt%/*}/write/expected" >"${work}/expected" || refuse "the earlier run cannot be read"
+    while IFS=' ' read -r name _ value; do
+        [[ -n "${name}" ]] || refuse "the earlier run cannot be read"
+        earlier[${name}]="${value}"
+    done <"${work}/expected"
+    commit="${earlier[commit]:-}" kind="${earlier[kind]:-}" mode="${earlier[mode]:-}"
+    written_end="${earlier[written_end]:-}" package_sha256="${earlier[package_sha256]:-}"
+    core_hash="${earlier[core_hash]:-}" dependency_hash="${earlier[dependency_hash]:-}"
+    [[ "${commit}" =~ ^[0-9a-f]{40}$ && "${kind}" =~ ^(test|audible)$ && "${mode}" =~ ^(normal|bootstrap)$ \
+        && "${written_end}" =~ ^0x[0-9A-F]{5}$ && "${package_sha256}" =~ ^[0-9a-f]{64}$ \
+        && "${core_hash}" =~ ^[0-9a-f]{64}$ && "${dependency_hash}" =~ ^[0-9a-f]{64}$ ]] \
+        || refuse "the earlier run cannot be read"
+    check_permission
+    if [[ "${boot}" == same ]]; then
+        confirm_write no-battery
+    else
+        confirm_write restarted
+    fi
+    write_expected repeat
+    copy_to "${attempt}" "${work}/expected"
+    start_and_wait repeat
+}
+
+case "${action}" in
+    check)
+        build_images
+        check_core
+        make_package
+        check_image
+        collect_programs
+        check_commit
+        step "every check of this computer passed for the $([[ "${kind}" == test ]] && printf 'silent test' || printf 'audible') build"
+        print_build
+        step "the attestation, the owner, and the recovery computer were not asked"
+        ;;
+    flash)
+        mode=normal
+        flash
+        ;;
+    bootstrap)
+        mode=bootstrap
+        flash
+        ;;
+    repeat) repeat ;;
+    power)
+        read_settings
+        remote_unit power "$2" "${settings[host_directory]}" "${settings[uhubctl_location]}" "${settings[uhubctl_port]}" \
+            || refuse "the 5 V was not switched $2"
+        ;;
+    unit) unit_command "${@:2}" ;;
+    restart | prove) flasher_command "$@" ;;
+esac

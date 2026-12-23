@@ -12,7 +12,7 @@ The benchmark measures what the sound engine costs on both cores of the unit. It
 
 ## 1. Introduction
 
-Everything here is a proposal, except where it cites an owner decision. Section 4 of `docs/design/roadmap.md` asks the questions. OD and PROP numbers refer to `docs/design/architecture.md`, SAFE numbers to `docs/design/device-access.md`, and RT and HW numbers to `docs/rust-coding-standards.md`. The firmware sets 320 MHz at start-up (`docs/design/clock-and-status.md`). `docs/design/flash-gate.md` describes the planned gate and the planned host tool `vave-unit`, which this design extends. The benchmark never writes flash.
+Everything here is a proposal, except where it cites an owner decision. Section 4 of `docs/design/roadmap.md` asks the questions. OD and PROP numbers refer to `docs/design/architecture.md`, SAFE numbers to `docs/design/device-access.md`, and RT and HW numbers to `docs/rust-coding-standards.md`. The firmware sets 320 MHz at start-up (`docs/design/clock-and-status.md`). `docs/design/flash-gate.md` describes the flash gate and the host tool `vave-unit`, which this design extends. The benchmark never writes flash.
 
 ## 2. Terminology
 

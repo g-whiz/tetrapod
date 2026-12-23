@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=scripts/fixtures/flash-gate/fake.bash
+source "${FAKE_LIBRARY}"
+[[ "$1 $2 $3 $4" == "-l 1-1 -p 2" ]]
+if [[ $# -gt 4 ]]; then
+    record "uhubctl $6"
+    [[ "$(value power moves)" == stuck ]] || printf '%s\n' "$6" >"${FAKE}/power"
+fi
+printf 'Current status for hub 1-1 [0424:9514, USB 2.00, 5 ports, ppps]\n'
+if [[ "$(<"${FAKE}/power")" == off ]]; then
+    printf '  Port 2: 0000 off\n'
+else
+    printf '  Port 2: 0100 power\n'
+fi

@@ -1,0 +1,271 @@
+use core::{fmt::Display, time::Duration};
+use std::{
+    ffi::OsString,
+    fs::File,
+    io::{ErrorKind, Read as _, Write},
+    path::Path,
+};
+
+use vave_recovery::{DOWNLOAD_MESSAGE, TestCommand};
+
+use crate::{
+    Computer, Error,
+    connection::{Connection, Firmware},
+    message::{KeepAlive, Status, test_command, test_command_name},
+    prove::{Proof, prove},
+    records::{DUMP_BYTES, Records},
+};
+
+const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(60);
+const WAIT_LIMIT: Duration = Duration::from_secs(60);
+const WAIT_POLL: Duration = Duration::from_millis(250);
+
+/// What the program prints when it is asked for help.
+pub const USAGE: &str = "\
+usage: vave-unit COMMAND
+
+Talks to the FM-1 that is connected to this computer over USB MIDI.
+
+  status         ask for the clock, the battery count, and the supply flags,
+                 print the answer, and store it with the time in
+                 vave-breaker/status below XDG_STATE_HOME or ~/.local/state
+  keep-alive     send the keep-alive message every 60 s until the unit leaves
+                 or nobody reads the output any more, and print each answer,
+                 with its content if that has changed
+  wait           wait up to 60 s until the unit answers or comes back in
+                 download mode
+  test NAME      send a test command to a test build, once it has answered the
+                 status request. The names are stop-main-loop, hold-main-loop,
+                 stop-audio, stop-masked, panic, fail-starts-stopped, and
+                 fail-starts-without-usb
+  prove NAME     trigger one recovery function of a test build, and end well only
+                 if the unit did what it must do. The names are:
+                 watchdog       wait until the count of starts is 0, stop the
+                                main loop, and wait for the restart. The reset
+                                cause names the watchdog, and the count is 1
+                 failed-starts  make the next three starts fail, and wait for
+                                download mode
+                 usb-recovery   hold the main loop, and send the message that
+                                asks for download mode. The unit leaves before
+                                the main loop goes on
+                 keep-alive     send nothing, and wait for download mode after
+                                300 s
+                 rec            wait until a person has switched the unit off and
+                                on again with REC held, and it is in download mode.
+                                Needs a count of 0, like the first two
+  download-mode  send the message that asks for download mode
+  records FILE   decode the 268 bytes of RAM from 0x01C7F000 in FILE
+
+Prints lines of the form \"name = value\". A time is in seconds since 1970.
+
+Exit status:
+  0   done, and for wait, the unit answered
+  1   a file, the output, or the computer failed
+  2   wrong arguments
+  3   found no unit
+  4   found more than one unit
+  5   the unit did not answer in time
+  6   the answer of the unit is damaged
+  7   the unit disappeared during the command
+  8   the unit runs other firmware than vave-breaker
+  9   another program uses the unit
+  10  the unit is in download mode, for wait and prove
+  11  prove did not see what the unit must do. Except for 13, every other
+      error of prove means that it did not trigger the function
+  12  nobody switched the unit off for prove rec
+  13  the unit started normally during prove rec, so REC was not held
+  14  the boot record could not show whether REC works, so prove
+      usb-recovery or keep-alive before rec
+";
+
+/// How a command that worked ended.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The command did its work.
+    Done,
+    /// The unit is in download mode, although the command waited for an answer.
+    DownloadMode,
+}
+
+impl Outcome {
+    /// Returns the exit status that stands for the outcome.
+    #[must_use]
+    pub const fn exit_code(self) -> u8 {
+        match self {
+            Self::Done => 0,
+            Self::DownloadMode => 10,
+        }
+    }
+}
+
+/// Carries out the command that `arguments` name, without the name of the
+/// program, and prints the result to `output`.
+///
+/// # Examples
+///
+/// ```
+/// use vave_unit::{LinuxComputer, Outcome, run};
+///
+/// let mut output = Vec::new();
+/// let outcome = run(&["--help".into()], &LinuxComputer::new(), &mut output)?;
+/// assert_eq!(outcome, Outcome::Done);
+/// assert!(output.starts_with(b"usage: vave-unit COMMAND"));
+/// # Ok::<(), vave_unit::Error>(())
+/// ```
+///
+/// # Errors
+///
+/// Returns an error when the arguments name no command, and when the command
+/// fails. What was printed before stays valid.
+pub fn run<C: Computer>(
+    arguments: &[OsString],
+    computer: &C,
+    output: &mut dyn Write,
+) -> Result<Outcome, Error> {
+    let (command, rest) = arguments.split_first().ok_or(Error::Usage)?;
+    match (command.to_str().ok_or(Error::Usage)?, rest) {
+        ("-h" | "--help", _) => print(output, USAGE)?,
+        ("status", []) => status(computer, output)?,
+        ("keep-alive", []) => return Err(keep_alive(computer, output)),
+        ("wait", []) => return wait(computer, output),
+        ("test", [name]) => {
+            let command = name.to_str().and_then(test_command).ok_or(Error::Usage)?;
+            test(command, computer, output)?;
+        }
+        ("prove", [name]) => {
+            let proof = name
+                .to_str()
+                .and_then(Proof::from_name)
+                .ok_or(Error::Usage)?;
+            prove(proof, computer, output)?;
+        }
+        ("download-mode", []) => {
+            Connection::open(computer, Firmware::Any)?.send(DOWNLOAD_MESSAGE)?;
+            print(output, "sent = download-mode\n")?;
+        }
+        ("records", [file]) => print(output, Records::new(&read_dump(Path::new(file))?))?,
+        _ => return Err(Error::Usage),
+    }
+    Ok(Outcome::Done)
+}
+
+fn status<C: Computer>(computer: &C, output: &mut dyn Write) -> Result<(), Error> {
+    let answer: Status = Connection::open(computer, Firmware::Own)?.ask()?;
+    let text = format!("time = {}\n{answer}", computer.unix_time());
+    print(output, &text)?;
+    computer
+        .store_status(&text)
+        .map_err(Error::computer("store the status"))
+}
+
+fn test<C: Computer>(
+    command: TestCommand,
+    computer: &C,
+    output: &mut dyn Write,
+) -> Result<(), Error> {
+    let mut connection = Connection::open(computer, Firmware::Own)?;
+    let _: Status = connection.ask()?;
+    connection.send(command.message())?;
+    print(
+        output,
+        format_args!("sent = {}\n", test_command_name(command)),
+    )
+}
+
+/// Sends the message until that is no longer possible, and returns why. The
+/// device is open only during an exchange, so other commands work in between.
+/// The time comes before every further message, because a closed output, such as
+/// that of an ended SSH session, shows only when something is written to it.
+fn keep_alive<C: Computer>(computer: &C, output: &mut dyn Write) -> Error {
+    let mut last = None;
+    loop {
+        let start = computer.elapsed();
+        let time = format!("time = {}\n", computer.unix_time());
+        if last.is_some()
+            && let Err(error) = print(output, &time)
+        {
+            return error;
+        }
+        let answer = Connection::open(computer, Firmware::Own)
+            .and_then(|mut connection| connection.ask::<KeepAlive>());
+        let state = match answer {
+            Ok(answer) => format!("answer = received\n{answer}"),
+            Err(Error::NoAnswer) if last.is_some() => "answer = none\n".to_owned(),
+            Err(Error::DamagedAnswer) if last.is_some() => "answer = damaged\n".to_owned(),
+            Err(Error::Busy) if last.is_some() => "answer = busy\n".to_owned(),
+            Err(error) => return error,
+        };
+        let printed = match &last {
+            None => print(output, format_args!("{time}{state}\n")),
+            Some(last) if *last == state => print(output, "answer = unchanged\n\n"),
+            Some(_) => print(output, format_args!("{state}\n")),
+        };
+        if let Err(error) = printed {
+            return error;
+        }
+        last = Some(state);
+        let used = computer.elapsed().saturating_sub(start);
+        computer.sleep(KEEP_ALIVE_INTERVAL.saturating_sub(used));
+    }
+}
+
+/// Waits for the unit after a restart. One that is in download mode from the
+/// start counts only at the end, because the restart may not have begun yet.
+fn wait<C: Computer>(computer: &C, output: &mut dyn Write) -> Result<Outcome, Error> {
+    let list = || {
+        computer
+            .download_devices()
+            .map_err(Error::computer("list the USB devices"))
+    };
+    let start = computer.elapsed();
+    let mut waiting_to_leave = list()?;
+    loop {
+        let present = list()?;
+        waiting_to_leave.retain(|device| present.contains(device));
+        let expired = computer.elapsed().saturating_sub(start) >= WAIT_LIMIT;
+        if present.len() > waiting_to_leave.len() || (expired && !present.is_empty()) {
+            print(output, "state = download-mode\n")?;
+            return Ok(Outcome::DownloadMode);
+        }
+        let answer = Connection::open(computer, Firmware::Own)
+            .and_then(|mut connection| connection.ask::<Status>());
+        match answer {
+            Ok(answer) => {
+                let time = computer.unix_time();
+                print(
+                    output,
+                    format_args!("state = running\ntime = {time}\n{answer}"),
+                )?;
+                return Ok(Outcome::Done);
+            }
+            Err(error @ Error::SeveralUnits(_)) => return Err(error),
+            Err(error) if expired => return Err(error),
+            Err(_) => computer.sleep(WAIT_POLL),
+        }
+    }
+}
+
+fn read_dump(path: &Path) -> Result<[u8; DUMP_BYTES], Error> {
+    let mut dump = [0; DUMP_BYTES];
+    let mut file = File::open(path).map_err(Error::computer("read the dump"))?;
+    match file.read_exact(&mut dump) {
+        Err(error) if error.kind() == ErrorKind::UnexpectedEof => {
+            return Err(Error::WrongDumpLength);
+        }
+        result => result.map_err(Error::computer("read the dump"))?,
+    }
+    match file.read(&mut [0]) {
+        Ok(0) => Ok(dump),
+        Ok(_) => Err(Error::WrongDumpLength),
+        Err(error) => Err(Error::computer("read the dump")(error)),
+    }
+}
+
+/// Prints at once, because a script may read the output of a command that goes
+/// on.
+pub(crate) fn print(output: &mut dyn Write, text: impl Display) -> Result<(), Error> {
+    write!(output, "{text}")
+        .and_then(|()| output.flush())
+        .map_err(Error::computer("write the output"))
+}

@@ -23,8 +23,11 @@ crates/vave-firmware/src/vector.rs
 crates/vave-firmware/src/stop.rs
 crates/vave-firmware/src/test_commands.rs
 crates/vave-recovery/src/lib.rs
+crates/vave-recovery/src/clock_record.rs
 crates/vave-recovery/src/connection.rs
+crates/vave-recovery/src/failing_starts.rs
 crates/vave-recovery/src/interface.rs
+crates/vave-recovery/src/message.rs
 crates/vave-recovery/src/packet_queue.rs
 crates/vave-recovery/src/parameters.rs
 crates/vave-recovery/src/progress.rs

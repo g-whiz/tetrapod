@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Each request of flash-gate for the time finds a clock that has gone on, so that
+# a case need not wait for a limit.
+step="$(cat -- "${FAKE}/set/clock-step" 2>/dev/null || true)"
+if [[ -n "${step}" && "$*" == +%s && "$(tr '\0' ' ' <"/proc/${PPID}/cmdline")" == *scripts/flash-gate* ]]; then
+    offset="$(cat -- "${FAKE}/clock" 2>/dev/null || printf 0)"
+    printf '%s\n' "$((offset + step))" >"${FAKE}/clock"
+    exec /bin/date --date="${offset} seconds" +%s
+fi
+exec /bin/date "$@"

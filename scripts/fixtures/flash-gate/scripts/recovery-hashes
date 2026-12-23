@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=scripts/fixtures/flash-gate/fake.bash
+source "${FAKE_LIBRARY}"
+if [[ "$(value recovery-hashes good)" == "no hashes" ]]; then
+    printf 'nothing\n'
+    exit 0
+fi
+[[ "$(value recovery-hashes good)" == good ]] || exit 1
+printf 'core hash        %s\ndependency hash  %s\n' "$(value core-hash "$(printf 'core\n' | sha256sum | cut -d ' ' -f 1)")" "$(value dependency-hash "$(printf 'dependencies\n' | sha256sum | cut -d ' ' -f 1)")"

@@ -7,6 +7,7 @@ members = [
     "crates/vave-mod",
     "crates/vave-recovery",
     "crates/vave-recovery-core",
+    "crates/vave-unit",
 ]
 
 [workspace.package]

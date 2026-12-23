@@ -1,0 +1,38 @@
+#!/usr/bin/env -S python3 -I
+"""usage: untested-refusals SCRIPT ... <SITES
+
+Prints each line of a SCRIPT that calls refuse, fail, or wrong_plan and that is
+not in SITES, the lines NAME:NUMBER that the cases reached, and exits 1 if there
+is one. A line in SITES without such a call also counts as an error, because then
+the log does not tell which call it was.
+"""
+
+import re
+import sys
+from pathlib import Path
+
+CALL = re.compile(r'\b(refuse|fail|wrong_plan) "')
+
+
+def main():
+    reached = set(sys.stdin.read().split())
+    calls = {}
+    for path in map(Path, sys.argv[1:]):
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if CALL.search(line):
+                calls[f"{path.name}:{number}"] = line.strip()
+    for site, line in calls.items():
+        if site not in reached:
+            print(f"{site}: no case leads to: {line}")
+    unknown = sorted(reached - calls.keys())
+    for site in unknown:
+        print(f"{site}: a case refused here, and there is no such call")
+    missing = len(calls.keys() - reached)
+    if missing or unknown or not calls:
+        print(f"{missing} of {len(calls)} refusals have no case")
+        return 1
+    print(f"every one of the {len(calls)} refusals has a case")
+    return 0
+
+
+sys.exit(main())

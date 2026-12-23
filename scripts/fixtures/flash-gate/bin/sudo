@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=scripts/fixtures/flash-gate/fake.bash
+source "${FAKE_LIBRARY}"
+[[ "$1" == -n ]]
+[[ "$(value sudo good)" == good ]] || {
+    printf 'sudo: a password is required\n' >&2
+    exit 1
+}
+shift
+exec "$@"

@@ -1,7 +1,14 @@
 //! Integration tests of `vave-recovery` through its public interface.
 
 #[cfg(test)]
+mod clock_record;
+#[cfg(test)]
 mod connection;
+#[cfg(test)]
+mod failing_starts;
+#[cfg(test)]
+mod message;
+#[cfg(test)]
 mod packet_queue;
 #[cfg(test)]
 mod progress;

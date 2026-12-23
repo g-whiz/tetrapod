@@ -1,0 +1,16 @@
+[package]
+name = "vave-unit"
+description = "Talks to an FM-1 that runs vave-breaker and decodes the records that it leaves in RAM."
+publish = false
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+vave-recovery.workspace = true
+
+[lints]
+workspace = true

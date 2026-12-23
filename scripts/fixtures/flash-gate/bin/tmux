@@ -1,0 +1,105 @@
+#!/usr/bin/env -S python3 -I
+"""Runs one command per session on a pseudo-terminal, as far as flash-unit needs it."""
+
+import os
+import pty
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+STATE = Path(os.environ["FAKE"]) / "tmux"
+
+
+def setting(name):
+    path = Path(os.environ["FAKE"]) / "set" / name
+    return path.read_text().strip() if path.exists() else ""
+
+
+def alive(name):
+    try:
+        os.kill(int((STATE / name / "pid").read_text()), 0)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def serve(name, command):
+    os.setsid()
+    null = os.open(os.devnull, os.O_RDWR)
+    for descriptor in range(3):
+        os.dup2(null, descriptor)
+    directory = STATE / name
+    child, terminal = pty.fork()
+    if child == 0:
+        if setting("tmux-variable") != "missing":
+            os.environ.update(TMUX="/tmp/fake,1,0", TMUX_PANE=f"%{name}")
+        if len(command) == 1:
+            command = ["sh", "-c", command[0]]
+        os.execvp(command[0], command)
+    copy = None
+    while True:
+        try:
+            output = os.read(terminal, 4096)
+        except OSError:
+            break
+        if not output:
+            break
+        pipe = directory / "pipe"
+        if copy is None and pipe.exists():
+            copy = subprocess.Popen(["sh", "-c", pipe.read_text()], stdin=subprocess.PIPE)
+        stopped = setting("pipe-pane") == "stops at the write" and (
+            Path(os.environ["FAKE_DIRECTORY"]) / "write-marker"
+        ).exists()
+        if copy is not None and setting("pipe-pane") == "is late":
+            time.sleep(0.5)
+        if copy is not None and not stopped:
+            copy.stdin.write(output)
+            copy.stdin.flush()
+    if copy is not None:
+        copy.stdin.close()
+        copy.wait()
+    os.waitpid(child, 0)
+    (directory / "pid").unlink()
+    os._exit(0)
+
+
+def main(arguments):
+    with (STATE.parent / "commands").open("a") as log:
+        log.write(f"tmux {' '.join(arguments)}\n")
+    action = arguments[0]
+    if action == "new-session":
+        assert arguments[1:3] == ["-d", "-s"]
+        name, command = arguments[3], arguments[4:]
+        if alive(name) or (name == "vave-keep-alive" and setting("keep-alive") == "fails"):
+            return 1
+        (STATE / name).mkdir(parents=True, exist_ok=True)
+        # The parent leaves only once the session can be found.
+        reader, writer = os.pipe()
+        if os.fork() == 0:
+            os.close(reader)
+            (STATE / name / "pid").write_text(str(os.getpid()))
+            os.close(writer)
+            serve(name, command)
+        os.close(writer)
+        os.read(reader, 1)
+        return 0
+    name = arguments[2].lstrip("=%")
+    if action == "has-session":
+        return 0 if alive(name) else 1
+    if action == "kill-session":
+        if not alive(name):
+            return 1
+        os.kill(int((STATE / name / "pid").read_text()), signal.SIGKILL)
+        return 0
+    if action == "pipe-pane":
+        if setting("pipe-pane") == "fails":
+            return 1
+        if len(arguments) > 3 and setting("pipe-pane") != "copies nothing":
+            (STATE / name / "pipe").write_text(arguments[3])
+        return 0
+    return 1
+
+
+sys.exit(main(sys.argv[1:]))

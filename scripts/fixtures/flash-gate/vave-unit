@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=scripts/fixtures/flash-gate/fake.bash
+source "${FAKE_LIBRARY}"
+record "vave-unit $*"
+unit="$(<"${FAKE}/unit")"
+case "$1" in
+    status)
+        failure="$(value status-exit 0)"
+        [[ "${failure}" -eq 0 ]] || exit "${failure}"
+        [[ "${unit}" == running ]] || exit 3
+        status="$(printf 'time = %s\nclock_mhz = 320.0\nbattery = %s' "$(($(date +%s) - $(value status-age 0)))" "$(value battery 700)")"
+        printf '%s\n' "${status}"
+        ;;
+    download-mode)
+        [[ "$(value download-mode good)" == good ]] || exit 3
+        printf 'download\n' >"${FAKE}/unit"
+        ;;
+    wait)
+        for ((tries = 0; tries < 100; tries++)); do
+            [[ ! -e "${FAKE}/restarted" ]] || break
+            /bin/sleep 0.05
+        done
+        case "$(<"${FAKE}/unit")" in
+            running) printf 'state = running\n' ;;
+            download) exit 10 ;;
+            stock) exit 8 ;;
+            *) exit 3 ;;
+        esac
+        ;;
+    records)
+        if [[ "$(value boot-reason 2)" == lost ]]; then
+            printf 'boot_record = unknown\n'
+        else
+            printf 'boot_record = valid\nboot_count = %s\nboot_reason = %s\n' "$(value boot-count 0)" "$(value boot-reason 2)"
+        fi
+        ;;
+    prove)
+        [[ "${unit}" == running ]] || exit 3
+        [[ "$2" == watchdog ]] || value after-prove download >"${FAKE}/unit"
+        [[ "$2" != watchdog ]] || value after-watchdog running >"${FAKE}/unit"
+        printf 'moment = before\nboot_reason = %s\n' "$(value reason-before 1)"
+        [[ "$(value prove-kills no)" == no ]] || kill -KILL "$(ps -o ppid= -p "${PPID}" | tr -d ' ')"
+        status="$(value prove-exit 0)"
+        [[ "${status}" -ne 11 ]] || printf 'vave-unit: the unit gave no proof, it did not leave\n' >&2
+        exit "${status}"
+        ;;
+    keep-alive)
+        [[ "$(value keep-alive good)" != "gets no answer" ]] || {
+            printf 'vave-unit: the unit did not answer in time\n' >&2
+            exit 5
+        }
+        printf 'time = 1\nanswer = received\n'
+        # It ends with the case.
+        while [[ -e "${FAKE}/commands" && "${SECONDS}" -lt 30 ]]; do
+            /bin/sleep 0.1
+        done
+        ;;
+    test) ;;
+    *) exit 2 ;;
+esac

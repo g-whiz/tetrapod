@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-22 |
+| Date | 2026-12-23 |
 | Applies to | Every agent and person that connects to, reads, or flashes the unit |
 
 ## Abstract
@@ -99,24 +99,29 @@ A bootstrap session is therefore needed in these cases:
 
 The owner approves the session and is present at the unit. The build is a test build. The recipe of Section 8 flashes the build in bootstrap mode, which must be asked for explicitly and which the owner confirms at the keyboard. The first part of the attestation must exist. Bootstrap mode leaves out only the comparison of the two hashes with the attestation and the check for the trigger dates. Every other check of Section 8.1 must pass.
 
-The session starts with one deliberate watchdog reset, before any other test. Within 30 s of the first start, before the failed-boot counter is cleared, the owner sends the command that stops the main loop.
+The session starts with one deliberate watchdog reset, before any other test. The owner, or an agent while the owner is present, runs `just unit-prove watchdog`, which sends the command that stops the main loop.
 
-The next keep-alive answer names the watchdog as the cause and shows the count of the boot record. A count of 2 shows that the RAM kept the record over the reset, and only then can the counter work. If the unit enters download mode instead, the record was lost, and the session ends there.
+The next keep-alive answer names the watchdog as the cause and shows the count of the boot record. The program waits for a count of 0 before the reset, so a count of 1 after it shows that the RAM kept the record, and only then can the counter work. If the unit enters download mode instead, the record was lost, the watchdog counts as failed, and the session ends there.
 
-In the session each of these is triggered on the unit and ends in the stated result:
+In the session each of these is triggered on the unit and ends in the stated result. Section 7.2 of `docs/design/flash-gate.md` lists the steps of the session and describes the program that triggers each function and checks its result:
 
 | Function | Trigger | Result |
 | --- | --- | --- |
 | Watchdog | A test command that stops the main loop | The unit restarts, and the next start reports the watchdog as the cause |
 | Failed-boot counter | A test command that makes the next three starts fail | The unit enters download mode by itself |
 | USB recovery command | The `7D` message, sent while a test command holds the main loop for less than the watchdog period | The unit enters download mode |
+| Keep-alive timer | No keep-alive message for `keep_alive_s` (Section 9.1) | The unit enters download mode by itself, within the tolerance of Section 7.2 of `docs/design/flash-gate.md` |
 | REC button | REC held while the unit is switched on | The unit enters download mode |
 
 M-Bootloader reads REC before the recovery core does. The last trigger therefore proves that REC still reaches download mode with a build of this project installed, and it does not test the core's own check (open question 9 in Section 11).
 
-The keep-alive timer of Section 9.1 SHOULD be triggered in the same session, by stopping the host's keep-alive messages.
+Unattended flashing starts only after all five have succeeded and the owner has recorded both hashes and the dates in the attestation.
 
-Unattended flashing starts only after all four have succeeded and the owner has recorded both hashes and the dates in the attestation. If a function fails, nothing is recorded. If the unit is unreachable, the owner switches it off and on with REC held. The corrected version needs a new bootstrap session.
+If a function fails, the session ends. The failure is stored for the two hashes of that build, the attestation does not get them, and the corrected build needs a new bootstrap session. An unclear result counts as a failure.
+
+If a check could not be made because nothing had triggered the function yet, nothing is stored, and the step can be repeated. The exception is a count of starts that does not return to 0 before the trigger. That is a fault of the recovery core, so the function counts as failed. The step can also be repeated, at most twice in a session, if the unit starts normally because REC was not held. Section 7.2 of `docs/design/flash-gate.md` lists these cases.
+
+If the unit is unreachable, the owner leaves everything connected, switches the unit off, holds REC, and switches it on, once. If it still does not appear on USB, the owner stops and tries nothing else.
 
 ### 5.3. Failed or Interrupted Write
 
@@ -150,10 +155,10 @@ uhubctl -l 1-1 -p 2 -a off
 uhubctl -l 1-1 -p 2
 ```
 
-The unit then runs on its battery and does not charge, so the battery must last for the whole session. A restart of the computer loses the setting, so the agent repeats both commands after each one. The recipe of Section 8 is to switch the 5 V off itself and to leave it off after a write (Section 8 of `docs/design/flash-gate.md`). After the session, if the owner agrees, the agent switches the 5 V on again to charge the unit:
+The unit then runs on its battery and does not charge, so the battery must last for the whole session. A restart of the computer loses the setting, so the agent repeats both commands after each one. The recipe of Section 8 switches the 5 V off itself and leaves it off after a write (Section 8 of `docs/design/flash-gate.md`). After the session, if the owner agrees, the agent switches the 5 V on again to charge the unit. This recipe refuses while a write is incomplete:
 
 ```sh
-uhubctl -l 1-1 -p 2 -a on
+just unit-power on
 ```
 
 Repeating a failed or interrupted write (Section 5.3) is also a write. After an undervoltage event during a write, or if condition 2 is not met for another reason, the agent does not repeat the write. It leaves the unit switched on and connected, and tells the owner.
@@ -371,7 +376,7 @@ The procedure needs no dongle. If the owner uses one for a damaged boot area, it
 
 ### 8.1. Checks
 
-A `just` recipe is to perform these checks and refuse to flash when one fails. The recipe does not exist yet, so none of the checks can run today. A check that cannot run counts as failed.
+The recipes `just flash IMAGE` and `just flash-bootstrap` perform these checks and refuse to flash when one fails (`docs/design/flash-gate.md`). A check that cannot run counts as failed. Three checks are weaker than the table for now, and Section 5 of `docs/design/flash-gate.md` names them.
 
 The recipe has two modes. The normal mode makes every check. The bootstrap mode serves only a bootstrap session, and Section 5.2 names the checks that it leaves out. In normal mode the recipe refuses a build whose core hash or dependency hash is not in the attestation.
 
@@ -400,7 +405,7 @@ The origin "Owner" marks a condition of Section 5.1. The others are proposals.
 
 The emulator refuses an app-only package, because it has no boot area (Section 4 of `docs/research/rust-toolchain.md`). Where a check runs the package, the gate MUST therefore run a full image that contains the application of the exact package under test, or the application unpacked from that package (proposal). An application from a separate build does not count, because the package would then be untested.
 
-The raw image that the build leaves behind does not count either. Gaps between sections hold `0x00` in that image, and `0xFF` in a package from the packager of fm1-rust. The gate therefore also runs the emulator tests of `docs/design/recovery-core.md` on the image unpacked from the package. SAFE-17 still applies to the package itself: the recipe compares its SHA-256, and an agent flashes only that package.
+The raw image that the build leaves behind does not count either. Gaps between load segments hold `0x00` in that image, and `0xFF` in a package from the packager of fm1-rust. The gate therefore also runs the emulator tests of `docs/design/recovery-core.md` on the image unpacked from the package. SAFE-17 still applies to the package itself: the recipe compares its SHA-256, and an agent flashes only that package.
 
 One quiet recording does not prove that other notes and settings are quiet. The gate relies on the silent output for that, and not on the measured level.
 
@@ -413,7 +418,7 @@ The owner writes the first part after the first session:
 - The SHA-256 of each backup, and the identifier of the flash chip.
 - The version of M-Bootloader on the unit, and the date on which REC at power-on reached download mode.
 
-The owner writes the second part after a successful bootstrap session:
+The owner confirms the second part after a successful bootstrap session, whose stored results supply the hashes and the dates:
 
 - The core hash and the dependency hash.
 - The date on which each function of Section 5.2 was triggered.
@@ -421,18 +426,21 @@ The owner writes the second part after a successful bootstrap session:
 
 Without the first part, the recipe refuses to flash in either mode. Without a second part that matches the build, it flashes only in bootstrap mode. After each later bootstrap session that succeeds, the owner replaces the second part.
 
-Neither the file nor its values enter the repository.
+A recovery function that failed blocks every build with the same two hashes until the owner clears the stored failure with `just flash-forget-failure` (Section 7.2 of `docs/design/flash-gate.md`). An agent MUST NOT run this recipe, answer its questions, or delete or change the stored failures and proofs in another way, because they decide whether an attestation may be written.
+
+Neither the attestation nor its values enter the repository.
 
 ### 8.3. Flashing
 
-After the gate passes, the recipe is to run these two commands. The package name is an example, and no package exists yet:
+After the gate passes, the recipe runs these three commands. The paths are examples:
 
 ```sh
-m-flasher firmware /tmp/build/vave-breaker.fwsc --yes
+m-flasher firmware /tmp/build/vave-breaker.fwsc --backup-dir /tmp/backups
+m-flasher firmware /tmp/build/vave-breaker.fwsc --backup-dir /tmp/backups --yes
 m-flasher restart
 ```
 
-Without `--yes`, the first command shows its plan and waits for a typed `yes`. The recipe may add the option because the gate has already checked every address. The second command runs only after the first has verified the write. On the Raspberry Pi 2, the recipe has to meet Section 5.4. M-Flasher saves another backup before the first write of a session. That backup is unit data too.
+Without `--yes`, the first command shows its plan and asks for a typed `yes`. It gets no input, so it writes nothing, and the recipe checks the plan (Section 8.2 of `docs/design/flash-gate.md`). The recipe may add the option to the second command because the gate has already checked every address. The third command runs only after the second has verified the write. On the Raspberry Pi 2, the recipe has to meet Section 5.4. M-Flasher saves another backup to the directory of `--backup-dir` before the first write of a session. That backup is unit data too.
 
 ## 9. Recovery Functions of the Firmware
 
@@ -468,7 +476,7 @@ Some code that the core depends on stays outside it, such as the USB driver. The
 - The pins of the toolchain, and the scripts that install it and pass the compiler flags.
 - The dependency list itself and the scripts that compute the hash, so that nobody can shorten it unnoticed.
 
-The Cargo manifests and `Cargo.lock` also decide what the compiler produces, but they change with every new crate and every lint. The dependency hash therefore covers a selection of them: the build profile, the edition, the features, and the pinned source of each crate that the USB driver or the glue uses. The selection leaves out only lints, the list of members, and entries for other crates.
+The Cargo manifests and `Cargo.lock` also decide what the compiler produces, but they change with every new crate and every lint. The dependency hash therefore covers a selection of them: the build profiles, the edition, the features, and the pinned source of each crate that the USB driver or the glue uses. The selection leaves out only lints, the list of members, entries for other crates, and the profiles `dev` and `test`, which no flashed image uses. If the profile of the firmware inherited from one of these two, the selection would keep it.
 
 The dependency hash is the SHA-256 over the hash of each listed file and this selection. `just recovery-inputs` prints what it covers. The script that computes the hash fails if a listed file of `vave-firmware` uses a module that is not on the list. `main.rs` is left out of this check, because it uses every module, and so is the emulator log, because no flashed image holds it. When the hash changes, the build needs a new bootstrap session. The build ignores Cargo settings from outside the repository (Section 3.3 of `docs/design/device-toolchain.md`), because the hash would not show them.
 
@@ -518,9 +526,9 @@ Turning down MASTER is no protection. The chip only reads its position, so it do
 | --- | --- | --- |
 | Emulator | Screen images, audio files, MIDI replies, faults | Available upstream |
 | USB MIDI log | Text log, load figures, missed blocks, battery count | fm1-rust supports logging over it |
-| USB MIDI control | Key, button, and encoder events for scripted tests, and the keep-alive | The firmware answers the keep-alive. The host side and the events are to be written |
-| Clock record in RAM | Why the clock switch refused to start the build, or the measured ticks of a normal start (Section 3.6 of `docs/design/clock-and-status.md`) | The firmware writes it. The program and the tool that read it are to be written |
-| Status message over USB | The measured clock, the battery count, the raw supply flags, and the uptime (OD-35, Section 4 of `docs/design/clock-and-status.md`) | The firmware answers the request. The host side is to be written |
+| USB MIDI control | Key, button, and encoder events for scripted tests, and the keep-alive | The firmware answers the keep-alive, and `vave-unit keep-alive` sends it. The events are to be written |
+| Clock record in RAM | Why the clock switch refused to start the build, or the measured ticks of a normal start (Section 3.6 of `docs/design/clock-and-status.md`) | The firmware writes it, the RAM reader sends it in download mode, and `vave-unit records` decodes it |
+| Status message over USB | The measured clock, the battery count, the raw supply flags, and the uptime (OD-35, Section 4 of `docs/design/clock-and-status.md`) | The firmware answers the request, and `vave-unit status` sends it |
 | USB audio | A recording of the exact digital output before the silent last stage | fm1-rust supports stereo |
 | Crash record | The cause of the last reset, kept in RAM and read at the next start | To be written |
 

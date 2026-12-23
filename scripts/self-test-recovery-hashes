@@ -78,6 +78,10 @@ expect changed crates/vave-firmware/src/clock.rs '2i\// another clock'
 expect changed crates/vave-firmware/src/service.rs '2i\// another service'
 expect changed Cargo.toml 's/^opt-level = "s"/opt-level = "z"/'
 expect changed Cargo.toml '/^\[profile.firmware]/i\[profile.release]\ndebug-assertions = true\n'
+expect changed Cargo.toml '/^\[profile.firmware]/a\debug = true'
+expect changed Cargo.toml '/^\[profile.firmware]/i\[profile.firmware.package.vave-recovery]\nopt-level = 3\n'
+expect same Cargo.toml '/^\[profile.test.package.vave-dsp]/,/^$/s/^opt-level = .*/opt-level = 2/'
+expect same Cargo.toml '/^\[profile.firmware]/i\[profile.dev]\noverflow-checks = false\n'
 expect changed Cargo.toml 's/"usb-midi-copy",/"usb-midi-copy", "flash-storage",/'
 expect changed Cargo.toml 's/^edition = .*/edition = "2021"/'
 expect changed crates/vave-firmware/Cargo.toml 's/^recovery-test = \[\]/recovery-test = ["fm1\/flash-storage"]/'
@@ -97,6 +101,15 @@ status=0
 selected="$(selection "${work}/lock" <<<"${tree/audio/audio,display}")"
 if [[ "${selected}" == "${reference}" ]]; then
     printf 'self-test-recovery-hashes: another feature of the board support crate left the inputs the same\n' >&2
+    status=1
+fi
+copy "${work}/inherits"
+sed --in-place 's/^inherits = "release"/inherits = "dev"/;/^\[profile.firmware]/i\[profile.dev]\noverflow-checks = false\n' \
+    "${work}/inherits/Cargo.toml"
+selected="$(selection "${work}/inherits" <<<"${tree}")"
+sed --in-place 's/^overflow-checks = false/overflow-checks = true/' "${work}/inherits/Cargo.toml"
+if [[ "${selected}" == "$(selection "${work}/inherits" <<<"${tree}")" ]]; then
+    printf 'self-test-recovery-hashes: a change of a profile that the firmware inherits from left the inputs the same\n' >&2
     status=1
 fi
 sed --in-place '/^name = "crc"/,/^$/s/^checksum = "./checksum = "x/' "${work}/lock/Cargo.lock"
@@ -136,7 +149,7 @@ printf 'use crate::another::Thing;\n' >>"${work}/nested/crates/vave-firmware/src
 rejected "does not name crates/vave-firmware/src/another/mod.rs, which crates/vave-firmware/src/status.rs uses" \
     "${work}/nested/scripts/recovery-hashes" --inputs
 
-count="$((${#cases[@]} + 6))"
+count="$((${#cases[@]} + 7))"
 for case in "${cases[@]}"; do
     wait "${case}" || status=1
 done

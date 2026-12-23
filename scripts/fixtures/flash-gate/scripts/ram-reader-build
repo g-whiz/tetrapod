@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=scripts/fixtures/flash-gate/fake.bash
+source "${FAKE_LIBRARY}"
+[[ "$(value ram-reader-build good)" == good ]]
+mkdir -p "$(dirname "$0")/../target/device"
+printf 'reader\n' >"$(dirname "$0")/../target/device/ram-reader.bin"

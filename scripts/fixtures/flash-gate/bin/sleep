@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=scripts/fixtures/flash-gate/fake.bash
+source "${FAKE_LIBRARY}"
+if [[ "$1" == 15 && "$(value power moves)" == "comes back" ]]; then
+    printf 'on\n' >"${FAKE}/power"
+fi
+record "sleep $1"
+[[ "$1" != 2 || "$(value ssh-drops 0)" -eq 0 ]] || exit 0
+if [[ "$1" == 15 ]]; then
+    kernel_log "[  110.000000] hwmon hwmon1: Undervoltage detected!"
+    kernel_log "[  112.000000] hwmon hwmon1: Voltage normalised"
+fi
+if [[ "$1" == 3 && "$(value undervoltage never)" == late ]]; then
+    kernel_log "[  250.000000] hwmon hwmon1: Undervoltage detected!"
+fi
+exec /bin/sleep 0.02

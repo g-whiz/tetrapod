@@ -7,7 +7,8 @@
 //! and carries out what comes back. [`Supervisor`] makes the decisions while the
 //! firmware runs, [`StartDecision`] the one at a start, and [`RecHold`] reads the
 //! key. The module [`interface`] holds what the recovery core and the firmware
-//! that embeds it must agree on.
+//! that embeds it must agree on. The messages, [`ClockRecord`], and
+//! [`FailingStarts`] are what the firmware and a host must agree on.
 //!
 //! ```
 //! use vave_recovery::{Parameters, Reason, Record, Supervisor};
@@ -27,8 +28,11 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod clock_record;
 mod connection;
+mod failing_starts;
 pub mod interface;
+mod message;
 mod packet_queue;
 mod parameters;
 mod progress;
@@ -37,7 +41,13 @@ mod record;
 mod supervisor;
 mod sysex;
 
+pub use clock_record::{ClockRecord, ClockResult};
 pub use connection::Connection;
+pub use failing_starts::{FailingStarts, StartFailure};
+pub use message::{
+    DOWNLOAD_MESSAGE, KEEP_ALIVE_ANSWER, KEEP_ALIVE_MESSAGE, STATUS_ANSWER, STATUS_BYTES,
+    STATUS_MESSAGE, STATUS_VERSION, TestCommand,
+};
 pub use packet_queue::PacketQueue;
 pub use parameters::Parameters;
 pub use progress::{Path, Progress, Reports};

@@ -9,7 +9,7 @@ default:
 
 # Run every check: prose, shell, the self-tests of the checkers, spelling, TOML formatting, workflows, references to project documents, the Rust checks that no target affects, and the Rust checks on the host
 [group('checks')]
-check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-rust check-host
+check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test flash-gate-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-rust check-host
 
 # Check the prose of Markdown files and of Rust documentation comments in the given files, or in every Markdown and Rust file when none are given
 [group('checks')]
@@ -288,7 +288,7 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-recovery check-device-recovery-block check-device-clock-code check-device-flash-code check-device-self-test device-size
+check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-recovery check-device-recovery-block check-device-clock-code check-device-flash-code check-device-package check-device-ram-reader check-device-ram-reader-self-test check-device-self-test device-size
 
 # Check that the firmware plays a sine of 1,000 Hz at -40 dBFS on both channels, that its emulator build also logs, and that its default build holds no address of the log register
 [group('device')]
@@ -327,6 +327,32 @@ check-device-clock-code: (device-build "vave-firmware") (device-build "vave-firm
 check-device-flash-code: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator")
     @scripts/check-flash-code target/device/vave-firmware.elf target/device/vave-firmware-test.elf target/device/vave-firmware-emulator.elf
 
+# Assemble the program that reads RAM in download mode into target/device/ram-reader.bin
+[group('device')]
+ram-reader-build:
+    @scripts/ram-reader-build
+
+# Check that the program that reads RAM in download mode is small, stores only where it may, and holds no peripheral address, and that it answers only reads of 0x01C7F000..0x01C7F800 when it is called as the ROM calls it
+[group('device')]
+check-device-ram-reader: ram-reader-build
+    @scripts/check-ram-reader target/device/ram-reader.bin
+    @scripts/emulator-runner run -- ram-reader target/device/ram-reader.bin
+
+# Check that the checks of the program that reads RAM reject changed programs
+[group('device')]
+check-device-ram-reader-self-test:
+    @scripts/self-test-ram-reader
+
+# Pack vave-firmware or vave-firmware-test for M-Flasher into target/device/package and check the package, without flashing anything
+[group('device')]
+device-package IMAGE: (device-build IMAGE)
+    @scripts/device-package "$1" target/device/package
+
+# Check that the packages of the release build and the test build hold their application and nothing else, and run the checks in the emulator on what they hold
+[group('device')]
+check-device-package: (device-build "vave-firmware") (device-build "vave-firmware-test")
+    @scripts/check-device-package
+
 # Print what the dependency hash of the recovery core covers, so that two versions can be compared
 [group('device')]
 recovery-inputs:
@@ -337,6 +363,24 @@ recovery-inputs:
 check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check")
     @scripts/self-test-device-checks
     @scripts/self-test-recovery-hashes
+
+# The Rust release that builds vave-unit for the Raspberry Pi 2. Rustup checks each download against the published SHA-256.
+unit_toolchain := "1.100.1"
+
+# Build vave-unit, the program that talks to the unit, as a static binary for the Raspberry Pi 2 into target/armv7-unknown-linux-musleabihf/release/vave-unit. Installs the pinned Rust release for it when that is missing
+[group('device')]
+unit-build:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target=armv7-unknown-linux-musleabihf
+    # Variables such as CARGO_TARGET_DIR would put the program elsewhere, and the old one would stay here.
+    mapfile -t variables < <(compgen -e | grep -E '^(CARGO|RUST)' | grep -vxE 'CARGO_HOME|RUSTUP_HOME|CARGO_BUILD_JOBS' || true)
+    unset "${variables[@]}"
+    if ! rustup target list --installed --toolchain "{{ unit_toolchain }}" 2>/dev/null | grep -qx "${target}"; then
+        rustup toolchain install "{{ unit_toolchain }}" --profile minimal --no-self-update --target "${target}"
+    fi
+    export CARGO_BUILD_WARNINGS=deny CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=rust-lld
+    cargo "+{{ unit_toolchain }}" build --locked --release --package vave-unit --target "${target}" --target-dir target
 
 # Report the size of each device image
 [group('device')]
@@ -355,3 +399,58 @@ check-emulator-runner:
 [group('device')]
 test-emulator-runner:
     CARGO_BUILD_WARNINGS=deny scripts/emulator-runner nextest run --no-tests=fail
+
+# Build, package, and check vave-firmware or vave-firmware-test as before a flash write, without the attestation and without contact to the recovery computer
+[group('unit')]
+flash-check IMAGE:
+    @scripts/flash-gate check "$1"
+
+# Check vave-firmware or vave-firmware-test and write it to the unit, through the recovery computer. A test build needs a complete attestation, and an audible build also needs the owner at a terminal
+[group('unit')]
+flash IMAGE:
+    @scripts/flash-gate flash "$1"
+
+# Check the test build and write it to the unit in a bootstrap session, which needs the owner at a terminal and proves the recovery core that the attestation does not name yet
+[group('unit')]
+flash-bootstrap:
+    @scripts/flash-gate bootstrap
+
+# Write the package of a failed or interrupted write once more, after reading why it failed. Needs the same permission or answers as the first write
+[group('unit')]
+flash-repeat:
+    @scripts/flash-gate repeat
+
+# Write the attestation, which only the owner may do, at a terminal. The recovery core and the dates that it names come from the results of unit-prove
+[group('unit')]
+flash-attest:
+    @scripts/flash-attest
+
+# Clear a stored failure of a recovery function, which only the owner may do, at a terminal. It also deletes every proof of that build, so the bootstrap session starts again
+[group('unit')]
+flash-forget-failure:
+    @scripts/flash-forget-failure
+
+# Switch the 5 V of the USB ports on, to charge the unit, or off. The recipe refuses to switch it on during a write or while one is incomplete
+[group('unit')]
+unit-power STATE:
+    @scripts/flash-gate power "$1"
+
+# Run a command of vave-unit on the recovery computer, which the unit is connected to: status, keep-alive, wait, test NAME, download-mode, or records FILE
+[group('unit')]
+unit +COMMAND:
+    @scripts/flash-gate unit "$@"
+
+# Restart the unit from download mode, print its records first, and wait until it answers. The recipe refuses while a write is incomplete
+[group('unit')]
+unit-restart: unit-build ram-reader-build
+    @scripts/flash-gate restart
+
+# Trigger one recovery function of the build of a bootstrap session, with the programs that flash-bootstrap has copied to the recovery computer, check what the unit did, store the result for flash-attest, and restart the unit. NAME is watchdog, which comes first, failed-starts, usb-recovery, keep-alive, which takes 300 s, or rec, which needs a person at the unit. A function that fails ends the session
+[group('unit')]
+unit-prove NAME:
+    @scripts/flash-gate prove "$1"
+
+# Check with fake programs that the flash scripts refuse in every case in which they must, and that no failed check or failed write leads to another write or a restart
+[group('unit')]
+flash-gate-self-test:
+    @scripts/self-test-flash-gate

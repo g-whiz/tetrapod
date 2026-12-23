@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=scripts/fixtures/flash-gate/fake.bash
+source "${FAKE_LIBRARY}"
+case "$1" in
+    find) ;;
+    *) record "m-flasher $*" ;;
+esac
+unit="$(<"${FAKE}/unit")"
+if [[ "$1" == find && "$(value sg-driver good)" != good ]]; then
+    printf "a unit is in download mode, but Linux's SCSI generic driver is not loaded: run \`sudo modprobe sg\`\\n" >&2
+    exit 0
+fi
+phase=plan
+[[ "$*" != *--yes* ]] || phase="write"
+if [[ "$1" == firmware && "$(value undervoltage never)" == "${phase}" ]]; then
+    kernel_log "[  200.000000] hwmon hwmon1: Undervoltage detected!"
+fi
+if [[ "$1" == firmware && "$(value lost-log never)" == "${phase}" ]]; then
+    printf '[  300.000000] usb 1-1: a line\n' >"${FAKE}/kernel-log"
+fi
+case "$1" in
+    find)
+        [[ "${unit}" == download ]] || exit 0
+        count="$(value sg-units 1)"
+        for ((number = 0; number < count; number++)); do
+            printf '/dev/sg%s\tWL82 UBOOT1.00 (/dev/sg%s)\n' "${number}" "${number}"
+        done
+        ;;
+    run-ram)
+        [[ "$(value run-ram good)" == good ]] || exit 1
+        [[ "$3 $4 $5 $6 $7" == "--addr 0x01C30000 --read 0x01C7F000:268 -o" ]]
+        head -c 268 /dev/zero >"$8"
+        ;;
+    info)
+        [[ "${unit}" == download ]]
+        [[ "$(value info good)" == good ]] || {
+            printf 'Refused: cannot open /dev/sg0\n' >&2
+            exit 1
+        }
+        printf 'Connecting to /dev/sg0\nFlash chip %s\n' "$(value chip '0x123456 (new)')"
+        printf '  %-11s %s\n' model FM-1 "$(value info-name bootloader)" "m-bootloader 9.9-abcdef0 (fm1)" flash 0x123456
+        ;;
+    restart)
+        [[ "$(value restart good)" == good ]] || {
+            touch "${FAKE}/restarted"
+            printf 'Refused: cannot open /dev/sg0\n' >&2
+            exit 1
+        }
+        [[ "${unit}" == download ]]
+        printf 'Connecting to /dev/sg0\nSent the restart (a 34-byte program at 0x01C28000); waiting for the unit to reset\n'
+        if [[ "$(value restart-effect some)" == none ]]; then
+            printf 'The unit is still in download mode\n'
+        else
+            value after-restart running >"${FAKE}/unit"
+        fi
+        touch "${FAKE}/restarted"
+        exec /bin/sleep 20
+        ;;
+    firmware)
+        [[ "${unit}" == download && "$3" == --backup-dir ]]
+        if [[ "${phase}" == plan && "$(value plan-exit 0)" != 0 ]]; then
+            printf 'Refused: two reads of the flash differ\n' >&2
+            exit 1
+        fi
+        printf 'Connecting to /dev/sg0\nStarting the M-Flasher loader 0.9\n'
+        printf 'Flash chip %s\nReading the flash\n' "$(value chip '0x123456 (new)')"
+        printf '\r  100%%\n' >&2
+        value plan-message "" >&2
+        value notice "Tip: this USB port is slow for the unit. A port on another USB controller can be faster."
+        printf 'Read in 1.9 s (551 KB/s)\n'
+        printf "Checked: the chip's CRC32 of the flash matches the read\\n"
+        printf '  %-11s %s\n' model FM-1 bootloader "$(value bootloader 'm-bootloader 9.9-abcdef0 (fm1)')" \
+            firmware "V15" app OK "chip key" 0x980F flash "$(value info-chip 0x123456)" "unit id" 0123456789ABCDEF loader "M-Flasher 0.9"
+        printf '    * flash chip 0x123456 (new)\n\n'
+        product="$(value product "$(<"${FAKE}/product")")"
+        value plan "Install firmware ${product}
+Writes 3 sectors (12 KiB): 0x04000-0x05FFF, 0x0F000-0x0FFFF
+Installs ${product} (0x04000-0x0FFFF)."
+        value warning "WARNING: The installed firmware (FM-1 V15) keeps its data in other places than ${product}; what it leaves behind can confuse the new firmware (wrong presets, no sound). To go back to a firmware cleanly, restore a backup made while it was installed."
+        if [[ "$(value plan "")" == *"Nothing to write"* ]]; then
+            exit 0
+        fi
+        if [[ "${phase}" == plan ]]; then
+            case "$(value after-plan nothing)" in
+                package) printf 'x' >>"$2" ;;
+                cancel) : >"${2%/*}/write/cancelled" ;;
+                lsusb) printf 'broken\n' >"${FAKE}/set/lsusb" ;;
+                unit) printf 'gone\n' >"${FAKE}/unit" ;;
+            esac
+            read -r answer || answer=""
+            printf 'Type "yes" to write: '
+            [[ "${answer}" != yes ]]
+            [[ "$(value plan-end whole)" != whole ]] || printf 'Nothing written.\n'
+            exit 0
+        fi
+        [[ -t 1 && -t 2 && -e "${FAKE_DIRECTORY}/write-marker" ]]
+        printf 'Backup saved: /tmp/backup.bin\nWriting 0x04000-0x05FFF\n'
+        case "$(value write good)" in
+            good) ;;
+            slow) /bin/sleep 1.5 ;;
+            killed)
+                kill -KILL "${PPID}"
+                exit 1
+                ;;
+            orphaned)
+                trap '' HUP
+                exec >/dev/null 2>&1
+                kill -KILL "${PPID}"
+                /bin/sleep 15
+                exit 1
+                ;;
+            failed)
+                printf 'Refused: 0x04000-0x05FFF does not read back as written.\n' >&2
+                exit 1
+                ;;
+            silent)
+                printf 'Nothing written.\n'
+                exit 0
+                ;;
+            terminated)
+                kill -TERM "${PPID}"
+                /bin/sleep 0.3
+                exit 1
+                ;;
+            liar)
+                printf "Done: everything written is verified (the chip's CRC32 matches)\\n"
+                exit 1
+                ;;
+        esac
+        printf "Done: everything written is verified (the chip's CRC32 matches)\\n"
+        ;;
+    *) exit 2 ;;
+esac

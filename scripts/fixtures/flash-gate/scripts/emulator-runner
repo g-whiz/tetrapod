@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=scripts/fixtures/flash-gate/fake.bash
+source "${FAKE_LIBRARY}"
+[[ "$1 $2" == "run --" ]]
+record "check $3 $(cat -- "${@:4}" | tr '\n' ',')"
+# check-ram-reader is the name of the other fake.
+failure="$(value "check-${3/%ram-reader/ram-reader-run}" "")"
+[[ -z "${failure}" ]] || {
+    printf '%s: rejected, %s\n' "$4" "${failure}" >&2
+    exit 1
+}
+if [[ "$3" == "$(value change-at recovery)" && -e "${FAKE}/set/change-worktree" ]]; then
+    printf 'changed\n' >"$(dirname "$0")/../new-file"
+fi
+if [[ "$3" == recovery && -e "${FAKE}/set/change-commit" ]]; then
+    git -C "$(dirname "$0")" commit --quiet --allow-empty --message Later
+fi

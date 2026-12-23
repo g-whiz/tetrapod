@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-22 |
+| Date | 2026-12-23 |
 | Applies to | The crates `vave-recovery` and `vave-recovery-core`, their glue in `vave-firmware`, and their emulator tests |
 
 ## Abstract
@@ -140,7 +140,7 @@ A hang resets the chip after about 10 s: 2 s until feeding stops, and 8 s until 
 
 The boot record starts at `0x01C7F000`, above the RAM that the linker assigns, which ends at `0x01C7C000` [BSP-LD]. It holds, as 32-bit words, a marker unique to this project, a layout version, the count, the reason for the last recovery action, and a check word over the other four.
 
-Section 8 of `docs/research/device-safety.md` holds the evidence that this RAM keeps its contents over a reset. It comes from other units, and for this address only from a unit with M-Bootloader 1.2. This unit has version 3.1.
+Section 8 of `docs/research/device-safety.md` holds the evidence that this RAM keeps its contents over a reset. On this unit, with M-Bootloader 3.1, the RAM kept its contents at this address over a restart into V15 and a second entry into download mode (Section 4.7 of that document). The effect of a watchdog reset has been measured only on another unit and at another address.
 
 - Any mismatch, or a count above 3, makes the record invalid. Power-on leaves random contents, and another firmware may leave its own record. The start then counts from 0.
 - If the record is invalid and the reset cause names the watchdog, the core enters download mode at once. The RAM has then lost the record, so failed starts cannot be counted. An unwanted entry into download mode is acceptable, because the unit stays reachable.
@@ -322,7 +322,7 @@ The allow-list routine comes with the store. The flash routine of `fm1` checks n
 - Entry into download mode, and whether either reset works. The emulator has no ROM, restarts the application after `PR_PWR`, and ignores the core reset (Section 4 of `docs/research/rust-toolchain.md`).
 - The bits of both reset causes after each kind of reset. The P33 cause after download mode need not be `0x40` on the chip.
 - The real period of the watchdog, and whether the watchdog is off after a reset on the chip.
-- Whether RAM keeps its contents over a reset, and the state of the write limit.
+- Whether RAM keeps its contents over a watchdog reset, and the state of the write limit.
 - The memory-copy unit and the CRC that the USB unit stores after received data. The driver of `fm1` needs both, and the emulator has neither, so the runner supplies them (Section 5 of `docs/design/device-toolchain.md`). A copy that fails or takes time does not occur in the tests.
 - The need for `csync` before `rti` in the entry of the service interrupt. No check fails without it, because writes arrive at once in the emulator.
 - The effect of the CPU1 hold. The runner only checks the bits that the core writes, because no image starts CPU1.
@@ -357,7 +357,7 @@ The access key register toggles, so the core writes `0xE7` only while bit 0 read
 
 ## 13. Open Questions
 
-1. Does M-Bootloader 3.1 leave `0x01C7F000..0x01C7F800` alone, and is the write limit off when the application starts? The answer message of the first bootstrap session shows whether the record was written.
+1. Is the write limit off when the application starts? M-Bootloader 3.1 leaves the first 268 bytes from `0x01C7F000` alone, which is inferred from equal contents before and after it ran (Section 4.7 of `docs/research/device-safety.md`). The answer message of the first bootstrap session shows whether the record was written.
 2. Does the RAM keep its contents over a watchdog reset and over `PR_PWR` on this unit? Section 5.2 of `docs/design/device-access.md` puts one watchdog reset first in the bootstrap session to find out.
 3. Does the watchdog bit of P33 register `0x12` stay set over a core reset? It very probably does. On another unit, the register still showed power-on after a core reset, which `0x100C0` did show [RIG], and P33 keeps its voltage settings over such a reset [MBOOT-SPEC]. The first bootstrap session records both causes. If the bit stays set, a start with no valid record would enter download mode although no hang came before it.
 4. Does the owner accept the limits of 2 s, 5 s, and 1 s, and the message format? Section 11 of `docs/design/device-access.md` asks about the other limits.

@@ -42,10 +42,11 @@ mod device {
     use core::arch::asm;
 
     use fm1::time::Timers;
+    use vave_recovery::{ClockRecord, ClockResult};
 
     use super::{
         Clock, LONG_LOOP, PASSES, SHORT_LOOP,
-        word::{RECORD_WORDS, Word, write_record},
+        word::{Word, write_record},
     };
 
     const USE_PLL: u32 = 1 << 8;
@@ -69,21 +70,6 @@ mod device {
     // One more cycle in each pass of only one loop changes the result by 3.1 %,
     // and 360 MHz changes it by 11 %.
     const TOLERANCE_PERCENT: u32 = 4;
-
-    // What the record says about this start.
-    const SWITCHED: u32 = 1;
-    const FOUND_SWITCHED: u32 = 2;
-    const UNFINISHED: u32 = 3;
-    const UNKNOWN_STATE: u32 = 0x10;
-    const LOST_WRITE: u32 = 0x20;
-    const STOPPED_CRYSTAL: u32 = 0x30;
-    const WRONG_STATE: u32 = 0x40;
-    const WRONG_SPEED: u32 = 0x50;
-
-    const RECORD_MARKER: u32 = u32::from_le_bytes(*b"VBCK");
-    const RECORD_VERSION: u32 = 1;
-    const CHECK_SEED: u32 = 0x5aa5_c33c;
-    const CHECK_FACTOR: u32 = 0x9e37_79b1;
 
     /// The ticks of the crystal that the check of the speed must find at
     /// 320 MHz. The emulator runs at a clock of its own and replaces the word.
@@ -115,21 +101,21 @@ mod device {
         let found = State::read();
         let mut ticks = 0;
         // A switch that stops the processor leaves this record behind.
-        store(UNFINISHED, ticks, &found);
+        store(ClockResult::Unfinished, ticks, &found);
         let result = set_up_from(&found, expected, tolerance, &mut ticks);
-        let (Ok(number) | Err(number)) = result;
-        store(number, ticks, &found);
+        let (Ok(end) | Err(end)) = result;
+        store(end, ticks, &found);
         if result.is_err() {
             stop();
         }
         Clock {
-            switched: number == SWITCHED,
+            switched: end == ClockResult::Switched,
             ticks,
         }
     }
 
-    /// Returns [`SWITCHED`] or [`FOUND_SWITCHED`], or as the error the step that
-    /// failed.
+    /// Returns whether the clock was switched or found switched, or as the error
+    /// the step that failed.
     #[expect(clippy::inline_always, reason = "code in RAM must not call flash")]
     #[inline(always)]
     fn set_up_from(
@@ -137,20 +123,20 @@ mod device {
         expected: u32,
         tolerance: u32,
         ticks: &mut u32,
-    ) -> Result<u32, u32> {
-        let mut result = FOUND_SWITCHED;
+    ) -> Result<ClockResult, ClockResult> {
+        let mut result = ClockResult::FoundSwitched;
         if found.is(SECOND_PLL_SOURCE, 0x0940_022b, 0x0750_310c) {
             switch()?;
             if !State::read().is(MAIN_PLL_SOURCE, 0, 0) {
-                return Err(WRONG_STATE);
+                return Err(ClockResult::WrongState);
             }
-            result = SWITCHED;
+            result = ClockResult::Switched;
         } else if !found.is(MAIN_PLL_SOURCE, 0, 0) {
-            return Err(UNKNOWN_STATE);
+            return Err(ClockResult::UnknownState);
         }
         *ticks = measure();
         if ticks.abs_diff(expected) > tolerance {
-            return Err(WRONG_SPEED);
+            return Err(ClockResult::WrongSpeed);
         }
         Ok(result)
     }
@@ -200,21 +186,45 @@ mod device {
     /// only after nothing uses it any more.
     #[expect(clippy::inline_always, reason = "code in RAM must not call flash")]
     #[inline(always)]
-    fn switch() -> Result<(), u32> {
-        change(0, Word::CLOCK_PATH, USE_PLL, 0)?;
-        settle(0)?;
-        change(1, Word::CLOCK_SOURCE, SOURCE_FIELD, MAIN_PLL_SOURCE)?;
-        change(2, Word::CLOCK_PATH, USE_PLL, USE_PLL)?;
-        settle(1)?;
-        change(3, Word::SECOND_PLL_CONTROL, SECOND_CONTROL_FIELDS, 0)?;
-        change(4, Word::SECOND_PLL_MULTIPLIER, SECOND_MULTIPLIER_FIELDS, 0)
+    fn switch() -> Result<(), ClockResult> {
+        use ClockResult::{
+            FifthWriteLost, FirstWaitStopped, FirstWriteLost, FourthWriteLost, SecondWaitStopped,
+            SecondWriteLost, ThirdWriteLost,
+        };
+        change(Word::CLOCK_PATH, USE_PLL, 0, FirstWriteLost)?;
+        settle(FirstWaitStopped)?;
+        change(
+            Word::CLOCK_SOURCE,
+            SOURCE_FIELD,
+            MAIN_PLL_SOURCE,
+            SecondWriteLost,
+        )?;
+        change(Word::CLOCK_PATH, USE_PLL, USE_PLL, ThirdWriteLost)?;
+        settle(SecondWaitStopped)?;
+        change(
+            Word::SECOND_PLL_CONTROL,
+            SECOND_CONTROL_FIELDS,
+            0,
+            FourthWriteLost,
+        )?;
+        change(
+            Word::SECOND_PLL_MULTIPLIER,
+            SECOND_MULTIPLIER_FIELDS,
+            0,
+            FifthWriteLost,
+        )
     }
 
-    /// Sets the bits `fields` of a clock register to `value`, and fails when the
-    /// register does not read back.
+    /// Sets the bits `fields` of a clock register to `value`, and returns
+    /// `failure` when the register does not read back.
     #[expect(clippy::inline_always, reason = "code in RAM must not call flash")]
     #[inline(always)]
-    fn change(index: u32, word: Word, fields: u32, value: u32) -> Result<(), u32> {
+    fn change(
+        word: Word,
+        fields: u32,
+        value: u32,
+        failure: ClockResult,
+    ) -> Result<(), ClockResult> {
         let value = word.read() & !fields | value;
         word.write(value);
         // SAFETY: The instruction only waits until the write has arrived.
@@ -222,20 +232,20 @@ mod device {
         if word.read() == value {
             Ok(())
         } else {
-            Err(LOST_WRITE + index)
+            Err(failure)
         }
     }
 
     #[expect(clippy::inline_always, reason = "code in RAM must not call flash")]
     #[inline(always)]
-    fn settle(index: u32) -> Result<(), u32> {
+    fn settle(failure: ClockResult) -> Result<(), ClockResult> {
         let start = Word::CRYSTAL_COUNT.read();
         for _ in 0..SETTLING_US * POLLS_PER_US {
             if Word::CRYSTAL_COUNT.read().wrapping_sub(start) >= SETTLING_US * TICKS_PER_US {
                 return Ok(());
             }
         }
-        Err(STOPPED_CRYSTAL + index)
+        Err(failure)
     }
 
     /// Returns the ticks for the additions alone, because what else the two loops
@@ -279,33 +289,24 @@ mod device {
         }
     }
 
-    /// Writes the record for a host that reads the RAM in download mode. The
-    /// last word covers the others.
+    /// Writes the record for a host that reads the RAM in download mode.
     #[expect(clippy::inline_always, reason = "code in RAM must not call flash")]
     #[inline(always)]
-    fn store(result: u32, ticks: u32, found: &State) {
-        let mut words: [u32; RECORD_WORDS] = [
-            RECORD_MARKER,
-            RECORD_VERSION,
-            result,
+    fn store(result: ClockResult, ticks: u32, found: &State) {
+        let record = ClockRecord {
+            result: result.number(),
             ticks,
-            found.dividers,
-            found.path,
-            found.source,
-            found.main_control,
-            found.main_multiplier,
-            found.second_control,
-            found.second_multiplier,
-            0,
-        ];
-        let [body @ .., last] = &mut words;
-        let mut check = CHECK_SEED;
-        for word in body {
-            let product = (check ^ *word).wrapping_mul(CHECK_FACTOR);
-            check = product ^ (product >> 15);
-        }
-        *last = check;
-        write_record(&words);
+            registers: [
+                found.dividers,
+                found.path,
+                found.source,
+                found.main_control,
+                found.main_multiplier,
+                found.second_control,
+                found.second_multiplier,
+            ],
+        };
+        write_record(&record);
     }
 
     #[expect(clippy::inline_always, reason = "code in RAM must not call flash")]
@@ -328,10 +329,7 @@ mod word {
 
     use core::ptr::{with_exposed_provenance, with_exposed_provenance_mut};
 
-    pub(super) const RECORD_WORDS: usize = 12;
-    // Above the memory that the linker assigns, between the boot record and what
-    // the test build keeps.
-    const RECORD: usize = 0x01c7_f080;
+    use vave_recovery::ClockRecord;
 
     #[derive(Clone, Copy)]
     pub(super) struct Word(usize);
@@ -364,13 +362,13 @@ mod word {
 
     #[expect(clippy::inline_always, reason = "code in RAM must not call flash")]
     #[inline(always)]
-    pub(super) fn write_record(words: &[u32; RECORD_WORDS]) {
-        let mut address = RECORD;
-        for &word in words {
-            // SAFETY: The linker leaves this aligned RAM free, and only this
-            // function uses it.
+    pub(super) fn write_record(record: &ClockRecord) {
+        let mut address = ClockRecord::ADDRESS;
+        record.for_each_word(|word| {
+            // SAFETY: The linker leaves this aligned RAM free for the words of a
+            // record, and only this function uses it.
             unsafe { with_exposed_provenance_mut::<u32>(address).write_volatile(word) };
             address += size_of::<u32>();
-        }
+        });
     }
 }

@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -euo pipefail
+shopt -s inherit_errexit
+
+usage() {
+    cat <<'EOT'
+usage: flash-forget-failure
+
+Clears a stored failure of a recovery function, after which its build may go
+through a new bootstrap session. Only the owner runs it, and only when the
+function did not really fail.
+
+Shows every failure that the recovery computer holds, with the function, the
+time, the commit, and the reason. The owner types the code of one. Deletes that
+failure and every proof of the same build, so the whole bootstrap session has to
+be repeated, from flash-bootstrap on. Reads no standard input, and refuses inside
+tmux, screen, and herdr.
+EOT
+}
+
+if [[ $# -gt 0 ]]; then
+    [[ "$1" == "-h" || "$1" == "--help" ]] || {
+        usage >&2
+        exit 2
+    }
+    usage
+    exit 0
+fi
+
+# shellcheck source=scripts/device-toolchain.bash
+source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
+# shellcheck source=scripts/flash-common.bash
+source "${scripts}/flash-common.bash"
+
+open_terminal
+read_settings
+stored="$(remote_unit failures "${settings[host_directory]}")" || refuse "the recovery computer cannot list the failures"
+[[ -n "${stored}" ]] || refuse "no failure is stored"
+
+printf '\n%s\n\n' "Stored failures of recovery functions:" >&3
+tr -cd '[:print:]\n' <<<"${stored}" | sed 's/^code = /\n&/; s/^/  /' >&3
+printf '\n%s\n' "WARNING: the recovery function may really be broken. A build without a working" \
+    "recovery function can make the unit unreachable. Clear a failure only if you know" \
+    "that something else caused it." \
+    "This also deletes every proof of that build, so the bootstrap session starts again." >&3
+ask "Type the code of the failure to clear:"
+code="${answer}"
+[[ "${code}" =~ ^[0-9a-f]{8}$ && $'\n'"${stored}"$'\n' == *$'\n'"code = ${code}"$'\n'* ]] \
+    || refuse "this is not the code of a stored failure"
+ask_yes "I know that the recovery function did not really fail."
+remote_unit forget "${settings[host_directory]}" "${code}" || refuse "the recovery computer did not clear the failure"
+printf 'flash-forget-failure: cleared the failure %s. The next step is: just flash-bootstrap\n' "${code}"

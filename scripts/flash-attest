@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+set -euo pipefail
+shopt -s inherit_errexit
+
+usage() {
+    cat <<'EOT'
+usage: flash-attest
+
+Writes the attestation, the owner's record of what has been proven on the unit,
+to the path in the settings. Only the owner runs it, because the second part
+permits agents to flash test builds unattended.
+
+Computes the SHA-256 of both backups on the recovery computer, and takes the
+flash chip and the bootloader from what M-Flasher prints about the unit. This
+needs the unit in download mode, now or during an earlier call. Asks for the date
+of the REC test, unless the current attestation has one for the same chip and
+bootloader. Takes the two hashes of the recovery core and the dates of the second
+part from the results of unit-prove, and refuses if one is missing, if a function
+has failed, or if the current commit has another core.
+
+Shows the whole file, and writes it only after a yes. Asks separately before it
+replaces an attestation. Reads no standard input, and refuses inside tmux,
+screen, and herdr.
+EOT
+}
+
+if [[ $# -gt 0 ]]; then
+    [[ "$1" == "-h" || "$1" == "--help" ]] || {
+        usage >&2
+        exit 2
+    }
+    usage
+    exit 0
+fi
+
+# shellcheck source=scripts/device-toolchain.bash
+source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
+# shellcheck source=scripts/flash-common.bash
+source "${scripts}/flash-common.bash"
+
+open_terminal
+read_settings
+path="${settings[attestation]}"
+
+declare -A draft=()
+backup_hash="$(remote_unit hash-backups "${settings[host_backup_1]}" "${settings[host_backup_2]}")" \
+    || refuse "the two backups do not match, or the recovery computer cannot read them"
+[[ "${backup_hash}" =~ ^[0-9a-f]{64}$ ]] || refuse "the recovery computer printed no SHA-256"
+draft[backup_1_sha256]="${backup_hash}"
+draft[backup_2_sha256]="${backup_hash}"
+
+identity="$(remote_unit identity "${settings[host_directory]}" "${settings[host_m_flasher]}" "${settings[m_flasher_sha256]}" \
+    "${settings[uhubctl_location]}" "${settings[uhubctl_port]}")" \
+    || refuse "M-Flasher cannot name the flash chip and the bootloader"
+identity_form=$'^flash_chip = (.*)\nm_bootloader_version = (.*)$'
+[[ "${identity}" =~ ${identity_form} ]] \
+    || refuse "M-Flasher names no flash chip or no bootloader"
+draft[flash_chip]="${BASH_REMATCH[1]}"
+draft[m_bootloader_version]="${BASH_REMATCH[2]}"
+
+# The date stays true as long as M-Flasher finds the same bootloader and chip.
+rec_date=""
+if [[ -e "${path}" ]] && (read_attestation "${path}") 2>/dev/null; then
+    read_attestation "${path}"
+    if [[ "${attested[flash_chip]} ${attested[m_bootloader_version]}" == "${draft[flash_chip]} ${draft[m_bootloader_version]}" ]]; then
+        rec_date="${attested[rec_at_power_on]}"
+    fi
+fi
+if [[ -z "${rec_date}" ]]; then
+    ask "Date on which REC at power-on reached download mode, such as 2026-01-31:"
+    rec_date="${answer}"
+fi
+draft[rec_at_power_on]="${rec_date}"
+
+names=("${first_part[@]}")
+proven_form='^commit = ([0-9a-f]{40})'
+for name in core_hash dependency_hash; do proven_form+=$'\n'"${name} = ([0-9a-f]{64})"; done
+for name in watchdog failed_boot_counter usb_recovery_command keep_alive_timer rec_button; do
+    proven_form+=$'\n'"${name} = (20[0-9]{2}-[0-9]{2}-[0-9]{2})"
+done
+printf '\n%s\n' "The second part names the recovery functions that a bootstrap session has proven." >&3
+ask "Type yes to add the second part, or no to write the first part alone:"
+case "${answer}" in
+    yes)
+        check_worktree
+        proven="$(remote_unit proofs "${settings[host_directory]}")" \
+            || refuse "the bootstrap session on the recovery computer is not complete"
+        [[ "${proven}" =~ ${proven_form}$ ]] || refuse "the results of the bootstrap session are damaged"
+        proven_commit="${BASH_REMATCH[1]}"
+        draft[core_hash]="${BASH_REMATCH[2]}"
+        draft[dependency_hash]="${BASH_REMATCH[3]}"
+        draft[watchdog]="${BASH_REMATCH[4]}"
+        draft[failed_boot_counter]="${BASH_REMATCH[5]}"
+        draft[usb_recovery_command]="${BASH_REMATCH[6]}"
+        draft[keep_alive_timer]="${BASH_REMATCH[7]}"
+        draft[rec_button]="${BASH_REMATCH[8]}"
+        "${scripts}/device-build" vave-firmware >&2 || refuse "the build of vave-firmware failed"
+        read_recovery_hashes
+        [[ "${core_hash} ${dependency_hash}" == "${draft[core_hash]} ${draft[dependency_hash]}" ]] \
+            || refuse "the current commit has another recovery core than the bootstrap session"
+        draft[permission]="${permission_text}"
+        names+=("${second_part[@]}")
+        ;;
+    no) ;;
+    *) refuse "the answer is neither yes nor no" ;;
+esac
+
+mkdir -p -- "$(dirname "${path}")"
+part="$(mktemp "${path}.XXXXXX")"
+trap 'rm -f -- "${part:?}"' EXIT
+for name in "${names[@]}"; do
+    printf '%s = %s\n' "${name}" "${draft[${name}]}"
+done >"${part}"
+read_attestation "${part}"
+
+printf '\n%s\n\n' "The attestation will be:" >&3
+cat -- "${part}" >&3
+printf '\n' >&3
+if [[ -n "${proven_commit:-}" ]]; then
+    printf '%s\n\n' "The hashes and the last five dates come from the bootstrap session with commit ${proven_commit}." >&3
+fi
+ask_yes "Every line is true, and I give the permission that it names, if any."
+if [[ -e "${path}" ]]; then
+    ask_yes "This replaces the current attestation."
+fi
+chmod 0444 -- "${part}"
+mv --force --no-target-directory -- "${part}" "${path}"
+printf 'flash-attest: wrote %s\n' "${path}"

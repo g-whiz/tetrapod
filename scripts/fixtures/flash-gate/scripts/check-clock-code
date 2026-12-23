@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=scripts/fixtures/flash-gate/fake.bash
+source "${FAKE_LIBRARY}"
+record "check-clock-code $(<"$1")"
+[[ "$(value check-clock-code good)" == good ]]

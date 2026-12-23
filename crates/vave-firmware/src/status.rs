@@ -8,19 +8,14 @@ use fm1::{
     power::{Power, SupplyStatus},
     time::{Timers, cycles},
 };
-use vave_recovery::{MESSAGE_BYTES, MESSAGE_HEADER};
+use vave_recovery::{
+    MESSAGE_BYTES, MESSAGE_HEADER, STATUS_ANSWER, STATUS_BYTES, STATUS_MESSAGE, STATUS_VERSION,
+};
 
 use crate::clock::{Clock, TIMED_ADDITIONS};
 
-/// The length of an answer, with its first and last byte.
-pub(crate) const STATUS_BYTES: usize = 16;
-
 /// The answer that waits for the service interrupt.
 pub(crate) static ANSWER: Outbox = Outbox::new();
-
-const REQUEST: u8 = 0x03;
-const REPLY: u8 = 0x04;
-const VERSION: u8 = 1;
 
 const SCAN_TICKS: u32 = Timers::CRYSTAL_HZ / 1000;
 const SUPPLY_TICKS: u32 = Timers::CRYSTAL_HZ / 2;
@@ -132,7 +127,7 @@ impl Status {
 
     /// Answers a message of the host when it is a request.
     pub(crate) fn take(&self, message: [u8; MESSAGE_BYTES]) {
-        if is_request(message) {
+        if message == STATUS_MESSAGE {
             ANSWER.put(self.answer());
         }
     }
@@ -151,8 +146,8 @@ impl Status {
             manufacturer,
             v,
             b,
-            REPLY,
-            VERSION,
+            STATUS_ANSWER,
+            STATUS_VERSION,
             if self.clock.switched { 1 } else { 2 },
             clock_high,
             clock_low,
@@ -171,10 +166,6 @@ impl Status {
         let ticks = self.clock.ticks;
         ((TIMED_ADDITIONS * TICKS_PER_TENTH + ticks / 2) / ticks).min(FOURTEEN_BITS)
     }
-}
-
-fn is_request(message: [u8; MESSAGE_BYTES]) -> bool {
-    message.strip_prefix(&MESSAGE_HEADER) == Some(&[REQUEST, 0xf7])
 }
 
 /// Splits a number of up to 28 bits, high bits first.

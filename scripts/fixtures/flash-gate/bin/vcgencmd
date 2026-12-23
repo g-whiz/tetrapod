@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=scripts/fixtures/flash-gate/fake.bash
+source "${FAKE_LIBRARY}"
+[[ "$(value vcgencmd good)" == good ]] || exit 1
+[[ "$*" == get_throttled ]]
+value throttled throttled=0x50000

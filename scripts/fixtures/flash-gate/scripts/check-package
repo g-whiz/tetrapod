@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=scripts/fixtures/flash-gate/fake.bash
+source "${FAKE_LIBRARY}"
+trap '[[ "$(value package-file good)" == good || $# -lt 3 ]] || rm -- "$1"' EXIT
+record "check-package $(<"$1") $(<"$2")"
+[[ "$(value linked-file good)" == good ]] || {
+    printf '%s: rejected, its application differs from %s\n' "$1" "$2" >&2
+    exit 1
+}
+printf 'application of %s\n' "$(basename "$1" .fwsc)" >"$3"
+printf '%s: %s, writes %s of the flash, with an application of 19000 bytes\n' "$1" "$(value package-product "$([[ "$1" == *-test.fwsc ]] && echo FM-1_902 || echo FM-1_901)")" "$(value package-range 0x04000..0x10000)"

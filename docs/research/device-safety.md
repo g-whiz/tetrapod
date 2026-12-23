@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-22 |
+| Date | 2026-12-23 |
 | Applies to | Every action that reads, writes, or restarts an FM-1 |
 
 ## Abstract
@@ -131,6 +131,7 @@ This project also checked the Raspberry Pi 2 on 2026-12-22:
 - `vcgencmd get_throttled` printed `0x50000`. Undervoltage and throttling had occurred since power-on and were not present at that time.
 - Several other power supplies and cables still gave undervoltage with the unit connected.
 - Switching off the 5 V of the USB ports stopped the undervoltage. With the 5 V off and the unit connected, a full load on all four cores for 10 minutes caused no undervoltage event, and all 291 readings were clear. With the 5 V on, 40 s of the same load caused one event.
+- With the 5 V on and the unit charging, bits 0 and 2 of the value from `vcgencmd get_throttled` were set in every reading of two short checks, which printed `0x50005`. With the 5 V off, both bits cleared within 15 s.
 
 This command switches the 5 V off:
 
@@ -188,6 +189,17 @@ Two ways lead back to the stock bootloader. Neither has been tried on this unit:
 One user reports crashes on one unit with M-Bootloader when both cores ran at 360 MHz. The same unit worked with both stock bootloaders, and with M-Bootloader at 320 MHz. The cause is unknown, and the report does not name the version of M-Bootloader ([FLASHER-55], Low).
 
 No register dump of the state that version 3.1 hands to the application was found. A dump of version 2.3 on another FM-1 matches the V15 bootloader in the clock and flash registers ([MBOOT-STOCK], that project's measurement, Medium).
+
+### 4.7. RAM Reader on This Unit
+
+This project made these measurements on 2026-12-23 on the unit of Section 4.6, with M-Bootloader 3.1 and stock V15. The tool was the M-Flasher build of Section 4.5 on the Raspberry Pi 2, and no flash was written. The RAM reader of `tools/ram-reader/` was 160 bytes long, and its SHA-256 starts with `d49b9852`.
+
+- `m-flasher run-ram` started the RAM reader at `0x01C30000` in download mode, and it answered reads. Two reads in one session returned the same bytes. `m-flasher info` and `m-flasher restart` worked afterwards.
+- The 268 bytes from `0x01C7F000` looked like the random contents of RAM after power-on. They were the same after `m-flasher restart`, a run of V15 for a few seconds, the `7D` message, and a second entry into download mode. The RAM therefore kept its contents over these resets, and neither M-Bootloader 3.1 nor V15 wrote there in that time (both inferred from the equal contents).
+- `uhubctl`, run through `sudo`, switched the 5 V off, and bits 0 and 2 of the value from `vcgencmd get_throttled` were clear within 15 s.
+- `vave-unit records` decoded the dump on the Raspberry Pi 2, and `vave-unit status` exited with 8 under V15.
+
+These measurements do not cover a watchdog reset, which has not been tested on this unit.
 
 ## 5. Recovery
 
@@ -255,7 +267,7 @@ The severities are a judgement made from these sources. Flash wear, pin settings
 - fm1-rust's function for download mode does not stop the watchdog. Whether the watchdog survives that reset is unknown ([RUST-BSP] `fm1/src/lib.rs`, code, High). felucca-bsp resets through `PR_PWR` instead ([BSP] `chip/fm1_sys.h`, code, High).
 - In fm1-base the USB interrupt only notes the `7D` message, and the main loop acts on it. A stopped main loop therefore blocks the command ([BASE] `device/main_fm1.c`, [BSP] `chip/usb.c`, code, High).
 - fm1-base counts a start as failed until the firmware has run for 30 s ([BASE] `device/main_fm1.c`, code, High). Records left in RAM by another build have sent units to download mode by mistake ([BASE] `device/bootguard.h`, [WIKI-BOOT], High).
-- RAM at `0x01C7F000..0x01C7F800` kept every sampled word over a core reset into download mode, on one FM-1 with M-Bootloader 1.2 ([ISA-APP], that project's measurement, Medium). The same project's test application kept its journal, elsewhere in RAM, over a watchdog reset ([ISA-APP2], that project's measurement, Medium). No measurement was found for a unit with the V15 bootloader, or for a reset through `PR_PWR` by itself.
+- RAM at `0x01C7F000..0x01C7F800` kept every sampled word over a core reset into download mode, on one FM-1 with M-Bootloader 1.2 ([ISA-APP], that project's measurement, Medium). The same project's test application kept its journal, elsewhere in RAM, over a watchdog reset ([ISA-APP2], that project's measurement, Medium). On the unit of this project, with M-Bootloader 3.1, 268 bytes from `0x01C7F000` kept their contents over a restart into V15 and the way back to download mode (Section 4.7). No measurement was found for a unit with the V15 bootloader, or for a reset through `PR_PWR` by itself.
 - No tested recovery of a hung unit without a person was found. Someone must be able to reach the power switch.
 
 ## 9. Conflicts Between Sources

@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=scripts/fixtures/flash-gate/fake.bash
+source "${FAKE_LIBRARY}"
+record "device-package $1"
+failure="$(value package-fails "")"
+[[ -z "${failure}" ]] || {
+    printf '%s: rejected, %s\n' "$1" "${failure}" >&2
+    exit 1
+}
+mkdir -p "$2"
+printf 'package of %s\n' "$1" >"$2/$1.fwsc"

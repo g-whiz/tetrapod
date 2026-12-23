@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=scripts/fixtures/flash-gate/fake.bash
+source "${FAKE_LIBRARY}"
+while [[ "$1" != -- ]]; do shift; done
+host="$2" command="$3"
+[[ "${host}" == unit.example ]]
+record "ssh ${command}"
+case "${command}" in
+    *" poll "*)
+        drops="$(value ssh-drops 0)"
+        if [[ "${drops}" -gt 0 ]]; then
+            printf '%s\n' "$((drops - 1))" >"${FAKE}/set/ssh-drops"
+            exit 255
+        fi
+        ;;
+    "tmux new-session "*)
+        case "$(value ssh-start good)" in
+            dropped-before) exit 255 ;;
+            dropped-after)
+                bash -c "${command}"
+                exit 255
+                ;;
+            delayed)
+                (
+                    /bin/sleep 3
+                    exec bash -c "${command}"
+                ) </dev/null >/dev/null 2>&1 &
+                exit 255
+                ;;
+        esac
+        ;;
+    *" cancel "*) [[ "$(value ssh-cancel good)" == good ]] || exit 255 ;;
+    "cat "*) [[ "$(value ssh-cat good)" == good ]] || exit 255 ;;
+    *" battery "*) [[ "$(value ssh-battery good)" == good ]] || exit 255 ;;
+    *mktemp*)
+        case "$(value ssh-mktemp good)" in
+            fails) exit 255 ;;
+            elsewhere)
+                printf '/elsewhere/file\n'
+                exit 0
+                ;;
+        esac
+        ;;
+    *" prepare "*)
+        if [[ "$(value ssh-prepare good)" != good ]]; then
+            printf '/elsewhere/run\n'
+            exit 0
+        fi
+        ;;
+    *" prove "*)
+        if [[ "$(value ssh-prove good)" != good ]]; then
+            bash -c "${command}" 2>&1 | : || true
+            exit 255
+        fi
+        ;;
+    *" failures "*) [[ "$(value ssh-failures good)" == good ]] || exit 255 ;;
+    *hash-backups*)
+        if [[ "$(value ssh-hash good)" != good ]]; then
+            printf 'no hash\n'
+            exit 0
+        fi
+        ;;
+esac
+exec bash -c "${command}"

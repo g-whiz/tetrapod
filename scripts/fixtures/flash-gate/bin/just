@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=scripts/fixtures/flash-gate/fake.bash
+source "${FAKE_LIBRARY}"
+[[ "$1 $3" == "--justfile unit-build" ]]
+record "just $3"
+[[ "$(value unit-build good)" == good ]] || exit 1
+target="$(dirname "$2")/target/armv7-unknown-linux-musleabihf/release"
+mkdir -p "${target}"
+cp -- "$(dirname "${FAKE_LIBRARY}")/vave-unit" "${target}/vave-unit"
