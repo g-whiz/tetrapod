@@ -1,6 +1,43 @@
-use vave_dsp::delay::{Feedback, Time};
+use core::f64::consts::TAU;
 
-use crate::support::range::assert_range;
+use vave_dsp::delay::{Delay, Feedback, Time};
+
+use crate::support::{
+    SAMPLE_RATE, decibels,
+    random::Random,
+    range::assert_range,
+    spectrum::{Spectrum, amplitude},
+    splits::assert_splits_change_nothing,
+    stability::{assert_falls_to, assert_stays_finite},
+};
+
+const TICK: usize = 32;
+const LINE_SAMPLES: usize = 44_102;
+
+fn time(frames: f32) -> Time {
+    Time::new(frames).unwrap()
+}
+
+fn feedback(value: f32) -> Feedback {
+    Feedback::new(value).unwrap()
+}
+
+fn line() -> Vec<i16> {
+    vec![0; LINE_SAMPLES]
+}
+
+#[expect(clippy::cast_possible_truncation, reason = "a signal holds f32")]
+fn sine(hertz: f64, level: f64, frames: u32) -> Vec<f32> {
+    (0..frames)
+        .map(|frame| (level * (TAU * hertz / SAMPLE_RATE * f64::from(frame)).sin()) as f32)
+        .collect()
+}
+
+fn loudest(samples: &[f32]) -> usize {
+    (0..samples.len())
+        .max_by(|one, other| samples[*one].abs().total_cmp(&samples[*other].abs()))
+        .unwrap()
+}
 
 #[test]
 fn a_feedback_keeps_its_range() {
@@ -10,4 +47,180 @@ fn a_feedback_keeps_its_range() {
 #[test]
 fn a_time_keeps_its_range() {
     assert_range(Time::new, Time::frames, 64.0, 44_100.0);
+}
+
+#[test]
+fn the_state_is_small() {
+    assert!(size_of::<Delay>() <= 128, "{} bytes", size_of::<Delay>());
+}
+
+#[test]
+fn an_impulse_returns_at_the_set_frame_and_again_after_the_same_time() {
+    for frames in [64_u16, 100, 101, 1001, 44_100] {
+        for start in [0, 1] {
+            let period = usize::from(frames);
+            let mut delay = Delay::new(time(f32::from(frames)), feedback(0.5));
+            let (mut left, mut right) = (vec![0.0; 3 * period], vec![0.0; 3 * period]);
+            left[start] = 1.0;
+            delay.process(&mut left, &mut right, &mut line());
+            let half = period / 2;
+            let first = loudest(&left[..period + half]);
+            assert_eq!(first - start, period, "the first repeat");
+            let second = period + half + loudest(&left[period + half..2 * period + half]);
+            assert_eq!(second - start, 2 * period, "the second repeat");
+            let ratio = left[second].abs() / left[first].abs();
+            assert!((0.4..=0.52).contains(&ratio), "the feedback is {ratio}");
+            assert!(right.iter().all(|sample| *sample == 0.0), "a crossed input");
+        }
+    }
+}
+
+#[test]
+fn a_sine_keeps_its_level_up_to_9500_hz_and_its_images_are_60_db_below() {
+    for hertz in [100.0, 1000.0, 5000.0, 9500.0, 13_000.0, 15_000.0, 20_000.0] {
+        let mut delay = Delay::new(time(1000.0), Feedback::MIN);
+        let mut left = sine(hertz, 1.0, 32_768);
+        let mut right = left.clone();
+        delay.process(&mut left, &mut right, &mut line());
+        let output = &left[16_384..];
+        let level = decibels(amplitude(output, hertz));
+        if hertz < 9500.1 {
+            assert!(level.abs() < 0.01, "{hertz} Hz has {level} dB");
+        } else {
+            assert!(level < -60.0, "{hertz} Hz has {level} dB");
+        }
+        let rest = decibels(Spectrum::new(output).peak(0.0..22_000.0, &[0.0, hertz]));
+        assert!(rest < -60.0, "{hertz} Hz makes another sine at {rest} dB");
+    }
+}
+
+#[test]
+fn a_new_or_modulated_time_does_not_click() {
+    let changes: [fn(u16) -> f32; 5] = [
+        |_| 2000.0,
+        |tick| if tick < 600 { 2000.0 } else { 40_000.0 },
+        |tick| if tick < 600 { 4000.0 } else { 64.0 },
+        |tick| if tick % 40 < 20 { 2000.0 } else { 2200.0 },
+        |tick| 2000.0 + 200.0 * (f32::from(tick) * 0.02).sin(),
+    ];
+    for (change, frames) in changes.into_iter().enumerate() {
+        let mut delay = Delay::new(time(frames(0)), Feedback::MIN);
+        let mut line = line();
+        let mut left = sine(440.0, 0.5, 32_768);
+        let mut right = left.clone();
+        let slices = left.chunks_mut(TICK).zip(right.chunks_mut(TICK));
+        for (tick, (left, right)) in (0..).zip(slices) {
+            delay.set(time(frames(tick)), Feedback::MIN);
+            delay.process(left, right, &mut line);
+        }
+        let output = &left[16_384..];
+        let power = Spectrum::new(output).power(2000.0..22_000.0, &[]) / 0.125;
+        let above = 10.0 * power.log10();
+        assert!(above < -60.0, "change {change} makes {above} dB");
+    }
+}
+
+#[test]
+fn a_changed_time_is_reached_exactly() {
+    let mut delay = Delay::new(time(3000.0), Feedback::MIN);
+    let mut line = line();
+    let settle = |delay: &mut Delay, line: &mut [i16]| {
+        delay.process(&mut vec![0.0; 20_000], &mut vec![0.0; 20_000], line);
+    };
+    settle(&mut delay, &mut line);
+    delay.set(time(500.0), Feedback::MIN);
+    settle(&mut delay, &mut line);
+    let (mut left, mut right) = ([0.0; 1000], [0.0; 1000]);
+    left[0] = 1.0;
+    delay.process(&mut left, &mut right, &mut line);
+    assert_eq!(loudest(&left), 500);
+}
+
+#[test]
+fn a_line_of_any_length_is_accepted() {
+    let mut delay = Delay::new(Time::MAX, Feedback::MAX);
+    let mut random = Random::new(3);
+    for length in [
+        0, 1, 2, 3, 4, 5, 9, 64, 101, 16_384, 150_000, 7, 44_102, 0, 1000,
+    ] {
+        let mut line = vec![0; length];
+        for _ in 0..20 {
+            let (mut left, mut right) = ([0.0; 127], [0.0; 127]);
+            random.fill(&mut left);
+            random.fill(&mut right);
+            delay.process(&mut left, &mut right, &mut line);
+            assert!(left.iter().chain(&right).all(|sample| sample.is_finite()));
+            if length < 2 {
+                assert_eq!((left, right), ([0.0; 127], [0.0; 127]));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_short_line_limits_the_time() {
+    let mut delay = Delay::new(Time::MAX, Feedback::MIN);
+    let (mut left, mut right) = ([0.0; 3000], [0.0; 3000]);
+    left[0] = 1.0;
+    delay.process(&mut left, &mut right, &mut [0; 1002]);
+    assert_eq!(loudest(&left), 1000);
+}
+
+#[test]
+fn splits_change_nothing() {
+    assert_splits_change_nothing(|| {
+        let mut delay = Delay::new(time(301.7), feedback(0.7));
+        let mut line = line();
+        move |left: &mut [f32], right: &mut [f32]| delay.process(left, right, &mut line)
+    });
+}
+
+#[test]
+fn jumping_parameters_keep_the_output_finite() {
+    let mut delay = Delay::new(Time::MIN, Feedback::MIN);
+    let mut line = line();
+    assert_stays_finite(|random, left, right| {
+        let frames = random.between(64.0, 44_100.0);
+        delay.set(time(frames), feedback(random.between(0.0, 0.95)));
+        delay.process(left, right, &mut line);
+    });
+}
+
+fn assert_repeats_end(frames: f32, seconds: u32) {
+    let mut delay = Delay::new(time(frames), Feedback::MAX);
+    let mut line = line();
+    assert_stays_finite(|_, left, right| delay.process(left, right, &mut line));
+    assert!(line.iter().any(|sample| *sample != 0));
+    assert_falls_to(0.0, seconds, |left, right| {
+        delay.process(left, right, &mut line);
+    });
+}
+
+#[test]
+fn the_longest_feedback_at_the_shortest_time_falls_to_exactly_zero() {
+    assert_repeats_end(64.0, 1);
+}
+
+#[test]
+fn the_longest_feedback_between_two_frames_falls_to_exactly_zero() {
+    assert_repeats_end(1001.3, 8);
+}
+
+#[test]
+fn the_longest_feedback_at_the_longest_time_falls_to_exactly_zero() {
+    assert_repeats_end(44_100.0, 180);
+}
+
+#[test]
+fn an_extreme_input_is_forgotten() {
+    for extreme in [f32::MAX, f32::MIN, f32::INFINITY, f32::NAN] {
+        let mut delay = Delay::new(Time::MIN, feedback(0.5));
+        let mut line = line();
+        delay.process(&mut [extreme; 101], &mut [-extreme; 101], &mut line);
+        assert_falls_to(0.0, 1, |left, right| delay.process(left, right, &mut line));
+        let mut left = [0.0; 256];
+        left[0] = 1.0;
+        delay.process(&mut left, &mut [0.0; 256], &mut line);
+        assert!(left[64].abs() > 0.3, "no repeat after {extreme}");
+    }
 }
