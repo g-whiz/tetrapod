@@ -1,7 +1,7 @@
 //! A state-variable filter, which computes a low-pass, a band-pass, and a
 //! high-pass output of the second order at once.
 
-use core::{f32::consts::PI, iter};
+use core::{f32::consts::PI, mem};
 
 use crate::{SAMPLE_RATE, parameter::parameter, ramp::Ramps, tan};
 
@@ -95,23 +95,64 @@ impl Filter {
     /// while the cutoff or the resonance moves.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         let frames = left.len().min(right.len());
-        let (mut left, _) = left.split_at_mut(frames);
-        let (mut right, _) = right.split_at_mut(frames);
-        while !left.is_empty() {
-            let (frames, shape) = self.shape.advance_group(left.len());
-            let coefficients = Coefficients::new(shape);
-            let shares = self.mix.values();
-            let (left_group, left_rest) = left.split_at_mut(frames);
-            let (right_group, right_rest) = right.split_at_mut(frames);
-            for (samples, states) in [left_group, right_group].into_iter().zip(&mut self.states) {
-                if self.mix.is_ramping() {
-                    coefficients.filter(samples, states, self.mix.frames());
-                } else {
-                    coefficients.filter(samples, states, iter::repeat(shares));
+        let (left, _) = left.split_at_mut(frames);
+        let (right, _) = right.split_at_mut(frames);
+        self.run(frames, [left, right]);
+    }
+
+    /// Filters a signal of one channel in place, at half the cost of
+    /// [`process`](Self::process).
+    ///
+    /// The result is that of the left channel, whose sound the filter keeps. The
+    /// samples have to be finite. The function is safe to call in the audio path.
+    pub fn process_mono(&mut self, samples: &mut [f32]) {
+        self.run(samples.len(), [samples]);
+    }
+
+    /// Filters `frames` frames of the first channels.
+    fn run<const CHANNELS: usize>(&mut self, frames: usize, mut channels: [&mut [f32]; CHANNELS]) {
+        let fading = self.mix.moving_frames(frames);
+        if fading > 0 {
+            let line = self.mix.line();
+            self.run_with(fading, &mut channels, |frame| {
+                let mut line = line.after(frame);
+                move |input, low, band| {
+                    let [input_share, low_share, band_share] = line.advance();
+                    input_share * input + low_share * low + band_share * band
                 }
+            });
+            self.mix.skip(fading);
+        }
+        let resting = frames - fading;
+        match output_of(self.mix.values()) {
+            Output::Low => self.run_with(resting, &mut channels, |_| |_, low, _| low),
+            Output::Band => self.run_with(resting, &mut channels, |_| |_, _, band| band),
+            Output::High => self.run_with(resting, &mut channels, |_| {
+                |input, low, band| input - low - band
+            }),
+        }
+    }
+
+    /// Filters the next `frames` frames and takes them out of `channels`. `mix` makes,
+    /// for the number of the first frame of a group, the function that turns the input,
+    /// the low-pass, and the band-pass of each frame into the output.
+    #[inline]
+    fn run_with<const CHANNELS: usize, M: FnMut(f32, f32, f32) -> f32>(
+        &mut self,
+        frames: usize,
+        channels: &mut [&mut [f32]; CHANNELS],
+        mix: impl Fn(usize) -> M,
+    ) {
+        let mut done = 0;
+        while done < frames {
+            let (count, shape) = self.shape.advance_group(frames - done);
+            let coefficients = Coefficients::new(shape);
+            for (channel, states) in channels.iter_mut().zip(&mut self.states) {
+                let (samples, rest) = mem::take(channel).split_at_mut(count);
+                *channel = rest;
+                coefficients.filter(samples, states, mix(done));
             }
-            self.mix.skip(frames);
-            (left, right) = (left_rest, right_rest);
+            done += count;
         }
     }
 }
@@ -135,22 +176,39 @@ impl Coefficients {
     }
 
     /// Filters `samples` of one channel, whose states are those of the band-pass
-    /// and of the low-pass, with one `mix` for each frame.
+    /// and of the low-pass. `mix` makes the output from the input, the low-pass, and
+    /// the band-pass.
+    #[inline]
     fn filter(
         &self,
         samples: &mut [f32],
         states: &mut [f32; 2],
-        mix: impl Iterator<Item = [f32; 3]>,
+        mut mix: impl FnMut(f32, f32, f32) -> f32,
     ) {
-        let [mut band_state, mut low_state] = *states;
-        for (sample, [input_share, low_share, band_share]) in samples.iter_mut().zip(mix) {
-            let band = self.first * band_state + self.second * (*sample - low_state);
-            let low = low_state + self.angle * band;
-            band_state = 2.0 * band - band_state;
-            low_state = 2.0 * low - low_state;
-            *sample = input_share * *sample + low_share * low + band_share * (self.damping * band);
+        let (groups, rest) = samples.as_chunks_mut::<4>();
+        for [first, second, third, fourth] in groups {
+            self.advance(first, states, &mut mix);
+            self.advance(second, states, &mut mix);
+            self.advance(third, states, &mut mix);
+            self.advance(fourth, states, &mut mix);
         }
-        *states = [band_state, low_state];
+        for sample in rest {
+            self.advance(sample, states, &mut mix);
+        }
+    }
+
+    #[inline]
+    fn advance(
+        &self,
+        sample: &mut f32,
+        [band_state, low_state]: &mut [f32; 2],
+        mut mix: impl FnMut(f32, f32, f32) -> f32,
+    ) {
+        let band = self.first * *band_state + self.second * (*sample - *low_state);
+        let low = *low_state + self.angle * band;
+        *band_state = 2.0 * band - *band_state;
+        *low_state = 2.0 * low - *low_state;
+        *sample = mix(*sample, low, self.damping * band);
     }
 }
 
@@ -166,5 +224,16 @@ fn mix(output: Output) -> [f32; 3] {
         Output::Low => [0.0, 1.0, 0.0],
         Output::Band => [0.0, 0.0, 1.0],
         Output::High => [1.0, -1.0, -1.0],
+    }
+}
+
+/// Returns the output that the shares of [`mix`] make.
+fn output_of([input, low, _]: [f32; 3]) -> Output {
+    if input > 0.0 {
+        Output::High
+    } else if low > 0.0 {
+        Output::Low
+    } else {
+        Output::Band
     }
 }

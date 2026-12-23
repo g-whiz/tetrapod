@@ -2,7 +2,8 @@
 //!
 //! The crate uses only `core` and holds no unsafe code, so the same code runs
 //! in the firmware and in tests on the host. [`Ramp`] moves a parameter to a
-//! new value in a straight line, which avoids the click of a sudden change.
+//! new value in a straight line, which avoids the click of a sudden change, and
+//! [`StereoGain`] does so with the level and the pan of a voice.
 //! [`sine`] turns a phase into a sine, [`tan`] an angle into its tangent,
 //! [`log2`] a level into octaves, [`exp2`] octaves into a ratio, and
 //! [`decibels_to_gain`] decibels into a factor.
@@ -40,6 +41,7 @@ pub mod eq;
 mod exp2;
 pub mod filter;
 pub mod fm;
+mod gain;
 mod half_rate;
 mod log2;
 pub mod oscillator;
@@ -51,6 +53,7 @@ mod tan;
 
 pub use decibels::decibels_to_gain;
 pub use exp2::exp2;
+pub use gain::StereoGain;
 pub use log2::log2;
 pub use parameter::{Frequency, RangeError};
 pub use ramp::Ramp;

@@ -165,6 +165,18 @@ fn random_jumps_of_every_parameter_leave_every_step_smooth() {
 }
 
 #[test]
+fn added_samples_are_those_that_are_written() {
+    for shape in [Shape::Saw, pulse(0.3)] {
+        let mut writing = Oscillator::new(frequency(HERTZ));
+        let mut adding = writing;
+        let (mut written, mut sum) = ([9.0; 101], [0.0; 101]);
+        writing.render(shape, &mut written);
+        adding.add(shape, &mut sum);
+        assert_eq!(sum, written);
+    }
+}
+
+#[test]
 fn splits_change_nothing() {
     for shape in [Shape::Saw, pulse(0.3)] {
         assert_splits_change_nothing(|| {

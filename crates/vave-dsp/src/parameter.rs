@@ -32,6 +32,7 @@ macro_rules! parameter {
             /// Returns [`RangeError`](crate::RangeError) when `value` lies
             /// outside [`MIN`](Self::MIN) to [`MAX`](Self::MAX) or is not a
             /// number.
+            #[inline]
             pub const fn new(value: f32) -> Result<Self, crate::RangeError> {
                 if value >= $min && value <= $max {
                     Ok(Self(value))
@@ -41,6 +42,7 @@ macro_rules! parameter {
             }
 
             /// Returns the value in the unit of the type.
+            #[inline]
             #[must_use]
             pub const fn $getter(self) -> f32 {
                 self.0

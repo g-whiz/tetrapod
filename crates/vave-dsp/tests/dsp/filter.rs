@@ -104,6 +104,28 @@ fn a_split_during_a_change_changes_nothing() {
 }
 
 #[test]
+fn one_channel_sounds_like_the_left_one_of_two() {
+    let mut random = Random::new(3);
+    for (from, to) in [
+        (Output::Low, Output::High),
+        (Output::High, Output::Band),
+        (Output::Band, Output::Low),
+    ] {
+        let mut stereo = filter(from, 300.0, 4.0);
+        set(&mut stereo, to, 5000.0, 0.7);
+        let mut mono = stereo.clone();
+        for length in [5, 128, 1, 77] {
+            let mut left = vec![0.0; length];
+            random.fill(&mut left);
+            let mut samples = left.clone();
+            stereo.process(&mut left, &mut vec![0.0; length]);
+            mono.process_mono(&mut samples);
+            assert_eq!(samples, left, "{to:?}, {length} frames");
+        }
+    }
+}
+
+#[test]
 fn a_changed_filter_ends_up_like_a_new_one() {
     for output in OUTPUTS {
         let (cutoff, resonance) = (Cutoff::new(3000.0).unwrap(), Resonance::new(7.0).unwrap());

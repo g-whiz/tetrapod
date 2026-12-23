@@ -2,6 +2,8 @@
 //!
 //! [`Frequency`] sets the pitch.
 
+use core::{hint::cold_path, mem};
+
 use crate::{Frequency, SAMPLE_RATE, parameter::parameter};
 
 const TURN: f32 = 4_294_967_296.0;
@@ -92,41 +94,94 @@ impl Oscillator {
     ///
     /// The function is safe to call in the audio path.
     pub fn render(&mut self, shape: Shape, output: &mut [f32]) {
+        self.run(shape, output, |output, sample| *output = sample);
+    }
+
+    /// Adds the next samples to `output`, which saves the memory for a second signal.
+    ///
+    /// The function is safe to call in the audio path.
+    pub fn add(&mut self, shape: Shape, output: &mut [f32]) {
+        self.run(shape, output, |output, sample| *output += sample);
+    }
+
+    #[inline]
+    fn run(&mut self, shape: Shape, output: &mut [f32], put: impl Fn(&mut f32, f32)) {
         if self.shape != Some(shape) {
             let before = self.shape.map_or(0.0, |old| old.value(self.phase));
             self.held += 0.5 * (shape.value(self.phase) - before);
             self.shape = Some(shape);
         }
         match shape {
-            Shape::Saw => self.run(output, saw, [(0, -2.0)]),
+            Shape::Saw => self.run_with(output, put, Self::advance_saw),
             Shape::Pulse(width) => {
                 let end = to_phase(width.value());
-                self.run(output, |phase| pulse(phase, end), [(0, 2.0), (end, -2.0)]);
+                let mut level = pulse(self.phase, end);
+                self.run_with(output, put, |oscillator| {
+                    oscillator.advance_pulse(end, &mut level)
+                });
             }
         }
     }
 
-    fn run<const STEPS: usize>(
+    #[inline]
+    fn run_with(
         &mut self,
         output: &mut [f32],
-        value: impl Fn(u32) -> f32,
-        steps: [(u32, f32); STEPS],
+        put: impl Fn(&mut f32, f32),
+        mut advance: impl FnMut(&mut Self) -> f32,
     ) {
-        for sample in output {
-            self.phase = self.phase.wrapping_add(self.increment);
-            let mut next = value(self.phase);
-            for (place, height) in steps {
-                let past = self.phase.wrapping_sub(place);
-                if past < self.increment {
-                    let after = to_f32(past) / to_f32(self.increment);
-                    let before = 1.0 - after;
-                    self.held += 0.5 * height * after * after;
-                    next -= 0.5 * height * before * before;
-                }
-            }
-            *sample = self.held;
-            self.held = next;
+        let (groups, rest) = output.as_chunks_mut::<4>();
+        for [first, second, third, fourth] in groups {
+            put(first, advance(self));
+            put(second, advance(self));
+            put(third, advance(self));
+            put(fourth, advance(self));
         }
+        for sample in rest {
+            put(sample, advance(self));
+        }
+    }
+
+    #[inline]
+    fn advance_saw(&mut self) -> f32 {
+        self.phase = self.phase.wrapping_add(self.increment);
+        let mut next = saw(self.phase);
+        if self.phase < self.increment {
+            cold_path();
+            next = self.spread(next, self.phase, -1.0);
+        }
+        mem::replace(&mut self.held, next)
+    }
+
+    /// Moves one sample ahead in a pulse that falls at `end`. `level` holds its plain
+    /// value, which changes only at a step.
+    #[inline]
+    fn advance_pulse(&mut self, end: u32, level: &mut f32) -> f32 {
+        self.phase = self.phase.wrapping_add(self.increment);
+        let past_end = self.phase.wrapping_sub(end);
+        let mut next = *level;
+        if self.phase < self.increment || past_end < self.increment {
+            cold_path();
+            *level = pulse(self.phase, end);
+            next = *level;
+            if self.phase < self.increment {
+                next = self.spread(next, self.phase, 1.0);
+            }
+            if past_end < self.increment {
+                next = self.spread(next, past_end, -1.0);
+            }
+        }
+        mem::replace(&mut self.held, next)
+    }
+
+    /// Spreads a step of twice the height `half`, which the phase passed by `past`,
+    /// over the held sample and over `next`, which it returns.
+    #[inline]
+    fn spread(&mut self, next: f32, past: u32, half: f32) -> f32 {
+        let after = to_f32(past) / to_f32(self.increment);
+        let before = 1.0 - after;
+        self.held += half * after * after;
+        next - half * before * before
     }
 }
 

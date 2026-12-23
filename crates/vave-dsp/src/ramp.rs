@@ -1,4 +1,4 @@
-use core::{array, iter};
+use core::array;
 
 /// A parameter value that moves to its target in a straight line, one step
 /// for each sample.
@@ -41,6 +41,7 @@ impl Ramp {
     ///
     /// A ramp that is still moving turns towards the new target from where it
     /// is. With `samples` 0, the value changes to `target` at once.
+    #[inline]
     pub fn set_target(&mut self, target: f32, samples: u16) {
         self.step = if samples == 0 {
             0.0
@@ -52,12 +53,14 @@ impl Ramp {
     }
 
     /// Moves one sample ahead and returns the new value.
+    #[inline]
     pub fn advance(&mut self) -> f32 {
         self.remaining = self.remaining.saturating_sub(1);
         self.value()
     }
 
     /// Returns the current value.
+    #[inline]
     #[must_use]
     pub fn value(&self) -> f32 {
         self.target - self.step * f32::from(self.remaining)
@@ -118,28 +121,32 @@ impl<const COUNT: usize, const FRAMES: u16> Ramps<COUNT, FRAMES> {
     }
 
     /// Returns the current values.
+    #[inline]
     pub(crate) fn values(&self) -> [f32; COUNT] {
         self.values_before_end(self.remaining)
     }
 
-    /// Returns whether the values have yet to reach their targets.
-    pub(crate) const fn is_ramping(&self) -> bool {
-        self.remaining > 0
+    /// Returns how many of the next `limit` frames move. Those after them rest.
+    #[inline]
+    pub(crate) fn moving_frames(&self, limit: usize) -> usize {
+        limit.min(self.remaining.into())
     }
 
-    /// Returns the values for each of the next frames, without an end.
+    /// Returns the values for each of the next frames, of which no more may be used
+    /// than [`moving_frames`](Self::moving_frames) allows.
     ///
     /// The ramps themselves stay where they are.
-    pub(crate) fn frames(&self) -> impl Iterator<Item = [f32; COUNT]> + use<COUNT, FRAMES> {
-        let Self { target, step, .. } = *self;
-        let mut remaining = f32::from(self.remaining);
-        iter::repeat_with(move || {
-            remaining = (remaining - 1.0).max(0.0);
-            array::from_fn(|place| target[place] - step[place] * remaining)
-        })
+    #[inline]
+    pub(crate) fn line(&self) -> Line<COUNT> {
+        Line {
+            target: self.target,
+            step: self.step,
+            remaining: self.remaining.into(),
+        }
     }
 
     /// Moves `frames` ahead.
+    #[inline]
     pub(crate) fn skip(&mut self, frames: usize) {
         self.remaining = self
             .remaining
@@ -148,6 +155,7 @@ impl<const COUNT: usize, const FRAMES: u16> Ramps<COUNT, FRAMES> {
 
     /// Moves one frame ahead and writes the new values over `values`, which hold
     /// the current ones. At rest, this costs one comparison.
+    #[inline]
     pub(crate) fn advance(&mut self, values: &mut [f32; COUNT]) {
         if self.remaining > 0 {
             self.remaining -= 1;
@@ -161,6 +169,7 @@ impl<const COUNT: usize, const FRAMES: u16> Ramps<COUNT, FRAMES> {
     ///
     /// The groups count from the end of the ramps, so a frame has the same values
     /// for every `limit`. Ramps at rest always move by `limit` frames.
+    #[inline]
     pub(crate) fn advance_group(&mut self, limit: usize) -> (usize, [f32; COUNT]) {
         if self.remaining == 0 {
             return (limit, self.target);
@@ -174,8 +183,37 @@ impl<const COUNT: usize, const FRAMES: u16> Ramps<COUNT, FRAMES> {
         (usize::from(frames), values)
     }
 
+    #[inline]
     fn values_before_end(&self, frames: u16) -> [f32; COUNT] {
         let frames = f32::from(frames);
         array::from_fn(|place| self.target[place] - self.step[place] * frames)
+    }
+}
+
+/// The values of moving [`Ramps`], frame by frame.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Line<const COUNT: usize> {
+    target: [f32; COUNT],
+    step: [f32; COUNT],
+    remaining: f32,
+}
+
+impl<const COUNT: usize> Line<COUNT> {
+    /// Returns the line `frames` ahead.
+    #[inline]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a ramp has at most 65,535 frames, which an f32 holds exactly"
+    )]
+    pub(crate) const fn after(mut self, frames: usize) -> Self {
+        self.remaining -= frames as f32;
+        self
+    }
+
+    /// Moves one frame ahead and returns the new values.
+    #[inline]
+    pub(crate) fn advance(&mut self) -> [f32; COUNT] {
+        self.remaining -= 1.0;
+        array::from_fn(|place| self.target[place] - self.step[place] * self.remaining)
     }
 }
