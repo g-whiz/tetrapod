@@ -168,48 +168,60 @@ The sizes in this table are those that the pinned compiler gives for the device:
 | Base values, values after the curve, map to targets | 272 x (2 + 4 + 1) | 1,904 |
 | Values per voice | 19 x 8 x 4 | 608 |
 | Step values, slots, connections, lanes, segments | 8 x (32 + 2) + 32 x 8 + 8 x (4 + 16) | 688 |
-| Active targets with copies of their curves and base values, targets per voice, prepared connections and lanes | 35 x 28 + 19 x 16 + 32 x 8 + 8 x 16 | 1,668 |
-| Modulator state | (4 x 8 + 8) x 16 | 640 |
-| Source values of the track and 8 voices, note values, sums | 9 x 64 + 8 x 16 + 19 x 4 | 780 |
-| Modules, voices, lists of targets, times, and the seed | 40 + 8 x 16 + 108 + 40 | 316 |
-| `TrackModulation` | 20% of the 32 KiB of a track | 6,604 |
+| Active targets with their curves, starts, and first connections, targets per voice, other connections, prepared lanes | 35 x 32 + 19 x 32 + 32 x 8 + 8 x 20 | 2,144 |
+| Modulator state per voice, prepared slots with the state of the track | 4 x 8 x 16 + 8 x 56 | 960 |
+| Source values of the track, source and note values of 8 voices | 16 x 4 + 19 x 8 x 4 | 672 |
+| Modules, starts of notes, lists of targets, places of the voices, times, and the seed | 40 + 8 x 12 + 92 + 12 + 36 | 276 |
+| `TrackModulation` | 22% of the 32 KiB of a track | 7,252 |
 | Ramps of the engine for the values per voice | 19 x 8 x 12 | 1,824 |
-| Total | 26% of the 32 KiB of a track | 8,428 |
+| Total | 28% of the 32 KiB of a track | 9,076 |
 
 The ramps belong to `vave-engine` and are not part of `TrackModulation`, but they use the same 32 KiB. The table leaves out the ramps for the parameters of the inserts and the channel, because their number is known only with those effects.
 
 The `Patch` of CPU0 takes 1,144 more bytes per track, in the memory of the open project. A `TrackModulation` belongs in a static. A function that creates one at run time also puts temporary copies of its parts on the stack, and these do not fit in a stack of 8 KiB, the size that `fm1` sets.
 
-The figures below are counted instructions and not measured cycles. They come from the image `vave-dsp-check` with the firmware profile (`opt-level = "s"`), which the emulator of `docs/design/device-toolchain.md` ran one instruction at a time.
+The figures below are counted instructions and not measured cycles. They come from the image `vave-dsp-check` with the firmware profile (`opt-level = "s"`), which `just device-cost` runs in the emulator of `docs/design/device-toolchain.md` one instruction at a time.
 
-Each figure is the smallest count of 8 ticks. The differences between runs with different numbers of an item give its count.
+Each figure is a quarter of the slowest block, which has 4 ticks. The differences between the kernels with different numbers of an item give its count.
 
 When the patch changes, the next tick prepares the targets and connections, so an ordinary tick looks up nothing. A change of lanes prepares only the lanes, because a scene can change them on all tracks at once. The common phase is that of a slot per voice, which goes on once for all voices. A target that differs between voices also has a value for the track, which the screen shows.
 
+The voices that sound have the first places in every table. A tick therefore chooses the kind of a modulator, a connection, or a curve once for all voices and not once for each.
+
+A tick leaves out work whose inputs have not changed:
+
+- The settings of a modulator, such as its step per tick, are computed again only after one of its parameters has moved.
+- The value of a parameter that only a note moves is computed again only after a note has started or the base value or the lane has moved.
+- The macros are read again only after one of them has moved.
+
+This saves nothing in a tick in which all of these inputs move. The figures for the modulators hold for parameters that do not move.
+
 | Item, per tick | Instructions, once per track | Instructions, per voice |
 | --- | --- | --- |
-| LFO, envelope, steps, random | 284, 182, 230, 284 | 141, 97, 104, 158 |
-| Common phase of a slot per voice, for the same four | 290, 210, 273, 273 | None |
-| Connection, with or without a scaling source | 14 | 14 |
-| Target with the curve `Linear` | 52 | 40 |
-| Target with the curve `Exponential` | 84 | 72 |
-| `Smooth` lane with a `Linear` parameter that only it moves | 67 | None |
-| Track without any of these | 574 | None |
+| LFO, envelope, steps, random | 204, 158, 160, 199 | 75, 52, 35, 62 |
+| Common phase of a slot per voice, for the same four | 146, 127, 146, 146 | None |
+| Connection without a scaling source | 11 | 9 |
+| Target with the curve `Linear` | 19 | 5 |
+| Target with the curve `Exponential` | 52 | 39 |
+| `Smooth` lane to a parameter that only it moves | 62 | None |
+| Track without any of these | 225 | None |
+
+The figures per voice are averages over 8 voices.
 
 A full track uses all 8 slots with two of each modulator, all 32 connections, 35 targets, and 8 `Smooth` lanes to other parameters, with four curves in turn:
 
 | Work | Instructions |
 | --- | --- |
-| Full track without voices, per tick | 5,969 |
-| Each voice of it, per tick | 1,786 |
-| 4 full tracks with 18 voices (8 drum, 2 break, 2 x 4 synthesizer), per tick | 56,112 |
-| The same for the 4 ticks of a block | 224,448 |
-| First tick of a full track with 8 voices after a change to modules, slots, or connections | 37,736 |
-| New clip with 8 other lanes and segments on one track, in addition to the tick: 7,006 to apply the changes and 3,369 to prepare the lanes | 10,375 |
+| Full track without voices, per tick | 2,768 |
+| Each voice of it, per tick | 727 |
+| 4 full tracks with 18 voices (8 drum, 2 break, 2 x 4 synthesizer), per tick | 25,463 |
+| The same for the 4 ticks of a block | 101,850 |
+| First tick of a full track with 8 voices after a change to modules, slots, or connections | 40,029 |
+| New clip with 8 other lanes and segments on one track, in addition to the tick | 8,345 |
 
-The first voice of a track adds 22 instructions to its 1,786, so the total is 4 x (5,969 + 22) + 18 x 1,786.
+An instruction takes 2.4 to 2.7 cycles on average, because calls, branches, and loads are expensive. The estimate of Section 5.4 of `docs/design/benchmark.md` gives 244,000 to 279,000 cycles per block for the full load, which is 26 to 30% of a block at 320 MHz and 33 to 38% of the budget of PROP-5. Cache misses add to it. With `opt-level = 3` for `vave-dsp` and `vave-mod`, the estimate is 216,000 to 249,000 cycles.
 
-An instruction takes 2.7 to 3.0 cycles on average, because calls, branches, and loads are expensive. The estimate of Section 5.5 of `docs/design/benchmark.md` gives 605,000 to 669,000 cycles per block for the full load, which is 65 to 72% of a block at 320 MHz and 82 to 90% of the budget of PROP-5. Cache misses add to it. With `opt-level = 3` for `vave-dsp` and `vave-mod`, the estimate is 438,000 to 494,000 cycles.
+In a trial that left out no work, the same load took 307,000 to 351,000 cycles at `"s"` and 242,000 to 280,000 at 3. These figures are the ones to plan with, because connections and lanes may move the parameters of every slot.
 
 The M4 benchmark must measure the cost of each modulator type, a connection, an exponential target, and the first tick after a change on CPU1. It must also measure the slowest block at full load with all notes starting in one tick, with the code in RAM and in flash, because one cache miss takes about 413 cycles (calculated from 1.29 us in Section 4.2 of `docs/research/hardware.md`).
 

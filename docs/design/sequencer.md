@@ -92,7 +92,7 @@ With 4 bytes of counts, a track takes 36 + 12 + 320 + 128 + 384 + 4 = 884 bytes,
 - When the tempo changes, the crate sends each active segment again with the same two keyframes, its phase at the end of the tick, and the new increment. The value does not jump, and `vave-mod` keeps a fixed increment per segment. An external clock can cause this in every block.
 - Identifiers have 16 bits and count per track. After wrapping, the crate skips those that still sound.
 
-A scene that changes the clips of all 4 tracks makes CPU1 prepare the lanes of all tracks in one tick. The targets and connections stay prepared, because they do not depend on the clip. Section 5.4 of `docs/design/benchmark.md` estimates the cost: modulation takes 78 to 87% of that block at 320 MHz with the 18 voices of the full load, or 107 to 119% with 8 voices on each track, and 65 to 72% with 18 voices and no change.
+A scene that changes the clips of all 4 tracks makes CPU1 prepare the lanes of all tracks in one tick. The targets and connections stay prepared, because they do not depend on the clip. Section 5.4 of `docs/design/benchmark.md` estimates the cost: modulation takes 37 to 42% of that block at 320 MHz with the 18 voices of the full load, or 45 to 51% with 8 voices on each track, and 26 to 30% with 18 voices and no change.
 
 The change stays in one tick, and the benchmark times this case (proposal). The deadline applies to the whole block, so spreading the work over its ticks saves nothing. Spreading it over blocks would let new notes start with the old automation.
 

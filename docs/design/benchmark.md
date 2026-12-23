@@ -254,7 +254,7 @@ Depth of sound design comes first (OD-5). If 4 tracks do not fit, the full load 
 
 ### 5.4. Modulation
 
-Section 6 of `docs/design/modulation.md` gives the counted instructions of each item, which are not measured cycles. The full load has 88 modulators, 352 connections, 514 targets and lanes, and 16 common phases per control tick, and 4 control ticks per block. With the measured average costs m, c, t, and p and the cost e of an empty track, a block takes 4 x (88m + 352c + 514t + 16p + 4e) cycles. Cases of their own time each modulator type and an exponential target.
+Section 6 of `docs/design/modulation.md` gives the counted instructions of each item, which are not measured cycles. The full load has 88 modulators, 352 connections, 514 targets and lanes, and 16 common phases per control tick, and 4 control ticks per block. With the measured average costs m, c, t, and p and the cost e of an empty track, a block takes 4 x (88m + 352c + 514t + 16p + 4e) cycles. A slot whose parameters move costs more than m, because `vave-mod` then computes its settings again, and no case has such a slot. Cases of their own time each modulator type and an exponential target.
 
 One more case times the first control tick after a change to modules, slots, or connections, which also prepares the targets and connections. It reports the largest time for a track with all 35 targets and 8 lanes active, and `docs/design/modulation.md` gets the result.
 
@@ -262,12 +262,12 @@ A scene can change the clips of all 4 tracks (OD-37, OD-38) in one tick, which p
 
 | Voices | Change | Counted instructions per block | Estimated cycles per block (Section 5.5) | Part of a block |
 | --- | --- | --- | --- | --- |
-| 18, as in the full load | None | 224,916 | 605,000 to 669,000 | 65 to 72% |
-| 18, as in the full load | New clips | 267,852 | 727,000 to 808,000 | 78 to 87% |
-| 8 on each of 4 tracks | None | 325,912 | 873,000 to 963,000 | 94 to 104% |
-| 8 on each of 4 tracks | New clips | 368,848 | 995,000 to 1,102,000 | 107 to 119% |
+| 18, as in the full load | None | 101,850 | 244,000 to 279,000 | 26 to 30% |
+| 18, as in the full load | New clips | 135,231 | 339,000 to 385,000 | 37 to 42% |
+| 8 on each of 4 tracks | None | 137,116 | 324,000 to 370,000 | 35 to 40% |
+| 8 on each of 4 tracks | New clips | 170,497 | 419,000 to 477,000 | 45 to 51% |
 
-The figures are those of the kernels `mod-load`, `mod-load-scene`, `mod-dense`, and `mod-dense-scene` at `opt-level = "s"`. They leave out the start of notes in that tick. At `opt-level = 3`, the four estimates are 26 to 31% lower.
+The figures are those of the kernels `mod-load`, `mod-load-scene`, `mod-dense`, and `mod-dense-scene` at `opt-level = "s"`. They leave out the start of notes in that tick. At `opt-level = 3`, the four estimates are 10 to 24% lower.
 
 An earlier version of this rule allowed the modulation 225,000 cycles, which is 1 cycle for each instruction. The sources show that this is too low, so the rule now judges the modulation only as a part of the full load:
 
@@ -284,36 +284,36 @@ The table shows the slowest block in thousands of cycles, for the profile of the
 
 | Part | Instructions at `"s"`, in thousands | Estimate at `"s"` | Estimate at 3 | Limit |
 | --- | --- | --- | --- | --- |
-| Full load on one core | 1,475 | 3,523 to 4,035 | 2,288 to 2,641 | 742 |
-| Share of CPU1 | 1,141 | 2,807 to 3,206 | 1,869 to 2,155 | 742 |
-| Share of CPU0 | 335 | 718 to 832 | 422 to 489 | 371 |
-| Drums, 8 hits | 311 | 698 to 815 | 488 to 572 | |
-| Modulation, with the start of the notes | 262 | 692 to 771 | 489 to 557 | |
-| Synthesizer, 8 voices | 194 | 486 to 562 | 371 to 428 | |
-| Breaks, 2 voices | 242 | 469 to 552 | 251 to 294 | |
+| Full load on one core | 1,310 | 3,064 to 3,535 | 2,035 to 2,359 | 742 |
+| Share of CPU1 | 1,000 | 2,417 to 2,782 | 1,652 to 1,913 | 742 |
+| Share of CPU0 | 311 | 649 to 757 | 387 to 450 | 371 |
+| Drums, 8 hits | 304 | 681 to 797 | 482 to 566 | |
+| Synthesizer, 8 voices | 187 | 469 to 544 | 365 to 422 | |
+| Breaks, 2 voices | 241 | 465 to 547 | 250 to 292 | |
 | Reverb | 122 | 307 to 349 | 135 to 153 | |
-| EQ of 4 tracks | 106 | 276 to 315 | 205 to 233 | |
+| Modulation, with the start of the notes | 116 | 280 to 323 | 249 to 290 | |
+| EQ of 4 tracks | 104 | 270 to 309 | 205 to 233 | |
 | Delay | 105 | 231 to 260 | 111 to 127 | |
-| Distortion of 4 tracks | 37 | 111 to 123 | 52 to 59 | |
-| Compressor of 4 tracks | 28 | 72 to 80 | 36 to 42 | |
-| Level and pan of 4 tracks | 23 | 66 to 74 | 53 to 60 | |
+| Distortion of 4 tracks | 37 | 111 to 122 | 52 to 59 | |
+| Compressor of 4 tracks | 27 | 70 to 79 | 36 to 42 | |
+| Level and pan of 4 tracks | 23 | 65 to 72 | 53 to 60 | |
 | Sum of the tracks and the sends | 19 | 48 to 56 | 48 to 56 | |
 | Master chain | 26 | 68 to 78 | 51 to 58 | |
 
 The full load does not fit:
 
 - The instructions alone are above both limits together, which allow 1,114 thousand cycles, even if each took one cycle.
-- The estimate at `opt-level = "s"` is 3.2 to 3.6 times what both cores together may use, and at 3 it is 2.1 to 2.4 times that. Another split cannot help, because the sum is too large.
-- If a taken branch cost only 1 cycle, the low estimate at `"s"` would still be about 3,010 thousand cycles (calculated).
-- A block in which no note starts is not much cheaper, with 3,244 to 3,707 thousand cycles.
-- Steps 1 and 2 of Section 5.3 remove at most half of the modulation and half of the synthesizer, which are 589 to 667 thousand cycles at `"s"` and 430 to 493 at 3 (calculated).
+- The estimate at `opt-level = "s"` is 2.8 to 3.2 times what both cores together may use, and at 3 it is 1.8 to 2.1 times that. Another split cannot help, because the sum is too large.
+- If a taken branch cost only 1 cycle, the low estimate at `"s"` would still be about 2,570 thousand cycles (calculated).
+- A block in which no note starts is not much cheaper, with 2,835 to 3,266 thousand cycles.
+- Steps 1 and 2 of Section 5.3 remove at most half of the modulation and half of the synthesizer, which are 374 to 433 thousand cycles at `"s"` and 307 to 356 at 3 (calculated).
 
-At `"s"`, jumps and the registers that they save take 42% of the low estimate. Two patterns dominate:
+At `"s"`, jumps and the registers that they save take 39% of the low estimate. Two patterns dominate:
 
-- Calls of small functions for each frame. A block makes 32,900 calls. The most frequent functions are the two of `Ramp` with 14,400 calls, `unpack` and `pack` of the half-rate lines with 4,700, `sine` with 2,300, `Curve::apply` with 2,100, the step size of the decoder with 2,100, and the sum of the connections with 1,900.
-- Short loops whose branch costs more than their body: the sections of the EQ with 4,600 passes, the decoder with 6,100, the voices and gains with 32 passes per tick, and `memcpy` and `memset` with 12,300.
+- Calls of small functions for each frame. A block makes 24,500 calls. The most frequent functions are the two of `Ramp` with 14,400 calls, `unpack` and `pack` of the half-rate lines with 4,700, `sine` with 2,300, and the step size of the decoder with 2,100.
+- Short loops whose branch costs more than their body: the sections of the EQ with 4,600 passes, the decoder with 6,100, the voices and gains with 32 passes per tick, and `memcpy` and `memset` with about 12,000.
 
-With `opt-level = 3`, the compiler inlines most of the small functions. A block makes 10,500 calls, jumps fall to 30%, and the low estimate falls by 35%. The code of `vave-dsp-check` grows from 55,476 to 80,160 bytes, and the results stay the same bit for bit. With the same setting for `vave-kernels`, which here stands in for the engine, the low estimate falls by another 9% and the code grows by another 17 KB.
+With `opt-level = 3`, the compiler inlines most of the small functions. A block makes 7,600 calls, jumps fall to 28%, and the low estimate falls by 34%. The code of `vave-dsp-check` grows from 59,348 to 89,324 bytes, and the results stay the same bit for bit. With the same setting for `vave-kernels`, which here stands in for the engine, the low estimate falls by another 10% and the code grows by another 21 KB.
 
 The proposal is `opt-level = 3` for `vave-dsp` and `vave-mod`. The profile belongs to the dependency list of the recovery core, so this change has to wait for the next bootstrap session. The code would still have to become about twice as fast.
 
