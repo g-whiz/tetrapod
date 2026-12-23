@@ -112,6 +112,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | `docs/design/engine.md` | The planned crate `vave-engine`: tracks, instruments, voices, inserts, mixer, and safety limiter |
 | `docs/design/flash-gate.md` | The package, the programs that check and flash it, the attestation file, and the host tool |
 | `docs/design/modulation.md` | Parameters, modulators, connections, and automation curves |
+| `docs/design/project-format.md` | The stored project, its versions, its validation, and the project store of the planned crate `vave-project` |
 | `docs/design/recovery-core.md` | The recovery core, its messages, and its emulator tests |
 | `docs/design/roadmap.md` | Milestones and their order |
 | `docs/design/sequencer.md` | The clock, clips, scenes, note effects, and tunings of the crate `vave-seq` |

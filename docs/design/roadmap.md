@@ -37,7 +37,7 @@ Section 2 of `docs/design/architecture.md` defines the musical and technical ter
 
 M3 does not depend on M2, so the two can run side by side.
 
-The owner and the agents plan the screens and controls together after the first flash of this project's firmware, which is the bootstrap session of M4 (OD-48). This work runs beside the rest of M4 and M5, because M6 needs its result. Settling the interface modes (OD-34) in the same work is a proposal.
+The owner and the agents plan the screens and controls together after the first flash of this project's firmware, which is the bootstrap session of M4 (OD-48). This work runs beside the rest of M4 and M5, because M6 needs its result. Settling the interface modes (OD-34) in the same work is a proposal. The planning also takes up the idea of tetrapod blocks and a breakwater on the screen (OD-54).
 
 The recovery core, the switch to 320 MHz, and the build gate are built after M2 and tested in the emulator before M4 flashes anything. The clock switch is a separate change that follows the recovery core. The flash allow-list stays empty until the firmware saves something. Sections 8 and 9 of `docs/design/device-access.md` state the requirements, `docs/design/recovery-core.md` specifies the recovery core, `docs/design/clock-and-status.md` the clock switch, and `docs/design/flash-gate.md` the build gate.
 
@@ -73,11 +73,12 @@ The owner chose a thin slice of everything:
 - The clean filter and distortion as inserts.
 - Shared delay and reverb.
 - A basic mixer.
-- Saving when stopped.
+- Saving when stopped, and only on request (OD-59).
+- Several projects (OD-58) and the choice of one at power-on (OD-60). The owner decided on both features, and having them already in this version is a proposal.
 
 `docs/design/engine.md` proposes the design of the instruments, inserts, sends, and mixer for this version.
 
-One design constraint applies to M6 and adds no feature to the owner's list (proposal). The first project format and engine interface hold pitch as a scale degree or a note, plus a fine offset (PROP-13 in Section 5 of `docs/design/architecture.md`), so that later tunings need no format change.
+One design constraint applies to M6 and adds no feature to the owner's list (proposal). The first project format and engine interface hold pitch as a scale degree or a note, plus a fine offset (PROP-13 in Section 5 of `docs/design/architecture.md`), so that later tunings need no format change. `docs/design/project-format.md` specifies the format.
 
 ## 6. Later Features
 
@@ -87,16 +88,16 @@ Swing, live recording, and the external clock come right after the first playabl
 | --- | --- |
 | Timing and recording | Swing, live recording, and the external clock, right after M6. Micro-timing, step recording, continue, and jumps come with them (proposal). |
 | Note effects | The core effects of OD-25, with the tunings of OD-30 and OD-31, for the synthesizer. The rhythm effects of OD-33 for the drum kit and the break sampler. Bouncing repeats come later than the core effects (OD-26). The proposed order of the core effects is the one in which OD-25 lists them. |
-| Arrangement | 4 clips per track (OD-37), scenes, several projects. Key and mode per scene need the scenes, so they arrive here and not with the note effects (OD-32). A scene has no tuning, because tuning is only a note effect of each track (OD-45). |
+| Arrangement | 4 clips per track (OD-37) and 4 scenes (OD-56). Key and mode per scene need the scenes, so they arrive here and not with the note effects (OD-32). A scene has no tuning, because tuning is only a note effect of each track (OD-45). |
 | Insert effects | Compressor, gate, multiband EQ, and ring modulation |
 | Filters | Acid or dirty, then comb, formant, and phaser (owner's order) |
-| Synthesizer engines | FM, then wavetable (owner's order) |
+| Synthesizer engines | FM, then wavetable (owner's order), and physical modelling as the fourth engine (OD-57) |
 | Glide | An adjustable glide curve (OD-47) |
 | Master chain | EQ, compressor, and limiter in full. A safety limiter comes before the first audible build, and M4 needs no audible build (proposal). |
 | Modulation | More modulator types, first the envelope follower (OD-44) |
 | Sidechain | For the compressor, the gate, and the envelope follower |
 | USB audio | 4 stereo tracks beside the master |
-| Storage | Saving during playback |
+| Storage | Saving during playback. Several projects (OD-58) and the choice at power-on (OD-60) also belong here if the owner refuses the proposal of Section 5. |
 | Experiments | Spectrum display on the FFT unit, then time-stretch |
 
 The owner suggested effects for a performance mode on 2026-12-22. They are a possible later feature, and the details are open (question 14 in Section 10 of `docs/design/architecture.md`).

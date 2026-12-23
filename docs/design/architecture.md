@@ -42,7 +42,7 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 
 ## 3. Owner Decisions
 
-The owner made these decisions on 2026-12-22, except OD-36 to OD-52 and the present forms of OD-4 and OD-32, which date from 2026-12-23.
+The owner made these decisions on 2026-12-22, except OD-36 to OD-61 and the present forms of OD-4, OD-13, OD-17, OD-18, OD-32, and OD-43, which date from 2026-12-23.
 
 | Decision | Subject | Content |
 | --- | --- | --- |
@@ -58,12 +58,12 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-52 and the pres
 | OD-10 | Break sampler | Streams compressed breaks from flash, with 2 voices that crossfade |
 | OD-11 | Tempo of breaks | Slices that keep their pitch, or a record-style speed change. Time-stretch is a later experiment. |
 | OD-12 | Drum kit | 8 configurable hits, with sampled transients and synthesized tones |
-| OD-13 | Synthesizer | Virtual analogue first, then FM, then wavetable |
+| OD-13 | Synthesizer | Virtual analogue first, then FM, then wavetable. OD-57 adds a fourth engine. |
 | OD-14 | Modulation | A fixed number of modulator slots per track. Each slot can drive any parameter of that track. |
 | OD-15 | Automation | A value per step, with configurable interpolation between steps |
 | OD-16 | Notes | Per-note level, pan, and one parameter that depends on the engine |
-| OD-17 | Arrangement | Scenes, with a clip chosen per track |
-| OD-18 | Storage | Several projects. The first playable version saves when playback is stopped. Saving during playback is a later feature. |
+| OD-17 | Arrangement | Scenes, with a clip chosen per track. OD-56 sets their number. |
+| OD-18 | Storage | Several projects, whose number OD-58 sets. The first playable version can save only while playback is stopped, and only on request (OD-59). Saving during playback is a later feature. |
 | OD-19 | Audio format | Stereo, 44.1 kHz nominal |
 | OD-20 | USB audio | A stereo master, plus 4 stereo tracks if possible |
 | OD-21 | Flash | A balanced split, starting from about 240 KiB for samples |
@@ -88,7 +88,7 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-52 and the pres
 | OD-40 | Randomness | "Have a per-project randomness seed variable. Freeze it by default, let the user change it." |
 | OD-41 | Automation at the end of a clip | "Have one 'phantom step' at clip end" that lets the user choose how automation goes from the end of the loop to its beginning |
 | OD-42 | Value on a step | It replaces the value of the knob. No mode adds the two. |
-| OD-43 | Amount of modulation | 8 modulators, 32 connections, and 4 macros per track |
+| OD-43 | Amount of modulation | 32 connections and 4 macros per track. OD-55 replaces the former number of 8 modulators. |
 | OD-44 | Modulator types | LFO, envelope, steps, and random first. An envelope follower comes later and has to accept the signal of another track as its source (sidechain). |
 | OD-45 | Place of the tuning | "Tuning should only be a note effect, applied per track." The project and its scenes set no tuning. |
 | OD-46 | First playable version | It includes glide, besides one looping clip per track with values per step. Swing, live recording, and the external clock come right after it. |
@@ -98,8 +98,19 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-52 and the pres
 | OD-50 | Sounding drum hits | At most 4 hits of a drum kit sound at the same time. The owner said "less than 8 at a time (e.g. 4)", and 4 is the value chosen from that example. The kit keeps its 8 configurable hits (OD-12). |
 | OD-51 | Longer control tick | "Option 1 sounds good if we need it." A control tick may last 64 frames instead of 32 if the load does not fit otherwise. It stays at 32 until a measurement on the unit shows that the load does not fit. |
 | OD-52 | Drum tracks | At most 2 tracks of a project use the drum kit. The owner said "you may also limit to 1 or 2 drum tracks", and 2 is the value chosen. 1 is also accepted if the load does not fit otherwise. |
+| OD-53 | Name of the project | "tetrapod", also in code. The names in the code and the documents change together in one separate commit. |
+| OD-54 | Theme | The number four: "we have four of each thing: tracks, modulators, clips, synth engines, etc." An idea with open details is that the user interface shows tetrapod wave breaker blocks, perhaps single ones in 3D, and perhaps a breakwater on which animated sound waves break. The planning of the screens (OD-48) takes it up. |
+| OD-55 | Modulators per track | At most 4, in place of the 8 of OD-43. This is an agent's reading of the message in OD-54. The owner was told of it and did not object. |
+| OD-56 | Number of scenes | 4 per project |
+| OD-57 | Synthesizer engines | Four: virtual analogue, FM, wavetable, and physical modelling as the fourth. The first playable version has only the virtual analogue one. |
+| OD-58 | Number of projects | "4. Let's repurpose the extra space elsewhere". Section 7.2 proposes a use for the space. |
+| OD-59 | Saving | Only when the user asks for it. Stopping playback never saves. |
+| OD-60 | Start of the unit | The user chooses the project from a list at power-on. No project opens by itself. |
+| OD-61 | Names | Only projects have names, of at most 12 characters. A track shows its instrument, and a clip or a scene its number. |
 
-`docs/design/sequencer.md` proposes the details of OD-40 and OD-41 in its Section 4, and those of OD-45 in its Section 8. PROP-18 proposes what happens to a fifth hit (OD-50).
+The owner was also offered four as the number of connections, inserts, and drum hits, and did not choose it. The 32 connections (OD-43), 3 inserts (OD-6), and 8 configurable hits (OD-12) therefore stay.
+
+`docs/design/project-format.md` proposes the details of OD-58 to OD-61. `docs/design/sequencer.md` proposes the details of OD-40 and OD-41 in its Section 4, and those of OD-45 in its Section 8. PROP-18 proposes what happens to a fifth hit (OD-50).
 
 The methods for the goals OD-23 and OD-24 are proposals: PROP-4 for the cores, and PROP-11 for the FFT acceleration. The design for OD-25 to OD-33 is also a proposal, in PROP-12 to PROP-16 and Sections 6.5 to 6.7, and so is the design for OD-35, in PROP-17.
 
@@ -124,7 +135,7 @@ Project Status of `AGENTS.md` says which crates exist. The names of crates that 
 
 Section 4 of `docs/design/device-toolchain.md` specifies `vave-dsp-check`, `vave-kernels`, and the runner. `docs/design/recovery-core.md` specifies the two recovery crates, and `docs/design/clock-and-status.md` specifies the clock switch and the status message in `vave-firmware`. Section 9 of `docs/design/flash-gate.md` specifies `vave-unit`. `docs/design/engine.md` specifies `vave-engine`, which also uses `vave-seq`.
 
-Dependencies point downwards only. `vave-dsp` and `vave-recovery` depend on no other crate of the project, `vave-engine`, `vave-seq`, and `vave-project` use `vave-mod`, which uses `vave-dsp`, and only `vave-firmware` depends on `vave-hal`. `vave-recovery-core` and `vave-unit` use `vave-recovery`, and no firmware image contains `vave-unit`. `vave-firmware` embeds the linked program `vave-recovery-core` and takes the interface to it from `vave-recovery`. `vave-kernels` and `vave-firmware` use `vave-dsp`, and `vave-kernels` also uses `vave-mod` and `vave-seq`. The runner uses `vave-kernels`, and `vave-firmware` uses it only with its feature `emulator-log`. Until `vave-hal` exists, `vave-firmware` depends on `fm1`, the board support crate of fm1-rust, directly.
+Dependencies point downwards only. `vave-dsp` and `vave-recovery` depend on no other crate of the project, `vave-engine`, `vave-seq`, and `vave-project` use `vave-mod`, which uses `vave-dsp`, `vave-project` also uses `vave-seq`, and only `vave-firmware` depends on `vave-hal`. `vave-recovery-core` and `vave-unit` use `vave-recovery`, and no firmware image contains `vave-unit`. `vave-firmware` embeds the linked program `vave-recovery-core` and takes the interface to it from `vave-recovery`. `vave-kernels` and `vave-firmware` use `vave-dsp`, and `vave-kernels` also uses `vave-mod` and `vave-seq`. The runner uses `vave-kernels`, and `vave-firmware` uses it only with its feature `emulator-log`. Until `vave-hal` exists, `vave-firmware` depends on `fm1`, the board support crate of fm1-rust, directly.
 
 Portable crates use `no_std` and allocate nothing. They take buffers and tables from their caller, so the same code runs in a host test, in the emulator, and on the unit.
 
@@ -252,17 +263,25 @@ The design uses the lower figure of 464 KiB. This split is a proposal for the be
 | --- | --- |
 | Code and tables | 528 |
 | Samples | 240 |
-| Projects | 96 |
+| Free | 16 |
+| Projects | 80 |
 | Total, `0x04000..0xDC000` | 864 |
 
-Only the sample figure comes from the owner. Two C firmwares have images of 492 and 563 KiB (Section 5.1 of `docs/research/feasibility.md`), so code size is a constraint and CI reports the size of each device image.
+The sample figure comes from the owner (OD-21), and the figure for projects follows from their number (OD-58). Two C firmwares have images of 492 and 563 KiB (Section 5.1 of `docs/research/feasibility.md`), so code size is a constraint and CI reports the size of each device image.
 
-The projects take the top of the area, `0xC4000..0xDC000` (proposal). It is the only range that the running firmware may write (Section 9.2 of `docs/design/device-access.md`).
+The projects take the top of the area, `0xC8000..0xDC000` (proposal). It is the only range that the running firmware may write (Section 9.2 of `docs/design/device-access.md`).
+
+The owner wants the 16 KiB that a fifth project would have taken to be used elsewhere (OD-58). They lie directly below the projects, in `0xC4000..0xC8000`, where they join the samples or the code without a gap. Freeing the top instead would leave a gap that only projects border on.
+
+The recommended use is samples, because 16 KiB hold about 1.5 s more at 22.05 kHz (calculated from Section 5.2 of `docs/research/feasibility.md`). The alternative is code, if the image grows beyond 528 KiB. The choice can wait until the size of the image is known (question 15 in Section 10).
 
 ### 7.3. Saving
 
-- The project store writes a project to a free place and marks it valid last, so a power cut leaves the old copy intact. Section 4 of `docs/design/sequencer.md` proposes 5 project slots of 4 sectors and one free place.
-- Each record has a format version, its counts, a length, and a CRC.
+`docs/design/project-format.md` specifies the format and the project store. These are the main points:
+
+- The project store writes a project to a free place and marks it valid last, so a power cut leaves the old copy intact. The store has 5 places of 4 sectors each, 4 for the projects and 1 free.
+- The firmware saves only on request (OD-59).
+- Each stored project has one header with the format version, the length of the body, and a CRC each for the header and the body.
 - Only a changed project is written, to limit flash wear.
 - Nothing is written while audio plays, until a test on the unit shows that sliced erase causes no underrun.
 
@@ -290,11 +309,12 @@ Answered questions are removed. The others keep their numbers, because other doc
 - Question 4: How many voices does each synthesizer track have? Section 4.4 of `docs/design/engine.md` proposes at most 4.
 - Question 5: How do samples get onto the unit: built into the package, or sent over USB?
 - Question 6: Which USB identifier does the firmware use? `1209:0001` is a default that many firmwares share. The firmware uses it for now, so a host tool must not rely on it (Section 5.2 of `docs/design/recovery-core.md`).
-- Question 7: How large are the pools of notes and lanes, and how many projects are stored? Section 4 of `docs/design/sequencer.md` proposes 512 notes, 16 lanes of 64 steps, and 5 projects.
+- Question 7: How large are the pools of notes and lanes? Section 4 of `docs/design/sequencer.md` proposes 512 notes and 16 lanes of 64 steps, and Section 4 of `docs/design/project-format.md` calculates that 4 projects with full pools fit in flash.
 - Question 8: Which parts of WaveGraph become dependencies?
 - Question 9: How does the interface reach every feature with 27 keys, 14 buttons, and 7 encoders? The planning of OD-48 answers this.
 - Question 11: How do modulated values reach the note effects, which run on CPU0 while CPU1 evaluates modulation? Section 7.1 of `docs/design/sequencer.md` proposes an answer.
 - Question 14: Which interface modes are there (OD-34, planned as OD-48 states), and which performance effects, if any, does the performance mode have? The owner's example for the effects is "loaf breaker", which no document here describes. (Owner)
+- Question 15: What are the free 16 KiB of flash used for (OD-58)? Section 7.2 recommends samples. (Owner)
 
 ## 11. Security Considerations
 

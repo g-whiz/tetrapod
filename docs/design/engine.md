@@ -14,7 +14,7 @@ The engine turns the events of the sequencer into sound. Each track holds its mo
 
 The owner decided on 4 tracks at most (OD-4), 3 inserts and shared sends (OD-6), the instruments (OD-10 to OD-13), three values per note (OD-16), glide with two curves (OD-27, OD-47), one break track at most (OD-49), 4 sounding drum hits (OD-50), a control tick that may last 64 frames (OD-51), and 2 drum tracks at most (OD-52). Depth of sound design comes before tracks and voices (OD-5).
 
-On 2026-12-23, the owner also decided on at most 4 modulators per track, with 32 connections, 4 macros, 3 inserts, and 8 configurable drum hits as before, and on physical modelling as the fourth synthesizer engine after virtual analogue, FM, and wavetable. The 4 scenes and 4 projects of that day do not affect the engine.
+On 2026-12-23, the owner also decided on at most 4 modulators per track (OD-55), with 32 connections and 4 macros (OD-43), 3 inserts (OD-6), and 8 configurable drum hits (OD-12) as before, and on physical modelling as the fourth synthesizer engine after virtual analogue, FM, and wavetable (OD-57). The 4 scenes (OD-56) and 4 projects (OD-58) of that day do not affect the engine.
 
 Everything else here is a proposal. Section 3 of `docs/design/architecture.md` holds the decisions, and its Section 5 the proposals cited as PROP.
 
@@ -113,7 +113,7 @@ A voice adds two oscillators, each a saw or a pulse, filters the sum, and multip
 
 The pitch of each oscillator is the pitch of the note after tuning and glide, plus the parameter `Pitch`, plus the interval of the second oscillator. The frequency is 440 x 2^((p - 69) / 12) Hz, limited to the range of `Frequency`.
 
-A synthesizer track has 1 to 4 voices, set by the parameter `Voices`. With 1 voice, the track is monophonic. The maximum of 4 is a proposal. It fits the owner's theme of four of each thing, is the proposed answer to question 4 in Section 10 of `docs/design/architecture.md`, and matches the full load of the benchmark.
+A synthesizer track has 1 to 4 voices, set by the parameter `Voices`. With 1 voice, the track is monophonic. The maximum of 4 is a proposal. It fits the owner's theme of four of each thing (OD-54), is the proposed answer to question 4 in Section 10 of `docs/design/architecture.md`, and matches the full load of the benchmark.
 
 ### 4.5. Values of a Note
 
@@ -131,7 +131,7 @@ The pan is left out of that sum too, because `vave-mod` adds it to the normalize
 
 ### 4.6. Later Synthesizer Engines
 
-FM, wavetable, and physical modelling use the same functions, voices, takeover, envelopes, and glide as the virtual analogue engine. Only the source of the sound and the parameter table differ. FM and wavetable need no memory per voice beyond the state of their kernels.
+FM, wavetable, and physical modelling (OD-13, OD-57) use the same functions, voices, takeover, envelopes, and glide as the virtual analogue engine. Only the source of the sound and the parameter table differ. FM and wavetable need no memory per voice beyond the state of their kernels.
 
 Physical modelling also needs a short delay line per voice, which holds one period of the lowest note:
 
@@ -504,7 +504,7 @@ The tests drive the engine with a real `Sequencer`, because only `vave-seq` can 
 | `vave-dsp` | A form of the filter for one channel, and gains that place one channel in the stereo field | A voice has one channel until its pan |
 | `vave-dsp` | The kernels `envelope` and `limiter`, added as Section 3.4 of `docs/design/benchmark.md` describes | Sections 6 and 8.3 |
 | `vave-seq` | `NoteStart` returns the `NoteNumber` of the note beside its tuned pitch | Section 13.1 |
-| `vave-mod` | `SLOTS` becomes 4 and `VOICES` becomes 4. `VOICE_SLOTS` stays 4, so every modulator can run per voice. | The decision on 4 modulators, and Section 11 |
+| `vave-mod` | `SLOTS` becomes 4 and `VOICES` becomes 4. `VOICE_SLOTS` stays 4, so every modulator can run per voice. | OD-55, and Section 11 |
 | `vave-mod` | `TrackModulation::load(&mut self, patch: &Patch)`, which replaces the patch, ends all voices, and clears the segments | Section 9 |
 | `vave-mod` | A function of `Patch` that returns the `ParameterIndex` of every parameter of a place in one pass | `Patch::parameter` searches the table for each number |
 

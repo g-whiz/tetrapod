@@ -12,7 +12,7 @@ The sequencer turns clips, keys, and MIDI notes into events with an exact frame.
 
 ## 1. Introduction
 
-The owner decided on values per step (OD-15), three values per note (OD-16), scenes (OD-17), the note effects and tunings (OD-25, OD-26, OD-29 to OD-33), recording before the note effects (OD-28), at most 4 tracks (OD-4), looping clips (OD-36), 4 clips per track to start with (OD-37), empty places in scenes (OD-38), the start of the maqam tunings (OD-39), one random seed per project (OD-40), the phantom step (OD-41), step values that replace the value of the knob (OD-42), the tuning as a note effect of each track (OD-45), the content of M6 (OD-46), the glide curves (OD-47), at most one break track (OD-49), at most 4 sounding drum hits (OD-50), and at most 2 drum tracks (OD-52). Everything else here is a proposal. Section 3 of `docs/design/architecture.md` holds the decisions, and its Section 5 the proposals cited as PROP. The layout of the screen and the controls is out of scope.
+The owner decided on values per step (OD-15), three values per note (OD-16), scenes (OD-17), the note effects and tunings (OD-25, OD-26, OD-29 to OD-33), recording before the note effects (OD-28), at most 4 tracks (OD-4), looping clips (OD-36), 4 clips per track to start with (OD-37), empty places in scenes (OD-38), the start of the maqam tunings (OD-39), one random seed per project (OD-40), the phantom step (OD-41), step values that replace the value of the knob (OD-42), the tuning as a note effect of each track (OD-45), the content of M6 (OD-46), the glide curves (OD-47), at most one break track (OD-49), at most 4 sounding drum hits (OD-50), at most 2 drum tracks (OD-52), and 4 scenes (OD-56). Everything else here is a proposal. Section 3 of `docs/design/architecture.md` holds the decisions, and its Section 5 the proposals cited as PROP. The layout of the screen and the controls is out of scope.
 
 ## 2. Terminology
 
@@ -139,7 +139,7 @@ A new module has other parameters than the old one. `Song::change_patch` therefo
 
 A project has 4 clips per track, 16 in all (OD-37). A clip has at most 128 notes, at most 8 of them on one step, and at most 8 lanes, as `docs/design/modulation.md` assumes, each with a value or none per step.
 
-The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (16 steps), because fixed arrays of the largest size would take 40 KiB. These numbers may grow, so one module holds every count as a constant, and the project format stores its version and its counts.
+The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (16 steps), because fixed arrays of the largest size would take 40 KiB. These numbers may grow, so one module holds every count as a constant. The project format stores one version for the whole project, and only the items that are in use.
 
 | Memory | Arithmetic | Bytes |
 | --- | --- | --- |
@@ -147,7 +147,7 @@ The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (
 | 16 clip headers, each with 8 lane headers of 12 bytes, of which the phantom step takes 3 | 16 x (8 x 12 + 16 + 4) | 1,856 |
 | 4 scenes (a clip per track, key, and mode), 4 user tunings, maps of free chunks and pages, the seed and whether it is frozen | 4 x (4 + 2) + 4 x 28 + 2 x 8 + 8 | 160 |
 | `Patch` of each track | 4 x 1,144 | 4,576 |
-| Stored in a project | | 14,784 |
+| Content of a project, in RAM | | 14,784 |
 | Held, sounding, and waiting notes, effect state, pitches for glide, returned modulation | 4 x (16 x 12 + 16 x 12 + 48 x 24 + 128 + 2 x 4 x 4 + 36 x 4) | 7,360 |
 | The movement that each lane makes, and a count of the edits of each clip | 4 x 8 x 24 + 16 x 2 | 800 |
 | Arriving notes, external clock | 32 x 12 + 128 | 512 |
@@ -156,13 +156,13 @@ The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (
 
 The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. Of the 48 KiB for the open project (Section 7.1 of `docs/design/architecture.md`), 21.6 KiB stay free. Names, undo, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
 
-In flash, a project slot has a fixed size of 4 sectors of 4 KiB. The 14,784 bytes leave 1,600 for the tempo, the swing, the key and mode of the project, the mixer, the sends, names, and record headers with a counter. The 96 KiB for projects are 24 sectors and hold 6 such places: 5 project slots, and one free place that takes the new copy during a save. The old copy stays valid until the new one is complete, and its place is then the free one.
+The `Patch` of the table has 8 modulator slots. With the limit of 4 (OD-55), it takes 944 bytes, so the content of a project falls to 13,984 bytes and the total to 26,256 (calculated).
 
-Each save raises the counter of the project record. If a power cut leaves two valid copies of a project, the one with the newer counter wins, and the place of the older one becomes free.
+These are sizes in RAM and not in flash, where a project is stored in another form. `docs/design/project-format.md` specifies that form, its size, and how a save survives a power cut.
 
 ## 5. Scenes and Launching
 
-A project has 4 scenes. For each track, a scene starts a clip, stops the track, or leaves it alone, and it can set the key and mode (OD-32). An empty place leaves the track playing (OD-38), while Bitwig Studio stops it [BITWIG-LAUNCH]. A launch waits for the next multiple of the launch quantization in the song: off, a sixteenth, a quarter, or 1, 2, or 4 bars. The default is 1 bar, as in Bitwig Studio [BITWIG-PANEL].
+A project has 4 scenes (OD-56). For each track, a scene starts a clip, stops the track, or leaves it alone, and it can set the key and mode (OD-32). An empty place leaves the track playing (OD-38), while Bitwig Studio stops it [BITWIG-LAUNCH]. A launch waits for the next multiple of the launch quantization in the song: off, a sixteenth, a quarter, or 1, 2, or 4 bars. The default is 1 bar, as in Bitwig Studio [BITWIG-PANEL].
 
 A later launch on a track replaces a waiting one. A jump computes the time of a waiting launch again, and a launch while playback is stopped takes effect when playback next starts or continues.
 
