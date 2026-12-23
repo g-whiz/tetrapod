@@ -66,6 +66,8 @@ The delay line clips at 4 times the full scale, which is +12 dBFS. The output of
 
 The decoder reads one code byte with its two samples at a time, because decoding a whole ADPCM block at once would make one audio block cost more than the next (RT-6). It stores its place and the last three samples and has no buffer. A table of 4 KiB in flash gives the step and the next index for each code, so no code needs a branch or a multiplication. The decoder plays at up to 4 times the speed, so it reads at most 512 samples per audio block. A slice that starts inside an ADPCM block adds up to 504 samples to its first audio block, because an ADPCM block can only be decoded from its start.
 
+`vave-dsp` also has a decoder for the 3-bit format of the breaks (Section 4.2.1 of `docs/design/engine.md`). The kernel `decoder-3-bit` checks it in the emulator. The loads still play breaks with the 4-bit decoder. Section 5.5 estimates the difference.
+
 WaveGraph's effects use Q23, and its sampler uses 64-byte blocks, so it is a model here and not a dependency. Its licence, and that of the STM32F modules of Mutable Instruments, would allow reuse (Section 2 of `docs/research/prior-art.md`). `audio-codec-algorithms` is a development dependency for the tests only, under Apache-2.0, one of its two licences. It reads the block format of [RIFF], but it limits a step index above 88 where the decoder returns an error.
 
 ### 3.3. Host Tests
@@ -120,6 +122,7 @@ The constructor `new` takes the parameters in the order of this table. A functio
 | `delay` | `Delay` | `Time`, `Feedback` |
 | `reverb` | `Reverb` | `Decay` |
 | `decoder` | `Decoder` | `Speed` |
+| `three_bit` | `Decoder` | `Speed`, from `decoder` |
 | `fm` | `FmPair` | `Frequency`, `Ratio`, `Index`, `Feedback` |
 | `noise` | `Noise` | `Brightness`. Only `new` also takes a seed, as its first argument. |
 | `envelope` | `Envelope` | `Attack`, `Decay`, `Sustain`, `Release` |
@@ -441,6 +444,15 @@ One track costs this much, with its modulation, its three inserts, and its level
 | A break slice that replaces another one | 167 | 151 |
 
 The two slices read up to 16 lines of 64 bytes from flash in the block in which they start. If none of them is cached, these add 8 to 12 (calculated). A break track then still costs less than a synthesizer track.
+
+The loads play breaks with the 4-bit decoder. The decoder for the 3-bit format of OD-64 costs this much by the calibrated value at `"s"`, in cycles per frame and voice, without the start of a slice:
+
+| Speed of the recording | 4 bits | 3 bits |
+| --- | --- | --- |
+| 0.6 | 52 | 55 |
+| 3.9 | 140 | 153 |
+
+With 3 bits, two slices in the slowest block, of which one starts, take about 6 thousand cycles more (calculated).
 
 Before OD-62, each replaced hit was computed for 2 more blocks while it faded out. The ring-down in its place saves this much, in thousands of cycles:
 

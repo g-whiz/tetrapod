@@ -110,10 +110,10 @@ All codecs are mono. The rates and times are calculated.
 | --- | --- | --- | --- | --- |
 | IMA ADPCM, 4-bit, 256-byte blocks | 4.06 | 22 | 11 | Any block of 505 samples |
 | QOA | 3.24 | 27 | 14 | Any frame of 5,120 samples |
-| ADPCM, 3-bit | 3.04 | 29 | 15 | Any block |
+| ADPCM, 3-bit, 192-byte blocks | 3.04 | 29 | 15 | Any block of 505 samples |
 | ADPCM, 2-bit | 2.03 | 44 | 22 | Any block |
 
-IMA ADPCM is the safe choice, because X0X proves it on this device and a saved decoder state per slice gives an exact start (web, Medium). Rust decoders for it exist, and none was found for the 2-bit and 3-bit forms. No comparison of the codecs on drum breaks was found.
+IMA ADPCM is the safe choice, because X0X proves it on this device and a saved decoder state per slice gives an exact start (web, Medium). Rust decoders for it exist, and none was found for the 2-bit and 3-bit forms. No comparison of the codecs on drum breaks was found, so this project made one and wrote a 3-bit decoder (OD-64 in Section 3 of `docs/design/architecture.md`).
 
 "Streaming" here means that the decoder reads compressed data through the memory-mapped flash. No firmware was found that copies samples to RAM by DMA.
 

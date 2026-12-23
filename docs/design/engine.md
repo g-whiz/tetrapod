@@ -96,9 +96,66 @@ The number of a note selects the slice. The slice starts at sample number x leng
 
 - One slice sounds at a time, and the one that it replaces fades out as a tail. These are the 2 voices of OD-10. `vave-mod` sees one voice, because a tail reads no parameters.
 - A slice whose note is longer than the slice plays on into the next slice of the recording and stops at the end of its note (proposal). It stops earlier only if another note starts a slice or the recording ends. Stopping at the end of the slice was rejected for the first version, because the decoder does not tell its position and a long note could then not play a whole break.
-- All slices have the same length (proposal). Markers at the hits of a recording come later and need a table in `Recording`.
+- All slices have the same length (proposal). Markers at the hits of a recording come later and need a table in `Recording` (Section 4.2.2).
 - With `Keep pitch`, the speed of the decoder is the sample rate of the recording divided by `SAMPLE_RATE`. With `Follow tempo`, it is length x q / beats, where q is the number of quarter notes per frame, so the whole recording lasts as many beats as it states (OD-11).
 - The parameter `Pitch` multiplies both speeds by 2^(p / 12), and the limits of `Speed` apply last.
+
+#### 4.2.1. Format of the Recordings
+
+Breaks are stored in 3 bits per sample (OD-64) and drum hits in 4 bits. The owner compared the formats on breaks only, so drum hits stay as they are until a listening test covers them.
+
+| | 3 bits | 4 bits |
+| --- | --- | --- |
+| Decoder in `vave-dsp` | `three_bit::Decoder` | `decoder::Decoder` |
+| Block | 192 bytes, 505 samples | 256 bytes, 505 samples |
+| Header | The first sample in 16 bits and the index of the step size in 8 | The same, and a byte that is 0 |
+| Codes | 63 groups of 3 bytes with 8 codes each, the first code in the lowest bits | 252 bytes with 2 codes each, the first code in the lowest bits |
+| Bits per sample, with the header | 3.04 | 4.06 |
+
+A code of 3 bits is one of 4 bits whose lowest bit is left out and counts as 0. Both decoders therefore share the table of 4 KiB that gives the distance and the next step size for each code, and bytes of 0 decode to exact silence. In a trial on 8 breaks at 22.05 kHz with the search of `vave-samples`, the median noise lay 20.1 dB below the signal. The step sizes of the 3-bit form of IMA ADPCM gave 18.6 dB. They would also need a table of their own, and bytes of 0 would drift.
+
+A block of 505 samples has these advantages:
+
+- An exact start at any sample costs up to 504 samples more, as in the 4-bit format. A block of 256 bytes would hold 673 samples and cost up to 672.
+- The place of a sample in the data differs between the formats only in the size of a block.
+- A block fills 3 cache lines of 64 bytes if the data starts at a multiple of 64.
+
+Smaller blocks were rejected, because each header takes the space of 8 samples.
+
+Both formats in one image cost about 1 KiB of code and no second table. Section 5.5 of `docs/design/benchmark.md` compares the cycles of the decoders.
+
+`Recording` knows only the 4-bit format so far. For both formats, it needs these changes:
+
+- `Recording::new` takes the format from its caller. The length cannot show it, because 768 bytes are whole blocks of both.
+- It calls the function `check` of the module that decodes the format. Both have the same signature and the same errors.
+- A function returns the format, so that the break sampler refuses 4-bit recordings and the drum kit 3-bit ones. Each voice then holds one type of decoder and needs no branch for each frame.
+
+The recipe `just samples` turns a part of a WAV file into either format. It sums the channels, fades the end of the part, and moves the sample rate by up to half a block, so that the last block is full and a loop needs no silence. The fade at the end is needed because users start single slices: a sound that runs over the bar line ends with the part, and nothing of it is mixed into the start.
+
+#### 4.2.2. Slices Without Their Tails
+
+A slice could be stored without the end of its tail, which leaves a short gap before the next slice (proposal). The owner likes the idea, and whether it sounds good is open (question 11 in Section 16). These sizes are calculated for the bars of OD-65 at 22.05 kHz with 16 slices for each bar:
+
+| Slices | KiB | Saved |
+| --- | --- | --- |
+| Whole | 177.4 | - |
+| Each one shortened to its length at 135 BPM | 159.2 | 10% |
+| Cut where the rest is 20 dB below the loudest part of the slice or 30 dB below that of the bar, in each of 4 bands | 166.1 | 6% |
+| The same with 25 dB for the bar | 147.2 | 17% |
+
+Tails that are really quiet hardly occur. With limits of 25 and 40 dB, the cut saves 0.1%.
+
+- With `Keep pitch`, a slice that is shortened to 135 BPM has no gap at 135 BPM or faster, because the next slice starts before the cut.
+- With `Follow tempo`, the gap keeps its share of the slice at every tempo.
+- A slice that plays slowly, or longer than its place in the bar, ends early.
+
+Slices of different lengths need the following:
+
+- The format of the samples does not change. The recording needs a table with the start of each slice, which takes 4 bytes for a slice and 704 bytes for 11 bars.
+- `Recording` holds that table and the length before the cut. `Follow tempo` calculates the speed from that length.
+- The decoder needs an end position, so that a slice does not play on into the next one, which would come too early.
+- A note that plays several slices, up to the whole break, needs the engine to start each of them at its time.
+- `Slices` counts equal parts now. With a table, a smaller count joins stored slices and keeps their gaps, and a larger one divides them.
 
 ### 4.3. Drum Kit
 
@@ -812,7 +869,7 @@ pub fn check_instruments(kinds: [Option<ModuleKind>; TRACKS]) -> Result<(), Inst
 - `Pressure` has the levels 0 to 3 of Section 10.1. `raised` and `lowered` move it by one level and stop at the ends.
 - `TrackReport` holds the counters of Section 10.2, the peak of each channel, and the values of up to 8 shown parameters. `record` raises the counter of a `Fault`, which stays at its largest value once it is full. The peaks are those of the last block.
 - `SOUNDING_HITS` and `SYNTHESIZER_VOICES` are the constant `VOICES` of `vave-mod`, so the number 4 is stated once, there.
-- `Recording::new` checks that the data consists of whole blocks of 256 bytes, that it holds the stated samples, that every step index is at most 88, and that the rate and the beats are above 0 and finite. It refuses a recording without samples (proposal). The function `check` in `vave_dsp::decoder` reads the blocks, so that only the decoder knows their format. `Recording::new` runs when a project or a sample set is loaded and not in the audio path.
+- `Recording::new` checks that the data consists of whole blocks of 256 bytes (the 4-bit format of Section 4.2.1), that it holds the stated samples, that every step index is at most 88, and that the rate and the beats are above 0 and finite. It refuses a recording without samples (proposal). The function `check` in `vave_dsp::decoder` reads the blocks, so that only the decoder knows their format. `Recording::new` runs when a project or a sample set is loaded and not in the audio path.
 
 ### 14.1. Units of Work
 
@@ -897,6 +954,9 @@ Questions for the owner, which need listening or taste:
 | 3 | Does a fast glide have audible stairs? | One pitch per tick |
 | 4 | Which ceiling and which volume does the first audible build have? | A ceiling of -1 dBFS, and `Master level` at -20 dB |
 | 8 | May a replaced slice end in the ring-down of Section 5.6, so that no slice is dropped for being too young? | Slices fade out as in Section 5.2 |
+| 11 | Do breaks sound good without the tails of their slices, and with which cut (Section 4.2.2)? | Whole slices |
+| 12 | Do breaks sound better with their noise moved to low frequencies, or with more treble against the loss by interpolation? | Neither |
+| 13 | Do drum hits sound good in 3 bits? | 4 bits |
 
 Questions for a measurement or a later design:
 
