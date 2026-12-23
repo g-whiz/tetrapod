@@ -2,7 +2,7 @@
 
 use crate::{
     SAMPLE_RATE,
-    delay::half_band::{HalfBand, settled},
+    delay::half_rate::{HalfBand, pack, settled, unpack},
     exp2,
     parameter::parameter,
     sine,
@@ -104,10 +104,6 @@ const DAMPING: f32 = 0.2;
 /// 1,000 Hz in each sample.
 const OWN_LOSS: f32 = 0.000_004_9;
 
-/// The tank holds four times the full scale, because echoes add up over a long
-/// decay.
-const TANK_SCALE: f32 = 8192.0;
-
 const TAP_GAIN: f32 = 0.6;
 
 /// The change of the phase of the moving diffusers in each sample, for 1 Hz.
@@ -141,9 +137,9 @@ struct Gains {
 /// 11,000 Hz. Without an input, they fall to exactly 0. A new decay time takes
 /// effect over 12 ms.
 ///
-/// The rounding to 16 bits shortens the decay of a quiet sound. A sound at -40
-/// dBFS loses 60 dB in about 0.7 times a decay time of 2 s, and in about 0.4 times
-/// one of 20 s.
+/// A long decay adds up many echoes, so a loud input can make an output far above
+/// the full scale. The caller lowers what it sends to the reverb or the output.
+/// The tank clips at four times the full scale.
 ///
 /// # Examples
 ///
@@ -253,7 +249,7 @@ impl Reverb {
         };
         let gains = &self.gains;
 
-        let mut sample = sum * (TANK_SCALE / 4.0);
+        let mut sample = 0.25 * settled(sum);
         for (place, span) in INPUT.into_iter().enumerate() {
             let pair = place / 2;
             let delayed = gains.input[pair] * line.end(span);
@@ -282,8 +278,7 @@ impl Reverb {
         [0, 1].map(|channel| {
             let taps = TAPS[channel].iter().zip(&gains.taps[channel]);
             taps.map(|((span, place, _), gain)| gain * line.read(*span, *place))
-                .sum::<f32>()
-                / TANK_SCALE
+                .sum()
         })
     }
 }
@@ -341,7 +336,7 @@ impl Line<'_> {
     /// Returns the sample that was written to `span` `delay` samples ago.
     fn read(&self, span: Span, delay: usize) -> f32 {
         let place = self.position.wrapping_add(span.start + delay);
-        f32::from(self.samples[place % Reverb::LINE_SAMPLES])
+        unpack(self.samples[place % Reverb::LINE_SAMPLES])
     }
 
     fn end(&self, span: Span) -> f32 {
@@ -363,16 +358,9 @@ impl Line<'_> {
     }
 
     /// Writes the next sample of `span`.
-    ///
-    /// Rounding towards 0 takes energy out of the loop, so without an input every
-    /// sample reaches 0. Rounding to the nearest number would leave a faint tone.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "the conversion limits a loud sample and rounds towards 0"
-    )]
     fn write(&mut self, span: Span, sample: f32) {
         let place = self.position.wrapping_add(span.start);
-        self.samples[place % Reverb::LINE_SAMPLES] = sample as i16;
+        self.samples[place % Reverb::LINE_SAMPLES] = pack(sample);
     }
 
     /// Passes `sample` through an all-pass lattice, whose delay `span` now gives

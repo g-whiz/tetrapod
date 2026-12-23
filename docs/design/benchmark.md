@@ -40,13 +40,21 @@ All kernels are written from the cited descriptions, and no code is copied. The 
 | Distortion | Soft clip x - 4x^3/27 up to x = 1.5, and 1 beyond, with first-order antiderivative antialiasing [ADAA]. Below an input step of 0.01 it uses the curve at the midpoint. | 48 bytes | Stereo |
 | Compressor | Feedforward, with a soft knee and smoothing in decibels [COMP]. The channels share one gain, computed every 8 frames and ramped. | 64 bytes | Stereo |
 | EQ | Low shelf, two peaks, and high shelf, as biquads with the coefficients of [COOKBOOK] | 160 bytes | Stereo |
-| Delay | 16-bit line at half the rate, with a half-band filter, linear interpolation, and feedback | 128 bytes | Stereo, plus `line: &mut [i16]` |
+| Delay | 16-bit line at half the rate, with a half-band filter, interpolation from 8 points, and feedback | 128 bytes | Stereo, plus `line: &mut [i16]` |
 | Reverb | Four all-pass diffusers into a recirculating tank [PLATE], 16-bit at half the rate | 256 bytes, and at most 32 KiB lent | As the delay |
 | Decoder | 4-bit mono IMA ADPCM [IMA] in 256-byte blocks of 505 samples [RIFF], with linear interpolation | 32 bytes | `render(&mut self, data: &[u8], output: &mut [f32]) -> Result<(), DecodeError>` |
 | FM pair | Phase modulation of one sine by another, with feedback, on `sine` of `vave-dsp` [FM] | 48 bytes | `render(&mut self, output: &mut [f32])` |
 | Modulation | `TrackModulation` of the planned crate `vave-mod` | `docs/design/modulation.md` | The same |
 
-[PLATE] gives its delay lengths for 29,761 Hz. At 22.05 kHz they take 32.5 KiB (Section 4 of `docs/research/feasibility.md`), so the reverb shortens them by 2% to fit the 32 KiB of the architecture. The decoder reads sample by sample, because decoding a whole ADPCM block at once would make one audio block cost more than the next (RT-6). It plays at up to 4 times the speed, so it reads at most 512 samples per audio block.
+[PLATE] gives its delay lengths for 29,761 Hz. At 22.05 kHz they take 32.5 KiB (Section 4 of `docs/research/feasibility.md`), so the reverb shortens them by 2% to fit the 32 KiB of the architecture. It gives each delay and each output a loss for its length instead of four decay factors, because a short decay would otherwise not lower the first 150 ms.
+
+This project calculated the half-band filter of the delay and the reverb. It is an elliptic low-pass filter of the ninth order with 60 dB of attenuation from 12,540 Hz. Its passband ripple and its edge are chosen so that all poles lie on the imaginary axis. The filter then splits into two chains of all-pass sections at the lower rate, and the coefficient of each section is the squared magnitude of a pair of poles. The weights of the interpolation come from a linear program that minimizes the largest error up to 8,000 Hz while no gain exceeds 0.01 dB.
+
+Both lines hold samples in a logarithmic 16-bit format with 2,048 steps in each octave down to -84 dBFS, equal steps below, and a largest sample of 4. Linear 16-bit samples rounded towards 0, as [PLATE] recommends, made a quiet sound decay too fast: a sine at -40 dBFS took 5 s instead of 10 s (measured on the host). The format rounds to the nearest step above -84 dBFS, where the loss of each feedback path is larger than the rounding, and towards 0 below, so the sound still ends in exact silence.
+
+The delay line clips at 4 times the full scale, which is +12 dBFS. The output of the reverb is not limited. Full-scale noise at the longest decay gave a peak of 3.1 (measured on the host), so the caller has to scale the send or the output of the reverb.
+
+The decoder reads sample by sample, because decoding a whole ADPCM block at once would make one audio block cost more than the next (RT-6). It plays at up to 4 times the speed, so it reads at most 512 samples per audio block.
 
 WaveGraph's effects use Q23, and its sampler uses 64-byte blocks, so it is a model here and not a dependency. Its licence, and that of the STM32F modules of Mutable Instruments, would allow reuse (Section 2 of `docs/research/prior-art.md`). `audio-codec-algorithms` is a development dependency for the tests only, under Apache-2.0, one of its two licences. It reads the block format of [RIFF], but it limits a step index above 88 where the decoder returns an error.
 
@@ -61,7 +69,7 @@ The sample rate is 44,117.647 Hz, and references are computed in `f64`. The limi
 | Distortion | A small signal keeps its level to 0.1 dB. For a 1,245 Hz sine at 20 dB of drive, the aliases below 10 kHz have at least 10 dB less power than with the plain curve. |
 | Compressor | Within 0.1 dB of the static curve of [COMP] for constant inputs from -60 to 0 dBFS, and attack and release times within 5% |
 | EQ | Within 0.1 dB of the analytic response from 20 Hz to 18 kHz, for bands from 40 Hz, Q up to 4, and gains of -18, 0, and 18 dB |
-| Delay, reverb | An impulse returns from the delay at the set frame. The decay time of the reverb at 1 kHz is within 20% of the setting. After 60 s of noise at the longest decay, the output is finite and then falls to exactly 0. |
+| Delay, reverb | An impulse returns from the delay at the set frame. A repeat at any time, also between two frames, loses at most 1 dB at 8 kHz. For a 1 kHz sine at -6, -26, and -40 dBFS, the level after 30 repeats at a feedback of 0.9 is within 5% of the set fall in decibels, and the decay time of the reverb is within 20% of the setting. After 60 s of noise at the longest decay, the output is finite and then falls to exactly 0. |
 | Decoder | Equal to `audio-codec-algorithms`. At least 20 dB signal-to-noise ratio for an encoded 1 kHz sine at -6 dBFS. Truncated data and a step index above 88 return an error. |
 | FM pair | Carrier and five sidebands within 0.1 dB of the Bessel functions for indices 0.5, 2, and 5, above -60 dB |
 | Modulation | Section 9 of `docs/design/modulation.md` |

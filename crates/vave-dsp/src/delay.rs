@@ -1,8 +1,8 @@
 //! A delay, which repeats a signal, and its parameters.
 
-pub(crate) mod half_band;
+pub(crate) mod half_rate;
 
-use half_band::HalfBand;
+use half_rate::{HalfBand, pack, settled, unpack};
 
 use crate::{Ramp, parameter::parameter};
 
@@ -21,14 +21,18 @@ parameter! {
     Feedback as value from 0.0 to 0.95
 }
 
-/// The line holds twice the full scale, because repeats add up.
-const LINE_SCALE: f32 = 16_384.0;
-
 /// A delay of one sample of the line.
 const ONE: u32 = 1 << 16;
 
 /// The delay of an impulse by the filters and by the pairing of the frames.
 const LATENCY: u32 = 3 * ONE;
+
+/// The number of frames that the interpolation reads on each side of a place.
+const REACH: usize = 4;
+
+/// The shortest line, in frames, that holds the shortest delay with its
+/// interpolation.
+const SHORTEST_LINE: usize = 16;
 
 const FEEDBACK_RAMP: u16 = 64;
 
@@ -38,8 +42,8 @@ const TOP_SPEED: f32 = 0.5;
 /// A stereo delay with feedback, which gives only the repeats.
 ///
 /// The repeats run at half the sample rate in 16-bit memory that the caller
-/// lends, so they hold nothing above about 11,000 Hz. They clip at twice the full
-/// scale. Without an input, they fall to exactly 0.
+/// lends, so they hold nothing above about 11,000 Hz. They clip at four times the
+/// full scale. Without an input, they fall to exactly 0.
 ///
 /// A new time does not click. The delay glides to it like a tape machine and
 /// bends the pitch of the repeats meanwhile, by at most a fifth up or an octave
@@ -101,19 +105,20 @@ impl Delay {
     ///
     /// `line` holds the sound of both channels. The caller fills it with zeros
     /// before the first call and then lends the same memory each time. It needs
-    /// one sample for each frame of the longest time, and two more. A shorter line
-    /// limits the time, and an empty one gives silence. The slices have the same
-    /// length.
+    /// one sample for each frame of the longest time, and eight more. A shorter
+    /// line limits the time, and one below 32 samples gives silence. The slices have
+    /// the same length.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32], line: &mut [i16]) {
         let (line, _) = line.as_chunks_mut::<2>();
-        let Some(last) = line.len().checked_sub(1) else {
+        if line.len() < SHORTEST_LINE {
             left.fill(0.0);
             right.fill(0.0);
             return;
-        };
-        let limit = u32::try_from(last).map_or(u32::MAX, |last| last.saturating_mul(ONE));
+        }
+        let limit =
+            u32::try_from(line.len() - REACH).map_or(u32::MAX, |frames| frames.saturating_mul(ONE));
         self.current = self.current.min(limit);
-        if self.position > last {
+        if self.position >= line.len() {
             self.position = 0;
         }
         for (left, right) in left.iter_mut().zip(right) {
@@ -141,28 +146,24 @@ impl Delay {
 
     /// Writes one sample of each channel to the line, given as the sum of the two
     /// paths of its filter, and returns the repeats that are due.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "the conversion to 16 bits limits a loud sample and rounds towards 0, so each \
-                  repeat is smaller than the last until it is 0"
-    )]
     fn exchange(&mut self, sums: [f32; 2], line: &mut [[i16; 2]], limit: u32) -> [f32; 2] {
         self.glide(limit);
         let early = self.current.saturating_sub(LATENCY);
-        let output = read(line, self.position, early);
-        let repeat = read(line, self.position, self.current);
+        let weights = weights(self.current);
+        let output = read(line, self.position, early, &weights);
+        let repeat = read(line, self.position, self.current, &weights);
         let feedback = self.feedback.advance();
         if let Some(frame) = line.get_mut(self.position) {
             for channel in 0..2 {
-                let sum = sums[channel] * (LINE_SCALE / 2.0) + feedback * repeat[channel];
-                frame[channel] = sum as i16;
+                let sum = 0.5 * settled(sums[channel]) + feedback * repeat[channel];
+                frame[channel] = pack(sum);
             }
         }
         self.position += 1;
         if self.position >= line.len() {
             self.position = 0;
         }
-        output.map(|sample| sample / LINE_SCALE)
+        output
     }
 
     /// Moves the delay towards its target, with a speed that itself changes
@@ -194,21 +195,51 @@ fn line_delay(time: Time) -> u32 {
     (time.frames() * 32_768.0) as u32
 }
 
-/// Returns the frame that was written `delay` before the one that is next at
-/// `position`.
+/// Returns the weights of the eight frames around the end of `delay`, the newest
+/// first, for the part of `delay` after the point.
+///
+/// The weights are those of a linear interpolation plus a correction, which is 0
+/// at a whole number and does not change the gain at 0 Hz. The constants minimize
+/// the largest error up to 8,000 Hz, with more weight on low frequencies, where a
+/// gain that varies during a glide would be heard first. The gain is at most 0.01
+/// dB, so with the largest feedback every repeat is smaller than the last. The
+/// loss is at most 0.04 dB up to 6,000 Hz and 0.93 dB at 8,000 Hz.
 #[expect(
     clippy::cast_precision_loss,
     reason = "16 bits fit into an f32 without loss"
 )]
-fn read(line: &[[i16; 2]], position: usize, delay: u32) -> [f32; 2] {
-    let whole = usize::try_from(delay / ONE).unwrap_or(usize::MAX);
+fn weights(delay: u32) -> [f32; 2 * REACH] {
+    const EVEN: [f32; REACH] = [-0.010_875_73, 0.051_085_16, -0.154_446_42, 0.114_236_99];
+    const ODD: [f32; REACH] = [-0.008_023_885, 0.044_235_76, -0.050_413_73, -0.006_505_917];
     let fraction = (delay % ONE) as f32 / ONE as f32;
-    let at = |delay: usize| {
+    let centred = fraction - 0.5;
+    let correction = 4.0 * fraction * (1.0 - fraction);
+    let slope = correction * centred;
+    let mut weights = [0.0; 2 * REACH];
+    for place in 0..REACH {
+        let (even, odd) = (correction * EVEN[place], slope * ODD[place]);
+        weights[place] = even + odd;
+        weights[2 * REACH - 1 - place] = even - odd;
+    }
+    weights[REACH - 1] += 1.0 - fraction;
+    weights[REACH] += fraction;
+    weights
+}
+
+/// Returns the frame that was written `delay` before the one that is next at
+/// `position`, with the `weights` of that delay.
+fn read(line: &[[i16; 2]], position: usize, delay: u32, weights: &[f32; 2 * REACH]) -> [f32; 2] {
+    let whole = usize::try_from(delay / ONE).unwrap_or(usize::MAX);
+    let newest = whole.saturating_sub(REACH - 1);
+    let mut sums = [0.0; 2];
+    for (delay, weight) in (newest..).zip(weights) {
         let place = position
             .checked_sub(delay)
             .unwrap_or_else(|| (position + line.len()).saturating_sub(delay));
-        line.get(place).copied().unwrap_or_default().map(f32::from)
-    };
-    let (newer, older) = (at(whole), at(whole + 1));
-    [0, 1].map(|channel| newer[channel] + fraction * (older[channel] - newer[channel]))
+        let frame = line.get(place).copied().unwrap_or_default();
+        for (sum, packed) in sums.iter_mut().zip(frame) {
+            *sum += weight * unpack(packed);
+        }
+    }
+    sums
 }

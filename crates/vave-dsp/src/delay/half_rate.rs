@@ -49,3 +49,37 @@ pub(crate) fn settled(state: f32) -> f32 {
         0.0
     }
 }
+
+/// The level below which the steps of a packed sample no longer shrink.
+const UNIT: f32 = 1.0 / 16_384.0;
+
+const UNIT_BITS: u32 = UNIT.to_bits();
+
+/// The bits of an `f32` that a packed sample leaves out.
+const LOST_BITS: u32 = 12;
+
+/// Packs `sample` into 16 bits, as a sign and the logarithm of its level.
+///
+/// The packed number counts the steps from [`UNIT`] to the level plus [`UNIT`],
+/// of which each octave has 2,048. The error is about 80 dB below the sound, for
+/// every level down to -84 dBFS, and the smallest step is at -150 dBFS. The
+/// largest sample is almost 4.
+///
+/// Above [`UNIT`], the rounding is to the nearest step, which changes a sample by
+/// less than the smallest loss of a feedback path. Below it, the rounding is
+/// towards 0, so a sound without an input falls to exactly 0.
+pub(crate) fn pack(sample: f32) -> i16 {
+    const OCTAVE: u32 = 1 << 23;
+    const HALF_STEP: u32 = 1 << (LOST_BITS - 1);
+    let distance = (sample.abs() + UNIT).to_bits().saturating_sub(UNIT_BITS);
+    let rounding = if distance >= OCTAVE { HALF_STEP } else { 0 };
+    let steps = ((distance + rounding) >> LOST_BITS).min(0x7fff) as i16;
+    if sample < 0.0 { -steps } else { steps }
+}
+
+/// Returns the sample that [`pack`] has packed.
+pub(crate) fn unpack(packed: i16) -> f32 {
+    let steps = u32::from(packed.unsigned_abs());
+    let level = f32::from_bits((steps << LOST_BITS) + UNIT_BITS) - UNIT;
+    if packed < 0 { -level } else { level }
+}

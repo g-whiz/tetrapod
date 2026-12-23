@@ -36,7 +36,7 @@ fn interrupted_sine(level: f64, loud: u32, silent: u32) -> Vec<f32> {
 ///
 /// The time is twice that of the fall from -5 to -35 dB of the energy that is
 /// still to come, as for a room.
-fn decay_time(seconds: u8, tenths: u8) -> f64 {
+fn decay_time(level: f64, seconds: u8, tenths: u8) -> f64 {
     const LOUD: u32 = 88_200;
     let setting = f32::from(seconds) + f32::from(tenths) / 10.0;
     let (window, silent) = if seconds == 0 {
@@ -44,7 +44,7 @@ fn decay_time(seconds: u8, tenths: u8) -> f64 {
     } else {
         (2205, 88_200 * u32::from(seconds))
     };
-    let mut left = interrupted_sine(0.5, LOUD, silent);
+    let mut left = interrupted_sine(level, LOUD, silent);
     let mut right = left.clone();
     Reverb::new(decay(setting)).process(&mut left, &mut right, &mut line());
     let start = usize::try_from(LOUD).unwrap();
@@ -80,17 +80,31 @@ fn the_state_is_small() {
     assert!(size_of::<Reverb>() <= 256, "{} bytes", size_of::<Reverb>());
 }
 
-#[test]
-fn a_sine_of_1000_hz_decays_in_the_set_time() {
+fn assert_decays_in_the_set_time(level: f64) {
     for (seconds, tenths) in [(0, 2), (0, 5), (1, 0), (2, 0), (5, 0), (10, 0), (20, 0)] {
         let setting = f64::from(seconds) + f64::from(tenths) / 10.0;
-        let actual = decay_time(seconds, tenths);
+        let actual = decay_time(level, seconds, tenths);
         println!("{setting} s: {actual:.3} s");
         assert!(
             (actual / setting - 1.0).abs() < 0.2,
             "the decay takes {actual} s instead of {setting} s"
         );
     }
+}
+
+#[test]
+fn a_sine_of_1000_hz_at_minus_6_dbfs_decays_in_the_set_time() {
+    assert_decays_in_the_set_time(0.5);
+}
+
+#[test]
+fn a_sine_of_1000_hz_at_minus_26_dbfs_decays_in_the_set_time() {
+    assert_decays_in_the_set_time(0.05);
+}
+
+#[test]
+fn a_sine_of_1000_hz_at_minus_40_dbfs_decays_in_the_set_time() {
+    assert_decays_in_the_set_time(0.01);
 }
 
 #[test]
@@ -175,7 +189,7 @@ fn the_longest_decay_falls_to_exactly_zero() {
     let mut line = line();
     assert_stays_finite(|_, left, right| reverb.process(left, right, &mut line));
     assert!(line.iter().any(|sample| *sample != 0));
-    assert_falls_to(0.0, 30, |left, right| {
+    assert_falls_to(0.0, 80, |left, right| {
         reverb.process(left, right, &mut line);
     });
     assert!(line.iter().all(|sample| *sample == 0));
@@ -187,7 +201,7 @@ fn an_extreme_input_is_forgotten() {
         let mut reverb = Reverb::new(Decay::MIN);
         let mut line = line();
         reverb.process(&mut [extreme; 101], &mut [extreme; 101], &mut line);
-        assert_falls_to(0.0, 2, |left, right| reverb.process(left, right, &mut line));
+        assert_falls_to(0.0, 4, |left, right| reverb.process(left, right, &mut line));
         let (mut left, mut right) = (vec![0.0; 8820], vec![0.0; 8820]);
         left[0] = 1.0;
         reverb.process(&mut left, &mut right, &mut line);

@@ -12,7 +12,7 @@ use crate::support::{
 };
 
 const TICK: usize = 32;
-const LINE_SAMPLES: usize = 44_102;
+const LINE_SAMPLES: usize = 44_108;
 
 fn time(frames: f32) -> Time {
     Time::new(frames).unwrap()
@@ -95,6 +95,50 @@ fn a_sine_keeps_its_level_up_to_9500_hz_and_its_images_are_60_db_below() {
 }
 
 #[test]
+fn a_repeat_at_any_time_loses_at_most_1_db_at_8000_hz() {
+    let mut worst = [0.0_f64; 3];
+    for (place, hertz) in [1000.0, 5000.0, 8000.0].into_iter().enumerate() {
+        for step in 0..=16_u8 {
+            let frames = 1000.0 + f32::from(step) / 8.0;
+            let mut delay = Delay::new(time(frames), Feedback::MIN);
+            let mut left = sine(hertz, 0.01, 32_768);
+            let mut right = left.clone();
+            delay.process(&mut left, &mut right, &mut line());
+            let level = decibels(amplitude(&left[16_384..], hertz) / 0.01);
+            assert!(level < 0.015, "{hertz} Hz grows by {level} dB at {frames}");
+            worst[place] = worst[place].min(level);
+        }
+    }
+    println!("the largest losses are {worst:.3?} dB");
+    assert!(worst[0] > -0.1 && worst[1] > -0.1, "{worst:?}");
+    assert!(worst[2] > -1.0, "{worst:?}");
+}
+
+#[test]
+fn quiet_repeats_keep_the_set_feedback() {
+    for level in [0.5, 0.05, 0.01] {
+        for frames in [2000.0_f32, 2001.0] {
+            let mut delay = Delay::new(time(frames), feedback(0.9));
+            let mut left = sine(1000.0, level, 1500);
+            left.resize(66_000, 0.0);
+            let mut right = left.clone();
+            delay.process(&mut left, &mut right, &mut line());
+            let repeat = |number: u16| {
+                let start = usize::from(number) * if frames > 2000.5 { 2001 } else { 2000 };
+                amplitude(&left[start + 200..start + 1300], 1000.0)
+            };
+            let fall = decibels(repeat(31) / repeat(1));
+            let ratio = fall / (30.0 * decibels(0.9));
+            println!("level {level}, {frames} frames: {ratio:.4} of the set fall");
+            assert!(
+                (ratio - 1.0).abs() < 0.05,
+                "the fall is {ratio} of the set one"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_new_or_modulated_time_does_not_click() {
     let changes: [fn(u16) -> f32; 5] = [
         |_| 2000.0,
@@ -116,6 +160,7 @@ fn a_new_or_modulated_time_does_not_click() {
         let output = &left[16_384..];
         let power = Spectrum::new(output).power(2000.0..22_000.0, &[]) / 0.125;
         let above = 10.0 * power.log10();
+        println!("change {change}: {above:.1} dB");
         assert!(above < -60.0, "change {change} makes {above} dB");
     }
 }
@@ -141,7 +186,7 @@ fn a_line_of_any_length_is_accepted() {
     let mut delay = Delay::new(Time::MAX, Feedback::MAX);
     let mut random = Random::new(3);
     for length in [
-        0, 1, 2, 3, 4, 5, 9, 64, 101, 16_384, 150_000, 7, 44_102, 0, 1000,
+        0, 1, 2, 31, 32, 33, 34, 64, 101, 16_384, 150_000, 40, 44_102, 0, 1000,
     ] {
         let mut line = vec![0; length];
         for _ in 0..20 {
@@ -150,7 +195,7 @@ fn a_line_of_any_length_is_accepted() {
             random.fill(&mut right);
             delay.process(&mut left, &mut right, &mut line);
             assert!(left.iter().chain(&right).all(|sample| sample.is_finite()));
-            if length < 2 {
+            if length < 32 {
                 assert_eq!((left, right), ([0.0; 127], [0.0; 127]));
             }
         }
@@ -162,7 +207,7 @@ fn a_short_line_limits_the_time() {
     let mut delay = Delay::new(Time::MAX, Feedback::MIN);
     let (mut left, mut right) = ([0.0; 3000], [0.0; 3000]);
     left[0] = 1.0;
-    delay.process(&mut left, &mut right, &mut [0; 1002]);
+    delay.process(&mut left, &mut right, &mut [0; 1008]);
     assert_eq!(loudest(&left), 1000);
 }
 
@@ -208,7 +253,7 @@ fn the_longest_feedback_between_two_frames_falls_to_exactly_zero() {
 
 #[test]
 fn the_longest_feedback_at_the_longest_time_falls_to_exactly_zero() {
-    assert_repeats_end(44_100.0, 180);
+    assert_repeats_end(44_100.0, 400);
 }
 
 #[test]
