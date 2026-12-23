@@ -211,23 +211,32 @@ A fade over one control tick is too short. A reviewer of this project measured s
 | Linear, 441 frames | -51.3 dB |
 | Half a cosine, 441 frames | -69.4 dB |
 
-Only the fade kernel defines the length and the shape, and the engine reads the length from a constant of that kernel. The default is half a cosine over 256 frames, or 5.8 ms, in straight parts of 32 frames, whatever the length of a tick is. Scaled by hand from the last row, it gives about -60 dB, which is just at the provisional limit of Section 12.1. The test of `FadeOut` in `vave-dsp` computes -60.5 dB for it, in a measure that gives -27.4 dB for a straight line over 32 frames.
+Only the fade kernel defines the length and the shape, and the engine reads the length from a constant of that kernel. The default is half a cosine over 256 frames, or 5.8 ms, in straight parts of 32 frames, whatever the length of a tick is.
 
-The next table holds estimates, calculated by hand from the corners of each shape. No simulation has confirmed them. They use another measure, the energy above 2 kHz relative to a 50 Hz tone, both over 10 ms, so the two tables cannot be compared:
+The simulation of Section 12.1 repeats these four values to within 0.1 dB. For half a cosine in straight parts, it gives the values below. Each one is the largest for sines of 40 and 55 Hz whose fade begins at any of 16 phases:
 
-| Fade | Above 2 kHz (estimate by hand) |
-| --- | --- |
-| Linear, 32 frames | About -44 dB |
-| Half a cosine in 8 straight parts, 256 frames | About -64 dB |
-| The same without corners | About -87 dB |
+| Fade | Part | 500 Hz to 2 kHz (simulated) | Above 2 kHz (simulated) |
+| --- | --- | --- | --- |
+| 256 frames, which is `FadeOut` | 32 frames | -55.0 dB | -66.4 dB |
+| 384 frames | 32 frames | -62.2 dB | -73.4 dB |
+| 448 frames | 32 frames | -64.2 dB | -75.3 dB |
+| 256 frames | 64 frames | -43.6 dB | -63.2 dB |
+| 384 frames | 64 frames | -50.7 dB | -69.1 dB |
+| 448 frames | 64 frames | -52.5 dB | -70.8 dB |
 
-A simulation is therefore the first step of the test plan (Section 12). It takes the shortest of 256, 384, and 448 frames that meets the limit, or 448 if none does. These are whole numbers of ticks of 32 and of 64 frames. A longer fade also lengthens the time in which a voice cannot be replaced (Section 5.2).
+The rule is to take the shortest of 256, 384, and 448 frames that meets the limit of Section 12.1, or 448 if none does. These are whole numbers of ticks of 32 and of 64 frames. The rule selects 384 frames in parts of 32. `FadeOut` keeps 256 frames until the owner has chosen a fade by ear, and until then it misses the provisional limit by 5.0 dB. A longer fade also lengthens the time in which a voice cannot be replaced (Section 5.2).
+
+For sines of 110 and 200 Hz, the fade over 256 frames gives -55.1 and -52.4 dB, and the one over 384 frames gives -62.5 and -60.2 dB. A crossfade of 256 frames from a sine of 40 or 55 Hz to the same sine through a filter gives -59.6 dB or less through a low-pass filter at 100 Hz or 1 kHz, and -55.0 dB or less through a high-pass filter at 1 kHz (simulated).
 
 ### 5.4. Takeover in the Synthesizer
 
 A synthesizer voice needs no tail. The oscillators keep their phase, the filter keeps its state, and the envelope starts its attack from its present level, so the signal does not jump. The engine calls `note_on` without `end_voice`, for which `vave-mod` starts its envelopes from their present level too. A tail would cost a second voice for the length of the fade.
 
 The new note can have another level v. At a takeover, the engine therefore multiplies the level of the envelope by the old v^2 and divides it by the new one, so the loudness goes on from where it is. If the result is above 1, the decay starts at once. Without this step, the gain would move over one tick, which clicks as the linear fade over 32 frames in Section 5.3 does.
+
+Above 1, the level falls towards the sustain level with the set decay, but no faster than the shortest release. From 1 down, the set decay applies. Without this limit, a decay of 2 ms gives -25.5 dB for a takeover from v = 1 to 0.5, about as much as the ramp over one tick (simulated).
+
+With it, a takeover by a quieter note gives at most -45.0 dB, the value of the shortest release (Section 6). From v = 1 to 0.5 with a sustain level of 1, it gives -47.8 dB for a decay of up to 30 ms and -52.6 dB for one of 50 ms. A decay shorter than 30 ms still makes its own corner where the level passes 1, as in every note. With a decay of 2 ms to a sustain level of 0, the same takeover gives -37.3 dB for this reason (simulated, for sines of 40 and 55 Hz in the measure of Section 5.3).
 
 A voice that started in the same tick cannot be taken over, and a note that finds no other voice is dropped. A voice then stores at most three frames per tick: the end of the old note, the start of the new one, and its end.
 
@@ -250,19 +259,31 @@ An adjustable curve (OD-47) becomes a further parameter.
 
 ## 6. Amplitude Envelopes
 
-The amplitude envelope belongs to the engine, because it follows the frame of a note (Section 5 of `docs/design/modulation.md`). One new kernel in `vave-dsp` serves all three instruments. It computes one value per frame from the value before, so its result does not depend on how a tick is divided.
+The amplitude envelope belongs to the engine, because it follows the frame of a note (Section 5 of `docs/design/modulation.md`). The kernel `Envelope` of `vave-dsp` serves all three instruments. It computes one value per frame from the value before, so its result does not depend on how a tick is divided.
 
 - Attack: a straight line from the present level to 1. The time belongs to the way from 0 to 1.
 - Decay and release: the distance to the sustain level or to 0 falls by 60 dB in the set time, so the factor per frame is 2^(-9.966 / (time x `SAMPLE_RATE`)).
-- End: below 0.0001, or -80 dBFS, a release becomes exactly 0 and the voice ends.
-- New times apply from the next tick on and never move the level itself.
+- End: below 0.0001, or -80 dBFS, a release becomes exactly 0 and the voice ends. The same holds for a decay to a sustain level of 0, with which both envelopes of a drum hit end.
+- New times and a new sustain level apply from the next tick on and never move the level itself.
 
-The engine limits the attack to at least 1 ms and both decays of a drum hit to at least 2 ms (proposal).
+`start` begins the attack from the present level, and `scale` multiplies that level. A result of `scale` that is not finite becomes 1, so a wrong ratio cannot make a voice unusable. A takeover calls both (Section 5.4), and a legato note only `scale`. `level` and `is_rising` give what the choice of a voice needs (Section 5.1).
 
-The simulation of Section 12.1 decides the minimum of the release, which starts at 30 ms (proposal). A release begins with a corner, and an estimate by hand gives about -45 dB for 30 ms in the measure of the first table in Section 5.3. The rule is:
+The ranges of the parameter types limit the attack to at least 1 ms and the decay to at least 2 ms (proposal). The limit of the decay is meant for both decays of a drum hit and holds for the synthesizer too.
+
+The simulation of Section 12.1 decides the minimum of the release (proposal). A release begins with a corner, which makes a click. The rule is:
 
 1. The minimum is the shortest of 30, 40, 60, 80, and 100 ms that meets the limit of Section 12.1.
 2. If none meets it, the minimum stays at 30 ms until the owner has listened to it (question 1 in Section 16). The measured value for 30 ms is then the limit of the click test for a release.
+
+No release meets the limit, so the minimum is 30 ms and the limit of the click test for a release is -45.0 dB. The table gives the largest value for sines of 40 and 55 Hz, in the measure of Section 5.3. It covers 16 phases, as there:
+
+| Release | 500 Hz to 2 kHz (simulated) | Above 2 kHz (simulated) |
+| --- | --- | --- |
+| 30 ms | -45.0 dB | -62.8 dB |
+| 40 ms | -47.7 dB | -65.5 dB |
+| 60 ms | -51.5 dB | -69.3 dB |
+| 80 ms | -54.2 dB | -72.0 dB |
+| 100 ms | -56.3 dB | -74.1 dB |
 
 The click test does not apply to an attack or to the decay of a hit, because a click can be the wanted sound there.
 
@@ -419,11 +440,25 @@ Shared places 1 to 7 stay empty in the first version. A shared module holds at m
 
 ### 8.3. Safety Limiter
 
-The limiter is the last step, and no parameter can switch it off. It is a new kernel in `vave-dsp`. For each frame, it finds the louder channel, lowers the gain of both at once if that channel would exceed the ceiling, and lets the gain recover with a time constant of 100 ms. A final limit to the ceiling catches rounding, and a sample that is not finite becomes 0.
+The limiter is the last step, and no parameter can switch it off. It is the kernel `Limiter` of `vave-dsp`. For each frame, it finds the louder channel, lowers the gain of both at once if that channel would exceed the ceiling, and lets the gain recover with a time constant of 100 ms. A final limit to the ceiling catches rounding, and a sample that is not finite becomes 0.
 
-- For every input, the output lies between -0.891 and 0.891, which is -1 dBFS (proposal).
+- For every input, each sample of the output lies between -0.891 and 0.891, which is -1 dBFS (proposal).
 - It adds no delay. An instant attack distorts loud peaks, which is acceptable for a safety function.
+- The gain is 0 while a sample is more than about 150 dB above the ceiling, because an `f32` cannot hold the exact gain beside 1. Such a sample becomes silence.
+- It does not remove an offset: a constant input of 1,000 gives a constant output of 0.891. Question 10 in Section 16 covers this.
 - After its creation, the master stays silent until its first block and then rises over 4,096 frames, or 93 ms.
+
+The distortion of a steady sine is all energy beside the sine from 20 Hz to 20 kHz, relative to the sine. A plain clip at the ceiling gives the same value for each of these frequencies (measured on the host):
+
+| Sine above the ceiling | 40 Hz | 55 Hz | 110 Hz | 220 Hz | Plain clip |
+| --- | --- | --- | --- | --- | --- |
+| 3 dB | -37.3 dB (1.4%) | -39.7 dB (1.0%) | -45.2 dB (0.5%) | -50.8 dB (0.3%) | -17.5 dB (13%) |
+| 6 dB | -30.6 dB (3.0%) | -32.8 dB (2.3%) | -38.0 dB (1.3%) | -43.5 dB (0.7%) | -12.7 dB (23%) |
+| 12 dB | -23.0 dB (7.0%) | -25.0 dB (5.6%) | -29.7 dB (3.3%) | -34.8 dB (1.8%) | -9.0 dB (35%) |
+
+The gain recovers a little between two peaks of a low tone, so each peak is bent again. A longer recovery would distort less and keep the sound quiet for longer after a peak.
+
+One gain for the whole mix also makes it pump. A simulated kick at 6 dB above the ceiling lowers a quiet pad by 5.9 dB, and the pad is within 1 dB of its level again after 160 ms. After a single sample far above the ceiling, the gain needs 10.5 ms to reach -20 dB, 69.5 ms to reach -6 dB, and 222 ms to reach -1 dB (measured on the host).
 
 The rejected alternatives were the compressor of `vave-dsp`, whose attack of at least 1 ms lets peaks through, and a limiter that looks ahead, which sounds better but adds delay. The latter belongs to the full master chain (OD-9), ahead of this limiter.
 
@@ -510,14 +545,23 @@ The mixer has its kernels and five stereo blocks of 1,024 bytes: three in the su
 
 ### 12.1. Simulation of the Fades
 
-This simulation comes first, because the length of the fade and the limit of the click test depend on it. It is a test of `vave-dsp` with the real fade kernel and uses the measure of the first table in Section 5.3.
+The length of the fade and the limit of the click test depend on this simulation. It is the module `fades` in the tests of `vave-dsp`, which uses the real kernels and the measure of the first table in Section 5.3.
 
 1. Repeat the four measured fades with the window of Section 5.3, and match each value to within 1 dB.
-2. Measure half a cosine over 256, 384, and 448 frames, in straight parts of 32 and of 64 frames, for sines of 40 and 55 Hz that are cut at their peak and at their zero crossing. All of these have to meet the limit. Report sines of 110 and 200 Hz and the energy above 2 kHz as well, without a limit. The two higher tones lie so near to 500 Hz that a fade without a click also puts energy into the band.
+2. Measure half a cosine over 256, 384, and 448 frames, in straight parts of 32 and of 64 frames, for sines of 40 and 55 Hz whose fade begins at 16 phases over half a turn. The worst phase can lie between the peak and the zero crossing. All of these have to meet the limit. Report sines of 110 and 200 Hz and the energy above 2 kHz as well, without a limit. The two higher tones lie so near to 500 Hz that a fade without a click also puts energy into the band.
 3. Measure a release of 30, 40, 60, 80, and 100 ms with the envelope kernel for the same sines, and a crossfade between a sine and the same sine through a filter.
-4. Write the results into Section 5.3 in place of the estimates by hand, and set the fade length, the minimum of the release by the rule of Section 6, and the limit.
+4. Set the fade length by the rule of Section 5.3, and the minimum of the release by the rule of Section 6. Both sections hold the results.
 
 The provisional limit is -60 dB between 500 Hz and 2 kHz. It lies between the linear fade and the half cosine over 441 frames. No source shows that it is inaudible, so the owner listens to the chosen fade (question 1 in Section 16).
+
+The click test of Section 12.2 cannot use this limit for every event, because the kernels do not meet it. Until the owner has listened, it uses these limits at the phases of step 2, which leave 0.5 dB for the filter and the sum of the engine (proposal):
+
+| Event | Limit for 40 and 55 Hz |
+| --- | --- |
+| Fade with `FadeOut`: a replaced slice, a mute, and a change of a module | -54.5 dB |
+| Release, and a takeover by a quieter note with a sustain level of 1 or a decay of at least 30 ms | -44.5 dB |
+
+A takeover with a shorter decay to a lower sustain level is not tested, because the corner of that decay belongs to the note. A linear fade over 32 frames gives -23.4 dB, so it fails both limits.
 
 ### 12.2. Tests of the Engine
 
@@ -526,7 +570,7 @@ The tests drive the engine with a real `Sequencer`, because only `vave-seq` can 
 - Same output for any division: with constant parameters and without sweep and glide, a note that starts on any frame of a block gives the same bits as one that starts on frame 0, shifted by that number of frames. With free modulators, a whole sequence that is shifted by any number of ticks gives the same track output, shifted by as many ticks.
 - Any split between the cores: every order of the 4 tracks, and every order of the delay and the reverb, gives the same bits.
 - Tick length: the tests use `TICK_FRAMES` and no number, and pass with 32 and with 64 frames.
-- Clicks: a loud tone of 40 to 55 Hz is replaced, released, taken over by a note of another level, and muted, each at its peak and at its zero crossing, and its instrument and inserts are changed. The kit gives a sine. The synthesizer gives a saw through its low-pass filter, and the test compares it with the same sound without the event. The new sound is silent or subtracted. The energy of the difference stays below the limit of Section 12.1, in the same measure. A linear fade over 32 frames has to fail this test.
+- Clicks: a loud tone of 40 to 55 Hz is replaced, released, taken over by a note of another level, and muted, each at its peak and at its zero crossing, and its instrument and inserts are changed. The kit gives a sine. The synthesizer gives a saw through its low-pass filter, and the test compares it with the same sound without the event. The new sound is silent or subtracted. The energy of the difference stays below the limits of Section 12.1 for the event, in the same measure. A linear fade over 32 frames has to fail this test.
 - Voices: for random notes, no more than 4 hits, 4 synthesizer voices, and 1 slice sound beside their tails, no tail is cut off, and the replaced voice is the one that Section 5.1 names. The fifth hit in one frame is dropped, and the first four sound. A repeat of a hit that is too young takes another voice.
 - No hanging sound: after `release_all`, each synthesizer and break voice falls to 0 by its release, and each hit by its two decays.
 - Parts of a hit: with equal decays, a hit gives the same sound as the sum of both parts under one envelope, apart from rounding. A hit ends with the longer decay, and with `Decay` alone if it has neither a recording nor noise.
@@ -556,7 +600,6 @@ These tests belong to `vave-dsp`, beside those that Section 3.3 of `docs/design/
 | Crate | Change | Reason |
 | --- | --- | --- |
 | `vave-dsp` | The fade kernel for a stereo signal, and the matching fade-in for a crossfade. `FadeOut` covers only the fade-out of a voice of one channel. | Sections 5.3, 8, and 9 |
-| `vave-dsp` | The kernels `envelope` and `limiter`, added as Section 3.4 of `docs/design/benchmark.md` describes | Sections 6 and 8.3 |
 | `vave-dsp` | The kernel `noise`, added in the same way, with a seed and a brightness in semitones | Section 4.3 |
 | `vave-mod` | `VOICES` becomes 4 | Section 11 |
 | `vave-mod` | `TrackModulation::load(&mut self, patch: &Patch)`, which replaces the patch, ends all voices, and clears the segments | Section 9 |
@@ -693,8 +736,8 @@ Each step is a change of its own that passes `just check`, is reviewed, and is m
 | 1 | `vave-seq`: the note number in `NoteStart`, which exists (Section 13.1) | - |
 | 2 | `vave-dsp`: one constant `TICK_FRAMES` for every kernel, which exists | - |
 | 3 | `vave-mod`: 4 voices, with the cases of the benchmark | 2 |
-| 4 | `vave-dsp`: the fade kernel, the kernel `envelope`, and the simulation of Section 12.1 | 2 |
-| 5 | `vave-dsp`: the kernel `limiter` | 2 |
+| 4 | `vave-dsp`: the fade kernel, and the kernel `envelope` with the simulation of Section 12.1, which exist | 2 |
+| 5 | `vave-dsp`: the kernel `limiter`, which exists | 2 |
 | 6 | `vave-dsp`: `Filter::process_mono` and `StereoGain`, which exist | 2 |
 | 7 | `vave-mod`: `TrackModulation::load`, and the indices of a place in one pass | 3 |
 | 8 | `vave-engine`: `counts`, `recording`, `report`, the tables, and `voices` with tails | 1, 3, 4 |
@@ -736,7 +779,7 @@ Questions for the owner, which need listening or taste:
 
 | Number | Question | Default |
 | --- | --- | --- |
-| 1 | Does the fade of a replaced voice sound free of clicks (PROP-18)? Does the shortest release? Does a dropped fifth hit disturb? | Half a cosine over 256 frames and a release of at least 30 ms, or the values that Section 12.1 selects. The note is dropped. |
+| 1 | Does the fade of a replaced voice sound free of clicks (PROP-18)? Does the shortest release? Does a dropped fifth hit disturb? | Half a cosine over 256 frames and a release of at least 30 ms. The simulation prefers 384 frames, and no release up to 100 ms meets its limit (Sections 5.3 and 6). The note is dropped. |
 | 2 | Do the names, ranges, lists, and defaults of Sections 7 and 8.2 suit the owner? After the first release, ranges are fixed, and lists can only grow at the end. | The tables as they are |
 | 3 | Does a fast glide have audible stairs? | One pitch per tick |
 | 4 | Which ceiling and which volume does the first audible build have? | A ceiling of -1 dBFS, and `Master level` at -20 dB |
@@ -748,6 +791,8 @@ Questions for a measurement or a later design:
 | 5 | What do tails, a whole new patch, and an insert crossfade cost in the slowest block? Section 5.4 of `docs/design/benchmark.md` has a case for the first tick after a change to modules, slots, or connections, which covers the preparation of the targets. No case covers copying a whole patch, creating the kernels of new modules, or an insert crossfade, and the full load has tails only for drum hits. | The design as it is, with the pressure of Section 10.1 |
 | 6 | Does the decoder read flash directly, or from a RAM buffer that is filled ahead (question 4 in Section 5.2 of `docs/design/benchmark.md`)? A buffer changes `Recording` and its caller, and no other part. | Directly |
 | 7 | How do recordings get onto the unit (question 5 in Section 10 of `docs/design/architecture.md`)? | The tests make their own recordings |
+| 9 | Does the analogue output of the unit block a constant offset? No source of this project says so. | Nothing relies on it |
+| 10 | Does the master need a filter that removes an offset ahead of the limiter? The answer to question 9 decides. | No filter |
 
 ## 17. Security Considerations
 

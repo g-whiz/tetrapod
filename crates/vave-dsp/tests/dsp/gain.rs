@@ -150,7 +150,7 @@ fn click(fade: &[f32]) -> f64 {
 }
 
 #[test]
-fn a_loud_low_tone_fades_without_a_click() {
+fn a_loud_low_tone_clicks_far_less_than_with_a_straight_line() {
     let short: Vec<f32> = (1..=32_u8).map(|n| 1.0 - f32::from(n) / 32.0).collect();
     let [level, short] = [faded_out(&StereoGain::new(1.0, 1.0)), short].map(|fade| click(&fade));
     println!("{level:.1} dB, and {short:.1} dB for a straight line over 32 frames");

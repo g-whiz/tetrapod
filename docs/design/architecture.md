@@ -121,7 +121,7 @@ Project Status of `AGENTS.md` says which crates exist. The names of crates that 
 
 | Crate | Kind | Content |
 | --- | --- | --- |
-| `vave-dsp` | Portable | Oscillators, filters, envelopes, delay lines, codecs, and ramps |
+| `vave-dsp` | Portable | Oscillators, filters, envelopes, a limiter, delay lines, codecs, and ramps |
 | `vave-mod` | Portable | Parameters, modulators, and automation curves |
 | `vave-engine` | Portable | Instruments, effects, voices, tracks, mixer, and master chain |
 | `vave-seq` | Portable | Clock, steps, clips, scenes, note effects, and tunings |

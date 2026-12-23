@@ -107,8 +107,8 @@ const FADE_SHAPE: [f32; FadeOut::FRAMES / POINT_FRAMES as usize] = [
 /// The end of a voice that gives way to another one: its gains fall to 0 along half a
 /// period of a cosine.
 ///
-/// The curve starts and ends without a corner, so that even a loud, low tone fades
-/// without a click. It consists of straight parts of 32 frames, whatever the length of a
+/// The curve starts and ends nearly flat, so a loud, low tone clicks far less than with a
+/// straight line of one control tick. It consists of straight parts of 32 frames, whatever the length of a
 /// control tick is.
 ///
 /// # Examples

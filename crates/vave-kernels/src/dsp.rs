@@ -2,9 +2,11 @@ mod compressor;
 mod decoder;
 mod delay;
 mod distortion;
+mod envelope;
 mod eq;
 mod filter;
 mod fm;
+mod limiter;
 mod oscillator;
 mod reverb;
 
@@ -14,7 +16,7 @@ pub(crate) use decoder::DATA as SAMPLES;
 
 /// Every test kernel, first those of each component of the sound engine. The list
 /// of a component that does not exist is empty.
-pub(crate) const GROUPS: [&[Kernel]; 14] = [
+pub(crate) const GROUPS: [&[Kernel]; 16] = [
     oscillator::KERNELS,
     filter::KERNELS,
     distortion::KERNELS,
@@ -24,6 +26,8 @@ pub(crate) const GROUPS: [&[Kernel]; 14] = [
     reverb::KERNELS,
     decoder::KERNELS,
     fm::KERNELS,
+    envelope::KERNELS,
+    limiter::KERNELS,
     load::KERNELS,
     load::BUSY_KERNELS,
     load::TRACK_KERNELS,

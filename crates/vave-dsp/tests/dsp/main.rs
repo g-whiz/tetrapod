@@ -11,15 +11,21 @@ mod delay;
 #[cfg(test)]
 mod distortion;
 #[cfg(test)]
+mod envelope;
+#[cfg(test)]
 mod eq;
 #[cfg(test)]
 mod exp2;
+#[cfg(test)]
+mod fades;
 #[cfg(test)]
 mod filter;
 #[cfg(test)]
 mod fm;
 #[cfg(test)]
 mod gain;
+#[cfg(test)]
+mod limiter;
 #[cfg(test)]
 mod log2;
 #[cfg(test)]
