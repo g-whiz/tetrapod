@@ -1,0 +1,26 @@
+mod compressor;
+mod decoder;
+mod delay;
+mod distortion;
+mod eq;
+mod filter;
+mod fm;
+mod oscillator;
+mod reverb;
+
+use crate::{GENERAL, Kernel};
+
+/// Every test kernel, first those of each component of the sound engine. The list
+/// of a component that does not exist is empty.
+pub(crate) const GROUPS: [&[Kernel]; 10] = [
+    oscillator::KERNELS,
+    filter::KERNELS,
+    distortion::KERNELS,
+    compressor::KERNELS,
+    eq::KERNELS,
+    delay::KERNELS,
+    reverb::KERNELS,
+    decoder::KERNELS,
+    fm::KERNELS,
+    GENERAL,
+];

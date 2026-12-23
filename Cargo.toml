@@ -4,6 +4,7 @@ members = [
     "crates/vave-dsp",
     "crates/vave-firmware",
     "crates/vave-kernels",
+    "crates/vave-mod",
     "crates/vave-recovery",
     "crates/vave-recovery-core",
 ]
@@ -17,12 +18,15 @@ license = "GPL-3.0-or-later"
 repository = "https://github.com/g-whiz/vave-breaker"
 
 [workspace.dependencies]
+audio-codec-algorithms = "0.8.1"
 fm1 = { git = "https://github.com/fm1-rust/fm1-rust", rev = "d498a7dd2944b346ac76291cbf7ca35b8c6ce7a4", version = "0.3.0-pre", features = [
     "audio",
     "usb-midi-copy",
 ] }
+static_cell = "2.1.1"
 vave-dsp = { path = "crates/vave-dsp", version = "0.1.0" }
 vave-kernels = { path = "crates/vave-kernels", version = "0.1.0" }
+vave-mod = { path = "crates/vave-mod", version = "0.1.0" }
 vave-recovery = { path = "crates/vave-recovery", version = "0.1.0" }
 
 [profile.firmware]
@@ -31,6 +35,9 @@ opt-level = "s"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
+
+[profile.test.package.vave-dsp]
+opt-level = 3
 
 [workspace.lints.rust]
 unsafe_code = "deny"

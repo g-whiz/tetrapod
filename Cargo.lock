@@ -3,6 +3,12 @@
 version = 4
 
 [[package]]
+name = "audio-codec-algorithms"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1254ebf6529f3763c491acfb5ab6e960809e3c75a38584cc664f8c5667fb7107"
+
+[[package]]
 name = "crc"
 version = "3.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -52,14 +58,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8d5439c4ad607c3c23abf66de8c8bf57ba8adcd1f129e699851a6e43935d339d"
 
 [[package]]
+name = "portable-atomic"
+version = "1.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
+
+[[package]]
+name = "static_cell"
+version = "2.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0530892bb4fa575ee0da4b86f86c667132a94b74bb72160f58ee5a4afec74c23"
+dependencies = [
+ "portable-atomic",
+]
+
+[[package]]
 name = "vave-dsp"
 version = "0.1.0"
+dependencies = [
+ "audio-codec-algorithms",
+]
 
 [[package]]
 name = "vave-firmware"
 version = "0.1.0"
 dependencies = [
  "fm1",
+ "static_cell",
  "vave-dsp",
  "vave-kernels",
  "vave-recovery",
@@ -67,6 +92,14 @@ dependencies = [
 
 [[package]]
 name = "vave-kernels"
+version = "0.1.0"
+dependencies = [
+ "vave-dsp",
+ "vave-mod",
+]
+
+[[package]]
+name = "vave-mod"
 version = "0.1.0"
 dependencies = [
  "vave-dsp",

@@ -1,6 +1,36 @@
 //! Integration tests of `vave-dsp` through its public interface.
 
 #[cfg(test)]
+mod compressor;
+#[cfg(test)]
+mod decibels;
+#[cfg(test)]
+mod decoder;
+#[cfg(test)]
+mod delay;
+#[cfg(test)]
+mod distortion;
+#[cfg(test)]
+mod eq;
+#[cfg(test)]
+mod exp2;
+#[cfg(test)]
+mod filter;
+#[cfg(test)]
+mod fm;
+#[cfg(test)]
+mod log2;
+#[cfg(test)]
+mod oscillator;
+#[cfg(test)]
+mod parameter;
+#[cfg(test)]
 mod ramp;
 #[cfg(test)]
+mod reverb;
+#[cfg(test)]
 mod sine;
+#[cfg(test)]
+mod support;
+#[cfg(test)]
+mod tan;

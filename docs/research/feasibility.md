@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-22 |
+| Date | 2026-12-23 |
 | Applies to | The feature goals of the firmware, against the limits of the FM-1 |
 
 ## Abstract
@@ -160,7 +160,7 @@ No firmware was found that uses it for audio, so that use is an experiment. Its 
 
 ## 9. Open Questions
 
-1. What do three inserts on each of 4 tracks cost, and is there room for 6 tracks?
+1. What do three inserts on each of 4 tracks cost?
 2. How do the two cores share the load, and does this unit run both reliably at 320 and at 360 MHz?
 3. How large does a Rust image with these features become?
 4. How do IMA ADPCM and QOA compare on breaks, in quality and in cycles?

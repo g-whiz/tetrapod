@@ -1,0 +1,136 @@
+use crate::{
+    ModulatorKind, TICK_SECONDS,
+    cycles::Ratio,
+    modulator::{
+        Restart, Shape, SlotValues,
+        tables::{DIVISIONS, RESTARTS, SHAPES, envelope, lfo, random, steps},
+    },
+};
+
+/// How a clock moves in a tick.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ClockSettings {
+    /// The step of a free clock, in units of 2 to the power of -32 cycles.
+    pub(crate) step: u32,
+    /// The cycles in a quarter note of a synchronized clock.
+    pub(crate) ratio: Option<Ratio>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LfoSettings {
+    pub(crate) clock: ClockSettings,
+    pub(crate) shape: Shape,
+    pub(crate) phase: f32,
+    /// The part of the cycle that the first half of the wave takes, which lies
+    /// between 0 and 1.
+    pub(crate) skew: f32,
+    pub(crate) fade_in: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct EnvelopeSettings {
+    pub(crate) attack: f32,
+    pub(crate) hold: f32,
+    pub(crate) decay: f32,
+    pub(crate) sustain: f32,
+    pub(crate) release: f32,
+    pub(crate) bend: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StepSettings {
+    pub(crate) clock: ClockSettings,
+    /// The number of steps, or 0 for an endless sequence.
+    pub(crate) count: u32,
+    pub(crate) slew: f32,
+}
+
+/// The parameters of a modulator after their curves.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Settings {
+    Lfo(LfoSettings),
+    Envelope(EnvelopeSettings),
+    Steps(StepSettings),
+    Random(StepSettings),
+}
+
+impl Settings {
+    pub(crate) fn new(kind: ModulatorKind, values: &SlotValues) -> Self {
+        let value = |number| value(values, number);
+        match kind {
+            ModulatorKind::Lfo => Self::Lfo(LfoSettings {
+                clock: ClockSettings::new(value(lfo::RATE), value(lfo::DIVISION)),
+                shape: chosen(&SHAPES, value(lfo::SHAPE)).unwrap_or(Shape::Sine),
+                phase: value(lfo::PHASE),
+                skew: value(lfo::SKEW),
+                fade_in: value(lfo::FADE_IN),
+            }),
+            ModulatorKind::Envelope => Self::Envelope(EnvelopeSettings {
+                attack: value(envelope::ATTACK),
+                hold: value(envelope::HOLD),
+                decay: value(envelope::DECAY),
+                sustain: value(envelope::SUSTAIN),
+                release: value(envelope::RELEASE),
+                bend: value(envelope::BEND),
+            }),
+            ModulatorKind::Steps => Self::Steps(StepSettings {
+                clock: ClockSettings::new(value(steps::RATE), value(steps::DIVISION)),
+                count: u32::from(entry(value(steps::LENGTH))) + 1,
+                slew: value(steps::SLEW),
+            }),
+            ModulatorKind::Random => Self::Random(StepSettings {
+                clock: ClockSettings::new(value(random::RATE), value(random::DIVISION)),
+                count: entry(value(random::REPEAT)).into(),
+                slew: value(random::SLEW),
+            }),
+        }
+    }
+}
+
+impl ClockSettings {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a rate is positive and at most 40 Hz, which is far below one cycle per tick"
+    )]
+    fn new(rate: f32, division: f32) -> Self {
+        Self {
+            step: (rate * (TICK_SECONDS * 4_294_967_296.0) + 0.5) as u32,
+            ratio: chosen(&DIVISIONS, division).flatten(),
+        }
+    }
+}
+
+impl Restart {
+    /// Returns what restarts a modulator of `kind`. An envelope always follows the
+    /// notes.
+    pub(crate) fn of(kind: ModulatorKind, values: &SlotValues) -> Self {
+        let number = match kind {
+            ModulatorKind::Lfo => lfo::RESTART,
+            ModulatorKind::Envelope => return Self::Note,
+            ModulatorKind::Steps => steps::RESTART,
+            ModulatorKind::Random => random::RESTART,
+        };
+        chosen(&RESTARTS, value(values, number)).unwrap_or(Self::Note)
+    }
+}
+
+fn value(values: &SlotValues, number: u8) -> f32 {
+    values.get(usize::from(number)).copied().unwrap_or_default()
+}
+
+fn chosen<T: Copy>(choices: &[(&str, T)], value: f32) -> Option<T> {
+    choices
+        .get(usize::from(entry(value)))
+        .map(|(_, choice)| *choice)
+}
+
+/// Returns the place in a list that the curve of a choice has given.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the value is the number of a list entry, which is whole and below 128"
+)]
+const fn entry(value: f32) -> u8 {
+    value as u8
+}

@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-22 |
+| Date | 2026-12-23 |
 | Applies to | The pinned compiler, the emulator checks, and the crates that they build |
 
 ## Abstract
@@ -114,14 +114,16 @@ The image tool `fm1-cli` of fm1-rust was rejected, because its command `fm1 pack
 
 | Crate | Kind | Content |
 | --- | --- | --- |
-| `vave-dsp` | Portable | The project's DSP code: the parameter ramp, and the function `sine`, which M2 adds. The tone uses `sine`, and the kernels run both. |
-| `vave-kernels` | Portable | The kernels of Section 7, and what an image and the runner must agree on about the log: `LOG_REGISTER`, `TONE_LINE`, `RESULTS_START`, and `RESULTS_END` |
+| `vave-dsp` | Portable | The project's DSP code: the parameter ramp, the functions `sine`, `exp2`, `tan`, and `log2`, and the components that `docs/design/benchmark.md` specifies. The tone uses `sine`, and the kernels run all of them. |
+| `vave-kernels` | Portable | The kernels of Section 7, the records of the benchmark (Section 4.5 of `docs/design/benchmark.md`), and what an image and the runner must agree on about the log: `LOG_REGISTER`, `TONE_LINE`, `RESULTS_START`, and `RESULTS_END` |
 | `vave-firmware` | Hardware | The firmware binary, which plays the tone in M2 and embeds the recovery core, and the second binary `vave-dsp-check`, which runs the kernels as target code and emits the results |
 | `tools/vave-emulator-runner` | Host tool | Section 5. It has its own workspace, which keeps the emulator's dependencies out of the firmware's lockfile. |
 
 `docs/design/recovery-core.md` specifies `vave-recovery` and `vave-recovery-core`. `vave-hal` is not created in M2, because it would have one user. The only other crate that accesses hardware is the recovery core, which must not share code with the firmware. `vave-firmware` depends on `fm1` directly until `vave-hal` exists.
 
 `vave-dsp-check` is in the package `vave-firmware` because both binaries write to the emulator's log through the same module. That module holds unsafe code, a volatile write to a register, and a second package would need a copy of it or a crate for it. The binary requires the feature `emulator-log`, so a default build leaves it out. The same feature brings in `vave-kernels`, on which the default build of `vave-firmware` does not depend.
+
+The memory that the binary lends to the kernels is too large for the stack. It lies in a static of the crate `static_cell`, which lends it once and needs no unsafe code here. The feature brings in this crate too.
 
 The kernels are in a crate of their own so that both sides compile the same source. Two copies could differ, and the check would then compare two programs.
 
@@ -197,6 +199,11 @@ The host and the target run the same kernels with the same inputs, and every res
 | Ramp of `vave-dsp` | Existing project code, with a ramp of 65,535 steps |
 | Biquad filter, 3 settings | Feedback in `f32` |
 | `sine` of `vave-dsp` | Phase arithmetic and an `f32` polynomial |
+| `exp2` of `vave-dsp` | Exponent arithmetic, an `f32` polynomial, and special values as inputs |
+| Track of `vave-mod` | All modulators, curves, note values, and macros, with connections, lanes, and a jump in the song, over 300 control ticks |
+| `tan` and `log2` of `vave-dsp` | Division, conversions through the bits of an `f32`, and special values |
+| Empty kernel | The noise and the silence that every component gets as input |
+| Each component of the sound engine | Blocks at full scale, of subnormal numbers, and of silence. Section 3.4 of `docs/design/benchmark.md` says how one joins. |
 | Saturating integer arithmetic | 16-bit and 32-bit edge cases |
 | 64-bit integer arithmetic | Multiply, divide, shift, and multiply-accumulate among 16-bit and 32-bit loads |
 | `f32` on raw bit patterns | Arithmetic, conversions, and software `f64` |

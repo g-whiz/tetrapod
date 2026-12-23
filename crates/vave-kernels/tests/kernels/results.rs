@@ -1,15 +1,21 @@
-use vave_kernels::{CANONICAL_NAN, Kernel};
+use vave_kernels::{CANONICAL_NAN, Kernel, Memory};
+
+use crate::dsp;
 
 const ONE: u32 = 0x3f80_0000;
 const INFINITY: u32 = 0x7f80_0000;
 
 fn results(name: &str) -> Vec<u32> {
+    results_in(&mut Memory::new(), name)
+}
+
+fn results_in(memory: &mut Memory, name: &str) -> Vec<u32> {
     let kernel = Kernel::ALL
         .into_iter()
         .find(|kernel| kernel.name() == name)
         .unwrap();
     let mut words = Vec::new();
-    kernel.run(&mut |word| words.push(word));
+    kernel.run(memory, &mut |word| words.push(word));
     words
 }
 
@@ -35,19 +41,34 @@ fn every_kernel_emits_its_known_results() {
         let words = results(kernel.name());
         (kernel.name(), words.len(), digest(&words))
     });
-    assert_eq!(
-        known,
-        [
-            ("ramp", 1502, 0x4167_e127_c1b0_e748),
-            ("biquad", 3000, 0x88e6_4b43_8834_74e4),
-            ("sine", 1000, 0xc3c0_5636_fc82_d74c),
-            ("saturating", 12_000, 0x935e_1fa1_7a69_70a6),
-            ("wide", 14_000, 0x05ca_3db1_5608_cc3d),
-            ("float", 16_000, 0x35a0_280c_c713_6b5f),
-            ("subnormal", 2000, 0x272c_df08_b162_3c52),
-            ("nan", 8, 0x013c_e38d_baa1_26b5),
-        ]
-    );
+    let mut expected = dsp::KNOWN.concat();
+    expected.extend([
+        ("empty", 2560, 0xd840_1ec8_80f7_01ba),
+        ("ramp", 1502, 0x4167_e127_c1b0_e748),
+        ("biquad", 3000, 0x88e6_4b43_8834_74e4),
+        ("sine", 1000, 0xc3c0_5636_fc82_d74c),
+        ("exp2", 1005, 0x5229_f4da_0149_3070),
+        ("tan", 1005, 0x18f0_1c44_7574_0434),
+        ("log2", 1005, 0x838c_3938_1dfa_9786),
+        ("modulation", 523, 0xcb04_d046_b0c6_bae0),
+        ("saturating", 12_000, 0x935e_1fa1_7a69_70a6),
+        ("wide", 14_000, 0x05ca_3db1_5608_cc3d),
+        ("float", 16_000, 0x35a0_280c_c713_6b5f),
+        ("subnormal", 2000, 0x272c_df08_b162_3c52),
+        ("nan", 8, 0x013c_e38d_baa1_26b5),
+    ]);
+    assert_eq!(known[..], expected, "the results are {known:#x?}");
+}
+
+#[test]
+fn memory_that_other_kernels_have_used_changes_nothing() {
+    let mut memory = Memory::new();
+    for _ in 0..2 {
+        for kernel in Kernel::ALL {
+            let name = kernel.name();
+            assert_eq!(results_in(&mut memory, name), results(name), "{name}");
+        }
+    }
 }
 
 #[test]

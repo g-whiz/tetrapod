@@ -1,6 +1,6 @@
 use core::{error::Error, fmt};
 
-use vave_kernels::{Kernel, RESULTS_END, RESULTS_START};
+use vave_kernels::{Kernel, Memory, RESULTS_END, RESULTS_START};
 
 /// The reason why the results of an image were rejected.
 #[non_exhaustive]
@@ -73,9 +73,12 @@ pub fn check_results(
         .ok_or(ResultsError::Missing)?;
 
     let mut expected = Vec::new();
+    let mut memory = Memory::new();
     let counts = Kernel::ALL.map(|kernel| {
         let before = expected.len();
-        kernel.run(&mut |word| expected.push((kernel.name(), expected.len() - before, word)));
+        kernel.run(&mut memory, &mut |word| {
+            expected.push((kernel.name(), expected.len() - before, word));
+        });
         (kernel.name(), expected.len() - before)
     });
     if expected.len() != found.len() {

@@ -41,4 +41,12 @@ name = "vave-kernels"
 version = "0.1.0"
 dependencies = [
  "vave-dsp",
+ "vave-mod",
+]
+
+[[package]]
+name = "vave-mod"
+version = "0.1.0"
+dependencies = [
+ "vave-dsp",
 ]

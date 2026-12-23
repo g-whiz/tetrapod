@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-22 |
+| Date | 2026-12-23 |
 | Applies to | The order of the work, from the repository to the full feature set |
 
 ## Abstract
@@ -12,7 +12,7 @@ The work starts with the repository, a toolchain proof, and a safe way to recove
 
 ## 1. Introduction
 
-The owner decided the milestones, their order, and the content of the first playable version on 2026-12-22. The acceptance criteria, the work on the recovery core before M4, the place of the battery answer, the bootstrap sessions, and the limits on flashing that Section 3 states are proposals. Section 6 marks the parts of its order that the owner decided.
+The owner decided the milestones, their order, and the content of the first playable version on 2026-12-22, and added glide to that version on 2026-12-23 (OD-46). The acceptance criteria, the work on the recovery core before M4, the place of the battery answer, the bootstrap sessions, and the limits on flashing that Section 3 states are proposals. Section 6 marks the parts of its order that the owner decided. OD numbers refer to Section 3 of `docs/design/architecture.md`.
 
 Progress is recorded in Project Status of `AGENTS.md`, never here.
 
@@ -35,7 +35,9 @@ Section 2 of `docs/design/architecture.md` defines the musical and technical ter
 | M6 | First playable version | M5 | Section 5 is complete within the budget of the architecture document |
 | M7 and later | Remaining features | M6 | Set per feature |
 
-M3 does not depend on M2, so the two can run side by side. Interface design runs beside M4 and M5, by the owner's decision, because M6 needs its result. Settling the interface modes (OD-34 in Section 3 of `docs/design/architecture.md`) in the same work is a proposal.
+M3 does not depend on M2, so the two can run side by side.
+
+The owner and the agents plan the screens and controls together after the first flash of this project's firmware, which is the bootstrap session of M4 (OD-48). This work runs beside the rest of M4 and M5, because M6 needs its result. Settling the interface modes (OD-34) in the same work is a proposal.
 
 The recovery core, the switch to 320 MHz, and the build gate are built after M2 and tested in the emulator before M4 flashes anything. The clock switch is a separate change that follows the recovery core. The flash allow-list stays empty until the firmware saves something. Sections 8 and 9 of `docs/design/device-access.md` state the requirements, `docs/design/recovery-core.md` specifies the recovery core, `docs/design/clock-and-status.md` the clock switch, and `docs/design/flash-gate.md` the build gate.
 
@@ -48,25 +50,26 @@ From M4 on, the unit is connected to the recovery computer, which is the Raspber
 ## 4. Benchmark Questions
 
 1. How many cycles do an oscillator, a filter, a compressor, and an EQ cost per block, on each core?
-2. What do 4 tracks with 3 inserts each cost, and is there room for 6?
+2. What do 4 tracks, the maximum (OD-4), with 3 inserts each cost?
 3. Does the unit run both cores without errors at 320 MHz, and at 360 MHz if the owner approves that test?
 4. How fast does code read compressed samples from flash while code also runs from flash?
 5. What does a 1,024-point FFT cost from Rust, with the wait included?
 6. How large is the image?
 7. Do 64-bit multiplies beside 16-bit and 32-bit loads fail on this unit at 320 MHz, and what does the workaround in Section 9 of `docs/design/device-toolchain.md` cost?
-8. What do a modulator, a connection, and a target or lane cost per control tick (proposal)? `docs/design/modulation.md` assumes 100, 20, and 60 cycles.
+8. What do a modulator, the common phase of a slot per voice, a connection, and a target or lane cost per control tick (proposal)? Section 6 of `docs/design/modulation.md` gives only counted instructions.
 
 `docs/design/benchmark.md` proposes how each question is measured, and which result leads to which decision. The first bootstrap session does not wait for the benchmark, which needs a second one (proposal).
 
-If the answers show that the plan does not fit, sound design depth comes first (OD-5 in Section 3 of `docs/design/architecture.md`). The first things to cut are then voices, then tracks above 4.
+If the answers show that the plan does not fit, sound design depth comes first (OD-5). The first step is then a control tick of 64 frames, which removes no feature, and the next one is fewer voices. Section 5.3 of `docs/design/benchmark.md` gives the whole order.
 
 ## 5. First Playable Version
 
 The owner chose a thin slice of everything:
 
-- 4 tracks, with the break sampler, the drum kit, and the virtual analogue synthesizer.
-- A step sequencer with values per step.
+- 4 tracks (OD-4), with the break sampler, the drum kit, and the virtual analogue synthesizer.
+- A step sequencer with one looping clip per track (OD-36, OD-46) and values per step.
 - A few modulators.
+- Glide for the synthesizer, with two curves (OD-47).
 - The clean filter and distortion as inserts.
 - Shared delay and reverb.
 - A basic mixer.
@@ -76,21 +79,21 @@ One design constraint applies to M6 and adds no feature to the owner's list (pro
 
 ## 6. Later Features
 
-The owner decided on 2026-12-22 that the note effects come first after the first playable version. The rest of the order is a proposal, except inside the rows marked as the owner's order. OD numbers refer to Section 3 of `docs/design/architecture.md`.
+Swing, live recording, and the external clock come right after the first playable version (OD-46). The note effects come after them. The rest of the order is a proposal, except inside the rows marked as the owner's order.
 
 | Group | Content |
 | --- | --- |
+| Timing and recording | Swing, live recording, and the external clock, right after M6. Micro-timing, step recording, continue, and jumps come with them (proposal). |
 | Note effects | The core effects of OD-25, with the tunings of OD-30 and OD-31, for the synthesizer. The rhythm effects of OD-33 for the drum kit and the break sampler. Bouncing repeats come later than the core effects (OD-26). The proposed order of the core effects is the one in which OD-25 lists them. |
-| Arrangement | Scenes with a clip per track, several projects. Key, mode, and tuning per scene (OD-32) need the scenes, so they arrive here and not with the note effects. |
+| Arrangement | 4 clips per track (OD-37), scenes, several projects. Key and mode per scene need the scenes, so they arrive here and not with the note effects (OD-32). A scene has no tuning, because tuning is only a note effect of each track (OD-45). |
 | Insert effects | Compressor, gate, multiband EQ, and ring modulation |
 | Filters | Acid or dirty, then comb, formant, and phaser (owner's order) |
 | Synthesizer engines | FM, then wavetable (owner's order) |
-| Glide | For the synthesizer, with a configurable curve (OD-27), unless the owner puts it into M6 |
+| Glide | An adjustable glide curve (OD-47) |
 | Master chain | EQ, compressor, and limiter in full. A safety limiter comes before the first audible build, and M4 needs no audible build (proposal). |
-| Modulation | More modulator types, and more slots if they fit |
-| Sidechain | For the compressor and the gate |
+| Modulation | More modulator types, first the envelope follower (OD-44) |
+| Sidechain | For the compressor, the gate, and the envelope follower |
 | USB audio | 4 stereo tracks beside the master |
-| Tracks | 5 and 6, if the benchmark leaves room |
 | Storage | Saving during playback |
 | Experiments | Spectrum display on the FFT unit, then time-stretch |
 
@@ -112,7 +115,6 @@ The owner suggested effects for a performance mode on 2026-12-22. They are a pos
 1. Does the owner still want a recovery dongle, for a damaged boot area? No milestone waits for it.
 2. Does writing a whole application from the Raspberry Pi 2 work with the unit (question 1 in Section 11 of `docs/design/device-access.md`)? If it does not, the x86-64 fallback computer takes over.
 3. What does the owner want next after the note effects?
-4. Does glide belong to M6 or to a later milestone?
 
 ## 9. Security Considerations
 

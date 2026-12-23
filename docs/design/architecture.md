@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-22 |
+| Date | 2026-12-23 |
 | Applies to | The firmware as a whole: its features, crates, data flow, and resource budgets |
 
 ## Abstract
@@ -21,13 +21,13 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 - block: 128 stereo frames, the unit of work of the audio path. It lasts 2.9 ms.
 - control tick: The interval at which modulation and automation are evaluated.
 - track: One instrument with its clips, note effects, modulator slots, insert effects, and mixer channel.
-- clip: A sequence of steps for one track.
-- scene: A selection of one clip per track, which can also set the key, the mode, and the tuning.
+- clip: A sequence of steps for one track, which repeats until another clip starts or the track stops.
+- scene: For each track, a clip to start, a stop, or no change. A scene can also set the key and the mode.
 - insert: An effect in one of the three slots of a track.
 - send: An effect that all tracks share, fed by a level per track.
 - note effect: A function that changes, adds, or removes notes before they reach the instrument, such as an arpeggiator. It processes no audio.
 - scale degree: The position of a note in a scale, counted from the first note of the scale.
-- tuning: A table that maps notes or scale degrees to pitches.
+- tuning: A table of 12 pitch offsets that repeats at the octave, one for each semitone above the key.
 - maqam: A melodic mode of Arabic music. The plural is maqamat.
 - note repeats: A note effect that plays a note several times, as a ratchet, a burst, or a Euclidean pattern.
 - bouncing repeats: A note effect that repeats a note with the timing of a bouncing ball.
@@ -42,14 +42,14 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 
 ## 3. Owner Decisions
 
-The owner made these decisions on 2026-12-22.
+The owner made these decisions on 2026-12-22, except OD-36 to OD-48 and the present forms of OD-4 and OD-32, which date from 2026-12-23.
 
 | Decision | Subject | Content |
 | --- | --- | --- |
 | OD-1 | Language | Rust for most or all of the implementation, built with pinned versions of the community pi32v2 toolchain |
 | OD-2 | Structure | Portable crates for audio, sequencing, modulation, and the project format that run on the host, above a thin hardware layer built on fm1-rust. WaveGraph is the main source to borrow from. |
 | OD-3 | Licence | GPL-3.0-or-later. MIT, Apache-2.0, and MPL-2.0 code may be reused. GPL-3.0-only firmware is studied and not copied. |
-| OD-4 | Tracks | 4, and up to 6 only if the benchmark leaves room |
+| OD-4 | Tracks | 4 at most |
 | OD-5 | Priority | When not everything fits, depth of sound design comes before the number of tracks and voices |
 | OD-6 | Effects per track | 3 inserts, plus shared reverb and delay sends |
 | OD-7 | Insert types | Compressor, gate, distortion, multiband EQ, ring modulation, and filters |
@@ -77,10 +77,25 @@ The owner made these decisions on 2026-12-22.
 | OD-29 | Key and mode | Set for the project, and a track can override them. Drums and breaks ignore them, so all notes can be played there. |
 | OD-30 | Tunings | A built-in set. The pitch of each note can be edited on the device and saved with the project. Loading tuning files was not chosen. |
 | OD-31 | First maqamat | The ones with quarter tones: Rast, Bayati, Sikah, and Saba |
-| OD-32 | Changes within a song | Key, mode, and tuning can change per scene |
+| OD-32 | Changes within a song | Key and mode can change per scene. A scene sets no tuning (OD-45). |
 | OD-33 | Note effects for drums and breaks | The drum kit and the break sampler support the rhythm effects only: note repeats, randomize/humanize, latch, and bouncing repeats |
 | OD-34 | Interface modes | The user interface has several modes, for example sound design, arrangement and sequencing, and performance. The set is not final, and the details come later. |
 | OD-35 | Battery information | The firmware lets a host read battery information over USB, so that an agent can manage charging |
+| OD-36 | Clip playback | Clips loop, as in the clip launcher of Bitwig Studio. A launched clip repeats until another clip is launched on the track or the track stops. |
+| OD-37 | Number of clips | 4 per track to start with, which is 16 per project |
+| OD-38 | Scene without a clip for a track | The track keeps playing |
+| OD-39 | Start of the maqam tunings | Plain quarter tones. The user can edit each pitch. |
+| OD-40 | Randomness | "Have a per-project randomness seed variable. Freeze it by default, let the user change it." |
+| OD-41 | Automation at the end of a clip | "Have one 'phantom step' at clip end" that lets the user choose how automation goes from the end of the loop to its beginning |
+| OD-42 | Value on a step | It replaces the value of the knob. No mode adds the two. |
+| OD-43 | Amount of modulation | 8 modulators, 32 connections, and 4 macros per track |
+| OD-44 | Modulator types | LFO, envelope, steps, and random first. An envelope follower comes later and has to accept the signal of another track as its source (sidechain). |
+| OD-45 | Place of the tuning | "Tuning should only be a note effect, applied per track." The project and its scenes set no tuning. |
+| OD-46 | First playable version | It includes glide, besides one looping clip per track with values per step. Swing, live recording, and the external clock come right after it. |
+| OD-47 | Glide curves | Two to start with: an even slide, and one that starts fast and settles slowly. An adjustable curve comes later. |
+| OD-48 | Screens and controls | Planned with the owner after the first flash of this project's firmware |
+
+`docs/design/sequencer.md` proposes the details of OD-40 and OD-41 in its Section 4, and those of OD-45 in its Section 8.
 
 The methods for the goals OD-23 and OD-24 are proposals: PROP-4 for the cores, and PROP-11 for the FFT acceleration. The design for OD-25 to OD-33 is also a proposal, in PROP-12 to PROP-16 and Sections 6.5 to 6.7, and so is the design for OD-35, in PROP-17.
 
@@ -99,12 +114,12 @@ Project Status of `AGENTS.md` says which crates exist. The names of crates that 
 | `vave-recovery` | Portable | The decisions of the recovery core, as state machines |
 | `vave-recovery-core` | Hardware | The recovery core, a program linked on its own and embedded in the firmware image |
 | `vave-firmware` | Hardware | The binary: start-up, scheduling, screen, controls, and USB. Its package also holds the test binary `vave-dsp-check`, which runs the test kernels as target code. |
-| `vave-kernels` | Portable | Test kernels that the host and the target both run, and the log contract between the images and the runner |
+| `vave-kernels` | Portable | Test kernels that the host and the target both run, the log contract between the images and the runner, and the records of the benchmark |
 | `tools/vave-emulator-runner` | Host tool, in its own workspace | Boots images in the emulator and checks their audio, their log, the recovery functions, the clock switch, and the status message |
 
 Section 4 of `docs/design/device-toolchain.md` specifies `vave-dsp-check`, `vave-kernels`, and the runner. `docs/design/recovery-core.md` specifies the two recovery crates, and `docs/design/clock-and-status.md` specifies the clock switch and the status message in `vave-firmware`.
 
-Dependencies point downwards only. `vave-dsp` and `vave-recovery` depend on no other crate of the project, `vave-engine` and `vave-seq` use `vave-mod`, and only `vave-firmware` depends on `vave-hal`. `vave-recovery-core` uses `vave-recovery`. `vave-firmware` embeds the linked program `vave-recovery-core` and takes the interface to it from `vave-recovery`. `vave-kernels` and `vave-firmware` use `vave-dsp`. The runner uses `vave-kernels`, and `vave-firmware` uses it only with its feature `emulator-log`. Until `vave-hal` exists, `vave-firmware` depends on `fm1`, the board support crate of fm1-rust, directly.
+Dependencies point downwards only. `vave-dsp` and `vave-recovery` depend on no other crate of the project, `vave-engine`, `vave-seq`, and `vave-project` use `vave-mod`, which uses `vave-dsp`, and only `vave-firmware` depends on `vave-hal`. `vave-recovery-core` uses `vave-recovery`. `vave-firmware` embeds the linked program `vave-recovery-core` and takes the interface to it from `vave-recovery`. `vave-kernels` and `vave-firmware` use `vave-dsp`, and `vave-kernels` also uses `vave-mod`. The runner uses `vave-kernels`, and `vave-firmware` uses it only with its feature `emulator-log`. Until `vave-hal` exists, `vave-firmware` depends on `fm1`, the board support crate of fm1-rust, directly.
 
 Portable crates use `no_std` and allocate nothing. They take buffers and tables from their caller, so the same code runs in a host test, in the emulator, and on the unit.
 
@@ -125,9 +140,9 @@ Portable crates use `no_std` and allocate nothing. They take buffers and tables 
 | PROP-11 | FFT unit | Spectrum display first, then a test for time-stretch | Benchmark |
 | PROP-12 | Note effects | A chain per track in a fixed order, between the note sources and the instrument (Section 6.5) | Owner |
 | PROP-13 | Pitch | A scale degree or a note, plus a fine offset, from the first version of the project format and the engine interface (Section 6.6) | Design document of `vave-project`, before M6 |
-| PROP-14 | Tuning | An offset per degree, so that intervals can be unequal (Section 6.6) | Owner |
-| PROP-15 | Precedence of key, mode, and tuning | The setting of a scene replaces that of the project, and a track override wins over both | Owner |
-| PROP-16 | Tuning change during a note | A sounding note keeps its pitch, and the next note uses the new tuning | Owner |
+| PROP-14 | Tuning | 12 offsets per octave, one per semitone above the key that the track uses, so that intervals can be unequal (Section 6.6) | Owner |
+| PROP-15 | Precedence of key and mode | The setting of a scene replaces that of the project, and a track override wins over both | Owner |
+| PROP-16 | Change of key, mode, or tuning during a note | A sounding note keeps its pitch, and the next note uses the new setting | Owner |
 | PROP-17 | Battery information | A SysEx request that the main loop answers, outside the recovery core. The answer holds the battery count and the raw supply flags of the chip. No charging signal is confirmed (Section 8 of `docs/research/hardware.md`), so it does not say whether the unit charges. Section 4 of `docs/design/clock-and-status.md` specifies the message. | Owner, and a test of the charging signal on the unit |
 
 The battery check in Section 8.1 of `docs/design/device-access.md` uses the answer of PROP-17. The request is in the message list in Section 6.2 of that document, as a proposal. Stock firmware does not answer it.
@@ -147,11 +162,9 @@ The check words exist because some units misread shared RAM on CPU1 (Section 9 o
 
 ### 6.2. Parameters
 
-Each parameter has a base value that the user sets. Its effective value at a control tick is the base plus the automation offset plus the sum of the modulation amounts, limited to the range of the parameter.
+Each parameter has a base value that the user sets. While a clip automates the parameter, the automation value replaces the base value (OD-42). At each control tick, the note values and the modulation are added to that value, and the result is limited to the range of the parameter. `docs/design/modulation.md` specifies the order and the arithmetic.
 
-A slot stores a source, a target, and an amount. Any parameter can be a target because all parameters of a track are in one indexed table. A ramp carries each audio-rate parameter to its next value.
-
-Whether automation replaces the base value or adds to it is open (Section 10).
+A modulator slot holds one modulator. A connection carries its output to a target with an amount, and one slot can have several connections. Any numeric parameter can be a target, because all parameters of a track are in one indexed table. Choices, such as a filter type, are automated by steps and not modulated (proposal). A ramp carries each audio-rate parameter to its next value.
 
 ### 6.3. Effects
 
@@ -159,7 +172,7 @@ Reverb and delay exist only as sends, because four copies do not fit in RAM. An 
 
 ### 6.4. USB Audio
 
-The first version sends the stereo master, which fm1-rust supports. Ten channels need a new driver and fit in a full-speed packet (Section 6 of `docs/research/feasibility.md`). Six stereo tracks with a master do not fit, so a build with 6 tracks sends mono tracks or fewer of them.
+The first version sends the stereo master, which fm1-rust supports. Ten channels need a new driver and fit in a full-speed packet (Section 6 of `docs/research/feasibility.md`).
 
 ### 6.5. Note Effects
 
@@ -186,7 +199,7 @@ Randomize/humanize varies velocity through the per-note level, and timbre throug
 
 Chords, and repeats or arpeggio notes that overlap, need more voices. These voices count against the voice budget of the track, which is open for the synthesizer (question 4 in Section 10).
 
-The parameters of the note effects are parameters of the track, so a modulator slot can drive them (OD-14) and a clip can automate them. CPU1 evaluates modulation (Section 6.1) and CPU0 runs the note effects, so how the modulated values reach CPU0 is open.
+The parameters of the note effects are parameters of the track, so a modulator slot can drive the numeric ones (OD-14) and a clip can automate them all. CPU1 evaluates modulation (Section 6.1) and CPU0 runs the note effects. Section 7.1 of `docs/design/sequencer.md` proposes how the modulated values reach CPU0.
 
 ### 6.6. Pitch and Tuning
 
@@ -194,19 +207,19 @@ This section is a proposal, except where it cites an owner decision. The project
 
 This applies from their first version, although the note effects come later (Section 6 of `docs/design/roadmap.md`). Otherwise tunings would need a change of the project format.
 
-A tuning holds an offset for each degree, so it can express quarter tones and other unequal intervals. It is the last step of the chain, so the other note effects work on notes or degrees.
+A tuning holds 12 offsets per octave, one for each semitone above the key, so it can express quarter tones and other unequal intervals. It is the last step of the chain, so the other note effects work on notes or degrees.
 
 The built-in tunings are tables in `vave-seq`. A tuning that the user edits is stored in the project (OD-30), so the first project format reserves a place for it, or a later format version adds one.
 
-PROP-15 proposes which key, mode, and tuning a track uses. The owner gave tracks an override for key and mode (OD-29), and whether a track can also override the tuning is open. PROP-16 covers a scene that changes the tuning while a note sounds.
+The tuning is a note effect that each track sets for itself (OD-45). Switched off, it leaves equal temperament. PROP-15 proposes which key and mode a track uses, because the project, a scene, and the track can each set them (OD-29, OD-32). PROP-16 covers a change of key, mode, or tuning while a note sounds.
 
-This document gives no intonation data for any maqam, because no source has been read. Such data needs a cited source before it enters the firmware. The source must name the region that it describes, because intonation is expected to vary by region.
+Section 8 of `docs/design/sequencer.md` proposes the tables for the first maqamat, with their sources. Intonation data needs a cited source before it enters the firmware. The source must name the region that it describes, because intonation varies by region.
 
 ### 6.7. Glide
 
 Glide belongs to the synthesizer and is not a note effect (OD-27). The proposal places it in `vave-engine`, where a voice moves from the tuned pitch of the previous note to that of the new one.
 
-The glide time and the glide curve are parameters of the track, so they can be modulated and automated (Section 6.2). Whether glide belongs to M6 is open (Section 8 of `docs/design/roadmap.md`).
+The glide time and the glide curve are parameters of the track, so a clip can automate them, and the time can also be modulated (Section 6.2). A time of 0 switches glide off (proposal). The curve is one of two at first (OD-47): linear in pitch, or an exponential approach to the new pitch. Glide belongs to M6 (OD-46). Section 7.4 of `docs/design/sequencer.md` proposes which notes glide and from which pitch.
 
 ## 7. Memory
 
@@ -240,9 +253,9 @@ The projects take the top of the area, `0xC4000..0xDC000` (proposal). It is the 
 
 ### 7.3. Saving
 
-- The project store writes a new record to a free sector and marks it valid last, so a power cut leaves the old record intact.
-- Each record has a format version, a length, and a CRC.
-- Only changed records are written, to limit flash wear.
+- The project store writes a project to a free place and marks it valid last, so a power cut leaves the old copy intact. Section 4 of `docs/design/sequencer.md` proposes 5 project slots of 4 sectors and one free place.
+- Each record has a format version, its counts, a length, and a CRC.
+- Only a changed project is written, to limit flash wear.
 - Nothing is written while audio plays, until a test on the unit shows that sliced erase causes no underrun.
 
 ## 8. FFT Unit
@@ -264,20 +277,16 @@ A test that compares host and target output guards against wrong code from the y
 
 ## 10. Open Questions
 
-1. How many modulator slots does each track have?
-2. Which modulators come first?
-3. Does automation replace the base value of a parameter or add to it?
-4. How many voices does each synthesizer track have?
-5. How do samples get onto the unit: built into the package, or sent over USB?
-6. Which USB identifier does the firmware use? `1209:0001` is a default that many firmwares share. The firmware uses it for now, so a host tool must not rely on it (Section 5.2 of `docs/design/recovery-core.md`).
-7. How large are clips and scenes, and how many projects are stored?
-8. Which parts of WaveGraph become dependencies?
-9. How does the interface reach every feature with 27 keys, 14 buttons, and 7 encoders?
-10. Which sources give the intonation of Rast, Bayati, Sikah, and Saba, and for which region?
-11. How do modulated values reach the note effects, which run on CPU0 while CPU1 evaluates modulation?
-12. Can a track override the tuning, as it can override key and mode? (Owner)
-13. Which glide curves does the synthesizer offer? (Owner)
-14. Which interface modes are there (OD-34), and which performance effects, if any, does the performance mode have? The owner's example for the effects is "loaf breaker", which no document here describes. (Owner)
+Answered questions are removed. The others keep their numbers, because other documents cite them.
+
+- Question 4: How many voices does each synthesizer track have?
+- Question 5: How do samples get onto the unit: built into the package, or sent over USB?
+- Question 6: Which USB identifier does the firmware use? `1209:0001` is a default that many firmwares share. The firmware uses it for now, so a host tool must not rely on it (Section 5.2 of `docs/design/recovery-core.md`).
+- Question 7: How large are the pools of notes and lanes, and how many projects are stored? Section 4 of `docs/design/sequencer.md` proposes 512 notes, 16 lanes of 64 steps, and 5 projects.
+- Question 8: Which parts of WaveGraph become dependencies?
+- Question 9: How does the interface reach every feature with 27 keys, 14 buttons, and 7 encoders? The planning of OD-48 answers this.
+- Question 11: How do modulated values reach the note effects, which run on CPU0 while CPU1 evaluates modulation? Section 7.1 of `docs/design/sequencer.md` proposes an answer.
+- Question 14: Which interface modes are there (OD-34, planned as OD-48 states), and which performance effects, if any, does the performance mode have? The owner's example for the effects is "loaf breaker", which no document here describes. (Owner)
 
 ## 11. Security Considerations
 

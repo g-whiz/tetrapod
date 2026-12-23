@@ -1,10 +1,10 @@
 use vave_emulator_runner::{ResultsError, check_results};
-use vave_kernels::{Kernel, RESULTS_END, RESULTS_START};
+use vave_kernels::{Kernel, Memory, RESULTS_END, RESULTS_START};
 
 fn log_words() -> Vec<u32> {
     let mut words = RESULTS_START.to_vec();
     for kernel in Kernel::ALL {
-        kernel.run(&mut |word| words.push(word));
+        kernel.run(&mut Memory::new(), &mut |word| words.push(word));
     }
     words.extend(RESULTS_END);
     words
@@ -36,7 +36,7 @@ fn one_wrong_bit_in_any_kernel_is_rejected() {
             matches!(error, ResultsError::Mismatch { kernel, index: 0, total: 1, .. } if kernel == expected_kernel.name()),
             "{expected_kernel:?} gave {error}"
         );
-        expected_kernel.run(&mut |_| position += 1);
+        expected_kernel.run(&mut Memory::new(), &mut |_| position += 1);
     }
 }
 

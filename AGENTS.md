@@ -48,12 +48,14 @@ There is one FM-1, called the unit, and no spare. An agent MUST read `docs/desig
 
 ## Project Status
 
-As of 2026-12-22, milestone M1 of `docs/design/roadmap.md` is done. The code of M2, the recovery core, the switch to 320 MHz, and the status message exist, and their emulator checks pass locally and in CI. M3 is partly done.
+As of 2026-12-23, milestone M1 of `docs/design/roadmap.md` is done. The code of M2, the recovery core, the switch to 320 MHz, and the status message exist, and their emulator checks pass locally and in CI. M3 is partly done.
 
 What exists:
 
 - The checks, git hooks, and CI for Rust code on the host.
-- The crate `vave-dsp`, with a parameter ramp and a sine.
+- The crate `vave-dsp`, with a parameter ramp, a sine, `exp2`, `tan`, `log2`, the conversion from decibels, and the parameter types of the nine kernels in Section 3.2 of `docs/design/benchmark.md`. All nine kernels exist, with the helpers for their acceptance tests. The full load of the benchmark and its image do not exist.
+- The crate `vave-mod`, with parameters, modulators, and automation curves. Only its tests and the emulator check use it.
+- The records of the benchmark in `vave-kernels`. No image sends them, and no tool reads them.
 - The pinned device toolchain, the crates `vave-kernels` and `vave-firmware`, the emulator runner, and the recipes that build the images and check them in the emulator. The firmware plays a test tone and answers the keep-alive message and the status request over USB MIDI.
 - The recovery core in the crates `vave-recovery` and `vave-recovery-core`, its glue in `vave-firmware`, and the test build, whose analogue output is silent.
 - The switch from 360 to 320 MHz, which leaves a record of a refused start in RAM, and the status message, both in `vave-firmware`. The emulator runs at a fixed rate, so it shows the register writes and not the clock of the chip.
@@ -103,8 +105,10 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | `docs/design/device-access.md` | What may be done to the unit, and how |
 | `docs/design/device-toolchain.md` | Toolchain pins, emulator checks, and their acceptance limits |
 | `docs/design/flash-gate.md` | The package, the programs that check and flash it, the attestation file, and the host tool |
+| `docs/design/modulation.md` | Parameters, modulators, connections, and automation curves |
 | `docs/design/recovery-core.md` | The recovery core, its messages, and its emulator tests |
 | `docs/design/roadmap.md` | Milestones and their order |
+| `docs/design/sequencer.md` | The clock, clips, scenes, note effects, and tunings of the planned crate `vave-seq` |
 | `docs/research/hardware.md` | The FM-1 as sources describe it |
 | `docs/research/device-safety.md` | Update, backup, recovery, and known failures |
 | `docs/research/rust-toolchain.md` | Compiler, board support, and emulator |

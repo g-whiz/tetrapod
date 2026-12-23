@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-22 |
+| Date | 2026-12-23 |
 | Applies to | Milestone M4: the first DSP code of `vave-dsp`, the benchmark image, and the decisions that its results settle |
 
 ## Abstract
@@ -27,11 +27,11 @@ Everything here is a proposal, except where it cites an owner decision. Section 
 
 - Audio and parameters are `f32` (PROP-7), because the chip adds and multiplies `f32` in about 2 cycles and divides in 3 to 4, and no CPU SIMD is documented (Section 2 of `docs/research/hardware.md`). Phases are `u32`, the decoder uses 32-bit integers, and delay memory holds 16-bit samples to save RAM. No kernel uses `f64` or a 64-bit multiply.
 - A kernel processes slices of 1 to 128 frames in place, because control ticks and note events split a block. Inserts take one slice per stereo channel. Parameters are newtypes that refuse NaN and values out of range. The caller lends the delay memory.
-- `core` has no `tan`, `exp2`, or `log2` for `f32`, so `vave-dsp` gets its own. Their relative error is at most 0.00001 for `exp2` and 0.0001 for `tan` up to 20 kHz, and the absolute error of `log2` at most 0.0001. `docs/design/modulation.md` plans the same `exp2`, and only one is written.
+- `core` has no `tan`, `exp2`, or `log2` for `f32`, so `vave-dsp` gets its own. Their relative error is at most 0.00001 for `exp2` and 0.0001 for `tan` up to 20 kHz, and the absolute error of `log2` at most 0.0001. `docs/design/modulation.md` plans the same `exp2`, and `vave-dsp` holds the only one. The distortion, the compressor, and the EQ turn decibels into a factor through its `decibels_to_gain`, and the reverb needs `exp2` for its decay time.
 
 ### 3.2. Algorithms
 
-All kernels are written from the cited descriptions, and no code is copied. The state is a limit for one instance, without the memory that the caller lends. An interface marked "stereo" is `process(&mut self, left: &mut [f32], right: &mut [f32])`.
+All kernels are written from the cited descriptions, and no code is copied. The state is a limit for one instance, without the memory that the caller lends. An interface marked "stereo" is `process(&mut self, left: &mut [f32], right: &mut [f32])`. Section 3.4 lists the parameters.
 
 | Kernel | Algorithm | State | Interface |
 | --- | --- | --- | --- |
@@ -39,30 +39,42 @@ All kernels are written from the cited descriptions, and no code is copied. The 
 | Filter | State-variable filter with trapezoidal integration, and low, band, and high outputs [SVF] | 64 bytes | Stereo |
 | Distortion | Soft clip x - 4x^3/27 up to x = 1.5, and 1 beyond, with first-order antiderivative antialiasing [ADAA]. Below an input step of 0.01 it uses the curve at the midpoint. | 48 bytes | Stereo |
 | Compressor | Feedforward, with a soft knee and smoothing in decibels [COMP]. The channels share one gain, computed every 8 frames and ramped. | 64 bytes | Stereo |
-| EQ | Low shelf, two peaks, and high shelf, as biquads with the coefficients of [COOKBOOK] | 160 bytes | Stereo |
-| Delay | 16-bit line at half the rate, with a half-band filter, linear interpolation, and feedback | 128 bytes | Stereo, plus `line: &mut [i16]` |
+| EQ | Low shelf, two peaks, and high shelf, as biquads with the responses of [COOKBOOK]. They use sums of its coefficients, because the rounded coefficients miss the limit of Section 3.3 at 40 Hz. | 160 bytes | Stereo |
+| Delay | 16-bit line at half the rate, with a half-band filter, interpolation from 8 points, and feedback | 128 bytes | Stereo, plus `line: &mut [i16]` |
 | Reverb | Four all-pass diffusers into a recirculating tank [PLATE], 16-bit at half the rate | 256 bytes, and at most 32 KiB lent | As the delay |
 | Decoder | 4-bit mono IMA ADPCM [IMA] in 256-byte blocks of 505 samples [RIFF], with linear interpolation | 32 bytes | `render(&mut self, data: &[u8], output: &mut [f32]) -> Result<(), DecodeError>` |
 | FM pair | Phase modulation of one sine by another, with feedback, on `sine` of `vave-dsp` [FM] | 48 bytes | `render(&mut self, output: &mut [f32])` |
-| Modulation | `TrackModulation` of the planned crate `vave-mod` | `docs/design/modulation.md` | The same |
+| Modulation | `TrackModulation` of the crate `vave-mod` | `docs/design/modulation.md` | The same |
 
-[PLATE] gives its delay lengths for 29,761 Hz. At 22.05 kHz they take 32.5 KiB (Section 4 of `docs/research/feasibility.md`), so the reverb shortens them by 2% to fit the 32 KiB of the architecture. The decoder reads sample by sample, because decoding a whole ADPCM block at once would make one audio block cost more than the next (RT-6). It plays at up to 4 times the speed, so it reads at most 512 samples per audio block.
+The filter computes its coefficients for groups of 8 frames, and only while a parameter moves. A control tick in the emulator takes 42 instructions per frame at rest and 64 when the cutoff moves, with the call of `set` included. These are counted instructions and not measured cycles.
 
-WaveGraph's effects use Q23, and its sampler uses 64-byte blocks, so it is a model here and not a dependency. Its licence, and that of the STM32F modules of Mutable Instruments, would allow reuse (Section 2 of `docs/research/prior-art.md`). `audio-codec-algorithms` is a development dependency for the tests only, under Apache-2.0, one of its two licences.
+[PLATE] gives its delay lengths for 29,761 Hz. At 22.05 kHz they take 32.5 KiB (Section 4 of `docs/research/feasibility.md`), so the reverb shortens them by 2% to fit the 32 KiB of the architecture. It gives each delay and each output a loss for its length instead of four decay factors, because a short decay would otherwise not lower the first 150 ms.
+
+This project calculated the half-band filter of the delay and the reverb. It is an elliptic low-pass filter of the ninth order with 60 dB of attenuation from 12,540 Hz. Its passband ripple and its edge are chosen so that all poles lie on the imaginary axis. The filter then splits into two chains of all-pass sections at the lower rate, and the coefficient of each section is the squared magnitude of a pair of poles. The weights of the interpolation come from a linear program that minimizes the largest error up to 8,000 Hz while no gain exceeds 0.01 dB.
+
+Both lines hold samples in a logarithmic 16-bit format with 2,048 steps in each octave down to -84 dBFS, equal steps below, and a largest sample of 4. Linear 16-bit samples rounded towards 0, as [PLATE] recommends, made a quiet sound decay too fast: a sine at -40 dBFS took 5 s instead of 10 s (measured on the host). The format rounds to the nearest step above -84 dBFS, where the loss of each feedback path is larger than the rounding, and towards 0 below, so the sound still ends in exact silence.
+
+The delay line clips at 4 times the full scale, which is +12 dBFS. The output of the reverb is not limited. Full-scale noise at the longest decay gave a peak of 3.1 (measured on the host), so the caller has to scale the send or the output of the reverb.
+
+The decoder reads sample by sample, because decoding a whole ADPCM block at once would make one audio block cost more than the next (RT-6). It plays at up to 4 times the speed, so it reads at most 512 samples per audio block. A slice that starts inside an ADPCM block adds up to 504 samples to its first audio block, because an ADPCM block can only be decoded from its start.
+
+WaveGraph's effects use Q23, and its sampler uses 64-byte blocks, so it is a model here and not a dependency. Its licence, and that of the STM32F modules of Mutable Instruments, would allow reuse (Section 2 of `docs/research/prior-art.md`). `audio-codec-algorithms` is a development dependency for the tests only, under Apache-2.0, one of its two licences. It reads the block format of [RIFF], but it limits a step index above 88 where the decoder returns an error.
 
 ### 3.3. Host Tests
 
 The sample rate is 44,117.647 Hz, and references are computed in `f64`. The limits are targets of this project, and nobody loosens one without reporting it.
 
+The test profile optimizes `vave-dsp`, because some tests run minutes of sound. Checks for overflow stay on, and the optimization does not change the results of `f32` arithmetic.
+
 | Kernel | Acceptance limits |
 | --- | --- |
 | Oscillator | Saw near 1,000 Hz: harmonics up to 5 kHz within 0.5 dB of 1/n, and aliases below the fundamental by at least 60 dB up to 5 kHz and 50 dB up to 10 kHz (calculated from the sinc^2 response of the correction) |
-| Filter | Within 0.1 dB of the analytic response above -60 dB, from 20 Hz to 18 kHz, for cutoffs of 100 Hz, 1 kHz, and 8 kHz and Q of 0.5, 2, and 20 |
-| Distortion | A small signal keeps its level to 0.1 dB. For a 1,245 Hz sine at 20 dB of drive, the aliases below 10 kHz have at least 10 dB less power than with the plain curve. |
-| Compressor | Within 0.1 dB of the static curve of [COMP] for constant inputs from -60 to 0 dBFS, and attack and release times within 5% |
+| Filter | Within 0.1 dB of the analytic response above -60 dB, from 20 Hz to 18 kHz, for cutoffs of 100 Hz, 1 kHz, and 8 kHz and Q of 0.5, 2, and 20. For a 440 Hz sine and a cutoff that moves on every control tick, everything from 2 kHz up is at least 60 dB below the sine. |
+| Distortion | A small signal keeps its level to 0.1 dB up to 1 kHz. Above, the antialiasing takes treble away: 0.6 dB at 5 kHz and 2.4 dB at 10 kHz, each to 0.1 dB. For a 1,245 Hz sine at 20 dB of drive, the aliases below 10 kHz have at least 10 dB less power than with the plain curve. |
+| Compressor | Within 0.1 dB of the static curve of [COMP] for constant inputs from -60 to 0 dBFS, and attack and release times within 5%. The limit applies to the time constant. The gain follows in groups of 8 frames, which may add up to 7 frames (0.16 ms, calculated). |
 | EQ | Within 0.1 dB of the analytic response from 20 Hz to 18 kHz, for bands from 40 Hz, Q up to 4, and gains of -18, 0, and 18 dB |
-| Delay, reverb | An impulse returns from the delay at the set frame. The decay time of the reverb at 1 kHz is within 20% of the setting. After 60 s of noise at the longest decay, the output is finite and then falls to exactly 0. |
-| Decoder | Equal to `audio-codec-algorithms`, if that crate reads this block format. At least 20 dB signal-to-noise ratio for an encoded 1 kHz sine at -6 dBFS. Truncated data and a step index above 88 return an error. |
+| Delay, reverb | An impulse returns from the delay at the set frame. A repeat at any time, also between two frames, loses at most 1 dB at 8 kHz. For a 1 kHz sine at -6, -26, and -40 dBFS, the level after 30 repeats at a feedback of 0.9 is within 5% of the set fall in decibels, and the decay time of the reverb is within 20% of the setting. After 60 s of noise at the longest decay, the output is finite and then falls to exactly 0. |
+| Decoder | Equal to `audio-codec-algorithms`. At least 20 dB signal-to-noise ratio for an encoded 1 kHz sine at -6 dBFS. Truncated data and a step index above 88 return an error. |
 | FM pair | Carrier and five sidebands within 0.1 dB of the Bessel functions for indices 0.5, 2, and 5, above -60 dB |
 | Modulation | Section 9 of `docs/design/modulation.md` |
 | Every kernel: stability | Output stays finite for 60 s of full-scale noise, while each parameter jumps at every control tick to a random value or to an end of its range. The filter covers 20 Hz to 20 kHz with Q up to 40, and is below -120 dBFS 20 s after the input stops. |
@@ -70,11 +82,54 @@ The sample rate is 44,117.647 Hz, and references are computed in `f64`. The limi
 | Every kernel: no allocation | The crate does not link `alloc`, so code that allocates does not build |
 | Every kernel: same result | Any split of a 128-frame slice gives the same bits while no parameter changes. Each kernel joins `Kernel::ALL`, and `just check-device-dsp` compares the host with target code bit for bit |
 
+The helpers in `crates/vave-dsp/tests/dsp/support/` measure what the table asks for, and a test of each helper passes only if the helper rejects a wrong kernel:
+
+| Helper | Use |
+| --- | --- |
+| `spectrum::amplitude`, `spectrum::Spectrum` | The level of one sine, and the largest alias or the power in a band beside given frequencies |
+| `response::Response` | The gain of a linear stereo kernel at any frequency, compared with a formula |
+| `splits::assert_splits_change_nothing` | The same bits for any split |
+| `stability::assert_stays_finite`, `stability::assert_falls_to` | 60 s of noise with jumping parameters, silence, subnormal input, and a square wave, and then the decay to a limit |
+| `random::Random`, `range::assert_range` | Noise and parameters from a seed, and the range of a parameter type |
+
+### 3.4. Parameters and New Kernels
+
+Each kernel has a public module in `vave-dsp`, such as `vave_dsp::filter`, which holds its parameter types and the kernel. `Frequency` is shared and lies at the root of the crate. The API documentation of each type states its range. A kernel type exists only once it works, because an empty one would look finished.
+
+The constructor `new` takes the parameters in the order of this table. A function `set` takes the same ones and keeps the state, so a change goes on from the current sound. Where a jump would click, the kernel ramps it (RT-8).
+
+| Module | Type | Parameters of `new` and `set` |
+| --- | --- | --- |
+| `oscillator` | `Oscillator` | `Frequency`. The shape is an argument of `render`. |
+| `filter` | `Filter` | `Output`, `Cutoff`, `Resonance` |
+| `distortion` | `Distortion` | `Drive` |
+| `compressor` | `Compressor` | `Threshold`, `Ratio`, `Knee`, `Attack`, `Release`, `Makeup` |
+| `eq` | `Eq` | `Shelf` (low), `Peak`, `Peak`, `Shelf` (high) |
+| `delay` | `Delay` | `Time`, `Feedback` |
+| `reverb` | `Reverb` | `Decay` |
+| `decoder` | `Decoder` | `Speed` |
+| `fm` | `FmPair` | `Frequency`, `Ratio`, `Index`, `Feedback` |
+
+The delay and the reverb are sends, so they give only the delayed sound. Their caller clears the line before the first call and lends the same one to each call. The two channels share it. The delay time is limited to what the line holds. A line of the delay below 72 samples cannot hold the shortest time of 64 frames, so it gives silence. After the last sample, the decoder gives silence.
+
+A new kernel changes four files, whose names are the same as that of its module:
+
+1. `crates/vave-dsp/src/<module>.rs` gets the kernel type.
+2. `crates/vave-dsp/tests/dsp/<module>.rs` gets the acceptance tests of Section 3.3.
+3. `crates/vave-kernels/src/dsp/<module>.rs` gets an entry in `KERNELS` for each setting, made with `Kernel::from_blocks` from a function that sets the kernel up and hands it to `drive`. This puts it into `Kernel::ALL`. Its parameters go through `black_box`, so the compiler cannot compute the result in advance.
+4. `crates/vave-kernels/tests/kernels/dsp/<module>.rs` gets the name, the number of results, and their digest for each entry. The failing test `every_kernel_emits_its_known_results` prints them.
+
+`just test-host` and `just check-device-dsp` then cover the kernel without another edit.
+
 ## 4. Benchmark Image
 
 ### 4.1. Build
 
-The image is a test build of `vave-firmware` with a new Cargo feature `benchmark`, which turns on `recovery-test`. It keeps the recovery core, the status message, and the silent output (SAFE-20), and links no flash code. M4 therefore needs no audible build and no safety limiter. The case list, statistics, and record format are portable code in `vave-kernels`, so the host computes the expected digests from the same source. Hardware code goes into `crates/vave-firmware/src/benchmark/`.
+The image is a test build of `vave-firmware` with a new Cargo feature `benchmark`, which turns on `recovery-test`. It keeps the recovery core, the status message, and the silent output (SAFE-20), and links no flash code. M4 therefore needs no audible build and no safety limiter.
+
+The kernel list, statistics, and record format are portable code in `vave-kernels`, so the host computes the expected digests from the same source. `Kernel::blocks` gives a kernel that its caller runs block by block, so the image times the code that `just check-device-dsp` compares.
+
+The caller lends 32 KiB of delay memory from a static, because the main stack holds 8 KiB and lies above that of the interrupts. The state of the kernel lives only until the caller returns, so on CPU0 the caller does the work of the main loop between slices (Section 4.4). Hardware code goes into `crates/vave-firmware/src/benchmark/`.
 
 The first bootstrap session does not wait for the benchmark. It uses the recovery test build as it is now, because its results on the clock, the watchdog, and the RAM that is kept over a reset shape the benchmark. The benchmark then needs a second session, because it changes files on the dependency list of the recovery core.
 
@@ -120,7 +175,7 @@ No cycle counter was found in fm1-rust. Both cores can read TIMER4, so a case ti
 
 ### 4.4. Time Limits
 
-The recovery core feeds the watchdog only if the main loop, the audio path, and the USB poll each report every 2 s. CPU0 therefore works in slices of at most 100 ms and returns to the main loop, which also refills the silent output. It waits at most 100 ms for CPU1 and then counts a failed job. The host sends the keep-alive message every 60 s, because a test build enters download mode after 300 s without one. A long run makes a record every minute, so a reset loses little.
+The recovery core feeds the watchdog only if the main loop, the audio path, and the USB poll each report every 2 s. CPU0 therefore works in slices of at most 100 ms and runs the work of the main loop after each, which also refills the silent output. It waits at most 100 ms for CPU1 and then counts a failed job. The host sends the keep-alive message every 60 s, because a test build enters download mode after 300 s without one. A long run makes a record every minute, so a reset loses little.
 
 ### 4.5. Report
 
@@ -131,15 +186,25 @@ The host asks for each record, so a slow host loses none. The commands have the 
 | Version, sequence, case, mode | 1, 2, 2, 2 | The format is version 1. The mode holds the axes of Section 4.3. |
 | Count, errors | 3, 3 | Blocks or slices done, and errors |
 | Smallest, median, largest | 5, 5, 5 | Timer ticks |
-| Digest, check | 5, 3 | Hash of the output, and CRC-16 of the fields |
+| Digest, check | 5, 3 | Hash of the output, and CRC-16 of the fields before it, with polynomial `0x1021` and start value `0xFFFF` |
 
-In record 0, the number of cases, 32 bits of the commit, and the measured clock take the place of the times. Case 16,383 means that no record is ready. `vave-unit` is to get a command `benchmark` that starts a run, sends the keep-alive messages, checks sequence and CRC, compares the digests with the host's, and writes one comma-separated line per record. The change that adds the messages also adds them to Section 6.2 of `docs/design/device-access.md`, for test builds only. A research document holds the results as cycles, with the unit revision, commit, clock, and method.
+The mode has one group of bits for each axis, from the lowest bit up. All other bits are 0:
+
+| Bits | Axis | Values from 0 |
+| --- | --- | --- |
+| 0 | Core | CPU0, CPU1 |
+| 1 | Placement | Flash, RAM |
+| 2 and 3 | Input | Full scale, silence, decaying tail |
+| 4 and 5 | Cache | Warm, cold, cold with half the filler |
+| 6 and 7 | Other core | Idle, full load, reads from flash |
+
+In record 0, the number of cases, 32 bits of the commit, and the measured clock in units of 0.1 MHz take the place of the times, and the other fields are 0. Case 16,383 means that no record is ready. `vave_kernels::record` writes and reads the messages. `vave-unit` is to get a command `benchmark` that starts a run, sends the keep-alive messages, checks sequence and CRC, compares the digests with the host's, and writes one comma-separated line per record. The change that adds the messages also adds them to Section 6.2 of `docs/design/device-access.md`, for test builds only. A research document holds the results as cycles, with the unit revision, commit, clock, and method.
 
 ## 5. Decisions
 
 ### 5.1. Full Load
 
-The full load renders 4 tracks: 2 break voices, 8 drum hits, and twice 4 synthesizer voices of 2 oscillators and a filter. It adds the modulation of these 18 voices, a distortion, a compressor, and an EQ on each track, both sends, and an EQ and two compressors as the master chain. One of these compressors stands in for the limiter. A second version has 6 tracks, with two more synthesizer tracks. Both run with a cold cache, flash reads, and all notes starting in one control tick.
+The full load renders 4 tracks: 2 break voices, 8 drum hits, and twice 4 synthesizer voices of 2 oscillators and a filter. It adds the modulation of these 18 voices, a distortion, a compressor, and an EQ on each track, both sends, and an EQ and two compressors as the master chain. One of these compressors stands in for the limiter. It runs with a cold cache, flash reads, and all notes starting in one control tick.
 
 The rules use the largest time, because the slowest block decides. A block has about 928,000 cycles at 320 MHz, and the 80% of PROP-5 are 742,400 (calculated). Rendering on CPU0 may use 40% of a block, which is 371,200 cycles. This is an assumption, because nobody has measured the interface, USB, and the sequencer.
 
@@ -148,7 +213,7 @@ The rules use the largest time, because the slowest block decides. A block has a
 | Question of the roadmap | Measured by | Rule |
 | --- | --- | --- |
 | 1. Kernel cost | Timing run | A kernel that is more than 10% faster in RAM is a candidate for the 64 KiB of RAM code, best gain per byte first. |
-| 2. Tracks | Full load | 4 tracks with 3 inserts fit if CPU1 alone stays within 742,400 cycles, or if a fixed split keeps CPU1 within 742,400 and CPU0 within 371,200. 6 tracks are allowed (OD-4) if they meet the same limits and their RAM fits. They need 64 KiB more, and the reserve in Section 7.1 of `docs/design/architecture.md` is 32 KiB, so the measured state sizes must free the rest. If 4 tracks do not fit, Section 5.3 applies. |
+| 2. Tracks | Full load | 4 tracks with 3 inserts fit if CPU1 alone stays within 742,400 cycles, or if a fixed split keeps CPU1 within 742,400 and CPU0 within 371,200. 4 tracks are also the maximum (OD-4). If they do not fit, Section 5.3 applies. |
 | 3. Two cores | Exchange run: 60 minutes of numbered jobs with check words, and compared digests | No error: PROP-4 stands. Errors that every check word catches: the owner decides. A wrong digest, a fault, or a failed start: CPU0 renders alone, within 371,200 cycles and with fewer voices (PROP-6). A test at 360 MHz needs the owner's approval (SAFE-13), a changed clock switch, and therefore a new bootstrap session. |
 | 4. Flash reads | Reads of constants of the image, in order and at random, while the other core runs code from flash | The decoder reads flash directly if the full load fits that way. Otherwise a RAM buffer is filled one ADPCM block ahead, and the load is measured again. |
 | 5. FFT | A driver of this project, because fm1-rust has none, from the registers in Section 3 of `docs/research/hardware.md`, on CPU0, with a wait of at most 1 ms | At most 5% of a block (46,400 cycles): the test for time-stretch goes ahead (PROP-11). Slower: spectrum display only. A result that differs from a software FFT by more than its rounding: unused. |
@@ -162,14 +227,27 @@ Depth of sound design comes first (OD-5). If 4 tracks do not fit, the full load 
 
 1. A control tick of 64 frames instead of 32. This changes a proposal (PROP-2) and removes no feature.
 2. Synthesizer voices, from 4 per track to 3 and then to 2. The owner put voices first.
-3. Tracks above 4, which only the version with 6 tracks has.
-4. Anything else is the owner's decision. No agent removes an insert slot.
+3. Anything else is the owner's decision. No agent removes an insert slot.
 
 ### 5.4. Modulation
 
-`docs/design/modulation.md` assumes 100 cycles per modulator, 20 per connection, and 60 per target or lane. The full load has 88 modulators, 352 connections, and 416 targets and lanes per control tick, and 4 control ticks per block. With the measured costs m, c, and t, a block takes 4 x (88m + 352c + 416t) cycles, which is 163,200 with the assumptions. Cases of their own time each modulator type and an exponential target.
+Section 6 of `docs/design/modulation.md` gives the counted instructions of each item, which are not measured cycles. The full load has 88 modulators, 352 connections, 514 targets and lanes, and 16 common phases per control tick, and 4 control ticks per block. With the measured average costs m, c, t, and p and the cost e of an empty track, a block takes 4 x (88m + 352c + 514t + 16p + 4e) cycles. Cases of their own time each modulator type and an exponential target.
 
-If the result is at most 163,200 cycles, or if the full load fits despite a higher one, 8 slots and 32 connections per track stand, and `docs/design/modulation.md` gets the measured costs. Otherwise Section 5.3 applies. Fewer slots come after fewer voices, and the owner decides on them.
+One more case times the first control tick after a change to modules, slots, or connections, which also prepares the targets and connections. It reports the largest time for a track with all 35 targets and 8 lanes active, and `docs/design/modulation.md` gets the result.
+
+A scene can change the clips of all 4 tracks (OD-37, OD-38) in one tick, which prepares the lanes of all tracks at once. This change stays in one tick, because the clips have to start together. A case of its own times the whole block with 8 new lanes and segments on each track, for both rows of this table:
+
+| Voices | Counted instructions per block with the change | Part of a block at 1 cycle per instruction |
+| --- | --- | --- |
+| 18, as in the full load | 224,448 + 4 x 10,375 = 265,948 | 29% |
+| 8 on each of 4 tracks | 324,464 + 4 x 10,375 = 365,964 | 39% |
+
+The counts leave out the start of notes in that tick.
+
+The full load runs 224,448 counted instructions per block, without such a change. The rule takes 1 cycle for each of them as its limit, which is an assumption:
+
+- If the modulation takes at most 225,000 cycles per block, or if the full load fits despite a higher cost, 8 slots and 32 connections per track (OD-43) stand, and `docs/design/modulation.md` gets the measured costs.
+- Otherwise Section 5.3 applies. Fewer slots come after fewer voices, and the owner decides on them.
 
 ## 6. What Each Level Shows
 
@@ -181,13 +259,13 @@ If the result is at most 163,200 cycles, or if the full load fits despite a high
 
 ## 7. Parts for Parallel Work
 
-Part A is merged first. It fixes the interfaces and gives each kernel its own source and test file, so no later part edits `lib.rs`, `Kernel::ALL`, a manifest, or a file on the dependency list. Its hooks of Section 4.1 are a separate change that follows the first bootstrap session, and parts B to F do not wait for it. Parts B to K run side by side.
+Part A is merged first. It fixes the interfaces and gives each kernel its own source and test file, so parts B to F edit no `lib.rs`, no list of kernels, no manifest, and no file on the dependency list. Its hooks of Section 4.1 are a separate change that follows the first bootstrap session, and parts B to F do not wait for it. Parts B to K run side by side.
 
 | Part | Content | Files |
 | --- | --- | --- |
-| A | Interfaces, `tan`, `exp2`, `log2`, case list, records, and the hooks of Section 4.1 | Shared files of the three crates |
-| B to F | Oscillator and FM pair, filter and EQ, distortion and compressor, delay and reverb, decoder with a test encoder | One file per kernel in `vave-dsp` |
-| G, H, I | CPU1 worker and mailbox, timing with filler and long runs, FFT driver | `cpu1.rs`, `timing.rs`, and `fft.rs` in `benchmark/` |
+| A | Parameters, `tan`, `log2`, test helpers, kernel list, records, and the hooks of Section 4.1 | Shared files of the three crates |
+| B to F | Oscillator and FM pair, filter and EQ, distortion and compressor, delay and reverb, decoder with a test encoder | The four files of Section 3.4 for each kernel |
+| G, H, I | CPU1 worker and mailbox, timing with filler, statistics, and long runs, FFT driver | `cpu1.rs`, `timing.rs`, and `fft.rs` in `benchmark/`, and for H one new module in `vave-kernels` with the statistics and the input signals |
 | J, K | Emulator scenarios, and the command of the host tool, which needs `vave-unit` | One new file in the runner, one in `vave-unit` |
 | L, M | Modulation cases, which need `vave-mod`. Then the full load, which needs all other parts, the runs on the unit after the second bootstrap session, and the results. | One file each in `vave-kernels`, and the research document |
 
@@ -197,6 +275,7 @@ Part A is merged first. It fixes the interfaces and gives each kernel its own so
 2. Is `start()` of fm1-rust safe after the recovery core has started, and how is a fault on CPU1 reported? Section 4.2 requires the answer before a flash that starts CPU1.
 3. Can the linker script select the kernels after link-time optimization? If not, wrappers in `vave-firmware` place them in RAM.
 4. How long does the battery last? The long runs take 4 hours, so the exchange run and the multiply run have commands of their own.
+5. Does the distortion need a compensation in the treble? Its antialiasing dampens quiet signals by 0.6 dB at 5 kHz and by 2.4 dB at 10 kHz (calculated). The first listening test decides. (Owner)
 
 ## 9. Security Considerations
 

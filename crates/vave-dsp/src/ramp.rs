@@ -1,3 +1,5 @@
+use core::{array, iter};
+
 /// A parameter value that moves to its target in a straight line, one step
 /// for each sample.
 ///
@@ -65,5 +67,115 @@ impl Ramp {
     #[must_use]
     pub const fn is_ramping(&self) -> bool {
         self.remaining > 0
+    }
+}
+
+/// The number of frames that share their values in
+/// [`advance_group`](Ramps::advance_group).
+const GROUP_FRAMES: u16 = 8;
+
+/// Several values that move to their targets together, in straight lines over
+/// `FRAMES` frames.
+///
+/// As in a [`Ramp`], the last values are exactly the targets.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Ramps<const COUNT: usize, const FRAMES: u16> {
+    target: [f32; COUNT],
+    step: [f32; COUNT],
+    remaining: u16,
+}
+
+impl<const COUNT: usize, const FRAMES: u16> Ramps<COUNT, FRAMES> {
+    /// Creates ramps that rest at `values`.
+    pub(crate) const fn new(values: [f32; COUNT]) -> Self {
+        const {
+            assert!(FRAMES > 0, "a ramp needs at least one frame");
+        }
+        Self {
+            target: values,
+            step: [0.0; COUNT],
+            remaining: 0,
+        }
+    }
+
+    /// Starts ramps from the current values to `target`.
+    ///
+    /// The targets that are already set change nothing, so ramps towards them go
+    /// on and values at rest stay at rest.
+    #[expect(
+        clippy::float_cmp,
+        reason = "a target that differs at all needs a new ramp"
+    )]
+    pub(crate) fn set_target(&mut self, target: [f32; COUNT]) {
+        if target == self.target {
+            return;
+        }
+        let current = self.values();
+        self.step =
+            array::from_fn(|place| (target[place] - current[place]) * (1.0 / f32::from(FRAMES)));
+        self.target = target;
+        self.remaining = FRAMES;
+    }
+
+    /// Returns the current values.
+    pub(crate) fn values(&self) -> [f32; COUNT] {
+        self.values_before_end(self.remaining)
+    }
+
+    /// Returns whether the values have yet to reach their targets.
+    pub(crate) const fn is_ramping(&self) -> bool {
+        self.remaining > 0
+    }
+
+    /// Returns the values for each of the next frames, without an end.
+    ///
+    /// The ramps themselves stay where they are.
+    pub(crate) fn frames(&self) -> impl Iterator<Item = [f32; COUNT]> + use<COUNT, FRAMES> {
+        let Self { target, step, .. } = *self;
+        let mut remaining = f32::from(self.remaining);
+        iter::repeat_with(move || {
+            remaining = (remaining - 1.0).max(0.0);
+            array::from_fn(|place| target[place] - step[place] * remaining)
+        })
+    }
+
+    /// Moves `frames` ahead.
+    pub(crate) fn skip(&mut self, frames: usize) {
+        self.remaining = self
+            .remaining
+            .saturating_sub(u16::try_from(frames).unwrap_or(u16::MAX));
+    }
+
+    /// Moves one frame ahead and writes the new values over `values`, which hold
+    /// the current ones. At rest, this costs one comparison.
+    pub(crate) fn advance(&mut self, values: &mut [f32; COUNT]) {
+        if self.remaining > 0 {
+            self.remaining -= 1;
+            *values = self.values();
+        }
+    }
+
+    /// Moves to the end of the current group of 8 frames, but at most `limit`
+    /// frames ahead. Returns the number of frames and the values for them, which
+    /// are those at the end of the group.
+    ///
+    /// The groups count from the end of the ramps, so a frame has the same values
+    /// for every `limit`. Ramps at rest always move by `limit` frames.
+    pub(crate) fn advance_group(&mut self, limit: usize) -> (usize, [f32; COUNT]) {
+        if self.remaining == 0 {
+            return (limit, self.target);
+        }
+        let end = (self.remaining - 1) / GROUP_FRAMES * GROUP_FRAMES;
+        let values = self.values_before_end(end);
+        let frames = u16::try_from(limit)
+            .unwrap_or(u16::MAX)
+            .min(self.remaining - end);
+        self.remaining -= frames;
+        (usize::from(frames), values)
+    }
+
+    fn values_before_end(&self, frames: u16) -> [f32; COUNT] {
+        let frames = f32::from(frames);
+        array::from_fn(|place| self.target[place] - self.step[place] * frames)
     }
 }

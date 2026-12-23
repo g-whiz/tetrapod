@@ -10,7 +10,7 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-emulator-log = ["dep:vave-kernels"]
+emulator-log = ["dep:static_cell", "dep:vave-kernels"]
 recovery-test = []
 
 [[bin]]
@@ -24,6 +24,7 @@ required-features = ["emulator-log"]
 
 [dependencies]
 fm1.workspace = true
+static_cell = { workspace = true, optional = true }
 vave-dsp.workspace = true
 vave-kernels = { workspace = true, optional = true }
 vave-recovery.workspace = true

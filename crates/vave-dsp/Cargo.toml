@@ -9,5 +9,8 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[dev-dependencies]
+audio-codec-algorithms.workspace = true
+
 [lints]
 workspace = true
