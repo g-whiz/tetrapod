@@ -9,10 +9,12 @@
 //!
 //! The other items describe the log of the emulator, through which an image
 //! reports: the register that it writes to, the line that announces the test
-//! tone, and the words around the results.
+//! tone, and the words around the results. The module [`record`] holds the
+//! messages that carry the results of a benchmark over USB.
 //!
 //! The crate is portable. It builds on `vave-dsp` and `vave-mod`, uses only
-//! `core`, and holds no unsafe code. The default build of the firmware does not depend on it.
+//! `core`, and holds no unsafe code. The default build of the firmware does not
+//! depend on it.
 //!
 //! ```
 //! use vave_kernels::Kernel;
@@ -31,11 +33,18 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod blocks;
+mod digest;
+mod dsp;
 mod filters;
 mod floats;
 mod integers;
 mod modulation;
 mod random;
+pub mod record;
+
+pub use blocks::{BLOCK_FRAMES, BlockKernel, LINE_SAMPLES, Process};
+pub use digest::Digest;
 
 /// The bits that stand for every NaN in the results.
 pub const CANONICAL_NAN: u32 = 0x7fc0_0000;
@@ -60,17 +69,68 @@ pub const RESULTS_END: [u32; 2] = [u32::from_le_bytes(*b"DSP "), u32::from_le_by
 #[derive(Clone, Copy, Debug)]
 pub struct Kernel {
     name: &'static str,
-    compute: fn(&mut dyn FnMut(u32)),
+    computation: Computation,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Computation {
+    Words(fn(&mut dyn FnMut(u32))),
+    Blocks(BlockKernel),
+}
+
+const GENERAL: &[Kernel] = &[
+    Kernel::from_blocks("empty", blocks::empty),
+    Kernel::new("ramp", filters::ramp),
+    Kernel::new("biquad", filters::biquad),
+    Kernel::new("sine", filters::sine_sweep),
+    Kernel::new("exp2", filters::exp2_sweep),
+    Kernel::new("tan", filters::tan_sweep),
+    Kernel::new("log2", filters::log2_sweep),
+    Kernel::new("modulation", modulation::track),
+    Kernel::new("saturating", integers::saturating),
+    Kernel::new("wide", integers::wide),
+    Kernel::new("float", floats::operations),
+    Kernel::new("subnormal", floats::subnormal),
+    Kernel::new("nan", floats::nan),
+];
+
+const COUNT: usize = {
+    let (mut count, mut group) = (0, 0);
+    while group < dsp::GROUPS.len() {
+        count += dsp::GROUPS[group].len();
+        group += 1;
+    }
+    count
+};
+
+const fn all() -> [Kernel; COUNT] {
+    let mut all = [GENERAL[0]; COUNT];
+    let (mut place, mut group) = (0, 0);
+    while group < dsp::GROUPS.len() {
+        let mut kernels = dsp::GROUPS[group];
+        while let [kernel, others @ ..] = kernels {
+            all[place] = *kernel;
+            place += 1;
+            kernels = others;
+        }
+        group += 1;
+    }
+    all
 }
 
 impl Kernel {
     /// Every kernel, in the order in which a device image runs them.
     ///
+    /// The kernels of the sound engine come first, named after the modules of
+    /// `vave-dsp`. These kernels follow:
+    ///
+    /// - `empty`: Blocks of noise and of silence that no kernel changes.
     /// - `ramp`: Parameter ramps of `vave-dsp`, including the longest one.
     /// - `biquad`: Low-pass filters of the second order at three settings.
     /// - `sine`: The sine of `vave-dsp` at its turning points and at random
     ///   phases.
-    /// - `exp2`: The power of two of `vave-dsp`, also of special values.
+    /// - `exp2`, `tan`, `log2`: These functions of `vave-dsp`, also at special
+    ///   values.
     /// - `modulation`: A track of `vave-mod` with every modulator, connections,
     ///   and lanes.
     /// - `saturating`: Saturating, wrapping, and checked integer arithmetic.
@@ -80,21 +140,20 @@ impl Kernel {
     /// - `subnormal`: A decay through the subnormal numbers.
     /// - `nan`: Operations that make or meet a NaN, and the size of the smaller
     ///   and the larger zero, whose sign Rust does not define.
-    pub const ALL: [Self; 10] = [
-        Self::new("ramp", filters::ramp),
-        Self::new("biquad", filters::biquad),
-        Self::new("sine", filters::sine_sweep),
-        Self::new("exp2", filters::exp2_sweep),
-        Self::new("modulation", modulation::track),
-        Self::new("saturating", integers::saturating),
-        Self::new("wide", integers::wide),
-        Self::new("float", floats::operations),
-        Self::new("subnormal", floats::subnormal),
-        Self::new("nan", floats::nan),
-    ];
+    pub const ALL: [Self; COUNT] = all();
 
     const fn new(name: &'static str, compute: fn(&mut dyn FnMut(u32))) -> Self {
-        Self { name, compute }
+        Self {
+            name,
+            computation: Computation::Words(compute),
+        }
+    }
+
+    const fn from_blocks(name: &'static str, set_up: blocks::SetUp) -> Self {
+        Self {
+            name,
+            computation: Computation::Blocks(BlockKernel::new(set_up)),
+        }
     }
 
     /// Returns the name of the kernel.
@@ -108,7 +167,20 @@ impl Kernel {
     /// A kernel takes far longer than one audio block, so it is not for the
     /// audio path.
     pub fn run(self, emit: &mut dyn FnMut(u32)) {
-        (self.compute)(emit);
+        match self.computation {
+            Computation::Words(compute) => compute(emit),
+            Computation::Blocks(kernel) => kernel.emit(emit),
+        }
+    }
+
+    /// Returns the kernel for use block by block, or `None` when it does not
+    /// process audio.
+    #[must_use]
+    pub const fn blocks(self) -> Option<BlockKernel> {
+        match self.computation {
+            Computation::Words(_) => None,
+            Computation::Blocks(kernel) => Some(kernel),
+        }
     }
 }
 

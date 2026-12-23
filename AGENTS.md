@@ -53,8 +53,9 @@ As of 2026-12-22, milestone M1 of `docs/design/roadmap.md` is done. The code of 
 What exists:
 
 - The checks, git hooks, and CI for Rust code on the host.
-- The crate `vave-dsp`, with a parameter ramp, a sine, and a power of two.
+- The crate `vave-dsp`, with a parameter ramp, a sine, `exp2`, `tan`, `log2`, and the parameter types of the nine kernels in Section 3.2 of `docs/design/benchmark.md`. The kernels themselves do not exist yet. Helpers for their acceptance tests exist.
 - The crate `vave-mod`, with parameters, modulators, and automation curves. Only its tests and the emulator check use it.
+- The records of the benchmark in `vave-kernels`. No image sends them, and no tool reads them.
 - The pinned device toolchain, the crates `vave-kernels` and `vave-firmware`, the emulator runner, and the recipes that build the images and check them in the emulator. The firmware plays a test tone and answers the keep-alive message and the status request over USB MIDI.
 - The recovery core in the crates `vave-recovery` and `vave-recovery-core`, its glue in `vave-firmware`, and the test build, whose analogue output is silent.
 - The switch from 360 to 320 MHz, which leaves a record of a refused start in RAM, and the status message, both in `vave-firmware`. The emulator runs at a fixed rate, so it shows the register writes and not the clock of the chip.

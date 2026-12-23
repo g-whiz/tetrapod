@@ -7,6 +7,9 @@ unused-ignored-advisory = "deny"
 [licenses]
 allow = ["GPL-3.0-or-later"]
 exceptions = [
+    { crate = "audio-codec-algorithms", allow = [
+        "Apache-2.0",
+    ] },
     { crate = "fm1", allow = [
         "Apache-2.0",
         "MIT",

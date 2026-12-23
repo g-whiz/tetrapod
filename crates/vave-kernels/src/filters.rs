@@ -1,8 +1,10 @@
 use core::hint::black_box;
 
-use vave_dsp::{Ramp, exp2, sine};
+use vave_dsp::{Ramp, exp2, log2, sine, tan};
 
-use crate::{ROUNDS, bits, random::Random};
+use crate::{Digest, ROUNDS, bits, random::Random};
+
+const SPECIAL: [f32; 5] = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1.0e-40, -0.0];
 
 #[inline(never)]
 pub(crate) fn ramp(emit: &mut dyn FnMut(u32)) {
@@ -21,13 +23,11 @@ pub(crate) fn ramp(emit: &mut dyn FnMut(u32)) {
 
     let mut ramp = Ramp::new(black_box(0.1));
     ramp.set_target(black_box(0.7), u16::MAX);
-    let mut digest = 0x811c_9dc5_u32;
+    let mut digest = Digest::new();
     for _ in 0..u16::MAX {
-        digest = (digest ^ bits(ramp.advance()))
-            .wrapping_mul(0x0100_0193)
-            .rotate_left(5);
+        digest.add(bits(ramp.advance()));
     }
-    emit(digest);
+    emit(digest.value());
     emit(bits(ramp.value()));
 }
 
@@ -77,12 +77,34 @@ pub(crate) fn sine_sweep(emit: &mut dyn FnMut(u32)) {
 
 #[inline(never)]
 pub(crate) fn exp2_sweep(emit: &mut dyn FnMut(u32)) {
-    for special in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1.0e-40, -0.0] {
+    for special in SPECIAL {
         emit(bits(exp2(black_box(special))));
     }
     let mut random = Random::new();
     for round in 0..ROUNDS {
         let range = if round % 2 == 0 { 1.0 } else { 130.0 };
         emit(bits(exp2(black_box(random.sample() * range))));
+    }
+}
+
+#[inline(never)]
+pub(crate) fn tan_sweep(emit: &mut dyn FnMut(u32)) {
+    for special in SPECIAL {
+        emit(bits(tan(black_box(special))));
+    }
+    let mut random = Random::new();
+    for _ in 0..ROUNDS {
+        emit(bits(tan(black_box(random.sample() * 1.6))));
+    }
+}
+
+#[inline(never)]
+pub(crate) fn log2_sweep(emit: &mut dyn FnMut(u32)) {
+    for special in SPECIAL {
+        emit(bits(log2(black_box(special))));
+    }
+    let mut random = Random::new();
+    for _ in 0..ROUNDS {
+        emit(bits(log2(black_box(f32::from_bits(random.word())))));
     }
 }

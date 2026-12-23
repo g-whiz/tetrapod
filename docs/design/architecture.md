@@ -99,7 +99,7 @@ Project Status of `AGENTS.md` says which crates exist. The names of crates that 
 | `vave-recovery` | Portable | The decisions of the recovery core, as state machines |
 | `vave-recovery-core` | Hardware | The recovery core, a program linked on its own and embedded in the firmware image |
 | `vave-firmware` | Hardware | The binary: start-up, scheduling, screen, controls, and USB. Its package also holds the test binary `vave-dsp-check`, which runs the test kernels as target code. |
-| `vave-kernels` | Portable | Test kernels that the host and the target both run, and the log contract between the images and the runner |
+| `vave-kernels` | Portable | Test kernels that the host and the target both run, the log contract between the images and the runner, and the records of the benchmark |
 | `tools/vave-emulator-runner` | Host tool, in its own workspace | Boots images in the emulator and checks their audio, their log, the recovery functions, the clock switch, and the status message |
 
 Section 4 of `docs/design/device-toolchain.md` specifies `vave-dsp-check`, `vave-kernels`, and the runner. `docs/design/recovery-core.md` specifies the two recovery crates, and `docs/design/clock-and-status.md` specifies the clock switch and the status message in `vave-firmware`.

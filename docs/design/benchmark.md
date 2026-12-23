@@ -27,11 +27,11 @@ Everything here is a proposal, except where it cites an owner decision. Section 
 
 - Audio and parameters are `f32` (PROP-7), because the chip adds and multiplies `f32` in about 2 cycles and divides in 3 to 4, and no CPU SIMD is documented (Section 2 of `docs/research/hardware.md`). Phases are `u32`, the decoder uses 32-bit integers, and delay memory holds 16-bit samples to save RAM. No kernel uses `f64` or a 64-bit multiply.
 - A kernel processes slices of 1 to 128 frames in place, because control ticks and note events split a block. Inserts take one slice per stereo channel. Parameters are newtypes that refuse NaN and values out of range. The caller lends the delay memory.
-- `core` has no `tan`, `exp2`, or `log2` for `f32`, so `vave-dsp` gets its own. Their relative error is at most 0.00001 for `exp2` and 0.0001 for `tan` up to 20 kHz, and the absolute error of `log2` at most 0.0001. `docs/design/modulation.md` plans the same `exp2`, and only one is written.
+- `core` has no `tan`, `exp2`, or `log2` for `f32`, so `vave-dsp` gets its own. Their relative error is at most 0.00001 for `exp2` and 0.0001 for `tan` up to 20 kHz, and the absolute error of `log2` at most 0.0001. `docs/design/modulation.md` plans the same `exp2`, and only one is written, with the modulation. The distortion, the compressor, the EQ, the delay, and the reverb need it to turn decibels or a decay time into a factor.
 
 ### 3.2. Algorithms
 
-All kernels are written from the cited descriptions, and no code is copied. The state is a limit for one instance, without the memory that the caller lends. An interface marked "stereo" is `process(&mut self, left: &mut [f32], right: &mut [f32])`.
+All kernels are written from the cited descriptions, and no code is copied. The state is a limit for one instance, without the memory that the caller lends. An interface marked "stereo" is `process(&mut self, left: &mut [f32], right: &mut [f32])`. Section 3.4 lists the parameters.
 
 | Kernel | Algorithm | State | Interface |
 | --- | --- | --- | --- |
@@ -48,7 +48,7 @@ All kernels are written from the cited descriptions, and no code is copied. The 
 
 [PLATE] gives its delay lengths for 29,761 Hz. At 22.05 kHz they take 32.5 KiB (Section 4 of `docs/research/feasibility.md`), so the reverb shortens them by 2% to fit the 32 KiB of the architecture. The decoder reads sample by sample, because decoding a whole ADPCM block at once would make one audio block cost more than the next (RT-6). It plays at up to 4 times the speed, so it reads at most 512 samples per audio block.
 
-WaveGraph's effects use Q23, and its sampler uses 64-byte blocks, so it is a model here and not a dependency. Its licence, and that of the STM32F modules of Mutable Instruments, would allow reuse (Section 2 of `docs/research/prior-art.md`). `audio-codec-algorithms` is a development dependency for the tests only, under Apache-2.0, one of its two licences.
+WaveGraph's effects use Q23, and its sampler uses 64-byte blocks, so it is a model here and not a dependency. Its licence, and that of the STM32F modules of Mutable Instruments, would allow reuse (Section 2 of `docs/research/prior-art.md`). `audio-codec-algorithms` is a development dependency for the tests only, under Apache-2.0, one of its two licences. It reads the block format of [RIFF], but it limits a step index above 88 where the decoder returns an error.
 
 ### 3.3. Host Tests
 
@@ -62,7 +62,7 @@ The sample rate is 44,117.647 Hz, and references are computed in `f64`. The limi
 | Compressor | Within 0.1 dB of the static curve of [COMP] for constant inputs from -60 to 0 dBFS, and attack and release times within 5% |
 | EQ | Within 0.1 dB of the analytic response from 20 Hz to 18 kHz, for bands from 40 Hz, Q up to 4, and gains of -18, 0, and 18 dB |
 | Delay, reverb | An impulse returns from the delay at the set frame. The decay time of the reverb at 1 kHz is within 20% of the setting. After 60 s of noise at the longest decay, the output is finite and then falls to exactly 0. |
-| Decoder | Equal to `audio-codec-algorithms`, if that crate reads this block format. At least 20 dB signal-to-noise ratio for an encoded 1 kHz sine at -6 dBFS. Truncated data and a step index above 88 return an error. |
+| Decoder | Equal to `audio-codec-algorithms`. At least 20 dB signal-to-noise ratio for an encoded 1 kHz sine at -6 dBFS. Truncated data and a step index above 88 return an error. |
 | FM pair | Carrier and five sidebands within 0.1 dB of the Bessel functions for indices 0.5, 2, and 5, above -60 dB |
 | Modulation | Section 9 of `docs/design/modulation.md` |
 | Every kernel: stability | Output stays finite for 60 s of full-scale noise, while each parameter jumps at every control tick to a random value or to an end of its range. The filter covers 20 Hz to 20 kHz with Q up to 40, and is below -120 dBFS 20 s after the input stops. |
@@ -70,11 +70,50 @@ The sample rate is 44,117.647 Hz, and references are computed in `f64`. The limi
 | Every kernel: no allocation | The crate does not link `alloc`, so code that allocates does not build |
 | Every kernel: same result | Any split of a 128-frame slice gives the same bits while no parameter changes. Each kernel joins `Kernel::ALL`, and `just check-device-dsp` compares the host with target code bit for bit |
 
+The helpers in `crates/vave-dsp/tests/dsp/support/` measure what the table asks for, and a test of each helper passes only if the helper rejects a wrong kernel:
+
+| Helper | Use |
+| --- | --- |
+| `spectrum::amplitude`, `spectrum::Spectrum` | The level of one sine, and the largest alias or the power in a band beside given frequencies |
+| `response::Response` | The gain of a linear stereo kernel at any frequency, compared with a formula |
+| `splits::assert_splits_change_nothing` | The same bits for any split |
+| `stability::assert_stays_finite`, `stability::assert_falls_to` | 60 s of noise with jumping parameters, silence, subnormal input, and a square wave, and then the decay to a limit |
+| `random::Random`, `range::assert_range` | Noise and parameters from a seed, and the range of a parameter type |
+
+### 3.4. Parameters and New Kernels
+
+Each kernel has a public module in `vave-dsp`, such as `vave_dsp::filter`, which holds its parameter types and the kernel. `Frequency` is shared and lies at the root of the crate. The API documentation of each type states its range. A kernel type exists only once it works, because an empty one would look finished.
+
+The constructor `new` takes the parameters in the order of this table. A function `set` takes the same ones and keeps the state, so a change goes on from the current sound. Where a jump would click, the kernel ramps it (RT-8).
+
+| Module | Type | Parameters of `new` and `set` |
+| --- | --- | --- |
+| `oscillator` | `Oscillator` | `Frequency`. The shape is an argument of `render`. |
+| `filter` | `Filter` | `Output`, `Cutoff`, `Resonance` |
+| `distortion` | `Distortion` | `Drive` |
+| `compressor` | `Compressor` | `Threshold`, `Ratio`, `Knee`, `Attack`, `Release`, `Makeup` |
+| `eq` | `Eq` | `Shelf` (low), `Peak`, `Peak`, `Shelf` (high) |
+| `delay` | `Delay` | `Time`, `Feedback` |
+| `reverb` | `Reverb` | `Decay` |
+| `decoder` | `Decoder` | `Speed` |
+| `fm` | `FmPair` | `Frequency`, `Ratio`, `Index`, `Feedback` |
+
+The delay and the reverb are sends, so they give only the delayed sound. Their caller clears the line before the first call and lends the same one to each call. The two channels share it. The delay time is limited to what the line holds. After the last sample, the decoder gives silence.
+
+A new kernel changes four files, whose names are the same as that of its module:
+
+1. `crates/vave-dsp/src/<module>.rs` gets the kernel type.
+2. `crates/vave-dsp/tests/dsp/<module>.rs` gets the acceptance tests of Section 3.3.
+3. `crates/vave-kernels/src/dsp/<module>.rs` gets an entry in `KERNELS` for each setting, made with `Kernel::from_blocks` from a function that sets the kernel up and hands it to `drive`. This puts it into `Kernel::ALL`. Its parameters go through `black_box`, so the compiler cannot compute the result in advance.
+4. `crates/vave-kernels/tests/kernels/dsp/<module>.rs` gets the name, the number of results, and their digest for each entry. The failing test `every_kernel_emits_its_known_results` prints them.
+
+`just test-host` and `just check-device-dsp` then cover the kernel without another edit.
+
 ## 4. Benchmark Image
 
 ### 4.1. Build
 
-The image is a test build of `vave-firmware` with a new Cargo feature `benchmark`, which turns on `recovery-test`. It keeps the recovery core, the status message, and the silent output (SAFE-20), and links no flash code. M4 therefore needs no audible build and no safety limiter. The case list, statistics, and record format are portable code in `vave-kernels`, so the host computes the expected digests from the same source. Hardware code goes into `crates/vave-firmware/src/benchmark/`.
+The image is a test build of `vave-firmware` with a new Cargo feature `benchmark`, which turns on `recovery-test`. It keeps the recovery core, the status message, and the silent output (SAFE-20), and links no flash code. M4 therefore needs no audible build and no safety limiter. The kernel list, statistics, and record format are portable code in `vave-kernels`, so the host computes the expected digests from the same source. `Kernel::blocks` gives a kernel that its caller runs block by block, so the image times the code that `just check-device-dsp` compares. The caller lends 32 KiB of delay memory. The state of the kernel lives only until the caller returns, so on CPU0 the caller does the work of the main loop between slices (Section 4.4). Hardware code goes into `crates/vave-firmware/src/benchmark/`.
 
 The first bootstrap session does not wait for the benchmark. It uses the recovery test build as it is now, because its results on the clock, the watchdog, and the RAM that is kept over a reset shape the benchmark. The benchmark then needs a second session, because it changes files on the dependency list of the recovery core.
 
@@ -120,7 +159,7 @@ No cycle counter was found in fm1-rust. Both cores can read TIMER4, so a case ti
 
 ### 4.4. Time Limits
 
-The recovery core feeds the watchdog only if the main loop, the audio path, and the USB poll each report every 2 s. CPU0 therefore works in slices of at most 100 ms and returns to the main loop, which also refills the silent output. It waits at most 100 ms for CPU1 and then counts a failed job. The host sends the keep-alive message every 60 s, because a test build enters download mode after 300 s without one. A long run makes a record every minute, so a reset loses little.
+The recovery core feeds the watchdog only if the main loop, the audio path, and the USB poll each report every 2 s. CPU0 therefore works in slices of at most 100 ms and runs the work of the main loop after each, which also refills the silent output. It waits at most 100 ms for CPU1 and then counts a failed job. The host sends the keep-alive message every 60 s, because a test build enters download mode after 300 s without one. A long run makes a record every minute, so a reset loses little.
 
 ### 4.5. Report
 
@@ -131,9 +170,19 @@ The host asks for each record, so a slow host loses none. The commands have the 
 | Version, sequence, case, mode | 1, 2, 2, 2 | The format is version 1. The mode holds the axes of Section 4.3. |
 | Count, errors | 3, 3 | Blocks or slices done, and errors |
 | Smallest, median, largest | 5, 5, 5 | Timer ticks |
-| Digest, check | 5, 3 | Hash of the output, and CRC-16 of the fields |
+| Digest, check | 5, 3 | Hash of the output, and CRC-16 of the fields before it, with polynomial `0x1021` and start value `0xFFFF` |
 
-In record 0, the number of cases, 32 bits of the commit, and the measured clock take the place of the times. Case 16,383 means that no record is ready. `vave-unit` is to get a command `benchmark` that starts a run, sends the keep-alive messages, checks sequence and CRC, compares the digests with the host's, and writes one comma-separated line per record. The change that adds the messages also adds them to Section 6.2 of `docs/design/device-access.md`, for test builds only. A research document holds the results as cycles, with the unit revision, commit, clock, and method.
+The mode has one group of bits for each axis, from the lowest bit up. All other bits are 0:
+
+| Bits | Axis | Values from 0 |
+| --- | --- | --- |
+| 0 | Core | CPU0, CPU1 |
+| 1 | Placement | Flash, RAM |
+| 2 and 3 | Input | Full scale, silence, decaying tail |
+| 4 and 5 | Cache | Warm, cold, cold with half the filler |
+| 6 and 7 | Other core | Idle, full load, reads from flash |
+
+In record 0, the number of cases, 32 bits of the commit, and the measured clock in units of 0.1 MHz take the place of the times, and the other fields are 0. Case 16,383 means that no record is ready. `vave_kernels::record` writes and reads the messages. `vave-unit` is to get a command `benchmark` that starts a run, sends the keep-alive messages, checks sequence and CRC, compares the digests with the host's, and writes one comma-separated line per record. The change that adds the messages also adds them to Section 6.2 of `docs/design/device-access.md`, for test builds only. A research document holds the results as cycles, with the unit revision, commit, clock, and method.
 
 ## 5. Decisions
 
@@ -181,13 +230,13 @@ If the result is at most 163,200 cycles, or if the full load fits despite a high
 
 ## 7. Parts for Parallel Work
 
-Part A is merged first. It fixes the interfaces and gives each kernel its own source and test file, so no later part edits `lib.rs`, `Kernel::ALL`, a manifest, or a file on the dependency list. Its hooks of Section 4.1 are a separate change that follows the first bootstrap session, and parts B to F do not wait for it. Parts B to K run side by side.
+Part A is merged first. It fixes the interfaces and gives each kernel its own source and test file, so parts B to F edit no `lib.rs`, no list of kernels, no manifest, and no file on the dependency list. Its hooks of Section 4.1 are a separate change that follows the first bootstrap session, and parts B to F do not wait for it. Parts B to K run side by side.
 
 | Part | Content | Files |
 | --- | --- | --- |
-| A | Interfaces, `tan`, `exp2`, `log2`, case list, records, and the hooks of Section 4.1 | Shared files of the three crates |
-| B to F | Oscillator and FM pair, filter and EQ, distortion and compressor, delay and reverb, decoder with a test encoder | One file per kernel in `vave-dsp` |
-| G, H, I | CPU1 worker and mailbox, timing with filler and long runs, FFT driver | `cpu1.rs`, `timing.rs`, and `fft.rs` in `benchmark/` |
+| A | Parameters, `tan`, `log2`, test helpers, kernel list, records, and the hooks of Section 4.1 | Shared files of the three crates |
+| B to F | Oscillator and FM pair, filter and EQ, distortion and compressor, delay and reverb, decoder with a test encoder | The four files of Section 3.4 for each kernel |
+| G, H, I | CPU1 worker and mailbox, timing with filler, statistics, and long runs, FFT driver | `cpu1.rs`, `timing.rs`, and `fft.rs` in `benchmark/`, and for H one new module in `vave-kernels` with the statistics and the input signals |
 | J, K | Emulator scenarios, and the command of the host tool, which needs `vave-unit` | One new file in the runner, one in `vave-unit` |
 | L, M | Modulation cases, which need `vave-mod`. Then the full load, which needs all other parts, the runs on the unit after the second bootstrap session, and the results. | One file each in `vave-kernels`, and the research document |
 
