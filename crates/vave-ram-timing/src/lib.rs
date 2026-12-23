@@ -184,7 +184,7 @@ pub const CASES: [Case; 32] = [
     block("eq", Work::Block),
     block("drum-hit", Work::DrumHit),
     Case {
-        name: "mod-full-8",
+        name: "mod-two-tracks",
         work: Work::Ticks,
         units: 4,
         unit: "control tick",

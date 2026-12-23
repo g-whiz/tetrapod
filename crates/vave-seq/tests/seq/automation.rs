@@ -69,6 +69,19 @@ impl Engine {
         }
     }
 
+    /// Loads the patch of the stage, in which only the lane `automated` moves a
+    /// parameter.
+    fn load(&mut self, stage: &mut Stage, parameter: ParameterIndex, automated: Option<u8>) {
+        let removals = LaneIndex::all().map(|index| PatchChange::Lane(index, None));
+        let addition =
+            automated.map(|index| PatchChange::Lane(lane(index), Some(Lane::new(parameter))));
+        for change in removals.chain(addition) {
+            stage.patches[0].apply(&change).unwrap();
+        }
+        self.modulation.load(&stage.patches[0]);
+        stage.sequencer.resend_lanes(track(0));
+    }
+
     fn block(&mut self, stage: &mut Stage, parameter: ParameterIndex) -> Vec<f32> {
         let output = &mut self.output;
         stage
@@ -295,6 +308,7 @@ fn follow(seed: u32) {
                 let settings = ClipSettings::new(steps, random.item(&lengths), ClipSwing::Follows);
                 stage.edit(Edit::Settings(playing.0, settings));
             }
+            7 | 8 => engine.load(&mut stage, rate, random.item(&[None, Some(0), Some(3)])),
             _ => {}
         }
         let values = engine.block(&mut stage, rate);
@@ -329,6 +343,77 @@ fn follow(seed: u32) {
 #[test]
 fn the_engine_follows_the_lanes_through_random_changes() {
     (1..40_u32).for_each(|seed| follow(seed.wrapping_mul(0x9e37_79b9)));
+}
+
+/// Plays a clip, launches another one, stops the track, and returns the value of
+/// each tick. The engine loads the patch in the block and with the lane of `load`.
+/// The launch lies in block 43 at 120 BPM and in block 37 at 137 BPM.
+fn play_with_load(
+    tempo: u16,
+    keyframes: &[(u8, u16)],
+    load: Option<(usize, Option<u8>)>,
+) -> Vec<f32> {
+    let mut stage = Stage::new();
+    let [rate, _] = lfo(&mut stage);
+    add_lane(&mut stage, 0, 0, rate, keyframes);
+    add_lane(&mut stage, 1, 3, rate, &[(0, 30_000)]);
+    let mut engine = Engine::new(&stage);
+    let tempo = Command::Tempo(Tempo::new(tempo).unwrap());
+    let sixteenth = Command::Quantization(LaunchQuantization::Sixteenth);
+    stage.sequencer.command(tempo);
+    stage.sequencer.command(sixteenth);
+    stage.play(1);
+    let mut values = Vec::new();
+    for block in 0..90 {
+        match block {
+            10 => stage.launch(0, 1),
+            50 => stage
+                .sequencer
+                .command(Command::Launch(track(0), Launch::Stop)),
+            _ => {}
+        }
+        if let Some((_, automated)) = load.filter(|(at, _)| *at == block) {
+            engine.load(&mut stage, rate, automated);
+        }
+        values.extend(engine.block(&mut stage, rate));
+    }
+    values
+}
+
+#[test]
+fn a_load_in_any_block_leaves_the_movements_of_the_lanes_as_they_are() {
+    for (tempo, launch) in [(12_000, 43 * TICKS), (13_700, 37 * TICKS + 2)] {
+        for keyframes in [&[(0, 20_000)][..], &[(0, 20_000), (3, 5_000)][..]] {
+            let expected = play_with_load(tempo, keyframes, None);
+            assert!(expected[launch] > 1.5 * expected[launch - 1]);
+            for load in 1..90 {
+                for automated in [None, Some(0), Some(3)] {
+                    let values = play_with_load(tempo, keyframes, Some((load, automated)));
+                    for (tick, (value, expected)) in values.iter().zip(&expected).enumerate() {
+                        assert!(
+                            (value / expected - 1.0).abs() < 1e-4,
+                            "load in block {load}, tick {tick}: {value} not {expected}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn lanes_go_out_again_only_once_and_only_on_their_track() {
+    let mut stage = Stage::new();
+    let [rate, _] = lfo(&mut stage);
+    add_lane(&mut stage, 0, 0, rate, &[(0, 100)]);
+    stage.play(2);
+    stage.blocks(10);
+    stage.sequencer.resend_lanes(track(1));
+    assert_eq!(stage.block()[0].segments, []);
+    stage.sequencer.resend_lanes(track(0));
+    let [played, ..] = stage.block();
+    assert_eq!((played.segments.len(), played.patch_changes.len()), (1, 0));
+    assert_eq!(stage.block()[0].segments, []);
 }
 
 #[test]

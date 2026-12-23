@@ -119,7 +119,7 @@ impl Voices {
         let mut columns = [Column(0); VOICES];
         let mut column = 0;
         while column < VOICES {
-            #[expect(clippy::cast_possible_truncation, reason = "a track has 8 voices")]
+            #[expect(clippy::cast_possible_truncation, reason = "a track has 4 voices")]
             {
                 columns[column] = Column(column as u8);
             }
@@ -166,6 +166,12 @@ impl Voices {
             self.count -= 1;
             self.exchange(column, Column(self.count));
         }
+    }
+
+    /// Takes every voice out of those that sound and forgets their values.
+    pub(crate) fn end_all(&mut self) {
+        self.count = 0;
+        self.values = [[0.0; VOICES]; VOICE_TARGETS];
     }
 
     fn exchange(&mut self, first: Column, second: Column) {

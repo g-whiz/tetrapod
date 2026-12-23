@@ -6,8 +6,8 @@ use crate::{
 };
 
 const _: () = {
-    assert!(size_of::<TrackOutput>() == 888);
-    assert!(size_of::<BlockOutput>() == TRACKS * 888 + 16 + TICKS * size_of::<SongPosition>());
+    assert!(size_of::<TrackOutput>() == 920);
+    assert!(size_of::<BlockOutput>() == TRACKS * 920 + 16 + TICKS * size_of::<SongPosition>());
 };
 
 pub(crate) type Lanes = [Option<Lane>; LANES];
@@ -43,7 +43,9 @@ struct LaneSet {
 /// Everything that a track does in a block.
 #[derive(Clone, Debug)]
 pub(crate) struct TrackOutput {
-    lanes: Option<LaneSet>,
+    /// The lanes of the clip that plays, if the engine needs them again, and those
+    /// of a clip that starts.
+    lanes: [Option<LaneSet>; 2],
     clip_start: ClipStart,
     segments: [Option<LaneSegment>; LANE_SEGMENTS],
     ends: List<NoteEnd, NOTE_ENDS>,
@@ -56,7 +58,7 @@ impl TrackOutput {
         let id = NoteId::new(0);
         let start = NoteStart::new(Frame::FIRST, id, NoteNumber::LOWEST, TunedPitch::LOWEST, 0);
         Self {
-            lanes: None,
+            lanes: [None; 2],
             clip_start: ClipStart::new(Frame::FIRST, SongPosition::START),
             segments: [None; LANE_SEGMENTS],
             ends: List::new(NoteEnd::new(Frame::FIRST, id)),
@@ -66,15 +68,21 @@ impl TrackOutput {
     }
 
     fn clear(&mut self) {
-        self.lanes = None;
+        self.lanes = [None; 2];
         self.segments.fill(None);
         self.ends.clear();
         self.starts.clear();
         self.has_clip_start = false;
     }
 
-    pub(crate) const fn set_lanes(&mut self, tick: TickIndex, lanes: Lanes) {
-        self.lanes = Some(LaneSet { lanes, tick });
+    pub(crate) fn push_lanes(&mut self, tick: TickIndex, lanes: Lanes) {
+        if let Some(place) = self.lanes.iter_mut().find(|place| place.is_none()) {
+            *place = Some(LaneSet { lanes, tick });
+        }
+    }
+
+    pub(crate) const fn has_lanes(&self) -> bool {
+        self.lanes[0].is_some()
     }
 
     pub(crate) const fn set_clip_start(&mut self, start: ClipStart) {
@@ -121,14 +129,17 @@ impl TrackOutput {
     }
 
     fn lane_changes(&self) -> impl Iterator<Item = (TickIndex, PatchChange)> {
-        self.lanes.into_iter().flat_map(|LaneSet { lanes, tick }| {
-            let removals = LaneIndex::all().map(|index| PatchChange::Lane(index, None));
-            let additions = LaneIndex::all()
-                .zip(lanes)
-                .filter(|(_, lane)| lane.is_some())
-                .map(|(index, lane)| PatchChange::Lane(index, lane));
-            removals.chain(additions).map(move |change| (tick, change))
-        })
+        self.lanes
+            .into_iter()
+            .flatten()
+            .flat_map(|LaneSet { lanes, tick }| {
+                let removals = LaneIndex::all().map(|index| PatchChange::Lane(index, None));
+                let additions = LaneIndex::all()
+                    .zip(lanes)
+                    .filter(|(_, lane)| lane.is_some())
+                    .map(|(index, lane)| PatchChange::Lane(index, lane));
+                removals.chain(additions).map(move |change| (tick, change))
+            })
     }
 
     fn events(&self, tick: TickIndex) -> impl Iterator<Item = Event> {
@@ -156,7 +167,7 @@ impl TrackOutput {
 /// What the engine does in the next block.
 ///
 /// [`events`](Self::events) gives the events of a track in the order in which
-/// the engine applies them. The value takes 3,600 bytes.
+/// the engine applies them. The value takes 3,728 bytes.
 ///
 /// # Examples
 ///

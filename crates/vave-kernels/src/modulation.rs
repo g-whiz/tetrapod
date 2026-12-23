@@ -146,14 +146,14 @@ pub(crate) fn run(track: &mut TrackModulation, emit: &mut dyn FnMut(u32)) {
             track.set_position(position);
             track.start_clip(SongPosition::START);
         }
-        if let Some(voice) = VoiceIndex::all().nth(usize::from(random.below(64))) {
+        if let Some(voice) = VoiceIndex::all().nth(usize::from(random.below(32))) {
             let pitch = 60.0 + 60.0 * random.sample();
             let note = NoteValues::new(tick, pitch, random.norm())
                 .with_pan(amount(&mut random))
                 .with_engine_value(amount(&mut random));
             track.note_on(voice, &note);
         }
-        if let Some(voice) = VoiceIndex::all().nth(usize::from(random.below(64))) {
+        if let Some(voice) = VoiceIndex::all().nth(usize::from(random.below(32))) {
             track.note_off(voice);
         }
         position = position.advanced(6_000_000);

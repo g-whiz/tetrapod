@@ -17,7 +17,7 @@ pub const MACROS: usize = 4;
 pub const LANES: usize = 8;
 
 /// The largest number of voices of a track.
-pub const VOICES: usize = 8;
+pub const VOICES: usize = 4;
 
 /// The number of values that the step modulator holds.
 pub const STEPS: usize = 16;

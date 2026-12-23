@@ -192,15 +192,15 @@ fn an_oscillator_that_never_restarts_has_one_phase_for_all_notes() {
     track.set(place, 6, NEVER);
     track.note_on(0, 0);
     track.run(0.3);
-    track.note_on(5, 1);
+    track.note_on(3, 1);
     track.tick();
     let first = track.voice_probe(probe, 0);
-    assert_eq!(first.to_bits(), track.voice_probe(probe, 5).to_bits());
+    assert_eq!(first.to_bits(), track.voice_probe(probe, 3).to_bits());
 
     track.set(place, 6, Norm::ZERO);
-    track.note_on(6, 2);
+    track.note_on(2, 2);
     track.tick();
-    assert_close(track.voice_probe(probe, 6), -1.0, 2.5 * TICK_SECONDS);
+    assert_close(track.voice_probe(probe, 2), -1.0, 2.5 * TICK_SECONDS);
 }
 
 #[test]
@@ -212,14 +212,14 @@ fn a_new_clip_restarts_what_follows_the_clip() {
         track.set(place, 6, CLIP);
         track.note_on(0, 0);
         track.run(0.2);
-        track.note_on(5, 0);
+        track.note_on(3, 0);
         track.run(0.1);
-        for voice in [0, 5] {
+        for voice in [0, 3] {
             assert!(track.voice_probe(probe, voice) > -0.9);
         }
         track.modulation.start_clip(track.position);
         track.tick();
-        for voice in [0, 5] {
+        for voice in [0, 3] {
             assert_close(track.voice_probe(probe, voice), -1.0, 5e-3);
         }
         track.run(0.1);
@@ -660,11 +660,11 @@ fn each_slot_of_a_voice_has_a_state_of_its_own() {
     let probes: [_; 4] =
         [0, 1, 2, 3].map(|index| track.probe(slot(index), FIRST_VOICE_PARAMETER + index));
     let expect = |track: &mut Track, expected: [f32; 4]| {
-        track.modulation.end_voice(voice_index(6));
-        track.note_on(6, 0);
+        track.modulation.end_voice(voice_index(3));
+        track.note_on(3, 0);
         track.tick();
         for (probe, expected) in probes.into_iter().zip(expected) {
-            assert_close(track.voice_probe(probe, 6), expected, 2.5 * TICK_SECONDS);
+            assert_close(track.voice_probe(probe, 3), expected, 2.5 * TICK_SECONDS);
         }
     };
     expect(&mut track, [1.0, 0.5, 0.25, -1.0]);
@@ -687,13 +687,13 @@ fn a_voice_modulates_a_modulator_of_its_own() {
     let sustain = track.parameter(place, 3);
     track.connect(Connection::new(Source::NoteLevel, sustain, Amount::ONE));
     let probe = track.probe(slot(0), FIRST_VOICE_PARAMETER);
-    for (voice, steps) in [(2, 8192), (4, 24_576)] {
+    for (voice, steps) in [(2, 8192), (3, 24_576)] {
         let note = NoteValues::new(0, 60.0, Norm::new(steps).unwrap());
         track.modulation.note_on(voice_index(voice), &note);
     }
     track.tick();
     assert_close(track.voice_probe(probe, 2), 0.25, 1e-6);
-    assert_close(track.voice_probe(probe, 4), 0.75, 1e-6);
+    assert_close(track.voice_probe(probe, 3), 0.75, 1e-6);
 }
 
 #[test]

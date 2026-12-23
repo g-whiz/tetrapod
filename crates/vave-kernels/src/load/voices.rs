@@ -1,7 +1,7 @@
 use core::hint::black_box;
 
 use vave_dsp::{
-    Frequency, StereoGain,
+    FadeOut, Frequency, StereoGain,
     decoder::{Decoder, Speed},
     filter::{Cutoff, Filter, Output, Resonance},
     fm::{Feedback, FmPair, Index, Ratio},
@@ -58,6 +58,17 @@ impl<V: Voice> Mixed<V> {
         self.voice.start();
     }
 
+    /// Returns the voice as it is, to fade out from its present gains.
+    pub(super) fn fading(&self) -> Fading<V>
+    where
+        V: Clone,
+    {
+        Fading {
+            voice: self.voice.clone(),
+            fade: self.gain.fade_out(),
+        }
+    }
+
     /// Returns the gains that the voice had in its last frame.
     pub(super) const fn gain(&self) -> &StereoGain {
         &self.gain
@@ -72,6 +83,26 @@ impl<V: Voice> Mixed<V> {
         let level = 0.5 * V::GAIN * values.level;
         self.gain.set(level * (1.0 - pan), level * (1.0 + pan));
         &mut self.gain
+    }
+}
+
+/// A voice that fades out and keeps the parameters that it had.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Fading<V> {
+    voice: V,
+    fade: FadeOut,
+}
+
+impl<V: Voice> Fading<V> {
+    /// Adds the next frames to both channels. `samples` holds the signal of the
+    /// voice afterwards.
+    pub(super) fn add_to(&mut self, samples: &mut Slice, left: &mut Slice, right: &mut Slice) {
+        self.voice.render(samples);
+        self.fade.add(samples, left, right);
+    }
+
+    pub(super) const fn is_over(&self) -> bool {
+        self.fade.is_over()
     }
 }
 

@@ -79,14 +79,14 @@ For each block, CPU0 fills this output for the job of Section 6.1 of `docs/desig
 | --- | --- | --- | --- |
 | 1 | New project seed, in the first tick only. CPU1 applies it to each track as `PatchChange::Seed`, with the number of the track. | 1 | 4 |
 | 2 | Jump to a position, in the first tick only | 1 | 12 |
-| 3 | Lane assignments of a new clip, as `PatchChange::Lane`: 8 removals, then the new lanes | 1 set per track | 36 |
+| 3 | Lane assignments of a clip, as `PatchChange::Lane`: 8 removals, then the new lanes | 2 sets per track | 34 each |
 | 4 | Clip start: frame and origin | 1 per track | 12 |
 | 5 | Segments, or none to clear a lane: tick, lane, and segment | 16 per track | 20 each |
 | 6 | Note ends: frame and identifier | 32 per track | 4 each |
 | 6 | Note starts: frame, identifier, number of the note after key and mode (Section 7.3), pitch after tuning, the three note values, the note count, and the start of a glide (Section 7.4) | 16 per track | 24 each |
 | 7 | Position at the end of the tick | 4 | 8 each |
 
-With counts, a flag, and padding, a track takes 36 + 12 + 320 + 128 + 384 + 8 = 888 bytes, and the output of 4 tracks 4 x 888 + 4 + 12 + 32 = 3,600.
+With counts, a flag, and padding, a track takes 68 + 12 + 320 + 128 + 384 + 8 = 920 bytes, and the output of 4 tracks 4 x 920 + 4 + 12 + 32 = 3,728.
 
 - Ends and starts have separate lists in the order of their frames. CPU1 merges the two lists of a tick by frame, with ends first in the same frame, so a note shorter than a tick starts before it ends.
 - The number of a note start selects the drum hit or the slice of a break. The pitch cannot select it, because a fine offset of 100 cents gives hit 5 the pitch of hit 6. Neither the tuning nor the fine offset changes the number.
@@ -95,10 +95,11 @@ With counts, a flag, and padding, a track takes 36 + 12 + 320 + 128 + 384 + 8 = 
 - A segment goes out in the tick that contains its keyframe. Its phase belongs to the end of the tick, as in Section 7 of `docs/design/modulation.md`, so the tick already gives the new value.
 - Two keyframes of a lane, or a keyframe and the end of the clip, are at least 367 frames apart unless they coincide. A lane needs at most two segments in a block: one at frame 0 for a command, and one for a keyframe or a clip start. If a keyframe and a clip start share a block, the clip start wins.
 - The crate keeps the segment of each lane and searches for the next one only when it has ended. After an edit of the clip or a change of its swing, it searches all lanes at the start of the next block and sends the segments that differ, so the user hears a changed value at once. It sends the lane assignments again whenever the `Patch` of the track has others.
+- `TrackModulation::load` forgets the segments. After `resend_lanes`, the next block sends the segment of every lane again in its first tick, and the lane assignments if the loaded patch has others. From that block on, the lanes move as if nothing had been loaded. If a clip starts or the track stops later in that block, the old lanes go out for the ticks before it, so a block can hold two sets of assignments.
 - When the tempo changes, the crate sends each active segment again with the same two keyframes, its phase at the end of the tick, and the new increment. The value does not jump, and `vave-mod` keeps a fixed increment per segment. An external clock can cause this in every block.
 - Identifiers have 16 bits and count per track. After wrapping, the crate skips those that still sound.
 
-A scene that changes the clips of all 4 tracks makes CPU1 prepare the lanes of all tracks in one tick. The targets and connections stay prepared, because they do not depend on the clip. Section 5.4 of `docs/design/benchmark.md` estimates the cost: with the 14 voices of the full load, the modulation takes 31% of that block at 320 MHz, or 20% without the change. The start of the notes adds 3%. These are 2 drum tracks with 4 voices each (OD-50, OD-52), the one break track with 2 (OD-49), and a synthesizer with 4. With 8 voices on each track, the modulation takes 42% of that block.
+A scene that changes the clips of all 4 tracks makes CPU1 prepare the lanes of all tracks in one tick. The targets and connections stay prepared, because they do not depend on the clip. Section 5.4 of `docs/design/benchmark.md` estimates the cost: with the 13 voices of the full load, the modulation takes 30% of that block at 320 MHz, or 20% without the change. The start of the notes adds 3%. These are 2 drum tracks with 4 voices each (OD-50, OD-52), the one break track with 1 (OD-49), and a synthesizer with 4. With 4 voices on each track, the modulation takes 32% of that block.
 
 The change stays in one tick, and the benchmark times this case (proposal). The deadline applies to the whole block, so spreading the work over its ticks saves nothing. Spreading it over blocks would let new notes start with the old automation.
 
@@ -152,10 +153,10 @@ The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (
 | Held, sounding, and waiting notes, effect state, pitches for glide, returned modulation | 4 x (16 x 12 + 16 x 12 + 48 x 24 + 128 + 2 x 4 x 4 + 36 x 4) | 7,360 |
 | The movement that each lane makes, and a count of the edits of each clip | 4 x 8 x 24 + 16 x 2 | 800 |
 | Arriving notes, external clock | 32 x 12 + 128 | 512 |
-| Output of a block | Section 3.5 | 3,600 |
-| Total in RAM, 25.6 KiB | | 26,256 |
+| Output of a block | Section 3.5 | 3,728 |
+| Total in RAM, 25.8 KiB | | 26,384 |
 
-The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. Of the 48 KiB for the open project (Section 7.1 of `docs/design/architecture.md`), 22.4 KiB stay free. Names, undo, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
+The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. Of the 48 KiB for the open project (Section 7.1 of `docs/design/architecture.md`), 22.2 KiB stay free. Names, undo, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
 
 These are sizes in RAM and not in flash, where a project is stored in another form. `docs/design/project-format.md` specifies that form, its size, and how a save survives a power cut.
 
@@ -274,6 +275,7 @@ impl Sequencer {
     pub fn note_off(&mut self, source: NoteSource, arrival: Frames) -> Result<(), InboxFull>;
     pub fn set_modulation(&mut self, track: TrackIndex, sums: &EffectModulation);
     pub fn release_all(&mut self, track: TrackIndex);
+    pub fn resend_lanes(&mut self, track: TrackIndex);
     pub fn reset(&mut self);
     pub fn next_block(&mut self, song: &Song, patches: &[Patch; TRACKS], output: &mut BlockOutput);
     pub fn status(&self, song: &Song) -> Status;
@@ -284,6 +286,7 @@ impl Sequencer {
 - A live note plays one block after its arrival, at the same frame of the block. One that arrived before the last block gets frame 0, and one that seems to arrive after the end of that block gets the last frame. Every message is therefore handled in the next block, and a wrong arrival time cannot hold back the others.
 - A new note of a source ends the older one, also when the track refuses the new one, because the key was pressed again.
 - After loading a song, the firmware calls `reset`. It stops playback, calls `release_all` for every track, sets both positions to 0, and forgets launches, the recording cursor, and the external clock.
+- Whenever the firmware sends a whole patch to a track, it calls `resend_lanes` for that track before the `next_block` whose job carries the patch. That call of `next_block` already reads the new `Patch`, and CPU1 loads it before the events of the block.
 - `Frames` counts from the first frame of the first block, and neither a start nor `reset` changes it. A message that arrived before the one that was passed before it plays with that one.
 - Per block, the firmware passes at most 32 note messages, 16 commands, and 8 clock messages, and keeps the rest in its queue. The crate refuses a note message beyond 32, so the firmware can pass it again and no end is lost. Per track, a step scans at most 128 notes, and a block 48 waiting and 16 held ones. A clip change, an edit, a jump, or a change of the swing also searches 8 lanes of at most 64 steps. Any other block searches only the lanes whose segment ends.
 - The firmware also applies the seed and the lane changes of the output to its own `Patch` of each track, so the copies on both cores stay equal.
@@ -296,7 +299,7 @@ impl Sequencer {
 - External clock, 60 to 180 BPM, with independent errors spread evenly from -1 to 1 ms: after 4 quarter notes, the tempo is right to 0.5% and the phase to 2 ms in 99.9% of 10,000 runs. By calculation, 0.5% is 4.3 standard deviations of the slope at 180 BPM. The phase limit is a target.
 - Hanging notes, in 10,000 random sequences of 1,000 operations, which `just test-host-long` runs, and 100 of them in `just test-host` (keys, MIDI, clip changes, jumps, stops, edits, effect changes): each start has exactly one later end once `release_all` has run, and then no note sounds. Named cases are triads on C and E in one step, 8 notes on one step with chords of 4, a key pressed and released between two blocks, a note of 1 pulse whose start and end swing onto one pulse, a note shorter than a tick, a source that starts twice without an end, also on two tracks, a 17th held note with latch on, and `release_all` between two arriving notes.
 - Output: after `release_all` and after a second stop, with keys held and the arpeggiator on, 100 later blocks start no note. Full tables and dense clips on all tracks lose no end. A busy track leaves the starts of the others unchanged, and a refused note steals none.
-- Automation: with random edits, launches, tempos, and swings, the engine follows the lanes of the song in each tick, and no lane gets more than two segments in a block. After `reset` and any other command in the same block, each parameter is back at its base value.
+- Automation: with random edits, launches, tempos, and swings, the engine follows the lanes of the song in each tick, and no lane gets more than two segments in a block. After `reset` and any other command in the same block, each parameter is back at its base value. A `load` in any block, also around a launch and a stop, with the lanes of the clip, those of the next one, or none, leaves the values of the lanes as they are without it.
 - Modulation: a held value changes in the tick of its note, a segment reaches its keyframe to within one tick after a tempo change, and a modulator that restarts with the clip has the same phase after a jump as after playing from the start.
 - Phantom step: for each setting and interpolation, every pass gives the same values, and an own value is reached at the end of the clip, both to within one tick. Passes are compared without swing, or for clips that are a whole number of swing pairs long. Cases are one automated step, a first automated step after step 1, a jump, and legato into the middle of a segment.
 - Glide: single notes, chords of different sizes with and without strum, an arpeggio, and a ratchet get the pitches of Section 7.4. A change of tuning moves no sounding note.

@@ -16,7 +16,7 @@ use crate::{
 const NOTE_STREAM: u8 = u8::MAX;
 
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(size_of::<TrackModulation>() == 6648);
+const _: () = assert!(size_of::<TrackModulation>() == 5732);
 
 /// Evaluates the parameters of a track, its modulators, and its lanes at each
 /// control tick.
@@ -176,6 +176,48 @@ impl TrackModulation {
             PatchChange::Step(..) => {}
         }
         Ok(())
+    }
+
+    /// Replaces the whole patch, ends all voices, and clears the segments.
+    ///
+    /// The track goes on as a new one that got the same patch through single
+    /// changes, at the current position and with the same start of the clip. Until
+    /// the next [`tick`](Self::tick), every parameter has its base value. That tick
+    /// prepares all targets, so an audio path loads at most one track in a block.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_mod::{Modulator, ModulatorKind, Patch, PatchChange, Scope, SlotIndex, TrackModulation};
+    ///
+    /// let mut patch = Patch::new();
+    /// let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Voice);
+    /// patch.apply(&PatchChange::Slot(SlotIndex::new(0)?, Some(lfo)))?;
+    ///
+    /// let mut track = TrackModulation::new();
+    /// track.load(&patch);
+    /// assert_eq!(track.patch(), &patch);
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    pub fn load(&mut self, patch: &Patch) {
+        self.patch.clone_from(patch);
+        self.segments = [None; LANES];
+        self.sources = Sources::INITIAL;
+        self.voices.end_all();
+        self.latest = None;
+        self.latest_note = NoteStart {
+            position: self.position,
+            ..NoteStart::NONE
+        };
+        self.targets.detach();
+        for parameter in ParameterIndex::all() {
+            self.rest(parameter);
+        }
+        for slot in SlotIndex::all() {
+            self.reset_slot(slot, self.patch.slot(slot));
+            self.follow_parameters(slot);
+        }
+        self.is_sorted = false;
     }
 
     /// Moves the song to `position` without any time passing.
