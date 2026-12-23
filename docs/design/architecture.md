@@ -42,7 +42,7 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 
 ## 3. Owner Decisions
 
-The owner made these decisions on 2026-12-22, except OD-36 to OD-61 and the present forms of OD-4, OD-13, OD-17, OD-18, OD-32, and OD-43, which date from 2026-12-23.
+The owner made these decisions on 2026-12-22, except OD-36 to OD-61, OD-63, and the present forms of OD-4, OD-13, OD-17, OD-18, OD-32, and OD-43, which date from 2026-12-23.
 
 | Decision | Subject | Content |
 | --- | --- | --- |
@@ -57,7 +57,7 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-61 and the pres
 | OD-9 | Mixing | A mixer, and a master chain with EQ, compressor, and limiter. A sidechain for the compressor and the gate is nice to have. |
 | OD-10 | Break sampler | Streams compressed breaks from flash, with 2 voices that crossfade |
 | OD-11 | Tempo of breaks | Slices that keep their pitch, or a record-style speed change. Time-stretch is a later experiment. |
-| OD-12 | Drum kit | 8 configurable hits, with sampled transients and synthesized tones |
+| OD-12 | Drum kit | 8 configurable hits, with sampled transients and synthesized tones. OD-63 adds noise. |
 | OD-13 | Synthesizer | Virtual analogue first, then FM, then wavetable. OD-57 adds a fourth engine. |
 | OD-14 | Modulation | A fixed number of modulator slots per track. Each slot can drive any parameter of that track. |
 | OD-15 | Automation | A value per step, with configurable interpolation between steps |
@@ -107,10 +107,11 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-61 and the pres
 | OD-59 | Saving | Only when the user asks for it. Stopping playback never saves. |
 | OD-60 | Start of the unit | The user chooses the project from a list at power-on. No project opens by itself. |
 | OD-61 | Names | Only projects have names, of at most 12 characters. A track shows its instrument, and a clip or a scene its number. |
+| OD-63 | Noise in drum hits | Noise is a choice in the parameter that selects the recording of a hit, so a hit has a recording or noise beside its tone, and never both. For noise, `Smp level` sets the level and `Smp pitch` the brightness. Each hit also gets three parameters: a separate decay for the recording or noise, the FM feedback of the tone, and a choke for hi-hats. The owner answered "Yes, sounds good" to this proposal. |
 
 The owner was also offered four as the number of connections, inserts, and drum hits, and did not choose it. The 32 connections (OD-43), 3 inserts (OD-6), and 8 configurable hits (OD-12) therefore stay.
 
-`docs/design/project-format.md` proposes the details of OD-58 to OD-61. `docs/design/sequencer.md` proposes the details of OD-40 and OD-41 in its Section 4, and those of OD-45 in its Section 8. PROP-18 proposes what happens to a fifth hit (OD-50).
+`docs/design/project-format.md` proposes the details of OD-58 to OD-61. `docs/design/sequencer.md` proposes the details of OD-40 and OD-41 in its Section 4, and those of OD-45 in its Section 8. PROP-18 proposes what happens to a fifth hit (OD-50). Sections 4.3 and 7.2 of `docs/design/engine.md` propose the details of OD-63, such as the kinds of noise, the choke groups, and all ranges and defaults.
 
 The methods for the goals OD-23 and OD-24 are proposals: PROP-4 for the cores, and PROP-11 for the FFT acceleration. The design for OD-25 to OD-33 is also a proposal, in PROP-12 to PROP-16 and Sections 6.5 to 6.7, and so is the design for OD-35, in PROP-17.
 

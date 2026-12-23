@@ -14,7 +14,7 @@ The engine turns the events of the sequencer into sound. Each track holds its mo
 
 The owner decided on 4 tracks at most (OD-4), 3 inserts and shared sends (OD-6), the instruments (OD-10 to OD-13), three values per note (OD-16), glide with two curves (OD-27, OD-47), one break track at most (OD-49), 4 sounding drum hits (OD-50), a control tick that may last 64 frames (OD-51), and 2 drum tracks at most (OD-52). Depth of sound design comes before tracks and voices (OD-5).
 
-On 2026-12-23, the owner also decided on at most 4 modulators per track (OD-55), with 32 connections and 4 macros (OD-43), 3 inserts (OD-6), and 8 configurable drum hits (OD-12) as before, and on physical modelling as the fourth synthesizer engine after virtual analogue, FM, and wavetable (OD-57). The 4 scenes (OD-56) and 4 projects (OD-58) of that day do not affect the engine.
+On 2026-12-23, the owner also decided on at most 4 modulators per track (OD-55), with 32 connections and 4 macros (OD-43), 3 inserts (OD-6), and 8 configurable drum hits (OD-12) as before, and on physical modelling as the fourth synthesizer engine after virtual analogue, FM, and wavetable (OD-57). The 4 scenes (OD-56) and 4 projects (OD-58) of that day do not affect the engine. OD-63 gives a drum hit noise as an alternative to a recording, and parameters for a separate decay of the recording or noise, the FM feedback of the tone, and a choke.
 
 Everything else here is a proposal. Section 3 of `docs/design/architecture.md` holds the decisions, and its Section 5 the proposals cited as PROP.
 
@@ -101,11 +101,38 @@ The number of a note selects the slice. The slice starts at sample number x leng
 
 ### 4.3. Drum Kit
 
-The number of a note, from 0 to 7, selects the hit, and any other number is dropped. A hit adds a recording and an `FmPair`, multiplies the sum by a decay envelope, and applies its level and pan. The tone starts at phase 0 and at its highest pitch, which falls by `Sweep` semitones with the envelope kernel of Section 6. The feedback of the `FmPair` is a constant of the kit, 0 in the first version, and no parameter changes it.
+The number of a note, from 0 to 7, selects the hit, and any other number is dropped. A hit adds two parts and applies its level and pan to the sum. One part is the tone of an `FmPair`. The other is a recording or noise, as the parameter `Sample` chooses, and never both (OD-63). To layer a recording and noise, the user plays two hits, which take two of the 4 sounding hits (OD-50).
 
-A hit ignores the end of its note and rings until its decay ends (proposal). Otherwise the length of a step would cut off cymbals, and Section 7.3 of `docs/design/sequencer.md` calls a drum hit short. The kit still passes the note end to `vave-mod`, so modulation envelopes are released.
+The tone starts at phase 0 and at its highest pitch, which falls by `Sweep` semitones with the envelope kernel of Section 6. The parameter `Feedback` sets the feedback of the `FmPair` (OD-63). It acts on the modulator, so it is heard only while `FM index` is above 0.
 
-Choke groups, in which a closed hi-hat ends an open one, come later. Three numbers per hit stay free for such parameters.
+Each part has a decay envelope of its own: `Decay` shapes the tone, and `Smp decay` the recording or the noise (OD-63). The rest of this section is a proposal, except where it cites an owner decision.
+
+A hit ignores the end of its note and ends when both envelopes have ended. Otherwise the length of a step would cut off cymbals, and Section 7.3 of `docs/design/sequencer.md` calls a drum hit short. The kit still passes the note end to `vave-mod`, so modulation envelopes are released.
+
+- With `Sample` at `Off`, a missing recording, or a `DecodeError`, the envelope of that part counts as ended, so the hit ends with `Decay`.
+- A recording that is shorter than `Smp decay` does not end the hit early, because the decoder does not tell its position.
+- For the choice of a voice (Section 5.1), the loudness of a hit adds both parts, each as the value of its envelope times all its gains.
+
+Noise comes from a pseudo-random generator and a band-pass filter, in a new kernel `noise` of `vave-dsp`. `Smp level` sets its level and `Smp pitch` its brightness (OD-63). The mapping of the brightness and the two kinds of noise are proposals:
+
+- The centre of the filter is 3,000 Hz x 2^(p / 12), where p is `Smp pitch` plus `Pitch`, limited to -32 to 32 semitones. It reaches from 472 to 19,049 Hz (calculated), and 3,000 Hz is a round value that keeps the upper end below the 20 kHz limit of `Cutoff`. The speed of a recording changes by the same interval.
+- The filter is `Filter` with the output `Band` and a Q of 0.7. A band-pass filter also removes the DC offset. A low-pass filter was rejected, because bright noise for a hi-hat would keep all its low frequencies.
+- A narrow band at a low centre holds less energy, so the kernel adjusts its gain to keep the level constant. The target is -12 dBFS (root mean square), which leaves room for peaks.
+- `Sample` offers two kinds of noise, so each hit of the kit has its own choice. Only the seed of the generator differs between them.
+- `Noise` differs each time the hit plays. Its seed is the `hash` of `vave-mod` over the seed of the track's `Patch`, a constant for the purpose, and the count of the note. While the seed of the project is frozen (OD-40), a clip therefore sounds the same after each start of playback.
+- `Noise fixed` is the same each time. Its seed is one constant of the kit, so it does not change with the seed of the project. Two hits of a kit that use it sound alike only if their settings are equal, because brightness, decay, and level still shape the noise.
+
+By a rough estimate, the generator takes 10 to 15 cycles per frame, and 25 to 65 with the filter. The noise of one hit would then take about 3,200 to 8,300 cycles per block, beside the cost of its tone. The estimate uses the instruction costs in Section 2.2 of `docs/research/hardware.md`, and nobody has measured the kernel.
+
+A clap needs several bursts in a row, which one decay cannot give, so the first version plays a clap from a recording.
+
+`Choke` puts a hit into one of 4 groups or into none. OD-63 decides on the choke, and the groups are a proposal. A hit that starts ends every other sounding hit of its group in the same kit, so a closed hi-hat ends an open one, and an open one ends a closed one. The rejected alternative was a parameter that names the hit to end. It names only one, so a closed hi-hat could not end both an open and a pedal hi-hat.
+
+- A choked hit ends in the same way as a replaced one (Section 5.2), so it does not click and needs no further memory. If the hit is still too young to be replaced, it is choked as soon as it is old enough.
+- A voice keeps the group that it read in the first tick of its note. If two hits of a group start in the same tick, the later one in the order of the events stays.
+- The kit chooses the voice of a new note first (Section 4.1) and reads `Choke` afterwards, so that a lane can set it. If all 4 voices sound, the new hit can therefore replace a hit outside its group and also choke one inside it.
+- A dropped note chokes nothing. A repeat of the same hit follows Section 5.1, with or without a group.
+- The kit calls `end_voice` for choked hits in `finish_tick`.
 
 ### 4.4. Virtual Analogue Synthesizer
 
@@ -230,7 +257,7 @@ The amplitude envelope belongs to the engine, because it follows the frame of a 
 - End: below 0.0001, or -80 dBFS, a release becomes exactly 0 and the voice ends.
 - New times apply from the next tick on and never move the level itself.
 
-The engine limits the attack to at least 1 ms and the decay of a drum hit to at least 2 ms (proposal).
+The engine limits the attack to at least 1 ms and both decays of a drum hit to at least 2 ms (proposal).
 
 The simulation of Section 12.1 decides the minimum of the release, which starts at 30 ms (proposal). A release begins with a corner, and an estimate by hand gives about -45 dB for 30 ms in the measure of the first table in Section 5.3. The rule is:
 
@@ -243,7 +270,7 @@ The click test does not apply to an attack or to the decay of a hit, because a c
 
 ### 7.1. Declaration
 
-Each module has one constant table, made with `ModuleDescriptor::declare`. The tables are public statics, so that the screen and `vave-project` can read them. Projects store the kind and the numbers, which are never reused. A range, a curve, or a list can never change after the first release (Section 3 of `docs/design/modulation.md`).
+Each module has one constant table, made with `ModuleDescriptor::declare`. The tables are public statics, so that the screen and `vave-project` can read them. Projects store the kind and the numbers, which are never reused. A range or a curve can never change after the first release (Section 3 of `docs/design/modulation.md`). A list can get new entries at its end, but no entry is ever moved or removed, because projects store the index of a choice (Section 5.6 of `docs/design/project-format.md`).
 
 | Place | Kinds |
 | --- | --- |
@@ -271,11 +298,11 @@ Break sampler:
 | 6 | `Level` | `Decibels`, -60 to 0 dB | 0 dB | Voice |
 | 7 | `Pan` | `Linear`, -1 to 1 | 0 | Voice |
 
-The drum kit has 12 parameters for each hit h from 0 to 7, with the number 16 h + n, and one for all hits. The names start with the number of the hit, such as `1 Decay`:
+The drum kit has 15 parameters for each hit h from 0 to 7, with the number 16 h + n, and one for all hits. The names start with the number of the hit, such as `1 Decay`:
 
 | n | Name | Curve and range | Default |
 | --- | --- | --- | --- |
-| 0 | `Sample` | Choice of `Off`, `1` to `64`, read in the first tick of a note | `Off` |
+| 0 | `Sample` | Choice of `Off`, `1` to `64`, `Noise`, `Noise fixed`, read in the first tick of a note | `Off` |
 | 1 | `Smp level` | `Decibels`, -60 to 0 dB | 0 dB |
 | 2 | `Smp pitch` | `Linear`, -32 to 32 semitones | 0 |
 | 3 | `Tone level` | `Decibels`, -60 to 0 dB | 0 dB |
@@ -287,10 +314,21 @@ The drum kit has 12 parameters for each hit h from 0 to 7, with the number 16 h 
 | 9 | `Decay` | `Square`, 0 to 4 s | 0.4 s |
 | 10 | `Level` | `Decibels`, -60 to 0 dB | 0 dB |
 | 11 | `Pan` | `Linear`, -1 to 1 | 0 |
+| 12 | `Smp decay` | `Square`, 0 to 4 s | 0.4 s |
+| 13 | `Feedback` | `Linear`, 0 to 1 radian | 0 |
+| 14 | `Choke` | Choice of `Off`, `1` to `4`, read in the first tick of a note | `Off` |
 
-Number 15 is `Pitch`, `Linear` from -32 to 32 semitones, per voice, with `NoteValue::Engine`. It shifts the recording and the tone of the hit that the voice plays. The parameters of the hits exist once per track, because an entry per voice for 8 hits would multiply the targets (Section 4 of `docs/design/modulation.md`).
+OD-63 decides that the parameters 12 to 14 exist. Their names, curves, ranges, lists, and defaults are proposals:
 
-The kit has 97 parameters of the 128 that an instrument may have. A hit can grow to 15, but not to 16: 8 x 16 would leave no room for the one parameter that all hits share. No hit therefore uses n = 15, and `Pitch` takes the first of these numbers. All numbers stay below 128, which keeps the stored kit within the size that `docs/design/project-format.md` allows for an instrument.
+- `Smp decay` has the curve, range, and default of `Decay`. At the defaults, both parts therefore fall together, as under one decay for the whole hit. A longer recording needs a higher `Smp decay`. A default of 4 s was rejected, because the hit would occupy its voice for seconds after a short recording has ended.
+- `Feedback` covers the range of the type `Feedback` in `vave_dsp::fm`. The name `FM feedback` with the number of the hit would exceed the 12 characters of a name.
+- `Choke` has 4 groups, because 8 hits form at most 4 groups of two or more.
+
+`Noise` and `Noise fixed` are the last entries of `Sample`, with the indices 65 and 66, so the index of each recording stays equal to its number. The 67 entries fit in the 128 that `Curve::Choices` allows, and a project stores the index (Section 5.6 of `docs/design/project-format.md`). The `Sample` of the break sampler has no such entries.
+
+Number 15 is `Pitch`, `Linear` from -32 to 32 semitones, per voice, with `NoteValue::Engine`. For the hit that the voice plays, it shifts the tone and either the recording or the brightness of the noise. The parameters of the hits exist once per track, because an entry per voice for 8 hits would multiply the targets (Section 4 of `docs/design/modulation.md`).
+
+The kit has 8 x 15 + 1 = 121 parameters of the 128 that an instrument may have, and no hit has a free number. A 16th parameter per hit would leave no room for the one that all hits share, because 8 x 16 = 128. No hit therefore uses n = 15, and `Pitch` takes the first of these numbers. The other 7, which are 31, 47, 63, 79, 95, 111, and 127, are free for parameters that all hits share. All numbers stay below 128, which keeps the stored kit within the size that `docs/design/project-format.md` allows for an instrument.
 
 Synthesizer:
 
@@ -453,7 +491,7 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 | Part | Limit in bytes | Basis |
 | --- | --- | --- |
 | `TrackModulation` | 6,144 | About 5,700 with 4 voices (see below) |
-| Two instruments | 4,096 | 2 x 2,048. A kit of 4 voices and 4 tails takes about 1,200 (calculated from the limits in Section 3.2 of `docs/design/benchmark.md`). |
+| Two instruments | 4,096 | 2 x 2,048. A kit of 4 voices and 4 tails takes about 1,200 (calculated from the limits in Section 3.2 of `docs/design/benchmark.md`), without the second envelope and the noise. For these, the limit leaves about 100 for each voice or tail (calculated). |
 | Three insert slots, two states each | 1,536 | 6 x 256. The EQ, the largest kernel, has 160. |
 | Output block with the send levels | 1,088 | 2 x 128 x 4, and 2 levels per tick |
 | Parameter indices, settings, and report | 1,024 | At most 128 indices of 2 bytes, for two modules |
@@ -490,7 +528,10 @@ The tests drive the engine with a real `Sequencer`, because only `vave-seq` can 
 - Tick length: the tests use `TICK_FRAMES` and no number, and pass with 32 and with 64 frames.
 - Clicks: a loud tone of 40 to 55 Hz is replaced, released, taken over by a note of another level, and muted, each at its peak and at its zero crossing, and its instrument and inserts are changed. The kit gives a sine. The synthesizer gives a saw through its low-pass filter, and the test compares it with the same sound without the event. The new sound is silent or subtracted. The energy of the difference stays below the limit of Section 12.1, in the same measure. A linear fade over 32 frames has to fail this test.
 - Voices: for random notes, no more than 4 hits, 4 synthesizer voices, and 1 slice sound beside their tails, no tail is cut off, and the replaced voice is the one that Section 5.1 names. The fifth hit in one frame is dropped, and the first four sound. A repeat of a hit that is too young takes another voice.
-- No hanging sound: after `release_all`, each synthesizer and break voice falls to 0 by its release, and each hit by its decay.
+- No hanging sound: after `release_all`, each synthesizer and break voice falls to 0 by its release, and each hit by its two decays.
+- Parts of a hit: with equal decays, a hit gives the same sound as the sum of both parts under one envelope, apart from rounding. A hit ends with the longer decay, and with `Decay` alone if it has neither a recording nor noise.
+- Kinds of noise: with `Noise`, two notes of a hit give different noise, and two runs with the same project seed give the same bits. With `Noise fixed` and constant parameters, every note gives the same bits, also with another project seed, and so do two hits with equal settings.
+- Choke: a hit ends every other sounding hit of its group and none outside it or on another track. The end passes the click test above, also for a hit that has just started. At `Off`, nothing is choked.
 - Glide: both curves start and end at the exact pitches, a changed time causes no jump, and a takeover during a glide goes on from the present pitch. For the stairs of a glide of 2 octaves in 20 ms, a listening test decides (question 3 in Section 16).
 - Breaks: each slice starts at its exact sample. With `Follow tempo`, a recording lasts its beats to within 0.1% at 60, 120, and 180 BPM.
 - Limiter: for random input up to 1,000 times full scale, NaN, and infinities, the output is finite and stays within the ceiling.
@@ -500,12 +541,23 @@ The tests drive the engine with a real `Sequencer`, because only `vave-seq` can 
 
 `vave-kernels` gets one kernel for each instrument and one for a song on 4 tracks, which play for 2 s with changes of modules. `just check-device-dsp` compares their digests with target code. The song kernel then replaces the hand-made tracks of the full load in the benchmark, so that `just device-cost` estimates the code that will ship. Until then, both exist.
 
+### 12.3. Tests of the Noise Kernel
+
+These tests belong to `vave-dsp`, beside those that Section 3.3 of `docs/design/benchmark.md` asks of every kernel. The limits are proposals.
+
+- Splits: any split of a slice gives the same bits.
+- Seed: the same seed gives the same bits, and two seeds give different noise. Every seed gives noise, including 0.
+- DC offset: the mean over 10 s is at most 0.0001 of full scale, at both ends and in the middle of the brightness range.
+- Level: over 10 s, the root mean square is within 1 dB of the target at every fourth semitone from -32 to 32.
+- Brightness: the energy above 3,000 Hz, as a share of all energy, rises with every step of 4 semitones from -32 to 32.
+
 ## 13. Needed Changes in Other Crates
 
 | Crate | Change | Reason |
 | --- | --- | --- |
 | `vave-dsp` | The fade kernel for a stereo signal, and the matching fade-in for a crossfade. `FadeOut` covers only the fade-out of a voice of one channel. | Sections 5.3, 8, and 9 |
 | `vave-dsp` | The kernels `envelope` and `limiter`, added as Section 3.4 of `docs/design/benchmark.md` describes | Sections 6 and 8.3 |
+| `vave-dsp` | The kernel `noise`, added in the same way, with a seed and a brightness in semitones | Section 4.3 |
 | `vave-mod` | `VOICES` becomes 4 | Section 11 |
 | `vave-mod` | `TrackModulation::load(&mut self, patch: &Patch)`, which replaces the patch, ends all voices, and clears the segments | Section 9 |
 | `vave-mod` | A function of `Patch` that returns the `ParameterIndex` of every parameter of a place in one pass | `Patch::parameter` searches the table for each number |
@@ -647,7 +699,7 @@ Each step is a change of its own that passes `just check`, is reviewed, and is m
 | 7 | `vave-mod`: `TrackModulation::load`, and the indices of a place in one pass | 3 |
 | 8 | `vave-engine`: `counts`, `recording`, `report`, the tables, and `voices` with tails | 1, 3, 4 |
 | 9 | Module `synthesizer`, with takeover and glide | 6, 7, 8 |
-| 10 | Module `kit` | 6, 7, 8 |
+| 10 | Module `kit` | 6, 7, 8, 18 |
 | 11 | Module `breaks` | 6, 7, 8 |
 | 12 | Modules `insert` and `slot`, with the crossfade | 7, 8 |
 | 13 | Module `mixer`, with sends and limiter | 5, 8 |
@@ -655,6 +707,7 @@ Each step is a change of its own that passes `just check`, is reviewed, and is m
 | 15 | Changes of modules and patches during playback, and the overload levels | 14, complete |
 | 16 | Module `engine`: the four tracks with the mixer, and the tests for any split | 13, 14. A first part needs 13 and the first part of 14. |
 | 17 | `vave-kernels`: the four kernels and their digests, and the engine as the full load of the benchmark | 15, 16 |
+| 18 | `vave-dsp`: the kernel `noise`, with the tests of Section 12.3. It has the last number so that the others stay as they are. | 6 |
 
 These steps can run in parallel:
 
@@ -662,6 +715,7 @@ These steps can run in parallel:
 - Steps 3 to 6. Steps 4 to 6 add separate modules to `vave-dsp` and share only its `lib.rs`.
 - Steps 9 to 13, which each own their files. The enum `Instrument` comes with step 14, so that steps 9 to 11 do not edit it at the same time.
 - Steps 15 and 16.
+- Step 18, after step 6, beside steps 3 to 5, 7 to 9, and 11 to 13. Only step 10 waits for it directly.
 
 The longest chain is 2, 3, 7, one of 9 to 11, 14, 15, 17, with step 8 beside step 7.
 
@@ -683,7 +737,7 @@ Questions for the owner, which need listening or taste:
 | Number | Question | Default |
 | --- | --- | --- |
 | 1 | Does the fade of a replaced voice sound free of clicks (PROP-18)? Does the shortest release? Does a dropped fifth hit disturb? | Half a cosine over 256 frames and a release of at least 30 ms, or the values that Section 12.1 selects. The note is dropped. |
-| 2 | Do the names, ranges, lists, and defaults of Sections 7 and 8.2 suit the owner? Ranges and lists are fixed after the first release. | The tables as they are |
+| 2 | Do the names, ranges, lists, and defaults of Sections 7 and 8.2 suit the owner? After the first release, ranges are fixed, and lists can only grow at the end. | The tables as they are |
 | 3 | Does a fast glide have audible stairs? | One pitch per tick |
 | 4 | Which ceiling and which volume does the first audible build have? | A ceiling of -1 dBFS, and `Master level` at -20 dB |
 

@@ -70,7 +70,7 @@ This document does not choose instruments, effects, or parameters. It needs the 
 7. A defined behaviour for an empty place, and for a note that names no hit or slice.
 8. Later, the identity of the samples that a break sampler or a drum kit uses. Question 5 in Section 10 of `docs/design/architecture.md` has to be answered first. Section identifiers `0x15`, `0x25`, `0x35`, and `0x45` are reserved for it.
 
-The first version stores only the value of each `Sample` parameter, which is `Off` or a number from 1 to 64 (Section 7.2 of `docs/design/engine.md`). If the sample set on the unit changes, the project opens without a warning and plays whatever recording now has that number. A number without a recording is silent.
+The first version stores only the value of each `Sample` parameter, which is `Off` or a number from 1 to 64 (Section 7.2 of `docs/design/engine.md`). If the sample set on the unit changes, the project opens without a warning and plays whatever recording now has that number. A number without a recording is silent. In the drum kit, the parameter can also be `Noise` or `Noise fixed`, with the indices 65 and 66, which need no recording. OD-63 decides on noise, and the two kinds are a proposal.
 
 ### 3.3. Features That Come Later
 
@@ -98,7 +98,7 @@ The largest body follows from the counts in `vave-seq` and `vave-mod`, with 4 sl
 | Shared modules | 8 x (3 + 12 x 2) | 216 | 27 |
 | User tunings | 4 x (1 + 12 x 2) | 100 | 0 |
 | Scenes | 4 x 7 | 28 | 28 |
-| Modules of the tracks | 4 x ((3 + 128 x 2) + 3 x (3 + 12 x 2) + (3 + 36 x 2) + (3 + 8 x 2)) | 1,736 | 538 |
+| Modules of the tracks | 4 x ((3 + 128 x 2) + 3 x (3 + 12 x 2) + (3 + 36 x 2) + (3 + 8 x 2)) | 1,736 | 544 |
 | Slots | 4 x 4 x (4 + 8 x 2 + 1 + 16 x 2) | 848 | 272 |
 | Connections | 4 x 32 x 7 | 896 | 224 |
 | Clip records | 16 x 6 | 96 | 48 |
@@ -106,17 +106,17 @@ The largest body follows from the counts in `vave-seq` and `vave-mod`, with 4 sl
 | Lane records | 16 x 8 x 15 | 1,920 | 240 |
 | Lane values | 64 x 16 x 2 | 2,048 | 256 |
 | Section headers | 20 x 4 | 80 | 76 |
-| Body | | 14,124 | 3,257 |
-| Flash place, with 512 bytes for the pages of the header and the confirmation | | 14,636 | 3,769 |
+| Body | | 14,124 | 3,263 |
+| Flash place, with 512 bytes for the pages of the header and the confirmation | | 14,636 | 3,775 |
 
 The typical project is an assumption, because no project exists yet. Its modules are those of `docs/design/engine.md`:
 
-- A break sampler with 8 values, a drum kit with 124, and 2 synthesizers with 21 each. Each track has a filter with 4 values, a distortion with 3, and a channel with 8. The synthesizer tracks also have the 4 values of `MELODIC_EFFECTS`.
+- A break sampler with 8 values, a drum kit with 127, and 2 synthesizers with 21 each. Each track has a filter with 4 values, a distortion with 3, and a channel with 8. The synthesizer tracks also have the 4 values of `MELODIC_EFFECTS`.
 - 2 LFOs, 2 envelopes, and 8 connections per track.
 - 8 clips in all, each with 16 notes and 2 lanes of 8 values.
 - The mixer with 12 values, and no user tuning.
 
-The drum kit is the largest module of the first version. Its numbers go up to 123 and have gaps, so its record takes 3 + 124 x 2 = 251 bytes for 97 parameters.
+The drum kit is the largest module of the first version. Its numbers go up to 126 and have 6 gaps, so its record takes 3 + 127 x 2 = 257 bytes for 121 parameters.
 
 A flash place has 4 sectors, which is 16,384 bytes, so its body can take 15,872. The largest body leaves 1,748 bytes. The name is in the header page and takes none of them. A flash place of 3 sectors would be too small, because its body could take only 11,776 bytes.
 

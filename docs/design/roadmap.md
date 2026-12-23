@@ -102,6 +102,8 @@ Swing, live recording, and the external clock come right after the first playabl
 
 The owner suggested effects for a performance mode on 2026-12-22. They are a possible later feature, and the details are open (question 14 in Section 10 of `docs/design/architecture.md`).
 
+On 2026-12-23 the owner offered to develop some presets once the interface is in good shape. A preset saved separately from a project is a proposal, and no design for it exists.
+
 ## 7. Risks
 
 | Risk | Effect | Response |

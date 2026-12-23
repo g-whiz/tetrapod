@@ -110,7 +110,7 @@ An envelope follower, which follows the loudness of a signal, comes in a later v
 
 Later versions can also add these modulators of Bitwig Studio [BITWIG-MOD]: Segments, Curves, ParSeq-8, the attack-hold-decay envelope on release, 4-Stage, Note Counter, Sample and Hold, Quantize, Math, and Expressions for key pressure. An LFO with a scaling source covers Vibrato, and Audio Rate is left out, because control ticks give only 1,379 values per second.
 
-The modulators have these parameters. Projects store the place of a value in its range or list, so a range, a list, or its order can never change after the first release (Section 3). All of them are proposals, and question 3 in Section 11 asks the owner about them.
+The modulators have these parameters. Projects store the place of a value in its range or list, so after the first release a range can never change (Section 3), and a list can only get new entries at its end. All of them are proposals, and question 3 in Section 11 asks the owner about them.
 
 | Parameter | Range or list | Default |
 | --- | --- | --- |
@@ -330,7 +330,7 @@ Note effects run on CPU0, which knows their base values and lanes. CPU1 therefor
 
 1. Is a ramp of 32 frames free of clicks for a level (listening test), and how many active lanes does a clip need (design of `vave-seq`)?
 2. Does the per-note level suit every engine as a term of the sum, or does an engine apply it as a gain factor and leave it unmarked? Section 4.5 of `docs/design/engine.md` proposes that every instrument applies it as a gain factor and leaves it unmarked.
-3. Do the ranges, lists, and defaults of the modulators in Section 5 suit the owner? They are fixed after the first release. (Owner)
+3. Do the ranges, lists, and defaults of the modulators in Section 5 suit the owner? After the first release, ranges are fixed, and lists can only grow at the end. (Owner)
 
 ## 12. Security Considerations
 
