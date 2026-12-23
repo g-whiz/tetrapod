@@ -244,6 +244,19 @@ impl Sequencer {
         }
     }
 
+    /// Makes the next block send every lane of a track again.
+    ///
+    /// The caller does this whenever the engine loads a whole patch with
+    /// [`TrackModulation::load`](vave_mod::TrackModulation::load), which forgets the
+    /// movements. The next call of [`next_block`](Self::next_block) reads the new
+    /// patch, and the engine loads it before the events of that block. Each lane
+    /// then moves as if nothing had been loaded.
+    pub fn resend_lanes(&mut self, track: TrackIndex) {
+        if let Some(track) = self.tracks.get_mut(track.position()) {
+            track.resend_lanes();
+        }
+    }
+
     /// Stops playback, ends every note, forgets which clips play and wait, and
     /// goes to the start of the song.
     ///

@@ -22,6 +22,8 @@ pub(crate) struct Track {
     spans: [Option<LaneSpan>; LANES],
     /// The revision of the clip from which the lanes come.
     revision: u16,
+    /// Whether the engine has lost the movements of the lanes.
+    has_lost_lanes: bool,
 }
 
 /// A launch that waits for its time.
@@ -90,7 +92,13 @@ impl Track {
             automation: Automation::NONE,
             spans: [None; LANES],
             revision: 0,
+            has_lost_lanes: false,
         }
+    }
+
+    /// Makes the next block send every movement again.
+    pub(crate) const fn resend_lanes(&mut self) {
+        self.has_lost_lanes = true;
     }
 
     /// Computes what the lanes do in a tick, whose first pulse that has not
@@ -98,8 +106,8 @@ impl Track {
     ///
     /// A lane gets a segment for each of its movements. The first tick also sends
     /// what an edit, a new swing, or a new tempo changes. In a block that starts a
-    /// clip, the lanes of the old one do nothing. A lane therefore gets at most
-    /// two segments in a block.
+    /// clip, the lanes of the old one do nothing, unless the engine has lost them.
+    /// A lane therefore gets at most two segments in a block.
     pub(crate) fn move_lanes(
         &mut self,
         context: &Context<'_>,
@@ -108,6 +116,7 @@ impl Track {
         output: &mut TrackOutput,
     ) {
         let is_first = tick == TickIndex::FIRST;
+        let is_lost = core::mem::take(&mut self.has_lost_lanes);
         let is_at = |launch: &Waiting, pulse: SongTime| pulse.pulses_since(launch.time) >= 0;
         let end_of_block = context.start.plus(context.block.last_pulse());
         let launch = self
@@ -130,9 +139,15 @@ impl Track {
         if let Some(launch) = launch_now {
             self.start_lanes(context, (tick, time), launch, output);
         }
-        let Some(playing) = self.playing.filter(|_| launch.is_none()) else {
+        let Some(playing) = self.playing else {
             return;
         };
+        if launch.is_some() {
+            if is_lost && launch_now.is_none() {
+                self.restore_lanes(context, &playing, (tick, time), output);
+            }
+            return;
+        }
         if !is_first {
             self.send_segments(context, &playing, (tick, time), Search::Ended, output);
             return;
@@ -140,7 +155,7 @@ impl Track {
 
         let clip = context.clip(playing.clip);
         let is_edited = self.revision != clip.revision();
-        let search = if context.update_lanes(clip, tick, output) {
+        let search = if context.update_lanes(clip, tick, output) || is_lost {
             Search::New
         } else if is_edited || is_moved {
             Search::All
@@ -240,6 +255,23 @@ impl Track {
         Effects::new(context.song, context.patch, &self.automation, context.mode)
     }
 
+    /// Sends the movements that go on until a launch later in the block.
+    fn restore_lanes(
+        &self,
+        context: &Context<'_>,
+        playing: &Playing,
+        (tick, time): (TickIndex, TickTime),
+        output: &mut TrackOutput,
+    ) {
+        let clip = context.clip(playing.clip);
+        context.update_lanes(clip, tick, output);
+        for (index, span) in LaneIndex::all().zip(self.spans) {
+            if let Some(span) = span.filter(|_| context.lane(clip, index).is_some()) {
+                output.push_segment(LaneSegment::new(tick, index, Some(span.segment(time))));
+            }
+        }
+    }
+
     /// Moves the lanes from the old clip to that of a launch.
     fn start_lanes(
         &mut self,
@@ -298,9 +330,11 @@ impl Track {
     }
 
     fn clear_lanes(&mut self, context: &Context<'_>, tick: TickIndex, output: &mut TrackOutput) {
-        self.spans = [None; LANES];
-        for index in LaneIndex::all().filter(|index| context.patch.lane(*index).is_some()) {
-            output.push_segment(LaneSegment::new(tick, index, None));
+        let spans = core::mem::replace(&mut self.spans, [None; LANES]);
+        for (index, span) in LaneIndex::all().zip(spans) {
+            if span.is_some() || context.patch.lane(index).is_some() {
+                output.push_segment(LaneSegment::new(tick, index, None));
+            }
         }
     }
 }
@@ -339,18 +373,19 @@ impl<'a> Context<'a> {
         (descriptor.access() != Access::Fixed).then_some(Lane::new(parameter))
     }
 
-    /// Sends the lanes of a clip if the patch has others, and returns whether it
-    /// had.
+    /// Sends the lanes of a clip if the patch has others or gets others earlier in
+    /// the block, and returns whether it did.
     fn update_lanes(&self, clip: ClipView<'_>, tick: TickIndex, output: &mut TrackOutput) -> bool {
         let mut lanes = [None; LANES];
         for (index, lane) in LaneIndex::all().zip(&mut lanes) {
             *lane = self.lane(clip, index);
         }
-        let is_other = LaneIndex::all()
-            .zip(lanes)
-            .any(|(index, lane)| self.patch.lane(index) != lane);
+        let is_other = output.has_lanes()
+            || LaneIndex::all()
+                .zip(lanes)
+                .any(|(index, lane)| self.patch.lane(index) != lane);
         if is_other {
-            output.set_lanes(tick, lanes);
+            output.push_lanes(tick, lanes);
         }
         is_other
     }

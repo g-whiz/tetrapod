@@ -1,3 +1,5 @@
+use core::slice;
+
 use vave_dsp::{
     StereoGain,
     compressor::Compressor,
@@ -12,14 +14,14 @@ use super::{
     chain,
     kit::Kit,
     patch::{self, FULL, TICK_ADVANCE},
-    voices::{Break, Mixed, Slice, Synth, Voice, VoiceValues},
+    voices::{Break, Fading, Mixed, Slice, Synth, Voice, VoiceValues},
 };
 use crate::BLOCK_FRAMES;
 
 /// What a track plays.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Instrument {
-    /// 2 voices of the break sampler.
+    /// One voice of the break sampler, which replaces one that still sounds.
     Breaks(Reading),
     /// 4 hits of the drum kit, of which this number replace others that still sound.
     Drums(usize),
@@ -60,7 +62,10 @@ struct Sound {
 )]
 #[derive(Clone, Debug)]
 enum Voices {
-    Breaks([Mixed<Break>; 2]),
+    Breaks {
+        slice: Mixed<Break>,
+        replaced: Option<Fading<Break>>,
+    },
     Drums(Kit),
     Synthesizer([Mixed<Synth>; 4]),
 }
@@ -128,9 +133,10 @@ impl Sound {
         let find = |number| modulation.patch().parameter(Place::Instrument, number);
         Self {
             voices: match instrument {
-                Instrument::Breaks(reading) => {
-                    Voices::Breaks([(); 2].map(|()| Mixed::new(Break::new(reading))))
-                }
+                Instrument::Breaks(reading) => Voices::Breaks {
+                    slice: Mixed::new(Break::new(reading)),
+                    replaced: None,
+                },
                 Instrument::Drums(replacing) => Voices::Drums(Kit::new(replacing)),
                 Instrument::Synthesizer => {
                     Voices::Synthesizer([(); 4].map(|()| Mixed::new(Synth::new())))
@@ -157,8 +163,15 @@ impl Sound {
         let numbers = &self.of_voice;
         let values = |voice| voice_values(modulation, numbers, voice);
         observe(match &mut self.voices {
-            Voices::Breaks(voices) => {
-                mix_voices(voices, values, &mut self.samples, left, right);
+            Voices::Breaks { slice, replaced } => {
+                let samples = &mut self.samples;
+                mix_voices(slice::from_mut(slice), values, samples, left, right);
+                if let Some(voice) = replaced {
+                    voice.add_to(samples, left, right);
+                    if voice.is_over() {
+                        *replaced = None;
+                    }
+                }
                 Stage::Breaks
             }
             Voices::Drums(kit) => {
@@ -206,7 +219,7 @@ impl Sound {
 impl Voices {
     const fn count(&self) -> usize {
         match self {
-            Self::Breaks(voices) => voices.len(),
+            Self::Breaks { .. } => 1,
             Self::Drums(kit) => kit.count(),
             Self::Synthesizer(voices) => voices.len(),
         }
@@ -214,7 +227,10 @@ impl Voices {
 
     fn start(&mut self) {
         match self {
-            Self::Breaks(voices) => voices.iter_mut().for_each(Mixed::start),
+            Self::Breaks { slice, replaced } => {
+                *replaced = Some(slice.fading());
+                slice.start();
+            }
             Self::Drums(kit) => kit.start(),
             Self::Synthesizer(voices) => voices.iter_mut().for_each(Mixed::start),
         }
@@ -222,7 +238,7 @@ impl Voices {
 }
 
 /// Writes the sum of `voices` over both channels. What `samples` holds has no effect.
-pub(super) fn mix_voices<V: Voice>(
+fn mix_voices<V: Voice>(
     voices: &mut [Mixed<V>],
     values: impl Fn(VoiceIndex) -> VoiceValues,
     samples: &mut Slice,

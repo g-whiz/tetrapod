@@ -446,6 +446,11 @@ impl Targets {
         }
     }
 
+    /// Leaves every parameter without a target until [`rebuild`](Self::rebuild).
+    pub(crate) fn detach(&mut self) {
+        self.by_parameter = [Entry::NONE; PARAMETERS];
+    }
+
     /// Prepares the targets of `patch`, and returns the parameters that no
     /// connection moves any more for the whole track.
     ///

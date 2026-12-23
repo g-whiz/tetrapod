@@ -340,6 +340,38 @@ impl Patch {
         place.parameter(offset)
     }
 
+    /// Returns every parameter that the module in `place` declares, in the order of
+    /// its table.
+    ///
+    /// One pass gives all of them, where [`parameter`](Self::parameter) searches the
+    /// table for each number.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_mod::{MACRO_PARAMETERS, ModuleDescriptor, ModuleKind, Patch, PatchChange, Place};
+    ///
+    /// static CHANNEL: ModuleDescriptor =
+    ///     ModuleDescriptor::declare(ModuleKind::new(0), &MACRO_PARAMETERS);
+    /// let mut patch = Patch::new();
+    /// patch.apply(&PatchChange::Module(Place::Channel, Some(&CHANNEL)))?;
+    ///
+    /// let mut places = [None; 4];
+    /// for (descriptor, parameter) in patch.parameters(Place::Channel) {
+    ///     places[usize::from(descriptor.number())] = Some(parameter);
+    /// }
+    /// assert_eq!(places[2], patch.parameter(Place::Channel, 2));
+    /// # Ok::<(), vave_mod::PatchError>(())
+    /// ```
+    pub fn parameters(
+        &self,
+        place: Place,
+    ) -> impl Iterator<Item = (&'static Descriptor, ParameterIndex)> + use<> {
+        let parameters = self.module(place).map(ModuleDescriptor::parameters);
+        let positions = (0..).map_while(move |offset| place.parameter(offset));
+        parameters.unwrap_or_default().iter().zip(positions)
+    }
+
     /// Returns the description of a parameter, if a module declares it.
     #[must_use]
     pub fn descriptor(&self, parameter: ParameterIndex) -> Option<&'static Descriptor> {

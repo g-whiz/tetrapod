@@ -122,6 +122,8 @@ This project measured the figures of this section on 2026-12-23, on the unit of 
 
 The method is that of `docs/design/ram-timing.md`. The program ran in download mode on CPU0, with code and data in SRAM and therefore without a cache. The cycle counter of the core and TIMER4 both timed each sample. They agreed within 0.03 cycles for each instruction, and their ratio gave a clock of 48.00 MHz. Each figure is the median of 24 samples, or of 8 for `mod-full-8`, less an empty sample.
 
+The kernel `mod-full-8` exists only in the measured versions. The present kernel `mod-two-tracks` runs 4 voices on each of 2 tracks, so its cost is another one.
+
 A sample of single instructions holds 256 copies. The largest and the smallest sample differed by at most 3 cycles. Both builds gave the same figures within 0.02 cycles:
 
 | Instruction | Cycles |
@@ -153,7 +155,7 @@ Compiled kernels cost this much. All outputs were equal to those of the emulator
 | Filter | Cycles per frame | 91.4 | 88.5 |
 | EQ | Cycles per frame | 279.9 | 269.5 |
 | Drum hit, a compressed sample with a tone of 2 oscillators | Cycles per frame | 526.7 | 340.8 |
-| Modulation of 8 voices, the kernel `mod-full-8` | Cycles per control tick | 58,025 | 36,897 |
+| Modulation of 8 voices on one track, the old kernel `mod-full-8` | Cycles per control tick | 58,025 | 36,897 |
 
 Interrupts were not masked, but the samples show no sign of a periodic one:
 
@@ -163,7 +165,7 @@ Interrupts were not masked, but the samples show no sign of a periodic one:
 | Kernel | Unit at `"s"` | Emulator at `"s"` | Unit at 3 | Emulator at 3 |
 | --- | --- | --- | --- | --- |
 | Drum hit | 409 | 394 | 471 | 459 |
-| `mod-full-8` | 1,020 | 907 | 563 | 478 |
+| `mod-full-8`, the old kernel | 1,020 | 907 | 563 | 478 |
 
 An interrupt that adds the same time to every sample would not show in this comparison. The second version measured that directly.
 
@@ -199,7 +201,7 @@ The single kernels cost this much:
 | Filter | Cycles per frame | 53.7 | 50.5 |
 | EQ | Cycles per frame | 183.1 | 157.9 |
 | Drum hit | Cycles per frame | 176.2 | 183.7 |
-| Modulation of 8 voices, the kernel `mod-full-8` | Cycles per control tick | 18,365 | 16,185 |
+| Modulation of 8 voices on one track, the old kernel `mod-full-8` | Cycles per control tick | 18,365 | 16,185 |
 
 A block of each load cost this many cycles on CPU0. Section 5.1 of `docs/design/benchmark.md` describes the loads. These figures include the 51 cycles of an empty sample, which the figures of the instructions and single kernels leave out:
 
@@ -218,7 +220,7 @@ A block of each load cost this many cycles on CPU0. Section 5.1 of `docs/design/
 These limits apply, besides those of the first version:
 
 - One core rendered each load alone, from RAM, without a cache and at 48 MHz. The figures are therefore no proof that a load fits at 320 MHz.
-- The kernels are those of commit `a9cd1b7`. Since then, the busy load has got 2 drum hits that replace others, and a ring-down has taken the place of the fade of the replaced hits.
+- The kernels are those of commit `a9cd1b7`. Since then, the busy load has got 2 drum hits that replace others, a ring-down has taken the place of the fade of the replaced hits, and the break track plays one slice that replaces another.
 
 ## 3. FFT and Other DSP Units
 

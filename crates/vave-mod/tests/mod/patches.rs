@@ -379,12 +379,22 @@ fn every_place_finds_its_parameters_by_their_number() {
     let mut found = Vec::new();
     for place in places {
         assert_eq!(patch.parameter(place, 0), None);
+        assert_eq!(patch.parameters(place).count(), 0);
         let module = leaked(&TABLE);
         patch
             .apply(&PatchChange::Module(place, Some(module)))
             .unwrap();
         assert_eq!(patch.module(place), Some(module));
         assert_eq!(patch.parameter(place, 1), None);
+        let all: Vec<_> = patch.parameters(place).collect();
+        let one_by_one: Vec<_> = TABLE
+            .iter()
+            .map(|descriptor| {
+                let parameter = patch.parameter(place, descriptor.number()).unwrap();
+                (descriptor, parameter)
+            })
+            .collect();
+        assert_eq!(all, one_by_one);
         for descriptor in &TABLE {
             let parameter = patch.parameter(place, descriptor.number()).unwrap();
             assert_eq!(patch.descriptor(parameter), Some(descriptor));

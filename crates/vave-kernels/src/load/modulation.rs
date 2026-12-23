@@ -1,3 +1,5 @@
+use core::hint::black_box;
+
 use vave_mod::{ModulatorKind, Place, Scope, VoiceIndex};
 
 use super::{
@@ -9,7 +11,7 @@ use crate::{BLOCK_FRAMES, Kernel};
 const TICKS: usize = BLOCK_FRAMES / TICK_FRAMES;
 
 /// The voices on each track of the full load.
-const LOAD: &[usize] = &[2, 4, 4, 4];
+const LOAD: &[usize] = &[1, 4, 4, 4];
 
 /// What happens before the first tick of each block.
 #[derive(Clone, Copy, Debug)]
@@ -19,6 +21,8 @@ enum Event {
     PatchChange,
     /// Another clip starts on every track.
     Scene,
+    /// Every track loads a whole patch, and its notes start again.
+    Load,
 }
 
 /// Declares one kernel for each setting. A kernel is a plain function, so that a
@@ -51,35 +55,37 @@ const ONE_VOICE_LFO: Slots = Slots::Same(ModulatorKind::Lfo, Scope::Voice, 1);
 
 kernels! {
     "mod-empty": &[0], Slots::Empty, Wires::Empty, false, Event::Nothing;
-    "mod-voices": &[8], Slots::Empty, Wires::Empty, false, Event::Nothing;
+    "mod-voices": &[4], Slots::Empty, Wires::Empty, false, Event::Nothing;
     "mod-lfo-track": &[0], track(ModulatorKind::Lfo), Wires::Empty, false, Event::Nothing;
     "mod-lfo-common": &[0], voice(ModulatorKind::Lfo), Wires::Empty, false, Event::Nothing;
-    "mod-lfo-voices": &[8], voice(ModulatorKind::Lfo), Wires::Empty, false, Event::Nothing;
+    "mod-lfo-voices": &[4], voice(ModulatorKind::Lfo), Wires::Empty, false, Event::Nothing;
     "mod-envelope-track": &[0], track(ModulatorKind::Envelope), Wires::Empty, false, Event::Nothing;
     "mod-envelope-common": &[0], voice(ModulatorKind::Envelope), Wires::Empty, false, Event::Nothing;
-    "mod-envelope-voices": &[8], voice(ModulatorKind::Envelope), Wires::Empty, false, Event::Nothing;
+    "mod-envelope-voices": &[4], voice(ModulatorKind::Envelope), Wires::Empty, false, Event::Nothing;
     "mod-steps-track": &[0], track(ModulatorKind::Steps), Wires::Empty, false, Event::Nothing;
     "mod-steps-common": &[0], voice(ModulatorKind::Steps), Wires::Empty, false, Event::Nothing;
-    "mod-steps-voices": &[8], voice(ModulatorKind::Steps), Wires::Empty, false, Event::Nothing;
+    "mod-steps-voices": &[4], voice(ModulatorKind::Steps), Wires::Empty, false, Event::Nothing;
     "mod-random-track": &[0], track(ModulatorKind::Random), Wires::Empty, false, Event::Nothing;
     "mod-random-common": &[0], voice(ModulatorKind::Random), Wires::Empty, false, Event::Nothing;
-    "mod-random-voices": &[8], voice(ModulatorKind::Random), Wires::Empty, false, Event::Nothing;
+    "mod-random-voices": &[4], voice(ModulatorKind::Random), Wires::Empty, false, Event::Nothing;
     "mod-track-1-connection": &[0], ONE_LFO, Wires::Same(1, 1, 0), false, Event::Nothing;
     "mod-track-13-connections": &[0], ONE_LFO, Wires::Same(13, 1, 0), false, Event::Nothing;
     "mod-track-13-linear": &[0], ONE_LFO, Wires::Same(13, 1, 4), false, Event::Nothing;
     "mod-track-13-exponential": &[0], ONE_LFO, Wires::Same(13, 0, 4), false, Event::Nothing;
-    "mod-voice-1-connection": &[8], ONE_VOICE_LFO, Wires::Same(1, 65, 0), false, Event::Nothing;
-    "mod-voice-13-connections": &[8], ONE_VOICE_LFO, Wires::Same(13, 65, 0), false, Event::Nothing;
-    "mod-voice-13-linear": &[8], ONE_VOICE_LFO, Wires::Same(13, 65, 4), false, Event::Nothing;
-    "mod-voice-13-exponential": &[8], ONE_VOICE_LFO, Wires::Same(13, 64, 4), false, Event::Nothing;
+    "mod-voice-1-connection": &[4], ONE_VOICE_LFO, Wires::Same(1, 65, 0), false, Event::Nothing;
+    "mod-voice-13-connections": &[4], ONE_VOICE_LFO, Wires::Same(13, 65, 0), false, Event::Nothing;
+    "mod-voice-13-linear": &[4], ONE_VOICE_LFO, Wires::Same(13, 65, 4), false, Event::Nothing;
+    "mod-voice-13-exponential": &[4], ONE_VOICE_LFO, Wires::Same(13, 64, 4), false, Event::Nothing;
     "mod-lanes": &[0], Slots::Empty, Wires::Empty, true, Event::Nothing;
     "mod-full-0": &[0], Slots::Full, Wires::Full, true, Event::Nothing;
-    "mod-full-8": &[8], Slots::Full, Wires::Full, true, Event::Nothing;
-    "mod-change": &[8], Slots::Full, Wires::Full, true, Event::PatchChange;
+    "mod-full-4": &[4], Slots::Full, Wires::Full, true, Event::Nothing;
+    "mod-two-tracks": &[4, 4], Slots::Full, Wires::Full, true, Event::Nothing;
+    "mod-change": &[4], Slots::Full, Wires::Full, true, Event::PatchChange;
+    "mod-patch": &[4], Slots::Full, Wires::Full, true, Event::Load;
     "mod-load": LOAD, Slots::Full, Wires::Full, true, Event::Nothing;
     "mod-load-scene": LOAD, Slots::Full, Wires::Full, true, Event::Scene;
-    "mod-dense": &[8; 4], Slots::Full, Wires::Full, true, Event::Nothing;
-    "mod-dense-scene": &[8; 4], Slots::Full, Wires::Full, true, Event::Scene;
+    "mod-dense": &[4; 4], Slots::Full, Wires::Full, true, Event::Nothing;
+    "mod-dense-scene": &[4; 4], Slots::Full, Wires::Full, true, Event::Scene;
 }
 
 /// Hands on the modulation of one track for each entry of `voices`. A block writes
@@ -101,13 +107,18 @@ fn run(
         }
     }
     let mut clip = 0;
+    let loaded = load.tracks[0].modulation.patch().clone();
     drive(&mut |left, right, observe| {
         clip += 1;
         let tracks = load.tracks.iter_mut().take(voices.len());
-        for track in tracks {
+        for (track, voices) in tracks.zip(voices) {
             match event {
                 Event::Nothing => {}
                 Event::PatchChange => patch::change_patch(&mut track.modulation),
+                Event::Load => {
+                    track.modulation.load(black_box(&loaded));
+                    patch::start_notes(&mut track.modulation, *voices, track.position);
+                }
                 Event::Scene => patch::start_clip(&mut track.modulation, clip, track.position),
             }
             for _ in 0..TICKS {

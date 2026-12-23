@@ -1,7 +1,7 @@
 use vave_mod::{
     Amount, ClipTime, Connection, Curve, Descriptor, Interpolation, Keyframe, Lane, ModulatorKind,
     Norm, NoteValues, ParameterIndex, Patch, PatchChange, Place, SLOTS, Scope, Segment, SlotIndex,
-    SongPosition, Source, StepIndex, Sum, TICK_SECONDS, Unit, VOICES,
+    SongPosition, Source, StepIndex, Sum, TICK_SECONDS, Unit, VOICES, VoiceIndex,
 };
 
 use crate::{
@@ -149,13 +149,13 @@ fn a_parameter_that_only_a_note_moves_follows_its_base_its_lane_and_the_next_not
     let check = |track: &mut Track, expected: [f32; 2]| {
         for _ in 0..2 {
             track.tick();
-            for (voice, expected) in [4, 1].into_iter().zip(expected) {
+            for (voice, expected) in [3, 1].into_iter().zip(expected) {
                 let value = track.modulation.voice_value(pan, voice_index(voice));
                 assert_close(value, expected, 1e-6);
             }
         }
     };
-    start(&mut track, 4, 4096);
+    start(&mut track, 3, 4096);
     start(&mut track, 1, -4096);
     check(&mut track, [0.75, 0.25]);
     track.apply(PatchChange::Base(pan, norm(8192)));
@@ -178,12 +178,12 @@ fn a_voice_keeps_its_values_when_others_start_and_end() {
     let mut track = Track::new();
     let pan = track.instrument(PAN);
     let random = track.probe(Source::NoteRandom, FIRST_VOICE_PARAMETER);
-    track.note_on(7, 7);
+    track.note_on(2, 7);
     track.tick();
-    let kept = track.modulation.voice_value(random, voice_index(7));
+    let kept = track.modulation.voice_value(random, voice_index(2));
     let note = NoteValues::new(2, 60.0, Norm::ONE).with_pan(amount(4096));
     let check = |track: &Track| {
-        let value = |parameter| track.modulation.voice_value(parameter, voice_index(7));
+        let value = |parameter| track.modulation.voice_value(parameter, voice_index(2));
         assert_close(value(random), kept, 0.0);
         assert_close(value(pan), 0.5, 1e-6);
     };
@@ -306,7 +306,7 @@ fn every_entry_can_be_in_use_at_once() {
     let note = NoteValues::new(0, 60.0, Norm::ONE)
         .with_pan(quarter)
         .with_engine_value(quarter);
-    for voice in 0..8 {
+    for voice in 0..4 {
         track.modulation.note_on(voice_index(voice), &note);
     }
     track.tick();
@@ -316,7 +316,7 @@ fn every_entry_can_be_in_use_at_once() {
     }
     let moved = (0..16).map(|number| FIRST_VOICE_PARAMETER + number);
     for number in moved.chain([PAN, ENGINE]) {
-        for voice in 0..8 {
+        for voice in 0..4 {
             let parameter = track.instrument(number);
             let value = track.modulation.voice_value(parameter, voice_index(voice));
             assert_close(value, 0.75, 1e-6);
@@ -355,7 +355,7 @@ fn a_voice_plays_on_when_an_earlier_one_ends() {
         }
         track.run(0.1);
         let note = NoteValues::new(9, 72.0, Norm::HALF).with_pan(amount(4096));
-        track.modulation.note_on(voice_index(5), &note);
+        track.modulation.note_on(voice_index(3), &note);
         track.run(0.05);
         let mut values = Vec::new();
         for tick in 0..300 {
@@ -367,7 +367,7 @@ fn a_voice_plays_on_when_an_earlier_one_ends() {
                 values.push(
                     track
                         .modulation
-                        .voice_value(parameter, voice_index(5))
+                        .voice_value(parameter, voice_index(3))
                         .to_bits(),
                 );
             }
@@ -422,9 +422,9 @@ fn a_voice_that_starts_later_reads_a_macro_that_has_not_moved() {
     track.note_on(1, 1);
     track.tick();
     track.tick();
-    track.note_on(6, 2);
+    track.note_on(3, 2);
     track.tick();
-    assert_close(track.voice_probe(target, 6), 1.0, 1e-6);
+    assert_close(track.voice_probe(target, 3), 1.0, 1e-6);
 }
 
 #[test]
@@ -448,6 +448,11 @@ fn a_note_that_ends_before_the_next_tick_leaves_the_targets_of_the_track_alone()
 /// Fills a track with random modulators, values, connections, and lanes.
 fn random_track(random: &mut Random) -> Track {
     let mut track = Track::new();
+    fill(&mut track, random);
+    track
+}
+
+fn fill(track: &mut Track, random: &mut Random) {
     track.apply(PatchChange::Seed {
         project: random.word(),
         track: random.byte_below(4),
@@ -518,7 +523,6 @@ fn random_track(random: &mut Random) -> Track {
             .modulation
             .set_segment(lane_index(lane), Some(segment));
     }
-    track
 }
 
 fn place_parameters(patch: &Patch, place: Place) -> Vec<u8> {
@@ -531,7 +535,7 @@ fn place_parameters(patch: &Patch, place: Place) -> Vec<u8> {
         .collect()
 }
 
-/// Plays random notes, in which note `n` takes the voice `voices[n % 8]`, and
+/// Plays random notes, in which note `n` takes the voice `voices[n % 4]`, and
 /// returns the bits of every value by note.
 fn play(track: &mut Track, random: &mut Random, voices: [u8; VOICES]) -> Vec<u32> {
     let mut bits = Vec::new();
@@ -585,9 +589,98 @@ fn random_patches_give_the_same_bits_for_any_voice_allocation() {
             let mut track = random_track(&mut random);
             play(&mut track, &mut random, voices)
         };
-        let first = run([0, 1, 2, 3, 4, 5, 6, 7]);
-        assert!(first == run([0, 1, 2, 3, 4, 5, 6, 7]), "seed {seed}");
-        assert!(first == run([5, 2, 7, 0, 3, 6, 1, 4]), "seed {seed}");
+        let first = run([0, 1, 2, 3]);
+        assert!(first == run([0, 1, 2, 3]), "seed {seed}");
+        assert!(first == run([2, 0, 3, 1]), "seed {seed}");
+    }
+}
+
+#[test]
+fn a_loaded_patch_plays_like_the_same_patch_on_a_new_track() {
+    for (seed, was_loaded) in (0..12).flat_map(|seed| [(seed, false), (seed, true)]) {
+        let random = || Random::new(0x510e_527f ^ (seed << 8));
+        let mut old = if was_loaded {
+            random()
+        } else {
+            Random::new(0x3c6e_f372 ^ (seed << 8))
+        };
+        let mut used = random_track(&mut old);
+        play(&mut used, &mut old, [0, 1, 2, 3]);
+        let origin = SongPosition::new(1, 1 << 30);
+        used.modulation.start_clip(origin);
+
+        let mut new = Track::new();
+        new.position = used.position;
+        new.modulation.set_position(new.position);
+        new.modulation.start_clip(origin);
+        fill(&mut new, &mut random());
+        for lane in 0..8 {
+            new.modulation.set_segment(lane_index(lane), None);
+        }
+
+        let patch = new.modulation.patch().clone();
+        used.modulation.load(&patch);
+        assert_eq!(used.modulation.patch(), &patch);
+        for (descriptor, parameter) in patch.parameters(Place::Instrument) {
+            let base = descriptor.curve().apply(Sum::from(patch.base(parameter)));
+            assert_close(used.modulation.track_value(parameter), base, 0.0);
+            assert_close(
+                used.modulation.voice_value(parameter, voice_index(1)),
+                base,
+                0.0,
+            );
+            assert_close(used.modulation.modulation(parameter), 0.0, 0.0);
+        }
+        for tick in 0..40 {
+            used.tick();
+            new.tick();
+            assert!(all_values(&used) == all_values(&new), "seed {seed}, {tick}");
+        }
+        let [used, new] =
+            [used, new].map(|mut track| play(&mut track, &mut random(), [2, 0, 3, 1]));
+        assert!(used == new, "seed {seed}");
+    }
+}
+
+/// Returns the bits of every value of every parameter, also of silent voices.
+fn all_values(track: &Track) -> Vec<u32> {
+    let modulation = &track.modulation;
+    ParameterIndex::all()
+        .flat_map(|parameter| {
+            let shared = [
+                modulation.track_value(parameter),
+                modulation.modulation(parameter),
+            ];
+            let voices =
+                VoiceIndex::all().map(move |voice| modulation.voice_value(parameter, voice));
+            shared.into_iter().chain(voices)
+        })
+        .map(f32::to_bits)
+        .collect()
+}
+
+#[test]
+fn a_voice_that_starts_again_has_forgotten_its_last_note() {
+    for kind in KINDS {
+        for voice in 0..4 {
+            let mut track = Track::new();
+            track.set_slot(0, kind, Scope::Voice);
+            let sound = track.probe(slot(0), FIRST_VOICE_PARAMETER);
+            let start = |track: &mut Track| {
+                track.note_on(voice, 0);
+                [(); 20].map(|()| {
+                    track.tick();
+                    track.voice_probe(sound, voice).to_bits()
+                })
+            };
+            let first = start(&mut track);
+            (0..4)
+                .filter(|other| *other != voice)
+                .for_each(|other| track.note_on(other, 1));
+            track.run(0.3);
+            track.modulation.end_voice(voice_index(voice));
+            assert_eq!(start(&mut track), first, "{kind:?}, voice {voice}");
+        }
     }
 }
 

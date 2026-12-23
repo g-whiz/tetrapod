@@ -67,7 +67,7 @@ const INTERVAL: Curve = Curve::Linear {
 };
 
 const _: () = assert!(
-    VOICE_COUNTS.len() <= SYNTHESIZER_VOICES,
+    VOICE_COUNTS.len() == SYNTHESIZER_VOICES,
     "a synthesizer has a voice for each choice"
 );
 
