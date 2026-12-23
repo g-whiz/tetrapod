@@ -1,5 +1,5 @@
-/* Each function but the last runs one instruction COPIES times in a row, or a
-   loop for as many passes. They use only registers that a callee may change. */
+/* Most functions run one instruction COPIES times in a row, or a loop
+   for as many passes. They use only registers that a callee may change. */
     .equ COPIES, 256
 
     .macro function name
@@ -57,7 +57,7 @@ calibrate_\name:
     .endr
     rts
 
-    function load
+    function load_word
     r3 = calibration_word
     .rept COPIES
     r2 = [r3+0]
@@ -69,6 +69,15 @@ calibrate_\name:
     .rept COPIES
     r2 = [r3+0]
     r1 = r2 + 1
+    .endr
+    rts
+
+    function load_and_other
+    r3 = calibration_word
+    r0 = 0
+    .rept COPIES
+    r2 = [r3+0]
+    r1 = r0 + 1
     .endr
     rts
 
@@ -121,6 +130,27 @@ calibrate_\name:
     rets = r1
     rts
 
+    /* Each pass loads the direction of its first branch, which jumps over one
+       instruction or not. Only the list of directions differs between the cases. */
+    .macro branch_pattern name
+    function \name
+    r3 = directions_\name
+    r2 = COPIES
+    .p2align 2
+1:
+    r1 = b[r3++=1] (u)
+    if (r1 != 0) goto 2f
+    nop
+2:
+    if (--r2 != 0) goto 1b
+    rts
+    .endm
+
+    branch_pattern branch_always
+    branch_pattern branch_never
+    branch_pattern branch_alternating
+    branch_pattern branch_random
+
     /* 2 + PASSES * (4 * COPIES) + (PASSES - 1) * 6 + 1 cycles, if an addition takes
        1 cycle, a loop 6 for each pass, and a branch that is not taken 1. */
     .equ PASSES, 233
@@ -135,6 +165,34 @@ calibrate_\name:
     .endr
     if (--r2 != 0) goto 1b
     rts
+
+    .section .rodata.directions,"a",@progbits
+directions_branch_always:
+    .fill COPIES, 1, 1
+directions_branch_never:
+    .fill COPIES, 1, 0
+directions_branch_alternating:
+    .rept COPIES / 2
+    .byte 0, 1
+    .endr
+/* The alternating directions, shuffled with a xorshift generator. */
+directions_branch_random:
+    .byte 0, 1, 0, 0, 0, 1, 1, 1, 1, 0, 0, 1, 0, 0, 0, 1
+    .byte 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 0
+    .byte 1, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 1
+    .byte 0, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1
+    .byte 0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 0, 1, 0, 0, 1
+    .byte 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0
+    .byte 1, 1, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0
+    .byte 1, 1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 1, 1, 0, 1, 0
+    .byte 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 1
+    .byte 1, 1, 0, 0, 1, 0, 1, 0, 1, 1, 1, 0, 0, 0, 1, 0
+    .byte 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 0, 1
+    .byte 1, 1, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 1, 1, 1, 0
+    .byte 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 1
+    .byte 1, 1, 1, 1, 0, 1, 1, 1, 1, 0, 1, 0, 0, 1, 1, 0
+    .byte 0, 0, 1, 1, 1, 1, 0, 1, 0, 1, 1, 0, 0, 0, 0, 1
+    .byte 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0
 
     .section .data.calibration,"aw",@progbits
     .p2align 2

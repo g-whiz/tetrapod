@@ -39,12 +39,14 @@ mod chain;
 mod kit;
 mod master;
 mod modulation;
+mod partial;
 mod patch;
 mod single;
 mod track;
 mod voices;
 
 pub use master::{Lines, Master};
+pub use partial::PartialLoad;
 pub use track::Track;
 
 use busy::FASTEST;
@@ -101,6 +103,11 @@ pub enum Stage {
     MasterCompressor,
     /// The second compressor of the master chain, in place of a limiter.
     Limiter,
+}
+
+impl Stage {
+    /// The number of stages, whose numbers go from 0 to below it.
+    pub const COUNT: usize = Self::Limiter as usize + 1;
 }
 
 /// A block of a load, which reports each stage after its end.
@@ -242,12 +249,7 @@ impl FullLoad {
     /// What the load held before has no effect. The function is not for the audio
     /// path.
     pub fn start(&mut self) {
-        self.start_with([
-            Instrument::Breaks(FASTEST),
-            Instrument::Synthesizer,
-            Instrument::Drums(HITS),
-            Instrument::Drums(HITS),
-        ]);
+        self.start_with(slowest(HITS));
     }
 
     fn start_with(&mut self, instruments: [Instrument; TRACKS]) {
@@ -264,6 +266,15 @@ impl FullLoad {
         let (cpu0, cpu1) = self.tracks.split_at_mut(CPU0_TRACKS);
         (cpu0, cpu1, &mut self.master)
     }
+}
+
+const fn slowest(replacing: usize) -> [Instrument; TRACKS] {
+    [
+        Instrument::Breaks(FASTEST),
+        Instrument::Synthesizer,
+        Instrument::Drums(replacing),
+        Instrument::Drums(replacing),
+    ]
 }
 
 impl Default for FullLoad {

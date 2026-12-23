@@ -58,7 +58,7 @@ fn every_kernel_that_processes_blocks_has_a_case() {
     let mut memory = Memory::new();
     for kernel in Kernel::ALL {
         let mut processes_blocks = false;
-        kernel.drive(&mut memory, &mut |_| processes_blocks = true);
+        kernel.drive(&mut memory.engine(), &mut |_| processes_blocks = true);
         assert_eq!(
             !modes_of(kernel.name()).is_empty(),
             processes_blocks,

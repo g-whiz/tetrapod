@@ -415,7 +415,7 @@ timing() {
     "${scripts}/ram-timing-build" "${level}" || refuse "the build of the timing program failed"
     work="$(mktemp -d)"
     trap 'rm -rf -- "${work:?}"' EXIT
-    cp -- "${root}/target/device/${name}".{elf,bin} "${work}/"
+    cp -- "${root}/target/device/${name}".{elf,bin,map} "${work}/"
     run_check "${scripts}/check-ram-timing" "${work}/${name}" || refuse "the check of the timing program failed"
     emulate ram-timing "${work}/${name}.bin"
     read -r -a arguments <<<"$("${scripts}/emulator-runner" run -- ram-timing-arguments)"

@@ -52,7 +52,7 @@ pub use load::{BlockCost, CostError, measure_load};
 pub use machine::{RecordError, Recording, StopAt, describe_log, holds_log_register, record};
 pub use package::{Package, PackageError};
 pub use ram_reader::{RamReaderError, check_ram_reader};
-pub use ram_timing::{RamTimingCheck, RamTimingError, check_ram_timing};
+pub use ram_timing::{CommandCycles, RamTimingCheck, RamTimingError, check_ram_timing};
 pub use ram_timing_report::{TimingReport, report_ram_timing};
 pub use recovery::{RecoveryError, check_recovery};
 pub use results::{ResultsError, check_results};

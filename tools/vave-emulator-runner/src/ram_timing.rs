@@ -5,8 +5,8 @@ use std::collections::HashSet;
 
 use fm1_core::{Bus, Cpu};
 use vave_ram_timing::{
-    CASES, CYCLE_LIMIT, FIRST_COMMAND, IMAGE_START, KNOWN_CYCLES, READ_RAM, RESULT_WORDS,
-    RESULTS_START, Results, TIMER_MHZ,
+    CASES, CYCLE_LIMIT, Case, FIRST_COMMAND, IMAGE_START, KNOWN_CYCLES, READ_RAM, RESULT_WORDS,
+    RESULTS_START, Results, TIMER_MHZ, Work,
 };
 
 use crate::cost::{Cost, Meter};
@@ -60,11 +60,29 @@ impl fmt::Display for RamTimingError {
 
 impl Error for RamTimingError {}
 
+/// The cycles of a command by two of the estimates.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CommandCycles {
+    /// The highest estimate.
+    pub high: u64,
+    /// The calibrated estimate.
+    pub calibrated: u64,
+}
+
+impl CommandCycles {
+    const fn or_longer(self, other: Self) -> Self {
+        if other.high > self.high { other } else { self }
+    }
+}
+
 /// What the emulator found out about the timing program.
 #[derive(Clone, Debug)]
 pub struct RamTimingCheck {
     estimates: [Results; 3],
-    longest: u64,
+    longest: CommandCycles,
+    longest_of_load: CommandCycles,
+    total: u64,
     stack: u32,
     executed: Vec<u32>,
 }
@@ -77,10 +95,27 @@ impl RamTimingCheck {
         &self.estimates
     }
 
-    /// Returns the highest estimate of the cycles of the longest command.
+    /// Returns the cycles of the longest command.
     #[must_use]
-    pub const fn longest_command(&self) -> u64 {
+    pub const fn longest_command(&self) -> CommandCycles {
         self.longest
+    }
+
+    /// Returns the cycles of the longest command of a load.
+    #[must_use]
+    pub const fn longest_command_of_load(&self) -> CommandCycles {
+        self.longest_of_load
+    }
+
+    /// Returns the highest estimate of the seconds that all commands of a run on the
+    /// unit take together, without the time of USB and of the upload.
+    #[must_use]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a run has far fewer than 2^52 cycles"
+    )]
+    pub fn seconds(&self) -> f64 {
+        self.total as f64 / (ROM_MHZ as f64 * 1e6)
     }
 
     /// Returns the number of bytes that the program used of its stack.
@@ -203,6 +238,13 @@ impl Memory {
         let new = self.meter.take();
         self.total.add(&new);
         estimate.of(&self.total)
+    }
+
+    fn cycles(&mut self) -> CommandCycles {
+        CommandCycles {
+            high: self.now(Estimate::Highest),
+            calibrated: self.now(Estimate::Calibrated),
+        }
     }
 
     fn cycle_count(&mut self) -> u32 {
@@ -337,7 +379,9 @@ struct Rom {
     memory: Memory,
     handler: u32,
     sent: Vec<u8>,
-    longest: u64,
+    last: CommandCycles,
+    longest: CommandCycles,
+    longest_of_load: CommandCycles,
     lowest_stack: u32,
 }
 
@@ -387,7 +431,9 @@ impl Rom {
             },
             handler: 0,
             sent: Vec::new(),
-            longest: 0,
+            last: CommandCycles::default(),
+            longest: CommandCycles::default(),
+            longest_of_load: CommandCycles::default(),
             lowest_stack: stack + STACK_BYTES,
         })
     }
@@ -405,7 +451,7 @@ impl Rom {
         self.cpu.rets = RETURN;
         self.cpu.pc = function;
         let before = self.memory.registers;
-        let start = self.memory.now(Estimate::Highest);
+        let start = self.memory.cycles();
 
         for _ in 0..STEP_LIMIT {
             let pc = self.cpu.pc;
@@ -416,8 +462,13 @@ impl Rom {
                 if self.memory.registers != before {
                     return Err("it did not put a register of the chip back".to_owned());
                 }
-                let cycles = self.memory.now(Estimate::Highest) - start;
-                self.longest = self.longest.max(cycles);
+                let end = self.memory.cycles();
+                let cycles = end.high - start.high;
+                self.last = CommandCycles {
+                    high: cycles,
+                    calibrated: end.calibrated - start.calibrated,
+                };
+                self.longest = self.longest.or_longer(self.last);
                 if cycles > CYCLE_LIMIT {
                     return Err(format!("it took {cycles} cycles, more than {CYCLE_LIMIT}"));
                 }
@@ -516,7 +567,20 @@ impl Rom {
         Ok(())
     }
 
-    fn run_case(&mut self, opcode: u16) -> Result<(), String> {
+    fn run_case(&mut self, case: &Case, opcode: u16) -> Result<(), String> {
+        for command in 1..=case.commands() {
+            self.run_command(opcode, command == case.commands())
+                .map_err(|reason| format!("command {command}: {reason}"))?;
+            if case.commands() > 1 {
+                self.longest_of_load = self.longest_of_load.or_longer(self.last);
+            }
+        }
+        Ok(())
+    }
+
+    /// Sends one command of a case. Only the first command of a load may give no
+    /// sample yet.
+    fn run_command(&mut self, opcode: u16, is_last: bool) -> Result<(), String> {
         let result = self.command(opcode, u32::MAX, u16::MAX)?;
         if result != 1 || self.sent.len() != ANSWER_BYTES {
             return Err(format!(
@@ -524,8 +588,24 @@ impl Rom {
                 self.sent.len()
             ));
         }
-        if self.sent[..2] != opcode.to_be_bytes() || self.sent[4..8] == [0; 4] {
+        if self.sent[..2] != opcode.to_be_bytes() || (is_last && self.sent[4..8] == [0; 4]) {
             return Err("its answer names another command or no sample".to_owned());
+        }
+        Ok(())
+    }
+
+    /// Runs each load again after another case has interrupted it, and then sends one
+    /// command too many, as the computer does if an answer was lost. Neither may
+    /// change the output.
+    fn interrupt_loads(&mut self) -> Result<(), String> {
+        for (case, opcode) in CASES.iter().zip(FIRST_COMMAND..) {
+            if case.commands() > 1 {
+                self.run_command(opcode, false)?;
+                self.run_command(opcode, false)?;
+                self.run_command(FIRST_COMMAND, true)?;
+                self.run_case(case, opcode)?;
+                self.run_command(opcode, true)?;
+            }
         }
         Ok(())
     }
@@ -580,6 +660,59 @@ fn check_known_cycles(calibrated: &Results) -> Result<(), RamTimingError> {
     Ok(())
 }
 
+/// What one run of all commands showed.
+struct Run {
+    results: Results,
+    longest: CommandCycles,
+    longest_of_load: CommandCycles,
+    total: u64,
+    stack: u32,
+    executed: Vec<u32>,
+}
+
+fn run(image: &[u8], clocks: Clocks) -> Result<Run, RamTimingError> {
+    let named = |case: &str| {
+        let case = format!("{case} with {clocks:?} clocks");
+        move |reason| RamTimingError { case, reason }
+    };
+    let mut rom = Rom::new(image, clocks).map_err(named("the image"))?;
+    let top = rom.lowest_stack;
+    rom.install().map_err(named("the start"))?;
+    if clocks == Clocks::Estimate(Estimate::Lowest) {
+        rom.check_refusals().map_err(named("a refusal"))?;
+    }
+    let commands = || CASES.iter().zip(FIRST_COMMAND..);
+    let start = rom.memory.now(Estimate::Highest);
+    for (case, opcode) in commands() {
+        rom.run_case(case, opcode).map_err(named(case.name))?;
+    }
+    let total = rom.memory.now(Estimate::Highest) - start;
+    let results = rom.read_results().map_err(named("the results"))?;
+    let others = commands().filter(|(case, _)| case.work != Work::Calibration);
+    for (case, opcode) in others.clone().filter(|(case, _)| case.commands() == 1) {
+        rom.run_case(case, opcode).map_err(named(case.name))?;
+    }
+    rom.interrupt_loads()
+        .map_err(named("an interrupted load"))?;
+    let again = rom.read_results().map_err(named("the results"))?;
+    let digests = |results: &Results| results.measurements().map(|case| case.digest);
+    if digests(&again) != digests(&results) {
+        return Err(named("a second run")("it gave another output".to_owned()));
+    }
+    let used = top - rom.lowest_stack;
+    if used > STACK_BYTES - STACK_RESERVE {
+        return Err(named("the stack")(format!("it used {used} bytes")));
+    }
+    Ok(Run {
+        results,
+        longest: rom.longest,
+        longest_of_load: rom.longest_of_load,
+        total,
+        stack: used,
+        executed: rom.memory.meter.executed().collect(),
+    })
+}
+
 /// Calls the timing program `image` as the mask ROM does in download mode, sends it
 /// every command, and returns what it reports.
 ///
@@ -596,49 +729,39 @@ fn check_known_cycles(calibrated: &Results) -> Result<(), RamTimingError> {
 ///
 /// Returns a [`RamTimingError`] that names the first case that went wrong.
 pub fn check_ram_timing(image: &[u8]) -> Result<RamTimingCheck, RamTimingError> {
-    let mut longest = 0;
+    let clocks = [
+        Clocks::Estimate(Estimate::Lowest),
+        Clocks::Estimate(Estimate::Highest),
+        Clocks::Estimate(Estimate::Calibrated),
+        Clocks::Stopped,
+        Clocks::Taken,
+    ];
+    let runs = std::thread::scope(|scope| {
+        clocks
+            .map(|clocks| scope.spawn(move || run(image, clocks)))
+            .map(|thread| {
+                thread
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+    });
+    let mut longest = CommandCycles::default();
+    let mut longest_of_load = CommandCycles::default();
+    let mut total = 0;
     let mut stack = 0;
     let mut executed = HashSet::new();
-    let mut run = |clocks: Clocks| {
-        let named = |case: &str| {
-            let case = format!("{case} with {clocks:?} clocks");
-            move |reason| RamTimingError { case, reason }
-        };
-        let mut rom = Rom::new(image, clocks).map_err(named("the image"))?;
-        let top = rom.lowest_stack;
-        rom.install().map_err(named("the start"))?;
-        if clocks == Clocks::Estimate(Estimate::Lowest) {
-            rom.check_refusals().map_err(named("a refusal"))?;
-        }
-        for (case, opcode) in CASES.iter().zip(FIRST_COMMAND..) {
-            rom.run_case(opcode).map_err(named(case.name))?;
-        }
-        let results = rom.read_results().map_err(named("the results"))?;
-        for (case, opcode) in CASES.iter().zip(FIRST_COMMAND..).skip(CASES.len() - 5) {
-            rom.run_case(opcode).map_err(named(case.name))?;
-        }
-        let again = rom.read_results().map_err(named("the results"))?;
-        let digests = |results: &Results| results.measurements().map(|case| case.digest);
-        if digests(&again) != digests(&results) {
-            return Err(named("a second run")("it gave another output".to_owned()));
-        }
-        let used = top - rom.lowest_stack;
-        if used > STACK_BYTES - STACK_RESERVE {
-            return Err(named("the stack")(format!("it used {used} bytes")));
-        }
-        longest = longest.max(rom.longest);
-        stack = stack.max(used);
-        executed.extend(rom.memory.meter.executed());
-        Ok(results)
-    };
-    let estimates = [
-        run(Clocks::Estimate(Estimate::Lowest))?,
-        run(Clocks::Estimate(Estimate::Highest))?,
-        run(Clocks::Estimate(Estimate::Calibrated))?,
-    ];
+    for run in &runs {
+        let run = run.as_ref().map_err(Clone::clone)?;
+        longest = longest.or_longer(run.longest);
+        longest_of_load = longest_of_load.or_longer(run.longest_of_load);
+        total = total.max(run.total);
+        stack = stack.max(run.stack);
+        executed.extend(&run.executed);
+    }
+    let [low, high, calibrated, stopped, taken] = runs;
+    let estimates = [low?.results, high?.results, calibrated?.results];
+    let (stopped, taken) = (stopped?.results, taken?.results);
     check_known_cycles(&estimates[2])?;
-    let stopped = run(Clocks::Stopped)?;
-    let taken = run(Clocks::Taken)?;
     for (case, (estimate, others)) in CASES.iter().zip(
         estimates[0]
             .measurements()
@@ -664,6 +787,8 @@ pub fn check_ram_timing(image: &[u8]) -> Result<RamTimingCheck, RamTimingError> 
     Ok(RamTimingCheck {
         estimates,
         longest,
+        longest_of_load,
+        total,
         stack,
         executed,
     })

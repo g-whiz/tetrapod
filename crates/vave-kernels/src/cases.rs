@@ -112,7 +112,7 @@ impl Case {
     /// not for the audio path.
     pub fn run(self, memory: &mut Memory, time: &mut dyn FnMut(&mut dyn FnMut())) -> u32 {
         let mut digest = Digest::new();
-        self.kernel.drive(memory, &mut |process| {
+        self.kernel.drive(&mut memory.engine(), &mut |process| {
             let mut signal = Signal::new(self.mode.input());
             let (mut left, mut right) = ([0.0; BLOCK_FRAMES], [0.0; BLOCK_FRAMES]);
             for block in 0..LEAD_BLOCKS + TIMED_BLOCKS {

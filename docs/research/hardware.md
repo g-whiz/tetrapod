@@ -104,16 +104,19 @@ The emulator of matryoshka has a timing model with similar costs: 7.5 cycles for
 
 These waits and the price of a taken branch show that the processor is pipelined (inferred). No document of the chip maker about its pipeline was found, and the datasheet [DS11] does not mention one.
 
-Two points are open:
+The cost of a branch does not depend on the directions that it took before, so no branch prediction shows. This holds for a short loop in RAM at 48 MHz. This project measured the same loop with branches that are always taken, never taken, alternating, and random (Section 2.2.2). Alternating and random directions cost the same, exactly the mean of always and never. [EMU-COST] measured 7.1 cycles for a taken backward branch and 9.8 for a forward one, and explains the difference with a prediction of loops. This project measured 6 and 9. The cost can depend on the direction of the jump without any prediction, and the cause of the difference is not known. The instruction set has `btbclr`, whose name suggests a branch buffer and whose effect is open [ISA-GAPS].
 
-- Irregular branches: a regular loop pays 6.3 to 7.3 cycles for each pass, so its branch does not become nearly free. No source measured a branch whose direction changes. [EMU-COST] measured 7.1 cycles for a taken backward branch and 9.8 for a forward one, and its comment explains the difference with a prediction of loops. That prediction is inferred and not measured. If it exists, it saves little. This project measured 6 cycles backward and 9 forward (Section 2.2), which has the same order and does not show the cause. [ISA-PROBE] got 7.5 cycles for a branch to the next instruction, the same as for a `goto`, and [ISA-LLVM] gives 7.5 to 10 without a reason. The probe of [ISA-PROBE] is a straight line of copies in which no branch runs often enough to be learned, so it cannot show a predictor. The instruction set has `btbclr`, whose name suggests a branch buffer and whose effect is open [ISA-GAPS].
-- Two instructions in one cycle: two independent additions took 2 cycles [ISA-PROBE]. The compiler of [ISA-LLVM] can mark an instruction to run in parallel with a 16-bit load or store, and its authors measured a gain of about 4%.
+One point is open. Two independent additions took 2 cycles [ISA-PROBE]. The compiler of [ISA-LLVM] can mark an instruction to run in parallel with a 16-bit load or store, and its authors measured a gain of about 4%.
 
 The hardware loop `rep` has no branch. One `rep` runs its body at most 32 times, and no interrupt is taken inside it [ISA-PROBE].
 
 The chip maker gives about 2.41 CoreMark/MHz and describes its runs as dual-core, at 320 MHz [JL-BENCH] (web, Medium).
 
 ### 2.2. Measurements on This Unit
+
+Two versions of the timing program (`docs/design/ram-timing.md`) ran on 2026-12-23. The first one timed single instructions and older kernels, and the second one also the loads. Compare no kernel of one with the other: the kernels changed in between, and level 3 changed its meaning. In the first version it raised the whole program, and in the second only `vave-dsp` and `vave-mod`.
+
+#### 2.2.1. First Version
 
 This project measured the figures of this section on 2026-12-23, on the unit of Section 4.6 of `docs/research/device-safety.md`. The program was `vave-ram-timing` at commit `ab7fa1e`, once built with `opt-level = "s"` and once with `opt-level = 3`. The SHA-256 of the two files start with `5220218c` and `e2ccf667`.
 
@@ -162,7 +165,7 @@ Interrupts were not masked, but the samples show no sign of a periodic one:
 | Drum hit | 409 | 394 | 471 | 459 |
 | `mod-full-8` | 1,020 | 907 | 563 | 478 |
 
-An interrupt that adds the same time to every sample would not show in this comparison. The case `known-cycles` measures that directly and has not run on the unit.
+An interrupt that adds the same time to every sample would not show in this comparison. The second version measured that directly.
 
 These limits apply:
 
@@ -170,6 +173,52 @@ These limits apply:
 - The figures hold no cache miss, no work of CPU1, and no DMA for audio.
 - One unit was measured, and each build ran once.
 - Every load and store used one address, and every branch had a constant direction.
+
+#### 2.2.2. Second Version
+
+The program was built from commit `a9cd1b7`, and each of its two builds ran once, on the same unit and by the same method. The SHA-256 of the two files start with `d4c0a3df` for `"s"` and `188f0d2a` for 3. Each load has 8 samples, one for each block. All outputs were equal to those of the emulator, bit for bit.
+
+The instructions of the first version gave the same figures again. These are new, and both builds gave the same figures:
+
+| Case | Cycles |
+| --- | --- |
+| Load, and an addition that does not use the value | 2.52 |
+| Loop with a branch that is always taken, for each pass | 16.02 |
+| The same loop with a branch that is never taken | 11.01 |
+| The same loop with alternating directions | 13.52 |
+| The same loop with random directions | 13.52 |
+
+- An addition that uses the loaded value costs half a cycle more than one that does not. Two loads in a row cost 2.02 each. The cause is not known.
+- A sample of 239,987 cycles, which is 5 ms, took 3 cycles more than expected at both levels. No interrupt shows in it.
+
+The single kernels cost this much:
+
+| Kernel | Unit | `"s"` | 3 |
+| --- | --- | --- | --- |
+| Oscillator | Cycles per frame | 21.1 | 13.1 |
+| Filter | Cycles per frame | 53.7 | 50.5 |
+| EQ | Cycles per frame | 183.1 | 157.9 |
+| Drum hit | Cycles per frame | 176.2 | 183.7 |
+| Modulation of 8 voices, the kernel `mod-full-8` | Cycles per control tick | 18,365 | 16,185 |
+
+A block of each load cost this many cycles on CPU0. Section 5.1 of `docs/design/benchmark.md` describes the loads. These figures include the 51 cycles of an empty sample, which the figures of the instructions and single kernels leave out:
+
+| Load | Slowest at `"s"` | Mean at `"s"` | Slowest at 3 | Mean at 3 |
+| --- | --- | --- | --- | --- |
+| Full load, `load` | 1,310,682 | 1,166,450 | 1,176,281 | 1,036,094 |
+| Full load without the fade of replaced hits | 1,098,481 | 1,066,978 | 970,340 | 939,685 |
+| Busy load, `load-busy` | 1,018,594 | 1,004,408 | 886,694 | 874,406 |
+| One break track | 186,421 | 167,342 | 173,031 | 153,090 |
+| One drum track | 344,849 | 284,225 | 324,119 | 265,584 |
+| One synthesizer track | 200,855 | 197,032 | 179,676 | 176,439 |
+
+- The fade of the replaced hits adds 212,201 cycles to the slowest block at `"s"` and 205,941 at 3. In the mean of 8 blocks it adds 99,472 and 96,408, by the sums of the stages.
+- Level 3 takes 10% off the slowest block of the full load and 13% off that of the busy load (calculated).
+
+These limits apply, besides those of the first version:
+
+- One core rendered each load alone, from RAM, without a cache and at 48 MHz. The figures are therefore no proof that a load fits at 320 MHz.
+- The kernels are those of commit `a9cd1b7`. Since then, the busy load has got 2 drum hits that replace others, and the code of the fade has changed.
 
 ## 3. FFT and Other DSP Units
 

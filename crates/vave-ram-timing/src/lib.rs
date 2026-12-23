@@ -27,9 +27,13 @@
 
 mod drum;
 mod results;
+mod stages;
 
 pub use drum::DrumHit;
-pub use results::{CASE_WORDS, HEADER_WORDS, Header, Measurement, Results, Spread};
+pub use results::{CASE_WORDS, HEADER_WORDS, Header, LOADS, Measurement, Results, Spread};
+pub use stages::{STAGE_WORDS, StageRecorder, StageTimes};
+
+use vave_kernels::load::PartialLoad;
 
 /// The address at which the program is linked, and at which the ROM calls it. It lies
 /// above the usual place of a program for the RAM, so that an upload does not
@@ -40,7 +44,7 @@ pub const IMAGE_START: u32 = 0x01c3_1000;
 pub const RESULTS_START: u32 = IMAGE_START + 0x100;
 
 /// The number of words in the results.
-pub const RESULT_WORDS: usize = HEADER_WORDS + CASES.len() * CASE_WORDS;
+pub const RESULT_WORDS: usize = HEADER_WORDS + CASES.len() * CASE_WORDS + LOADS * STAGE_WORDS;
 
 /// The command that runs the first case. The other cases follow in their order.
 pub const FIRST_COMMAND: u16 = 0xfc80;
@@ -63,6 +67,14 @@ pub const MOST_SAMPLES: usize = 32;
 /// interval of 1 ms at which a USB host sends its frames.
 pub const KNOWN_CYCLES: u32 = 239_987;
 
+/// The blocks that one command renders of a [`Work::Load`]. A command has to end
+/// within [`CYCLE_LIMIT`].
+pub const BLOCKS_PER_COMMAND: u8 = 4;
+
+/// The commands that render blocks of a [`Work::Load`]. They give 8 blocks, as many as
+/// the kernel of the same name reports, in which all notes start twice.
+const RENDERING_COMMANDS: u32 = 2;
+
 const COPIES: u32 = 256;
 
 /// How the program runs a case.
@@ -81,6 +93,9 @@ pub enum Work {
     /// The kernel of the same name, which reports its blocks itself. A block is 4
     /// control ticks.
     Ticks,
+    /// The load of the same name, over several commands and with a time for each
+    /// stage.
+    Load(PartialLoad),
 }
 
 /// One thing that the program times.
@@ -102,9 +117,35 @@ pub struct Case {
     pub published: Option<[u32; 2]>,
 }
 
+impl Case {
+    /// Returns how often the computer sends the command of the case. The first command
+    /// of a load only sets it up.
+    #[must_use]
+    pub const fn commands(&self) -> u32 {
+        match self.work {
+            Work::Load(_) => 1 + RENDERING_COMMANDS,
+            Work::Calibration | Work::Block | Work::DrumHit | Work::Ticks => 1,
+        }
+    }
+
+    /// Returns how many of the [`CASES`] before the one at `index` are loads, which is
+    /// the place of its stages in the results.
+    #[must_use]
+    pub const fn number_among_loads(index: usize) -> usize {
+        let (mut count, mut place) = (0, 0);
+        while place < index && place < CASES.len() {
+            if matches!(CASES[place].work, Work::Load(_)) {
+                count += 1;
+            }
+            place += 1;
+        }
+        count
+    }
+}
+
 /// Every case in the order of its command. The calibrations come first, and the
 /// first of them holds only what each sample costs without its work.
-pub const CASES: [Case; 21] = [
+pub const CASES: [Case; 32] = [
     Case {
         name: "empty",
         work: Work::Calibration,
@@ -118,14 +159,19 @@ pub const CASES: [Case; 21] = [
     calibration("counted-loop", "pass", Some([63, 100])),
     calibration("branch-not-taken", "instruction", Some([10, 13])),
     calibration("branch-taken", "instruction", Some([75, 100])),
-    calibration("load", "instruction", Some([19, 20])),
+    calibration("load-word", "instruction", Some([19, 20])),
     calibration("load-and-use", "pair", Some([30, 30])),
+    calibration("load-and-other", "pair", None),
     calibration("store", "instruction", Some([15, 21])),
     calibration("float-add", "instruction", Some([20, 21])),
     calibration("float-multiply", "instruction", Some([20, 21])),
     calibration("float-multiply-add", "instruction", Some([40, 40])),
     calibration("float-divide", "instruction", Some([39, 40])),
     calibration("call", "call and return", Some([150, 150])),
+    calibration("branch-always", "pass", None),
+    calibration("branch-never", "pass", None),
+    calibration("branch-alternating", "pass", None),
+    calibration("branch-random", "pass", None),
     Case {
         name: "known-cycles",
         work: Work::Calibration,
@@ -144,7 +190,23 @@ pub const CASES: [Case; 21] = [
         unit: "control tick",
         published: None,
     },
+    load(PartialLoad::Slowest),
+    load(PartialLoad::WithoutFade),
+    load(PartialLoad::Busy),
+    load(PartialLoad::Breaks),
+    load(PartialLoad::Drums),
+    load(PartialLoad::Synthesizer),
 ];
+
+const fn load(load: PartialLoad) -> Case {
+    Case {
+        name: load.name(),
+        work: Work::Load(load),
+        units: 1,
+        unit: "block",
+        published: None,
+    }
+}
 
 const fn calibration(name: &'static str, unit: &'static str, published: Option<[u32; 2]>) -> Case {
     Case {

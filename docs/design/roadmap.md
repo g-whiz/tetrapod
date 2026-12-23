@@ -58,6 +58,15 @@ From M4 on, the unit is connected to the recovery computer, which is the Raspber
 7. Do 64-bit multiplies beside 16-bit and 32-bit loads fail on this unit at 320 MHz, and what does the workaround in Section 9 of `docs/design/device-toolchain.md` cost?
 8. What do a modulator, the common phase of a slot per voice, a connection, and a target or lane cost per control tick (proposal)? Section 6 of `docs/design/modulation.md` gives only counted instructions.
 
+The timing program has answered parts of these questions before M4, on CPU0, in RAM, and at 48 MHz (Section 2.2 of `docs/research/hardware.md`). No question has its full answer:
+
+| Question | Measured | Missing |
+| --- | --- | --- |
+| 1 | The oscillator, the filter, and the EQ alone, and the compressor as a part of the loads | CPU1, 320 MHz, and the cache |
+| 2 | The full load, the busy load, and one track of each instrument with its 3 inserts, all on one core | The split between both cores, 320 MHz, the cache, and samples in flash |
+| 8 | The modulation of a full load, and one track with 8 voices | The cost of each modulator, connection, and target |
+| 3 to 7 | Nothing | Everything |
+
 `docs/design/benchmark.md` proposes how each question is measured, and which result leads to which decision. The first bootstrap session does not wait for the benchmark, which needs a second one (proposal).
 
 If the answers show that the plan does not fit, sound design depth comes first (OD-5). The first step is then a control tick of 64 frames (OD-51), which removes no feature, the second is one drum track instead of two (OD-52), and the third is fewer voices. Section 5.3 of `docs/design/benchmark.md` gives the whole order.
@@ -117,7 +126,7 @@ No design for the tool exists, and its place in the order is open. Changing samp
 
 | Risk | Effect | Response |
 | --- | --- | --- |
-| Three inserts on four tracks exceed the processor | Less depth than planned | Measure in M4, before the engine is built |
+| Three inserts on four tracks exceed the processor | Less depth than planned | Measure in M4, before the engine is built. On one core at 48 MHz, the slowest load takes more cycles than both cores may use at 320 MHz (Section 5.5 of `docs/design/benchmark.md`), so the cuts of Section 4 are likely. |
 | The compiler produces wrong code | Faults that look like bugs in the firmware | Compare host and target results, pin versions, keep crates portable |
 | CPU1 of this unit is unreliable | One core for audio | Test in M4, keep a fallback with fewer voices |
 | The image grows beyond its share of flash | Fewer samples or projects | Report the size in CI from M2 on |

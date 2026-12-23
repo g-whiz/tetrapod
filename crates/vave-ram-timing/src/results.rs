@@ -1,4 +1,4 @@
-use crate::{CASES, MOST_SAMPLES, RESULT_WORDS};
+use crate::{CASES, Case, MOST_SAMPLES, RESULT_WORDS, STAGE_WORDS, StageTimes, Work};
 
 /// The number of words before the first measurement.
 pub const HEADER_WORDS: usize = 8;
@@ -7,7 +7,10 @@ pub const HEADER_WORDS: usize = 8;
 pub const CASE_WORDS: usize = 12;
 
 const MAGIC: u32 = u32::from_le_bytes(*b"VBRT");
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
+
+/// The number of cases that are a load.
+pub const LOADS: usize = Case::number_among_loads(CASES.len());
 
 /// What the program finds before it changes a register.
 #[expect(
@@ -61,7 +64,7 @@ impl Spread {
     /// Sorts the samples and describes them. The result is zero without a sample.
     #[must_use]
     pub fn of(samples: &mut [u32]) -> Self {
-        samples.sort_unstable();
+        sort(samples);
         let (Some(smallest), Some(largest)) = (samples.first(), samples.last()) else {
             return Self::default();
         };
@@ -72,6 +75,20 @@ impl Spread {
             sum: samples
                 .iter()
                 .fold(0, |sum, sample| sum.wrapping_add(*sample)),
+        }
+    }
+}
+
+/// Sorts at most [`MOST_SAMPLES`] samples. The sort of the standard library would add
+/// code for long slices, which never runs.
+fn sort(samples: &mut [u32]) {
+    for end in 2..=samples.len() {
+        for place in (1..end).rev() {
+            if let Some([before, after]) = samples.get_mut(place - 1..=place)
+                && *before > *after
+            {
+                core::mem::swap(before, after);
+            }
         }
     }
 }
@@ -157,6 +174,7 @@ impl Measurement {
 pub struct Results {
     header: Header,
     measurements: [Measurement; CASES.len()],
+    loads: [StageTimes; LOADS],
 }
 
 impl Results {
@@ -184,13 +202,20 @@ impl Results {
             return None;
         }
         let mut measurements = [Measurement::default(); CASES.len()];
+        let (cases, stages) = cases.split_at(CASES.len() * CASE_WORDS);
         let (cases, _) = cases.as_chunks::<CASE_WORDS>();
         for (measurement, words) in measurements.iter_mut().zip(cases) {
             *measurement = Measurement::from_words(words)?;
         }
+        let mut loads = [StageTimes::default(); LOADS];
+        let (stages, _) = stages.as_chunks::<STAGE_WORDS>();
+        for (load, words) in loads.iter_mut().zip(stages) {
+            *load = StageTimes::from_words(words);
+        }
         Some(Self {
             header,
             measurements,
+            loads,
         })
     }
 
@@ -200,10 +225,11 @@ impl Results {
         let mut bytes = [0; 4 * RESULT_WORDS];
         let header = self.header.words();
         let measurements = self.measurements.iter().flat_map(Measurement::words);
+        let stages = self.loads.iter().flat_map(StageTimes::words);
         let (places, _) = bytes.as_chunks_mut::<4>();
         for (place, word) in places
             .iter_mut()
-            .zip(header.into_iter().chain(measurements))
+            .zip(header.into_iter().chain(measurements).chain(stages))
         {
             *place = word.to_le_bytes();
         }
@@ -220,5 +246,15 @@ impl Results {
     #[must_use]
     pub const fn measurements(&self) -> &[Measurement; CASES.len()] {
         &self.measurements
+    }
+
+    /// Returns the stages of the case at `index` in [`CASES`], or `None` for a case that
+    /// is not a load.
+    #[must_use]
+    pub fn stages(&self, index: usize) -> Option<&StageTimes> {
+        let case = CASES.get(index)?;
+        matches!(case.work, Work::Load(_))
+            .then(|| self.loads.get(Case::number_among_loads(index)))
+            .flatten()
     }
 }

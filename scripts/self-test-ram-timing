@@ -44,6 +44,7 @@ bytes_of() {
 
 # Replaces the first place of the bytes $1 with those of $2 in both files.
 change() {
+    cp -- "${program}.map" "${work}/changed.map"
     python3 -I -c '
 import sys
 program, changed, old, new = sys.argv[1:]
@@ -90,7 +91,7 @@ if grep --quiet '^calibrate_add:$' "${work}/unexecuted"; then
 fi
 printf '0x01c31001\n' >"${work}/executed"
 reject "does not belong to this program" \
-    "${scripts}/ram-timing-code" "${tools}" "${program}.elf" "${program}.bin" "${work}/executed"
+    "${scripts}/ram-timing-code" "${tools}" "${program}".{elf,bin,map} "${work}/executed"
 
 # The register that holds or starts CPU1.
 change word:0x01eee344 word:0x01eee004
@@ -104,6 +105,29 @@ reject_run "it read 4 bytes at 0x02000000"
 change word:0x01eee218 word:0x01c7f000
 reject_code "it holds the address 0x1c7f000"
 reject_run "it read 4 bytes at 0x01c7f000"
+
+# An exempt number in a function that must not hold it.
+change word:0x01eee218 word:0x01f44000
+reject_code "it holds the address 0x1f44000"
+
+# A table of the decoder is accepted only as a whole.
+change word:0x01d90168 word:0x01d90170
+reject_code "its data holds the address 0x1d90170"
+
+# The start of the text "load-word", which is not aligned, as SPI0, the flash
+# controller, and mapped flash.
+for address in 0x11c10 0x40200 0x2200000; do
+    change word:0x64616f6c "word:${address}"
+    reject_code "its data holds the address ${address}"
+done
+
+# A row of a table that describes parameters, with a note value that does not exist.
+change word:0x000403ff word:0x00040211
+reject_code "its data holds the address 0x40211"
+
+change csync csync
+sed --in-place '/:(\.rodata\.cst4)$/d' "${work}/changed.map"
+reject_code "its map does not fit at"
 
 change csync cli
 reject_code "it holds the instruction 'cli'"

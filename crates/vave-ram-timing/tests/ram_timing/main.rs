@@ -1,10 +1,10 @@
 //! Tests of the results, their statistics, and the table of cases.
 
 use vave_dsp as _;
-use vave_kernels::Kernel;
+use vave_kernels::{Kernel, load::Stage};
 use vave_ram_timing::{
-    CASES, DrumHit, FIRST_COMMAND, Header, Measurement, READ_RAM, RESULT_WORDS, Results, Spread,
-    Work,
+    CASES, DrumHit, FIRST_COMMAND, Header, LOADS, Measurement, READ_RAM, RESULT_WORDS, Results,
+    Spread, StageRecorder, StageTimes, Work,
 };
 
 fn measurement(number: u32) -> Measurement {
@@ -23,6 +23,17 @@ fn measurement(number: u32) -> Measurement {
     }
 }
 
+fn stages(load: u8) -> StageTimes {
+    let cycles = 1 + 10 * u32::from(load);
+    let mut recorder = StageRecorder::new();
+    for block in 1..=2 {
+        recorder.add(Stage::Modulation, block * cycles);
+        recorder.add(Stage::Limiter, 7 * cycles);
+        recorder.end_block();
+    }
+    recorder.times()
+}
+
 fn dump() -> Vec<u8> {
     let header = Header {
         timer_control: 0x8000,
@@ -33,6 +44,7 @@ fn dump() -> Vec<u8> {
         .words()
         .into_iter()
         .chain(cases.flat_map(|case| case.words()))
+        .chain((0..).take(LOADS).flat_map(|load| stages(load).words()))
         .flat_map(u32::to_le_bytes)
         .collect()
 }
@@ -45,6 +57,16 @@ fn results_survive_the_way_through_the_ram() {
     for (number, case) in (0..).zip(results.measurements()) {
         assert_eq!(*case, measurement(number));
     }
+    let mut load = 0;
+    for (index, case) in CASES.iter().enumerate() {
+        if matches!(case.work, Work::Load(_)) {
+            assert_eq!(results.stages(index), Some(&stages(load)));
+            load += 1;
+        } else {
+            assert_eq!(results.stages(index), None);
+        }
+    }
+    assert_eq!(usize::from(load), LOADS);
     assert_eq!(results.to_bytes().as_slice(), dump());
 }
 
@@ -111,4 +133,37 @@ fn a_drum_hit_sounds_until_it_starts_again() {
             .iter()
             .all(|block| block.iter().any(|sample| *sample != 0.0))
     );
+}
+
+#[test]
+fn a_recorder_keeps_the_stages_of_the_slowest_block() {
+    let mut recorder = StageRecorder::new();
+    for (eq, limiter) in [(10, 5), (20, 40), (50, 1)] {
+        recorder.add(Stage::Eq, eq);
+        recorder.add(Stage::Limiter, limiter);
+        recorder.add(Stage::Eq, 1);
+        recorder.end_block();
+    }
+    let times = recorder.times();
+    let of =
+        |stages: [u32; Stage::COUNT]| (stages[Stage::Eq as usize], stages[Stage::Limiter as usize]);
+    assert_eq!(times.slowest_block, 1);
+    assert_eq!(of(times.in_slowest_block), (21, 40));
+    assert_eq!(of(times.sums), (83, 46));
+
+    let words = times.words();
+    assert_eq!(words[0], 1);
+    assert_eq!(words[1..=Stage::COUNT], times.in_slowest_block);
+    assert_eq!(words[1 + Stage::COUNT..], times.sums);
+}
+
+#[test]
+fn every_case_has_a_name_of_its_own() {
+    for (place, case) in CASES.iter().enumerate() {
+        assert!(
+            CASES[..place].iter().all(|other| other.name != case.name),
+            "{}",
+            case.name
+        );
+    }
 }

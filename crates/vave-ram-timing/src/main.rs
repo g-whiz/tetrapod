@@ -16,19 +16,24 @@
 mod assembly;
 mod calibration;
 mod clock;
+mod partial;
 mod registers;
 mod sampler;
 
 use core::cell::UnsafeCell;
 
+use partial::Progress;
 use sampler::Sampler;
 use vave_dsp as _;
 use vave_kernels::{
-    BLOCK_FRAMES, Digest, Event, Kernel, Memory, load::Stage, record::Input, timing::Signal,
+    BLOCK_FRAMES, BlockKernel, Digest, EngineMemory, EngineState, Event, Kernel, LINE_SAMPLES,
+    load::{DELAY_SAMPLES, Stage},
+    record::Input,
+    timing::Signal,
 };
 use vave_ram_timing::{
-    CASE_WORDS, CASES, Case, DrumHit, FIRST_COMMAND, HEADER_WORDS, Header, Measurement, READ_RAM,
-    RESULT_WORDS, RESULTS_START, Work,
+    CASE_WORDS, CASES, Case, DrumHit, FIRST_COMMAND, HEADER_WORDS, Measurement, READ_RAM,
+    RESULT_WORDS, RESULTS_START, STAGE_WORDS, Work,
 };
 
 #[cfg(not(target_os = "none"))]
@@ -63,7 +68,13 @@ unsafe impl<T> Sync for Exclusive<T> {}
 #[cfg_attr(target_os = "none", unsafe(link_section = ".results"))]
 static RESULTS: Exclusive<[u32; RESULT_WORDS]> = Exclusive(UnsafeCell::new([0; RESULT_WORDS]));
 
-static MEMORY: Exclusive<Memory> = Exclusive(UnsafeCell::new(Memory::new()));
+static STATE: Exclusive<EngineState> = Exclusive(UnsafeCell::new(EngineState::new()));
+
+static LINE: Exclusive<[i16; LINE_SAMPLES]> = Exclusive(UnsafeCell::new([0; LINE_SAMPLES]));
+
+static DELAY: Exclusive<[i16; DELAY_SAMPLES]> = Exclusive(UnsafeCell::new([0; DELAY_SAMPLES]));
+
+static PROGRESS: Exclusive<Progress> = Exclusive(UnsafeCell::new(Progress::new()));
 
 /// Handles one command, and says in `reply` which bytes answer it: their address
 /// and their number.
@@ -140,17 +151,40 @@ unsafe extern "C" fn ram_timing_handle(
         return 0;
     };
 
-    // SAFETY: No other call runs, so nothing else uses the memory.
-    let memory = unsafe { &mut *MEMORY.0.get() };
-    let (header, measurement) = measure(index, case, memory);
+    // SAFETY: No other call runs, so nothing else uses the state.
+    let state = unsafe { &mut *STATE.0.get() };
+    // SAFETY: As above.
+    let line = unsafe { &mut *LINE.0.get() };
+    // SAFETY: As above.
+    let delay = unsafe { &mut *DELAY.0.get() };
+    let memory = &mut EngineMemory::new(state, line, delay);
+    // SAFETY: As above.
+    let progress = unsafe { &mut *PROGRESS.0.get() };
+    let clock = clock::Clock::start();
+    let header = clock.header();
+    let (measurement, stages) = if let Work::Load(load) = case.work {
+        let (measurement, stages) = progress.step((index, load, case.commands()), &clock, memory);
+        (measurement, Some(stages))
+    } else {
+        progress.forget();
+        (measure(index, case, &clock, memory), None)
+    };
+    clock.stop();
     // SAFETY: As above. The ROM sends the results only after this call.
     let results = unsafe { &mut *RESULTS.0.get() };
-    let (start, cases) = results.split_at_mut(HEADER_WORDS);
+    let (start, others) = results.split_at_mut(HEADER_WORDS);
+    let (cases, loads) = others.split_at_mut(CASES.len() * CASE_WORDS);
     if start[0] == 0 {
         start.copy_from_slice(&header.words());
     }
     if let Some(place) = cases.as_chunks_mut::<CASE_WORDS>().0.get_mut(index) {
         *place = measurement.words();
+    }
+    let place = Case::number_among_loads(index);
+    if let Some(stages) = stages
+        && let Some(place) = loads.as_chunks_mut::<STAGE_WORDS>().0.get_mut(place)
+    {
+        *place = stages.words();
     }
 
     let mut bytes = [0; ANSWER_BYTES as usize];
@@ -178,10 +212,13 @@ fn address(answer: *mut [u8; ANSWER_BYTES as usize]) -> u32 {
     answer.expose_provenance() as u32
 }
 
-fn measure(index: usize, case: &Case, memory: &mut Memory) -> (Header, Measurement) {
-    let clock = clock::Clock::start();
-    let header = clock.header();
-    let mut sampler = Sampler::new(&clock);
+fn measure(
+    index: usize,
+    case: &Case,
+    clock: &clock::Clock,
+    memory: &mut EngineMemory<'_>,
+) -> Measurement {
+    let mut sampler = Sampler::new(clock.is_timer_free());
     let mut digest = Digest::new();
     match case.work {
         Work::Calibration => {
@@ -193,7 +230,7 @@ fn measure(index: usize, case: &Case, memory: &mut Memory) -> (Header, Measureme
         }
         Work::Block => {
             if let Some(Some(kernel)) = KERNELS.get(index) {
-                kernel.drive(memory, &mut |process| {
+                kernel.run(memory.empty_line(), &mut |process| {
                     time_blocks(&mut sampler, &mut digest, &mut |left, right| {
                         process(left, right);
                     });
@@ -205,37 +242,57 @@ fn measure(index: usize, case: &Case, memory: &mut Memory) -> (Header, Measureme
                 time_blocks(&mut sampler, &mut digest, &mut |left, _| hit.render(left));
             }
         }
+        Work::Load(_) => {}
         Work::Ticks => {
-            if let Some(Some(kernel)) = KERNELS.get(index) {
-                kernel.trace(memory, &mut |event| match event {
-                    Event::BlockStart => sampler.start(),
-                    Event::StageEnd(Stage::Modulation) => sampler.stop(),
-                    Event::StageEnd(_) => {}
-                    Event::Result(word) => digest.add(word),
-                });
-            }
+            const { ticks_kernel() }.trace_engine(memory, &mut |event| match event {
+                Event::BlockStart => sampler.start(),
+                Event::StageEnd(Stage::Modulation) => sampler.stop(),
+                Event::StageEnd(_) => {}
+                Event::Result(word) => digest.add(word),
+            });
         }
     }
     let mut measurement = sampler.finish();
     measurement.digest = digest.value();
-    clock.stop();
-    (header, measurement)
+    measurement
 }
 
-/// The kernel of each case, chosen by the compiler, so that the program holds no
-/// code of the other kernels.
-static KERNELS: [Option<Kernel>; CASES.len()] = {
+/// The kernel of each case with blocks, chosen by the compiler, so that the program
+/// holds no code of the other kernels.
+static KERNELS: [Option<BlockKernel>; CASES.len()] = {
     let mut kernels = [None; CASES.len()];
     let mut index = 0;
     while index < kernels.len() {
-        if matches!(CASES[index].work, Work::Block | Work::Ticks) {
-            kernels[index] = find(CASES[index].name);
-            assert!(kernels[index].is_some(), "a case names no kernel");
+        if matches!(CASES[index].work, Work::Block) {
+            kernels[index] = match find(CASES[index].name) {
+                Some(kernel) => kernel.blocks(),
+                None => None,
+            };
+            assert!(kernels[index].is_some(), "a case names no kernel of blocks");
         }
         index += 1;
     }
     kernels
 };
+
+/// Returns the kernel of the one case with control ticks. As a constant, it leaves the
+/// program without the code for other kinds of kernels.
+const fn ticks_kernel() -> Kernel {
+    let mut kernel = None;
+    let mut index = 0;
+    while index < CASES.len() {
+        if matches!(CASES[index].work, Work::Ticks) {
+            assert!(kernel.is_none(), "two cases have control ticks");
+            kernel = find(CASES[index].name);
+        }
+        index += 1;
+    }
+    assert!(kernel.is_some(), "a case names no kernel");
+    match kernel {
+        Some(kernel) => kernel,
+        None => Kernel::ALL[0],
+    }
+}
 
 const fn find(name: &str) -> Option<Kernel> {
     let mut kernels: &[Kernel] = &Kernel::ALL;
@@ -261,7 +318,7 @@ const fn is_same(mut left: &[u8], mut right: &[u8]) -> bool {
 type Block = [f32; BLOCK_FRAMES];
 
 fn time_blocks(
-    sampler: &mut Sampler<'_>,
+    sampler: &mut Sampler,
     digest: &mut Digest,
     process: &mut dyn FnMut(&mut Block, &mut Block),
 ) {

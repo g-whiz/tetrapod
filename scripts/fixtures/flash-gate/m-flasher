@@ -29,9 +29,9 @@ case "$1" in
         ;;
     run-ram)
         if [[ "$4" == 0x01C31000 ]]; then
-            [[ "${unit}" == download && "$2" == */ram-timing.bin && "${*:5}" == "--call FC80 --call FC81 --read 0x01C31100:992 -o "* ]]
+            [[ "${unit}" == download && "$2" == */ram-timing.bin && "${*:3}" == "$(<"${FAKE_LIBRARY%/*}/ram-timing-arguments") -o "* ]]
             case "$(value timing good)" in
-                good) printf 'results\n' >"${12}" ;;
+                good) printf 'results\n' >"${!#}" ;;
                 hangs) printf 'gone\n' >"${FAKE}/unit" ;;
                 resets) printf 'stock\n' >"${FAKE}/unit" ;;
             esac

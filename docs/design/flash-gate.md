@@ -308,6 +308,11 @@ The exit status of `restart` does not show that the build runs. M-Flasher recogn
 
 `just unit-restart` does the same without a write, for a unit in download mode. It switches the 5 V off, prints the records first, and refuses while the marker exists. If the unit runs a build of this project, it changes nothing and says `The unit is already running`. If other firmware such as V15 starts, the recipe fails once a write has begun from the Raspberry Pi 2, because a build of this project is then expected. Before the first write it succeeds and names the other firmware.
 
+Two cases of `unit-restart` are open:
+
+- After a write, a restore of V15 makes the recipe fail although V15 is then expected.
+- While V15 runs, the recipe refuses with `found 0 units in download mode, expected 1` and does not say that the unit already runs.
+
 In normal mode, keep-alive messages then start in the `tmux` session `vave-keep-alive`. The script waits up to 15 s for the first answer and prints the error if none comes. In bootstrap mode none is sent, because a test build clears the failed-boot counter only after a keep-alive exchange. The first proof then has to start before the keep-alive timer ends, after 300 s.
 
 After any other end of the write, the marker stays, and the script prints the steps of Section 5.3 of `docs/design/device-access.md`. It also does so if a signal ends it during the write. It neither restarts the unit nor tries again.

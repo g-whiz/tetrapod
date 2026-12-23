@@ -80,10 +80,9 @@ pub const RESULTS_END: [u32; 2] = [u32::from_le_bytes(*b"DSP "), u32::from_le_by
 /// lies above that of the interrupts.
 #[derive(Clone, Debug)]
 pub struct Memory {
+    engine: EngineState,
     line: [i16; LINE_SAMPLES],
-    track: TrackModulation,
     delay: [i16; DELAY_SAMPLES],
-    load: FullLoad,
     sequencer: sequencer::State,
 }
 
@@ -96,22 +95,16 @@ impl Memory {
     #[must_use]
     pub const fn new() -> Self {
         Self {
+            engine: EngineState::new(),
             line: [0; LINE_SAMPLES],
-            track: TrackModulation::new(),
             delay: [0; DELAY_SAMPLES],
-            load: FullLoad::new(),
             sequencer: sequencer::State::new(),
         }
     }
 
-    /// Returns the full load and the memory of its shared effects, which is empty.
-    ///
-    /// [`FullLoad::start`] sets the load up.
-    pub fn full_load(&mut self) -> (&mut FullLoad, Lines<'_>) {
-        self.delay.fill(0);
-        self.line.fill(0);
-        let lines = Lines::new(&mut self.delay, &mut self.line);
-        (&mut self.load, lines)
+    /// Lends the parts that every kernel but `sequencer` uses.
+    pub const fn engine(&mut self) -> EngineMemory<'_> {
+        EngineMemory::new(&mut self.engine, &mut self.line, &mut self.delay)
     }
 }
 
@@ -119,6 +112,79 @@ impl Default for Memory {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The modulation and the [`FullLoad`] that the kernels run.
+#[derive(Clone, Debug)]
+pub struct EngineState {
+    track: TrackModulation,
+    load: FullLoad,
+}
+
+impl EngineState {
+    /// Creates the state.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            track: TrackModulation::new(),
+            load: FullLoad::new(),
+        }
+    }
+}
+
+impl Default for EngineState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// What every kernel but `sequencer` needs, borrowed from a [`Memory`] or from
+/// statics of a program without room for the rest.
+#[derive(Debug)]
+pub struct EngineMemory<'a> {
+    state: &'a mut EngineState,
+    line: &'a mut [i16; LINE_SAMPLES],
+    delay: &'a mut [i16; DELAY_SAMPLES],
+}
+
+impl<'a> EngineMemory<'a> {
+    /// Combines the parts. What they hold has no effect.
+    pub const fn new(
+        state: &'a mut EngineState,
+        line: &'a mut [i16; LINE_SAMPLES],
+        delay: &'a mut [i16; DELAY_SAMPLES],
+    ) -> Self {
+        Self { state, line, delay }
+    }
+
+    /// Returns the line for a [`BlockKernel`], which is empty.
+    pub fn empty_line(&mut self) -> &mut [i16; LINE_SAMPLES] {
+        clear(self.line);
+        self.line
+    }
+
+    /// Returns the full load and the memory of its shared effects, which is empty.
+    ///
+    /// [`FullLoad::start`] sets the load up.
+    pub fn full_load(&mut self) -> (&mut FullLoad, Lines<'_>) {
+        clear(self.delay);
+        clear(self.line);
+        self.full_load_as_it_is()
+    }
+
+    /// Returns the full load and the memory of its shared effects with their content.
+    const fn full_load_as_it_is(&mut self) -> (&mut FullLoad, Lines<'_>) {
+        (&mut self.state.load, Lines::new(self.delay, self.line))
+    }
+}
+
+/// Fills a line with silence.
+///
+/// The function stays a call for each line. The compiler would otherwise join them
+/// into sizes that a check of a program takes for addresses of registers.
+#[inline(never)]
+fn clear(line: &mut [i16]) {
+    line.fill(0);
 }
 
 /// A computation whose results must match bit for bit on the device and on
@@ -316,20 +382,27 @@ impl Kernel {
     /// result for each block. A count of the instructions between two words then
     /// gives the cost of a stage.
     pub fn trace(self, memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+        if let Computation::Sequencer(compute) = self.computation {
+            compute(&mut memory.sequencer, &mut |word| emit(Event::Result(word)));
+        } else {
+            self.trace_engine(&mut memory.engine(), emit);
+        }
+    }
+
+    /// Runs the kernel like [`trace`](Self::trace) in the smaller memory, in which the
+    /// kernel `sequencer` does nothing.
+    pub fn trace_engine(self, memory: &mut EngineMemory<'_>, emit: &mut dyn FnMut(Event)) {
         let emit_word = &mut |word| emit(Event::Result(word));
         match self.computation {
             Computation::Words(compute) => compute(emit_word),
             Computation::Track(compute) => {
                 const EMPTY: TrackModulation = TrackModulation::new();
-                memory.track = EMPTY;
-                compute(&mut memory.track, emit_word);
+                memory.state.track = EMPTY;
+                compute(&mut memory.state.track, emit_word);
             }
-            Computation::Sequencer(compute) => {
-                compute(&mut memory.sequencer, emit_word);
-            }
+            Computation::Sequencer(_) => {}
             Computation::Blocks(kernel) => {
-                memory.line.fill(0);
-                kernel.emit(&mut memory.line, emit_word);
+                kernel.emit(memory.empty_line(), emit_word);
             }
             Computation::Load(kernel) => {
                 let (load, lines) = memory.full_load();
@@ -343,12 +416,11 @@ impl Kernel {
     ///
     /// A kernel that processes no blocks is not handed on. A kernel of [`load`]
     /// takes whole blocks only and ignores a slice of another length.
-    pub fn drive(self, memory: &mut Memory, drive: &mut dyn FnMut(&mut Process<'_>)) {
+    pub fn drive(self, memory: &mut EngineMemory<'_>, drive: &mut dyn FnMut(&mut Process<'_>)) {
         match self.computation {
             Computation::Words(_) | Computation::Track(_) | Computation::Sequencer(_) => {}
             Computation::Blocks(kernel) => {
-                memory.line.fill(0);
-                kernel.run(&mut memory.line, drive);
+                kernel.run(memory.empty_line(), drive);
             }
             Computation::Load(kernel) => {
                 let (load, lines) = memory.full_load();

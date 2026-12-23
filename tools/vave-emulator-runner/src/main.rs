@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use core::iter::zip;
+use core::iter::{self, zip};
 use std::{
     env, fs,
     io::{self, Write},
@@ -166,7 +166,9 @@ fn unpack(path: &str, output: &str) -> io::Result<ExitCode> {
 
 fn ram_timing_arguments() -> String {
     let calls: Vec<String> = zip(CASES, FIRST_COMMAND..)
-        .map(|(_, command)| format!("--call {command:04X}"))
+        .flat_map(|(case, command)| {
+            iter::repeat_n(format!("--call {command:04X}"), case.commands() as usize)
+        })
         .collect();
     format!(
         "--addr 0x{IMAGE_START:08X} {} --read 0x{RESULTS_START:08X}:{}",
@@ -229,9 +231,14 @@ fn ram_reader(program: &[u8]) -> Result<String, String> {
 }
 
 fn ram_timing(check: &RamTimingCheck) -> String {
+    let [longest, load] = [check.longest_command(), check.longest_command_of_load()];
     format!(
-        "every command went as expected, the longest takes at most {} cycles by the estimate, and {} bytes of the stack are used",
-        check.longest_command(),
+        "every command went as expected, the longest takes {} cycles by the high estimate and {} by the calibrated one, the longest of a load {} and {}, all of them together at most {:.1} s at 48 MHz, and {} bytes of the stack are used",
+        longest.high,
+        longest.calibrated,
+        load.high,
+        load.calibrated,
+        check.seconds(),
         check.stack_bytes()
     )
 }

@@ -16,13 +16,21 @@ Every cost in Section 5.5 of `docs/design/benchmark.md` is an estimate. The benc
 
 The owner allowed the program on 2026-12-23. Section 6.1 of `docs/design/device-access.md` holds the permission and its limits. Everything else here is a proposal.
 
-Both levels of the first version have run on the unit, and Section 2.2 of `docs/research/hardware.md` holds the results. That version timed 20 short cases. This one adds the case `known-cycles`, whose length without interrupts is known. The full load, the busy load, and branches with a changing direction follow in a second stage.
+Two versions have run on the unit, each at both levels, and Section 2.2 of `docs/research/hardware.md` holds the results. The first one timed 20 short cases. The second one, of commit `a9cd1b7`, added these cases:
+
+- `known-cycles`, whose length without interrupts is known.
+- `load-and-other`, a load followed by an instruction that does not use its value. Beside `load-and-use`, it shows whether that use costs anything.
+- `branch-always`, `branch-never`, `branch-alternating`, and `branch-random`. They run the same instructions, and only the list of directions differs. The last two take the branch in half of the passes, so a difference between them and the mean of the first two comes from the order.
+- `load`, `load-busy`, `load-track-breaks`, `load-track-drums`, and `load-track-synthesizer`, the loads of Section 5.1 of `docs/design/benchmark.md` and a track of each instrument alone.
+- `load-without-fade`, the full load in which a replaced drum hit ends at once. The difference to `load` is the cost of the fade.
+
+The present program has the same cases and newer kernels. It has not run on the unit.
 
 ## 2. Terminology
 
 - case: One thing that the program times. The table `vave_ram_timing::CASES` lists them, and each has a command of its own.
 - sample: One timed run of a case. A case takes at most 32 samples.
-- level: The optimization level of the build, `s` as in the firmware, or `3`. Each level is a program of its own.
+- level: `s`, which builds everything as in the firmware, or `3`, which builds `vave-dsp` and `vave-mod` with `opt-level = 3` and the rest as before. The estimates of the loads mean the same by 3. The first version of the program had everything at 3. Each level is a program of its own.
 - counter: The cycle counter of CPU0 at `0x01EEE218`.
 - timer: TIMER4, which counts a quarter of the 24 MHz crystal here, so 6 MHz.
 - estimate: The low, the high, and the calibrated cost that the emulator runner computes for the same program, as `just device-cost` does (Section 5.5 of `docs/design/benchmark.md`).
@@ -70,24 +78,60 @@ The program calls one function of the ROM, the send function that the ROM passes
 
 ## 6. Commands and Time Limits
 
-The program answers `FC80` to `FC94`, one command for each case, and `FD61` for the results only. It leaves every other command to the ROM. M-Flasher and its loader use none of these case commands [MF-JL].
+The program answers `FC80` to `FC9F`, one command for each case, and `FD61` for the results only. It leaves every other command to the ROM. M-Flasher and its loader use none of these case commands [MF-JL].
 
 A command runs one case, stores its record in RAM, puts the registers back, and returns to the ROM. The answer holds the command, the number of samples, and the two medians.
 
-No command may take more than 12 million cycles of the high estimate, which is 0.25 s at 48 MHz. The emulator check enforces it. The ROM therefore answers USB between the cases, and a watchdog with a period above 0.25 s is served as often as without the program, if the ROM serves it at all. The flash loader of M-Flasher also stays in one command while a block of flash is erased.
+No command may take more than 12 million cycles of the high estimate, which is 0.25 s at 48 MHz. The emulator check enforces it. The longest command is `known-cycles` with 5.80 million cycles by the high estimate and 5.77 by the calibrated one, which is 0.12 s. The ROM therefore answers USB between the cases, and a watchdog with a period above 0.25 s is served as often as without the program, if the ROM serves it at all. The flash loader of M-Flasher also stays in one command while a block of flash is erased.
+
+### 6.1. Loads over Several Commands
+
+Eight blocks of the full load would take most of the limit of one command, so the computer sends the command of a load three times:
+
+1. The first command sets the load up and renders nothing.
+2. Each of the two others renders four blocks. The state of the load, the samples, and the digest stay in RAM.
+
+The longest of these commands takes this many million cycles:
+
+| Level | High estimate | Calibrated estimate |
+| --- | --- | --- |
+| `s` | 5.39 | 4.69 |
+| 3 | 4.81 | 4.17 |
+
+A fourth command changes nothing, because M-Flasher sends a command again when its transfer failed. A command of another case ends the load, and the next command of the load starts it again.
+
+`vave_kernels::load::PartialLoad` renders these blocks. A host test compares them with the kernel of the same name, bit for bit. No kernel renders `load-without-fade`, so another test compares it with `load` up to the first replaced hit.
+
+The results hold one more entry for each load, behind the records of all cases. It has the number of the slowest block, the cycles of each stage in that block, and the sum of each stage over all blocks. The version of the layout is 2.
+
+### 6.2. Time in Download Mode
+
+| Step | Limit |
+| --- | --- |
+| Reach download mode | 20 s |
+| Upload the program, run all commands, and read the results | 120 s |
+| Restart the unit until its firmware answers | 60 status requests with 0.5 s between them, so at least 30 s |
+
+These are the limits of the script. All commands together take at most 1.5 s by the high estimate, which `just check-device-ram-timing` prints. The time of the upload and of USB was not measured.
+
+The recipe tries to restart the unit after every end of `run-ram`, so a program that hangs does not hold it for longer than these limits. If the restart fails too, a person switches the unit off and on (Section 8). Until then the unit stays in download mode or does not answer, and its flash is unchanged.
 
 ## 7. Checks
 
 `just check-device-ram-timing` builds both levels and checks each one in two ways:
 
-1. `scripts/check-ram-timing` follows every path through the code of the linked file, tables of jumps included, and compares the file with the uploaded bytes. Code that no path reaches is a failure, so no byte escapes the check. It accepts a list of instructions, which leaves out those that change interrupts, the clock, or the state of the core. Each constant in the code and the data that could be an address outside the program must be a register of Section 5 or a listed number. This covers code that no test runs.
-2. The check `ram-timing` of the emulator runner calls the program as the ROM does and runs every case. Any access outside the program, the parameters, the two stacks, and the registers of Section 5 is a failure, and so is a register that is not put back, a changed register that the caller owns, a write outside the program's own data, or a command that takes too long. The runs cover stopped clocks, a timer that is in use, and commands that the program must refuse.
+1. `scripts/check-ram-timing` follows every path through the code of the linked file, tables of jumps included, and compares the file with the uploaded bytes. Code that no path reaches is a failure, so no byte escapes the check. It accepts a list of instructions, which leaves out those that change interrupts, the clock, or the state of the core. The script also looks for addresses outside the program, which covers code that no test runs:
+   - In the code, it rejects each constant in `0x10000..0x60000` and `0x01C00000..0x02400000` that lies outside the program and is neither a register of Section 5 nor a listed number. Each listed number is one exact value with its origin and the functions that may hold it.
+   - In the data, it rejects each word in `0x11C00..0x11C20` (SPI0), `0x40200..0x40400` (the flash controller), and `0x01C00000..0x02400000` (RAM and mapped flash) that lies outside the program. It does not check the other registers there, because small numbers are common in data.
+   - It counts the words of the data from the start of each section that the linker put there, as the map of the linker shows. A word across two sections, such as the end of a text and the start of the next constant, is therefore no address.
+   - Two kinds of tables hold words that look like addresses. The table of the decoder is accepted only with the content whose SHA-256 the script knows. In a table that describes parameters, the script accepts the words with the small fields if every field of every row has a valid value and the rows are numbered in order.
+2. The check `ram-timing` of the emulator runner calls the program as the ROM does and runs every case. It repeats the kernels, and it sends the commands of a load once more after an interruption and with one command too many. The output must stay the same. Any access outside the program, the parameters, the two stacks, and the registers of Section 5 is a failure, and so is a register that is not put back, a changed register that the caller owns, a write outside the program's own data, or a command that takes too long. The runs cover stopped clocks, a timer that is in use, and commands that the program must refuse.
 
 `just check-device-ram-timing-self-test` changes the program in several ways, such as another register or an instruction that turns interrupts off, and each changed program must be rejected.
 
 The check `ram-timing` also rejects a program whose case `known-cycles` differs from its known length by more than 4 cycles in the calibrated estimate.
 
-An address that the code computes from harmless constants, on a path that no emulator run takes, would pass both checks. `just ram-timing-unexecuted s` and `just ram-timing-unexecuted 3` therefore print every instruction that no run executed, below the name of its function. A review before a run on the unit covers this list. Most of it belongs to settings of the kernels that the cases do not use. All unsafe code of the crate is in the modules for registers, the results, and the entry, so a review can cover it.
+An address that the code computes from harmless constants, on a path that no emulator run takes, would pass both checks. `just ram-timing-unexecuted s` and `just ram-timing-unexecuted 3` therefore print every instruction that no run executed, below the name of its function. A review before a run on the unit covers this list. Most of it belongs to settings of the kernels that the cases do not use. Repeated instructions share one line. The list has about 5,600 instructions at `s` and 12,100 at 3. All unsafe code of the crate is in the modules for registers, the results, and the entry, so a review can cover it.
 
 ## 8. Run on the Unit
 
@@ -98,7 +142,7 @@ An address that the code computes from harmless constants, on a path that no emu
 3. Take the lock of the flash tool. Refuse while a flash write is incomplete, while the unit holds the build of a bootstrap session, and while a failure of a recovery function is stored. Switch the 5 V of the USB ports off.
 4. If the unit is in download mode, restart it first. An upload over a timing program of an earlier run, whose handler still answers commands, would hang the unit.
 5. Send the `7D` message, and wait until a unit is in download mode. Refuse if there is more than one, and name `just unit-restart`.
-6. Run `m-flasher run-ram` with one `--call` for each case and one `--read` for the results, for at most 120 s.
+6. Run `m-flasher run-ram` with one `--call` for each command and one `--read` for the results, for at most 120 s.
 7. Restart the unit, and wait until its firmware answers.
 8. Copy the results to `target/timing/`, which git ignores, and print the report.
 
@@ -113,7 +157,9 @@ If the program hangs or the chip faults, there are two outcomes:
 
 ## 9. Report and Its Limits
 
-The report prints one line for each case: the cycles from the counter and from the timer for each unit of work, the three estimates, the ratio of the measured value to the calibrated estimate, and the published cost of an instruction. The cost of an empty sample is subtracted. Interrupts are not masked, and the estimates contain none. The case `known-cycles` takes 239,987 cycles without them, which is 5 ms, and the report prints how many more the sample took. The report also compares a digest of the output of each kernel with the one of the emulator, which shows whether the chip computed the same values.
+The report prints one line for each case: the cycles from the counter and from the timer for each unit of work, the three estimates, the ratio of the measured value to the calibrated estimate, and the published cost of an instruction. The cost of an empty sample is subtracted. Interrupts are not masked, and the estimates contain none. The case `known-cycles` takes 239,987 cycles without them, which is 5 ms, and the report prints how many more the sample took. The report also compares a digest of the output of each kernel with the one of the emulator, which shows whether the chip computed the same values. Another line compares the branches with a changing direction with the others.
+
+The loads have a table of their own. It compares the slowest, the median, and the mean block each with the same statistic of the estimates, because the slowest block decides whether a load fits. A table for each load does the same for the stages of the slowest and of the mean block. The slowest blocks have no ratio if they have different numbers, since different blocks do different work. One more line gives the cost of the fade, from the slowest blocks and from the sums of the stages.
 
 The numbers show:
 
@@ -125,11 +171,11 @@ They do not show:
 - Cache misses, because the code runs from SRAM. The firmware runs from flash through the cache.
 - Contention with CPU1 and with the DMA for audio.
 - Whether a load or a store takes the same number of cycles at 320 MHz. The ratio of the core clock to the clock of the SRAM can differ there (Section 10).
-- The full load. Its parts are measured alone, and most of them are missing in this version.
+- The loads as two cores share them. The program renders all of a load on CPU0.
 
 ## 10. Open Questions
 
-1. Does a watchdog with a period above 0.11 s run in download mode, and does the ROM serve it? No command of the first version took longer than that. If it ends a case, the unit starts V15 and the recipe reports no results.
+1. Does a watchdog with a period above 0.12 s run in download mode, and does the ROM serve it? No command took longer than 0.12 s. If it ends a case, the unit starts V15 and the recipe reports no results.
 2. Does the cost of a load in cycles depend on the clock? The benchmark image at 320 MHz answers it.
 
 ## 11. Security Considerations
@@ -142,7 +188,7 @@ The remaining risk is a hang, which costs a person one use of the power switch.
 
 ## 12. Operational Considerations
 
-The crate has no Cargo features. The library builds for the host and for `pi32v2-none`, and the program `ram-timing` does work only on the second. `CARGO_PROFILE_FIRMWARE_OPT_LEVEL` sets the level, so the profile of the firmware and the hashes of the recovery core stay as they are.
+The crate has no Cargo features. The library builds for the host and for `pi32v2-none`, and the program `ram-timing` does work only on the second. `scripts/ram-timing-build` sets the level of `vave-dsp` and `vave-mod` on the command line of Cargo, so the profile of the firmware and the hashes of the recovery core stay as they are.
 
 | Message of the recipe | Meaning and recovery |
 | --- | --- |

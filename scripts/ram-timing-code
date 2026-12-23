@@ -1,11 +1,12 @@
 #!/usr/bin/env -S python3 -I
 import bisect
+import hashlib
 import re
 import struct
 import subprocess
 import sys
 
-USAGE = """usage: ram-timing-code LLVM_BIN FILE.elf FILE.bin [EXECUTED]
+USAGE = """usage: ram-timing-code LLVM_BIN FILE.elf FILE.bin FILE.map [EXECUTED]
 
 Follows every path through the timing program for the RAM of a unit, from the start
 of each function and through its tables of jumps, and compares each instruction
@@ -17,27 +18,40 @@ it, the program prints the other instructions, below the name of their function.
 
 START, END = 0x01C31000, 0x01C7F000
 REGISTERS = {0x10800, 0x10804, 0x10808, 0x01EEE218, 0x01EEE344}
-# Constants of the kernels that look like an address and are none. A new one needs a
-# look at the instructions around it before it comes into this list.
+START_OF_LOAD = "<vave_kernels::load::FullLoad>::start_with"
+TRACK = "<vave_kernels::load::track::Track>::render"
+REVERB = "<vave_dsp::reverb::Tank>::cross::<vave_dsp::reverb::"
+# Constants of the kernels that look like an address and are none, each with the
+# functions that may hold it. A new one needs a look at the instructions around it
+# before it comes into this list.
 NUMBERS = {
-    0x8FFFF,  # one bit for each case without a kernel
-    0x17E2C,  # the place of the line of the delay in the memory of the kernels
-    0x1D898,  # the bytes of the lines of delay and reverb
-    0x10002, 0x02010202, 0x02000602,  # the kinds and numbers of changes to the patch of a track
-    *range(0x10005, 0x10805, 0x100),  # the removal of a lane, with its number
-    0x10000,  # a part of the state of a loop over the sources of a track, on the stack
-    0x3FFF0,  # a mask for the bytes of whole groups of 4 samples in the filter
-    0x1FFFFFF,  # a limit for the place of the decoder, whose upper 8 bits count samples
+    # The first state of the iterator over a set of parameters: 0, and a flag of 1.
+    0x10000: ["<vave_mod::track::TrackModulation>::tick"],
+    # 2^32 / 44,117.6, the step of an oscillator at its lowest frequency, 1 Hz.
+    0x17C48: [START_OF_LOAD, TRACK],
+    # 2^32 / 22,058.8, the step of the moving diffusers of the reverb at 1 Hz.
+    0x2F891: ["<vave_dsp::reverb::Movement>::new", REVERB + "Glide>", REVERB + "Rest>"],
+    # The mask for the bytes of all whole groups of 4 samples in the filter.
+    0x3FFF0: ["<vave_dsp::filter::Filter>::process", TRACK],
+    # 2^24 / 64, the step of the decoder at its lowest speed.
+    0x40000: [START_OF_LOAD, TRACK],
+    # 500.25 * 2^16, the delay of the full load in frames of its line.
+    0x01F44000: [START_OF_LOAD],
+    # 2^25 - 1, the last position in a part of the decoder.
+    0x01FFFFFF: ["<vave_dsp::decoder::Decoder>::render"],
 }
-DATA_NUMBERS = {
-    # Entries of the table of the decoder. The lower half is the place of the next step
-    # size, and the upper half the change of the sample.
-    0x01C90200, 0x01CB0160, 0x01CF0160, 0x01D90168, 0x01DC0160, 0x01E001A8, 0x01F10180,
-    0x01F20168, 0x01F70208, 0x01F90168, 0x01FD0168, 0x02090170, 0x020A0168,
-    0x02000000,  # a small number in the description of a parameter
+# Tables whose words look like addresses, with the SHA-256 of their content. Any other
+# content is checked word by word.
+TABLES = {
+    # The distances of the decoder in the upper half of each word, and places of the
+    # table in the lower one.
+    "vave_dsp::decoder::MOVES": "a56853baf9b30b4ff5ce1b8b8a57048ea5f29bd925733a918438129ecb32fe72",
 }
 # Addresses outside the program in RAM, among registers, or in flash.
 SUSPICIOUS = [(0x10000, 0x60000), (0x01C00000, 0x02400000)]
+# The same for data, where numbers from 0x10000 are common. In the lower half, only the
+# registers of SPI0 and of the flash controller count.
+SUSPICIOUS_DATA = [(0x11C00, 0x11C20), (0x40200, 0x40400), (0x01C00000, 0x02400000)]
 SECTIONS = [".entry", ".results", ".text", ".rodata", ".data"]
 
 LINE = re.compile(r"^\s*([0-9a-f]+):\s+(.*?)\s*$")
@@ -61,6 +75,11 @@ WORDS = set(
     uextra sextra insert umin umax smin smax fmin fmax abs sat16 clz rev8 utof itof ftou ftoi
     ftof trunc ssat popcnt b0 b1 b2 b3 btbclr""".split()
 )
+# The address and the size of an input section in the map of the linker.
+INPUT = re.compile(r"\s*([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+\d+ {9}\S.*:\(.+\)$")
+# A row of a table that describes parameters, whose first 20 bytes are pointers, a
+# length, and the curve.
+DESCRIPTION = struct.Struct("<20xHBBBBBB")
 GENERAL = re.compile(r"r(?:\d|1[0-5])(?:_r(?:\d|1[0-5]))?")
 
 
@@ -86,6 +105,79 @@ def layout(directory, elf):
         elif len(fields) >= 8 and fields[0].endswith(":") and fields[3] == "FUNC":
             functions.add(int(fields[1], 16))
     return sections, functions
+
+
+class Names:
+    """The names of the functions by their addresses."""
+
+    def __init__(self, directory, elf):
+        self.names = {}
+        for line in tool(directory, "llvm-readelf", "-s", "-W", "--demangle", elf).splitlines():
+            fields = line.split(maxsplit=7)
+            if len(fields) == 8 and fields[3] in ("FUNC", "NOTYPE") and not fields[7].startswith("."):
+                self.names.setdefault(int(fields[1], 16), fields[7])
+        self.places = sorted(self.names)
+
+    def of(self, address):
+        place = bisect.bisect_right(self.places, address)
+        return self.names[self.places[place - 1]] if place else "?"
+
+
+def known_tables(directory, elf, image):
+    """Returns the addresses of all words in the tables that hold what TABLES names."""
+    places = set()
+    for line in tool(directory, "llvm-readelf", "-s", "-W", "--demangle", elf).splitlines():
+        fields = line.split(maxsplit=7)
+        if len(fields) == 8 and fields[3] == "OBJECT" and fields[7] in TABLES:
+            start, size = int(fields[1], 16), int(fields[2])
+            content = image[start - START : start - START + size]
+            if hashlib.sha256(content).hexdigest() == TABLES[fields[7]]:
+                places.update(range(start, start + size, 4))
+    return places
+
+
+def described_places(directory, elf, image):
+    """Returns the addresses of the words with the small fields in each table of
+    descriptions of parameters. Such a table has no name of its own in the file, so all
+    of its rows have to fit: a default of at most 1, scope, access, note value or 0xFF,
+    unit, the number of the row, and a zero."""
+    places = set()
+    for line in tool(directory, "llvm-readelf", "-s", "-W", elf).splitlines():
+        fields = line.split()
+        if len(fields) < 8 or fields[3] != "OBJECT":
+            continue
+        start, size = int(fields[1], 16), int(fields[2], 0)
+        rows = range(start, start + size, DESCRIPTION.size)
+        if not size or size % DESCRIPTION.size or size > 256 * DESCRIPTION.size:
+            continue
+        if all(
+            default <= 0x8000 and scope <= 1 and access <= 2 and note in (0, 1, 2, 0xFF)
+            and unit <= 5 and number == row and end == 0
+            for row, place in enumerate(rows)
+            for default, scope, access, note, unit, number, end in [DESCRIPTION.unpack_from(image, place - START)]
+        ):
+            places.update(place + offset for place in rows for offset in (20, 24))
+    return places
+
+
+def words_of_data(path, image, sections):
+    """Yields the address of each word of the constant and the variable data. The words
+    are counted from the start of each input section, because the linker puts texts and
+    constants of another alignment between the aligned ones."""
+    with open(path, encoding="utf-8") as file:
+        inputs = [
+            (int(match[1], 16), int(match[2], 16)) for match in map(INPUT.match, file) if match
+        ]
+    for section in (".rodata", ".data"):
+        place, size = sections[section]
+        end = place + size
+        for start, length in sorted(part for part in inputs if part[1] and place <= part[0] < end):
+            if start < place or start + length > end or any(image[place - START : start - START]):
+                raise Rejection(f"its map does not fit at {place:#x}")
+            yield from range(start, start + length - 3, 4)
+            place = start + length
+        if any(image[place - START : end - START]):
+            raise Rejection(f"its map does not fit at {place:#x}")
 
 
 class Code:
@@ -199,7 +291,7 @@ class Code:
                     raise Rejection(f"no path reaches the code at {place:#x}")
 
 
-def check_instruction(address, instruction, image_end):
+def check_instruction(address, instruction, image_end, function):
     code = LABEL.sub("", instruction)
     for word in WORD.findall(NUMBER.sub(" ", code)):
         if word not in WORDS and not GENERAL.fullmatch(word):
@@ -209,10 +301,10 @@ def check_instruction(address, instruction, image_end):
     for number in NUMBER.findall(code):
         value = int(number, 0) & 0xFFFFFFFF
         inside = START <= value < image_end
-        if value in REGISTERS or value in NUMBERS or inside:
+        if value in REGISTERS or function in NUMBERS.get(value, []) or inside:
             continue
         if any(low <= value < high for low, high in SUSPICIOUS):
-            raise Rejection(f"it holds the address {value:#x}, in {instruction!r} at {address:#x}")
+            raise Rejection(f"it holds the address {value:#x}, in {instruction!r} at {address:#x} in {function}")
 
 
 def unexecuted(directory, elf, reached, path):
@@ -222,25 +314,25 @@ def unexecuted(directory, elf, reached, path):
     unknown = executed - reached.keys()
     if not executed or unknown:
         raise Rejection(f"{path} does not belong to this program")
-    names = {}
-    for line in tool(directory, "llvm-readelf", "-s", "-W", "--demangle", elf).splitlines():
-        fields = line.split(maxsplit=7)
-        if len(fields) == 8 and fields[3] in ("FUNC", "NOTYPE") and not fields[7].startswith("."):
-            names.setdefault(int(fields[1], 16), fields[7])
-    places = sorted(names)
-    lines, function = [], None
+    names = Names(directory, elf)
+    lines, function, repeated = [], None, 0
     for address in sorted(reached.keys() - executed):
-        place = bisect.bisect_right(places, address)
-        name = names[places[place - 1]] if place else "?"
+        name = names.of(address)
         if name != function:
             function = name
             lines.append(f"{name}:")
-        lines.append(f"  {address:#x}  {reached[address]}")
+            before = None
+        if reached[address] == before:
+            repeated += 1
+            lines[-1] = f"  {first:#x}  {before}, and the same {repeated} more times up to {address:#x}"
+            continue
+        first, before, repeated = address, reached[address], 0
+        lines.append(f"  {address:#x}  {before}")
     lines.append(f"{len(reached) - len(executed)} of {len(reached)} instructions did not run")
     return lines
 
 
-def check(directory, elf, binary):
+def check(directory, elf, binary, link_map):
     with open(binary, "rb") as file:
         image = file.read()
     end = START + len(image)
@@ -252,19 +344,17 @@ def check(directory, elf, binary):
         raise Rejection(f"it ends at {end:#x}, and the records of the firmware start at {END:#x}")
 
     reached = Code(directory, elf, image, sections, functions).reach()
-    seen = set()
+    seen, names = set(), Names(directory, elf)
     for address, instruction in sorted(reached.items()):
-        check_instruction(address, instruction, end)
+        check_instruction(address, instruction, end, names.of(address))
         seen.update(int(n, 0) for n in NUMBER.findall(instruction) if int(n, 0) in REGISTERS)
-    # A pointer in constant or variable data is aligned.
-    for section in (".rodata", ".data"):
-        start, size = sections[section]
-        for place in range(start, start + size - 3, 4):
-            (value,) = struct.unpack_from("<I", image, place - START)
-            if value in DATA_NUMBERS or START <= value < end:
-                continue
-            if 0x01C00000 <= value < 0x02100000:
-                raise Rejection(f"its data holds the address {value:#x} at {place:#x}")
+    known = known_tables(directory, elf, image) | described_places(directory, elf, image)
+    for place in words_of_data(link_map, image, sections):
+        (value,) = struct.unpack_from("<I", image, place - START)
+        if place in known or START <= value < end:
+            continue
+        if any(low <= value < high for low, high in SUSPICIOUS_DATA):
+            raise Rejection(f"its data holds the address {value:#x} at {place:#x}")
     return reached, seen
 
 
@@ -272,12 +362,12 @@ def main(arguments):
     if arguments in (["-h"], ["--help"]):
         print(USAGE)
         return 0
-    if len(arguments) not in (3, 4):
+    if len(arguments) not in (4, 5):
         print(USAGE, file=sys.stderr)
         return 2
     try:
-        reached, seen = check(*arguments[:3])
-        lines = unexecuted(*arguments[:2], reached, arguments[3]) if len(arguments) == 4 else []
+        reached, seen = check(*arguments[:4])
+        lines = unexecuted(*arguments[:2], reached, arguments[4]) if len(arguments) == 5 else []
     except Rejection as rejection:
         print(rejection)
         return 1

@@ -7,16 +7,19 @@ usage: check-ram-timing NAME ...
        check-ram-timing --unexecuted NAME
 
 Checks the timing program for the RAM of a unit in download mode, from the files
-NAME.elf and NAME.bin of ram-timing-build. Exits 1 when one breaks a rule:
+NAME.elf, NAME.bin, and NAME.map of ram-timing-build. Exits 1 when one breaks a rule:
 
   - NAME.bin, which M-Flasher uploads, holds the sections of NAME.elf and nothing
     else, from 0x01C31000 to below 0x01C7F000, with its stack.
   - Every instruction that a path reaches consists of words that ram-timing-code
     lists, and the code holds nothing else but tables of jumps. No instruction
     reaches an interrupt, a special register, or a cache.
-  - No constant of an instruction, and no aligned word of the data, is an address
-    outside the program, except the five registers of TIMER4 and of the cycle
-    counter. ram-timing-code lists the numbers that only look like one.
+  - No constant of an instruction is an address outside the program, except the five
+    registers of TIMER4 and of the cycle counter. ram-timing-code lists the numbers
+    that only look like one, with the functions that may hold them.
+  - No word of the data is an address in RAM outside the program, in mapped flash,
+    or among the registers of SPI0 or the flash controller. The words are counted
+    from the start of each section that the linker put there, which NAME.map shows.
 
 It cannot tell which addresses the program computes. The check ram-timing of the
 emulator runner does that, for the same bytes. Neither sees what a computed address
@@ -56,10 +59,11 @@ trap 'rm -rf -- "${work}"' EXIT
 for name in "$@"; do
     cp -- "${name}.elf" "${work}/program.elf"
     cp -- "${name}.bin" "${work}/program.bin"
+    cp -- "${name}.map" "${work}/program.map"
     "${tools}/llvm-objcopy" --output-target=binary "${work}/program.elf" "${work}/linked.bin"
     cmp --silent "${work}/linked.bin" "${work}/program.bin" \
         || die "${name}.bin: rejected, it does not hold what ${name}.elf holds"
-    summary="$("${scripts}/ram-timing-code" "${tools}" "${work}/program.elf" "${work}/program.bin")" \
+    summary="$("${scripts}/ram-timing-code" "${tools}" "${work}/program".{elf,bin,map})" \
         || die "${name}.bin: rejected, ${summary:-the check itself failed}"
     printf '%s.bin: %s bytes, SHA-256 %s, %s\n' "${name}" "$(stat --format=%s "${work}/program.bin")" \
         "$(sha256sum "${work}/program.bin" | cut -d ' ' -f 1)" "${summary}"
@@ -67,5 +71,5 @@ done
 
 if [[ -n "${unexecuted}" ]]; then
     "${scripts}/emulator-runner" run -- ram-timing-executed "${work}/program.bin" "${work}/executed" >/dev/null
-    "${scripts}/ram-timing-code" "${tools}" "${work}/program.elf" "${work}/program.bin" "${work}/executed"
+    "${scripts}/ram-timing-code" "${tools}" "${work}/program".{elf,bin,map} "${work}/executed"
 fi

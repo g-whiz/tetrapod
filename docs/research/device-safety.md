@@ -210,6 +210,13 @@ This project ran its timing program (`docs/design/ram-timing.md`) on 2026-12-23 
 - The unit neither hung nor reset. The longest command takes at most 5.4 million cycles by the highest estimate, which is 0.11 s at 48 MHz, so nothing is known about a watchdog with a longer period.
 - TIMER4 was stopped and bits 0 to 2 of `DBG_CON` were clear when the program started.
 
+The second version ran on the same day, built from commit `a9cd1b7`, once at each level. It wrote no flash either.
+
+- The program answered all 44 commands and the read of its results, at both levels.
+- After each run, V15 ran again. The unit neither hung nor reset.
+- The longest command took 0.12 s, so nothing is known about a watchdog with a longer period.
+- TIMER4 was stopped and bits 0 to 2 of `DBG_CON` were clear when the program started.
+
 Section 2.2 of `docs/research/hardware.md` holds the times.
 
 ## 5. Recovery

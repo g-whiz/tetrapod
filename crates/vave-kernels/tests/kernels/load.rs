@@ -1,6 +1,6 @@
 use vave_kernels::{
     BLOCK_FRAMES, Event, Kernel, Memory,
-    load::{CPU0_TRACKS, FullLoad, Stage},
+    load::{CPU0_TRACKS, FullLoad, PartialLoad, Stage},
 };
 
 const TICKS: usize = BLOCK_FRAMES / vave_dsp::TICK_FRAMES as usize;
@@ -9,7 +9,8 @@ type Block = [[f32; BLOCK_FRAMES]; 2];
 
 fn render(blocks: usize, render_tracks: impl Fn(&mut FullLoad)) -> Vec<Block> {
     let mut memory = Memory::new();
-    let (load, mut lines) = memory.full_load();
+    let mut engine = memory.engine();
+    let (load, mut lines) = engine.full_load();
     load.start();
     (0..blocks)
         .map(|_| {
@@ -87,7 +88,8 @@ fn the_load_stays_loud_and_finite() {
 #[test]
 fn every_track_sounds_and_no_two_are_alike() {
     let mut memory = Memory::new();
-    let (load, _) = memory.full_load();
+    let mut engine = memory.engine();
+    let (load, _) = engine.full_load();
     load.start();
     for _ in 0..8 {
         on_one_core(load);
@@ -167,3 +169,56 @@ fn a_scene_and_a_changed_connection_change_the_values() {
         assert_ne!(events(usual), events(changed), "{changed}");
     }
 }
+
+#[test]
+fn a_load_rendered_in_parts_gives_the_blocks_of_its_kernel() {
+    let whole = PartialLoad::ALL
+        .into_iter()
+        .filter(|load| *load != PartialLoad::WithoutFade);
+    for load in whole {
+        let expected = events(load.name());
+        for parts in [[8, 0, 0], [1, 2, 5]] {
+            let mut memory = Memory::new();
+            let mut memory = memory.engine();
+            PartialLoad::Slowest.start(&mut memory);
+            PartialLoad::Slowest.render(&mut memory, 3, &mut |_| {});
+            load.start(&mut memory);
+            let mut events = Vec::new();
+            for blocks in parts {
+                load.render(&mut memory, blocks, &mut |event| events.push(event));
+            }
+            assert_eq!(events, expected, "{}", load.name());
+        }
+    }
+}
+
+#[test]
+fn only_the_replaced_hits_are_missing_without_their_fade() {
+    let events = |load: PartialLoad| {
+        let mut memory = Memory::new();
+        let mut memory = memory.engine();
+        let mut events = Vec::new();
+        load.start(&mut memory);
+        load.render(&mut memory, 8, &mut |event| events.push(event));
+        events
+    };
+    let [with_fade, without_fade] = [PartialLoad::Slowest, PartialLoad::WithoutFade].map(events);
+    assert_eq!(
+        count(&with_fade, Stage::Drums),
+        count(&without_fade, Stage::Drums)
+    );
+    let results = |events: Vec<Event>| {
+        events
+            .into_iter()
+            .filter(|event| matches!(event, Event::Result(_)))
+            .collect::<Vec<_>>()
+    };
+    let (with_fade, without_fade) = (results(with_fade), results(without_fade));
+    let first = BLOCKS_BEFORE_START;
+    assert_eq!(with_fade[..first], without_fade[..first]);
+    assert_ne!(with_fade[first], without_fade[first]);
+}
+
+/// The first notes start in the block that the setup renders, and the next ones 4
+/// blocks later.
+const BLOCKS_BEFORE_START: usize = 3;

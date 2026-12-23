@@ -57,7 +57,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
     ),
 ];
 
-fn start(load: &mut FullLoad) {
+pub(super) fn start(load: &mut FullLoad) {
     load.start_with([
         Instrument::Breaks(ORIGINAL),
         Instrument::Synthesizer,

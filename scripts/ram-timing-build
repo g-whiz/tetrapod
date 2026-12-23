@@ -6,7 +6,8 @@ usage() {
 usage: ram-timing-build LEVEL
 
 Builds the timing program for the RAM of a unit in download mode, with the
-pinned toolchain and the optimization level s or 3. Writes it to
+pinned toolchain and the optimization level s. LEVEL 3 raises that of the sound
+engine, which is vave-dsp and vave-mod. Writes it to
 target/device/ram-timing-LEVEL.elf and, as the raw bytes that M-Flasher uploads
 to 0x01C31000, to target/device/ram-timing-LEVEL.bin.
 EOT
@@ -57,11 +58,22 @@ mkdir -p "${output}"
 exec 9>"${output}/ram-timing-lock"
 flock 9
 
-export CARGO_PROFILE_FIRMWARE_OPT_LEVEL="${level}"
-"${cargo}" build --locked --manifest-path "${root}/Cargo.toml" --package vave-ram-timing --bin ram-timing \
+# Level 3 is for the sound engine alone, as in the estimates of the loads. The rest
+# keeps the level of the firmware.
+options=()
+if [[ "${level}" == 3 ]]; then
+    for package in vave-dsp vave-mod; do
+        options+=(--config "profile.firmware.package.${package}.opt-level=3")
+    done
+fi
+mkdir -p "${output}/ram-timing"
+# Each level has a map of its own, because Cargo links again only after a change.
+export RAM_TIMING_MAP="${output}/ram-timing/${name}.map"
+"${cargo}" build "${options[@]}" --locked --manifest-path "${root}/Cargo.toml" --package vave-ram-timing --bin ram-timing \
     --profile firmware --target-dir "${output}/ram-timing" --target "${fm1}/targets/pi32v2-none.json" \
     -Zjson-target-spec -Zbuild-std=core,compiler_builtins -Zbuild-std-features=compiler-builtins-mem
 cp -- "${output}/ram-timing/pi32v2-none/firmware/ram-timing" "${output}/${name}.elf.part"
 "${PI32V2_BIN}/llvm-objcopy" --output-target=binary "${output}/${name}.elf.part" "${output}/${name}.bin.part"
+cp -- "${RAM_TIMING_MAP}" "${output}/${name}.map"
 mv -- "${output}/${name}.elf.part" "${output}/${name}.elf"
 mv -- "${output}/${name}.bin.part" "${output}/${name}.bin"

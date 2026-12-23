@@ -222,7 +222,7 @@ The list of cases is `vave_kernels::cases`, which the image and the host tool sh
 
 Two more groups of cases settle what Section 2.1 of `docs/research/hardware.md` leaves open:
 
-- One branch that repeats in a loop, with taken, alternating, and random patterns. Equal costs mean that the core predicts no branch.
+- One branch that repeats in a loop, with taken, alternating, and random patterns. Equal costs mean that the core predicts no branch. In RAM at 48 MHz the costs were equal (Section 2.2.2 of `docs/research/hardware.md`).
 - Loads and stores to RAM on one core while the other core is idle, and while it does the same. The difference is what the cores cost each other.
 
 One branch or load is far shorter than a timer tick, so these cases need TIMER4 over many repetitions, or the counters.
@@ -307,7 +307,7 @@ The rules use the largest time of the slowest load, because the slowest block de
 
 ### 5.3. Order of Cuts
 
-By the calibrated estimate of Section 5.5, the slowest load fits after steps 1 and 2. It has a margin for the error of the estimate only with `opt-level = 3` for the sound engine. At that level, it also fits after step 2 alone, but without a margin. The busy load fits without a step at both levels, and with a margin only at 3.
+By the estimate of Section 5.5, the slowest load is within the limits after steps 1 and 2 at both levels, and with `opt-level = 3` for the sound engine also after step 2 alone. The busy load is within them without a step at both levels. This does not show that any of them fits. The estimate leaves out cache misses, the work of the other core, and more, and in several of these cases the work of the other core alone takes more than what is left. Only the benchmark image at 320 MHz can show that a load fits.
 
 Depth of sound design comes first (OD-5). If 4 tracks do not fit, the full load is measured again after each step:
 
@@ -342,43 +342,70 @@ An earlier version of this rule allowed the modulation 225,000 cycles, which is 
 
 `just device-cost` runs both loads of Section 5.1 in the emulator, one instruction at a time, and weights each instruction with its cost from Section 2.1 of `docs/research/hardware.md`. The low and the high value use the lower and the higher figure of the sources, and both include the waits for a result. An `f32` instruction that is paired with a load or a store costs what the longer of the two costs. These are estimates from executed instructions and not measured cycles.
 
-A third value is calibrated. It uses what single instructions cost on the unit (Section 2.2 of `docs/research/hardware.md`), and the figure of pi32v2-isa for an instruction that the unit has not timed. Compared with the low value, it takes 9 cycles for a taken forward branch, 6 for a backward one, 2 for a load or a store, and no wait for a loaded value. Nothing in it is fitted to a kernel. For the kernels that ran on the unit, the calibrated value differs from the measured one by this much (calculated):
+A third value is calibrated. It uses what single instructions cost on the unit (Section 2.2 of `docs/research/hardware.md`), and the figure of pi32v2-isa for an instruction that the unit has not timed. Compared with the low value, it takes 9 cycles for a taken forward branch, 6 for a backward one, 2 for a load or a store, and no wait for a loaded value. Nothing in it is fitted to a kernel. The second version of the timing program ran the single kernels and both loads on the unit. The calibrated value differs from the measured one by this much (calculated):
 
-| Kernel | At `"s"` | At 3 |
+| Code | At `"s"` | At 3 |
 | --- | --- | --- |
-| Oscillator | +5% | +13% |
-| Filter | +4% | -2% |
-| EQ | -3% | -1% |
-| Drum hit | -2% | -1% |
-| Modulation of 8 voices | -8% | -3% |
+| Oscillator | +1% | +1% |
+| Filter | -2% | +5% |
+| EQ | -1% | +1% |
+| Drum hit | 0% | -1% |
+| Modulation of 8 voices | -4% | -4% |
+| Full load, slowest block | -1.2% | -1.2% |
+| Full load, mean block | -1.4% | -1.4% |
+| Busy load, mean block | -1.8% | -1.6% |
 
-The errors range from -8% to +13%. Five kernels are few, so other code can lie outside that range. The low and the high value do not enclose the truth either: the measured oscillator lies below the low value at both levels, the filter does at `"s"`, and the EQ does at 3. The samples show no sign of interrupts, so the -8% of the modulation is an error of the model. The errors hold for RAM at 48 MHz, without a cache.
+- Loads: the error lies between -0.7% and -2.1% for the slowest, the median, and the mean block of the full load, the busy load, and the three single tracks. The estimate is always too low.
+- Single kernels: the error lies between -4% and +5%.
+- Parts of a load, in the mean block: the modulation is 4 to 7% too low and the distortion 5 to 6%. All other parts lie between -2% and +3%. The sum is better than its parts because their errors partly cancel.
 
-The calibrated value is the main figure of this section. A kernel whose estimate errs by -8% costs 9% more than the estimate says. A case fits with a margin only if it still fits with these 9% added (calculated). The five kernels ran on the unit with older code (Section 2.2 of `docs/research/hardware.md`), before changes that made them faster.
+These errors hold for the kernels of commit `a9cd1b7`, in RAM at 48 MHz, on one core and without a cache. The present kernels differ from those in the fade and in the busy load, which now has 2 hits that replace others. Other code can lie outside the range. The errors say nothing about the costs that the estimate leaves out (see below). The low value is also below the measured one for both loads, and the high value is 13 to 14% above it. The runs show no interrupts, so the errors are those of the model.
 
-The high value takes 10 cycles for each conditional branch that is taken. The low value takes 7.5 for a forward branch and 6.3 for a backward one, which is what regular loops on an FM-1 pay for each pass [MATRYOSHKA]. A regular loop is therefore not nearly free. The unit gave 6 cycles for each pass of the shortest loop. The cost of a branch that changes its direction irregularly is open.
+One cost of the model is known to be wrong and stays: a load, followed by an instruction that does not use its value, takes half a cycle less on the unit than the calibrated value says. A trial with this cost corrected made the case for it exact, and every load worse:
 
-The tables show the slowest block of each load in thousands of cycles, for the profile of the firmware (`opt-level = "s"`) and for a trial with `opt-level = 3` for `vave-dsp` and `vave-mod`. CPU1 may use 742, CPU0 371, and both together 1,114. "Yes" means that the case fits by the calibrated value, and "with margin" that it still fits with the error on the bad side:
-
-| Case at `"s"` | Both cores | CPU1 | CPU0 | Fits |
+| Measured value divided by the calibrated one | At `"s"` | In the trial | At 3 | In the trial |
 | --- | --- | --- | --- | --- |
-| Slowest load | 1,292 | 918 | 380 | No, by any of the three limits |
-| With a control tick of 64 frames (OD-51) | 1,185 | 857 | 329 | No. Only CPU0 fits, with margin. |
-| With a synthesizer track in place of a drum track (OD-52) | 1,144 | 770 | 380 | No, by any of the three limits |
-| With both | 1,039 | 711 | 329 | Yes, but only CPU0 with margin |
-| Busy load | 1,048 | 716 | 338 | Yes, but only CPU0 with margin |
+| Full load, slowest block | 1.012 | 1.019 | 1.013 | 1.024 |
+| Full load, mean block | 1.014 | 1.020 | 1.014 | 1.025 |
+| Busy load, mean block | 1.019 | 1.024 | 1.016 | 1.027 |
+| Modulation of 8 voices | 1.04 | 1.04 | 1.04 | 1.05 |
+| Filter | 1.02 | 1.02 | 0.95 | 0.97 |
+| EQ | 1.01 | 1.01 | 0.99 | 1.02 |
 
-| Case at 3 | Both cores | CPU1 | CPU0 | Fits |
-| --- | --- | --- | --- | --- |
-| Slowest load | 1,153 | 814 | 345 | No. Only CPU0 fits, without margin. |
-| With a control tick of 64 frames (OD-51) | 1,056 | 759 | 299 | No. The sum fits without margin and CPU0 with margin, but CPU1 is 17 over. |
-| With a synthesizer track in place of a drum track (OD-52) | 1,009 | 670 | 345 | Yes. CPU0 has no margin. |
-| With both | 914 | 617 | 299 | Yes, with margin |
-| Busy load | 916 | 618 | 303 | Yes, with margin |
+The measurement covers one address and one pair of instructions, so it does not show when the half cycle is saved.
 
-The rows with OD-51 and OD-52 are calculated from the parts and not from a build. A longer control tick halves the modulation, which saves 107 at `"s"` and 97 at 3. It also sets the parameters of the voices and effects half as often, which the rows do not count. The other track saves 148 and 144.
+The calibrated value is the main figure of this section. A case is within the limits by the estimate if the calibrated value plus 3% stays below the limit of each core. The 3% are the largest error of a load, rounded up. They cover only the error of the model for a whole load, in RAM at 48 MHz on one core. The error for the part of each core was not measured. Cache misses, the work of the other core, flash reads, envelopes, and note effects are not in the 3%, and all of them together have to fit into the cycles that are left. No row below shows that a load fits. Only the benchmark image at 320 MHz can show that.
 
-With only the longer tick at 3, CPU1 fits if CPU0 also runs the delay, with 710 on CPU1 and 348 on CPU0, but without margin. The input of the delay would then be one block old, because it needs the sum of all tracks.
+The high value takes 10 cycles for each conditional branch that is taken. The low value takes 7.5 for a forward branch and 6.3 for a backward one, which is what regular loops on an FM-1 pay for each pass [MATRYOSHKA]. A regular loop is therefore not nearly free. The unit gave 6 cycles for each pass of the shortest loop. A branch that changes its direction irregularly costs no more than a regular one (Section 2.2.2 of `docs/research/hardware.md`).
+
+The tables show the slowest block of each load in thousands of cycles, for the profile of the firmware (`opt-level = "s"`) and for a trial with `opt-level = 3` for `vave-dsp` and `vave-mod`. CPU1 may use 742, CPU0 371, and both together 1,114. "Left" is the limit less the calibrated value plus 3%, so a negative number is over the limit. "Other core" is what the work of the other core adds, at 0.1 cycle for each instruction [MATRYOSHKA-EMU]. The instructions are counted by `just device-cost`:
+
+| Case at `"s"` | Both cores | CPU1 | CPU0 | Left on CPU1 | Other core, on CPU1 | Left on CPU0 | Other core, on CPU0 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Slowest load | 1,292 | 918 | 380 | -203 | 46 | -21 | 18 |
+| With a control tick of 64 frames (OD-51) | 1,185 | 860 | 329 | -143 | 43 | 33 | 16 |
+| With a synthesizer track in place of a drum track (OD-52) | 1,144 | 770 | 380 | -50 | 38 | -21 | 18 |
+| With both | 1,037 | 711 | 329 | 10 | 35 | 33 | 16 |
+| Busy load | 1,048 | 716 | 338 | 5 | 35 | 23 | 15 |
+
+| Case at 3 | Both cores | CPU1 | CPU0 | Left on CPU1 | Other core, on CPU1 | Left on CPU0 | Other core, on CPU0 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Slowest load | 1,153 | 814 | 345 | -96 | 45 | 16 | 18 |
+| With a control tick of 64 frames (OD-51) | 1,056 | 761 | 298 | -41 | 43 | 64 | 16 |
+| With a synthesizer track in place of a drum track (OD-52) | 1,009 | 670 | 345 | 52 | 37 | 16 | 18 |
+| With both | 912 | 617 | 298 | 107 | 34 | 64 | 16 |
+| Busy load | 916 | 618 | 303 | 106 | 34 | 59 | 15 |
+
+The work of the other core alone takes more than what is left in these cases:
+
+- At `"s"`: on CPU1, with both cuts and in the busy load. No case at `"s"` keeps cycles on both cores.
+- At 3: on CPU0, in the slowest load and with OD-52 alone.
+
+Only the case with both cuts and the busy load, both at 3, keep cycles on both cores. On CPU1 this is 73 and 72 thousand, which 100 to 150 cache misses use up at 720 or 480 cycles each (calculated). A block of the busy load runs 562 lines on CPU1 at 3, and the cache holds 512.
+
+The rows with OD-51 and OD-52 are calculated from the parts and not from a build, and so are their instructions. A longer control tick halves the modulation, which saves 107 at `"s"` and 97 at 3. It also sets the parameters of the voices and effects half as often, which the rows do not count. The other track saves 148 and 144.
+
+If CPU0 also runs the delay, the longer tick alone at 3 needs 712 on CPU1 and 347 on CPU0. That leaves 9 and 14, and the work of the other core takes 40 and 19, so this split does not help. The input of the delay would also be one block old, because it needs the sum of all tracks.
 
 Step 3 of Section 5.3 follows after step 2. Half of the voices of the 2 synthesizers that are then left save 68 at `"s"` and 62 at 3, and also their part of the modulation (calculated).
 
@@ -394,9 +421,9 @@ One track costs this much, with its modulation, its three inserts, and its level
 
 The break voices read up to 16 lines of 64 bytes from flash in the block in which they start. If none of them is cached, these add 8 to 12 (calculated), so a break track and a synthesizer track cost about the same.
 
-The replaced hits are expensive, because each of them is computed for 2 more blocks. In a trial in which replaced hits stop at once, the slowest load took 207 less at `"s"` and 199 less at 3, which is 16 to 17%. By the low and the high value, a reviewer of this project found 226 to 256 and 219 to 247. 8 hits fade at once, so each of them costs about 25 in each block, as much as a hit that sounds.
+The replaced hits are expensive, because each of them is computed for 2 more blocks. In a trial in which replaced hits stop at once, the slowest load took 207 less at `"s"` and 199 less at 3, which is 16 to 17%. On the unit, the kernels of commit `a9cd1b7` took 212 and 206 less. By the low and the high value, a reviewer of this project found 226 to 256 and 219 to 247. 8 hits fade at once, so each of them costs about 25 in each block, as much as a hit that sounds.
 
-The main candidate for a cheaper fade is one ring-down for each kit, which Open Question 6 describes. In a trial at 3, the reviewer found that it saves 206 to 231 of the slowest load by the low and the high value. The slowest load without another cut then leaves 351 to 397 on CPU0 and 638 to 724 on CPU1. CPU1 fits by both values, and CPU0 only by the low one.
+The main candidate for a cheaper fade is one ring-down for each kit, which Open Question 6 describes. In a trial at 3, the reviewer found that it saves 206 to 231 of the slowest load by the low and the high value. The slowest load without another cut then leaves 351 to 397 on CPU0 and 638 to 724 on CPU1. CPU1 is then below its limit by both values, and CPU0 only by the low one.
 
 The parts of both loads, in thousands of cycles:
 
@@ -456,7 +483,7 @@ Level 3 does not pay equally everywhere. Trials set the level for parts of the c
 
 The best mix by these figures is level 3 for `vave-dsp` without the EQ and the filter. It keeps about 70% of the gain with 22% of the growth of the image, and a block runs 515 lines instead of 568.
 
-The timing run on the unit measured the older kernels. Its gains of 36 to 56% for the oscillator, the drum hit, and the modulation do not hold for the present code. Here the synthesizers and the modulation gain 10% and the drum hits 5%.
+On the unit, level 3 took 10% off the slowest block of the full load and 13% off that of the busy load, in RAM and without a cache (Section 2.2.2 of `docs/research/hardware.md`). The estimate gives 11 and 13%. The drum hit alone, with a compressed sample and a tone of 2 oscillators, got 4% slower.
 
 A profile sets the level for each package, so the EQ and the filter would need a crate of their own. The attribute that sets it for a function is unstable, and marking the functions for size made the slowest load slower than at `"s"`, probably because the compiler no longer inlined small functions into them.
 

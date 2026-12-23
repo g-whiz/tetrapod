@@ -4,7 +4,7 @@ set -euo pipefail
 source "${FAKE_LIBRARY}"
 [[ "$1 $2" == "run --" ]]
 if [[ "$3" == ram-timing-arguments ]]; then
-    value timing-arguments "--addr 0x01C31000 --call FC80 --call FC81 --read 0x01C31100:992"
+    value timing-arguments "$(<"${FAKE_LIBRARY%/*}/ram-timing-arguments")"
     exit
 fi
 record "check $3 $(cat -- "${@:4}" | tr '\n' ',')"

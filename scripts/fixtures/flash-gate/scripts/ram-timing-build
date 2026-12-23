@@ -5,4 +5,5 @@ source "${FAKE_LIBRARY}"
 [[ "$(value ram-timing-build good)" == good ]]
 mkdir -p "$(dirname "$0")/../target/device"
 printf 'timing %s\n' "$1" | tee "$(dirname "$0")/../target/device/ram-timing-$1.elf" \
+    "$(dirname "$0")/../target/device/ram-timing-$1.map" \
     >"$(dirname "$0")/../target/device/ram-timing-$1.bin"
