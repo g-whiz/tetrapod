@@ -2,7 +2,7 @@ use vave_mod::{LANES, Lane, LaneIndex, PatchChange, Segment, SongPosition};
 
 use crate::{
     ClipStart, Frame, LANE_SEGMENTS, LaneSegment, NOTE_ENDS, NOTE_STARTS, NoteEnd, NoteId,
-    NoteStart, TICKS, TRACKS, TickIndex, TrackIndex, TunedPitch, list::List,
+    NoteNumber, NoteStart, TICKS, TRACKS, TickIndex, TrackIndex, TunedPitch, list::List,
 };
 
 const _: () = {
@@ -54,7 +54,7 @@ pub(crate) struct TrackOutput {
 impl TrackOutput {
     const fn new() -> Self {
         let id = NoteId::new(0);
-        let start = NoteStart::new(Frame::FIRST, id, TunedPitch::LOWEST, 0);
+        let start = NoteStart::new(Frame::FIRST, id, NoteNumber::LOWEST, TunedPitch::LOWEST, 0);
         Self {
             lanes: None,
             clip_start: ClipStart::new(Frame::FIRST, SongPosition::START),

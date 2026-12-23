@@ -109,6 +109,7 @@ fn add_event(digest: &mut Digest, event: Event) {
             digest.add(start.frame().number().into());
             digest.add(start.id().number().into());
             digest.add(start.count());
+            digest.add(start.number().number().into());
             digest.add(bits(start.pitch().semitones()));
             digest.add(start.level().number().into());
             if let Some(glide) = start.glide() {

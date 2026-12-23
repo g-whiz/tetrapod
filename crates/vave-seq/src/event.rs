@@ -1,6 +1,6 @@
 use vave_mod::{LaneIndex, Segment, SongPosition};
 
-use crate::{Balance, Frame, Level, TickIndex, TunedPitch};
+use crate::{Balance, Frame, Level, NoteNumber, TickIndex, TunedPitch};
 
 const _: () = {
     assert!(size_of::<NoteEnd>() == 4);
@@ -167,6 +167,7 @@ pub struct NoteStart {
     count: u32,
     id: NoteId,
     frame: Frame,
+    number: NoteNumber,
     level: Level,
     pan: Balance,
     engine_value: Balance,
@@ -178,13 +179,20 @@ impl NoteStart {
     ///
     /// All random values of the note depend on `count`.
     #[must_use]
-    pub const fn new(frame: Frame, id: NoteId, pitch: TunedPitch, count: u32) -> Self {
+    pub const fn new(
+        frame: Frame,
+        id: NoteId,
+        number: NoteNumber,
+        pitch: TunedPitch,
+        count: u32,
+    ) -> Self {
         Self {
             pitch,
             glide: None,
             count,
             id,
             frame,
+            number,
             level: Level::FULL,
             pan: Balance::CENTRE,
             engine_value: Balance::CENTRE,
@@ -230,6 +238,13 @@ impl NoteStart {
     #[must_use]
     pub const fn id(self) -> NoteId {
         self.id
+    }
+
+    /// Returns the number of the note before tuning, which selects a drum hit or
+    /// a slice of a break.
+    #[must_use]
+    pub const fn number(self) -> NoteNumber {
+        self.number
     }
 
     /// Returns the pitch after tuning.

@@ -1,15 +1,20 @@
-use vave_mod::{Norm, Patch, PatchChange, Place};
+use vave_mod::{Interpolation, LaneIndex, Norm, Patch, PatchChange, Place};
 use vave_seq::{
-    BuiltInTuning, Command, Degree, Edit, FineOffset, Frames, Key, Level, LiveNote, Mode,
-    NoteNumber, NoteSource, Pitch, Tuning, TuningOffset, UserTuningIndex,
+    BuiltInTuning, ClipId, ClipStep, Command, Degree, Edit, FineOffset, Frames, Key, LaneSettings,
+    Level, LiveNote, Mode, NoteNumber, NoteSource, NoteStart, PhantomStep, Pitch, Tuning,
+    TuningOffset, UserTuningIndex,
 };
 
-use crate::stage::{Stage, note, track};
+use crate::stage::{Stage, clip, note, track};
 
 const KEY: u8 = 0;
 const MODE: u8 = 1;
 const RULE: u8 = 2;
 const TUNING: u8 = 3;
+
+/// Two choices of the tuning.
+const OFF: u8 = 0;
+const RAST: u8 = 1;
 
 fn choose(patch: &mut Patch, number: u8, entry: u8, count: u8) {
     let parameter = patch.parameter(Place::NoteEffects, number).unwrap();
@@ -20,13 +25,26 @@ fn choose(patch: &mut Patch, number: u8, entry: u8, count: u8) {
 /// Plays a pitch on track 0 and returns it in tenths of a cent, or `None` when
 /// no note starts.
 fn play(stage: &mut Stage, pitch: Pitch) -> Option<i32> {
+    Some(play_start(stage, pitch)?.pitch().tenths())
+}
+
+fn play_start(stage: &mut Stage, pitch: Pitch) -> Option<NoteStart> {
     let source = NoteSource::Key(1);
     let live = LiveNote::new(source, pitch, Level::FULL);
     let arrival = Frames::new(stage.arrival(0).number());
     stage.sequencer.note_on(track(0), live, arrival).unwrap();
     let [played, ..] = stage.block();
-    let start = played.starts.first()?.1;
-    Some(start.pitch().tenths())
+    Some(played.starts.first()?.1)
+}
+
+/// Returns the number of a note and its pitch in tenths of a cent.
+fn number_and_pitch(start: NoteStart) -> (u8, i32) {
+    (start.number().number(), start.pitch().tenths())
+}
+
+fn remove_effects(stage: &mut Stage) {
+    let empty = PatchChange::Module(Place::NoteEffects, None);
+    stage.patches[0].apply(&empty).unwrap();
 }
 
 fn degree(number: i8) -> Pitch {
@@ -141,8 +159,7 @@ fn the_tuning_comes_last_and_counts_from_the_key() {
 #[test]
 fn a_track_without_melodic_effects_ignores_the_mode() {
     let mut stage = Stage::new();
-    let empty = PatchChange::Module(Place::NoteEffects, None);
-    stage.patches[0].apply(&empty).unwrap();
+    remove_effects(&mut stage);
     let d = Key::new(2).unwrap();
     stage
         .sequencer
@@ -176,4 +193,72 @@ fn the_rule_drop_also_applies_to_the_notes_of_a_clip() {
     stage.add_notes(0, 0, [60, 61, 64].map(|number| note(0, 100, number)));
     stage.play(1);
     assert_eq!(stage.block()[0].numbers(), [60, 64]);
+}
+
+#[test]
+fn hits_of_equal_pitch_keep_their_own_numbers() {
+    let mut stage = Stage::new();
+    remove_effects(&mut stage);
+    let sharp = note(0, 100, 5).with_fine_offset(FineOffset::new(100).unwrap());
+    stage.add_notes(0, 0, [sharp, note(0, 100, 6)]);
+    stage.play(1);
+    let starts = &stage.block()[0].starts;
+    let mut played: Vec<_> = starts
+        .iter()
+        .map(|(_, start)| number_and_pitch(*start))
+        .collect();
+    played.sort_unstable();
+    assert_eq!(played, [(5, 6_000), (6, 6_000)]);
+}
+
+#[test]
+fn a_live_hit_keeps_its_number_whatever_the_mode_of_the_project() {
+    let mut stage = Stage::new();
+    remove_effects(&mut stage);
+    let pentatonic = Command::Mode(Key::C, Mode::MajorPentatonic);
+    stage.sequencer.command(pentatonic);
+    let start = play_start(&mut stage, fixed(5)).unwrap();
+    assert_eq!(number_and_pitch(start), (5, 5_000));
+}
+
+#[test]
+fn the_number_follows_the_mode_and_not_the_tuning() {
+    let major = Command::Mode(Key::C, Mode::Major);
+    let cases = [
+        (fixed(64), RAST, (64, 63_500)),
+        (fixed(61), OFF, (62, 62_000)),
+        (degree(2), OFF, (64, 64_000)),
+    ];
+    for (pitch, tuning, expected) in cases {
+        let mut stage = Stage::new();
+        stage.sequencer.command(major);
+        choose(&mut stage.patches[0], RULE, 1, 3);
+        choose(&mut stage.patches[0], TUNING, tuning, 10);
+        let start = play_start(&mut stage, pitch).unwrap();
+        assert_eq!(number_and_pitch(start), expected, "{pitch:?}");
+    }
+}
+
+#[test]
+fn a_lane_of_the_tuning_moves_the_pitch_and_not_the_number() {
+    let mut stage = Stage::new();
+    let id = ClipId::new(track(0), clip(0));
+    let lane = LaneIndex::new(0).unwrap();
+    let tuning = stage.patches[0].parameter(Place::NoteEffects, TUNING);
+    let settings = LaneSettings::new(tuning.unwrap(), Interpolation::Hold, PhantomStep::Wrap);
+    stage.edit(Edit::Lane(id, lane, Some(settings)));
+    for (step, entry) in [(0, OFF), (1, RAST)] {
+        let step = ClipStep::new(step).unwrap();
+        let value = Some(Norm::for_choice(entry, 10));
+        stage.edit(Edit::Value(id, lane, step, value));
+    }
+    stage.add_notes(0, 0, [note(0, 100, 64), note(1, 100, 64)]);
+    stage.play(1);
+    let [played, ..] = stage.blocks(100);
+    let played: Vec<_> = played
+        .starts
+        .iter()
+        .map(|(_, start)| number_and_pitch(*start))
+        .collect();
+    assert_eq!(played, [(64, 64_000), (64, 63_500)]);
 }

@@ -177,18 +177,12 @@ impl SoundingNotes {
     /// A sounding note of the same number ends first, and in a full table the
     /// oldest note ends. A track that has used all starts of the block refuses the
     /// note and ends none for it.
-    pub(crate) fn start(
-        &mut self,
-        number: NoteNumber,
-        until: Until,
-        start: NoteStart,
-        output: &mut TrackOutput,
-    ) {
+    pub(crate) fn start(&mut self, until: Until, start: NoteStart, output: &mut TrackOutput) {
         if output.has_all_starts() {
             self.refused = self.refused.wrapping_add(1);
             return;
         }
-        let frame = start.frame();
+        let (frame, number) = (start.frame(), start.number());
         self.end(frame, output, |note| note.number == number);
         if self.notes.is_full() {
             self.stolen = self.stolen.wrapping_add(1);

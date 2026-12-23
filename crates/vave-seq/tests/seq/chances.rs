@@ -151,7 +151,13 @@ fn run(seed: u32, plays_live: bool) -> [Vec<(u32, NoteStart)>; 2] {
         .map(|(frame, start)| {
             (
                 *frame,
-                NoteStart::new(start.frame(), id(), start.pitch(), start.count()),
+                NoteStart::new(
+                    start.frame(),
+                    id(),
+                    start.number(),
+                    start.pitch(),
+                    start.count(),
+                ),
             )
         })
         .collect();

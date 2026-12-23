@@ -403,7 +403,7 @@ The estimate leaves out these costs, which come on top:
 | Instruction cache | A block of either load runs code from 275 to 277 lines of 64 bytes at `"s"` and 404 to 409 at 3, which is about 17 and 26 KB. If none of it is cached, the misses add 132 to 199 thousand cycles at `"s"` and 194 to 294 at 3 (calculated). This takes 480 cycles for a line, as measured for sequential code, or the 720 that the model of [MATRYOSHKA-EMU] fitted. |
 | Flash reads of samples | Unknown. The estimate charges a load from flash like one from RAM. |
 | Both cores at work | The model of [MATRYOSHKA-EMU] charges 0.1 cycle more for each instruction. For the slowest load, that is 142 thousand cycles at `"s"` and 109 at 3 for both cores together, which is 4 to 5% (calculated). |
-| Sequencer | 29,600 instructions in the median block while 4 clips play, and 287,200 in the most expensive block known (Section 12 of `docs/design/sequencer.md`). Its cost in cycles is not estimated. |
+| Sequencer | 29,600 instructions in the median block while 4 clips play, and 287,000 in the most expensive block known (Section 12 of `docs/design/sequencer.md`). Its cost in cycles is not estimated. |
 | Amplitude envelopes and note effects | Unknown |
 
 The code fits into the instruction cache of 32 KB, so later blocks find most of it there. How much stays depends on the number of ways, on which the sources disagree (Section 10 of `docs/research/hardware.md`), and on the other code that runs.

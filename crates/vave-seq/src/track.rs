@@ -196,9 +196,10 @@ impl Track {
             return;
         };
         let pitch = effects.pitch(number, FineOffset::ZERO);
-        let start = NoteStart::new(frame, NoteId::new(0), pitch, count).with_level(note.level());
+        let start =
+            NoteStart::new(frame, NoteId::new(0), number, pitch, count).with_level(note.level());
         let until = Until::Release(note.source());
-        self.notes.start(number, until, start, output);
+        self.notes.start(until, start, output);
     }
 
     fn play_step(
@@ -225,13 +226,13 @@ impl Track {
             };
             let pitch = effects.pitch(number, note.fine_offset());
             let count = step.note_count(note, id);
-            let start = NoteStart::new(pulse.frame, NoteId::new(0), pitch, count)
+            let start = NoteStart::new(pulse.frame, NoteId::new(0), number, pitch, count)
                 .with_level(note.level())
                 .with_pan(note.pan())
                 .with_engine_value(note.engine_value());
             let duration = playing.duration(step, note);
             let until = Until::Pulse(pulse.count.wrapping_add(duration));
-            self.notes.start(number, until, start, output);
+            self.notes.start(until, start, output);
         }
     }
 

@@ -83,12 +83,13 @@ For each block, CPU0 fills this output for the job of Section 6.1 of `docs/desig
 | 4 | Clip start: frame and origin | 1 per track | 12 |
 | 5 | Segments, or none to clear a lane: tick, lane, and segment | 16 per track | 20 each |
 | 6 | Note ends: frame and identifier | 32 per track | 4 each |
-| 6 | Note starts: frame, identifier, pitch after tuning, the three note values, the note count, and the start of a glide (Section 7.4) | 16 per track | 24 each |
+| 6 | Note starts: frame, identifier, number of the note after key and mode (Section 7.3), pitch after tuning, the three note values, the note count, and the start of a glide (Section 7.4) | 16 per track | 24 each |
 | 7 | Position at the end of the tick | 4 | 8 each |
 
 With counts, a flag, and padding, a track takes 36 + 12 + 320 + 128 + 384 + 8 = 888 bytes, and the output of 4 tracks 4 x 888 + 4 + 12 + 32 = 3,600.
 
 - Ends and starts have separate lists in the order of their frames. CPU1 merges the two lists of a tick by frame, with ends first in the same frame, so a note shorter than a tick starts before it ends.
+- The number of a note start selects the drum hit or the slice of a break. The pitch cannot select it, because a fine offset of 100 cents gives hit 5 the pitch of hit 6. Neither the tuning nor the fine offset changes the number.
 - The note count, which `vave-mod` hashes for its random values, is made from the clip, the pass, the step, the pitch, and the repeat number of a sequenced note. Equal clips in two places of a track therefore get different values. Live notes use a counter of their own, so playing along never changes the random values of a clip.
 - A block ends at most the 16 notes that sound at its start and the 16 that start in it, so an end always fits. A track that has used its 16 starts refuses the next one, counts it, and steals no note for it. No track can take the room of another.
 - A segment goes out in the tick that contains its keyframe. Its phase belongs to the end of the tick, as in Section 7 of `docs/design/modulation.md`, so the tick already gives the new value.
@@ -313,10 +314,10 @@ impl Sequencer {
 | Block | Median | Largest | Share of the largest |
 | --- | --- | --- | --- |
 | 4 clips play, with 8 lanes each and 8 notes on every eighth step. The largest is a block in which a step starts. | 29,600 | 75,600 | 8% |
-| The first block, which starts these clips, 32 notes, and 32 lanes | | 117,300 | 13% |
-| In each block, every track changes its clip, the tempo changes, and 32 live notes arrive | 243,300 | 245,100 | 26% |
-| In each block, the tempo, the swing, and a lane of each track change, and 32 live notes arrive. 8 lanes have values on the first and the last of 64 steps, and 8 notes lie on each step. | 190,100 | 262,300 | 28% |
-| The same with values on every step of a clip of 16 thirty-second triplets | 183,700 | 287,200 | 31% |
+| The first block, which starts these clips, 32 notes, and 32 lanes | | 117,100 | 13% |
+| In each block, every track changes its clip, the tempo changes, and 32 live notes arrive | 243,100 | 244,900 | 26% |
+| In each block, the tempo, the swing, and a lane of each track change, and 32 live notes arrive. 8 lanes have values on the first and the last of 64 steps, and 8 notes lie on each step. | 190,100 | 262,100 | 28% |
+| The same with values on every step of a clip of 16 thirty-second triplets | 183,700 | 287,000 | 31% |
 
 ## 13. Security Considerations
 

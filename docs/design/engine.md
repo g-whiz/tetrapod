@@ -503,7 +503,6 @@ The tests drive the engine with a real `Sequencer`, because only `vave-seq` can 
 | `vave-dsp` | The fade kernel: a fade-out for a voice of one channel and for a stereo signal, and the matching fade-in for a crossfade. Its length is a public constant, and it accepts a tick of either length. | Sections 5.3, 8, and 9 |
 | `vave-dsp` | A form of the filter for one channel, and gains that place one channel in the stereo field | A voice has one channel until its pan |
 | `vave-dsp` | The kernels `envelope` and `limiter`, added as Section 3.4 of `docs/design/benchmark.md` describes | Sections 6 and 8.3 |
-| `vave-seq` | `NoteStart` returns the `NoteNumber` of the note beside its tuned pitch | Section 13.1 |
 | `vave-mod` | `SLOTS` becomes 4 and `VOICES` becomes 4. `VOICE_SLOTS` stays 4, so every modulator can run per voice. | OD-55, and Section 11 |
 | `vave-mod` | `TrackModulation::load(&mut self, patch: &Patch)`, which replaces the patch, ends all voices, and clears the segments | Section 9 |
 | `vave-mod` | A function of `Patch` that returns the `ParameterIndex` of every parameter of a place in one pass | `Patch::parameter` searches the table for each number |
@@ -512,40 +511,9 @@ The counts of `vave-mod` also set the number of modulators in the modulation cas
 
 ### 13.1. Note Number of a Start
 
-A drum hit or a slice is a note number, but `NoteStart` holds only the pitch after its fine offset of up to 100 cents. Note 5 with an offset of 100 cents and note 6 without one have the same pitch, so the engine could not tell which hit to play.
+This part needs no change. `NoteStart::number` returns the number of the note, and Section 3.5 of `docs/design/sequencer.md` defines it. The engine uses it on breaks and drums only, to choose the slice or the hit.
 
-The number is the one that `Effects::note` returns: after the key and mode effect, and before the tuning and the fine offset.
-
-| Case | Number | Pitch in semitones |
-| --- | --- | --- |
-| Drum track, hit 5, fine offset 100 cents | 5 | 6 |
-| Drum track, hit 6, no offset | 6 | 6 |
-| Synthesizer, note 64, tuning Rast in C | 64 | 63.5 |
-| Synthesizer, note 61, C major, rule `Up` | 62 | 62 |
-| Synthesizer, degree 2, C major | 64 | 64 |
-
-On a drum or break track, `Place::NoteEffects` is empty, so the number is the played hit or slice, unchanged. A pitch that is stored as a scale degree counts from note 60 there and selects no hit, so the interface enters hits and slices as note numbers. On a synthesizer track, the key and mode effect can move a played key to another note, and the number is then the note that sounds and not the key. The engine uses it on breaks and drums only. A tuning never changes it.
-
-The exact change in `vave-seq`:
-
-1. In `event.rs`, `NoteStart` gets the private field `number: NoteNumber`, and this constructor and getter:
-
-   ```rust
-   pub const fn new(frame: Frame, id: NoteId, number: NoteNumber, pitch: TunedPitch, count: u32) -> Self;
-
-   /// Returns the number of the note before tuning, which selects a drum hit or
-   /// a slice of a break.
-   pub const fn number(self) -> NoteNumber;
-   ```
-
-2. In `track.rs`, `play_live` and `play_step` pass the `number` that they already have.
-3. In `sounding.rs`, `SoundingNotes::start` loses its parameter `number` and reads `start.number()`. The number then has one source.
-4. In `output.rs`, the placeholder start uses `NoteNumber::LOWEST`. The test helper in `tests/seq/chances.rs` passes `start.number()`.
-5. The fields take 22 bytes today, so the checked sizes stay: 24 bytes for `NoteStart`, 888 for `TrackOutput`, and 3,600 for `BlockOutput`.
-6. The kernel in `vave-kernels/src/sequencer/player.rs` adds the number to its digest, so the comparison with the device covers it. The expected digest changes.
-7. In Section 3.5 of `docs/design/sequencer.md`, the row for note starts names the number.
-
-The tests cover the cases of the table, a live note on a drum track, and a sequenced note whose number a lane of the tuning leaves unchanged.
+On these tracks, `Place::NoteEffects` is empty, so the number is the played hit or slice, unchanged. A pitch that is stored as a scale degree counts from note 60 there and selects no hit, so the interface enters hits and slices as note numbers.
 
 On breaks and drums, the engine adds (pitch in tenths of a cent - 1,000 x number) / 1,000 semitones to the parameter `Pitch`. This is the fine offset, because these tracks have no tuning.
 
@@ -667,7 +635,7 @@ Each step is a change of its own that passes `just check`, is reviewed, and is m
 
 | Step | Content | After step |
 | --- | --- | --- |
-| 1 | `vave-seq`: the note number in `NoteStart` (Section 13.1) | - |
+| 1 | `vave-seq`: the note number in `NoteStart`, which exists (Section 13.1) | - |
 | 2 | `vave-dsp`: `TICK_FRAMES` moves here, and the kernels use it | - |
 | 3 | `vave-mod`: 4 modulators and 4 voices, with the cases of the benchmark | 2 |
 | 4 | `vave-dsp`: the fade kernel, the kernel `envelope`, and the simulation of Section 12.1 | 2 |
