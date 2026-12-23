@@ -162,12 +162,14 @@ impl Eq {
     pub fn process(&mut self, mut left: &mut [f32], mut right: &mut [f32]) {
         while !left.is_empty() {
             let (frames, shape) = self.shape.advance_group(left.len());
-            let bands = bands(shape);
+            let bands = Bands::new(&shape);
             let (left_group, left_rest) = left.split_at_mut(frames);
             let (right_group, right_rest) = right.split_at_mut(frames.min(right.len()));
             for (samples, states) in [left_group, right_group].into_iter().zip(&mut self.states) {
-                for (band, state) in bands.iter().zip(states) {
-                    band.process(state, samples);
+                if let Ok(group) = samples.try_into() {
+                    bands.process_group(states, group);
+                } else {
+                    bands.process(states, samples);
                 }
             }
             (left, right) = (left_rest, right_rest);
@@ -175,46 +177,206 @@ impl Eq {
     }
 }
 
-/// A biquad whose coefficients are sums and differences of the usual ones.
-///
-/// At a low frequency, the usual coefficients nearly cancel out, and rounding
-/// them to an `f32` would shift the gain by more than 0.1 dB. These sums are small
-/// numbers with all their digits.
-struct Biquad {
-    direct: f32,
-    input: [f32; 2],
-    output: [f32; 2],
+/// The number of frames that share their coefficients while the bands change.
+const GROUP: usize = 8;
+
+/// A filter of one band and one channel, which remembers two values.
+trait Band {
+    fn advance(&self, state: &mut State, sample: &mut f32);
+
+    /// Filters a group without a jump, because each one takes as long as four
+    /// multiplications.
+    #[expect(
+        clippy::inline_always,
+        reason = "the group is computed in registers, which a call would save and load"
+    )]
+    #[inline(always)]
+    fn process_group(&self, state: &mut State, group: &mut [f32; GROUP]) {
+        let mut local = *state;
+        let [a, b, c, d, e, f, g, h] = group;
+        self.advance(&mut local, a);
+        self.advance(&mut local, b);
+        self.advance(&mut local, c);
+        self.advance(&mut local, d);
+        self.advance(&mut local, e);
+        self.advance(&mut local, f);
+        self.advance(&mut local, g);
+        self.advance(&mut local, h);
+        *state = local;
+    }
+
+    #[inline]
+    fn process(&self, state: &mut State, samples: &mut [f32]) {
+        let mut local = *state;
+        let (groups, rest) = samples.as_chunks_mut();
+        for group in groups {
+            self.process_group(&mut local, group);
+        }
+        for sample in rest {
+            self.advance(&mut local, sample);
+        }
+        *state = local;
+    }
 }
 
-impl Biquad {
-    /// Creates the filter from the polynomials in s of its numerator and its
-    /// denominator, lowest power last, for the bilinear transform with s = (1 -
-    /// 1/z)/(1 + 1/z).
-    fn new(numerator: [f32; 3], denominator: [f32; 3]) -> Self {
-        let scale = 1.0 / (denominator[0] + denominator[1] + denominator[2]);
+/// The filters of all bands.
+///
+/// Each is a biquad with the usual coefficients b0 to b2 and a1 and a2, which
+/// follow from the bilinear transform with s = (1 - 1/z)/(1 + 1/z). At a low
+/// frequency, these coefficients nearly cancel out in their sums, which are
+/// b0 + b1 + b2 and 1 + a1 + a2, and rounding them to an `f32` would shift the
+/// gain by more than 0.1 dB. So a filter takes these sums, which are small numbers
+/// with all their digits, and adds up `slope` from them.
+struct Bands {
+    low: LowShelf,
+    peaks: [PeakBand; 2],
+    high: HighShelf,
+}
+
+/// The input and the output have their own sums.
+struct LowShelf {
+    direct: f32,
+    input: f32,
+    output: f32,
+    input_sum: f32,
+    output_sum: f32,
+}
+
+/// A peak changes neither the lowest nor the highest frequencies, so the filter
+/// computes only the difference that it adds to its input.
+struct PeakBand {
+    direct: f32,
+    added: f32,
+    sum: f32,
+}
+
+/// A high shelf leaves the lowest frequencies as they are, so both sums are the
+/// same.
+struct HighShelf {
+    direct: f32,
+    input: f32,
+    output: f32,
+    sum: f32,
+}
+
+impl Bands {
+    #[inline]
+    fn new(shape: &Shape) -> Self {
+        let [
+            low,
+            low_gain,
+            first,
+            first_boost,
+            first_cut,
+            second,
+            second_boost,
+            second_cut,
+            high,
+            high_gain,
+        ] = *shape;
         Self {
-            direct: (numerator[0] + numerator[1] + numerator[2]) * scale,
-            input: [2.0 * numerator[1] * scale, 4.0 * numerator[2] * scale],
-            output: [2.0 * denominator[1] * scale, 4.0 * denominator[2] * scale],
+            low: LowShelf::new(low, low * low_gain),
+            peaks: [
+                PeakBand::new(first, first_boost, first_cut),
+                PeakBand::new(second, second_boost, second_cut),
+            ],
+            high: HighShelf::new(high, high_gain),
         }
     }
 
-    fn process(&self, state: &mut State, samples: &mut [f32]) {
-        let State {
-            output: mut pending,
-            mut slope,
-        } = *state;
-        for sample in samples {
-            let input = *sample;
-            let output = self.direct * input + pending;
-            slope += self.input[1] * input - self.output[1] * output;
-            pending += slope + (self.input[0] * input - self.output[0] * output);
-            *sample = output;
+    fn process_group(&self, states: &mut [State; 4], group: &mut [f32; GROUP]) {
+        let [low, first, second, high] = states;
+        self.low.process_group(low, group);
+        self.peaks[0].process_group(first, group);
+        self.peaks[1].process_group(second, group);
+        self.high.process_group(high, group);
+    }
+
+    fn process(&self, [low, peaks @ .., high]: &mut [State; 4], samples: &mut [f32]) {
+        self.low.process(low, samples);
+        for (band, state) in self.peaks.iter().zip(peaks) {
+            band.process(state, samples);
         }
-        *state = State {
-            output: pending,
-            slope,
-        };
+        self.high.process(high, samples);
+    }
+}
+
+impl LowShelf {
+    #[inline]
+    fn new(frequency: f32, raised: f32) -> Self {
+        let (width, square) = (SQRT_2 * frequency, frequency * frequency);
+        let (raised_width, raised_square) = (SQRT_2 * raised, raised * raised);
+        let scale = 1.0 / (1.0 + width + square);
+        let direct = (1.0 + raised_width + raised_square) * scale;
+        Self {
+            direct,
+            input: 2.0 * raised_width * scale - direct,
+            output: 1.0 - 2.0 * width * scale,
+            input_sum: 4.0 * raised_square * scale,
+            output_sum: 4.0 * square * scale,
+        }
+    }
+}
+
+impl PeakBand {
+    #[inline]
+    fn new(frequency: f32, boost: f32, cut: f32) -> Self {
+        let (width, square) = (frequency * cut, frequency * frequency);
+        let scale = 1.0 / (1.0 + width + square);
+        Self {
+            direct: (boost - cut) * frequency * scale,
+            added: 1.0 - 2.0 * width * scale,
+            sum: 4.0 * square * scale,
+        }
+    }
+}
+
+impl HighShelf {
+    #[inline]
+    fn new(frequency: f32, gain: f32) -> Self {
+        let (width, square) = (SQRT_2 * frequency, frequency * frequency);
+        let (raised, raised_width) = (gain * gain, gain * width);
+        let scale = 1.0 / (1.0 + width + square);
+        let direct = (raised + raised_width + square) * scale;
+        Self {
+            direct,
+            input: 2.0 * raised_width * scale - direct,
+            output: 1.0 - 2.0 * width * scale,
+            sum: 4.0 * square * scale,
+        }
+    }
+}
+
+impl Band for LowShelf {
+    #[inline]
+    fn advance(&self, state: &mut State, sample: &mut f32) {
+        let input = *sample;
+        let output = self.direct * input + state.output;
+        state.slope += self.input_sum * input - self.output_sum * output;
+        state.output = self.input * input + self.output * output + state.slope;
+        *sample = output;
+    }
+}
+
+impl Band for PeakBand {
+    #[inline]
+    fn advance(&self, state: &mut State, sample: &mut f32) {
+        let direct = self.direct * *sample;
+        let added = direct + state.output;
+        state.slope -= self.sum * added;
+        state.output = direct + self.added * added + state.slope;
+        *sample += added;
+    }
+}
+
+impl Band for HighShelf {
+    #[inline]
+    fn advance(&self, state: &mut State, sample: &mut f32) {
+        let input = *sample;
+        let output = self.direct * input + state.output;
+        state.slope += self.sum * (input - output);
+        state.output = self.input * input + self.output * output + state.slope;
+        *sample = output;
     }
 }
 
@@ -234,46 +396,6 @@ fn shape(low: Shelf, first: Peak, second: Peak, high: Shelf) -> Shape {
         warped(high.frequency) * high_root,
         high_root * high_root,
     ]
-}
-
-fn bands(shape: Shape) -> [Biquad; 4] {
-    let [
-        low,
-        low_gain,
-        first,
-        first_boost,
-        first_cut,
-        second,
-        second_boost,
-        second_cut,
-        high,
-        high_gain,
-    ] = shape;
-    let raised = low * low_gain;
-    [
-        Biquad::new(
-            [1.0, SQRT_2 * raised, raised * raised],
-            [1.0, SQRT_2 * low, low * low],
-        ),
-        peak(first, first_boost, first_cut),
-        peak(second, second_boost, second_cut),
-        Biquad::new(
-            [
-                high_gain * high_gain,
-                SQRT_2 * high_gain * high,
-                high * high,
-            ],
-            [1.0, SQRT_2 * high, high * high],
-        ),
-    ]
-}
-
-fn peak(frequency: f32, boost: f32, cut: f32) -> Biquad {
-    let square = frequency * frequency;
-    Biquad::new(
-        [1.0, frequency * boost, square],
-        [1.0, frequency * cut, square],
-    )
 }
 
 /// Returns the frequency that the bilinear transform moves to `frequency`.

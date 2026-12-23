@@ -1,7 +1,7 @@
 pub(crate) const KNOWN: &[(&str, usize, u64)] = &[
-    ("load", 832, 0x0f0b_72cf_d9e1_5d3c),
-    ("load-cpu0", 208, 0x5d3a_fe90_60e1_5b68),
-    ("load-cpu1", 640, 0x7137_9dbc_c42c_95a8),
+    ("load", 832, 0x73e0_f0e9_9613_aa4f),
+    ("load-cpu0", 208, 0x4923_2983_349b_e386),
+    ("load-cpu1", 640, 0x9ce8_a31a_07ae_dfb7),
     ("mod-empty", 24, 0x456f_3723_9bcc_d9d5),
     ("mod-voices", 24, 0x003d_61dd_91ea_1b45),
     ("mod-lfo-track", 24, 0x456f_3723_9bcc_d9d5),
