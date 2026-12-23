@@ -48,12 +48,12 @@ There is one FM-1, called the unit, and no spare. An agent MUST read `docs/desig
 
 ## Project Status
 
-As of 2026-12-22, milestone M1 of `docs/design/roadmap.md` is done. The code of M2, the recovery core, the switch to 320 MHz, and the status message exist, and their emulator checks pass locally and in CI. M3 is partly done.
+As of 2026-12-23, milestone M1 of `docs/design/roadmap.md` is done. The code of M2, the recovery core, the switch to 320 MHz, and the status message exist, and their emulator checks pass locally and in CI. M3 is partly done.
 
 What exists:
 
 - The checks, git hooks, and CI for Rust code on the host.
-- The crate `vave-dsp`, with a parameter ramp, a sine, `tan`, `log2`, and the parameter types of the nine kernels in Section 3.2 of `docs/design/benchmark.md`. The kernels themselves do not exist yet. Helpers for their acceptance tests exist.
+- The crate `vave-dsp`, with a parameter ramp, a sine, `tan`, `log2`, and the parameter types of the nine kernels in Section 3.2 of `docs/design/benchmark.md`. Of the kernels themselves, the oscillator and the FM pair exist. Helpers for the acceptance tests of all nine exist.
 - The records of the benchmark in `vave-kernels`. No image sends them, and no tool reads them.
 - The pinned device toolchain, the crates `vave-kernels` and `vave-firmware`, the emulator runner, and the recipes that build the images and check them in the emulator. The firmware plays a test tone and answers the keep-alive message and the status request over USB MIDI.
 - The recovery core in the crates `vave-recovery` and `vave-recovery-core`, its glue in `vave-firmware`, and the test build, whose analogue output is silent.
