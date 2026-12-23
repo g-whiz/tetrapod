@@ -1,7 +1,7 @@
 use core::hint::black_box;
 
 use vave_dsp::{
-    FadeOut, Frequency, StereoGain,
+    Frequency, StereoGain,
     decoder::{Decoder, Speed},
     filter::{Cutoff, Filter, Output, Resonance},
     fm::{Feedback, FmPair, Index, Ratio},
@@ -58,15 +58,9 @@ impl<V: Voice> Mixed<V> {
         self.voice.start();
     }
 
-    /// Returns the voice as it is, to fade out from its present gains.
-    pub(super) fn fading(&self) -> Fading<V>
-    where
-        V: Clone,
-    {
-        Fading {
-            voice: self.voice.clone(),
-            fade: self.gain.fade_out(),
-        }
+    /// Returns the gains that the voice had in its last frame.
+    pub(super) const fn gain(&self) -> &StereoGain {
+        &self.gain
     }
 
     /// Writes the next frames over `output`, and returns the gains with which they go
@@ -78,26 +72,6 @@ impl<V: Voice> Mixed<V> {
         let level = 0.5 * V::GAIN * values.level;
         self.gain.set(level * (1.0 - pan), level * (1.0 + pan));
         &mut self.gain
-    }
-}
-
-/// A voice that fades out and keeps the parameters that it had.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Fading<V> {
-    voice: V,
-    fade: FadeOut,
-}
-
-impl<V: Voice> Fading<V> {
-    /// Adds the next frames to both channels. `samples` holds the signal of the
-    /// voice afterwards.
-    pub(super) fn add_to(&mut self, samples: &mut Slice, left: &mut Slice, right: &mut Slice) {
-        self.voice.render(samples);
-        self.fade.add(samples, left, right);
-    }
-
-    pub(super) const fn is_over(&self) -> bool {
-        self.fade.is_over()
     }
 }
 
@@ -146,14 +120,17 @@ impl Voice for Break {
 pub(super) struct Hit {
     transient: Decoder,
     tone: FmPair,
+    pitch: f32,
 }
 
 impl Hit {
-    pub(super) fn new() -> Self {
+    /// Creates a hit whose tone is `pitch` times as high as its parameter says.
+    pub(super) fn new(pitch: f32) -> Self {
         let frequency = Frequency::MIN;
         Self {
             transient: Decoder::new(Speed::MIN),
             tone: FmPair::new(frequency, Ratio::MIN, Index::MIN, Feedback::MIN),
+            pitch,
         }
     }
 }
@@ -169,7 +146,7 @@ impl Voice for Hit {
         let speed = 1.0 + 0.1 * values.positions[0];
         self.transient.set(Speed::new(speed).unwrap_or(Speed::MIN));
         self.tone.set(
-            Frequency::new(values.frequencies[0]).unwrap_or(Frequency::MIN),
+            Frequency::new(self.pitch * values.frequencies[0]).unwrap_or(Frequency::MIN),
             Ratio::new(2.0 + values.positions[0]).unwrap_or(Ratio::MIN),
             Index::new(1.0 + values.positions[1]).unwrap_or(Index::MIN),
             Feedback::MIN,

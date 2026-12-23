@@ -37,6 +37,8 @@ mod ramp;
 #[cfg(test)]
 mod reverb;
 #[cfg(test)]
+mod ring_down;
+#[cfg(test)]
 mod sine;
 #[cfg(test)]
 mod support;

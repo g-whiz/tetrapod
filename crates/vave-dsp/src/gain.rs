@@ -68,6 +68,11 @@ impl StereoGain {
         multiply(left, right, || gains);
     }
 
+    /// Returns the gains of the last frame.
+    pub(crate) fn present(&self) -> [f32; 2] {
+        self.0.values()
+    }
+
     /// Returns gains that fall from the present ones to 0.
     ///
     /// The function is safe to call in the audio path.

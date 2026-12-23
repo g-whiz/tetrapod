@@ -42,7 +42,7 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 
 ## 3. Owner Decisions
 
-The owner made these decisions on 2026-12-22, except OD-36 to OD-61, OD-63, and the present forms of OD-4, OD-13, OD-17, OD-18, OD-32, and OD-43, which date from 2026-12-23.
+The owner made these decisions on 2026-12-22, except OD-36 to OD-63 and the present forms of OD-4, OD-13, OD-17, OD-18, OD-32, and OD-43, which date from 2026-12-23.
 
 | Decision | Subject | Content |
 | --- | --- | --- |
@@ -107,11 +107,16 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-61, OD-63, and 
 | OD-59 | Saving | Only when the user asks for it. Stopping playback never saves. |
 | OD-60 | Start of the unit | The user chooses the project from a list at power-on. No project opens by itself. |
 | OD-61 | Names | Only projects have names, of at most 12 characters. A track shows its instrument, and a clip or a scene its number. |
+| OD-62 | End of a replaced drum hit | It rings down (PROP-18) and does not go on for a full fade. The paragraphs after this table quote what the owner heard. That they accept the ring-down is an agent's reading of it. |
 | OD-63 | Noise in drum hits | Noise is a choice in the parameter that selects the recording of a hit, so a hit has a recording or noise beside its tone, and never both. For noise, `Smp level` sets the level and `Smp pitch` the brightness. Each hit also gets three parameters: a separate decay for the recording or noise, the FM feedback of the tone, and a choke for hi-hats. The owner answered "Yes, sounds good" to this proposal. |
 
 The owner was also offered four as the number of connections, inserts, and drum hits, and did not choose it. The 32 connections (OD-43), 3 inserts (OD-6), and 8 configurable hits (OD-12) therefore stay.
 
-`docs/design/project-format.md` proposes the details of OD-58 to OD-61. `docs/design/sequencer.md` proposes the details of OD-40 and OD-41 in its Section 4, and those of OD-45 in its Section 8. PROP-18 proposes what happens to a fifth hit (OD-50). Sections 4.3 and 7.2 of `docs/design/engine.md` propose the details of OD-63, such as the kinds of noise, the choke groups, and all ranges and defaults.
+For OD-62, the owner compared the full fade, a ring-down, and a hard cut on 2026-12-23, in blind files with a deep kick, hi-hats, a full kit, and an exposed kick. They said: "1, 3 and 4 sounds fine. 5 has some weird misalignment with the kick top and body". File 5 is the exposed kick, which plays three times. An agent asked in which parts of file 5 they heard the misalignment, and offered the answers all three, only part 1, only part 2, and only part 3. They said: "All three sound like there is an echo or something on the kick body. Part 2 has an extra out of place click". Part 2 was the hard cut. An agent reads the echo as the quiet second kick of that example, which the owner has not confirmed.
+
+On the same day, the owner heard a blind file with a cowbell, a rim shot, and high toms, once with the full fade and once with the ring-down of commit `83a3ff2`, which read only the last 32 samples of a hit. That commit is not on `main`. About both parts they said, with corrected spelling: "They sound a bit weird, but I can't hear any thump. I think I just need to get you some reference samples". The kernel was changed again after both tests, so the owner has not heard the present one. Open Question 6 of `docs/design/benchmark.md` plans the next comparison.
+
+`docs/design/project-format.md` proposes the details of OD-58 to OD-61. `docs/design/sequencer.md` proposes the details of OD-40 and OD-41 in its Section 4, and those of OD-45 in its Section 8. PROP-18 proposes what happens to a fifth hit (OD-50) and how the replaced hit ends (OD-62). Sections 4.3 and 7.2 of `docs/design/engine.md` propose the details of OD-63, such as the kinds of noise, the choke groups, and all ranges and defaults.
 
 The methods for the goals OD-23 and OD-24 are proposals: PROP-4 for the cores, and PROP-11 for the FFT acceleration. The design for OD-25 to OD-33 is also a proposal, in PROP-12 to PROP-16 and Sections 6.5 to 6.7, and so is the design for OD-35, in PROP-17.
 
@@ -161,9 +166,9 @@ Portable crates use `no_std` and allocate nothing. They take buffers and tables 
 | PROP-15 | Precedence of key and mode | The setting of a scene replaces that of the project, and a track override wins over both | Owner |
 | PROP-16 | Change of key, mode, or tuning during a note | A sounding note keeps its pitch, and the next note uses the new setting | Owner |
 | PROP-17 | Battery information | A SysEx request that the main loop answers, outside the recovery core. The answer holds the battery count and the raw supply flags of the chip. No charging signal is confirmed (Section 8 of `docs/research/hardware.md`), so it does not say whether the unit charges. Section 4 of `docs/design/clock-and-status.md` specifies the message. | Owner, and a test of the charging signal on the unit |
-| PROP-18 | Fifth drum hit | It takes the place of a sounding hit: the same hit of the kit if it sounds, then the quietest, then the oldest. A hit that started less than one fade length ago is passed over, and if none can be replaced, the new hit is dropped. The replaced hit keeps its parameters and fades out along half a cosine over 256 frames, which is 5.8 ms. A straight fade of 32 frames still clicks for a loud, low tone. A listening test decides the length (Section 5.3 of `docs/design/engine.md`). | Owner, and listening |
+| PROP-18 | Fifth drum hit | It takes the place of a sounding hit: the same hit of the kit if it sounds, then the quietest, then the oldest. No hit is too young for this. A hit is dropped only if another one replaces it in the control tick in which it would start. The replaced hit stops, and one ring-down for each kit goes on from its last 64 samples and dies away over a few milliseconds (OD-62, and Section 5.6 of `docs/design/engine.md`). | Owner, and listening |
 
-The fade of PROP-18 makes both hits overlap for 2 blocks, so a kit needs memory for 8 hits: 4 that sound and 4 that fade. All 4 hits can be replaced in the same tick. `FadeOut` of `vave-dsp` holds the gains of a hit that fades, so new values from the modulation do not change them. On the unit, the fade of all 8 hits takes 16 to 18% of the slowest block of the full load (Section 2.2.2 of `docs/research/hardware.md`).
+The ring-down of PROP-18 holds the sum of all hits that were replaced, so a kit needs memory for 4 hits only. All 4 can be replaced in the same tick. `RingDown` of `vave-dsp` applies the gains that a hit had in its last frame. On the unit, the fade that it replaces took 16 to 18% of the slowest block of the full load (Section 2.2.2 of `docs/research/hardware.md`). Section 5.5 of `docs/design/benchmark.md` estimates the cost.
 
 The battery check in Section 8.1 of `docs/design/device-access.md` uses the answer of PROP-17. The request is in the message list in Section 6.2 of that document, as a proposal. Stock firmware does not answer it.
 

@@ -304,7 +304,7 @@ fn fade_line(measured: &Results, estimate: &Results, clock: Clock) -> Option<Str
         ..clock
     };
     Some(format!(
-        "The fade of the replaced hits adds {:.0} cycles to the slowest block and {:.0} to the mean one, by the sums of the stages. The calibrated estimate gives {:.0} and {:.0}.",
+        "What the replaced hits leave adds {:.0} cycles to the slowest block and {:.0} to the mean one, by the sums of the stages. The calibrated estimate gives {:.0} and {:.0}.",
         slowest(measured, clock),
         mean(measured)?,
         slowest(estimate, of_estimate),

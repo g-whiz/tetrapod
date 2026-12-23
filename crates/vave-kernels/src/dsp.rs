@@ -9,6 +9,7 @@ mod fm;
 mod limiter;
 mod oscillator;
 mod reverb;
+mod ring_down;
 
 use crate::{GENERAL, Kernel, load};
 
@@ -16,7 +17,7 @@ pub(crate) use decoder::DATA as SAMPLES;
 
 /// Every test kernel, first those of each component of the sound engine. The list
 /// of a component that does not exist is empty.
-pub(crate) const GROUPS: [&[Kernel]; 16] = [
+pub(crate) const GROUPS: [&[Kernel]; 17] = [
     oscillator::KERNELS,
     filter::KERNELS,
     distortion::KERNELS,
@@ -26,6 +27,7 @@ pub(crate) const GROUPS: [&[Kernel]; 16] = [
     reverb::KERNELS,
     decoder::KERNELS,
     fm::KERNELS,
+    ring_down::KERNELS,
     envelope::KERNELS,
     limiter::KERNELS,
     load::KERNELS,

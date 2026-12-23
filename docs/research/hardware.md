@@ -218,7 +218,7 @@ A block of each load cost this many cycles on CPU0. Section 5.1 of `docs/design/
 These limits apply, besides those of the first version:
 
 - One core rendered each load alone, from RAM, without a cache and at 48 MHz. The figures are therefore no proof that a load fits at 320 MHz.
-- The kernels are those of commit `a9cd1b7`. Since then, the busy load has got 2 drum hits that replace others, and the code of the fade has changed.
+- The kernels are those of commit `a9cd1b7`. Since then, the busy load has got 2 drum hits that replace others, and a ring-down has taken the place of the fade of the replaced hits.
 
 ## 3. FFT and Other DSP Units
 

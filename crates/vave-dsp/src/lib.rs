@@ -50,6 +50,7 @@ pub mod oscillator;
 mod parameter;
 mod ramp;
 pub mod reverb;
+mod ring_down;
 mod sine;
 mod tan;
 
@@ -59,6 +60,7 @@ pub use gain::{FadeOut, StereoGain};
 pub use log2::log2;
 pub use parameter::{Frequency, RangeError};
 pub use ramp::Ramp;
+pub use ring_down::RingDown;
 pub use sine::sine;
 pub use tan::tan;
 

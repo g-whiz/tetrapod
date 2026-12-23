@@ -44,6 +44,7 @@ All kernels are written from the cited descriptions, and no code is copied. The 
 | Reverb | Four all-pass diffusers into a recirculating tank [PLATE], 16-bit at half the rate | 256 bytes, and at most 32 KiB lent | As the delay |
 | Decoder | 4-bit mono IMA ADPCM [IMA] in 256-byte blocks of 505 samples [RIFF], with linear interpolation | 32 bytes | `render(&mut self, data: &[u8], output: &mut [f32]) -> Result<(), DecodeError>` |
 | FM pair | Phase modulation of one sine by another, with feedback, on `sine` of `vave-dsp` [FM] | 48 bytes | `render(&mut self, output: &mut [f32])` |
+| Ring-down | Two critically damped decays for each channel, which start from the last 64 samples of a voice (Section 5.6 of `docs/design/engine.md`) | 48 bytes | `stop(&mut self, last: [&[f32; 32]; 2], gain: &StereoGain)`, and `add(&mut self, left: &mut [f32], right: &mut [f32])` |
 | Envelope | A line to 1, then a constant factor per frame towards the sustain level or 0 (Section 6 of `docs/design/engine.md`) | 32 bytes | `process(&mut self, samples: &mut [f32])` |
 | Limiter | One gain for both channels, with an instant attack (Section 8.3 of `docs/design/engine.md`) | 8 bytes | Stereo |
 | Modulation | `TrackModulation` of the crate `vave-mod` | `docs/design/modulation.md` | The same |
@@ -82,6 +83,7 @@ The test profile optimizes `vave-dsp`, because some tests run minutes of sound. 
 | Delay, reverb | An impulse returns from the delay at the set frame. A repeat at any time, also between two frames, loses at most 1 dB at 8 kHz. For a 1 kHz sine at -6, -26, and -40 dBFS, the level after 30 repeats at a feedback of 0.9 is within 5% of the set fall in decibels, and the decay time of the reverb is within 20% of the setting. After 60 s of noise at the longest decay, the output is finite and then falls to exactly 0. |
 | Decoder | Equal to `audio-codec-algorithms`. At least 20 dB signal-to-noise ratio for an encoded 1 kHz sine at -6 dBFS. Truncated data and a step index above 88 return an error. |
 | FM pair | Carrier and five sidebands within 0.1 dB of the Bessel functions for indices 0.5, 2, and 5, above -60 dB |
+| Ring-down | For full-scale tones that stop at any of 64 phases, relative to a full-scale sine. Click from 2 to 8 kHz: below -80 dB at 55 Hz, -72 dB at 130 Hz, and -67 dB at 200 Hz. Thump from 30 to 200 Hz: at most 2 dB above that of a hard cut for sines from 240 to 1,200 Hz and for triangles of 450 and 600 Hz, and at most 3 dB for noise above 7 kHz. Click from 500 Hz to 8 kHz of a sine of 262 Hz: below -23.1 dB, and at least 3 dB below that of a hard cut. Thump of tones with long straight flanks, for which the kernel is worse than a hard cut: FM at a ratio of 1 below -5.2 dB at 262 Hz with an index of 0.3, and below -4.5 and -3.7 dB at 300 and 350 Hz with 0.5, and triangles below -4.1 and -3.2 dB at 262 and 350 Hz. Peak: at most 1.2 times the amplitude of a sine, 1.45 times that of the FM tone of 300 Hz, and for sines and triangles from 262 Hz up that of the last 32 samples. Exact silence after 1,280 frames. |
 | Envelope | Times within 1% or one frame, and the simulation in Section 12.1 of `docs/design/engine.md` |
 | Limiter | No sample above the ceiling for random bits, NaN, infinities, and every power of two. For a sine from 40 Hz, the distortion is at most -36, -30, and -22 dB at 3, 6, and 12 dB above the ceiling. |
 | Modulation | Section 9 of `docs/design/modulation.md` |
@@ -120,7 +122,7 @@ The constructor `new` takes the parameters in the order of this table. A functio
 | `envelope` | `Envelope` | `Attack`, `Decay`, `Sustain`, `Release` |
 | `limiter` | `Limiter` | None, and it has no `set` |
 
-`Oscillator` and `FmPair` also have a function `add`, which adds to the output instead of replacing it. `StereoGain`, at the root of the crate, sets the level and the pan of a signal in one pass and ramps both over one control tick. A voice can therefore stay in one channel until its last step and needs no buffer for each generator. `FadeOut` ends a voice that gives way to another one (PROP-18 in Section 5 of `docs/design/architecture.md`).
+`Oscillator` and `FmPair` also have a function `add`, which adds to the output instead of replacing it. `StereoGain`, at the root of the crate, sets the level and the pan of a signal in one pass and ramps both over one control tick. A voice can therefore stay in one channel until its last step and needs no buffer for each generator. `RingDown`, also at the root, ends the drum hits that give way to others (PROP-18 in Section 5 of `docs/design/architecture.md`). It has no parameters. `FadeOut` fades a voice that goes on sounding for 256 frames, as the engine plans for a replaced slice.
 
 The delay and the reverb are sends, so they give only the delayed sound. Their caller clears the line before the first call and lends the same one to each call. The two channels share it. The delay time is limited to what the line holds. A line of the delay below 72 samples cannot hold the shortest time of 64 frames, so it gives silence. After the last sample, the decoder gives silence.
 
@@ -268,7 +270,7 @@ The full load renders 4 tracks. It adds the modulation of their voices, a distor
 
 `vave_kernels::load` holds this load. The modulation gives every parameter that it reaches a target on each control tick. Some targets, such as those from a step pattern, often repeat, and their ramps then rest. In a trial with an earlier load, the full load took 3% more when the ramps of all voices moved. Amplitude envelopes, note effects, and the sequencer are missing.
 
-A track plays 2 break voices (OD-10), 4 drum hits (OD-50), or 4 synthesizer voices of 2 oscillators and a filter. The number of synthesizer voices is an assumption, because it is open. At most one track can play breaks (OD-49) and at most two can play drums (OD-52).
+A track plays 2 break voices (OD-10), 4 drum hits of different pitches (OD-50), or 4 synthesizer voices of 2 oscillators and a filter. The number of synthesizer voices is an assumption, because it is open. At most one track can play breaks (OD-49) and at most two can play drums (OD-52).
 
 The slowest load consists of 2 drum tracks, 1 break track, and 1 synthesizer track. By the estimate of Section 5.5, a drum track costs the most, and a break track and a synthesizer track cost about the same. The load has a break track, because only this one also reads much sample data from flash, which the estimate leaves out. A clearly different ranking after a change to the kernels changes the load.
 
@@ -277,7 +279,7 @@ This load stacks worst cases that rarely meet in music:
 - Both drum tracks play 4 hits in every block.
 - Both break voices play at 3.8 to 4 times the speed of their recording. They start in the same control tick at sample 504, the last one of an ADPCM block, so the decoder reads that whole block at once.
 - All notes start again together every 4 blocks, which is 11.6 ms.
-- Each hit that starts takes the place of one that still sounds. The replaced hits fade out over 2 blocks (PROP-18 in Section 5 of `docs/design/architecture.md`), so 16 hits sound in these blocks.
+- Each hit that starts takes the place of one that still sounds, so 8 hits stop in one control tick and end in the ring-downs of their kits (PROP-18 in Section 5 of `docs/design/architecture.md`).
 
 A second load, the busy load, uses conditions that music can produce. The kernel is `load-busy`:
 
@@ -313,7 +315,7 @@ The rules use the largest time of the slowest load, because the slowest block de
 
 ### 5.3. Order of Cuts
 
-By the estimate of Section 5.5, the slowest load is within the limits after steps 1 and 2 at both levels, and with `opt-level = 3` for the sound engine also after step 2 alone. The busy load is within them without a step at both levels. This does not show that any of them fits. The estimate leaves out cache misses, the work of the other core, and more, and in several of these cases the work of the other core alone takes more than what is left. Only the benchmark image at 320 MHz can show that a load fits.
+By the estimate of Section 5.5, the slowest load is over the limits of both cores at `"s"`, and within them after step 1. With `opt-level = 3` for the sound engine, it is within them without a step, but the work of the other core takes more than what is left on CPU0. The busy load is within them without a step at both levels. This does not show that any of them fits. The estimate leaves out cache misses, the work of the other core, and more. Only the benchmark image at 320 MHz can show that a load fits.
 
 Depth of sound design comes first (OD-5). If 4 tracks do not fit, the full load is measured again after each step:
 
@@ -365,7 +367,7 @@ A third value is calibrated. It uses what single instructions cost on the unit (
 - Single kernels: the error lies between -4% and +5%.
 - Parts of a load, in the mean block: the modulation is 4 to 7% too low and the distortion 5 to 6%. All other parts lie between -2% and +3%. The sum is better than its parts because their errors partly cancel.
 
-These errors hold for the kernels of commit `a9cd1b7`, in RAM at 48 MHz, on one core and without a cache. The present kernels differ from those in the fade and in the busy load, which now has 2 hits that replace others. Other code can lie outside the range. The errors say nothing about the costs that the estimate leaves out (see below). The low value is also below the measured one for both loads, and the high value is 13 to 14% above it. The runs show no interrupts, so the errors are those of the model.
+These errors hold for the kernels of commit `a9cd1b7`, in RAM at 48 MHz, on one core and without a cache. The present kernels differ from those in two ways: a ring-down takes the place of the fade of the drum hits, and the busy load has 2 hits that replace others. Other code can lie outside the range. The errors say nothing about the costs that the estimate leaves out (see below). The low value is also below the measured one for both loads, and the high value is 13 to 14% above it. The runs show no interrupts, so the errors are those of the model.
 
 One cost of the model is known to be wrong and stays: a load, followed by an instruction that does not use its value, takes half a cycle less on the unit than the calibrated value says. A trial with this cost corrected made the case for it exact, and every load worse:
 
@@ -388,64 +390,67 @@ The tables show the slowest block of each load in thousands of cycles, for the p
 
 | Case at `"s"` | Both cores | CPU1 | CPU0 | Left on CPU1 | Other core, on CPU1 | Left on CPU0 | Other core, on CPU0 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Slowest load | 1,292 | 918 | 380 | -203 | 46 | -21 | 18 |
-| With a control tick of 64 frames (OD-51) | 1,185 | 860 | 329 | -143 | 43 | 33 | 16 |
-| With a synthesizer track in place of a drum track (OD-52) | 1,144 | 770 | 380 | -50 | 38 | -21 | 18 |
-| With both | 1,037 | 711 | 329 | 10 | 35 | 33 | 16 |
-| Busy load | 1,048 | 716 | 338 | 5 | 35 | 23 | 15 |
+| Slowest load | 1,109 | 732 | 383 | -11 | 36 | -23 | 18 |
+| With a control tick of 64 frames (OD-51) | 996 | 668 | 332 | 55 | 33 | 30 | 16 |
+| With a synthesizer track in place of a drum track (OD-52) | 1,057 | 679 | 383 | 43 | 33 | -23 | 18 |
+| With both | 944 | 615 | 332 | 109 | 30 | 30 | 16 |
+| Busy load | 1,010 | 676 | 341 | 47 | 33 | 21 | 15 |
 
 | Case at 3 | Both cores | CPU1 | CPU0 | Left on CPU1 | Other core, on CPU1 | Left on CPU0 | Other core, on CPU0 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Slowest load | 1,153 | 814 | 345 | -96 | 45 | 16 | 18 |
-| With a control tick of 64 frames (OD-51) | 1,056 | 761 | 298 | -41 | 43 | 64 | 16 |
-| With a synthesizer track in place of a drum track (OD-52) | 1,009 | 670 | 345 | 52 | 37 | 16 | 18 |
-| With both | 912 | 617 | 298 | 107 | 34 | 64 | 16 |
-| Busy load | 916 | 618 | 303 | 106 | 34 | 59 | 15 |
+| Slowest load | 973 | 634 | 345 | 89 | 35 | 16 | 18 |
+| With a control tick of 64 frames (OD-51) | 876 | 581 | 298 | 144 | 32 | 64 | 16 |
+| With a synthesizer track in place of a drum track (OD-52) | 919 | 580 | 345 | 145 | 32 | 16 | 18 |
+| With both | 822 | 527 | 298 | 200 | 29 | 64 | 16 |
+| Busy load | 876 | 579 | 303 | 146 | 31 | 59 | 15 |
 
-The work of the other core alone takes more than what is left in these cases:
+These cases keep no cycles on CPU0, by the calibrated value plus 3% and the work of the other core:
 
-- At `"s"`: on CPU1, with both cuts and in the busy load. No case at `"s"` keeps cycles on both cores.
-- At 3: on CPU0, in the slowest load and with OD-52 alone.
+- At `"s"`: the slowest load and OD-52 alone, which are over the limit by the calibrated value alone. The slowest load is also over the limit of CPU1 with the 3%.
+- At 3: the slowest load and OD-52 alone. What is left there is about 2 thousand less than the work of the other core takes.
 
-Only the case with both cuts and the busy load, both at 3, keep cycles on both cores. On CPU1 this is 73 and 72 thousand, which 100 to 150 cache misses use up at 720 or 480 cycles each (calculated). A block of the busy load runs 562 lines on CPU1 at 3, and the cache holds 512.
+All other cases keep cycles on both cores. CPU0 is the tight one: 14 thousand are left with OD-51 and 5 in the busy load at `"s"`, and 48 and 44 at 3. At 3, 61 to 101 cache misses use this up at 720 or 480 cycles each (calculated). A block of the busy load runs 584 lines on CPU1 at 3, and the cache holds 512.
 
-The rows with OD-51 and OD-52 are calculated from the parts and not from a build, and so are their instructions. A longer control tick halves the modulation, which saves 107 at `"s"` and 97 at 3. It also sets the parameters of the voices and effects half as often, which the rows do not count. The other track saves 148 and 144.
+The rows with OD-51 and OD-52 are calculated from the parts and not from a build, and so are their instructions. A longer control tick halves the modulation, which saves 113 at `"s"` and 97 at 3. It also sets the parameters of the voices and effects half as often, which the rows do not count. The other track saves 52 and 54.
 
-If CPU0 also runs the delay, the longer tick alone at 3 needs 712 on CPU1 and 347 on CPU0. That leaves 9 and 14, and the work of the other core takes 40 and 19, so this split does not help. The input of the delay would also be one block old, because it needs the sum of all tracks.
+Step 3 of Section 5.3 follows after step 2. Half of the voices of the 2 synthesizers that are then left save 71 at `"s"` and 62 at 3, and also their part of the modulation (calculated).
 
-Step 3 of Section 5.3 follows after step 2. Half of the voices of the 2 synthesizers that are then left save 68 at `"s"` and 62 at 3, and also their part of the modulation (calculated).
-
-The low and the high value of the slowest load are 1,307 to 1,483 at `"s"` and 1,166 to 1,329 at 3. Those of the busy load are 1,058 to 1,208 and 922 to 1,051. A block of the slowest load in which no note starts and no hit fades takes 1,035 at `"s"` and 907 at 3 by the calibrated value.
+The low and the high value of the slowest load are 1,122 to 1,276 at `"s"` and 981 to 1,113 at 3. Those of the busy load are 1,021 to 1,166 and 880 to 1,001. A block of the slowest load in which no note starts takes at least 1,045 at `"s"` and 922 at 3 by the calibrated value.
 
 One track costs this much, with its modulation, its three inserts, and its level and pan:
 
 | Track in its slowest form | At `"s"` | At 3 |
 | --- | --- | --- |
-| 4 drum hits that replace 4 others | 343 | 319 |
-| 4 synthesizer voices | 195 | 175 |
+| 4 drum hits that replace 4 others | 250 | 229 |
+| 4 synthesizer voices | 198 | 175 |
 | 2 break voices | 184 | 169 |
 
 The break voices read up to 16 lines of 64 bytes from flash in the block in which they start. If none of them is cached, these add 8 to 12 (calculated), so a break track and a synthesizer track cost about the same.
 
-The replaced hits are expensive, because each of them is computed for 2 more blocks. In a trial in which replaced hits stop at once, the slowest load took 207 less at `"s"` and 199 less at 3, which is 16 to 17%. On the unit, the kernels of commit `a9cd1b7` took 212 and 206 less. By the low and the high value, a reviewer of this project found 226 to 256 and 219 to 247. 8 hits fade at once, so each of them costs about 25 in each block, as much as a hit that sounds.
+Before OD-62, each replaced hit was computed for 2 more blocks while it faded out. The ring-down in its place saves this much, in thousands of cycles:
 
-The main candidate for a cheaper fade is one ring-down for each kit, which Open Question 6 describes. In a trial at 3, the reviewer found that it saves 206 to 231 of the slowest load by the low and the high value. The slowest load without another cut then leaves 351 to 397 on CPU0 and 638 to 724 on CPU1. CPU1 is then below its limit by both values, and CPU0 only by the low one.
+| Load | With the fade, at `"s"` | Saving at `"s"` | With the fade, at 3 | Saving at 3 |
+| --- | --- | --- | --- | --- |
+| Slowest load | 1,292 | 183 (14%) | 1,153 | 180 (16%) |
+| Busy load | 1,048 | 38 (4%) | 916 | 40 (4%) |
+
+In a trial in which replaced hits stopped at once, the slowest load took 207 less at `"s"` and 199 less at 3. On the unit, a full load without the fade took 212 and 206 less with the kernels of commit `a9cd1b7`. The two ring-downs together therefore cost about 24 and 19 in the slowest block (calculated).
 
 The parts of both loads, in thousands of cycles:
 
 | Part | Slowest load at `"s"` | Slowest load at 3 | Busy load at `"s"` | Busy load at 3 |
 | --- | --- | --- | --- | --- |
-| Drum hits | 426 | 404 | 160 | 152 |
-| Synthesizers | 68 | 62 | 136 | 124 |
+| Drum hits, with the ring-down | 228 | 224 | 114 | 112 |
+| Synthesizers | 71 | 62 | 141 | 124 |
 | Breaks | 70 | 67 | 27 | 25 |
-| Modulation, with the start of the notes | 214 | 193 | 210 | 187 |
-| EQ of 4 tracks | 159 | 142 | The same | The same |
+| Modulation, with the start of the notes and the end of the replaced hits | 225 | 194 | 213 | 188 |
+| EQ of 4 tracks | 158 | 141 | The same | The same |
 | Reverb, and the sum of both effects and the mix | 101 | 80 | The same | The same |
 | Delay | 77 | 49 | The same | The same |
-| Distortion of 4 tracks | 57 | 50 | The same | The same |
+| Distortion of 4 tracks | 58 | 50 | The same | The same |
 | Compressor of 4 tracks | 42 | 35 | The same | The same |
 | Master chain | 41 | 35 | The same | The same |
-| Level and pan of 4 tracks | 20 | 19 | The same | The same |
+| Level and pan of 4 tracks | 21 | 19 | The same | The same |
 | Sum of the tracks and the sends | 17 | 17 | The same | The same |
 
 Three trials show cases that cost more than those of the loads. They have only the low and the high value, and each figure is for one block:
@@ -460,19 +465,19 @@ The estimate leaves out these costs, which come on top:
 
 | Cost | Size |
 | --- | --- |
-| Instruction cache | A block of either load runs code from 458 to 460 lines of 64 bytes at `"s"` and 562 to 568 at 3, which is about 29 and 36 KB. If none of it is cached, the misses add 220 to 331 thousand cycles at `"s"` and 270 to 409 at 3 (calculated). This takes 480 cycles for a line, as measured for sequential code, or the 720 that the model of [MATRYOSHKA-EMU] fitted. |
+| Instruction cache | A block of either load runs code from 475 to 476 lines of 64 bytes at `"s"` and 587 to 588 at 3, which is about 30 and 37 KB. If none of it is cached, the misses add 228 to 343 thousand cycles at `"s"` and 282 to 423 at 3 (calculated). This takes 480 cycles for a line, as measured for sequential code, or the 720 that the model of [MATRYOSHKA-EMU] fitted. |
 | Flash reads of samples | Unknown. The estimate charges a load from flash like one from RAM. |
-| Both cores at work | The model of [MATRYOSHKA-EMU] charges 0.1 cycle more for each instruction. For the slowest load, that is 64 thousand cycles at both levels for both cores together, which is 5 to 6% (calculated). |
+| Both cores at work | The model of [MATRYOSHKA-EMU] charges 0.1 cycle more for each instruction. For the slowest load, that is 53 thousand cycles at both levels for both cores together, which is about 5% (calculated). |
 | Sequencer | 29,600 instructions in the median block while 4 clips play, and 287,000 in the most expensive block known (Section 12 of `docs/design/sequencer.md`). Its cost in cycles is not estimated. |
 | Amplitude envelopes | 12 to 20 cycles per frame for each voice at `"s"`, or 1,500 to 2,600 per block, by the calibrated value. This includes one call of `set` for each tick of 32 frames with unchanged parameters. Times that change in every tick add about 3 (estimated). A release costs the least and an attack the most. A block in which a note takes over from a level above 1 costs 23. |
 | Safety limiter | 34 cycles per frame at `"s"`, or 4,300 per block, by the calibrated value. The low and the high value are 35 and 43. A NaN in every frame raises the calibrated value to 68. |
 | Note effects | Unknown |
 
-The instruction cache has 512 lines (32 KB). If both cores share it, the lines of both count, and the code of a block fits at `"s"` and not at 3, where some of it is read from flash again in each block. If each core has a cache of its own, CPU0 needs 338 lines and CPU1 all 512 at 3. How much stays in the cache also depends on the number of ways, on which the sources disagree (Section 10 of `docs/research/hardware.md`), and on the other code that runs.
+The instruction cache has 512 lines (32 KB). If both cores share it, the lines of both count, and the code of a block fits at `"s"` and not at 3, where some of it is read from flash again in each block. If each core has a cache of its own, CPU0 needs 340 lines and CPU1 584 at 3. How much stays in the cache also depends on the number of ways, on which the sources disagree (Section 10 of `docs/research/hardware.md`), and on the other code that runs.
 
-At `"s"`, jumps and the registers that they save take 21% of the slowest load, and a block makes 2,900 calls. With `opt-level = 3`, a block makes 1,200 calls, jumps fall to 18%, and the load falls by 11%. The results stay the same bit for bit. With the same setting for `vave-kernels`, which here stands in for the engine, the low estimate falls by another 3%, and the code of `vave-dsp-check` grows by another 25 KB.
+At `"s"`, jumps and the registers that they save take 22% of the slowest load, and a block makes 2,700 calls. With `opt-level = 3`, a block makes 1,100 calls, jumps fall to 18%, and the load falls by 12%. The results stay the same bit for bit. With the same setting for `vave-kernels`, which here stands in for the engine, the low estimate falls by another 3%, and the code of `vave-dsp-check` grows by another 25 KB.
 
-Level 3 does not pay equally everywhere. Trials set the level for parts of the code:
+Level 3 does not pay equally everywhere. Trials set the level for parts of the code. They ran with the older kit, whose replaced hits faded out:
 
 | Code at 3 | Both cores | CPU1 | CPU0 | Lines of a block | Bytes of `vave-dsp-check` |
 | --- | --- | --- | --- | --- | --- |
@@ -487,11 +492,11 @@ Level 3 does not pay equally everywhere. Trials set the level for parts of the c
 - Little gain for much code: the EQ, which runs 72% more lines for 11% less time, the reverb without its converters, and the filter.
 - No gain: the FM pair, which costs 4% more and keeps its size.
 - Good gain for little code: the conversion to and from half the sample rate, the delay, the decoder, the gains, and the distortion.
-- The modulation gains 10% and takes most of the growth of the image.
+- The modulation gains 14% and takes most of the growth of the image.
 
 The best mix by these figures is level 3 for `vave-dsp` without the EQ and the filter. It keeps about 70% of the gain with 22% of the growth of the image, and a block runs 515 lines instead of 568.
 
-On the unit, level 3 took 10% off the slowest block of the full load and 13% off that of the busy load, in RAM and without a cache (Section 2.2.2 of `docs/research/hardware.md`). The estimate gives 11 and 13%. The drum hit alone, with a compressed sample and a tone of 2 oscillators, got 4% slower.
+On the unit, level 3 took 10% off the slowest block of the full load and 13% off that of the busy load, in RAM and without a cache (Section 2.2.2 of `docs/research/hardware.md`). The estimate gives 11 and 13% for the kernels of that run, and 12 and 13% for the present ones. The drum hit alone, with a compressed sample and a tone of 2 oscillators, got 4% slower.
 
 A profile sets the level for each package, so the EQ and the filter would need a crate of their own. The attribute that sets it for a function is unstable, and marking the functions for size made the slowest load slower than at `"s"`, probably because the compiler no longer inlined small functions into them.
 
@@ -524,7 +529,7 @@ Part A is merged first. It fixes the interfaces and gives each kernel its own so
 3. Can the linker script select the kernels after link-time optimization? If not, wrappers in `vave-firmware` place them in RAM.
 4. How long does the battery last? The long runs take 4 hours, so the exchange run and the multiply run have commands of their own.
 5. Does the distortion need a compensation in the treble? Its antialiasing dampens quiet signals by 0.6 dB at 5 kHz and by 2.4 dB at 10 kHz (calculated). The first listening test decides. (Owner)
-6. May a replaced drum hit end more cheaply? The main candidate is one ring-down for each kit. The kit stops the replaced hits, and one signal for each channel goes on from the sum of their last samples and slopes and falls to 0 like a filter of the second order. A variant keeps one hit that fades as now and uses the ring-down for the others. By the low and the high value, it saves 152,000 to 170,000 cycles at `opt-level = 3`, and Section 5.5 gives the saving of the main candidate. A similar fade along a straight line was tested with sines from 55 to 200 Hz. It left up to 11 dB more between 500 Hz and 2 kHz than the fade of PROP-18, but at least 14 dB less than a straight fade of 32 frames (calculated). A bright hit would end abruptly, and the slope needs a limit. The owner listens before the change. (Listening)
+6. Does the ring-down of the present kernel sound as good as the full fade? The owner has heard only earlier versions of it (OD-62 in Section 3 of `docs/design/architecture.md`). The next blind comparison uses the reference samples of the owner when they arrive, a soft snare or tom tone at a ratio of 1 with an index of 0.3 to 0.5, and an exposed kick. (Listening)
 
 ## 9. Security Considerations
 

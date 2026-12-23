@@ -162,7 +162,7 @@ impl Sound {
                 Stage::Breaks
             }
             Voices::Drums(kit) => {
-                kit.render(values, &mut self.samples, left, right);
+                kit.render(values, left, right);
                 Stage::Drums
             }
             Voices::Synthesizer(voices) => {

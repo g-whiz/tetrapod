@@ -10,10 +10,11 @@ mod limiter;
 mod load;
 mod oscillator;
 mod reverb;
+mod ring_down;
 
 /// The name, the number of results, and their digest for each kernel of the
 /// sound engine, in the order of `Kernel::ALL`.
-pub(crate) const KNOWN: [&[(&str, usize, u64)]; 12] = [
+pub(crate) const KNOWN: [&[(&str, usize, u64)]; 13] = [
     oscillator::KNOWN,
     filter::KNOWN,
     distortion::KNOWN,
@@ -23,6 +24,7 @@ pub(crate) const KNOWN: [&[(&str, usize, u64)]; 12] = [
     reverb::KNOWN,
     decoder::KNOWN,
     fm::KNOWN,
+    ring_down::KNOWN,
     envelope::KNOWN,
     limiter::KNOWN,
     load::KNOWN,

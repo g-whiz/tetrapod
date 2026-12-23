@@ -36,7 +36,7 @@ use crate::{BLOCK_FRAMES, Digest, EngineMemory, Event, bits};
 pub enum PartialLoad {
     /// The kernel `load`.
     Slowest,
-    /// The kernel `load`, but a replaced drum hit ends at once instead of fading out.
+    /// The kernel `load`, but a replaced drum hit ends at once and leaves nothing.
     /// No kernel renders this.
     WithoutFade,
     /// The kernel `load-busy`.

@@ -24,7 +24,7 @@ Two versions have run on the unit, each at both levels, and Section 2.2 of `docs
 - `load`, `load-busy`, `load-track-breaks`, `load-track-drums`, and `load-track-synthesizer`, the loads of Section 5.1 of `docs/design/benchmark.md` and a track of each instrument alone.
 - `load-without-fade`, the full load in which a replaced drum hit ends at once. The difference to `load` is the cost of the fade.
 
-The present program has the same cases and newer kernels. It has not run on the unit.
+The present program has the same cases and newer kernels. A replaced drum hit now ends in a ring-down, so the difference between `load` and `load-without-fade` is the cost of the ring-down. The present program has not run on the unit.
 
 ## 2. Terminology
 
@@ -159,7 +159,7 @@ If the program hangs or the chip faults, there are two outcomes:
 
 The report prints one line for each case: the cycles from the counter and from the timer for each unit of work, the three estimates, the ratio of the measured value to the calibrated estimate, and the published cost of an instruction. The cost of an empty sample is subtracted. Interrupts are not masked, and the estimates contain none. The case `known-cycles` takes 239,987 cycles without them, which is 5 ms, and the report prints how many more the sample took. The report also compares a digest of the output of each kernel with the one of the emulator, which shows whether the chip computed the same values. Another line compares the branches with a changing direction with the others.
 
-The loads have a table of their own. It compares the slowest, the median, and the mean block each with the same statistic of the estimates, because the slowest block decides whether a load fits. A table for each load does the same for the stages of the slowest and of the mean block. The slowest blocks have no ratio if they have different numbers, since different blocks do different work. One more line gives the cost of the fade, from the slowest blocks and from the sums of the stages.
+The loads have a table of their own. It compares the slowest, the median, and the mean block each with the same statistic of the estimates, because the slowest block decides whether a load fits. A table for each load does the same for the stages of the slowest and of the mean block. The slowest blocks have no ratio if they have different numbers, since different blocks do different work. One more line gives the cost of what the replaced hits leave, from the slowest blocks and from the sums of the stages.
 
 The numbers show:
 

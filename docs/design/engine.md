@@ -30,7 +30,8 @@ Section 2 of `docs/design/architecture.md` defines block, control tick, track, i
 - hit: One of the 8 configurable sounds of a drum kit, and also a voice that plays it.
 - recording: Compressed samples in flash, for a break or a drum hit.
 - slice: One of the equal parts into which a break is divided.
-- tail: A replaced voice while it fades out. It has no `VoiceIndex` and reads no parameters.
+- tail: A replaced slice of a break while it fades out. It has no `VoiceIndex` and reads no parameters.
+- ring-down: The signal in which the replaced hits of a drum kit end (Section 5.6).
 - takeover: A new note that continues in a sounding voice, without a tail.
 - frozen: Keeping the last parameter values and reading no new ones.
 - unit of work: A part of the engine that one core runs from start to end.
@@ -128,7 +129,7 @@ A clap needs several bursts in a row, which one decay cannot give, so the first 
 
 `Choke` puts a hit into one of 4 groups or into none. OD-63 decides on the choke, and the groups are a proposal. A hit that starts ends every other sounding hit of its group in the same kit, so a closed hi-hat ends an open one, and an open one ends a closed one. The rejected alternative was a parameter that names the hit to end. It names only one, so a closed hi-hat could not end both an open and a pedal hi-hat.
 
-- A choked hit ends in the same way as a replaced one (Section 5.2), so it does not click and needs no further memory. If the hit is still too young to be replaced, it is choked as soon as it is old enough.
+- A choked hit ends in the ring-down like a replaced one (Section 5.6), so it needs no further memory, and no hit is too young to be choked.
 - A voice keeps the group that it read in the first tick of its note. If two hits of a group start in the same tick, the later one in the order of the events stays.
 - The kit chooses the voice of a new note first (Section 4.1) and reads `Choke` afterwards, so that a lane can set it. If all 4 voices sound, the new hit can therefore replace a hit outside its group and also choke one inside it.
 - A dropped note chokes nothing. A repeat of the same hit follows Section 5.1, with or without a group.
@@ -182,21 +183,21 @@ The first version has no such lines. The number of cycles is unknown, because no
 | Instrument | Free voice | No free voice |
 | --- | --- | --- |
 | Breaks | The one voice, if it is silent | The sounding slice becomes a tail |
-| Kit | The lowest free index, unless the same hit sounds and is old enough | The same hit of the kit if it sounds, then the quietest, then the oldest, becomes a tail (PROP-18). Hits that are too young are passed over. |
+| Kit | The lowest free index, unless the same hit sounds | The same hit of the kit if it sounds, then the quietest, then the oldest, ends in the ring-down (PROP-18) |
 | Synthesizer | The lowest free index | The quietest released voice, then the oldest held one, is taken over |
 
-- A new hit first replaces the same hit, even if another voice is free, so a roll on one hit uses one voice. If the same hit is too young to be replaced (Section 5.2), the new hit takes a free voice, or else the place of the quietest hit that is old enough. It is dropped only if no voice is free and none can be replaced.
+- A new hit first replaces the same hit, even if another voice is free, so a roll on one hit uses one voice. Any hit can be replaced at any time, so no hit is too young. Only a hit that is replaced in the tick in which it would start is dropped (Section 5.6).
 - The loudness of a voice is the present value of its envelope times all its gains, and for a voice in its attack the value that the attack ends at. Without this rule, a voice that has just started would always be the quietest. Between equal voices, the oldest is chosen.
 - The engine finds the voice of a note end by its `NoteId`. An end whose note was dropped or replaced finds none and does nothing.
 
 ### 5.2. Tails
 
-A kit or a break sampler moves the replaced voice into the tail that belongs to the same index. The kit therefore has 4 voices and 4 tails, and the break sampler 1 of each. The tail keeps its kernels, its envelope, and its last values, and the fade kernel of `vave-dsp` lowers its gains to 0. The engine calls `end_voice` and then `note_on` for the index, so the modulation envelopes of the new note start from 0.
+The break sampler moves the replaced slice into a tail. The tail keeps its decoder, its gains, and its last values, and the fade kernel of `vave-dsp` lowers its gains to 0. The kit has no tails, because its hits end in the ring-down of Section 5.6. Both call `end_voice` and then `note_on` for the index, so the modulation envelopes of the new note start from 0.
 
 - The fade begins at the start of the tick that contains the new note, and the new note starts on its exact frame. The fade is thus up to one tick early, which keeps frame offsets out of the fade kernel.
-- A voice is too young to be replaced while its tail sounds or before it is one fade length old. In a kit, the next candidate of Section 5.1 then gives way. A new note is dropped and counted only if no voice is free and none can be replaced. The break sampler has one voice, so it drops a slice that starts within one fade length of the last one.
+- A slice is too young to be replaced while the tail sounds or before it is one fade length old. The break sampler has one voice, so it drops and counts a slice that starts within one fade length of the last one.
 
-The second rule guarantees that the tail of a voice is always free when it is needed, so a fade is never cut off. It also decides what happens when more than 4 hits start in the same frame: the first 4 in the order of the events play. Because a fade lasts at least one tick, which the crate checks at compile time, a voice starts at most once per tick.
+The second rule guarantees that the tail is always free when it is needed, so a fade is never cut off. Because a fade lasts at least one tick, which the crate checks at compile time, a slice starts at most once per tick.
 
 The rejected alternative was a pool of tails with stealing. A stolen tail clicks, or needs a tail of its own.
 
@@ -224,7 +225,7 @@ The simulation of Section 12.1 repeats these four values to within 0.1 dB. For h
 | 384 frames | 64 frames | -50.7 dB | -69.1 dB |
 | 448 frames | 64 frames | -52.5 dB | -70.8 dB |
 
-The rule is to take the shortest of 256, 384, and 448 frames that meets the limit of Section 12.1, or 448 if none does. These are whole numbers of ticks of 32 and of 64 frames. The rule selects 384 frames in parts of 32. `FadeOut` keeps 256 frames until the owner has chosen a fade by ear, and until then it misses the provisional limit by 5.0 dB. A longer fade also lengthens the time in which a voice cannot be replaced (Section 5.2).
+The rule is to take the shortest of 256, 384, and 448 frames that meets the limit of Section 12.1, or 448 if none does. These are whole numbers of ticks of 32 and of 64 frames. The rule selects 384 frames in parts of 32. `FadeOut` keeps 256 frames until the owner has chosen a fade by ear, and until then it misses the provisional limit by 5.0 dB. A longer fade also lengthens the time in which a slice cannot be replaced (Section 5.2).
 
 For sines of 110 and 200 Hz, the fade over 256 frames gives -55.1 and -52.4 dB, and the one over 384 frames gives -62.5 and -60.2 dB. A crossfade of 256 frames from a sine of 40 or 55 Hz to the same sine through a filter gives -59.6 dB or less through a low-pass filter at 100 Hz or 1 kHz, and -55.0 dB or less through a high-pass filter at 1 kHz (simulated).
 
@@ -256,6 +257,88 @@ The sequencer gives each note the pitch from which it glides (Section 7.4 of `do
 - The frequency changes once per tick, for the value at its end. If a listening test finds audible stairs in a fast glide, the voice divides the tick into parts while x is below 1.
 
 An adjustable curve (OD-47) becomes a further parameter.
+
+### 5.6. Ring-Down of the Kit
+
+A replaced hit stops at once, and a signal that starts from its last samples falls to 0 in its place (OD-62). The kernel `RingDown` of `vave-dsp` holds one such signal for each channel of a kit and adds every hit that stops to it. Its cost therefore hardly depends on how many hits are replaced, and a hit can be replaced while others still ring down.
+
+The kernel divides the last 64 samples of the hit into two parts:
+
+| Part | How it is found | How it ends |
+| --- | --- | --- |
+| Low part, all of a sine up to 200 Hz and nothing of one from 235 Hz up | A curve of the second degree through the last 4 of 8 averages, each of 8 samples. The more all 8 averages bend relative to their size, the smaller is the part. | It goes on with its value and its slope and falls like a critically damped filter of the second order with a time constant of 72 frames, or 1.6 ms. |
+| Rest, such as the noise of a cymbal or a tone above the low part | The last sample minus the low part | It falls from its value with a time constant of 6 frames, or 0.14 ms. The brighter the sound, the further it swings to the other side, so that its average comes near 0 and it adds no thump. |
+
+A straight stretch of samples looks the same in a slow sine and in a fast triangle, so 32 samples cannot tell the two apart. In 64 samples, a triangle from 450 Hz up always has a corner. The low part ends in exact silence after 1,280 frames, and the rest after 96.
+
+These rules for the kit are a proposal:
+
+- The replaced hit stops at the start of the tick that contains the new note, and the new hit starts on its exact frame. Frame offsets therefore stay out of the kernel.
+- A hit renders its ticks, before its gain, into two buffers of its own in turn. The two buffers hold its last 64 samples whenever a tick starts, so no copy is needed. With ticks of 64 frames, one buffer is enough. A new hit starts with zeros in both.
+- If a hit is replaced in the tick in which it would start, it has made no sound yet. It is counted as dropped, and only the later one starts. If 5 hits start in the same frame, one of the first four gives way by the order of Section 5.1.
+
+The next table compares the ring-down with the full fade of 256 frames and with a hard cut. The tones have full scale. The signal is weighted with a Blackman-Harris window of 4,096 frames, whose middle is the frame at which the hit stops. Each value is the worst of 64 phases, or of 200 noises, relative to a full-scale sine (measured in simulation). The thump is the level from 30 to 200 Hz, and the click the level from 2 to 8 kHz:
+
+| Sound | Thump: fade | Thump: ring-down | Thump: hard cut | Click: fade | Click: ring-down | Click: hard cut |
+| --- | --- | --- | --- | --- | --- | --- |
+| Sine, 55 Hz | -2 dB | -2 dB | -3 dB | -71 dB | -84 dB | -28 dB |
+| Sine, 110 Hz | -2 dB | -2 dB | -3 dB | -70 dB | -79 dB | -28 dB |
+| Sine, 200 Hz | -6 dB | -3 dB | -6 dB | -71 dB | -71 dB | -28 dB |
+| Sine, 220 Hz | -13 dB | -9 dB | -11 dB | -71 dB | -50 dB | -28 dB |
+| Sine, 240 Hz | -19 dB | -14 dB | -15 dB | -71 dB | -44 dB | -28 dB |
+| Sine, 262 Hz | -23 dB | -16 dB | -17 dB | -71 dB | -44 dB | -28 dB |
+| Sine, 300 Hz | -29 dB | -18 dB | -19 dB | -72 dB | -43 dB | -28 dB |
+| Sine, 340 Hz | -35 dB | -20 dB | -21 dB | -71 dB | -43 dB | -28 dB |
+| Sine, 400 Hz | -48 dB | -21 dB | -22 dB | -72 dB | -41 dB | -28 dB |
+| Sine, 600 Hz | -70 dB | -26 dB | -27 dB | -66 dB | -32 dB | -28 dB |
+| Sine, 1,200 Hz | -66 dB | -33 dB | -33 dB | -63 dB | -29 dB | -26 dB |
+| Triangle, 262 Hz | -24 dB | -5 dB | -19 dB | -39 dB | -39 dB | -28 dB |
+| Triangle, 350 Hz | -39 dB | -4 dB | -23 dB | -36 dB | -35 dB | -27 dB |
+| Triangle, 450 Hz | -57 dB | -25 dB | -26 dB | -30 dB | -30 dB | -26 dB |
+| Triangle, 600 Hz | -72 dB | -29 dB | -29 dB | -31 dB | -28 dB | -26 dB |
+| Noise above 7 kHz | -90 dB | -50 dB | -50 dB | -13 dB | -14 dB | -14 dB |
+
+- For a sine, the thump of the ring-down lies at most 3 dB above that of a hard cut. The difference is largest at 200 and 210 Hz, where the low part still goes on.
+- A tone of about 200 to 400 Hz with long straight flanks thumps much more than after a hard cut. A flank that lasts about 64 samples or longer can count as a low tone. The table after this list shows this for triangles and for the tone of a hit.
+- From about 220 Hz up, a tone clicks more than after the full fade, and always less than after a hard cut.
+
+The tone of a hit has such flanks when its `FmPair` has a ratio of 1, which is the default, and an index of about 0.1 to 0.5. A recording can hold such a tone too. The last column shows a trial in which the kernel read the last 128 samples (all values simulated, as above):
+
+| Tone | Thump: ring-down | Thump: hard cut | Thump: ring-down with 128 samples |
+| --- | --- | --- | --- |
+| FM, 220 Hz, index 0.1 | -5.1 dB | -11.0 dB | -7.9 dB |
+| FM, 220 Hz, index 0.3 | -5.2 dB | -11.1 dB | -5.5 dB |
+| FM, 240 Hz, index 0.5 | -5.4 dB | -14.8 dB | -8.8 dB |
+| FM, 262 Hz, index 0.3 | -5.7 dB | -16.5 dB | -15.9 dB |
+| FM, 300 Hz, index 0.5 | -5.0 dB | -18.8 dB | -17.8 dB |
+| FM, 350 Hz, index 0.5 | -4.2 dB | -20.7 dB | -19.6 dB |
+| FM, 400 Hz, index 0.5 | -3.6 dB | -22.2 dB | -21.2 dB |
+| Triangle, 262 Hz | -4.6 dB | -18.7 dB | -18.4 dB |
+| Triangle, 350 Hz | -3.7 dB | -23.0 dB | -22.4 dB |
+
+For decaying hits with a sweep, a reviewer of this project found a thump that is 1 to 7 dB above that of a hard cut on average, and 19.7 dB above it in the worst single stop, at 240 Hz with a sweep of 12 semitones and an index of 0.5. The trial used 126 other hits, from 180 to 350 Hz with an index of 0.1 to 0.5, and stopped each at 200 ticks (simulated):
+
+| Thump above that of a hard cut | 64 samples | 128 samples |
+| --- | --- | --- |
+| Mean of all stops | 2.2 dB | 0.8 dB |
+| Largest mean power of one hit | 9.7 dB | 2.2 dB |
+| Worst single stop | 28.2 dB | 11.0 dB |
+
+So 128 samples cure steady tones from about 262 Hz up, but not those from 200 to 240 Hz, and they shorten the problem for hits with a sweep without ending it. They would also double the buffers of a hit, and two kits would no longer fit into the limit of Section 11. The kernel therefore keeps 64 samples (proposal).
+
+The present kernel trades thump for click. An earlier version read 32 samples and let tones up to about 340 Hz go on. For the sines below, the present one thumps 5 to 10 dB less and clicks 7 to 10 dB more between 500 Hz and 8 kHz, where the click of these tones is strongest:
+
+| Sine | Thump: earlier | Thump: present | Click, 500 Hz to 8 kHz: earlier | Click: present | Click: hard cut |
+| --- | --- | --- | --- | --- | --- |
+| 220 Hz | -4.7 dB | -9.2 dB | -36.9 dB | -29.0 dB | -20.3 dB |
+| 262 Hz | -6.1 dB | -16.2 dB | -33.6 dB | -23.6 dB | -20.0 dB |
+| 300 Hz | -7.7 dB | -18.2 dB | -30.2 dB | -22.8 dB | -19.6 dB |
+
+By the measure of Section 5.3, a sine of 55 Hz gives -57 dB when it stops at its peak, and -50 dB at the worst phase (measured in simulation). The second value misses the provisional limit of -60 dB, so the click test of Section 12.2 leaves out the kit. The kit has limits of its own instead, because the owner judged an earlier version of the ring-down by ear (OD-62).
+
+A hit can become louder after it stops. A sine that stops while it rises goes on rising, to at most 2.5 times the peak of its last 32 samples. The peak stays within 1.2 times the amplitude of the sine. For the triangles from 200 to 400 Hz, it reaches 1.7 times their amplitude. The FM tone of 300 Hz with a ratio of 1 and an index of 0.5 reaches 1.41 times its amplitude, and the one of 400 Hz 1.68 times. The worst input that a search found, among all inputs within full scale, reaches 1.97 times full scale (all measured in simulation). Sines from 235 Hz up, triangles from 450 Hz up, and noise fall at once. The peaks of several replaced hits and of the new one can add up, so the mixer and the limiter need the headroom for them. A limit of 1.25 times the peak of the last samples was tried. It raised the click of a sine of 55 Hz between 2 and 8 kHz by 18 dB, so the kernel has none.
+
+The break sampler could use the same kernel, because its one voice also renders whole ticks. It would then need no tail, and no slice would be too young. OD-62 covers drum hits only, so slices keep their fade until question 8 in Section 16 is answered.
 
 ## 6. Amplitude Envelopes
 
@@ -499,7 +582,7 @@ The engine has no clock, so the firmware measures the time of each unit of work 
 | 2 | 2 | 2 | 1 |
 | 3 | 1 | 1 | 1 |
 
-A lower limit first removes the voices that Section 5.1 would replace, with a tail in the kit and with the shortest release in the synthesizer. Inserts and modulators stay (OD-5). The proposal for the firmware is to raise the pressure by 1 after a block that takes more than 90% of its time, at most once per 8 blocks, and to lower it by 1 after one second below 70%.
+A lower limit first removes the voices that Section 5.1 would replace, with the ring-down in the kit and with the shortest release in the synthesizer. Inserts and modulators stay (OD-5). The proposal for the firmware is to raise the pressure by 1 after a block that takes more than 90% of its time, at most once per 8 blocks, and to lower it by 1 after one second below 70%.
 
 The load of the last blocks decides. When the load rises slowly, voices therefore drop before a block is missed. When it jumps, a block can be late first, and voices drop after it. The interrupt plays silence in place of a late block (Section 6.1 of `docs/design/architecture.md`). The firmware still runs a late job, because a skipped one would lose note ends. If a job is lost, the firmware calls `release_all` for every track and loads all patches again.
 
@@ -526,7 +609,7 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 | Part | Limit in bytes | Basis |
 | --- | --- | --- |
 | `TrackModulation` | 6,144 | About 5,700 with 4 voices (see below) |
-| Two instruments | 4,096 | 2 x 2,048. A kit of 4 voices and 4 tails takes about 1,200 (calculated from the limits in Section 3.2 of `docs/design/benchmark.md`), without the second envelope and the noise. For these, the limit leaves about 100 for each voice or tail (calculated). |
+| Two instruments | 4,096 | 2 x 2,048. In a kit, the last two ticks of 4 voices take 1,024 and the ring-down 40. About 246 are left for each voice, of which its tone and its recording take up to 150 by the limits in Section 3.2 of `docs/design/benchmark.md`. The second envelope and the noise have to fit into the rest (calculated). |
 | Three insert slots, two states each | 1,536 | 6 x 256. The EQ, the largest kernel, has 160. |
 | Output block with the send levels | 1,088 | 2 x 128 x 4, and 2 levels per tick |
 | Parameter indices, settings, and report | 1,024 | At most 128 indices of 2 bytes, for two modules |
@@ -570,12 +653,13 @@ The tests drive the engine with a real `Sequencer`, because only `vave-seq` can 
 - Same output for any division: with constant parameters and without sweep and glide, a note that starts on any frame of a block gives the same bits as one that starts on frame 0, shifted by that number of frames. With free modulators, a whole sequence that is shifted by any number of ticks gives the same track output, shifted by as many ticks.
 - Any split between the cores: every order of the 4 tracks, and every order of the delay and the reverb, gives the same bits.
 - Tick length: the tests use `TICK_FRAMES` and no number, and pass with 32 and with 64 frames.
-- Clicks: a loud tone of 40 to 55 Hz is replaced, released, taken over by a note of another level, and muted, each at its peak and at its zero crossing, and its instrument and inserts are changed. The kit gives a sine. The synthesizer gives a saw through its low-pass filter, and the test compares it with the same sound without the event. The new sound is silent or subtracted. The energy of the difference stays below the limits of Section 12.1 for the event, in the same measure. A linear fade over 32 frames has to fail this test.
-- Voices: for random notes, no more than 4 hits, 4 synthesizer voices, and 1 slice sound beside their tails, no tail is cut off, and the replaced voice is the one that Section 5.1 names. The fifth hit in one frame is dropped, and the first four sound. A repeat of a hit that is too young takes another voice.
+- Clicks: a loud tone of 40 to 55 Hz is replaced, except in the kit (Section 5.6), released, taken over by a note of another level, and muted, each at its peak and at its zero crossing, and its instrument and inserts are changed. The kit gives a sine. The synthesizer gives a saw through its low-pass filter, and the test compares it with the same sound without the event. The new sound is silent or subtracted. The energy of the difference stays below the limits of Section 12.1 for the event, in the same measure. A linear fade over 32 frames has to fail this test.
+- Replaced hits: `vave-dsp` holds the limits for the clicks and the thumps of the ring-down. In the engine, a replaced hit leaves the same bits as a `RingDown` that gets its last 64 samples, on any frame of a tick and at the edge of a block. One case is a hit that is replaced one tick after its start, after a loud one on the same voice. The clearing of the older buffer matters only there, and without it the output is wrong by up to 1.10 at full scale (measured in simulation).
+- Voices: for random notes, no more than 4 hits, 4 synthesizer voices, and 1 slice sound beside the ring-down and the tail, the tail is not cut off, and the replaced voice is the one that Section 5.1 names. Of 5 hits in one frame, 4 sound, and the one that gives way is counted. A repeat of a hit always replaces it.
 - No hanging sound: after `release_all`, each synthesizer and break voice falls to 0 by its release, and each hit by its two decays.
 - Parts of a hit: with equal decays, a hit gives the same sound as the sum of both parts under one envelope, apart from rounding. A hit ends with the longer decay, and with `Decay` alone if it has neither a recording nor noise.
 - Kinds of noise: with `Noise`, two notes of a hit give different noise, and two runs with the same project seed give the same bits. With `Noise fixed` and constant parameters, every note gives the same bits, also with another project seed, and so do two hits with equal settings.
-- Choke: a hit ends every other sounding hit of its group and none outside it or on another track. The end passes the click test above, also for a hit that has just started. At `Off`, nothing is choked.
+- Choke: a hit ends every other sounding hit of its group and none outside it or on another track. A choked hit leaves the same bits as a replaced one, also if it has just started. At `Off`, nothing is choked.
 - Glide: both curves start and end at the exact pitches, a changed time causes no jump, and a takeover during a glide goes on from the present pitch. For the stairs of a glide of 2 octaves in 20 ms, a listening test decides (question 3 in Section 16).
 - Breaks: each slice starts at its exact sample. With `Follow tempo`, a recording lasts its beats to within 0.1% at 60, 120, and 180 BPM.
 - Limiter: for random input up to 1,000 times full scale, NaN, and infinities, the output is finite and stays within the ceiling.
@@ -742,7 +826,7 @@ Each step is a change of its own that passes `just check`, is reviewed, and is m
 | 7 | `vave-mod`: `TrackModulation::load`, and the indices of a place in one pass | 3 |
 | 8 | `vave-engine`: `counts`, `recording`, `report`, the tables, and `voices` with tails | 1, 3, 4 |
 | 9 | Module `synthesizer`, with takeover and glide | 6, 7, 8 |
-| 10 | Module `kit` | 6, 7, 8, 18 |
+| 10 | Module `kit`, with the ring-down of `vave-dsp`, which exists | 6, 7, 8, 18 |
 | 11 | Module `breaks` | 6, 7, 8 |
 | 12 | Modules `insert` and `slot`, with the crossfade | 7, 8 |
 | 13 | Module `mixer`, with sends and limiter | 5, 8 |
@@ -779,16 +863,17 @@ Questions for the owner, which need listening or taste:
 
 | Number | Question | Default |
 | --- | --- | --- |
-| 1 | Does the fade of a replaced voice sound free of clicks (PROP-18)? Does the shortest release? Does a dropped fifth hit disturb? | Half a cosine over 256 frames and a release of at least 30 ms. The simulation prefers 384 frames, and no release up to 100 ms meets its limit (Sections 5.3 and 6). The note is dropped. |
+| 1 | Does the fade of a replaced slice sound free of clicks? Does the shortest release? | Half a cosine over 256 frames and a release of at least 30 ms. The simulation prefers 384 frames, and no release up to 100 ms meets its limit (Sections 5.3 and 6). |
 | 2 | Do the names, ranges, lists, and defaults of Sections 7 and 8.2 suit the owner? After the first release, ranges are fixed, and lists can only grow at the end. | The tables as they are |
 | 3 | Does a fast glide have audible stairs? | One pitch per tick |
 | 4 | Which ceiling and which volume does the first audible build have? | A ceiling of -1 dBFS, and `Master level` at -20 dB |
+| 8 | May a replaced slice end in the ring-down of Section 5.6, so that no slice is dropped for being too young? | Slices fade out as in Section 5.2 |
 
 Questions for a measurement or a later design:
 
 | Number | Question | Default |
 | --- | --- | --- |
-| 5 | What do tails, a whole new patch, and an insert crossfade cost in the slowest block? Section 5.4 of `docs/design/benchmark.md` has a case for the first tick after a change to modules, slots, or connections, which covers the preparation of the targets. No case covers copying a whole patch, creating the kernels of new modules, or an insert crossfade, and the full load has tails only for drum hits. | The design as it is, with the pressure of Section 10.1 |
+| 5 | What do the tail of a slice, a whole new patch, and an insert crossfade cost in the slowest block? Section 5.4 of `docs/design/benchmark.md` has a case for the first tick after a change to modules, slots, or connections, which covers the preparation of the targets. No case covers copying a whole patch, creating the kernels of new modules, or an insert crossfade, and the full load has no tail. | The design as it is, with the pressure of Section 10.1 |
 | 6 | Does the decoder read flash directly, or from a RAM buffer that is filled ahead (question 4 in Section 5.2 of `docs/design/benchmark.md`)? A buffer changes `Recording` and its caller, and no other part. | Directly |
 | 7 | How do recordings get onto the unit (question 5 in Section 10 of `docs/design/architecture.md`)? | The tests make their own recordings |
 | 9 | Does the analogue output of the unit block a constant offset? No source of this project says so. | Nothing relies on it |
