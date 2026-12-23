@@ -1,0 +1,245 @@
+use audio_codec_algorithms::decode_adpcm_ima_ms;
+use vave_dsp::{
+    decoder::{DecodeError, Speed},
+    three_bit::{Decoder, check},
+};
+
+use crate::support::{
+    random::Random, splits::assert_splits_change_nothing, stability::assert_stays_finite,
+};
+
+/// Returns blocks of random codes, whose headers together hold every step index.
+fn random_blocks(blocks: usize) -> Vec<u8> {
+    let mut random = Random::new(22);
+    let mut data = vec![0; blocks * 192];
+    data.fill_with(|| random.word().to_le_bytes()[3]);
+    for (place, block) in data.as_chunks_mut::<192>().0.iter_mut().enumerate() {
+        block[2] = u8::try_from(place % 89).unwrap();
+    }
+    data
+}
+
+fn decoder(speed: f32) -> Decoder {
+    Decoder::new(Speed::new(speed).unwrap())
+}
+
+fn render(decoder: &mut Decoder, data: &[u8], frames: usize) -> Vec<f32> {
+    let mut output = vec![9.0; frames];
+    for part in output.chunks_mut(128) {
+        decoder.render(data, part).unwrap();
+    }
+    output
+}
+
+/// Returns the 8 codes of a group of 3 bytes as codes of 4 bits.
+fn four_bit_codes([low, middle, high]: [u8; 3]) -> [u8; 8] {
+    let group = u32::from_le_bytes([low, middle, high, 0]);
+    core::array::from_fn(|place| u8::try_from(group >> (3 * place) & 7).unwrap() << 1)
+}
+
+/// Rewrites the blocks in the 4-bit format and decodes them with a decoder that this
+/// project did not write.
+fn reference(data: &[u8]) -> Vec<f32> {
+    let blocks = data.as_chunks::<192>().0.iter().flat_map(|block| {
+        let [low, high, index, groups @ ..] = block;
+        let codes = groups.as_chunks::<3>().0.iter().flat_map(|group| {
+            let codes = four_bit_codes(*group);
+            let pairs = codes.as_chunks::<2>().0.iter();
+            pairs
+                .map(|[first, second]| first | (second << 4))
+                .collect::<Vec<u8>>()
+        });
+        let block: Vec<u8> = [*low, *high, *index, 0].into_iter().chain(codes).collect();
+        let mut samples = [0; 505];
+        decode_adpcm_ima_ms(&block, false, &mut samples).unwrap();
+        samples
+    });
+    blocks.map(|sample| f32::from(sample) / 32_768.0).collect()
+}
+
+#[test]
+fn the_first_code_is_in_the_lowest_bits() {
+    let codes = four_bit_codes([0b1000_1000, 0b1100_0110, 0b1111_1010]);
+    assert_eq!(codes, [0, 2, 4, 6, 8, 10, 12, 14]);
+
+    let mut data = [0; 192];
+    data[..4].copy_from_slice(&[0xe8, 0x03, 20, 0b0011_1011]);
+    let decoded = render(&mut decoder(1.0), &data, 4).into_iter();
+    let samples: Vec<f32> = decoded.map(|sample| sample * 32_768.0).collect();
+    assert_eq!(samples, [1000.0, 1081.0, 938.0, 957.0]);
+}
+
+#[test]
+fn a_decoder_agrees_with_the_reference_decoder() {
+    let data = random_blocks(200);
+    let expected = reference(&data);
+    assert_eq!(render(&mut decoder(1.0), &data, expected.len()), expected);
+}
+
+#[test]
+fn the_state_is_small() {
+    assert!(size_of::<Decoder>() <= 32, "{}", size_of::<Decoder>());
+}
+
+#[test]
+fn a_start_at_any_sample_continues_like_the_whole_recording() {
+    let data = random_blocks(3);
+    let expected = reference(&data);
+    let mut decoder = decoder(1.0);
+    for start in 0..expected.len() {
+        decoder.start_at(u32::try_from(start).unwrap());
+        let frames = (expected.len() - start).min(20);
+        let output = render(&mut decoder, &data, frames);
+        assert_eq!(output, expected[start..start + frames], "from {start}");
+
+        decoder.start_at(u32::try_from(start % 505).unwrap());
+        let output = render(&mut decoder, &data[start / 505 * 192..], frames);
+        assert_eq!(output, expected[start..start + frames], "block of {start}");
+    }
+}
+
+#[test]
+fn other_speeds_interpolate_in_a_straight_line() {
+    let data = random_blocks(9);
+    let mut samples = reference(&data);
+    samples.push(0.0);
+    for speed in [0.015_625, 0.3, 0.75, 1.5, 3.9, 4.0] {
+        let mut place = 0.0_f64;
+        for (frame, sample) in render(&mut decoder(speed), &data, 1000).iter().enumerate() {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "the place is below 4,000"
+            )]
+            let whole = place as usize;
+            let (a, b) = (f64::from(samples[whole]), f64::from(samples[whole + 1]));
+            let expected = a + (b - a) * place.fract();
+            let error = (f64::from(*sample) - expected).abs();
+            assert!(error < 2e-4, "frame {frame} at speed {speed}: {error}");
+            place += f64::from(speed);
+        }
+    }
+}
+
+#[test]
+fn a_new_speed_goes_on_from_the_current_place() {
+    let data = random_blocks(2);
+    let expected = reference(&data);
+    let mut decoder = decoder(2.0);
+    render(&mut decoder, &data, 100);
+    decoder.set(Speed::new(1.0).unwrap());
+    assert_eq!(render(&mut decoder, &data, 400), expected[200..600]);
+}
+
+#[test]
+fn the_end_of_the_data_is_followed_by_silence() {
+    let data = random_blocks(1);
+    let expected = reference(&data);
+    let mut voice = decoder(1.0);
+    let output = render(&mut voice, &data, 2000);
+    assert_eq!(output[..505], expected);
+    assert_eq!(output[505..], [0.0; 1495]);
+    for start in [505, 506, 100_000, u32::MAX] {
+        voice.start_at(start);
+        assert_eq!(render(&mut voice, &data, 300), [0.0; 300], "from {start}");
+    }
+    assert_eq!(render(&mut decoder(4.0), &[], 300), [0.0; 300]);
+}
+
+#[test]
+fn a_split_changes_nothing() {
+    let data = random_blocks(80);
+    for speed in [0.7, 3.9] {
+        assert_splits_change_nothing(|| {
+            let mut decoder = decoder(speed);
+            decoder.start_at(777);
+            let data = &data;
+            move |left: &mut [f32], _: &mut [f32]| decoder.render(data, left).unwrap()
+        });
+    }
+}
+
+#[test]
+fn truncated_data_is_refused() {
+    let data = random_blocks(2);
+    for length in (1..384).filter(|length| length % 192 != 0) {
+        assert_eq!(check(&data[..length]), Err(DecodeError::Truncated));
+        let mut output = [9.0; 128];
+        let result = decoder(1.0).render(&data[..length], &mut output);
+        assert_eq!(result, Err(DecodeError::Truncated), "{length} bytes");
+        assert_eq!(output, [0.0; 128]);
+    }
+}
+
+#[test]
+fn a_step_index_above_88_is_refused_when_playback_reaches_it() {
+    let mut data = random_blocks(3);
+    let expected = reference(&data);
+    for index in 89..=u8::MAX {
+        data[194] = index;
+        assert_eq!(check(&data), Err(DecodeError::StepIndex), "index {index}");
+        let mut decoder = decoder(1.0);
+        let mut output = [9.0; 600];
+        let result = decoder.render(&data, &mut output);
+        assert_eq!(result, Err(DecodeError::StepIndex), "index {index}");
+        assert_eq!(output[..504], expected[..504]);
+        assert_eq!(output[504..], [0.0; 96]);
+
+        let result = decoder.render(&data, &mut output);
+        assert_eq!(result, Err(DecodeError::StepIndex), "index {index}");
+        assert_eq!(output, [0.0; 600]);
+
+        decoder.start_at(1010);
+        assert_eq!(render(&mut decoder, &data, 505), expected[1010..]);
+    }
+}
+
+#[test]
+fn a_check_counts_the_samples() {
+    assert_eq!(check(&[]), Ok(0));
+    assert_eq!(check(&random_blocks(89)), Ok(89 * 505));
+}
+
+#[test]
+fn checked_data_always_gives_a_sound_within_full_scale() {
+    let mut random = Random::new(33);
+    let mut voice = decoder(1.0);
+    let (mut errors, mut sounds) = (0, 0);
+    for _ in 0..20_000 {
+        let length = usize::try_from(random.word() >> 21).unwrap();
+        let length = if random.word() >> 30 == 0 {
+            length
+        } else {
+            length / 192 * 192
+        };
+        let mut data = vec![0; length];
+        data.fill_with(|| random.word().to_le_bytes()[3]);
+        if random.word() >> 31 == 0 {
+            voice.start_at(random.word() >> 19);
+        }
+        voice.set(Speed::new(random.between(0.015_625, 4.0)).unwrap());
+        let mut output = [9.0; 128];
+        let result = voice.render(&data, &mut output);
+        assert!(output.iter().all(|sample| (-1.0..=1.0).contains(sample)));
+        assert!(result.is_ok() || check(&data).is_err());
+        if result.is_ok() {
+            sounds += 1;
+        } else {
+            errors += 1;
+        }
+    }
+    assert!(errors > 1000 && sounds > 1000, "{errors} and {sounds}");
+}
+
+#[test]
+fn a_long_run_with_jumping_speeds_stays_finite() {
+    let data = random_blocks(89);
+    let mut decoder = decoder(1.0);
+    assert_stays_finite(|random, left, _| {
+        if random.word() >> 26 == 0 {
+            decoder.start_at(random.word() >> 16);
+        }
+        decoder.set(Speed::new(random.between(0.015_625, 4.0)).unwrap());
+        decoder.render(&data, left).unwrap();
+    });
+}

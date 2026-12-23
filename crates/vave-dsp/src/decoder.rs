@@ -42,7 +42,7 @@ impl core::fmt::Display for DecodeError {
 impl core::error::Error for DecodeError {}
 
 const BLOCK_BYTES: usize = 256;
-const BLOCK_SAMPLES: u32 = 505;
+pub(crate) const BLOCK_SAMPLES: u32 = 505;
 /// The bytes of a block after its header, with two samples in each.
 const CODE_BYTES: u16 = 252;
 
@@ -50,18 +50,19 @@ const CODE_BYTES: u16 = 252;
 static SILENCE: [u8; BLOCK_BYTES] = [0; BLOCK_BYTES];
 
 /// The number of bits after the binary point of a position between two samples.
-const FRACTION_BITS: u32 = 24;
+pub(crate) const FRACTION_BITS: u32 = 24;
 /// The distance between two samples, as a position and as its value in `f32`.
-const ONE: u32 = 1 << FRACTION_BITS;
-const ONE_AS_F32: f32 = 16_777_216.0;
+pub(crate) const ONE: u32 = 1 << FRACTION_BITS;
+pub(crate) const ONE_AS_F32: f32 = 16_777_216.0;
 
 /// The position of the last sample of a part, counted from the first one.
-const PART_END: u32 = 2 * ONE;
+pub(crate) const PART_END: u32 = 2 * ONE;
 
 /// The largest position that a speed leads to, in whole samples.
-const LARGEST_AHEAD: u32 = 5;
+pub(crate) const LARGEST_AHEAD: u32 = 5;
 
-const STEP_SIZES: [u16; 89] = [
+/// The distances between decoded samples, by step index. An encoder needs them.
+pub const STEP_SIZES: [u16; 89] = [
     7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,
     73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449,
     494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272,
@@ -71,8 +72,8 @@ const STEP_SIZES: [u16; 89] = [
 ];
 
 /// The number of codes that differ in more than their sign.
-const CODE_SIZES: u32 = 8;
-const LAST_STEP_INDEX: u32 = 88;
+pub(crate) const CODE_SIZES: u32 = 8;
+pub(crate) const LAST_STEP_INDEX: u32 = 88;
 
 /// What each code does at each step index.
 ///
@@ -403,7 +404,7 @@ fn block_at(blocks: &[[u8; BLOCK_BYTES]], block: u32) -> &[u8; BLOCK_BYTES] {
 /// Returns the sample after `sample`, and the place in [`MOVES`] for the code that
 /// follows. The code is in the lower 4 bits of `codes`, and `moves` is its place.
 #[inline]
-fn follow(sample: i32, moves: u32, codes: u8) -> (i32, u32) {
+pub(crate) fn follow(sample: i32, moves: u32, codes: u8) -> (i32, u32) {
     let place = moves as usize + usize::from(codes & 7);
     let entry = MOVES[place % MOVES.len()];
     let distance = (entry >> 16).cast_signed();

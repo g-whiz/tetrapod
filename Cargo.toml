@@ -8,6 +8,7 @@ members = [
     "crates/vave-ram-timing",
     "crates/vave-recovery",
     "crates/vave-recovery-core",
+    "crates/vave-samples",
     "crates/vave-seq",
     "crates/vave-unit",
 ]
