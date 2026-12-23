@@ -1,0 +1,125 @@
+use vave_mod::{Amount, Norm};
+use vave_seq::{
+    Balance, Chance, ClipStep, Condition, Degree, FineOffset, Level, Note, NoteLength, NoteNumber,
+    PassCycle, Pitch, RepeatLevel, Repeats,
+};
+
+use crate::random::Random;
+
+fn plain() -> Note {
+    let pitch = Pitch::Note(NoteNumber::new(60).unwrap());
+    Note::new(
+        ClipStep::new(5).unwrap(),
+        NoteLength::new(240).unwrap(),
+        pitch,
+    )
+}
+
+#[test]
+fn a_note_has_the_values_that_it_was_given() {
+    let pitch = Pitch::Degree(Degree::new(-64).unwrap());
+    let condition = Condition::Cycle(PassCycle::new(3, 8).unwrap());
+    let repeats = Repeats::new(8, RepeatLevel::Falls).unwrap();
+    let note = Note::new(
+        ClipStep::new(63).unwrap(),
+        NoteLength::new(61_440).unwrap(),
+        pitch,
+    )
+    .with_fine_offset(FineOffset::new(-100).unwrap())
+    .with_micro_timing(-128)
+    .with_level(Level::new(1).unwrap())
+    .with_pan(Balance::new(-64).unwrap())
+    .with_engine_value(Balance::new(64).unwrap())
+    .with_chance(Chance::new(1).unwrap())
+    .with_condition(condition)
+    .with_repeats(repeats);
+    let read = Note::from_bytes(note.to_bytes()).unwrap();
+    assert_eq!(read, note);
+    assert_eq!((read.step().number(), read.length().number()), (63, 61_440));
+    assert_eq!((read.pitch(), read.condition()), (pitch, condition));
+    assert_eq!((read.repeats(), read.micro_timing()), (repeats, -128));
+    assert_eq!(
+        (read.fine_offset().number(), read.level().number()),
+        (-100, 1)
+    );
+    assert_eq!(
+        (read.pan().number(), read.engine_value().number()),
+        (-64, 64)
+    );
+    assert_eq!(read.chance().number(), 1);
+}
+
+#[test]
+fn the_stored_form_has_12_bytes_in_a_fixed_order() {
+    assert_eq!(
+        plain().to_bytes(),
+        [5, 240, 0, 60, 0, 0, 128, 0, 0, 100, 0, 1]
+    );
+}
+
+#[test]
+fn every_pitch_has_a_byte_of_its_own() {
+    let notes = (0..=127).map(|note| Pitch::Note(NoteNumber::new(note).unwrap()));
+    let degrees = (-64..=63).map(|degree| Pitch::Degree(Degree::new(degree).unwrap()));
+    let mut bytes: Vec<_> = notes
+        .chain(degrees)
+        .map(|pitch| {
+            let note = Note::new(plain().step(), plain().length(), pitch);
+            assert_eq!(note.pitch(), pitch);
+            note.to_bytes()[3]
+        })
+        .collect();
+    bytes.sort_unstable();
+    assert!(bytes.into_iter().eq(0..=u8::MAX));
+}
+
+#[test]
+fn every_byte_of_a_stored_note_is_checked() {
+    let accepted = [64, 255, 240, 256, 201, 256, 129, 129, 129, 100, 40, 24];
+    for (position, expected) in accepted.into_iter().enumerate() {
+        let count = (0..=u8::MAX)
+            .filter(|byte| {
+                let mut bytes = plain().to_bytes();
+                bytes[position] = *byte;
+                Note::from_bytes(bytes).is_ok_and(|note| {
+                    assert_eq!(note.to_bytes(), bytes);
+                    true
+                })
+            })
+            .count();
+        assert_eq!(count, expected, "byte {position}");
+    }
+}
+
+#[test]
+fn random_bytes_give_the_same_bytes_or_an_error() {
+    let mut random = Random::new(0x5eed_0004);
+    let mut accepted = 0;
+    for _ in 0..1_000_000 {
+        let mut bytes = [0; Note::BYTES];
+        bytes.fill_with(|| random.byte_below(256) >> random.below(8));
+        if let Ok(note) = Note::from_bytes(bytes) {
+            accepted += 1;
+            assert_eq!(note.to_bytes(), bytes);
+        }
+    }
+    assert!(accepted > 1000);
+}
+
+#[test]
+fn a_cycle_names_a_pass_that_exists() {
+    let cycles = (0..=u8::MAX).flat_map(|pass| (0..=u8::MAX).map(move |passes| (pass, passes)));
+    let valid = cycles.filter(|(pass, passes)| PassCycle::new(*pass, *passes).is_ok());
+    assert_eq!(valid.count(), 35);
+}
+
+#[test]
+fn values_convert_to_those_of_the_modulation() {
+    for (level, expected) in [(0, Norm::ZERO), (64, Norm::HALF), (128, Norm::ONE)] {
+        assert_eq!(Norm::from(Level::new(level).unwrap()), expected);
+    }
+    for (balance, steps) in [(-64, -16_384), (0, 0), (64, 16_384)] {
+        let amount = Amount::from(Balance::new(balance).unwrap());
+        assert_eq!(amount, Amount::new(steps).unwrap());
+    }
+}

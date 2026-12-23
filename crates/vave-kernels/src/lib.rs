@@ -12,9 +12,9 @@
 //! tone, and the words around the results. The module [`record`] holds the
 //! messages that carry the results of a benchmark over USB.
 //!
-//! The crate is portable. It builds on `vave-dsp` and `vave-mod`, uses only
-//! `core`, and holds no unsafe code. The default build of the firmware does not
-//! depend on it.
+//! The crate is portable. It builds on `vave-dsp`, `vave-mod`, and `vave-seq`,
+//! uses only `core`, and holds no unsafe code. The default build of the firmware
+//! does not depend on it.
 //!
 //! ```
 //! use vave_kernels::{Kernel, Memory};
@@ -45,6 +45,7 @@ mod integers;
 mod modulation;
 mod random;
 pub mod record;
+mod sequencer;
 
 pub use blocks::{BLOCK_FRAMES, BlockKernel, LINE_SAMPLES, Process};
 pub use digest::Digest;
@@ -75,6 +76,7 @@ pub const RESULTS_END: [u32; 2] = [u32::from_le_bytes(*b"DSP "), u32::from_le_by
 pub struct Memory {
     line: [i16; LINE_SAMPLES],
     track: TrackModulation,
+    sequencer: sequencer::State,
 }
 
 impl Memory {
@@ -88,6 +90,7 @@ impl Memory {
         Self {
             line: [0; LINE_SAMPLES],
             track: TrackModulation::new(),
+            sequencer: sequencer::State::new(),
         }
     }
 }
@@ -110,6 +113,7 @@ pub struct Kernel {
 enum Computation {
     Words(fn(&mut dyn FnMut(u32))),
     Track(fn(&mut TrackModulation, &mut dyn FnMut(u32))),
+    Sequencer(fn(&mut sequencer::State, &mut dyn FnMut(u32))),
     Blocks(BlockKernel),
 }
 
@@ -122,6 +126,7 @@ const GENERAL: &[Kernel] = &[
     Kernel::new("tan", filters::tan_sweep),
     Kernel::new("log2", filters::log2_sweep),
     Kernel::from_track("modulation", modulation::run),
+    Kernel::from_sequencer("sequencer", sequencer::run),
     Kernel::new("saturating", integers::saturating),
     Kernel::new("wide", integers::wide),
     Kernel::new("float", floats::operations),
@@ -168,6 +173,10 @@ impl Kernel {
     ///   values.
     /// - `modulation`: A track of `vave-mod` with every modulator, curve, and
     ///   value of a note, connections, lanes, and a jump in the song.
+    /// - `sequencer`: A song of `vave-seq` after random edits, its tuned notes,
+    ///   the clock, and its lanes with swing and changes of tempo. Then a
+    ///   `Sequencer` plays random clips, commands, and live notes, a song that is
+    ///   full, and two whose lanes change in each block.
     /// - `saturating`: Saturating, wrapping, and checked integer arithmetic.
     /// - `wide`: 64-bit products, quotients, and shifts among 16-bit and 32-bit
     ///   loads.
@@ -191,6 +200,16 @@ impl Kernel {
         Self {
             name,
             computation: Computation::Track(compute),
+        }
+    }
+
+    const fn from_sequencer(
+        name: &'static str,
+        compute: fn(&mut sequencer::State, &mut dyn FnMut(u32)),
+    ) -> Self {
+        Self {
+            name,
+            computation: Computation::Sequencer(compute),
         }
     }
 
@@ -220,6 +239,9 @@ impl Kernel {
                 memory.track = EMPTY;
                 compute(&mut memory.track, emit);
             }
+            Computation::Sequencer(compute) => {
+                compute(&mut memory.sequencer, emit);
+            }
             Computation::Blocks(kernel) => {
                 memory.line.fill(0);
                 kernel.emit(&mut memory.line, emit);
@@ -232,7 +254,7 @@ impl Kernel {
     #[must_use]
     pub const fn blocks(self) -> Option<BlockKernel> {
         match self.computation {
-            Computation::Words(_) | Computation::Track(_) => None,
+            Computation::Words(_) | Computation::Track(_) | Computation::Sequencer(_) => None,
             Computation::Blocks(kernel) => Some(kernel),
         }
     }

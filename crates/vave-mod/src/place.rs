@@ -71,7 +71,9 @@ impl Place {
         ParameterIndex::new(u16::try_from(position).ok()?).ok()
     }
 
-    pub(crate) fn contains(self, parameter: ParameterIndex) -> bool {
+    /// Returns whether a parameter belongs to the place.
+    #[must_use]
+    pub fn contains(self, parameter: ParameterIndex) -> bool {
         self.positions().contains(&parameter.position())
     }
 }

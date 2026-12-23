@@ -39,3 +39,18 @@ fn the_hash_of_stored_projects_never_changes() {
     assert_eq!(hash(1234, &[0, 5, 60, 1]), 0x2dca_af5b);
     assert_eq!(hash(u32::MAX, &[u32::MAX]), 0x36bf_99aa);
 }
+
+#[test]
+fn a_value_selects_the_same_choice_as_its_curve() {
+    static NAMES: [&str; 128] = ["A"; 128];
+    for count in [1, 2, 3, 10, 13, 19, 127, 128] {
+        let curve = Curve::Choices(&NAMES[..usize::from(count)]);
+        for steps in 0..=32_768 {
+            let value = Norm::new(steps).unwrap();
+            let entry = f32::from(value.choice(count));
+            assert_eq!(entry, curve.apply(Sum::from(value)), "{steps} of {count}");
+        }
+    }
+    assert_eq!(Norm::ONE.choice(255), 254);
+    assert_eq!(Norm::ONE.choice(0), 0);
+}

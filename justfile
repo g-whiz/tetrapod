@@ -241,6 +241,11 @@ check-host-doctest:
 test-host:
     CARGO_BUILD_WARNINGS=deny cargo nextest run ${CI:+--locked} --workspace --all-features --profile default --no-tests=fail
 
+# Run the long random tests of the sequencer on the host, with optimization and overflow checks, run by CI only
+[group('host')]
+test-host-long:
+    CARGO_BUILD_WARNINGS=deny CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo nextest run ${CI:+--locked} --release --package vave-seq --run-ignored only --no-tests=fail
+
 # Check licences, security advisories, duplicate crates, and crate sources with cargo-deny, which needs network access
 [group('checks')]
 check-deny:
@@ -296,10 +301,11 @@ check-device-tone: (device-build "vave-firmware") (device-build "vave-firmware-e
     @scripts/emulator-runner run -- tone target/device/vave-firmware.bin
     @scripts/emulator-runner run -- tone-with-log target/device/vave-firmware-emulator.bin
 
-# Check that the signal processing kernels give the same results in the emulator as on the host, bit for bit
+# Check that the kernels give the same results in the emulator as on the host, bit for bit, and that no portable code in them multiplies or divides 64-bit numbers
 [group('device')]
 check-device-dsp: (device-build "vave-dsp-check")
     @scripts/emulator-runner run -- results target/device/vave-dsp-check.bin
+    @scripts/check-wide-math target/device/vave-dsp-check.elf
 
 # Check that the audio output of the test build is silent, that it writes no log, and that it holds no address of the log register
 [group('device')]

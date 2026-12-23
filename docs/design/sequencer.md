@@ -47,6 +47,10 @@ The project sets a grid interval g (an eighth or a sixteenth) and a share from 5
 
 This keeps the order of all times. It applies to steps, ends of sequenced notes, keyframes, and arpeggiator steps, but not to live notes, the song position, or modulators. Removing swing returns the smallest time that maps to the given one or a later one.
 
+A clip that is launched in the middle of a swung pair starts its first step late. Until then, its lanes play the end of a pass that would have come before it, and this design accepts that.
+
+A change of the swing moves only the steps that have not played, so each step still plays exactly once and in its order. A step whose new time has already passed plays at the next pulse. After a change of the step length, the clip goes on with the first step of the new grid that lies neither before the next pulse nor before a step that has played.
+
 Times relative to an origin are signed, because a segment can begin before position 0. The pairs continue in the same way below 0.
 
 ### 3.3. Transport
@@ -82,13 +86,14 @@ For each block, CPU0 fills this output for the job of Section 6.1 of `docs/desig
 | 6 | Note starts: frame, identifier, pitch after tuning, the three note values, the note count, and the start of a glide (Section 7.4) | 16 per track | 24 each |
 | 7 | Position at the end of the tick | 4 | 8 each |
 
-With 4 bytes of counts, a track takes 36 + 12 + 320 + 128 + 384 + 4 = 884 bytes, and the output of 4 tracks 4 x 884 + 4 + 12 + 32 = 3,584.
+With counts, a flag, and padding, a track takes 36 + 12 + 320 + 128 + 384 + 8 = 888 bytes, and the output of 4 tracks 4 x 888 + 4 + 12 + 32 = 3,600.
 
 - Ends and starts have separate lists in the order of their frames. CPU1 merges the two lists of a tick by frame, with ends first in the same frame, so a note shorter than a tick starts before it ends.
 - The note count, which `vave-mod` hashes for its random values, is made from the clip, the pass, the step, the pitch, and the repeat number of a sequenced note. Equal clips in two places of a track therefore get different values. Live notes use a counter of their own, so playing along never changes the random values of a clip.
 - A block ends at most the 16 notes that sound at its start and the 16 that start in it, so an end always fits. A track that has used its 16 starts refuses the next one, counts it, and steals no note for it. No track can take the room of another.
 - A segment goes out in the tick that contains its keyframe. Its phase belongs to the end of the tick, as in Section 7 of `docs/design/modulation.md`, so the tick already gives the new value.
 - Two keyframes of a lane, or a keyframe and the end of the clip, are at least 367 frames apart unless they coincide. A lane needs at most two segments in a block: one at frame 0 for a command, and one for a keyframe or a clip start. If a keyframe and a clip start share a block, the clip start wins.
+- The crate keeps the segment of each lane and searches for the next one only when it has ended. After an edit of the clip or a change of its swing, it searches all lanes at the start of the next block and sends the segments that differ, so the user hears a changed value at once. It sends the lane assignments again whenever the `Patch` of the track has others.
 - When the tempo changes, the crate sends each active segment again with the same two keyframes, its phase at the end of the tick, and the new increment. The value does not jump, and `vave-mod` keeps a fixed increment per segment. An external clock can cause this in every block.
 - Identifiers have 16 bits and count per track. After wrapping, the crate skips those that still sound.
 
@@ -103,7 +108,7 @@ A clip loops: after its last step, it goes on with its first one, until another 
 | Field | Range | Bytes |
 | --- | --- | --- |
 | Step, length | 0 to 63, and 1 pulse to the length of the clip (at most 61,440) | 1 + 2 |
-| Pitch, fine offset | Note 0 to 127 or scale degree -64 to 63, and -100 to 100 cents (PROP-13). On a drum track, the note is the number of the hit, and on a break track that of the slice, so a step can play any slice. | 1 + 1 |
+| Pitch, fine offset | Note 0 to 127 or scale degree -64 to 63, and -100 to 100 cents (PROP-13). On a drum track, the note is the number of the hit, and on a break track that of the slice, so a step can play any slice. Degree 0 is the key itself in the octave from note 60 upwards, so note 60 + key. | 1 + 1 |
 | Micro-timing | -128 to 127, in 1/256 of a step | 1 |
 | Level, pan, engine value | 0 to 128, and -64 to 64 for the other two. A factor of 256 converts them for `vave-mod`. | 3 |
 | Chance, condition, repeats | 1 to 100%, a condition, and 1 to 8 repeats with a level that stays, falls, or rises | 3 |
@@ -130,6 +135,8 @@ Each lane has one phantom step at the end of its clip (OD-41). This proposal giv
 - All passes sound the same, apart from the swing of a clip that is not a whole number of swing pairs long. In the first pass, the steps before the first automated one therefore also follow the last column. After a jump or a launch with legato, the lane has the value that it would have if the clip had played from its origin.
 - With one automated step, wrap and hold are constant. An own value glides away from that step and returns to its value at the start of the next pass. With the interpolation `Hold`, wrap keeps the last value up to the first automated step, and an own value is never heard, because it would apply only at the end.
 
+A new module has other parameters than the old one. `Song::change_patch` therefore applies the change to the `Patch` and removes the lanes of the old parameters from every clip of the track, or it refuses the change and does neither.
+
 A project has 4 clips per track, 16 in all (OD-37). A clip has at most 128 notes, at most 8 of them on one step, and at most 8 lanes, as `docs/design/modulation.md` assumes, each with a value or none per step.
 
 The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (16 steps), because fixed arrays of the largest size would take 40 KiB. These numbers may grow, so one module holds every count as a constant, and the project format stores its version and its counts.
@@ -141,12 +148,13 @@ The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (
 | 4 scenes (a clip per track, key, and mode), 4 user tunings, maps of free chunks and pages, the seed and whether it is frozen | 4 x (4 + 2) + 4 x 28 + 2 x 8 + 8 | 160 |
 | `Patch` of each track | 4 x 1,144 | 4,576 |
 | Stored in a project | | 14,784 |
-| Held, sounding, and waiting notes, effect state, pitches for glide, returned modulation | 4 x (16 x 12 + 16 x 16 + 48 x 24 + 128 + 2 x 4 x 4 + 36 x 4) | 7,616 |
-| Arriving notes, external clock | 32 x 16 + 128 | 640 |
-| Output of a block | Section 3.5 | 3,584 |
-| Total in RAM, 26.0 KiB | | 26,624 |
+| Held, sounding, and waiting notes, effect state, pitches for glide, returned modulation | 4 x (16 x 12 + 16 x 12 + 48 x 24 + 128 + 2 x 4 x 4 + 36 x 4) | 7,360 |
+| The movement that each lane makes, and a count of the edits of each clip | 4 x 8 x 24 + 16 x 2 | 800 |
+| Arriving notes, external clock | 32 x 12 + 128 | 512 |
+| Output of a block | Section 3.5 | 3,600 |
+| Total in RAM, 26.4 KiB | | 27,056 |
 
-The sizes are calculated for the 32-bit device, and the crate checks each of them at compile time. Of the 48 KiB for the open project (Section 7.1 of `docs/design/architecture.md`), 22.0 KiB stay free. Names, undo, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
+The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. Of the 48 KiB for the open project (Section 7.1 of `docs/design/architecture.md`), 21.6 KiB stay free. Names, undo, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
 
 In flash, a project slot has a fixed size of 4 sectors of 4 KiB. The 14,784 bytes leave 1,600 for the tempo, the swing, the key and mode of the project, the mixer, the sends, names, and record headers with a counter. The 96 KiB for projects are 24 sectors and hold 6 such places: 5 project slots, and one free place that takes the new copy during a save. The old copy stays valid until the new one is complete, and its place is then the free one.
 
@@ -182,10 +190,11 @@ The firmware decides what the 27 keys, 14 buttons, and 7 encoders do. The crate 
 
 ### 7.1. Rules for All Effects
 
-The chain has the fixed order of Section 6.5 of `docs/design/architecture.md`, which differs from the order in which OD-25 lists the effects. Its parameters follow Section 3 of `docs/design/modulation.md`, and this design uses 31 of the 36 that its Section 6 plans. Choices, such as a rate or a pattern, are automated by steps and not modulated. Numbers, such as the repeat count, can be modulated.
+The chain has the fixed order of Section 6.5 of `docs/design/architecture.md`, which differs from the order in which OD-25 lists the effects. Its parameters follow Section 3 of `docs/design/modulation.md`, and this design uses 31 of the 36 that its Section 6 plans. Choices, such as a rate or a pattern, are automated by steps and not modulated. Numbers, such as the repeat count, can be modulated. A lane on a choice plays as `Hold`, whatever interpolation the clip stores, because the values between two choices mean nothing.
 
 - An effect reads its parameters when it starts a note and keeps them for that note. The crate itself replaces the base value by the value of the lane (OD-42), at the time of the step for a sequenced note and at the start of any other, so a value locked on a step applies to that step.
 - CPU1 returns only the sum of the modulation with a finished block, and the crate adds it. This part is at least one block (2.9 ms) old, which is the proposed answer to question 11 in Section 10 of `docs/design/architecture.md`. If a block is missing, the last sum applies, and before the first block the sum is 0.
+- The effects key and mode and tuning belong to the module `MELODIC_EFFECTS`. Every melodic instrument needs it. A track without it plays in C, in all 12 semitones, and in equal temperament, whatever the scene or the project says, which suits drums and breaks.
 - Each effect can be off. Switching one off ends the notes that it made. A held key whose own note sounds goes on, and any other held key stays silent until it is pressed again. Switching the arpeggiator on ends the notes of held keys and plays them from the next step of its grid. Switching latch off ends the notes whose keys are up.
 
 ### 7.2. No Hanging Notes
@@ -227,7 +236,7 @@ The synthesizer makes the glide, with its time and curve (OD-47, Section 6.7 of 
 
 ## 8. Tunings
 
-The tuning is a note effect of each track, and neither the project nor a scene sets one (OD-45). A changed tuning or key applies to the next note, and sounding notes keep their pitch (PROP-16). A tuning is a table of 12 offsets in units of 0.1 cent, one per semitone above the key that the track uses, and it repeats at the octave. The pitch is the note, plus its fine offset, plus the entry for (note - key) modulo 12.
+The tuning is a note effect of each track, and neither the project nor a scene sets one (OD-45). A changed tuning or key applies to the next note, and sounding notes keep their pitch (PROP-16). A tuning is a table of 12 offsets in units of 0.1 cent, one per semitone above the key that the track uses, and it repeats at the octave. The pitch is the note, plus its fine offset, plus the entry for (note - key) modulo 12. An offset may be up to 1,200 cents, an octave, in each direction (proposal), so a pitch can lie outside the range of the notes.
 
 The built-in maqam tables start from plain quarter tones (OD-39): they lower the listed semitones of equal temperament by 50 cents. Arab theory divides the octave into 24 equal quarter tones [ARAB-TONE].
 
@@ -251,12 +260,12 @@ The other built-in modes need no tuning. Their semitones are general knowledge a
 - Right after M6 (OD-46): Swing, live recording, and the external clock. Micro-timing, step recording, continue, and jumps come with them (proposal).
 - Note effects: The other settings of the phantom step, the seed that is not frozen, chance, conditions, and repeats per note, then the effects in the order of OD-25, with bounce last.
 - Arrangement: 4 clips per track, scenes, launch quantization, and key and mode per scene.
-- Format: The note format is complete in M6. Until a stage exists, `vave-project` accepts only the neutral value of its fields.
+- Format: The note format is complete in M6. Until a stage exists, the planned crate `vave-project` accepts only the neutral value of its fields.
 - Parallel work: The modules `counts`, `time`, `note`, and `event` come first. Then `sync`, `song`, `sounding`, `tuning`, and one file per effect can be written side by side. `player` and `record` join them.
 
 ## 10. Interface
 
-This interface does not exist yet. No function allocates or panics, and the crate forbids unsafe code. `Song` holds the clips, scenes, user tunings, and the seed. It changes only through `apply(&mut self, edit: &Edit) -> Result<(), EditError>`, recording, and the draw of a new seed.
+No function allocates or panics, and the crate forbids unsafe code. `Song` holds the clips, scenes, user tunings, and the seed. It changes only through `apply(&mut self, edit: &Edit) -> Result<(), EditError>`, `change_patch`, and later recording and the draw of a new seed. With the draw, `next_block` takes the song as `&mut`.
 
 ```rust
 impl Sequencer {
@@ -267,36 +276,47 @@ impl Sequencer {
     pub fn set_modulation(&mut self, track: TrackIndex, sums: &EffectModulation);
     pub fn release_all(&mut self, track: TrackIndex);
     pub fn reset(&mut self);
-    pub fn next_block(&mut self, song: &mut Song, patches: &[Patch; TRACKS], output: &mut BlockOutput);
+    pub fn next_block(&mut self, song: &Song, patches: &[Patch; TRACKS], output: &mut BlockOutput);
     pub fn status(&self, song: &Song) -> Status;
 }
 ```
 
 - `Command` covers transport, tempo, launches, fill, and recording. `LiveNote` holds the pitch, the level, and a `NoteSource`, which is a key or a MIDI channel and note.
-- A live note plays one block after its arrival, at the same frame of the block. One that arrived before the last block gets frame 0.
+- A live note plays one block after its arrival, at the same frame of the block. One that arrived before the last block gets frame 0, and one that seems to arrive after the end of that block gets the last frame. Every message is therefore handled in the next block, and a wrong arrival time cannot hold back the others.
+- A new note of a source ends the older one, also when the track refuses the new one, because the key was pressed again.
 - After loading a song, the firmware calls `reset`. It stops playback, calls `release_all` for every track, sets both positions to 0, and forgets launches, the recording cursor, and the external clock.
-- Per block, the firmware passes at most 32 note messages, 16 commands, and 8 clock messages, and keeps the rest in its queue. The crate refuses a note message beyond 32, so the firmware can pass it again and no end is lost. Per track, a block scans at most 128 notes, 48 waiting notes, and 16 held notes, and a clip change, a jump, or a tempo change also scans 8 lanes of 64 steps.
+- `Frames` counts from the first frame of the first block, and neither a start nor `reset` changes it. A message that arrived before the one that was passed before it plays with that one.
+- Per block, the firmware passes at most 32 note messages, 16 commands, and 8 clock messages, and keeps the rest in its queue. The crate refuses a note message beyond 32, so the firmware can pass it again and no end is lost. Per track, a step scans at most 128 notes, and a block 48 waiting and 16 held ones. A clip change, an edit, a jump, or a change of the swing also searches 8 lanes of at most 64 steps. Any other block searches only the lanes whose segment ends.
 - The firmware also applies the seed and the lane changes of the output to its own `Patch` of each track, so the copies on both cores stay equal.
 - This design uses three functions that `docs/design/modulation.md` specifies: `hash`, `start_clip` with an origin, and `TrackModulation::modulation`, the sum of the modulation of a parameter without its base value and lane.
 
 ## 11. Host Tests
 
 - Clock: 1 hour at each of 20 tempos, and with random tempo changes, equals exact 128-bit arithmetic, also for pulses first reached at frame 128. The fraction of `SongPosition` is exact to 6 units.
-- Swing: it never reverses two times, and removing it gives the smallest time that maps to the given one or a later one. Clips with an odd number of steps follow the pairs of the song.
+- Swing: it never reverses two times, and removing it gives the smallest time that maps to the given one or a later one. Clips with an odd number of steps follow the pairs of the song. Under random changes of the swing, and when it moves from 50 to 75% and back by one unit per block, each step plays once and in order.
 - External clock, 60 to 180 BPM, with independent errors spread evenly from -1 to 1 ms: after 4 quarter notes, the tempo is right to 0.5% and the phase to 2 ms in 99.9% of 10,000 runs. By calculation, 0.5% is 4.3 standard deviations of the slope at 180 BPM. The phase limit is a target.
-- Hanging notes, in 10,000 random sequences of 1,000 operations (keys, MIDI, clip changes, jumps, stops, edits, effect changes): each start has exactly one later end once `release_all` has run, and then no note sounds. Named cases are triads on C and E in one step, 8 notes on one step with chords of 4, a key pressed and released between two blocks, a note of 1 pulse whose start and end swing onto one pulse, a note shorter than a tick, a source that starts twice without an end, also on two tracks, a 17th held note with latch on, and `release_all` between two arriving notes.
+- Hanging notes, in 10,000 random sequences of 1,000 operations, which `just test-host-long` runs, and 100 of them in `just test-host` (keys, MIDI, clip changes, jumps, stops, edits, effect changes): each start has exactly one later end once `release_all` has run, and then no note sounds. Named cases are triads on C and E in one step, 8 notes on one step with chords of 4, a key pressed and released between two blocks, a note of 1 pulse whose start and end swing onto one pulse, a note shorter than a tick, a source that starts twice without an end, also on two tracks, a 17th held note with latch on, and `release_all` between two arriving notes.
 - Output: after `release_all` and after a second stop, with keys held and the arpeggiator on, 100 later blocks start no note. Full tables and dense clips on all tracks lose no end. A busy track leaves the starts of the others unchanged, and a refused note steals none.
+- Automation: with random edits, launches, tempos, and swings, the engine follows the lanes of the song in each tick, and no lane gets more than two segments in a block. After `reset` and any other command in the same block, each parameter is back at its base value.
 - Modulation: a held value changes in the tick of its note, a segment reaches its keyframe to within one tick after a tempo change, and a modulator that restarts with the clip has the same phase after a jump as after playing from the start.
 - Phantom step: for each setting and interpolation, every pass gives the same values, and an own value is reached at the end of the clip, both to within one tick. Passes are compared without swing, or for clips that are a whole number of swing pairs long. Cases are one automated step, a first automated step after step 1, a jump, and legato into the middle of a segment.
 - Glide: single notes, chords of different sizes with and without strum, an arpeggio, and a ratchet get the pitches of Section 7.4. A change of tuning moves no sounding note.
 - Launches and landings: no note of the old clip whose step lies at or after the launch plays early. A jump moves a waiting launch. After a start, a jump, and a launch with legato, a note whose early time lies before the landing and whose step does not plays once, at the landing. After a stop and a continue between its early time and its step, it does not play again.
 - Seed: with a frozen seed, two runs give the same events, also with live notes in one of them. Equal clips on two tracks, or in two places of a track, give different values, also for the modulators. A seed that is not frozen changes at each start, and freezing it repeats the last run.
-- Chance and recording: for 100 fixed seeds, 50% plays from 48 to 52% of 10,000 passes. Without quantization, a recorded note plays within 1/512 of a step plus 1 pulse of the key press.
+- Chance and recording: for 100 fixed seeds, of which `just test-host` runs one, 50% plays from 48 to 52% of 10,000 passes. Without quantization, a recorded note plays within 1/512 of a step plus 1 pulse of the key press.
 - Pools and input: each chunk has one owner or is free, a refused edit changes nothing, and corrupt clips, scenes, and MIDI messages never panic. The tables give the steps of Section 8 to 0.1 cent.
 
 ## 12. Open Questions
 
-1. What does a block cost on CPU0, and how exact are the arrival frames of MIDI messages? No estimate exists, and a measurement in M5 can answer both.
+1. What does a block cost on CPU0, and how exact are the arrival frames of MIDI messages? A measurement in M5 can answer both. The table gives instruction counts, not times. They were counted in the emulator on 2026-12-23, for `next_block` in the image `vave-dsp-check`, which has the optimization of the firmware. The share is an estimate: it assumes 1 cycle for each instruction and the 928,000 cycles of a block at 320 MHz. How far the chip differs from that is unknown until M5.
+
+| Block | Median | Largest | Share of the largest |
+| --- | --- | --- | --- |
+| 4 clips play, with 8 lanes each and 8 notes on every eighth step. The largest is a block in which a step starts. | 29,600 | 75,600 | 8% |
+| The first block, which starts these clips, 32 notes, and 32 lanes | | 117,300 | 13% |
+| In each block, every track changes its clip, the tempo changes, and 32 live notes arrive | 243,300 | 245,100 | 26% |
+| In each block, the tempo, the swing, and a lane of each track change, and 32 live notes arrive. 8 lanes have values on the first and the last of 64 steps, and 8 notes lie on each step. | 190,100 | 262,300 | 28% |
+| The same with values on every step of a clip of 16 thirty-second triplets | 183,700 | 287,200 | 31% |
 
 ## 13. Security Considerations
 
@@ -308,7 +328,7 @@ The attacker supplies a crafted project or sends MIDI. Neither may cause a panic
 
 ## 14. Operational Considerations
 
-The crate has no Cargo features and supports the host and the device. A full list or table drops or ends notes and raises a counter, a full pool refuses the edit, and a lost external clock stops playback.
+The crate has no Cargo features and supports the host and the device. A full list or table drops or ends notes and raises a counter, such as `refused_starts` for the starts of a block and `stolen_notes` for the table of sounding notes. A full pool refuses the edit, and a lost external clock stops playback.
 
 ## 15. References
 

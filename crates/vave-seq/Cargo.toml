@@ -1,0 +1,16 @@
+[package]
+name = "vave-seq"
+description = "Musical time, clips, scenes, and tunings for the vave-breaker firmware."
+publish = false
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+vave-mod.workspace = true
+
+[lints]
+workspace = true

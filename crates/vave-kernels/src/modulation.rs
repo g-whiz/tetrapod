@@ -53,29 +53,19 @@ static SOUND: [Descriptor; 6] = {
 static INSTRUMENT: ModuleDescriptor = ModuleDescriptor::declare(ModuleKind::new(0), &SOUND);
 static CHANNEL: ModuleDescriptor = ModuleDescriptor::declare(ModuleKind::new(0), &MACRO_PARAMETERS);
 
-fn norm(random: &mut Random) -> Norm {
-    let [low, high, ..] = random.word().to_le_bytes();
-    Norm::saturating(u16::from_le_bytes([low, high & 0x7f]))
-}
-
 fn amount(random: &mut Random) -> Amount {
     let [low, high, ..] = random.word().to_le_bytes();
     Amount::new(i16::from_le_bytes([low, high]) / 2).unwrap_or_default()
 }
 
-fn index(random: &mut Random, limit: u8) -> u8 {
-    let [.., last] = random.word().to_le_bytes();
-    last % limit
-}
-
 /// Chooses a parameter of `slot` or, one time in three, of the instrument.
 fn target(track: &TrackModulation, slot: u8, random: &mut Random) -> Option<ParameterIndex> {
-    let place = if index(random, 3) == 0 {
+    let place = if random.below(3) == 0 {
         Place::Instrument
     } else {
         Place::Slot(SlotIndex::new(slot).ok()?)
     };
-    track.patch().parameter(place, index(random, 7))
+    track.patch().parameter(place, random.below(7))
 }
 
 /// Sets up every modulator, and connections and lanes to random parameters. The
@@ -95,7 +85,7 @@ fn set_up(track: &mut TrackModulation, random: &mut Random, emit: &mut dyn FnMut
         apply(track, PatchChange::Module(place, Some(module)));
         for descriptor in module.parameters() {
             if let Some(parameter) = track.patch().parameter(place, descriptor.number()) {
-                apply(track, PatchChange::Base(parameter, norm(random)));
+                apply(track, PatchChange::Base(parameter, random.norm()));
             }
         }
     }
@@ -104,7 +94,7 @@ fn set_up(track: &mut TrackModulation, random: &mut Random, emit: &mut dyn FnMut
         apply(track, PatchChange::Slot(slot, Some(modulator)));
         for number in 0..7 {
             if let Some(parameter) = track.patch().parameter(Place::Slot(slot), number) {
-                apply(track, PatchChange::Base(parameter, norm(random)));
+                apply(track, PatchChange::Base(parameter, random.norm()));
             }
         }
         for step in StepIndex::all() {
@@ -112,17 +102,17 @@ fn set_up(track: &mut TrackModulation, random: &mut Random, emit: &mut dyn FnMut
         }
     }
     for place in ConnectionIndex::all() {
-        let slot = 1 + index(random, 7);
-        let source = match index(random, 8) {
+        let slot = 1 + random.below(7);
+        let source = match random.below(8) {
             0 => Source::NoteLevel,
             1 => Source::KeyTracking,
             2 => Source::NoteRandom,
-            3 => MacroIndex::new(index(random, 4)).map_or(Source::NoteLevel, Source::Macro),
-            _ => SlotIndex::new(index(random, slot)).map_or(Source::NoteLevel, Source::Slot),
+            3 => MacroIndex::new(random.below(4)).map_or(Source::NoteLevel, Source::Macro),
+            _ => SlotIndex::new(random.below(slot)).map_or(Source::NoteLevel, Source::Slot),
         };
         if let Some(target) = target(track, slot, random) {
             let connection = Connection::new(source, target, amount(random));
-            let connection = if index(random, 2) == 0 {
+            let connection = if random.below(2) == 0 {
                 connection.scaled_by(Source::NoteLevel)
             } else {
                 connection
@@ -131,15 +121,15 @@ fn set_up(track: &mut TrackModulation, random: &mut Random, emit: &mut dyn FnMut
         }
     }
     for lane in LaneIndex::all() {
-        let slot = index(random, 8);
+        let slot = random.below(8);
         if let Some(target) = target(track, slot, random) {
             apply(track, PatchChange::Lane(lane, Some(Lane::new(target))));
-            let interpolation = if index(random, 2) == 0 {
+            let interpolation = if random.below(2) == 0 {
                 Interpolation::Linear
             } else {
                 Interpolation::Smooth
             };
-            let (from, to) = (norm(random), norm(random));
+            let (from, to) = (random.norm(), random.norm());
             let segment = Segment::new(from, to, interpolation, random.word() >> 1, 1 << 23);
             track.set_segment(lane, Some(segment));
         }
@@ -160,14 +150,14 @@ pub(crate) fn run(track: &mut TrackModulation, emit: &mut dyn FnMut(u32)) {
             track.set_position(position);
             track.start_clip(SongPosition::START);
         }
-        if let Some(voice) = VoiceIndex::all().nth(usize::from(index(&mut random, 64))) {
+        if let Some(voice) = VoiceIndex::all().nth(usize::from(random.below(64))) {
             let pitch = 60.0 + 60.0 * random.sample();
-            let note = NoteValues::new(tick, pitch, norm(&mut random))
+            let note = NoteValues::new(tick, pitch, random.norm())
                 .with_pan(amount(&mut random))
                 .with_engine_value(amount(&mut random));
             track.note_on(voice, &note);
         }
-        if let Some(voice) = VoiceIndex::all().nth(usize::from(index(&mut random, 64))) {
+        if let Some(voice) = VoiceIndex::all().nth(usize::from(random.below(64))) {
             track.note_off(voice);
         }
         position = position.advanced(6_000_000);

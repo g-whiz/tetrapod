@@ -1,5 +1,7 @@
 use core::hint::black_box;
 
+use vave_mod::Norm;
+
 pub(crate) struct Random(u32);
 
 impl Random {
@@ -20,5 +22,16 @@ impl Random {
     )]
     pub(crate) fn sample(&mut self) -> f32 {
         (self.word().cast_signed() >> 8) as f32 / 8_388_608.0
+    }
+
+    /// Returns a number below `limit`, which is not 0.
+    pub(crate) fn below(&mut self, limit: u8) -> u8 {
+        let [.., last] = self.word().to_le_bytes();
+        last % limit
+    }
+
+    pub(crate) fn norm(&mut self) -> Norm {
+        let [low, high, ..] = self.word().to_le_bytes();
+        Norm::saturating(u16::from_le_bytes([low, high & 0x7f]))
     }
 }

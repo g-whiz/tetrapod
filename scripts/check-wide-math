@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOT'
+usage: check-wide-math FILE.elf ...
+
+Checks that no function multiplies or divides 64-bit numbers, because a
+multiply with a result of 64 bits can fail on the chip. Exits 1 when a function
+holds such a multiply or calls the division or multiplication for it. Two kinds
+of functions are exceptions:
+
+  - The functions of the toolchain, whose names start with two underscores. No
+    other function may call those that this check names.
+  - The kernels in vave_kernels::integers, which compare exactly these
+    operations with the host.
+EOT
+}
+
+case "${1:-}" in
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    "")
+        usage >&2
+        exit 2
+        ;;
+esac
+
+# shellcheck source=scripts/device-toolchain.bash
+source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
+use_toolchain
+
+exceptions='^(__|vave_kernels::integers::)'
+# A multiply is wide when it writes a pair of registers.
+multiply='r[0-9]+_r[0-9]+ *[-+]?= *r[0-9]+ *[*]'
+helper='<__(u?div|u?mod|mul|u?divmod)di[34]>'
+
+for file in "$@"; do
+    # The section with the code also holds tables, whose bytes can look like any
+    # instruction, so only the symbols of functions count.
+    functions="$("${toolchain}/llvm/bin/llvm-readelf" --symbols --wide "${file}" |
+        awk '$4 == "FUNC" { print $2 }' | sort --unique)"
+    [[ -n "${functions}" ]] || die "${file}: rejected, it has no symbols of functions"
+    listing="$("${toolchain}/llvm/bin/llvm-objdump" --disassemble --demangle "${file}")"
+    found="$(awk -v exceptions="${exceptions}" -v multiply="${multiply}" -v helper="${helper}" '
+        NR == FNR { functions[$1]; next }
+        /^[0-9a-f]+ <.*>:$/ {
+            name = substr($0, index($0, "<") + 1)
+            sub(/>:$/, "", name)
+            is_checked = 0
+            if ($1 in functions) {
+                listed++
+                is_checked = name !~ exceptions
+                checked += is_checked
+            }
+            next
+        }
+        is_checked && ($0 ~ multiply || $0 ~ helper) { print name ":" $0 }
+        END { print checked + 0, listed - checked, length(functions) - listed }
+    ' <(printf '%s\n' "${functions}") <(printf '%s\n' "${listing}"))"
+    read -r checked exempt missing <<<"${found##*$'\n'}"
+    [[ "${found}" != *$'\n'* ]] || die "${file}: rejected, it multiplies or divides 64-bit numbers in"$'\n'"${found%$'\n'*}"
+    ((missing == 0)) || die "${file}: rejected, the listing lacks ${missing} functions"
+    ((checked > 0)) || die "${file}: rejected, it holds only functions that are exceptions"
+    printf '%s: no wide multiply or divide in %s functions, %s exempt\n' "${file}" "${checked}" "${exempt}"
+done

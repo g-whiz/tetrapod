@@ -54,7 +54,8 @@ What exists:
 
 - The checks, git hooks, and CI for Rust code on the host.
 - The crate `vave-dsp`, with a parameter ramp, a sine, `exp2`, `tan`, `log2`, the conversion from decibels, and the parameter types of the nine kernels in Section 3.2 of `docs/design/benchmark.md`. All nine kernels exist, with the helpers for their acceptance tests. The full load of the benchmark and its image do not exist.
-- The crate `vave-mod`, with parameters, modulators, and automation curves. Only its tests and the emulator check use it.
+- The crate `vave-mod`, with parameters, modulators, and automation curves. Only its tests, `vave-seq`, and the emulator check use it.
+- The crate `vave-seq`, which plays clips with swing, chance, conditions, and lanes, and live notes, through scenes, launches, key, mode, tuning, and glide. It stores micro-timing and repeats and does not play them. It has none of the other note effects, no legato, no continue, no jumps, no recording, and no external clock, and it draws no new seeds, so the seed is always frozen. The functions `clock_message`, `set_modulation`, and `status` do not exist. Only its tests and the emulator check use it.
 - The records of the benchmark in `vave-kernels`. No image sends them, and no tool reads them.
 - The pinned device toolchain, the crates `vave-kernels` and `vave-firmware`, the emulator runner, and the recipes that build the images and check them in the emulator. The firmware plays a test tone and answers the keep-alive message and the status request over USB MIDI.
 - The recovery core in the crates `vave-recovery` and `vave-recovery-core`, its glue in `vave-firmware`, and the test build, whose analogue output is silent.
@@ -112,7 +113,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | `docs/design/modulation.md` | Parameters, modulators, connections, and automation curves |
 | `docs/design/recovery-core.md` | The recovery core, its messages, and its emulator tests |
 | `docs/design/roadmap.md` | Milestones and their order |
-| `docs/design/sequencer.md` | The clock, clips, scenes, note effects, and tunings of the planned crate `vave-seq` |
+| `docs/design/sequencer.md` | The clock, clips, scenes, note effects, and tunings of the crate `vave-seq` |
 | `docs/research/hardware.md` | The FM-1 as sources describe it |
 | `docs/research/device-safety.md` | Update, backup, recovery, and known failures |
 | `docs/research/rust-toolchain.md` | Compiler, board support, and emulator |
@@ -154,7 +155,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | The scripts of the flash gate | `just flash-gate-self-test`, `just check-shell` |
 | A checker | Its recipe that ends in `-self-test` |
 
-`just check` and `just check-device` need network access for the advisory database. CI also runs `check-host-features`, `check-host-msrv`, `unit-build`, `coverage`, and `check-device`, which `just check` leaves out.
+`just check` and `just check-device` need network access for the advisory database. CI also runs `check-host-features`, `check-host-msrv`, `unit-build`, `test-host-long`, `coverage`, and `check-device`, which `just check` leaves out.
 
 ## References
 

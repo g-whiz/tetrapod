@@ -85,6 +85,19 @@ impl SongPosition {
         })
     }
 
+    /// Returns the number of whole quarter notes.
+    #[must_use]
+    pub const fn quarter_notes(self) -> u32 {
+        self.0.whole
+    }
+
+    /// Returns the part of a quarter note after the whole ones, in units of 2 to
+    /// the power of -32.
+    #[must_use]
+    pub const fn fraction(self) -> u32 {
+        self.0.fraction
+    }
+
     /// Returns the position after a further `fraction` of a quarter note, in
     /// units of 2 to the power of -32.
     #[must_use]

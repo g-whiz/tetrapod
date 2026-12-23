@@ -7,6 +7,7 @@ members = [
     "crates/vave-mod",
     "crates/vave-recovery",
     "crates/vave-recovery-core",
+    "crates/vave-seq",
     "crates/vave-unit",
 ]
 
@@ -29,6 +30,7 @@ vave-dsp = { path = "crates/vave-dsp", version = "0.1.0" }
 vave-kernels = { path = "crates/vave-kernels", version = "0.1.0" }
 vave-mod = { path = "crates/vave-mod", version = "0.1.0" }
 vave-recovery = { path = "crates/vave-recovery", version = "0.1.0" }
+vave-seq = { path = "crates/vave-seq", version = "0.1.0" }
 
 [profile.firmware]
 inherits = "release"

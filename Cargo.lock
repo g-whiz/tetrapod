@@ -96,6 +96,7 @@ version = "0.1.0"
 dependencies = [
  "vave-dsp",
  "vave-mod",
+ "vave-seq",
 ]
 
 [[package]]
@@ -114,6 +115,13 @@ name = "vave-recovery-core"
 version = "0.1.0"
 dependencies = [
  "vave-recovery",
+]
+
+[[package]]
+name = "vave-seq"
+version = "0.1.0"
+dependencies = [
+ "vave-mod",
 ]
 
 [[package]]

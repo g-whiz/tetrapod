@@ -108,6 +108,36 @@ assemble "${work}/none.elf" <<'EOF'
     rts
 EOF
 
+# Assembles a function with the given name and the lines on standard input.
+assemble_function() {
+    {
+        printf '    .globl %s\n    .type %s,@function\n%s:\n' "$2" "$2" "$2"
+        cat
+        printf '    rts\n    .globl __udivdi3\n    .type __udivdi3,@function\n__udivdi3:\n    rts\n'
+    } | assemble "$1"
+}
+assemble_function "${work}/narrow.elf" other <<'EOF'
+    r0 = r1 * r2
+    r3_r2 = r5_r4
+    .globl table
+    .type table,@object
+table:
+    r1_r0 = r2 * r3 (u)
+EOF
+assemble_function "${work}/toolchain.elf" __muldf3 <<'EOF'
+    r1_r0 = r2 * r3 (u)
+    rts
+    .globl other
+    .type other,@function
+other:
+    r0 = r1 * r2
+EOF
+"${root}/scripts/check-wide-math" "${work}/narrow.elf" "${work}/toolchain.elf" >/dev/null
+assemble_function "${work}/exempt.elf" __muldf3 <<<"    r1_r0 = r2 * r3 (u)"
+assemble_function "${work}/product.elf" other <<<"    r1_r0 = r2 * r3 (s)"
+assemble_function "${work}/sum.elf" other <<<"    r1_r0 += r2 * r3 (u)"
+assemble_function "${work}/division.elf" other <<<"    call __udivdi3"
+
 # Links a clock switch into RAM, whose loops have the given numbers of additions,
 # after the lines on standard input.
 assemble_switch() {
@@ -205,6 +235,12 @@ expect_failure "does not consist of additions" "${root}/scripts/check-clock-code
 expect_failure "a timing loop starts at" "${root}/scripts/check-clock-code" "${work}/unaligned.elf"
 expect_failure "timing loops have 16 additions" "${root}/scripts/check-clock-code" "${work}/one-loop.elf"
 expect_failure "timing loops have 16 47 additions" "${root}/scripts/check-clock-code" "${work}/lengths.elf"
+
+for wide in product sum division; do
+    expect_failure "64-bit numbers in" "${root}/scripts/check-wide-math" "${work}/${wide}.elf"
+done
+expect_failure "no symbols of functions" "${root}/scripts/check-wide-math" "${work}/none.elf"
+expect_failure "only functions that are exceptions" "${root}/scripts/check-wide-math" "${work}/exempt.elf"
 
 status=0
 count="${#cases[@]}"

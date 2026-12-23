@@ -1,0 +1,565 @@
+use vave_mod::{Amount, Norm};
+
+use crate::{ClipStep, OCTAVE, RangeError};
+
+/// The number of semitones in an octave, for signed arithmetic.
+pub(crate) const SEMITONES: i32 = 12;
+
+const _: () = assert!(SEMITONES.cast_unsigned() as usize == OCTAVE);
+
+macro_rules! ranged {
+    ($(#[$doc:meta])* $name:ident($number:ty) from $min:literal to $max:literal) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub struct $name($number);
+
+        impl $name {
+            /// Creates a value.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`RangeError`] when `value` lies outside the range of the
+            /// type.
+            pub const fn new(value: $number) -> Result<Self, RangeError> {
+                match value {
+                    $min..=$max => Ok(Self(value)),
+                    _ => Err(RangeError),
+                }
+            }
+
+            /// Returns the value as a number.
+            #[must_use]
+            pub const fn number(self) -> $number {
+                self.0
+            }
+        }
+    };
+}
+
+ranged! {
+    /// A MIDI note number from 0 to 127.
+    ///
+    /// On a track of drums it is the number of a hit, and on a track of breaks
+    /// that of a slice.
+    NoteNumber(u8) from 0 to 127
+}
+
+ranged! {
+    /// A degree of the mode of a track, from -64 to 63.
+    Degree(i8) from -64 to 63
+}
+
+ranged! {
+    /// The length of a note in pulses, from 1 to 61,440.
+    ///
+    /// It can exceed the length of the clip, because the clip may become shorter
+    /// after the note was stored.
+    NoteLength(u16) from 1 to 61_440
+}
+
+ranged! {
+    /// An offset from the pitch of a note, from -100 to 100 cents.
+    FineOffset(i8) from -100 to 100
+}
+
+ranged! {
+    /// The level of a note from 0 to 128, where 128 is full level.
+    Level(u8) from 0 to 128
+}
+
+ranged! {
+    /// A value of a note from -64 to 64, such as its place between left and
+    /// right.
+    Balance(i8) from -64 to 64
+}
+
+ranged! {
+    /// The chance that a note plays, from 1 to 100 percent.
+    Chance(u8) from 1 to 100
+}
+
+impl NoteNumber {
+    pub(crate) const LOWEST: Self = Self(0);
+
+    /// Moves a number by octaves into the range of a note.
+    pub(crate) fn folded(number: i32) -> Self {
+        const LAST_OCTAVE: i32 = 128 - SEMITONES;
+        let number = match number {
+            ..0 => number.rem_euclid(SEMITONES),
+            0..128 => number,
+            128.. => LAST_OCTAVE + (number - LAST_OCTAVE) % SEMITONES,
+        };
+        Self(u8::try_from(number).unwrap_or_default())
+    }
+}
+
+impl FineOffset {
+    /// No offset.
+    pub const ZERO: Self = Self(0);
+}
+
+impl Level {
+    /// Full level.
+    pub const FULL: Self = Self(128);
+}
+
+impl Balance {
+    /// The middle.
+    pub const CENTRE: Self = Self(0);
+}
+
+impl Chance {
+    /// The chance of a note that always plays.
+    pub const ALWAYS: Self = Self(100);
+}
+
+impl From<Level> for Norm {
+    fn from(level: Level) -> Self {
+        Self::saturating(u16::from(level.0) * 256)
+    }
+}
+
+impl From<Balance> for Amount {
+    fn from(balance: Balance) -> Self {
+        Self::new(i16::from(balance.0) * 256).unwrap_or_default()
+    }
+}
+
+/// The pitch of a stored note.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "projects store the pitch, so a new kind changes their format"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Pitch {
+    /// A fixed note.
+    Note(NoteNumber),
+    /// A degree of the mode, which follows changes of the key and the mode.
+    Degree(Degree),
+}
+
+impl Pitch {
+    pub(crate) const fn to_byte(self) -> u8 {
+        match self {
+            Self::Note(note) => note.0,
+            Self::Degree(degree) => degree.0.wrapping_add(64).cast_unsigned() | 0x80,
+        }
+    }
+
+    const fn from_byte(byte: u8) -> Self {
+        if byte < 0x80 {
+            Self::Note(NoteNumber(byte))
+        } else {
+            Self::Degree(Degree((byte & 0x7f).cast_signed() - 64))
+        }
+    }
+}
+
+/// One pass of each group of 2 to 8 passes through a clip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PassCycle {
+    pass: u8,
+    passes: u8,
+}
+
+impl PassCycle {
+    /// Creates the condition for the pass `pass`, counted from 1, of every
+    /// `passes`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RangeError`] when `passes` lies outside 2 to 8, or `pass`
+    /// outside 1 to `passes`.
+    pub const fn new(pass: u8, passes: u8) -> Result<Self, RangeError> {
+        if passes < 2 || passes > 8 || pass < 1 || pass > passes {
+            return Err(RangeError);
+        }
+        Ok(Self { pass, passes })
+    }
+
+    /// Returns the pass that plays, counted from 1.
+    #[must_use]
+    pub const fn pass(self) -> u8 {
+        self.pass
+    }
+
+    /// Returns the number of passes after which the condition repeats.
+    #[must_use]
+    pub const fn passes(self) -> u8 {
+        self.passes
+    }
+}
+
+/// When a note plays.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "projects store the condition, so a new one changes their format"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Condition {
+    /// In every pass.
+    Always,
+    /// In the first pass only.
+    FirstPass,
+    /// In every pass but the first.
+    NotFirstPass,
+    /// In one pass of each group.
+    Cycle(PassCycle),
+    /// While the user holds the fill switch.
+    Fill,
+    /// While the user does not hold the fill switch.
+    NotFill,
+}
+
+impl Condition {
+    const fn to_byte(self) -> u8 {
+        match self {
+            Self::Always => 0,
+            Self::FirstPass => 1,
+            Self::NotFirstPass => 2,
+            Self::Fill => 3,
+            Self::NotFill => 4,
+            Self::Cycle(PassCycle { pass, passes }) => (passes - 1) << 4 | (pass - 1),
+        }
+    }
+
+    const fn from_byte(byte: u8) -> Result<Self, RangeError> {
+        Ok(match byte {
+            0 => Self::Always,
+            1 => Self::FirstPass,
+            2 => Self::NotFirstPass,
+            3 => Self::Fill,
+            4 => Self::NotFill,
+            _ => match PassCycle::new((byte & 0xf) + 1, (byte >> 4) + 1) {
+                Ok(cycle) => Self::Cycle(cycle),
+                Err(error) => return Err(error),
+            },
+        })
+    }
+}
+
+/// How the level goes on from one repeat of a note to the next.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "projects store the choice, so a new one changes their format"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RepeatLevel {
+    /// Every repeat has the level of the note.
+    Stays,
+    /// Each repeat is quieter than the one before.
+    Falls,
+    /// Each repeat is louder than the one before.
+    Rises,
+}
+
+/// How often a note plays within its length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Repeats {
+    count: u8,
+    level: RepeatLevel,
+}
+
+impl Repeats {
+    /// A note that plays once.
+    pub const ONCE: Self = Self {
+        count: 1,
+        level: RepeatLevel::Stays,
+    };
+
+    /// Creates a number of repeats, in which the note itself counts.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RangeError`] when `count` lies outside 1 to 8.
+    pub const fn new(count: u8, level: RepeatLevel) -> Result<Self, RangeError> {
+        if count < 1 || count > 8 {
+            return Err(RangeError);
+        }
+        Ok(Self { count, level })
+    }
+
+    /// Returns how often the note plays.
+    #[must_use]
+    pub const fn count(self) -> u8 {
+        self.count
+    }
+
+    /// Returns how the level goes on.
+    #[must_use]
+    pub const fn level(self) -> RepeatLevel {
+        self.level
+    }
+
+    const fn to_byte(self) -> u8 {
+        let level = match self.level {
+            RepeatLevel::Stays => 0,
+            RepeatLevel::Falls => 1,
+            RepeatLevel::Rises => 2,
+        };
+        level << 4 | self.count
+    }
+
+    const fn from_byte(byte: u8) -> Result<Self, RangeError> {
+        let level = match byte >> 4 {
+            0 => RepeatLevel::Stays,
+            1 => RepeatLevel::Falls,
+            2 => RepeatLevel::Rises,
+            _ => return Err(RangeError),
+        };
+        Self::new(byte & 0xf, level)
+    }
+}
+
+const _: () = assert!(size_of::<Note>() == Note::BYTES);
+
+/// A note of a clip.
+///
+/// The step and the pitch identify a note, so a clip holds no two notes that
+/// agree in both.
+///
+/// # Examples
+///
+/// ```
+/// use vave_seq::{Chance, ClipStep, Note, NoteLength, NoteNumber, Pitch};
+///
+/// let kick = Pitch::Note(NoteNumber::new(36)?);
+/// let note = Note::new(ClipStep::new(4)?, NoteLength::new(240)?, kick)
+///     .with_chance(Chance::new(50)?);
+/// assert_eq!(Note::from_bytes(note.to_bytes())?, note);
+/// # Ok::<(), vave_seq::RangeError>(())
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Note {
+    length: NoteLength,
+    step: ClipStep,
+    pitch: u8,
+    fine_offset: FineOffset,
+    micro_timing: i8,
+    level: Level,
+    pan: Balance,
+    engine_value: Balance,
+    chance: Chance,
+    condition: u8,
+    repeats: u8,
+}
+
+impl Note {
+    /// The number of bytes of a stored note.
+    pub const BYTES: usize = 12;
+
+    pub(crate) const UNUSED: Self =
+        Self::new(ClipStep::FIRST, NoteLength(1), Pitch::Note(NoteNumber(0)));
+
+    /// Creates a note at full level that always plays, once and exactly on its
+    /// step.
+    #[must_use]
+    pub const fn new(step: ClipStep, length: NoteLength, pitch: Pitch) -> Self {
+        Self {
+            length,
+            step,
+            pitch: pitch.to_byte(),
+            fine_offset: FineOffset::ZERO,
+            micro_timing: 0,
+            level: Level::FULL,
+            pan: Balance::CENTRE,
+            engine_value: Balance::CENTRE,
+            chance: Chance::ALWAYS,
+            condition: Condition::Always.to_byte(),
+            repeats: Repeats::ONCE.to_byte(),
+        }
+    }
+
+    /// Sets the offset from the pitch.
+    #[must_use]
+    pub const fn with_fine_offset(self, fine_offset: FineOffset) -> Self {
+        Self {
+            fine_offset,
+            ..self
+        }
+    }
+
+    /// Sets the distance from the step, in units of 1/256 of a step. A negative
+    /// one makes the note early.
+    #[must_use]
+    pub const fn with_micro_timing(self, micro_timing: i8) -> Self {
+        Self {
+            micro_timing,
+            ..self
+        }
+    }
+
+    /// Sets the level.
+    #[must_use]
+    pub const fn with_level(self, level: Level) -> Self {
+        Self { level, ..self }
+    }
+
+    /// Sets the place between left and right, where -64 is left.
+    #[must_use]
+    pub const fn with_pan(self, pan: Balance) -> Self {
+        Self { pan, ..self }
+    }
+
+    /// Sets the value whose meaning the instrument chooses.
+    #[must_use]
+    pub const fn with_engine_value(self, engine_value: Balance) -> Self {
+        Self {
+            engine_value,
+            ..self
+        }
+    }
+
+    /// Sets the chance that the note plays.
+    #[must_use]
+    pub const fn with_chance(self, chance: Chance) -> Self {
+        Self { chance, ..self }
+    }
+
+    /// Sets when the note plays.
+    #[must_use]
+    pub const fn with_condition(self, condition: Condition) -> Self {
+        Self {
+            condition: condition.to_byte(),
+            ..self
+        }
+    }
+
+    /// Sets how often the note plays within its length.
+    #[must_use]
+    pub const fn with_repeats(self, repeats: Repeats) -> Self {
+        Self {
+            repeats: repeats.to_byte(),
+            ..self
+        }
+    }
+
+    /// Returns the step.
+    #[must_use]
+    pub const fn step(self) -> ClipStep {
+        self.step
+    }
+
+    /// Returns the length.
+    #[must_use]
+    pub const fn length(self) -> NoteLength {
+        self.length
+    }
+
+    /// Returns the pitch.
+    #[must_use]
+    pub const fn pitch(self) -> Pitch {
+        Pitch::from_byte(self.pitch)
+    }
+
+    /// Returns the offset from the pitch.
+    #[must_use]
+    pub const fn fine_offset(self) -> FineOffset {
+        self.fine_offset
+    }
+
+    /// Returns the distance from the step, in units of 1/256 of a step.
+    #[must_use]
+    pub const fn micro_timing(self) -> i8 {
+        self.micro_timing
+    }
+
+    /// Returns the level.
+    #[must_use]
+    pub const fn level(self) -> Level {
+        self.level
+    }
+
+    /// Returns the place between left and right.
+    #[must_use]
+    pub const fn pan(self) -> Balance {
+        self.pan
+    }
+
+    /// Returns the value whose meaning the instrument chooses.
+    #[must_use]
+    pub const fn engine_value(self) -> Balance {
+        self.engine_value
+    }
+
+    /// Returns the chance that the note plays.
+    #[must_use]
+    pub const fn chance(self) -> Chance {
+        self.chance
+    }
+
+    /// Returns when the note plays.
+    #[must_use]
+    pub const fn condition(self) -> Condition {
+        match Condition::from_byte(self.condition) {
+            Ok(condition) => condition,
+            Err(_) => Condition::Always,
+        }
+    }
+
+    /// Returns how often the note plays within its length.
+    #[must_use]
+    pub const fn repeats(self) -> Repeats {
+        match Repeats::from_byte(self.repeats) {
+            Ok(repeats) => repeats,
+            Err(_) => Repeats::ONCE,
+        }
+    }
+
+    /// Returns the form in which a project stores the note.
+    ///
+    /// The bytes are the step, the length with its low byte first, the pitch, the
+    /// fine offset, the micro-timing, the level, the pan, the engine value, the
+    /// chance, the condition, and the repeats.
+    #[must_use]
+    pub const fn to_bytes(self) -> [u8; Self::BYTES] {
+        let [low, high] = self.length.0.to_le_bytes();
+        [
+            self.step.number(),
+            low,
+            high,
+            self.pitch,
+            self.fine_offset.0.cast_unsigned(),
+            self.micro_timing.cast_unsigned(),
+            self.level.0,
+            self.pan.0.cast_unsigned(),
+            self.engine_value.0.cast_unsigned(),
+            self.chance.0,
+            self.condition,
+            self.repeats,
+        ]
+    }
+
+    /// Reads a stored note.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RangeError`] when a value lies outside its range.
+    pub fn from_bytes(bytes: [u8; Self::BYTES]) -> Result<Self, RangeError> {
+        let [
+            step,
+            low,
+            high,
+            pitch,
+            fine_offset,
+            micro_timing,
+            level,
+            pan,
+            engine_value,
+            chance,
+            condition,
+            repeats,
+        ] = bytes;
+        let length = NoteLength::new(u16::from_le_bytes([low, high]))?;
+        let note = Self::new(ClipStep::new(step)?, length, Pitch::from_byte(pitch))
+            .with_fine_offset(FineOffset::new(fine_offset.cast_signed())?)
+            .with_micro_timing(micro_timing.cast_signed())
+            .with_level(Level::new(level)?)
+            .with_pan(Balance::new(pan.cast_signed())?)
+            .with_engine_value(Balance::new(engine_value.cast_signed())?)
+            .with_chance(Chance::new(chance)?)
+            .with_condition(Condition::from_byte(condition)?)
+            .with_repeats(Repeats::from_byte(repeats)?);
+        Ok(note)
+    }
+}

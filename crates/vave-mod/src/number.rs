@@ -66,6 +66,24 @@ impl Norm {
         Self(((2 * index as u32 + 1) * (1 << 14) / count as u32) as u16)
     }
 
+    /// Returns the index of the entry that the value selects in a list of `count`
+    /// names, as [`Curve::Choices`](crate::Curve::Choices) does.
+    ///
+    /// For an empty list, the result is 0.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the entry is at most the count"
+    )]
+    #[must_use]
+    pub const fn choice(self, count: u8) -> u8 {
+        let entry = ((self.0 as u32 * count as u32) >> 15) as u8;
+        if entry < count {
+            entry
+        } else {
+            count.saturating_sub(1)
+        }
+    }
+
     /// Returns the number of steps, from 0 to 32,768.
     #[must_use]
     pub const fn steps(self) -> u16 {

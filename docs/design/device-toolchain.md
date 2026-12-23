@@ -204,6 +204,7 @@ The host and the target run the same kernels with the same inputs, and every res
 | `sine` of `vave-dsp` | Phase arithmetic and an `f32` polynomial |
 | `exp2` of `vave-dsp` | Exponent arithmetic, an `f32` polynomial, and special values as inputs |
 | Track of `vave-mod` | All modulators, curves, note values, and macros, with connections, lanes, and a jump in the song, over 300 control ticks |
+| Song of `vave-seq` | 3,000 random edits, tuned notes, and 400 blocks of the clock and of every lane, with swing and changes of tempo. Then the events of 600 blocks with random clips, commands, and live notes, of 96 blocks with a full song, and of 2 x 48 blocks in which the swing, the tempo, and the lanes change. |
 | `tan` and `log2` of `vave-dsp` | Division, conversions through the bits of an `f32`, and special values |
 | Empty kernel | The noise and the silence that every component gets as input |
 | Each component of the sound engine | Blocks at full scale, of subnormal numbers, and of silence. Section 3.4 of `docs/design/benchmark.md` says how one joins. |
@@ -219,6 +220,8 @@ There are two exceptions to the raw comparison:
 - The NaN kernel drops the sign of the minimum and the maximum of a positive and a negative zero, because Rust leaves that sign unspecified.
 
 A test of the runner flips one bit in a result of each kernel in turn and passes only if the comparison rejects each one.
+
+The chip can get a multiply with a 64-bit result wrong (Section 9 of `docs/research/hardware.md`), and the emulator cannot show that. `check-device-dsp` therefore also rejects the image if a function multiplies or divides 64-bit numbers. The functions of the compiler and the kernel for 64-bit arithmetic are exceptions. The check sees only code that a kernel uses.
 
 ## 8. Recipes and CI
 
