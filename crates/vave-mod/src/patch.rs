@@ -327,13 +327,19 @@ impl Patch {
     }
 
     /// Finds the parameter that the module in `place` declares with `number`.
+    ///
+    /// The search is short for a table whose numbers count up from 0. In any other
+    /// table it goes through the parameters in their order.
     #[must_use]
     pub fn parameter(&self, place: Place, number: u8) -> Option<ParameterIndex> {
-        let offset = self
-            .module(place)?
-            .parameters()
-            .iter()
-            .position(|descriptor| descriptor.number() == number)?;
+        let parameters = self.module(place)?.parameters();
+        let has_number = |descriptor: &Descriptor| descriptor.number() == number;
+        let expected = usize::from(number);
+        let offset = if parameters.get(expected).is_some_and(has_number) {
+            expected
+        } else {
+            parameters.iter().position(has_number)?
+        };
         place.parameter(offset)
     }
 

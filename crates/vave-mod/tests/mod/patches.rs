@@ -45,6 +45,32 @@ fn connecting(index: u8, connection: Connection) -> PatchChange {
 }
 
 #[test]
+fn a_parameter_is_found_by_its_number_in_any_table() {
+    static TABLE: [Descriptor; 4] = {
+        let curve = Curve::Linear { min: 0.0, max: 1.0 };
+        [
+            Descriptor::new(2, "C", Unit::None, curve, Norm::ZERO),
+            Descriptor::new(1, "B", Unit::None, curve, Norm::ZERO),
+            Descriptor::new(0, "A", Unit::None, curve, Norm::ZERO),
+            Descriptor::new(9, "J", Unit::None, curve, Norm::ZERO),
+        ]
+    };
+    let mut track = Track::new();
+    let module = Some(leaked(&TABLE));
+    track.apply(PatchChange::Module(Place::Instrument, module));
+    let patch = track.modulation.patch();
+    let name = |number| {
+        let parameter = patch.parameter(Place::Instrument, number)?;
+        Some(patch.descriptor(parameter)?.name())
+    };
+    let names = [0, 1, 2, 3, 9, 200].map(name);
+    assert_eq!(
+        names,
+        [Some("A"), Some("B"), Some("C"), None, Some("J"), None]
+    );
+}
+
+#[test]
 fn a_slot_moves_only_higher_slots() {
     let mut track = Track::new();
     for index in 0..8 {
