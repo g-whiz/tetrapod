@@ -29,6 +29,7 @@ fn an_image_without_a_recovery_core_fails_every_scenario() {
         "stopped main loop",
         "three failed starts",
         "REC held",
+        "second processor that cannot be held",
         "clock left at 360 MHz",
         "battery counts",
     ] {
@@ -37,7 +38,7 @@ fn an_image_without_a_recovery_core_fails_every_scenario() {
             "{failures:?}"
         );
     }
-    assert_eq!(failures.len(), 96, "{failures:?}");
+    assert_eq!(failures.len(), 103, "{failures:?}");
 }
 
 #[test]

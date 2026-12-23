@@ -12,6 +12,7 @@ use crate::{
     bridge::Bridge,
     bus::{BoardBus, DOWNLOAD_MODE, State, Words},
     clock::ClockRegisters,
+    cpu1::{Cpu1, Program},
 };
 
 /// The processor clock of the scenarios. The recovery core takes its time from
@@ -196,6 +197,21 @@ impl Unit {
         }
     }
 
+    /// Starts the second processor, which then runs beside the image.
+    pub(crate) fn start_cpu1(&mut self, program: Program) {
+        self.board.start_cpu1(program);
+    }
+
+    /// Checks that the second processor has written over the boot record.
+    pub(crate) fn expect_overwritten_record(&mut self) -> Result<(), String> {
+        match self.bus().record() {
+            [Cpu1::WORD, Cpu1::WORD, Cpu1::WORD, Cpu1::WORD, Cpu1::WORD] => Ok(()),
+            words => Err(format!(
+                "the second processor did not write over the boot record {words:08x?}"
+            )),
+        }
+    }
+
     pub(crate) fn raise_exception(&mut self) {
         self.soc().illegal(0);
     }
@@ -316,6 +332,15 @@ impl Unit {
         ms: RangeInclusive<u64>,
         reason: Option<u32>,
     ) -> Result<(), String> {
+        self.expect_request(ms, reason, &[])
+    }
+
+    fn expect_request(
+        &mut self,
+        ms: RangeInclusive<u64>,
+        reason: Option<u32>,
+        still_on: &[&str],
+    ) -> Result<(), String> {
         let start = self.ms();
         let event = self.run_until(start + ms.end())?;
         let after = self.ms() - start;
@@ -344,10 +369,10 @@ impl Unit {
                     .to_owned(),
             );
         }
-        if !state.still_on.is_empty() {
+        if state.still_on != still_on {
             return Err(format!(
-                "still on at the request for download mode: {}",
-                state.still_on.join(", ")
+                "still on at the request for download mode: {:?}, expected {still_on:?}",
+                state.still_on
             ));
         }
         if interrupts_enabled {
@@ -374,6 +399,18 @@ impl Unit {
         reason: Option<u32>,
     ) -> Result<(), String> {
         self.expect_download_request(ms, reason)?;
+        self.expect_reset(SOFTWARE_RESET, SECOND_RESET)
+    }
+
+    /// Checks the way into download mode like
+    /// [`expect_download_mode`](Self::expect_download_mode), but with the second
+    /// processor still running at the first request.
+    pub(crate) fn expect_download_mode_beside_cpu1(
+        &mut self,
+        ms: RangeInclusive<u64>,
+        reason: Option<u32>,
+    ) -> Result<(), String> {
+        self.expect_request(ms, reason, &["the second processor"])?;
         self.expect_reset(SOFTWARE_RESET, SECOND_RESET)
     }
 

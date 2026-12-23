@@ -9,6 +9,8 @@ use fm1_soc::{Soc, p33::P33};
 use crate::{
     bridge::Bridge,
     clock::ClockWatch,
+    cpu1::{CPU1_CONTROL, CPU1_HOLD, CPU1_RUN, Cpu1, Program, visible_control},
+    hold::{ENABLED_FAULTS, FAULTS_ENABLE, HoldWatch},
     host_reads::{ENDPOINT_ACCESS, HostReads},
 };
 
@@ -23,7 +25,7 @@ const USB_MIDI_BUFFER: u32 = 0x1_1820;
 const SETUP_BYTES: usize = 8;
 const PACKET_BYTES: usize = 4;
 
-const RECORD_ADDRESS: u32 = 0x01c7_f000;
+pub(crate) const RECORD_ADDRESS: u32 = 0x01c7_f000;
 const RECORD: Range<u32> = RECORD_ADDRESS..RECORD_ADDRESS + 20;
 const ROM_REQUEST_ADDRESS: u32 = 0x01c7_fd80;
 /// The text that makes the ROM enter download mode.
@@ -69,10 +71,6 @@ const PORT_A_OUTPUT: u32 = 0x5_0000;
 const PORT_A_INPUT: u32 = 0x5_0004;
 const PORT_A_DIRECTION: u32 = 0x5_0008;
 const MATRIX_ENABLE: u32 = 1 << 2;
-
-const CPU1_CONTROL: u32 = 0x01ee_e004;
-const CPU1_HOLD: u32 = 1 << 1;
-const CPU1_RUN: u32 = 1 << 3;
 
 const ACCESS_KEY: u32 = 0x01ee_e240;
 const ACCESS_TOGGLE: u32 = 0xe7;
@@ -128,10 +126,12 @@ pub(crate) struct BoardBus {
     pub(crate) host_reads: HostReads,
     /// No conversion of the ADC finishes.
     pub(crate) adc_is_stuck: bool,
+    /// How many writes of the bit that holds the second processor are still lost.
+    pub(crate) lost_holds: u32,
+    hold: HoldWatch,
     received_bytes: usize,
     copy_control: u32,
     copy_task: u32,
-    cpu1_control: Option<u32>,
     access_is_open: bool,
     core_reset: Option<State>,
     watchdog_stopped_early: bool,
@@ -149,12 +149,13 @@ impl BoardBus {
             clock,
             host_reads: HostReads::default(),
             adc_is_stuck: false,
+            lost_holds: 0,
+            hold: HoldWatch::default(),
             bridge: Bridge::default(),
             retained_ram: RetainedRam::default(),
             received_bytes: 0,
             copy_control: 0,
             copy_task: 0,
-            cpu1_control: None,
             access_is_open: false,
             core_reset: None,
             watchdog_stopped_early: false,
@@ -167,8 +168,8 @@ impl BoardBus {
     /// Forgets what a reset of the chip ends.
     pub(crate) fn reset(&mut self) {
         (self.copy_control, self.copy_task) = (0, 0);
-        self.cpu1_control = None;
         self.access_is_open = false;
+        self.hold = HoldWatch::default();
         self.core_reset = None;
         self.wrong_mode_since = None;
         self.system_reset_cause = SYSTEM_RESET;
@@ -216,10 +217,7 @@ impl BoardBus {
                 "the audio output",
                 self.soc.read32(AUDIO_CONTROL) & AUDIO_RUN != 0,
             ),
-            (
-                "the second processor",
-                cpu1 & (CPU1_HOLD | CPU1_RUN) != CPU1_HOLD,
-            ),
+            ("the second processor", cpu1 & CPU1_HOLD == 0),
             ("the write limit", self.soc.read32(WRITE_LIMIT) != 0),
         ];
         State {
@@ -256,9 +254,26 @@ impl BoardBus {
         self.soc.write32(WRITE_LIMIT, TOP_LIMIT);
     }
 
-    /// Makes the second processor look as if it ran. It runs no code.
-    pub(crate) const fn start_cpu1(&mut self) {
-        self.cpu1_control = Some(CPU1_RUN);
+    /// Starts the second processor. Its start leaves the debug registers locked, as
+    /// the ROM may, and some faults enabled.
+    pub(crate) fn start_cpu1(&mut self, program: Program) -> Cpu1 {
+        self.access_is_open = false;
+        self.soc.write32(FAULTS_ENABLE, ENABLED_FAULTS);
+        Cpu1::start(&mut self.soc, program)
+    }
+
+    /// Notes a write that belongs to a hold of the second processor.
+    fn watch_hold(&mut self, address: u32, value: u32) {
+        let judged = match address {
+            ACCESS_KEY => self.hold.toggle_access(self.access_is_open),
+            CPU1_CONTROL if value & CPU1_RUN == 0 => self.hold.write_control(&mut self.soc, value),
+            _ => self
+                .hold
+                .write_debug(&self.soc, self.access_is_open, address, value),
+        };
+        if let Err(misuse) = judged {
+            self.misuse.get_or_insert(misuse);
+        }
     }
 
     /// Sets the pins of the key matrix so that no key would read as pressed.
@@ -350,6 +365,9 @@ impl BoardBus {
     }
 
     fn write_core_reset(&mut self, value: u32) {
+        if let Err(misuse) = self.hold.expect_end() {
+            self.misuse.get_or_insert(misuse);
+        }
         let changed = value ^ self.soc.read32(CORE_RESET);
         if changed == RESET_CORES {
             self.core_reset = Some(self.state());
@@ -405,7 +423,10 @@ impl Bus for BoardBus {
             ACCESS_KEY => self.access_is_open.into(),
             SYSTEM_RESET_CAUSE => self.system_reset_cause.into(),
             INTERRUPT_CONFIGURATION => self.soc.read32(address) & !EXCEPTION_SETTING,
-            CPU1_CONTROL if let Some(control) = self.cpu1_control => control,
+            CPU1_CONTROL => {
+                self.hold.note_read(&mut self.soc, self.access_is_open);
+                visible_control(&mut self.soc)
+            }
             PORT_A_INPUT if !self.matrix_is_enabled() => {
                 self.misuse =
                     Some("the image read a row of the key matrix, which is not enabled".to_owned());
@@ -434,11 +455,12 @@ impl Bus for BoardBus {
         if !self.clock.takes_effect(&mut self.soc, address, value) {
             return;
         }
+        self.watch_hold(address, value);
         match address {
             ENDPOINT_ACCESS => self.host_reads.write(&mut self.soc, value),
             COPY_CONTROL | COPY_TASK => self.write_copy_unit(address, value),
             ACCESS_KEY => self.access_is_open ^= value == ACCESS_TOGGLE,
-            CPU1_CONTROL if self.cpu1_control.is_some() => self.cpu1_control = Some(value),
+            CPU1_CONTROL if value & CPU1_HOLD != 0 && self.lost_holds > 0 => self.lost_holds -= 1,
             CORE_RESET => self.write_core_reset(value),
             _ if Bridge::covers(address) => self.write_bridge(address, value),
             _ if LOCKED_REGISTERS.contains(&address) && !self.access_is_open => {}

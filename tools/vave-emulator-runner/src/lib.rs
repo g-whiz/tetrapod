@@ -26,6 +26,8 @@ mod bridge;
 mod bus;
 mod clock;
 mod clock_and_status;
+mod cpu1;
+mod hold;
 mod host_reads;
 mod machine;
 mod package;

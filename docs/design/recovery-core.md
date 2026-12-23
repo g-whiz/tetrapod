@@ -201,14 +201,20 @@ The core performs these steps, from the start sequence or from the service inter
 
 1. Mask interrupts, and start TIMER4 again, because the waits below need it and faulty firmware may have stopped it. Each wait also ends after a fixed number of polls.
 2. Disconnect from USB with the register sequence of `fm1` [BSP-USB0], and wait 30 ms so that the host notices the device leaving. `fm1` does both before its update reset [BSP-FLASH], and felucca-bsp's test firmware disconnects too [BSP-HWTEST].
-3. Hold CPU1 if it runs, with the sequence of `fm1` [BSP-HOLD].
+3. Hold CPU1 unless it is held already, with the register sequence of `fm1` [BSP-HOLD] and at most three attempts. The core goes on whatever the result.
 4. Stop the audio output: clear bit 11 of the control register of ALNK0, the audio interface, at `0x12E00`.
 5. Release the write limit of CPU0, as `fm1` and felucca-bsp do before they write to this RAM [BSP-FLASH] [BSP-SYS].
 6. Write the boot record with count 0 and the reason.
 7. Write the 16 bytes `usb_update_mode\0` at `0x01C7FD80`.
-8. End any open transfer on the P33 bridge, and stop the watchdog. It runs until here, so it still covers a hang in the steps before. The core reads register `0x80` back and makes up to three attempts, because P33 keeps its voltage settings over the reset into download mode [MBOOT-SPEC], and a running watchdog could then reset the chip out of it. The core goes on whatever the result.
+8. End any open transfer on the P33 bridge, and stop the watchdog. It runs until here, so it still covers a hang in the steps before, unless it could not be started. The core reads register `0x80` back and makes up to three attempts, because P33 keeps its voltage settings over the reset into download mode [MBOOT-SPEC], and a running watchdog could then reset the chip out of it. The core goes on whatever the result.
 9. Set bit 4 of register `0x10000`, the core reset.
 10. If the core still runs after 100 ms, set bit 4 of `PR_PWR`, P33 register `0xA0`. After another 100 ms, start the watchdog again and wait for it.
+
+Step 3 reads the hold bit, bit 1 of `0x01EEE004`, and not the run bit, bit 3. On another FM-1 the register read `0x01000002` before CPU1 was started and `0x01000000` in all 15 samples with a live worker [ISA-APP4]. The value `0x01000008` in the same records is the one that the start wrote. The register was not read again at that point, so no source shows a run bit that reads 1. Bit 24 reads 1 in both states and tells nothing. felucca-bsp also reports that the run bit reads 0 while CPU1 works [BSP-ACCESS]. A core that trusts the run bit would therefore leave a running CPU1 alone.
+
+In an image that never starts CPU1, the hold bit is expected to be set already, and the step then writes nothing. On another FM-1 the register read `0x01000002` when the application was entered, under the stock bootloader of firmware 015 and under M-Bootloader 2.3 [ISA-RECORDS]. M-Bootloader 3.1, which is on the unit, was not measured. If the bit read 0 in such an image, the core would set it. felucca-bsp runs its version of the sequence first thing at a start and calls it harmless when CPU1 never ran [BSP-STOP]. Nothing of this was measured on the unit.
+
+If the hold does not read back after three attempts of 10 us each, the core still writes the request and resets the chip, with CPU1 possibly running. CPU1 could then overwrite the record or the request. `fm1` waits for good in that case [BSP-CPU1], which would keep the core from asking for download mode at all. The watchdog runs until step 8 and covers a hang in the hold itself. The exception is an entry with the reason `Watchdog`, 6, where the watchdog could not be started, so nothing covers a hang there.
 
 The core reset comes first because the measurements that were found are for this reset. On another unit, RAM at the address of the boot record kept its contents over this reset (Section 8 of `docs/research/device-safety.md`). The specification of M-Bootloader reports that it reaches download mode and that the ROM checks the text whatever wrote it [MBOOT-SPEC]. For `PR_PWR` the evidence is the boot guard of felucca-bsp's test firmware, which put units into download mode [WIKI-DEBUG] and resets through `PR_PWR` in the version that was read [BSP-SYS].
 
@@ -273,7 +279,11 @@ A new mode of `tools/vave-emulator-runner`, run by `just check-device`, boots th
 | `clear_after_s` passes in a test build, with and without an exchange | Count 0, and count stays 1 |
 | `clear_after_s` passes in a release build with no exchange | Count 0 |
 | `7D` message whole, split over packets with realtime bytes between, and with the main loop stopped | Download mode with reason 1 |
-| `7D` message during an open transfer, with TIMER4 stopped, and with CPU1 marked as running | Download mode with reason 1 |
+| `7D` message during an open transfer, and with TIMER4 stopped | Download mode with reason 1 |
+| CPU1 runs before a `7D` message, a missing keep-alive message, REC held, a lost record, and a bridge that stays busy. Each runs with CPU1 idle, overwriting the boot record, and keeping the hardware lock. | Download mode with the reason of each, an intact record, and CPU1 held |
+| CPU1 keeps the hardware lock at a start after three failed starts | Download mode with reason 2, and CPU1 held |
+| `7D` message when the first two holds of CPU1 are lost | Download mode with reason 1, and CPU1 held |
+| `7D` message when no hold of CPU1 has an effect | Download mode with reason 1 in the same time, with CPU1 still running |
 | `7D` message when the first write that stops the watchdog is lost | Download mode with reason 1 |
 | `7D` message when neither reset works | The watchdog resets the chip about 8.2 s after the first request |
 | `7F` message, and messages that differ from `7D` in one byte or in length | No reaction |
@@ -286,16 +296,19 @@ In these tests, download mode means that the core first requests the core reset 
 
 - The 16 bytes and the boot record are in RAM.
 - USB is disconnected, and interrupts are masked.
-- The watchdog, the audio output, CPU1, and the write limit are off. The watchdog was stopped only after the 16 bytes were in RAM.
+- The watchdog, the audio output, CPU1, and the write limit are off, except CPU1 in the scenario in which no hold has an effect. The watchdog was stopped only after the 16 bytes were in RAM.
 
-Four more checks apply to every scenario, because the emulator itself accepts the mistakes that they find:
+Five more checks apply to every scenario, because the emulator itself accepts the mistakes that they find:
 
 - Bit 6 of P33 register `0x17` is 0 whenever the watchdog has run for 1 ms, which leaves time for another attempt. The runner sets the bit before the start, because the emulator resets the chip whatever it says [EMU-P33].
 - The bridge reads busy twice after each byte, and an access to it in this time is an error.
 - PA2 is driven low whenever the row of REC is read. The runner makes it a high input before the start.
 - The write limit and other debug registers accept a write only while the access key is open.
+- The writes of a CPU1 hold come in the order of `fm1`: the bus faults are masked, the hold bit is set, the run bit is cleared, and after at least 10 us the bus faults are cleared. The enabled faults and the access key then have the values from before. The runner enables some faults and closes the access when it starts CPU1. No write to the control register of CPU1 is allowed while it is held, and no other bit of it may change.
 
 The runner supplies register `0x100C0`: `0x01` after power-on, and `0x20` after every reset. The setting of the exception source in `0x01EEF100` reads as 0. After download mode the runner does not judge the P33 reset cause, because the emulator reports `PR_PWR` there and the chip may not.
+
+No image starts CPU1, so the runner puts a short program into RAM and runs it on the second processor of the emulator, in turns of at most 128 instructions of CPU0. The hold bit stops the program. The run bit always reads 0 and bit 24 always 1, as in every read of a chip that this project found.
 
 The runner decides about each write to RAM in the two scenarios in which writes to the record can fail. They run without the just-in-time compiler, because compiled code writes to RAM directly.
 
@@ -325,7 +338,9 @@ The allow-list routine comes with the store. The flash routine of `fm1` checks n
 - Whether RAM keeps its contents over a watchdog reset, and the state of the write limit.
 - The memory-copy unit and the CRC that the USB unit stores after received data. The driver of `fm1` needs both, and the emulator has neither, so the runner supplies them (Section 5 of `docs/design/device-toolchain.md`). A copy that fails or takes time does not occur in the tests.
 - The need for `csync` before `rti` in the entry of the service interrupt. No check fails without it, because writes arrive at once in the emulator.
-- The effect of the CPU1 hold. The runner only checks the bits that the core writes, because no image starts CPU1.
+- The effect of the CPU1 hold on the chip. The runner stops CPU1 at the hold bit by its own rule, and it raises no bus fault when a hold cuts off an access. It checks the order of the writes and not whether the chip needs it.
+- The need for `csync` in the hold, and how soon the hold bit reads back. The runner shows a write at once, so it checks only that the core waits.
+- Which resets stop CPU1. The runner holds it after every reset (Section 4.2 of `docs/design/benchmark.md`).
 - The wiring of REC. The runner checks the pins and not the key.
 - Which faults raise an exception on the chip, and whether one is taken inside the service interrupt. The runner raises one exception while the main loop runs.
 - The effect of the CPU clock.
@@ -349,7 +364,7 @@ These need a test on the unit.
 | `0x12E00` | ALNK0 control, run bit 11 | [BSP-AUDIO] |
 | `0x50000` | GPIO bank A | [MBOOT-SPEC] |
 | `0x51000` | USB0 pads, set to `0x0C` to disconnect, which clears the D+ pull-up in bit 6 | [BSP-USB0], [BSP-USB] |
-| `0x01EEE004` | CPU1 control | [BSP-HOLD] |
+| `0x01EEE004` | CPU1 control: hold bit 1, run bit 3 | [BSP-HOLD], [ISA-APP4] |
 | `0x01EEE240`, `0x01EEE348` | Access key and write limit of CPU0 | [BSP-HOLD], [BSP-FLASH] |
 | `0x01EEE248`, `0x01EEE340` | Clearing and enabling of bus faults, for the CPU1 hold | [BSP-HOLD] |
 
@@ -389,6 +404,7 @@ The two recovery crates have no Cargo features. The glue has one, `recovery-test
 
 All pages were read on 2026-12-22. The fm1-rust files are at d498a7d, <https://github.com/fm1-rust/fm1-rust>. The felucca-bsp files are at c72d40e, <https://github.com/hugelton/felucca-bsp>. No statement cited here was tested on the unit.
 
+- [BSP-ACCESS] felucca-bsp, `chip/fm1_flash_access.h` and `tests/flash_test.c`.
 - [BSP-AUDIO] fm1-rust, `fm1/src/audio.rs` and `wl82-hal/src/alnk.rs`.
 - [BSP-CPU1] fm1-rust, `fm1/src/cpu1/boot.rs`.
 - [BSP-FLASH] fm1-rust, `fm1/src/usb_midi/update/flash.rs`.
@@ -402,6 +418,7 @@ All pages were read on 2026-12-22. The fm1-rust files are at d498a7d, <https://g
 - [BSP-MIDI] fm1-rust, `fm1/src/usb_midi.rs` and `fm1/src/usb_midi/log.rs`.
 - [BSP-POWER] fm1-rust, `fm1/src/power.rs`.
 - [BSP-RAM] fm1-rust, `fm1/src/storage/chip/ram.rs`.
+- [BSP-STOP] felucca-bsp, `chip/fm1_cpu1_stop.h`.
 - [BSP-SYS] felucca-bsp, `chip/fm1_sys.h`.
 - [BSP-TIME] fm1-rust, `fm1/src/time.rs`.
 - [BSP-TIMER] fm1-rust, `wl82-hal/src/timer.rs` and `wl82-pac/src/generated.rs`.
@@ -410,7 +427,9 @@ All pages were read on 2026-12-22. The fm1-rust files are at d498a7d, <https://g
 - [BSP-WINDOW] fm1-rust, `docs/usb-dma/window.md`.
 - [EMU-P33] fm1-emu, `crates/fm1-soc/src/p33.rs`, at c782d1e, <https://github.com/joakimeriksson/fm1-emu>.
 - [EVENKEEL] evenkeel-fm1, `firmware/main.c`, <https://github.com/BestChickCorea/evenkeel-fm1>.
+- [ISA-APP4] pi32v2-isa, `hw/fm1-2026-10-24-app4/README.md` and `observations.json`, at 705af5e, <https://github.com/jvitkauskas/pi32v2-isa>.
 - [ISA-BOOT] pi32v2-isa, `hw/fm1-2026-11-14-bootprobe/README.md`, <https://github.com/jvitkauskas/pi32v2-isa>.
+- [ISA-RECORDS] pi32v2-isa, `hw/fm1-2026-11-14-bootprobe/record-stock-uboot-015.bin` and `record-m-bootloader-2.3.bin`, offset `0x3C4`, at 705af5e, <https://github.com/jvitkauskas/pi32v2-isa>.
 - [MBOOT-SPEC] M-Bootloader, `docs/SPEC.md`, Sections 2, 3.1, 4, and 8, <https://github.com/jvitkauskas/m-bootloader>.
 - [RIG] matryoshka, `docs/measurements/2026-11-09-rig-experiments.json`, entry `aot-ram`, <https://github.com/glvno/matryoshka>.
 - [WIKI-DEBUG] FM-1 wiki, `docs/Debugging.md`, <https://github.com/fm1-dev/wiki>.

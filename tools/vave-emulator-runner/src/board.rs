@@ -8,10 +8,13 @@ use fm1_soc::{
 
 use crate::{
     bus::{BoardBus, State},
+    cpu1::{Cpu1, Program},
     machine::{ENTRY_OFFSET, FLASH_WINDOW},
 };
 
 const ERASED: u8 = 0xff;
+/// How far the first processor may run ahead of the second one.
+const INSTRUCTIONS_PER_TURN: u32 = 128;
 
 /// Why [`Board::run`] returned.
 #[derive(Clone, Debug)]
@@ -32,6 +35,7 @@ pub(crate) enum Stop {
 /// An emulated FM-1 with one device image.
 pub(crate) struct Board {
     cpu: Cpu,
+    cpu1: Option<Cpu1>,
     bus: BoardBus,
     ticked: bool,
     flash: Vec<u8>,
@@ -53,6 +57,7 @@ impl Board {
         soc.take_boot(&cpu);
         Self {
             cpu,
+            cpu1: None,
             flash: soc.flash.mem.clone(),
             bus: BoardBus::new(soc),
             ticked: false,
@@ -65,6 +70,11 @@ impl Board {
 
     pub(crate) const fn bus(&mut self) -> &mut BoardBus {
         &mut self.bus
+    }
+
+    /// Starts the second processor, as an image would.
+    pub(crate) fn start_cpu1(&mut self, program: Program) {
+        self.cpu1 = Some(self.bus.start_cpu1(program));
     }
 
     /// Returns whether the image has erased or programmed flash.
@@ -80,7 +90,11 @@ impl Board {
     /// guard that it tripped.
     pub(crate) fn run(&mut self, instructions: u32) -> Result<Stop, String> {
         let Self {
-            cpu, bus, ticked, ..
+            cpu,
+            cpu1,
+            bus,
+            ticked,
+            ..
         } = self;
         let mut left = instructions;
         while left > 0 {
@@ -108,7 +122,12 @@ impl Board {
             let (mut ran, due) = if bus.clock.is_switching() {
                 (0, false)
             } else {
-                cpu.run_fast(bus, left)
+                let turn = if cpu1.is_some() {
+                    left.min(INSTRUCTIONS_PER_TURN)
+                } else {
+                    left
+                };
+                cpu.run_fast(bus, turn)
                     .map_err(|error| fault(error, cpu.pc, bus))?
             };
             *ticked = due;
@@ -135,14 +154,19 @@ impl Board {
             if bus.soc.cpu1_release {
                 return Err("the image started the second processor".to_owned());
             }
+            if let Some(cpu1) = cpu1 {
+                cpu1.run(&mut bus.soc, ran)?;
+            }
         }
         Ok(Stop::Budget)
     }
 
-    /// Carries out the reset that is due. RAM keeps its contents.
+    /// Carries out the reset that is due. RAM keeps its contents, and the second
+    /// processor is held again.
     pub(crate) fn reset(&mut self) {
         self.bus.soc.chip_reset(&mut self.cpu);
         self.bus.reset();
+        self.cpu1 = None;
         self.ticked = false;
     }
 }

@@ -4,6 +4,7 @@ use crate::registers::{ACCESS_KEY, CPU1_CONTROL, FAULTS_CLEAR, FAULTS_ENABLE, WR
 
 const CPU1_HOLD: u32 = 1 << 1;
 const CPU1_RUN: u32 = 1 << 3;
+const HOLD_ATTEMPTS: usize = 3;
 
 const ACCESS_TOGGLE: u32 = 0xe7;
 const BUS_FAULTS: u32 = 0x003f_0030;
@@ -42,9 +43,17 @@ fn set_debug_access(open: bool) {
     synchronize();
 }
 
-/// Stops CPU1 if it runs.
+fn cpu1_is_held() -> bool {
+    CPU1_CONTROL.read() & CPU1_HOLD != 0
+}
+
+/// Holds CPU1, unless it is held already, as it is until something starts it.
+///
+/// The run bit cannot decide this, because on the chip it reads 0 even while CPU1
+/// runs. The caller goes on when the hold does not read back, because a request
+/// for download mode beside a running CPU1 is better than none.
 pub(crate) fn hold_cpu1() {
-    if CPU1_CONTROL.read() & CPU1_RUN == 0 {
+    if cpu1_is_held() {
         return;
     }
     // The hold can cut off a bus access of CPU1, which would raise a fault.
@@ -54,11 +63,15 @@ pub(crate) fn hold_cpu1() {
     FAULTS_ENABLE.write(enabled & !BUS_FAULTS);
     synchronize();
 
-    CPU1_CONTROL.set(CPU1_HOLD);
-    CPU1_CONTROL.clear(CPU1_RUN);
-    synchronize();
-
-    crate::timer::wait_us(10);
+    for _ in 0..HOLD_ATTEMPTS {
+        CPU1_CONTROL.set(CPU1_HOLD);
+        CPU1_CONTROL.clear(CPU1_RUN);
+        synchronize();
+        crate::timer::wait_us(10);
+        if cpu1_is_held() {
+            break;
+        }
+    }
     FAULTS_CLEAR.write(BUS_FAULTS);
     synchronize();
     FAULTS_ENABLE.write(enabled);

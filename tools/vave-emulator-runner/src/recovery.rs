@@ -22,6 +22,7 @@ use crate::{
     },
     bus::{EXPIRY_KEEPS_RUNNING, RetainedRam, SYSTEM_POWER_ON, SYSTEM_RESET, WATCHDOG_MODE, Words},
     clock_and_status,
+    cpu1::Program,
     unit::{Answer, Unit, WATCHDOG_RESET, record_words},
 };
 
@@ -352,12 +353,86 @@ const SCENARIOS: &[Scenario] = &[
     (
         "download message while the second processor runs",
         |images| {
-            let mut unit = images.connected(PATIENT)?;
-            unit.bus().start_cpu1();
+            beside_each_program(|program| {
+                let mut unit = with_running_cpu1(images.connected(PATIENT)?, program)?;
+                unit.send_download();
+                enters_download_mode(unit, MESSAGE)
+            })
+        },
+    ),
+    (
+        "no keep-alive message while the second processor runs",
+        |images| {
+            beside_each_program(|program| {
+                let unit = images.test(QUICK_KEEP_ALIVE);
+                let mut unit = with_running_cpu1(unit, program)?;
+                unit.expect_download_mode(900..=1_100, Some(KEEP_ALIVE))?;
+                starts_again(unit, KEEP_ALIVE)
+            })
+        },
+    ),
+    ("REC held while the second processor runs", |images| {
+        beside_each_program(|program| {
+            let mut unit = images.test(PATIENT);
+            unit.start_cpu1(program);
+            unit.press_rec_at(0);
+            unit.release_rec_at(1_200);
+            unit.expect_download_mode(1_000..=1_100, Some(REC))?;
+            unit.expect_no_reset(200)?;
+            starts_again(unit, REC)
+        })
+    }),
+    (
+        "record lost over a watchdog reset while the second processor runs",
+        |images| {
+            beside_each_program(|program| {
+                let mut unit = images.connected(PATIENT)?;
+                unit.send_command(MASK_AND_STOP);
+                unit.expect_watchdog_reset(AFTER_MASKING)?;
+                unit.fill_retained_ram(0x6c07_8965);
+                unit.start_cpu1(program);
+                enters_download_mode(unit, LOST_RECORD)
+            })
+        },
+    ),
+    (
+        "bridge that stays busy while the second processor runs",
+        |images| {
+            beside_each_program(|program| {
+                let mut unit = images.test(PATIENT);
+                unit.bus().bridge.stuck = true;
+                unit.start_cpu1(program);
+                unit.expect_download_request(AT_ONCE, Some(NO_WATCHDOG))?;
+                Ok(unit)
+            })
+        },
+    ),
+    (
+        "too many failed starts while the second processor runs",
+        |images| {
+            let mut unit = with_record(images, record_words(3, NO_REASON));
+            unit.start_cpu1(Program::KeepsLock);
+            enters_download_mode(unit, FAILED_STARTS)
+        },
+    ),
+    (
+        "second processor that is held at the third attempt",
+        |images| {
+            let unit = images.connected(PATIENT)?;
+            let mut unit = with_running_cpu1(unit, Program::OverwritesRecord)?;
+            unit.bus().lost_holds = 2;
             unit.send_download();
             enters_download_mode(unit, MESSAGE)
         },
     ),
+    ("second processor that cannot be held", |images| {
+        let unit = images.connected(PATIENT)?;
+        let mut unit = with_running_cpu1(unit, Program::KeepsLock)?;
+        unit.bus().lost_holds = u32::MAX;
+        unit.send_download();
+        unit.expect_download_mode_beside_cpu1(AT_ONCE, Some(MESSAGE))?;
+        starts_again(unit, MESSAGE)
+    }),
     ("download message when neither reset works", |images| {
         let mut unit = images.connected(PATIENT)?;
         unit.bus().bridge.ignores_reset = true;
@@ -448,6 +523,27 @@ fn with_record(images: &Images<'_>, words: Words) -> Unit {
     let mut unit = images.test(PATIENT);
     unit.bus().set_record(words);
     unit
+}
+
+/// Repeats a scenario for each program of the second processor.
+fn beside_each_program(scenario: impl Fn(Program) -> Result<Unit, String>) -> Result<Unit, String> {
+    let [idles, overwrites, keeps] = Program::ALL.map(|program| {
+        let unit = scenario(program).map_err(|error| format!("{program:?}: {error}"))?;
+        unit.expect_unchanged_flash()?;
+        Ok(unit)
+    });
+    idles.and(overwrites).and(keeps)
+}
+
+/// Starts the second processor beside a running image.
+fn with_running_cpu1(mut unit: Unit, program: Program) -> Result<Unit, String> {
+    unit.expect_no_reset(20)?;
+    unit.start_cpu1(program);
+    unit.expect_no_reset(20)?;
+    if program == Program::OverwritesRecord {
+        unit.expect_overwritten_record()?;
+    }
+    Ok(unit)
 }
 
 pub(crate) fn starts_normally(mut unit: Unit) -> Result<Unit, String> {

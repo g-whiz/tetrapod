@@ -146,17 +146,48 @@ None of these files names a single kernel. A new kernel changes only `vave-dsp` 
 
 ### 4.2. CPU1
 
-fm1-rust offers a start of CPU1 in its feature `cpu1-probe`, which this project does not enable today [BSP-CPU1]. `start()` releases a fixed worker in RAM and waits at most 20 ms for its answer. The worker has a stack of 1,024 bytes, keeps interrupts masked, and never enters a critical section, which would park it. An example exchanges audio jobs on separate 32-byte lines with `csync` barriers. The project reports nine successful starts on one unit and names no CPU clock.
+Starting CPU1 is not yet safe, and no image that starts it is flashed until the points below are settled. fm1-rust offers a start in its feature `cpu1-probe` [BSP-CPU1]. This project does not enable it and needs a start of its own.
 
-The source shows three facts that affect the recovery functions [BSP-CPU1]:
+A study tried the feature in a copy of the firmware. Its results are of four kinds. "Emulator" means run in the emulator with code on both cores, "read" means read in the source, "measured by others" means on another FM-1, and "inferred" means concluded from the rest. Nothing was tried on the unit.
 
-- Order: `start()` is documented to run with interrupts masked, before TIMER4 and the board are set up. It resets TIMER4 and leaves it stopped. The recovery core has already started that timer.
-- Exception vector: both cores share vector 1. `start()` puts its own entry there and leaves it while the worker runs. The glue of this project later replaces it.
-- Bus dividers: `start()` sets bit 3 of `0x10008` and then restores the old value. Section 5.2 of `docs/design/clock-and-status.md` does not allow this write yet.
+| Finding | Kind |
+| --- | --- |
+| The feature puts its own code at the reset entry, ahead of the C start-up and so ahead of the recovery core. This code holds CPU1 and loops forever if the hold does not read back. | Read |
+| No watchdog of this project runs at that point, so such a hang would need a person who switches the unit off and on. | Inferred |
+| `start()` resets TIMER4, which the recovery core has started, and leaves it stopped. | Read, emulator |
+| `start()` puts its own entry into exception vector 1, which both cores share. The glue later replaces it. | Read, emulator |
+| A fault on CPU1 is then silent. CPU1 stops in the entry of the glue, CPU0 runs on for the 12 s of the test, and `healthy()` still answers yes. | Emulator |
+| `stop()` puts the old vector back, which removes the exception entry of the glue. It loops forever if the hold does not read back. | Read |
+| `start()` sets bit 3 of `0x10008` and then restores the old value. Section 5.2 of `docs/design/clock-and-status.md` does not allow this write yet. | Read |
+| The run bit of CPU1 reads 0 while CPU1 runs, so the recovery core did not hold it. The core now decides by the hold bit (Section 8 of `docs/design/recovery-core.md`). | Measured by others, emulator |
+| With that change, the `7D` message reaches the request for download mode while CPU1 is idle, overwrites the boot record, or keeps the hardware lock. | Emulator |
+| If CPU0 hangs while CPU1 feeds the watchdog through P33, no reset came within the 30 s of the test. | Emulator |
+| If CPU1 calls `recovery::report()` for the main loop and the audio path, and command `10` stops the main loop, no reset came within the 30 s of the test. | Emulator |
+| If CPU1 overwrites the request at `0x01C7FD80` and all three holds are lost, the ROM would not see the request. | Emulator |
+| These three are not all the ways in which CPU1 can defeat the recovery functions, because it can write to all RAM that CPU0 uses. | Inferred |
+| CPU1 started in nine of nine boots, with a software reset between them. In two other runs, CPU1 was stopped and released again within a boot. All five recorded tries failed and ended in a watchdog reset. | Measured by others [ISA-APP4] |
 
-The proposed place is between the clock switch and `Board::from_reset()`, which starts TIMER4 again. Nothing may wait on TIMER4 between the two calls. `healthy()` may miss a fault on CPU1 after the glue has replaced the vector, so CPU0 puts a time limit on every job.
+The start of this project is to be adapted from `boot.rs` of fm1-rust. That file names no licence of its own. The `Cargo.toml` of the crate says `MIT AND MPL-2.0 AND Apache-2.0`, and its `LICENSE` file holds only the MIT licence, so the licence of the file is first clarified with its authors. These rules apply to it:
 
-The start of CPU1 must not weaken a recovery function. Before any flash of an image that starts CPU1, reading the source and running the emulator have to show that the order, the shared vector, and the write to `0x10008` leave every recovery function working. Without that answer, no such image is flashed.
+- It has no code ahead of the recovery core, no wait without a limit, and no `stop()`. A start that fails holds CPU1 with a limited number of attempts and goes on with one core.
+- It neither resets nor stops TIMER4.
+- The exception entry of the glue reads the number of its core. On CPU1 it stores a mark that CPU0 reads, and then stops. On CPU0 it does what it does today.
+- CPU0 has a deadline for every job (Section 4.4). It reports audio progress only after it has checked itself that a job is finished.
+- The worker polls with interrupts masked. It uses no P33 access, no atomic read-modify-write operation, and no critical section. The last two can take the hardware lock, and CPU0 could then wait for it.
+- CPU1 never calls `recovery::report()`, and never writes the state of the recovery core, the boot record, or the request at `0x01C7FD80`.
+- A hold that fails leaves a mark in the boot record and in the status answer. Today the host cannot see that a hold failed. The recovery core needs this change before the first image that starts CPU1.
+
+The order at a start is:
+
+1. The recovery core
+2. The clock switch
+3. `fail_start_if_told()`, in a test build
+4. The start of CPU1, with a worker that only polls
+5. `Board::from_reset()`, which sets TIMER4 up again and raises the supplies
+6. The entry of exceptions
+7. The first job, only if the field `supply_setup` of the board reports success
+
+No source shows which resets stop CPU1. A CPU1 that runs on after a reset could overwrite RAM while the ROM or the next image uses it. Once an image that starts CPU1 has run, download mode is therefore entered only by switching the unit off and on with REC held, until a test on the unit has shown which resets stop CPU1.
 
 It is unknown whether CPU1 starts under M-Bootloader 3.1 at 320 MHz, whether each core has its own caches, and whether the memory order between the cores suffices. If CPU1 does not start, the image runs the cases of CPU0 and reports the reason.
 
@@ -254,7 +285,7 @@ The full load runs 224,448 counted instructions per block, without such a change
 | Level | Shows | Does not show |
 | --- | --- | --- |
 | Host | Section 3.3, the statistics, and the record format | Target code |
-| Emulator | Equal digests, all commands and records, slices within the limits, silence, no flash write, and recovery during a run | Speed, caches, misread RAM, the multiply fault, and exact FFT results. Its times are never reported as results (RT-10). Whether the runner can run code on CPU1 is unconfirmed. |
+| Emulator | Equal digests, all commands and records, slices within the limits, silence, no flash write, and recovery during a run | Speed, caches, misread RAM, the multiply fault, and exact FFT results. Its times are never reported as results (RT-10). The runner can run a program on CPU1, but it still rejects an image that starts CPU1. |
 | Unit | Times, both cores under load, flash speed, and the arithmetic of the chip | Other units |
 
 ## 7. Parts for Parallel Work
@@ -272,7 +303,7 @@ Part A is merged first. It fixes the interfaces and gives each kernel its own so
 ## 8. Open Questions
 
 1. Does the owner accept 40% for rendering on CPU0, and the longer control tick as the first cut? (Owner)
-2. Is `start()` of fm1-rust safe after the recovery core has started, and how is a fault on CPU1 reported? Section 4.2 requires the answer before a flash that starts CPU1.
+2. Which resets of the chip stop CPU1, and does the start of this project leave every recovery function working on the unit? `start()` of fm1-rust is not safe after the recovery core, and it reports no fault on CPU1 once the glue has replaced the vector (Section 4.2). A test on the unit decides both, after the start of this project exists.
 3. Can the linker script select the kernels after link-time optimization? If not, wrappers in `vave-firmware` place them in RAM.
 4. How long does the battery last? The long runs take 4 hours, so the exchange run and the multiply run have commands of their own.
 5. Does the distortion need a compensation in the treble? Its antialiasing dampens quiet signals by 0.6 dB at 5 kHz and by 2.4 dB at 10 kHz (calculated). The first listening test decides. (Owner)
@@ -281,7 +312,7 @@ Part A is merged first. It fixes the interfaces and gives each kernel its own so
 
 The threat is a faulty build, and physical access is out of scope. USB messages and sample data are untrusted input. Commands carry no address, length, or other data, so they cannot make the image read or write flash. Records hold no identifier of the unit.
 
-Unsafe code stays in `vave-firmware`, for CPU1, the mailbox, and the FFT unit. Each register needs a source (HW-2). The FFT unit writes to RAM by address, so its driver uses only fixed buffers. The remaining risk is a hang of both cores. The watchdog resets the unit, and the recovery core holds CPU1 before it enters download mode.
+Unsafe code stays in `vave-firmware`, for CPU1, the mailbox, and the FFT unit. Each register needs a source (HW-2). The FFT unit writes to RAM by address, so its driver uses only fixed buffers. If both cores hang, the watchdog resets the unit. The recovery core holds CPU1 before it asks for download mode, and goes on if the hold does not read back. CPU1 can still defeat this, for example when it feeds the watchdog through P33, reports progress for CPU0, or overwrites the request after a failed hold. The rules of Section 4.2 forbid each of these, but nothing in the hardware enforces them, because CPU1 can write to all RAM that CPU0 uses. It is not known which resets stop CPU1.
 
 ## 10. References
 
@@ -293,6 +324,7 @@ Unsafe code stays in `vave-firmware`, for CPU1, the mailbox, and the FFT unit. E
 - [COOKBOOK] Bristow-Johnson, "Audio EQ Cookbook", W3C Note, 2021-06-08, <https://www.w3.org/TR/audio-eq-cookbook/>.
 - [FM] Chowning, "The Synthesis of Complex Audio Spectra by Means of Frequency Modulation", JAES 21(7), 1973, <https://web.eecs.umich.edu/~fessler/course/100/misc/chowning-73-tso.pdf>.
 - [IMA] IMA, "Recommended Practices for Enhancing Digital Audio Compatibility in Multimedia Systems", 1992-10-21, <http://www.cs.columbia.edu/~hgs/audio/dvi/IMA_ADPCM.pdf>.
+- [ISA-APP4] pi32v2-isa, `hw/fm1-2026-10-24-app4/README.md`, at 705af5e, <https://github.com/jvitkauskas/pi32v2-isa>.
 - [PLATE] Dattorro, "Effect Design, Part 1: Reverberator and Other Filters", JAES 45(9), 1997, <https://ccrma.stanford.edu/~dattorro/EffectDesignPart1.pdf>.
 - [RIFF] Microsoft, "New Multimedia Data Types and Data Techniques", 1994-04-15, <https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/WAVE/Docs/RIFFNEW.pdf>.
 - [STMLIB] Gillet, stmlib, `dsp/polyblep.h`, 2017, MIT, <https://raw.githubusercontent.com/pichenettes/stmlib/master/dsp/polyblep.h>.
