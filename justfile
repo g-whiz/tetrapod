@@ -276,7 +276,7 @@ check-host-features:
 check-host-msrv:
     CARGO_BUILD_WARNINGS=deny cargo hack check ${CI:+--locked} --workspace --all-targets --rust-version
 
-# Turn a part of a WAV file into compressed samples, by default of 3 bits at 22,050 Hz. ARGUMENTS are the options, the WAV file, and the file to write, with paths from the current directory. --help prints the options
+# Turn a part of a WAV file into compressed samples, by default of 3 bits at 22,050 Hz. The breaks of the firmware need --shaping 0.5. ARGUMENTS are the options, the WAV file, and the file to write, with paths from the current directory. --help prints the options
 [group('host')]
 [no-cd]
 samples *ARGUMENTS:
