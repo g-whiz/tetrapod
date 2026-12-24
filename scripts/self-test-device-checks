@@ -86,6 +86,15 @@ for image in "${release}" "${test}"; do
     printf '\x89\x08\x00\x00' | dd of="${work}/clock-${image##*/}" bs=1 seek=496 conv=notrunc status=none
 done
 
+# Lets the main stack start 2 KiB lower: `sp = 0x01c7c000` becomes `sp = 0x01c7b800`.
+replace '\xee\xff\x00\xc0\xc7\x01' '\xee\xff\x00\xb8\xc7\x01' "${images}/vave-dsp-check.bin" \
+    "${work}/stack.bin"
+
+# Lets the recovery core run on the last bytes of the stack of the interrupts from
+# just before it resets the chip: `r4 = 4; r4 += -1; if (r4 == 0) goto 18`, the start
+# of the loop that asks for the reset, becomes `sp = 0x01c78100`.
+replace '\x44\x24\xfc\x3f\x04\x49' '\xee\xff\x00\x81\xc7\x01' "${test}" "${work}/reset-stack.bin"
+
 # shellcheck source=scripts/device-toolchain.bash
 source "${root}/scripts/device-toolchain.bash"
 use_toolchain
@@ -186,6 +195,7 @@ expect_rejection tone-with-log "${images}/vave-firmware.bin" "expected the log"
 expect_rejection tone "${images}/vave-dsp-check.bin" "the address of the log register"
 expect_rejection tone-with-log "${images}/vave-dsp-check.bin" "no end within"
 expect_rejection results "${images}/vave-firmware.bin" "no end within"
+expect_rejection results "${work}/stack.bin" "the main stack has fewer than 1024 bytes left"
 
 expect_rejection tone "${work}/truncated.bin" "faulted"
 
@@ -194,6 +204,8 @@ expect_rejection tone "${images}/vave-firmware-test.bin" "channel 0 is silent"
 
 expect_rejection recovery "${test}" "${release}" "the parameters of their build"
 expect_rejection recovery "${release}" "${work}/text.bin" "the ROM would read"
+expect_rejection recovery "${release}" "${work}/reset-stack.bin" \
+    "keep-alive messages in time: the stack of the interrupts has fewer than 1024 bytes left"
 expect_rejection recovery-block "${release}" "${work}/text.bin" "${core}" "in the test build differs"
 expect_rejection recovery-block "${test}" "${release}" "${core}" "has the parameters"
 expect_rejection recovery-block "${work}/marker-${release##*/}" "${work}/marker-${test##*/}" \
