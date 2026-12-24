@@ -6,16 +6,15 @@
 
 use core::f32::consts::FRAC_2_PI;
 
-use super::{Amount, Fall, FallTime, Line, Segment, Shift, cut_off, shifted};
+use super::{Amount, Fall, FallTime, Line, Segment, Shift, cut_off, segment_factor, shifted};
 use crate::{
-    TICK_FRAMES,
     filter::{Filter, Output, Resonance},
     noise::Random,
     sine,
 };
 
-/// The number of samples in [`Loops`].
-const SAMPLES: usize = LOOPS[0].samples() + LOOPS[1].samples() + LOOPS[2].samples();
+/// The number of samples that [`Loops`] take.
+pub const LOOP_SAMPLES: usize = LOOPS[0].samples() + LOOPS[1].samples() + LOOPS[2].samples();
 
 /// The part of each cycle in which a square is high, as a phase.
 const WIDTH: u32 = 0x2e14_7ae1;
@@ -55,31 +54,27 @@ const LOOPS: [Loop; 3] = [
 /// The sum of the six oscillators, in three loops of different lengths.
 ///
 /// The squares hold no harmonic above half the [sample rate](crate::SAMPLE_RATE), so
-/// they have no aliases. The loops take 7,392 bytes, and one copy serves all kits.
+/// they have no aliases. The caller lends the memory, 7,392 bytes, and one copy serves
+/// all kits.
 ///
 /// # Examples
 ///
 /// ```
-/// use vave_dsp::drums::metal::Loops;
+/// use vave_dsp::drums::metal::{LOOP_SAMPLES, Loops};
 ///
-/// let mut loops = Loops::silent();
-/// loops.fill();
+/// let mut memory = [0; LOOP_SAMPLES];
+/// let loops = Loops::new(&mut memory);
 /// ```
-#[derive(Clone, Debug)]
-pub struct Loops([i16; SAMPLES]);
+#[derive(Clone, Copy, Debug)]
+pub struct Loops<'a>(&'a [i16; LOOP_SAMPLES]);
 
-impl Loops {
-    /// Creates loops that are silent until [`fill`](Self::fill).
-    #[must_use]
-    pub const fn silent() -> Self {
-        Self([0; SAMPLES])
-    }
-
-    /// Computes the loops.
+impl<'a> Loops<'a> {
+    /// Computes the loops into `memory`, whose content has no effect.
     ///
     /// This takes too long for the audio path. A program calls it once when it starts.
-    pub fn fill(&mut self) {
-        let mut rest = &mut self.0[..];
+    #[must_use]
+    pub fn new(memory: &'a mut [i16; LOOP_SAMPLES]) -> Self {
+        let mut rest = &mut memory[..];
         for (number, Loop { frames, cycles }) in (0_u32..).zip(&LOOPS) {
             let (samples, later) = rest.split_at_mut(usize::from(*frames));
             for (place, sample) in (0_u32..).zip(samples) {
@@ -91,19 +86,13 @@ impl Loops {
             }
             rest = later;
         }
+        Self(memory)
     }
 
-    fn all(&self) -> [&[i16]; 3] {
+    fn all(self) -> [&'a [i16]; 3] {
         let (first, rest) = self.0.split_at(LOOPS[0].samples());
         let (second, third) = rest.split_at(LOOPS[1].samples());
         [first, second, third]
-    }
-}
-
-impl Default for Loops {
-    /// Returns [`silent`](Self::silent) loops.
-    fn default() -> Self {
-        Self::silent()
     }
 }
 
@@ -141,13 +130,13 @@ fn to_sample(squares: f32) -> i16 {
 /// # Examples
 ///
 /// ```
-/// use vave_dsp::drums::metal::{Loops, Oscillators};
+/// use vave_dsp::drums::metal::{LOOP_SAMPLES, Loops, Oscillators};
 ///
-/// let mut loops = Loops::silent();
-/// loops.fill();
+/// let mut memory = [0; LOOP_SAMPLES];
+/// let loops = Loops::new(&mut memory);
 /// let mut oscillators = Oscillators::new(1);
 /// let (mut pair, mut all) = ([0.0; 32], [0.0; 32]);
-/// oscillators.render(&loops, &mut pair, &mut all);
+/// oscillators.render(loops, &mut pair, &mut all);
 /// assert_ne!(pair, all);
 /// ```
 #[derive(Clone, Debug)]
@@ -170,7 +159,7 @@ impl Oscillators {
     ///
     /// The frames that only one of the slices has stay as they are. The function is safe
     /// to call in the audio path.
-    pub fn render(&mut self, loops: &Loops, pair: &mut [f32], all: &mut [f32]) {
+    pub fn render(&mut self, loops: Loops<'_>, pair: &mut [f32], all: &mut [f32]) {
         let frames = pair.len().min(all.len());
         let (pair, all) = (&mut pair[..frames], &mut all[..frames]);
         let ([first, second, third], [one, two, three]) = (loops.all(), &mut self.places);
@@ -219,7 +208,7 @@ pub enum Kind {
     clippy::exhaustive_structs,
     reason = "a caller sets every value of a sound"
 )]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
     /// The level of the first band.
     pub level: Amount,
@@ -295,6 +284,22 @@ impl Kind {
 /// How much of the magnitude of a sample a full [`Settings::bite`] adds to it.
 const FULL_BITE: f32 = 3.0;
 
+/// What follows from the settings and changes only with them, because it takes time to
+/// compute.
+#[derive(Clone, Copy, Debug)]
+struct Rates {
+    falls: [f32; 2],
+}
+
+impl Rates {
+    fn new(settings: &Settings) -> Self {
+        Self {
+            falls: [settings.decay, settings.second_decay]
+                .map(|time| segment_factor(time.seconds())),
+        }
+    }
+}
+
 /// One hit of a hi-hat, a cymbal, or a cowbell.
 ///
 /// # Examples
@@ -302,11 +307,11 @@ const FULL_BITE: f32 = 3.0;
 /// ```
 /// use vave_dsp::drums::{
 ///     Amount, FallTime, Shift,
-///     metal::{Kind, Loops, Metal, Oscillators, Settings},
+///     metal::{Kind, LOOP_SAMPLES, Loops, Metal, Oscillators, Settings},
 /// };
 ///
-/// let mut loops = Loops::silent();
-/// loops.fill();
+/// let mut memory = [0; LOOP_SAMPLES];
+/// let loops = Loops::new(&mut memory);
 /// let mut oscillators = Oscillators::new(1);
 /// let settings = Settings {
 ///     level: Amount::MAX,
@@ -320,7 +325,7 @@ const FULL_BITE: f32 = 3.0;
 /// let mut hat = Metal::new(Kind::ClosedHat, settings);
 /// let (mut pair, mut all, mut output) = ([0.0; 32], [0.0; 32], [0.0; 32]);
 /// while !hat.is_finished() {
-///     oscillators.render(&loops, &mut pair, &mut all);
+///     oscillators.render(loops, &mut pair, &mut all);
 ///     hat.render(&all, &mut output);
 /// }
 /// # Ok::<(), vave_dsp::RangeError>(())
@@ -329,6 +334,9 @@ const FULL_BITE: f32 = 3.0;
 pub struct Metal {
     constants: &'static Constants,
     settings: Settings,
+    /// Whether `rates` still belong to earlier settings.
+    has_changed: bool,
+    rates: Rates,
     segment: Segment,
     bands: [Band; 2],
     bite: Line,
@@ -353,6 +361,8 @@ impl Metal {
         Self {
             constants,
             settings,
+            has_changed: false,
+            rates: Rates::new(&settings),
             segment: Segment::NEW,
             bands: [0, 1].map(|band| Band {
                 fall: Fall(1.0),
@@ -375,7 +385,8 @@ impl Metal {
     /// Changes the settings from the next segment on.
     ///
     /// The function is safe to call in the audio path.
-    pub const fn set(&mut self, settings: Settings) {
+    pub fn set(&mut self, settings: Settings) {
+        self.has_changed |= settings != self.settings;
         self.settings = settings;
     }
 
@@ -413,28 +424,37 @@ impl Metal {
         self.bands.iter().all(|band| band.level.is_silent())
     }
 
-    fn start_segment(&mut self) {
+    /// Moves the filters to the settings.
+    fn tune(&mut self) {
         let (settings, constants) = (&self.settings, self.constants);
-        let values = [
-            (settings.level, settings.decay),
-            (settings.second, settings.second_decay),
-        ];
-        for (number, (band, (level, decay))) in self.bands.iter_mut().zip(values).enumerate() {
-            let level = constants.levels[number] * level.value();
-            let fall = band.fall.advance(decay.seconds());
-            band.level.start(level * cut_off(fall, constants.cut));
+        for (band, hertz) in self.bands.iter_mut().zip(constants.hertz) {
             band.filter.set(
                 Output::Band,
-                shifted(constants.hertz[number], settings.tone),
+                shifted(hertz, settings.tone),
                 resonance(constants.resonance),
             );
         }
-        self.bite.start(FULL_BITE * settings.bite.value());
         self.high_pass.set(
             Output::High,
             shifted(constants.low_cut, settings.low_cut),
             resonance(FLAT),
         );
+    }
+
+    fn start_segment(&mut self) {
+        if self.has_changed {
+            self.has_changed = false;
+            self.rates = Rates::new(&self.settings);
+            self.tune();
+        }
+        let (settings, constants) = (&self.settings, self.constants);
+        let levels = [settings.level, settings.second];
+        for (number, (band, level)) in self.bands.iter_mut().zip(levels).enumerate() {
+            let level = constants.levels[number] * level.value();
+            let fall = band.fall.advance(self.rates.falls[number]);
+            band.level.start(level * cut_off(fall, constants.cut));
+        }
+        self.bite.start(FULL_BITE * settings.bite.value());
     }
 
     fn render_part(&mut self, squares: &[f32], output: &mut [f32]) {
@@ -444,16 +464,13 @@ impl Metal {
             if band.level.is_silent() {
                 continue;
             }
-            let mut samples = [0.0; TICK_FRAMES as usize];
-            let (samples, _) = samples.split_at_mut(squares.len());
-            samples.copy_from_slice(squares);
-            band.filter.process_mono(samples);
             let (mut level, mut bite) = (band.level, self.bite);
             let open = self.constants.open;
-            for ((output, sample), square) in output.iter_mut().zip(samples).zip(squares) {
-                let sample = *sample + open * *square;
-                *output += level.advance() * (sample + bite.advance() * sample.abs());
-            }
+            band.filter
+                .process_band_into(squares, output, |output, square, sample| {
+                    let sample = sample + open * square;
+                    *output += level.advance() * (sample + bite.advance() * sample.abs());
+                });
             (band.level, last_bite) = (level, bite);
         }
         self.bite = last_bite;

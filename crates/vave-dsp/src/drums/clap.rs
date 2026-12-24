@@ -28,7 +28,7 @@ pub enum Kind {
     clippy::exhaustive_structs,
     reason = "a caller sets every value of a sound"
 )]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
     /// The level of the bursts.
     pub level: Amount,
@@ -85,6 +85,34 @@ impl Kind {
     }
 }
 
+/// What follows from the settings and changes only with them, because it takes time to
+/// compute.
+#[derive(Clone, Copy, Debug)]
+struct Rates {
+    /// The factors per frame of an early burst, of the last one, and of the tail.
+    factors: [f32; 3],
+    /// The parts by which the low-pass of the tail and the high-pass move.
+    smoothing: [f32; 2],
+}
+
+impl Rates {
+    fn new(constants: &Constants, settings: &Settings) -> Self {
+        let decay = settings.decay.seconds();
+        Self {
+            factors: [
+                decay,
+                decay * constants.last_decay,
+                settings.tail_decay.seconds(),
+            ]
+            .map(|seconds| factor(seconds, 1.0)),
+            smoothing: [
+                smoothing(shifted(constants.tail_hertz, settings.tone).hertz()),
+                smoothing(shifted(constants.low_cut, settings.low_cut).hertz()),
+            ],
+        }
+    }
+}
+
 /// One clap.
 ///
 /// # Examples
@@ -117,21 +145,20 @@ impl Kind {
 pub struct Clap {
     constants: &'static Constants,
     settings: Settings,
+    /// Whether `rates` still belong to earlier settings.
+    has_changed: bool,
+    rates: Rates,
     segment: Segment,
     /// The bursts that follow the present one, and the frames to the next.
     bursts_left: u8,
     wait: u16,
     burst: f32,
     tail: f32,
-    /// The factors per frame of an early burst, of the last one, and of the tail.
-    factors: [f32; 3],
     level: Line,
     tail_level: Line,
     tail_low: f32,
     filter: Filter,
     low: f32,
-    /// The parts by which the low-pass of the tail and the high-pass move.
-    smoothing: [f32; 2],
     random: Random,
 }
 
@@ -145,12 +172,13 @@ impl Clap {
         Self {
             constants,
             settings,
+            has_changed: false,
+            rates: Rates::new(constants, &settings),
             segment: Segment::NEW,
             bursts_left: BURSTS - 1,
             wait: frames(settings.spacing),
             burst: 1.0,
             tail: 1.0,
-            factors: [1.0; 3],
             level: Line::new(constants.level * WORD * settings.level.value()),
             tail_level: Line::new(constants.level * WORD * settings.tail.value()),
             tail_low: 0.0,
@@ -160,7 +188,6 @@ impl Clap {
                 resonance(constants),
             ),
             low: 0.0,
-            smoothing: [0.0; 2],
             random: Random::new(seed),
         }
     }
@@ -169,7 +196,8 @@ impl Clap {
     /// on.
     ///
     /// The function is safe to call in the audio path.
-    pub const fn set(&mut self, settings: Settings) {
+    pub fn set(&mut self, settings: Settings) {
+        self.has_changed |= settings != self.settings;
         self.settings = settings;
     }
 
@@ -186,8 +214,9 @@ impl Clap {
             let (part, later) = rest.split_at_mut(frames);
             self.render_noise(part);
             self.filter.process_mono(part);
+            let [_, smoothing] = self.rates.smoothing;
             for output in part {
-                self.low += self.smoothing[1] * (*output - self.low);
+                self.low += smoothing * (*output - self.low);
                 *output -= self.low;
             }
             rest = later;
@@ -215,14 +244,16 @@ impl Clap {
     }
 
     fn start_segment(&mut self) {
+        if self.has_changed {
+            self.has_changed = false;
+            self.rates = Rates::new(self.constants, &self.settings);
+            self.filter.set(
+                Output::Band,
+                shifted(self.constants.hertz, self.settings.tone),
+                resonance(self.constants),
+            );
+        }
         let (settings, constants) = (&self.settings, self.constants);
-        let decay = settings.decay.seconds();
-        self.factors = [
-            decay,
-            decay * constants.last_decay,
-            settings.tail_decay.seconds(),
-        ]
-        .map(|seconds| factor(seconds, 1.0));
         for level in [&mut self.burst, &mut self.tail] {
             if *level < END {
                 *level = 0.0;
@@ -231,15 +262,6 @@ impl Clap {
         let scale = constants.level * WORD;
         self.level.start(scale * settings.level.value());
         self.tail_level.start(scale * settings.tail.value());
-        self.filter.set(
-            Output::Band,
-            shifted(constants.hertz, settings.tone),
-            resonance(constants),
-        );
-        self.smoothing = [
-            smoothing(shifted(constants.tail_hertz, settings.tone).hertz()),
-            smoothing(shifted(constants.low_cut, settings.low_cut).hertz()),
-        ];
     }
 
     fn render_noise(&mut self, output: &mut [f32]) {
@@ -251,16 +273,16 @@ impl Clap {
                 rest.len()
             };
             let (part, later) = rest.split_at_mut(count);
-            let factor = self.factors[usize::from(self.bursts_left == 0)];
+            let factor = self.rates.factors[usize::from(self.bursts_left == 0)];
             let (mut burst, mut tail, mut low) = (self.burst, self.tail, self.tail_low);
             let (mut level, mut tail_level, mut random) =
                 (self.level, self.tail_level, self.random);
             for output in part {
                 let noise = random.advance();
-                low += self.smoothing[0] * (tail * tail_level.advance() * noise - low);
+                low += self.rates.smoothing[0] * (tail * tail_level.advance() * noise - low);
                 *output = burst * level.advance() * noise + low;
                 burst *= factor;
-                tail *= self.factors[2];
+                tail *= self.rates.factors[2];
             }
             (self.burst, self.tail, self.tail_low) = (burst, tail, low);
             (self.level, self.tail_level, self.random) = (level, tail_level, random);

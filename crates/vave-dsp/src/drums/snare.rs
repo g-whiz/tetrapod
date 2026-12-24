@@ -1,8 +1,8 @@
 //! Snares, the toms of the TR-909, rim shots, and claves: two sines with a noise.
 
 use super::{
-    Amount, Drive, Fall, FallTime, Line, Segment, Shift, Sweep, WORD, bend, cut_off, factor,
-    limited_increment, shifted, smoothing, sweep_distance,
+    Amount, Drive, Fall, FallTime, Line, Segment, Shift, Sweep, WORD, bend, cut_off,
+    limited_increment, segment_factor, shifted, smoothing, sweep_distance,
 };
 use crate::{
     Frequency, TICK_FRAMES,
@@ -35,7 +35,7 @@ pub enum Kind {
     clippy::exhaustive_structs,
     reason = "a caller sets every value of a sound"
 )]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
     /// The level of both sines together.
     pub level: Amount,
@@ -148,6 +148,33 @@ impl Kind {
     }
 }
 
+/// What follows from the settings and changes only with them, because it takes time to
+/// compute.
+#[derive(Clone, Copy, Debug)]
+struct Rates {
+    /// The highest distance to the end of the sweep, in hertz.
+    sweep: f32,
+    sweep_fall: f32,
+    falls: [f32; 2],
+    noise_fall: f32,
+    /// The parts by which the filters after the bend and after the noise move.
+    smoothing: [f32; 2],
+}
+
+impl Rates {
+    fn new(constants: &Constants, settings: &Settings) -> Self {
+        let decay = settings.decay.seconds();
+        let noise_low_cut = shifted(constants.noise_low_cut, settings.noise_tone);
+        Self {
+            sweep: sweep_distance(settings.frequency.hertz(), settings.sweep),
+            sweep_fall: segment_factor(settings.sweep_time.seconds()),
+            falls: [decay, decay * constants.second_decay].map(segment_factor),
+            noise_fall: segment_factor(settings.noise_decay.seconds()),
+            smoothing: [constants.low_cut, noise_low_cut.hertz()].map(smoothing),
+        }
+    }
+}
+
 /// One hit of a snare, a tom, a rim shot, or claves.
 ///
 /// # Examples
@@ -188,6 +215,9 @@ impl Kind {
 pub struct Snare {
     constants: &'static Constants,
     settings: Settings,
+    /// Whether `rates` still belong to earlier settings.
+    has_changed: bool,
+    rates: Rates,
     segment: Segment,
     phases: [u32; 2],
     increments: [u32; 2],
@@ -202,7 +232,6 @@ pub struct Snare {
     noise_level: Line,
     noise_filter: Filter,
     noise_low: f32,
-    noise_smoothing: f32,
     random: Random,
 }
 
@@ -214,10 +243,12 @@ impl Snare {
     pub fn new(kind: Kind, seed: u32, settings: Settings) -> Self {
         let constants = kind.constants();
         let drive = Drive::new(settings.drive);
-        let ([first, second], after) = sine_levels(&settings, drive.gains());
+        let ([first, second], after) = sine_levels(&settings, drive.gains);
         Self {
             constants,
             settings,
+            has_changed: false,
+            rates: Rates::new(constants, &settings),
             segment: Segment::NEW,
             phases: [0; 2],
             increments: [0; 2],
@@ -235,7 +266,6 @@ impl Snare {
                 resonance(constants),
             ),
             noise_low: 0.0,
-            noise_smoothing: 0.0,
             random: Random::new(seed),
         }
     }
@@ -243,7 +273,8 @@ impl Snare {
     /// Changes the settings from the next segment on.
     ///
     /// The function is safe to call in the audio path.
-    pub const fn set(&mut self, settings: Settings) {
+    pub fn set(&mut self, settings: Settings) {
+        self.has_changed |= settings != self.settings;
         self.settings = settings;
     }
 
@@ -282,37 +313,37 @@ impl Snare {
     }
 
     fn start_segment(&mut self) {
-        let (settings, constants) = (&self.settings, self.constants);
-        self.sweep *= factor(settings.sweep_time.seconds(), f32::from(TICK_FRAMES));
-        let hertz = settings.frequency.hertz();
-        let hertz = hertz + self.sweep * sweep_distance(hertz, settings.sweep);
+        if self.has_changed {
+            self.has_changed = false;
+            self.rates = Rates::new(self.constants, &self.settings);
+            self.noise_filter.set(
+                Output::Band,
+                shifted(self.constants.noise_hertz, self.settings.noise_tone),
+                resonance(self.constants),
+            );
+        }
+        let (settings, constants, rates) = (&self.settings, self.constants, &self.rates);
+        self.sweep *= rates.sweep_fall;
+        let hertz = settings.frequency.hertz() + self.sweep * rates.sweep;
         self.increments = [hertz, hertz * settings.ratio.value()].map(limited_increment);
 
-        let decay = settings.decay.seconds();
         let ([first, second], after) = sine_levels(settings, self.drive.advance(settings.drive));
-        self.levels[0].start(first * self.falls[0].advance(decay));
-        self.levels[1].start(second * self.falls[1].advance(decay * constants.second_decay));
+        self.levels[0].start(first * self.falls[0].advance(rates.falls[0]));
+        self.levels[1].start(second * self.falls[1].advance(rates.falls[1]));
         self.after.start(after);
 
         if self.noise_fall.0 == 0.0 {
             self.noise_level.start(0.0);
             return;
         }
-        let fall = self.noise_fall.advance(settings.noise_decay.seconds());
+        let fall = self.noise_fall.advance(rates.noise_fall);
         let level = constants.noise * settings.noise.value();
         self.noise_level
             .start(level * cut_off(fall, constants.noise_cut));
-        self.noise_filter.set(
-            Output::Band,
-            shifted(constants.noise_hertz, settings.noise_tone),
-            resonance(constants),
-        );
-        let low_cut = shifted(constants.noise_low_cut, settings.noise_tone);
-        self.noise_smoothing = smoothing(low_cut.hertz());
     }
 
     fn render_sines(&mut self, output: &mut [f32]) {
-        let smoothing = smoothing(self.constants.low_cut);
+        let [smoothing, _] = self.rates.smoothing;
         let lean = self.constants.lean;
         let ([mut first, mut second], mut after) = (self.levels, self.after);
         let ([mut phase, mut other_phase], mut offset) = (self.phases, self.offset);
@@ -331,15 +362,14 @@ impl Snare {
     fn add_noise(&mut self, output: &mut [f32]) {
         let mut noise = [0.0; TICK_FRAMES as usize];
         let (noise, _) = noise.split_at_mut(output.len());
-        for sample in &mut *noise {
-            *sample = WORD * self.random.advance();
-        }
-        self.noise_filter.process_mono(noise);
+        self.random.fill(noise, WORD);
+        let [_, smoothing] = self.rates.smoothing;
         let (mut level, mut low) = (self.noise_level, self.noise_low);
-        for (output, sample) in output.iter_mut().zip(noise) {
-            low += self.noise_smoothing * (*sample - low);
-            *output += level.advance() * (*sample - low);
-        }
+        self.noise_filter
+            .process_band_into(noise, output, |output, _, sample| {
+                low += smoothing * (sample - low);
+                *output += level.advance() * (sample - low);
+            });
         (self.noise_level, self.noise_low) = (level, low);
     }
 }

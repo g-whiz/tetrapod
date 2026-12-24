@@ -3,9 +3,10 @@ use core::{array, hint::black_box};
 use vave_dsp::{
     TICK_FRAMES,
     drums::{
+        Shift,
         clap::Clap,
         kick::Kick,
-        metal::{Metal, Oscillators},
+        metal::{Loops, Metal, Oscillators},
         presets::{self, Preset, Sound},
         snare::Snare,
     },
@@ -14,74 +15,113 @@ use vave_dsp::{
 use super::{Cores, LoadKernel, SetUp, Stage, StagedProcess};
 use crate::Kernel;
 
-/// The kernels that render one drum hit of each model.
+/// The kernels that render one drum hit of each model, first with fixed settings and then
+/// with settings that change in each control tick.
 pub(crate) const KERNELS: &[Kernel] = &[
-    hit("hit-oscillators", |load, _, drive| {
-        load.loops.fill();
+    hit("hit-oscillators", |_, lines, drive| {
+        let Some(memory) = lines.reverb.first_chunk_mut() else {
+            return;
+        };
+        let loops = Loops::new(memory);
         let mut oscillators = Oscillators::new(black_box(1));
         let mut pair = [0.0; TICK];
-        render(drive, |output| {
-            oscillators.render(&load.loops, &mut pair, output);
+        render(drive, |output, _| {
+            oscillators.render(loops, &mut pair, output);
         });
     }),
-    hit("hit-kick", |_, _, drive| play(&presets::KICK_909, drive)),
-    hit("hit-snare", |_, _, drive| play(&presets::SNARE_909, drive)),
-    hit("hit-hat", |_, _, drive| play(&presets::OPEN_HAT_808, drive)),
+    hit("hit-kick", |_, _, drive| {
+        play(&presets::KICK_909, 0.0, drive);
+    }),
+    hit("hit-snare", |_, _, drive| {
+        play(&presets::SNARE_909, 0.0, drive);
+    }),
+    hit("hit-hat", |_, _, drive| {
+        play(&presets::OPEN_HAT_808, 0.0, drive);
+    }),
     hit("hit-cymbal", |_, _, drive| {
-        play(&presets::CYMBAL_808, drive);
+        play(&presets::CYMBAL_808, 0.0, drive);
     }),
-    hit("hit-cowbell", |_, _, drive| {
-        play(&presets::COWBELL_808, drive);
+    hit("hit-clap", |_, _, drive| {
+        play(&presets::CLAP_808, 0.0, drive);
     }),
-    hit("hit-clap", |_, _, drive| play(&presets::CLAP_808, drive)),
+    hit("hit-kick-moving", |_, _, drive| {
+        play(&presets::KICK_909, 1.0, drive);
+    }),
+    hit("hit-snare-moving", |_, _, drive| {
+        play(&presets::SNARE_909, 1.0, drive);
+    }),
+    hit("hit-hat-moving", |_, _, drive| {
+        play(&presets::OPEN_HAT_808, 1.0, drive);
+    }),
+    hit("hit-cymbal-moving", |_, _, drive| {
+        play(&presets::CYMBAL_808, 1.0, drive);
+    }),
+    hit("hit-clap-moving", |_, _, drive| {
+        play(&presets::CLAP_808, 1.0, drive);
+    }),
 ];
 
 const TICK: usize = TICK_FRAMES as usize;
-
-type Drive<'a> = &'a mut dyn FnMut(&mut StagedProcess<'_>);
 
 const fn hit(name: &'static str, set_up: SetUp) -> Kernel {
     Kernel::from_load(name, LoadKernel::new(set_up, Cores::Either))
 }
 
-/// Renders the left channel in control ticks.
-fn render(drive: Drive<'_>, mut tick: impl FnMut(&mut [f32; TICK])) {
+/// Renders the left channel in control ticks, whose number `tick` gets modulo 2.
+fn render(
+    drive: &mut dyn FnMut(&mut StagedProcess<'_>),
+    mut tick: impl FnMut(&mut [f32; TICK], usize),
+) {
     drive(&mut |left, _, observe| {
-        for output in left.as_chunks_mut().0 {
-            tick(output);
+        for (number, output) in left.as_chunks_mut().0.iter_mut().enumerate() {
+            tick(output, number % 2);
         }
         observe(Stage::Drums);
     });
 }
 
-fn play(preset: &Preset, drive: Drive<'_>) {
+/// Plays a preset whose tone moves by `semitones` and back in turn.
+fn play(preset: &Preset, semitones: f32, drive: &mut dyn FnMut(&mut StagedProcess<'_>)) {
+    let tone = Shift::new(black_box(semitones)).unwrap_or(Shift::MAX);
     match black_box(preset.sound) {
         Sound::Kick(kind, settings) => {
+            let mut moved = settings;
+            moved.click_tone = tone;
+            let steps = [settings, if semitones > 0.0 { moved } else { settings }];
             let mut kick = Kick::new(kind, 1, settings);
-            render(drive, |output| {
-                kick.set(settings);
+            render(drive, |output, step| {
+                kick.set(steps[step]);
                 kick.render(output);
             });
         }
         Sound::Snare(kind, settings) => {
+            let mut moved = settings;
+            moved.noise_tone = tone;
+            let steps = [settings, if semitones > 0.0 { moved } else { settings }];
             let mut snare = Snare::new(kind, 1, settings);
-            render(drive, |output| {
-                snare.set(settings);
+            render(drive, |output, step| {
+                snare.set(steps[step]);
                 snare.render(output);
             });
         }
         Sound::Metal(kind, settings) => {
+            let mut moved = settings;
+            (moved.tone, moved.low_cut) = (tone, tone);
+            let steps = [settings, if semitones > 0.0 { moved } else { settings }];
             let squares: [f32; TICK] = array::from_fn(|place| if place < 16 { 1.0 } else { 0.0 });
             let mut metal = Metal::new(kind, settings);
-            render(drive, |output| {
-                metal.set(settings);
+            render(drive, |output, step| {
+                metal.set(steps[step]);
                 metal.render(black_box(&squares), output);
             });
         }
         Sound::Clap(kind, settings) => {
+            let mut moved = settings;
+            (moved.tone, moved.low_cut) = (tone, tone);
+            let steps = [settings, if semitones > 0.0 { moved } else { settings }];
             let mut clap = Clap::new(kind, 1, settings);
-            render(drive, |output| {
-                clap.set(settings);
+            render(drive, |output, step| {
+                clap.set(steps[step]);
                 clap.render(output);
             });
         }

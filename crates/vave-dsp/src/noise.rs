@@ -166,7 +166,7 @@ impl Random {
 
     /// Fills `output` with random words, each multiplied by `gain`.
     #[inline]
-    fn fill(&mut self, output: &mut [f32], gain: f32) {
+    pub(crate) fn fill(&mut self, output: &mut [f32], gain: f32) {
         let mut random = *self;
         let mut sample = || random.advance() * gain;
         let (groups, rest) = output.as_chunks_mut::<4>();

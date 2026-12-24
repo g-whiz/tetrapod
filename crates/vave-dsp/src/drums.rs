@@ -131,9 +131,10 @@ impl Line {
 struct Fall(f32);
 
 impl Fall {
-    /// Returns the level at the end of the next segment. Below -80 dB, it is 0.
-    fn advance(&mut self, seconds: f32) -> f32 {
-        self.0 *= factor(seconds, f32::from(TICK_FRAMES));
+    /// Returns the level at the end of the next segment, for a factor of
+    /// [`segment_factor`]. Below -80 dB, it is 0.
+    fn advance(&mut self, factor: f32) -> f32 {
+        self.0 *= factor;
         if self.0 < END {
             self.0 = 0.0;
         }
@@ -146,6 +147,11 @@ impl Fall {
 fn factor(seconds: f32, frames: f32) -> f32 {
     const OCTAVES_OF_60_DB: f32 = 9.965_784;
     exp2(-OCTAVES_OF_60_DB * PER_FRAME * frames / seconds.max(SHORTEST_FALL))
+}
+
+/// Returns the factor by which a level that falls by 60 dB in `seconds` falls in a segment.
+fn segment_factor(seconds: f32) -> f32 {
+    factor(seconds, f32::from(TICK_FRAMES))
 }
 
 /// Lowers a level from 0 to 1 by `cut` and stretches it back to 1, so that it falls
@@ -190,13 +196,25 @@ fn bend(x: f32) -> f32 {
     x * (1.5 - 0.5 * x * x)
 }
 
-/// The gain into [`bend`] in octaves, from -4 for a clean sine to 3.
+/// How far a sine goes into [`bend`], in octaves from -4 for a clean sine to 3.
 #[derive(Clone, Copy, Debug)]
-struct Drive(f32);
+struct Drive {
+    octaves: f32,
+    /// The gain into the bend and the one after it, which keeps the peak of a sine at 1.
+    gains: [f32; 2],
+}
 
 impl Drive {
     fn new(drive: Amount) -> Self {
-        Self(7.0 * drive.value() - 4.0)
+        Self::from_octaves(drive_octaves(drive))
+    }
+
+    fn from_octaves(octaves: f32) -> Self {
+        let gain = exp2(octaves);
+        Self {
+            octaves,
+            gains: [gain, 1.0 / bend(gain)],
+        }
     }
 
     /// Moves towards `drive` by at most one octave, and returns the gains there.
@@ -205,15 +223,14 @@ impl Drive {
     /// straight line in a segment, so over many octaves their product would swell in
     /// between.
     fn advance(&mut self, drive: Amount) -> [f32; 2] {
-        let Self(target) = Self::new(drive);
-        self.0 += (target - self.0).clamp(-1.0, 1.0);
-        self.gains()
+        let step = drive_octaves(drive) - self.octaves;
+        if step != 0.0 {
+            *self = Self::from_octaves(self.octaves + step.clamp(-1.0, 1.0));
+        }
+        self.gains
     }
+}
 
-    /// Returns the gain into the bend and the one after it, which keeps the peak of a sine
-    /// at 1.
-    fn gains(self) -> [f32; 2] {
-        let gain = exp2(self.0);
-        [gain, 1.0 / bend(gain)]
-    }
+fn drive_octaves(drive: Amount) -> f32 {
+    7.0 * drive.value() - 4.0
 }

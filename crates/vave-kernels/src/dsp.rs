@@ -19,7 +19,7 @@ pub(crate) use decoder::DATA as SAMPLES;
 
 /// Every test kernel, first those of each component of the sound engine. The list
 /// of a component that does not exist is empty.
-pub(crate) const GROUPS: [&[Kernel]; 19] = [
+pub(crate) const GROUPS: [&[Kernel]; 20] = [
     oscillator::KERNELS,
     filter::KERNELS,
     distortion::KERNELS,

@@ -32,8 +32,6 @@
 //! assert!(left.iter().any(|sample| *sample != 0.0));
 //! ```
 
-use vave_dsp::drums::metal::Loops;
-
 use crate::{BLOCK_FRAMES, Digest, Event, Kernel, LINE_SAMPLES, Process, bits, record::Core};
 
 mod busy;
@@ -231,7 +229,6 @@ pub(crate) use single::KERNELS as TRACK_KERNELS;
 pub struct FullLoad {
     tracks: [Track; TRACKS],
     master: Master,
-    loops: Loops,
 }
 
 impl FullLoad {
@@ -245,7 +242,6 @@ impl FullLoad {
         Self {
             tracks: [const { Track::new() }; TRACKS],
             master: Master::new(),
-            loops: Loops::silent(),
         }
     }
 

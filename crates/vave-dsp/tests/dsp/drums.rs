@@ -1,4 +1,5 @@
 use core::f64::consts::TAU;
+use std::sync::LazyLock;
 
 use vave_dsp::{
     Frequency, TICK_FRAMES,
@@ -6,7 +7,7 @@ use vave_dsp::{
         Amount, FallTime, Hold, Shift, Sweep,
         clap::{self, Clap, Spacing},
         kick::{self, Kick},
-        metal::{self, Loops, Metal, Oscillators},
+        metal::{self, LOOP_SAMPLES, Loops, Metal, Oscillators},
         presets::{ALL, KICK_808, Preset, SNARE_808, Sound},
         snare::{self, Snare},
     },
@@ -27,17 +28,17 @@ const TICK: usize = TICK_FRAMES as usize;
 /// The longest hit that a preset gives.
 const LONGEST: usize = 8 * 44_118;
 
-fn loops() -> Loops {
-    let mut loops = Loops::silent();
-    loops.fill();
-    loops
+fn loops() -> Loops<'static> {
+    static LOOPS: LazyLock<Loops<'static>> =
+        LazyLock::new(|| Loops::new(Box::leak(Box::new([0; LOOP_SAMPLES]))));
+    *LOOPS
 }
 
 /// One hit of any model, with oscillators of its own.
 enum Hit {
     Kick(Kick),
     Snare(Snare),
-    Metal(Metal, metal::Kind, Box<Loops>, Oscillators),
+    Metal(Metal, metal::Kind, Loops<'static>, Oscillators),
     Clap(Clap),
 }
 
@@ -50,7 +51,7 @@ impl Hit {
             Sound::Metal(kind, settings) => Self::Metal(
                 Metal::new(kind, settings),
                 kind,
-                Box::new(loops()),
+                loops(),
                 Oscillators::new(seed),
             ),
             _ => panic!("the sound has no model"),
@@ -74,7 +75,7 @@ impl Hit {
             Self::Clap(hit) => hit.render(output),
             Self::Metal(hit, kind, loops, oscillators) => {
                 let (mut pair, mut all) = (vec![0.0; output.len()], vec![0.0; output.len()]);
-                oscillators.render(loops, &mut pair, &mut all);
+                oscillators.render(*loops, &mut pair, &mut all);
                 let squares = if *kind == metal::Kind::Cowbell {
                     pair
                 } else {
@@ -442,7 +443,7 @@ fn a_snare_holds_both_of_its_sines_at_their_levels() {
 #[test]
 fn the_loops_hold_the_six_oscillators_and_no_aliases() {
     let (mut pair, mut all) = (vec![0.0; 65_536], vec![0.0; 65_536]);
-    Oscillators::new(3).render(&loops(), &mut pair, &mut all);
+    Oscillators::new(3).render(loops(), &mut pair, &mut all);
     let fundamentals = [558.46, 823.86, 345.44, 486.2, 630.56, 851.98];
     let expected = 2.0 / core::f64::consts::PI * (0.18 * TAU / 2.0).sin();
     let mut found = Vec::new();
@@ -480,18 +481,9 @@ fn exact(hertz: f64) -> f64 {
 }
 
 #[test]
-fn silent_loops_stay_silent() {
-    let (mut pair, mut all) = (vec![1.0; 5000], vec![1.0; 5000]);
-    Oscillators::new(1).render(&Loops::silent(), &mut pair, &mut all);
-    assert_eq!((peak(&pair), peak(&all)), (0.0, 0.0));
-    Oscillators::new(1).render(&Loops::default(), &mut pair, &mut all);
-    assert_eq!((peak(&pair), peak(&all)), (0.0, 0.0));
-}
-
-#[test]
 fn slices_of_different_lengths_keep_the_frames_that_only_one_has() {
     let (mut pair, mut all) = ([9.0; 20], [9.0; 40]);
-    Oscillators::new(1).render(&loops(), &mut pair, &mut all);
+    Oscillators::new(1).render(loops(), &mut pair, &mut all);
     assert!(peak(&pair) < 6.0);
     assert_eq!(all[20..], [9.0; 20]);
 
