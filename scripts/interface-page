@@ -88,7 +88,7 @@ cp -- "${root}/target/web/${target}/release/vave_web.wasm" "${page}/"
 chmod 0644 -- "${page}"/*
 sed -i "s/@REVISION@/${revision}/g" "${page}/index.html"
 
-expected=(gpl-3.0.txt index.html licences.txt main.js rubik.ttf style.css vave_web.wasm worklet.js)
+expected=(gpl-3.0.txt index.html licences.txt load.js main.js rubik.ttf style.css vave_web.wasm worklet.js)
 files="$(cd "${page}" && LC_ALL=C find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort)"
 [[ "${files}" == "$(printf '%s\n' "${expected[@]}")" ]] || fail "the page holds other files than expected: ${files//$'\n'/ }"
 ! grep --quiet '@REVISION@' "${page}/index.html" || fail "index.html does not name its version"

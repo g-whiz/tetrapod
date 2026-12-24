@@ -247,6 +247,7 @@ function showLights(words) {
 
 // Compares the rendered sound with the clock, every two seconds.
 const READY = "A simulation, not firmware.";
+const START = "Start";
 const speed = { frames: 0, since: null };
 
 function takeFrames(frames) {
@@ -297,8 +298,16 @@ function resume() {
   if (port && context.state !== "running") context.resume().catch(() => {});
 }
 
+function showStart() {
+  startButton.classList.remove("loading", "fetching");
+  startButton.textContent = "Start";
+  startButton.disabled = false;
+}
+
 async function start() {
   startButton.disabled = true;
+  startButton.classList.add("fetching");
+  startButton.textContent = "Loading";
   // Without it, the silent switch of an iPhone mutes the page.
   if (navigator.audioSession) navigator.audioSession.type = "playback";
   try {
@@ -323,7 +332,7 @@ async function start() {
     context.addEventListener("statechange", showSound);
     showSound();
   } catch (error) {
-    startButton.disabled = false;
+    showStart();
     fail(error.message);
   }
 }
@@ -364,3 +373,6 @@ window.visualViewport?.addEventListener("resize", () => {
   document.documentElement.classList.toggle("zoomed", window.visualViewport.scale > 1.01);
 });
 new ResizeObserver(fitScreen).observe(screen);
+
+showStart();
+statusLine.textContent = `${READY} Start turns the sound on.`;

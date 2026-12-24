@@ -91,12 +91,14 @@ The emulator was the first plan for this page. It can start the plain image with
 | `vave_web.wasm` | The interface and the sounds |
 | `worklet.js` | Runs the module in the audio thread, which paces it, and sends pictures and lights to the page |
 | `main.js` | The controls, the display, and the comparison of the rendered sound with the clock |
+| `load.js` | Says so when `main.js` does not load or cannot run |
 | `index.html`, `style.css` | The page |
 | `rubik.ttf` | The font of the page |
 | `licences.txt`, `gpl-3.0.txt` | The licences of the parts and of the page |
 
 - After each block of 128 frames, the module draws 3 strips, so no block waits for a whole picture.
 - A control is down as long as a finger, a key of the computer, or the latch holds it. Hold latches the next control that is tapped, and a click with Shift does the same. A tap releases it.
+- The button Start is disabled and says that the page loads until `main.js` can handle it, and again while the module loads after a press. If `main.js` does not load, the page says so.
 - When the sound runs at less than 97 % of its speed for two seconds, the page says so with the measured share.
 - When the system stops the sound while the page shows, the page releases all controls and says so. The next touch or key resumes the sound.
 - The page prevents zooming with two fingers on the controls. After a zoom in the text, two fingers anywhere zoom out again.

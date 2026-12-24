@@ -10,6 +10,7 @@
     <link rel="icon" href="data:,">
     <link rel="preload" href="rubik.ttf" as="font" type="font/ttf" crossorigin>
     <link rel="stylesheet" href="style.css?v=@REVISION@">
+    <script src="load.js?v=@REVISION@"></script>
     <script type="module" src="main.js?v=@REVISION@"></script>
   </head>
   <body>
@@ -17,7 +18,7 @@
       <div id="device">
         <div id="display">
           <canvas id="screen" width="240" height="240" role="img" aria-label="The display of the simulated device"></canvas>
-          <button id="start" type="button">Start</button>
+          <button id="start" class="loading" type="button" disabled>Loading</button>
         </div>
         <div id="left-knobs" class="knobs"></div>
         <div id="right-knobs" class="knobs"></div>
@@ -27,7 +28,7 @@
         <div id="upper-keys" class="keys"></div>
         <div id="bar">
           <button id="hold" type="button" aria-pressed="false">Hold</button>
-          <p id="status" role="status">A simulation, not firmware. Start turns the sound on.</p>
+          <p id="status" role="status">A simulation, not firmware. If it does not load, reload the page.</p>
         </div>
       </div>
     </main>

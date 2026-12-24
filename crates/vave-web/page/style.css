@@ -97,6 +97,22 @@ main {
   font-weight: 600;
 }
 
+#start:disabled {
+  background: var(--raised);
+  color: var(--text);
+}
+
+#start.loading,
+#start.fetching {
+  animation: loading 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes loading {
+  to {
+    opacity: 0.45;
+  }
+}
+
 #left-knobs {
   grid-area: left;
 }
