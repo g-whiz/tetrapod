@@ -55,7 +55,7 @@ impl TrackPlan {
 /// Seen from the other side, the least recently triggered voice goes first. One that costs
 /// little can stay although a dearer one that was triggered after it goes, if ending it
 /// would not help. Of two that were triggered in the same frame, the one of the later track
-/// comes first, and within a track the one with the higher index.
+/// is kept first, and within a track the one with the higher index.
 ///
 /// The sum of a track is never too low. A synthesizer counts its dearest voices and new
 /// notes, as many as may sound, because the plan does not know which voice the instrument
