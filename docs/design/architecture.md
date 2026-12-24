@@ -42,7 +42,7 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 
 ## 3. Owner Decisions
 
-The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-18, OD-32, and OD-43, which date from 2026-12-23, and OD-80, which dates from 2026-12-24.
+The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-18, OD-32, and OD-43, which date from 2026-12-23, and OD-93, which dates from 2026-12-24.
 
 | Decision | Subject | Content |
 | --- | --- | --- |
@@ -111,7 +111,7 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the pres
 | OD-63 | Noise in drum hits | Noise is a choice in the parameter that selects the recording of a hit, so a hit has a recording or noise beside its tone, and never both. For noise, `Smp level` sets the level and `Smp pitch` the brightness. Each hit also gets three parameters: a separate decay for the recording or noise, the FM feedback of the tone, and a choke for hi-hats. The owner answered "Yes, sounds good" to this proposal. |
 | OD-64 | Format of the breaks | Mono, in 3 bits per sample at about 22.05 kHz: "mono is fine for the breaks. just sum their channels" and "i think 3 bit is acceptable for all 3. sample rate matters way more". The paragraphs after this table describe the tests, and two ways to save space that are not used. |
 | OD-65 | Breaks in the firmware | 11 bars from 6 breaks: 3 of the Amen, 2 of Think (the one with the voices and one with drums only), 2 of Soul Pride, 2 of Hot Pants, 1 of Apache, and 1 of Funky Drummer. Which bars of each recording are used is an agent's choice, except for Think. The owner has not judged the cuts yet. |
-| OD-80 | Drum models | The drum kit has separate models for the drums of the Roland TR-808 and TR-909, beside the tone of OD-12 and the noise of OD-63. The owner accepted their sound: "The new 808 and 909s sound very good". The hi-hats and cymbals of the 909 stay recordings, and the LinnDrum is next in priority. The paragraphs after this table quote the owner. |
+| OD-93 | Drum models | The drum kit has separate models for the drums of the Roland TR-808 and TR-909, beside the tone of OD-12 and the noise of OD-63. The owner accepted their sound: "The new 808 and 909s sound very good". The hi-hats and cymbals of the 909 stay recordings, and the LinnDrum is next in priority. The paragraphs after this table quote the owner. |
 
 The owner was also offered four as the number of connections, inserts, and drum hits, and did not choose it. The 32 connections (OD-43), 3 inserts (OD-6), and 8 configurable hits (OD-12) therefore stay.
 
@@ -133,7 +133,7 @@ For OD-65, the owner said on the same day: "3 from amen, 2 from think (woo yea, 
 
 About the first set of these cuts, the owner said on 2026-12-24: "loops are smooth. Some might be slightly off time (like 2nd loop starts a bit too early)". The second recording was the bar of Think with the voices, whose loop was 9.9 ms too short. Section 7.2 gives the corrected cuts, which the owner has not judged yet.
 
-For OD-80, the owner compared a first set of sounds from the FM tone and noise with recordings of both machines. On 2026-12-24 they said: "some of the 808 sounds are quite off. consider: could we use several different synthesis engines for different drum hits (e.g. kicks vs snares vs cymbals)? is there compute budget for more accurate emulation of the 808 and 909?" They added that otherwise fewer recordings and better 808 and 909 drums may be the better choice.
+For OD-93, the owner compared a first set of sounds from the FM tone and noise with recordings of both machines. On 2026-12-24 they said: "some of the 808 sounds are quite off. consider: could we use several different synthesis engines for different drum hits (e.g. kicks vs snares vs cymbals)? is there compute budget for more accurate emulation of the 808 and 909?" They added that otherwise fewer recordings and better 808 and 909 drums may be the better choice.
 
 About the recordings they said on the same day: "cymbal samples for the 909 sounds good. linndrum takes priority after 808 and 909." After hearing the models beside the originals, they said: "The new 808 and 909s sound very good". This accepts the use of separate models. The owner was also asked whether the 808 clap, closed hi-hat, and cymbal should be recordings, and named no exception. That all three are therefore synthesized is an agent's reading and not a decision. Sections 4.3.1 to 4.3.4 of `docs/design/engine.md` propose the design.
 
@@ -315,7 +315,7 @@ The 80 KiB for drum hits in the next paragraph hold this set (proposal, sizes ca
 | 808 | Maracas at 44.1 kHz | 768 |
 | Free | | 512 |
 
-All other sounds of the 808 and 909 come from the drum models (OD-80). Without a synthesized clap and closed hi-hat of the 808, their recordings would take 6,656 bytes, and the crash and the ride of the 909 would have to end after 0.9 s.
+All other sounds of the 808 and 909 come from the drum models (OD-93). Without a synthesized clap and closed hi-hat of the 808, their recordings would take 6,656 bytes, and the crash and the ride of the 909 would have to end after 0.9 s.
 
 With the free space, samples would have 256 KiB. The proposed split is 176 KiB for breaks and 80 KiB for drum hits. The bars of OD-65 last 21.7 s. In the 3-bit format, they take 177.6 KiB at 22.05 kHz and 175.9 KiB at a common rate of 21.82 kHz (calculated with `vave-samples`). The rate of each recording differs from this by up to 0.5%, because it fills whole blocks:
 

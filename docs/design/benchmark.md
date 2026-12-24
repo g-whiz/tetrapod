@@ -472,9 +472,26 @@ The loads play drum hits with a recording and a tone, and none with a drum model
 
 For comparison, one hit with a recording and a tone takes 28.5 at `"s"` and 28.1 at 3 in the busy load, with its level, its pan, and its part of the ring-down. Level and pan take 5.0 for a stereo signal, which is the upper limit for a hit. A kit renders the oscillators once, and only while a hit of `Metal` sounds.
 
-A kit that plays the oscillators, a cymbal, an open hi-hat, a bass drum, and a snare takes 99 at `"s"` and 97 at 3, and with 5.0 more for each hit at most 119 and 117. Four hits with a recording and a tone take 114 and 113. A cymbal with three snares would take 139 and 140, level and pan included (all calculated). A cymbal with the oscillators costs 33 at `"s"`, so metal needs no limit of its own among the 4 sounding hits.
+The drum hits of the loads have settings that move, so the figures below also use moving settings, with 5.0 more for the level and pan of each hit. They are for one kit and one block, in thousands of cycles, calculated from the table:
 
-A kit of the dearest models can thus take up to about 25 more than the drum hits of the loads, and two such kits about 50. That is more than the busy load leaves on CPU1 at `"s"`. The pressure of Section 10.1 of `docs/design/engine.md` covers this case, and the loads get a case with drum models when the module `kit` exists.
+| Four hits of a kit | At `"s"` | Above the loads | At 3 | Above the loads |
+| --- | --- | --- | --- | --- |
+| With a recording and a tone, as in the loads | 114 | - | 113 | - |
+| Cymbal, open hi-hat, bass drum, and snare | 151 | 37 | 137 | 24 |
+| Cymbal and three snares | 172 | 58 | 161 | 48 |
+
+- With fixed settings, a cymbal with three snares takes 139 and 140.
+- When all four hits start in the same block, they add 4 at `"s"` and 2 at 3.
+- A reviewer of this project measured the cymbal with three snares on its own in the emulator. The result was 59 above the loads at `"s"` and 49 at 3, and twice as much for two kits.
+
+Both kits run on CPU1. This is what two kits with a cymbal and three snares leave there of the 742 thousand cycles that CPU1 may use:
+
+| Load | Left at `"s"` | With two such kits | Left at 3 | With two such kits |
+| --- | --- | --- | --- | --- |
+| Slowest load | -11 | -127 | 91 | -5 |
+| Busy load | 47 | -69 | 148 | 52 |
+
+Two such kits therefore exceed the slowest load at both levels, and the busy load at `"s"`. The pressure of Section 10.1 of `docs/design/engine.md` lowers the number of hits only after a late or nearly late block, so it shortens such an overload and does not prevent it. Section 4.3.5 there proposes a limit that does. With it, the dearest kit is 5 above the loads at `"s"` and 1 below them at 3. The loads get a case with drum models when the module `kit` exists.
 
 Before OD-62, each replaced hit was computed for 2 more blocks while it faded out. The ring-down in its place saves this much, in thousands of cycles:
 
