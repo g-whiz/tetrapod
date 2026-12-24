@@ -77,7 +77,7 @@ pub const RESULTS_END: [u32; 2] = [u32::from_le_bytes(*b"DSP "), u32::from_le_by
 
 /// The memory that a caller lends to the kernels.
 ///
-/// A device image keeps it in a static, because its stack holds only 8 KiB and
+/// A device image keeps it in a static, because its stack is far smaller and
 /// lies above that of the interrupts.
 #[derive(Clone, Debug)]
 pub struct Memory {

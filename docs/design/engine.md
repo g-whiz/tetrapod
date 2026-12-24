@@ -280,7 +280,7 @@ The module `synthesizer` follows these rules, which are proposals:
 
 The slowest block of the kernel is the one in which 4 new notes take over all voices. The kernel first renders a block that it does not report, because the first tick of a new patch costs more modulation than any later one. The kernel does more than the load on purpose. All 32 connections are used, and each parameter that a modulator can move changes in each tick, so every gain, the mix, and the envelope settings move. The load has no amplitude envelope, no glide, no mix, and no gains for the level and the pan of a note. The full load therefore counts too little for a synthesizer until step 17 replaces its hand-made tracks (inferred). The fastest block of the kernel takes 176,443 cycles for both parts. The kernel `synthesizer-unison`, which plays one note on all voices, takes 54,970 and 141,298 in its slowest block.
 
-By the call graph of the image, the kernels use at most 1,968 bytes of stack. The largest frames are 1,528 bytes in the function that creates the synthesizer and 1,220 in the one that renders a block.
+By the call graph of the image, the kernels use at most 1,968 bytes of stack. The largest frames are 1,576 bytes in the function that creates the synthesizer and 1,220 in the one that renders a block.
 
 #### Unison
 
@@ -810,7 +810,7 @@ The check of the output block keeps a faulty track out of the delay and the reve
 
 ## 11. Memory
 
-`Engine::new` and `Track::new` are `const`, so the engine lives in a static, and all modules start as `Empty`. A kit creates its voices one by one as notes start, because the stack holds 8 KiB (Section 6 of `docs/design/modulation.md`).
+`Engine::new` and `Track::new` are `const`, so the engine lives in a static, and all modules start as `Empty`. A kit creates its voices one by one as notes start, because a whole kit could fill the largest frame that Section 11.1 allows on its own.
 
 The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/architecture.md`). They are proposals, and the crate checks them with `size_of` at compile time:
 
@@ -843,6 +843,30 @@ No instrument needs more than 4 voices in `vave-mod`, because tails have none th
 Longer lines for physical modelling would take the reserve and most of the lines of the inserts. The two reserved rows can also share their memory, if a track with physical modelling may use fewer inserts with a delay line. The design of the first such effect decides.
 
 The mixer has its kernels and five stereo blocks of 1,024 bytes: three in the sum and one in each send. For these, 6 KiB of the audio buffers suffice. The caller lends the lines of the delay and the reverb. The recordings stay in flash.
+
+### 11.1. Stack
+
+These limits are proposals. They hold for each core on which the engine runs:
+
+- The engine uses at most 6 KiB of stack below its entry. This includes the functions of `vave-dsp`, `vave-mod`, and `vave-seq` that it calls.
+- No function has a frame above 2 KiB.
+- Large values are built in place, in the static that holds them. A function that returns a large value, or takes one by value, can put a copy into the frame of each function on the way.
+- A function that builds a large value does not call the code that renders, because its frame would stay below all of it.
+
+On CPU0 the engine shares the main stack with the main loop. Of its 16 KiB (Section 7.1 of `docs/design/architecture.md`), 1 KiB stays unused and the test build takes 2,908 bytes at most (Section 5 of `docs/design/device-toolchain.md`). With the 6 KiB of the engine, 6,308 bytes are left for the screen, the controls, and saving (calculated). On CPU1, a stack of 8 KiB would hold the 6 KiB, the 1 KiB that stays unused, and 1 KiB for the worker.
+
+The limits leave room for what exists. These depths include every function below the named one (calculated from linked device images with the firmware profile):
+
+| Function | Bytes |
+| --- | --- |
+| `Reverb::process`, the deepest that renders | 1,836 |
+| `TrackModulation::tick` | 652 |
+| `Synthesizer::render`, with the frame of the kernel `synthesizer`, into which the compiler puts it | 1,640 |
+| The function of that kernel that creates a synthesizer | 1,624 |
+
+The deepest kernel of `vave-dsp-check` uses 6,252 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,140 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
+
+No check measures the engine alone. `just check-device-stack-depth` covers its calls on CPU0 once the firmware contains it.
 
 ## 12. Host Tests
 
