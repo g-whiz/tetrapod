@@ -85,6 +85,24 @@ fn an_unchanged_project_is_not_written_again() {
     assert!(unit.writes() > writes, "a new name is a change");
 }
 
+/// The body of the settings alone is the beginning of every other body.
+#[test]
+fn a_project_whose_body_begins_like_the_stored_one_is_written() {
+    let mut longer = named("Same");
+    edit(&mut longer, Edit::Note(clip(0, 0), note(0, 60)));
+    let shorter = named("Same");
+    let bodies = [&longer, &shorter].map(stored);
+    assert!(body_of(&bodies[0]).starts_with(body_of(&bodies[1])));
+    for [first, second] in [[&longer, &shorter], [&shorter, &longer]] {
+        let mut unit = Unit::new(1);
+        unit.save(0, first).unwrap();
+        let writes = unit.writes();
+        unit.save(0, second).unwrap();
+        assert!(unit.writes() > writes);
+        assert_same(&unit.load(0).unwrap(), second);
+    }
+}
+
 #[test]
 fn the_first_save_after_a_start_always_writes() {
     let mut unit = Unit::new(1);

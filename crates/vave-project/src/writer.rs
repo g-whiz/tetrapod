@@ -394,11 +394,14 @@ impl<F: ProjectFlash> Writer<'_, F> {
                     return Err(self.fail(place, Stop::Verify));
                 }
                 let is_checked = check(&mut self.reading, &mut read::stored(body));
-                Ok(if is_checked.map_err(Stop::Refused)? {
-                    Stage::Header(place)
-                } else {
-                    Stage::CheckBody(place)
-                })
+                match is_checked {
+                    Ok(true) => Ok(Stage::Header(place)),
+                    Ok(false) => Ok(Stage::CheckBody(place)),
+                    Err(_) if Crc::of(body) != self.header.body_crc => {
+                        Err(self.fail(place, Stop::Verify))
+                    }
+                    Err(error) => Err(Stop::Refused(error)),
+                }
             }
             Stage::Header(place) => {
                 let page = self.header.page();
@@ -419,6 +422,9 @@ impl<F: ProjectFlash> Writer<'_, F> {
                 let page = self.header.confirmation();
                 self.compare(place, PageIndex::CONFIRMATION, &page)?;
                 self.store.rescan();
+                if !self.store.has_sound_copy(place) {
+                    return Err(self.fail(place, Stop::Verify));
+                }
                 self.store.finished = Some(place);
                 Ok(Stage::Ended(Ok(())))
             }

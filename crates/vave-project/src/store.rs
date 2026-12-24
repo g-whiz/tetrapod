@@ -305,6 +305,12 @@ impl<F: ProjectFlash> Store<F> {
         self.copy(place).is_some()
     }
 
+    /// Returns whether the copy in a place is intact and confirmed.
+    pub(crate) fn has_sound_copy(&self, place: FlashPlace) -> bool {
+        let copy = self.copy(place);
+        copy.is_some_and(|copy| copy.is_intact && copy.is_confirmed)
+    }
+
     /// Returns whether a place holds a copy of a slot.
     pub(crate) fn has_copy_of(&self, slot: ProjectSlot, place: FlashPlace) -> bool {
         self.copies_of(slot).any(|(own, _)| own == place)

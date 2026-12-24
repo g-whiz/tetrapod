@@ -165,10 +165,17 @@ impl Mark {
 /// Writes the part of the body that starts at `before` to `part`, and nothing
 /// after the end of the body.
 pub(crate) fn write_part(project: &Project, cursor: &mut Cursor, before: usize, part: &mut [u8]) {
+    let _encoded = encode_part(project, cursor, before, part);
+}
+
+/// Does the work of [`write_part`], and returns how many bytes it had to encode for
+/// that.
+fn encode_part(project: &Project, cursor: &mut Cursor, before: usize, part: &mut [u8]) -> usize {
     let marks = [cursor.last, cursor.first, Mark::START];
     let mark = marks.into_iter().find(|mark| mark.start <= before);
     let mut mark = mark.unwrap_or(Mark::START);
     let end = before + part.len();
+    let first = mark.start;
     let mut window = Window {
         position: mark.start,
         before,
@@ -191,7 +198,9 @@ pub(crate) fn write_part(project: &Project, cursor: &mut Cursor, before: usize, 
             break;
         }
     }
+    let encoded = window.position - first;
     cursor.last = mark;
+    encoded
 }
 
 /// Returns whether `body` is the body of a project.
@@ -513,5 +522,71 @@ fn lane(sink: &mut dyn Sink, patch: &Patch, index: LaneIndex, lane: LaneView<'_>
     sink.put(&steps);
     for (_, value) in lane_values(lane) {
         sink.put(&stored(value).to_le_bytes());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use vave_seq::{
+        ClipId, ClipIndex, ClipStep, Edit, Note, NoteLength, NoteNumber, Pitch, TRACKS, TrackIndex,
+    };
+
+    use super::{CLIP_NOTES, CLIPS, Cursor, Length, Piece, encode_part, length};
+    use crate::{Project, counts::PAGE_BYTES};
+
+    /// A project with a number of notes in each of its first clips.
+    fn with_notes(clips: usize, notes: usize) -> Project {
+        let mut project = Project::new();
+        let places = TrackIndex::all()
+            .flat_map(|track| ClipIndex::all().map(move |index| ClipId::new(track, index)));
+        for clip in places.step_by(CLIPS * TRACKS / clips) {
+            for number in (0..).take(notes) {
+                let step = ClipStep::new(number / 8).unwrap();
+                let length = NoteLength::new(240).unwrap();
+                let pitch = Pitch::Note(NoteNumber::new(number % 8).unwrap());
+                let edit = Edit::Note(clip, Note::new(step, length, pitch));
+                project.edit_song(&edit).unwrap();
+            }
+        }
+        project
+    }
+
+    /// Returns the offsets at which the piece with the byte at `offset` starts and ends.
+    fn piece_at(project: &Project, offset: usize) -> (usize, usize) {
+        let mut end = Length(0);
+        let mut next = Some(Piece::FIRST);
+        while let Some(piece) = next {
+            let start = end.0;
+            piece.write(project, &mut end);
+            if end.0 > offset {
+                return (start, end.0);
+            }
+            next = piece.next();
+        }
+        (end.0, end.0)
+    }
+
+    /// Encodes parts of `size` bytes, each `distance` after the last one.
+    fn check_parts(project: &Project, size: usize, distance: usize) {
+        let mut cursor = Cursor::START;
+        let mut part = [0; 512];
+        let part = part.get_mut(..size).unwrap();
+        for start in (0..length(project)).step_by(distance) {
+            let encoded = encode_part(project, &mut cursor, start, part);
+            let overlap = if distance < size { distance } else { 0 };
+            let (first, _) = piece_at(project, start.saturating_sub(overlap));
+            let (_, last) = piece_at(project, start + size - 1);
+            assert!(encoded <= last - first, "{size} from {start}: {encoded}");
+        }
+    }
+
+    #[test]
+    fn a_part_takes_no_piece_before_the_last_part() {
+        for (clips, notes) in [(4, CLIP_NOTES), (16, 8)] {
+            let project = with_notes(clips, notes);
+            for (size, distance) in [(PAGE_BYTES, PAGE_BYTES), (512, 256), (512, 47)] {
+                check_parts(&project, size, distance);
+            }
+        }
     }
 }
