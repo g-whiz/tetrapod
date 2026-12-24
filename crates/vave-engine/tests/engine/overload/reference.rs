@@ -169,10 +169,9 @@ impl Track {
         costs.truncate(limit);
         let ring_downs = match self.sharing {
             Sharing::Hits if new > 0 => old + new - 1,
-            Sharing::Hits => gone,
             Sharing::Voices(_) => gone.saturating_sub(new),
             Sharing::Single if new > 0 => gone_leaving,
-            Sharing::Single => gone,
+            Sharing::Hits | Sharing::Single => gone,
         };
         let ends = match u32::try_from(ring_downs).unwrap() {
             0 => 0,

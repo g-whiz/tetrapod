@@ -120,7 +120,9 @@ impl VoiceKind {
     /// | --- | --- |
     /// | Synthesizers | A quarter of the kernels `synthesizer` and `synthesizer-plain`, with a quarter of what 4 new notes add to the modulation |
     /// | Chops | The kernel `sampler`, whose chops play at the largest speed and start inside a block of the format, and the kernel `sampler-plain` |
-    /// | Drum hits | A trial with 8 settings that move, which agrees with the kernels `kit-models`, `kit-recordings`, and `kit-recordings-4-bit` |
+    /// | Recordings, snares, and cymbals | A quarter of the kernels `kit-recordings` and `kit-recordings-4-bit`, and the kernel `kit-models` with a trial of 4 snares, each with 8 settings of a hit that move |
+    /// | Bass drums | A trial of 4 bass drums of the 808 in the same kernel |
+    /// | Other hits | A trial of one hit with 8 settings that move, which gave up to 6% less than the kernels for the hits above |
     ///
     /// The hits do not include [`KIT`]. A second hit with a metal model costs less than the
     /// first one, which the table leaves out.
@@ -133,13 +135,13 @@ impl VoiceKind {
             Self::ReplacingChop => VoiceCost::thousands(62, 36),
             Self::PlainChop => VoiceCost::thousands(57, 26),
             Self::Tone => VoiceCost::thousands(33, 32),
-            Self::Recording => VoiceCost::thousands(43, 41),
+            Self::Recording => VoiceCost::thousands(43, 42),
             Self::LargeRecording => VoiceCost::thousands(40, 39),
             Self::Noise => VoiceCost::thousands(42, 42),
-            Self::Kick => VoiceCost::thousands(30, 27),
-            Self::Snare => VoiceCost::thousands(40, 38),
+            Self::Kick => VoiceCost::thousands(31, 29),
+            Self::Snare => VoiceCost::thousands(42, 41),
             Self::Hat => VoiceCost::thousands(42, 40),
-            Self::Cymbal => VoiceCost::thousands(49, 48),
+            Self::Cymbal => VoiceCost::thousands(51, 51),
             Self::Clap => VoiceCost::thousands(27, 25),
         }
     }
@@ -149,8 +151,8 @@ impl VoiceKind {
 /// synthesizer. It includes the choice of the voice.
 pub const RING_DOWN_FIRST: Cycles = Cycles::new(7300);
 
-/// Each further voice whose end a ring-down takes in the same block, from the kernel
-/// `kit-models`.
+/// Each further voice whose end a ring-down takes in the same block. The trials with the
+/// synthesizer and with 4 hits that replace others stay below the sum of both figures.
 pub const RING_DOWN_FURTHER: Cycles = Cycles::new(2200);
 
 /// Each later block of a ring-down, from the trial with the synthesizer.
