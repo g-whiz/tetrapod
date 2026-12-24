@@ -64,11 +64,11 @@ This document does not choose instruments, effects, or parameters. It needs the 
 1. One `ModuleDescriptor` for each instrument, insert, set of note effects, and channel, and for each module in a shared place. `vave-seq` already has `MELODIC_EFFECTS`.
 2. A kind number that is never used again in the same place, and a parameter number from 0 to 254 that is never used again in the same kind (Section 3 of `docs/design/modulation.md`). Numbers start at 0 and leave gaps only for planned parameters, because each unused number below the highest one costs 2 bytes.
 3. The meaning of each of the 8 shared places. Section 8.2 of `docs/design/engine.md` defines it, and in the first version only place 0 is in use.
-4. For each instrument, the number of tracks that may use it: 1 for the break sampler (OD-49), 2 for the drum kit (OD-52), and 4 for the others. The firmware builds the catalogue with the constants `BREAK_TRACKS` and `DRUM_TRACKS` of `vave-engine`, and this crate checks them in each load and save.
+4. For each instrument, the number of tracks that may use it: 1 for the sampler (OD-49), 2 for the drum kit (OD-52), and 4 for the others. The firmware builds the catalogue with the constants `SAMPLER_TRACKS` and `DRUM_TRACKS` of `vave-engine`, and this crate checks them in each load and save.
 5. For each parameter that is added later, a default that leaves the sound of older projects as it was.
 6. A way to give CPU1 a whole `Patch` while the audio is silent, because a load replaces the `Patch` of every track.
-7. A defined behaviour for an empty place, and for a note that names no hit or slice.
-8. Later, the identity of the samples that a break sampler or a drum kit uses. Question 5 in Section 10 of `docs/design/architecture.md` has to be answered first. Section identifiers `0x15`, `0x25`, `0x35`, and `0x45` are reserved for it.
+7. A defined behaviour for an empty place, and for a note that names no hit or chop.
+8. Later, the identity of the samples that a sampler or a drum kit uses. Question 5 in Section 10 of `docs/design/architecture.md` has to be answered first. Section identifiers `0x15`, `0x25`, `0x35`, and `0x45` are reserved for it.
 
 The first version stores only the value of each `Sample` parameter, which is `Off` or a number from 1 to 64 (Section 7.2 of `docs/design/engine.md`). If the sample set on the unit changes, the project opens without a warning and plays whatever recording now has that number. A number without a recording is silent. In the drum kit, the parameter can also be `Noise`, with the index 65, which needs no recording (OD-63).
 
@@ -83,7 +83,7 @@ The first version stores only the value of each `Sample` parameter, which is `Of
 | FM, wavetable, and physical modelling (OD-13, OD-57), other inserts and filters (OD-7, OD-8) | New kinds in the catalogue |
 | Envelope follower (OD-44) and other modulators | A new `ModulatorKind` with its number |
 | More clips or scenes (OD-37) | Their numbers have room in the records. The size has to be calculated again. |
-| Sample references, slice points, wavetables | The reserved section of each track |
+| Sample references, chops, wavetables | The reserved section of each track |
 | Interface modes, performance effects (OD-34) | A new section |
 
 Tracks, clips, and scenes have no names (OD-61). The screen shows the instrument of a track and the number of a clip or a scene.
@@ -113,7 +113,7 @@ The largest body follows from the counts in `vave-seq` and `vave-mod`, with 4 sl
 
 The typical project is an assumption, because no project exists yet. Its modules are those of `docs/design/engine.md`:
 
-- A break sampler with 8 values, a drum kit with 127, and 2 synthesizers with 21 each. Each track has a filter with 4 values, a distortion with 3, and a channel with 8. The synthesizer tracks also have the 4 values of `MELODIC_EFFECTS`.
+- A sampler with 8 values, a drum kit with 127, and 2 synthesizers with 21 each. Each track has a filter with 4 values, a distortion with 3, and a channel with 8. The synthesizer tracks also have the 4 values of `MELODIC_EFFECTS`.
 - 2 LFOs, 2 envelopes, and 8 connections per track.
 - 8 clips in all, each with 16 notes and 2 lanes of 8 values.
 - The mixer with 12 values, and no user tuning.
