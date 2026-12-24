@@ -171,16 +171,16 @@ impl Device {
             }
         };
         let display = &mut self.display;
+        let mut is_lost = false;
         let is_complete = self.picture.draw_next(draw, |region| {
             let (width, height) = (region.width(), Canvas::HEIGHT.unsigned_abs());
             let written =
                 display.write_rect_buffered(region.x(), region.y(), width, height, region.bytes());
-            if written.is_err() {
-                emulator_log::write_line("vave-prototype: the display does not answer");
-            }
+            is_lost |= written.is_err();
         });
         self.last_picture = is_complete.then_some(now);
-        if self.display.flush().is_err() {
+        if self.display.flush().is_err() || is_lost {
+            self.picture.forget();
             emulator_log::write_line("vave-prototype: the display does not answer");
         }
     }

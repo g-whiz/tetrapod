@@ -6,7 +6,7 @@ exactly this version, and gpl-3.0.txt beside this file holds the licence.
 
 It contains work of others under these licences:
 
-1. GNU Unifont, the shapes of the characters on the display. SIL Open Font License 1.1.
+1. GNU Unifont 18.0.02, the shapes of the characters on the display. SIL Open Font License 1.1.
    Copyright (C) 1998-2026 Roman Czyborra, Paul Hardy, Qianqian Fang, Andrew Miller,
    Johnnie Weaver, David Corbett, Ælla Chiana Moskopp, Rebecca Bettencourt, Minseo Lee,
    Ho-Seok Ee, et al.
