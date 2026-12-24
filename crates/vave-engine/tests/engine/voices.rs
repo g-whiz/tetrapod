@@ -3,7 +3,7 @@ use vave_dsp::{
     decoder::{Decoder, Speed},
 };
 use vave_engine::{
-    Recording, SOUNDING_HITS, SYNTHESIZER_VOICES,
+    Recording, SOUNDING_HITS, SYNTHESIZER_VOICES, SampleFormat,
     voices::{Placement, Previous, Tail, Voices},
 };
 use vave_mod::{TICK_FRAMES, VOICES, VoiceIndex};
@@ -277,7 +277,7 @@ fn a_slice_can_be_replaced_however_long_it_has_sounded() {
 /// `is_late` starts each tail after its tick has been computed.
 fn count_tails(is_late: bool) -> (u32, u32) {
     let data = [0; 256];
-    let recordings = [Recording::new(&data, 44_100.0, 505, 1.0).unwrap()];
+    let recordings = [Recording::new(SampleFormat::FourBit, &data, 44_100.0, 505, 1).unwrap()];
     let decoder = Decoder::new(Speed::new(1.0).unwrap());
     let gain = StereoGain::new(1.0, 1.0);
     let mut random = Random::new(3);
