@@ -93,6 +93,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | `crates/vave-<name>/` | One crate each. Integration tests, where a crate has them, are in `tests/<name>/main.rs`. |
 | `tools/vave-emulator-runner/` | The host tool that checks device images in the emulator. It is a workspace of its own, with its own `Cargo.lock` and `deny.toml`. |
 | `tools/ram-reader/` | The RAM reader, a program in assembly that M-Flasher uploads to RAM with `run-ram` |
+| `assets/rubik/` | The font Rubik with its licence, for the icons and characters of the interface and for its page |
 | `docs/` | The guides, research documents, and design documents |
 | `justfile` | Every recipe, in the groups `checks`, `host`, `rust`, `git`, `device`, and `unit` |
 | `scripts/` | The custom checkers, the scripts that recipes run, the pins of the three toolchain archives in `device-pins.bash`, and the dependency list of the recovery core in `recovery-dependencies.txt` |
@@ -161,6 +162,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | One part of it | `just check-host-clippy`, `just check-host-doc`, `just check-host-doctest`, `just test-host` |
 | Rust code, for the checks that no target affects | `just check-rust` |
 | Format Rust and TOML files | `just fmt` |
+| The icons or characters of the interface | `just interface-shapes`, `just check-interface-shapes` |
 | A Markdown file | `just check-prose <path>`, `just check-typos`, `just check-doc-references` |
 | A manifest | `just check-deny`, `just check-unused-deps`, `just check-toml`, `just check-lint-tables` |
 | The project store of `vave-project` | `just test-host-long`, and `just test-host-store-search`, which takes hours |

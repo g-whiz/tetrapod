@@ -9,7 +9,7 @@ default:
 
 # Run every check: prose, shell, the self-tests of the checkers, spelling, TOML formatting, workflows, references to project documents, the Rust checks that no target affects, and the Rust checks on the host
 [group('checks')]
-check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test flash-gate-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-rust check-host
+check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test flash-gate-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-interface-shapes check-rust check-host
 
 # Check the prose of Markdown files and of Rust documentation comments in the given files, or in every Markdown and Rust file when none are given
 [group('checks')]
@@ -451,7 +451,17 @@ unit-build:
 interface-screens DIRECTORY:
     @cargo run --quiet --locked --package vave-ui --example screens -- "$1"
 
-# Build the page that simulates the interface into target/interface-page, and check its files. It holds the interface as WebAssembly and no firmware. It needs the WebAssembly target of the Rust toolchain
+# Draw the icons and characters of the interface into crates/vave-ui/src/shapes.rs. The first run downloads Pillow, which it draws with, into target/interface-shapes
+[group('host')]
+interface-shapes:
+    @scripts/interface-shapes write
+
+# Check that crates/vave-ui/src/shapes.rs holds what interface-shapes draws
+[group('checks')]
+check-interface-shapes:
+    @scripts/interface-shapes check
+
+# Build the page that simulates the interface into target/interface-page, and check its files. It holds the interface as WebAssembly and no firmware. Installs the pinned Rust release with its WebAssembly target when that is missing
 [group('host')]
 interface-page-build:
     @scripts/interface-page
