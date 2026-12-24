@@ -8,10 +8,9 @@
 //! instrument reads in a tick. A [`Recording`] is a checked sample of a break or a drum. A [`TrackReport`]
 //! counts what went wrong in the audio path, which returns no errors.
 //!
-//! [`sampler`] and [`synthesizer`] hold the first two instruments. [`chops`] says which part
+//! [`sampler`], [`kit`], and [`synthesizer`] hold the instruments. [`chops`] says which part
 //! of which recording each note of the sampler plays, and [`waveform`] turns a part of a
-//! recording into the columns of a picture. The module [`kit`] is the
-//! place for the third and is empty.
+//! recording into the columns of a picture.
 //!
 //! The crate is portable. It builds on `vave-dsp`, `vave-mod`, and `vave-seq`, uses only
 //! `core`, allocates nothing, and holds no unsafe code. It is meant for the firmware.
