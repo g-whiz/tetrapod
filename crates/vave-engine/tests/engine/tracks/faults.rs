@@ -189,6 +189,8 @@ fn a_broken_block_is_silent_and_the_track_starts_anew() {
         stage.change(0, PatchChange::Module(slot, Some(&FILTER)));
         stage.set(0, slot, 2, Norm::saturating(20_000));
         stage.set(0, slot, 3, Norm::ONE);
+        let last = Place::Insert(InsertIndex::new(2).unwrap());
+        stage.change(0, PatchChange::Module(last, Some(&UNKNOWN)));
         if instrument == &SYNTHESIZER {
             stage.set(0, Place::Instrument, 19, Norm::ONE);
         }
@@ -226,5 +228,6 @@ fn a_broken_block_is_silent_and_the_track_starts_anew() {
         next(&mut stage, &mut track);
         assert!(!is_silent(track.audio()), "{number} plays again");
         assert_eq!(track.report().count(Fault::BrokenBlock), 1);
+        assert_eq!(track.report().count(Fault::UnknownModule), 1);
     }
 }

@@ -110,8 +110,10 @@ impl<'a> TrackInput<'a> {
     /// Changes the patch before the events of the block, and after
     /// [`with_patch`](Self::with_patch).
     ///
-    /// A track takes [`PATCH_CHANGES`] of them. It refuses the others and counts one
-    /// [`Fault::RefusedChange`] for them.
+    /// A track takes the first [`PATCH_CHANGES`] of them. The rest is lost, and the track
+    /// counts one [`Fault::RefusedChange`] for all of it, however many changes that are. A
+    /// caller with more changes, such as all parameters of a drum kit, uses
+    /// [`with_patch`](Self::with_patch).
     #[must_use]
     pub const fn with_changes(self, changes: &'a [PatchChange]) -> Self {
         Self { changes, ..self }
@@ -236,7 +238,7 @@ impl Track {
         }
         if !audio.finish(report) {
             chain.start_instrument();
-            chain.slots = NEW_SLOTS;
+            chain.slots.iter_mut().for_each(InsertSlot::restart);
         }
         let values = input.shown.iter();
         report.set_shown(values.map(|parameter| chain.modulation.track_value(*parameter)));

@@ -136,3 +136,33 @@ fn a_song_that_starts_again_leaves_the_modulators_of_a_held_note_alone() {
         );
     }
 }
+
+#[test]
+fn a_track_follows_the_smallest_step_of_the_fastest_tempo() {
+    let mut material = Material::new();
+    let material = material.lend();
+    let play = |after: u16| {
+        let mut stage = Stage::new(&material);
+        stage.equip(0, &SAMPLER);
+        stage.set(0, Place::Instrument, 0, Norm::ONE);
+        let tempo = |hundredths| Command::Tempo(Tempo::new(hundredths).unwrap());
+        stage.sequencer.command(tempo(30_000));
+        stage.press(0, 0, 0, (0, 128));
+        let mut track = Track::new();
+        let blocks = (0..12).map(|block| {
+            if block == 4 {
+                stage.sequencer.command(tempo(after));
+            }
+            stage.next_block();
+            track.render(&stage.input(0));
+            stage.finish_block();
+            bits(track.audio().channels()[0])
+        });
+        blocks.collect::<Vec<_>>()
+    };
+    let (steady, slower) = (play(30_000), play(29_999));
+    assert_eq!(steady[..4], slower[..4]);
+    for block in 6..12 {
+        assert_ne!(steady[block], slower[block], "block {block}");
+    }
+}

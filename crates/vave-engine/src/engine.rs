@@ -50,6 +50,12 @@ use crate::{Track, mixer::Mixer};
 ///         }
 ///         track.render(&input);
 ///     }
+///     // The sequencer reads the patches again, with what the lanes have changed.
+///     for (index, patch) in TrackIndex::all().zip(&mut patches) {
+///         for change in events.patch_changes(index) {
+///             patch.apply(&change)?;
+///         }
+///     }
 ///     let audio = tracks.each_ref().map(|track| track.audio());
 ///     mixer.mix(audio, &Performance::NONE, &events, &mut lines, &mut output);
 /// }

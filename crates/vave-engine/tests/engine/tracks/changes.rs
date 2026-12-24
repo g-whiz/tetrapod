@@ -59,6 +59,30 @@ fn single_changes_and_a_whole_patch_give_the_same_track() {
 }
 
 #[test]
+fn a_loaded_level_is_reached_from_the_one_before() {
+    let mut material = Material::new();
+    let material = material.lend();
+    let play = |before: Norm| {
+        let mut stage = Stage::new(&material);
+        stage.equip(0, &SYNTHESIZER);
+        stage.set(0, Place::Channel, LEVEL, before);
+        stage.load(0);
+        let mut track = Track::new();
+        render(&mut stage, &mut track, 5);
+        stage.set(0, Place::Channel, LEVEL, Norm::ONE);
+        stage.load(0);
+        stage.press(0, 4 * BLOCK, 0, (90, 128));
+        render(&mut stage, &mut track, 1)[0].clone()
+    };
+    let (rising, steady) = (play(Norm::ZERO), play(Norm::ONE));
+    assert!(steady[1..].iter().any(|sample| sample.abs() > 0.01));
+    for (frame, (rising, steady)) in (1_u8..).zip(rising.iter().zip(&steady)) {
+        let gain = (f32::from(frame) / 32.0).min(1.0);
+        assert!((rising - gain * steady).abs() < 1e-6, "frame {frame}");
+    }
+}
+
+#[test]
 fn a_change_is_heard_in_its_block() {
     let mut material = Material::new();
     let material = material.lend();
