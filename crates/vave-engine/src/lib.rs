@@ -42,6 +42,7 @@ pub mod sampler;
 pub mod slot;
 pub mod synthesizer;
 mod tables;
+mod tempo;
 pub mod voices;
 pub mod waveform;
 
