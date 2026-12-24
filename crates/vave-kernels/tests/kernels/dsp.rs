@@ -12,10 +12,11 @@ mod noise;
 mod oscillator;
 mod reverb;
 mod ring_down;
+mod three_bit;
 
 /// The name, the number of results, and their digest for each kernel of the
 /// sound engine, in the order of `Kernel::ALL`.
-pub(crate) const KNOWN: [&[(&str, usize, u64)]; 14] = [
+pub(crate) const KNOWN: [&[(&str, usize, u64)]; 15] = [
     oscillator::KNOWN,
     filter::KNOWN,
     distortion::KNOWN,
@@ -29,5 +30,6 @@ pub(crate) const KNOWN: [&[(&str, usize, u64)]; 14] = [
     ring_down::KNOWN,
     envelope::KNOWN,
     limiter::KNOWN,
+    three_bit::KNOWN,
     load::KNOWN,
 ];

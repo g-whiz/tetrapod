@@ -135,6 +135,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vave-samples"
+version = "0.1.0"
+dependencies = [
+ "vave-dsp",
+]
+
+[[package]]
 name = "vave-seq"
 version = "0.1.0"
 dependencies = [

@@ -68,6 +68,8 @@ The decoder reads one code byte with its two samples at a time, because decoding
 
 A recording can end inside its last block. The type `Samples` holds checked data with the number of its samples, and `Decoder::render_samples` plays silence after the last one. Up to there it gives the same results as `render`. By the calibrated estimate, it costs about 120 cycles more per audio block than `render`, which takes about 9,000 for a drum hit and 24,000 for a break at four times the speed. From the last sample until at most one ADPCM block later, silencing the surplus costs up to about 2,000 cycles more per audio block.
 
+`vave-dsp` also has a decoder for the 3-bit format of the breaks (Section 4.2.1 of `docs/design/engine.md`). The kernels `decoder-3-bit`, `decoder-3-bit-slow`, and `decoder-3-bit-end` check it in the emulator. The loads still play breaks with the 4-bit decoder. Section 5.5 estimates the difference.
+
 WaveGraph's effects use Q23, and its sampler uses 64-byte blocks, so it is a model here and not a dependency. Its licence, and that of the STM32F modules of Mutable Instruments, would allow reuse (Section 2 of `docs/research/prior-art.md`). `audio-codec-algorithms` is a development dependency for the tests only, under Apache-2.0, one of its two licences. It reads the block format of [RIFF], but it limits a step index above 88 where the decoder returns an error.
 
 ### 3.3. Host Tests
@@ -122,6 +124,7 @@ The constructor `new` takes the parameters in the order of this table. A functio
 | `delay` | `Delay` | `Time`, `Feedback` |
 | `reverb` | `Reverb` | `Decay` |
 | `decoder` | `Decoder` | `Speed` |
+| `three_bit` | `Decoder` | `Speed`, from `decoder` |
 | `fm` | `FmPair` | `Frequency`, `Ratio`, `Index`, `Feedback` |
 | `noise` | `Noise` | `Brightness`. Only `new` also takes a seed, as its first argument. |
 | `envelope` | `Envelope` | `Attack`, `Decay`, `Sustain`, `Release` |
@@ -444,6 +447,15 @@ One track costs this much, with its modulation, its three inserts, and its level
 
 The two slices read up to 16 lines of 64 bytes from flash in the block in which they start. If none of them is cached, these add 8 to 12 (calculated). A break track then still costs less than a synthesizer track.
 
+The loads play breaks with the 4-bit decoder. The decoder for the 3-bit format of OD-64 costs this much by the calibrated value at `"s"`, in cycles per frame and voice, without the start of a slice. `just device-cost` prints these figures after the loads:
+
+| Speed of the recording | 4 bits | 3 bits |
+| --- | --- | --- |
+| 0.6 | 52 | 56 |
+| 3.9 | 140 | 153 |
+
+With 3 bits, two slices in the slowest block, of which one starts, take about 6 thousand cycles more (calculated).
+
 Before OD-62, each replaced hit was computed for 2 more blocks while it faded out. The ring-down in its place saves this much, in thousands of cycles:
 
 | Load | With the fade, at `"s"` | Saving at `"s"` | With the fade, at 3 | Saving at 3 |
@@ -546,7 +558,6 @@ Part A is merged first. It fixes the interfaces and gives each kernel its own so
 3. Can the linker script select the kernels after link-time optimization? If not, wrappers in `vave-firmware` place them in RAM.
 4. How long does the battery last? The long runs take 4 hours, so the exchange run and the multiply run have commands of their own.
 5. Does the distortion need a compensation in the treble? Its antialiasing dampens quiet signals by 0.6 dB at 5 kHz and by 2.4 dB at 10 kHz (calculated). The first listening test decides. (Owner)
-6. Does the ring-down of the present kernel sound as good as the full fade? The owner has heard only earlier versions of it (OD-62 in Section 3 of `docs/design/architecture.md`). The next blind comparison uses the reference samples of the owner when they arrive, a soft snare or tom tone at a ratio of 1 with an index of 0.3 to 0.5, and an exposed kick. (Listening)
 
 ## 9. Security Considerations
 

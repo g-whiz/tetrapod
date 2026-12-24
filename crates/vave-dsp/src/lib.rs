@@ -55,6 +55,7 @@ pub mod reverb;
 mod ring_down;
 mod sine;
 mod tan;
+pub mod three_bit;
 
 pub use decibels::decibels_to_gain;
 pub use exp2::exp2;

@@ -11,6 +11,7 @@ mod noise;
 mod oscillator;
 mod reverb;
 mod ring_down;
+mod three_bit;
 
 use crate::{GENERAL, Kernel, load};
 
@@ -32,6 +33,7 @@ pub(crate) const GROUPS: [&[Kernel]; 19] = [
     ring_down::KERNELS,
     envelope::KERNELS,
     limiter::KERNELS,
+    three_bit::KERNELS,
     load::KERNELS,
     load::BUSY_KERNELS,
     load::TRACK_KERNELS,
