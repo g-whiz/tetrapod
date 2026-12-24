@@ -22,4 +22,4 @@ pub use command::{USAGE, run};
 pub use encode::{BLOCK_SAMPLES, Format, encode};
 pub use error::Error;
 pub use resample::{Treble, resample};
-pub use wav::Recording;
+pub use wav::Wav;

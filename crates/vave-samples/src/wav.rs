@@ -1,4 +1,4 @@
-use core::ops::RangeInclusive;
+use core::ops::{Range, RangeInclusive};
 
 use crate::Error;
 
@@ -6,29 +6,28 @@ const RATES: RangeInclusive<u32> = 8_000..=192_000;
 const PCM: u16 = 1;
 const EXTENSIBLE: u16 = 0xfffe;
 
-/// The sum of the channels of a WAV file, from -1 to 1.
-#[derive(Clone, Debug)]
-pub struct Recording {
-    samples: Vec<f64>,
-    rate: u32,
+/// A WAV file with one or two channels of 16 or 24 bits, at 8 to 192 kHz.
+#[derive(Clone, Copy, Debug)]
+pub struct Wav<'a> {
+    layout: Layout,
+    data: &'a [u8],
 }
 
+#[derive(Clone, Copy, Debug)]
 struct Layout {
     channels: u16,
     rate: u32,
     sample_bytes: u16,
 }
 
-impl Recording {
-    /// Reads a WAV file with one or two channels of 16 or 24 bits, at 8 to 192 kHz.
-    ///
-    /// Two channels are summed and halved, so the sum never clips.
+impl<'a> Wav<'a> {
+    /// Finds the samples of a file and checks their format.
     ///
     /// # Errors
     ///
     /// Returns [`Error::Wav`] for any other content. A chunk that is longer than the
     /// file is refused and never read in part.
-    pub fn from_wav(file: &[u8]) -> Result<Self, Error> {
+    pub fn new(file: &'a [u8]) -> Result<Self, Error> {
         let Some((b"RIFF", rest)) = file.split_first_chunk() else {
             return Err(Error::Wav("it does not start with RIFF"));
         };
@@ -41,15 +40,21 @@ impl Recording {
                 .split_first_chunk()
                 .ok_or(Error::Wav("a chunk has no length"))?;
             let length = usize::try_from(u32::from_le_bytes(*length)).unwrap_or(usize::MAX);
-            let (chunk, after) = after_length
-                .split_at_checked(length)
-                .ok_or(Error::Wav("a chunk is longer than the file"))?;
+            let (chunk, after) = after_length.split_at_checked(length).ok_or(Error::Wav(
+                "a chunk is longer than the file, as in a file that was written to a pipe",
+            ))?;
             match name {
                 b"fmt " => layout = Some(Layout::read(chunk)?),
                 b"data" => {
                     let layout: Layout =
                         layout.ok_or(Error::Wav("the samples come before their format"))?;
-                    return layout.sum(chunk);
+                    if !chunk.len().is_multiple_of(layout.frame_bytes()) {
+                        return Err(Error::Wav("its last frame is not complete"));
+                    }
+                    return Ok(Self {
+                        layout,
+                        data: chunk,
+                    });
                 }
                 _ => {}
             }
@@ -58,16 +63,31 @@ impl Recording {
         Err(Error::Wav("it holds no samples"))
     }
 
-    /// Returns the samples.
+    /// Returns the number of samples of each channel.
     #[must_use]
-    pub fn samples(&self) -> &[f64] {
-        &self.samples
+    pub fn length(&self) -> usize {
+        self.data.len() / self.layout.frame_bytes()
     }
 
     /// Returns the number of samples in each second.
     #[must_use]
     pub const fn rate(&self) -> u32 {
-        self.rate
+        self.layout.rate
+    }
+
+    /// Returns a part of the samples, from -1 to 1, or nothing if it does not lie in the
+    /// file. Two channels are summed and halved, so the sum never clips.
+    #[must_use]
+    pub fn part(&self, part: Range<usize>) -> Option<Vec<f64>> {
+        let frame_bytes = self.layout.frame_bytes();
+        let start = part.start.checked_mul(frame_bytes)?;
+        let end = part.end.checked_mul(frame_bytes)?;
+        let frames = self.data.get(start..end)?.chunks_exact(frame_bytes);
+        let samples = frames.map(|frame| {
+            let channels = frame.chunks_exact(self.layout.sample_bytes.into());
+            channels.map(value).sum::<f64>() / f64::from(self.layout.channels)
+        });
+        Some(samples.collect())
     }
 }
 
@@ -108,20 +128,8 @@ impl Layout {
         })
     }
 
-    fn sum(&self, chunk: &[u8]) -> Result<Recording, Error> {
-        let sample_bytes = usize::from(self.sample_bytes);
-        let frames = chunk.chunks_exact(usize::from(self.channels) * sample_bytes);
-        if !frames.remainder().is_empty() {
-            return Err(Error::Wav("its last frame is not complete"));
-        }
-        let samples = frames.map(|frame| {
-            let sum: f64 = frame.chunks_exact(sample_bytes).map(value).sum();
-            sum / f64::from(self.channels)
-        });
-        Ok(Recording {
-            samples: samples.collect(),
-            rate: self.rate,
-        })
+    fn frame_bytes(self) -> usize {
+        usize::from(self.channels * self.sample_bytes)
     }
 }
 

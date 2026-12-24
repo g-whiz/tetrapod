@@ -1,19 +1,24 @@
-use vave_samples::{Error, Recording};
+use vave_samples::{Error, Wav};
 
 use crate::signal::{riff, wav};
 
 #[track_caller]
 fn assert_refused(file: &[u8]) {
-    let result = Recording::from_wav(file);
+    let result = Wav::new(file);
     assert!(matches!(result, Err(Error::Wav(_))), "{result:?}");
+}
+
+fn all(wav: &Wav<'_>) -> Vec<f64> {
+    wav.part(0..wav.length()).unwrap()
 }
 
 #[test]
 fn both_sample_sizes_are_read() {
     let samples = [0.0, 0.5, -0.25, -1.0];
     for bits in [16, 24] {
-        let recording = Recording::from_wav(&wav(44_100, 1, bits, &samples)).unwrap();
-        assert_eq!(recording.samples(), samples, "{bits} bits");
+        let file = wav(44_100, 1, bits, &samples);
+        let recording = Wav::new(&file).unwrap();
+        assert_eq!(all(&recording), samples, "{bits} bits");
         assert_eq!(recording.rate(), 44_100);
     }
 }
@@ -21,8 +26,13 @@ fn both_sample_sizes_are_read() {
 #[test]
 fn two_channels_are_summed_and_halved() {
     let samples = [0.5, 0.25, -1.0, -1.0, 0.5, -0.5];
-    let recording = Recording::from_wav(&wav(48_000, 2, 16, &samples)).unwrap();
-    assert_eq!(recording.samples(), [0.375, -1.0, 0.0]);
+    let file = wav(48_000, 2, 16, &samples);
+    let recording = Wav::new(&file).unwrap();
+    assert_eq!(all(&recording), [0.375, -1.0, 0.0]);
+    assert_eq!(recording.part(1..2).unwrap(), [-1.0]);
+    for outside in [2..4, 4..4, 0..usize::MAX] {
+        assert_eq!(recording.part(outside), None);
+    }
 }
 
 #[test]
@@ -35,7 +45,7 @@ fn other_chunks_are_skipped() {
         (b"cue ", b""),
         (b"data", data),
     ]);
-    assert_eq!(Recording::from_wav(&file).unwrap().samples(), [0.5]);
+    assert_eq!(all(&Wav::new(&file).unwrap()), [0.5]);
 }
 
 #[test]
@@ -67,7 +77,7 @@ fn wrong_formats_are_refused() {
     ] {
         let mut file = good.clone();
         file[place] = value;
-        let result = Recording::from_wav(&file);
+        let result = Wav::new(&file);
         assert!(matches!(result, Err(Error::Wav(_))), "{part}: {result:?}");
     }
     assert_refused(&riff(&[(b"data", &[0; 4])]));
@@ -80,8 +90,8 @@ fn no_change_of_one_byte_makes_the_reader_panic() {
         for value in 0..=u8::MAX {
             let mut file = good.clone();
             file[place] = value;
-            if let Ok(recording) = Recording::from_wav(&file) {
-                assert!(recording.samples().iter().all(|sample| sample.abs() <= 1.0));
+            if let Ok(recording) = Wav::new(&file) {
+                assert!(all(&recording).iter().all(|sample| sample.abs() <= 1.0));
             }
         }
     }
