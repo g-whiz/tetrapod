@@ -11,6 +11,7 @@ repository.workspace = true
 
 [dependencies]
 vave-dsp.workspace = true
+vave-engine.workspace = true
 vave-mod.workspace = true
 vave-seq.workspace = true
 
