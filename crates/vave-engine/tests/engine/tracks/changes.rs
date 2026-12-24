@@ -2,7 +2,10 @@ use vave_engine::{
     CHANNEL, DISTORTION, FILTER, Fault, KIT, PATCH_CHANGES, SAMPLER, SHOWN_PARAMETERS, SYNTHESIZER,
     Track, TrackInput,
 };
-use vave_mod::{InsertIndex, Norm, PatchChange, Place};
+use vave_mod::{
+    Amount, Connection, ConnectionIndex, InsertIndex, Modulator, ModulatorKind, Norm, PatchChange,
+    Place, Scope, SlotIndex, Source,
+};
 use vave_seq::{BlockOutput, Frames, NoteSource};
 
 use crate::song::{BLOCK, Material, Stage, bits, track};
@@ -117,6 +120,42 @@ fn a_track_shows_the_values_at_the_end_of_the_block() {
     assert_eq!(track.report().shown(), expected);
     track.render(&stage.input(0));
     assert_eq!(track.report().shown(), []);
+}
+
+#[test]
+fn a_new_instrument_ends_what_the_notes_of_the_old_one_move() {
+    let mut material = Material::new();
+    let material = material.lend();
+    let mut stage = Stage::new(&material);
+    stage.equip(0, &SYNTHESIZER);
+    let slot = SlotIndex::all().next().unwrap();
+    let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Voice);
+    stage.change(0, PatchChange::Slot(slot, Some(lfo)));
+    let connect = |stage: &mut Stage<'_>| {
+        let pan = stage.patches[0].parameter(Place::Channel, 5).unwrap();
+        let connection = Connection::new(Source::Slot(slot), pan, Amount::new(9_000).unwrap());
+        let place = ConnectionIndex::all().next().unwrap();
+        stage.change(0, PatchChange::Connection(place, Some(connection)));
+        pan
+    };
+    let pan = connect(&mut stage);
+    let mut track = Track::new();
+    stage.press(0, 0, 0, (40, 128));
+    let mut pans = |stage: &mut Stage<'_>, pan| {
+        let values = (0..20).map(|_| {
+            stage.next_block();
+            track.render(&stage.input(0).with_shown(&[pan]));
+            stage.finish_block();
+            track.report().shown()[0].to_bits()
+        });
+        let mut values: Vec<_> = values.collect();
+        values.dedup();
+        values.len()
+    };
+    assert!(pans(&mut stage, pan) > 10);
+    stage.change(0, PatchChange::Module(Place::Instrument, Some(&KIT)));
+    let pan = connect(&mut stage);
+    assert_eq!(pans(&mut stage, pan), 1);
 }
 
 #[test]

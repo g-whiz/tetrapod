@@ -1,6 +1,9 @@
 use vave_dsp::SAMPLE_RATE;
-use vave_engine::{Recording, SAMPLER, SampleFormat, Track, TrackInput, chops::Chop};
-use vave_mod::{Norm, Place};
+use vave_engine::{Recording, SAMPLER, SYNTHESIZER, SampleFormat, Track, TrackInput, chops::Chop};
+use vave_mod::{
+    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place, Scope,
+    SlotIndex, Source,
+};
 use vave_seq::{BlockOutput, Command, Tempo};
 
 use crate::song::{BLOCK, Material, Stage, bits, track};
@@ -41,7 +44,7 @@ fn a_break_lasts_its_bar_at_the_tempo_of_the_song() {
         let mut track = Track::new();
         let mut blocks = 0_u16;
         let mut is_sounding = false;
-        loop {
+        for _ in 0..2_000 {
             stage.next_block();
             track.render(&stage.input(0));
             stage.finish_block();
@@ -92,4 +95,44 @@ fn a_track_keeps_the_last_tempo_while_the_position_rests() {
     let expected = play(false);
     assert!(expected[800 * BLOCK] != 0 && expected[999 * BLOCK] == 0);
     assert_eq!(play(true), expected);
+}
+
+#[test]
+fn a_song_that_starts_again_leaves_the_modulators_of_a_held_note_alone() {
+    let mut material = Material::new();
+    let material = material.lend();
+    let play = |starts_again: bool| {
+        let mut stage = Stage::new(&material);
+        stage.equip(0, &SYNTHESIZER);
+        let slot = SlotIndex::all().next().unwrap();
+        let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Voice);
+        stage.change(0, PatchChange::Slot(slot, Some(lfo)));
+        stage.set(0, Place::Slot(slot), 2, Norm::for_choice(8, 13));
+        let pan = stage.patches[0].parameter(Place::Channel, 5).unwrap();
+        let connection = Connection::new(Source::Slot(slot), pan, Amount::new(9_000).unwrap());
+        let place = ConnectionIndex::all().next().unwrap();
+        stage.change(0, PatchChange::Connection(place, Some(connection)));
+        stage.sequencer.command(Command::Start);
+        stage.press(0, 0, 0, (40, 128));
+        let mut track = Track::new();
+        let pans = (0..600).map(|block| {
+            if starts_again && block == 250 {
+                stage.sequencer.command(Command::Start);
+            }
+            stage.next_block();
+            track.render(&stage.input(0).with_shown(&[pan]));
+            stage.finish_block();
+            track.report().shown()[0]
+        });
+        pans.collect::<Vec<_>>()
+    };
+    let (steady, jumping) = (play(false), play(true));
+    let moved = steady.iter().copied().fold(0.0, f32::max);
+    assert!(moved > 0.1, "{moved}");
+    for (block, (steady, jumping)) in steady.iter().zip(jumping).enumerate() {
+        assert!(
+            (steady - jumping).abs() < 0.01,
+            "{steady} and {jumping} in block {block}"
+        );
+    }
 }

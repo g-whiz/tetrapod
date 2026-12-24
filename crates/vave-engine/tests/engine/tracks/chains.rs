@@ -4,8 +4,10 @@ use vave_engine::{
     channel::Channel, chops::Chops, context::TickContext, kit::Kit, sampler::Sampler,
     slot::InsertSlot, synthesizer::Synthesizer,
 };
-use vave_mod::{InsertIndex, ModuleDescriptor, Patch, Place, TrackModulation};
-use vave_seq::{Event, NoteEnd, NoteStart, TRACKS, TickIndex};
+use vave_mod::{InsertIndex, ModuleDescriptor, Norm, Patch, Place, SlotIndex, TrackModulation};
+use vave_seq::{
+    ClipIndex, Command, Event, Launch, NoteEnd, NoteStart, TRACKS, TickIndex, TrackIndex,
+};
 
 use crate::song::{Material, Stage, bits, random_song, track};
 
@@ -137,18 +139,38 @@ fn tempo(stage: &Stage<'_>) -> f32 {
     moved * (1.0 / (4_294_967_296.0 * frames))
 }
 
+/// Lets an LFO and the steps restart with a clip, and the random values never.
+fn follow_the_clips(stage: &mut Stage<'_>) {
+    for track in 0..TRACKS {
+        for (slot, number, restart) in [(0, 6, 1), (2, 4, 1), (3, 4, 2)] {
+            let slot = Place::Slot(SlotIndex::new(slot).unwrap());
+            stage.set(track, slot, number, Norm::for_choice(restart, 3));
+        }
+    }
+}
+
 #[test]
 fn a_track_plays_its_parts_in_their_order() {
     let mut material = Material::new();
     let material = material.lend();
     for seed in 1..=6 {
         let mut stage = random_song(&material, seed);
+        follow_the_clips(&mut stage);
         let mut tracks = [const { None::<Box<Track>> }; TRACKS].map(|_| Box::new(Track::new()));
         let mut parts: Vec<_> = (0..TRACKS)
             .map(|number| Parts::new(&stage.patches[number], &stage.chops[number]))
             .collect();
         let mut loudest = [0.0_f32; TRACKS];
         for block in 0..1500 {
+            if block == 300 {
+                let launch = Launch::Start(ClipIndex::new(1).unwrap());
+                for track in TrackIndex::all() {
+                    stage.sequencer.command(Command::Launch(track, launch));
+                }
+            }
+            if block == 1100 {
+                stage.sequencer.command(Command::Start);
+            }
             stage.next_block();
             for number in 0..TRACKS {
                 tracks[number].render(&stage.input(number));
