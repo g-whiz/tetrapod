@@ -14,8 +14,8 @@
 //! runs, [`timing`] holds its input and statistics, and [`load`] its heaviest
 //! project.
 //!
-//! The crate is portable. It builds on `vave-dsp`, `vave-mod`, and `vave-seq`,
-//! uses only `core`, and holds no unsafe code. The default build of the firmware
+//! The crate is portable. It builds on `vave-dsp`, `vave-mod`, `vave-seq`, and
+//! `vave-engine`, uses only `core`, and holds no unsafe code. The default build of the firmware
 //! does not depend on it.
 //!
 //! ```
@@ -43,6 +43,7 @@ mod blocks;
 pub mod cases;
 mod digest;
 mod dsp;
+mod engine;
 mod filters;
 mod floats;
 mod integers;
@@ -84,6 +85,7 @@ pub struct Memory {
     line: [i16; LINE_SAMPLES],
     delay: [i16; DELAY_SAMPLES],
     sequencer: sequencer::State,
+    synthesizer: engine::State,
 }
 
 impl Memory {
@@ -99,10 +101,11 @@ impl Memory {
             line: [0; LINE_SAMPLES],
             delay: [0; DELAY_SAMPLES],
             sequencer: sequencer::State::new(),
+            synthesizer: engine::State::new(),
         }
     }
 
-    /// Lends the parts that every kernel but `sequencer` uses.
+    /// Lends the parts that every kernel but `sequencer` and `synthesizer*` uses.
     pub const fn engine(&mut self) -> EngineMemory<'_> {
         EngineMemory::new(&mut self.engine, &mut self.line, &mut self.delay)
     }
@@ -138,7 +141,7 @@ impl Default for EngineState {
     }
 }
 
-/// What every kernel but `sequencer` needs, borrowed from a [`Memory`] or from
+/// What every kernel but `sequencer` and `synthesizer*` needs, borrowed from a [`Memory`] or from
 /// statics of a program without room for the rest.
 #[derive(Debug)]
 pub struct EngineMemory<'a> {
@@ -202,6 +205,7 @@ enum Computation {
     Sequencer(fn(&mut sequencer::State, &mut dyn FnMut(u32))),
     Blocks(BlockKernel),
     Load(LoadKernel),
+    Instrument(fn(&mut Memory, &mut dyn FnMut(Event))),
 }
 
 /// What a kernel reports while it runs.
@@ -278,6 +282,9 @@ impl Kernel {
     /// The kernels of the sound engine come first, named after the modules of
     /// `vave-dsp`. These kernels follow:
     ///
+    /// - `synthesizer`: The synthesizer of `vave-engine` with 4 voices that glide and take
+    ///   over notes, while all their parameters move.
+    /// - `synthesizer-unison`: The same with one note on all voices.
     /// - `load`: The full load of the module [`load`] on one core.
     /// - `load-cpu0`, `load-cpu1`: The share of each core when both render it.
     /// - `load-busy`, `load-busy-cpu0`, `load-busy-cpu1`: The same for one track of
@@ -335,6 +342,16 @@ impl Kernel {
         }
     }
 
+    const fn from_instrument(
+        name: &'static str,
+        compute: fn(&mut Memory, &mut dyn FnMut(Event)),
+    ) -> Self {
+        Self {
+            name,
+            computation: Computation::Instrument(compute),
+        }
+    }
+
     const fn from_blocks(name: &'static str, set_up: blocks::SetUp) -> Self {
         Self {
             name,
@@ -378,19 +395,24 @@ impl Kernel {
 
     /// Runs the kernel like [`run`](Self::run) and says what each word means.
     ///
-    /// Only the kernels of [`load`] report blocks and stages, followed by one
+    /// Only `synthesizer*` and the kernels of [`load`] report blocks and stages, followed by one
     /// result for each block. A count of the instructions between two words then
     /// gives the cost of a stage.
     pub fn trace(self, memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
-        if let Computation::Sequencer(compute) = self.computation {
-            compute(&mut memory.sequencer, &mut |word| emit(Event::Result(word)));
-        } else {
-            self.trace_engine(&mut memory.engine(), emit);
+        match self.computation {
+            Computation::Sequencer(compute) => {
+                compute(&mut memory.sequencer, &mut |word| emit(Event::Result(word)));
+            }
+            Computation::Instrument(compute) => compute(memory, emit),
+            Computation::Words(_)
+            | Computation::Track(_)
+            | Computation::Blocks(_)
+            | Computation::Load(_) => self.trace_engine(&mut memory.engine(), emit),
         }
     }
 
     /// Runs the kernel like [`trace`](Self::trace) in the smaller memory, in which the
-    /// kernel `sequencer` does nothing.
+    /// kernels `sequencer` and `synthesizer*` do nothing.
     pub fn trace_engine(self, memory: &mut EngineMemory<'_>, emit: &mut dyn FnMut(Event)) {
         let emit_word = &mut |word| emit(Event::Result(word));
         match self.computation {
@@ -400,7 +422,7 @@ impl Kernel {
                 memory.state.track = EMPTY;
                 compute(&mut memory.state.track, emit_word);
             }
-            Computation::Sequencer(_) => {}
+            Computation::Sequencer(_) | Computation::Instrument(_) => {}
             Computation::Blocks(kernel) => {
                 kernel.emit(memory.empty_line(), emit_word);
             }
@@ -418,7 +440,10 @@ impl Kernel {
     /// takes whole blocks only and ignores a slice of another length.
     pub fn drive(self, memory: &mut EngineMemory<'_>, drive: &mut dyn FnMut(&mut Process<'_>)) {
         match self.computation {
-            Computation::Words(_) | Computation::Track(_) | Computation::Sequencer(_) => {}
+            Computation::Words(_)
+            | Computation::Track(_)
+            | Computation::Sequencer(_)
+            | Computation::Instrument(_) => {}
             Computation::Blocks(kernel) => {
                 kernel.run(memory.empty_line(), drive);
             }
@@ -437,7 +462,8 @@ impl Kernel {
             Computation::Words(_)
             | Computation::Track(_)
             | Computation::Sequencer(_)
-            | Computation::Load(_) => None,
+            | Computation::Load(_)
+            | Computation::Instrument(_) => None,
             Computation::Blocks(kernel) => Some(kernel),
         }
     }

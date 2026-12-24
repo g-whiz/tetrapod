@@ -24,7 +24,7 @@ static BREAKS_PARAMETERS: [Descriptor; 8] = [
 pub static SYNTHESIZER: ModuleDescriptor =
     ModuleDescriptor::declare(ModuleKind::new(3), &SYNTHESIZER_PARAMETERS);
 
-static SYNTHESIZER_PARAMETERS: [Descriptor; 21] = [
+static SYNTHESIZER_PARAMETERS: [Descriptor; 24] = [
     choice(0, "Osc 1 shape", SHAPES, 0),
     share(1, "Osc 1 width", WIDTH),
     choice(2, "Osc 2 shape", SHAPES, 0),
@@ -53,8 +53,18 @@ static SYNTHESIZER_PARAMETERS: [Descriptor; 21] = [
     choice(18, "Glide when", &["Always", "Connected"], 0),
     level(19, "Level", Norm::saturating(26_214)).per_voice(),
     pan(20, "Pan").per_voice(),
+    choice(21, "Unison", &["Off", "On"], 0),
+    Descriptor::new(
+        22,
+        "Detune",
+        Unit::Semitones,
+        DETUNE,
+        Norm::saturating(13_107),
+    ),
+    Descriptor::new(23, "Spread", Unit::Percent, SHARE, Norm::HALF),
 ];
 
+const DETUNE: Curve = Curve::Square { max: 1.0 };
 const SHAPES: &[&str] = &["Saw", "Pulse"];
 const VOICE_COUNTS: &[&str] = &["1", "2", "3", "4"];
 const WIDTH: Curve = Curve::Linear {
