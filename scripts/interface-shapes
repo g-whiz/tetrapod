@@ -130,6 +130,26 @@ class Paper:
     def line(self, *points):
         self.stroke(points, self.width)
 
+    def bars(self, *bars):
+        """Draws bars in front of what is there, with a gap of the background round all of them.
+
+        Each has its two ends in units, and in pixels its two widths there and the width of the gap.
+        """
+        for grows, colour in ((True, 0), (False, 255)):
+            for start, end, widths, gap in bars:
+                radii = [(width / 2 + gap * grows) * SAMPLES for width in widths]
+                (x0, y0), (x1, y1) = ends = self.place([start, end])
+                length = math.hypot(x1 - x0, y1 - y0) or 1
+                across = ((y0 - y1) / length, (x1 - x0) / length)
+                corners = [
+                    (x + side * radius * across[0], y + side * radius * across[1])
+                    for side in (1, -1)
+                    for (x, y), radius in list(zip(ends, radii))[::side]
+                ]
+                self.paint.polygon(corners, fill=colour)
+                for (x, y), radius in zip(ends, radii):
+                    self.disc(x, y, radius, colour)
+
     def ring(self, *arguments, **options):
         self.line(*ellipse(*arguments, **options))
 
@@ -152,19 +172,51 @@ class Paper:
 
 
 def draw_kick(paper):
-    paper.ring(12, 11.5, 9.5, 9.5)
-    paper.dot(12, 11.5, 3)
-    paper.line((5.2, 19), (3, 23))
-    paper.line((18.8, 19), (21, 23))
+    """Draws the drum from the front left, with the pedal and its beater before it."""
+    paper.line((12, 1.8), (17.8, 1.8))
+    paper.line((12, 18), (17.8, 18))
+    paper.ring(17.8, 9.9, 5, 8.1, start=-90, end=90)
+    paper.ring(12, 9.9, 6.8, 8.1)
+    paper.bars(
+        ((0.8, 22.8), (9.4, 19.6), (2.4, 2.4), 0.9),
+        ((9.2, 19.4), (11.8, 9.4), (1.5, 1.5), 0.8),
+        ((11.8, 9), (11.8, 9), (4, 4), 0.8),
+    )
+
+
+def draw_large_kick(paper):
+    paper.line((11.5, 1.6), (18.4, 1.6))
+    paper.line((11.5, 18.8), (18.4, 18.8))
+    paper.ring(18.4, 10.2, 4.8, 8.6, start=-90, end=90)
+    paper.ring(11.5, 10.2, 6.4, 8.6)
+    paper.line((20.6, 17.4), (22.8, 22.4))
+    paper.bars(
+        ((1.6, 22.2), (8.4, 17.6), (3.4, 3.4), 1.4),
+        ((8.4, 17.6), (11.2, 9.6), (1.9, 1.9), 1.2),
+        ((11.2, 9.4), (11.2, 9.4), (5.6, 5.6), 1.2),
+    )
+    paper.stroke([(1.6, 22.9), (8.6, 22.9)], 1.7)
+    paper.stroke([(8.6, 17.6), (8.6, 22.6)], 1.6)
+
+
+def draw_shell(paper, top, radius, height, bottom):
+    paper.ring(12, top, radius, height)
+    paper.line((12 - radius, top), (12 - radius, bottom))
+    paper.line((12 + radius, top), (12 + radius, bottom))
+    paper.ring(12, bottom, radius, height, start=0, end=180)
 
 
 def draw_snare(paper):
-    paper.ring(12, 11, 9.5, 3)
-    paper.line((2.5, 11), (2.5, 19))
-    paper.line((21.5, 11), (21.5, 19))
-    paper.ring(12, 19, 9.5, 3, start=0, end=180)
-    paper.line((3, 1.5), (10, 8))
-    paper.line((21, 1.5), (14, 8))
+    draw_shell(paper, 12, 10.4, 5.6, 17.4)
+    paper.bars(((22.4, 1.2), (9.6, 13), (2.8, 1.3), 0.9))
+
+
+def draw_large_snare(paper):
+    draw_shell(paper, 12.6, 10, 5.4, 18.4)
+    # Between the sticks, a single pixel of the rim would be left.
+    paper.fill([(10, 5.4), (14, 5.4), (14, 8.4), (10, 8.4)], 0)
+    paper.bars(((2, 1.4), (16.8, 13.4), (4, 1.9), 1.3))
+    paper.bars(((22, 1.4), (7.2, 13.4), (4, 1.9), 1.3))
 
 
 def draw_clap(paper):
@@ -177,16 +229,30 @@ def draw_clap(paper):
     paper.line((20.6, 3.6), (22.2, 1.4))
 
 
-def draw_closed(paper):
-    paper.plate(12, 11.4, 11, 4.2, 0.5)
-    paper.plate(12, 13.8, 11, 0.5, 4.2)
-    paper.line((12, 4), (12, 8))
+def draw_closed(paper, gap=1):
+    paper.line((12, 1.4), (12, 22.6))
+    paper.plate(12, 10.8, 11, 4.6, 0.4)
+    paper.plate(12, 13, 11, 0.4, 4.6)
+    # The gap covers whole rows of pixels, so that it stays sharp.
+    [(_, middle)] = paper.place([(12, 11.9)])
+    first = round(middle / SAMPLES - gap / 2) * SAMPLES
+    paper.paint.rectangle((0, first, paper.side * SAMPLES, first + gap * SAMPLES - 1), fill=0)
+
+
+def draw_large_closed(paper):
+    draw_closed(paper, gap=2)
+    paper.dot(12, 3.8, 1.9)
 
 
 def draw_open(paper):
-    paper.plate(12.4, 7.6, 10.6, 3.8, 0.5, tilt=-20)
-    paper.plate(12, 17.4, 11, 0.5, 4.2)
-    paper.line((12.2, 9), (12, 16))
+    paper.line((12, 1.4), (12, 22.6))
+    paper.plate(12, 8.4, 11, 4.6, 0.4, tilt=-14)
+    paper.plate(12, 16.2, 11, 0.4, 4.6)
+
+
+def draw_large_open(paper):
+    draw_open(paper)
+    paper.dot(12, 2.6, 1.6)
 
 
 def draw_cymbal(paper):
@@ -197,28 +263,36 @@ def draw_cymbal(paper):
     paper.line((11.4, 2.8), (11.2, 1.4))
 
 
-def draw_tom(paper):
-    paper.ring(12, 5, 8.5, 3)
-    paper.line((3.5, 5), (3.5, 17))
-    paper.line((20.5, 5), (20.5, 17))
-    paper.ring(12, 17, 8.5, 3, start=0, end=180)
-    paper.line((3.5, 15), (2, 22.5))
-    paper.line((20.5, 15), (22, 22.5))
+def draw_tom(paper, leg=1.15, distance=3):
+    draw_shell(paper, 3.9, 7, 2.7, 16.8)
+    for side in (-1, 1):
+        shell, outside = 12 + side * 7, 12 + side * (7 + distance)
+        paper.stroke([(shell, 12.5), (outside, 12.5)], leg)
+        paper.stroke([(outside, 10.6), (outside, 23)], leg)
+
+
+def draw_large_tom(paper):
+    draw_tom(paper, leg=1.7, distance=2.6)
+    paper.stroke([(12, 20.4), (12, 23)], 1.7)
+    for x, y in ((8.4, 7.9), (12, 8.4), (15.6, 7.9)):
+        paper.stroke([(x, y), (x, y + 2.6)], 1.5)
+
+
+def draw_cowbell(paper):
+    paper.fill([(6.4, 5), (13.6, 5), (18, 17.5), (2, 17.5)])
+    paper.fill(ellipse(10, 17.5, 8, 4))
+    paper.fill(ellipse(10, 17.7, 5.8, 2.2), 0)
+    paper.line((8, 5), (8, 1.8), (12, 1.8), (12, 5))
 
 
 def draw_bell(paper):
-    angle = math.radians(28)
+    draw_cowbell(paper)
+    paper.bars(((23, 2.6), (18.4, 8.4), (2.6, 1.3), 0.6))
 
-    def tilted(points):
-        cosine, sine = math.cos(angle), math.sin(angle)
-        return [(9.5 + x * cosine - y * sine, 12 + x * sine + y * cosine) for x, y in points]
 
-    paper.fill(tilted([(-4.2, -9), (4.2, -9), (7.6, 7.5), (-7.6, 7.5)]))
-    paper.line(*tilted([(-3.6, -8.6), (3.6, -8.6)]))
-    paper.fill(tilted(ellipse(0, 7.5, 7.8, 3.4)))
-    paper.fill(tilted(ellipse(0, 7.9, 5.7, 1.9)), 0)
-    paper.line((23, 8.5), (18.6, 13.2))
-    paper.dot(18.2, 13.6, 2.1)
+def draw_large_bell(paper):
+    draw_cowbell(paper)
+    paper.bars(((23.2, 2), (12.6, 11.4), (4, 1.9), 1.5))
 
 
 def draw_sampler(paper):
@@ -321,23 +395,24 @@ def draw_macros(paper):
     paper.dot(12, 12, 1.7)
 
 
-HITS = {
-    "KICK": draw_kick,
-    "SNARE": draw_snare,
-    "CLAP": draw_clap,
-    "CLOSED": draw_closed,
-    "OPEN": draw_open,
-    "CYMBAL": draw_cymbal,
-    "TOM": draw_tom,
-    "BELL": draw_bell,
-}
+# The name, and the drawings in the small and in the large size.
+HITS = [
+    ("KICK", draw_kick, draw_large_kick),
+    ("SNARE", draw_snare, draw_large_snare),
+    ("CLAP", draw_clap, draw_clap),
+    ("CLOSED", draw_closed, draw_large_closed),
+    ("OPEN", draw_open, draw_large_open),
+    ("CYMBAL", draw_cymbal, draw_cymbal),
+    ("TOM", draw_tom, draw_large_tom),
+    ("BELL", draw_bell, draw_large_bell),
+]
 
 # The name, the drawing, the size in pixels, and the width of the lines.
 ICONS = [
     *(
         icon
-        for name, draw in HITS.items()
-        for icon in ((name, draw, 19, 1.6), (f"LARGE_{name}", draw, 36, 2.4))
+        for name, small, large in HITS
+        for icon in ((name, small, 19, 1.6), (f"LARGE_{name}", large, 36, 2.4))
     ),
     ("DRUM_TRACK", draw_snare, 18, 1.7),
     ("SAMPLER_TRACK", draw_sampler, 18, 1.7),
