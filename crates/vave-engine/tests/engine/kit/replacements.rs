@@ -188,6 +188,35 @@ fn a_lower_limit_ends_the_quietest_hits_until_it_rises_again() {
 }
 
 #[test]
+fn the_hit_that_started_first_can_be_ended_on_its_own() {
+    let mut memory = memory();
+    let mut stage = Stage::new(&mut memory);
+    long(&mut stage);
+    let hits = [(0, 2, 128), (32, 0, 60), (64, 1, 100)].map(|(frame, number, level)| Hit {
+        level,
+        ..hit(frame, number)
+    });
+    stage.play(&hits);
+    stage.run(640);
+    assert!(stage.kit.end_oldest_hit(&mut stage.modulation));
+    let mut before = stage.audio[0].clone();
+    stage.run(6400);
+    let [rest, _] = render(long, &hits[1..], 6400);
+    for (actual, expected) in stage.audio[0].iter().zip(&rest).skip(640 + 1280) {
+        assert!((actual - expected).abs() < 0.000_001);
+    }
+    let step = |samples: &[f32]| (samples[640] - samples[639]).abs();
+    before.push(rest[640]);
+    assert!(step(&stage.audio[0]) < 0.1 * step(&before));
+
+    assert!(stage.kit.end_oldest_hit(&mut stage.modulation));
+    assert!(stage.kit.end_oldest_hit(&mut stage.modulation));
+    assert!(!stage.kit.end_oldest_hit(&mut stage.modulation));
+    stage.run(6400 + 1280 + TICK);
+    assert_eq!(largest(&stage.audio[0][6400 + 1280..]), 0.0);
+}
+
+#[test]
 fn a_limit_of_no_hits_silences_the_kit() {
     let mut memory = memory();
     let mut stage = Stage::new(&mut memory);

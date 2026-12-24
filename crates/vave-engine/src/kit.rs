@@ -205,7 +205,8 @@ impl Kit {
         for voice in voices.oldest_first() {
             self.start(voice, context, &parameters);
         }
-        let squares = self.render_squares(context);
+        let mut squares = None;
+        self.render_squares(context, &mut squares);
         for (voice, slot) in VoiceIndex::all().zip(&mut self.slots) {
             let State::Sounding(hit) = &mut slot.state else {
                 continue;
@@ -269,22 +270,23 @@ impl Kit {
     }
 
     /// Computes the square waves of the tick, from the frame at which the first metal hit
-    /// needs them. Without such a hit or the loops, there are none.
-    fn render_squares(&mut self, context: &TickContext<'_>) -> Option<Squares> {
+    /// needs them. Without such a hit or the loops, `squares` stays empty.
+    fn render_squares(&mut self, context: &TickContext<'_>, squares: &mut Option<Squares>) {
         let sounding = VoiceIndex::all().zip(&self.slots);
         let metal = sounding.filter(|(_, slot)| slot.hit().is_some_and(Hit::is_metal));
         let starts = metal.map(|(voice, _)| self.voices.frames(voice).start());
-        let start = starts.map(|start| start.map_or(0, usize::from)).min()?;
-        let (loops, oscillators) = (context.loops()?, self.oscillators.as_mut()?);
-        let mut squares = Squares {
-            pair: [0.0; TICK],
-            all: [0.0; TICK],
-        };
-        let start = start.min(TICK);
-        let (_, pair) = squares.pair.split_at_mut(start);
-        let (_, all) = squares.all.split_at_mut(start);
-        oscillators.render(loops, pair, all);
-        Some(squares)
+        if let Some(start) = starts.map(|start| start.map_or(0, usize::from)).min()
+            && let (Some(loops), Some(oscillators)) = (context.loops(), &mut self.oscillators)
+        {
+            let start = start.min(TICK);
+            let squares = squares.insert(Squares {
+                pair: [0.0; TICK],
+                all: [0.0; TICK],
+            });
+            let (_, pair) = squares.pair.split_at_mut(start);
+            let (_, all) = squares.all.split_at_mut(start);
+            oscillators.render(loops, pair, all);
+        }
     }
 
     /// Frees the voices whose hits have died away or were choked.
@@ -312,12 +314,29 @@ impl Kit {
             let Some(voice) = self.voices.surplus_hit(self.limit, loudness) else {
                 return;
             };
-            if let Some(slot) = self.slots.get_mut(usize::from(voice.number())) {
-                slot.stop(self.older, &mut self.ring_down);
-            }
-            self.voices.end_voice(voice);
-            modulation.end_voice(voice);
+            self.end_hit(voice, modulation);
         }
+    }
+
+    /// Ends the hit that started first, and returns whether one sounded.
+    ///
+    /// The hit goes on in the ring-down like a replaced one, and its voice is free. New
+    /// hits may take it at once, so the function lowers no limit. The caller uses it
+    /// before the notes of a tick. The function is safe to call in the audio path.
+    pub fn end_oldest_hit(&mut self, modulation: &mut TrackModulation) -> bool {
+        let Some(voice) = self.voices.oldest_first().next() else {
+            return false;
+        };
+        self.end_hit(voice, modulation);
+        true
+    }
+
+    fn end_hit(&mut self, voice: VoiceIndex, modulation: &mut TrackModulation) {
+        if let Some(slot) = self.slots.get_mut(usize::from(voice.number())) {
+            slot.stop(self.older, &mut self.ring_down);
+        }
+        self.voices.end_voice(voice);
+        modulation.end_voice(voice);
     }
 }
 
