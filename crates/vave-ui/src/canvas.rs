@@ -341,19 +341,16 @@ impl<'pixels> Canvas<'pixels> {
     }
 
     /// Draws a part of a border, which starts at the top middle and goes clockwise.
-    /// Its length is `part` of `whole`.
+    /// Its length is `drawn` pixels.
     pub fn frame_part(
         &mut self,
         area: Area,
         (radius, border): (i16, i16),
         colour: Colour,
-        (part, whole): (u32, u32),
+        drawn: i16,
     ) {
         let Area { width, height, .. } = area;
         let around = 2 * (width + height);
-        let drawn = u64::from(part) * u64::from(around.unsigned_abs());
-        let drawn = drawn.checked_div(whole.into()).unwrap_or_default();
-        let drawn = i16::try_from(drawn).map_or(around, |drawn| drawn.min(around));
         let half = width / 2;
         let is_drawn = |x: i16, y: i16| {
             let (from_right, from_bottom) = (width - 1 - x, height - 1 - y);
@@ -370,10 +367,8 @@ impl<'pixels> Canvas<'pixels> {
             way < drawn
         };
         if let Target::Keys(keys) = &mut self.target {
-            if drawn > 0 {
-                add_frame(keys, self.top, area, (radius, border), colour);
-                add_drawn(keys, self.top, area, radius.max(border), is_drawn);
-            }
+            add_frame(keys, self.top, area, (radius, border), colour);
+            add_drawn(keys, self.top, area, radius.max(border), is_drawn);
             return;
         }
         self.border(area, radius, border, colour, is_drawn);

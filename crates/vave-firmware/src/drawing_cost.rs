@@ -118,6 +118,7 @@ impl Device {
                 let mut tiles = 0;
                 write_line("start");
                 is_complete = self.picture.draw_next(
+                    self.interface.shown(self.session, now),
                     |canvas| self.interface.draw(canvas, self.session, now),
                     |region| tiles += region.width() / 30,
                 );

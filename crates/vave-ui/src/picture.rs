@@ -1,6 +1,7 @@
 use crate::{
     canvas::{Canvas, Pixels, ROWS, WIDTH},
     keys::{Keys, TILE_WIDTH, TILES},
+    shown::{Shown, Strips},
 };
 
 /// The width and the height of the display in pixels.
@@ -48,15 +49,19 @@ impl<'pixels> Region<'pixels> {
 
 /// Finds the parts of the display that changed, and draws only these.
 ///
-/// It keeps a key for each tile of 30 x 8 pixels instead of the picture. The key is a
-/// checksum of the shapes that touch the tile. Two different tiles have the same key
-/// with a chance of about 1 in 4 billion, and then the old one stays until it changes
-/// again.
+/// A [`Shown`] tells the strips that can look different. For these, a key for each tile
+/// of 30 x 8 pixels tells whether it does. The key is a checksum of the shapes that touch
+/// the tile. Two different tiles have the same key with a chance of about 1 in 4 billion,
+/// and then the old one stays until it changes again.
 #[derive(Clone, Debug)]
 pub struct Picture {
     pixels: Pixels,
     bytes: [u8; PART * TILE_WIDTH * ROWS * 2],
     keys: [[Option<u32>; TILES]; STRIPS],
+    /// What the last step drew from.
+    shown: Option<Shown>,
+    /// The strips in which a change is still to be looked for.
+    waiting: Strips,
     /// The strip and the tile at which the next step goes on.
     next: (usize, usize),
 }
@@ -75,6 +80,8 @@ impl Picture {
             pixels: [[0; WIDTH]; ROWS],
             bytes: [0; PART * TILE_WIDTH * ROWS * 2],
             keys: [[None; TILES]; STRIPS],
+            shown: None,
+            waiting: Strips::ALL,
             next: (0, 0),
         }
     }
@@ -83,39 +90,55 @@ impl Picture {
     /// to the display failed.
     pub fn forget(&mut self) {
         self.keys = [[None; TILES]; STRIPS];
+        self.waiting = Strips::ALL;
     }
 
-    /// Goes one step on. Returns `true` after the last step of the display, and the next
-    /// one starts at the top.
+    /// Goes one step on, from the top of the display to the bottom. Returns `true` when
+    /// nothing more changed below, and the next step starts at the top.
     ///
     /// A step looks for a change in one strip of 8 rows. If it finds one, it draws a
-    /// region of at most half the width of the display and passes it to `show`.
+    /// region of at most half the width of the display and passes it to `show`. When
+    /// nothing changed since the last round, it only compares `shown`.
     ///
-    /// `draw` puts everything on the canvas that the display shows, starting with
-    /// [`Canvas::clear`]. A step calls it once to find the change and once to draw it,
-    /// so it does the same both times.
+    /// `shown` stands for what `draw` puts on the canvas, which is everything that the
+    /// display shows, starting with [`Canvas::clear`]. A step calls `draw` once to find
+    /// the change and once to draw it, so `draw` does the same both times.
     pub fn draw_next(
         &mut self,
+        shown: Shown,
         draw: impl Fn(&mut Canvas<'_>),
         show: impl FnOnce(Region<'_>),
     ) -> bool {
+        let changed = self.shown.replace(shown);
+        let changed = changed.map_or(Strips::ALL, |old| shown.changed_since(&old));
+        self.waiting.add(changed);
+        if self.next.1 == 0 {
+            let Some(strip) = self.waiting.next(self.next.0) else {
+                self.next = (0, 0);
+                return true;
+            };
+            self.next = (strip, 0);
+            // A change from now on makes the strip wait again.
+            self.waiting.remove(strip);
+        }
+
         let (strip, first) = self.next;
         let coordinate = |pixels: usize| u16::try_from(pixels).unwrap_or(SIZE);
         let top = coordinate(strip * ROWS);
         let mut new: Keys = [0; TILES];
         draw(&mut Canvas::keys(&mut new, top.cast_signed()));
-
         let new = new.map(Some);
         let Some(old) = self.keys.get_mut(strip) else {
             return self.leave_strip();
         };
         let has_changed = |old: &[Option<u32>; TILES], tile: usize| old.get(tile) != new.get(tile);
-        let start = (first..TILES).find(|tile| has_changed(old, *tile));
-        let Some(start) = start else {
+        let Some(start) = (first..TILES).find(|tile| has_changed(old, *tile)) else {
             return self.leave_strip();
         };
-        let end = (start..TILES.min(start + PART)).find(|tile| !has_changed(old, *tile));
-        let end = end.unwrap_or(TILES.min(start + PART));
+        let end = TILES.min(start + PART);
+        let end = (start..end)
+            .find(|tile| !has_changed(old, *tile))
+            .unwrap_or(end);
         let columns = coordinate(start * TILE_WIDTH)..coordinate(end * TILE_WIDTH);
         draw(&mut Canvas::part(
             &mut self.pixels,
@@ -132,7 +155,6 @@ impl Picture {
                 &mut self.bytes,
             ),
         });
-
         for (old, new) in old.iter_mut().zip(new).take(end).skip(start) {
             *old = new;
         }
@@ -144,7 +166,10 @@ impl Picture {
     }
 
     const fn leave_strip(&mut self) -> bool {
-        self.next = ((self.next.0 + 1) % STRIPS, 0);
+        self.next = match self.waiting.next(self.next.0 + 1) {
+            Some(strip) => (strip, 0),
+            None => (0, 0),
+        };
         self.next.0 == 0
     }
 }

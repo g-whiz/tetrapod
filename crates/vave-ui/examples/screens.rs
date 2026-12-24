@@ -55,6 +55,7 @@ impl Device {
         let mut is_complete = false;
         while !is_complete {
             is_complete = self.picture.draw_next(
+                self.interface.shown(&self.session, now),
                 |canvas| self.interface.draw(canvas, &self.session, now),
                 |region| {
                     let (x, y) = (usize::from(region.x()), usize::from(region.y()));

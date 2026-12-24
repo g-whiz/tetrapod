@@ -1,0 +1,186 @@
+use vave_seq::{ClipId, ClipIndex, TRACKS, TrackIndex};
+
+use crate::{
+    Interface, Screen, Session, Time,
+    canvas::{Canvas, ROWS, WIDTH},
+    draw,
+    notes::PAGE_STEPS,
+};
+
+const STRIPS: usize = WIDTH / ROWS;
+
+/// A set of the 30 strips of the display, one bit for each.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Strips(u32);
+
+impl Strips {
+    pub(crate) const ALL: Self = Self((1 << STRIPS) - 1);
+
+    /// Returns the strips that hold a row from `first` up to `end`.
+    pub(crate) fn of_rows(first: i16, end: i16) -> Self {
+        (0..STRIPS)
+            .zip((0_i16..).step_by(ROWS))
+            .filter(|(_, top)| *top < end && top + Canvas::HEIGHT > first)
+            .fold(Self::default(), |all, (strip, _)| Self(all.0 | 1 << strip))
+    }
+
+    pub(crate) const fn add(&mut self, others: Self) {
+        self.0 |= others.0;
+    }
+
+    pub(crate) const fn remove(&mut self, strip: usize) {
+        self.0 &= !(1 << strip);
+    }
+
+    /// Returns the first strip from `first` on.
+    pub(crate) const fn next(self, first: usize) -> Option<usize> {
+        let rest = (self.0 as u64 >> first) << first;
+        if rest == 0 {
+            None
+        } else {
+            Some(rest.trailing_zeros() as usize)
+        }
+    }
+}
+
+/// What a clip on the overview shows apart from its notes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ShownTrack {
+    /// The clip that plays, and how much of the line around it is drawn.
+    playing: Option<(ClipIndex, i16)>,
+    /// The clip that waits, and whether it is bright now.
+    waiting: Option<(ClipIndex, bool)>,
+}
+
+/// The parts of a screen that move while nobody touches a control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Moving {
+    Nothing,
+    Tracks([ShownTrack; TRACKS]),
+    /// The rows that each meter of the mixer lights.
+    Meters([i16; TRACKS]),
+    /// The step that plays in the clip of a step editor, and the page in view.
+    Played(Option<u8>, u8),
+}
+
+/// Stands for everything that the display shows.
+///
+/// Two equal values mean that the display stays the same. Two different ones tell which
+/// strips can differ, so that a [`Picture`](crate::Picture) looks only at these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    /// The numbers of changes of the interface, and of the song and the mixer.
+    changes: [u32; 2],
+    moving: Moving,
+}
+
+impl Shown {
+    /// Stands for a content that does not come from an [`Interface`]. Each content has
+    /// another number.
+    #[must_use]
+    pub const fn other(number: u32) -> Self {
+        Self {
+            changes: [number, u32::MAX],
+            moving: Moving::Nothing,
+        }
+    }
+
+    pub(crate) fn new(
+        interface: &Interface,
+        session: &Session,
+        now: Time,
+        changes: [u32; 2],
+    ) -> Self {
+        let moving = match interface.screen() {
+            Screen::Overview => {
+                Moving::Tracks(each_track(|track| shown_track(session, track, now)))
+            }
+            Screen::Mixer => Moving::Meters(each_track(|track| draw::lit_rows(session, track))),
+            Screen::Steps => Moving::Played(
+                draw::played_step(session, interface.clip()),
+                interface.page(),
+            ),
+            Screen::Effects
+            | Screen::Macros
+            | Screen::FirstFree
+            | Screen::SecondFree
+            | Screen::Track => Moving::Nothing,
+        };
+        Self { changes, moving }
+    }
+
+    /// Returns the strips that can look different from those of `old`.
+    pub(crate) fn changed_since(&self, old: &Self) -> Strips {
+        if self == old {
+            return Strips::default();
+        }
+        if self.changes != old.changes {
+            return Strips::ALL;
+        }
+        let mut strips = Strips::default();
+        match (self.moving, old.moving) {
+            (Moving::Tracks(new), Moving::Tracks(old)) => {
+                for ((track, new), old) in TrackIndex::all().zip(new).zip(old) {
+                    strips.add(changed_track(track, new, old));
+                }
+            }
+            (Moving::Meters(new), Moving::Meters(old)) => {
+                for (new, old) in new.into_iter().zip(old).filter(|(new, old)| new != old) {
+                    let (first, end) = draw::meter_rows(new.min(old), new.max(old));
+                    strips.add(Strips::of_rows(first, end));
+                }
+            }
+            (Moving::Played(new, page), Moving::Played(old, _)) => {
+                let is_in_view = |step: u8| step / PAGE_STEPS == page;
+                if [new, old].into_iter().flatten().any(is_in_view) {
+                    return Strips::ALL;
+                }
+                strips.add(Strips::of_rows(0, draw::PAGES_END));
+            }
+            _ => return Strips::ALL,
+        }
+        strips
+    }
+}
+
+fn each_track<T: Copy + Default>(value: impl Fn(TrackIndex) -> T) -> [T; TRACKS] {
+    let mut values = [T::default(); TRACKS];
+    for (place, track) in values.iter_mut().zip(TrackIndex::all()) {
+        *place = value(track);
+    }
+    values
+}
+
+fn shown_track(session: &Session, track: TrackIndex, now: Time) -> ShownTrack {
+    let status = session.status().track(track);
+    let playing = status.clip().zip(status.position());
+    ShownTrack {
+        playing: playing.map(|(clip, position)| (clip, draw::line_length(position))),
+        waiting: session.waiting(track).map(|clip| (clip, now.is_blink_on())),
+    }
+}
+
+fn changed_track(track: TrackIndex, new: ShownTrack, old: ShownTrack) -> Strips {
+    let mut strips = Strips::default();
+    let mut add = |clip: ClipIndex, lengths: Option<(i16, i16)>| {
+        let area = draw::clip_area(ClipId::new(track, clip));
+        let (first, end) = lengths.map_or((0, area.height), |(old, new)| draw::line_rows(old, new));
+        strips.add(Strips::of_rows(area.y + first, area.y + end));
+    };
+    match (new.playing, old.playing) {
+        (Some((new_clip, new)), Some((old_clip, old))) if new_clip == old_clip => {
+            if new != old {
+                add(new_clip, Some((old, new)));
+            }
+        }
+        (new, old) => [new, old]
+            .into_iter()
+            .flatten()
+            .for_each(|(clip, _)| add(clip, None)),
+    }
+    if new.waiting != old.waiting {
+        let clips = [new.waiting, old.waiting].into_iter().flatten();
+        clips.for_each(|(clip, _)| add(clip, None));
+    }
+    strips
+}

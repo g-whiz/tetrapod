@@ -34,6 +34,7 @@ mod notes;
 mod picture;
 mod session;
 mod shapes;
+mod shown;
 mod theme;
 
 pub use control::{Button, Control, Event, Key, Knob, Lights, Time};
@@ -42,3 +43,4 @@ pub use interface::{Interface, Screen};
 pub use mixer::{Mixer, MixerRow, Send, Strip};
 pub use picture::{Picture, Region, SIZE};
 pub use session::{Session, TrackKind};
+pub use shown::Shown;

@@ -6,7 +6,7 @@ use vave_seq::{
 };
 
 use crate::{
-    Button, Control, Event, Key, Knob, Lights, MixerRow, Send, Session, Time, TrackKind,
+    Button, Control, Event, Key, Knob, Lights, MixerRow, Send, Session, Shown, Time, TrackKind,
     canvas::Canvas,
     control::Place,
     draw,
@@ -171,6 +171,8 @@ pub struct Interface {
     home: Home,
     /// The last edit that the song refused, for a caller that reports it.
     refusal: Option<EditError>,
+    /// The number of events, each of which can change what the display shows.
+    events: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,6 +215,7 @@ impl Interface {
             tapped: None,
             home: Home::Up,
             refusal: None,
+            events: 0,
         }
     }
 
@@ -238,6 +241,7 @@ impl Interface {
     /// Applies an event, which happened at `now`.
     pub fn handle(&mut self, event: Event, session: &mut Session, now: Time) {
         self.advance(session, now);
+        self.events = self.events.wrapping_add(1);
         match event {
             Event::Press(Control::Key(key)) => self.press_key(key, session, now),
             Event::Release(Control::Key(key)) => self.release_key(key, session, now),
@@ -255,6 +259,16 @@ impl Interface {
     /// Draws the part of the present screen that lies on the canvas.
     pub fn draw(&self, canvas: &mut Canvas<'_>, session: &Session, now: Time) {
         draw::screen(canvas, self, session, now);
+    }
+
+    /// Returns what stands for the picture that [`draw`](Self::draw) would draw now.
+    #[must_use]
+    pub fn shown(&self, session: &Session, now: Time) -> Shown {
+        Shown::new(self, session, now, [self.events, session.changes()])
+    }
+
+    pub(crate) fn is_down(&self, key: Key) -> bool {
+        self.hold(key).is_some()
     }
 
     pub(crate) const fn track(&self) -> TrackIndex {

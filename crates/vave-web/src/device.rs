@@ -198,7 +198,8 @@ impl Device {
             self.picture_start = now;
         }
         let draw = |canvas: &mut Canvas<'_>| self.interface.draw(canvas, &self.session, now);
-        let is_complete = self.picture.draw_next(draw, |region| {
+        let shown = self.interface.shown(&self.session, now);
+        let is_complete = self.picture.draw_next(shown, draw, |region| {
             show(region, &mut self.pixels);
             self.has_changed = true;
         });

@@ -1,5 +1,5 @@
 use vave_ui::canvas::{Area, Canvas, Colour, Pixels, ROWS, SMALL, WIDTH};
-use vave_ui::{Button, Knob, Picture};
+use vave_ui::{Button, Knob, Picture, Shown};
 
 use crate::stage::{Stage, black, button, track, white};
 
@@ -244,7 +244,7 @@ fn a_change_of_any_channel_or_of_the_order_of_pixels_is_sent() {
         |x| Colour::new(0, 0, if x % 2 == 0 { 16 } else { 8 }),
     ];
     let mut picture = Picture::new();
-    for look in looks {
+    for (number, look) in (0..).zip(looks) {
         let mut sent = 0;
         let mut is_complete = false;
         while !is_complete {
@@ -253,7 +253,9 @@ fn a_change_of_any_channel_or_of_the_order_of_pixels_is_sent() {
                     canvas.fill(Area::new(x, 0, 1, 240), look(x));
                 }
             };
-            is_complete = picture.draw_next(draw, |region| sent += region.bytes().len());
+            is_complete = picture.draw_next(Shown::other(number), draw, |region| {
+                sent += region.bytes().len();
+            });
         }
         assert_eq!(sent, 240 * 240 * 2);
     }
@@ -273,10 +275,7 @@ impl RandomShape {
             0 => canvas.fill(area, colour),
             1 => canvas.rounded(area, radius, colour),
             2 => canvas.frame(area, radius, 2, colour),
-            3 => {
-                let part = part.unsigned_abs().into();
-                canvas.frame_part(area, (radius, 2), colour, (part, 200));
-            }
+            3 => canvas.frame_part(area, (radius, 2), colour, 2 * part),
             4 => canvas.fine(
                 Area::new(x * 16 + part, y * 16 + radius, width * 5, height * 5),
                 colour,
@@ -325,7 +324,7 @@ fn every_change_of_any_shape_reaches_the_display() {
         };
         let mut is_complete = false;
         while !is_complete {
-            is_complete = picture.draw_next(draw, |region| {
+            is_complete = picture.draw_next(Shown::other(round), draw, |region| {
                 let width = usize::from(region.width());
                 let start = usize::from(region.y()) * 240 + usize::from(region.x());
                 for (row, pixels) in region.bytes().as_chunks().0.chunks(width).enumerate() {
@@ -359,4 +358,42 @@ fn a_playing_clip_redraws_only_what_moves() {
         assert_eq!(stage.draw(), 0);
     }
     assert!((1..=4 * 3 * TILE).contains(&most), "overview: {most}");
+}
+
+/// Compares the strips that are named from what a screen shows with a search through all
+/// of them, on every screen and with clips that play, wait, and change.
+#[test]
+fn no_strip_with_a_change_is_left_out() {
+    let steps: [fn(&mut Stage); 12] = [
+        |stage| stage.tap(black(6)),
+        |stage| stage.tap(white(1)),
+        |stage| stage.tap(white(6)),
+        |stage| stage.tap(black(1)),
+        |stage| stage.tap(button(Button::Home)),
+        |stage| stage.open(0, 0),
+        |stage| stage.tap(button(Button::OctaveUp)),
+        |stage| stage.open(1, 1),
+        |stage| stage.open(2, 0),
+        |stage| stage.press(white(3)),
+        |stage| stage.tap(button(Button::Seq)),
+        |stage| stage.tap(button(Button::Play)),
+    ];
+    let mut stage = Stage::with_demo();
+    let mut searched = Picture::new();
+    let mut number = 0;
+    for (place, step) in steps.into_iter().enumerate() {
+        step(&mut stage);
+        for round in 0..70 {
+            number += 1;
+            for on in 0..4 {
+                let peak = f32::from(u8::try_from((number * 7 + on * 31) % 100).unwrap()) / 100.0;
+                stage
+                    .session
+                    .set_peak(track(u8::try_from(on).unwrap()), peak);
+            }
+            let expected = stage.draw_searched(&mut searched, number);
+            assert_eq!(stage.draw(), expected, "step {place}, round {round}");
+            stage.play(41);
+        }
+    }
 }

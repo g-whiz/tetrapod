@@ -43,6 +43,8 @@ pub struct Session {
     block_start: u32,
     /// The loudest sample of each track in its last blocks, from 0 to 128.
     peaks: [u8; TRACKS],
+    /// The number of changes of the song and of the mixer.
+    changes: u32,
 }
 
 impl Default for Session {
@@ -72,6 +74,7 @@ impl Session {
             mixer: Mixer::START,
             block_start: 0,
             peaks: [0; TRACKS],
+            changes: 0,
         }
     }
 
@@ -140,6 +143,7 @@ impl Session {
     ///
     /// Returns the reason for a refusal, which leaves the song as it was.
     pub fn edit(&mut self, edit: &Edit) -> Result<(), EditError> {
+        self.changes = self.changes.wrapping_add(1);
         self.song.apply(edit)
     }
 
@@ -169,7 +173,13 @@ impl Session {
         self.waiting(track).or_else(|| self.sequencer.clip(track))
     }
 
+    /// Returns a number that changes with each change of the song or of the mixer.
+    pub(crate) const fn changes(&self) -> u32 {
+        self.changes
+    }
+
     pub(crate) const fn mixer_mut(&mut self) -> &mut Mixer {
+        self.changes = self.changes.wrapping_add(1);
         &mut self.mixer
     }
 
