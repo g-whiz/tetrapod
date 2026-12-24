@@ -165,20 +165,29 @@ fn ratio(semitones: f32) -> f32 {
     exp2(semitones * (1.0 / 12.0))
 }
 
-/// Returns `hertz` moved by `shift`, within the range of a filter.
-fn shifted(hertz: f32, shift: Shift) -> Cutoff {
-    let hertz = hertz * ratio(shift.semitones());
+/// Returns `hertz` moved by the [`ratio`] of a shift, within the range of a filter.
+fn shifted(hertz: f32, ratio: f32) -> Cutoff {
+    let hertz = hertz * ratio;
     Cutoff::new(hertz.clamp(Cutoff::MIN.hertz(), Cutoff::MAX.hertz())).unwrap_or(Cutoff::MAX)
 }
 
-/// Returns the highest pitch of a sweep above `hertz`, less `hertz`.
-fn sweep_distance(hertz: f32, sweep: Sweep) -> f32 {
-    hertz * (ratio(sweep.semitones()) - 1.0)
+/// Returns the highest pitch of a sweep less its end, as a multiple of its end.
+fn sweep_rise(sweep: Sweep) -> f32 {
+    ratio(sweep.semitones()) - 1.0
 }
 
 /// Returns the phase step of `hertz`, which counts as 20,000 Hz where it is higher.
 fn limited_increment(hertz: f32) -> u32 {
     increment(hertz.min(Frequency::MAX.hertz()))
+}
+
+/// Returns `phase` after `frames` steps of `increment`.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a segment has few frames, and a phase wraps around"
+)]
+const fn advanced(phase: u32, increment: u32, frames: usize) -> u32 {
+    phase.wrapping_add(increment.wrapping_mul(frames as u32))
 }
 
 /// Returns by how much a low-pass filter of the first order approaches its input in one
