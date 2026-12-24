@@ -443,13 +443,20 @@ impl<'pixels> Canvas<'pixels> {
             start.div_euclid(16)..end.div_euclid(16) + i16::from(end.rem_euclid(16) > 0)
         };
         let columns = self.columns_of(pixels(area.x, area.width));
-        for y in pixels(area.y, area.height) {
-            if !self.shows(y, 1) {
-                continue;
-            }
+        for y in self.rows_of_range(pixels(area.y, area.height)) {
             let row = covered(y, area.y, area.height);
-            for x in columns.clone() {
-                self.blend(x, y, colour, row * covered(x, area.x, area.width));
+            let mut cover = |columns: Range<i16>, weight: u16| {
+                self.blend_row((columns, y), colour, row * weight);
+            };
+            if columns.len() < 3 {
+                for x in columns.clone() {
+                    cover(x..x + 1, covered(x, area.x, area.width));
+                }
+            } else {
+                let (first, last) = (columns.start, columns.end - 1);
+                cover(first..first + 1, covered(first, area.x, area.width));
+                cover(first + 1..last, 16);
+                cover(last..last + 1, covered(last, area.x, area.width));
             }
         }
     }
@@ -507,9 +514,37 @@ impl<'pixels> Canvas<'pixels> {
     }
 
     fn rows_of(&self, area: Area) -> Range<i16> {
-        let first = area.y.max(self.top);
-        let end = (area.y + area.height).min(self.top + Self::HEIGHT);
-        first..end.max(first)
+        self.rows_of_range(area.y..area.y + area.height)
+    }
+
+    fn rows_of_range(&self, rows: Range<i16>) -> Range<i16> {
+        let first = rows.start.max(self.top);
+        first..rows.end.min(self.top + Self::HEIGHT).max(first)
+    }
+
+    /// Blends a colour over a part of a row that is drawn, with the same weight
+    /// everywhere. Neighbours are often equal, so the last result is used again.
+    fn blend_row(&mut self, (columns, y): (Range<i16>, i16), colour: Colour, weight: u16) {
+        let place = |coordinate: i16| usize::try_from(coordinate).unwrap_or(0);
+        let Target::Pixels(pixels) = &mut self.target else {
+            return;
+        };
+        let row = pixels
+            .get_mut(place(y - self.top))
+            .map_or(&mut [][..], |row| &mut row[..]);
+        let mut last = None;
+        for pixel in row
+            .get_mut(place(columns.start)..place(columns.end))
+            .unwrap_or_default()
+        {
+            let blended = match last {
+                Some((below, blended)) if below == *pixel => blended,
+                _ if weight >= SOLID => colour.to_pixel(),
+                _ => Colour::from_pixel(*pixel).mixed(colour, weight).to_pixel(),
+            };
+            last = Some((*pixel, blended));
+            *pixel = blended;
+        }
     }
 
     fn blend(&mut self, x: i16, y: i16, colour: Colour, weight: u16) {
