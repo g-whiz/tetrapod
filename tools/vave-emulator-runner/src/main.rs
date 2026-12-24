@@ -59,7 +59,7 @@ The check package boots nothing. It accepts a .fwsc package that holds one
 application for the application area of the flash and nothing else, and writes
 the application to OUTPUT, which the other checks can boot.
 emulator-package packs IMAGE into a .fwsc file that the web version of the
-emulator opens and no installer accepts.
+emulator opens. Never install it on a unit.
 ram-timing-estimate writes the results that PROGRAM would give if the lowest
 estimate were right, in the form that ram-timing-report reads.
 ram-timing-executed runs the check ram-timing, and writes the address of each

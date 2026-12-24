@@ -1,4 +1,5 @@
 use vave_emulator_runner::{Package, emulator_package};
+use vave_kernels::LOG_REGISTER;
 
 const SECTOR: usize = 0x1000;
 const BOOT: usize = 0x4000;
@@ -328,6 +329,20 @@ fn add_record(area: &mut [u8]) {
     let sum = crc(&area[0x20..APPLICATION + 5_000]);
     put(area, 2, &sum);
     seal(&mut area[..0x20]);
+}
+
+#[test]
+fn an_application_for_the_emulator_is_rejected_under_every_name() {
+    let mut application = vec![0x5a; 70_000];
+    put(&mut application, 60_001, &LOG_REGISTER.to_le_bytes());
+    for identity in [b"FM-1_901", b"FM-1_902"] {
+        let found = reason(&Recipe {
+            application: application.clone(),
+            identity,
+            ..Recipe::default()
+        });
+        assert!(found.contains("log register"), "{found}");
+    }
 }
 
 #[test]

@@ -6,7 +6,7 @@ use crate::package::{
     RECORD_BYTES, SECTOR_BYTES, apply_key, crc16, scramble_area,
 };
 
-/// A product that no installer knows.
+/// A product that is no FM-1.
 const IDENTITY: &str = "EMULATOR";
 /// The place of the settings of the chip in the boot area.
 const SETTINGS_OFFSET: usize = 0x100;
@@ -20,10 +20,10 @@ const KEY: u16 = 0xffff;
 /// Packs `application`, the raw contents of the application flash, for the web version of
 /// the emulator.
 ///
-/// No FM-1 can start the result, and an installer has several reasons to refuse it. It
-/// names the product `EMULATOR`, the CRCs of its list and of `flash.bin` are wrong, and
-/// the application is scrambled with a key that is not the one of the chip. The emulator
-/// checks none of these.
+/// The result is not meant for a unit. It names the product `EMULATOR`, the CRCs of its
+/// list and of `flash.bin` are wrong, and the application is scrambled with a key that is
+/// not the one of the chip. The emulator checks none of these. Nobody has tried to install
+/// the result, so they are not shown to stop an installer.
 #[must_use]
 pub fn emulator_package(application: &[u8]) -> Vec<u8> {
     let area_bytes = APPLICATION_OFFSET + application.len();

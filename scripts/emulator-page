@@ -46,6 +46,8 @@ build() {
 
     rm -rf -- "${output:?}/page"
     cp -R -- "${built}" "${output}/page"
+    # These parts of the emulator's site belong to another device and to its authors.
+    rm -rf -- "${output:?}"/page/{smk37,dev,shots}
     "${root}/scripts/emulator-runner" run -- emulator-package \
         "${root}/target/device/vave-prototype.bin" "${output}/page/${package}"
     cat >"${output}/page/firmwares.json" <<JSON

@@ -2,6 +2,8 @@
 
 use core::{error::Error, fmt, ops::Range};
 
+use crate::machine::holds_log_register;
+
 /// The identities that a package may name, which tell the release build from the
 /// test build: the model, and a number that no stock firmware uses.
 const IDENTITIES: [&str; 2] = ["FM-1_901", "FM-1_902"];
@@ -77,8 +79,9 @@ impl Package {
     /// # Errors
     ///
     /// Returns an error if any byte differs from what a package with one
-    /// application and no boot area, resource, or signature holds, or if the
-    /// package would write outside the application area.
+    /// application and no boot area, resource, or signature holds, if the package
+    /// would write outside the application area, or if the application holds the
+    /// address of the log register, as an image for the emulator does.
     pub fn parse(file: &[u8]) -> Result<Self, PackageError> {
         let (identity, image) = split_identity(file)?;
         let flash = flash_of(&image)?;
@@ -95,9 +98,14 @@ impl Package {
             "flash.bin ends inside a sector",
         )?;
         ensure(is_erased(boot), "the boot area of flash.bin is not empty")?;
+        let application = application_of(&unscramble_area(area))?;
+        ensure(
+            !holds_log_register(&application),
+            "the application holds the address of the log register, so it is for the emulator",
+        )?;
         Ok(Self {
             identity,
-            application: application_of(&unscramble_area(area))?,
+            application,
             written: BOOT_BYTES..flash.len(),
         })
     }
