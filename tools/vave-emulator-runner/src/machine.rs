@@ -86,8 +86,8 @@ impl Recording {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecordError {
-    /// The processor met an instruction or an access that it cannot perform, or
-    /// the image reset the chip.
+    /// The processor met an instruction or an access that it cannot perform, the
+    /// image reset the chip, or it used almost all of a stack.
     Fault {
         /// The description that the emulator gives.
         reason: String,
