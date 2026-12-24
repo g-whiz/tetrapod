@@ -624,7 +624,7 @@ fn melody(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
             (4, 223),
             theme::SELECTED,
         );
-        values(canvas, interface, note, 223, [33, 77, 127, 183]);
+        values(canvas, interface, note, 223, [36, 87, 141, 186]);
     }
 }
 
