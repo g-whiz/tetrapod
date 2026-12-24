@@ -5,8 +5,8 @@ use vave_mod::{
 };
 
 use super::stage::{
-    CYMBAL, Hit, KICK_808, NOISE, OPEN_HAT, PITCH, Stage, TICK, choke, constant, decay, hit,
-    largest, memory, number, sound,
+    CLAVES, CYMBAL, Hit, KICK_808, NOISE, OPEN_HAT, PITCH, Stage, TICK, choke, constant, decay,
+    hit, largest, memory, number, sound,
 };
 
 const LAST: u8 = 80;
@@ -33,14 +33,24 @@ fn run_until_silent(stage: &mut Stage<'_>) -> usize {
     stage.frames()
 }
 
-/// The machine itself cuts the open hi-hat off at a higher level than the others.
+/// The machine itself cuts the open hi-hat off at a higher level than the others. Any
+/// connection to the level of the tone, even with an amount of 0, leaves the end to the sound.
 #[test]
 fn every_hit_ends_when_it_is_inaudible() {
-    for entry in [0].into_iter().chain(NOISE..=LAST) {
-        for level in [128, 40] {
+    for (level, is_connected) in [(128, false), (40, false), (128, true)] {
+        for entry in [0].into_iter().chain(NOISE..=LAST) {
             let mut memory = memory();
             let mut stage = Stage::new(&mut memory);
             select(&mut stage, 0, entry);
+            if is_connected {
+                connect_by(
+                    &mut stage,
+                    ModulatorKind::Lfo,
+                    Scope::Track,
+                    number::TONE_LEVEL,
+                    Amount::ZERO,
+                );
+            }
             stage.play(&[Hit { level, ..hit(0, 0) }]);
             stage.tick();
             let end = run_until_silent(&mut stage);
@@ -48,7 +58,7 @@ fn every_hit_ends_when_it_is_inaudible() {
             let audio = &stage.audio[0];
             let before = largest(&audio[end - 2 * TICK..end]);
             let limit = if entry == OPEN_HAT { 0.000_8 } else { 0.000_2 };
-            assert!(before < limit, "{entry} {level}: {before}");
+            assert!(before < limit, "{entry} {level} {is_connected}: {before}");
             assert_eq!(largest(&audio[end + 1280..]), 0.0);
         }
     }
@@ -102,12 +112,22 @@ fn parameter(stage: &Stage<'_>, number: u8) -> ParameterIndex {
     patch.parameter(Place::Instrument, number).unwrap()
 }
 
-/// Connects a new modulator to a parameter.
+/// Connects a new modulator to a parameter at the full amount.
 fn connect(stage: &mut Stage<'_>, kind: ModulatorKind, scope: Scope, number: u8) {
+    connect_by(stage, kind, scope, number, Amount::ONE);
+}
+
+fn connect_by(
+    stage: &mut Stage<'_>,
+    kind: ModulatorKind,
+    scope: Scope,
+    number: u8,
+    amount: Amount,
+) {
     let slot = SlotIndex::new(0).unwrap();
     stage.apply(PatchChange::Slot(slot, Some(Modulator::new(kind, scope))));
     let target = parameter(stage, number);
-    let connection = Connection::new(Source::Slot(slot), target, Amount::ONE);
+    let connection = Connection::new(Source::Slot(slot), target, amount);
     let place = ConnectionIndex::new(0).unwrap();
     stage.apply(PatchChange::Connection(place, Some(connection)));
 }
@@ -135,12 +155,59 @@ fn a_silent_hit_ends_only_if_nothing_can_raise_it() {
         })
     };
     assert_eq!(end(&|_| {}), TICK);
-    for number in [number::SAMPLE_LEVEL, number::TONE_LEVEL, number::LEVEL] {
+    for number in [number::SAMPLE_LEVEL, number::TONE_LEVEL] {
         assert!(connected(own(number)) > 22_000);
         assert!(automated(own(number)) > 22_000);
         assert_eq!(connected(16 + number), TICK);
     }
-    assert_eq!(connected(own(number::DECAY)), TICK);
+    for number in [number::DECAY, number::LEVEL] {
+        assert_eq!(connected(own(number)), TICK);
+    }
+}
+
+/// Turns `number` of a long hit to `silent` for 0.2 s and then to `back`. Returns the largest
+/// sample after that, and that of the same hit with `back` from the start.
+fn largest_after_silence(entry: u8, number: u8, [silent, back]: [Norm; 2]) -> [f32; 2] {
+    [silent, back].map(|value| {
+        let mut memory = memory();
+        let mut stage = Stage::new(&mut memory);
+        stage.select(0, entry);
+        stage.set(0, number::DECAY, decay(1.0));
+        stage.set(0, number, value);
+        stage.play(&[hit(0, 0)]);
+        stage.run(9600);
+        stage.set(0, number, back);
+        stage.run(12_800);
+        largest(&stage.audio[0][9600 + 2 * TICK..])
+    })
+}
+
+/// The second sine of the claves dies away long before the first one, which `Balance` hides.
+#[test]
+fn a_hidden_sound_comes_back() {
+    let cases = [
+        (CLAVES, number::INDEX, [Norm::ONE, Norm::ZERO]),
+        (CYMBAL, number::LEVEL, [Norm::ZERO, Norm::ONE]),
+    ];
+    for (entry, number, values) in cases {
+        let [after_silence, unchanged] = largest_after_silence(entry, number, values);
+        assert!(unchanged > 0.05, "{entry}: {unchanged}");
+        assert!(after_silence > 0.99 * unchanged, "{entry}: {after_silence}");
+    }
+}
+
+#[test]
+fn an_lfo_on_the_balance_ends_no_audible_hit() {
+    let mut memory = memory();
+    let mut stage = Stage::new(&mut memory);
+    stage.select(0, CLAVES);
+    stage.set(0, number::DECAY, decay(1.0));
+    stage.set(0, number::INDEX, Norm::ONE);
+    connect(&mut stage, ModulatorKind::Lfo, Scope::Voice, number::INDEX);
+    stage.play(&[hit(0, 0)]);
+    stage.tick();
+    let end = run_until_silent(&mut stage);
+    assert!(end > 40_000, "{end}");
 }
 
 #[test]

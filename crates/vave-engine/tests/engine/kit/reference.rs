@@ -350,6 +350,13 @@ impl Kernel {
         }
     }
 
+    fn level_within_reach(&self) -> f32 {
+        match self {
+            Self::Snare(snare) => snare.level_at_any_balance(),
+            _ => self.level(),
+        }
+    }
+
     fn is_finished(&self) -> bool {
         match self {
             Self::Hybrid(hybrid) => hybrid.level() == 0.0,
@@ -506,7 +513,8 @@ impl<'a> ReferenceKit<'a> {
         }
         self.ring_down.add(&mut left, &mut right);
         while let Some(place) = self.place(|playing| {
-            playing.kernel.is_finished() || playing.kernel.level() * playing.level < 0.000_1
+            let note = (f32::from(playing.hit.level) / 128.0).powi(2);
+            playing.kernel.is_finished() || playing.kernel.level_within_reach() * note < 0.000_1
         }) {
             self.stop(place);
         }

@@ -89,6 +89,19 @@ enum Sound {
     Clap(Clap),
 }
 
+impl Sound {
+    /// Returns the present level ahead of all gains of the hit.
+    fn level(&self) -> f32 {
+        match self {
+            Self::Parts(parts) => parts.level(),
+            Self::Kick(kick) => kick.level(),
+            Self::Snare(snare) => snare.level(),
+            Self::Metal(metal) | Self::Cowbell(metal) => metal.level(),
+            Self::Clap(clap) => clap.level(),
+        }
+    }
+}
+
 /// What the other hits need to know of a hit before it starts.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Entrance {
@@ -243,21 +256,28 @@ impl Hit {
 
     /// Returns the present level with all gains but that of the pan.
     pub(super) fn loudness(&self) -> f32 {
+        self.sound.level() * self.level
+    }
+
+    /// Returns the level that the hit can reach again when a hand or a modulator moves
+    /// `Level`, or the `Balance` of a [`Snare`].
+    fn level_within_reach(&self) -> f32 {
         let level = match &self.sound {
-            Sound::Parts(parts) => parts.level(),
-            Sound::Kick(kick) => kick.level(),
-            Sound::Snare(snare) => snare.level(),
-            Sound::Metal(metal) | Sound::Cowbell(metal) => metal.level(),
-            Sound::Clap(clap) => clap.level(),
+            Sound::Snare(snare) => snare.level_at_any_balance(),
+            Sound::Parts(_)
+            | Sound::Kick(_)
+            | Sound::Metal(_)
+            | Sound::Cowbell(_)
+            | Sound::Clap(_) => self.sound.level(),
         };
-        level * self.level
+        level * self.note.gain
     }
 
     /// Returns whether nothing is left of the hit, or whether no more than
     /// [`INAUDIBLE`] is left and nothing in `modulation` can raise it again.
     pub(super) fn is_over(&self, modulation: &TrackModulation) -> bool {
         self.has_died_away()
-            || self.loudness() < INAUDIBLE && !moves_level(modulation, self.note.hit)
+            || self.level_within_reach() < INAUDIBLE && !moves_level(modulation, self.note.hit)
     }
 
     fn has_died_away(&self) -> bool {
