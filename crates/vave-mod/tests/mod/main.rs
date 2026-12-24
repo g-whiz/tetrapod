@@ -1,6 +1,8 @@
 //! Integration tests of `vave-mod` through its public interface.
 
 #[cfg(test)]
+mod choices;
+#[cfg(test)]
 mod curves;
 #[cfg(test)]
 mod descriptors;

@@ -292,6 +292,7 @@ impl TrackModulation {
     pub fn track_value(&self, parameter: ParameterIndex) -> f32;
     pub fn modulation(&self, parameter: ParameterIndex) -> f32;
     pub fn voice_value(&self, parameter: ParameterIndex, voice: VoiceIndex) -> f32;
+    pub fn next_choice(&self, parameter: ParameterIndex) -> Option<u8>;
 }
 pub fn hash(seed: u32, words: &[u32]) -> u32;
 ```
