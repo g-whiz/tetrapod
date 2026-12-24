@@ -1,4 +1,4 @@
-use vave_emulator_runner::Package;
+use vave_emulator_runner::{Package, emulator_package};
 
 const SECTOR: usize = 0x1000;
 const BOOT: usize = 0x4000;
@@ -350,4 +350,30 @@ fn a_changed_byte_or_a_missing_end_is_rejected() {
         assert!(Package::parse(&good[..length]).is_err(), "length {length}");
     }
     assert!(Package::parse(&[&good[..], &[0xff]].concat()).is_err());
+}
+
+#[test]
+fn a_package_for_the_emulator_opens_there_and_nowhere_else() {
+    let application: Vec<u8> = (0..10_000_u32).map(|number| (number % 251) as u8).collect();
+    let file = emulator_package(&application);
+
+    let opened = fm1_soc::fwsc::unpack(&file).unwrap();
+    assert_eq!(opened.identity, "EMULATOR");
+    let entry = opened.entry("app.bin").unwrap();
+    assert_eq!(
+        opened.xip[entry.offset..entry.offset + entry.size],
+        application
+    );
+    let error = Package::parse(&file).unwrap_err().to_string();
+    assert_eq!(
+        error,
+        "the package does not name the FM-1 as this project does"
+    );
+
+    let mut renamed = file;
+    for (place, letter) in (1..).zip(b"FM-1_901") {
+        renamed[48 * usize::from(place) - 1] = letter + place;
+    }
+    let error = Package::parse(&renamed).unwrap_err().to_string();
+    assert_eq!(error, "the list of entries has a wrong CRC");
 }

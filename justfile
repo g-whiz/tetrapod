@@ -299,7 +299,7 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-recovery check-device-recovery-block check-device-clock-code check-device-flash-code check-device-package check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test check-device-self-test device-size
+check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-recovery check-device-recovery-block check-device-clock-code check-device-flash-code check-device-package check-device-prototype check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test check-device-self-test device-size
 
 # Check that the firmware plays a sine of 1,000 Hz at -40 dBFS on both channels, that its emulator build also logs, and that its default build holds no address of the log register
 [group('device')]
@@ -387,6 +387,21 @@ device-package IMAGE: (device-build IMAGE)
 check-device-package: (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/check-device-package
 
+# Check that the image that shows the interface in the emulator starts, answers its keys on the screens, plays its song without a late block of audio, and leaves room on both stacks
+[group('device')]
+check-device-prototype: (device-build "vave-prototype")
+    @scripts/emulator-runner run -- prototype target/device/vave-prototype.bin
+
+# Build the interface for the emulator, and the page of the emulator from its pinned commit, into target/prototype/page. The image and its package are for the emulator only and are never flashed. The first run downloads the emulator and the WebAssembly target of the Rust toolchain
+[group('device')]
+emulator-page-build: (device-build "vave-prototype")
+    @scripts/emulator-page build
+
+# Show the interface in the browser: build the page, and serve it on 127.0.0.1 only, at the given port, until Ctrl+C
+[group('device')]
+emulator-page PORT="8642": emulator-page-build
+    @scripts/emulator-page serve "$1"
+
 # Print what the dependency hash of the recovery core covers, so that two versions can be compared
 [group('device')]
 recovery-inputs:
@@ -394,7 +409,7 @@ recovery-inputs:
 
 # Check that the device checks reject images that they must not accept, and that the dependency hash changes with everything that can alter the recovery functions
 [group('device')]
-check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check")
+check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype")
     @scripts/self-test-device-checks
     @scripts/self-test-recovery-hashes
 
@@ -421,9 +436,14 @@ unit-build:
     export CARGO_BUILD_WARNINGS=deny CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=rust-lld
     cargo "+{{ unit_toolchain }}" build --locked --release --package vave-unit --target "${target}" --target-dir target
 
+# Draw each screen of the interface on the host into DIRECTORY, one PNG file each
+[group('host')]
+interface-screens DIRECTORY:
+    @cargo run --quiet --locked --package vave-ui --example screens -- "$1"
+
 # Report the size of each device image
 [group('device')]
-device-size: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check")
+device-size: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype")
     @scripts/device-size
 
 # Run Clippy, rustdoc, the feature documentation check, and cargo-deny on the emulator runner, which is a workspace of its own

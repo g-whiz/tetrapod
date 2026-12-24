@@ -95,8 +95,12 @@ dependencies = [
  "fm1",
  "static_cell",
  "vave-dsp",
+ "vave-engine",
  "vave-kernels",
+ "vave-mod",
  "vave-recovery",
+ "vave-seq",
+ "vave-ui",
 ]
 
 [[package]]
@@ -147,6 +151,14 @@ name = "vave-seq"
 version = "0.1.0"
 dependencies = [
  "vave-mod",
+]
+
+[[package]]
+name = "vave-ui"
+version = "0.1.0"
+dependencies = [
+ "vave-mod",
+ "vave-seq",
 ]
 
 [[package]]
