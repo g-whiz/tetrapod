@@ -200,6 +200,19 @@ A note has a number up to 127. With 3 bars at `64`, no note starts the last bar,
 
 The rejected alternative was to add the counts 3, 6, 12, 24, and 48. One value would then mean different note lengths in different recordings, and a list can only grow at its end (question 2 in Section 16), so the counts would be out of order.
 
+#### 4.2.4. Cost
+
+`just device-cost` estimates the slowest block, by the calibrated value of Section 5.5 of `docs/design/benchmark.md`:
+
+| Slowest block | Kernel `sampler` | `load-track-breaks`, without its inserts |
+| --- | --- | --- |
+| Modulation | 80,489 | 38,750 |
+| Sampler | 49,438 | 58,722 |
+
+In the kernel, a slice replaces another one at the largest speed, and its first sample lies 483 samples into a block of the format, which the decoder has to pass first. All 32 connections are used, and all parameters that a modulator can move change in each tick. The hand-made track plays 4 bits, although its decoder is cheaper for each frame. The reason why it still costs more has not been examined. The fastest block of the kernel takes 64,056 cycles for both parts.
+
+By the call graph of the image, the kernel uses about 1,800 bytes of stack, with 1,060 in its largest frame.
+
 ### 4.3. Drum Kit
 
 The number of a note, from 0 to 7, selects the hit, and any other number is dropped. A hit adds two parts and applies its level and pan to the sum. One part is the tone of an `FmPair`. The other is a recording or noise, as the parameter `Sample` chooses, and never both (OD-63). To layer a recording and noise, the user plays two hits, which take two of the 4 sounding hits (OD-50).
@@ -283,7 +296,7 @@ The module `synthesizer` follows these rules, which are proposals:
 
 The kernel does more on purpose. All 4 voices are taken over in one tick, all 32 connections are used, and each parameter that a modulator can move changes in each tick, so every gain, the mix, and the envelope settings move. The load has no amplitude envelope, no glide, no mix, and no gains for the level and the pan of a note. The full load therefore counts too little for a synthesizer until step 17 replaces its hand-made tracks (inferred). The fastest block of the kernel takes 174,168 cycles for both parts.
 
-By the call graph of the image, the kernel uses at most 1,964 bytes of stack. The largest frames are 1,420 bytes in the function that creates the synthesizer and 1,236 in the one that renders a block. The kernel `sampler` uses about 1,800 bytes, with 1,060 in its largest frame.
+By the call graph of the image, the kernel uses at most 1,964 bytes of stack. The largest frames are 1,420 bytes in the function that creates the synthesizer and 1,236 in the one that renders a block.
 
 ### 4.5. Values of a Note
 
