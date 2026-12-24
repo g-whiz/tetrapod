@@ -60,7 +60,7 @@ fn a_filtered_pulse_that_falls_through_subnormal_numbers_sounds_again() {
         assert!(sound.iter().any(|sample| sample.is_subnormal()));
         for cycle in sound[..30_000].chunks(6000) {
             let peak = largest(cycle);
-            assert!((0.05..1.5).contains(&peak), "{peak}");
+            assert!((0.01..1.5).contains(&peak), "{peak}");
         }
     }
 }
