@@ -33,13 +33,6 @@ const QUANTIZATIONS: [LaunchQuantization; 3] = [
     LaunchQuantization::Quarter,
 ];
 
-#[inline(never)]
-fn next_block(state: &mut State) {
-    state
-        .sequencer
-        .next_block(&state.song, &state.patches, &mut state.output);
-}
-
 /// Returns when a message arrives that plays at `frame` of the next block.
 fn arrival(state: &State, frame: u32) -> Frames {
     let length = u32::from(BLOCK_FRAMES);
@@ -63,7 +56,7 @@ fn play_chords(state: &mut State) {
 /// Computes a block, passes its patch changes on, and returns the hash of its
 /// events.
 fn play_block(state: &mut State) -> u32 {
-    next_block(state);
+    state.next_block();
     state.block_count += 1;
     let mut digest = Digest::new();
     for (track, patch) in TrackIndex::all().zip(&mut state.patches) {

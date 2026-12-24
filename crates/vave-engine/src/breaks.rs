@@ -6,7 +6,7 @@ use vave_mod::{Patch, Place, TrackModulation, VoiceIndex};
 use vave_seq::{NoteEnd, NoteNumber, NoteStart};
 
 use crate::{
-    BREAKS, Fault, Recording, SampleFormat, TickBuffer, TrackReport,
+    BREAKS, Fault, INSTRUMENT_BYTES, Recording, SampleFormat, TickBuffer, TrackReport,
     context::{ParameterTable, TickContext, table_size},
     note::note_values,
     voices::{Placement, Previous, Tail, Voices, is_silent},
@@ -78,7 +78,7 @@ struct Next {
 }
 
 const _: () = assert!(
-    size_of::<Breaks>() <= 2048,
+    size_of::<Breaks>() <= INSTRUMENT_BYTES,
     "an instrument keeps to its share of the memory of a track"
 );
 

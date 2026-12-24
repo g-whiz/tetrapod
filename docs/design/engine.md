@@ -4,7 +4,7 @@
 | --- | --- |
 | Status | Draft |
 | Date | 2026-12-24 |
-| Applies to | The portable crate `vave-engine`, of which the parts of step 8 in Section 15 exist: tracks, instruments, voices, inserts, sends, mixer, and safety limiter |
+| Applies to | The portable crate `vave-engine`, of which the parts of steps 8 and 9 in Section 15 exist: tracks, instruments, voices, inserts, sends, mixer, and safety limiter |
 
 ## Abstract
 
@@ -82,16 +82,18 @@ fn finish_tick(&mut self, modulation: &mut TrackModulation);
 fn limit_voices(&mut self, count: u8, modulation: &mut TrackModulation);
 ```
 
-- `new(patch: &Patch)` creates an instrument and finds the places of its parameters. The size of its `ParameterTable` is `table_size` of its module, which the compiler calculates, so no parameter is left out.
 - The break sampler differs in two ways (proposal). Its `note_on` also takes the recordings, because only a recording knows its number of bars, which decides whether a note has a slice (Section 4.2.3). It has no `limit_voices`, because one slice may sound at every pressure (Section 10.1). The track gets the recordings in `TrackInput`, which it does not own, so it can lend them to `note_on` while it changes its instrument and its modulation.
 - `Placement` comes from the choice of the voice (Section 5.1) and is `Started`, `Dropped`, or `Silent`. `Started` names the voice and says whether it was free, sounded, or would have started another note in the same tick. In the last case, that other note is lost. `Placement::has_lost_note` covers both ways to lose a note, and the track counts one dropped note for each (proposal).
 - `TickContext` holds the `TrackModulation`, the recordings, and the tempo in quarter notes per frame. `TickBuffer` is `[f32; TICK_FRAMES]`. `render` writes over both buffers.
 - `render` gets the report as an argument of its own, because only the tick shows whether a recording is missing (proposal). It counts one `Fault::SilentRecording` in the first tick of such a note. The rejected alternative was a report inside `TickContext`, which would make the context mutable for one counter.
 - `limit_voices` serves the case of overload (Section 10). The track calls it before the events of the first tick of a block.
 - `note_values` of the module `note` turns a `NoteStart` into the `NoteValues` for `vave-mod`, and `pan_gains` gives the two gains of Section 7.4 for the pan of a voice and of its note. `ParameterTable` of the module `context` holds the places of the parameters of a module. All three instruments use them (proposal).
-- `note_on` chooses the voice before the tick is computed. All parameters of the sound, such as the recording, are read afterwards in `render`, so a value that a lane sets on the step of the note already applies to it.
-- The choice of the voice itself needs two parameters earlier: `Slices` and `Voices`. `TrackModulation::next_choice` gives the value that such a list has after the next tick, with the segments that the events of this tick have set (proposal). It works because no modulator moves a list.
+- `note_on` chooses the voice before the tick is computed. All other parameters of the sound, and the recordings of the kit, are read afterwards in `render`, so a value that a lane sets on the step of the note already applies to it.
+- The choice of the voice itself needs three parameters earlier: `Sample` and `Slices` of the break sampler, and `Voices` of the synthesizer. `TrackModulation::next_choice` gives the value that such a list has after the next tick, with the segments that the events of this tick have set (proposal). It works because no modulator moves a list.
 - A note at level 0 starts nothing, replaces nothing, and is `Silent`. It does not count as dropped, because the pattern asks for silence (proposal). A note for breaks while `Sample` is at `Off` is `Silent` too. Otherwise the counter of faults would fill up on each track without a recording.
+- Each instrument has the constructor `new(patch: &Patch)`, which finds the places of its parameters in the patch and starts without a sounding voice. The patch holds the module of the instrument, and a parameter that it does not declare counts as 0 (proposal). `Track::new` stays `const`, because its slots start as `Empty`.
+- `table_size` calculates the size of a `ParameterTable` from the descriptor of the module, at compile time. A number can be larger than the number of parameters: the kit has 121 parameters and needs 127 places.
+- `Voices::note_off` also returns a voice that is leaving, because its note can end while it fades out. The instrument does not give such a voice its normal release.
 
 A voice computes one channel, and its level and pan then place it in the stereo field. `Filter::process_mono` and `StereoGain` of `vave-dsp` do both for one channel.
 
@@ -260,6 +262,26 @@ A voice adds two oscillators, each a saw or a pulse, filters the sum, and multip
 The pitch of each oscillator is the pitch of the note after tuning and glide, plus the parameter `Pitch`, plus the interval of the second oscillator. The frequency is 440 x 2^((p - 69) / 12) Hz, limited to the range of `Frequency`.
 
 A synthesizer track has 1 to 4 voices, set by the parameter `Voices`. With 1 voice, the track is monophonic. The maximum of 4 is a proposal. It fits the owner's theme of four of each thing (OD-54), is the proposed answer to question 4 in Section 10 of `docs/design/architecture.md`, and matches the full load of the benchmark.
+
+The module `synthesizer` follows these rules, which are proposals:
+
+- `Mix` is the share m of the second oscillator, in a sum of (1 - m) and m. It moves in a straight line over a tick.
+- A voice that is taken over keeps all its old parameters up to the exact frame of the new note. The new values begin there.
+- With `Retrigger` off, the envelope goes on only if the glide says `PreviousNote::Connected` and the voice is still held. An old note that ends on the frame of the new one counts as held. In all other cases, the envelope starts its attack from the present level.
+- `Glide curve` and `Glide when` are read at the start of a note, so a change of them never moves a pitch that sounds.
+- A voice that is too many ends in the shortest release, whatever `Release` says, and its modulators are released too. The end of its note does not change this. `limit_voices` with 0 allows no voice.
+- A voice ends with its envelope, also when it decays to a sustain level of 0 while the key is held.
+
+`just device-cost` estimates its slowest block, by the calibrated value of Section 5.5 of `docs/design/benchmark.md`:
+
+| 4 voices, slowest block | Kernel `synthesizer` | `load-track-synthesizer`, without its inserts |
+| --- | --- | --- |
+| Modulation | 110,075 | 57,669 |
+| Synthesizer | 129,657 | 69,402 |
+
+The kernel does more on purpose. All 4 voices are taken over in one tick, all 32 connections are used, and each parameter that a modulator can move changes in each tick, so every gain, the mix, and the envelope settings move. The load has no amplitude envelope, no glide, no mix, and no gains for the level and the pan of a note. The full load therefore counts too little for a synthesizer until step 17 replaces its hand-made tracks (inferred). The fastest block of the kernel takes 174,168 cycles for both parts.
+
+By the call graph of the image, the kernel uses at most 1,964 bytes of stack. The largest frames are 1,420 bytes in the function that creates the synthesizer and 1,236 in the one that renders a block.
 
 ### 4.5. Values of a Note
 
@@ -743,14 +765,26 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 | Part | Limit in bytes | Basis |
 | --- | --- | --- |
 | `TrackModulation` | 6,144 | 5,732 with 4 voices (Section 6 of `docs/design/modulation.md`) |
-| Two instruments | 4,096 | 2 x 2,048. In a kit, the last two ticks of 4 voices take 1,024 and the ring-down 40. About 246 are left for each voice, of which its tone and its recording take up to 150 by the limits in Section 3.2 of `docs/design/benchmark.md`. The second envelope takes at most 32 and the noise at most 88. They fit if the noise shares its memory with the decoder, because a hit never has both (calculated). |
+| Two instruments | 5,632 | 2 x 2,816. The kit is the largest one, as calculated below. |
 | Three insert slots, two states each | 1,536 | 6 x 256. The EQ, the largest kernel, has 160. |
 | Output block with the send levels | 1,088 | 2 x 128 x 4, and 2 levels per tick |
-| Parameter indices, settings, and report | 1,024 | At most 128 indices of 2 bytes, for two modules |
+| Parameter indices of the inserts and the channel, and report | 512 | 2 bytes for each number, up to the largest one of a module. An instrument holds its own indices. |
 | Reserved for the delay lines of inserts | 9,216 | 768 stereo frames of 16 bits, or 17 ms, in each of 3 slots |
 | Reserved for the delay lines of physical modelling | 8,192 | 1,024 samples of 16 bits for each of 4 voices (Section 4.6) |
-| Reserve | 1,472 | |
+| Reserve | 448 | |
 | Total | 32,768 | |
+
+A sketch of the kit takes 2,390 bytes (calculated):
+
+| Part of the kit | Bytes |
+| --- | --- |
+| Last two ticks of 4 voices | 1,024 |
+| State of 4 hits, with 244 each | 976 |
+| `Voices` | 88 |
+| Ring-down | 48 |
+| `ParameterTable` for the numbers 0 to 126 | 254 |
+
+The limit leaves 426 bytes, or about 106 for each hit. They are meant for the drum models that the kit will get, each with a state of its own. A hit plays one model at a time, so the largest model decides (proposal). In the first version, the noise shares its memory with the decoder, because a hit never has both.
 
 No instrument needs more than 4 voices in `vave-mod`, because tails have none there.
 
@@ -801,7 +835,7 @@ The tests drive the engine with a real `Sequencer`, because only `vave-seq` can 
 - Overload: each pressure keeps its limits, also while notes start in every tick and the removed voices still fade, and the return to 0 allows all voices again.
 - Extremes (TEST-16, TEST-18): silence, all parameters at their ends, truncated recordings, and a step index above 88 cause no panic.
 
-`vave-kernels` gets one kernel for each instrument and one for a song on 4 tracks, which play for 2 s with changes of modules. `just check-device-dsp` compares their digests with target code. The song kernel then replaces the hand-made tracks of the full load in the benchmark, so that `just device-cost` estimates the code that will ship. Until then, both exist.
+`vave-kernels` gets one kernel for each instrument and one for a song on 4 tracks, which play for 2 s with changes of modules. The kernel `synthesizer` exists. It plays 8 blocks and changes no module. `just check-device-dsp` compares their digests with target code. The song kernel then replaces the hand-made tracks of the full load in the benchmark, so that `just device-cost` estimates the code that will ship. Until then, both exist.
 
 ### 12.3. Tests of the Noise Kernel
 
@@ -921,7 +955,7 @@ pub fn check_instruments(kinds: [Option<ModuleKind>; TRACKS]) -> Result<(), Inst
 - `TrackReport` holds the counters of Section 10.2, the peak of each channel, and the values of up to 8 shown parameters. `record` raises the counter of a `Fault`, which stays at its largest value once it is full. The peaks are those of the last block.
 - `SOUNDING_HITS` and `SYNTHESIZER_VOICES` are the constant `VOICES` of `vave-mod`, so the number 4 is stated once, there.
 - `Recording::new` checks that the data consists of whole blocks of its format (Section 4.2.1), that the last stated sample lies in the last block, that every step index is at most 88, that the rate is above 0 and finite, and that there are 1 to 4 bars. It refuses a recording without samples and one with whole surplus blocks (proposal). The type `Samples` of each decoder reads the blocks, so that only the decoder knows their layout. `Recording::new` runs when a project or a sample set is loaded and not in the audio path.
-- The last block can hold up to 504 surplus samples, because a block has a fixed size. `render_three_bit` and `render_four_bit` play silence in their place. They are the only way to the samples of a `Recording`, so no instrument needs code for the end (proposal). `has_played` tells the break sampler that the recording has ended, so that its voice becomes free.
+- The last block can hold up to 504 surplus samples, because a block has a fixed size. `render_three_bit` and `render_four_bit` play silence in their place. They are the only way to the samples of a `Recording`, so no instrument needs code for the end (proposal). `has_played` tells the break sampler that the recording has ended, so that its voice becomes free. Finding the end takes up to about 2,000 cycles more in the block in which a recording ends. All 8 hits of the two kits need them in one block only if their recordings end in the same block.
 
 ### 14.1. Units of Work
 
@@ -966,7 +1000,7 @@ Each step is a change of its own that passes `just check`, is reviewed, and is m
 | 6 | `vave-dsp`: `Filter::process_mono` and `StereoGain`, which exist | 2 |
 | 7 | `vave-mod`: `TrackModulation::load`, and the indices of a place in one pass with `Patch::parameters`, which exist | 3 |
 | 8 | `vave-engine`: `counts`, `recording`, `report`, the tables, and `voices` with tails, which exist. Also `context`, `note`, and empty modules for steps 9 to 11. `DELAY_SAMPLES` comes with step 13, and `Pressure` with step 15. | 1, 3, 4 |
-| 9 | Module `synthesizer`, with takeover and glide | 6, 7, 8 |
+| 9 | Module `synthesizer`, with takeover and glide, which exists | 6, 7, 8 |
 | 10 | Module `kit`, with the ring-down of `vave-dsp`, which exists | 6, 7, 8, 18 |
 | 11 | Module `breaks`, which exists | 6, 7, 8 |
 | 12 | Modules `insert` and `slot`, with the crossfade | 7, 8 |
@@ -985,7 +1019,7 @@ These steps can run in parallel:
 - Steps 15 and 16.
 - Step 18, after step 6, beside steps 3 to 5, 7 to 9, and 11 to 13. Only step 10 waits for it directly.
 
-Steps 9 to 11 need no other source file, because `lib.rs` and the main file of the tests already declare their modules:
+Steps 10 and 11 need no other source file, because `lib.rs` and the main file of the tests already declare their modules:
 
 | Step | Source, in `crates/vave-engine/src/` | Tests, in `crates/vave-engine/tests/engine/` | Sections of this document |
 | --- | --- | --- | --- |
@@ -993,7 +1027,7 @@ Steps 9 to 11 need no other source file, because `lib.rs` and the main file of t
 | 10 | `kit.rs`, `kit/` | `kit.rs`, `kit/` | 4.3, 5.6 |
 | 11 | `breaks.rs`, `breaks/` | `breaks.rs`, `breaks/` | 4.2, 5.2 |
 
-A step that finds a fault in a shared module fixes it in a change of its own, which is merged first. The documentation of the crate in `lib.rs` and Project Status of `AGENTS.md` say that the instruments do not exist. Each step corrects these sentences last, after it has taken over `main`.
+A step that finds a fault in a shared module fixes it in a change of its own, which is merged first. The documentation of the crate in `lib.rs` and Project Status of `AGENTS.md` say which instruments do not exist. Each step corrects these sentences last, after it has taken over `main`.
 
 The longest chain is 2, 3, 7, one of 9 to 11, 14, 15, 17, with step 8 beside step 7.
 

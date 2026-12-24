@@ -20,6 +20,9 @@ pub const SYNTHESIZER_VOICES: usize = VOICES;
 /// holds for the screen.
 pub const SHOWN_PARAMETERS: usize = 8;
 
+/// The most memory that an instrument may take.
+pub(crate) const INSTRUMENT_BYTES: usize = 2816;
+
 /// An instrument that too many tracks play.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
