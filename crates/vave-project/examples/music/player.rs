@@ -53,6 +53,7 @@ pub(crate) fn play(
         mixer.apply(MixerChange::new(number, value))?;
     }
 
+    let mut patches = Box::new(project.patches().clone());
     let (mut sequencer, mut events) = (Sequencer::new(), BlockOutput::new());
     let settings = project.settings();
     for command in [
@@ -82,10 +83,10 @@ pub(crate) fn play(
         while let Some((_, command)) = script.next_if(|(quarter, _)| is_due(*quarter)) {
             sequencer.command(*command);
         }
-        sequencer.next_block(project.song(), project.patches(), &mut events);
+        sequencer.next_block(project.song(), &patches, &mut events);
         for (((index, track), patch), chops) in TrackIndex::all()
             .zip(&mut *tracks)
-            .zip(project.patches())
+            .zip(&*patches)
             .zip(project.chops())
         {
             let mut input = TrackInput::new(index, &events, &[])
@@ -95,6 +96,11 @@ pub(crate) fn play(
                 input = input.with_patch(patch);
             }
             track.render(&input);
+        }
+        for (index, patch) in TrackIndex::all().zip(&mut *patches) {
+            for change in events.patch_changes(index) {
+                patch.apply(&change)?;
+            }
         }
         for (peak, track) in peaks.iter_mut().zip(&*tracks) {
             let [left, right] = track.report().peaks();
@@ -125,4 +131,56 @@ pub(crate) fn play(
         peaks,
         faults: tracks.iter().map(count).sum::<u32>() + refused.sum::<u32>(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use vave_engine::{CHANNEL, SYNTHESIZER};
+    use vave_mod::{Interpolation, LaneIndex, Norm};
+    use vave_seq::{
+        ClipId, ClipIndex, ClipStep, Edit, LaneSettings, Launch, Note, NoteLength, NoteNumber,
+        PhantomStep, Pitch,
+    };
+
+    use super::*;
+    use crate::sound::{Result, Sound};
+
+    #[test]
+    fn a_clip_without_a_lane_plays_after_one_whose_lane_ends_silent() -> Result<()> {
+        let mut project = Project::new();
+        let track = TrackIndex::new(0)?;
+        let mut sound = Sound::new(&mut project, track);
+        sound.module(Place::Instrument, &SYNTHESIZER, &[])?;
+        sound.module(Place::Channel, &CHANNEL, &[("Level", 1.0)])?;
+        let level = sound.parameter(Place::Channel, "Level")?;
+
+        let [silent, plain] = [0, 1].map(ClipIndex::new);
+        let [silent, plain] = [silent?, plain?];
+        let step = ClipStep::new(0)?;
+        let pitch = Pitch::Note(NoteNumber::new(57)?);
+        for clip in [silent, plain] {
+            let note = Note::new(step, NoteLength::new(3600)?, pitch);
+            project.edit_song(&Edit::Note(ClipId::new(track, clip), note))?;
+        }
+        let (clip, lane) = (ClipId::new(track, silent), LaneIndex::new(0)?);
+        let settings = LaneSettings::new(level, Interpolation::Hold, PhantomStep::Wrap);
+        project.edit_song(&Edit::Lane(clip, lane, Some(settings)))?;
+        project.edit_song(&Edit::Value(clip, lane, step, Some(Norm::ZERO)))?;
+
+        let script = [
+            (0, Command::Launch(track, Launch::Start(silent))),
+            (0, Command::Start),
+            (2, Command::Launch(track, Launch::Start(plain))),
+        ];
+        let recording = play(&project, &script, 8)?;
+        let (first, second) = recording.sound.split_at(recording.sound.len() / 2);
+        let loudest = |sound: &[[f32; 2]]| {
+            let samples = sound.iter().flatten();
+            samples.fold(0.0_f32, |peak, sample| peak.max(sample.abs()))
+        };
+        assert!(loudest(&first[..first.len() - BLOCK]) < 0.001);
+        assert!(loudest(second) > 0.05);
+        assert_eq!(recording.faults, 0);
+        Ok(())
+    }
 }
