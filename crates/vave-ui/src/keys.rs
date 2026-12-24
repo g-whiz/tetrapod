@@ -28,28 +28,25 @@ pub(crate) enum Shape {
 }
 
 /// Returns the tiles that these columns of the display touch.
-fn tiles(first: i16, end: i16) -> core::ops::Range<i16> {
-    let last = i16::try_from(TILES).unwrap_or(i16::MAX);
-    let first = (first / COLUMNS).clamp(0, last);
-    first..(end.max(0).saturating_add(COLUMNS - 1) / COLUMNS).clamp(first, last)
+pub(crate) fn tiles(first: i16, end: i16) -> core::ops::Range<usize> {
+    let place = |column: i16| usize::try_from(column).unwrap_or(0);
+    let first = (place(first) / TILE_WIDTH).min(TILES);
+    first..place(end).div_ceil(TILE_WIDTH).clamp(first, TILES)
 }
 
 /// Adds words to the key of a tile.
 ///
 /// Each step maps different keys to different keys, and different words too. So a
 /// change of a single word always changes the key.
-fn add(keys: &mut Keys, tile: i16, words: [u32; 4]) {
-    let key = usize::try_from(tile)
-        .ok()
-        .and_then(|tile| keys.get_mut(tile));
-    if let Some(key) = key {
+fn add(keys: &mut Keys, tile: usize, words: [u32; 4]) {
+    if let Some(key) = keys.get_mut(tile) {
         *key = words.into_iter().fold(*key, |sum, word| {
             (sum.rotate_left(5) ^ word).wrapping_mul(0x9e37_79b1)
         });
     }
 }
 
-const fn pair(high: i16, low: i16) -> u32 {
+pub(crate) const fn pair(high: i16, low: i16) -> u32 {
     (high.cast_unsigned() as u32) << 16 | low.cast_unsigned() as u32
 }
 
@@ -57,13 +54,14 @@ const fn pair(high: i16, low: i16) -> u32 {
 ///
 /// `scale` is the number of units in a pixel. An edge that is more than `reach` units
 /// away from a tile does not change how the tile looks, so it does not count. A bar
-/// that grows changes only the tiles at its end.
+/// that grows changes only the tiles at its end. `detail` holds the other numbers of the
+/// shape, and `reach` follows from them.
 pub(crate) fn add_area(
     keys: &mut Keys,
     top: i16,
     (shape, colour): (Shape, Colour),
     area: Area,
-    (scale, reach): (i16, i16),
+    (scale, reach, detail): (i16, i16, u32),
 ) {
     let near = |start: i16, size: i16, tile: i16, tile_size: i16| {
         let first = start.max(tile * scale - reach);
@@ -76,12 +74,13 @@ pub(crate) fn add_area(
     }
     let end = area.x + area.width + scale - 1;
     for tile in tiles(area.x.div_euclid(scale), end.div_euclid(scale)) {
-        let (left, right) = near(area.x, area.width, tile * COLUMNS, COLUMNS);
+        let start = i16::try_from(tile).unwrap_or(0) * COLUMNS;
+        let (left, right) = near(area.x, area.width, start, COLUMNS);
         let words = [
-            colour.bits() << 8 | (shape as u32) << 5 | u32::from(reach.cast_unsigned()),
+            colour.bits() << 8 | shape as u32,
             pair(left, right),
             pair(upper, lower),
-            0,
+            detail,
         ];
         add(keys, tile, words);
     }
@@ -94,7 +93,7 @@ pub(crate) fn add_picture(keys: &mut Keys, colour: Colour, area: Area, coverage:
     let address = u32::try_from(address & 0xffff_ffff).unwrap_or_default();
     for tile in tiles(area.x, area.x + area.width) {
         let words = [
-            colour.bits() << 8 | (Shape::Picture as u32) << 5,
+            colour.bits() << 8 | Shape::Picture as u32,
             pair(area.x, area.y),
             pair(area.width, area.height),
             address,
@@ -103,9 +102,14 @@ pub(crate) fn add_picture(keys: &mut Keys, colour: Colour, area: Area, coverage:
     }
 }
 
-/// Adds a number to the key of the tile that holds a column.
-pub(crate) fn add_number(keys: &mut Keys, tile: usize, number: u32) {
-    if let Ok(tile) = i16::try_from(tile) {
-        add(keys, tile, [number, 0, 0, 0]);
-    }
+/// Adds how much of the border of an area is drawn in a tile. The place where the part
+/// begins depends on the whole area, so the key holds all of it.
+pub(crate) fn add_part(keys: &mut Keys, tile: usize, area: Area, count: u32) {
+    let words = [
+        count,
+        pair(area.x, area.y),
+        pair(area.width, area.height),
+        0,
+    ];
+    add(keys, tile, words);
 }

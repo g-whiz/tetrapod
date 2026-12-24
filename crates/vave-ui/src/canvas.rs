@@ -277,7 +277,7 @@ impl<'pixels> Canvas<'pixels> {
         match &mut self.target {
             Target::Pixels(_) => self.fill(area, colour),
             Target::Keys(keys) => {
-                keys::add_area(keys, self.top, (Shape::Clear, colour), area, (1, 0));
+                keys::add_area(keys, self.top, (Shape::Clear, colour), area, (1, 0, 0));
             }
         }
     }
@@ -289,7 +289,7 @@ impl<'pixels> Canvas<'pixels> {
         let pixels = match &mut self.target {
             Target::Pixels(pixels) => pixels,
             Target::Keys(keys) => {
-                keys::add_area(keys, self.top, (Shape::Rounded, colour), area, (1, 0));
+                keys::add_area(keys, self.top, (Shape::Rounded, colour), area, (1, 0, 0));
                 return;
             }
         };
@@ -306,7 +306,13 @@ impl<'pixels> Canvas<'pixels> {
     pub fn rounded(&mut self, area: Area, radius: i16, colour: Colour) {
         let radius = radius.min(area.width / 2).min(area.height / 2);
         if let Target::Keys(keys) = &mut self.target {
-            keys::add_area(keys, self.top, (Shape::Rounded, colour), area, (1, radius));
+            keys::add_area(
+                keys,
+                self.top,
+                (Shape::Rounded, colour),
+                area,
+                (1, radius, keys::pair(radius, 0)),
+            );
             return;
         }
         for y in self.rows_of(area) {
@@ -328,8 +334,7 @@ impl<'pixels> Canvas<'pixels> {
     /// Draws a border inside an area whose corners have this radius.
     pub fn frame(&mut self, area: Area, radius: i16, border: i16, colour: Colour) {
         if let Target::Keys(keys) = &mut self.target {
-            let reach = radius.max(border);
-            keys::add_area(keys, self.top, (Shape::Frame, colour), area, (1, reach));
+            add_frame(keys, self.top, area, (radius, border), colour);
             return;
         }
         self.border(area, radius, border, colour, |_, _| true);
@@ -365,16 +370,9 @@ impl<'pixels> Canvas<'pixels> {
             way < drawn
         };
         if let Target::Keys(keys) = &mut self.target {
-            let (area, top) = (area, self.top);
-            keys::add_area(
-                keys,
-                top,
-                (Shape::Frame, colour),
-                area,
-                (1, radius.max(border)),
-            );
-            if (1..around).contains(&drawn) {
-                add_drawn(keys, top, area, radius.max(border), is_drawn);
+            if drawn > 0 {
+                add_frame(keys, self.top, area, (radius, border), colour);
+                add_drawn(keys, self.top, area, radius.max(border), is_drawn);
             }
             return;
         }
@@ -418,7 +416,7 @@ impl<'pixels> Canvas<'pixels> {
     /// its edges are covered partly.
     pub fn fine(&mut self, area: Area, colour: Colour) {
         if let Target::Keys(keys) = &mut self.target {
-            keys::add_area(keys, self.top, (Shape::Fine, colour), area, (16, 0));
+            keys::add_area(keys, self.top, (Shape::Fine, colour), area, (16, 0, 0));
             return;
         }
         let covered = |pixel: i16, start: i16, size: i16| {
@@ -521,8 +519,17 @@ impl<'pixels> Canvas<'pixels> {
     }
 }
 
+/// Adds a border to the keys. In a narrow area, a corner ends in the middle, so an edge
+/// counts up to twice the radius away.
+fn add_frame(keys: &mut Keys, top: i16, area: Area, (radius, border): (i16, i16), colour: Colour) {
+    let reach = 2 * radius.max(border);
+    let detail = keys::pair(radius, border);
+    keys::add_area(keys, top, (Shape::Frame, colour), area, (1, reach, detail));
+}
+
 /// Adds to the key of each tile how many places near the edge of an area are drawn.
-/// Longer parts of a border hold the shorter ones, so the number tells the part.
+/// Longer parts of a border hold the shorter ones, so the number tells the part. A tile
+/// without any such place gets a 0, which tells it apart from one with a whole border.
 fn add_drawn(
     keys: &mut Keys,
     top: i16,
@@ -530,8 +537,11 @@ fn add_drawn(
     reach: i16,
     is_drawn: impl Fn(i16, i16) -> bool,
 ) {
-    let mut counts = [0; TILES];
     let rows = (top - area.y).max(0)..(top - area.y + Canvas::HEIGHT).min(area.height);
+    if rows.is_empty() {
+        return;
+    }
+    let mut counts = [0; TILES];
     for y in rows {
         let is_line = y.min(area.height - 1 - y) < reach;
         let sides = if is_line {
@@ -546,11 +556,10 @@ fn add_drawn(
             }
         }
     }
-    for (tile, count) in counts
-        .into_iter()
-        .enumerate()
-        .filter(|(_, count)| *count > 0)
-    {
-        keys::add_number(keys, tile, count);
+    let touched = keys::tiles(area.x, area.x + area.width);
+    for (tile, count) in counts.into_iter().enumerate() {
+        if touched.contains(&tile) {
+            keys::add_part(keys, tile, area, count);
+        }
     }
 }

@@ -343,8 +343,8 @@ fn every_change_of_any_shape_reaches_the_display() {
     }
 }
 
-/// While a clip plays, only the place in its frame moves on the overview, and only two
-/// columns and the small line in the page do in an editor.
+/// Each of the four clips moves the end of its line, which touches at most three tiles
+/// at a corner.
 #[test]
 fn a_playing_clip_redraws_only_what_moves() {
     const TILE: usize = 30 * ROWS;
@@ -358,5 +358,5 @@ fn a_playing_clip_redraws_only_what_moves() {
         most = most.max(stage.draw());
         assert_eq!(stage.draw(), 0);
     }
-    assert!((1..=4 * TILE).contains(&most), "overview: {most}");
+    assert!((1..=4 * 3 * TILE).contains(&most), "overview: {most}");
 }
