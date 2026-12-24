@@ -471,7 +471,7 @@ interface-page-build:
 interface-page-publishable:
     @scripts/interface-page publishable "{{ pinned_toolchain }}"
 
-# Publish the page that simulates the interface from main on GitHub Pages, where everyone can see it: start its workflow and wait for the end. It needs the owner's go-ahead
+# Publish the page that simulates the interface from main on GitHub Pages, where everyone can see it: start its workflow and wait for the end. A new kind of content on the page needs the owner's approval first
 [group('host')]
 interface-page-publish:
     @scripts/publish-page

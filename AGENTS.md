@@ -38,7 +38,8 @@ There is one FM-1, called the unit, and no spare. An agent MUST read `docs/desig
 10. The only documents are `AGENTS.md`, `CLAUDE.md`, and the `docs/` tree. The agent writes no README until the owner asks for one.
 11. Files change only in a git worktree under `.worktrees/`, on a branch named `feature/<short-description>`. Publishing follows these limits:
     - Without asking, an agent may commit, push a branch, open a draft pull request, squash-merge locally with `just merge BRANCH`, and push `main` after that merge.
-    - The owner's go-ahead in the current session is needed to open a pull request that is ready for review, mark a draft ready, post a comment or a review, resolve a thread, create a release or a tag, and publish the page of the interface with `just interface-page-publish`. Everyone can see that page. Section 5.3 of `docs/design/interface-code.md` lists what has to be true before each time. A new kind of content on it needs the owner's approval, too.
+    - The owner's go-ahead in the current session is needed to open a pull request that is ready for review, mark a draft ready, post a comment or a review, resolve a thread, and create a release or a tag.
+    - `just interface-page-publish` publishes the page of the interface, and everyone can see it. The owner approved publishing this page on 2026-12-24. Before each deploy, the conditions in Section 5.3 of `docs/design/interface-code.md` MUST be true. A new kind of content on the page needs the owner's approval again.
     - Nobody force-pushes `main`.
 12. Documents, API documentation, commit messages, and recipe help use Canadian English and ASCII punctuation.
 13. Hardware and audio facts have sources. A register, a timing, or a limit comes from a cited source or from a measurement by this project, and the two are told apart. An agent that finds no source records an open question and does not guess.
