@@ -181,8 +181,10 @@ impl Decoder {
     /// Returns whether the last of `samples` lies before the next frame, so that
     /// [`render_samples`](Self::render_samples) gives only silence from now on.
     ///
-    /// The result holds after a call to that function with the same `samples`. The function
-    /// is safe to call in the audio path.
+    /// The result holds after a call to that function with the same `samples`. If
+    /// the last sample is the first one of its block, it can be true only one call later,
+    /// because the decoder has not read that block yet. The function is safe to call in the
+    /// audio path.
     ///
     /// # Examples
     ///
