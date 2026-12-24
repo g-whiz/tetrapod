@@ -1413,7 +1413,22 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 | Reserve | 448 | |
 | Total | 32,768 | |
 
-The kit with the drum models takes 2,376 bytes on a target with addresses of 32 bits (measured with `size_of`). The largest parts are the last two ticks of its 4 voices, with 1,024 bytes, and the state of 4 hits, with 300 each. The largest model takes 288 bytes. A hit shares its memory between a model and the parts of a hybrid hit, because it never has both, and the noise shares the memory of the decoder. The kit needs no `ParameterTable`, because its parameters follow each other in the patch.
+These sizes were measured with `size_of` on a target with addresses of 32 bits:
+
+| Type | Bytes |
+| --- | --- |
+| `Engine` | 45,348 |
+| `Track` | 9,864, of the 15,360 that the limits allow without the reserved rows |
+| `TrackModulation` | 5,732 |
+| `Kit`, `Synthesizer`, `Sampler` | 2,472, 1,532, and 556 |
+| `InsertSlot` | 164 |
+| `TrackAudio` | 1,056 |
+| `TrackReport`, `Channel` | 64 and 40 |
+| `Mixer`, without the lines of the delay and the reverb | 5,892 |
+
+A track has one instrument at present, so the second instrument of the table is still to come with step 15.
+
+ The largest parts of the kit are the last two ticks of its 4 voices, with 1,024 bytes, and the state of 4 hits, with 300 each. The largest model takes 288 bytes. A hit shares its memory between a model and the parts of a hybrid hit, because it never has both, and the noise shares the memory of the decoder. The kit needs no `ParameterTable`, because its parameters follow each other in the patch.
 
 No instrument needs more than 4 voices in `vave-mod`, because tails have none there.
 
@@ -1443,6 +1458,9 @@ The limits leave room for what exists. These depths include every function below
 | `Synthesizer::render`, the deepest that renders, with the frame of the kernel `synthesizer`, into which the compiler puts it | 1,548 |
 | `Kit::render`, with the frame of the kernels `kit-*`, into which the compiler puts it | 1,168 |
 | The function of the kernel `synthesizer` that creates a synthesizer | 1,648 |
+| `Instrument::replace`, which starts a new instrument in its place | 1,700 |
+| `ReverbSend::run` | 1,792 |
+| `Track::render`, with the frame of the kernels `song-*`, into which the compiler puts it | 3,136, through `Instrument::replace` |
 
 `vave-dsp-check` uses up to 4,800 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,164 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
 
@@ -1503,7 +1521,7 @@ The tests of whole tracks drive the engine with a real `Sequencer`, because only
 - Overload: the plan keeps the budget of each core at every pressure, also while notes start in every tick, unless only one new note on each track is left. Its order equals that of a plain model for random notes, and `song-busy` with a usual patch ends no voice. The protected voice of a track goes last, also when it is released. If the new notes alone exceed the budget, each track still starts one. A repeated hit in a kit that fits ends no voice of another track. After one spike, the pressure is 0 again within a second for each level, also in a song that fills the budget.
 - Extremes (TEST-16, TEST-18): silence, all parameters at their ends, truncated recordings, and a step index above 88 cause no panic.
 
-`vave-kernels` gets one kernel for each instrument and one for a song on 4 tracks, which play for 2 s with changes of modules. The kernels `synthesizer`, `sampler`, and `kit-*` exist. Each plays 8 blocks and changes no module. The kernel `inserts` runs three slots for 16 blocks and changes all of them at once. The kernel `waveform` checks the columns of Section 4.2.5, and the kernel `mixer` the channels and the mixer (Section 8.2.3). `just check-device-dsp` compares their digests with target code. The song kernel then replaces the hand-made tracks of the full load in the benchmark, so that `just device-cost` estimates the code that will ship. Until then, both exist.
+`vave-kernels` has kernels for each instrument and for a song on 4 tracks. The kernels `synthesizer`, `sampler`, and `kit-*` play 8 blocks and change no module. The kernel `inserts` runs three slots for 16 blocks and changes all of them at once. The kernel `waveform` checks the columns of Section 4.2.5, and the kernel `mixer` the channels and the mixer (Section 8.2.3). The kernels `song-*` play the whole engine with the sequencer for 8 blocks, and no module changes in them (Section 5.6 of `docs/design/benchmark.md`). `just check-device-dsp` compares their digests with target code. The song is to replace the hand-made tracks of the full load in the benchmark. Until then, both exist.
 
 ### 12.3. Tests of the Noise Kernel
 
@@ -1764,7 +1782,7 @@ Each step is a change of its own that passes `just check`, is reviewed, and is m
 | 14 | Module `track`: the order of a tick, one instrument of each kind, the inserts, the channel, and the counters, which exist | 9 to 12 |
 | 15 | Changes of modules and patches during playback, the overload levels, and what a `load` does while a tail sounds (Section 9) | 14, complete |
 | 16 | Module `engine`: the four tracks with the mixer, and the tests for any split, which exist | 13, 14 |
-| 17 | `vave-kernels`: the four kernels and their digests, and the engine as the full load of the benchmark | 15, 16 |
+| 17 | `vave-kernels`: the kernels and their digests, which exist, a song that changes modules, and the engine as the full load of the benchmark | 15, 16 |
 | 18 | `vave-dsp`: the kernel `noise`, with the tests of Section 12.3, which exists. It has a late number so that the others stay as they are. | 6 |
 | 19 | `vave-dsp`: the module `drums` with the tests of Section 12.4, which exists | 6 |
 
