@@ -296,7 +296,7 @@ The other built-in modes need no tuning. Their semitones are general knowledge a
 - Right after M6 (OD-46): Swing, live recording, and the external clock. Micro-timing, step recording, continue, and jumps come with them (proposal).
 - Note effects: The other settings of the phantom step, the seed that is not frozen, chance, conditions, and repeats per note, then the effects in the order of OD-25, with bounce last.
 - Arrangement: 4 clips per track, scenes, launch quantization, and key and mode per scene.
-- Format: The note format is complete in M6. Until a stage exists, the planned crate `vave-project` accepts only the neutral value of its fields.
+- Format: The note format is complete in M6. Until a stage exists, `vave-project` accepts only the neutral value of its fields.
 - Parallel work: The modules `counts`, `time`, `note`, and `event` come first. Then `sync`, `song`, `sounding`, `tuning`, and one file per effect can be written side by side. `player` and `record` join them.
 
 ## 10. Interface

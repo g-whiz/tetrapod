@@ -8,9 +8,9 @@ use vave_seq::{BlockOutput, Edit, Sequencer, Song, TRACKS};
 #[derive(Clone, Debug)]
 pub(crate) struct State {
     song: Song,
-    patches: [Patch; TRACKS],
-    sequencer: Sequencer,
-    output: BlockOutput,
+    pub(crate) patches: [Patch; TRACKS],
+    pub(crate) sequencer: Sequencer,
+    pub(crate) output: BlockOutput,
     block_count: u32,
 }
 
@@ -26,7 +26,7 @@ impl State {
     }
 
     /// Empties the state. A new one would take more than the stack of the device.
-    fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         const SEQUENCER: Sequencer = Sequencer::new();
         const PATCH: Patch = Patch::new();
         self.reset_song();
@@ -37,6 +37,14 @@ impl State {
 
     fn reset_song(&mut self) {
         let _is_reset = self.song.apply(&Edit::Reset).is_ok();
+    }
+}
+
+impl State {
+    #[inline(never)]
+    pub(crate) fn next_block(&mut self) {
+        self.sequencer
+            .next_block(&self.song, &self.patches, &mut self.output);
     }
 }
 
