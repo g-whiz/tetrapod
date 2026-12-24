@@ -12,7 +12,7 @@ use crate::{
     fm::Ratio,
     noise::Random,
     sine,
-    unrolled::each,
+    unrolled::{each, each_in_pairs},
 };
 
 /// The machine and the sound that the constants of a [`Snare`] belong to.
@@ -275,6 +275,7 @@ impl Snare {
     /// Creates a hit at its start.
     ///
     /// `seed` selects the noise. The function is safe to call in the audio path.
+    #[inline]
     #[must_use]
     pub fn new(kind: Kind, seed: u32, settings: Settings) -> Self {
         let constants = kind.constants();
@@ -312,6 +313,7 @@ impl Snare {
     /// Changes the settings from the next segment on.
     ///
     /// The function is safe to call in the audio path.
+    #[inline]
     pub fn set(&mut self, settings: Settings) {
         let old = &self.settings;
         self.changes.0 |= Changes::of(SWEEP, settings.sweep != old.sweep)
@@ -419,14 +421,14 @@ impl Snare {
         let [increment, other_increment] = self.increments;
         let [mut phase, other_phase] = self.phases;
         let ([mut first, mut second], mut after) = (self.levels, self.after);
-        each(output, |output| {
+        each_in_pairs(output, |output| {
             *output = first.advance() * sine(phase);
             phase = phase.wrapping_add(increment);
         });
         self.phases = [phase, advanced(other_phase, other_increment, output.len())];
         if !second.is_silent() {
             let mut phase = other_phase;
-            each(output, |output| {
+            each_in_pairs(output, |output| {
                 *output += second.advance() * sine(phase);
                 phase = phase.wrapping_add(other_increment);
             });

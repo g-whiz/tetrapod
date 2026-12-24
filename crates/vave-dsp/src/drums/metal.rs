@@ -384,6 +384,7 @@ impl Metal {
     /// Creates a hit at its start.
     ///
     /// The function is safe to call in the audio path.
+    #[inline]
     #[must_use]
     pub fn new(kind: Kind, settings: Settings) -> Self {
         let constants = kind.constants();
@@ -417,6 +418,7 @@ impl Metal {
     /// Changes the settings from the next segment on.
     ///
     /// The function is safe to call in the audio path.
+    #[inline]
     pub fn set(&mut self, settings: Settings) {
         let old = &self.settings;
         self.changes.0 |= Changes::of(DECAY, settings.decay != old.decay)

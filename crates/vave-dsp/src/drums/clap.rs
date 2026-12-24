@@ -210,6 +210,7 @@ impl Clap {
     /// Creates a clap at its start.
     ///
     /// `seed` selects the noise. The function is safe to call in the audio path.
+    #[inline]
     #[must_use]
     pub fn new(kind: Kind, seed: u32, settings: Settings) -> Self {
         let constants = kind.constants();
@@ -240,6 +241,7 @@ impl Clap {
     /// on.
     ///
     /// The function is safe to call in the audio path.
+    #[inline]
     pub fn set(&mut self, settings: Settings) {
         let old = &self.settings;
         self.changes.0 |= Changes::of(DECAY, settings.decay != old.decay)

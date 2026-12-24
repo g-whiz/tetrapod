@@ -11,9 +11,7 @@ use vave_dsp::{
 };
 
 use super::settings::PartValues;
-use crate::{
-    Recording, RecordingError, SampleFormat, TickBuffer, context::limited, tables::kit::NOISE,
-};
+use crate::{Recording, RecordingError, SampleFormat, TickBuffer, tables::kit::NOISE};
 
 const TICK: usize = TICK_FRAMES as usize;
 
@@ -52,16 +50,16 @@ fn recording<'a>(recordings: &'a [Recording<'a>], entry: u8) -> Option<&'a Recor
 
 fn speed(recording: &Recording<'_>, semitones: f32) -> Speed {
     let factor = exp2(semitones * (1.0 / 12.0));
-    limited!(Speed, value, recording.sample_rate() / SAMPLE_RATE * factor)
+    Speed::limited(recording.sample_rate() / SAMPLE_RATE * factor)
 }
 
 fn brightness(semitones: f32) -> Brightness {
-    limited!(Brightness, semitones, semitones)
+    Brightness::limited(semitones)
 }
 
 /// Returns an envelope that starts at 1, because a scale that is not finite ends its attack.
 fn falling(seconds: f32) -> Envelope {
-    let decay = limited!(Decay, seconds, seconds);
+    let decay = Decay::limited(seconds);
     let mut envelope = Envelope::new(Attack::MIN, decay, Sustain::MIN, Release::MIN);
     envelope.start();
     envelope.scale(f32::INFINITY);
@@ -123,7 +121,7 @@ impl Parts {
             self.sweep_rate = rate(values.sweep_time);
         }
         for (envelope, seconds) in self.envelopes.iter_mut().zip(values.decays) {
-            let decay = limited!(Decay, seconds, seconds);
+            let decay = Decay::limited(seconds);
             envelope.set(Attack::MIN, decay, Sustain::MIN, Release::MIN);
         }
         let [tone_level, sample_level] = values.levels;
@@ -265,7 +263,7 @@ fn semitones(values: &PartValues, sweep: f32) -> f32 {
 
 fn frequency(values: &PartValues, semitones: f32) -> Frequency {
     let hertz = values.frequency * exp2(semitones * (1.0 / 12.0));
-    limited!(Frequency, hertz, hertz)
+    Frequency::limited(hertz)
 }
 
 #[expect(clippy::cast_precision_loss, reason = "a tick has few frames")]

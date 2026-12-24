@@ -7,7 +7,12 @@ use super::{
     WORD, bend, cut_off, factor, limited_increment, ratio, segment_factor, shifted, smoothing,
     sweep_rise,
 };
-use crate::{Frequency, TICK_FRAMES, noise::Random, sine, unrolled::each};
+use crate::{
+    Frequency, TICK_FRAMES,
+    noise::Random,
+    sine,
+    unrolled::{each, each_in_pairs},
+};
 
 /// The machine and the sound that the constants of a [`Kick`] belong to.
 #[non_exhaustive]
@@ -231,6 +236,7 @@ impl Kick {
     ///
     /// `seed` selects the noise of the click. The function is safe to call in the audio
     /// path.
+    #[inline]
     #[must_use]
     pub fn new(kind: Kind, seed: u32, settings: Settings) -> Self {
         let constants = kind.constants();
@@ -270,6 +276,7 @@ impl Kick {
     ///
     /// A new [`hold`](Settings::hold) has no effect on a hit that has started. The
     /// function is safe to call in the audio path.
+    #[inline]
     pub fn set(&mut self, settings: Settings) {
         let old = &self.settings;
         self.changes.0 |= Changes::of(SWEEP, settings.sweep != old.sweep)
@@ -364,7 +371,7 @@ impl Kick {
         let [mut before, mut after] = self.levels;
         let (mut phase, mut increment) = (self.phase, self.increment);
         let step = self.increment_step;
-        each(output, |output| {
+        each_in_pairs(output, |output| {
             *output = before.advance() * sine(phase);
             phase = phase.wrapping_add(increment);
             increment = increment.wrapping_add_signed(step);

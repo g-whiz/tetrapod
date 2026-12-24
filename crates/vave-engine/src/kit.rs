@@ -208,8 +208,11 @@ impl Kit {
     ) {
         let parameters = Parameters::new(context.modulation());
         let voices = self.voices;
-        for voice in voices.oldest_first() {
-            self.start(voice, context, &parameters, report);
+        let is_starting = |slot: &Slot| matches!(slot.state, State::Starting(..));
+        if self.slots.iter().any(is_starting) {
+            for voice in voices.oldest_first() {
+                self.start(voice, context, &parameters, report);
+            }
         }
         let mut squares = None;
         self.render_squares(context, &mut squares);

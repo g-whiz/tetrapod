@@ -185,8 +185,7 @@ fn ratio(semitones: f32) -> f32 {
 
 /// Returns `hertz` moved by the [`ratio`] of a shift, within the range of a filter.
 fn shifted(hertz: f32, ratio: f32) -> Cutoff {
-    let hertz = hertz * ratio;
-    Cutoff::new(hertz.clamp(Cutoff::MIN.hertz(), Cutoff::MAX.hertz())).unwrap_or(Cutoff::MAX)
+    Cutoff::limited(hertz * ratio)
 }
 
 /// Returns the highest pitch of a sweep less its end, as a multiple of its end.

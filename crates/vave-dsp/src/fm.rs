@@ -7,7 +7,7 @@ use core::f32::consts::TAU;
 
 use crate::{
     Frequency, TICK_FRAMES, oscillator::increment, parameter::parameter, ramp::Ramps, sine,
-    unrolled::each,
+    unrolled::each_in_pairs,
 };
 
 parameter! {
@@ -119,10 +119,10 @@ impl FmPair {
         mut feedback: impl FnMut() -> f32,
     ) {
         let mut pair = *self;
-        each(output, |output| {
+        each_in_pairs(output, |output| {
             *output = pair.advance_modulator(feedback());
         });
-        each(output, |output| {
+        each_in_pairs(output, |output| {
             *output = pair.advance_carrier(*output, index());
         });
         *self = pair;

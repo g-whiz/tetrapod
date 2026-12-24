@@ -70,6 +70,7 @@ impl StereoGain {
     ///
     /// The lengths follow the same rule as in [`render`](Self::render). The function
     /// is safe to call in the audio path.
+    #[inline(never)]
     pub fn add(&mut self, input: &[f32], left: &mut [f32], right: &mut [f32]) {
         add(&mut self.0, input, left, right);
     }
@@ -94,6 +95,7 @@ impl StereoGain {
     /// to silence them.
     ///
     /// The function is safe to call in the audio path.
+    #[inline(never)]
     pub fn add_to_silence(&mut self, input: &[f32], left: &mut [f32], right: &mut [f32]) {
         run(&mut self.0, input, left, right, |output, sample| {
             *output = 0.0 + sample;
