@@ -38,7 +38,7 @@ There is one FM-1, called the unit, and no spare. An agent MUST read `docs/desig
 10. The only documents are `AGENTS.md`, `CLAUDE.md`, and the `docs/` tree. The agent writes no README until the owner asks for one.
 11. Files change only in a git worktree under `.worktrees/`, on a branch named `feature/<short-description>`. Publishing follows these limits:
     - Without asking, an agent may commit, push a branch, open a draft pull request, squash-merge locally with `just merge BRANCH`, and push `main` after that merge.
-    - The owner's go-ahead in the current session is needed to open a pull request that is ready for review, mark a draft ready, post a comment or a review, resolve a thread, and create a release or a tag.
+    - The owner's go-ahead in the current session is needed to open a pull request that is ready for review, mark a draft ready, post a comment or a review, resolve a thread, create a release or a tag, and publish the page of the interface with `just interface-page-publish`. Everyone can see that page. Section 5.3 of `docs/design/interface-code.md` lists what has to be true before each time. A new kind of content on it needs the owner's approval, too.
     - Nobody force-pushes `main`.
 12. Documents, API documentation, commit messages, and recipe help use Canadian English and ASCII punctuation.
 13. Hardware and audio facts have sources. A register, a timing, or a limit comes from a cited source or from a measurement by this project, and the two are told apart. An agent that finds no source records an open question and does not guess.
@@ -60,7 +60,7 @@ What exists:
 - The crate `vave-project`, which turns a project into the bytes of a flash place and loads it after every check, and the project store, which saves and deletes 4 projects in 5 flash places. The store has run only with a simulated flash in the tests on the host, because no crate implements the interface to the real flash. Only the tests and the emulator check use the crate, and the emulator check does not use the store.
 - The crate `vave-ui`, with the overview, the mixer, the step editors for drums and melodies, and the views of the tracks. The screens for projects, effects, and macros, and the editors of the sampler and the drum kit do not exist. The recipe `interface-screens` draws the screens on the host.
 - The image `vave-prototype`, which runs `vave-ui` with the simple sounds of the crate `vave-demo`, and the recipe `emulator-page`, which shows it in the browser (`docs/design/interface-code.md`). It is for the emulator only, holds no recovery core, and nobody flashes it.
-- The crate `vave-web`, which compiles `vave-ui` and `vave-demo` to WebAssembly, and the recipe `interface-page`, which shows them on a page of this project without the emulator (Section 5.2 of `docs/design/interface-code.md`). Nothing publishes the page.
+- The crate `vave-web`, which compiles `vave-ui` and `vave-demo` to WebAssembly, and the recipe `interface-page`, which shows them on a page of this project without the emulator (Section 5.2 of `docs/design/interface-code.md`). The workflow `pages.yml` and the recipe `interface-page-publish` can publish the page, and neither has run.
 - The portable parts of the benchmark in `vave-kernels`: the full load, the modulation cases, the list of cases, the statistics, and the records. No image times them, and no tool reads the records. `just device-cost` estimates that the slowest block of the full load needs 0.98 times the cycles that both cores together may use, and a busy block that music can produce 0.90 times, by the calibrated value and with the firmware profile (Section 5.5 of `docs/design/benchmark.md`). Both loads use hand-made synthesizer voices. With those of `vave-engine`, they need an estimated 1.03 to 1.05 and 0.99 to 1.03 times these cycles, so the slowest one does not fit.
 - The pinned device toolchain, the crates `vave-kernels` and `vave-firmware`, the emulator runner, the recipes that build the images and check them in the emulator, and a check of the largest depth of their stacks. The firmware plays a test tone and answers the keep-alive message and the status request over USB MIDI.
 - The recovery core in the crates `vave-recovery` and `vave-recovery-core`, its glue in `vave-firmware`, and the test build, whose analogue output is silent.
@@ -99,6 +99,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | `scripts/` | The custom checkers, the scripts that recipes run, the pins of the three toolchain archives in `device-pins.bash`, and the dependency list of the recovery core in `recovery-dependencies.txt` |
 | `clippy.toml`, `deny.toml`, `taplo.toml`, `typos.toml`, `.config/nextest.toml` | Tool configuration |
 | `.github/workflows/ci.yml` | CI, with the jobs `check`, `ci-only`, `coverage`, `device`, and `page` |
+| `.github/workflows/pages.yml` | The workflow that publishes the page of the interface, which starts only by hand |
 | `.pre-commit-config.yaml` | The git hooks |
 | `.claude/settings.json` | Claude Code settings |
 | `LICENSE` | The GNU General Public License, version 3 |

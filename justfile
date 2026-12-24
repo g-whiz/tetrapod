@@ -471,6 +471,11 @@ interface-page-build:
 interface-page-publishable:
     @scripts/interface-page publishable "{{ pinned_toolchain }}"
 
+# Publish the page that simulates the interface from main on GitHub Pages, where everyone can see it: start its workflow and wait for the end. It needs the owner's go-ahead
+[group('host')]
+interface-page-publish:
+    @scripts/publish-page
+
 # Show the page that simulates the interface: build it, and serve it on 127.0.0.1 only, at the given port, until Ctrl+C
 [group('host')]
 interface-page PORT="8643": interface-page-build

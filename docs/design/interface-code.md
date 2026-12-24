@@ -98,6 +98,19 @@ The emulator was the first plan for this page. It can start the plain image with
 - The page links the commit from which it was built. `just interface-page-publishable` builds it only from a clean commit on `origin/main`.
 - The build uses one pinned release of Rust, so its output and the licences of the parts stay the same.
 
+### 5.3. Publishing
+
+The workflow `.github/workflows/pages.yml` publishes the page on GitHub Pages, where everyone can see it. It starts only by hand and only on `main`. Its first job builds the page with `just interface-page-publishable` and uploads the files. Its second job may publish, so it checks out nothing and runs no code of the repository. `just check-workflow-pins` accepts the permissions `pages: write` and `id-token: write` in this job and nowhere else.
+
+These conditions hold for every page that is published:
+
+- It holds no recordings, and nothing that is made from them, such as pictures of waveforms.
+- It holds no code of the manufacturer and no package that a person could install on a device.
+- `licences.txt` names every part that is the work of others, with its licence.
+- It names no person, computer, or directory.
+- It sends no request to another server.
+- It has passed a review of these points since its last change.
+
 ## 6. Open Questions
 
 1. How much of one core the interface needs on the unit is not known. The emulator counts one cycle for each instruction, and the chip needs more.

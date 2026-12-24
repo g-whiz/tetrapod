@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'USAGE'
+usage: publish-page
+
+Starts the workflow that publishes the page of the interface from main on GitHub
+Pages, where everyone can see it, and waits until it has ended. Exits 1 if the
+workflow fails, or if main here is not main on GitHub.
+USAGE
+}
+
+case "$#:${1:-}" in
+    0:) ;;
+    1:-h | 1:--help)
+        usage
+        exit 0
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
+
+workflow=pages.yml
+fail() {
+    printf 'publish-page: %s\n' "$1" >&2
+    exit 1
+}
+newest_run() {
+    gh run list --workflow "${workflow}" --branch main --event workflow_dispatch --limit 1 \
+        --json databaseId --jq '.[0].databaseId // 0'
+}
+
+local_main="$(git rev-parse --verify refs/heads/main)"
+remote_main="$(git ls-remote --exit-code origin refs/heads/main | cut -f 1)"
+[[ "${local_main}" == "${remote_main}" ]] || fail "main here is ${local_main}, but on GitHub it is ${remote_main}"
+
+before="$(newest_run)"
+gh workflow run "${workflow}" --ref main
+run="${before}"
+# GitHub lists a new run only after some seconds, and the command does not name it.
+for _ in {1..30}; do
+    sleep 2
+    run="$(newest_run)"
+    [[ "${run}" == "${before}" ]] || break
+done
+[[ "${run}" != "${before}" ]] || fail "the workflow did not start within a minute"
+gh run watch "${run}" --exit-status
