@@ -1,7 +1,7 @@
 use std::{env, fs, path::Path};
 
 use vave_mod::{
-    Access, Curve, Descriptor, ModulatorKind, ModuleDescriptor, ModuleKind, Norm, Unit,
+    Access, Curve, Descriptor, ModulatorKind, ModuleDescriptor, ModuleKind, Norm, NoteValue, Unit,
 };
 use vave_project::{CATALOGUE, FORMAT_VERSION, Instrument};
 
@@ -38,17 +38,35 @@ fn describe_instrument(instrument: &Instrument) -> Vec<String> {
     lines
 }
 
+/// Returns ascending numbers as ranges, such as `0-6, 8-11`.
+fn ranges(numbers: &[u8]) -> String {
+    let runs = numbers.chunk_by(|number, next| number + 1 == *next);
+    let runs = runs.map(|run| match run {
+        [number] => number.to_string(),
+        _ => format!("{}-{}", run[0], run[run.len() - 1]),
+    });
+    runs.collect::<Vec<_>>().join(", ")
+}
+
+/// Returns whether a text of [`ranges`] has a number.
+fn has_number(ranges: &str, number: u8) -> bool {
+    ranges.split(", ").any(|run| {
+        let (first, last) = run.split_once('-').unwrap_or((run, run));
+        (first.parse().unwrap()..=last.parse().unwrap()).contains(&number)
+    })
+}
+
 /// Returns the facts about a module. `recorded` says which parameters the module had at
 /// first. A save stores every value, so only a parameter that joined later takes its
 /// default when an older project loads.
 fn describe(place: &str, module: &ModuleDescriptor, recorded: &str) -> Vec<String> {
     let name = format!("{place}, module {}", module.kind().number());
-    let later = format!("{name}: defaults matter from parameter ");
-    let numbers = module.parameters().iter().map(Descriptor::number);
-    let next = numbers.max().map_or(0, |number| number + 1);
-    let first = recorded.lines().find_map(|line| line.strip_prefix(&later));
-    let first = first.map_or(next, |number| number.parse().unwrap());
-    let mut lines = vec![name.clone(), format!("{later}{first}")];
+    let title = format!("{name}: first parameters ");
+    let mut present: Vec<_> = module.parameters().iter().map(Descriptor::number).collect();
+    present.sort_unstable();
+    let first = recorded.lines().find_map(|line| line.strip_prefix(&title));
+    let first = first.map_or_else(|| ranges(&present), str::to_owned);
+    let mut lines = vec![name.clone(), format!("{title}{first}")];
     for parameter in module.parameters() {
         let name = format!(
             "{name}, parameter {} {}",
@@ -63,9 +81,12 @@ fn describe(place: &str, module: &ModuleDescriptor, recorded: &str) -> Vec<Strin
         } else {
             lines.push(format!("{name}: {scope:?} {:?}", parameter.curve()));
         }
-        if parameter.number() >= first {
+        if !has_number(&first, parameter.number()) {
             let default = parameter.default_value();
             lines.push(format!("{name}: {default:?} by default"));
+        }
+        if let Some(value) = parameter.note_value() {
+            lines.push(format!("{name}: adds the {value:?} of a note"));
         }
         if place.starts_with(SHARED) {
             continue;
@@ -159,6 +180,13 @@ fn a_changed_identifier_breaks_a_recorded_line() {
             module(1, &[kind, parameter(1, "Attack", square), release]),
         ),
         ("scope", module(1, &[kind, attack.per_voice(), release])),
+        (
+            "value of a note",
+            module(
+                1,
+                &[kind, attack.with_note_value(NoteValue::Level), release],
+            ),
+        ),
         (
             "access",
             module(
@@ -266,4 +294,17 @@ fn only_the_default_of_a_later_parameter_is_a_fact() {
     let release = with_default(release, Norm::ONE);
     let present = describe("insert", &module(1, &[kind, attack, release]), &first);
     assert_eq!(present.join("\n"), first);
+}
+
+#[test]
+fn a_parameter_that_fills_a_gap_has_its_default_as_a_fact() {
+    let [kind, attack, release] = PARAMETERS;
+    let decay = parameter(7, "Decay", release.curve());
+    let recorded = describe("insert", &module(1, &[kind, attack, decay]), "");
+    assert_eq!(recorded[1], "insert, module 1: first parameters 0-1, 7");
+    let present = module(1, &[kind, attack, release, decay]);
+    let present = describe("insert", &present, &recorded.join("\n"));
+    let added = missing(&lines(&present), &lines(&recorded));
+    assert!(added.contains(&"insert, module 1, parameter 2 Release: Norm(0) by default"));
+    assert_eq!(missing(&lines(&recorded), &lines(&present)), [""; 0]);
 }
