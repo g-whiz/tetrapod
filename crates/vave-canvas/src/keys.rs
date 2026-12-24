@@ -26,6 +26,7 @@ pub(crate) enum Shape {
     Frame,
     Fine,
     Picture,
+    Line,
 }
 
 /// Returns the tiles that these columns of the display touch.
@@ -83,6 +84,20 @@ pub(crate) fn add_area(
             pair(upper, lower),
             detail,
         ];
+        add(keys, tile, words);
+    }
+}
+
+/// Adds a vertical line, which is one pixel wide, to the key of its tile. `rows` are the
+/// upper and the lower end in sixteenths of a pixel, cut at the edges of the strip.
+pub(crate) fn add_line(keys: &mut Keys, x: i16, rows: (i16, i16), colour: Colour) {
+    let words = [
+        colour.bits() << 8 | Shape::Line as u32,
+        x.cast_unsigned().into(),
+        pair(rows.0, rows.1),
+        0,
+    ];
+    for tile in tiles(x, x + 1) {
         add(keys, tile, words);
     }
 }

@@ -19,6 +19,9 @@ fn drawn(first: i16, draw: impl Fn(&mut Canvas<'_>)) -> Vec<[u16; WIDTH]> {
 }
 
 fn all_shapes(canvas: &mut Canvas<'_>) {
+    canvas.lines(120, (0..60).map(|x| (x * 9, 700 + x * 23)), FRONT);
+    canvas.lines(-3, (0..9).map(|x| (300 - x, 300 + x)), FRONT);
+    canvas.lines(236, (0..9).map(|_| (90, 80)), FRONT);
     canvas.rounded(Area::new(3, 5, 41, 37), 9, FRONT);
     canvas.rounded(Area::new(50, 11, 7, 30), 20, FRONT);
     canvas.rounded(Area::new(-6, -4, 20, 20), 8, FRONT);
