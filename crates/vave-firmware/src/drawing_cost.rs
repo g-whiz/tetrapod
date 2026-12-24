@@ -151,7 +151,8 @@ impl Device {
     /// shows the moving column.
     fn played_page(&self, track: u8) -> u8 {
         let track = TrackIndex::all().nth(track.into());
-        let position = track.and_then(|track| self.session.status().track(track).position());
+        let status = self.session.status(self.sound.patches());
+        let position = track.and_then(|track| status.track(track).position());
         position.map_or(0, |position| position.step().number() / 16)
     }
 
