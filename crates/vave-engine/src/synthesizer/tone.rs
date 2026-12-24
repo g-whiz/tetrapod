@@ -36,6 +36,9 @@ pub(super) struct Tone {
     note_gain: f32,
     note_pan: Amount,
     part: Part,
+    /// The present place between left and right, from -1 to 1.
+    pan: f32,
+    pan_lag: PanLag,
     is_held: bool,
     is_leaving: bool,
 }
@@ -89,10 +92,9 @@ impl Tone {
         let note_gain = gain_of(note, part);
         let note_pan = note.pan().into();
         let level = note_gain * values.level;
-        let pan = values.pan + part.place() * settings.spread;
-        let [left, right] = pan_gains(pan, note_pan).map(|gain| gain * level);
+        let pan = pan_of(settings, values, part, note_pan);
+        let [left, right] = pan_gains(pan, Amount::ZERO).map(|gain| gain * level);
         let [first, second] = frequencies(&glide, settings, values, part);
-        let [first_phase, second_phase] = part.phases();
         let mut envelope = Envelope::new(
             settings.attack,
             settings.decay,
@@ -102,8 +104,8 @@ impl Tone {
         envelope.start();
         Self {
             oscillators: [
-                Oscillator::with_phase(first, first_phase),
-                Oscillator::with_phase(second, second_phase),
+                Oscillator::with_phase(first, part.phase()),
+                Oscillator::with_phase(second, part.phase()),
             ],
             shapes: shapes(settings, values),
             mix: Ramp::new(values.mix),
@@ -116,6 +118,8 @@ impl Tone {
             note_gain,
             note_pan,
             part,
+            pan,
+            pan_lag: PanLag::OVER,
             is_held: true,
             is_leaving: false,
         }
@@ -149,8 +153,8 @@ impl Tone {
             },
         );
         self.level = self.note_gain * values.level;
-        let pan = values.pan + self.part.place() * settings.spread;
-        let [left, right] = pan_gains(pan, self.note_pan).map(|gain| gain * self.level);
+        self.pan = pan_of(settings, values, self.part, self.note_pan) + self.pan_lag.advance();
+        let [left, right] = pan_gains(self.pan, Amount::ZERO).map(|gain| gain * self.level);
         self.gain.set(left, right);
     }
 
@@ -173,6 +177,7 @@ impl Tone {
         self.note_gain = note_gain;
         self.part = part;
         self.note_pan = note.pan().into();
+        self.pan_lag = PanLag::new(self.pan - pan_of(settings, values, part, self.note_pan));
         self.glide = Glide::new(note, Some(&self.glide), settings);
         self.is_held = true;
         self.is_leaving = false;
@@ -198,8 +203,7 @@ impl Tone {
         self.envelope.is_finished()
     }
 
-    /// Returns the present gain of the voice. Only released voices are compared by it, so
-    /// none of them is in its attack.
+    /// Returns the present gain of the voice, by which the quietest voices are found.
     pub(super) fn loudness(&self) -> f32 {
         self.level * self.envelope.level()
     }
@@ -245,6 +249,39 @@ impl Tone {
             blend(output, second, || mix);
         }
     }
+}
+
+/// How far a voice still lies from the place of the note that took it over.
+///
+/// The distance shrinks over several ticks, because a jump within one tick clicks.
+#[derive(Clone, Copy, Debug)]
+struct PanLag {
+    distance: f32,
+    ticks: u8,
+}
+
+impl PanLag {
+    const TICKS: u8 = 8;
+    const OVER: Self = Self::new(0.0);
+
+    const fn new(distance: f32) -> Self {
+        Self {
+            distance,
+            ticks: Self::TICKS,
+        }
+    }
+
+    /// Moves on by a tick and returns the distance at its end.
+    fn advance(&mut self) -> f32 {
+        self.ticks = self.ticks.saturating_sub(1);
+        let left = f32::from(self.ticks) / f32::from(Self::TICKS);
+        self.distance * left * left * (3.0 - 2.0 * left)
+    }
+}
+
+/// Returns the place of a voice between left and right, from -1 to 1.
+fn pan_of(settings: &Settings, values: &Values, part: Part, note: Amount) -> f32 {
+    (values.pan + part.place() * settings.spread + note.to_f32()).clamp(-1.0, 1.0)
 }
 
 /// Moves each sample of `output` towards that of `second` by the share `mix`.

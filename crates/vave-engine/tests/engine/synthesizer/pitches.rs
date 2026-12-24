@@ -27,6 +27,20 @@ pub(super) fn cents_above(samples: &[f32], hertz: f64) -> f64 {
     1200.0 * (1.0 + difference / hertz).log2()
 }
 
+/// Returns the size of the sine of `hertz` in `samples`.
+pub(super) fn size_of_tone(samples: &[f32], hertz: f64) -> f64 {
+    let (mut real, mut imaginary, mut weights) = (0.0, 0.0, 0.0);
+    for (place, sample) in (0_u32..).zip(samples) {
+        let place = f64::from(place);
+        let weight = 0.5 - 0.5 * (TAU * place / to_f64(samples.len())).cos();
+        let angle = TAU * (hertz * place / SAMPLE_RATE).fract();
+        real += weight * f64::from(*sample) * angle.cos();
+        imaginary += weight * f64::from(*sample) * angle.sin();
+        weights += weight;
+    }
+    2.0 * real.hypot(imaginary) / weights
+}
+
 fn to_f64(frames: usize) -> f64 {
     f64::from(u32::try_from(frames).unwrap())
 }

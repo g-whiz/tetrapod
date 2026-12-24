@@ -1,7 +1,9 @@
-use vave_mod::{Norm, VOICES};
+use vave_engine::voices::{Placement, Previous};
+use vave_mod::{Norm, VOICES, VoiceIndex};
+use vave_seq::{FineOffset, Frame, Key, NoteId, NoteNumber, NoteStart, Tuning};
 
 use super::{
-    pitches::{cents_above, hertz},
+    pitches::{cents_above, hertz, size_of_tone},
     stage::{Stage, down, largest, number, plain, share, up},
 };
 
@@ -32,7 +34,43 @@ fn the_outer_voices_lie_apart_by_the_detuning_and_the_spread() {
     for (samples, semitones) in stage.audio.iter().zip([56.75, 57.25]) {
         let cents = cents_above(&samples[4000..], hertz(semitones));
         assert!(cents.abs() < 0.1, "{cents} cents at {semitones}");
+        let [own, other] = [semitones, 114.0 - semitones]
+            .map(|semitones| size_of_tone(&samples[4000..], hertz(semitones)));
+        assert!(
+            own > 0.3 && other < 1e-3,
+            "{own} and {other} at {semitones}"
+        );
     }
+}
+
+#[test]
+fn a_note_of_fewer_voices_gives_each_its_new_place() {
+    let mut stage = Stage::new(&unison(4, 0.25, 1.0));
+    stage.press(&[down(0, 0, 57, 128), up(5000, 0), down(5000, 1, 57, 128)]);
+    stage.run(4096);
+    stage.set(number::VOICES, Norm::for_choice(1, 4));
+    stage.run(48_000);
+    for (samples, semitones) in stage.audio.iter().zip([56.75, 57.25]) {
+        let [own, other] = [semitones, 114.0 - semitones]
+            .map(|semitones| size_of_tone(&samples[8000..], hertz(semitones)));
+        assert!(
+            own > 0.3 && other < 1e-3,
+            "{own} and {other} at {semitones}"
+        );
+    }
+}
+
+#[test]
+fn a_note_in_unison_reports_its_first_voice() {
+    let settings = unison(4, 0.3, 1.0);
+    let mut stage = Stage::new(&settings);
+    let number = NoteNumber::new(48).unwrap();
+    let pitch = Tuning::EQUAL.pitch(number, FineOffset::ZERO, Key::C);
+    let note = NoteStart::new(Frame::new(0).unwrap(), NoteId::new(0), number, pitch, 0);
+    let placement = stage.synthesizer.note_on(note, &mut stage.modulation);
+    let voice = VoiceIndex::new(0).unwrap();
+    let previous = Previous::Nothing;
+    assert_eq!(placement, Placement::Started { voice, previous });
 }
 
 #[test]
@@ -44,13 +82,51 @@ fn one_voice_sounds_as_without_unison() {
     assert_eq!(Stage::play(&unison(1, 1.0, 1.0), &notes, 4000), plain);
 }
 
+/// Checks the power of the whole sound and of its fundamental against one voice, in the
+/// first `frames` of a note.
+fn assert_power(mix: Norm, frames: u32, limits: [f64; 2]) {
+    for note in [33, 45, 57, 69] {
+        let presses = [down(0, 0, note, 128)];
+        let play = |voices, detune| {
+            let mut settings = unison(voices, detune, 0.0);
+            settings.push((number::MIX, mix));
+            settings.push((number::INTERVAL, share(0.5 + 0.11 / 48.0)));
+            Stage::play(&settings, &presses, frames)
+        };
+        let one = play(1, 0.0);
+        for voices in 2..=4 {
+            for detune in [0.05, 0.16, 0.3] {
+                let many = play(voices, detune);
+                let tone = |samples: &[f32]| band_power(samples, hertz(note.into()));
+                let whole = 10.0 * (power(&many) / power(&one)).log10();
+                let fundamental = 10.0 * (tone(&many) / tone(&one)).log10();
+                assert!(whole.abs() < limits[0], "{whole} dB with {voices} voices");
+                assert!(
+                    fundamental.abs() < limits[1],
+                    "{fundamental} dB with {voices} voices"
+                );
+            }
+        }
+    }
+}
+
+/// Returns the mean power of the fundamental over short windows, which are too short to
+/// tell the detuned voices apart.
+fn band_power(samples: &[f32], hertz: f64) -> f64 {
+    let step = 256;
+    let window = 2048;
+    let count = (samples.len() - window) / step + 1;
+    (0..count)
+        .map(|part| size_of_tone(&samples[part * step..part * step + window], hertz).powi(2))
+        .sum::<f64>()
+        / f64::from(u32::try_from(count).unwrap())
+}
+
 #[test]
 fn the_number_of_voices_hardly_changes_the_power() {
-    let expected = power(&Stage::play(&plain(), &[down(0, 0, 57, 128)], 176_400));
-    for voices in 2..=4 {
-        let sound = Stage::play(&unison(voices, 0.2, 0.0), &[down(0, 0, 57, 128)], 176_400);
-        let decibels = 10.0 * (power(&sound) / expected).log10();
-        assert!(decibels.abs() < 1.0, "{decibels} dB with {voices} voices");
+    for mix in [Norm::ZERO, Norm::HALF] {
+        assert_power(mix, 4_410, [1.6, 2.4]);
+        assert_power(mix, 88_200, [1.6, 2.4]);
     }
 }
 

@@ -110,9 +110,10 @@ impl Synthesizer {
     /// Starts a note in the next tick that is rendered.
     ///
     /// The note takes a free voice, or takes over one that sounds. The voice then keeps its
-    /// phase, its filter, and its loudness, so that it does not click. With the parameter
-    /// `Unison`, the note takes all voices that may sound, and the result is that of the
-    /// first one.
+    /// phase, its filter, and its loudness, and it moves to the pan of the new note within
+    /// 256 frames, so that the takeover does not click more than a release. With the
+    /// parameter `Unison`, the note takes all voices that may sound, and the result is that
+    /// of the first one.
     pub fn note_on(&mut self, start: NoteStart, modulation: &mut TrackModulation) -> Placement {
         let limit = self.voice_limit(modulation);
         let unison = self.table.get(number::UNISON);

@@ -1,8 +1,8 @@
 use vave_engine::{SYNTHESIZER, TrackReport, context::TickContext, synthesizer::Synthesizer};
 use vave_mod::{Norm, Patch, PatchChange, Place, TICK_FRAMES, TrackModulation};
 use vave_seq::{
-    BLOCK_FRAMES, BlockOutput, Event, Frames, Level, LiveNote, MELODIC_EFFECTS, NoteNumber,
-    NoteSource, Pitch, Sequencer, Song, TRACKS, TickIndex, TrackIndex,
+    BLOCK_FRAMES, Balance, BlockOutput, Event, Frames, Level, LiveNote, MELODIC_EFFECTS,
+    NoteNumber, NoteSource, Pitch, Sequencer, Song, TRACKS, TickIndex, TrackIndex,
 };
 
 pub(super) const TICK: usize = TICK_FRAMES as usize;
@@ -11,10 +11,14 @@ pub(super) const SAMPLE_RATE: f64 = 24_000_000.0 / 544.0;
 
 /// The numbers of the parameters.
 pub(super) mod number {
+    pub(in super::super) const FIRST_SHAPE: u8 = 0;
+    pub(in super::super) const FIRST_WIDTH: u8 = 1;
     pub(in super::super) const SECOND_SHAPE: u8 = 2;
+    pub(in super::super) const SECOND_WIDTH: u8 = 3;
     pub(in super::super) const INTERVAL: u8 = 4;
     pub(in super::super) const MIX: u8 = 5;
     pub(in super::super) const PITCH: u8 = 6;
+    pub(in super::super) const FILTER: u8 = 7;
     pub(in super::super) const CUTOFF: u8 = 8;
     pub(in super::super) const RESONANCE: u8 = 9;
     pub(in super::super) const ATTACK: u8 = 10;
@@ -96,6 +100,8 @@ pub(super) struct Stage {
     output: BlockOutput,
     presses: Vec<Press>,
     frame: u32,
+    /// The pan of each note that starts.
+    pub(super) note_pan: Balance,
 }
 
 impl Stage {
@@ -111,6 +117,7 @@ impl Stage {
             output: BlockOutput::new(),
             presses: Vec::new(),
             frame: 0,
+            note_pan: Balance::CENTRE,
         };
         stage.apply(PatchChange::Module(
             Place::NoteEffects,
@@ -178,6 +185,7 @@ impl Stage {
             for event in self.output.events(track, tick) {
                 match event {
                     Event::NoteStart(start) => {
+                        let start = start.with_pan(self.note_pan);
                         let placement = self.synthesizer.note_on(start, &mut self.modulation);
                         self.dropped += usize::from(placement.has_lost_note());
                     }
