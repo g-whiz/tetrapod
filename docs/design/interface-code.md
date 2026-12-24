@@ -31,7 +31,7 @@ The screens and what each control does are planned on the branch `feature/interf
 | `canvas` | The only functions that write pixels: rectangle, rounded rectangle, frame, part of a frame, rectangle with a place in sixteenths of a pixel, icon, and text |
 | `Lights` | Which controls are lit |
 
-A key that holds a note changes this note only while the editor that it was pressed in stays open. When an editor opens, the keys that are down only sound until they go up. Each turn of a knob also turns the release of a held note into more than a tap, so that a short press with a turn never removes the note.
+A key that holds a note changes this note only while the editor that it was pressed in stays open. When an editor opens or moves to another page, the keys that are down only sound until they go up. A short press removes a note only if nothing else happened meanwhile. A turn of a knob, OCT-, OCT+, or another screen at the release each keep the note.
 
 The interface has no clock. Each call gets the time in milliseconds, so a test can state exactly when a key was pressed. A second tap counts within 250 ms, which one constant sets.
 

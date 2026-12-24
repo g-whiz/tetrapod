@@ -480,7 +480,8 @@ impl Interface {
             Action::Throw(track, send) => set_throw(session, track, send, false),
             Action::Note(note) => {
                 session.end(note.place.clip.track(), key);
-                let is_tap = now.millis_since(hold.since) < TAP_MILLIS;
+                let is_short = now.millis_since(hold.since) < TAP_MILLIS;
+                let is_tap = is_short && hold.screen == self.screen;
                 self.release_note(note, is_tap, session, now);
             }
         }
@@ -597,10 +598,14 @@ impl Interface {
     }
 
     fn press_octave(&mut self, direction: i8, session: &mut Session) {
+        self.keep_held_notes();
         match (self.screen, Session::kind(self.track)) {
             (Screen::Steps, TrackKind::Drums | TrackKind::Sampler) => {
-                let page = self.page.saturating_add_signed(direction);
-                self.page = page.min(PAGES - 1);
+                let page = self.page.saturating_add_signed(direction).min(PAGES - 1);
+                if page != self.page {
+                    self.let_go_of_notes(session);
+                    self.page = page;
+                }
             }
             (Screen::Steps | Screen::Track, TrackKind::Synthesizer) => {
                 self.finish_tap(session);
@@ -675,8 +680,8 @@ impl Interface {
 
     /// Ends the hold of every note, whose key then only sounds until it goes up.
     ///
-    /// An editor that opens shows another clip or another step, so a turn must not
-    /// change a note that was held before.
+    /// An editor that opens or moves to another page no longer shows the held notes, so
+    /// a turn must not change them.
     fn let_go_of_notes(&mut self, session: &mut Session) {
         let mut result = Ok(());
         for hold in self.holds.iter_mut().flatten() {
@@ -754,6 +759,9 @@ impl Interface {
             }
         }
         self.note(result);
+        if self.shows_melody() && self.held_notes().next().is_some() {
+            self.show_selected_notes(session);
+        }
     }
 
     fn launch(&mut self, clip: ClipId, session: &mut Session) -> Action {

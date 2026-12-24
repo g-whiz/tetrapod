@@ -290,3 +290,55 @@ fn a_look_ends_the_wait_for_a_second_tap() {
     stage.press(black(1));
     assert_eq!(stage.notes(2, 0), []);
 }
+
+/// Presses the key of a note, does something else, and releases the key soon.
+fn is_kept(on: u8, meanwhile: fn(&mut Stage)) -> bool {
+    let mut stage = Stage::new();
+    stage.open(on, 0);
+    stage.tap(white(0));
+    stage.press(white(0));
+    meanwhile(&mut stage);
+    stage.release(white(0));
+    stage.wait(1_000);
+    stage.notes(on, 0).len() == 1
+}
+
+#[test]
+fn a_short_press_removes_no_note_that_no_longer_shows() {
+    for on in [0, 1, 2] {
+        assert!(!is_kept(on, |_| {}), "a tap removes a note of track {on}");
+        let ways: [(&str, fn(&mut Stage)); 5] = [
+            ("HOME", |stage| stage.tap(button(Button::Home))),
+            ("SEQ", |stage| stage.tap(button(Button::Seq))),
+            ("OCT+", |stage| stage.tap(button(Button::OctaveUp))),
+            ("OCT-", |stage| stage.tap(button(Button::OctaveDown))),
+            ("a look at the mixer", |stage| {
+                stage.press(button(Button::Home));
+                stage.press(black(1));
+            }),
+        ];
+        for (name, way) in ways {
+            assert!(is_kept(on, way), "track {on}, {name}");
+        }
+    }
+}
+
+#[test]
+fn a_knob_changes_no_step_on_another_page() {
+    for on in [0, 1] {
+        let mut stage = Stage::new();
+        stage.open(on, 0);
+        stage.press(white(0));
+        stage.tap(button(Button::OctaveDown));
+        stage.turn(Knob::One, -5);
+        let changed = [(0, 16, 0, 80)];
+        assert_eq!(stage.notes(on, 0), changed, "the first page still shows");
+        stage.tap(button(Button::OctaveUp));
+        stage.turn(Knob::One, -5);
+        stage.tap(button(Button::OctaveDown));
+        stage.turn(Knob::One, -5);
+        assert_eq!(stage.notes(on, 0), changed);
+        stage.release(white(0));
+        assert_eq!(stage.notes(on, 0), changed);
+    }
+}
