@@ -345,3 +345,17 @@ fn a_knob_changes_no_step_on_another_page() {
         assert_eq!(stage.notes(on, 0), changed);
     }
 }
+
+#[test]
+fn a_knob_scrolls_a_melody_back_to_the_held_note() {
+    let mut stage = Stage::new();
+    stage.open(2, 0);
+    let roll = |stage: &Stage| stage.drawn_from(0)[40 * 240..200 * 240].to_vec();
+    stage.press(white(4));
+    stage.turn(Knob::Algorithm, 60);
+    let away = roll(&stage);
+    stage.wait(100);
+    assert!(roll(&stage) == away, "nothing scrolls on its own");
+    stage.turn(Knob::One, -5);
+    assert!(roll(&stage) != away);
+}
