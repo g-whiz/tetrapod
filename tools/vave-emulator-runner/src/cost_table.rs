@@ -151,7 +151,8 @@ impl Display for CostFigure {
 /// Compares the costs with which the engine plans a block with those that kernels take.
 ///
 /// The figures for a drum hit with a tone alone or with noise have no kernel, so nothing
-/// compares them.
+/// compares them. A sampler uses the figures for the ring-down of a synthesizer. The chop of
+/// its kernel has no low part, so its end costs less, and the comparison leaves it out.
 ///
 /// # Errors
 ///
@@ -307,42 +308,20 @@ fn instruments(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableErr
 }
 
 /// Compares what the end of voices costs by the differences between blocks, because the other
-/// voices sound on.
+/// voices sound on. The kernel ends one voice, and then two others while that one rings down.
 fn ring_downs(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> {
     let kernel = find(kernels, "synthesizer-endings")?;
     let block = |place| kernel.of_block(Stage::Synthesizer, place);
-    let one_ends = block(2)?.saturating_sub(block(3)?);
-    let three_end = block(4)?.saturating_sub(block(5)?);
     let later = block(5)?.saturating_sub(block(15)?);
-    let further = three_end.saturating_sub(one_ends) / 2;
-
-    let kernel = find(kernels, "sampler-ending")?;
-    let block = |place| kernel.of_block(Stage::Sampler, place);
-    let silence = block(11)?;
-    let of_chop = block(1)?.saturating_sub(silence);
-    let after_chop = block(2)?.saturating_sub(silence);
+    let first = block(2)?.saturating_sub(block(3)?) + later;
+    let two = block(4)?.saturating_sub(block(5)?);
+    let table_of_two = costs::RING_DOWN_FIRST
+        .minus(costs::RING_DOWN_LATER)
+        .plus(costs::RING_DOWN_FURTHER);
     Ok(vec![
-        small_figure(
-            "synthesizer, end of a voice",
-            costs::RING_DOWN_FIRST,
-            one_ends + later,
-        ),
-        small_figure(
-            "synthesizer, further end",
-            costs::RING_DOWN_FURTHER,
-            further,
-        ),
-        small_figure(
-            "synthesizer, later ring-down",
-            costs::RING_DOWN_LATER,
-            later,
-        ),
-        small_figure("sampler, end of a chop", costs::RING_DOWN_FIRST, of_chop),
-        small_figure(
-            "sampler, later ring-down",
-            costs::RING_DOWN_LATER,
-            after_chop,
-        ),
+        figure("ring-down, end of a voice", costs::RING_DOWN_FIRST, first),
+        small_figure("ring-down, two further ends", table_of_two, two),
+        small_figure("ring-down, later block", costs::RING_DOWN_LATER, later),
     ])
 }
 

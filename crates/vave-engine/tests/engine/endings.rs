@@ -34,13 +34,9 @@ const UNISON: u8 = 21;
 const LAST_CHOP: u8 = 3;
 const CHOP_NUMBERS: u32 = 6;
 
-#[expect(
-    clippy::large_enum_variant,
-    reason = "a test holds few of them, one at a time"
-)]
 enum Instrument {
-    Synthesizer(Synthesizer),
-    Sampler(Sampler),
+    Synthesizer(Box<Synthesizer>),
+    Sampler(Box<Sampler>),
 }
 
 /// What the test knows about a voice.
@@ -111,9 +107,9 @@ impl<'a> Player<'a> {
                 let chop = Chop::new(0, 0, 1000 + 1000 * u32::from(number)).unwrap();
                 sampler.chops_mut().set(number, Some(chop)).unwrap();
             }
-            Instrument::Sampler(sampler)
+            Instrument::Sampler(Box::new(sampler))
         } else {
-            Instrument::Synthesizer(Synthesizer::new(modulation.patch()))
+            Instrument::Synthesizer(Box::new(Synthesizer::new(modulation.patch())))
         };
         let mut player = Self {
             instrument,

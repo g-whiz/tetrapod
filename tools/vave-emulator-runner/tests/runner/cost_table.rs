@@ -99,15 +99,13 @@ fn exact() -> Vec<KernelCycles> {
         number(costs::RING_DOWN_FIRST),
         number(costs::RING_DOWN_LATER),
     );
-    let three_ends = first + 2 * number(costs::RING_DOWN_FURTHER);
+    let two_ends = first + number(costs::RING_DOWN_FURTHER);
     let voice = running(Synthesizer);
-    let mut of_voices = [0; 16];
+    let mut of_voices = [voice; 16];
     of_voices[2] = 3 * voice + first;
     of_voices[3] = 3 * voice + later;
-    of_voices[4] = voice + three_ends;
+    of_voices[4] = voice + two_ends;
     of_voices[5] = voice + later;
-    let mut of_chop = [0; 12];
-    of_chop[1..3].copy_from_slice(&[first, later]);
     let part = number(costs::INSERTS_AND_CHANNEL) / 4;
     let of_mixer = number(costs::MIXER) / 5;
     vec![
@@ -125,7 +123,6 @@ fn exact() -> Vec<KernelCycles> {
             costs::PLAIN_SAMPLER_MODULATION,
         ),
         endings("synthesizer-endings", Stage::Synthesizer, &of_voices),
-        endings("sampler-ending", Stage::Sampler, &of_chop),
         kit("kit-models", [Cymbal, Snare, Snare, Snare], Cycles::ZERO),
         kit("kit-plain", plain_snares, costs::PLAIN_KIT_MODULATION),
         kit("kit-recordings", [Recording; 4], Cycles::ZERO),
@@ -225,7 +222,7 @@ fn each_part_that_costs_more_than_the_table_says_is_too_low() {
     for (name, stage) in [
         ("synthesizer-plain", Stage::Synthesizer),
         ("sampler-plain", Stage::Sampler),
-        ("sampler-ending", Stage::Sampler),
+        ("synthesizer-endings", Stage::Synthesizer),
         ("kit-models", Stage::Drums),
         ("kit-plain", Stage::Modulation),
         ("hit-kick-moving", Stage::Drums),

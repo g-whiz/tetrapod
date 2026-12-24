@@ -158,10 +158,10 @@ impl VoiceKind {
 }
 
 /// The first block of a ring-down that takes the end of one voice of a synthesizer or a
-/// sampler, from a trial with the synthesizer. It includes the choice of the voice.
-pub const RING_DOWN_FIRST: Cycles = Cycles::new(7300);
+/// sampler, from the kernel `synthesizer-endings`. It includes the choice of the voice.
+pub const RING_DOWN_FIRST: Cycles = Cycles::new(8600);
 
-/// Each further voice whose end such a ring-down takes in the same block, from the same trial.
+/// Each further voice whose end such a ring-down takes in the same block, from a trial.
 pub const RING_DOWN_FURTHER: Cycles = Cycles::new(2200);
 
 /// The first block of the ring-down of a kit that takes the end of one hit. It covers a hit
@@ -172,8 +172,8 @@ pub const KIT_RING_DOWN_FIRST: Cycles = Cycles::thousands(6);
 /// Each further hit whose end the ring-down of a kit takes in the same block.
 pub const KIT_RING_DOWN_FURTHER: Cycles = Cycles::new(1600);
 
-/// Each later block of any ring-down, from the trials with the synthesizer and with 4 bass
-/// drums.
+/// Each later block of any ring-down, from the kernel `synthesizer-endings` and a trial with
+/// 4 bass drums.
 pub const RING_DOWN_LATER: Cycles = Cycles::thousands(3);
 
 /// A kit in which no hit sounds.
@@ -213,7 +213,7 @@ pub const QUICK_SUM: Cycles = Cycles::thousands(2);
 
 /// A plan that leaves something out, for a core without new notes, from the kernel
 /// `voice-plan`.
-pub const DECISION: Cycles = Cycles::thousands(7);
+pub const DECISION: Cycles = Cycles::new(8500);
 
 /// What each new note on the core adds to such a plan.
 pub const DECISION_NOTE: Cycles = Cycles::new(500);
