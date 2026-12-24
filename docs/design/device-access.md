@@ -505,7 +505,7 @@ These functions do not cover a build that hangs before the core starts. M-Bootlo
 
 The lowest-level erase and program routine holds a fixed list of writable ranges, set when the firmware is compiled. No caller can pass a different range. The list contains the store and nothing else, so the routine refuses the boot area, unit data, and everything from `0xDC000` up.
 
-The proposed store is `0xC8000..0xDC000`, the 80 KiB for projects in Section 7.2 of `docs/design/architecture.md` (calculated). A build that saves nothing has an empty list and links no code that erases or programs flash, which a check confirms (Section 11.3 of `docs/design/recovery-core.md`).
+The proposed store is `0xC8000..0xDC000`, the 80 KiB for projects in Section 7.2 of `docs/design/architecture.md` (calculated). `docs/design/flash-storage.md` proposes the routine and its checks. A build that saves nothing has an empty list and links no code that erases or programs flash, which a check confirms (Section 11.3 of `docs/design/recovery-core.md`).
 
 M-Bootloader does not stop an application that erases the boot area. Such a build would remove the way back through REC, so this check and the allow-list protect M-Bootloader too.
 

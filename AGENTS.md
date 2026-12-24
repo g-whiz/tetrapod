@@ -115,6 +115,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | `docs/design/device-toolchain.md` | Toolchain pins, emulator checks, and their acceptance limits |
 | `docs/design/engine.md` | The crate `vave-engine`: tracks, instruments, voices, inserts, mixer, and safety limiter |
 | `docs/design/flash-gate.md` | The package, the programs that check and flash it, the attestation file, and the host tool |
+| `docs/design/flash-storage.md` | The driver between the project store and the real flash, its limits, and its measurements on the unit: a proposal without code |
 | `docs/design/modulation.md` | Parameters, modulators, connections, and automation curves |
 | `docs/design/ram-timing.md` | The timing program in download mode, its registers, its checks, and its run |
 | `docs/design/project-format.md` | The stored project, its versions, its validation, and the project store of the crate `vave-project` |
