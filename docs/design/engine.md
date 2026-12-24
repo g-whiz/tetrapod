@@ -331,6 +331,8 @@ The proposal is a weight for each hit, which a kit adds up when a hit starts:
 
 Four recordings, tones, bass drums, or claps still sound together, and so do a cymbal, a snare, and a bass drum. A fourth hit beside these ends the quietest one. The dearest mixture then costs about 119 thousand cycles at `"s"`, which is 5 more than the loads count with, and 112 at level 3, which is 1 less (calculated from the table in Section 5.5 of `docs/design/benchmark.md`).
 
+These figures come from the kernels alone. A real kit costs more, because it also reads and converts its parameters in each tick, and figures for it follow with the module `kit`.
+
 The rule narrows OD-50, by which 4 hits sound at the same time, so it needs a decision of the owner (question 15 in Section 16). Two alternatives were rejected:
 
 - A limit of two snares: a cymbal, two snares, and a bass drum still cost about 160 at `"s"`.
