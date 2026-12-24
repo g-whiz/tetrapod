@@ -11,9 +11,6 @@ use crate::{BlockCost, ImageCost, largest_stages};
 /// The blocks from one chord or chop to the next in the kernels of the instruments.
 const BLOCKS_PER_NOTE: usize = 4;
 
-/// What the kernels `hit-*` leave out: the level and the pan of a hit.
-const LEVEL_AND_PAN: u64 = 5000;
-
 /// The new notes on each of the two tracks in the blocks of the kernel `voice-plan`.
 const NOTES: [u32; 4] = [0, 1, 4, 16];
 
@@ -56,8 +53,8 @@ impl Display for CostFigure {
 /// Compares the costs with which the engine plans a block with the estimates of an image,
 /// all by the calibrated value.
 ///
-/// The result is empty if a kernel or a stage is missing. The figures of the ring-down have
-/// no kernel, so they are not compared.
+/// The result is empty if a kernel or a stage is missing. The hits are compared as four that
+/// sound together, for the kinds that a kernel plays.
 #[must_use]
 pub fn compare_cost_table(costs: &ImageCost) -> Vec<CostFigure> {
     figures(costs).unwrap_or_default()
@@ -194,33 +191,41 @@ fn instruments(costs: &ImageCost) -> Option<Vec<CostFigure>> {
 }
 
 fn hits(costs: &ImageCost) -> Option<Vec<CostFigure>> {
-    let slowest = |kernel: &str| {
-        let mut kernels = costs.kernels().iter();
-        let (_, blocks) = kernels.find(|(name, _)| *name == kernel)?;
-        blocks.iter().map(|block| block.calibrated_cycles()).max()
-    };
-    let models = [
-        ("hit-kick-moving", VoiceKind::Kick),
-        ("hit-snare-moving", VoiceKind::Snare),
-        ("hit-cymbal-moving", VoiceKind::Metal),
-        ("hit-clap-moving", VoiceKind::Clap),
+    let kits = [
+        (
+            "kit-models",
+            [
+                VoiceKind::Cymbal,
+                VoiceKind::Snare,
+                VoiceKind::Snare,
+                VoiceKind::Snare,
+            ],
+        ),
+        ("kit-recordings", [VoiceKind::Recording; 4]),
+        ("kit-recordings-4-bit", [VoiceKind::LargeRecording; 4]),
     ];
     let mut figures = Vec::new();
-    for (kernel, kind) in models {
-        let estimate = slowest(kernel)? + LEVEL_AND_PAN;
-        figures.push(figure(kernel, kind.cost().start(), estimate));
+    for (kernel, kinds) in kits {
+        let blocks = blocks(costs, kernel)?;
+        let sum = |cost: fn(VoiceKind) -> Cycles| {
+            kinds.map(cost).into_iter().fold(costs::KIT, Cycles::plus)
+        };
+        let started = sum(|kind| kind.cost().start());
+        let further = [costs::RING_DOWN_FURTHER; 3].into_iter();
+        let ends = further.fold(costs::RING_DOWN_FIRST, Cycles::plus);
+        let replaced = largest(blocks.get(BLOCKS_PER_NOTE), Stage::Drums)?;
+        let running = largest(blocks.get(BLOCKS_PER_NOTE - 1), Stage::Drums)?;
+        figures.extend([
+            figure(format!("{kernel}, replaced"), started.plus(ends), replaced),
+            figure(
+                format!("{kernel}, later"),
+                sum(|kind| kind.cost().running()),
+                running,
+            ),
+        ]);
     }
-    let hits = 4;
-    let busy = largest(blocks(costs, "load-busy")?, Stage::Drums)? / hits;
     let modulation = largest(blocks(costs, "load-track-drums")?, Stage::Modulation)?;
-    figures.extend([
-        figure(
-            "hit with a recording",
-            VoiceKind::Recording.cost().start(),
-            busy,
-        ),
-        figure("kit, modulation", costs::KIT_MODULATION, modulation),
-    ]);
+    figures.push(figure("kit, modulation", costs::KIT_MODULATION, modulation));
     Some(figures)
 }
 

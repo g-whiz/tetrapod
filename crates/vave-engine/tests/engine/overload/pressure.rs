@@ -292,7 +292,7 @@ fn a_song_whose_costs_are_right_leaves_every_level() {
     for _ in 0..600 {
         let kinds = [0, 1].map(|_| Kind::ALL[random.below(4) as usize]);
         let costs = kinds.map(|kind| match kind {
-            Kind::Kit => VoiceKind::ALL[5 + random.below(5) as usize],
+            Kind::Kit => VoiceKind::ALL[5 + random.below(9) as usize],
             Kind::Notes | Kind::Unison => VoiceKind::ALL[random.below(2) as usize],
             Kind::Chops => VoiceKind::ReplacingChop,
         });

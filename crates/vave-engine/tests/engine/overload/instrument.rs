@@ -235,7 +235,7 @@ impl Instrument {
         if ring_downs > 0 {
             self.ring_down_blocks = RING_DOWN_BLOCKS;
             let first = if had_ring_down {
-                RING_DOWN_FURTHER
+                RING_DOWN_FIRST.minus(RING_DOWN_LATER)
             } else {
                 RING_DOWN_FIRST
             };

@@ -1,7 +1,10 @@
 use core::cmp::Reverse;
 use vave_engine::overload::{
     CorePlan, Cycles, NewNote, Sharing, TrackLoad, TrackPlan, VoiceLoad, VoiceState,
-    costs::{DECISION, DECISION_NOTE, EXACT_SUM, RING_DOWN_FIRST, RING_DOWN_FURTHER, VoiceCost},
+    costs::{
+        DECISION, DECISION_NOTE, EXACT_SUM, RING_DOWN_FIRST, RING_DOWN_FURTHER, RING_DOWN_LATER,
+        VoiceCost,
+    },
     plan,
 };
 use vave_mod::VOICES;
@@ -94,7 +97,7 @@ impl Track {
 
     fn first_end(&self) -> u32 {
         if self.has_ring_down {
-            RING_DOWN_FURTHER.number()
+            RING_DOWN_FIRST.minus(RING_DOWN_LATER).number()
         } else {
             RING_DOWN_FIRST.number()
         }

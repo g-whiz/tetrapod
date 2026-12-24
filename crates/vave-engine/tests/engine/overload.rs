@@ -1,8 +1,8 @@
 use vave_engine::overload::{
     Cycles, NewNote, Sharing, TrackLoad, TrackPlan, VoiceLoad, VoiceState,
     costs::{
-        DECISION, DECISION_NOTE, EXACT_SUM, RING_DOWN_FIRST, RING_DOWN_FURTHER, VoiceCost,
-        VoiceKind,
+        DECISION, DECISION_NOTE, EXACT_SUM, RING_DOWN_FIRST, RING_DOWN_FURTHER, RING_DOWN_LATER,
+        VoiceCost, VoiceKind,
     },
     plan,
 };
@@ -205,7 +205,7 @@ fn a_ring_down_that_sounds_makes_the_next_end_cheaper() {
         None,
     ];
     let track = synthesizer().with_voices(voices);
-    let budget = cycles([running, running, RING_DOWN_FURTHER]);
+    let budget = cycles([running, running, RING_DOWN_FIRST.minus(RING_DOWN_LATER)]);
     let [without] = plans(&[track], 0, budget);
     let [with] = plans(&[track.with_ring_down()], 0, budget);
     assert_eq!((ended(without), ended(with)), (vec![0, 1], vec![0]));

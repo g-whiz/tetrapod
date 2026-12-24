@@ -113,12 +113,12 @@ impl<'a> TrackLoad<'a> {
         }
     }
 
-    /// Says that a ring-down already sounds, so that the first voice that ends costs as
-    /// little as a further one.
+    /// Says that a ring-down already sounds. The first voice that ends then costs less,
+    /// because `fixed` holds the [cost](costs::RING_DOWN_LATER) of what sounds.
     #[must_use]
     pub const fn with_ring_down(self) -> Self {
         Self {
-            first_end: costs::RING_DOWN_FURTHER,
+            first_end: costs::RING_DOWN_FIRST.minus(costs::RING_DOWN_LATER),
             ..self
         }
     }
