@@ -10,27 +10,23 @@ use vave_mod::{
     Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place, SLOTS,
     Scope, SlotIndex, SongPosition, Source, TrackModulation,
 };
-use vave_seq::{
-    BLOCK_FRAMES, FineOffset, Frame, Key, NoteId, NoteNumber, NoteStart, TICKS, Tuning,
-};
+use vave_seq::{FineOffset, Frame, Key, NoteId, NoteNumber, NoteStart, TICKS, Tuning};
 
+use super::{BLOCKS, Block, State, TICK};
 use crate::{Digest, Event, Kernel, Memory, bits, dsp::THREE_BIT_SAMPLES, load::Stage};
 
-pub(crate) const KERNELS: &[Kernel] = &[
-    Kernel::from_instrument("kit-models", |memory, emit| {
-        run(memory, [CYMBAL, SNARE, SNARE, SNARE], &MOVED, emit);
-    }),
-    Kernel::from_instrument("kit-plain", |memory, emit| {
-        run(memory, [CYMBAL, SNARE, SNARE, SNARE], &USUAL, emit);
-    }),
-    Kernel::from_instrument("kit-recordings", |memory, emit| {
-        run(memory, [0; HITS], &MOVED, emit);
-    }),
-];
+pub(super) const MODELS: Kernel = Kernel::from_instrument("kit-models", |memory, emit| {
+    run(memory, [CYMBAL, SNARE, SNARE, SNARE], &MOVED, emit);
+});
+pub(super) const PLAIN: Kernel = Kernel::from_instrument("kit-plain", |memory, emit| {
+    run(memory, [CYMBAL, SNARE, SNARE, SNARE], &USUAL, emit);
+});
+pub(super) const RECORDINGS: Kernel = Kernel::from_instrument("kit-recordings", |memory, emit| {
+    run(memory, [0; HITS], &MOVED, emit);
+});
 
 /// The hits that sound at once.
 const HITS: usize = 4;
-const BLOCKS: u32 = 8;
 
 /// The number of blocks from one start of all hits to the next, as in the full load.
 const BLOCKS_PER_BEAT: u32 = 4;
@@ -51,27 +47,7 @@ const MOVED: [u8; 8] = [1, 2, 3, 4, 8, 9, 10, 11];
 /// The brightness and the decay of each hit, which move in a usual patch.
 const USUAL: [u8; 2] = [2, 9];
 
-const TICK: usize = vave_dsp::TICK_FRAMES as usize;
-const BLOCK: usize = BLOCK_FRAMES as usize;
 const SAMPLE_RATE: f32 = 22_050.0;
-
-/// A kit and the block that it renders, which are too large for the stack.
-#[derive(Clone, Debug)]
-pub(crate) struct State {
-    kit: Kit,
-    left: [f32; BLOCK],
-    right: [f32; BLOCK],
-}
-
-impl State {
-    pub(crate) const fn new() -> Self {
-        Self {
-            kit: Kit::new(),
-            left: [0.0; BLOCK],
-            right: [0.0; BLOCK],
-        }
-    }
-}
 
 /// Starts four hits at once that all replace a sounding one the second time. Before them
 /// comes a block that no event reports, because the first tick of a new patch costs more than
@@ -81,18 +57,18 @@ fn run(memory: &mut Memory, sounds: [u8; HITS], moved: &[u8], emit: &mut dyn FnM
     const SILENT: Kit = Kit::new();
     let modulation = &mut memory.engine.track;
     *modulation = EMPTY;
-    memory.kit.kit = SILENT;
+    memory.instruments.kit = SILENT;
     set_up(modulation, sounds, moved);
     let (Some(loops), Some(recording)) = (memory.line.first_chunk_mut(), recording()) else {
         return;
     };
     let context = (Loops::new(loops), &[recording][..]);
-    render_block(&mut memory.kit, modulation, context, &mut |_| {});
+    render_block(&mut memory.instruments, modulation, context, &mut |_| {});
     for block in 0..BLOCKS {
         if block % BLOCKS_PER_BEAT == 0 {
-            start_hits(&mut memory.kit.kit, modulation, block);
+            start_hits(&mut memory.instruments.kit, modulation, block);
         }
-        render_block(&mut memory.kit, modulation, context, emit);
+        render_block(&mut memory.instruments, modulation, context, emit);
     }
 }
 
@@ -169,11 +145,12 @@ fn start_hits(kit: &mut Kit, modulation: &mut TrackModulation, block: u32) {
 
 #[inline(never)]
 fn render_block(
-    State { kit, left, right }: &mut State,
+    State { kit, block, .. }: &mut State,
     modulation: &mut TrackModulation,
     (loops, recordings): (Loops<'_>, &[Recording<'_>]),
     emit: &mut dyn FnMut(Event),
 ) {
+    let Block { left, right } = block;
     let mut report = TrackReport::new();
     let (lefts, _) = left.as_chunks_mut::<TICK>();
     let (rights, _) = right.as_chunks_mut::<TICK>();

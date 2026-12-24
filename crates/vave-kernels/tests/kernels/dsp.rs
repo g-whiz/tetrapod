@@ -7,7 +7,6 @@ mod envelope;
 mod eq;
 mod filter;
 mod fm;
-mod kit;
 mod limiter;
 mod load;
 mod noise;
@@ -18,7 +17,7 @@ mod three_bit;
 
 /// The name, the number of results, and their digest for each kernel of the
 /// sound engine, in the order of `Kernel::ALL`.
-pub(crate) const KNOWN: [&[(&str, usize, u64)]; 17] = [
+pub(crate) const KNOWN: [&[(&str, usize, u64)]; 16] = [
     oscillator::KNOWN,
     filter::KNOWN,
     distortion::KNOWN,
@@ -33,7 +32,6 @@ pub(crate) const KNOWN: [&[(&str, usize, u64)]; 17] = [
     envelope::KNOWN,
     limiter::KNOWN,
     engine::KNOWN,
-    kit::KNOWN,
     three_bit::KNOWN,
     load::KNOWN,
 ];

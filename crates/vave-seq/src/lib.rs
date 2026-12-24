@@ -11,7 +11,8 @@
 //!
 //! A [`Sequencer`] plays the clips and the notes of the user. For each block, it
 //! fills a [`BlockOutput`], whose [`events`](BlockOutput::events) an engine
-//! applies in their order.
+//! applies in their order. Its [`Status`] tells a screen what plays and what
+//! waits.
 //!
 //! The crate is portable. It builds on `vave-mod`, uses only `core`, allocates
 //! nothing, and holds no unsafe code. It is meant for the engine, the project
@@ -41,6 +42,7 @@ mod scene;
 mod song;
 mod sounding;
 mod span;
+mod status;
 mod swing;
 mod time;
 mod track;
@@ -70,6 +72,7 @@ pub use player::{Command, LaunchQuantization, Sequencer};
 pub use scene::{Launch, Scene};
 pub use song::{ClipId, ClipView, Edit, EditError, LaneView, Song};
 pub use span::LaneSpan;
+pub use status::{ClipPosition, Status, TrackStatus};
 pub use swing::{Swing, SwingGrid};
 pub use time::{BlockTime, Clock, SongTime, Tempo, TickTime};
 pub use tuning::{BuiltInTuning, TunedPitch, Tuning, TuningOffset};

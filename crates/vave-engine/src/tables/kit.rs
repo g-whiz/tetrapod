@@ -168,9 +168,6 @@ const SOUNDS: &[&str] = &[
 /// The place of the noise in [`SOUNDS`]. The recordings come before it, each at its number.
 pub(crate) const NOISE: u8 = 65;
 
-/// The entries of [`SOUNDS`] up to the last recording.
-pub(super) const RECORDINGS: &[&str] = SOUNDS.split_at(NOISE as usize).0;
-
 /// 60 Hz.
 const TONE: Norm = Norm::saturating(6492);
 

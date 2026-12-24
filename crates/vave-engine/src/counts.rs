@@ -1,10 +1,10 @@
 use vave_mod::{ModuleDescriptor, ModuleKind, VOICES};
 use vave_seq::TRACKS;
 
-use crate::{BREAKS, KIT};
+use crate::{KIT, SAMPLER};
 
-/// The largest number of tracks that play breaks.
-pub const BREAK_TRACKS: usize = 1;
+/// The largest number of tracks that play a sampler.
+pub const SAMPLER_TRACKS: usize = 1;
 
 /// The largest number of tracks that play a drum kit.
 pub const DRUM_TRACKS: usize = 2;
@@ -27,8 +27,8 @@ pub(crate) const INSTRUMENT_BYTES: usize = 2816;
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InstrumentLimit {
-    /// More than [`BREAK_TRACKS`] tracks play breaks.
-    Breaks,
+    /// More than [`SAMPLER_TRACKS`] tracks play a sampler.
+    Samplers,
     /// More than [`DRUM_TRACKS`] tracks play a drum kit.
     Drums,
 }
@@ -36,7 +36,7 @@ pub enum InstrumentLimit {
 impl core::fmt::Display for InstrumentLimit {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         formatter.write_str(match self {
-            Self::Breaks => "too many tracks with breaks",
+            Self::Samplers => "too many tracks with a sampler",
             Self::Drums => "too many tracks with drums",
         })
     }
@@ -52,10 +52,10 @@ impl core::error::Error for InstrumentLimit {}
 /// # Examples
 ///
 /// ```
-/// use vave_engine::{BREAKS, InstrumentLimit, KIT, check_instruments};
+/// use vave_engine::{SAMPLER, InstrumentLimit, KIT, check_instruments};
 ///
-/// let (breaks, kit) = (Some(BREAKS.kind()), Some(KIT.kind()));
-/// assert_eq!(check_instruments([kit, breaks, kit, None]), Ok(()));
+/// let (sampler, kit) = (Some(SAMPLER.kind()), Some(KIT.kind()));
+/// assert_eq!(check_instruments([kit, sampler, kit, None]), Ok(()));
 /// assert_eq!(
 ///     check_instruments([kit, kit, kit, None]),
 ///     Err(InstrumentLimit::Drums)
@@ -70,8 +70,8 @@ pub fn check_instruments(kinds: [Option<ModuleKind>; TRACKS]) -> Result<(), Inst
         let kinds = kinds.iter().flatten();
         kinds.filter(|kind| **kind == module.kind()).count()
     };
-    if count(&BREAKS) > BREAK_TRACKS {
-        return Err(InstrumentLimit::Breaks);
+    if count(&SAMPLER) > SAMPLER_TRACKS {
+        return Err(InstrumentLimit::Samplers);
     }
     if count(&KIT) > DRUM_TRACKS {
         return Err(InstrumentLimit::Drums);

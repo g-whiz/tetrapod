@@ -370,6 +370,18 @@ impl Note {
         }
     }
 
+    /// Moves the note to another step.
+    #[must_use]
+    pub const fn with_step(self, step: ClipStep) -> Self {
+        Self { step, ..self }
+    }
+
+    /// Sets the length.
+    #[must_use]
+    pub const fn with_length(self, length: NoteLength) -> Self {
+        Self { length, ..self }
+    }
+
     /// Sets the offset from the pitch.
     #[must_use]
     pub const fn with_fine_offset(self, fine_offset: FineOffset) -> Self {

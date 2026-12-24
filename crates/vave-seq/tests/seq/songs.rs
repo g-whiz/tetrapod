@@ -135,6 +135,7 @@ impl Model {
                 .clip(id)
                 .notes
                 .retain(|note| (note.step(), note.pitch()) != (step, pitch)),
+            Edit::Split(id, step, pitch) => return self.split(id, step, pitch),
             Edit::Lane(id, lane, None) => {
                 self.clip(id).lanes.remove(&lane.number());
             }
@@ -168,6 +169,41 @@ impl Model {
             _ => panic!("the model holds clips only"),
         }
         Ok(())
+    }
+
+    /// Follows each note step by step. The latest one that has started ends the
+    /// others.
+    fn split(&mut self, id: ClipId, step: ClipStep, pitch: Pitch) -> Result<(), EditError> {
+        let clip = self.clip(id);
+        let steps = clip.settings.steps().number();
+        let step_length = clip.settings.step_length().pulses();
+        let mut found = None;
+        let is_audible = |note: &&Note| note.pitch() == pitch && note.step().number() < steps;
+        for note in clip.notes.iter().filter(is_audible) {
+            let mut rest = note.length().number().min(clip.settings.pulses());
+            let (mut at, mut passed) = (note.step().number(), 0);
+            for _ in 0..steps {
+                if at == step.number() && found.is_none_or(|(_, best, _)| passed < best) {
+                    found = Some((*note, passed, rest));
+                }
+                at = (at + 1) % steps;
+                rest = rest.saturating_sub(step_length);
+                passed += step_length;
+            }
+        }
+        let Some((note, passed, rest)) = found.filter(|(_, passed, rest)| *passed > 0 && *rest > 0)
+        else {
+            return Err(EditError::NoNote);
+        };
+        let second = note.with_step(step);
+        self.apply(&Edit::Note(
+            id,
+            second.with_length(NoteLength::new(rest).unwrap()),
+        ))?;
+        self.apply(&Edit::Note(
+            id,
+            note.with_length(NoteLength::new(passed).unwrap()),
+        ))
     }
 
     fn assert_equal_room(&self, song: &Song) {
@@ -228,9 +264,13 @@ fn random_edit(random: &mut Random, clips: usize, removals: u32) -> (ClipId, Edi
         10..20 => Edit::Lane(id, index, None),
         20..100 => Edit::Lane(id, index, Some(lane_settings(random.byte_below(12).into()))),
         100..500 if is_removal => Edit::RemoveNote(id, on_step, pitch(key)),
-        100..500 => {
+        100..150 => Edit::Split(id, on_step, pitch(key)),
+        150..500 => {
+            let length = [100, 600, 5_000, 61_440];
+            let length = NoteLength::new(random.item(&length)).unwrap();
             let level = Level::new(random.byte_below(129)).unwrap();
-            Edit::Note(id, note(on_step.number(), key).with_level(level))
+            let note = note(on_step.number(), key).with_length(length);
+            Edit::Note(id, note.with_level(level))
         }
         _ if is_removal => Edit::Value(id, index, on_step, None),
         _ => Edit::Value(id, index, on_step, Some(random.norm())),
@@ -258,7 +298,7 @@ fn a_song_equals_a_simple_model_after_random_edits() {
             model.assert_equals(&song);
         }
     }
-    assert_eq!(refusals.len(), 6, "{refusals:?}");
+    assert_eq!(refusals.len(), 7, "{refusals:?}");
 }
 
 #[test]

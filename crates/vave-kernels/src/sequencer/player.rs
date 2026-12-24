@@ -5,8 +5,8 @@ use vave_seq::{
     BLOCK_FRAMES, BuiltInTuning, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, ClipSwing,
     Command, Condition, Degree, Edit, Event, Frames, Key, LaneSettings, Launch, LaunchQuantization,
     Level, LiveNote, MELODIC_EFFECTS, MidiChannel, Mode, Note, NoteLength, NoteNumber, NoteSource,
-    PassCycle, PhantomStep, Pitch, STEPS_PER_PAGE, StepCount, StepLength, Swing, SwingGrid, Tempo,
-    TickIndex, TrackIndex, Tuning, UserTuningIndex,
+    PassCycle, PhantomStep, Pitch, STEPS_PER_PAGE, SceneIndex, Song, Status, StepCount, StepLength,
+    Swing, SwingGrid, Tempo, TickIndex, TrackIndex, Tuning, UserTuningIndex,
 };
 
 use super::{
@@ -32,6 +32,25 @@ const QUANTIZATIONS: [LaunchQuantization; 3] = [
     LaunchQuantization::Sixteenth,
     LaunchQuantization::Quarter,
 ];
+
+#[inline(never)]
+fn status(state: &State) -> Status {
+    state.sequencer.status()
+}
+
+/// Splits the note of a clip that comes at `place`, on a later step.
+#[inline(never)]
+fn split(state: &mut State, clip: ClipId, place: usize, distance: u8) -> bool {
+    let Some(note) = state.song.clip(clip).notes().nth(place) else {
+        return false;
+    };
+    ClipStep::new(note.step().number() + distance).is_ok_and(|step| {
+        state
+            .song
+            .apply(&Edit::Split(clip, step, note.pitch()))
+            .is_ok()
+    })
+}
 
 /// Returns when a message arrives that plays at `frame` of the next block.
 fn arrival(state: &State, frame: u32) -> Frames {
@@ -68,6 +87,14 @@ fn play_block(state: &mut State) -> u32 {
         }
         for change in state.output.patch_changes(track) {
             digest.add(patch.apply(&change).is_ok().into());
+        }
+    }
+    let status = status(state);
+    for status in TrackIndex::all().map(|track| status.track(track)) {
+        digest.add(status.pulses_until_launch().unwrap_or(u32::MAX));
+        if let Some(position) = status.position() {
+            digest.add(position.step().number().into());
+            digest.add(position.progress().steps().into());
         }
     }
     digest.value()
@@ -219,7 +246,7 @@ fn random_note(random: &mut Random) -> Option<Note> {
     )
 }
 
-fn random_command(random: &mut Random) -> Option<Command> {
+fn random_command(song: &Song, random: &mut Random) -> Option<Command> {
     let track = TrackIndex::new(random.below(4)).ok()?;
     Some(match random.below(32) {
         0 => Command::Start,
@@ -238,6 +265,9 @@ fn random_command(random: &mut Random) -> Option<Command> {
             let clip = ClipIndex::new(random.below(4)).ok()?;
             Command::Launch(track, Launch::Start(clip))
         }
+        20 => Command::CancelLaunch(track),
+        21 => Command::CancelScene,
+        22 | 23 => Command::Scene(*song.scene(SceneIndex::new(random.below(4)).ok()?)),
         _ => return None,
     })
 }
@@ -252,6 +282,30 @@ fn play_random(state: &mut State, random: &mut Random, emit: &mut dyn FnMut(u32)
             let _is_accepted = state.song.apply(&note).is_ok();
         }
     }
+    let mut digest = Digest::new();
+    for _ in 0..200 {
+        let track = TrackIndex::new(random.below(4));
+        let clip = ClipIndex::new(random.below(4));
+        let (place, distance) = (random.below(32), 1 + random.below(4));
+        if let (Ok(track), Ok(clip)) = (track, clip) {
+            let clip = ClipId::new(track, clip);
+            digest.add(split(state, clip, place.into(), distance).into());
+        }
+    }
+    emit(digest.value());
+    for scene in SceneIndex::all() {
+        for track in TrackIndex::all() {
+            let start = ClipIndex::new(random.below(4)).map_or(Launch::Keep, Launch::Start);
+            let launch = item(random, [Launch::Keep, Launch::Stop, start, start]);
+            let change = Edit::Launch(scene, track, launch);
+            let _is_accepted = state.song.apply(&change).is_ok();
+        }
+        if let Ok(key) = Key::new(random.below(12)) {
+            let mode = Some((key, item(random, MODES)));
+            let change = Edit::SceneMode(scene, item(random, [None, mode]));
+            let _is_accepted = state.song.apply(&change).is_ok();
+        }
+    }
     for track in TrackIndex::all() {
         if let Ok(clip) = ClipIndex::new(0) {
             let launch = Launch::Start(clip);
@@ -260,7 +314,7 @@ fn play_random(state: &mut State, random: &mut Random, emit: &mut dyn FnMut(u32)
     }
     state.sequencer.command(Command::Start);
     for _ in 0..RANDOM_BLOCKS {
-        if let Some(command) = random_command(random) {
+        if let Some(command) = random_command(&state.song, random) {
             state.sequencer.command(command);
         }
         for _ in 0..random.below(6) {

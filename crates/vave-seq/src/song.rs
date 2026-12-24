@@ -4,8 +4,8 @@ use vave_mod::{LaneIndex, Modulator, Norm, Patch, PatchChange, PatchError, Place
 
 use crate::{
     CLIP_NOTES, CLIPS, ClipIndex, ClipSettings, ClipStep, Key, LANE_PAGES, LaneSettings, Launch,
-    Mode, NOTE_CHUNKS, NOTES_PER_CHUNK, Note, Pitch, SCENES, STEP_NOTES, STEPS_PER_PAGE, Scene,
-    SceneIndex, TRACKS, TrackIndex, Tuning, USER_TUNINGS, UserTuningIndex,
+    Mode, NOTE_CHUNKS, NOTES_PER_CHUNK, Note, NoteLength, Pitch, SCENES, STEP_NOTES,
+    STEPS_PER_PAGE, Scene, SceneIndex, TRACKS, TrackIndex, Tuning, USER_TUNINGS, UserTuningIndex,
     clip::{Clip, Lane, Page},
     pool::{Pool, PoolIndex},
 };
@@ -65,6 +65,13 @@ pub enum Edit {
     Note(ClipId, Note),
     /// Removes the note with this step and pitch, if there is one.
     RemoveNote(ClipId, ClipStep, Pitch),
+    /// Ends the note with this pitch that sounds on the step there, and begins a
+    /// second one with the same values.
+    ///
+    /// [`ClipView::note_at`] returns the note. Together, the two last as long as
+    /// the note did in the clip. Each of them has its own chance, and plays all of
+    /// its repeats.
+    Split(ClipId, ClipStep, Pitch),
     /// Sets what a lane moves, or removes the lane with its values.
     ///
     /// A lane that exists keeps its values. The parameter is not checked against
@@ -86,6 +93,8 @@ pub enum Edit {
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditError {
+    /// No note with this pitch began before the step and still sounds there.
+    NoNote,
     /// The step has the largest number of notes.
     StepFull,
     /// The clip has the largest number of notes.
@@ -103,6 +112,7 @@ pub enum EditError {
 impl core::fmt::Display for EditError {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         formatter.write_str(match self {
+            Self::NoNote => "no note to split on the step",
             Self::StepFull => "too many notes on the step",
             Self::ClipFull => "too many notes in the clip",
             Self::NotePoolFull => "no room for notes in the song",
@@ -206,6 +216,7 @@ impl Song {
             Edit::Clear(clip) => self.clear(clip),
             Edit::Note(clip, note) => self.set_note(clip, note)?,
             Edit::RemoveNote(clip, step, pitch) => self.remove_note(clip, step, pitch),
+            Edit::Split(clip, step, pitch) => self.split_note(clip, step, pitch)?,
             Edit::Lane(clip, lane, settings) => self.set_lane(clip, lane, settings)?,
             Edit::Value(clip, lane, step, value) => self.set_value(clip, lane, step, value)?,
             Edit::Launch(scene, track, launch) => {
@@ -445,6 +456,18 @@ impl Song {
         }
     }
 
+    fn split_note(&mut self, id: ClipId, step: ClipStep, pitch: Pitch) -> Result<(), EditError> {
+        let clip = self.clip(id);
+        let (passed, note) = clip.sounding_note(step, pitch).ok_or(EditError::NoNote)?;
+        let length = note.length().number().min(clip.settings().pulses());
+        let rest = length.saturating_sub(passed);
+        let (Ok(first), Ok(second)) = (NoteLength::new(passed), NoteLength::new(rest)) else {
+            return Err(EditError::NoNote);
+        };
+        self.set_note(id, note.with_step(step).with_length(second))?;
+        self.set_note(id, note.with_length(first))
+    }
+
     fn set_lane(
         &mut self,
         id: ClipId,
@@ -561,6 +584,53 @@ impl<'a> ClipView<'a> {
             .flatten()
             .copied()
             .take(usize::from(self.clip.note_count))
+    }
+
+    /// Returns the note with this pitch that sounds on a step.
+    ///
+    /// It is the note that began last, there or before, also across the end of the
+    /// clip, if it still lasts. An older note does not count, because the later one
+    /// ends it. Chance, conditions, micro-timing, and repeats do not count, so the
+    /// function also names a note that does not play in every pass. A step after
+    /// the end of the clip has no note.
+    ///
+    /// The function is safe to call in the audio path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_seq::{
+    ///     ClipId, ClipIndex, ClipStep, Edit, Note, NoteLength, NoteNumber, Pitch, Song,
+    ///     TrackIndex,
+    /// };
+    ///
+    /// let mut song = Song::new();
+    /// let clip = ClipId::new(TrackIndex::new(0)?, ClipIndex::new(0)?);
+    /// let pitch = Pitch::Note(NoteNumber::new(60)?);
+    /// let long = Note::new(ClipStep::new(2)?, NoteLength::new(4 * 240)?, pitch);
+    /// song.apply(&Edit::Note(clip, long))?;
+    /// let step = ClipStep::new(3)?;
+    /// assert_eq!(song.clip(clip).note_at(step, pitch), Some(long));
+    ///
+    /// song.apply(&Edit::Split(clip, step, pitch))?;
+    /// let first = long.with_length(NoteLength::new(240)?);
+    /// let second = long.with_step(step).with_length(NoteLength::new(3 * 240)?);
+    /// assert!(song.clip(clip).notes().eq([first, second]));
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn note_at(self, step: ClipStep, pitch: Pitch) -> Option<Note> {
+        self.sounding_note(step, pitch).map(|(_, note)| note)
+    }
+
+    /// Returns the note of [`note_at`](Self::note_at), and the pulses from its
+    /// step to `step`.
+    fn sounding_note(self, step: ClipStep, pitch: Pitch) -> Option<(u16, Note)> {
+        self.notes()
+            .filter(|note| note.pitch() == pitch)
+            .filter_map(|note| Some((self.settings().pulses_between(note.step(), step)?, note)))
+            .min_by_key(|(passed, _)| *passed)
+            .filter(|(passed, note)| *passed < note.length().number())
     }
 
     /// Returns a lane, if the clip has it.
