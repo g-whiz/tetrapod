@@ -115,6 +115,17 @@ impl ClipSettings {
     pub const fn pulses(self) -> u16 {
         self.steps.number() as u16 * self.step_length.pulses()
     }
+
+    /// Returns the pulses from a step to the next time that another one plays,
+    /// without swing, or `None` when one of them lies after the end of the clip.
+    pub(crate) fn pulses_between(self, from: ClipStep, to: ClipStep) -> Option<u16> {
+        let steps = self.steps.number();
+        let distance = to.number().checked_sub(from.number());
+        let distance =
+            distance.unwrap_or_else(|| to.number() + steps.saturating_sub(from.number()));
+        (from.number() < steps && to.number() < steps)
+            .then(|| u16::from(distance) * self.step_length.pulses())
+    }
 }
 
 /// How a lane goes from the end of its clip to the beginning.
