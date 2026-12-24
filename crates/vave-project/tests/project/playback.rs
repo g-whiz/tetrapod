@@ -143,13 +143,14 @@ fn play(project: &Project, blocks: usize, heard: &[u8]) -> Sound {
     let settings = project.settings();
     let tempo = f32::from(settings.tempo().hundredths()) / 6000.0 / SAMPLE_RATE;
     let mut sequencer = Sequencer::new();
-    let scene = *project.song().scene(SceneIndex::new(0).unwrap());
+    let first = SceneIndex::new(0).unwrap();
+    let scene = *project.song().scene(first);
     for command in [
         Command::Tempo(settings.tempo()),
         Command::Swing(settings.swing()),
         Command::Mode(settings.key(), settings.mode()),
         Command::Quantization(settings.quantization()),
-        Command::Scene(scene),
+        Command::Scene(first, scene),
         Command::Start,
     ] {
         sequencer.command(command);
