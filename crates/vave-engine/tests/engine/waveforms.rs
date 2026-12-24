@@ -101,6 +101,15 @@ fn columns_after_the_end_of_the_recording_stay_empty() {
 }
 
 #[test]
+fn a_picture_past_the_end_of_a_recording_is_done_after_its_last_block() {
+    let data = random_blocks();
+    let recording = Recording::new(SampleFormat::ThreeBit, &data, SAMPLE_RATE, 505 * 230, 1);
+    let (columns, blocks) = picture(&recording.unwrap(), 505 * 229, 505 * 231, 2);
+    assert_eq!(blocks, 1);
+    assert!(columns[0].range().is_some() && columns[1].range().is_none());
+}
+
+#[test]
 fn a_recording_of_4_bits_and_a_picture_without_columns_end_at_once() {
     let four_bit = Recording::new(SampleFormat::FourBit, &[0; 256], SAMPLE_RATE, 505, 1).unwrap();
     assert_eq!(picture(&four_bit, 0, 505, 3), (vec![Column::EMPTY; 3], 1));

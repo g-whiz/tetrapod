@@ -117,7 +117,7 @@ impl Waveform {
                 self.column += 1;
             }
         }
-        decoded == BLOCK_SAMPLES && self.column < columns.len()
+        decoded > 0 && self.next < recording.samples() && self.column < columns.len()
     }
 }
 

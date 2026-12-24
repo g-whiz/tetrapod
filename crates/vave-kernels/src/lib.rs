@@ -286,8 +286,8 @@ impl Kernel {
     ///   over notes, while all their parameters move.
     /// - `sampler`: The sampler of `vave-engine` at its largest speed, while a chop
     ///   replaces another one near its end and all their parameters move.
-    /// - `waveform`: The columns of a wide and of a close view of a recording. Its blocks
-    ///   are those of the 3-bit format, of 505 samples each.
+    /// - `waveform`: The columns of a wide and of a close view of a recording, and of one of
+    ///   a single block. Its blocks are those of the 3-bit format, of 505 samples each.
     /// - `load`: The full load of the module [`load`] on one core.
     /// - `load-cpu0`, `load-cpu1`: The share of each core when both render it.
     /// - `load-busy`, `load-busy-cpu0`, `load-busy-cpu1`: The same for one track of

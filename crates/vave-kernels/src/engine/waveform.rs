@@ -13,9 +13,9 @@ const COLUMNS: usize = 240;
 
 const SAMPLES: u32 = 4040;
 
-/// The start and the end of a wide view and of the closest one, which starts near the end of
-/// a block and so reads two.
-const VIEWS: [(u32, u32); 2] = [(20, 4000), (480, 720)];
+/// The start and the end of a wide view, of the closest one, which starts near the end of a
+/// block and so reads two, and of the one block that takes the longest.
+const VIEWS: [(u32, u32); 3] = [(20, 4000), (480, 720), (505, 1010)];
 
 pub(super) fn run(_: &mut Memory, emit: &mut dyn FnMut(Event)) {
     let data = black_box(&THREE_BIT_SAMPLES);
