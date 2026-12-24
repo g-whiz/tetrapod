@@ -101,7 +101,7 @@ The number of a note selects the slice. The slice starts at sample number x leng
 - A slice whose note is longer than the slice plays on into the next slice of the recording and stops at the end of its note (proposal). It stops earlier only if another note starts a slice or the recording ends. Stopping at the end of the slice was rejected for the first version, because the decoder does not tell its position and a long note could then not play a whole break.
 - `Slices` counts the slices of one bar (proposal). See Section 4.2.3.
 - All slices have the same length (proposal). Markers at the hits of a recording come later and need a table in `Recording` (Section 4.2.2).
-- With `Keep pitch`, the speed of the decoder is the sample rate of the recording divided by `SAMPLE_RATE`. With `Follow tempo`, it is length x q / beats, where q is the number of quarter notes per frame, so the whole recording lasts as many beats as it states (OD-11).
+- With `Keep pitch`, the speed of the decoder is the sample rate of the recording divided by `SAMPLE_RATE`. With `Follow tempo`, it is length x q / (4 x bars), where q is the number of quarter notes per frame, so the whole recording lasts as many bars as it states (OD-11).
 - The parameter `Pitch` multiplies both speeds by 2^(p / 12), and the limits of `Speed` apply last.
 
 #### 4.2.1. Format of the Recordings
@@ -137,11 +137,11 @@ Smaller blocks were rejected, because each header takes the space of 8 samples.
 
 Both formats in one image cost about 1 KiB of code and no second table. Section 5.5 of `docs/design/benchmark.md` compares the cycles of the decoders.
 
-`Recording` knows only the 4-bit format so far. For both formats, it needs these changes:
+`Recording` holds samples of either format:
 
 - `Recording::new` takes the format from its caller. The length cannot show it, because 768 bytes are whole blocks of both.
 - It holds the type `Samples` of the module that decodes the format. Both types work in the same way and give the same errors, and both decoders play silence after the last sample.
-- `Recording::render` takes the decoder of its format, and a function returns the format.
+- `render_three_bit` and `render_four_bit` each take the decoder of their format. For a recording of the other format, they give silence and the error `RecordingError::Format`. `format` tells the format before a note starts.
 
 The proposal is one type of decoder for each instrument, so that no voice needs a branch for the format. Breaks then have 3 bits and drum hits 4, and an instrument refuses the other format. If the owner accepts 3 bits for drum hits (question 13 in Section 16), the kit changes its decoder.
 
@@ -184,9 +184,8 @@ Bars that follow each other are one recording (OD-65, and Section 7.2 of `docs/d
 
 A note has a number up to 127. With 3 bars at `64`, no note starts the last bar, and a long note still plays into it. The count is at most 256, and the product of number and length stays far below 2^32.
 
-The engine needs these changes:
+`Recording::new` takes the number of bars, from 1 to 4. All breaks of OD-65 are in 4/4, so a bar has 4 quarter notes. A drum hit states 1 bar, which has no meaning for it. The break sampler still has to follow these rules:
 
-- `Recording::new` takes the number of bars, from 1 to 4. All breaks of OD-65 are in 4/4, so `beats` can become 4 x bars.
 - The start of a slice uses the count `Slices` x bars.
 - `note_on` compares the number of a note with that count. It therefore needs the recording as well, from `next_choice` of `Sample`. Without a recording, the note is dropped.
 - A change to a recording with fewer bars drops the notes above its count, as a smaller value of `Slices` does.
@@ -203,7 +202,7 @@ Each part has a decay envelope of its own: `Decay` shapes the tone, and `Smp dec
 
 A hit ignores the end of its note and ends when both envelopes have ended. Otherwise the length of a step would cut off cymbals, and Section 7.3 of `docs/design/sequencer.md` calls a drum hit short. The kit still passes the note end to `vave-mod`, so modulation envelopes are released.
 
-- With `Sample` at `Off`, a missing recording, or a `DecodeError`, the envelope of that part counts as ended, so the hit ends with `Decay`.
+- With `Sample` at `Off`, a missing recording, or a `RecordingError`, the envelope of that part counts as ended, so the hit ends with `Decay`.
 - A recording that is shorter than `Smp decay` does not end the hit early, because the decoder does not tell its position.
 - For the choice of a voice (Section 5.1), the loudness of a hit adds both parts, each as the value of its envelope times all its gains.
 
@@ -726,7 +725,7 @@ No function of the audio path returns an error or panics. Each fault has a count
 | Note without a voice, or with an unknown slice or hit | The note does not sound |
 | Patch change that `TrackModulation` refuses | It is skipped. The copies of the patch differ, so the firmware loads the whole patch. |
 | Unknown module kind | The slot stays empty |
-| Missing recording, or `DecodeError`, which a checked `Recording` rules out | The recording is silent for this note, and the tone of a hit plays on |
+| Missing recording, or `RecordingError` from a recording of the wrong format | The recording is silent for this note, and the tone of a hit plays on |
 | Output block of a track with a sample that is not finite | The block becomes silent, and the instrument and the inserts start anew |
 
 The check of the output block keeps a faulty track out of the delay and the reverb, whose lines would repeat the fault.
@@ -792,7 +791,7 @@ The tests drive the engine with a real `Sequencer`, because only `vave-seq` can 
 - Noise: two notes of a hit give different noise, and two runs with the same project seed give the same bits.
 - Choke: a hit ends every other sounding hit of its group and none outside it or on another track. A choked hit leaves the same bits as a replaced one, also if it has just started. At `Off`, nothing is choked.
 - Glide: both curves start and end at the exact pitches, a changed time causes no jump, and a takeover during a glide goes on from the present pitch. For the stairs of a glide of 2 octaves in 20 ms, a listening test decides (question 3 in Section 16).
-- Breaks: each slice starts at its exact sample. With `Follow tempo`, a recording lasts its beats to within 0.1% at 60, 120, and 180 BPM.
+- Breaks: each slice starts at its exact sample. With `Follow tempo`, a recording lasts its bars to within 0.1% at 60, 120, and 180 BPM.
 - Limiter: for random input up to 1,000 times full scale, NaN, and infinities, the output is finite and stays within the ceiling.
 - Changes: random patches, modules, and mixer changes in every block for 60 s keep the output finite, and a refused change is counted. After a change to another instrument, no note of the new one is lost, apart from those that Section 5 drops. After a `load` with the same instrument, no voice goes on, and each one that sounded ends.
 - Overload: each pressure keeps its limits, also while notes start in every tick and the removed voices still fade, and the return to 0 allows all voices again.
@@ -897,8 +896,9 @@ impl Pressure {
     pub const fn lowered(self) -> Self;
 }
 impl<'a> Recording<'a> {
-    pub fn new(data: &'a [u8], sample_rate: f32, samples: u32, beats: f32) -> Result<Self, RecordingError>;
-    pub fn render(&self, decoder: &mut Decoder, output: &mut [f32]) -> Result<(), DecodeError>;
+    pub fn new(format: SampleFormat, data: &'a [u8], sample_rate: f32, samples: u32, bars: u8) -> Result<Self, RecordingError>;
+    pub fn render_three_bit(&self, decoder: &mut three_bit::Decoder, output: &mut [f32]) -> Result<(), RecordingError>;
+    pub fn render_four_bit(&self, decoder: &mut decoder::Decoder, output: &mut [f32]) -> Result<(), RecordingError>;
 }
 impl<'a> TickContext<'a> {
     pub const fn new(modulation: &'a TrackModulation, recordings: &'a [Recording<'a>], quarter_notes_per_frame: f32) -> Self;
@@ -915,8 +915,8 @@ pub fn check_instruments(kinds: [Option<ModuleKind>; TRACKS]) -> Result<(), Inst
 - `Pressure` has the levels 0 to 3 of Section 10.1. `raised` and `lowered` move it by one level and stop at the ends.
 - `TrackReport` holds the counters of Section 10.2, the peak of each channel, and the values of up to 8 shown parameters. `record` raises the counter of a `Fault`, which stays at its largest value once it is full. The peaks are those of the last block.
 - `SOUNDING_HITS` and `SYNTHESIZER_VOICES` are the constant `VOICES` of `vave-mod`, so the number 4 is stated once, there.
-- `Recording::new` checks that the data consists of whole blocks of 256 bytes (the 4-bit format of Section 4.2.1), that the last stated sample lies in the last block, that every step index is at most 88, and that the rate and the beats are above 0 and finite. It refuses a recording without samples and one with whole surplus blocks (proposal). The type `Samples` of `vave_dsp::decoder` reads the blocks, so that only the decoder knows their format. `Recording::new` runs when a project or a sample set is loaded and not in the audio path.
-- The last block can hold up to 504 surplus samples, because a block has a fixed size. `Recording::render` plays silence in their place. It is the only way to the samples of a `Recording`, so no instrument needs code for the end (proposal).
+- `Recording::new` checks that the data consists of whole blocks of its format (Section 4.2.1), that the last stated sample lies in the last block, that every step index is at most 88, that the rate is above 0 and finite, and that there are 1 to 4 bars. It refuses a recording without samples and one with whole surplus blocks (proposal). The type `Samples` of each decoder reads the blocks, so that only the decoder knows their layout. `Recording::new` runs when a project or a sample set is loaded and not in the audio path.
+- The last block can hold up to 504 surplus samples, because a block has a fixed size. `render_three_bit` and `render_four_bit` play silence in their place. They are the only way to the samples of a `Recording`, so no instrument needs code for the end (proposal).
 
 ### 14.1. Units of Work
 
