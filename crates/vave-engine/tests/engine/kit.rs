@@ -1,1 +1,8 @@
-//! Tests of the drum kit, which does not exist yet.
+mod chokes;
+mod divisions;
+mod extremes;
+mod levels;
+mod models;
+mod parts;
+mod replacements;
+mod stage;

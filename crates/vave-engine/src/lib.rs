@@ -32,6 +32,7 @@ pub mod synthesizer;
 mod tables;
 pub mod voices;
 
+pub(crate) use counts::INSTRUMENT_BYTES;
 pub use counts::{
     BREAK_TRACKS, DRUM_TRACKS, InstrumentLimit, SHOWN_PARAMETERS, SOUNDING_HITS,
     SYNTHESIZER_VOICES, check_instruments,

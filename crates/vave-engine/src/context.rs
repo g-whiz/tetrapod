@@ -3,6 +3,7 @@
 //! The track lends a [`TickContext`] to its instrument in each tick. A
 //! [`ParameterTable`] finds the parameters of a module in it.
 
+use vave_dsp::drums::metal::Loops;
 use vave_mod::{ParameterIndex, Patch, Place, TrackModulation, VoiceIndex};
 
 use crate::Recording;
@@ -13,6 +14,7 @@ pub struct TickContext<'a> {
     modulation: &'a TrackModulation,
     recordings: &'a [Recording<'a>],
     quarter_notes_per_frame: f32,
+    loops: Option<Loops<'a>>,
 }
 
 impl<'a> TickContext<'a> {
@@ -30,6 +32,18 @@ impl<'a> TickContext<'a> {
             modulation,
             recordings,
             quarter_notes_per_frame,
+            loops: None,
+        }
+    }
+
+    /// Lends the loops from which a drum kit plays hi-hats, cymbals, and cowbells.
+    ///
+    /// Without them, these sounds are silent.
+    #[must_use]
+    pub const fn with_loops(self, loops: Loops<'a>) -> Self {
+        Self {
+            loops: Some(loops),
+            ..self
         }
     }
 
@@ -49,6 +63,12 @@ impl<'a> TickContext<'a> {
     #[must_use]
     pub const fn quarter_notes_per_frame(&self) -> f32 {
         self.quarter_notes_per_frame
+    }
+
+    /// Returns the loops of [`with_loops`](Self::with_loops).
+    #[must_use]
+    pub const fn loops(&self) -> Option<Loops<'a>> {
+        self.loops
     }
 }
 

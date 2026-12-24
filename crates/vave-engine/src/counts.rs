@@ -16,6 +16,10 @@ pub const SOUNDING_HITS: usize = VOICES;
 /// The largest number of voices of a synthesizer.
 pub const SYNTHESIZER_VOICES: usize = VOICES;
 
+/// The largest size of an instrument in memory, so that a track with all of its parts and
+/// two instruments, of which one fades out, keeps to 32 KiB.
+pub(crate) const INSTRUMENT_BYTES: usize = 2560;
+
 /// The largest number of parameters whose values a [`TrackReport`](crate::TrackReport)
 /// holds for the screen.
 pub const SHOWN_PARAMETERS: usize = 8;
