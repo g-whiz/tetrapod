@@ -1,25 +1,27 @@
-//! The sampler, which plays slices of a recording.
+//! The sampler, which plays chops of recordings.
 
-mod slice;
+mod voice;
 
 use vave_mod::{Patch, Place, TrackModulation, VoiceIndex};
-use vave_seq::{NoteEnd, NoteNumber, NoteStart};
+use vave_seq::{NoteEnd, NoteStart};
 
 use crate::{
     Fault, INSTRUMENT_BYTES, Recording, SAMPLER, SampleFormat, TickBuffer, TrackReport,
+    chops::{Chop, Chops},
     context::{ParameterTable, TickContext, table_size},
     note::note_values,
     voices::{Placement, Previous, Tail, Voices, is_silent},
 };
-use slice::{Slice, Values, number};
+use voice::{Values, Voice};
 
 type Table = ParameterTable<{ table_size(&SAMPLER) }>;
 
 /// The state of a sampler with the parameters of [`SAMPLER`].
 ///
-/// The number of a note selects a slice of the recording. The slices are equally long, and
-/// the parameter `Slices` says how many of them a bar has. One slice sounds at a time. The
-/// next one replaces it, and it then fades out.
+/// The number of a note selects a chop, from 0 to 15. One chop sounds at a time. The next
+/// one replaces it, and it then fades out. A chop that reaches its end fades out before it,
+/// over up to [`FadeOut::FRAMES`](vave_dsp::FadeOut::FRAMES) frames, so what follows in the
+/// recording is never heard.
 ///
 /// In each control tick, the caller passes the notes, moves the modulation on, renders the
 /// tick, and finishes it, in this order. All functions but [`new`](Self::new) are safe to
@@ -29,9 +31,10 @@ type Table = ParameterTable<{ table_size(&SAMPLER) }>;
 ///
 /// ```
 /// use vave_engine::{
-///     SAMPLER, Recording, SampleFormat, TrackReport, sampler::Sampler, context::TickContext,
+///     SAMPLER, Recording, SampleFormat, TrackReport, chops::Chop, context::TickContext,
+///     sampler::Sampler,
 /// };
-/// use vave_mod::{Norm, PatchChange, Place, SongPosition, TICK_FRAMES, TrackModulation};
+/// use vave_mod::{PatchChange, Place, SongPosition, TICK_FRAMES, TrackModulation};
 /// use vave_seq::{FineOffset, Frame, Key, NoteId, NoteNumber, NoteStart, Tuning};
 ///
 /// let mut data = [0; 384];
@@ -40,16 +43,13 @@ type Table = ParameterTable<{ table_size(&SAMPLER) }>;
 ///
 /// let mut modulation = TrackModulation::new();
 /// modulation.apply(&PatchChange::Module(Place::Instrument, Some(&SAMPLER)))?;
-/// for (number, choice, count) in [(0, 1, 65), (1, 1, 7)] {
-///     let parameter = modulation.patch().parameter(Place::Instrument, number).unwrap();
-///     modulation.apply(&PatchChange::Base(parameter, Norm::for_choice(choice, count)))?;
-/// }
 /// let mut sampler = Sampler::new(modulation.patch());
+/// sampler.chops_mut().set(1, Some(Chop::new(0, 505, 1010)?))?;
 ///
 /// let number = NoteNumber::new(1)?;
 /// let pitch = Tuning::EQUAL.pitch(number, FineOffset::ZERO, Key::C);
-/// let second_half = NoteStart::new(Frame::new(0)?, NoteId::new(0), number, pitch, 0);
-/// sampler.note_on(second_half, &recordings, &mut modulation);
+/// let note = NoteStart::new(Frame::new(0)?, NoteId::new(0), number, pitch, 0);
+/// sampler.note_on(note, &recordings, &mut modulation);
 ///
 /// modulation.tick(SongPosition::START);
 /// let mut report = TrackReport::new();
@@ -63,8 +63,9 @@ type Table = ParameterTable<{ table_size(&SAMPLER) }>;
 #[derive(Clone, Debug)]
 pub struct Sampler {
     table: Table,
+    chops: Chops,
     voices: Voices,
-    slice: Option<Slice>,
+    voice: Option<Voice>,
     next: Option<Next>,
     tail: Tail,
 }
@@ -73,8 +74,7 @@ pub struct Sampler {
 #[derive(Clone, Copy, Debug)]
 struct Next {
     note: NoteStart,
-    recording: u8,
-    first_sample: u32,
+    chop: Chop,
 }
 
 const _: () = assert!(
@@ -83,29 +83,39 @@ const _: () = assert!(
 );
 
 impl Sampler {
-    /// Creates a sampler without a sounding slice. `patch` holds
-    /// [`SAMPLER`] as its instrument.
+    /// Creates a sampler in which no chop is set or sounds. `patch` holds [`SAMPLER`] as its
+    /// instrument.
     ///
     /// A parameter that the patch does not declare counts as 0.
     #[must_use]
     pub fn new(patch: &Patch) -> Self {
         Self {
             table: Table::new(patch, Place::Instrument),
+            chops: Chops::new(),
             voices: Voices::new(),
-            slice: None,
+            voice: None,
             next: None,
             tail: Tail::new(),
         }
     }
 
-    /// Starts a slice in the next tick that is rendered.
+    /// Returns the chops, for a change of one or of all of them.
     ///
-    /// A sounding slice goes on when the note starts none. While the parameter `Sample` is
-    /// `Off`, each note is [silent](Placement::Silent). The note is dropped in these cases:
+    /// A sounding chop keeps the recording, the start, and the end that it had when its note
+    /// started. The function is safe to call in the audio path.
+    pub const fn chops_mut(&mut self) -> &mut Chops {
+        &mut self.chops
+    }
+
+    /// Starts a chop in the next tick that is rendered.
     ///
-    /// - `Sample` selects a recording that is missing in `recordings` or has 4 bits.
-    /// - The number of the note is not below the number of slices.
-    /// - The sounding slice started less than [`FadeOut::FRAMES`](vave_dsp::FadeOut::FRAMES)
+    /// A sounding chop goes on when the note starts none. The note of a chop that is not set
+    /// is [silent](Placement::Silent). The note is dropped in these cases:
+    ///
+    /// - The number of the note is not below [`Chops::COUNT`].
+    /// - The recording of the chop is missing in `recordings`, has 4 bits, or ends before
+    ///   the chop starts.
+    /// - The sounding chop started less than [`FadeOut::FRAMES`](vave_dsp::FadeOut::FRAMES)
     ///   frames before.
     ///
     /// The next [`TickContext`] has to hold the same recordings.
@@ -115,27 +125,27 @@ impl Sampler {
         recordings: &[Recording<'_>],
         modulation: &mut TrackModulation,
     ) -> Placement {
-        let chosen = self.next_choice(number::SAMPLE, modulation);
-        let recording = match chosen.and_then(|choice| choice.checked_sub(1)) {
-            Some(recording) if !is_silent(start) => recording,
-            _ => return Placement::Silent,
-        };
-        let chosen = recordings.get(usize::from(recording));
-        let slice = chosen.and_then(|chosen| self.find_slice(start.number(), chosen, modulation));
-        let Some(first_sample) = slice else {
+        let number = start.number().number();
+        if usize::from(number) >= Chops::COUNT && !is_silent(start) {
             return Placement::Dropped;
+        }
+        let Some(chop) = self.chops.get(number) else {
+            return Placement::Silent;
         };
-        let placement = self.voices.start_slice(start);
+        let recording = recordings.get(usize::from(chop.recording()));
+        let can_play = recording.is_some_and(|recording| {
+            recording.format() == SampleFormat::ThreeBit && chop.start() < recording.samples()
+        });
+        if !can_play && !is_silent(start) {
+            return Placement::Dropped;
+        }
+        let placement = self.voices.start_chop(start);
         if let Placement::Started { voice, previous } = placement {
             if previous != Previous::Nothing {
                 modulation.end_voice(voice);
             }
             modulation.note_on(voice, &note_values(start));
-            self.next = Some(Next {
-                note: start,
-                recording,
-                first_sample,
-            });
+            self.next = Some(Next { note: start, chop });
         }
         placement
     }
@@ -150,7 +160,7 @@ impl Sampler {
     /// Writes the next tick over both channels.
     ///
     /// `context` holds the modulation after its tick. The report counts a
-    /// [`Fault::SilentRecording`] if the recording of a new slice is gone.
+    /// [`Fault::SilentRecording`] if the recording of a new chop is gone.
     pub fn render(
         &mut self,
         context: &TickContext<'_>,
@@ -163,46 +173,47 @@ impl Sampler {
         let recordings = context.recordings();
         let next = self.next.take();
         if next.is_some()
-            && let Some(slice) = self.slice.take()
+            && let Some(replaced) = self.voice.take()
         {
-            slice.fade_out(&mut self.tail);
+            replaced.fade_out(&mut self.tail);
         }
         self.tail.add(recordings, left, right);
 
-        let Some(voice) = VoiceIndex::all().next() else {
+        let Some(index) = VoiceIndex::all().next() else {
             return;
         };
-        if next.is_none() && self.slice.is_none() {
+        if next.is_none() && self.voice.is_none() {
             return;
         }
-        let values = Values::read(&self.table, context.modulation(), voice);
-        let is_new = next.is_some();
+        let values = Values::read(&self.table, context.modulation(), index);
         if let Some(next) = next {
-            self.slice = Some(Slice::new(next.note, next.recording, &values));
+            self.voice = Some(Voice::new(next.note, next.chop, &values));
         }
-        let Some(slice) = &mut self.slice else {
+        let Some(voice) = &mut self.voice else {
             return;
         };
-        let recording = recordings.get(usize::from(slice.recording()));
+        voice.set(&values);
+        let chop = voice.chop();
+        let recording = recordings.get(usize::from(chop.recording()));
         let is_sounding = recording.is_some_and(|recording| {
-            slice.set(&values, recording, context.quarter_notes_per_frame());
-            if let Some(next) = next {
-                slice.start_at(next.first_sample);
-            }
-            slice.add(recording, self.voices.frames(voice), left, right)
+            let speed = values.speed(recording, context.quarter_notes_per_frame());
+            let recording = recording.up_to(chop.end());
+            let frames_left = voice.set_speed(speed, &recording);
+            let frames = self.voices.frames(index);
+            voice.add(&recording, frames_left, frames, left, right)
         });
         if !is_sounding {
-            self.slice = None;
-            if is_new {
+            self.voice = None;
+            if next.is_some() {
                 report.record(Fault::SilentRecording);
             }
         }
     }
 
-    /// Frees the voice if its slice has become silent.
+    /// Frees the voice if its chop has become silent.
     pub fn finish_tick(&mut self, modulation: &mut TrackModulation) {
-        if self.slice.as_ref().is_none_or(Slice::is_over) {
-            self.slice = None;
+        if self.voice.as_ref().is_none_or(Voice::is_over) {
+            self.voice = None;
             let voice = self.voices.oldest_first().next();
             if let Some(voice) = voice {
                 self.voices.end_voice(voice);
@@ -211,30 +222,4 @@ impl Sampler {
         }
         self.voices.finish_tick();
     }
-
-    /// Returns the first sample of the slice that a note plays.
-    fn find_slice(
-        &self,
-        number: NoteNumber,
-        recording: &Recording<'_>,
-        modulation: &TrackModulation,
-    ) -> Option<u32> {
-        if recording.format() != SampleFormat::ThreeBit {
-            return None;
-        }
-        let choice = self.next_choice(number::SLICES, modulation)?;
-        let count = u32::from(recording.bars()).checked_shl(choice.into())?;
-        let number = u32::from(number.number());
-        (number < count).then(|| first_sample(recording.samples(), number, count))
-    }
-
-    fn next_choice(&self, number: u8, modulation: &TrackModulation) -> Option<u8> {
-        modulation.next_choice(self.table.get(number)?)
-    }
-}
-
-/// Returns `samples` x `number` / `count`, rounded down, for a `number` below `count`. The
-/// product itself can exceed 32 bits.
-const fn first_sample(samples: u32, number: u32, count: u32) -> u32 {
-    samples / count * number + samples % count * number / count
 }

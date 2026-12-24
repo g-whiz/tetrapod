@@ -1,7 +1,7 @@
-use vave_engine::{Recording, SAMPLER, SampleFormat};
+use vave_engine::{Recording, SAMPLER, SampleFormat, chops::Chop};
 use vave_mod::Norm;
 
-use super::stage::{Press, Stage, noise, sample};
+use super::stage::{Press, Stage, noise};
 use crate::random::Random;
 
 #[test]
@@ -15,7 +15,7 @@ fn random_notes_settings_and_tempos_stay_finite_and_end() {
         recordings.push(Recording::new(SampleFormat::ThreeBit, &short, rate, 1, 4).unwrap());
     }
     let mut random = Random::new(3);
-    let mut stage = Stage::new(&recordings, &[]);
+    let mut stage = Stage::new(&recordings, &[], &[]);
     let mut frame = 0;
     for _ in 0..1500 {
         frame = u32::try_from(stage.audio[0].len()).unwrap();
@@ -25,12 +25,15 @@ fn random_notes_settings_and_tempos_stay_finite_and_end() {
                 stage.set(parameter.number(), value);
             }
         }
-        let (number, value) = sample(random.byte_below(8));
-        stage.set(number, value);
+        let start = random.below(13_000);
+        let end = start + 256 + random.below(13_000) / [1, 10, 100][random.byte_below(3) as usize];
+        let chop = Chop::new(random.byte_below(8), start, end).unwrap();
+        let chops = stage.sampler.chops_mut();
+        chops.set(random.byte_below(16), Some(chop)).unwrap();
         stage.quarter_notes_per_frame =
             [0.0, 1e-9, 5e-5, 1.0, f32::MAX][random.byte_below(5) as usize];
         let key = random.byte_below(4);
-        let note = (random.below(3) != 0).then(|| (random.byte_below(128), random.byte_below(129)));
+        let note = (random.below(3) != 0).then(|| (random.byte_below(18), random.byte_below(129)));
         let frame = frame + random.below(128);
         stage.press(&[Press { frame, key, note }]);
         stage.run(frame + 1);

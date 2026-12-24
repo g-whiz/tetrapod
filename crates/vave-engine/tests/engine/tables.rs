@@ -119,8 +119,8 @@ fn the_screen_shows_each_parameter_in_its_unit() {
         synthesizer.map(|unit| in_unit(&SYNTHESIZER, unit)),
         expected
     );
-    assert_eq!(in_unit(&SAMPLER, Unit::Seconds), [4, 5]);
-    assert_eq!(in_unit(&SAMPLER, Unit::Semitones), [3]);
+    assert_eq!(in_unit(&SAMPLER, Unit::Seconds), [2, 3]);
+    assert_eq!(in_unit(&SAMPLER, Unit::Semitones), [1]);
     for hit in 0..8 {
         for (offset, unit) in [
             (2, Unit::Semitones),
@@ -167,7 +167,7 @@ fn modulators_move_everything_but_choices_and_macros() {
 #[test]
 fn only_some_parameters_have_a_value_for_each_voice() {
     let expected: [&[u8]; 7] = [
-        &[3, 6, 7],
+        &[1, 4, 5],
         &[15],
         &[1, 3, 4, 5, 6, 8, 9, 19, 20],
         &[],
@@ -188,7 +188,7 @@ fn only_some_parameters_have_a_value_for_each_voice() {
 #[test]
 fn the_engine_value_of_a_note_moves_one_parameter_of_each_instrument() {
     let expected: [&[(u8, NoteValue)]; 7] = [
-        &[(3, NoteValue::Engine)],
+        &[(1, NoteValue::Engine)],
         &[(15, NoteValue::Engine)],
         &[(8, NoteValue::Engine)],
         &[],
@@ -207,7 +207,7 @@ fn the_engine_value_of_a_note_moves_one_parameter_of_each_instrument() {
 
 #[test]
 fn a_step_of_the_engine_value_is_a_semitone() {
-    for (module, number) in [(&SAMPLER, 3), (&KIT, 15)] {
+    for (module, number) in [(&SAMPLER, 1), (&KIT, 15)] {
         let curve = parameter(module, number).curve();
         for step in -32_i8..=32 {
             let sum = Sum::new(0.5 + f32::from(step) / 64.0);
@@ -217,28 +217,22 @@ fn a_step_of_the_engine_value_is_a_semitone() {
 }
 
 #[test]
-fn the_break_sampler_has_its_parameters() {
+fn the_sampler_has_its_parameters() {
     let expected = [
-        (0, "Sample"),
-        (1, "Slices"),
-        (2, "Speed"),
-        (3, "Pitch"),
-        (4, "Attack"),
-        (5, "Release"),
-        (6, "Level"),
-        (7, "Pan"),
+        (0, "Speed"),
+        (1, "Pitch"),
+        (2, "Attack"),
+        (3, "Release"),
+        (4, "Level"),
+        (5, "Pan"),
     ];
     assert_eq!(names(&SAMPLER), expected);
-    assert_curve(&SAMPLER, 3, PITCH);
-    assert_curve(&SAMPLER, 4, [0.0, 0.1, 0.001]);
-    assert_curve(&SAMPLER, 5, [0.0, 1.0, 0.03]);
-    assert_curve(&SAMPLER, 6, LEVEL);
-    assert_curve(&SAMPLER, 7, PAN);
-    assert_choice(&SAMPLER, 1, "16");
-    assert_choice(&SAMPLER, 2, "Keep pitch");
-    for (place, count) in choices(&SAMPLER, 1).iter().enumerate() {
-        assert_eq!(*count, (1 << place).to_string());
-    }
+    assert_curve(&SAMPLER, 1, PITCH);
+    assert_curve(&SAMPLER, 2, [0.0, 0.1, 0.001]);
+    assert_curve(&SAMPLER, 3, [0.0, 1.0, 0.03]);
+    assert_curve(&SAMPLER, 4, LEVEL);
+    assert_curve(&SAMPLER, 5, PAN);
+    assert_choice(&SAMPLER, 0, "Keep pitch");
 }
 
 fn assert_choice(module: &ModuleDescriptor, number: u8, default: &str) {
@@ -250,15 +244,12 @@ fn assert_choice(module: &ModuleDescriptor, number: u8, default: &str) {
 
 #[test]
 fn the_index_of_a_recording_is_its_number() {
-    for module in [&SAMPLER, &KIT] {
-        let names = choices(module, 0);
-        assert_eq!(names[0], "Off");
-        for (number, name) in names.iter().enumerate().take(65).skip(1) {
-            assert_eq!(*name, number.to_string());
-        }
-        assert_choice(module, 0, "Off");
+    let names = choices(&KIT, 0);
+    assert_eq!(names[0], "Off");
+    for (number, name) in names.iter().enumerate().take(65).skip(1) {
+        assert_eq!(*name, number.to_string());
     }
-    assert_eq!(choices(&SAMPLER, 0).len(), 65);
+    assert_choice(&KIT, 0, "Off");
     assert_eq!(choices(&KIT, 0)[65..], ["Noise"]);
 }
 
@@ -444,7 +435,7 @@ fn the_mixer_has_its_parameters_and_a_mute_for_each_track() {
 
 #[test]
 fn a_level_just_above_silence_is_60_decibels_down() {
-    for (module, number) in [(&SAMPLER, 6), (&KIT, 10), (&SYNTHESIZER, 19), (&MIXER, 6)] {
+    for (module, number) in [(&SAMPLER, 4), (&KIT, 10), (&SYNTHESIZER, 19), (&MIXER, 6)] {
         let lowest = value(parameter(module, number), Norm::new(1).unwrap());
         assert!((lowest / factor(-60.0) - 1.0).abs() < 0.001, "{lowest}");
     }

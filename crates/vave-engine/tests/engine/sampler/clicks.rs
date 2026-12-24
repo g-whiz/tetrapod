@@ -3,7 +3,7 @@ use core::{f64::consts::TAU, ops::Range};
 use vave_dsp::{SAMPLE_RATE, decoder::STEP_SIZES};
 use vave_engine::{Recording, SampleFormat};
 
-use super::stage::{Press, Stage, down, plain, up};
+use super::stage::{PLAIN, Press, Stage, chop, down, parts, recording, up};
 
 const WINDOW: usize = 2048;
 /// The frame at which the event begins, in the middle of the window.
@@ -17,7 +17,7 @@ const SPEED: u16 = 4;
 
 const PHASES: usize = 16;
 
-/// The most energy that the end of a replaced slice may put between 500 Hz and 2 kHz, in
+/// The most energy that the end of a replaced chop may put between 500 Hz and 2 kHz, in
 /// decibels relative to all energy.
 const REPLACED: f64 = -54.5;
 const RELEASED: f64 = -44.5;
@@ -67,12 +67,16 @@ fn to_f64(number: usize) -> f64 {
 }
 
 /// Returns a sine whose event comes at `phase`, in parts of half a turn. As many samples of
-/// silence follow it, which are the second slice.
+/// silence follow it, which are the second chop.
 fn sine(hertz: f64, phase: usize) -> Vec<u8> {
-    let step = hertz / (f64::from(SAMPLE_RATE) * f64::from(SPEED));
-    let event = f64::from(EVENT) * f64::from(SPEED);
+    tone(hertz, phase, SPEED)
+}
+
+fn tone(hertz: f64, phase: usize, speed: u16) -> Vec<u8> {
+    let step = hertz / (f64::from(SAMPLE_RATE) * f64::from(speed));
+    let event = f64::from(EVENT) * f64::from(speed);
     let half = to_f64(phase) / to_f64(2 * PHASES);
-    let length = LENGTH.next_multiple_of(505) * usize::from(SPEED);
+    let length = LENGTH.next_multiple_of(505) * usize::from(speed.max(3));
     let samples: Vec<i32> = (0..length)
         .map(|place| (TAU * (step * (to_f64(place) - event) + half)).sin())
         .map(|sample| {
@@ -127,7 +131,7 @@ fn window(data: &[u8], presses: &[Press]) -> Vec<f64> {
     let rate = SAMPLE_RATE * f32::from(SPEED);
     let recording = Recording::new(SampleFormat::ThreeBit, data, rate, samples, 1).unwrap();
     let frames = u32::try_from(LENGTH).unwrap();
-    let sound = Stage::play(&[recording], &plain(2), presses, frames);
+    let sound = Stage::play(&[recording], &parts(samples, 2), &PLAIN, presses, frames);
     let part = &sound[LENGTH - WINDOW..LENGTH];
     part.iter().map(|sample| f64::from(*sample)).collect()
 }
@@ -155,14 +159,14 @@ fn the_noise_of_the_format_lies_far_below_a_click() {
 }
 
 #[test]
-fn a_replaced_slice_clicks_no_more_than_its_fade_may() {
+fn a_replaced_chop_clicks_no_more_than_its_fade_may() {
     let worst = worst_click(|data, _| window(data, &[down(0, 0), down(EVENT, 1)]));
     assert!(worst < REPLACED, "{worst} dB");
     assert!(worst > REPLACED - 2.0, "{worst} dB");
 }
 
 #[test]
-fn a_released_slice_clicks_no_more_than_the_shortest_release_may() {
+fn a_released_chop_clicks_no_more_than_the_shortest_release_may() {
     let worst = worst_click(|data, _| window(data, &[down(0, 0), up(EVENT, 0)]));
     assert!(worst < RELEASED, "{worst} dB");
     assert!(worst > RELEASED - 2.0, "{worst} dB");
@@ -178,4 +182,99 @@ fn a_linear_fade_over_a_tick_fails_both_limits() {
         faded
     });
     assert!(worst > RELEASED + 10.0, "{worst} dB");
+}
+
+/// The pitch in semitones for a time in milliseconds after the event.
+type Rise = fn(f32) -> f32;
+
+/// Returns the sound of a chop that plays a tone at its original speed, in the window around
+/// the event, at which its fade begins.
+fn ending(data: &[u8], rise: Rise, ends: bool) -> Vec<f64> {
+    let semitones = move |frame: u32| rise(milliseconds_after_event(frame));
+    let samples = u32::try_from(data.len() / 192 * 505).unwrap();
+    let ticks = (0..EVENT).step_by(32);
+    let place: f32 = ticks.map(|frame| 32.0 * speed(semitones(frame))).sum();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a place in a recording of a few thousand samples"
+    )]
+    let end = (place + 287.0 * speed(semitones(EVENT))) as u32;
+    let chops = [chop(0, 0, if ends { end } else { samples })];
+    let mut stage = Stage::new(&[recording(data, samples, 1)], &chops, &PLAIN);
+    stage.pitch = Some(Box::new(semitones));
+    stage.press(&[down(0, 0)]);
+    stage.run(u32::try_from(LENGTH).unwrap());
+    let part = &stage.audio[0][LENGTH - WINDOW..LENGTH];
+    part.iter().map(|sample| f64::from(*sample)).collect()
+}
+
+fn milliseconds_after_event(frame: u32) -> f32 {
+    let frames = i16::try_from(frame).unwrap() - i16::try_from(EVENT).unwrap();
+    f32::from(frames) * 1000.0 / SAMPLE_RATE
+}
+
+fn speed(semitones: f32) -> f32 {
+    (semitones / 12.0).exp2()
+}
+
+/// Calls `measure` with tones of 40 and 55 Hz at all phases, and returns its largest result.
+fn worst_tone(measure: impl Fn(&[u8]) -> f64) -> f64 {
+    let tones = [40.0, 55.0]
+        .into_iter()
+        .flat_map(|hertz| (0..PHASES).map(move |phase| tone(hertz, phase, 1)));
+    tones
+        .map(|data| measure(&data))
+        .fold(f64::NEG_INFINITY, f64::max)
+}
+
+#[test]
+fn the_end_of_a_chop_clicks_no_more_than_its_fade_may() {
+    let worst =
+        worst_tone(|data| click(&ending(data, |_| 0.0, false), &ending(data, |_| 0.0, true)));
+    assert!(worst < REPLACED, "{worst} dB");
+    assert!(worst > REPLACED - 2.0, "{worst} dB");
+}
+
+/// The comparison with the sound that goes on fails here, because that one holds the click of
+/// the pitch itself. The limit applies to the sound that ends, and is 0.5 dB higher, because
+/// the fastest rise ends at 220 Hz, whose own fade lies nearer to the band.
+#[test]
+fn the_end_of_a_chop_does_not_click_while_its_pitch_rises() {
+    let rises: [(&str, Rise); 8] = [
+        ("12 semitones in 100 ms", |ms| {
+            (0.12 * ms + 6.0).clamp(0.0, 12.0)
+        }),
+        ("12 semitones in 20 ms", |ms| {
+            (0.6 * ms + 6.0).clamp(0.0, 12.0)
+        }),
+        ("12 semitones in 20 ms from the fade on", |ms| {
+            (0.6 * ms).clamp(0.0, 12.0)
+        }),
+        ("12 semitones in 5 ms from the fade on", |ms| {
+            (2.4 * ms).clamp(0.0, 12.0)
+        }),
+        ("24 semitones in 20 ms", |ms| {
+            (1.2 * ms + 12.0).clamp(0.0, 24.0)
+        }),
+        ("24 semitones in 5 ms from the fade on", |ms| {
+            (4.8 * ms).clamp(0.0, 24.0)
+        }),
+        (
+            "a jump of 12 semitones",
+            |ms| if ms > 1.0 { 12.0 } else { 0.0 },
+        ),
+        (
+            "a jump of 24 semitones",
+            |ms| if ms > 1.0 { 24.0 } else { 0.0 },
+        ),
+    ];
+    for (name, rise) in rises {
+        let worst = worst_tone(|data| {
+            let (of_band, all) = energies(&ending(data, rise, true));
+            decibels(of_band, all)
+        });
+        println!("{worst:.1} dB for {name}");
+        assert!(worst < REPLACED + 0.5, "{worst} dB for {name}");
+    }
 }

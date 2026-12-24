@@ -2,7 +2,9 @@ use vave_dsp::SAMPLE_RATE;
 use vave_engine::{Recording, SampleFormat};
 use vave_mod::Norm;
 
-use super::stage::{Stage, assert_plays, down, noise, number, plain, recording, reference};
+use super::stage::{
+    PLAIN, Stage, assert_plays, chop, down, noise, number, parts, recording, reference,
+};
 
 /// Returns blocks whose samples all have the same value.
 fn constant(blocks: usize) -> Vec<u8> {
@@ -16,8 +18,9 @@ fn constant(blocks: usize) -> Vec<u8> {
 /// Returns the number of frames that a whole recording plays.
 fn length(recording: Recording<'_>, settings: &[(u8, Norm)], beats_per_minute: f32) -> f32 {
     let mut settings = settings.to_vec();
-    settings.extend(plain(1));
-    let mut stage = Stage::new(&[recording], &settings);
+    settings.extend(PLAIN);
+    let whole = chop(0, 0, recording.samples());
+    let mut stage = Stage::new(&[recording], &[whole], &settings);
     stage.quarter_notes_per_frame = beats_per_minute / 60.0 / SAMPLE_RATE;
     stage.press(&[down(0, 0)]);
     while stage.audio[0].is_empty() || !stage.is_idle() {
@@ -73,15 +76,15 @@ fn the_pitch_changes_the_speed() {
 }
 
 #[test]
-fn slices_in_their_order_join_without_a_gap() {
+fn chops_in_their_order_keep_the_timing_of_the_recording() {
     let data = noise(24);
     let recordings = [recording(&data, 12_000, 1)];
-    let mut stage = Stage::new(&recordings, &plain(4));
+    let mut stage = Stage::new(&recordings, &parts(12_000, 4), &PLAIN);
     stage.press(&[down(0, 0), down(3000, 1), down(6000, 2)]);
     stage.run(8000);
     let expected = reference(&recordings[0], 0, 8000);
     for start in [0, 3000, 6000] {
-        let sounds_alone = start + 288..(start + 2976).min(8000);
+        let sounds_alone = start + 48..(start + 3000 - 288).min(8000);
         assert_plays(
             &stage.audio[0][sounds_alone.clone()],
             &expected[sounds_alone],

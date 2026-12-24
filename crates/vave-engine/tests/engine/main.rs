@@ -1,6 +1,8 @@
 //! Integration tests of `vave-engine` through its public interface.
 
 #[cfg(test)]
+mod chops;
+#[cfg(test)]
 mod context;
 #[cfg(test)]
 mod instruments;
@@ -30,3 +32,5 @@ mod tables;
 mod tails;
 #[cfg(test)]
 mod voices;
+#[cfg(test)]
+mod waveforms;

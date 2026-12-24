@@ -1,6 +1,7 @@
 use vave_dsp::{SAMPLE_RATE, decoder::Speed, three_bit::Decoder};
 use vave_engine::{
     Fault, Recording, SAMPLER, SampleFormat, TrackReport,
+    chops::{Chop, Chops},
     context::TickContext,
     sampler::Sampler,
     voices::{Placement, Previous},
@@ -17,40 +18,31 @@ use crate::random::Random;
 pub(super) const TICK: usize = TICK_FRAMES as usize;
 const BLOCK: u32 = BLOCK_FRAMES as u32;
 
-/// The gain of a slice in the middle, on each side.
+/// The gain of a chop in the middle, on each side.
 pub(super) const MIDDLE: f32 = core::f32::consts::FRAC_1_SQRT_2;
 
 /// The numbers of the parameters.
 pub(super) mod number {
-    pub(in super::super) const SAMPLE: u8 = 0;
-    pub(in super::super) const SLICES: u8 = 1;
-    pub(in super::super) const SPEED: u8 = 2;
-    pub(in super::super) const PITCH: u8 = 3;
-    pub(in super::super) const ATTACK: u8 = 4;
-    pub(in super::super) const RELEASE: u8 = 5;
-    pub(in super::super) const PAN: u8 = 7;
+    pub(in super::super) const SPEED: u8 = 0;
+    pub(in super::super) const PITCH: u8 = 1;
+    pub(in super::super) const ATTACK: u8 = 2;
+    pub(in super::super) const RELEASE: u8 = 3;
+    pub(in super::super) const PAN: u8 = 5;
 }
 
-/// Returns the setting that selects recording `index` from 1 on, or none for 0.
-pub(super) fn sample(index: u8) -> (u8, Norm) {
-    (number::SAMPLE, Norm::for_choice(index, 65))
+/// The settings for the shortest attack and release.
+pub(super) const PLAIN: [(u8, Norm); 2] =
+    [(number::ATTACK, Norm::ZERO), (number::RELEASE, Norm::ZERO)];
+
+pub(super) fn chop(recording: u8, start: u32, end: u32) -> Chop {
+    Chop::new(recording, start, end).unwrap()
 }
 
-/// Returns the setting for a power of two of slices in each bar.
-pub(super) fn slices(count: u8) -> (u8, Norm) {
-    assert!(count.is_power_of_two());
-    let choice = u8::try_from(count.trailing_zeros()).unwrap();
-    (number::SLICES, Norm::for_choice(choice, 7))
-}
-
-/// The settings for the first recording with the shortest attack and release.
-pub(super) fn plain(count: u8) -> Vec<(u8, Norm)> {
-    vec![
-        sample(1),
-        slices(count),
-        (number::ATTACK, Norm::ZERO),
-        (number::RELEASE, Norm::ZERO),
-    ]
+/// Returns the first 16 of `count` equal parts of the first recording.
+pub(super) fn parts(samples: u32, count: u32) -> Vec<Chop> {
+    (0..count.min(16))
+        .map(|number| chop(0, samples * number / count, samples * (number + 1) / count))
+        .collect()
 }
 
 /// Returns blocks of 3-bit samples that sound like noise.
@@ -113,7 +105,9 @@ pub(super) struct Stage<'a> {
     pub(super) audio: [Vec<f32>; 2],
     pub(super) dropped: usize,
     pub(super) report: TrackReport,
-    sampler: Sampler,
+    /// Returns the pitch in semitones for a frame, if it moves.
+    pub(super) pitch: Option<Box<dyn Fn(u32) -> f32>>,
+    pub(super) sampler: Sampler,
     patches: [Patch; TRACKS],
     song: Song,
     sequencer: Sequencer,
@@ -123,7 +117,11 @@ pub(super) struct Stage<'a> {
 }
 
 impl<'a> Stage<'a> {
-    pub(super) fn new(recordings: &[Recording<'a>], settings: &[(u8, Norm)]) -> Self {
+    pub(super) fn new(
+        recordings: &[Recording<'a>],
+        chops: &[Chop],
+        settings: &[(u8, Norm)],
+    ) -> Self {
         let mut stage = Self {
             modulation: TrackModulation::new(),
             recordings: recordings.to_vec(),
@@ -131,6 +129,7 @@ impl<'a> Stage<'a> {
             audio: [Vec::new(), Vec::new()],
             dropped: 0,
             report: TrackReport::new(),
+            pitch: None,
             sampler: Sampler::new(&Patch::new()),
             patches: [const { Patch::new() }; TRACKS],
             song: Song::new(),
@@ -144,17 +143,21 @@ impl<'a> Stage<'a> {
             stage.set(*number, *value);
         }
         stage.sampler = Sampler::new(stage.modulation.patch());
+        for (number, chop) in (0..).zip(chops) {
+            stage.sampler.chops_mut().set(number, Some(*chop)).unwrap();
+        }
         stage
     }
 
     /// Renders `presses` until `frames` have passed, and returns the left channel.
     pub(super) fn play(
         recordings: &[Recording<'a>],
+        chops: &[Chop],
         settings: &[(u8, Norm)],
         presses: &[Press],
         frames: u32,
     ) -> Vec<f32> {
-        let mut stage = Self::new(recordings, settings);
+        let mut stage = Self::new(recordings, chops, settings);
         stage.press(presses);
         stage.run(frames);
         assert_eq!(stage.dropped, 0);
@@ -188,12 +191,9 @@ impl<'a> Stage<'a> {
     pub(super) fn is_idle(&self) -> bool {
         let data = [0; 192];
         let (mut sampler, mut modulation) = (self.sampler.clone(), self.modulation.clone());
-        let (parameter, value) = sample(1);
-        let patch = modulation.patch();
-        let parameter = patch.parameter(Place::Instrument, parameter).unwrap();
-        modulation
-            .apply(&PatchChange::Base(parameter, value))
-            .unwrap();
+        *sampler.chops_mut() = Chops::new();
+        let chops = sampler.chops_mut();
+        chops.set(0, Some(chop(0, 0, 505))).unwrap();
         let number = NoteNumber::new(0).unwrap();
         let tuned = Tuning::EQUAL.pitch(number, FineOffset::ZERO, Key::C);
         let frame = Frame::new(0).unwrap();
@@ -241,6 +241,16 @@ impl<'a> Stage<'a> {
                     Event::ClipStart(start) => self.modulation.start_clip(start.origin()),
                     Event::Segment(lane, segment) => self.modulation.set_segment(lane, segment),
                 }
+            }
+            if let Some(pitch) = &self.pitch {
+                let frame = u32::try_from(self.audio[0].len()).unwrap();
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "a pitch from -32 to 32 semitones gives a step of a norm"
+                )]
+                let steps = ((pitch(frame) + 32.0) * 512.0) as u16;
+                self.set(number::PITCH, Norm::new(steps).unwrap());
             }
             self.modulation.tick(self.output.position(tick));
             let (mut left, mut right) = ([f32::NAN; TICK], [f32::NAN; TICK]);

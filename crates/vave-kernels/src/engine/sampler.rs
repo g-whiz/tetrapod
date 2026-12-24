@@ -2,10 +2,10 @@ use core::hint::black_box;
 
 use vave_dsp::SAMPLE_RATE;
 use vave_engine::{
-    Recording, SAMPLER, SampleFormat, TickBuffer, TrackReport, context::TickContext,
+    Recording, SAMPLER, SampleFormat, TickBuffer, TrackReport, chops::Chop, context::TickContext,
     sampler::Sampler, voices::Placement,
 };
-use vave_mod::{Norm, TrackModulation};
+use vave_mod::TrackModulation;
 use vave_seq::{
     BLOCK_FRAMES, Frames, Level, LiveNote, NoteEnd, NoteNumber, NoteSource, NoteStart, Pitch,
     TrackIndex,
@@ -14,22 +14,24 @@ use vave_seq::{
 use super::{BLOCKS, Instrument, SetUp, State, render_block, set_up};
 use crate::{Event, Memory, dsp::THREE_BIT_SAMPLES, load::Stage, sequencer};
 
-/// The number of blocks from one slice to the next.
-const BLOCKS_PER_SLICE: u32 = 4;
+/// The number of blocks from one chop to the next.
+const BLOCKS_PER_CHOP: u32 = 4;
 
 const SAMPLES: u32 = 4040;
-const BARS: u8 = 3;
 
-/// A slice that starts 483 samples after the start of a block of the format, which the
-/// decoder has to pass first.
-const SLICE: u8 = 23;
+const NUMBER: u8 = 15;
 
-/// The first recording with 64 slices in each bar.
+/// The chop starts 504 samples after the start of a block of the format, which the decoder
+/// has to pass first. It lasts 600 frames at the largest speed, so it is in its last fade
+/// when the next note replaces it after 512.
+const START: u32 = 1009;
+const END: u32 = START + 600 * 4;
+
 const SET_UP: SetUp = SetUp {
     module: &SAMPLER,
-    voice_parameters: &[3, 6, 7],
-    track_parameters: &[4, 5],
-    settings: &[(0, Norm::for_choice(1, 65)), (1, Norm::ONE)],
+    voice_parameters: &[1, 4, 5],
+    track_parameters: &[2, 3],
+    settings: &[],
 };
 
 impl Instrument for Sampler {
@@ -44,7 +46,7 @@ impl Instrument for Sampler {
         let placement = self.note_on(start, recordings, modulation);
         debug_assert!(
             matches!(placement, Placement::Started { .. }),
-            "the slice gave {placement:?}"
+            "the chop gave {placement:?}"
         );
     }
 
@@ -76,7 +78,7 @@ pub(super) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
         black_box(&THREE_BIT_SAMPLES),
         8.0 * SAMPLE_RATE,
         SAMPLES,
-        BARS,
+        1,
     );
     let Ok(recording) = recording else {
         return;
@@ -88,9 +90,13 @@ pub(super) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
     set_up(&SET_UP, modulation, &mut memory.sequencer);
     let State { sampler, block, .. } = &mut memory.instruments;
     let sampler = create(sampler, modulation);
+    let chop = Chop::new(0, START, END);
+    if sampler.chops_mut().set(NUMBER, chop.ok()).is_err() {
+        return;
+    }
     for number in 0..BLOCKS {
-        if number % BLOCKS_PER_SLICE == 0 {
-            play_slice(&mut memory.sequencer, number);
+        if number % BLOCKS_PER_CHOP == 0 {
+            play_chop(&mut memory.sequencer, number);
         }
         memory.sequencer.next_block();
         render_block(
@@ -111,10 +117,10 @@ fn create<'a>(sampler: &'a mut Option<Sampler>, modulation: &TrackModulation) ->
     sampler.insert(Sampler::new(modulation.patch()))
 }
 
-/// Presses a key at the start of the next block, whose slice replaces the sounding one.
-fn play_slice(state: &mut sequencer::State, block: u32) {
+/// Presses a key at the start of the next block, whose chop replaces the sounding one.
+fn play_chop(state: &mut sequencer::State, block: u32) {
     let start = (block * u32::from(BLOCK_FRAMES)).wrapping_sub(BLOCK_FRAMES.into());
-    if let (Ok(track), Ok(number)) = (TrackIndex::new(0), NoteNumber::new(SLICE)) {
+    if let (Ok(track), Ok(number)) = (TrackIndex::new(0), NoteNumber::new(NUMBER)) {
         let source = NoteSource::Key(u8::from(block != 0));
         let note = LiveNote::new(source, Pitch::Note(number), Level::FULL);
         let _is_full = state

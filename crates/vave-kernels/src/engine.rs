@@ -1,4 +1,5 @@
 mod sampler;
+mod waveform;
 
 use core::hint::black_box;
 
@@ -20,6 +21,7 @@ use crate::{Digest, Event, Kernel, Memory, bits, load::Stage, sequencer};
 pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_instrument("synthesizer", run),
     Kernel::from_instrument("sampler", sampler::run),
+    Kernel::from_instrument("waveform", waveform::run),
 ];
 
 const BLOCKS: u32 = 8;

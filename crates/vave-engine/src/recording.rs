@@ -1,6 +1,6 @@
 use vave_dsp::{
     decoder::{self, DecodeError},
-    three_bit,
+    three_bit::{self, BLOCK_SAMPLES},
 };
 
 /// How the samples of a [`Recording`] are compressed.
@@ -174,6 +174,33 @@ impl<'a> Recording<'a> {
         decoder
             .render_samples(samples, output)
             .map_err(RecordingError::Data)
+    }
+
+    /// Returns the recording without the samples from `end` on.
+    pub(crate) fn up_to(&self, end: u32) -> Self {
+        let checked = match &self.checked {
+            Checked::ThreeBit(samples) => Checked::ThreeBit(samples.first(end)),
+            Checked::FourBit(samples) => Checked::FourBit(*samples),
+        };
+        Self { checked, ..*self }
+    }
+
+    /// Writes the samples of a block of a 3-bit recording to the start of `output`, and
+    /// returns their number. There are none in a recording of 4 bits.
+    pub(crate) fn decode_block(&self, block: u32, output: &mut [i16; BLOCK_SAMPLES]) -> usize {
+        match &self.checked {
+            Checked::ThreeBit(samples) => samples.decode_block(block, output),
+            Checked::FourBit(_) => 0,
+        }
+    }
+
+    /// Returns the number of samples from the next frame of `decoder` to the last sample of a
+    /// 3-bit recording, or a negative number after it.
+    pub(crate) fn samples_left(&self, decoder: &three_bit::Decoder) -> f32 {
+        match &self.checked {
+            Checked::ThreeBit(samples) => decoder.samples_left(samples),
+            Checked::FourBit(_) => -1.0,
+        }
     }
 
     /// Returns whether `decoder` has played the last sample of a 3-bit recording.

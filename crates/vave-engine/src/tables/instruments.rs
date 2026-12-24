@@ -1,23 +1,21 @@
 use vave_mod::{Curve, Descriptor, ModuleDescriptor, ModuleKind, Norm, NoteValue, Unit};
 
 use super::{
-    CUTOFF, FILTER_TYPES, FLAT, ON_OFF, RESONANCE, SHARE, choice, kit, level, pan, pitch, time,
+    CUTOFF, FILTER_TYPES, FLAT, ON_OFF, RESONANCE, SHARE, choice, level, pan, pitch, time,
 };
 use crate::SYNTHESIZER_VOICES;
 
-/// The sampler, which plays slices of a recording.
+/// The sampler, which plays chops of recordings.
 pub static SAMPLER: ModuleDescriptor =
     ModuleDescriptor::declare(ModuleKind::new(1), &SAMPLER_PARAMETERS);
 
-static SAMPLER_PARAMETERS: [Descriptor; 8] = [
-    choice(0, "Sample", kit::RECORDINGS, 0),
-    choice(1, "Slices", &["1", "2", "4", "8", "16", "32", "64"], 4),
-    choice(2, "Speed", &["Keep pitch", "Follow tempo"], 0),
-    pitch(3, "Pitch").with_note_value(NoteValue::Engine),
-    time(4, "Attack", 0.1, Norm::saturating(3277)),
-    time(5, "Release", 1.0, Norm::saturating(5676)),
-    level(6, "Level", Norm::ONE).per_voice(),
-    pan(7, "Pan").per_voice(),
+static SAMPLER_PARAMETERS: [Descriptor; 6] = [
+    choice(0, "Speed", &["Keep pitch", "Follow tempo"], 0),
+    pitch(1, "Pitch").with_note_value(NoteValue::Engine),
+    time(2, "Attack", 0.1, Norm::saturating(3277)),
+    time(3, "Release", 1.0, Norm::saturating(5676)),
+    level(4, "Level", Norm::ONE).per_voice(),
+    pan(5, "Pan").per_voice(),
 ];
 
 /// The virtual analogue synthesizer, which filters the sum of two oscillators.
