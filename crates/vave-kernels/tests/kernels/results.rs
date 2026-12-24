@@ -147,12 +147,22 @@ fn a_store_saves_and_loads_the_usual_and_the_largest_project() {
             Event::CallEnd(call) => calls.push(call),
             Event::BlockStart | Event::StageEnd(_) => panic!("{name} has blocks"),
         });
-        let [refused, saved, checked, loaded, saved_again, length, _] = results[..] else {
+        let [
+            refused,
+            copies,
+            saved,
+            checked,
+            loaded,
+            saved_again,
+            length,
+            _,
+        ] = results[..]
+        else {
             panic!("{name} gives {results:?}");
         };
         assert_eq!(
-            [refused, saved, checked, loaded, saved_again],
-            [0, 0, 0, 0, 1]
+            [refused, copies, saved, checked, loaded, saved_again],
+            [0, 4, 0, 0, 0, 1]
         );
         assert_eq!(length, body, "{name}");
         let pages = usize::try_from(body.div_ceil(256)).unwrap();
@@ -162,6 +172,52 @@ fn a_store_saves_and_loads_the_usual_and_the_largest_project() {
             .count();
         assert!(steps > pages, "{name} takes {steps} steps");
     }
+}
+
+/// Each row has the number of copies in flash, the ends of 2 saves, and those of 3 deletions.
+/// 0 is a success.
+#[test]
+fn a_store_with_faults_ends_its_calls_as_expected() {
+    const ALL: u32 = 4;
+    const FLASH: u32 = 2;
+    const VERIFY: u32 = 3;
+    const NO_GOOD_PLACE: u32 = 4;
+    const NOT_ERASED: u32 = 5;
+    let mut words = Vec::new();
+    kernel("store-faults").trace(&mut Memory::new(), &mut |event| {
+        if let Event::Result(word) = event {
+            words.push(word);
+        }
+    });
+    let expected = [
+        [0, NO_GOOD_PLACE, NO_GOOD_PLACE, 0, 0, 0],
+        [0, FLASH, FLASH, 0, 0, 0],
+        [0, VERIFY, VERIFY, 0, 0, 0],
+        [ALL, NO_GOOD_PLACE, NO_GOOD_PLACE, 0, 0, 0],
+        [
+            ALL,
+            NO_GOOD_PLACE,
+            NO_GOOD_PLACE,
+            NOT_ERASED,
+            NOT_ERASED,
+            NOT_ERASED,
+        ],
+        [ALL, NO_GOOD_PLACE, NO_GOOD_PLACE, 0, 0, 0],
+        [ALL, NO_GOOD_PLACE, NO_GOOD_PLACE, 0, 0, 0],
+        [ALL, NO_GOOD_PLACE, NO_GOOD_PLACE, 0, 0, 0],
+    ];
+    let (faults, damaged) = words[1..].split_at(expected.as_flattened().len());
+    assert_eq!(faults, expected.as_flattened());
+    let [copies, older, save, deletion, replacement, rest @ ..] = damaged else {
+        panic!("{damaged:?}");
+    };
+    assert_eq!([*copies, *older], [5, 0]);
+    assert_eq!([*save, *deletion, *replacement], [5, 4, 0], "a kept copy");
+    let [check, load, written, unstable @ ..] = rest else {
+        panic!("{rest:?}");
+    };
+    assert_eq!([*check, *load, *written], [1; 3], "no sound copy");
+    assert_eq!(unstable, [1, 1, 0], "a flash that changes at each look");
 }
 
 #[test]

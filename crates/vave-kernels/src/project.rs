@@ -12,7 +12,7 @@ use crate::{Digest, Event, Memory, random::Random};
 
 use content::{LARGEST, fill};
 
-pub(crate) use store::{run_largest, run_usual};
+pub(crate) use store::{State as StoreState, run_faults, run_largest, run_usual};
 
 const SEQUENCE: NonZeroU32 = NonZeroU32::MIN.saturating_add(76);
 

@@ -12,8 +12,14 @@ macro_rules! states {
     ($($name:ident($state:ty),)+) => {
         /// One of the states. A parameter stands for the type of each, so that the lint on
         /// the sizes of variants, whose result would change with each new state, is silent.
+        ///
+        /// The representation makes the first variant the number 0. A memory that holds only
+        /// zeros takes no room in the file of an image.
         #[derive(Clone, Debug)]
+        #[repr(u32)]
         enum AnyState<$($name),+> {
+            /// Before the first start.
+            Empty,
             $($name($name),)+
         }
 
@@ -41,6 +47,7 @@ states! {
     Track(TrackModulation),
     Sequencer(sequencer::State),
     Project(project::State),
+    Store(project::StoreState),
     Instruments(engine::State),
     Inserts(engine::InsertState),
     Mixer(engine::mixer::State),
@@ -90,7 +97,7 @@ impl Memory {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            state: State::Load(FullLoad::new()),
+            state: State::Empty,
             line: [0; LINE_SAMPLES],
             delay: [0; DELAY_SAMPLES],
         }

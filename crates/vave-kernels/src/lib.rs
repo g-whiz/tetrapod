@@ -129,6 +129,10 @@ pub enum StoreCall {
     Check,
     /// `Store::load`, which includes the check.
     Load,
+    /// `Store::delete`.
+    Delete,
+    /// `Delete::step`, once for each step.
+    DeleteStep,
 }
 
 impl Event {
@@ -158,12 +162,17 @@ const GENERAL: &[Kernel] = &[
     Kernel::from_state(
         "store-usual",
         project::run_usual,
-        (37, 0x6be2_e729_864c_59aa),
+        (56, 0xbd32_6b25_b27f_a6bf),
     ),
     Kernel::from_state(
         "store-largest",
         project::run_largest,
-        (77, 0x2dfa_51cd_c142_0f6c),
+        (122, 0xe02c_7485_e281_cf69),
+    ),
+    Kernel::from_state(
+        "store-faults",
+        project::run_faults,
+        (774, 0x1adc_e53b_ae32_ae67),
     ),
     Kernel::new(
         "saturating",
@@ -236,8 +245,11 @@ impl Kernel {
     ///   full, and two whose lanes change in each block.
     /// - `project`: A project of `vave-project` that is saved, loaded, and saved
     ///   again, and copies of it with a wrong byte.
-    /// - `store-usual`, `store-largest`: A project that a `Store` saves to a flash
-    ///   place in RAM, checks, and loads. Each call of the store is an event.
+    /// - `store-usual`, `store-largest`: A project that a `Store` saves to a flash in
+    ///   RAM whose other places are full, checks, and loads. Each call of the store is
+    ///   an event.
+    /// - `store-faults`: Saves, deletions, checks, and loads with a flash that fails,
+    ///   with damaged copies, and with a flash that changes during a load.
     /// - `saturating`: Saturating, wrapping, and checked integer arithmetic.
     /// - `wide`: 64-bit products, quotients, and shifts among 16-bit and 32-bit
     ///   loads.

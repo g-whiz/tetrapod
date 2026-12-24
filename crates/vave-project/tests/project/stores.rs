@@ -13,8 +13,8 @@ use crate::{
     compare::assert_same,
     flash::{CONFIRMATION, Fault, Unit, slot},
     modules::{CATALOGUE, FILTER, SAMPLER},
-    projects::{add_module, clip, edit, largest, note, typical},
-    raw::{BODY, Image, body_of, correct, crc},
+    projects::{add_module, clip, edit, largest, note, random, typical},
+    raw::{BODY, Image, body_of, correct, crc, stored},
 };
 
 pub(crate) fn named(name: &str) -> Project {
@@ -47,6 +47,16 @@ fn projects_of_every_size_survive_a_restart() {
     unit.start();
     for (number, project) in (0..).zip(&projects) {
         assert_same(&unit.load(number).unwrap(), project);
+    }
+}
+
+/// A save encodes the project page by page, and a copy is encoded in one go.
+#[test]
+fn a_save_gives_the_bytes_of_a_copy() {
+    for project in (0..100).map(random).chain([largest()]) {
+        let mut unit = Unit::new(1);
+        unit.save(0, &project).unwrap();
+        assert!(*unit.place(0) == stored(&project), "{:?}", project.name());
     }
 }
 
@@ -126,12 +136,15 @@ fn a_save_without_a_step_writes_nothing() {
 fn a_finished_save_writes_nothing_more() {
     let mut unit = Unit::new(1);
     let (project, mut scratch) = (named("A"), Patch::new());
-    let save = unit.store_mut().save(slot(0), None, &project).unwrap();
+    let save = unit
+        .store_mut()
+        .save(slot(0), None, &project, &CATALOGUE, &mut scratch)
+        .unwrap();
     let SaveStart::Writing(mut save) = save else {
         panic!("nothing to write");
     };
-    while save.step(&CATALOGUE, &mut scratch) == Ok(Progress::Working) {}
-    let progress = save.step(&CATALOGUE, &mut scratch);
+    while save.step() == Ok(Progress::Working) {}
+    let progress = save.step();
     assert_eq!(progress, Ok(Progress::Done));
     let writes = unit.writes();
     unit.save(0, &project).unwrap();

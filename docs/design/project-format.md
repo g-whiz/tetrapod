@@ -121,7 +121,7 @@ These rules keep the identifiers that projects store stable. They bind from the 
 5. An instrument keeps its chops, and at least as many tracks.
 6. A parameter that joins later has a default that leaves the sound of older projects as it was, and that default never changes. The defaults of the first parameters of a module may change, because a save stores every value.
 
-The file `tests/project/files/v1/identifiers.txt` records rules 1 to 5 as facts, one in each line, with the names of the parameters and entries. A test fails if a recorded line is no longer true. A second test fails if a new fact is missing in the file, so an addition only adds lines. The modulators of `vave-mod` are in the file too, because a project stores their numbers in the same way. A new name for the same parameter also changes a line, and the reviewer decides that it is only a name. The tests do not check rule 6, because the first version has no parameter that joined later.
+The file `tests/project/files/v1/identifiers.txt` records these rules as facts, one in each line, with the names of the parameters and entries. A test fails if a recorded line is no longer true. A second test fails if a new fact is missing in the file, so an addition only adds lines. The modulators of `vave-mod` are in the file too, because a project stores their numbers in the same way. A new name for the same parameter also changes a line, and the reviewer decides that it is only a name. For rule 6, the file says for each module from which parameter number on the defaults matter, and it records the default of each parameter from there on. The first version has none. Whether a default leaves older projects as they were is up to the reviewer.
 
 A new format version gets a file of its own. Until version 1 is fixed, a change may replace the file.
 
@@ -223,7 +223,7 @@ A name has 0 to 12 characters (OD-61). Allowed are the ASCII characters from `0x
 
 Both magic numbers contain the initials of the old project name. The rename (OD-53) may replace them, as long as version 1 is not fixed (Section 8).
 
-The CRC-32 uses the reflected polynomial `0xEDB88320`, the start value `0xFFFFFFFF`, and a final inversion. The nine ASCII characters `123456789` give `0xCBF43926`. The crate computes it bit by bit, without a table or a new dependency.
+The CRC-32 uses the reflected polynomial `0xEDB88320`, the start value `0xFFFFFFFF`, and a final inversion. The nine ASCII characters `123456789` give `0xCBF43926`. The crate computes it 4 bits at a time with a table of 64 bytes, without a new dependency.
 
 A header is valid if its magic number and its CRC match, its version and its sequence number are not 0, its project slot is below 4, and its length lies in the range. Reserved bytes other than 0 and a name that breaks the rules leave the header valid, but a load refuses them. The list of projects then shows the number in place of the name.
 
@@ -389,9 +389,9 @@ The firmware saves only when the user asks for it. Stopping playback never saves
 
 A save runs only while playback is stopped and the output is muted, because a plain erase of a sector keeps interrupts off for 17 to 18 ms (Section 4.2 of `docs/research/hardware.md`). The crate cannot check this.
 
-`Store::save` prepares the save and writes nothing. It first reads the states of all places again. Then it borrows the project and encodes it once to find its length and its CRC.
+`Store::save` prepares the save and writes nothing. It first reads the states of all places again. Then it borrows the project and calculates the length of its body.
 
-The first `Save::step` runs the check of Section 6 on what the encoder produces, before anything is written. `Refused` names the fault and its place, and flash stays as it was.
+The first steps run the check of Section 6 on what the encoder produces, before anything is written, and calculate its CRC. `Refused` names the fault and its place, and flash stays as it was.
 
 At the first write after a start or an error, `Save::step` next does the cleaning: it erases sector 0 of each free place without a valid header, one after another, even if the sector reads as blank. After each erase, it reads all places again. If an erase fails, the save goes on. If the cleaning was cut short or had an error, the next write starts it again.
 
@@ -409,7 +409,7 @@ After that, `Save::step` does one step per call:
 1. Program the header page of the place with zeros, and in the same call erase sector 0, which holds the old header and its confirmation.
 2. Erase the other sectors that the new copy needs, in ascending order.
 3. Program the pages of the body, in ascending order from byte 512.
-4. Read the body back from flash. Compare its length and its CRC with those of the preparation, and run the check of Section 6 on it again.
+4. Read the body back from flash. Compare its CRC with that of the first check, and run the check of Section 6 on it again. This takes several calls.
 5. Program the header page.
 6. Read the header page back and compare all of it.
 7. Program the confirmation page.
@@ -423,7 +423,9 @@ The store owns the flash, and `Save` and `Delete` borrow the store as mutable. W
 
 A step erases at most one sector or programs at most one page, except step 1, which does both. With 1.70 + 18 = 19.7 ms, it is the longest write (calculated from Section 7.7). Between two steps, the firmware can poll USB, feed the watchdog, and draw the progress.
 
-For each page, the encoder runs again from the start and keeps only the bytes of that page. It needs no buffer for the whole project and no encoder state between steps.
+The body is encoded in pieces. The notes of a clip, with the record before them, are a piece, and so are each lane and each other section. The save remembers at which offset the pieces around the last page begin, so it encodes a page without the pieces before it. It needs no buffer for the whole project.
+
+Both checks read the same pieces and go on in the next call after at least 256 bytes. A small project of one page is checked in one call. The rejected alternative was one call for each check. The encoder then ran again from the start for each part of 1,024 bytes, and the call took an estimated 0.37 s for the largest project, during which the screen and the keys stood still.
 
 This works only if the project stays the same during the save. `Save` therefore holds a shared borrow of the `Project`, and the compiler refuses an edit until the save ends. Any difference that steps 4, 6, and 8 find is then a fault of the flash. A change counter or a second CRC would find an edit only after the writes, and the save would have to start again. The price of the borrow is that edits wait until the save ends (Section 7.7), while playback is stopped anyway.
 
@@ -642,9 +644,7 @@ Both data sheets give a page of 256 bytes. Their times are typical and maximum v
 
 The erase time used here is above both typical values, below the maximum of the P25Q80H, and above that of the UC25HQ80. The page time lies within the range of both chips. With the largest values of the table, 20 and 3 ms, the largest project takes 257 ms without the cleaning, and the longest call 23 ms (calculated). Question 5 in Section 12 asks whether the data sheets fit the chips of the FM-1.
 
-Encoding, checking, and calculating the CRCs take additional time. The encoder produces the whole body again for each part, which is a page or, for the check before a save, 1,024 bytes. For the largest project with its body of 14,256 bytes, that is about 0.8 MB for the 56 pages and 0.2 MB for the check (calculated).
-
-The check before a save is one step. It is not spread over several steps, because it runs before the first write, where nothing is at risk. Section 9 estimates its time. For the largest project, it takes 0.37 s, and the calculations of the whole save take 1.8 s, about ten times as long as the writes. Most of this time goes into encoding the whole body again for each part. An encoder that skips the sections before the part would save much of it (proposal). A test on the unit measures the whole save and its longest step in M5.
+Encoding, checking, and calculating the CRCs take additional time, an estimated 0.10 s for the largest project (Section 9). The encoder and both checks go on from step to step (Section 7.2), so the longest call computes for an estimated 4.6 ms. Reading the states of all places takes 3.8 ms of it when each place holds the largest project. A test on the unit measures the whole save and its longest step in M5.
 
 ### 7.8. List of Projects
 
@@ -686,7 +686,7 @@ The firmware holds a second `Project` in RAM. It loads the next project there be
 
 The sizes are calculated for the device. The history belongs to the open project and is emptied by a switch. A second history of 4,156 bytes would not fit.
 
-1. **Load in steps.** One call of `Store::load` takes an estimated 7 ms of a whole core for the usual project and 26 ms for the largest one (Section 9), and a block lasts 2.9 ms. The main loop therefore reads a few records at a time in the time that the engine leaves. `Store::load` cannot do this yet, because its reader keeps its state on the stack. The second `Project` is not playing, so one pass that empties it after a fault can replace the check and the transfer.
+1. **Load in steps.** One call of `Store::load` takes an estimated 6 ms of a whole core for the usual project and 22 ms for the largest one (Section 9), and a block lasts 2.9 ms. The main loop therefore reads a few records at a time in the time that the engine leaves. The reader can go on in another call, as the check of a save does, but `Store::load` has no such form yet. The second `Project` is not playing, so one pass that empties it after a fault can replace the check and the transfer.
 2. **Switch.** At the launch time, the sequencer takes the song and the settings of the second project, and the engine takes its patches. It takes at most one patch per block, so the 4 tracks need 4 blocks, or 11.6 ms. All voices of the old project end, while the tails of the delay and the reverb go on. The first notes of a track can be late by up to 4 blocks, and by one more fade length if its instrument is of another kind (Section 9 of `docs/design/engine.md`).
 3. **Save the old project later.** Flash is written only while playback is stopped (OD-18). If the old project has changes, it stays in the second place until playback stops, and the user can save it then. Until it is saved or dropped, no third project can be loaded.
 
@@ -763,7 +763,7 @@ impl<F: ProjectFlash> Store<F> {
     pub fn slot(&self, slot: ProjectSlot) -> SlotState;
     pub fn check(&self, slot: ProjectSlot, catalogue: &Catalogue, scratch: &mut Patch) -> Result<(), LoadError>;
     pub fn load(&self, slot: ProjectSlot, catalogue: &Catalogue, scratch: &mut Patch, project: &mut Project) -> Result<(), LoadError>;
-    pub fn save<'a>(&'a mut self, slot: ProjectSlot, replace: Option<DamagedCopy>, project: &'a Project) -> Result<SaveStart<'a, F>, SaveError>;
+    pub fn save<'a>(&'a mut self, slot: ProjectSlot, replace: Option<DamagedCopy>, project: &'a Project, catalogue: &'a Catalogue, scratch: &'a mut Patch) -> Result<SaveStart<'a, F>, SaveError>;
     pub fn delete(&mut self, slot: ProjectSlot, replace: Option<DamagedCopy>) -> Option<Delete<'_, F>>;
 }
 pub enum SaveStart<'a, F> {
@@ -771,7 +771,7 @@ pub enum SaveStart<'a, F> {
     Writing(Save<'a, F>),
 }
 impl<F: ProjectFlash> Save<'_, F> {
-    pub fn step(&mut self, catalogue: &Catalogue, scratch: &mut Patch) -> Result<Progress, SaveError>;
+    pub fn step(&mut self) -> Result<Progress, SaveError>;
 }
 impl<F: ProjectFlash> Delete<'_, F> {
     pub fn step(&mut self) -> Result<Progress, DeleteError>;
@@ -783,14 +783,14 @@ impl DamagedCopy {
 
 - `StoredCopy` and `write_copy` turn a flash place in RAM into a project and back, without the store. The host tests and the emulator check use them, and the store reads each place through `StoredCopy`. The result `true` of `write_copy` says only that the body fits. A `Project` can hold things that no load takes, such as a module outside the catalogue, so only `StoredCopy::check` shows whether a copy loads.
 - `change_patch` removes the lanes of a module that goes away, as `Song::change_patch` does. The firmware cannot reach a patch of a project in another way, so no change of the sound leaves a lane without its parameter.
-- `edit_song` accepts a lane for a parameter that no module of the track has, because a `Song` does not know the patches. The first step of a save then ends with `Refused` and writes nothing. The firmware therefore adds lanes only for parameters that `Patch::descriptor` knows.
-- `chops_mut` works for every track, because a `Project` does not know which instruments play chops. The first step of a save ends with `Refused` if a track without such an instrument has a chop. The firmware therefore offers chops only on a track with a sampler.
+- `edit_song` accepts a lane for a parameter that no module of the track has, because a `Song` does not know the patches. The check at the beginning of a save then ends with `Refused`, and nothing is written. The firmware therefore adds lanes only for parameters that `Patch::descriptor` knows.
+- `chops_mut` works for every track, because a `Project` does not know which instruments play chops. The check at the beginning of a save ends with `Refused` if a track without such an instrument has a chop. The firmware therefore offers chops only on a track with a sampler.
 - `ModuleLists` holds the instruments with the number of tracks that may use each and whether it plays chops, the inserts, the note effects, the channels, and a list for each shared place.
 - `Catalogue::new` refuses a list with two equal kinds, a parameter number of 255, a module that does not fit in its place, and lists whose largest body exceeds 15,872 bytes. A constant evaluates it, so such a catalogue stops the compiler.
 - Section 7.2 says when `Store::save` returns `AlreadySaved`, and Section 7.5 when `Store::delete` returns `None`.
 - `Progress` is `Working` or `Done`. The store updates the states of its places with `Done`, in `rescan`, and during the cleaning. Section 7.2 says which copy is current after a `Save` that failed or was dropped.
 - `replace` is `None`, except after a yes to the question of `DamagedCopy`. It then is the value of that error.
-- `Store::save` needs no catalogue, because only the steps of a save check the project.
+- A `Save` holds the catalogue and the scratch `Patch` until it ends, because its check goes on from step to step. The rejected alternative was to pass both to each step, where a caller could pass another `Patch` or a changed one.
 - `into_flash` gives up what the store has remembered since the start. Only a new `scan` can use the flash again.
 - After a `Save` or a `Delete` has ended, `step` returns the same result again and writes nothing.
 
@@ -801,25 +801,31 @@ Saving and loading run on the main stack, which Section 7.1 of `docs/design/arch
 | Buffer | Bytes |
 | --- | --- |
 | The encoder: the notes of a clip, up to 128 | 1,536 |
-| The decoder: the window through which it reads the body | 1,024 |
+| The decoder: the window through which it reads the body | 512 |
 | A step that programs a page: the page | 256 |
 
-The check before a save runs the encoder inside the decoder, so both of their buffers are on the stack at once, 2,560 bytes. In step 4, the decoder reads from flash and needs only its own. The encoder sorts the notes with a heap. The sort of `core` calls itself, so its need for stack would depend on the notes. The kernels `store-usual` and `store-largest` save, check, and load a project of `CATALOGUE` with a `Store` whose flash is in RAM. `just device-cost` ran them in the emulator on 2026-12-24, with the firmware profile. It gave these figures, of which the cycles are the calibrated estimate (Section 5.5 of `docs/design/benchmark.md`):
+The check before a save runs the encoder inside the decoder, so both of their buffers are on the stack at once, 2,048 bytes. In step 4, the decoder reads from flash and needs only its own. The encoder sorts the notes with a heap. The sort of `core` calls itself, so its need for stack would depend on the notes.
+
+The kernels `store-usual` and `store-largest` save, check, and load a project of `CATALOGUE` with a `Store` whose flash is in RAM. `just device-cost` ran them in the emulator on 2026-12-24, with the firmware profile. It gave these figures, of which the cycles are the calibrated estimate (Section 5.5 of `docs/design/benchmark.md`):
 
 | Function | Stack in bytes | Usual project, in cycles | Largest project, in cycles |
 | --- | --- | --- | --- |
-| `Store::scan` of an empty flash | 708 | 3,080 | 3,080 |
-| `Store::save` | 2,428 | 4,431,543 | 20,833,581 |
-| `Save::step`, the longest call | 4,252 | 8,356,155 | 118,178,761 |
-| `Save::step`, all calls | 4,252 | 34,477,849 | 567,994,304 |
-| `Store::check` | 1,868 | 1,048,991 | 3,579,739 |
-| `Store::load`, with its check | 2,004 | 2,310,738 | 8,347,976 |
+| `Store::scan` | 756 | 338,668 | 1,207,659 |
+| `Store::save`, before a write | 2,496 | 606,046 | 1,968,666 |
+| `Store::save`, which returns `AlreadySaved` | 2,496 | 1,967,988 | 7,301,180 |
+| `Save::step`, the longest call | 3,804 | 527,329 | 1,472,606 |
+| `Save::step`, all calls | 3,804 | 8,141,457 | 31,415,449 |
+| `Store::check` | 1,508 | 876,167 | 2,963,133 |
+| `Store::load`, with its check | 1,648 | 1,965,008 | 7,114,714 |
+| `Store::delete` | 2,000 | | |
+| `Delete::step` | 2,384 | | |
 
-- The largest project has the 12,655 bytes that `Catalogue::new` calculates. The usual one is the typical project of Section 4 with a synthesizer in place of the drum kit, and its body takes 3,208 bytes. With the kit, one record grows by 206 bytes.
-- At 320 MHz, a load takes 7.2 ms for the usual project and 26.1 ms for the largest one (calculated). The longest step of a save takes 26 ms and 0.37 s, without the time of the flash.
-- The cycles leave out the misses of the caches, for code and for the bytes in flash, so the unit is slower. The figures for `Store::save` are those of its slower call, which finds that the flash already holds the project.
-- The stack counts from the caller down, with everything that the function calls. The run has no failing flash and no damaged copy, so it shows no depth of those paths.
-- The stack stays within the 6,308 bytes that Section 11.1 of `docs/design/engine.md` leaves for the screen, the controls, and saving. No function of this crate has a frame above 2 KiB. The largest ones are the encoder of a clip with 1,684 bytes and the decoder with 1,372 (measured in the linked image).
+- The largest project has the 12,655 bytes that `Catalogue::new` calculates. The usual one is the typical project of Section 4 with a synthesizer in place of the drum kit, and its body takes 3,208 bytes. With the kit, one record grows by 206 bytes. The other 4 places hold copies of the same size, so every reading of the states takes as long as it can.
+- At 320 MHz, a load takes 6.1 ms for the usual project and 22.2 ms for the largest one (calculated). A whole save takes 27 and 104 ms, and its longest step 1.6 and 4.6 ms, without the time of the flash.
+- The longest call for the largest project is the `Store::save` that returns `AlreadySaved`, with 22.8 ms. It writes nothing and compares the whole project with flash.
+- The cycles leave out the misses of the caches, for code and for the bytes in flash, so the unit is slower.
+- The stack counts from the caller down, with everything that the function calls, and is the largest value of three kernels. The third one, `store-faults`, runs saves, deletions, checks, and loads while erases or programs fail, a page gets a wrong bit, copies are damaged, or the flash changes during a load. None of these paths goes deeper than the others, except that a failed deletion needs the 2,384 bytes of the table.
+- The stack stays within the 6,308 bytes that Section 11.1 of `docs/design/engine.md` leaves for the screen, the controls, and saving. No function of this crate has a frame above 2 KiB. The largest ones are the encoder with 1,644 bytes and the decoder with 864 (measured in the linked image).
 
 Once the firmware saves projects, `just check-device-stack-depth` also covers the paths that the kernels do not reach (Section 5 of `docs/design/device-toolchain.md`). That check stops at calls through a pointer until they are listed, and the encoder and the decoder have such calls.
 
@@ -829,7 +835,7 @@ Once the firmware saves projects, `just check-device-stack-depth` also covers th
 | `project`, `catalogue`, `modules` | `Project`, `ProjectName`, `Settings`, `SharedModule`, the module lists, and `CATALOGUE` |
 | `code`, `value` | The codes of Section 5.5 and the parameter values of Section 5.6, each in both directions |
 | `crc`, `header` | The CRC-32 and the header |
-| `write`, `read` | The encoder, which can write any part of the body, and the two passes of the decoder |
+| `write`, `read` | The encoder, which can write any part of the body, and the decoder, which can go on in another call |
 | `image` | `StoredCopy` and `write_copy` |
 | `store`, `writer` | The states of the places, and the steps of `Save` and `Delete` |
 | `flash` | The trait `ProjectFlash` |
@@ -863,7 +869,7 @@ Most tests use a catalogue of their own with small and full modules, and a simul
 - Versions: a header with version 2 and a correct CRC gives `NewerVersion`, and saves of the other projects never use its place.
 - Lists: a choice keeps its entry when the list gets longer.
 
-In the emulator, the kernel `project` of `vave-kernels` builds a project, encodes it, loads the bytes, and encodes the project again. It also checks copies with a wrong bit, and copies with a wrong byte and corrected checksums, so that the checks of the records run too. The kernels `store-usual` and `store-largest` use the store (Section 9). The results have to match those of the host. This guards against wrong code from the compiler (Section 9 of `docs/design/architecture.md`).
+In the emulator, the kernel `project` of `vave-kernels` builds a project, encodes it, loads the bytes, and encodes the project again. It also checks copies with a wrong bit, and copies with a wrong byte and corrected checksums, so that the checks of the records run too. The kernels `store-usual`, `store-largest`, and `store-faults` use the store (Section 9). The results have to match those of the host. This guards against wrong code from the compiler (Section 9 of `docs/design/architecture.md`).
 
 ### 10.1. Exhaustive Test of the Store
 
