@@ -1,0 +1,15 @@
+name: Pages
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/deploy-pages@0123456789abcdef0123456789abcdef01234567
+      - name: Say it
+        shell: bash
+        run: |
+          echo done
