@@ -34,6 +34,28 @@ impl StereoGain {
         self.0.set_target([left, right]);
     }
 
+    /// Multiplies the present gains by `factor` at once, and those to which they move.
+    ///
+    /// When a sounding voice takes over a note with another gain,
+    /// [`Envelope::scale`](crate::envelope::Envelope::scale) with the inverse ratio keeps
+    /// the loudness, so the change does not click. `factor` is finite. The function is safe
+    /// to call in the audio path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_dsp::StereoGain;
+    ///
+    /// let mut gain = StereoGain::new(1.0, 0.5);
+    /// gain.scale(2.0);
+    /// let (mut left, mut right) = ([0.0], [0.0]);
+    /// gain.render(&[1.0], &mut left, &mut right);
+    /// assert_eq!((left, right), ([2.0], [1.0]));
+    /// ```
+    pub fn scale(&mut self, factor: f32) {
+        self.0.scale(factor);
+    }
+
     /// Writes `input` over both channels.
     ///
     /// The slices have the same length, and the frames that only some of them have
