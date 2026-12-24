@@ -127,8 +127,9 @@ pub(crate) fn read_from(
     catalogue: &Catalogue,
     target: &mut dyn Target,
 ) -> Result<(), LoadError> {
+    let mut window = [0; WINDOW];
     let mut reader = Reader {
-        input: Input::new(source, length),
+        input: Input::new(source, &mut window, length),
         catalogue,
         target,
         instruments: [None; TRACKS],
@@ -179,8 +180,9 @@ const WINDOW: usize = 4 * PAGE_BYTES;
 /// read.
 struct Input<'a> {
     source: &'a Source<'a>,
-    /// The bytes from the offset `window_start`.
-    window: [u8; WINDOW],
+    /// The bytes from the offset `window_start`. They are borrowed, because each move of
+    /// the reader could leave another copy of them on the stack.
+    window: &'a mut [u8; WINDOW],
     window_start: usize,
     /// The offset after the body.
     length: usize,
@@ -194,9 +196,8 @@ struct Input<'a> {
 }
 
 impl<'a> Input<'a> {
-    fn new(source: &'a Source<'a>, length: usize) -> Self {
-        let mut window = [0; WINDOW];
-        source(0, &mut window);
+    fn new(source: &'a Source<'a>, window: &'a mut [u8; WINDOW], length: usize) -> Self {
+        source(0, window);
         Self {
             source,
             window,
@@ -238,7 +239,7 @@ impl<'a> Input<'a> {
             return *bytes;
         }
         self.window_start = start;
-        (self.source)(start, &mut self.window);
+        (self.source)(start, self.window);
         self.window.first_chunk().copied().unwrap_or([0; N])
     }
 

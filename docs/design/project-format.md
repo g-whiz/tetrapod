@@ -644,7 +644,7 @@ The erase time used here is above both typical values, below the maximum of the 
 
 Encoding, checking, and calculating the CRCs take additional time. The encoder produces the whole body again for each part, which is a page or, for the check before a save, 1,024 bytes. For the largest project with its body of 14,256 bytes, that is about 0.8 MB for the 56 pages and 0.2 MB for the check (calculated).
 
-The check before a save is one step. On a computer, it took 2.6 ms for the largest project, and a step that programs a page of the body took 0.13 to 0.4 ms, on 2026-12-23 with overflow checks. The check thus takes about as long as 20 pages. It is not spread over several steps, because it runs before the first write, where nothing is at risk. No figure for the cycles on the unit exists, so this document gives no time for it. A test on the unit measures the whole save and its longest step in M5.
+The check before a save is one step. It is not spread over several steps, because it runs before the first write, where nothing is at risk. Section 9 estimates its time. For the largest project, it takes 0.37 s, and the calculations of the whole save take 1.8 s, about ten times as long as the writes. Most of this time goes into encoding the whole body again for each part. An encoder that skips the sections before the part would save much of it (proposal). A test on the unit measures the whole save and its longest step in M5.
 
 ### 7.8. List of Projects
 
@@ -781,7 +781,24 @@ Saving and loading run on the main stack, which Section 7.1 of `docs/design/arch
 | The decoder: the window through which it reads the body | 1,024 |
 | A step that programs a page: the page | 256 |
 
-The check before a save runs the encoder inside the decoder, so both of their buffers are on the stack at once, 2,560 bytes. In step 4, the decoder reads from flash and needs only its own. The encoder sorts the notes with a heap. The sort of `core` calls itself, so its need for stack would depend on the notes. In the emulator, the kernel `project` covers the stack of the encoder and the decoder, but not that of `Save::step`, which runs both. Once the firmware saves projects, `just check-device-stack-depth` covers it (Section 5 of `docs/design/device-toolchain.md`). That check stops at calls through a pointer until they are listed, and the encoder and the decoder have such calls.
+The check before a save runs the encoder inside the decoder, so both of their buffers are on the stack at once, 2,560 bytes. In step 4, the decoder reads from flash and needs only its own. The encoder sorts the notes with a heap. The sort of `core` calls itself, so its need for stack would depend on the notes. The kernels `store-usual` and `store-largest` save, check, and load a project of `CATALOGUE` with a `Store` whose flash is in RAM. `just device-cost` ran them in the emulator on 2026-12-24, with the firmware profile. It gave these figures, of which the cycles are the calibrated estimate (Section 5.5 of `docs/design/benchmark.md`):
+
+| Function | Stack in bytes | Usual project, in cycles | Largest project, in cycles |
+| --- | --- | --- | --- |
+| `Store::scan` of an empty flash | 708 | 3,080 | 3,080 |
+| `Store::save` | 2,428 | 4,431,543 | 20,833,581 |
+| `Save::step`, the longest call | 4,252 | 8,356,155 | 118,178,761 |
+| `Save::step`, all calls | 4,252 | 34,477,849 | 567,994,304 |
+| `Store::check` | 1,868 | 1,048,991 | 3,579,739 |
+| `Store::load`, with its check | 2,004 | 2,310,738 | 8,347,976 |
+
+- The largest project has the 12,655 bytes that `Catalogue::new` calculates. The usual one is the typical project of Section 4 with a synthesizer in place of the drum kit, and its body takes 3,208 bytes. With the kit, one record grows by 206 bytes.
+- At 320 MHz, a load takes 7.2 ms for the usual project and 26.1 ms for the largest one (calculated). The longest step of a save takes 26 ms and 0.37 s, without the time of the flash.
+- The cycles leave out the misses of the caches, for code and for the bytes in flash, so the unit is slower. The figures for `Store::save` are those of its slower call, which finds that the flash already holds the project.
+- The stack counts from the caller down, with everything that the function calls. The run has no failing flash and no damaged copy, so it shows no depth of those paths.
+- The stack stays within the 6,308 bytes that Section 11.1 of `docs/design/engine.md` leaves for the screen, the controls, and saving. No function of this crate has a frame above 2 KiB. The largest ones are the encoder of a clip with 1,684 bytes and the decoder with 1,372 (measured in the linked image).
+
+Once the firmware saves projects, `just check-device-stack-depth` also covers the paths that the kernels do not reach (Section 5 of `docs/design/device-toolchain.md`). That check stops at calls through a pointer until they are listed, and the encoder and the decoder have such calls.
 
 | Module | Content |
 | --- | --- |
@@ -823,7 +840,7 @@ Most tests use a catalogue of their own with small and full modules, and a simul
 - Versions: a header with version 2 and a correct CRC gives `NewerVersion`, and saves of the other projects never use its place.
 - Lists: a choice keeps its entry when the list gets longer.
 
-In the emulator, the kernel `project` of `vave-kernels` builds a project, encodes it, loads the bytes, and encodes the project again. It also checks copies with a wrong bit, and copies with a wrong byte and corrected checksums, so that the checks of the records run too. The results have to match those of the host. This guards against wrong code from the compiler (Section 9 of `docs/design/architecture.md`).
+In the emulator, the kernel `project` of `vave-kernels` builds a project, encodes it, loads the bytes, and encodes the project again. It also checks copies with a wrong bit, and copies with a wrong byte and corrected checksums, so that the checks of the records run too. The kernels `store-usual` and `store-largest` use the store (Section 9). The results have to match those of the host. This guards against wrong code from the compiler (Section 9 of `docs/design/architecture.md`).
 
 ### 10.1. Exhaustive Test of the Store
 
