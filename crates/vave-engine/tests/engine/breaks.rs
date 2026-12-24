@@ -1,3 +1,4 @@
+mod clicks;
 mod extremes;
 mod notes;
 mod slices;

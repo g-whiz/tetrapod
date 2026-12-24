@@ -86,7 +86,7 @@ fn a_note_without_a_recording_leaves_the_sounding_slice_alone() {
         stage.set(number, value);
         stage.press(&[down(1100, 9)]);
         stage.run(4000);
-        assert_eq!(stage.dropped, 1, "{choice}");
+        assert_eq!(stage.dropped, usize::from(choice != 0), "{choice}");
         assert_eq!(stage.audio[0], alone);
         assert_eq!(stage.silent_recordings(), 0);
     }

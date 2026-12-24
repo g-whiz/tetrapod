@@ -100,9 +100,10 @@ impl Breaks {
 
     /// Starts a slice in the next tick that is rendered.
     ///
-    /// The note is dropped, and a sounding slice goes on, in these cases:
+    /// A sounding slice goes on when the note starts none. While the parameter `Sample` is
+    /// `Off`, each note is [silent](Placement::Silent). The note is dropped in these cases:
     ///
-    /// - The parameter `Sample` selects none of `recordings`, or one of 4 bits.
+    /// - `Sample` selects a recording that is missing in `recordings` or has 4 bits.
     /// - The number of the note is not below the number of slices.
     /// - The sounding slice started less than [`FadeOut::FRAMES`](vave_dsp::FadeOut::FRAMES)
     ///   frames before.
@@ -114,11 +115,14 @@ impl Breaks {
         recordings: &[Recording<'_>],
         modulation: &mut TrackModulation,
     ) -> Placement {
-        if is_silent(start) {
-            return Placement::Silent;
-        }
-        let place = self.find_slice(start.number(), recordings, modulation);
-        let Some((recording, first_sample)) = place else {
+        let chosen = self.next_choice(number::SAMPLE, modulation);
+        let recording = match chosen.and_then(|choice| choice.checked_sub(1)) {
+            Some(recording) if !is_silent(start) => recording,
+            _ => return Placement::Silent,
+        };
+        let chosen = recordings.get(usize::from(recording));
+        let slice = chosen.and_then(|chosen| self.find_slice(start.number(), chosen, modulation));
+        let Some(first_sample) = slice else {
             return Placement::Dropped;
         };
         let placement = self.voices.start_slice(start);
@@ -208,23 +212,25 @@ impl Breaks {
         self.voices.finish_tick();
     }
 
-    /// Returns the recording that a note plays, and the first sample of its slice.
+    /// Returns the first sample of the slice that a note plays.
     fn find_slice(
         &self,
         number: NoteNumber,
-        recordings: &[Recording<'_>],
+        recording: &Recording<'_>,
         modulation: &TrackModulation,
-    ) -> Option<(u8, u32)> {
-        let choice = |number| modulation.next_choice(self.table.get(number)?);
-        let index = choice(number::SAMPLE)?.checked_sub(1)?;
-        let recording = recordings.get(usize::from(index))?;
+    ) -> Option<u32> {
         if recording.format() != SampleFormat::ThreeBit {
             return None;
         }
-        let slices_per_bar = 1_u32.checked_shl(choice(number::SLICES)?.into())?;
+        let choice = self.next_choice(number::SLICES, modulation)?;
+        let slices_per_bar = 1_u32.checked_shl(choice.into())?;
         let count = slices_per_bar.checked_mul(recording.bars().into())?;
         let number = u32::from(number.number());
-        (number < count).then(|| (index, first_sample(recording.samples(), number, count)))
+        (number < count).then(|| first_sample(recording.samples(), number, count))
+    }
+
+    fn next_choice(&self, number: u8, modulation: &TrackModulation) -> Option<u8> {
+        modulation.next_choice(self.table.get(number)?)
     }
 }
 

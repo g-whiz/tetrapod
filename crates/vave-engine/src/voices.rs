@@ -44,7 +44,8 @@ pub enum Placement {
     },
     /// The note found no voice.
     Dropped,
-    /// The note has the level 0, so it neither starts nor counts as lost.
+    /// The note has the level 0, or its instrument is set to play nothing, so it neither
+    /// starts nor counts as lost.
     Silent,
 }
 
