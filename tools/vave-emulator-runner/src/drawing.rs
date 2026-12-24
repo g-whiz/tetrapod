@@ -6,6 +6,7 @@ use crate::{
 
 /// What the drawing of a strip costs, and how many tiles of 30 x 8 pixels it changed.
 #[derive(Clone, Copy, Debug, Default)]
+#[non_exhaustive]
 pub struct Strip {
     /// The cost of drawing the strip and of finding the tiles that changed.
     pub cost: Cost,
@@ -15,6 +16,7 @@ pub struct Strip {
 
 /// The pictures of a screen, each with its strips. The first one shows everything anew.
 #[derive(Clone, Debug, Default)]
+#[non_exhaustive]
 pub struct ScreenCost {
     /// The name of the screen.
     pub name: String,

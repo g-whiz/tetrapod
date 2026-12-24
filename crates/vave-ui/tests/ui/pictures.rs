@@ -71,8 +71,31 @@ fn a_louder_note_in_a_melody_is_brighter_and_its_pan_changes_the_hue() {
 /// The name of a screen, and how to open it.
 type View = (&'static str, fn(&mut Stage));
 
+/// The checksums of the pictures in the next test, in the order of its views. A change
+/// of what a screen shows changes them. Look at the new picture before a new checksum
+/// goes in here.
+const CHECKSUMS: [u32; 9] = [
+    0xe4b3_28c7,
+    0x2543_5b6a,
+    0x3593_45a3,
+    0xd3ce_25e6,
+    0xfc93_7574,
+    0x25fb_eac3,
+    0xc841_8865,
+    0xf672_94b8,
+    0x53c3_1fd3,
+];
+
+fn checksum(picture: &[[u8; 2]]) -> u32 {
+    let bytes = picture.as_flattened().iter();
+    bytes.fold(0x811c_9dc5, |sum, byte| {
+        (sum ^ u32::from(*byte)).wrapping_mul(0x0100_0193)
+    })
+}
+
 /// Draws every screen in strips that start elsewhere, so that a shape which is left
-/// out of a strip that it touches shows.
+/// out of a strip that it touches shows. Also compares each picture with the one that
+/// was looked at.
 #[test]
 fn no_screen_depends_on_where_its_strips_start() {
     let views: [View; 9] = [
@@ -128,6 +151,8 @@ fn no_screen_depends_on_where_its_strips_start() {
         );
         pictures.push(picture);
     }
+    let checksums: Vec<u32> = pictures.iter().map(|picture| checksum(picture)).collect();
+    assert_eq!(checksums, CHECKSUMS);
 }
 
 #[test]

@@ -97,6 +97,22 @@ main {
   font-weight: 600;
 }
 
+#start:disabled {
+  background: var(--raised);
+  color: var(--text);
+}
+
+#start.loading,
+#start.fetching {
+  animation: loading 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes loading {
+  to {
+    opacity: 0.45;
+  }
+}
+
 #left-knobs {
   grid-area: left;
 }
@@ -390,6 +406,14 @@ a {
   #hold {
     min-height: 0;
     height: var(--button);
+  }
+
+  /* The text of an error can have any length. */
+  #status {
+    max-height: 100%;
+    overflow-y: auto;
+    font-size: 11px;
+    line-height: 1.2;
   }
 }
 

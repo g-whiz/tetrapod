@@ -9,7 +9,7 @@ default:
 
 # Run every check: prose, shell, the self-tests of the checkers, spelling, TOML formatting, workflows, references to project documents, the tables of the interface, the Rust checks that no target affects, and the Rust checks on the host
 [group('checks')]
-check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test flash-gate-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-interface-shapes check-rust check-host
+check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test publish-page-self-test flash-gate-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-interface-shapes check-rust check-host
 
 # Check the prose of Markdown files and of Rust documentation comments in the given files, or in every Markdown and Rust file when none are given
 [group('checks')]
@@ -365,7 +365,7 @@ check-device-ram-reader: ram-reader-build
 check-device-ram-reader-self-test:
     @scripts/self-test-ram-reader
 
-# Build the program that times instructions and kernels in the RAM of a unit in download mode, with the optimization level s, or 3 for vave-dsp and vave-mod, into target/device/ram-timing-LEVEL.bin
+# Build the program that times instructions and kernels in the RAM of a unit in download mode, with the sound engine at the optimization level s, or at 3 as in the firmware, into target/device/ram-timing-LEVEL.bin
 [group('device')]
 ram-timing-build LEVEL:
     @scripts/ram-timing-build "$1"
@@ -423,7 +423,7 @@ check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmw
     @scripts/self-test-device-checks
     @scripts/self-test-recovery-hashes
 
-# Estimate the cycles of the slowest block and of a busy one, with each of their parts, and of a frame of both decoders for samples, from the instructions that the emulator runs
+# Estimate the cycles of the slowest block and of a busy one, with each of their parts and its largest cost in any block, and of a frame of both decoders for samples, from the instructions that the emulator runs
 [group('device')]
 device-cost: (device-build "vave-dsp-check")
     @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin
@@ -476,10 +476,15 @@ interface-page-build:
 interface-page-publishable:
     @scripts/interface-page publishable "{{ pinned_toolchain }}"
 
-# Publish the page that simulates the interface from main on GitHub Pages, where everyone can see it: start its workflow and wait for the end. A new kind of content on the page needs the owner's approval first
+# Publish the page that simulates the interface from main on GitHub Pages, where everyone can see it: check the settings of Pages, start its workflow, cancel it if it is for another commit, and wait for the end. A new kind of content on the page needs the owner's approval first
 [group('host')]
 interface-page-publish:
     @scripts/publish-page
+
+# Check with a stand-in for gh that the page is published only with the right settings and from the right commit
+[group('host')]
+publish-page-self-test:
+    @scripts/self-test-publish-page
 
 # Show the page that simulates the interface: build it, and serve it on 127.0.0.1 only, at the given port, until Ctrl+C
 [group('host')]

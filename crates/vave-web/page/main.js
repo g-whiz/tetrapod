@@ -247,6 +247,7 @@ function showLights(words) {
 
 // Compares the rendered sound with the clock, every two seconds.
 const READY = "A simulation, not firmware.";
+const START = "Start";
 const speed = { frames: 0, since: null };
 
 function takeFrames(frames) {
@@ -262,7 +263,7 @@ function takeFrames(frames) {
   const isSlow = share < 0.97;
   statusLine.classList.toggle("warning", isSlow);
   statusLine.textContent = isSlow
-    ? `This device is too slow. The simulation runs at ${Math.round(share * 100)} % of its speed, so the sound breaks up.`
+    ? `The simulation runs at ${Math.round(share * 100)} % of its speed, so the sound breaks up.`
     : READY;
 }
 
@@ -297,8 +298,16 @@ function resume() {
   if (port && context.state !== "running") context.resume().catch(() => {});
 }
 
+function showStart() {
+  startButton.classList.remove("loading", "fetching");
+  startButton.textContent = "Start";
+  startButton.disabled = false;
+}
+
 async function start() {
   startButton.disabled = true;
+  startButton.classList.add("fetching");
+  startButton.textContent = "Loading";
   // Without it, the silent switch of an iPhone mutes the page.
   if (navigator.audioSession) navigator.audioSession.type = "playback";
   try {
@@ -315,7 +324,7 @@ async function start() {
       outputChannelCount: [2],
       processorOptions: { bytes: await response.arrayBuffer(), volume },
     });
-    node.onprocessorerror = () => fail("it stopped with an error. Reload the page to start again.");
+    node.onprocessorerror = () => fail("it stopped with an error. Reload the page.");
     node.connect(context.destination);
     port = node.port;
     port.onmessage = takeMessage;
@@ -323,7 +332,7 @@ async function start() {
     context.addEventListener("statechange", showSound);
     showSound();
   } catch (error) {
-    startButton.disabled = false;
+    showStart();
     fail(error.message);
   }
 }
@@ -364,3 +373,6 @@ window.visualViewport?.addEventListener("resize", () => {
   document.documentElement.classList.toggle("zoomed", window.visualViewport.scale > 1.01);
 });
 new ResizeObserver(fitScreen).observe(screen);
+
+showStart();
+statusLine.textContent = `${READY} Start turns the sound on.`;

@@ -1,12 +1,14 @@
 //! What the screens show: texts, colours, and lengths at their places.
 
-use vave_ui::Knob;
 use vave_ui::canvas::{Area, Canvas, Colour, Pixels, ROWS, SMALL, WIDTH};
+use vave_ui::{Knob, MixerRow};
 
-use crate::stage::{Stage, black, white};
+use crate::stage::{Stage, black, track, white};
 
 const YELLOW: Colour = Colour::new(255, 197, 61);
 const WHITE: Colour = Colour::new(237, 238, 240);
+const QUIET: Colour = Colour::new(119, 123, 132);
+const INK: Colour = Colour::new(12, 14, 20);
 
 type Rows = Vec<[u8; 2]>;
 
@@ -96,7 +98,7 @@ fn every_fourth_gap_between_steps_is_wider() {
     let mut stage = Stage::new();
     stage.open(0, 0);
     let picture = stage.drawn_from(0);
-    let background = pixel(Colour::new(12, 14, 20));
+    let background = pixel(INK);
     let row = &picture[40 * 240 + 31..40 * 240 + 233];
     let gaps: Vec<usize> = row
         .chunk_by(|before, after| (*before == background) == (*after == background))
@@ -169,4 +171,104 @@ fn each_track_has_its_colour_on_the_overview() {
             assert_eq!(is_there, other == colour, "track {track}, {other:?}");
         }
     }
+}
+
+#[test]
+fn the_longest_values_of_a_melody_note_stand_apart() {
+    let mut stage = Stage::new();
+    stage.open(2, 0);
+    stage.press(white(4));
+    let is_apart = |stage: &Stage| {
+        let picture = stage.drawn_from(0);
+        let background = pixel(INK);
+        [35, 86, 140, 185, 239].into_iter().all(|x| {
+            let mut rows = picture.chunks(240).skip(215).take(17);
+            rows.all(|row| row[x] == background)
+        })
+    };
+    for page in [-1, 1] {
+        stage.turn(Knob::Presets, page);
+        for direction in [i8::MAX, i8::MIN] {
+            for knob in [Knob::One, Knob::Two, Knob::Three, Knob::Four] {
+                stage.turn(knob, direction);
+                stage.turn(knob, direction);
+                assert!(is_apart(&stage), "page {page}, {knob:?} to {direction}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_dot_of_the_pan_moves_to_the_side_that_the_knob_turns() {
+    let mut stage = Stage::new();
+    stage.tap(black(1));
+    stage.turn(Knob::Select, 1);
+    let dot = |stage: &Stage| {
+        let picture = stage.drawn_from(0);
+        let row = &picture[156 * 240 + 28..156 * 240 + 56];
+        let first = row.iter().position(|found| *found == pixel(YELLOW));
+        28 + first.unwrap()
+    };
+    let centre = dot(&stage);
+    stage.turn(Knob::One, i8::MIN);
+    let left = dot(&stage);
+    stage.turn(Knob::One, i8::MAX);
+    stage.turn(Knob::One, i8::MAX);
+    assert_eq!((left, centre, dot(&stage)), (30, 38, 46));
+}
+
+#[test]
+fn the_buttons_of_the_mixer_show_which_track_is_muted_or_solo() {
+    let mut stage = Stage::new();
+    stage.tap(black(1));
+    let off = Colour::new(41, 46, 66);
+    let off_while_silent = Colour::new(33, 36, 49);
+    let button = |letter: &str, x: i16, (back, text): (Colour, Colour)| {
+        drawn(|canvas| {
+            canvas.fill(Area::new(x, 211, 20, 14), back);
+            let left = x + 10 - SMALL.width(letter) / 2;
+            canvas.text(&SMALL, letter, (left, 218), text);
+        })
+    };
+    let looks = |stage: &Stage| {
+        let picture = stage.drawn_from(0);
+        [("M", 10), ("S", 33)].map(|(letter, x)| {
+            let columns = usize::try_from(x).unwrap() + 2..usize::try_from(x).unwrap() + 18;
+            let shows = |colours: (Colour, Colour)| {
+                let wanted = button(letter, x, colours);
+                let mut rows = picture
+                    .chunks(240)
+                    .zip(wanted.chunks(240))
+                    .skip(212)
+                    .take(12);
+                rows.all(|(found, wanted)| found[columns.clone()] == wanted[columns.clone()])
+            };
+            let is_on = shows((WHITE, INK));
+            let is_off = shows((off, QUIET)) || shows((off_while_silent, QUIET));
+            assert_ne!(is_on, is_off, "{letter}");
+            is_on
+        })
+    };
+    assert_eq!(looks(&stage), [false, false]);
+    stage.tap(white(0));
+    assert_eq!(looks(&stage), [true, false]);
+    stage.tap(white(0));
+    stage.tap(white(1));
+    assert_eq!(looks(&stage), [false, true]);
+}
+
+#[test]
+fn the_bar_of_the_level_is_as_long_as_the_level() {
+    let red = Colour::new(219, 75, 75);
+    let mut stage = Stage::new();
+    let length = |stage: &Stage| count(&stage.drawn_from(0), [39, 19, 70, 1], red);
+    stage.turn(Knob::One, i8::MAX);
+    assert_eq!(length(&stage), 68, "all but the two round ends");
+    stage.turn(Knob::One, -16);
+    let level = stage.session.mixer().strip(track(0)).value(MixerRow::Level);
+    let expected = usize::try_from(70 * level / 128).unwrap();
+    assert!((20..50).contains(&expected), "{level}");
+    assert_eq!(length(&stage), expected - 2);
+    stage.turn(Knob::One, i8::MIN);
+    assert_eq!(length(&stage), 0);
 }

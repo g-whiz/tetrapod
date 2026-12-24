@@ -16,9 +16,10 @@
 //! a status request with the measured clock, the battery count, and the supply
 //! flags.
 //!
-//! The package holds two more binaries. `vave-dsp-check` emits the results of
-//! `vave-kernels`, and two are for the emulator only: `vave-prototype` runs the interface, and
-//! `vave-drawing-cost` draws its screens for an estimate of the cycles.
+//! The package holds three more binaries. `vave-dsp-check` emits the results of
+//! `vave-kernels`. Two are for the emulator only: `vave-prototype` runs the
+//! interface, and `vave-drawing-cost` draws its screens for an estimate of the
+//! cycles.
 //!
 //! # Features
 //!

@@ -12,7 +12,15 @@ The crate `vave-ui` turns presses and turns of the controls into changes of a so
 
 ## 1. Introduction
 
-The screens and what each control does are planned on the branch `feature/interface-design`. This document covers only the code. Everything here is a proposal, except that the owner decided on 2026-12-24 that the interface can be tried in the emulator, and chose the palette.
+The screens and what each control does are planned on the branch `feature/interface-design`. This document covers only the code. Everything here is a proposal, except these points, which the owner decided on 2026-12-24:
+
+- The interface can be tried in the emulator.
+- The palette.
+- Larger shapes are rounded, and the notes in the step editors are rectangles.
+- The icons of the drums.
+- The page of the simulation is published.
+
+The font Rubik was shown to the owner, who did not object. That is not a decision.
 
 ## 2. Terminology
 
@@ -31,11 +39,11 @@ The screens and what each control does are planned on the branch `feature/interf
 | `canvas` | The only functions that write pixels: rectangle, rounded rectangle, frame, part of a frame, rectangle with a place in sixteenths of a pixel, icon, and text |
 | `Lights` | Which controls are lit |
 
-A key that holds a note changes this note only while the editor that it was pressed in stays open. When an editor opens or moves to another page, the keys that are down only sound until they go up. A short press removes a note only if nothing else happened meanwhile. A turn of a knob, OCT-, OCT+, or another screen at the release each keep the note.
+A key that holds a note changes this note only while the editor that it was pressed in stays open. When an editor opens or moves to another page, the keys that are down only sound until they go up. A short press removes a note only if nothing else happened meanwhile. A turn of a knob, a press of any button, or another screen at the release each keep the note, whichever control goes up first.
 
 The interface has no clock. Each call gets the time in milliseconds, so a test can state exactly when a key was pressed. A second tap counts within 250 ms, which one constant sets.
 
-The memory holds one strip and a checksum for each tile of 30 by 8 pixels, and no whole picture. A shape is drawn once for each strip that it touches, so every function computes a pixel from its place on the display and never from the strip. A test compares pictures drawn with different strips.
+The memory holds one strip and a checksum for each tile of 30 by 8 pixels, and no whole picture. A shape is drawn once for each strip that it touches, so every function computes a pixel from its place on the display and never from the strip. A test compares pictures drawn with different strips. It also compares the checksums of nine pictures with stored ones, so a change of what a screen shows needs new checksums, and somebody looks at the new picture first.
 
 All colours are in the module `theme`, with names for their purpose. No other module names a colour value or writes a pixel. Icons and characters are tables with 4 bits of coverage for each pixel. The characters are pictures of Rubik 2.300 in two sizes, under the SIL Open Font License 1.1 [RUBIK].
 
@@ -89,12 +97,14 @@ The emulator was the first plan for this page. It can start the plain image with
 | `vave_web.wasm` | The interface and the sounds |
 | `worklet.js` | Runs the module in the audio thread, which paces it, and sends pictures and lights to the page |
 | `main.js` | The controls, the display, and the comparison of the rendered sound with the clock |
+| `load.js` | Says so when `main.js` does not load or cannot run |
 | `index.html`, `style.css` | The page |
 | `rubik.ttf` | The font of the page |
 | `licences.txt`, `gpl-3.0.txt` | The licences of the parts and of the page |
 
 - After each block of 128 frames, the module draws 3 strips, so no block waits for a whole picture.
 - A control is down as long as a finger, a key of the computer, or the latch holds it. Hold latches the next control that is tapped, and a click with Shift does the same. A tap releases it.
+- The button Start is disabled and says that the page loads until `main.js` can handle it, and again while the module loads after a press. If `main.js` does not load, the page says so.
 - When the sound runs at less than 97 % of its speed for two seconds, the page says so with the measured share.
 - When the system stops the sound while the page shows, the page releases all controls and says so. The next touch or key resumes the sound.
 - The page prevents zooming with two fingers on the controls. After a zoom in the text, two fingers anywhere zoom out again.
@@ -106,7 +116,14 @@ The emulator was the first plan for this page. It can start the plain image with
 
 ### 5.3. Publishing
 
-The workflow `.github/workflows/pages.yml` publishes the page on GitHub Pages, where everyone can see it. It starts only by hand and only on `main`. Its first job builds the page with `just interface-page-publishable` and uploads the files. Its second job may publish, so it checks out nothing and runs no code of the repository. `just check-workflow-pins` accepts the permissions `pages: write` and `id-token: write` in this job and nowhere else.
+The workflow `.github/workflows/pages.yml` publishes the page on GitHub Pages, where everyone can see it. It starts only by hand and only on `main`. Its first job builds the page with `just interface-page-publishable` and uploads the files. Its second job may publish, so it checks out nothing and runs no code of the repository. `just check-workflow-pins` accepts the permissions `pages: write` and `id-token: write` in this job and nowhere else. In return, it requires that the workflow starts only by hand, and that every step of this job uses `actions/deploy-pages`.
+
+The repository on GitHub needs these two settings, which only a person with access to its settings changes:
+
+- Pages is on, and its source is GitHub Actions.
+- The environment `github-pages` exists, and its deployment branches are limited to the branch `main`.
+
+`just interface-page-publish` reads both settings and starts nothing if one of them is different. When the run appears, the recipe compares its commit with the `main` that it checked, and cancels the run if they differ. `just publish-page-self-test` checks this with a stand-in for `gh`.
 
 These conditions hold for every page that is published:
 

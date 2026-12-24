@@ -359,3 +359,65 @@ fn a_knob_scrolls_a_melody_back_to_the_held_note() {
     stage.turn(Knob::One, -5);
     assert!(roll(&stage) != away, "the knob shows the note again");
 }
+
+const BUTTONS: [Button; 14] = [
+    Button::OctaveDown,
+    Button::OctaveUp,
+    Button::Fx,
+    Button::Sel,
+    Button::Env,
+    Button::Lfo,
+    Button::Edit,
+    Button::Glo,
+    Button::Home,
+    Button::Save,
+    Button::Arp,
+    Button::Seq,
+    Button::Play,
+    Button::Rec,
+];
+
+#[test]
+fn a_button_keeps_a_held_note_whichever_goes_up_first() {
+    for on in [0, 1, 2] {
+        for name in BUTTONS {
+            for is_key_first in [true, false] {
+                let mut stage = Stage::new();
+                stage.open(on, 0);
+                stage.tap(white(0));
+                stage.wait(1_000);
+                stage.press(white(0));
+                stage.press(button(name));
+                stage.wait(50);
+                let mut order = [white(0), button(name)];
+                if !is_key_first {
+                    order.reverse();
+                }
+                for control in order {
+                    stage.release(control);
+                }
+                stage.wait(1_000);
+                let count = stage.notes(on, 0).len();
+                assert_eq!(count, 1, "track {on}, {name:?}, key first: {is_key_first}");
+            }
+        }
+    }
+}
+
+#[test]
+fn home_and_a_screen_key_after_a_short_press_keep_the_note() {
+    for on in [0, 1, 2] {
+        let mut stage = Stage::new();
+        stage.open(on, 0);
+        stage.tap(white(0));
+        stage.wait(1_000);
+        stage.press(white(0));
+        stage.press(button(Button::Home));
+        stage.release(white(0));
+        stage.press(black(1));
+        stage.release(black(1));
+        stage.release(button(Button::Home));
+        stage.wait(1_000);
+        assert_eq!(stage.notes(on, 0).len(), 1, "track {on}");
+    }
+}
