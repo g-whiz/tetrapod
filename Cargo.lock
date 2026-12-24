@@ -104,6 +104,7 @@ name = "vave-kernels"
 version = "0.1.0"
 dependencies = [
  "vave-dsp",
+ "vave-engine",
  "vave-mod",
  "vave-seq",
 ]

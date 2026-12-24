@@ -4,7 +4,7 @@
 | --- | --- |
 | Status | Draft |
 | Date | 2026-12-24 |
-| Applies to | The portable crate `vave-engine`, of which the parts of step 8 in Section 15 exist: tracks, instruments, voices, inserts, sends, mixer, and safety limiter |
+| Applies to | The portable crate `vave-engine`, of which the parts of steps 8 and 9 in Section 15 exist: tracks, instruments, voices, inserts, sends, mixer, and safety limiter |
 
 ## Abstract
 
@@ -171,6 +171,26 @@ A voice adds two oscillators, each a saw or a pulse, filters the sum, and multip
 The pitch of each oscillator is the pitch of the note after tuning and glide, plus the parameter `Pitch`, plus the interval of the second oscillator. The frequency is 440 x 2^((p - 69) / 12) Hz, limited to the range of `Frequency`.
 
 A synthesizer track has 1 to 4 voices, set by the parameter `Voices`. With 1 voice, the track is monophonic. The maximum of 4 is a proposal. It fits the owner's theme of four of each thing (OD-54), is the proposed answer to question 4 in Section 10 of `docs/design/architecture.md`, and matches the full load of the benchmark.
+
+The module `synthesizer` follows these rules, which are proposals:
+
+- `Mix` is the share m of the second oscillator, in a sum of (1 - m) and m. It moves in a straight line over a tick.
+- A voice that is taken over keeps all its old parameters up to the exact frame of the new note. The new values begin there.
+- With `Retrigger` off, the envelope goes on only if the glide says `PreviousNote::Connected` and the voice is still held. An old note that ends on the frame of the new one counts as held. In all other cases, the envelope starts its attack from the present level.
+- `Glide curve` and `Glide when` are read at the start of a note, so a change of them never moves a pitch that sounds.
+- A voice that is too many ends in the shortest release, whatever `Release` says, and its modulators are released too. The end of its note does not change this. `limit_voices` with 0 allows no voice.
+- A voice ends with its envelope, also when it decays to a sustain level of 0 while the key is held.
+
+`just device-cost` estimates its slowest block, by the calibrated value of Section 5.5 of `docs/design/benchmark.md`:
+
+| 4 voices, slowest block | Kernel `synthesizer` | `load-track-synthesizer`, without its inserts |
+| --- | --- | --- |
+| Modulation | 110,075 | 57,669 |
+| Synthesizer | 129,657 | 69,402 |
+
+The kernel does more on purpose. All 4 voices are taken over in one tick, all 32 connections are used, and each parameter that a modulator can move changes in each tick, so every gain, the mix, and the envelope settings move. The load has no amplitude envelope, no glide, no mix, and no gains for the level and the pan of a note. The full load therefore counts too little for a synthesizer until step 17 replaces its hand-made tracks (inferred). The fastest block of the kernel takes 174,168 cycles for both parts.
+
+By the call graph of the image, the kernel uses at most 1,964 bytes of stack. The largest frames are 1,420 bytes in the function that creates the synthesizer and 1,236 in the one that renders a block.
 
 ### 4.5. Values of a Note
 
@@ -724,7 +744,7 @@ The tests drive the engine with a real `Sequencer`, because only `vave-seq` can 
 - Overload: each pressure keeps its limits, also while notes start in every tick and the removed voices still fade, and the return to 0 allows all voices again.
 - Extremes (TEST-16, TEST-18): silence, all parameters at their ends, truncated recordings, and a step index above 88 cause no panic.
 
-`vave-kernels` gets one kernel for each instrument and one for a song on 4 tracks, which play for 2 s with changes of modules. `just check-device-dsp` compares their digests with target code. The song kernel then replaces the hand-made tracks of the full load in the benchmark, so that `just device-cost` estimates the code that will ship. Until then, both exist.
+`vave-kernels` gets one kernel for each instrument and one for a song on 4 tracks, which play for 2 s with changes of modules. The kernel `synthesizer` exists. It plays 8 blocks and changes no module. `just check-device-dsp` compares their digests with target code. The song kernel then replaces the hand-made tracks of the full load in the benchmark, so that `just device-cost` estimates the code that will ship. Until then, both exist.
 
 ### 12.3. Tests of the Noise Kernel
 
@@ -887,7 +907,7 @@ Each step is a change of its own that passes `just check`, is reviewed, and is m
 | 6 | `vave-dsp`: `Filter::process_mono` and `StereoGain`, which exist | 2 |
 | 7 | `vave-mod`: `TrackModulation::load`, and the indices of a place in one pass with `Patch::parameters`, which exist | 3 |
 | 8 | `vave-engine`: `counts`, `recording`, `report`, the tables, and `voices` with tails, which exist. Also `context`, `note`, and empty modules for steps 9 to 11. `DELAY_SAMPLES` comes with step 13, and `Pressure` with step 15. | 1, 3, 4 |
-| 9 | Module `synthesizer`, with takeover and glide | 6, 7, 8 |
+| 9 | Module `synthesizer`, with takeover and glide, which exists | 6, 7, 8 |
 | 10 | Module `kit`, with the ring-down of `vave-dsp`, which exists | 6, 7, 8, 18 |
 | 11 | Module `breaks` | 6, 7, 8 |
 | 12 | Modules `insert` and `slot`, with the crossfade | 7, 8 |
@@ -906,7 +926,7 @@ These steps can run in parallel:
 - Steps 15 and 16.
 - Step 18, after step 6, beside steps 3 to 5, 7 to 9, and 11 to 13. Only step 10 waits for it directly.
 
-Steps 9 to 11 need no other source file, because `lib.rs` and the main file of the tests already declare their modules:
+Steps 10 and 11 need no other source file, because `lib.rs` and the main file of the tests already declare their modules:
 
 | Step | Source, in `crates/vave-engine/src/` | Tests, in `crates/vave-engine/tests/engine/` | Sections of this document |
 | --- | --- | --- | --- |
@@ -914,7 +934,7 @@ Steps 9 to 11 need no other source file, because `lib.rs` and the main file of t
 | 10 | `kit.rs`, `kit/` | `kit.rs`, `kit/` | 4.3, 5.6 |
 | 11 | `breaks.rs`, `breaks/` | `breaks.rs`, `breaks/` | 4.2, 5.2 |
 
-A step that finds a fault in a shared module fixes it in a change of its own, which is merged first. The documentation of the crate in `lib.rs` and Project Status of `AGENTS.md` say that the instruments do not exist. Each step corrects these sentences last, after it has taken over `main`.
+A step that finds a fault in a shared module fixes it in a change of its own, which is merged first. The documentation of the crate in `lib.rs` and Project Status of `AGENTS.md` say which instruments do not exist. Each step corrects these sentences last, after it has taken over `main`.
 
 The longest chain is 2, 3, 7, one of 9 to 11, 14, 15, 17, with step 8 beside step 7.
 

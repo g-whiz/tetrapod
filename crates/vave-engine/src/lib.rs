@@ -8,8 +8,8 @@
 //! instrument reads in a tick. A [`Recording`] is a checked sample of a break or a drum. A [`TrackReport`]
 //! counts what went wrong in the audio path, which returns no errors.
 //!
-//! The crate computes no sound of its own yet, apart from the end of a slice. The modules
-//! [`breaks`], [`kit`], and [`synthesizer`] are places for the instruments and are empty.
+//! [`synthesizer`] holds the first instrument. The modules [`breaks`] and [`kit`] are places
+//! for the others and are empty.
 //!
 //! The crate is portable. It builds on `vave-dsp`, `vave-mod`, and `vave-seq`, uses only
 //! `core`, allocates nothing, and holds no unsafe code. It is meant for the firmware.
@@ -32,6 +32,7 @@ pub mod synthesizer;
 mod tables;
 pub mod voices;
 
+pub(crate) use counts::INSTRUMENT_BYTES;
 pub use counts::{
     BREAK_TRACKS, DRUM_TRACKS, InstrumentLimit, SHOWN_PARAMETERS, SOUNDING_HITS,
     SYNTHESIZER_VOICES, check_instruments,
