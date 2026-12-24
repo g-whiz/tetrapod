@@ -7,6 +7,8 @@ mod holds;
 #[cfg(test)]
 mod lights;
 #[cfg(test)]
+mod looks;
+#[cfg(test)]
 mod melodies;
 #[cfg(test)]
 mod performing;

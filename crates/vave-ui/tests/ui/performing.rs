@@ -265,3 +265,14 @@ fn play_in_a_step_editor_starts_its_clip() {
     stage.play(10);
     assert_eq!(clips(&stage), [Some(3), None, None, None]);
 }
+
+#[test]
+fn play_starts_the_clips_that_wait() {
+    let mut stage = Stage::with_demo();
+    stage.tap(black(7));
+    stage.tap(button(Button::Play));
+    assert!(!stage.session.is_running());
+    stage.tap(button(Button::Play));
+    stage.play(10);
+    assert_eq!(clips(&stage), [Some(1); 4]);
+}

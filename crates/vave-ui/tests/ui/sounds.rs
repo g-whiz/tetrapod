@@ -151,3 +151,17 @@ fn every_note_ends_after_all_keys_are_up() {
         assert_eq!(stage.sounding(), [], "round {round}");
     }
 }
+
+#[test]
+fn a_full_inbox_ends_every_note_of_the_track() {
+    let mut stage = stage_on_track(2);
+    stage.press(white(0));
+    stage.play(20);
+    assert_eq!(stage.sounding(), [(2, LOWEST)]);
+    for _ in 0..16 {
+        stage.tap(white(1));
+    }
+    stage.press(white(2));
+    stage.play(20);
+    assert_eq!(stage.sounding(), [], "32 messages fill the inbox");
+}
