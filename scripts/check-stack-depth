@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOT'
+usage: check-stack-depth FILE.elf ...
+
+Follows every path through a firmware image, also through the recovery core that it
+holds, and adds up the frames of the functions that can be active at the same time.
+Exits 1 when a file breaks one of these rules:
+
+  - 1,024 bytes of each stack stay unused. The linker script of the image sets the
+    sizes. On the stack of the interrupts, every function that returns from an
+    interrupt counts once, because interrupts of different priorities can nest.
+  - No function can call itself, and each one leaves the stack as it found it.
+  - Every call or jump leads to a place that the check can find. Calls through an
+    address in a register are allowed only where stack-depth-code lists them.
+  - The image holds vave_exception_entry, the entry for exceptions, and it uses no
+    stack.
+
+It counts paths that never happen, so it can only overestimate. An interrupt entry
+that never returns is not counted, except for the one for exceptions.
+EOT
+}
+
+case "${1:-}" in
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    "")
+        usage >&2
+        exit 2
+        ;;
+esac
+
+# shellcheck source=scripts/device-toolchain.bash
+source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
+use_toolchain
+
+for file in "$@"; do
+    summary="$("${scripts}/stack-depth-code" "${toolchain}/llvm/bin" "${file}")" \
+        || die "${file}: rejected, ${summary:-the check itself failed}"
+    printf '%s: %s\n' "${file}" "${summary}"
+done

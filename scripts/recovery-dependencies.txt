@@ -11,6 +11,7 @@ scripts/toolchain-install
 scripts/device-build
 crates/vave-firmware/build.rs
 crates/vave-firmware/image.ld
+crates/vave-firmware/stacks.ld
 crates/vave-recovery-core/build.rs
 crates/vave-recovery-core/layout.ld
 crates/vave-recovery-core/block.ld

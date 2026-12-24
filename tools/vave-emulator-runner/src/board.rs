@@ -21,12 +21,12 @@ const INSTRUCTIONS_PER_TURN: u32 = 128;
 /// The stack of the code that runs outside interrupts.
 const MAIN_STACK: Stack = Stack {
     name: "main stack",
-    place: 0x01c7_a000..0x01c7_c000,
+    place: 0x01c7_8000..0x01c7_c000,
 };
 /// The stack of the interrupts, which an image names in the register `ssp`.
 const INTERRUPT_STACK: Stack = Stack {
     name: "stack of the interrupts",
-    place: 0x01c7_8000..0x01c7_a000,
+    place: 0x01c7_7000..0x01c7_8000,
 };
 /// The part of each stack that an image must leave unused.
 const STACK_RESERVE: u32 = 0x400;

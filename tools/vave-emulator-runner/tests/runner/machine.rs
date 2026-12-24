@@ -223,9 +223,9 @@ fn set_up_stacks(interrupts: u32, main: u32) -> Vec<u8> {
     .concat()
 }
 
-/// The stacks of the board support crate.
+/// The stacks of a device image.
 fn known_stacks() -> Vec<u8> {
-    set_up_stacks(0x01c7_a000, 0x01c7_c000)
+    set_up_stacks(0x01c7_8000, 0x01c7_c000)
 }
 
 /// `[--sp] = {r4}; sp += 4`
@@ -234,10 +234,10 @@ const USE_STACK: [u8; 4] = [0x64, 0x04, 0x02, 0x81];
 #[test]
 fn a_stack_that_is_almost_full_is_a_fault() {
     for (address, name) in [
-        (0x01c7_a000, "the main stack"),
-        (0x01c7_a3fc, "the main stack"),
-        (0x01c7_8000, "the stack of the interrupts"),
-        (0x01c7_83fc, "the stack of the interrupts"),
+        (0x01c7_8000, "the main stack"),
+        (0x01c7_83fc, "the main stack"),
+        (0x01c7_7000, "the stack of the interrupts"),
+        (0x01c7_73fc, "the stack of the interrupts"),
     ] {
         let code = [known_stacks(), store(address, 0)].concat();
         let reason = fault_reason(&then_loop(code));
@@ -247,7 +247,7 @@ fn a_stack_that_is_almost_full_is_a_fault() {
 
 #[test]
 fn a_stack_with_its_reserve_left_is_no_fault() {
-    let code = [known_stacks(), store(0x01c7_a400, 0), store(0x01c7_8400, 0)].concat();
+    let code = [known_stacks(), store(0x01c7_8400, 0), store(0x01c7_7400, 0)].concat();
     let error = record(&then_loop(code), StopAt::Frames(1), 20).unwrap_err();
     assert!(matches!(error, RecordError::Timeout { .. }), "{error}");
 }
@@ -259,9 +259,9 @@ fn an_almost_full_stack_is_found_when_the_image_resets_the_chip() {
         let code = [known_stacks(), store(address, 0), store(CORE_RESET, 1 << 4)];
         fault_reason(&then_loop(code.concat()))
     };
-    let reason = with_write(0x01c7_a3fc);
+    let reason = with_write(0x01c7_83fc);
     assert!(reason.contains("the main stack has fewer"), "{reason}");
-    let reason = with_write(0x01c7_a400);
+    let reason = with_write(0x01c7_8400);
     assert!(reason.contains("reset the chip"), "{reason}");
 }
 
@@ -270,9 +270,9 @@ fn stacks_in_another_place_are_a_fault() {
     for interrupts in [
         0x01c7_3000,
         0x01c7_5000,
-        0x01c7_8000,
-        0x01c7_9ffc,
-        0x01c7_a004,
+        0x01c7_7ffc,
+        0x01c7_8004,
+        0x01c7_a000,
         0x01c7_c000,
     ] {
         let code = [set_up_stacks(interrupts, 0x01c7_c000), USE_STACK.to_vec()].concat();
@@ -284,10 +284,10 @@ fn stacks_in_another_place_are_a_fault() {
     }
     for (main, expected) in [
         (0x01c7_3af0, "the main stack has fewer"),
-        (0x01c7_a400, "the main stack has fewer"),
+        (0x01c7_8400, "the main stack has fewer"),
         (0x01c7_c008, "lies above the main stack"),
     ] {
-        let code = [set_up_stacks(0x01c7_a000, main), USE_STACK.to_vec()].concat();
+        let code = [set_up_stacks(0x01c7_8000, main), USE_STACK.to_vec()].concat();
         let reason = fault_reason(&then_loop([code, ENDLESS_LOOP.to_vec()].concat()));
         assert!(reason.contains(expected), "{main:#x}: {reason}");
     }

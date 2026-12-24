@@ -299,7 +299,7 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-recovery check-device-recovery-block check-device-clock-code check-device-flash-code check-device-package check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test check-device-self-test device-size
+check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-flash-code check-device-package check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test check-device-self-test device-size
 
 # Check that the firmware plays a sine of 1,000 Hz at -40 dBFS on both channels, that its emulator build also logs, and that its default build holds no address of the log register
 [group('device')]
@@ -333,6 +333,11 @@ check-device-recovery-block: (device-build "vave-firmware") (device-build "vave-
 [group('device')]
 check-device-clock-code: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator")
     @scripts/check-clock-code target/device/vave-firmware.elf target/device/vave-firmware-test.elf target/device/vave-firmware-emulator.elf
+
+# Check that no path through the release build or the test build can use up the main stack or the stack of the interrupts
+[group('device')]
+check-device-stack-depth: (device-build "vave-firmware") (device-build "vave-firmware-test")
+    @scripts/check-stack-depth target/device/vave-firmware.elf target/device/vave-firmware-test.elf
 
 # Check that no firmware image holds code that erases or programs flash
 [group('device')]
