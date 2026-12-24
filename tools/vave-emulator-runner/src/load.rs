@@ -1,6 +1,6 @@
 use core::{error::Error, fmt};
 
-use vave_kernels::{Event, Kernel, Memory, RESULTS_START, load::Stage};
+use vave_kernels::{BLOCK_FRAMES, Event, Kernel, Memory, RESULTS_START, load::Stage};
 
 use crate::{
     RecordError,
@@ -75,19 +75,47 @@ impl BlockCost {
     }
 }
 
+/// What the kernels of an image cost.
+#[derive(Clone, Debug, Default)]
+pub struct ImageCost {
+    loads: Vec<(&'static str, Vec<BlockCost>)>,
+    kernels: Vec<(&'static str, Vec<Cost>)>,
+}
+
+impl ImageCost {
+    /// Returns the blocks of each kernel that reports its stages.
+    ///
+    /// The cost of a stage includes writing the word that ends it.
+    #[must_use]
+    pub fn loads(&self) -> &[(&'static str, Vec<BlockCost>)] {
+        &self.loads
+    }
+
+    /// Returns the blocks of each kernel that emits all samples, without the first block.
+    ///
+    /// The cost of a block includes its input and writing its results. The kernel `empty`
+    /// costs only that.
+    #[must_use]
+    pub fn kernels(&self) -> &[(&'static str, Vec<Cost>)] {
+        &self.kernels
+    }
+
+    fn add_block(&mut self, kernel: &'static str, cost: Cost) {
+        match self.kernels.last_mut() {
+            Some((name, blocks)) if *name == kernel => blocks.push(cost),
+            _ => self.kernels.push((kernel, vec![cost])),
+        }
+    }
+}
+
 /// Runs `image`, which emits the results of all kernels, one instruction at a time,
-/// and returns the blocks of each kernel that reports its stages.
-///
-/// The cost of a stage includes writing the word that ends it.
+/// and returns what they cost.
 ///
 /// # Errors
 ///
 /// Returns a [`CostError`] when the image faults, does not emit all results, or
 /// emits others than this computer.
-pub fn measure_load(
-    image: &[u8],
-    limit_ms: u64,
-) -> Result<Vec<(&'static str, Vec<BlockCost>)>, CostError> {
+pub fn measure_cost(image: &[u8], limit_ms: u64) -> Result<ImageCost, CostError> {
     let mut events = Vec::new();
     let mut memory = Memory::new();
     for kernel in Kernel::ALL {
@@ -100,7 +128,8 @@ pub fn measure_load(
     let mut meter = Meter::default();
     let mut words_seen = 0;
     let mut start = None;
-    let mut kernels: Vec<(&'static str, Vec<BlockCost>)> = Vec::new();
+    let mut costs = ImageCost::default();
+    let mut block = Block::default();
     loop {
         let fault = |reason, log: &[u8]| {
             CostError::Run(RecordError::Fault {
@@ -131,7 +160,7 @@ pub fn measure_load(
             continue;
         };
         let Some((kernel, event)) = events.get(words_seen - first - 1).copied() else {
-            return Ok(kernels);
+            return Ok(costs);
         };
         if words.last() != Some(&event.word().to_le_bytes()) {
             return Err(CostError::Mismatch { kernel });
@@ -139,18 +168,61 @@ pub fn measure_load(
         match event {
             Event::BlockStart => {
                 meter.forget_code_lines();
-                match kernels.last_mut() {
+                match costs.loads.last_mut() {
                     Some((name, blocks)) if *name == kernel => blocks.push(BlockCost::default()),
-                    _ => kernels.push((kernel, vec![BlockCost::default()])),
+                    _ => costs.loads.push((kernel, vec![BlockCost::default()])),
                 }
             }
             Event::StageEnd(stage) => {
-                if let Some(block) = kernels.last_mut().and_then(|(_, blocks)| blocks.last_mut()) {
+                if let Some(block) = costs
+                    .loads
+                    .last_mut()
+                    .and_then(|(_, blocks)| blocks.last_mut())
+                {
                     block.add(stage, &cost);
                     block.code_lines = meter.code_lines();
                 }
             }
-            Event::Result(_) => {}
+            Event::Result(_) => {
+                if let Some(cost) = block.add_word(kernel, &cost)
+                    && processes_blocks(kernel)
+                {
+                    costs.add_block(kernel, cost);
+                }
+            }
         }
     }
+}
+
+/// The words of a block of both channels, as a kernel emits them.
+#[derive(Default)]
+struct Block {
+    kernel: &'static str,
+    words: usize,
+    cost: Cost,
+}
+
+impl Block {
+    /// Adds the cost up to a word. Returns that of the whole block at its last word,
+    /// except for the first block, which includes the start of the kernel.
+    fn add_word(&mut self, kernel: &'static str, cost: &Cost) -> Option<Cost> {
+        if self.kernel != kernel {
+            *self = Self {
+                kernel,
+                ..Self::default()
+            };
+        }
+        self.words += 1;
+        self.cost.add(cost);
+        if !self.words.is_multiple_of(2 * BLOCK_FRAMES) {
+            return None;
+        }
+        let cost = core::mem::take(&mut self.cost);
+        (self.words > 2 * BLOCK_FRAMES).then_some(cost)
+    }
+}
+
+fn processes_blocks(name: &str) -> bool {
+    let mut kernels = Kernel::ALL.iter();
+    kernels.any(|kernel| kernel.name() == name && kernel.blocks().is_some())
 }

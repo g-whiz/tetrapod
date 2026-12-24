@@ -1,4 +1,4 @@
-use vave_emulator_runner::{Cost, CostError, Meter, RecordError, measure_load};
+use vave_emulator_runner::{Cost, CostError, Meter, RecordError, measure_cost};
 
 /// Runs the instructions in a row, each with the distance to the one that runs
 /// next, and returns their cost.
@@ -125,7 +125,7 @@ fn an_unknown_instruction_is_an_error() {
 fn an_image_without_results_has_no_cost() {
     /// `1: goto 1b`
     const ENDLESS_LOOP: [u8; 2] = [0xf7, 0x9f];
-    let error = measure_load(&ENDLESS_LOOP, 5).unwrap_err();
+    let error = measure_cost(&ENDLESS_LOOP, 5).unwrap_err();
     assert!(
         matches!(error, CostError::Run(RecordError::Timeout { .. })),
         "{error}"
@@ -139,6 +139,6 @@ fn a_stack_pointer_that_skips_the_reserve_is_found_without_a_write() {
         0xed, 0xff, 0x00, 0xa0, 0xc7, 0x01, 0xee, 0xff, 0x00, 0xc0, 0xc7, 0x01, 0xee, 0xff, 0x00,
         0x90, 0xc7, 0x01, 0xee, 0xff, 0x00, 0xc0, 0xc7, 0x01, 0xf7, 0x9f,
     ];
-    let error = measure_load(&SKIP, 5).unwrap_err().to_string();
+    let error = measure_cost(&SKIP, 5).unwrap_err().to_string();
     assert!(error.contains("the main stack has fewer"), "{error}");
 }

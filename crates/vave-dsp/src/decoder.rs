@@ -45,7 +45,7 @@ impl core::fmt::Display for DecodeError {
 impl core::error::Error for DecodeError {}
 
 const BLOCK_BYTES: usize = 256;
-const BLOCK_SAMPLES: u32 = 505;
+pub(crate) const BLOCK_SAMPLES: u32 = 505;
 /// The bytes of a block after its header, with two samples in each.
 const CODE_BYTES: u16 = 252;
 
@@ -53,22 +53,23 @@ const CODE_BYTES: u16 = 252;
 static SILENCE: [u8; BLOCK_BYTES] = [0; BLOCK_BYTES];
 
 /// The number of bits after the binary point of a position between two samples.
-const FRACTION_BITS: u32 = 24;
+pub(crate) const FRACTION_BITS: u32 = 24;
 /// The distance between two samples, as a position and as its value in `f32`.
-const ONE: u32 = 1 << FRACTION_BITS;
-const ONE_AS_F32: f32 = 16_777_216.0;
+pub(crate) const ONE: u32 = 1 << FRACTION_BITS;
+pub(crate) const ONE_AS_F32: f32 = 16_777_216.0;
 
 /// The position of the last sample of a part, counted from the first one.
-const PART_END: u32 = 2 * ONE;
+pub(crate) const PART_END: u32 = 2 * ONE;
 
 /// The largest position that a speed leads to, in whole samples.
-const LARGEST_AHEAD: u32 = 5;
+pub(crate) const LARGEST_AHEAD: u32 = 5;
 
 /// The number of frames that are silenced at once. At the highest speed, they cover 128
 /// samples, and a `u32` holds a distance of up to 255.
 const SURPLUS_FRAMES: u32 = 32;
 
-const STEP_SIZES: [u16; 89] = [
+/// The distances between decoded samples, by step index. An encoder needs them.
+pub const STEP_SIZES: [u16; 89] = [
     7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,
     73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449,
     494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272,
@@ -78,8 +79,8 @@ const STEP_SIZES: [u16; 89] = [
 ];
 
 /// The number of codes that differ in more than their sign.
-const CODE_SIZES: u32 = 8;
-const LAST_STEP_INDEX: u32 = 88;
+pub(crate) const CODE_SIZES: u32 = 8;
+pub(crate) const LAST_STEP_INDEX: u32 = 88;
 
 /// What each code does at each step index.
 ///
@@ -256,42 +257,17 @@ impl Decoder {
         samples: &Samples<'_>,
         output: &mut [f32],
     ) -> Result<(), DecodeError> {
-        let count = samples.data.len() / BLOCK_BYTES;
-        let first_block = self.part.next_block as usize;
+        let end = End {
+            block: samples.data.len() / BLOCK_BYTES,
+            sample: samples.last,
+        };
+        let first_block = self.part.next_block;
         let result = self.render(samples.data, output);
-        if let Some(blocks) = (self.part.next_block as usize).checked_sub(count)
-            && first_block <= count + 1
-        {
-            self.silence_surplus(blocks, samples.last, output);
+        if let Some(blocks) = end.blocks_before(first_block, self.part.next_block) {
+            let samples = blocks * BLOCK_SAMPLES + 2 * u32::from(self.part.bytes) + self.ahead;
+            end.silence_surplus(samples, self.fraction, self.step, output);
         }
         result
-    }
-
-    /// Silences the frames of `output` after the sample `last` of the last block.
-    ///
-    /// The decoder has written `output` and stands `blocks` blocks after the last one. What
-    /// follows the data is silent anyway, so a place far behind it needs no precision.
-    #[inline(never)]
-    fn silence_surplus(&self, blocks: usize, last: u16, output: &mut [f32]) {
-        const FAR: u32 = 1 << 20;
-        let blocks = u32::try_from(blocks).map_or(FAR, |blocks| blocks.min(FAR));
-        let samples = blocks * BLOCK_SAMPLES + 2 * u32::from(self.part.bytes) + self.ahead;
-        let whole = i64::from(samples) - 2 - i64::from(last);
-        let mut distance = (whole << FRACTION_BITS) + i64::from(self.fraction);
-        for frames in output.rchunks_mut(SURPLUS_FRAMES as usize) {
-            if distance <= 0 {
-                return;
-            }
-            let surplus = u32::try_from(distance - 1)
-                .ok()
-                .and_then(|distance| distance.checked_div(self.step))
-                .map_or(frames.len(), |surplus| surplus as usize);
-            let kept = frames.len().saturating_sub(surplus);
-            if let Some(surplus) = frames.get_mut(kept..) {
-                surplus.fill(0.0);
-            }
-            distance -= i64::from(self.step * SURPLUS_FRAMES);
-        }
     }
 
     /// Plays until all `frames` are written, or until the next one needs the header
@@ -429,6 +405,76 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// The end of a recording, for the decoders of both formats.
+pub(crate) struct End {
+    /// The number of blocks of the data.
+    pub(crate) block: usize,
+    /// The place of the last sample in the last block.
+    pub(crate) sample: u16,
+}
+
+impl End {
+    /// Returns how many blocks after the last one a decoder stands that has moved from the
+    /// block before `first` to that before `next`. Returns nothing if it has written only
+    /// frames that need no change.
+    ///
+    /// What follows the data is silent anyway, so a place far behind it needs no precision.
+    #[inline]
+    pub(crate) fn blocks_before(&self, first: u32, next: u32) -> Option<u32> {
+        const FAR: u32 = 1 << 20;
+        let blocks = (next as usize).checked_sub(self.block)?;
+        (first as usize <= self.block + 1)
+            .then(|| u32::try_from(blocks).map_or(FAR, |blocks| blocks.min(FAR)))
+    }
+
+    /// Silences the frames of `output` after the last sample.
+    ///
+    /// The decoder has written `output`, and its next frame lies `samples` samples and
+    /// `fraction` after the place 2 samples before the first one of the last block.
+    #[inline(never)]
+    pub(crate) fn silence_surplus(
+        &self,
+        samples: u32,
+        fraction: u32,
+        step: u32,
+        output: &mut [f32],
+    ) {
+        let whole = i64::from(samples) - 2 - i64::from(self.sample);
+        let mut distance = (whole << FRACTION_BITS) + i64::from(fraction);
+        for frames in output.rchunks_mut(SURPLUS_FRAMES as usize) {
+            if distance <= 0 {
+                return;
+            }
+            let surplus = u32::try_from(distance - 1)
+                .ok()
+                .and_then(|distance| distance.checked_div(step))
+                .map_or(frames.len(), |surplus| surplus as usize);
+            let kept = frames.len().saturating_sub(surplus);
+            if let Some(surplus) = frames.get_mut(kept..) {
+                surplus.fill(0.0);
+            }
+            distance -= i64::from(step * SURPLUS_FRAMES);
+        }
+    }
+}
+
+/// Checks `count` samples in blocks of `BYTES` bytes, in either format, and returns the
+/// place of the last one in the last block.
+pub(crate) fn check<const BYTES: usize>(data: &[u8], count: u32) -> Result<u16, DecodeError> {
+    let (blocks, rest) = data.as_chunks::<BYTES>();
+    if !rest.is_empty() {
+        return Err(DecodeError::Truncated);
+    }
+    let mut step_indices = blocks.iter().filter_map(|block| block.get(2));
+    if step_indices.any(|index| u32::from(*index) > LAST_STEP_INDEX) {
+        return Err(DecodeError::StepIndex);
+    }
+    if u32::try_from(blocks.len()) != Ok(count.div_ceil(BLOCK_SAMPLES)) {
+        return Err(DecodeError::Count);
+    }
+    Ok((count.saturating_sub(1) % BLOCK_SAMPLES) as u16)
+}
+
 /// Checked samples of a recording, which can end anywhere in their last block.
 ///
 /// # Examples
@@ -466,23 +512,8 @@ impl<'a> Samples<'a> {
     /// - [`DecodeError::Count`] when the last of `count` samples does not lie in the last
     ///   block. No data holds no samples.
     pub fn new(data: &'a [u8], count: u32) -> Result<Self, DecodeError> {
-        let (blocks, rest) = data.as_chunks::<BLOCK_BYTES>();
-        if !rest.is_empty() {
-            return Err(DecodeError::Truncated);
-        }
-        if blocks
-            .iter()
-            .any(|[_, _, step_index, ..]| u32::from(*step_index) > LAST_STEP_INDEX)
-        {
-            return Err(DecodeError::StepIndex);
-        }
-        if u32::try_from(blocks.len()) != Ok(count.div_ceil(BLOCK_SAMPLES)) {
-            return Err(DecodeError::Count);
-        }
-        Ok(Self {
-            data,
-            last: (count.saturating_sub(1) % BLOCK_SAMPLES) as u16,
-        })
+        let last = check::<BLOCK_BYTES>(data, count)?;
+        Ok(Self { data, last })
     }
 }
 
@@ -519,7 +550,7 @@ fn block_at(blocks: &[[u8; BLOCK_BYTES]], block: u32) -> &[u8; BLOCK_BYTES] {
 /// Returns the sample after `sample`, and the place in [`MOVES`] for the code that
 /// follows. The code is in the lower 4 bits of `codes`, and `moves` is its place.
 #[inline]
-fn follow(sample: i32, moves: u32, codes: u8) -> (i32, u32) {
+pub(crate) fn follow(sample: i32, moves: u32, codes: u8) -> (i32, u32) {
     let place = moves as usize + usize::from(codes & 7);
     let entry = MOVES[place % MOVES.len()];
     let distance = (entry >> 16).cast_signed();
