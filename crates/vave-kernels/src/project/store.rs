@@ -11,7 +11,7 @@ use super::{
     content::{Content, LARGEST, USUAL, fill},
     result_word,
 };
-use crate::{Digest, Event, Memory, StoreCall, random::Random};
+use crate::{Digest, Event, Memory, StoreCall, memory::Lent, random::Random};
 
 /// More steps than any save or deletion takes.
 const MOST_STEPS: usize = 400;
@@ -25,24 +25,18 @@ const BODY_BYTE: usize = 600;
 
 type Place = [u8; PLACE_BYTES];
 
-/// A project and a flash with all its places.
+/// What the kernels of the store hold beside the flash places.
 #[derive(Clone, Debug)]
 pub(crate) struct State {
     project: Project,
     scratch: Patch,
-    places: [Place; PLACES],
 }
 
 impl State {
-    #[expect(
-        clippy::large_stack_arrays,
-        reason = "only a constant calls this, which the compiler copies into its place"
-    )]
     pub(crate) const fn new() -> Self {
         Self {
             project: Project::new(),
             scratch: Patch::new(),
-            places: [[0; PLACE_BYTES]; PLACES],
         }
     }
 }
@@ -145,11 +139,8 @@ pub(crate) fn run_largest(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
 /// open project. The project then has to be the one in flash, which a further save finds
 /// out.
 fn run(memory: &mut Memory, content: &Content, emit: &mut dyn FnMut(Event)) {
-    let State {
-        project,
-        scratch,
-        places,
-    } = memory.start().state;
+    let Lent { state, places, .. } = memory.start::<State>();
+    let State { project, scratch } = state;
     emit(Event::Result(fill(project, content, &mut Random::new())));
     emit(Event::Result(fill_places(project, places)));
     let [first, ..] = places;
@@ -188,11 +179,8 @@ fn fill_places(project: &Project, places: &mut [Place; PLACES]) -> u32 {
 /// Runs the paths of the store that a working flash with sound copies never takes, and
 /// emits how each function ends.
 pub(crate) fn run_faults(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
-    let State {
-        project,
-        scratch,
-        places,
-    } = memory.start().state;
+    let Lent { state, places, .. } = memory.start::<State>();
+    let State { project, scratch } = state;
     emit(Event::Result(fill(project, &USUAL, &mut Random::new())));
     for (fault, is_blank) in [
         (Fault::Erase, true),
