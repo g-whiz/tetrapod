@@ -426,6 +426,55 @@ impl TrackModulation {
         own().unwrap_or_else(|| self.track_value(parameter))
     }
 
+    /// Returns the entry of a list that a parameter selects after the next
+    /// [`tick`](Self::tick), or `None` if the parameter selects none.
+    ///
+    /// A new segment or base value already counts, so a caller can decide what a note
+    /// needs before the tick in which the note starts. The function is meant for
+    /// parameters that no connection moves, because it leaves connections out.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_mod::{
+    ///     Access, Curve, Descriptor, ModuleDescriptor, ModuleKind, Norm, PatchChange, Place,
+    ///     TrackModulation, Unit,
+    /// };
+    ///
+    /// static MODULE: ModuleDescriptor = ModuleDescriptor::declare(ModuleKind::new(1), &[
+    ///     Descriptor::new(0, "Slices", Unit::None, Curve::Choices(&["8", "16"]), Norm::ZERO)
+    ///         .with_access(Access::AutomatedOnly),
+    /// ]);
+    /// let mut track = TrackModulation::new();
+    /// track.apply(&PatchChange::Module(Place::Instrument, Some(&MODULE)))?;
+    /// let slices = track.patch().parameter(Place::Instrument, 0).ok_or("no parameter")?;
+    /// assert_eq!(track.next_choice(slices), Some(0));
+    /// track.apply(&PatchChange::Base(slices, Norm::ONE))?;
+    /// assert_eq!(track.next_choice(slices), Some(1));
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a list has at most 128 names"
+    )]
+    #[must_use]
+    pub fn next_choice(&self, parameter: ParameterIndex) -> Option<u8> {
+        let curve = self.patch.descriptor(parameter)?.curve();
+        if !matches!(curve, Curve::Choices(_)) {
+            return None;
+        }
+        let mut lanes = self.patch.lanes().iter().zip(&self.segments);
+        let segment = lanes
+            .find(|(lane, _)| lane.is_some_and(|lane| lane.parameter() == parameter))
+            .and_then(|(_, segment)| segment.as_ref());
+        let sum = segment.map_or_else(
+            || Sum::from(self.patch.base(parameter)),
+            |segment| Sum::new(segment.value()),
+        );
+        Some(curve.apply(sum) as u8)
+    }
+
     fn rest(&mut self, parameter: ParameterIndex) {
         if let Some(value) = self.values.get_mut(parameter.position()) {
             *value = self.patch.resting_value(parameter);

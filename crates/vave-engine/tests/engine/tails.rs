@@ -30,7 +30,8 @@ fn random_blocks(blocks: usize) -> Vec<u8> {
 }
 
 fn recording(data: &[u8]) -> Recording<'_> {
-    Recording::new(data, 44_100.0, 1, 1.0).unwrap()
+    let samples = u32::try_from(data.len() / 256 * 505).unwrap();
+    Recording::new(data, 44_100.0, samples, 1.0).unwrap()
 }
 
 fn decoder() -> Decoder {
@@ -119,4 +120,15 @@ fn a_tail_without_its_recording_falls_silent() {
     tail.add(&[], &mut left, &mut right);
     assert!(!tail.is_sounding());
     assert_eq!((left, right), (SILENCE, SILENCE));
+}
+
+#[test]
+fn a_tail_stops_at_the_end_of_its_recording() {
+    let data = constant(16_384, 1);
+    let recordings = [Recording::new(&data, 44_100.0, 40, 1.0).unwrap()];
+    let mut tail = Tail::new();
+    tail.start(0, decoder(), 1.0, &StereoGain::new(1.0, 1.0));
+    let [left, _] = play(&mut tail, &recordings);
+    assert!(left[..40].iter().all(|sample| *sample > 0.4));
+    assert!(left[40..].iter().all(|sample| *sample == 0.0));
 }

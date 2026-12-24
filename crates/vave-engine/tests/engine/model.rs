@@ -30,6 +30,21 @@ impl Rule {
     }
 }
 
+/// Calls the function for surplus voices of a rule, which slices do not have.
+pub(crate) fn surplus(
+    rule: Rule,
+    voices: &mut Voices,
+    limit: u8,
+    loudness: [f32; VOICES],
+) -> Option<VoiceIndex> {
+    let loudness = |voice: VoiceIndex| loudness[usize::from(voice.number())];
+    match rule {
+        Rule::Slices => None,
+        Rule::Hits => voices.surplus_hit(limit, loudness),
+        Rule::Notes => voices.surplus_note(limit, loudness),
+    }
+}
+
 pub(crate) fn note(frame: u8, id: u16, number: u8) -> NoteStart {
     let number = NoteNumber::new(number).unwrap();
     let pitch = Tuning::EQUAL.pitch(number, FineOffset::ZERO, Key::C);
@@ -70,6 +85,7 @@ struct Entry {
     start: u32,
     end: Option<u32>,
     previous_end: Option<u32>,
+    is_leaving: bool,
 }
 
 /// The rules in their plainest form: a list of the sounding notes in the order in which
@@ -116,7 +132,12 @@ impl Model {
             }
             found
         };
-        let is_full = self.entries.len() >= limit;
+        let is_staying = |entry: &Entry| !entry.is_leaving;
+        let staying = self.staying();
+        let vacant = (staying < limit && self.entries.len() >= limit.min(VOICES))
+            .then(|| quietest(&self.entries, &|entry| entry.is_leaving))
+            .flatten();
+        let is_full = staying >= limit.min(VOICES);
         let given_way = match rule {
             Rule::Slices => match self.entries.first() {
                 Some(slice) if start - slice.start < u32::try_from(FadeOut::FRAMES).unwrap() => {
@@ -126,18 +147,24 @@ impl Model {
                 slice => slice.map(|_| 0),
             },
             Rule::Hits => {
-                let same = self.entries.iter().position(|entry| entry.number == number);
-                same.or_else(|| is_full.then(|| quietest(&self.entries, &|_| true))?)
-            }
-            Rule::Notes if is_full => {
-                let released = |entry: &Entry| entry.end.is_some() && entry.start < tick_start;
-                quietest(&self.entries, &released).or_else(|| {
-                    self.entries
-                        .iter()
-                        .position(|entry| entry.start < tick_start)
+                let mut entries = self.entries.iter();
+                let same = entries.position(|entry| is_staying(entry) && entry.number == number);
+                same.or(vacant).or_else(|| {
+                    let may_give_way =
+                        |entry: &Entry| is_staying(entry) && entry.start < tick_start;
+                    let started = || quietest(&self.entries, &may_give_way);
+                    let oldest = || self.entries.iter().position(is_staying);
+                    is_full.then(|| started().or_else(oldest))?
                 })
             }
-            Rule::Notes => None,
+            Rule::Notes if is_full => {
+                let may_give_way = |entry: &Entry| is_staying(entry) && entry.start < tick_start;
+                quietest(&self.entries, &|entry| {
+                    may_give_way(entry) && entry.end.is_some()
+                })
+                .or_else(|| self.entries.iter().position(may_give_way))
+            }
+            Rule::Notes => vacant,
         };
         let given_way = given_way.map(|place| self.entries.remove(place));
         let voice = given_way.map(|entry| entry.voice).or_else(|| {
@@ -174,8 +201,42 @@ impl Model {
                 .filter(|_| matches!(rule, Rule::Notes))
                 .and_then(|entry| entry.end)
                 .filter(|end| *end >= tick_start),
+            is_leaving: false,
         });
         started(u8::try_from(voice).unwrap(), previous)
+    }
+
+    pub(crate) fn staying(&self) -> usize {
+        let staying = self.entries.iter().filter(|entry| !entry.is_leaving);
+        staying.count()
+    }
+
+    /// Lets the voice leave that the rule names, if more than `limit` stay.
+    pub(crate) fn surplus(
+        &mut self,
+        rule: Rule,
+        limit: usize,
+        loudness: [f32; VOICES],
+    ) -> Option<VoiceIndex> {
+        if self.staying() <= limit {
+            return None;
+        }
+        let tick_start = self.tick_start;
+        let mut candidates: Vec<&mut Entry> = self
+            .entries
+            .iter_mut()
+            .filter(|entry| !entry.is_leaving && entry.start < tick_start)
+            .collect();
+        candidates.sort_by(|a, b| {
+            let loudness = |entry: &Entry| match rule {
+                Rule::Notes if entry.end.is_none() => f32::MAX,
+                Rule::Slices | Rule::Hits | Rule::Notes => loudness[entry.voice],
+            };
+            loudness(a).total_cmp(&loudness(b))
+        });
+        let entry = candidates.into_iter().next()?;
+        entry.is_leaving = true;
+        Some(voice(u8::try_from(entry.voice).unwrap()))
     }
 
     pub(crate) fn note_off(&mut self, end: NoteEnd) -> Option<VoiceIndex> {
@@ -204,6 +265,12 @@ impl Model {
 
     /// Checks everything that the voices tell about themselves.
     pub(crate) fn assert_matches(&self, voices: &Voices) {
+        let order: Vec<usize> = voices
+            .oldest_first()
+            .map(|voice| voice.number().into())
+            .collect();
+        let entries = self.entries.iter();
+        assert_eq!(order, entries.map(|entry| entry.voice).collect::<Vec<_>>());
         for index in VoiceIndex::all() {
             let entry = self
                 .entries
@@ -211,6 +278,8 @@ impl Model {
                 .find(|entry| entry.voice == usize::from(index.number()));
             let number = voices.number(index).map(NoteNumber::number);
             assert_eq!(number, entry.map(|entry| entry.number), "{index:?}");
+            let is_leaving = entry.is_some_and(|entry| entry.is_leaving);
+            assert_eq!(voices.is_leaving(index), is_leaving, "{index:?}");
             let in_tick = |frame: Option<u32>| {
                 let frame = frame.and_then(|frame| frame.checked_sub(self.tick_start));
                 frame.map(|frame| u16::try_from(frame).unwrap())

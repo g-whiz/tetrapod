@@ -28,6 +28,8 @@ pub enum DecodeError {
     /// The header of a block holds an index above 88, for which there is no step
     /// size.
     StepIndex,
+    /// The data does not end with the block that holds the last sample.
+    Count,
 }
 
 impl core::fmt::Display for DecodeError {
@@ -35,6 +37,7 @@ impl core::fmt::Display for DecodeError {
         formatter.write_str(match self {
             Self::Truncated => "data ends inside a block",
             Self::StepIndex => "step index above 88",
+            Self::Count => "wrong number of samples",
         })
     }
 }
@@ -60,6 +63,10 @@ pub(crate) const PART_END: u32 = 2 * ONE;
 
 /// The largest position that a speed leads to, in whole samples.
 pub(crate) const LARGEST_AHEAD: u32 = 5;
+
+/// The number of frames that are silenced at once. At the highest speed, they cover 128
+/// samples, and a `u32` holds a distance of up to 255.
+const SURPLUS_FRAMES: u32 = 32;
 
 /// The distances between decoded samples, by step index. An encoder needs them.
 pub const STEP_SIZES: [u16; 89] = [
@@ -236,6 +243,33 @@ impl Decoder {
         }
     }
 
+    /// Replaces `output` like [`render`](Self::render), up to the last of `samples`.
+    ///
+    /// Every frame after the last sample is silent. The function is safe to call in the
+    /// audio path.
+    ///
+    /// # Errors
+    ///
+    /// The errors are those of [`render`](Self::render). [`Samples::new`] has checked the
+    /// data, so none occurs.
+    pub fn render_samples(
+        &mut self,
+        samples: &Samples<'_>,
+        output: &mut [f32],
+    ) -> Result<(), DecodeError> {
+        let end = End {
+            block: samples.data.len() / BLOCK_BYTES,
+            sample: samples.last,
+        };
+        let first_block = self.part.next_block;
+        let result = self.render(samples.data, output);
+        if let Some(blocks) = end.blocks_before(first_block, self.part.next_block) {
+            let samples = blocks * BLOCK_SAMPLES + 2 * u32::from(self.part.bytes) + self.ahead;
+            end.silence_surplus(samples, self.fraction, self.step, output);
+        }
+        result
+    }
+
     /// Plays until all `frames` are written, or until the next one needs the header
     /// of the next block.
     fn play(&mut self, reader: &mut Reader<'_>, frames: &mut slice::IterMut<'_, f32>) {
@@ -371,29 +405,116 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Checks compressed samples and returns their number.
-///
-/// Samples that pass never make [`Decoder::render`] return an error. The function reads
-/// every block, so its time grows with the length of `data`, and it is not for the audio
-/// path.
-///
-/// # Errors
-///
-/// - [`DecodeError::Truncated`] when the length of `data` is not a multiple of 256.
-/// - [`DecodeError::StepIndex`] when the header of a block holds an index above 88.
-pub fn check(data: &[u8]) -> Result<u32, DecodeError> {
-    let (blocks, rest) = data.as_chunks::<BLOCK_BYTES>();
+/// The end of a recording, for the decoders of both formats.
+pub(crate) struct End {
+    /// The number of blocks of the data.
+    pub(crate) block: usize,
+    /// The place of the last sample in the last block.
+    pub(crate) sample: u16,
+}
+
+impl End {
+    /// Returns how many blocks after the last one a decoder stands that has moved from the
+    /// block before `first` to that before `next`. Returns nothing if it has written only
+    /// frames that need no change.
+    ///
+    /// What follows the data is silent anyway, so a place far behind it needs no precision.
+    #[inline]
+    pub(crate) fn blocks_before(&self, first: u32, next: u32) -> Option<u32> {
+        const FAR: u32 = 1 << 20;
+        let blocks = (next as usize).checked_sub(self.block)?;
+        (first as usize <= self.block + 1)
+            .then(|| u32::try_from(blocks).map_or(FAR, |blocks| blocks.min(FAR)))
+    }
+
+    /// Silences the frames of `output` after the last sample.
+    ///
+    /// The decoder has written `output`, and its next frame lies `samples` samples and
+    /// `fraction` after the place 2 samples before the first one of the last block.
+    #[inline(never)]
+    pub(crate) fn silence_surplus(
+        &self,
+        samples: u32,
+        fraction: u32,
+        step: u32,
+        output: &mut [f32],
+    ) {
+        let whole = i64::from(samples) - 2 - i64::from(self.sample);
+        let mut distance = (whole << FRACTION_BITS) + i64::from(fraction);
+        for frames in output.rchunks_mut(SURPLUS_FRAMES as usize) {
+            if distance <= 0 {
+                return;
+            }
+            let surplus = u32::try_from(distance - 1)
+                .ok()
+                .and_then(|distance| distance.checked_div(step))
+                .map_or(frames.len(), |surplus| surplus as usize);
+            let kept = frames.len().saturating_sub(surplus);
+            if let Some(surplus) = frames.get_mut(kept..) {
+                surplus.fill(0.0);
+            }
+            distance -= i64::from(step * SURPLUS_FRAMES);
+        }
+    }
+}
+
+/// Checks `count` samples in blocks of `BYTES` bytes, in either format, and returns the
+/// place of the last one in the last block.
+pub(crate) fn check<const BYTES: usize>(data: &[u8], count: u32) -> Result<u16, DecodeError> {
+    let (blocks, rest) = data.as_chunks::<BYTES>();
     if !rest.is_empty() {
         return Err(DecodeError::Truncated);
     }
-    if blocks
-        .iter()
-        .any(|[_, _, step_index, ..]| u32::from(*step_index) > LAST_STEP_INDEX)
-    {
+    let mut step_indices = blocks.iter().filter_map(|block| block.get(2));
+    if step_indices.any(|index| u32::from(*index) > LAST_STEP_INDEX) {
         return Err(DecodeError::StepIndex);
     }
-    let blocks = u32::try_from(blocks.len()).unwrap_or(u32::MAX);
-    Ok(blocks.saturating_mul(BLOCK_SAMPLES))
+    if u32::try_from(blocks.len()) != Ok(count.div_ceil(BLOCK_SAMPLES)) {
+        return Err(DecodeError::Count);
+    }
+    Ok((count.saturating_sub(1) % BLOCK_SAMPLES) as u16)
+}
+
+/// Checked samples of a recording, which can end anywhere in their last block.
+///
+/// # Examples
+///
+/// ```
+/// use vave_dsp::decoder::{Decoder, Samples, Speed};
+///
+/// let mut data = [0; 256];
+/// data[..2].copy_from_slice(&8192_i16.to_le_bytes());
+/// let samples = Samples::new(&data, 2)?;
+///
+/// let mut output = [1.0; 4];
+/// Decoder::new(Speed::new(1.0)?).render_samples(&samples, &mut output)?;
+/// assert_eq!(output, [0.25, 0.25, 0.0, 0.0]);
+/// # Ok::<(), Box<dyn core::error::Error>>(())
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct Samples<'a> {
+    data: &'a [u8],
+    /// The place of the last sample in the last block.
+    last: u16,
+}
+
+impl<'a> Samples<'a> {
+    /// Checks `data`, which holds `count` samples in whole blocks.
+    ///
+    /// The last block can hold more samples, which are not played. The function reads
+    /// every block, so its time grows with the length of `data`, and it is not for the
+    /// audio path.
+    ///
+    /// # Errors
+    ///
+    /// - [`DecodeError::Truncated`] when the length of `data` is not a multiple of 256.
+    /// - [`DecodeError::StepIndex`] when the header of a block holds an index above 88.
+    /// - [`DecodeError::Count`] when the last of `count` samples does not lie in the last
+    ///   block. No data holds no samples.
+    pub fn new(data: &'a [u8], count: u32) -> Result<Self, DecodeError> {
+        let last = check::<BLOCK_BYTES>(data, count)?;
+        Ok(Self { data, last })
+    }
 }
 
 /// The first sample of a block, the place in [`MOVES`] for the code after it, and

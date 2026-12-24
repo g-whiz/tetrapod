@@ -4,10 +4,12 @@
 //! [`KIT`], and [`SYNTHESIZER`] describe the parameters of the instruments, [`FILTER`]
 //! and [`DISTORTION`] those of the insert effects, and [`CHANNEL`] and [`MIXER`] those of
 //! the mixer. [`voices`] finds a voice for each note and lets a replaced slice of a break
-//! fade out. A [`Recording`] is a checked sample of a break or a drum. A [`TrackReport`]
+//! fade out. [`note`] holds the values and the pan of a note, and [`context`] what an
+//! instrument reads in a tick. A [`Recording`] is a checked sample of a break or a drum. A [`TrackReport`]
 //! counts what went wrong in the audio path, which returns no errors.
 //!
-//! The crate computes no sound of its own yet, apart from the end of a slice.
+//! The crate computes no sound of its own yet, apart from the end of a slice. The modules
+//! [`breaks`], [`kit`], and [`synthesizer`] are places for the instruments and are empty.
 //!
 //! The crate is portable. It builds on `vave-dsp`, `vave-mod`, and `vave-seq`, uses only
 //! `core`, allocates nothing, and holds no unsafe code. It is meant for the firmware.
@@ -19,9 +21,14 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod breaks;
+pub mod context;
 mod counts;
+pub mod kit;
+pub mod note;
 mod recording;
 mod report;
+pub mod synthesizer;
 mod tables;
 pub mod voices;
 

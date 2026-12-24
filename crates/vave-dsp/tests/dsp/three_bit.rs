@@ -1,7 +1,7 @@
 use audio_codec_algorithms::decode_adpcm_ima_ms;
 use vave_dsp::{
     decoder::{DecodeError, Speed},
-    three_bit::{Decoder, check},
+    three_bit::{Decoder, Samples},
 };
 
 use crate::support::{
@@ -163,7 +163,6 @@ fn a_split_changes_nothing() {
 fn truncated_data_is_refused() {
     let data = random_blocks(2);
     for length in (1..384).filter(|length| length % 192 != 0) {
-        assert_eq!(check(&data[..length]), Err(DecodeError::Truncated));
         let mut output = [9.0; 128];
         let result = decoder(1.0).render(&data[..length], &mut output);
         assert_eq!(result, Err(DecodeError::Truncated), "{length} bytes");
@@ -177,7 +176,6 @@ fn a_step_index_above_88_is_refused_when_playback_reaches_it() {
     let expected = reference(&data);
     for index in 89..=u8::MAX {
         data[194] = index;
-        assert_eq!(check(&data), Err(DecodeError::StepIndex), "index {index}");
         let mut decoder = decoder(1.0);
         let mut output = [9.0; 600];
         let result = decoder.render(&data, &mut output);
@@ -192,12 +190,6 @@ fn a_step_index_above_88_is_refused_when_playback_reaches_it() {
         decoder.start_at(1010);
         assert_eq!(render(&mut decoder, &data, 505), expected[1010..]);
     }
-}
-
-#[test]
-fn a_check_counts_the_samples() {
-    assert_eq!(check(&[]), Ok(0));
-    assert_eq!(check(&random_blocks(89)), Ok(89 * 505));
 }
 
 #[test]
@@ -221,7 +213,8 @@ fn checked_data_always_gives_a_sound_within_full_scale() {
         let mut output = [9.0; 128];
         let result = voice.render(&data, &mut output);
         assert!(output.iter().all(|sample| (-1.0..=1.0).contains(sample)));
-        assert!(result.is_ok() || check(&data).is_err());
+        let count = u32::try_from(data.len() / 192 * 505).unwrap();
+        assert!(result.is_ok() || Samples::new(&data, count).is_err());
         if result.is_ok() {
             sounds += 1;
         } else {
@@ -242,4 +235,114 @@ fn a_long_run_with_jumping_speeds_stays_finite() {
         decoder.set(Speed::new(random.between(0.015_625, 4.0)).unwrap());
         decoder.render(&data, left).unwrap();
     });
+}
+
+#[test]
+fn samples_end_anywhere_in_their_last_block() {
+    let data = random_blocks(3);
+    for (blocks, allowed) in [(1, 1..=505), (2, 506..=1010), (3, 1011..=1515)] {
+        for count in 0..=1516 {
+            let result = Samples::new(&data[..192 * blocks], count);
+            let expected = (!allowed.contains(&count)).then_some(DecodeError::Count);
+            assert_eq!(result.err(), expected, "{count} in {blocks} blocks");
+        }
+    }
+    assert!(Samples::new(&[], 0).is_ok());
+    assert_eq!(Samples::new(&[], 1).err(), Some(DecodeError::Count));
+}
+
+#[test]
+fn samples_have_none_of_the_faults_that_stop_a_decoder() {
+    let data = random_blocks(89);
+    for length in [1, 191, 193, data.len() - 1] {
+        let error = Samples::new(&data[..length], 505).err();
+        assert_eq!(error, Some(DecodeError::Truncated));
+    }
+    for block in [0, 44, 88] {
+        for index in [89, 255] {
+            let mut damaged = data.clone();
+            damaged[192 * block + 2] = index;
+            let error = Samples::new(&damaged, 89 * 505).err();
+            assert_eq!(error, Some(DecodeError::StepIndex));
+        }
+    }
+}
+
+/// Returns the first `count` samples of `data`, which can hold further blocks.
+fn first_samples(data: &[u8], count: u32) -> Samples<'_> {
+    let blocks = usize::try_from(count.div_ceil(505)).unwrap();
+    Samples::new(&data[..192 * blocks], count).unwrap()
+}
+
+#[test]
+fn the_last_sample_is_followed_by_silence_wherever_it_is() {
+    let data = random_blocks(3);
+    let samples = reference(&data);
+    for kept in 0..=samples.len() {
+        let mut expected = samples[..kept].to_vec();
+        expected.resize(samples.len() + 600, 0.0);
+        let recording = first_samples(&data, u32::try_from(kept).unwrap());
+        for frames in [1, 7, 128, expected.len()] {
+            let mut voice = decoder(1.0);
+            let start = kept.saturating_sub(300);
+            voice.start_at(u32::try_from(start).unwrap());
+            for expected in expected[start..].chunks(frames) {
+                let mut output = vec![9.0; expected.len()];
+                voice.render_samples(&recording, &mut output).unwrap();
+                assert_eq!(output, expected, "{frames} frames up to {kept}");
+            }
+        }
+    }
+}
+
+#[test]
+fn every_speed_reaches_the_same_last_sample() {
+    let data = random_blocks(3);
+    let samples = reference(&data);
+    for count in [1_u16, 2, 300, 301, 505, 506, 507, 1010, 1400] {
+        let last = f32::from(count - 1);
+        let recording = first_samples(&data, count.into());
+        for speed in [0.015_625_f32, 0.25, 0.75, 1.5, 4.0] {
+            let mut voice = decoder(speed);
+            let mut place = 0.0_f32;
+            while place < 1900.0 {
+                let mut output = [9.0; 5];
+                voice.render_samples(&recording, &mut output).unwrap();
+                for sample in output {
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "the place is below 2,000"
+                    )]
+                    let whole = place as usize;
+                    let expected = if place > last {
+                        0.0
+                    } else {
+                        let next = samples.get(whole + 1).copied().unwrap_or_default();
+                        samples[whole] + (next - samples[whole]) * place.fract()
+                    };
+                    assert!((sample - expected).abs() < 1e-6, "{count} at {place}");
+                    place += speed;
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_start_after_the_last_sample_gives_silence() {
+    let data = random_blocks(4);
+    let mut voice = decoder(1.0);
+    for count in [0, 1, 2, 300, 301, 505, 506, 507] {
+        let recording = first_samples(&data, count);
+        for start in (count..2020).chain([u32::MAX]) {
+            voice.start_at(start);
+            voice.render_samples(&recording, &mut []).unwrap();
+            for _ in 0..3 {
+                let mut output = [9.0; 7];
+                voice.render_samples(&recording, &mut output).unwrap();
+                assert_eq!(output, [0.0; 7], "from {start} after {count}");
+            }
+        }
+    }
 }

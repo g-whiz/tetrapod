@@ -13,8 +13,8 @@
 use core::slice;
 
 use crate::decoder::{
-    BLOCK_SAMPLES, CODE_SIZES, DecodeError, FRACTION_BITS, LARGEST_AHEAD, LAST_STEP_INDEX, ONE,
-    ONE_AS_F32, PART_END, Speed, follow,
+    BLOCK_SAMPLES, CODE_SIZES, DecodeError, End, FRACTION_BITS, LARGEST_AHEAD, LAST_STEP_INDEX,
+    ONE, ONE_AS_F32, PART_END, Speed, check, follow,
 };
 
 const BLOCK_BYTES: usize = 192;
@@ -151,6 +151,33 @@ impl Decoder {
         }
     }
 
+    /// Replaces `output` like [`render`](Self::render), up to the last of `samples`.
+    ///
+    /// Every frame after the last sample is silent. The function is safe to call in the
+    /// audio path.
+    ///
+    /// # Errors
+    ///
+    /// The errors are those of [`render`](Self::render). [`Samples::new`] has checked the
+    /// data, so none occurs.
+    pub fn render_samples(
+        &mut self,
+        samples: &Samples<'_>,
+        output: &mut [f32],
+    ) -> Result<(), DecodeError> {
+        let end = End {
+            block: samples.data.len() / BLOCK_BYTES,
+            sample: samples.last,
+        };
+        let first_block = self.part.next_block;
+        let result = self.render(samples.data, output);
+        if let Some(blocks) = end.blocks_before(first_block, self.part.next_block) {
+            let samples = blocks * BLOCK_SAMPLES + self.part.decoded() + self.ahead;
+            end.silence_surplus(samples, self.fraction, self.step, output);
+        }
+        result
+    }
+
     /// Plays until all `frames` are written, or until the next one needs the header of
     /// the next block.
     fn play(&mut self, reader: &mut Reader<'_>, frames: &mut slice::IterMut<'_, f32>) {
@@ -181,29 +208,51 @@ impl Decoder {
     }
 }
 
-/// Checks 3-bit samples and returns their number.
+/// Checked samples of a recording, which can end anywhere in their last block.
 ///
-/// Samples that pass never make [`Decoder::render`] return an error. The function reads
-/// every block, so its time grows with the length of `data`, and it is not for the audio
-/// path.
+/// The type works like the [4-bit one](crate::decoder::Samples).
 ///
-/// # Errors
+/// # Examples
 ///
-/// - [`DecodeError::Truncated`] when the length of `data` is not a multiple of 192.
-/// - [`DecodeError::StepIndex`] when the header of a block holds an index above 88.
-pub fn check(data: &[u8]) -> Result<u32, DecodeError> {
-    let (blocks, rest) = data.as_chunks::<BLOCK_BYTES>();
-    if !rest.is_empty() {
-        return Err(DecodeError::Truncated);
+/// ```
+/// use vave_dsp::{
+///     decoder::Speed,
+///     three_bit::{Decoder, Samples},
+/// };
+///
+/// let mut data = [0; 192];
+/// data[..2].copy_from_slice(&8192_i16.to_le_bytes());
+/// let samples = Samples::new(&data, 2)?;
+///
+/// let mut output = [1.0; 4];
+/// Decoder::new(Speed::new(1.0)?).render_samples(&samples, &mut output)?;
+/// assert_eq!(output, [0.25, 0.25, 0.0, 0.0]);
+/// # Ok::<(), Box<dyn core::error::Error>>(())
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct Samples<'a> {
+    data: &'a [u8],
+    /// The place of the last sample in the last block.
+    last: u16,
+}
+
+impl<'a> Samples<'a> {
+    /// Checks `data`, which holds `count` samples in whole blocks.
+    ///
+    /// The last block can hold more samples, which are not played. The function reads
+    /// every block, so its time grows with the length of `data`, and it is not for the
+    /// audio path.
+    ///
+    /// # Errors
+    ///
+    /// - [`DecodeError::Truncated`] when the length of `data` is not a multiple of 192.
+    /// - [`DecodeError::StepIndex`] when the header of a block holds an index above 88.
+    /// - [`DecodeError::Count`] when the last of `count` samples does not lie in the last
+    ///   block. No data holds no samples.
+    pub fn new(data: &'a [u8], count: u32) -> Result<Self, DecodeError> {
+        let last = check::<BLOCK_BYTES>(data, count)?;
+        Ok(Self { data, last })
     }
-    if blocks
-        .iter()
-        .any(|[_, _, step_index, ..]| u32::from(*step_index) > LAST_STEP_INDEX)
-    {
-        return Err(DecodeError::StepIndex);
-    }
-    let blocks = u32::try_from(blocks.len()).unwrap_or(u32::MAX);
-    Ok(blocks.saturating_mul(BLOCK_SAMPLES))
 }
 
 /// Three samples in a row, of which the last two belong to two codes in a row. The part
@@ -235,6 +284,11 @@ impl Part {
             next_block: block,
             bytes: CODE_BYTES,
         }
+    }
+
+    /// Returns the number of codes of the block up to the end of the part.
+    const fn decoded(&self) -> u32 {
+        self.bytes as u32 / 3 * 8 - self.codes.ilog2() / 3
     }
 }
 
