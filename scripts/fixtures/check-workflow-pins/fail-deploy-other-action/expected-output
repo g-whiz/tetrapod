@@ -1,3 +1,3 @@
-.github/workflows/pages.yml:11: a step of the job that deploys uses something other than actions/deploy-pages
-.github/workflows/pages.yml:13: a step of the job that deploys uses something other than actions/deploy-pages
+.github/workflows/pages.yml:12: a step of the job that deploys uses something other than actions/deploy-pages
 .github/workflows/pages.yml:14: a step of the job that deploys uses something other than actions/deploy-pages
+.github/workflows/pages.yml:15: a step of the job that deploys uses something other than actions/deploy-pages

@@ -110,7 +110,7 @@ The emulator was the first plan for this page. It can start the plain image with
 
 ### 5.3. Publishing
 
-The workflow `.github/workflows/pages.yml` publishes the page on GitHub Pages, where everyone can see it. It starts only by hand and only on `main`. Its first job builds the page with `just interface-page-publishable` and uploads the files. Its second job may publish, so it checks out nothing and runs no code of the repository. `just check-workflow-pins` accepts the permissions `pages: write` and `id-token: write` in this job and nowhere else. In return, it requires that the workflow starts only by hand, and that every step of this job uses `actions/deploy-pages`.
+The workflow `.github/workflows/pages.yml` publishes the page on GitHub Pages, where everyone can see it. It starts only by hand and only on `main`. Its first job builds the page with `just interface-page-publishable` and uploads the files. Its second job may publish, so it checks out nothing and runs no code of the repository. `just check-workflow-pins` accepts the permissions `pages: write` and `id-token: write` in this job and nowhere else. In return, it requires that the workflow starts only by hand, that this job names the environment `github-pages`, and that every step of it uses `actions/deploy-pages`.
 
 The repository on GitHub needs these two settings, which only a person with access to its settings changes:
 

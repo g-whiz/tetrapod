@@ -9,6 +9,7 @@ permissions:
 
 jobs:
   deploy:
+    environment: github-pages
     runs-on: ubuntu-latest
     steps:
       - name: Publish
