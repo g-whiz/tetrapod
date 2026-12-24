@@ -65,6 +65,24 @@ const PER_FRAME: f32 = 1.0 / SAMPLE_RATE;
 /// The factor that turns a random word into a number from -1 to 1.
 const WORD: f32 = 1.0 / 2_147_483_648.0;
 
+/// The settings that have changed since the last segment and need a slow conversion, with one
+/// bit for each.
+#[derive(Clone, Copy, Debug)]
+struct Changes(u8);
+
+impl Changes {
+    const NONE: Self = Self(0);
+
+    /// Returns `bits` if `has_changed` is true, and nothing otherwise.
+    fn of(bits: u8, has_changed: bool) -> u8 {
+        if has_changed { bits } else { 0 }
+    }
+
+    const fn contains(self, bits: u8) -> bool {
+        self.0 & bits != 0
+    }
+}
+
 /// Counts the frames of the present segment.
 #[derive(Clone, Copy, Debug)]
 struct Segment {

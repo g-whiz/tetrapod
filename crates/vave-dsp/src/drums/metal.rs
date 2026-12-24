@@ -4,10 +4,10 @@
 //! [`Loops`] holds their sum in advance, [`Oscillators`] plays it once for a whole kit,
 //! and each [`Metal`] is one hit that shapes it.
 
-use core::f32::consts::FRAC_2_PI;
+use core::{f32::consts::FRAC_2_PI, mem};
 
 use super::{
-    Amount, Fall, FallTime, Line, Segment, Shift, cut_off, ratio, segment_factor, shifted,
+    Amount, Changes, Fall, FallTime, Line, Segment, Shift, cut_off, ratio, segment_factor, shifted,
 };
 use crate::{
     filter::{Filter, Output, Resonance},
@@ -192,12 +192,11 @@ impl Oscillators {
 /// Returns the samples from `place` to the end of a loop. At the end, `place` goes back to
 /// the start.
 fn rest_of_loop<'a>(samples: &'a [i16], place: &mut usize) -> &'a [i16] {
-    match samples.get(*place..) {
-        Some(rest @ [_, ..]) => rest,
-        _ => {
-            *place = 0;
-            samples
-        }
+    if let Some(rest @ [_, ..]) = samples.get(*place..) {
+        rest
+    } else {
+        *place = 0;
+        samples
     }
 }
 
@@ -268,6 +267,11 @@ pub struct Settings {
     /// differences of the oscillators.
     pub bite: Amount,
 }
+
+const DECAY: u8 = 1 << 0;
+const SECOND_DECAY: u8 = 1 << 1;
+const TONE: u8 = 1 << 2;
+const LOW_CUT: u8 = 1 << 3;
 
 /// What the settings leave out, because it is the same for all sounds of a circuit.
 #[derive(Clone, Copy, Debug)]
@@ -360,8 +364,7 @@ const FULL_BITE: f32 = 3.0;
 pub struct Metal {
     constants: &'static Constants,
     settings: Settings,
-    /// The settings to which the filters and the falls of the bands belong.
-    used: Settings,
+    changes: Changes,
     segment: Segment,
     bands: [Band; 2],
     bite: Line,
@@ -390,7 +393,7 @@ impl Metal {
         Self {
             constants,
             settings,
-            used: settings,
+            changes: Changes::NONE,
             segment: Segment::NEW,
             bands: [0, 1].map(|band| Band {
                 fall: Fall(1.0),
@@ -414,7 +417,12 @@ impl Metal {
     /// Changes the settings from the next segment on.
     ///
     /// The function is safe to call in the audio path.
-    pub const fn set(&mut self, settings: Settings) {
+    pub fn set(&mut self, settings: Settings) {
+        let old = &self.settings;
+        self.changes.0 |= Changes::of(DECAY, settings.decay != old.decay)
+            | Changes::of(SECOND_DECAY, settings.second_decay != old.second_decay)
+            | Changes::of(TONE, settings.tone != old.tone)
+            | Changes::of(LOW_CUT, settings.low_cut != old.low_cut);
         self.settings = settings;
     }
 
@@ -461,19 +469,25 @@ impl Metal {
         })
     }
 
-    /// Moves the filters and the falls to the settings, and computes only what differs.
+    /// Moves the filters and the falls to the settings, and computes only what has changed.
     ///
     /// A band without a level does not exist, so its filter and its fall stay as they are.
     fn follow_settings(&mut self) {
-        let (new, old, constants) = (&self.settings, &self.used, self.constants);
-        let decays = [(new.decay, old.decay), (new.second_decay, old.second_decay)];
-        let tone = (new.tone != old.tone).then(|| ratio(new.tone.semitones()));
-        for (number, (band, (new, old))) in self.bands.iter_mut().zip(decays).enumerate() {
+        let changes = mem::replace(&mut self.changes, Changes::NONE);
+        let (settings, constants) = (&self.settings, self.constants);
+        let decays = [
+            (DECAY, settings.decay),
+            (SECOND_DECAY, settings.second_decay),
+        ];
+        let tone = changes
+            .contains(TONE)
+            .then(|| ratio(settings.tone.semitones()));
+        for (number, (band, (change, decay))) in self.bands.iter_mut().zip(decays).enumerate() {
             if constants.levels[number] == 0.0 {
                 continue;
             }
-            if new != old {
-                band.factor = segment_factor(new.seconds());
+            if changes.contains(change) {
+                band.factor = segment_factor(decay.seconds());
             }
             if let Some(ratio) = tone {
                 band.filter.set(
@@ -483,14 +497,13 @@ impl Metal {
                 );
             }
         }
-        if new.low_cut != old.low_cut {
+        if changes.contains(LOW_CUT) {
             self.high_pass.set(
                 Output::High,
-                shifted(constants.low_cut, ratio(new.low_cut.semitones())),
+                shifted(constants.low_cut, ratio(settings.low_cut.semitones())),
                 resonance(FLAT),
             );
         }
-        self.used = self.settings;
     }
 
     fn start_segment(&mut self) {
@@ -498,13 +511,9 @@ impl Metal {
         let (settings, constants) = (&self.settings, self.constants);
         let levels = [settings.level, settings.second];
         for (number, (band, level)) in self.bands.iter_mut().zip(levels).enumerate() {
-            let full = constants.levels[number];
-            if full == 0.0 {
-                continue;
-            }
+            let level = constants.levels[number] * level.value();
             let fall = band.fall.advance(band.factor);
-            band.level
-                .start(full * level.value() * cut_off(fall, constants.cut));
+            band.level.start(level * cut_off(fall, constants.cut));
         }
         self.bite.start(FULL_BITE * settings.bite.value());
     }

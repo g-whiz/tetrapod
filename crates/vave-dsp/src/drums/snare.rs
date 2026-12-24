@@ -1,8 +1,10 @@
 //! Snares, the toms of the TR-909, rim shots, and claves: two sines with a noise.
 
+use core::mem;
+
 use super::{
-    Amount, Drive, END, Fall, FallTime, Line, Segment, Shift, Sweep, WORD, advanced, bend, cut_off,
-    limited_increment, ratio, segment_factor, shifted, smoothing, sweep_rise,
+    Amount, Changes, Drive, END, Fall, FallTime, Line, Segment, Shift, Sweep, WORD, advanced, bend,
+    cut_off, limited_increment, ratio, segment_factor, shifted, smoothing, sweep_rise,
 };
 use crate::{
     Frequency,
@@ -62,6 +64,12 @@ pub struct Settings {
     /// The decay of the noise.
     pub noise_decay: FallTime,
 }
+
+const SWEEP: u8 = 1 << 0;
+const SWEEP_TIME: u8 = 1 << 1;
+const DECAY: u8 = 1 << 2;
+const NOISE_DECAY: u8 = 1 << 3;
+const NOISE_TONE: u8 = 1 << 4;
 
 /// What the settings leave out, because it is the same for all sounds of a circuit.
 #[derive(Clone, Copy, Debug)]
@@ -177,19 +185,19 @@ impl Rates {
         }
     }
 
-    /// Moves from the settings `old` to `new`, and computes only what differs.
-    fn follow(&mut self, constants: &Constants, old: &Settings, new: &Settings) {
-        if new.sweep != old.sweep {
-            self.sweep = sweep_rise(new.sweep);
+    /// Moves to new settings, and computes only what has changed.
+    fn follow(&mut self, changes: Changes, constants: &Constants, settings: &Settings) {
+        if changes.contains(SWEEP) {
+            self.sweep = sweep_rise(settings.sweep);
         }
-        if new.sweep_time != old.sweep_time {
-            self.sweep_fall = segment_factor(new.sweep_time.seconds());
+        if changes.contains(SWEEP_TIME) {
+            self.sweep_fall = segment_factor(settings.sweep_time.seconds());
         }
-        if new.decay != old.decay {
-            self.falls = falls(constants, new.decay);
+        if changes.contains(DECAY) {
+            self.falls = falls(constants, settings.decay);
         }
-        if new.noise_decay != old.noise_decay {
-            self.noise_fall = segment_factor(new.noise_decay.seconds());
+        if changes.contains(NOISE_DECAY) {
+            self.noise_fall = segment_factor(settings.noise_decay.seconds());
         }
     }
 }
@@ -244,8 +252,7 @@ fn noise_smoothing(constants: &Constants, ratio: f32) -> f32 {
 pub struct Snare {
     constants: &'static Constants,
     settings: Settings,
-    /// The settings to which `rates` and the filter belong.
-    used: Settings,
+    changes: Changes,
     rates: Rates,
     segment: Segment,
     phases: [u32; 2],
@@ -276,7 +283,7 @@ impl Snare {
         Self {
             constants,
             settings,
-            used: settings,
+            changes: Changes::NONE,
             rates: Rates::new(constants, &settings),
             segment: Segment::NEW,
             phases: [0; 2],
@@ -305,7 +312,13 @@ impl Snare {
     /// Changes the settings from the next segment on.
     ///
     /// The function is safe to call in the audio path.
-    pub const fn set(&mut self, settings: Settings) {
+    pub fn set(&mut self, settings: Settings) {
+        let old = &self.settings;
+        self.changes.0 |= Changes::of(SWEEP, settings.sweep != old.sweep)
+            | Changes::of(SWEEP_TIME, settings.sweep_time != old.sweep_time)
+            | Changes::of(DECAY, settings.decay != old.decay)
+            | Changes::of(NOISE_DECAY, settings.noise_decay != old.noise_decay)
+            | Changes::of(NOISE_TONE, settings.noise_tone != old.noise_tone);
         self.settings = settings;
     }
 
@@ -353,8 +366,9 @@ impl Snare {
 
     fn start_segment(&mut self) {
         let (settings, constants, rates) = (&self.settings, self.constants, &mut self.rates);
-        rates.follow(constants, &self.used, settings);
-        if settings.noise_tone != self.used.noise_tone {
+        let changes = mem::replace(&mut self.changes, Changes::NONE);
+        rates.follow(changes, constants, settings);
+        if changes.contains(NOISE_TONE) {
             let ratio = ratio(settings.noise_tone.semitones());
             rates.smoothing[1] = noise_smoothing(constants, ratio);
             self.noise_filter.set(
@@ -363,7 +377,6 @@ impl Snare {
                 resonance(constants),
             );
         }
-        self.used = *settings;
         self.sweep *= rates.sweep_fall;
         let end = settings.frequency.hertz();
         let hertz = end + self.sweep * (end * rates.sweep);

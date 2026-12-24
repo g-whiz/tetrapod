@@ -120,10 +120,10 @@ impl FmPair {
     ) {
         let mut pair = *self;
         each(output, |output| {
-            *output = pair.advance_modulator(feedback())
+            *output = pair.advance_modulator(feedback());
         });
         each(output, |output| {
-            *output = pair.advance_carrier(*output, index())
+            *output = pair.advance_carrier(*output, index());
         });
         *self = pair;
     }

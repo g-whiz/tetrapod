@@ -1,8 +1,11 @@
 //! Bass drums, toms, and congas: a sine whose pitch falls, with a click.
 
+use core::mem;
+
 use super::{
-    Amount, Drive, END, Fall, FallTime, Hold, Line, PER_FRAME, Segment, Shift, Sweep, WORD, bend,
-    cut_off, factor, limited_increment, ratio, segment_factor, shifted, smoothing, sweep_rise,
+    Amount, Changes, Drive, END, Fall, FallTime, Hold, Line, PER_FRAME, Segment, Shift, Sweep,
+    WORD, bend, cut_off, factor, limited_increment, ratio, segment_factor, shifted, smoothing,
+    sweep_rise,
 };
 use crate::{Frequency, TICK_FRAMES, noise::Random, sine, unrolled::each};
 
@@ -49,6 +52,12 @@ pub struct Settings {
     /// The decay of the noise in the click.
     pub click_decay: FallTime,
 }
+
+const SWEEP: u8 = 1 << 0;
+const SWEEP_TIME: u8 = 1 << 1;
+const DECAY: u8 = 1 << 2;
+const CLICK_DECAY: u8 = 1 << 3;
+const CLICK_TONE: u8 = 1 << 4;
 
 /// What the settings leave out, because it is the same for all sounds of a circuit.
 #[derive(Clone, Copy, Debug)]
@@ -123,22 +132,22 @@ impl Rates {
         }
     }
 
-    /// Moves from the settings `old` to `new`, and computes only what differs.
-    fn follow(&mut self, constants: &Constants, old: &Settings, new: &Settings) {
-        if new.sweep != old.sweep {
-            self.sweep = sweep_rise(new.sweep);
+    /// Moves to new settings, and computes only what has changed.
+    fn follow(&mut self, changes: Changes, constants: &Constants, settings: &Settings) {
+        if changes.contains(SWEEP) {
+            self.sweep = sweep_rise(settings.sweep);
         }
-        if new.sweep_time != old.sweep_time {
-            self.sweeps = sweep_factors(new.sweep_time);
+        if changes.contains(SWEEP_TIME) {
+            self.sweeps = sweep_factors(settings.sweep_time);
         }
-        if new.decay != old.decay {
-            self.fall = segment_factor(new.decay.seconds());
+        if changes.contains(DECAY) {
+            self.fall = segment_factor(settings.decay.seconds());
         }
-        if new.click_decay != old.click_decay {
-            self.noise_fall = segment_factor(new.click_decay.seconds());
+        if changes.contains(CLICK_DECAY) {
+            self.noise_fall = segment_factor(settings.click_decay.seconds());
         }
-        if new.click_tone != old.click_tone {
-            self.smoothing = click_smoothing(constants, new.click_tone);
+        if changes.contains(CLICK_TONE) {
+            self.smoothing = click_smoothing(constants, settings.click_tone);
         }
     }
 }
@@ -192,8 +201,7 @@ fn click_smoothing(constants: &Constants, tone: Shift) -> [f32; 2] {
 pub struct Kick {
     constants: &'static Constants,
     settings: Settings,
-    /// The settings to which `rates` belong.
-    used: Settings,
+    changes: Changes,
     rates: Rates,
     segment: Segment,
     phase: u32,
@@ -234,7 +242,7 @@ impl Kick {
         Self {
             constants,
             settings,
-            used: settings,
+            changes: Changes::NONE,
             rates,
             segment: Segment::NEW,
             phase: constants.phase,
@@ -262,7 +270,13 @@ impl Kick {
     ///
     /// A new [`hold`](Settings::hold) has no effect on a hit that has started. The
     /// function is safe to call in the audio path.
-    pub const fn set(&mut self, settings: Settings) {
+    pub fn set(&mut self, settings: Settings) {
+        let old = &self.settings;
+        self.changes.0 |= Changes::of(SWEEP, settings.sweep != old.sweep)
+            | Changes::of(SWEEP_TIME, settings.sweep_time != old.sweep_time)
+            | Changes::of(DECAY, settings.decay != old.decay)
+            | Changes::of(CLICK_DECAY, settings.click_decay != old.click_decay)
+            | Changes::of(CLICK_TONE, settings.click_tone != old.click_tone);
         self.settings = settings;
     }
 
@@ -311,8 +325,8 @@ impl Kick {
 
     fn start_segment(&mut self) {
         let (settings, rates) = (&self.settings, &mut self.rates);
-        rates.follow(self.constants, &self.used, settings);
-        self.used = *settings;
+        let changes = mem::replace(&mut self.changes, Changes::NONE);
+        rates.follow(changes, self.constants, settings);
         self.sweeps[0] *= rates.sweeps[0];
         self.sweeps[1] *= rates.sweeps[1];
         let left = self.sweeps[0] + self.sweeps[1];

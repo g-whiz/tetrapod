@@ -1,3 +1,5 @@
+use core::mem;
+
 use vave_dsp::{
     Frequency, SAMPLE_RATE, StereoGain, TICK_FRAMES, decoder,
     decoder::Speed,
@@ -9,7 +11,9 @@ use vave_dsp::{
 };
 
 use super::settings::PartValues;
-use crate::{Recording, RecordingError, SampleFormat, context::limited, tables::kit::NOISE};
+use crate::{
+    Recording, RecordingError, SampleFormat, TickBuffer, context::limited, tables::kit::NOISE,
+};
 
 const TICK: usize = TICK_FRAMES as usize;
 
@@ -26,6 +30,8 @@ pub(super) struct Parts {
     envelopes: [Envelope; 2],
     /// The levels of both, of which the tone takes the left one.
     gains: StereoGain,
+    /// The distance of the tone from its frequency in the last tick, in semitones.
+    semitones: f32,
     /// The parameters of the last tick that had some.
     values: PartValues,
 }
@@ -90,7 +96,8 @@ impl Parts {
             Sample::Nothing
         };
         let [tone_level, sample_level] = values.levels;
-        let frequency = frequency(values, 1.0);
+        let semitones = semitones(values, 1.0);
+        let frequency = frequency(values, semitones);
         Self {
             tone: FmPair::new(frequency, values.ratio, values.index, values.feedback),
             sweep: 1.0,
@@ -98,21 +105,28 @@ impl Parts {
             sample,
             envelopes: values.decays.map(falling),
             gains: StereoGain::new(tone_level, sample_level),
+            semitones,
             values: *values,
         }
     }
 
     /// Moves to the parameters of a tick.
     pub(super) fn set(&mut self, entry: u8, values: &PartValues, recordings: &[Recording<'_>]) {
-        self.values = *values;
-        self.go_on();
-        self.sweep_rate = rate(values.sweep_time);
+        let old = mem::replace(&mut self.values, *values);
+        self.semitones = semitones(values, self.sweep);
+        self.tune();
+        if values.sweep_time != old.sweep_time {
+            self.sweep_rate = rate(values.sweep_time);
+        }
         for (envelope, seconds) in self.envelopes.iter_mut().zip(values.decays) {
             let decay = limited!(Decay, seconds, seconds);
             envelope.set(Attack::MIN, decay, Sustain::MIN, Release::MIN);
         }
         let [tone_level, sample_level] = values.levels;
         self.gains.set(tone_level, sample_level);
+        if values.sample_pitch == old.sample_pitch {
+            return;
+        }
         match &mut self.sample {
             Sample::Nothing => {}
             Sample::Noise(noise) => noise.set(brightness(values.sample_pitch)),
@@ -131,13 +145,22 @@ impl Parts {
 
     /// Moves the tone along its sweep in a tick without new parameters.
     pub(super) fn go_on(&mut self) {
+        let semitones = semitones(&self.values, self.sweep);
+        if semitones != self.semitones {
+            self.semitones = semitones;
+            self.tune();
+        }
+    }
+
+    fn tune(&mut self) {
         let values = &self.values;
-        let frequency = frequency(values, self.sweep);
+        let frequency = frequency(values, self.semitones);
         self.tone
             .set(frequency, values.ratio, values.index, values.feedback);
     }
 
-    /// Writes the next frames over `output`, which has at most those of a tick.
+    /// Writes the next frames over `output`, which has at most those of a tick. `memory` may
+    /// hold anything before and after.
     ///
     /// # Errors
     ///
@@ -146,9 +169,9 @@ impl Parts {
         &mut self,
         entry: u8,
         recordings: &[Recording<'_>],
+        memory: &mut TickBuffer,
         output: &mut [f32],
     ) -> Result<(), RecordingError> {
-        let mut memory = [0.0; TICK];
         let (samples, _) = memory.split_at_mut(output.len().min(TICK));
         let result = self.render_sample(entry, recordings, samples);
         if result.is_err() {
@@ -162,10 +185,7 @@ impl Parts {
             tone_envelope.process(output);
         }
         sample_envelope.process(samples);
-        self.gains.process(output, samples);
-        for (output, sample) in output.iter_mut().zip(samples) {
-            *output += *sample;
-        }
+        self.gains.mix(output, samples);
         self.sweep *= exp2(-self.sweep_rate * frames(output.len()));
         result
     }
@@ -178,7 +198,10 @@ impl Parts {
     ) -> Result<(), RecordingError> {
         let recording = recording(recordings, entry).ok_or(RecordingError::Format);
         let has_played = match &mut self.sample {
-            Sample::Nothing => false,
+            Sample::Nothing => {
+                output.fill(0.0);
+                false
+            }
             Sample::Noise(noise) => {
                 noise.render(output);
                 false
@@ -227,9 +250,12 @@ impl Parts {
     }
 }
 
-/// Returns the frequency of the tone where `sweep` is left of its sweep.
-fn frequency(values: &PartValues, sweep: f32) -> Frequency {
-    let semitones = values.sweep * sweep + values.pitch;
+/// Returns the distance of the tone from its frequency where `sweep` is left of its sweep.
+fn semitones(values: &PartValues, sweep: f32) -> f32 {
+    values.sweep * sweep + values.pitch
+}
+
+fn frequency(values: &PartValues, semitones: f32) -> Frequency {
     let hertz = values.frequency * exp2(semitones * (1.0 / 12.0));
     limited!(Frequency, hertz, hertz)
 }
