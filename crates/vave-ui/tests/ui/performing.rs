@@ -303,24 +303,34 @@ fn each_scene_of_the_demo_changes_what_every_track_plays() {
     }
 }
 
+/// Plays the same scene twice from its start, the second time with the fill key down.
 #[test]
-fn the_fill_key_adds_notes_to_the_first_two_scenes_of_the_demo() {
-    for scene in 0..2 {
-        let mut stage = Stage::with_demo();
-        stage.tap(black(6 + scene));
-        stage.play(FOUR_BARS);
-        let count = |starts: &[(u8, u8)], on| starts.iter().filter(|(from, _)| *from == on).count();
-        let without = stage.starts_within(FOUR_BARS);
-        stage.press(black(10));
-        let with = stage.starts_within(FOUR_BARS);
-        stage.release(black(10));
-        for on in 0..2 {
-            assert!(
-                count(&with, on) >= count(&without, on) + 16,
-                "track {on} in scene {scene}"
-            );
+fn the_fill_key_adds_notes_in_every_bar_of_every_scene_of_the_demo() {
+    let counts = |starts: &[(u8, u8)]| {
+        [0, 1].map(|on| starts.iter().filter(|(from, _)| *from == on).count())
+    };
+    for scene in 0..4 {
+        let mut plain = Stage::with_demo();
+        let mut filled = Stage::with_demo();
+        for stage in [&mut plain, &mut filled] {
+            stage.press(black(6 + scene));
         }
-        let after = stage.starts_within(FOUR_BARS);
-        assert!(after.len().abs_diff(without.len()) <= 2, "the fill ends");
+        filled.press(black(10));
+        for bar in 0..4 {
+            let without = counts(&plain.starts_within(FOUR_BARS / 4));
+            let with = counts(&filled.starts_within(FOUR_BARS / 4));
+            for on in 0..2 {
+                assert!(
+                    with[on] >= without[on] + 3,
+                    "track {on}, bar {bar}, scene {scene}: {} and {}",
+                    without[on],
+                    with[on]
+                );
+            }
+        }
+        filled.release(black(10));
+        let after = filled.starts_within(FOUR_BARS).len();
+        let without = plain.starts_within(FOUR_BARS).len();
+        assert!(after.abs_diff(without) <= 2, "the fill ends");
     }
 }
