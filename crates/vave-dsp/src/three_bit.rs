@@ -178,6 +178,41 @@ impl Decoder {
         result
     }
 
+    /// Returns whether the last of `samples` lies before the next frame, so that
+    /// [`render_samples`](Self::render_samples) gives only silence from now on.
+    ///
+    /// The result holds after a call to that function with the same `samples`. The function
+    /// is safe to call in the audio path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_dsp::{
+    ///     decoder::Speed,
+    ///     three_bit::{Decoder, Samples},
+    /// };
+    ///
+    /// let samples = Samples::new(&[0; 192], 3)?;
+    /// let mut decoder = Decoder::new(Speed::new(1.0)?);
+    /// decoder.render_samples(&samples, &mut [0.0; 2])?;
+    /// assert!(!decoder.has_played(&samples));
+    /// decoder.render_samples(&samples, &mut [0.0; 1])?;
+    /// assert!(decoder.has_played(&samples));
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn has_played(&self, samples: &Samples<'_>) -> bool {
+        let end = End {
+            block: samples.data.len() / BLOCK_BYTES,
+            sample: samples.last,
+        };
+        end.blocks_before(0, self.part.next_block)
+            .is_some_and(|blocks| {
+                let samples = blocks * BLOCK_SAMPLES + self.part.decoded() + self.ahead;
+                end.distance_behind(samples, self.fraction) > 0
+            })
+    }
+
     /// Plays until all `frames` are written, or until the next one needs the header of
     /// the next block.
     fn play(&mut self, reader: &mut Reader<'_>, frames: &mut slice::IterMut<'_, f32>) {

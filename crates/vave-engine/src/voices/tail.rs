@@ -1,4 +1,4 @@
-use vave_dsp::{FadeOut, StereoGain, TICK_FRAMES, decoder::Decoder};
+use vave_dsp::{FadeOut, StereoGain, TICK_FRAMES, three_bit::Decoder};
 
 use crate::{Recording, TickBuffer};
 
@@ -10,11 +10,11 @@ use crate::{Recording, TickBuffer};
 /// # Examples
 ///
 /// ```
-/// use vave_dsp::{FadeOut, StereoGain, TICK_FRAMES, decoder::{Decoder, Speed}};
+/// use vave_dsp::{FadeOut, StereoGain, TICK_FRAMES, decoder::Speed, three_bit::Decoder};
 /// use vave_engine::{Recording, SampleFormat, voices::Tail};
 ///
-/// let data = [0; 256];
-/// let recordings = [Recording::new(SampleFormat::FourBit, &data, 44_100.0, 505, 1)?];
+/// let data = [0; 192];
+/// let recordings = [Recording::new(SampleFormat::ThreeBit, &data, 44_100.0, 505, 1)?];
 /// let mut tail = Tail::new();
 /// tail.start(0, Decoder::new(Speed::new(1.0)?), 1.0, &StereoGain::new(0.5, 0.5));
 ///
@@ -66,7 +66,7 @@ impl Tail {
 
     /// Adds the next tick of the slice to both channels.
     ///
-    /// The tail falls silent if its recording is missing or damaged. The function is
+    /// The tail falls silent if its recording is missing or has another format. The function is
     /// safe to call in the audio path.
     pub fn add(
         &mut self,
@@ -82,7 +82,7 @@ impl Tail {
             return;
         };
         let mut samples: TickBuffer = [0.0; TICK_FRAMES as usize];
-        let result = recording.render_four_bit(&mut slice.decoder, &mut samples);
+        let result = recording.render_three_bit(&mut slice.decoder, &mut samples);
         for sample in &mut samples {
             *sample *= slice.level;
         }

@@ -176,6 +176,19 @@ impl<'a> Recording<'a> {
             .map_err(RecordingError::Data)
     }
 
+    /// Returns whether `decoder` has played the last sample of a 3-bit recording.
+    ///
+    /// The result holds after a call to [`render_three_bit`](Self::render_three_bit) with the
+    /// same decoder. For a recording of 4 bits it is true, because there is nothing to play.
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub fn has_played(&self, decoder: &three_bit::Decoder) -> bool {
+        match &self.checked {
+            Checked::ThreeBit(samples) => decoder.has_played(samples),
+            Checked::FourBit(_) => true,
+        }
+    }
+
     /// Replaces `output` with the next samples of a 4-bit recording, from -1 to 1.
     ///
     /// The function works like [`render_three_bit`](Self::render_three_bit) and is safe to

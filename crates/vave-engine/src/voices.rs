@@ -511,7 +511,7 @@ impl Voices {
     }
 }
 
-fn is_silent(note: NoteStart) -> bool {
+pub(crate) fn is_silent(note: NoteStart) -> bool {
     note.level().number() == 0
 }
 

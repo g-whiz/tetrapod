@@ -1,1 +1,5 @@
-//! Tests of the break sampler, which does not exist yet.
+mod extremes;
+mod notes;
+mod slices;
+mod speeds;
+mod stage;

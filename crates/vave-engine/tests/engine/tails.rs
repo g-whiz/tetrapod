@@ -1,9 +1,6 @@
 use core::f32::consts::PI;
 
-use vave_dsp::{
-    FadeOut, StereoGain, TICK_FRAMES,
-    decoder::{Decoder, Speed},
-};
+use vave_dsp::{FadeOut, StereoGain, TICK_FRAMES, decoder::Speed, three_bit::Decoder};
 use vave_engine::{Recording, SampleFormat, TickBuffer, voices::Tail};
 
 use crate::random::Random;
@@ -12,8 +9,8 @@ const SILENCE: TickBuffer = [0.0; TICK_FRAMES as usize];
 
 /// Returns blocks whose samples all have the value `level` / 32,768.
 fn constant(level: i16, blocks: usize) -> Vec<u8> {
-    let mut data = vec![0; 256 * blocks];
-    for block in data.as_chunks_mut::<256>().0 {
+    let mut data = vec![0; 192 * blocks];
+    for block in data.as_chunks_mut::<192>().0 {
         block[..2].copy_from_slice(&level.to_le_bytes());
     }
     data
@@ -21,17 +18,17 @@ fn constant(level: i16, blocks: usize) -> Vec<u8> {
 
 fn random_blocks(blocks: usize) -> Vec<u8> {
     let mut random = Random::new(5);
-    let mut data = vec![0; 256 * blocks];
+    let mut data = vec![0; 192 * blocks];
     data.fill_with(|| random.byte_below(256));
-    for block in data.as_chunks_mut::<256>().0 {
+    for block in data.as_chunks_mut::<192>().0 {
         block[2] = random.byte_below(89);
     }
     data
 }
 
 fn recording(data: &[u8]) -> Recording<'_> {
-    let samples = u32::try_from(data.len() / 256 * 505).unwrap();
-    Recording::new(SampleFormat::FourBit, data, 44_100.0, samples, 1).unwrap()
+    let samples = u32::try_from(data.len() / 192 * 505).unwrap();
+    Recording::new(SampleFormat::ThreeBit, data, 44_100.0, samples, 1).unwrap()
 }
 
 fn decoder() -> Decoder {
@@ -125,7 +122,7 @@ fn a_tail_without_its_recording_falls_silent() {
 #[test]
 fn a_tail_stops_at_the_end_of_its_recording() {
     let data = constant(16_384, 1);
-    let recordings = [Recording::new(SampleFormat::FourBit, &data, 44_100.0, 40, 1).unwrap()];
+    let recordings = [Recording::new(SampleFormat::ThreeBit, &data, 44_100.0, 40, 1).unwrap()];
     let mut tail = Tail::new();
     tail.start(0, decoder(), 1.0, &StereoGain::new(1.0, 1.0));
     let [left, _] = play(&mut tail, &recordings);
