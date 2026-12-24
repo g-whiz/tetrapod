@@ -1025,3 +1025,118 @@ fn a_snare_with_a_short_decay_ends_without_a_step() {
         assert!(peak(&next) <= 0.000_1, "{kind:?} ends at {}", next[0]);
     }
 }
+
+/// Returns a sound once for each named setting, with only this setting changed.
+macro_rules! one_changed {
+    ($sound:path, $kind:expr, $settings:expr, $($field:ident: $value:expr),+) => {
+        vec![$((stringify!($field), {
+            let mut settings = $settings;
+            settings.$field = $value;
+            $sound($kind, settings)
+        })),+]
+    };
+}
+
+/// Returns `sound` once for each setting that acts on a hit after its start, with only this
+/// setting changed.
+fn with_one_change(sound: Sound) -> Vec<(&'static str, Sound)> {
+    let amount = Amount::new(0.35).unwrap();
+    let frequency = Frequency::new(333.0).unwrap();
+    let sweep = Sweep::new(19.0).unwrap();
+    let shift = Shift::new(7.0).unwrap();
+    let time = seconds(0.7);
+    match sound {
+        Sound::Kick(kind, settings) => one_changed!(
+            Sound::Kick, kind, settings,
+            level: amount, frequency: frequency, sweep: sweep, sweep_time: time, decay: time,
+            drive: amount, click: amount, click_tone: shift, click_noise: amount,
+            click_decay: time
+        ),
+        Sound::Snare(kind, settings) => one_changed!(
+            Sound::Snare, kind, settings,
+            level: amount, frequency: frequency, ratio: Ratio::new(3.3).unwrap(),
+            balance: amount, sweep: sweep, sweep_time: time, decay: time, drive: amount,
+            noise: amount, noise_tone: shift, noise_decay: time
+        ),
+        Sound::Metal(kind, settings) => one_changed!(
+            Sound::Metal, kind, settings,
+            level: amount, decay: time, second: amount, second_decay: time, tone: shift,
+            low_cut: shift, bite: amount
+        ),
+        Sound::Clap(kind, settings) => one_changed!(
+            Sound::Clap, kind, settings,
+            level: amount, decay: BurstDecay::new(0.21).unwrap(), tail: amount,
+            tail_decay: time, tone: shift, low_cut: shift
+        ),
+        _ => panic!("the sound has no model"),
+    }
+}
+
+#[test]
+fn every_setting_acts_on_a_hit_that_sounds() {
+    let half = Amount::new(0.5).unwrap();
+    let kick = kick::Settings {
+        sweep: Sweep::new(12.0).unwrap(),
+        sweep_time: seconds(0.2),
+        hold: Hold::MIN,
+        decay: seconds(0.3),
+        drive: half,
+        click: half,
+        click_noise: half,
+        click_decay: seconds(0.3),
+        ..steady_kick(100.0)
+    };
+    let snare = snare::Settings {
+        balance: half,
+        sweep: Sweep::new(12.0).unwrap(),
+        sweep_time: seconds(0.2),
+        noise: half,
+        noise_decay: seconds(0.3),
+        ..snare_settings(&SNARE_909)
+    };
+    let metal = metal::Settings {
+        second: half,
+        ..metal_settings(&CYMBAL_808)
+    };
+    for sound in [
+        Sound::Kick(kick::Kind::Kick909, kick),
+        Sound::Snare(snare::Kind::Snare909, snare),
+        Sound::Metal(metal::Kind::Cymbal, metal),
+        CLAP_808.sound,
+    ] {
+        let render = |changed| {
+            let mut hit = Hit::new(sound, 1);
+            hit.render(&mut [0.0; 3 * TICK]);
+            hit.set(changed);
+            let mut rest = [0.0; 100 * TICK];
+            hit.render(&mut rest);
+            rest
+        };
+        let plain = render(sound);
+        for (setting, changed) in with_one_change(sound) {
+            let difference = render(changed).into_iter().zip(plain);
+            let largest = peak(&difference.map(|(a, b)| a - b).collect::<Vec<_>>());
+            assert!(largest > 0.001, "{setting} moves {sound:?} by {largest}");
+        }
+    }
+}
+
+#[test]
+fn the_noise_of_a_click_goes_on_while_nobody_hears_it() {
+    let render = |level| {
+        let mut settings = kick::Settings {
+            click: Amount::MAX,
+            click_noise: Amount::new(level).unwrap(),
+            click_decay: FallTime::MAX,
+            ..steady_kick(100.0)
+        };
+        let mut kick = Kick::new(kick::Kind::Kick909, 1, settings);
+        kick.render(&mut [0.0; 4 * TICK]);
+        settings.click_noise = Amount::MAX;
+        kick.set(settings);
+        let mut rest = [0.0; 4 * TICK];
+        kick.render(&mut rest);
+        bits(&rest)
+    };
+    assert_eq!(render(0.0), render(1e-30));
+}

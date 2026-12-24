@@ -1535,6 +1535,7 @@ These tests belong to `vave-dsp`, beside those that Section 3.3 of `docs/design/
 - Splits: any split gives the same bits, for each model and for the oscillators.
 - Presets: all 27 are in the list, 17 of the 808 and 10 of the 909. Each one has a name of its own of at most 12 characters, a peak within the full scale and not far below it, and an end.
 - Settings: the output stays finite while all settings jump to random values, and a jump of level, pitch, and drive makes no step above 0.12 of full scale.
+- Skipped conversions and parts: every setting but the hold of a kick and the spacing of a clap changes a hit that already sounds, so no changed value is taken for an old one. The noise of a click is the same after a pause in which its level is 0.
 - Parts of a kick: it sounds at its frequency, starts its sweep at the set interval, has the slow part of the sweep, rises in a few frames, and falls by 60 dB in its decay after the hold. It ends where the amplifier of its machine cuts it off, but not before its click.
 - Pitch: the presets of `Kick` end within 10% of the pitches of the machines.
 - Parts of a snare: the sweep, the second sine, and the noise fall in their own times, and the noise ends at its cut. The strength of the even overtones matches the uneven clip.
