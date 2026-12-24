@@ -18,7 +18,7 @@ const COMPUTER_KEYS = {
   Comma: 12, KeyL: 13, KeyQ: 14, Digit2: 15, KeyW: 16, Digit3: 17, KeyE: 18, KeyR: 19, Digit5: 20, KeyT: 21,
   Digit6: 22, KeyY: 23, KeyU: 24, Digit8: 25, KeyI: 26,
   Space: button("PLAY"), Enter: button("EDIT"), Escape: button("HOME"),
-  PageDown: button("OCT-"), PageUp: button("OCT+"),
+  KeyP: button("SEQ"), PageDown: button("OCT-"), PageUp: button("OCT+"),
 };
 const COMPUTER_KNOBS = { ArrowLeft: ["SELECT", -1], ArrowRight: ["SELECT", 1] };
 
@@ -39,6 +39,8 @@ const send = (message) => port?.postMessage(message);
 const holders = new Map();
 const elements = new Map();
 const LATCH = "latch";
+
+const isRunning = () => port !== null && context.state === "running";
 
 function press(control, holder) {
   const present = holders.get(control) ?? new Set();
@@ -74,6 +76,18 @@ function armHold(isArmed) {
   holdButton.setAttribute("aria-pressed", String(isArmed));
 }
 
+// Puts the latch on a control or takes it off, if this press is meant for that.
+function latch(control, isWanted) {
+  if (holders.get(control)?.has(LATCH)) {
+    release(control, LATCH);
+    return true;
+  }
+  if (!isHoldArmed && !isWanted) return false;
+  armHold(false);
+  press(control, LATCH);
+  return true;
+}
+
 function addControl(parent, control, name, className) {
   const element = document.createElement("button");
   element.type = "button";
@@ -82,25 +96,16 @@ function addControl(parent, control, name, className) {
   elements.set(control, element);
   element.addEventListener("pointerdown", (event) => {
     event.preventDefault();
-    if (!port) return;
-    if (holders.get(control)?.has(LATCH)) {
-      release(control, LATCH);
-      return;
-    }
-    if (isHoldArmed || event.shiftKey) {
-      armHold(false);
-      press(control, LATCH);
-      return;
-    }
+    if (!isRunning() || latch(control, event.shiftKey)) return;
     element.setPointerCapture(event.pointerId);
     press(control, event.pointerId);
   });
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
     element.addEventListener(type, (event) => release(control, event.pointerId));
   }
-  // A screen reader clicks without a pointer.
+  // Space, Enter, and a screen reader click without a pointer.
   element.addEventListener("click", (event) => {
-    if (event.detail !== 0 || event.pointerType) return;
+    if (event.detail !== 0 || event.pointerType || !isRunning() || latch(control, event.shiftKey)) return;
     press(control, "click");
     setTimeout(() => release(control, "click"), 60);
   });
@@ -124,7 +129,7 @@ const knobs = new Map();
 
 function turn(name, detents) {
   const knob = knobs.get(name);
-  if (!port || detents === 0) return;
+  if (!isRunning() || detents === 0) return;
   if (name === MASTER) {
     volume = Math.min(1, Math.max(0, volume + detents / 40));
     send({ volume });
@@ -151,7 +156,7 @@ function addKnob(parent, name) {
   dial.className = "dial";
   const label = document.createElement("span");
   label.className = "label";
-  label.textContent = name;
+  label.textContent = name.replace("KNOB ", "");
   element.append(dial, label);
   knobs.set(name, { element, angle: 0 });
 
@@ -192,7 +197,7 @@ function addKnob(parent, name) {
 }
 
 function takeKey(event) {
-  if (!port || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (!isRunning() || event.ctrlKey || event.metaKey || event.altKey) return;
   const focused = [...knobs].find(([, knob]) => knob.element === document.activeElement);
   const step = { ArrowUp: 1, ArrowDown: -1 }[event.code];
   if (focused && step) {
@@ -207,14 +212,16 @@ function takeKey(event) {
     return;
   }
   const control = COMPUTER_KEYS[event.code];
-  if (control === undefined || document.activeElement === holdButton || document.activeElement?.closest("a")) return;
+  const isForFocus = event.code === "Space" || event.code === "Enter";
+  if (control === undefined || (isForFocus && document.activeElement?.closest("a, button"))) return;
   event.preventDefault();
   if (!event.repeat) press(control, event.code);
 }
 
 const screen = find("screen");
 const paper = screen.getContext("2d");
-const small = new OffscreenCanvas(SIZE, SIZE);
+const small = document.createElement("canvas");
+small.width = small.height = SIZE;
 const smallPaper = small.getContext("2d");
 
 // The picture grows by a whole factor with sharp pixels, and the browser then shrinks it
@@ -239,6 +246,7 @@ function showLights(words) {
 }
 
 // Compares the rendered sound with the clock, every two seconds.
+const READY = "A simulation, not firmware.";
 const speed = { frames: 0, since: null };
 
 function takeFrames(frames) {
@@ -255,7 +263,7 @@ function takeFrames(frames) {
   statusLine.classList.toggle("warning", isSlow);
   statusLine.textContent = isSlow
     ? `This device is too slow. The simulation runs at ${Math.round(share * 100)} % of its speed, so the sound breaks up.`
-    : "";
+    : READY;
 }
 
 function takeMessage({ data }) {
@@ -275,8 +283,24 @@ function fail(reason) {
   statusLine.textContent = `The simulation cannot run: ${reason}`;
 }
 
+// A telephone call stops the sound while the page still shows, for example.
+function showSound() {
+  speed.since = null;
+  if (document.hidden || !port) return;
+  const isPaused = context.state !== "running";
+  if (isPaused) releaseAll(() => true);
+  statusLine.classList.toggle("warning", isPaused);
+  statusLine.textContent = isPaused ? "The sound is paused. Tap to go on." : READY;
+}
+
+function resume() {
+  if (port && context.state !== "running") context.resume().catch(() => {});
+}
+
 async function start() {
   startButton.disabled = true;
+  // Without it, the silent switch of an iPhone mutes the page.
+  if (navigator.audioSession) navigator.audioSession.type = "playback";
   try {
     context = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: "interactive" });
     if (!context.audioWorklet) throw new Error("this browser has no audio worklet");
@@ -296,7 +320,8 @@ async function start() {
     port = node.port;
     port.onmessage = takeMessage;
     startButton.hidden = true;
-    statusLine.textContent = "";
+    context.addEventListener("statechange", showSound);
+    showSound();
   } catch (error) {
     startButton.disabled = false;
     fail(error.message);
@@ -311,11 +336,15 @@ BUTTONS.slice(2).forEach((name) => addButton(find("buttons"), name));
 KNOBS.slice(3).forEach((name) => addKnob(find("right-knobs"), name));
 
 startButton.addEventListener("click", start);
+// The focus stays where it is, so that Space and Enter still play after a click.
+holdButton.addEventListener("pointerdown", (event) => event.preventDefault());
 holdButton.addEventListener("click", () => armHold(!isHoldArmed));
 window.addEventListener("keydown", takeKey);
 window.addEventListener("keyup", ({ code }) => {
   if (code in COMPUTER_KEYS) release(COMPUTER_KEYS[code], code);
 });
+// Browsers let the end of a touch start sound, and the start of a click.
+for (const type of ["pointerdown", "pointerup", "keydown"]) window.addEventListener(type, resume, { capture: true });
 window.addEventListener("blur", () => releaseAll((holder) => holder !== LATCH));
 document.addEventListener("visibilitychange", () => {
   if (!context) return;
@@ -324,8 +353,14 @@ document.addEventListener("visibilitychange", () => {
     releaseAll(() => true);
     context.suspend();
   } else {
-    context.resume();
+    context.resume().catch(() => {});
+    // Without this, a system that keeps the sound paused would not say so.
+    setTimeout(showSound, 500);
   }
 });
 find("device").addEventListener("contextmenu", (event) => event.preventDefault());
+// Whoever has zoomed in can always zoom out again, even with only controls in view.
+window.visualViewport?.addEventListener("resize", () => {
+  document.documentElement.classList.toggle("zoomed", window.visualViewport.scale > 1.01);
+});
 new ResizeObserver(fitScreen).observe(screen);

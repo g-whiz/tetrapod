@@ -7,7 +7,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list --unsorted
 
-# Run every check: prose, shell, the self-tests of the checkers, spelling, TOML formatting, workflows, references to project documents, the Rust checks that no target affects, and the Rust checks on the host
+# Run every check: prose, shell, the self-tests of the checkers, spelling, TOML formatting, workflows, references to project documents, the tables of the interface, the Rust checks that no target affects, and the Rust checks on the host
 [group('checks')]
 check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test flash-gate-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-interface-shapes check-rust check-host
 
@@ -428,8 +428,8 @@ check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmw
 device-cost: (device-build "vave-dsp-check")
     @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin
 
-# The Rust release that builds vave-unit for the Raspberry Pi 2. Rustup checks each download against the published SHA-256.
-unit_toolchain := "1.100.1"
+# The Rust release that builds vave-unit for the Raspberry Pi 2 and the page that simulates the interface. Rustup checks each download against the published SHA-256.
+pinned_toolchain := "1.100.1"
 
 # Build vave-unit, the program that talks to the unit, as a static binary for the Raspberry Pi 2 into target/armv7-unknown-linux-musleabihf/release/vave-unit. Installs the pinned Rust release for it when that is missing
 [group('device')]
@@ -440,11 +440,11 @@ unit-build:
     # Variables such as CARGO_TARGET_DIR would put the program elsewhere, and the old one would stay here.
     mapfile -t variables < <(compgen -e | grep -E '^(CARGO|RUST)' | grep -vxE 'CARGO_HOME|RUSTUP_HOME|CARGO_BUILD_JOBS' || true)
     unset "${variables[@]}"
-    if ! rustup target list --installed --toolchain "{{ unit_toolchain }}" 2>/dev/null | grep -qx "${target}"; then
-        rustup toolchain install "{{ unit_toolchain }}" --profile minimal --no-self-update --target "${target}"
+    if ! rustup target list --installed --toolchain "{{ pinned_toolchain }}" 2>/dev/null | grep -qx "${target}"; then
+        rustup toolchain install "{{ pinned_toolchain }}" --profile minimal --no-self-update --target "${target}"
     fi
     export CARGO_BUILD_WARNINGS=deny CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=rust-lld
-    cargo "+{{ unit_toolchain }}" build --locked --release --package vave-unit --target "${target}" --target-dir target
+    cargo "+{{ pinned_toolchain }}" build --locked --release --package vave-unit --target "${target}" --target-dir target
 
 # Draw each screen of the interface on the host into DIRECTORY, one PNG file each
 [group('host')]
@@ -464,7 +464,12 @@ check-interface-shapes:
 # Build the page that simulates the interface into target/interface-page, and check its files. It holds the interface as WebAssembly and no firmware. Installs the pinned Rust release with its WebAssembly target when that is missing
 [group('host')]
 interface-page-build:
-    @scripts/interface-page
+    @scripts/interface-page build "{{ pinned_toolchain }}"
+
+# Build the page as interface-page-build does, for publishing. It fails when files are changed or untracked, or when the commit is not on origin/main as of the last fetch, because the page links the source of its commit
+[group('host')]
+interface-page-publishable:
+    @scripts/interface-page publishable "{{ pinned_toolchain }}"
 
 # Show the page that simulates the interface: build it, and serve it on 127.0.0.1 only, at the given port, until Ctrl+C
 [group('host')]

@@ -1,3 +1,9 @@
+@font-face {
+  font-family: Rubik;
+  src: url("rubik.ttf") format("truetype");
+  font-weight: 300 900;
+}
+
 :root {
   color-scheme: dark;
   --page: #111113;
@@ -8,7 +14,7 @@
   --muted: #b0b4ba;
   --lit: #ffc53d;
   --gap: 6px;
-  --round: 8px;
+  --round: 10px;
 }
 
 * {
@@ -23,7 +29,7 @@ body {
   margin: 0;
   background: var(--page);
   color: var(--text);
-  font: 16px/1.5 system-ui, sans-serif;
+  font: 16px/1.5 Rubik, system-ui, sans-serif;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
 }
@@ -35,6 +41,7 @@ main {
   flex-direction: column;
   justify-content: center;
   gap: var(--gap);
+  touch-action: pan-y;
 }
 
 #device {
@@ -50,7 +57,7 @@ main {
   grid-template-columns: repeat(14, minmax(0, 1fr));
   grid-template-areas:
     "display display display display display display display display display display display display display display"
-    "left left left left left left left right right right right right right right"
+    "left left left left left left left left right right right right right right"
     "octaves octaves buttons buttons buttons buttons buttons buttons buttons buttons buttons buttons buttons buttons"
     "lower lower lower lower lower lower lower lower lower lower lower lower lower lower"
     "upper upper upper upper upper upper upper upper upper upper upper upper upper upper"
@@ -64,7 +71,7 @@ main {
   grid-area: display;
   position: relative;
   justify-self: center;
-  width: min(100%, max(200px, 100svh - 2 * (var(--black) + var(--white) + var(--button)) - var(--knob) - 118px));
+  width: min(100%, max(180px, 100svh - 2 * (var(--black) + var(--white) + var(--button)) - var(--knob) - 118px));
   aspect-ratio: 1;
 }
 
@@ -72,7 +79,7 @@ main {
   display: block;
   width: 100%;
   height: 100%;
-  border-radius: 6px;
+  border-radius: 14px;
   background: #000;
 }
 
@@ -119,6 +126,11 @@ main {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
+/* The names of these knobs differ in length, and the other four have numbers. */
+#left-knobs {
+  grid-template-columns: repeat(4, auto);
+}
+
 .knob {
   display: flex;
   flex-direction: column;
@@ -130,7 +142,7 @@ main {
 }
 
 .dial {
-  width: min(var(--knob), 94%);
+  width: min(var(--knob), 9.2vw);
   aspect-ratio: 1;
   border: 2px solid var(--edge);
   border-radius: 50%;
@@ -153,7 +165,8 @@ main {
 }
 
 .label {
-  font-size: 8px;
+  font-size: clamp(9px, 2.8vw, 12px);
+  font-weight: 500;
   line-height: 14px;
   color: var(--muted);
   white-space: nowrap;
@@ -178,7 +191,7 @@ main {
   border-radius: var(--round);
   background: var(--raised);
   color: var(--text);
-  font: 600 11px/1 system-ui, sans-serif;
+  font: 600 clamp(10px, 3vw, 11px)/1 Rubik, system-ui, sans-serif;
   touch-action: none;
 }
 
@@ -254,6 +267,14 @@ main {
 .key.latched,
 .button.latched {
   box-shadow: inset 0 0 0 4px var(--text);
+}
+
+.zoomed main {
+  touch-action: manipulation;
+}
+
+.zoomed :is(.key, .button, .knob, #hold) {
+  touch-action: pinch-zoom;
 }
 
 :focus-visible {
@@ -334,13 +355,51 @@ a {
   color: #70b8ff;
 }
 
-@media (min-aspect-ratio: 1/1) {
+/* A telephone on its side: the display takes the full height, and the controls stand beside it. */
+@media (min-aspect-ratio: 1/1) and (max-height: 559px) {
+  #device {
+    --gap: 5px;
+    --knob: clamp(22px, 8svh, 46px);
+    --black: clamp(28px, 11svh, 62px);
+    --white: clamp(34px, 13.5svh, 78px);
+    --button: clamp(24px, 8.5svh, 44px);
+    --display: min(100svh - 12px, 100vw - 340px);
+    max-width: none;
+    height: calc(100svh - 12px);
+    align-content: space-between;
+    column-gap: 4px;
+    grid-template-columns: var(--display) 6px repeat(14, minmax(0, 1fr));
+    grid-template-areas:
+      "display . left left left left left left left left right right right right right right"
+      "display . octaves octaves buttons buttons buttons buttons buttons buttons buttons buttons buttons buttons buttons buttons"
+      "display . lower lower lower lower lower lower lower lower lower lower lower lower lower lower"
+      "display . upper upper upper upper upper upper upper upper upper upper upper upper upper upper"
+      "display . bar bar bar bar bar bar bar bar bar bar bar bar bar bar";
+  }
+
+  #display {
+    width: var(--display);
+    align-self: center;
+  }
+
+  .label {
+    font-size: clamp(9px, 1.4vw, 12px);
+  }
+
+  #bar,
+  #hold {
+    min-height: 0;
+    height: var(--button);
+  }
+}
+
+@media (min-aspect-ratio: 1/1) and (min-height: 560px) {
   #device {
     --knob: clamp(30px, 10.5svh, 74px);
     --black: clamp(30px, 12svh, 104px);
     --white: clamp(40px, 15svh, 132px);
     --button: clamp(32px, 11svh, 54px);
-    --display: min(44vw, 100svh - var(--black) - var(--white) - 24px);
+    --display: min(50vw, 100svh - var(--black) - var(--white) - 24px);
     max-width: 1180px;
     grid-template-columns: minmax(0, 1fr) var(--display) minmax(0, 1fr);
     grid-template-rows: 1fr auto auto auto;
@@ -356,13 +415,18 @@ a {
     width: var(--display);
   }
 
-  #left-knobs {
+  #left-knobs,
+  #right-knobs {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   #octaves {
     grid-template-columns: repeat(2, 1fr);
     align-self: end;
+  }
+
+  #buttons {
+    grid-template-columns: repeat(4, 1fr);
   }
 
   #lower-keys,
@@ -376,8 +440,9 @@ a {
   }
 }
 
-@media (min-width: 900px) {
-  .label {
-    font-size: 11px;
+@media (min-width: 900px) and (min-height: 560px) {
+  .label,
+  .button {
+    font-size: 12px;
   }
 }

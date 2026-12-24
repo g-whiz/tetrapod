@@ -3,11 +3,12 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
     <meta name="referrer" content="no-referrer">
     <meta name="theme-color" content="#111113">
     <title>Tetrapod: a simulation of its interface</title>
     <link rel="icon" href="data:,">
+    <link rel="preload" href="rubik.ttf" as="font" type="font/ttf" crossorigin>
     <link rel="stylesheet" href="style.css?v=@REVISION@">
     <script type="module" src="main.js?v=@REVISION@"></script>
   </head>
@@ -26,7 +27,7 @@
         <div id="upper-keys" class="keys"></div>
         <div id="bar">
           <button id="hold" type="button" aria-pressed="false">Hold</button>
-          <p id="status" role="status">Start turns the sound on.</p>
+          <p id="status" role="status">A simulation, not firmware. Start turns the sound on.</p>
         </div>
       </div>
     </main>

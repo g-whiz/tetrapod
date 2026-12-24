@@ -84,14 +84,19 @@ The emulator was the first plan for this page. It can start the plain image with
 | `worklet.js` | Runs the module in the audio thread, which paces it, and sends pictures and lights to the page |
 | `main.js` | The controls, the display, and the comparison of the rendered sound with the clock |
 | `index.html`, `style.css` | The page |
+| `rubik.ttf` | The font of the page |
 | `licences.txt`, `gpl-3.0.txt` | The licences of the parts and of the page |
 
 - After each block of 128 frames, the module draws 3 strips, so no block waits for a whole picture.
 - A control is down as long as a finger, a key of the computer, or the latch holds it. Hold latches the next control that is tapped, and a click with Shift does the same. A tap releases it.
 - When the sound runs at less than 97 % of its speed for two seconds, the page says so with the measured share.
-- A policy in `index.html` lets the browser load scripts and data only from the page's own address. The page stores nothing.
+- When the system stops the sound while the page shows, the page releases all controls and says so. The next touch or key resumes the sound.
+- The page prevents zooming with two fingers on the controls. After a zoom in the text, two fingers anywhere zoom out again.
+- On a telephone on its side, the display takes the full height, and the controls stand beside it.
+- A policy in `index.html` lets the browser load scripts, fonts, and data only from the page's own address. The page stores nothing.
 - `scripts/interface-page` fails if the page holds another file than those of the table, or if a file names a directory, the host, or the user of the computer that built it.
-- The page links the commit from which it was built.
+- The page links the commit from which it was built. `just interface-page-publishable` builds it only from a clean commit on `origin/main`.
+- The build uses one pinned release of Rust, so its output and the licences of the parts stay the same.
 
 ## 6. Open Questions
 
