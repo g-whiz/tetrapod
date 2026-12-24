@@ -7,7 +7,7 @@ use vave_seq::{ClipId, ClipIndex, Condition, Level, Note, NoteNumber, TrackIndex
 
 use crate::{
     Control, Interface, Key, MixerRow, Screen, Send, Session, Time, TrackKind,
-    canvas::{Area, Canvas, Colour, Icon, text_width},
+    canvas::{Area, Canvas, Colour, Icon, LARGE, SMALL},
     control::Place,
     interface::MELODY_ROWS,
     mixer::FULL,
@@ -27,14 +27,23 @@ const KIT_ICONS: [(&Icon, &Icon); 8] = [
     (&shapes::BELL, &shapes::LARGE_BELL),
 ];
 
-/// The radius of the corners of a large panel, a clip, and a small shape.
-const PANEL_RADIUS: i16 = 10;
+/// The distance between the edges of the display and the shapes, and between shapes.
+const GAP: i16 = 4;
+/// The distance from one column of four to the next one, and the width of a column.
+const COLUMN: i16 = 59;
+const COLUMN_WIDTH: i16 = COLUMN - GAP;
+
+/// The radii of the corners of a panel, a narrow panel, a clip or a button, and a
+/// small shape.
+const PANEL_RADIUS: i16 = 13;
+const CARD_RADIUS: i16 = 11;
 const CLIP_RADIUS: i16 = 7;
-const SMALL_RADIUS: i16 = 4;
+const SMALL_RADIUS: i16 = 5;
+const KEY_RADIUS: i16 = 2;
 
 /// The first row of the steps in a step editor.
-const STEPS_TOP: i16 = 18;
-const MELODY_ROW_HEIGHT: i16 = 14;
+const STEPS_TOP: i16 = 25;
+const MELODY_ROW_HEIGHT: i16 = 13;
 
 /// A short text that is made while drawing. Characters without a place are lost.
 #[derive(Clone, Copy, Debug, Default)]
@@ -84,15 +93,34 @@ pub(crate) fn screen(canvas: &mut Canvas<'_>, interface: &Interface, session: &S
     }
 }
 
+/// Draws a panel. A selected one has a line around it, with a gap in between.
+fn card(canvas: &mut Canvas<'_>, area: Area, radius: i16, is_selected: bool, colour: Colour) {
+    if !canvas.shows(area.y - 2, area.height + 4) {
+        return;
+    }
+    if is_selected {
+        canvas.rounded(area.inset(-2), radius + 2, theme::SELECTED);
+        canvas.rounded(area.inset(1), radius - 1, theme::BACKGROUND);
+        canvas.rounded(area.inset(2), radius - 2, colour);
+    } else {
+        canvas.rounded(area, radius, colour);
+    }
+}
+
+/// Writes a text around a column.
+fn text_around(canvas: &mut Canvas<'_>, text: &str, (x, y): (i16, i16), colour: Colour) {
+    canvas.text(&SMALL, text, (x - SMALL.width(text) / 2, y), colour);
+}
+
+/// Writes a text that ends before a column.
+fn text_before(canvas: &mut Canvas<'_>, text: &str, (x, y): (i16, i16), colour: Colour) {
+    canvas.text(&SMALL, text, (x - SMALL.width(text), y), colour);
+}
+
 fn placeholder(canvas: &mut Canvas<'_>, icon: Option<&Icon>) {
-    canvas.frame(
-        Area::new(72, 72, 96, 96),
-        PANEL_RADIUS,
-        2,
-        theme::EMPTY_OUTLINE,
-    );
+    canvas.rounded(Area::new(72, 72, 96, 96), 20, theme::PANEL);
     if let Some(icon) = icon {
-        canvas.icon(icon, (120, 120), theme::PLACEHOLDER);
+        canvas.icon(icon, (96, 96), theme::PLACEHOLDER);
     }
 }
 
@@ -105,34 +133,43 @@ const fn track_icon(kind: TrackKind) -> &'static Icon {
 }
 
 fn overview(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, now: Time) {
+    const SIZE: i16 = 114;
     for track in TrackIndex::all() {
         let number = i16::from(track.number());
-        let (x, y) = (number % 2 * 120, number / 2 * 120);
-        if !canvas.shows(y, 120) {
+        let x = GAP + number % 2 * (SIZE + GAP);
+        let y = GAP + number / 2 * (SIZE + GAP);
+        if !canvas.shows(y - 2, SIZE + 4) {
             continue;
         }
         let colour = theme::track(track).full;
-        canvas.rounded(
-            Area::new(x + 1, y + 1, 118, 118),
-            PANEL_RADIUS,
-            theme::PANEL,
-        );
-        if track == interface.track() {
-            let area = Area::new(x, y, 120, 120);
-            canvas.frame(area, PANEL_RADIUS, 3, theme::SELECTED);
-        }
-        canvas.icon(track_icon(Session::kind(track)), (x + 9, y + 6), colour);
+        let is_selected = track == interface.track();
+        let area = Area::new(x, y, SIZE, SIZE);
+        card(canvas, area, PANEL_RADIUS, is_selected, theme::PANEL);
+        canvas.icon(track_icon(Session::kind(track)), (x + 9, y + 7), colour);
         let level = session.mixer().strip(track).value(MixerRow::Level);
-        let bar = Area::new(x + 31, y + 10, 78, 6);
-        canvas.rounded(bar, 3, theme::BAR);
-        canvas.rounded(Area::new(bar.x, bar.y, 78 * level / FULL, 6), 3, colour);
+        slider(canvas, (x + 35, y + 14, 70), level, theme::RAISED, colour);
         for clip in ClipIndex::all() {
             let place = i16::from(clip.number());
-            let area = Area::new(x + 6 + place % 2 * 55, y + 23 + place / 2 * 46, 53, 44);
+            let area = Area::new(x + 8 + place % 2 * 51, y + 30 + place / 2 * 40, 47, 36);
             if canvas.shows(area.y, area.height) {
                 clip_square(canvas, session, ClipId::new(track, clip), area, now);
             }
         }
+    }
+}
+
+/// Draws a value as the filled part of a horizontal line.
+fn slider(
+    canvas: &mut Canvas<'_>,
+    (x, y, width): (i16, i16, i16),
+    value: i16,
+    back: Colour,
+    colour: Colour,
+) {
+    canvas.rounded(Area::new(x, y, width, 4), 2, back);
+    if value > 0 {
+        let filled = (width * value / FULL).max(4);
+        canvas.rounded(Area::new(x, y, filled, 4), 2, colour);
     }
 }
 
@@ -142,31 +179,30 @@ fn clip_square(canvas: &mut Canvas<'_>, session: &Session, clip: ClipId, area: A
     if let Some(position) = session.position(clip) {
         let progress = position.progress().steps();
         let whole = (progress.into(), Norm::ONE.steps().into());
-        canvas.rounded(area, CLIP_RADIUS, shades.rest);
-        canvas.frame_part(area, (CLIP_RADIUS, 3), theme::TEXT, whole);
-        canvas.rounded(area.inset(3), CLIP_RADIUS - 3, theme::INK);
+        canvas.frame(area, CLIP_RADIUS, 2, shades.rest);
+        canvas.frame_part(area, (CLIP_RADIUS, 2), theme::TEXT, whole);
         canvas.rounded(area.inset(4), CLIP_RADIUS - 3, shades.full);
-        small_notes(canvas, session, clip, area, theme::INK);
+        small_notes(canvas, session, clip, area.inset(7), theme::INK);
     } else if session.has_notes(clip) {
-        let (back, front) = if is_waiting && now.is_blink_on() {
-            (shades.waiting, shades.clip)
+        let back = if is_waiting && now.is_blink_on() {
+            shades.waiting
         } else {
-            (shades.clip, shades.clip_notes)
+            shades.clip
         };
         canvas.rounded(area, CLIP_RADIUS, back);
-        small_notes(canvas, session, clip, area, front);
+        if !is_waiting {
+            small_notes(canvas, session, clip, area.inset(7), shades.full);
+        }
     } else {
-        canvas.rounded(area, CLIP_RADIUS, theme::BACKGROUND);
-        canvas.frame(area, CLIP_RADIUS, 1, theme::EMPTY_OUTLINE);
+        canvas.rounded(area, CLIP_RADIUS, theme::EMPTY_OUTLINE);
+        canvas.rounded(area.inset(1), CLIP_RADIUS - 1, theme::BACKGROUND);
     }
     if is_waiting {
-        let (x, y) = (area.x + area.width / 2, area.y + area.height / 2);
-        canvas.triangle((x - 12, y), 16, 28, theme::INK);
-        canvas.triangle((x - 8, y), 10, 18, theme::TEXT);
+        canvas.icon(&shapes::PLAY, (area.x + 12, area.y + 6), theme::TEXT);
     }
 }
 
-/// Draws the notes of a clip as small lines inside its square.
+/// Draws the notes of a clip as small lines that fill an area.
 fn small_notes(
     canvas: &mut Canvas<'_>,
     session: &Session,
@@ -174,8 +210,6 @@ fn small_notes(
     area: Area,
     colour: Colour,
 ) {
-    const WIDTH: i16 = 41;
-    const HEIGHT: i16 = 32;
     let view = session.clip(clip);
     let numbers = || {
         let numbers = view.notes().filter_map(notes::number);
@@ -185,115 +219,107 @@ fn small_notes(
     let (top, rows) = if sounds == 0 {
         let highest = numbers().max().unwrap_or_default();
         let lowest = numbers().min().unwrap_or_default();
-        (highest, (highest - lowest + 1).max(9))
+        let rows = (highest - lowest + 1).max(9);
+        (highest + (rows - (highest - lowest + 1)) / 2, rows)
     } else {
         (0, sounds)
     };
-    let height = if rows <= 9 { 3 } else { 2 };
+    let (width, height) = (area.width * 16, area.height * 16);
+    let thickness = (height / rows - 12).clamp(26, 44);
     let pulses = i32::from(view.settings().pulses());
     let column = |pulse: u16| {
-        let column = (i32::from(pulse) * i32::from(WIDTH)).checked_div(pulses);
-        i16::try_from(column.unwrap_or_default()).map_or(WIDTH, |column| column.min(WIDTH))
+        let column = (i32::from(pulse) * i32::from(width)).checked_div(pulses);
+        i16::try_from(column.unwrap_or_default()).map_or(width, |column| column.min(width))
     };
     for note in view.notes() {
         let Some(number) = notes::number(note) else {
             continue;
         };
         let row = (top - i16::from(number.number())).abs().min(rows - 1);
-        let y = area.y + 6 + row * (HEIGHT - height) / (rows - 1).max(1);
+        let y = area.y * 16 + row * ((height - thickness) / (rows - 1).max(1));
         let (left, right) = (column(notes::start(note)), column(notes::end(note)));
-        let gap = i16::from(right - left > 2);
-        let width = (right - left - gap).max(1);
-        canvas.fill(Area::new(area.x + 6 + left, y, width, height), colour);
+        let length = (right - left - 10).max(18);
+        canvas.fine(Area::new(area.x * 16 + left, y, length, thickness), colour);
     }
 }
 
 fn mixer(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     for track in TrackIndex::all() {
-        channel(canvas, session, track);
+        channel(canvas, session, track, interface.mixer_row());
     }
-    let selected = match interface.mixer_row() {
-        MixerRow::Level => Area::new(0, 24, 240, 119),
-        MixerRow::Pan => Area::new(0, 144, 240, 21),
-        MixerRow::Delay => Area::new(0, 165, 240, 21),
-        MixerRow::Reverb => Area::new(0, 186, 240, 21),
-    };
-    canvas.frame(selected, 6, 2, theme::SELECTED);
 }
 
-fn channel(canvas: &mut Canvas<'_>, session: &Session, track: TrackIndex) {
-    const TOP: i16 = 33;
-    const HEIGHT: i16 = 104;
+/// Draws a channel of the mixer. The controls that the knobs change are yellow.
+fn channel(canvas: &mut Canvas<'_>, session: &Session, track: TrackIndex, selected: MixerRow) {
+    const TOP: i16 = 41;
+    const HEIGHT: i16 = 96;
     const BOTTOM: i16 = TOP + HEIGHT;
-    let x = i16::from(track.number()) * 60;
+    let x = GAP + i16::from(track.number()) * COLUMN;
     let strip = session.mixer().strip(track);
     let is_heard = session.mixer().is_heard(track);
     let shades = theme::track(track);
-    let (colour, panel) = if is_heard {
-        (shades.full, theme::PANEL)
+    let (colour, panel, back) = if is_heard {
+        (shades.full, theme::PANEL, theme::RAISED)
     } else {
-        (shades.silent, theme::QUIET_PANEL)
+        (shades.silent, theme::QUIET_PANEL, theme::QUIET_RAISED)
     };
-    canvas.rounded(Area::new(x + 1, 0, 58, 240), PANEL_RADIUS, panel);
-    canvas.icon(track_icon(Session::kind(track)), (x + 22, 5), colour);
-
-    let y = BOTTOM - strip.value(MixerRow::Level) * (HEIGHT / 8) / (FULL / 8);
-    canvas.rounded(
-        Area::new(x + 14, TOP, 12, HEIGHT),
-        SMALL_RADIUS,
-        theme::BACKGROUND,
-    );
-    canvas.rounded(Area::new(x + 14, y, 12, BOTTOM - y), SMALL_RADIUS, colour);
-    canvas.rounded(Area::new(x + 7, y - 5, 26, 11), SMALL_RADIUS, theme::INK);
-    canvas.rounded(
-        Area::new(x + 8, y - 4, 24, 9),
-        SMALL_RADIUS,
-        theme::SELECTED,
-    );
-    canvas.fill(Area::new(x + 10, y, 20, 1), theme::INK);
-
-    let lit = i16::from(session.peak(track)) * 26 / FULL;
-    for step in 0..26 {
-        let colour = match (is_heard && step < lit, step + 1 == lit) {
-            (true, true) => theme::TEXT,
-            (true, false) => colour,
-            (false, _) => theme::METER,
-        };
-        canvas.fill(Area::new(x + 40, BOTTOM - step * 4 - 3, 12, 3), colour);
-    }
-
-    pan_bar(canvas, strip.value(MixerRow::Pan), (x, 149), colour);
-    for (icon, send, y) in [
-        (&shapes::DELAY, Send::Delay, 170),
-        (&shapes::REVERB, Send::Reverb, 191),
-    ] {
-        canvas.icon(icon, (x + 5, y), colour);
-        canvas.rounded(Area::new(x + 23, y + 3, 32, 5), 2, theme::BACKGROUND);
-        canvas.rounded(Area::new(x + 23, y + 3, strip.send(send) / 4, 5), 2, colour);
-    }
-
-    for (letter, is_on, x) in [("M", strip.is_muted, x + 5), ("S", strip.is_solo, x + 31)] {
-        let area = Area::new(x, 210, 24, 24);
-        let text = if is_on {
-            canvas.rounded(area, 6, theme::TEXT);
-            theme::INK
+    let colour_of = |row: MixerRow| {
+        if row == selected {
+            theme::SELECTED
         } else {
-            canvas.frame(area, 6, 1, theme::SWITCH_OUTLINE);
-            theme::QUIET_TEXT
-        };
-        canvas.text(letter, (x + 8, 214), text);
-    }
-}
+            colour
+        }
+    };
+    canvas.rounded(
+        Area::new(x, GAP, COLUMN_WIDTH, 232),
+        PANEL_RADIUS - 1,
+        panel,
+    );
+    canvas.icon(track_icon(Session::kind(track)), (x + 18, 12), colour);
 
-fn pan_bar(canvas: &mut Canvas<'_>, pan: i16, (x, y): (i16, i16), colour: Colour) {
-    canvas.icon(&shapes::PAN, (x + 5, y), colour);
-    canvas.rounded(Area::new(x + 23, y + 3, 32, 5), 2, theme::BACKGROUND);
-    let middle = x + 38;
-    let end = middle + pan * 15 / FULL;
-    let (left, width) = (middle.min(end), (end - middle).abs() + 1);
-    canvas.fill(Area::new(left, y + 3, width, 5), colour);
-    canvas.fill(Area::new(middle, y, 1, 11), theme::PAN_CENTRE);
-    canvas.rounded(Area::new(end - 1, y + 1, 3, 9), 1, colour);
+    let y = BOTTOM - 4 - strip.value(MixerRow::Level) * (HEIGHT / 8 - 1) / (FULL / 8);
+    canvas.rounded(Area::new(x + 16, TOP, 6, HEIGHT), 3, back);
+    canvas.rounded(Area::new(x + 16, y, 6, BOTTOM - y), 3, colour);
+    let handle = if selected == MixerRow::Level {
+        theme::SELECTED
+    } else {
+        theme::TEXT
+    };
+    canvas.rounded(Area::new(x + 7, y - 5, 24, 11), SMALL_RADIUS, handle);
+    canvas.fill(
+        Area::new(x + 13, y, 12, 1),
+        theme::BACKGROUND.mixed(handle, 90),
+    );
+
+    let lit = i16::from(session.peak(track)) * (HEIGHT / 8) / (FULL / 8);
+    canvas.rounded(Area::new(x + 39, TOP, 6, HEIGHT), 3, back);
+    if is_heard && lit > 0 {
+        canvas.rounded(Area::new(x + 39, BOTTOM - lit, 6, lit), 3, colour);
+    }
+
+    let pan_colour = colour_of(MixerRow::Pan);
+    canvas.icon(&shapes::PAN, (x + 7, 150), pan_colour);
+    canvas.rounded(Area::new(x + 25, 154, 24, 4), 2, back);
+    let dot = x + 33 + strip.value(MixerRow::Pan) * 8 / FULL;
+    canvas.rounded(Area::new(dot, 152, 8, 8), 4, pan_colour);
+    for (icon, send, row, y) in [
+        (&shapes::DELAY, Send::Delay, MixerRow::Delay, 168),
+        (&shapes::REVERB, Send::Reverb, MixerRow::Reverb, 186),
+    ] {
+        let colour = colour_of(row);
+        canvas.icon(icon, (x + 7, y), colour);
+        slider(canvas, (x + 25, y + 4, 24), strip.send(send), back, colour);
+    }
+
+    for (letter, is_on, x) in [("M", strip.is_muted, x + 6), ("S", strip.is_solo, x + 29)] {
+        let (button, text) = if is_on {
+            (theme::TEXT, theme::INK)
+        } else {
+            (back, theme::QUIET_TEXT)
+        };
+        canvas.rounded(Area::new(x, 208, 20, 20), CLIP_RADIUS, button);
+        text_around(canvas, letter, (x + 10, 218), text);
+    }
 }
 
 /// Draws the sounds of a kit or a sampler, or the keyboard of a synthesizer.
@@ -305,30 +331,33 @@ fn track(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, now:
         keyboard(canvas, interface, session, now, shades);
         return;
     }
-    let height = 960 / sounds;
+    let rows = sounds / 4;
+    let distance = 236 / rows;
     for sound in 0..sounds {
-        let (x, y) = (sound % 4 * 60, sound / 4 * height);
-        if !canvas.shows(y, height) {
+        let (x, y) = (GAP + sound % 4 * COLUMN, GAP + sound / 4 * distance);
+        let area = Area::new(x, y, COLUMN_WIDTH, distance - GAP);
+        if !canvas.shows(y - 2, distance) {
             continue;
         }
-        let area = Area::new(x, y, 60, height).inset(1);
-        canvas.rounded(area, PANEL_RADIUS, theme::PANEL);
-        let text = if sound == i16::from(interface.sound()) {
-            canvas.frame(area, PANEL_RADIUS, 3, theme::SELECTED);
-            theme::SELECTED
+        let is_selected = sound == i16::from(interface.sound());
+        let (back, text) = if is_selected {
+            (theme::RAISED, theme::SELECTED)
         } else {
-            theme::TEXT
+            (theme::PANEL, theme::QUIET_TEXT)
         };
+        card(canvas, area, CARD_RADIUS, is_selected, back);
         let number = Label::new(format_args!("{}", sound + 1));
-        let right = x + 52 - text_width(number.as_str());
-        canvas.text(number.as_str(), (right, y + 6), text);
+        let number = number.as_str();
         let icons = usize::try_from(sound)
             .ok()
-            .and_then(|sound| KIT_ICONS.get(sound));
-        if kind == TrackKind::Drums
-            && let Some((_, large)) = icons
-        {
-            canvas.icon(large, (x + 8, y + 42), shades.full);
+            .and_then(|sound| KIT_ICONS.get(sound))
+            .filter(|_| kind == TrackKind::Drums);
+        if let Some((_, large)) = icons {
+            text_before(canvas, number, (x + 47, y + 13), text);
+            canvas.icon(large, (x + 10, y + 40), shades.full);
+        } else {
+            let left = x + (COLUMN_WIDTH - LARGE.width(number)) / 2;
+            canvas.text(&LARGE, number, (left, y + area.height / 2), text);
         }
     }
 }
@@ -340,8 +369,12 @@ fn keyboard(
     now: Time,
     shades: &TrackShades,
 ) {
+    const TOP: i16 = 70;
+    const WIDTH: i16 = 14;
     let lights = interface.lights(session, now);
-    canvas.icon(track_icon(TrackKind::Synthesizer), (112, 28), shades.full);
+    let area = Area::new(GAP, GAP, 232, 232);
+    canvas.rounded(area, PANEL_RADIUS, theme::PANEL);
+    canvas.icon(&shapes::LARGE_SYNTH_TRACK, (104, 22), shades.full);
     let colour = |key: Key, colour: Colour| {
         if lights.is_on(Control::Key(key)) {
             shades.full
@@ -349,34 +382,32 @@ fn keyboard(
             colour
         }
     };
-    let (mut whites, mut blacks) = (0, 0);
-    while let Some(key) = Key::white(whites) {
-        let area = Area::new(i16::from(whites) * 15, 80, 14, 100);
-        canvas.rounded(area, SMALL_RADIUS, colour(key, theme::WHITE_KEY));
-        whites += 1;
+    for (whites, key) in (0..).zip((0..).map_while(Key::white)) {
+        let area = Area::new(8 + whites * WIDTH, TOP, WIDTH - 1, 110);
+        canvas.rounded(area, 4, colour(key, theme::WHITE_KEY));
     }
-    while let Some(key) = Key::black(blacks) {
+    for key in (0..).map_while(Key::black) {
         let before = Key::all().filter(|other| {
             other.number() < key.number() && matches!(other.place(), Place::White(_))
         });
         let before = i16::try_from(before.count()).unwrap_or_default();
-        let area = Area::new(before * 15 - 6, 76, 11, 62);
-        canvas.rounded(area, SMALL_RADIUS, theme::INK);
-        let area = Area::new(area.x + 1, area.y, 9, 61);
-        canvas.rounded(area, SMALL_RADIUS, colour(key, theme::BLACK_KEY));
-        blacks += 1;
+        let area = Area::new(8 + before * WIDTH - 5, TOP - 1, 9, 68);
+        canvas.rounded(area.inset(-1), 4, theme::PANEL);
+        canvas.rounded(area, 3, colour(key, theme::BLACK_KEY));
     }
     let (lowest, highest) = interface.key_range();
     let (lowest, highest) = (note_name(lowest), note_name(highest));
-    canvas.text(lowest.as_str(), (2, 188), theme::TEXT);
-    let right = 238 - text_width(highest.as_str());
-    canvas.text(highest.as_str(), (right, 188), theme::TEXT);
+    canvas.text(&SMALL, lowest.as_str(), (12, 200), theme::TEXT);
+    text_before(canvas, highest.as_str(), (228, 200), theme::TEXT);
 }
+
+/// The width of a step in a step editor.
+const STEP_WIDTH: i16 = 11;
 
 /// Returns the column of a step of the page in view.
 fn column(step: u8) -> i16 {
     let step = i16::from(step);
-    25 + step * 13 + step / 4 * 2
+    31 + step * 12 + step / 4 * 4
 }
 
 /// Returns the step of a clip that plays now.
@@ -385,33 +416,35 @@ fn played_step(session: &Session, clip: ClipId) -> Option<u8> {
     Some(position.step().number())
 }
 
-/// Draws the four pages of a clip in small, with a frame around the one in view.
-/// `look` returns the row of a note, from 0 to 8, and its colour.
+/// Draws the four pages of a clip in small, with a line around the one in view.
+/// `look` returns the row of a note, from 0 to 112 sixteenths of a pixel, and its
+/// colour.
 fn pages(
     canvas: &mut Canvas<'_>,
     interface: &Interface,
     session: &Session,
     look: impl Fn(Note, NoteNumber) -> (i16, Colour),
 ) {
-    if !canvas.shows(0, 15) {
+    if !canvas.shows(0, 21) {
         return;
     }
     let clip = interface.clip();
     let clip_steps = session.clip(clip).settings().steps().number();
     for page in 0..PAGES {
-        let area = Area::new(i16::from(page) * 60, 0, 59, 15);
-        let back = if page == interface.page() {
-            theme::PAGE_IN_VIEW
+        let is_in_view = page == interface.page();
+        let back = if is_in_view {
+            theme::RAISED
         } else if page * PAGE_STEPS < clip_steps {
             theme::PANEL
         } else {
             theme::QUIET_PANEL
         };
-        canvas.rounded(area, SMALL_RADIUS, back);
+        let area = Area::new(GAP + i16::from(page) * COLUMN, 5, COLUMN_WIDTH, 13);
+        card(canvas, area, SMALL_RADIUS, is_in_view, back);
     }
     let place = |step: u16| {
         let step = i16::try_from(step).unwrap_or_default();
-        step / 16 * 60 + 5 + step % 16 * 3 + step % 16 / 4
+        (GAP + 3 + step / 16 * COLUMN) * 16 + step % 16 * 49
     };
     for note in session.clip(clip).notes() {
         let Some(number) = notes::number(note) else {
@@ -419,18 +452,16 @@ fn pages(
         };
         let (row, colour) = look(note, number);
         let first = u16::from(note.step().number());
-        let end = first + notes::steps(note);
-        for step in first..end.min(64) {
-            let width = if step + 1 == end { 2 } else { 3 };
-            canvas.fill(Area::new(place(step), 3 + row, width, 1), colour);
+        let end = (first + notes::steps(note)).min(64);
+        for step in first..end {
+            let width = if step + 1 == end { 36 } else { 49 };
+            canvas.fine(Area::new(place(step), 120 + row, width, 20), colour);
         }
     }
-    let area = Area::new(i16::from(interface.page()) * 60, 0, 59, 15);
-    canvas.frame(area, SMALL_RADIUS, 1, theme::SELECTED);
     if let Some(step) = played_step(session, clip) {
-        let x = place(step.into());
-        canvas.fill(Area::new(x - 1, 0, 4, 15), theme::INK);
-        canvas.fill(Area::new(x, 0, 2, 15), theme::TEXT);
+        let x = place(step.into()) / 16;
+        canvas.rounded(Area::new(x - 1, 2, 4, 19), 2, theme::BACKGROUND);
+        canvas.rounded(Area::new(x, 2, 2, 19), 1, theme::TEXT);
     }
 }
 
@@ -440,12 +471,12 @@ fn hits(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, kind:
     let selected = interface.sound();
     let held = interface.held_notes().last();
     if let Some(note) = held.and_then(|held| notes::get(session, held)) {
-        values(canvas, interface, note, 0, 60);
+        values(canvas, interface, note, 11, [4, 63, 122, 181]);
     } else {
-        let sounds_per_row = i16::from(kind.sounds() / 8).max(1);
+        let last = i16::from(kind.sounds().max(2)) - 1;
         let colour = theme::track(clip.track()).full;
         pages(canvas, interface, session, |_, number| {
-            let row = i16::from(number.number()) / sounds_per_row;
+            let row = i16::from(number.number()) * 112 / last;
             let is_selected = number.number() == selected;
             (row, if is_selected { theme::SELECTED } else { colour })
         });
@@ -459,13 +490,18 @@ fn hits(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, kind:
     };
     let shown = (0..kind.sounds()).filter(|sound| is_shown(*sound));
     let others = i16::try_from(shown.clone().count()).unwrap_or(i16::MAX) - 1;
-    let row_height = 182_i16
+    let row_height = 180_i16
         .checked_div(others)
-        .map_or(26, |height| height.min(26));
+        .map_or(25, |height| height.min(25));
+    let selected_height = (211 - others * row_height).min(36);
     let mut y = STEPS_TOP;
     for sound in shown {
-        let height = if sound == selected { 40 } else { row_height };
-        if canvas.shows(y - 1, height + 2) {
+        let height = if sound == selected {
+            selected_height
+        } else {
+            row_height
+        };
+        if canvas.shows(y - 2, height + 2) {
             hit_row(canvas, interface, session, sound, (y, height - 2));
         }
         y += height;
@@ -483,19 +519,18 @@ fn hit_row(
     let is_selected = sound == interface.sound();
     let colour = theme::track(clip.track()).full;
     let front = if is_selected {
-        canvas.rounded(Area::new(0, y, 24, height), SMALL_RADIUS, theme::SELECTED);
+        canvas.rounded(Area::new(3, y, 25, height), 8, theme::SELECTED);
         theme::INK
     } else {
         colour
     };
     if Session::kind(clip.track()) == TrackKind::Drums {
         if let Some((icon, _)) = KIT_ICONS.get(usize::from(sound)) {
-            canvas.icon(icon, (1, y + (height - 22) / 2), front);
+            canvas.icon(icon, (6, y + (height - 19) / 2), front);
         }
-    } else if height >= 10 {
+    } else {
         let number = Label::new(format_args!("{}", sound + 1));
-        let x = 12 - text_width(number.as_str()) / 2;
-        canvas.text(number.as_str(), (x, y + (height - 16) / 2), front);
+        text_around(canvas, number.as_str(), (16, y + height / 2), front);
     }
     let played = played_step(session, clip);
     let first = interface.page() * PAGE_STEPS;
@@ -504,13 +539,12 @@ fn hit_row(
             theme::PLAYED_STEP
         } else {
             match (is_selected, step / 4 % 2 == 1) {
-                (true, true) => theme::SELECTED_ROW_OTHER_STEP,
-                (true, false) => theme::SELECTED_ROW_STEP,
+                (true, _) => theme::SELECTED_STEP,
                 (false, true) => theme::OTHER_STEP,
                 (false, false) => theme::STEP,
             }
         };
-        canvas.fill(Area::new(column(step), y, 12, height), back);
+        canvas.fill(Area::new(column(step), y, STEP_WIDTH, height), back);
     }
     for note in session.clip(clip).notes() {
         let number = notes::number(note).map(NoteNumber::number);
@@ -526,12 +560,20 @@ fn hit_row(
             colour
         };
         let level = i16::from(note.level().number());
-        let bar = ((height - 1) * level / FULL).max(2);
+        let bar = ((height - 2) * level / FULL).max(2);
         let x = column(step);
-        canvas.fill(Area::new(x + 1, y + height - bar, 10, bar), colour);
+        canvas.fill(
+            Area::new(x + 1, y + height - 1 - bar, STEP_WIDTH - 2, bar),
+            colour,
+        );
         let is_held = |held: NotePlace| held.step == note.step() && held.number.number() == sound;
         if interface.held_notes().any(is_held) {
-            canvas.frame(Area::new(x - 1, y - 1, 14, height + 2), 2, 2, theme::TEXT);
+            canvas.frame(
+                Area::new(x - 2, y - 2, STEP_WIDTH + 4, height + 4),
+                3,
+                2,
+                theme::TEXT,
+            );
         }
     }
 }
@@ -548,10 +590,12 @@ fn melody(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     pages(canvas, interface, session, |note, number| {
         let below = top - i16::from(number.number());
         let colour = theme::note(note.level(), note.pan());
-        ((below * 8 / 13).clamp(0, 8), colour)
+        ((below * 8).clamp(0, 112), colour)
     });
 
-    for (row, y) in (0..MELODY_ROWS).zip((STEPS_TOP..).step_by(14)) {
+    for (row, y) in
+        (0..MELODY_ROWS).zip((STEPS_TOP..).step_by(MELODY_ROW_HEIGHT.unsigned_abs().into()))
+    {
         if canvas.shows(y, MELODY_ROW_HEIGHT) {
             let number = interface.top().saturating_sub(row);
             let mut notes = session.clip(clip).notes();
@@ -561,9 +605,6 @@ fn melody(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
             melody_row(canvas, interface, session, (number, y), is_lit);
         }
     }
-    let marker = column(interface.step().number() % PAGE_STEPS);
-    canvas.rounded(Area::new(marker, 214, 12, 4), 2, theme::SELECTED);
-
     for is_drawn_selected in [false, true] {
         for note in session.clip(clip).notes() {
             if is_selected(note) == is_drawn_selected {
@@ -577,8 +618,13 @@ fn melody(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     let shown = held.or_else(|| session.clip(clip).notes().find(|note| is_selected(*note)));
     if let Some(note) = shown {
         let number = notes::number(note).map_or(0, NoteNumber::number);
-        canvas.text(note_name(number).as_str(), (1, 221), theme::SELECTED);
-        values(canvas, interface, note, 221, 50);
+        canvas.text(
+            &SMALL,
+            note_name(number).as_str(),
+            (4, 223),
+            theme::SELECTED,
+        );
+        values(canvas, interface, note, 223, [33, 77, 127, 183]);
     }
 }
 
@@ -596,12 +642,15 @@ fn melody_row(
         (false, true) => theme::WHITE_KEY,
         (false, false) => theme::FAR_WHITE_KEY,
     };
-    canvas.fill(Area::new(0, y, 23, 13), key);
+    let height = MELODY_ROW_HEIGHT - 1;
+    canvas.rounded(Area::new(GAP, y, 23, height), KEY_RADIUS, key);
     if is_black && !is_lit {
-        canvas.fill(Area::new(0, y, 15, 13), theme::BLACK_KEY);
+        canvas.rounded(Area::new(GAP, y, 15, height), KEY_RADIUS, theme::BACKGROUND);
+        canvas.rounded(Area::new(GAP, y, 14, height), KEY_RADIUS, theme::BLACK_KEY);
     }
     if number.is_multiple_of(12) {
-        canvas.text(note_name(number).as_str(), (3, y - 2), theme::INK);
+        let name = note_name(number);
+        text_around(canvas, name.as_str(), (16, y + height / 2), theme::INK);
     }
     let played = played_step(session, interface.clip());
     let first = interface.page() * PAGE_STEPS;
@@ -617,7 +666,7 @@ fn melody_row(
         } else {
             theme::STEP
         };
-        canvas.fill(Area::new(column(step), y, 12, 13), back);
+        canvas.fill(Area::new(column(step), y, STEP_WIDTH, height), back);
     }
 }
 
@@ -634,17 +683,18 @@ fn melody_note(canvas: &mut Canvas<'_>, interface: &Interface, note: Note, is_se
         return;
     }
     let step = |step: u16| column(u8::try_from(step - first).unwrap_or_default());
-    let (left, right) = (step(start.max(first)), step(end.min(page_end) - 1) + 12);
+    let (left, right) = (
+        step(start.max(first)),
+        step(end.min(page_end) - 1) + STEP_WIDTH,
+    );
     let y = STEPS_TOP + row * MELODY_ROW_HEIGHT;
-    let area = Area::new(left, y, right - left, 13);
+    let area = Area::new(left, y, right - left, MELODY_ROW_HEIGHT - 1);
     let colour = theme::note(note.level(), note.pan());
     if is_selected {
-        canvas.fill(area.inset(-2), theme::SELECTED);
-        canvas.fill(area, theme::INK);
-        canvas.fill(area.inset(1), colour);
-    } else {
-        canvas.fill(area, colour);
+        canvas.rounded(area.inset(-3), 3, theme::SELECTED);
+        canvas.fill(area.inset(-1), theme::INK);
     }
+    canvas.fill(area, colour);
 }
 
 fn note_name(number: u8) -> Label {
@@ -655,53 +705,32 @@ fn note_name(number: u8) -> Label {
     Label::new(format_args!("{name}{}", i16::from(number / 12) - 1))
 }
 
-/// Writes the values of a note that knobs 1 to 4 change, in columns that end at the
-/// right edge.
-fn values(canvas: &mut Canvas<'_>, interface: &Interface, note: Note, y: i16, width: i16) {
-    if !canvas.shows(y, 17) {
+/// Writes the values of a note that knobs 1 to 4 change, each from one of the columns
+/// on. The row `y` is their middle.
+fn values(canvas: &mut Canvas<'_>, interface: &Interface, note: Note, y: i16, columns: [i16; 4]) {
+    if !canvas.shows(y - 8, 16) {
         return;
     }
     let colour = theme::track(interface.track()).full;
     let page = interface.value_page();
-    let columns = (240 - 4 * width..).step_by(width.unsigned_abs().into());
-    for (number, x) in (0..4).zip(columns) {
-        value_icon(canvas, page, number, (x, y + 1), colour);
-        let label = value(note, page, number);
-        canvas.text(label.as_str(), (x + 16, y), theme::TEXT);
-    }
-}
-
-fn value_icon(
-    canvas: &mut Canvas<'_>,
-    page: ValuePage,
-    number: u8,
-    (x, y): (i16, i16),
-    colour: Colour,
-) {
-    let bars: &[(i16, i16, i16, i16)] = match (page, number) {
-        (ValuePage::Sound, 0) => &[(0, 10, 2, 4), (3, 7, 2, 7), (6, 4, 2, 10), (9, 1, 2, 13)],
-        (ValuePage::Sound, 1) => {
-            canvas.icon(&shapes::PAN, (x, y + 2), colour);
-            &[]
-        }
-        (ValuePage::Sound, 2) => &[(0, 6, 13, 3), (5, 1, 3, 13)],
-        (ValuePage::Sound, _) => {
-            canvas.rounded(Area::new(x, y + 1, 13, 13), 3, colour);
-            for (left, top) in [(2, 3), (8, 3), (2, 9), (8, 9)] {
-                canvas.fill(Area::new(x + left, y + top, 3, 3), theme::INK);
-            }
-            &[]
-        }
-        (ValuePage::Rhythm, 0) => &[(6, 1, 2, 13), (0, 4, 4, 7), (10, 4, 4, 7)],
-        (ValuePage::Rhythm, 1) => &[(0, 1, 3, 13), (5, 1, 3, 13), (10, 1, 3, 13)],
-        (ValuePage::Rhythm, 2) => {
-            canvas.frame(Area::new(x, y + 1, 13, 13), 6, 2, colour);
-            &[]
-        }
-        (ValuePage::Rhythm, _) => &[(3, 1, 2, 13), (8, 1, 2, 13), (0, 4, 13, 2), (0, 9, 13, 2)],
+    let icons = match page {
+        ValuePage::Sound => [
+            &shapes::LEVEL,
+            &shapes::NOTE_PAN,
+            &shapes::ENGINE_VALUE,
+            &shapes::CHANCE,
+        ],
+        ValuePage::Rhythm => [
+            &shapes::MICRO_TIMING,
+            &shapes::REPEATS,
+            &shapes::CONDITION,
+            &shapes::FINE_OFFSET,
+        ],
     };
-    for &(left, top, width, height) in bars {
-        canvas.fill(Area::new(x + left, y + top, width, height), colour);
+    for ((number, x), icon) in (0..4).zip(columns).zip(icons) {
+        canvas.icon(icon, (x, y - 7), colour);
+        let label = value(note, page, number);
+        canvas.text(&SMALL, label.as_str(), (x + 18, y), theme::TEXT);
     }
 }
 

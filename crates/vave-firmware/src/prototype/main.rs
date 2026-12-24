@@ -28,7 +28,7 @@ use static_cell::{ConstStaticCell, StaticCell};
 use vave_demo::{Memory, Sound};
 use vave_ui::{
     Interface, Picture, Session, Time,
-    canvas::{Canvas, Colour, text_width},
+    canvas::{Canvas, Colour, SMALL},
 };
 
 use crate::service::Input;
@@ -202,7 +202,7 @@ fn sleep() {
 fn draw_notice(canvas: &mut Canvas<'_>) {
     canvas.clear(Colour::new(12, 14, 20));
     for (line, y) in NOTICE.iter().zip((52..).step_by(24)) {
-        let x = (240 - text_width(line)) / 2;
-        canvas.text(line, (x, y), Colour::new(255, 197, 61));
+        let x = (240 - SMALL.width(line)) / 2;
+        canvas.text(&SMALL, line, (x, y + 8), Colour::new(255, 197, 61));
     }
 }

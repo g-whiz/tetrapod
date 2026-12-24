@@ -1,4 +1,7 @@
 //! Every colour of the screens, named for its purpose.
+//!
+//! The display has 5 or 6 bits for each channel. Dark colours between two others are
+//! written out, because a mixed one can round to a visible tint.
 
 use vave_seq::{Balance, Level, TRACKS, TrackIndex};
 
@@ -8,10 +11,10 @@ use crate::canvas::Colour;
 pub(crate) const BACKGROUND: Colour = Colour::new(12, 14, 20);
 /// A panel that holds other shapes.
 pub(crate) const PANEL: Colour = Colour::new(26, 27, 38);
-/// A shape that stands out from a panel.
-const RAISED: Colour = Colour::new(41, 46, 66);
+/// A selected panel, a button, and the empty part of a slider.
+pub(crate) const RAISED: Colour = Colour::new(41, 46, 66);
 /// A panel that is out of use, such as the channel of a silent track.
-pub(crate) const QUIET_PANEL: Colour = BACKGROUND.mixed(PANEL, 128);
+pub(crate) const QUIET_PANEL: Colour = Colour::new(16, 20, 33);
 /// What is selected or active.
 pub(crate) const SELECTED: Colour = Colour::new(255, 197, 61);
 /// Text, and what plays now.
@@ -22,18 +25,10 @@ pub(crate) const QUIET_TEXT: Colour = Colour::new(119, 123, 132);
 pub(crate) const INK: Colour = BACKGROUND;
 /// The outline of something empty.
 pub(crate) const EMPTY_OUTLINE: Colour = RAISED;
-/// The outline of a switch that is off.
-pub(crate) const SWITCH_OUTLINE: Colour = RAISED.mixed(QUIET_TEXT, 64);
+/// A button and the empty part of a slider on a panel that is out of use.
+pub(crate) const QUIET_RAISED: Colour = OTHER_STEP;
 /// The icon of a screen that has no function yet.
-pub(crate) const PLACEHOLDER: Colour = RAISED.mixed(QUIET_TEXT, 160);
-/// The unfilled part of a level bar.
-pub(crate) const BAR: Colour = RAISED;
-/// The unlit part of a meter.
-pub(crate) const METER: Colour = PANEL.mixed(RAISED, 128);
-/// The middle of a pan bar.
-pub(crate) const PAN_CENTRE: Colour = Colour::new(176, 180, 186);
-/// The page of a clip that is in view.
-pub(crate) const PAGE_IN_VIEW: Colour = RAISED;
+pub(crate) const PLACEHOLDER: Colour = QUIET_TEXT;
 
 /// The white keys at the edge of a melody.
 pub(crate) const WHITE_KEY: Colour = TEXT;
@@ -45,15 +40,11 @@ pub(crate) const BLACK_KEY: Colour = RAISED;
 /// A step in the first and third quarter of a page.
 pub(crate) const STEP: Colour = PANEL;
 /// A step in the second and fourth quarter of a page.
-pub(crate) const OTHER_STEP: Colour = PANEL.mixed(RAISED, 112);
+pub(crate) const OTHER_STEP: Colour = Colour::new(33, 36, 49);
 /// A step in the row of a black key.
-pub(crate) const BLACK_KEY_STEP: Colour = BACKGROUND.mixed(PANEL, 128);
-/// A step in the selected row, in the first and third quarter of a page.
-pub(crate) const SELECTED_ROW_STEP: Colour = RAISED;
-/// A step in the selected row, in the second and fourth quarter of a page.
-pub(crate) const SELECTED_ROW_OTHER_STEP: Colour = RAISED.mixed(QUIET_TEXT, 40);
-/// The selected step of a melody.
-pub(crate) const SELECTED_STEP: Colour = RAISED.mixed(QUIET_TEXT, 64);
+pub(crate) const BLACK_KEY_STEP: Colour = QUIET_PANEL;
+/// A step in the selected row or in the selected column.
+pub(crate) const SELECTED_STEP: Colour = RAISED;
 /// The step that plays now.
 pub(crate) const PLAYED_STEP: Colour = Colour::new(105, 110, 119);
 
@@ -69,8 +60,6 @@ pub(crate) struct TrackShades {
     pub(crate) full: Colour,
     /// A clip that does not play.
     pub(crate) clip: Colour,
-    /// The notes of a clip that does not play.
-    pub(crate) clip_notes: Colour,
     /// A clip that waits for its launch, while it blinks.
     pub(crate) waiting: Colour,
     /// The part of the line around a clip that has not played yet.
@@ -82,15 +71,14 @@ pub(crate) struct TrackShades {
 impl TrackShades {
     const fn new(full: Colour) -> Self {
         const fn shade(full: Colour, percent: u16) -> Colour {
-            BACKGROUND.mixed(full, percent * 256 / 100)
+            PANEL.mixed(full, percent * 256 / 100)
         }
         Self {
             full,
             clip: shade(full, 24),
-            clip_notes: shade(full, 90),
             waiting: shade(full, 62),
-            rest: shade(full, 30),
-            silent: shade(full, 42),
+            rest: shade(full, 35),
+            silent: QUIET_PANEL.mixed(full, 108),
         }
     }
 }

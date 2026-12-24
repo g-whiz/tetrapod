@@ -50,9 +50,9 @@ fn a_louder_note_in_a_melody_is_brighter_and_its_pan_changes_the_hue() {
         let inside = stage
             .display
             .chunks(240)
-            .filter(|row| row[24] == yellow && row[27] != yellow)
+            .filter(|row| row[29] == yellow && row[31] != yellow)
             .nth(5);
-        let pixel = u16::from_be_bytes(inside.unwrap()[30]);
+        let pixel = u16::from_be_bytes(inside.unwrap()[35]);
         [pixel >> 11, pixel >> 6 & 0x1f, pixel & 0x1f]
     };
     let _ = note(Knob::Two, 0);
@@ -146,8 +146,8 @@ fn the_page_and_the_rows_of_a_melody_follow_the_selected_step() {
     let near = stage.drawn_from(0);
     stage.turn(Knob::Select, 20);
     let far = stage.drawn_from(0);
-    let selected = near[240 * 14 + 30];
-    let frames = |picture: &[[u8; 2]]| [30, 90].map(|x| picture[240 * 14 + x] == selected);
+    let selected = near[240 * 4 + 30];
+    let frames = |picture: &[[u8; 2]]| [30, 90].map(|x| picture[240 * 4 + x] == selected);
     assert_eq!(
         (frames(&near), frames(&far)),
         ([true, false], [false, true])
@@ -158,8 +158,8 @@ fn the_page_and_the_rows_of_a_melody_follow_the_selected_step() {
     stage.turn(Knob::Algorithm, 60);
     stage.turn(Knob::Select, -1);
     let is_marked = |picture: &[[u8; 2]]| {
-        let rows = picture.chunks(240).skip(15).take(199);
-        rows.filter(|row| row[1] == selected).count() >= 13
+        let rows = picture.chunks(240).skip(22).take(190);
+        rows.filter(|row| row[10] == selected).count() == 12
     };
     assert!(
         is_marked(&stage.drawn_from(0)),
@@ -172,21 +172,21 @@ fn a_melody_scrolls_by_a_row_an_octave_or_to_its_highest_note() {
     let first_marked = |stage: &Stage| {
         let picture = stage.drawn_from(0);
         let yellow = (0xfe27_u16).to_be_bytes();
-        let mut rows = picture.chunks(240).enumerate().skip(16);
-        rows.find(|(_, row)| row[1] == yellow).map(|(row, _)| row)
+        let mut rows = picture.chunks(240).enumerate().skip(22);
+        rows.find(|(_, row)| row[10] == yellow).map(|(row, _)| row)
     };
     let mut stage = Stage::new();
     stage.open(2, 0);
     stage.tap(white(0));
     let row = first_marked(&stage).unwrap();
     stage.tap(button(Button::OctaveDown));
-    assert_eq!(first_marked(&stage), Some(row - 12 * 14));
+    assert_eq!(first_marked(&stage), Some(row - 12 * 13));
     stage.turn(Knob::Algorithm, 3);
-    assert_eq!(first_marked(&stage), Some(row - 9 * 14));
+    assert_eq!(first_marked(&stage), Some(row - 9 * 13));
 
     let mut stage = Stage::with_demo();
     stage.open(3, 0);
-    let highest_at_the_first_step = row - 13 * 14 + (72 + 2 - 67) * 14;
+    let highest_at_the_first_step = row - 13 * 13 + (72 + 2 - 67) * 13;
     assert_eq!(first_marked(&stage), Some(highest_at_the_first_step));
 }
 

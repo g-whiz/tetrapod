@@ -28,7 +28,7 @@ The screens and what each control does are planned on the branch `feature/interf
 | `Interface` | The present screen, the held controls, and the notes that wait for a second tap. It takes an `Event` with its time and changes the session. |
 | `Session` | The song and the sequencer of `vave-seq`, a mixer, and the peaks of the tracks |
 | `Picture` | Goes through the 30 strips and passes on only the regions that changed |
-| `canvas` | The only functions that write pixels: rectangle, rounded rectangle, frame, part of a frame, triangle, icon, and text |
+| `canvas` | The only functions that write pixels: rectangle, rounded rectangle, frame, part of a frame, rectangle with a place in sixteenths of a pixel, icon, and text |
 | `Lights` | Which controls are lit |
 
 A key that holds a note changes this note only while the editor that it was pressed in stays open. When an editor opens, the keys that are down only sound until they go up. Each turn of a knob also turns the release of a held note into more than a tap, so that a short press with a turn never removes the note.
@@ -37,7 +37,7 @@ The interface has no clock. Each call gets the time in milliseconds, so a test c
 
 The memory holds one strip and a checksum for each tile of 30 by 8 pixels, and no whole picture. A shape is drawn once for each strip that it touches, so every function computes a pixel from its place on the display and never from the strip. A test compares pictures drawn with different strips.
 
-All colours are in the module `theme`, with names for their purpose. No other module names a colour value or writes a pixel. Icons and characters are tables with 2 bits of coverage for each pixel. The characters come from GNU Unifont 18.0.02, which is under the GPL-2.0-or-later with a font exception, and also under the SIL Open Font License 1.1 [UNIFONT].
+All colours are in the module `theme`, with names for their purpose. No other module names a colour value or writes a pixel. Icons and characters are tables with 4 bits of coverage for each pixel. The characters are pictures of Rubik 2.300 in two sizes, under the SIL Open Font License 1.1 [RUBIK].
 
 The palette takes its dark tones, its track colours, and the ends of its pan scale from Tokyo Night (Apache-2.0) [TOKYO], and its yellow, white, and grey tones from the palette of Radix (MIT) [RADIX].
 
@@ -94,9 +94,8 @@ The emulator was the first plan for this page. It can start the plain image with
 ## 6. Open Questions
 
 1. How much of one core the interface needs on the unit is not known. The emulator counts one cycle for each instruction, and the chip needs more.
-2. The rounded shapes with smoothed edges and another font are planned and not built.
-3. The projects, the question about unsaved changes, and the editors of the sampler and the drum kit are planned and not built.
-4. The speed of the simulation on a real phone is not measured.
+2. The projects, the question about unsaved changes, and the editors of the sampler and the drum kit are planned and not built.
+3. The speed of the simulation on a real phone is not measured.
 
 ## 7. Changes for the Real Firmware
 
@@ -124,5 +123,5 @@ Samples stay out of the repository, and this image has none. An image with sampl
 ## 10. References
 
 - [RADIX] The palette of Radix, the repository `radix-ui/colors` on GitHub, read on 2026-12-24.
+- [RUBIK] Rubik, version 2.300, read on 2026-12-24, <https://github.com/googlefonts/rubik>.
 - [TOKYO] Tokyo Night, read on 2026-12-24, <https://github.com/folke/tokyonight.nvim>.
-- [UNIFONT] GNU Unifont, licence section, read on 2026-12-24, <https://unifoundry.com/unifont/>.

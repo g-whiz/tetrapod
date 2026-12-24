@@ -1,4 +1,4 @@
-use vave_ui::canvas::{Area, Canvas, Colour, Pixels, ROWS, WIDTH};
+use vave_ui::canvas::{Area, Canvas, Colour, LARGE, Pixels, ROWS, SMALL, WIDTH};
 
 const BACK: Colour = Colour::new(0, 0, 0);
 const FRONT: Colour = Colour::new(255, 255, 255);
@@ -24,8 +24,9 @@ fn all_shapes(canvas: &mut Canvas<'_>) {
     canvas.rounded(Area::new(-6, -4, 20, 20), 8, FRONT);
     canvas.frame(Area::new(60, 2, 50, 47), 10, 3, FRONT);
     canvas.frame_part(Area::new(120, 6, 53, 44), (7, 3), FRONT, (3, 5));
-    canvas.triangle((180, 25), 16, 28, FRONT);
-    canvas.text("Ag#1", (200, 9), FRONT);
+    canvas.fine(Area::new(16 * 180 + 5, 16 * 20 + 9, 16 * 9 + 3, 44), FRONT);
+    canvas.text(&SMALL, "Ag#1", (200, 17), FRONT);
+    canvas.text(&LARGE, "48", (200, 45), FRONT);
 }
 
 #[test]
@@ -79,4 +80,27 @@ fn a_part_of_a_frame_grows_clockwise_from_the_top_middle() {
     let whole = drawn(0, |canvas| canvas.frame(area, 6, 3, FRONT));
     assert_eq!(part(80), whole);
     assert!(part(0).iter().flatten().all(|pixel| *pixel == 0));
+}
+
+#[test]
+fn a_part_of_a_frame_colours_only_the_corners_that_it_has_reached() {
+    let area = Area::new(10, 10, 40, 40);
+    for (part, reached) in [
+        (4, [false; 4]),
+        (20, [true, false, false, false]),
+        (40, [true, true, false, false]),
+        (60, [true, true, true, false]),
+        (80, [true; 4]),
+    ] {
+        let rows = drawn(0, |canvas| {
+            canvas.frame_part(area, (8, 2), FRONT, (part, 80));
+        });
+        let corners = [(40, 10), (40, 40), (10, 40), (10, 10)];
+        let is_reached = corners.map(|(x, y)| {
+            let rows = rows[y..y + 10].iter();
+            rows.flat_map(|row| &row[x..x + 10])
+                .any(|pixel| *pixel != 0)
+        });
+        assert_eq!(is_reached, reached, "{part} of 80");
+    }
 }

@@ -1,6 +1,6 @@
 //! The few functions that every shape on the display goes through.
 
-use crate::shapes::CHARACTERS;
+pub use crate::shapes::{LARGE, SMALL};
 
 /// The width of the display in pixels.
 pub const WIDTH: usize = 240;
@@ -10,11 +10,6 @@ pub const ROWS: usize = 8;
 /// The pixels of a [`Canvas`], row by row, each as 5 bits of red, 6 of green, and 5
 /// of blue.
 pub type Pixels = [[u16; WIDTH]; ROWS];
-
-/// The width of a character in pixels.
-const CHARACTER_WIDTH: i16 = 8;
-/// The height of a character in pixels.
-const CHARACTER_HEIGHT: i16 = 16;
 
 /// The weight that covers a pixel fully.
 const SOLID: u16 = 256;
@@ -141,7 +136,7 @@ impl Area {
     }
 }
 
-/// A shape with 2 bits of coverage for each pixel.
+/// A shape with 4 bits of coverage for each pixel.
 #[derive(Debug)]
 pub struct Icon {
     x: i16,
@@ -153,8 +148,8 @@ pub struct Icon {
 impl Icon {
     /// Creates an icon that is drawn `x` and `y` pixels away from its place.
     ///
-    /// A byte holds four pixels, with the left one in the highest bits, and each
-    /// row starts with a new byte.
+    /// A byte holds two pixels, with the left one in the higher bits, and each row
+    /// starts with a new byte.
     #[must_use]
     pub const fn new(x: i16, y: i16, width: usize, coverage: &'static [u8]) -> Self {
         Self {
@@ -163,6 +158,51 @@ impl Icon {
             width,
             coverage,
         }
+    }
+}
+
+/// A character of a [`Font`].
+#[derive(Debug)]
+pub struct Glyph {
+    advance: i16,
+    shape: Icon,
+}
+
+impl Glyph {
+    /// Creates a character after which the next one follows `advance` pixels to the
+    /// right. The place of `shape` is relative to the left edge and to the middle of
+    /// the capitals.
+    #[must_use]
+    pub const fn new(advance: i16, shape: Icon) -> Self {
+        Self { advance, shape }
+    }
+}
+
+/// The characters of one size.
+#[derive(Debug)]
+pub struct Font {
+    first: u8,
+    glyphs: &'static [Glyph],
+}
+
+impl Font {
+    /// Creates a font whose first character has the ASCII code `first`.
+    #[must_use]
+    pub const fn new(first: u8, glyphs: &'static [Glyph]) -> Self {
+        Self { first, glyphs }
+    }
+
+    /// Returns the width of a text in pixels.
+    #[must_use]
+    pub fn width(&self, text: &str) -> i16 {
+        self.glyphs_of(text).map(|glyph| glyph.advance).sum()
+    }
+
+    /// Returns the characters of a text without those that the font does not have.
+    fn glyphs_of(&self, text: &str) -> impl Iterator<Item = &'static Glyph> {
+        let (first, glyphs) = (self.first, self.glyphs);
+        text.bytes()
+            .filter_map(move |byte| glyphs.get(usize::from(byte.checked_sub(first)?)))
     }
 }
 
@@ -248,18 +288,16 @@ impl<'pixels> Canvas<'pixels> {
         let drawn = i16::try_from(drawn).map_or(around, |drawn| drawn.min(around));
         let half = width / 2;
         self.border(area, radius, border, colour, |x, y| {
-            let way = if y < border {
-                if x < half {
-                    around + x - half
-                } else {
-                    x - half
-                }
-            } else if x >= width - border {
+            let (from_right, from_bottom) = (width - 1 - x, height - 1 - y);
+            let nearest = x.min(from_right).min(y).min(from_bottom);
+            let way = if y == nearest {
+                (x - half).rem_euclid(around)
+            } else if from_right == nearest {
                 half + y
-            } else if y >= height - border {
-                half + height + width - 1 - x
+            } else if from_bottom == nearest {
+                half + height + from_right
             } else {
-                half + height + width + height - 1 - y
+                half + height + width + from_bottom
             };
             way < drawn
         });
@@ -298,53 +336,53 @@ impl<'pixels> Canvas<'pixels> {
         }
     }
 
-    /// Draws a triangle that points to the right, from its left edge on. Its middle
-    /// row is `y`, with `half` rows above and below.
-    pub fn triangle(&mut self, (x, y): (i16, i16), half: i16, length: i16, colour: Colour) {
-        for row in (-half..=half).filter(|_| half > 0) {
-            if self.shows(y + row, 1) {
-                let sixteenths = 16 * length * (half - row.abs()) / half;
-                let end = x + sixteenths / 16;
-                self.fill(Area::new(x, y + row, end - x, 1), colour);
-                self.blend(end, y + row, colour, (sixteenths % 16).unsigned_abs() * 16);
+    /// Fills a rectangle whose place and size are in sixteenths of a pixel. Pixels at
+    /// its edges are covered partly.
+    pub fn fine(&mut self, area: Area, colour: Colour) {
+        let covered = |pixel: i16, start: i16, size: i16| {
+            let (first, end) = (start.max(pixel * 16), (start + size).min(pixel * 16 + 16));
+            (end - first).max(0).unsigned_abs()
+        };
+        let pixels = |start: i16, size: i16| {
+            let end = start + size;
+            start.div_euclid(16)..end.div_euclid(16) + i16::from(end.rem_euclid(16) > 0)
+        };
+        let columns = pixels(area.x, area.width);
+        for y in pixels(area.y, area.height) {
+            if !self.shows(y, 1) {
+                continue;
+            }
+            let row = covered(y, area.y, area.height);
+            for x in columns.clone() {
+                self.blend(x, y, colour, row * covered(x, area.x, area.width));
             }
         }
     }
 
     /// Draws an icon.
     pub fn icon(&mut self, icon: &Icon, (x, y): (i16, i16), colour: Colour) {
-        let place = (x + icon.x, y + icon.y);
-        self.shape(icon.coverage, icon.width, place, colour);
-    }
-
-    /// Writes characters from `x` on to the right. A character without a shape
-    /// leaves its place empty.
-    pub fn text(&mut self, text: &str, (x, y): (i16, i16), colour: Colour) {
-        if !self.shows(y, CHARACTER_HEIGHT) {
-            return;
-        }
-        for (x, byte) in (x..).step_by(8).zip(text.bytes()) {
-            let place = usize::from(byte).checked_sub(32);
-            if let Some(shape) = place.and_then(|place| CHARACTERS.get(place)) {
-                self.shape(shape, 8, (x, y), colour);
-                self.shape(shape, 8, (x + 1, y), colour);
-            }
-        }
-    }
-
-    fn shape(&mut self, coverage: &[u8], width: usize, (x, y): (i16, i16), colour: Colour) {
-        const WEIGHTS: [u16; 4] = [0, 85, 171, SOLID];
-        for (y, row) in (y..).zip(coverage.chunks_exact(width.div_ceil(4).max(1))) {
+        let (x, y) = (x + icon.x, y + icon.y);
+        for (y, row) in (y..).zip(icon.coverage.chunks_exact(icon.width.div_ceil(2).max(1))) {
             if !self.shows(y, 1) {
                 continue;
             }
-            let weights = row.iter().flat_map(|byte| {
-                let weight = |shift: u8| WEIGHTS[usize::from(byte >> shift & 3)];
-                [weight(6), weight(4), weight(2), weight(0)]
-            });
-            for (x, weight) in (x..).zip(weights.take(width)) {
+            let weight = |steps: u8| u16::from(steps) * SOLID / 15;
+            let weights = row
+                .iter()
+                .flat_map(|byte| [weight(byte >> 4), weight(byte & 15)]);
+            for (x, weight) in (x..).zip(weights.take(icon.width)) {
                 self.blend(x, y, colour, weight);
             }
+        }
+    }
+
+    /// Writes a text from `x` on to the right. The row `y` is the middle of its
+    /// capitals.
+    pub fn text(&mut self, font: &Font, text: &str, (x, y): (i16, i16), colour: Colour) {
+        let mut x = x;
+        for glyph in font.glyphs_of(text) {
+            self.icon(&glyph.shape, (x, y), colour);
+            x += glyph.advance;
         }
     }
 
@@ -368,10 +406,4 @@ impl<'pixels> Canvas<'pixels> {
             };
         }
     }
-}
-
-/// Returns the width of a text in pixels.
-#[must_use]
-pub fn text_width(text: &str) -> i16 {
-    i16::try_from(text.len()).map_or(i16::MAX, |length| length.saturating_mul(CHARACTER_WIDTH))
 }
