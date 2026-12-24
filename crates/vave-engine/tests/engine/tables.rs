@@ -114,7 +114,7 @@ fn the_screen_shows_each_parameter_in_its_unit() {
             .collect()
     };
     let synthesizer = [Unit::Hertz, Unit::Seconds, Unit::Semitones, Unit::Percent];
-    let expected: [&[u8]; 4] = [&[8], &[10, 11, 13, 16], &[4, 6], &[1, 3, 5, 12]];
+    let expected: [&[u8]; 4] = [&[8], &[10, 11, 13, 16], &[4, 6, 22], &[1, 3, 5, 12, 23]];
     assert_eq!(
         synthesizer.map(|unit| in_unit(&SYNTHESIZER, unit)),
         expected
@@ -337,6 +337,9 @@ fn the_synthesizer_has_its_parameters() {
         "Glide when",
         "Level",
         "Pan",
+        "Unison",
+        "Detune",
+        "Spread",
     ];
     assert_eq!(names(&SYNTHESIZER), (0..).zip(expected).collect::<Vec<_>>());
     for number in [1, 3] {
@@ -356,6 +359,9 @@ fn the_synthesizer_has_its_parameters() {
     assert_curve(&SYNTHESIZER, 16, [0.0, 5.0, 0.0]);
     assert_curve(&SYNTHESIZER, 19, [0.0, 1.0, factor(-12.0)]);
     assert_curve(&SYNTHESIZER, 20, PAN);
+    assert_curve(&SYNTHESIZER, 22, [0.0, 1.0, 0.16]);
+    assert_curve(&SYNTHESIZER, 23, [0.0, 1.0, 0.5]);
+    assert_eq!(choices(&SYNTHESIZER, 21), ["Off", "On"]);
     assert_eq!(choices(&SYNTHESIZER, 7), ["Low", "Band", "High"]);
     assert_eq!(choices(&SYNTHESIZER, 14), ["1", "2", "3", "4"]);
     assert_eq!(choices(&SYNTHESIZER, 15), ["On", "Off"]);
@@ -367,6 +373,7 @@ fn the_synthesizer_has_its_parameters() {
         (15, "On"),
         (17, "Even"),
         (18, "Always"),
+        (21, "Off"),
     ] {
         assert_choice(&SYNTHESIZER, number, default);
     }

@@ -3,6 +3,7 @@
 mod glide;
 mod settings;
 mod tone;
+mod unison;
 
 use vave_mod::{Patch, Place, TICK_FRAMES, TrackModulation, VOICES, VoiceIndex};
 use vave_seq::{NoteEnd, NoteStart};
@@ -15,10 +16,11 @@ use crate::{
 };
 use settings::{Settings, Values, number};
 use tone::Tone;
+use unison::Part;
 
 type Table = ParameterTable<{ table_size(&SYNTHESIZER) }>;
 
-/// The state of a synthesizer with the parameters of [`SYNTHESIZER`](crate::SYNTHESIZER).
+/// The state of a synthesizer with the parameters of [`SYNTHESIZER`].
 ///
 /// In each control tick, the caller passes the notes, moves the modulation on, renders the
 /// tick, and finishes it, in this order. All functions but [`new`](Self::new) are safe to
@@ -63,7 +65,7 @@ pub struct Synthesizer {
 #[derive(Clone, Debug)]
 struct Slot {
     tone: Option<Tone>,
-    next: Option<NoteStart>,
+    next: Option<(NoteStart, Part)>,
 }
 
 impl Slot {
@@ -95,7 +97,7 @@ impl Synthesizer {
     };
 
     /// Creates a synthesizer without a sounding voice. `patch` holds
-    /// [`SYNTHESIZER`](crate::SYNTHESIZER) as its instrument.
+    /// [`SYNTHESIZER`] as its instrument.
     ///
     /// A parameter that the patch does not declare counts as 0.
     #[must_use]
@@ -108,16 +110,35 @@ impl Synthesizer {
     /// Starts a note in the next tick that is rendered.
     ///
     /// The note takes a free voice, or takes over one that sounds. The voice then keeps its
-    /// phase, its filter, and its loudness, so that it does not click.
+    /// phase, its filter, and its loudness, so that it does not click. With the parameter
+    /// `Unison`, the note takes all voices that may sound, and the result is that of the
+    /// first one.
     pub fn note_on(&mut self, start: NoteStart, modulation: &mut TrackModulation) -> Placement {
         let limit = self.voice_limit(modulation);
+        let unison = self.table.get(number::UNISON);
+        let unison = unison.and_then(|parameter| modulation.next_choice(parameter));
+        let count = if unison == Some(1) { limit } else { 1 };
+        let placement = self.start_voice(start, Part::new(0, count), limit, modulation);
+        for index in 1..count {
+            self.start_voice(start, Part::new(index, count), limit, modulation);
+        }
+        placement
+    }
+
+    fn start_voice(
+        &mut self,
+        start: NoteStart,
+        part: Part,
+        limit: u8,
+        modulation: &mut TrackModulation,
+    ) -> Placement {
         let slots = &self.slots;
         let loudness = |voice| loudness(slots, voice);
         let placement = self.voices.start_note(start, limit, loudness);
         if let Placement::Started { voice, .. } = placement
             && let Some(slot) = self.slots.get_mut(usize::from(voice.number()))
         {
-            slot.next = Some(start);
+            slot.next = Some((start, part));
             modulation.note_on(voice, &note_values(start));
         }
         placement
@@ -125,7 +146,7 @@ impl Synthesizer {
 
     /// Releases a note. The end of a note that no longer sounds does nothing.
     pub fn note_off(&mut self, end: NoteEnd, modulation: &mut TrackModulation) {
-        if let Some(voice) = self.voices.note_off(end) {
+        while let Some(voice) = self.voices.note_off(end) {
             modulation.note_off(voice);
         }
     }

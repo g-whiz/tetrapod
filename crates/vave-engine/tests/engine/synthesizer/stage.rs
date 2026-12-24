@@ -28,6 +28,9 @@ pub(super) mod number {
     pub(in super::super) const GLIDE_WHEN: u8 = 18;
     pub(in super::super) const LEVEL: u8 = 19;
     pub(in super::super) const PAN: u8 = 20;
+    pub(in super::super) const UNISON: u8 = 21;
+    pub(in super::super) const DETUNE: u8 = 22;
+    pub(in super::super) const SPREAD: u8 = 23;
 }
 
 /// Returns the setting of a share from 0 to 1.

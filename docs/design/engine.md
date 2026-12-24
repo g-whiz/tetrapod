@@ -185,12 +185,27 @@ The module `synthesizer` follows these rules, which are proposals:
 
 | 4 voices, slowest block | Kernel `synthesizer` | `load-track-synthesizer`, without its inserts |
 | --- | --- | --- |
-| Modulation | 110,075 | 57,669 |
-| Synthesizer | 129,657 | 69,402 |
+| Modulation | 113,805 | 57,669 |
+| Synthesizer | 130,377 | 69,402 |
 
-The kernel does more on purpose. All 4 voices are taken over in one tick, all 32 connections are used, and each parameter that a modulator can move changes in each tick, so every gain, the mix, and the envelope settings move. The load has no amplitude envelope, no glide, no mix, and no gains for the level and the pan of a note. The full load therefore counts too little for a synthesizer until step 17 replaces its hand-made tracks (inferred). The fastest block of the kernel takes 174,168 cycles for both parts.
+The kernel does more on purpose. All 4 voices are taken over in one tick, all 32 connections are used, and each parameter that a modulator can move changes in each tick, so every gain, the mix, and the envelope settings move. The load has no amplitude envelope, no glide, no mix, and no gains for the level and the pan of a note. The full load therefore counts too little for a synthesizer until step 17 replaces its hand-made tracks (inferred). The fastest block of the kernel takes 175,479 cycles for both parts.
 
-By the call graph of the image, the kernel uses at most 1,964 bytes of stack. The largest frames are 1,420 bytes in the function that creates the synthesizer and 1,236 in the one that renders a block.
+By the call graph of the image, the kernel uses at most 1,948 bytes of stack. The largest frames are 1,528 bytes in the function that creates the synthesizer and 1,220 in the one that renders a block.
+
+#### Unison
+
+With `Unison` on, one note plays all voices that `Voices` allows, detuned against each other and spread over the stereo field. With 4 voices, a note has 8 saws, and the track plays one note at a time. The whole section is a proposal, and the module implements it.
+
+- Voices: `note_on` starts the note on one voice after another, by the table of Section 5.1. While the old note sounds, the new one takes over its voices in the order in which they started, so each voice keeps its place in the note. `Voices` needs no change.
+- Note ends: `note_off` releases all voices that hold the note.
+- Limits: `limit_voices` and a lower `Voices` remove the oldest voices of the note first. The rest keep their places, and the note loses power until the next one starts. A second note in the same tick is dropped, and counts as one lost note.
+- Glide and `Retrigger`: each voice glides by itself with the same times, so the distances stay the same.
+- Modulation: all voices get the same note values and start their modulators in the same tick, so a modulator for each voice moves the note as a whole.
+- Detuning: voice k of n lies at `Detune` x (2k / (n - 1) - 1) from the pitch of the note, with k from 0. `Detune` is therefore the distance of the outer voices. `Spread` places the voices in the same way around the pan, so the lowest one is on the left.
+- Start phases: the oscillators of the voices start at multiples of the golden section of a cycle, and those of the first voice at 0. If all started at 0, the note would begin with a peak as high as the sum of all saws. The phases are the same for each note that starts on silence. A takeover keeps the phases that it finds.
+- Level: each voice has the gain 1 / sqrt(n), which keeps the power of the note to within 1 dB for 1 to 4 voices (measured in the host tests). The peaks still grow, because the saws meet in phase from time to time.
+
+A note with 4 voices costs what a chord of 4 notes costs. A chord of supersaws would need more saws in each voice. By the calibrated estimate, one saw takes about 610 cycles per voice and tick, and its frequency about 120 more. With 4 voices, each further saw per voice then costs about 11,700 cycles per block, and 7 saws in place of 2 cost about 58,000 (calculated). That is 6% of a block of one core at 320 MHz and adds 45% to the cycles of the synthesizer. The state grows by 16 bytes for each saw. This form is not built, because the full load leaves almost no room for it.
 
 ### 4.5. Values of a Note
 
@@ -515,6 +530,11 @@ Synthesizer:
 | 18 | `Glide when` | `Always`, `Connected` | `Always` | Choice |
 | 19 | `Level` | `Decibels`, -60 to 0 dB | -12 dB | Voice |
 | 20 | `Pan` | `Linear`, -1 to 1 | 0 | Voice |
+| 21 | `Unison` | `Off`, `On` | `Off` | Choice |
+| 22 | `Detune` | `Square`, 0 to 1 semitone | 0.16 semitones | Track |
+| 23 | `Spread` | `Linear`, 0 to 1 | 0.5 | Track |
+
+The numbers from 24 to 127 are free.
 
 ### 7.3. Tables of the Inserts and the Channel
 
@@ -907,7 +927,7 @@ Each step is a change of its own that passes `just check`, is reviewed, and is m
 | 6 | `vave-dsp`: `Filter::process_mono` and `StereoGain`, which exist | 2 |
 | 7 | `vave-mod`: `TrackModulation::load`, and the indices of a place in one pass with `Patch::parameters`, which exist | 3 |
 | 8 | `vave-engine`: `counts`, `recording`, `report`, the tables, and `voices` with tails, which exist. Also `context`, `note`, and empty modules for steps 9 to 11. `DELAY_SAMPLES` comes with step 13, and `Pressure` with step 15. | 1, 3, 4 |
-| 9 | Module `synthesizer`, with takeover and glide, which exists | 6, 7, 8 |
+| 9 | Module `synthesizer`, with takeover, glide, and unison, which exists | 6, 7, 8 |
 | 10 | Module `kit`, with the ring-down of `vave-dsp`, which exists | 6, 7, 8, 18 |
 | 11 | Module `breaks` | 6, 7, 8 |
 | 12 | Modules `insert` and `slot`, with the crossfade | 7, 8 |

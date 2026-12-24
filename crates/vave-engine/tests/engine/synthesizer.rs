@@ -5,4 +5,5 @@ mod glides;
 mod levels;
 mod pitches;
 mod stage;
+mod unisons;
 mod voice_limits;

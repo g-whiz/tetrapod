@@ -8,7 +8,7 @@ use super::stage::{SAMPLE_RATE, Stage, down, number, plain, share};
 ///
 /// The phase of the tone against a sine of `hertz` moves between two windows, which gives
 /// the difference of the two frequencies.
-fn cents_above(samples: &[f32], hertz: f64) -> f64 {
+pub(super) fn cents_above(samples: &[f32], hertz: f64) -> f64 {
     let window = samples.len() / 2;
     let phase = |start: usize| {
         let (mut real, mut imaginary) = (0.0, 0.0);
@@ -31,7 +31,7 @@ fn to_f64(frames: usize) -> f64 {
     f64::from(u32::try_from(frames).unwrap())
 }
 
-fn hertz(semitones: f64) -> f64 {
+pub(super) fn hertz(semitones: f64) -> f64 {
     440.0 * ((semitones - 69.0) / 12.0).exp2()
 }
 

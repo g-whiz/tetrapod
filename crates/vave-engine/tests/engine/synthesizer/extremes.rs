@@ -6,7 +6,7 @@ use vave_mod::{
 use super::stage::{Stage, down, up};
 use crate::random::Random;
 
-const PARAMETERS: u8 = 21;
+const PARAMETERS: u8 = 24;
 
 /// The loudest sound of 4 voices at the highest resonance, with a margin for the overshoot
 /// of moving parameters.
@@ -74,7 +74,7 @@ fn full_modulation_and_random_changes_give_finite_sound() {
             let connection = Connection::new(Source::Slot(slot), target, sign);
             let change = PatchChange::Connection(place, Some(connection));
             if stage.modulation.apply(&change).is_ok() {
-                assert!((4..=20).contains(&number) || [1, 3].contains(&number));
+                assert!((4..=20).contains(&number) || [1, 3, 22, 23].contains(&number));
             }
         }
         play_notes(&mut stage, &mut random, 100);
