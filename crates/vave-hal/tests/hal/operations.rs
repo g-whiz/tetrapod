@@ -1,0 +1,106 @@
+use vave_hal::{simulated::Extent, store_range::STORE};
+
+use crate::{
+    device::{SimulatedDevice, USUAL_STATUS},
+    unit::{Unit, can_change, project},
+};
+
+#[test]
+fn the_start_only_reads() {
+    let mut unit = Unit::new();
+    assert_eq!(unit.flash().fault(), None);
+    let log = unit.take_log();
+    assert!(!log.is_empty() && !log.iter().any(can_change));
+    assert!(!unit.device().has_writer);
+}
+
+#[test]
+fn projects_are_saved_deleted_and_loaded() {
+    let mut unit = Unit::new();
+    for (number, notes) in (0..).zip([0, 40, 512, 300]) {
+        unit.save(number, &project("First", notes)).unwrap();
+    }
+    for round in ["Second", "Third", "Fourth"] {
+        for (number, notes) in (0..).zip([512, 0, 100, 511]) {
+            unit.save(number, &project(round, notes)).unwrap();
+            assert_eq!(unit.load(number).as_deref(), Some(round));
+        }
+    }
+    unit.delete(1).unwrap();
+    let log = unit.take_log();
+    assert!(log.iter().any(can_change));
+    for start in [SimulatedDevice::restart_cores, |device: SimulatedDevice| {
+        device.restart(Extent::Full)
+    }] {
+        unit.restart(start);
+        assert_eq!(unit.flash().fault(), None);
+        for number in 0..4 {
+            let name = (number != 1).then_some("Fourth");
+            assert_eq!(unit.load(number).as_deref(), name);
+        }
+    }
+    let device = unit.device();
+    assert!(device.is_untouched_outside());
+    assert_eq!(device.port.stored_status(), USUAL_STATUS);
+}
+
+#[test]
+fn the_boot_area_is_protected_only_during_a_save() {
+    let mut unit = Unit::new();
+    assert_eq!(unit.device().port.status(), USUAL_STATUS);
+    unit.flash().open().unwrap();
+    let port = &unit.device().port;
+    assert_eq!(port.status(), [0x6c, 0x02]);
+    assert!(port.protects(0) && port.protects(0x3fff));
+    assert!(!port.protects(0x4000) && !STORE.step_by(0x100).any(|page| port.protects(page)));
+    unit.flash().close();
+    assert_eq!(unit.device().port.status(), USUAL_STATUS);
+}
+
+#[test]
+fn the_routine_lies_in_ram_only_during_a_save() {
+    let mut unit = Unit::new();
+    assert!(!unit.device().has_writer);
+    unit.flash().open().unwrap();
+    assert!(unit.device().has_writer);
+    unit.flash().close();
+    assert!(!unit.device().has_writer);
+}
+
+/// Cuts the power in each erase and each program of a save and of a deletion, before, in the
+/// middle of, and after its effect.
+#[test]
+fn a_loss_of_power_leaves_the_old_or_the_new_version() {
+    let mut first = Unit::new();
+    for number in 0..4 {
+        first.save(number, &project("Old", 20)).unwrap();
+    }
+    let start = first.device().clone();
+    for is_deletion in [false, true] {
+        for extent in [Extent::None, Extent::Half, Extent::Full] {
+            for operation in 1.. {
+                let mut unit = Unit::start(start.clone().restart(Extent::Full));
+                unit.device().loses_power_in = Some(operation);
+                if is_deletion {
+                    unit.delete(2).unwrap();
+                } else {
+                    unit.save(2, &project("New", 512)).unwrap();
+                }
+                if unit.device().lost.is_none() {
+                    assert!(operation > 2, "nothing was cut");
+                    break;
+                }
+                unit.restart(|device| device.restart(extent));
+                assert_eq!(unit.flash().fault(), None);
+                let name = unit.load(2);
+                let new = (!is_deletion).then_some("New");
+                assert!(name.as_deref() == Some("Old") || name.as_deref() == new);
+                for other in [0, 1, 3] {
+                    assert_eq!(unit.load(other).as_deref(), Some("Old"));
+                }
+                unit.save(2, &project("Next", 100)).unwrap();
+                assert_eq!(unit.load(2).as_deref(), Some("Next"));
+            }
+        }
+    }
+}

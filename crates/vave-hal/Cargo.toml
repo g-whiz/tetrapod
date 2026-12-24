@@ -1,0 +1,29 @@
+[package]
+name = "vave-hal"
+description = "The driver of vave-breaker for the flash that holds the projects."
+publish = false
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+flash-read = []
+flash-store = ["flash-read"]
+simulated-chip = []
+
+[dependencies]
+vave-project.workspace = true
+
+[dev-dependencies]
+vave-mod.workspace = true
+vave-seq.workspace = true
+
+[[test]]
+name = "hal"
+required-features = ["simulated-chip"]
+
+[lints]
+workspace = true

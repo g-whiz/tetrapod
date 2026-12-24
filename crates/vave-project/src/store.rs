@@ -180,6 +180,12 @@ impl<F: ProjectFlash> Store<F> {
         &self.flash
     }
 
+    /// Returns the flash, for what it needs before and after a save beside the writes of the
+    /// store. A caller must not erase or program through it, because the store would not know.
+    pub const fn flash_mut(&mut self) -> &mut F {
+        &mut self.flash
+    }
+
     /// Returns the flash and forgets what the store has learned from its writes.
     #[must_use]
     pub fn into_flash(self) -> F {

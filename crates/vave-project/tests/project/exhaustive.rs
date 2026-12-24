@@ -30,6 +30,10 @@ use self::{
 use crate::flash::slot;
 
 /// What a search covers.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each one turns on a kind of fault, and they are independent"
+)]
 #[derive(Clone, Copy, Debug)]
 struct Search {
     /// The project slots in use. They have one more flash place than their number,

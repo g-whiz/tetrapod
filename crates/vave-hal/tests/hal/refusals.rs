@@ -1,0 +1,300 @@
+use vave_hal::{Refusal, Reporter, simulated, store_range::STORE};
+use vave_project::SaveError;
+
+use crate::{
+    device::{CONTROL, MILLISECOND, SimulatedDevice, USUAL_STATUS, VARIANT},
+    unit::{Unit, can_change, project},
+};
+
+/// A device that the driver must not write to, and the reason.
+type Case = (Refusal, fn(&mut SimulatedDevice));
+
+fn check_start((refusal, change): Case) {
+    let mut device = SimulatedDevice::new();
+    change(&mut device);
+    let mut unit = Unit::start(device);
+    assert_eq!(unit.flash().fault(), Some(refusal));
+    assert_eq!(unit.save(0, &project("A", 0)), Err(SaveError::FlashRefused));
+    assert_eq!(unit.last_refusal(), Some(refusal));
+    assert!(!unit.take_log().iter().any(can_change), "{refusal}");
+    let device = unit.device();
+    assert!(!device.has_writer && !device.has_reset && device.has_window());
+}
+
+#[test]
+fn a_device_with_a_fault_at_the_start_has_no_store() {
+    let cases: [Case; 20] = [
+        (Refusal::Timer, |device| device.stopped_at = Some(1)),
+        (Refusal::Application, |device| {
+            device.settings.header[1] = STORE.start - 0x4000 + 1;
+        }),
+        (Refusal::Application, |device| {
+            device.settings.header[1] = 0x120;
+        }),
+        (Refusal::Application, |device| {
+            device.settings.header[0] ^= 4;
+        }),
+        (Refusal::Application, |device| {
+            device.settings.header[2] ^= 1;
+        }),
+        (Refusal::Application, |device| {
+            device.settings.header[5] ^= 1;
+        }),
+        (Refusal::Application, |device| {
+            device.settings.header[6] ^= 1;
+        }),
+        (Refusal::Controller, |device| device.settings.base = 0),
+        (Refusal::Controller, |device| {
+            device.settings.wrong_control = (0x400, 1_000);
+        }),
+        (Refusal::Controller, |device| {
+            device.settings.wrong_control = (1 << 21, 1_000);
+        }),
+        (Refusal::Busy, |device| {
+            device.settings.wrong_control = (1 << 31, u32::MAX);
+        }),
+        (Refusal::Busy, |device| device.settings.cache = 0),
+        (Refusal::SecondProcessor, |device| {
+            device.settings.cpu1_control = 0;
+        }),
+        (Refusal::CopyUnit, |device| {
+            device.settings.copy_control = 0x103;
+        }),
+        (Refusal::ExceptionEntry, |device| {
+            device.settings.exception_entry = 0x0200_1000;
+        }),
+        (Refusal::Processor, |device| device.settings.processor = 1),
+        (Refusal::Chip, |device| {
+            let identifier = [0x85, 0x60, 0x14];
+            device.port.set_variant(simulated::Variant {
+                identifier,
+                ..VARIANT
+            });
+        }),
+        (Refusal::Status, |device| {
+            device.port.set_status([0x04, 0x02]);
+        }),
+        (Refusal::Status, |device| {
+            device.port.set_status([0x00, 0x42]);
+        }),
+        (Refusal::Window, |device| {
+            device.settings.ignores_plain_range = true;
+        }),
+    ];
+    cases.into_iter().for_each(check_start);
+}
+
+/// Without the timer, the waits end by the number of looks. A fault of the bus at the start is
+/// no reason for a reset, which would lead to download mode after some starts.
+#[test]
+fn a_bus_that_fails_at_the_start_leads_to_no_reset() {
+    for bytes in (0..12).chain([500, 1_300]) {
+        let mut device = SimulatedDevice::new();
+        device.port.fail_after(Some(bytes));
+        let mut unit = Unit::start(device);
+        assert_eq!(unit.flash().fault(), Some(Refusal::Bus), "{bytes}");
+        let device = unit.device();
+        assert!(!device.has_reset && device.has_window());
+        assert_eq!(unit.save(0, &project("A", 0)), Err(SaveError::FlashRefused));
+    }
+}
+
+/// Lets one check fail during a save, takes the fault away, and saves again. The second save
+/// has to use the same place as one without a fault.
+fn check_save((refusal, change): Case) {
+    let mut expected = Unit::new();
+    expected.save(0, &project("Old", 30)).unwrap();
+    expected.save(0, &project("New", 30)).unwrap();
+
+    let mut unit = Unit::new();
+    unit.save(0, &project("Old", 30)).unwrap();
+    unit.take_log();
+    let settings = unit.device().settings.clone();
+    change(unit.device());
+    assert_eq!(
+        unit.save(0, &project("New", 30)),
+        Err(SaveError::FlashRefused)
+    );
+    assert_eq!(unit.last_refusal(), Some(refusal));
+    assert_eq!(unit.flash().fault(), None);
+    assert!(
+        !unit
+            .take_log()
+            .iter()
+            .any(|command| matches!(command.code, 0x02 | 0x20))
+    );
+    let device = unit.device();
+    assert!(!device.has_writer && !device.has_reset && device.has_window());
+    assert_eq!(unit.load(0).as_deref(), Some("Old"));
+
+    unit.device().settings = settings;
+    unit.save(0, &project("New", 30)).unwrap();
+    assert_eq!(unit.device().port.status(), USUAL_STATUS);
+    assert!(
+        unit.device().memory == expected.device().memory,
+        "{refusal} led to another place"
+    );
+}
+
+#[test]
+fn a_refused_save_leaves_the_place_in_use() {
+    let cases: [Case; 14] = [
+        (Refusal::SecondProcessor, |device| {
+            device.settings.cpu1_control = 0;
+        }),
+        (Refusal::CopyUnit, |device| {
+            device.settings.copy_control = 0x103;
+        }),
+        (Refusal::ExceptionEntry, |device| {
+            device.settings.exception_entry = 0x0200_1000;
+        }),
+        (Refusal::Sound, |device| device.settings.audio[0] = 1),
+        (Refusal::Sound, |device| {
+            device.settings.audio[511] = u32::MAX;
+        }),
+        (Refusal::Sound, |device| device.settings.audio_half = 513),
+        (Refusal::Sound, |device| {
+            device.settings.plays_before_gates = true;
+        }),
+        (Refusal::Routine, |device| {
+            device.settings.has_wrong_routine = true;
+        }),
+        (Refusal::Controller, |device| {
+            device.settings.wrong_control = (1 << 21, 1_000);
+        }),
+        (Refusal::Busy, |device| device.settings.cache = 0),
+        (Refusal::Processor, |device| device.settings.processor = 1),
+        (Refusal::Pins, |device| device.settings.port_d = (0b1001, 0)),
+        (Refusal::Pins, |device| {
+            device.settings.port_d = (0b1101, 0b1000);
+        }),
+        (Refusal::Reports, |device| device.settings.reporters.clear()),
+    ];
+    cases.into_iter().for_each(check_save);
+}
+
+/// Every refusal can also come after some operations.
+#[test]
+fn a_refusal_in_the_middle_of_a_save_closes_the_flash() {
+    let mut unit = Unit::new();
+    unit.save(0, &project("Old", 30)).unwrap();
+    for operation in 1..9 {
+        unit.device().plays_in = Some(operation);
+        let result = unit.save(0, &project("New", 100));
+        assert_eq!(result, Err(SaveError::FlashRefused), "{operation}");
+        assert_eq!(unit.last_refusal(), Some(Refusal::Sound));
+        let device = unit.device();
+        assert!(!device.has_writer && device.has_window());
+        device.settings.audio.fill(0);
+        let name = unit.load(0);
+        assert!(matches!(name.as_deref(), Some("Old" | "New")), "{name:?}");
+    }
+    unit.take_log();
+    unit.save(0, &project("New", 100)).unwrap();
+    assert_eq!(unit.load(0).as_deref(), Some("New"));
+}
+
+#[test]
+fn each_path_has_to_report_again_after_an_operation() {
+    let all = [
+        Reporter::MainLoop,
+        Reporter::Audio,
+        Reporter::Usb,
+        Reporter::Watchdog,
+    ];
+    for missing in all {
+        let mut unit = Unit::new();
+        let reporters = &mut unit.device().settings.reporters;
+        reporters.retain(|reporter| *reporter != missing);
+        // The limit of the watchdog is 500 ms, and that of the others 250 ms.
+        unit.device().pass(510 * MILLISECOND);
+        assert_eq!(unit.flash().open(), Err(Refusal::Reports), "{missing:?}");
+        assert!(!unit.take_log().iter().any(can_change));
+    }
+}
+
+#[test]
+fn a_late_report_leads_to_a_wait() {
+    for (delay, is_in_time) in [(1, true), (90, true), (101, false)] {
+        let mut unit = Unit::new();
+        unit.flash().open().unwrap();
+        unit.device().settings.report_delay = delay * MILLISECOND;
+        let result = unit.save(0, &project("A", 0));
+        assert_eq!(result.is_ok(), is_in_time, "{delay} ms");
+        if !is_in_time {
+            assert_eq!(unit.last_refusal(), Some(Refusal::Reports));
+        }
+    }
+}
+
+#[test]
+fn a_closed_flash_refuses_every_write() {
+    use vave_project::{FlashError, FlashPlace, PageIndex, ProjectFlash, SectorIndex};
+    let mut unit = Unit::new();
+    unit.take_log();
+    let flash = unit.flash();
+    let (place, sector) = (FlashPlace::new(0).unwrap(), SectorIndex::new(0).unwrap());
+    assert_eq!(flash.erase(place, sector), Err(FlashError::Refused));
+    let page = PageIndex::new(0).unwrap();
+    assert_eq!(
+        flash.program(place, page, &[0; 256]),
+        Err(FlashError::Refused)
+    );
+    assert_eq!(flash.last_refusal(), Some(Refusal::Closed));
+    assert_eq!(unit.take_log(), []);
+}
+
+/// A fault changes the numbers after the checks of the types.
+#[test]
+fn the_routine_refuses_numbers_outside_the_store() {
+    let mut unit = Unit::new();
+    let numbers = [
+        0,
+        3,
+        4,
+        5,
+        6,
+        63,
+        64,
+        255,
+        256,
+        1 << 16,
+        1 << 26,
+        1 << 31,
+        u32::MAX,
+    ];
+    for place in numbers {
+        for number in numbers {
+            unit.device().numbers = Some((place, number));
+            if place < 5 && number < 64 {
+                continue;
+            }
+            let result = unit.save(0, &project("A", 0));
+            assert_eq!(result, Err(SaveError::FlashRefused));
+            assert_eq!(
+                unit.last_refusal(),
+                Some(Refusal::Address),
+                "{place} {number}"
+            );
+        }
+    }
+    assert!(
+        !unit
+            .take_log()
+            .iter()
+            .any(|command| matches!(command.code, 0x02 | 0x06 | 0x20))
+    );
+    assert!(unit.device().is_untouched_outside());
+}
+
+/// Some bits may change by themselves, and one that must not can read wrong for a moment.
+#[test]
+fn a_control_word_that_reads_wrong_is_written_again() {
+    for (bits, times) in [(1 << 16, u32::MAX), (1 << 21, 2)] {
+        let mut unit = Unit::new();
+        unit.device().wrong_after_write = Some((bits, times));
+        unit.save(0, &project("A", 0)).unwrap();
+        assert!(unit.device().has_window());
+        assert_eq!(CONTROL & bits != 0, bits == 1 << 21);
+    }
+}
