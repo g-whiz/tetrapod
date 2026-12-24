@@ -68,7 +68,7 @@ fn clip_edit(random: &mut Random) -> Edit {
     );
     let step = ClipStep::new(random.byte_below(16)).unwrap();
     let lane = LaneIndex::new(random.byte_below(8)).unwrap();
-    match random.below(16) {
+    match random.below(18) {
         0 => Edit::Clear(id),
         1 | 2 => {
             let steps = StepCount::new(1 + random.byte_below(16)).unwrap();
@@ -94,6 +94,7 @@ fn clip_edit(random: &mut Random) -> Edit {
             let key = Key::new(random.byte_below(12)).unwrap();
             Edit::SceneMode(scene, Some((key, random.item(Mode::ALL))))
         }
+        10 | 11 => Edit::Split(id, step, pitch(random)),
         _ => {
             let length = [1, 5, 80, 240, 2_000, 61_440];
             let length = NoteLength::new(random.item(&length)).unwrap();

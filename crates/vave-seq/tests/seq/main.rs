@@ -25,6 +25,8 @@ mod songs;
 #[cfg(test)]
 mod spans;
 #[cfg(test)]
+mod splits;
+#[cfg(test)]
 mod stage;
 #[cfg(test)]
 mod swing_changes;
