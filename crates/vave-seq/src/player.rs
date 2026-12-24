@@ -67,6 +67,8 @@ pub enum Command {
     Quantization(LaunchQuantization),
     /// Starts or stops the clip of a track, in place of a launch that waits there.
     Launch(TrackIndex, Launch),
+    /// Takes back the launch that waits on a track, if there is one.
+    CancelLaunch(TrackIndex),
     /// Launches what a scene holds for every track, and its key and mode.
     Scene(Scene),
 }
@@ -187,6 +189,11 @@ impl Sequencer {
             Command::ReleaseFill => self.fill = Fill::Released,
             Command::Quantization(quantization) => self.quantization = quantization,
             Command::Launch(track, launch) => self.launch(track, launch),
+            Command::CancelLaunch(track) => {
+                if let Some(track) = self.tracks.get_mut(track.position()) {
+                    track.waiting = None;
+                }
+            }
             Command::Scene(scene) => {
                 for track in TrackIndex::all() {
                     self.launch(track, scene.launch(track));

@@ -164,7 +164,7 @@ These are sizes in RAM and not in flash, where a project is stored in another fo
 
 A project has 4 scenes (OD-56). For each track, a scene starts a clip, stops the track, or leaves it alone, and it can set the key and mode (OD-32). An empty place leaves the track playing (OD-38), while Bitwig Studio stops it [BITWIG-LAUNCH]. A launch waits for the next multiple of the launch quantization in the song: off, a sixteenth, a quarter, or 1, 2, or 4 bars. The default is 1 bar, as in Bitwig Studio [BITWIG-PANEL].
 
-A later launch on a track replaces a waiting one. A jump computes the time of a waiting launch again, and a launch while playback is stopped takes effect when playback next starts or continues.
+A later launch on a track replaces a waiting one, and a command takes a waiting launch back. A jump computes the time of a waiting launch again, and a launch while playback is stopped takes effect when playback next starts or continues.
 
 The origin of the new clip is the time of the launch. With legato, the clip takes over the origin of the clip that played, or the start of the song if none did, so it begins at the time since that origin, modulo its own length.
 
