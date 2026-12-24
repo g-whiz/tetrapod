@@ -4,18 +4,35 @@ set -euo pipefail
 usage() {
     cat <<'EOT'
 usage: check-flash-code FILE.elf ...
+       check-flash-code --store FILE.elf
 
-Checks that no linked file holds the routine of the board support crate that
-erases and programs flash. Its symbol is fm1_storage_ram_transfer, and its code
-lies in the section .fm1_storage_ram. Exits 1 when a file holds the symbol, when
-the section is not empty, or when a file has no symbols to look at.
+Checks that no linked file holds a routine that erases and programs flash. There
+are two of them. That of the board support crate has the symbol
+fm1_storage_ram_transfer and the section .fm1_storage_ram, and that of this
+project has the symbol vave_store_write and the section .vave_write. Exits 1 when
+a file holds one of the symbols, when one of the sections is not empty, or when a
+file has no symbols to look at.
+
+With --store, FILE.elf is the image for the emulator that saves projects. It has
+to hold the routine of this project exactly once. That one, and the reading
+routine vave_store_look, have to lie in RAM, and neither may call or jump to other
+code. The first routine is still rejected.
 EOT
 }
 
+store=false
 case "${1:-}" in
     -h | --help)
         usage
         exit 0
+        ;;
+    --store)
+        store=true
+        shift
+        [[ $# -eq 1 ]] || {
+            usage >&2
+            exit 2
+        }
         ;;
     "")
         usage >&2
@@ -27,14 +44,57 @@ esac
 source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
 use_toolchain
 
+# The RAM that the linker assigns to an image.
+ram_start="$((0x01c00000))"
+ram_end="$((0x01c7c000))"
+line_pattern='^ *([0-9a-f]+):'
+
+# Rejects the file when it holds the symbol $1 or something in the section $2.
+reject_routine() {
+    if grep --quiet --line-regexp "$1" <<<"${symbols}"; then
+        die "${file}: rejected, it holds the symbol $1"
+    fi
+    local size
+    size="$(awk -v name="$2" '$1 == name { total += $2 } END { print total + 0 }' <<<"${sections}")"
+    [[ "${size}" -eq 0 ]] || die "${file}: rejected, its section $2 has ${size} bytes"
+}
+
+# Checks that the function $1 is alone in the section $2 and stays in RAM.
+check_routine() {
+    local code count line address other
+    count="$(grep --count --line-regexp "$1" <<<"${symbols}" || true)"
+    [[ "${count}" -eq 1 ]] || die "${file}: rejected, it holds $1 ${count} times"
+    code="$("${toolchain}/llvm/bin/llvm-objdump" --disassemble-all --section="$2" "${file}")"
+    other="$(sed -n 's/^[0-9a-f]* <\(.*\)>:$/\1/p' <<<"${code}" | grep --invert-match --line-regexp -e "$1" -e '__vave_[a-z_]*' || true)"
+    [[ -z "${other}" ]] || die "${file}: rejected, $2 also holds ${other//$'\n'/, }"
+    if grep --quiet --word-regexp call <<<"${code}"; then
+        die "${file}: rejected, $1 calls another function"
+    fi
+    if grep --word-regexp goto <<<"${code}" | grep --quiet --invert-match "<$1[+>]"; then
+        die "${file}: rejected, $1 jumps out of its function"
+    fi
+    count=0
+    while IFS= read -r line; do
+        [[ "${line}" =~ ${line_pattern} ]] || continue
+        address="$((16#${BASH_REMATCH[1]}))"
+        [[ "${address}" -ge "${ram_start}" && "${address}" -lt "${ram_end}" ]] ||
+            die "${file}: rejected, $1 is not in RAM"
+        count="$((count + 1))"
+    done <<<"${code}"
+    [[ "${count}" -gt 0 ]] || die "${file}: rejected, $1 holds no code"
+}
+
 for file in "$@"; do
     symbols="$("${toolchain}/llvm/bin/llvm-nm" --format=just-symbols "${file}")"
     [[ -n "${symbols}" ]] || die "${file}: rejected, it has no symbols"
-    if grep --quiet --line-regexp fm1_storage_ram_transfer <<<"${symbols}"; then
-        die "${file}: rejected, it holds the symbol fm1_storage_ram_transfer"
-    fi
     sections="$("${toolchain}/llvm/bin/llvm-size" --format=sysv "${file}")"
-    size="$(awk '$1 == ".fm1_storage_ram" { total += $2 } END { print total + 0 }' <<<"${sections}")"
-    [[ "${size}" -eq 0 ]] || die "${file}: rejected, its section .fm1_storage_ram has ${size} bytes"
-    printf '%s: no code that erases or programs flash\n' "${file}"
+    reject_routine fm1_storage_ram_transfer .fm1_storage_ram
+    if [[ "${store}" == true ]]; then
+        check_routine vave_store_write .vave_write
+        check_routine vave_store_look .vave_look
+        printf '%s: only the store writes flash, from RAM\n' "${file}"
+    else
+        reject_routine vave_store_write .vave_write
+        printf '%s: no code that erases or programs flash\n' "${file}"
+    fi
 done

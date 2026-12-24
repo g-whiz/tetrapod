@@ -7,7 +7,7 @@ usage: device-build IMAGE
 
 Builds one device image with the pinned toolchain and writes it to
 target/device/IMAGE.elf and, as the raw contents of the application flash, to
-target/device/IMAGE.bin. The last three are for the emulator only:
+target/device/IMAGE.bin. The last four are for the emulator only:
   vave-firmware           the firmware with its default features
   vave-firmware-test      the firmware as a test build, with silent audio and
                           commands that make it fail
@@ -15,11 +15,14 @@ target/device/IMAGE.bin. The last three are for the emulator only:
   vave-dsp-check          the results of the signal processing kernels
   vave-prototype          the interface with simple sounds, without a recovery
                           core
+  vave-store-check        the project store with the driver that writes flash,
+                          without a recovery core
 The recovery core is linked first, and its bytes go into every image of
 vave-firmware.
 EOF
 }
 
+package=vave-firmware
 case "${1:-}" in
     -h | --help)
         usage
@@ -32,9 +35,13 @@ case "${1:-}" in
     vave-prototype)
         selection=(--bin vave-prototype --features emulator-prototype)
         # One core renders the whole song in this image, so the code is built for speed.
-        for package in vave-demo vave-dsp vave-engine vave-ui vave-firmware; do
-            selection+=(--config "profile.firmware.package.${package}.opt-level=3")
+        for crate in vave-demo vave-dsp vave-engine vave-ui vave-firmware; do
+            selection+=(--config "profile.firmware.package.${crate}.opt-level=3")
         done
+        ;;
+    vave-store-check)
+        package=vave-store-check
+        selection=(--bin vave-store-check --features emulator-log)
         ;;
     *)
         usage >&2
@@ -94,7 +101,7 @@ else
     mv -- "${RECOVERY_CORE}.part" "${RECOVERY_CORE}"
 fi
 
-build --package vave-firmware "${selection[@]}"
+build --package "${package}" "${selection[@]}"
 cp -- "${built}/${selection[1]}" "${output}/${image}.elf.part"
 extract "${output}/${image}.elf.part" "${output}/${image}.bin.part"
 # A check that reads an image meanwhile sees the old one or the new one.

@@ -12,6 +12,7 @@ use crate::{
     cpu1::{CPU1_CONTROL, CPU1_HOLD, CPU1_RUN, Cpu1, Program, visible_control},
     hold::{ENABLED_FAULTS, FAULTS_ENABLE, HoldWatch},
     host_reads::{ENDPOINT_ACCESS, HostReads},
+    store_board::StoreBoard,
 };
 
 const COPY_CONTROL: u32 = 0x4_1300;
@@ -128,6 +129,8 @@ pub(crate) struct BoardBus {
     pub(crate) adc_is_stuck: bool,
     /// How many writes of the bit that holds the second processor are still lost.
     pub(crate) lost_holds: u32,
+    /// The flash of an image that saves projects.
+    pub(crate) store: Option<Box<StoreBoard>>,
     hold: HoldWatch,
     received_bytes: usize,
     copy_control: u32,
@@ -150,6 +153,7 @@ impl BoardBus {
             host_reads: HostReads::default(),
             adc_is_stuck: false,
             lost_holds: 0,
+            store: None,
             hold: HoldWatch::default(),
             bridge: Bridge::default(),
             retained_ram: RetainedRam::default(),
@@ -198,6 +202,18 @@ impl BoardBus {
             .clone()
             .or_else(|| self.bridge.forbidden_write())
             .or_else(|| self.clock.misuse())
+            .or_else(|| self.store.as_ref().and_then(|store| store.misuse()))
+    }
+
+    fn read_store(&mut self, address: u32, bytes: u32) -> Option<u32> {
+        let store = self.store.as_mut()?;
+        store.pass_time(&mut self.soc, address);
+        store.read(address, bytes)
+    }
+
+    fn write_store(&mut self, address: u32, value: u32) -> bool {
+        let store = self.store.as_mut();
+        store.is_some_and(|store| store.write(&mut self.soc, address, value))
     }
 
     fn watchdog_runs(&self) -> bool {
@@ -406,14 +422,24 @@ fn usb_crc(data: &[u8]) -> u16 {
 
 impl Bus for BoardBus {
     fn read8(&mut self, address: u32) -> u8 {
+        if let Some(value) = self.read_store(address, 1) {
+            return value.to_le_bytes()[0];
+        }
         self.clock.note_read(address);
         self.soc.read8(address)
     }
     fn read16(&mut self, address: u32) -> u16 {
+        if let Some(value) = self.read_store(address, 2) {
+            let [low, high, ..] = value.to_le_bytes();
+            return u16::from_le_bytes([low, high]);
+        }
         self.clock.note_read(address);
         self.soc.read16(address)
     }
     fn read32(&mut self, address: u32) -> u32 {
+        if let Some(value) = self.read_store(address, 4) {
+            return value;
+        }
         self.clock.note_read(address);
         match address {
             ADC_CONTROL if self.adc_is_stuck => self.soc.read32(address) & !ADC_DONE,
@@ -440,6 +466,9 @@ impl Bus for BoardBus {
         self.soc.fetch32(address)
     }
     fn write8(&mut self, address: u32, value: u8) {
+        if self.write_store(address, value.into()) {
+            return;
+        }
         self.clock.note_narrow_write(address);
         if !self.drops_write(address) {
             self.soc.write8(address, value);
@@ -452,6 +481,9 @@ impl Bus for BoardBus {
         }
     }
     fn write32(&mut self, address: u32, value: u32) {
+        if self.write_store(address, value) {
+            return;
+        }
         if !self.clock.takes_effect(&mut self.soc, address, value) {
             return;
         }
@@ -475,7 +507,10 @@ impl Bus for BoardBus {
         self.soc.irq_pending()
     }
     fn jit_mem(&mut self) -> Option<JitMem> {
-        if self.retained_ram == RetainedRam::Works && !self.clock.may_switch(&self.soc) {
+        if self.retained_ram == RetainedRam::Works
+            && self.store.is_none()
+            && !self.clock.may_switch(&self.soc)
+        {
             self.soc.jit_mem()
         } else {
             None

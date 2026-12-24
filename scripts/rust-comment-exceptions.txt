@@ -2,3 +2,4 @@
 crates/vave-recovery-core
 crates/vave-firmware
 crates/vave-hal
+crates/vave-store-check

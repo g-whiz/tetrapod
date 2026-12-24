@@ -106,6 +106,7 @@ The verifier itself crashes now and then while it builds `core` (Section 2.2 of 
 | `vave-firmware-emulator` | The firmware with `emulator-log` |
 | `vave-dsp-check` | The binary `vave-dsp-check` with `emulator-log` |
 | `vave-prototype` | The binary `vave-prototype` with `emulator-prototype`, for the emulator only (`docs/design/interface-code.md`) |
+| `vave-store-check` | The package `vave-store-check` with `emulator-log`, for the emulator only (`docs/design/flash-storage.md`) |
 
 The recipe links the program `vave-recovery-core` first and writes it to `target/device/vave-recovery-core.bin`. The build of the firmware embeds these bytes.
 
@@ -123,7 +124,7 @@ The image tool `fm1-cli` of fm1-rust was rejected for raw images, because its co
 | `vave-ram-timing` | Portable library, hardware program | The cases and results of the timing program, and the program `ram-timing` that runs in RAM in download mode (`docs/design/ram-timing.md`) |
 | `tools/vave-emulator-runner` | Host tool | Section 5. It has its own workspace, which keeps the emulator's dependencies out of the firmware's lockfile. |
 
-`docs/design/recovery-core.md` specifies `vave-recovery` and `vave-recovery-core`. `vave-hal` is not created in M2, because it would have one user. The other crates that access hardware are the recovery core, which must not share code with the firmware, and `vave-ram-timing`, which uses five registers and must not use `fm1`, because that crate takes over the whole chip. `vave-firmware` depends on `fm1` directly until `vave-hal` exists.
+`docs/design/recovery-core.md` specifies `vave-recovery` and `vave-recovery-core`. `docs/design/flash-storage.md` specifies `vave-hal`, which holds only the driver of the store so far, and `vave-store-check`. The other crates that access hardware are the recovery core, which must not share code with the firmware, and `vave-ram-timing`, which uses five registers and must not use `fm1`, because that crate takes over the whole chip. `vave-firmware` depends on `fm1` directly until `vave-hal` holds the interface to it.
 
 `vave-dsp-check` is in the package `vave-firmware` because all binaries write to the emulator's log through the same module. That module holds unsafe code, a volatile write to a register, and a second package would need a copy of it or a crate for it. The binary requires the feature `emulator-log`, so a default build leaves it out. The same feature brings in `vave-kernels`, on which the default build of `vave-firmware` does not depend.
 
@@ -175,6 +176,8 @@ The USB driver of `fm1` needs two parts of the chip that the emulator leaves out
 - The CRC that the USB unit stores after received data. The runner adds it when the driver copies a receive buffer.
 
 For the recovery scenarios the bus also imitates the waiting time and the faults of the bridge to the power domain, the access key, the write limit, and the core reset (Section 11.1 of `docs/design/recovery-core.md`).
+
+For the image `vave-store-check`, the runner replaces the flash chip, SPI0, the flash controller, and the window of the store (Section 6.2 of `docs/design/flash-storage.md`).
 
 For the clock switch, the runner also supplies the clock registers of the V15 bootloader and the expected ticks for its emulated clock, for the tone check and the silence check too (Sections 3.4 and 5.1 of `docs/design/clock-and-status.md`).
 

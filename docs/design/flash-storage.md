@@ -4,11 +4,11 @@
 | --- | --- |
 | Status | Draft |
 | Date | 2026-12-24 |
-| Applies to | The flash part of the planned crate `vave-hal`, which implements the interface `ProjectFlash` of `vave-project` |
+| Applies to | The crate `vave-hal`, which implements the interface `ProjectFlash` of `vave-project`, and the image `vave-store-check`, which tests it in the emulator |
 
 ## Abstract
 
-The project store saves projects through an interface that nothing implements for the real flash. This document proposes the driver behind it: how it erases and programs the flash from which the firmware itself runs, which limits keep it away from the bootloader, the firmware, and the data of the unit, what the emulator tests, and which measurements only the unit can give. It covers saving while playback is stopped, and no code for it exists.
+The project store saves projects through an interface. This document proposes the driver behind it for the real flash: how it erases and programs the flash from which the firmware itself runs, which limits keep it away from the bootloader, the firmware, and the data of the unit, what the emulator tests, and which measurements only the unit can give. It covers saving while playback is stopped. The driver exists and has run on the host and in the emulator only. No image that can be flashed holds it.
 
 ## 1. Introduction
 
@@ -92,10 +92,16 @@ The routine is written from the facts of Section 3 and the registers of Section 
 | Part | Content | Runs on |
 | --- | --- | --- |
 | `vave-hal`, module `store_range` | The range of the store, the compile-time checks, and the calculation of an address from a place and a sector or page. No unsafe code. | Host and device |
-| `vave-hal`, module `flash` | The RAM routine, the checks at the start, and `StoreFlash`, which implements `ProjectFlash` | Device |
-| Glue in `vave-firmware` | Stops playback, brings about the standstill, and calls the steps of a save | Device |
+| `vave-hal`, module `flash` | The checks at the start and before an operation, and `StoreFlash`, which implements `ProjectFlash`. No unsafe code. | Host and device |
+| `vave-hal`, module `routine` | The work of the two RAM routines, which reach the registers through the trait `Registers`. No unsafe code. | Host and device |
+| `vave-hal`, module `device` | The registers, the instructions, the copies in RAM, and the window | Device |
+| `vave-hal`, module `simulated` | A model of the UC25HQ80 and of SPI0, and the check of a log of commands. The Cargo feature `simulated-chip` turns it on. | Tests on the host, and the emulator runner |
+| `vave-store-check` | An image that saves, deletes, and loads projects when the emulator runner tells it to. It has no recovery core. | Emulator only |
+| Glue in `vave-firmware`, which does not exist | Stops playback, brings about the standstill, and calls the steps of a save | Device |
 
-`StoreFlash` is created once from the finished board. It is neither `Clone` nor `Copy`, because two of them would allow two stores.
+`StoreFlash` is created once from the finished board. It is neither `Clone` nor `Copy`, because two of them would allow two stores. The glue calls `StoreFlash::open` before the first step of a save or a deletion, and `StoreFlash::close` after the last one. `Store::flash_mut` gives access to both.
+
+The image is a package of its own. Cargo joins the features of all crates that it builds together, so a second binary in the package `vave-firmware` could have brought the writing routine into the firmware.
 
 ### 4.3. One Operation
 
@@ -137,12 +143,14 @@ After a reset of the cores, the store finds an interrupted save at the next star
 
 ### 4.4. Refusals and Errors
 
-Today, the store counts a place as failed after each `FlashError` and tries another one (Section 7 of `docs/design/project-format.md`). That is wrong when the driver did not try to write. A quiet moment of the audio path would otherwise take one place after the other out of use. The interface therefore needs two errors (proposal):
+The store counts a place as failed when a write failed, and tries another one (Section 7 of `docs/design/project-format.md`). That would be wrong when the driver did not try to write. A quiet moment of the audio path would take one place after the other out of use. The interface therefore has two errors (proposal):
 
 | Error | Meaning | What the store does |
 | --- | --- | --- |
-| Failed | A command went to the chip, or may have gone, and the sector or page may hold something else | As today: it counts the place as failed and tries another one |
-| Refused | A check failed before `06`, and nothing was sent that changes the flash | It counts no place as failed, ends the save or deletion, and reports the refusal. The stored projects stay as the last step left them, which is a state that an interruption can also leave. |
+| Failed | A command went to the chip, or may have gone, and the sector or page may hold something else | It counts the place as failed and tries another one |
+| Refused | A check failed before the first byte of `20` or `02`, so the flash holds what it held | It counts no place as failed, ends the save or deletion, and reports the refusal. The stored projects stay as the last step left them, which is a state that an interruption can also leave. |
+
+`StoreFlash` gives only refusals. After a fault in an operation that has begun, it resets the cores and does not return. The store finds out by itself, when it reads back, whether the chip has done nothing. After a refusal, the driver closes the flash, so the next save opens it again and makes all checks anew.
 
 Two rules keep refusals rare:
 
@@ -205,11 +213,11 @@ A wrong address must never reach the boot area, the firmware, or the unit data. 
 | --- | --- |
 | Constant assertions: the store begins and ends on a sector, lies inside `0x04000..0xDC000`, has exactly 5 places of 16 KiB, and does not touch the boot area, `0xE0000..0xE5000`, `0xE8000..0xEA000`, or `0xFF000..0x100000` | A wrong constant |
 | The interface knows only a place, a sector, and a page, each a type with a fixed range. No function takes an address. | A wrong caller |
-| `image.ld` gives the RAM routine a section and an address of its own. The name does not begin with `.data`, because the pattern for the initial values would then take the routine in. | A routine that is in RAM all the time |
-| The linker refuses an image whose last byte, with the initial values of the data, lies at or above `0xC8000`. `image.ld` has to state this. | Firmware or samples that reach into the store |
+| `store.ld` in `crates/vave-hal/` gives each RAM routine a section and an address of its own. The name does not begin with `.data`, because the pattern for the initial values would then take the routine in. | A routine that is in RAM all the time |
+| The linker refuses an image whose last byte, with the initial values of the data, lies at or above `0xC8000`. `store.ld` states this. | Firmware or samples that reach into the store |
 | The gate refuses a package that ends above `0xC8000`. Today it allows `0xDC000` (Section 14 of `docs/design/project-format.md`). | A flash that overwrites projects |
-| `check-flash-code` accepts exactly one flash routine, the one of this driver, and only in images that declare it. It still refuses that of `fm1`. | A second way to the flash |
-| A check follows every path through the linked routine. It refuses a call, a jump, or a constant outside RAM. | Code that the compiler moved to flash |
+| `check-flash-code` refuses the writing routine of this driver and that of `fm1`. Only with `--store`, for the image `vave-store-check`, it accepts the one of this driver, exactly once. | A second way to the flash |
+| `check-flash-code --store` reads both linked routines and refuses a call, a jump to other code, or an instruction outside RAM. `store.ld` lets the linker refuse any use of code, constants, or initial values of the rest of the image. | Code that the compiler moved to flash |
 | A build that only reads the flash leaves the writing commands out by conditional compilation. The log of commands in the emulator shows that it sends none (Section 6.2). | A stage B that could write |
 
 Two obvious checks are missing here, because they cannot be built. A search of the linked code for the numbers `06`, `20`, and `02` finds them in many other places, as lengths and offsets. A search for every store to SPI0 fails because an address can be calculated while the firmware runs.
@@ -305,31 +313,31 @@ The builds of the stages in Section 7.1 also refuse without a reading from the l
 ### 6.1. On the Host
 
 - Every place with every sector and every page gives an address in the store, each address occurs once, and together they cover the store.
-- The tests of `vave-project` run with a simulated chip that knows the commands. It refuses a command without `06`, wraps inside a page, and stays busy for a time.
+- The driver runs with a simulated chip that knows the commands. The chip refuses a command without `06`, wraps inside a page, and stays busy for a time. The tests save, delete, and load projects with it, make each check fail in turn, let SPI0 fail at bytes from the start of a save on, and cut the power in each erase and each program, before, in the middle of, and after its effect.
 
 ### 6.2. In the Emulator
 
-The emulator of `fm1-emu` has a model of the flash chip. Four things are missing, and the runner has to add them, because a wrong driver would otherwise pass:
+`just check-device-store` runs the image `vave-store-check` in the emulator. The emulator of `fm1-emu` has a model of the flash chip. Four things are missing in it, and a wrong driver would pass without them. The runner therefore replaces the chip, SPI0, the controller, and the window of the store with its own:
 
 | Missing in the emulator | Added by the runner |
 | --- | --- |
 | Erase and program take no time, and the status never says busy | A busy time, also one that never ends |
 | A raw image has no key, so the window shows plain bytes everywhere | A key, so that a missing plain range gives noise |
-| `flushinv` does nothing, and a write appears in the window at once | A record of the discarded lines, compared with the lines written |
-| Data beyond the end of a page goes on into the next page | A failure for any program that crosses a page |
+| `flushinv` does nothing, and a write appears in the window at once | Lines of a cache, which show the old bytes until the image discards them |
+| Data beyond the end of a page goes on into the next page | A chip that wraps inside the page, and a failure for each program that is not one whole page |
 
-The runner rejects every write to `0x40200` today, because it is on its list of clock and power registers. It has to allow the writes of the RAM routine, and only those.
+The runner rejects every write of the other images to `0x40200`, because it is on its list of clock and power registers. In this image it allows the writes of code in RAM, and only those.
 
-The checks are these:
+The checks are these. Check 7, the battery count in check 6, and the read mode in check 5 as a mode of the chip and not only of the controller are missing. The first two need the glue and the hooks of the recovery core (Section 7.1).
 
 1. **Commands.** The runner keeps a log of every byte that goes to the flash chip. It fails on a command that Section 5.3 does not name, on an address of an erase or program outside the store, and on an erase or program without the steps of Section 4.3. For a build that only reads, the log of every scenario has to be free of `06`, `20`, `02`, `50`, and `01`. No `01` may follow an accepted `06`, and no `01` may carry two bytes.
-2. **Wrong addresses.** The runner calls the linked RAM routine directly with every place, sector, and page number from 0 to 255 and with random words. It expects no `06` for a value outside the ranges.
+2. **Wrong addresses.** The runner calls the linked RAM routine directly, with every number from 0 to 255 and with single bits as the place, each with some numbers of a sector and a page, and the other way round. It expects no `06` for a value outside the ranges. The host tests all combinations of the calculation.
 3. **Controller off.** From the moment the controller is off, every fetch and read has to come from RAM, and interrupts have to be masked. The check of the clock switch already works in this way. An exception raised at that moment has to end in the entry in RAM.
 4. **Pattern.** The flash outside the store holds a pattern. After every scenario it must be unchanged. This is the row "Only the store is written" of `docs/design/flash-gate.md`.
 5. **Start.** With an unknown chip, another base, a continuous read mode, a set protection bit, a stopped TIMER4, or an application that is too large, the image sends no `06` and still runs. The same holds for an SPI0 that never finishes a byte, over more than 3 starts and without a reset or download mode.
 6. **Refusals.** No `06` follows with sound in the audio buffer, a CPU1 that does not answer, a busy memory-copy unit, a RAM routine with one changed bit, a low or missing battery count, or a vector 1 that points to flash. An interrupt that writes sound into the buffer just before the gates close has to be found too. After each refusal, no place counts as failed, and the next save uses the same place. Old reports lead to a wait and not to a refusal, if new ones follow within 100 ms.
 7. **Dead audio path.** The audio reports stop, and a save is asked for at every multiple of 50 ms after that, until the watchdog expires. No watchdog reset may fall between the start of an operation and the end of it.
-8. **Faults after the start of an operation.** A chip that stays busy leads to `66`, `99`, and the reset. An SPI0 that fails at each byte of step 7 or during the status leads to chip select high, the wait, and the reset. Neither may lead to a fetch from flash. The same holds for an SPI0 that fails at each byte of `01`. The waits also have to end with a stopped TIMER4.
+8. **Faults after the start of an operation.** A chip that stays busy leads to `66`, `99`, and the reset. An SPI0 that fails in step 7 or during the status, at a sample of the bytes, leads to chip select high, the wait, and the reset. Neither may lead to a fetch from flash. The same holds for an SPI0 that fails at each byte of `01`. The waits also have to end with a stopped TIMER4, which only the host tests.
 9. **Routine in RAM.** Before the first step of a save and after the last one, also after an error, the buffer of the routine holds only zeros.
 10. **Protection.** The chip follows Table 6.0 of [UC25HQ80] and volatile writes. During every operation the boot area is protected, and after the save the first register has its old value. In a variant where one byte clears `QE`, the driver has to bring `QE` back with `66` and `99` before the controller is on, or reset the cores if that fails. With a low `PD2` or `PD3`, or with a permission to write that `04` does not remove, no `01` follows. A chip that loses the setting during a save gets no further erase or program. After a reset with `6C` or `18` in the register, the next start brings the old value back.
 11. **Control word.** A register that reads another word once, or always, in a stable bit leads to the repetition or the reset. A changed bit that U1 found unstable leads to nothing.
@@ -483,6 +491,9 @@ HW-2 of `docs/rust-coding-standards.md` asks for a source for each register:
 | `0x11C00`, `0x11C04`, `0x11C08` | SPI0: control, speed, and data | [RUST-RAM] [MBOOT-SPEC] |
 | `0x01EEE008` | Bit 14 shows an idle cache | [RUST-RAM] [BSP-FLASH] |
 | `0x01EEE004` | CPU1: bit 1 holds it, only read | [BSP-ACCESS] |
+| `0x41300` | Control of the memory-copy unit, only read. It works while bit 1, the start, is set and bit 7, the end, is not. | [RUST-DMA] |
+| `0x12E00`, `0x12E1C`, `0x12E20` | The audio output, only read: control with bit 11 for a running output, address of the buffer, and words of one half | [RUST-AUDIO] |
+| `0x01C7FE04` | Vector 1, the entry of exceptions, only read | [RUST-RAM] |
 | `0x10804` | Count of TIMER4, 24 MHz | [RUST-RAM] |
 | `0x10000` | Bit 4 resets the cores | [RUST-RAM] [BSP-FLASH] |
 
@@ -492,7 +503,7 @@ HW-2 of `docs/rust-coding-standards.md` asks for a source for each register:
 
 The threat is a fault in this firmware, not an attacker. A crafted project cannot influence an address, because the store passes only a place, a sector, and a page. Physical access and the update path are out of scope.
 
-- The module `flash` holds unsafe code for registers, for the assembly instructions, and for the slice of the window. Every other part is safe code.
+- The module `device` holds unsafe code for registers, for the assembly instructions, and for the slice of the window. Every other part is safe code.
 - The driver adds no dependency and no build script. If code is taken over from `fm1` or felucca-bsp, its licence allows it.
 - Section 5.5 states the residual risk. The weakness of the gate that Section 7.1 describes has to be closed before unattended flashing starts.
 - Question 9 is the one place where the content of a project could matter outside the store.
@@ -500,7 +511,7 @@ The threat is a fault in this firmware, not an attacker. A crafted project canno
 
 ## 11. Operational Considerations
 
-The device part supports only the FM-1. Two Cargo features are off by default (proposal). `flash-read` links the routine that only reads, for stage B. `flash-store` links the whole driver. Images without them hold no code of the driver.
+The device part supports only the FM-1. Two Cargo features are off by default (proposal). `flash-read` links the routine that only reads, for stage B. `flash-store` links the whole driver. Images without them hold no code of the driver. Only `vave-store-check` turns one of them on.
 
 | Failure | Result | Recovery |
 | --- | --- | --- |
@@ -522,6 +533,8 @@ Pages and code were read on 2026-12-24.
 - [BSP-WAIT] felucca-bsp, `chip/fm1_flash_wait.h`, at c72d40e, <https://github.com/hugelton/felucca-bsp>.
 - [MBOOT-FLASH] M-Bootloader, `rust/src/platform.rs`, functions `unprotect`, `program`, and `flash_erase`, <https://github.com/jvitkauskas/m-bootloader>.
 - [MBOOT-SPEC] M-Bootloader specification, 2026-12-21, <https://raw.githubusercontent.com/jvitkauskas/m-bootloader/main/docs/SPEC.md>.
+- [RUST-AUDIO] fm1-rust, `fm1/src/audio.rs`, and the registers of `ALNK0` in `wl82-pac/wl82.svd`, at d498a7d, <https://github.com/fm1-rust/fm1-rust>.
+- [RUST-DMA] fm1-rust, `fm1/src/usb_midi/copied.rs`, at d498a7d, <https://github.com/fm1-rust/fm1-rust>.
 - [RUST-PARTITION] fm1-rust, `fm1/src/storage/partition.rs`, at d498a7d, <https://github.com/fm1-rust/fm1-rust>.
 - [RUST-RAM] fm1-rust, `fm1/src/storage/chip/ram.rs`, at d498a7d, <https://github.com/fm1-rust/fm1-rust>.
 - [RUST-STORAGE] fm1-rust, "Flash storage" in `fm1/README.md`, at d498a7d, <https://github.com/fm1-rust/fm1-rust>.

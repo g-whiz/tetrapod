@@ -8,6 +8,7 @@
 //! the program that reads RAM in download mode, without booting an image.
 //! [`check_ram_timing`] does the same for the timing program, and
 //! [`check_prototype`] plays a script on the interface of the image for the emulator.
+//! [`check_store`] lets an image save projects in a model of the flash chip.
 //! [`report_ram_timing`] sets its results against the estimate.
 //! [`Package`] unpacks the application from a package for M-Flasher.
 //! [`emulator_package`] writes a package that only the emulator opens.
@@ -47,6 +48,8 @@ mod ram_timing;
 mod ram_timing_report;
 mod recovery;
 mod results;
+mod store;
+mod store_board;
 mod tone;
 mod unit;
 
@@ -62,4 +65,5 @@ pub use ram_timing::{CommandCycles, RamTimingCheck, RamTimingError, check_ram_ti
 pub use ram_timing_report::{TimingReport, report_ram_timing};
 pub use recovery::{RecoveryError, check_recovery};
 pub use results::{ResultsError, check_results};
+pub use store::{StoreError, check_store};
 pub use tone::{SILENT_FRAMES, TONE_FRAMES, Tone, ToneError, check_tone};

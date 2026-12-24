@@ -326,9 +326,9 @@ A second check compares the block in the test build with the one in the release 
 
 ### 11.3. Flash Code
 
-The firmware saves nothing yet, so no image links code that erases or programs flash. The features `flash-storage` and `firmware-update` of `fm1` stay off. `scripts/check-flash-code` fails if the linked file contains the symbol `fm1_storage_ram_transfer` or a non-empty section `.fm1_storage_ram`, which hold the flash routine of `fm1` [BSP-RAM]. Its self-test runs on a file that contains them.
+The firmware saves nothing yet, so no image that can be flashed links code that erases or programs flash. The features `flash-storage` and `firmware-update` of `fm1` stay off. `scripts/check-flash-code` fails if the linked file contains the symbol `fm1_storage_ram_transfer` or a non-empty section `.fm1_storage_ram`, which hold the flash routine of `fm1` [BSP-RAM], or the symbol `vave_store_write` or a non-empty section `.vave_write`, which hold that of `vave-hal`. Its self-test runs on files that contain them.
 
-The allow-list routine comes with the store. The flash routine of `fm1` checks no address and is an exported symbol [BSP-RAM], so the project then needs its own driver or a fork.
+The flash routine of `fm1` checks no address and is an exported symbol [BSP-RAM], so the project has its own driver (`docs/design/flash-storage.md`). Only the image `vave-store-check` links it, which runs in the emulator only.
 
 ### 11.4. What the Emulator Cannot Show
 

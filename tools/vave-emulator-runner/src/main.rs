@@ -12,8 +12,8 @@ use std::{
 use vave_emulator_runner::{
     BlockCost, Cost, ImageCost, Package, RamTimingCheck, SILENT_FRAMES, StopAt, TONE_FRAMES,
     check_block, check_prototype, check_ram_reader, check_ram_timing, check_recovery,
-    check_results, check_tone, describe_log, emulator_package, holds_log_register, largest_stages,
-    measure_cost, record, report_ram_timing,
+    check_results, check_store, check_tone, describe_log, emulator_package, holds_log_register,
+    largest_stages, measure_cost, record, report_ram_timing,
 };
 use vave_kernels::{BLOCK_FRAMES, RESULTS_END, TONE_LINE, load::Stage};
 use vave_ram_timing::{CASES, FIRST_COMMAND, IMAGE_START, RESULT_WORDS, RESULTS_START, Results};
@@ -39,6 +39,9 @@ FM-1 emulator and checks what they do. CHECK is one of:
                   and the largest cost of each stage in any block
   prototype IMAGE the interface starts, answers keys on every screen that the
                   script opens, plays its song in time, and stops
+  store IMAGE     the image saves, deletes, and loads projects with a model of the
+                  flash chip, writes nothing but the store, and refuses or
+                  resets the cores when something is wrong
   recovery RELEASE TEST
                   the recovery core of a release build and of a test build
                   resets a build that hangs, asks for download mode when it
@@ -121,6 +124,9 @@ fn main() -> io::Result<ExitCode> {
         ("cost", [image]) => cost(image),
         ("prototype", [image]) => check_prototype(image)
             .map(|()| "answers its keys and plays in time".to_owned())
+            .map_err(|error| error.to_string()),
+        ("store", [image]) => check_store(image)
+            .map(|()| "saves projects, and writes nothing but the store".to_owned())
             .map_err(|error| error.to_string()),
         ("recovery", [release, test]) => recovery(release, test),
         ("recovery-block", [release, test, core]) => recovery_block(release, test, core),

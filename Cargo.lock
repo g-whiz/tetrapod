@@ -183,6 +183,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "vave-store-check"
+version = "0.1.0"
+dependencies = [
+ "fm1",
+ "static_cell",
+ "vave-hal",
+ "vave-kernels",
+ "vave-mod",
+ "vave-project",
+ "vave-seq",
+]
+
+[[package]]
 name = "vave-ui"
 version = "0.1.0"
 dependencies = [
