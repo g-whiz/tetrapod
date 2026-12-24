@@ -790,7 +790,7 @@ The click test does not apply to an attack or to the decay of a hit, because a c
 
 ### 7.1. Declaration
 
-Each module has one constant table, made with `ModuleDescriptor::declare`. The tables are public statics, so that the screen and `vave-project` can read them. Projects store the kind and the numbers, which are never reused. A range or a curve can never change after the first release (Section 3 of `docs/design/modulation.md`). A list can get new entries at its end, but no entry is ever moved or removed, because projects store the index of a choice (Section 5.6 of `docs/design/project-format.md`).
+Each module has one constant table, made with `ModuleDescriptor::declare`. The tables are public statics, so that the screen and `vave-project` can read them. Projects store the kind and the numbers, which are never reused. A range or a curve can never change after the first release (Section 3 of `docs/design/modulation.md`). A list can get new entries at its end, but no entry is ever moved or removed, because projects store the index of a choice (Section 5.6 of `docs/design/project-format.md`). Section 3.4 of that document lists all rules, and a test of `vave-project` compares the tables with a recorded file.
 
 | Place | Kinds |
 | --- | --- |
@@ -1159,7 +1159,7 @@ A whole patch needs several hundred single changes, and the track would play a m
 
 The firmware loads the patch of at most one track per block, because preparing the targets makes that tick expensive.
 
-The limits of OD-49 and OD-52 concern several tracks, which the engine renders independently. The function `check_instruments` takes the kinds of the 4 tracks and returns an error for a second sampler or a third drum kit. The firmware calls it before each change of an instrument. `vave-project` does not call it, although it takes `Chop` and `Chops` from this crate. It checks the same limits in each load and save, against the catalogue that the firmware builds with `SAMPLER_TRACKS` and `DRUM_TRACKS` (Section 3.2 of `docs/design/project-format.md`).
+The limits of OD-49 and OD-52 concern several tracks, which the engine renders independently. The function `check_instruments` takes the kinds of the 4 tracks and returns an error for a second sampler or a third drum kit. The firmware calls it before each change of an instrument. `vave-project` does not call it, although it takes `Chop` and `Chops` from this crate. It checks the same limits in each load and save, against its catalogue, which uses `SAMPLER_TRACKS` (Section 3.4 of `docs/design/project-format.md`). `DRUM_TRACKS` joins with the drum kit.
 
 ## 10. Faults
 
@@ -1423,7 +1423,7 @@ These limits are proposals. They hold for each core on which the engine runs:
 - Large values are built in place, in the static that holds them. A function that returns a large value, or takes one by value, can put a copy into the frame of each function on the way.
 - A function that builds a large value does not call the code that renders, because its frame would stay below all of it.
 
-On CPU0 the engine shares the main stack with the main loop. Of its 16 KiB (Section 7.1 of `docs/design/architecture.md`), 1 KiB stays unused and the test build takes 2,908 bytes at most (Section 5 of `docs/design/device-toolchain.md`). With the 6 KiB of the engine, 6,308 bytes are left for the screen, the controls, and saving (calculated). On CPU1, a stack of 8 KiB would hold the 6 KiB, the 1 KiB that stays unused, and 1 KiB for the worker.
+On CPU0 the engine shares the main stack with the main loop. Of its 16 KiB (Section 7.1 of `docs/design/architecture.md`), 1 KiB stays unused and the test build takes 2,908 bytes at most (Section 5 of `docs/design/device-toolchain.md`). With the 6 KiB of the engine, 6,308 bytes are left for the screen, the controls, and saving (calculated). `Save::step`, the deepest function of the project store, takes 3,808 of them (Section 9 of `docs/design/project-format.md`). On CPU1, a stack of 8 KiB would hold the 6 KiB, the 1 KiB that stays unused, and 1 KiB for the worker.
 
 The limits leave room for what exists. These depths include every function below the named one (calculated from linked device images with the firmware profile):
 
