@@ -16,7 +16,7 @@ The owner decided on a project format that runs on the host (OD-2), 4 projects (
 
 Everything else here is a proposal. Section 3 of `docs/design/architecture.md` holds the decisions, and its Section 5 the proposals cited as PROP.
 
-These are out of scope: the instruments and effects themselves (`vave-engine`, specified in `docs/design/engine.md`), the code that erases and programs flash (`vave-hal`), the content of the sample area, and the layout of the screens.
+These are out of scope: the instruments and effects themselves (`vave-engine`, specified in `docs/design/engine.md`), the code that erases and programs flash (`vave-hal`), the content of the sample area, settings of the unit that belong to no project (`docs/design/unit-settings.md`), and the layout of the screens.
 
 ## 2. Terminology
 
