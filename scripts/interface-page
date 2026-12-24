@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'USAGE'
+usage: interface-page
+
+Builds the page that simulates the interface into target/interface-page, and
+checks the finished files: that they are exactly the expected ones, and that
+none names a directory of this computer, its host, or its user. The WebAssembly
+target of the Rust toolchain has to be installed.
+USAGE
+}
+
+case "$#:${1:-}" in
+    0:) ;;
+    1:-h | 1:--help)
+        usage
+        exit 0
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+page="${root}/target/interface-page"
+target=wasm32-unknown-unknown
+fail() {
+    printf 'interface-page: %s\n' "$1" >&2
+    exit 1
+}
+
+sysroot="$(cd "${root}" && rustc --print sysroot)"
+[[ -d "${sysroot}/lib/rustlib/${target}" ]] \
+    || fail "the target ${target} is not installed, run: rustup target add ${target}"
+
+# The messages of a panic name source files. Without these prefixes, they would
+# name directories of this computer.
+flags=(
+    -Dwarnings
+    -Cpanic=abort
+    -Cstrip=symbols
+    "--remap-path-prefix=${sysroot}/lib/rustlib/src/rust=rust"
+    "--remap-path-prefix=${CARGO_HOME:-${HOME}/.cargo}=cargo"
+    "--remap-path-prefix=${root}=."
+)
+encoded="$(printf '%s\x1f' "${flags[@]}")"
+CARGO_ENCODED_RUSTFLAGS="${encoded%$'\x1f'}" CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+    cargo build --quiet --locked --release --manifest-path "${root}/Cargo.toml" --package vave-web --lib \
+    --target "${target}" --target-dir "${root}/target/web"
+
+# The page links the source of its version, so a change that is not committed must
+# not pass for the commit.
+revision="$(git -C "${root}" rev-parse HEAD)"
+[[ -z "$(git -C "${root}" status --porcelain)" ]] || printf 'interface-page: there are changes that %s does not hold, so do not publish this build\n' "${revision}" >&2
+
+rm -rf -- "${page:?}"
+mkdir -p -- "${page}"
+cp -- "${root}"/crates/vave-web/page/* "${page}/"
+cp -- "${root}/LICENSE" "${page}/gpl-3.0.txt"
+cp -- "${root}/target/web/${target}/release/vave_web.wasm" "${page}/"
+chmod 0644 -- "${page}"/*
+sed -i "s/@REVISION@/${revision}/g" "${page}/index.html"
+
+expected=(gpl-3.0.txt index.html licences.txt main.js style.css vave_web.wasm worklet.js)
+files="$(cd "${page}" && LC_ALL=C find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort)"
+[[ "${files}" == "$(printf '%s\n' "${expected[@]}")" ]] || fail "the page holds other files than expected: ${files//$'\n'/ }"
+! grep --quiet '@REVISION@' "${page}/index.html" || fail "index.html does not name its version"
+for private in "${root}" "${HOME}" "${sysroot}" "${CARGO_HOME:-${HOME}/.cargo}" "$(uname -n)" "/$(id -un)/"; do
+    if found="$(grep --recursive --files-with-matches --text --fixed-strings -- "${private}" "${page}")"; then
+        fail "a file names something of this computer: ${found//$'\n'/ }"
+    fi
+done
+printf 'interface-page: wrote %s for %s\n' "${page}" "${revision}"

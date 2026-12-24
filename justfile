@@ -451,6 +451,16 @@ unit-build:
 interface-screens DIRECTORY:
     @cargo run --quiet --locked --package vave-ui --example screens -- "$1"
 
+# Build the page that simulates the interface into target/interface-page, and check its files. It holds the interface as WebAssembly and no firmware. It needs the WebAssembly target of the Rust toolchain
+[group('host')]
+interface-page-build:
+    @scripts/interface-page
+
+# Show the page that simulates the interface: build it, and serve it on 127.0.0.1 only, at the given port, until Ctrl+C
+[group('host')]
+interface-page PORT="8643": interface-page-build
+    @scripts/serve-page target/interface-page "$1"
+
 # Report the size of each device image
 [group('device')]
 device-size: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype")
