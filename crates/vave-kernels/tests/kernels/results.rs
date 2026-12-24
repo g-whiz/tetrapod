@@ -52,6 +52,7 @@ fn every_kernel_emits_its_known_results() {
         ("log2", 1005, 0x838c_3938_1dfa_9786),
         ("modulation", 435, 0x540c_5222_d844_f3c6),
         ("sequencer", 1240, 0x2173_0cc8_e2f2_f014),
+        ("project", 107, 0x9c2e_196d_32aa_fdb7),
         ("saturating", 12000, 0x935e_1fa1_7a69_70a6),
         ("wide", 14000, 0x05ca_3db1_5608_cc3d),
         ("float", 16000, 0x35a0_280c_c713_6b5f),
@@ -70,6 +71,33 @@ fn memory_that_other_kernels_have_used_changes_nothing() {
             assert_eq!(results_in(&mut memory, name), results(name), "{name}");
         }
     }
+}
+
+#[test]
+fn a_stored_project_loads_and_gives_the_same_copy() {
+    let words = results("project");
+    let [
+        _refused,
+        first_written,
+        first,
+        loaded,
+        written,
+        second,
+        ref damaged @ ..,
+        last,
+    ] = words[..]
+    else {
+        panic!("too few results");
+    };
+    assert_eq!([first_written, loaded, written, last], [1, 0, 1, 0]);
+    assert_eq!(first, second);
+    let (_, corrected) = damaged.split_at(20);
+    let is_in_a_section = |result: &&u32| (1 << 16..u32::MAX).contains(*result);
+    let refused = corrected.iter().filter(is_in_a_section).count();
+    assert!(
+        refused > 10,
+        "the checks of the records refuse {refused} copies"
+    );
 }
 
 #[test]

@@ -18,10 +18,13 @@ use crate::{Digest, Event, Kernel, Memory, bits, dsp::THREE_BIT_SAMPLES, load::S
 
 pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_instrument("kit-models", |memory, emit| {
-        run(memory, [CYMBAL, SNARE, SNARE, SNARE], emit);
+        run(memory, [CYMBAL, SNARE, SNARE, SNARE], &MOVED, emit);
+    }),
+    Kernel::from_instrument("kit-plain", |memory, emit| {
+        run(memory, [CYMBAL, SNARE, SNARE, SNARE], &USUAL, emit);
     }),
     Kernel::from_instrument("kit-recordings", |memory, emit| {
-        run(memory, [0; HITS], emit)
+        run(memory, [0; HITS], &MOVED, emit);
     }),
 ];
 
@@ -42,8 +45,11 @@ const SOUNDS: u8 = 81;
 /// The distance between the numbers of the same parameter of two hits.
 const PER_HIT: u8 = 16;
 
-/// The parameters of each hit that move in every tick.
+/// The parameters of each hit that move in every tick when all connections are used.
 const MOVED: [u8; 8] = [1, 2, 3, 4, 8, 9, 10, 11];
+
+/// The brightness and the decay of each hit, which move in a usual patch.
+const USUAL: [u8; 2] = [2, 9];
 
 const TICK: usize = vave_dsp::TICK_FRAMES as usize;
 const BLOCK: usize = BLOCK_FRAMES as usize;
@@ -70,13 +76,13 @@ impl State {
 /// Starts four hits at once that all replace a sounding one the second time. Before them
 /// comes a block that no event reports, because the first tick of a new patch costs more than
 /// any other.
-fn run(memory: &mut Memory, sounds: [u8; HITS], emit: &mut dyn FnMut(Event)) {
+fn run(memory: &mut Memory, sounds: [u8; HITS], moved: &[u8], emit: &mut dyn FnMut(Event)) {
     const EMPTY: TrackModulation = TrackModulation::new();
     const SILENT: Kit = Kit::new();
     let modulation = &mut memory.engine.track;
     *modulation = EMPTY;
     memory.kit.kit = SILENT;
-    set_up(modulation, sounds);
+    set_up(modulation, sounds, moved);
     let (Some(loops), Some(recording)) = (memory.line.first_chunk_mut(), recording()) else {
         return;
     };
@@ -97,7 +103,7 @@ fn recording() -> Option<Recording<'static>> {
 }
 
 #[inline(never)]
-fn set_up(modulation: &mut TrackModulation, sounds: [u8; HITS]) {
+fn set_up(modulation: &mut TrackModulation, sounds: [u8; HITS], moved: &[u8]) {
     change(
         modulation,
         PatchChange::Module(Place::Instrument, Some(&KIT)),
@@ -121,7 +127,7 @@ fn set_up(modulation: &mut TrackModulation, sounds: [u8; HITS]) {
             }
         }
     }
-    connect(modulation);
+    connect(modulation, moved);
 }
 
 fn set(modulation: &mut TrackModulation, number: u8, value: Norm) {
@@ -135,9 +141,9 @@ fn change(modulation: &mut TrackModulation, change: PatchChange) {
     debug_assert!(result.is_ok(), "{change:?} gave {result:?}");
 }
 
-/// Moves eight parameters of each hit, with all connections of the track.
-fn connect(modulation: &mut TrackModulation) {
-    let targets = (0_u8..).flat_map(|hit| MOVED.map(|number| PER_HIT * (hit % 4) + number));
+/// Moves the parameters `moved` of each hit, with one connection for each.
+fn connect(modulation: &mut TrackModulation, moved: &[u8]) {
+    let targets = (0_u8..4).flat_map(|hit| moved.iter().map(move |number| PER_HIT * hit + number));
     for (place, number) in ConnectionIndex::all().zip(targets) {
         if let Some(target) = modulation.patch().parameter(Place::Instrument, number)
             && let Some(slot) = SlotIndex::all().nth(usize::from(place.number()) % SLOTS)
