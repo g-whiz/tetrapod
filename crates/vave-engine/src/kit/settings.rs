@@ -4,12 +4,18 @@ use vave_dsp::{
     exp2,
     fm::{Feedback, Index, Ratio},
 };
-use vave_mod::{Curve, ParameterIndex, Place, Sum, TrackModulation, VoiceIndex};
+use vave_mod::{
+    Connection, ConnectionIndex, Curve, Lane, LaneIndex, ParameterIndex, Place, Sum,
+    TrackModulation, VoiceIndex,
+};
 
-use crate::tables::{
-    PITCH, SHARE,
-    kit::{HIT_PARAMETERS, HITS, stored_value},
-    models::{BURST_DECAY, HOLD, METAL_DECAY, SPACING},
+use crate::{
+    context::limited,
+    tables::{
+        PITCH, SHARE,
+        kit::{HIT_PARAMETERS, HITS, stored_value},
+        models::{BURST_DECAY, HOLD, METAL_DECAY, SPACING},
+    },
 };
 
 /// The numbers of the parameters of a hit. A drum model gives most of them another meaning.
@@ -30,21 +36,6 @@ pub(super) mod number {
     pub(super) const FEEDBACK: u8 = 13;
     pub(in super::super) const CHOKE: u8 = 14;
 }
-
-/// Makes a parameter of a kernel from a value and the name of its getter. A value outside the
-/// range counts as the nearer end, and one that is not a number as the lower end.
-macro_rules! limited {
-    ($name:ident, $getter:ident, $value:expr) => {{
-        let value: f32 = $value;
-        $name::new(value).unwrap_or(if value > $name::MAX.$getter() {
-            $name::MAX
-        } else {
-            $name::MIN
-        })
-    }};
-}
-
-pub(super) use limited;
 
 /// The place of `Pitch`, which follows the parameters of all hits.
 #[expect(
@@ -88,6 +79,23 @@ impl<'a> Parameters<'a> {
                 .map_or(0.0, |index| self.modulation.voice_value(index, voice)),
         }
     }
+}
+
+/// Returns whether a connection or an automation lane moves a level of a hit.
+pub(super) fn moves_level(modulation: &TrackModulation, hit: u8) -> bool {
+    let patch = modulation.patch();
+    let Some(first) = patch.parameter(Place::Instrument, 0) else {
+        return false;
+    };
+    let first = usize::from(first.number()) + usize::from(hit) * HIT_PARAMETERS;
+    let is_level = |target: ParameterIndex| {
+        [number::SAMPLE_LEVEL, number::TONE_LEVEL, number::LEVEL]
+            .into_iter()
+            .any(|number| usize::from(target.number()) == first + usize::from(number))
+    };
+    let connections = ConnectionIndex::all().filter_map(|index| patch.connection(index));
+    let lanes = LaneIndex::all().filter_map(|index| patch.lane(index));
+    connections.map(Connection::target).any(is_level) || lanes.map(Lane::parameter).any(is_level)
 }
 
 /// The parameters of a hit in a tick.

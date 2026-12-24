@@ -45,6 +45,7 @@ states! {
     Instruments(engine::State),
     Kit(kit::State),
     Inserts(engine::InsertState),
+    Mixer(engine::mixer::State),
 }
 
 /// A state of a kernel that shares its memory with the others.

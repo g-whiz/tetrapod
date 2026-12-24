@@ -7,12 +7,12 @@ use vave_dsp::{
         snare::Snare,
     },
 };
-use vave_mod::{Amount, Norm, hash};
+use vave_mod::{Amount, Norm, TrackModulation, hash};
 use vave_seq::NoteStart;
 
 use super::{
     parts::Parts,
-    settings::{HitParameters, number},
+    settings::{HitParameters, moves_level, number},
 };
 use crate::{Recording, TickBuffer, note::pan_gains, tables::models::Model};
 
@@ -57,6 +57,9 @@ pub(super) struct Squares {
     pub(super) pair: TickBuffer,
     pub(super) all: TickBuffer,
 }
+
+/// The level below which nobody hears a hit, -80 dB below full scale.
+const INAUDIBLE: f32 = 0.000_1;
 
 /// A sounding hit.
 #[derive(Clone, Debug)]
@@ -160,6 +163,9 @@ impl Hit {
         self.level = level;
         self.gain.set(left, right);
         if parameters.choice(number::SAMPLE) != self.entry {
+            if let Sound::Parts(parts) = &mut self.sound {
+                parts.go_on();
+            }
             return;
         }
         let pitch = parameters.pitch() + self.note.offset;
@@ -233,7 +239,14 @@ impl Hit {
         level * self.level
     }
 
-    pub(super) fn is_over(&self) -> bool {
+    /// Returns whether nothing is left of the hit, or whether no more than
+    /// [`INAUDIBLE`] is left and nothing in `modulation` can raise it again.
+    pub(super) fn is_over(&self, modulation: &TrackModulation) -> bool {
+        self.has_died_away()
+            || self.loudness() < INAUDIBLE && !moves_level(modulation, self.note.hit)
+    }
+
+    fn has_died_away(&self) -> bool {
         match &self.sound {
             Sound::Parts(parts) => parts.is_finished(),
             Sound::Kick(kick) => kick.is_finished(),

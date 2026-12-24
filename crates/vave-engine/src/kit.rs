@@ -189,8 +189,9 @@ impl Kit {
     /// Writes the next tick over both channels.
     ///
     /// `context` holds the modulation after its tick, the recordings, and the
-    /// [loops](TickContext::with_loops). A hit whose recording is missing plays its tone alone
-    /// and counts once in the report.
+    /// [loops](TickContext::with_loops). The report counts a hit whose recording is missing,
+    /// which plays its tone alone, and one that another hit chokes in the tick of its start,
+    /// which never sounds.
     pub fn render(
         &mut self,
         context: &TickContext<'_>,
@@ -203,7 +204,7 @@ impl Kit {
         let parameters = Parameters::new(context.modulation());
         let voices = self.voices;
         for voice in voices.oldest_first() {
-            self.start(voice, context, &parameters);
+            self.start(voice, context, &parameters, report);
         }
         let mut squares = None;
         self.render_squares(context, &mut squares);
@@ -241,7 +242,13 @@ impl Kit {
 
     /// Creates the hit whose note starts on `voice` in this tick, if there is one, and ends
     /// those that it chokes.
-    fn start(&mut self, voice: VoiceIndex, context: &TickContext<'_>, parameters: &Parameters<'_>) {
+    fn start(
+        &mut self,
+        voice: VoiceIndex,
+        context: &TickContext<'_>,
+        parameters: &Parameters<'_>,
+        report: &mut TrackReport,
+    ) {
         let place = usize::from(voice.number());
         let Some(State::Starting(note, count)) = self.slots.get(place).map(|slot| &slot.state)
         else {
@@ -257,6 +264,7 @@ impl Kit {
             }
             if self.voices.frames(other).start().is_some() {
                 slot.state = State::Free;
+                report.record(Fault::DroppedNote);
             } else {
                 slot.stop(self.older, &mut self.ring_down);
             }
@@ -290,12 +298,18 @@ impl Kit {
     }
 
     /// Frees the voices whose hits have died away or were choked.
+    ///
+    /// What still rings in the filters of a hit goes on in the ring-down. A hit also ends when
+    /// it has fallen below -80 dB of full scale, unless a connection or an automation lane
+    /// moves one of its levels and can raise it again.
     pub fn finish_tick(&mut self, modulation: &mut TrackModulation) {
         for (voice, slot) in VoiceIndex::all().zip(&mut self.slots) {
-            if slot.hit().is_some_and(|hit| !hit.is_over()) || self.voices.number(voice).is_none() {
+            if slot.hit().is_some_and(|hit| !hit.is_over(modulation))
+                || self.voices.number(voice).is_none()
+            {
                 continue;
             }
-            slot.state = State::Free;
+            slot.stop(self.older, &mut self.ring_down);
             self.voices.end_voice(voice);
             modulation.end_voice(voice);
         }

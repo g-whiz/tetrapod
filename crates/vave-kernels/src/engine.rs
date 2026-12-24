@@ -1,5 +1,6 @@
 mod inserts;
 pub(crate) mod kit;
+pub(crate) mod mixer;
 mod sampler;
 mod waveform;
 
@@ -43,6 +44,8 @@ pub(crate) const KERNELS: &[Kernel] = &[
         kit::run_recordings,
         (80, 0xa3b9_5fa6_f5e9_889c),
     ),
+    Kernel::from_state("kit-recordings-4-bit", kit::run_four_bit, (80, 0)),
+    Kernel::from_state("mixer", mixer::run, (336, 0xf94e_a6d4_e79c_6bb3)),
 ];
 
 const BLOCKS: u32 = 8;

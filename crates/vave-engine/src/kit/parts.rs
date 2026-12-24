@@ -8,8 +8,8 @@ use vave_dsp::{
     three_bit,
 };
 
-use super::settings::{PartValues, limited};
-use crate::{Recording, RecordingError, SampleFormat, tables::kit::NOISE};
+use super::settings::PartValues;
+use crate::{Recording, RecordingError, SampleFormat, context::limited, tables::kit::NOISE};
 
 const TICK: usize = TICK_FRAMES as usize;
 
@@ -26,7 +26,8 @@ pub(super) struct Parts {
     envelopes: [Envelope; 2],
     /// The levels of both, of which the tone takes the left one.
     gains: StereoGain,
-    levels: [f32; 2],
+    /// The parameters of the last tick that had some.
+    values: PartValues,
 }
 
 /// What a hit plays besides its tone.
@@ -97,15 +98,14 @@ impl Parts {
             sample,
             envelopes: values.decays.map(falling),
             gains: StereoGain::new(tone_level, sample_level),
-            levels: values.levels,
+            values: *values,
         }
     }
 
     /// Moves to the parameters of a tick.
     pub(super) fn set(&mut self, entry: u8, values: &PartValues, recordings: &[Recording<'_>]) {
-        let frequency = frequency(values, self.sweep);
-        self.tone
-            .set(frequency, values.ratio, values.index, values.feedback);
+        self.values = *values;
+        self.go_on();
         self.sweep_rate = rate(values.sweep_time);
         for (envelope, seconds) in self.envelopes.iter_mut().zip(values.decays) {
             let decay = limited!(Decay, seconds, seconds);
@@ -113,7 +113,6 @@ impl Parts {
         }
         let [tone_level, sample_level] = values.levels;
         self.gains.set(tone_level, sample_level);
-        self.levels = values.levels;
         match &mut self.sample {
             Sample::Nothing => {}
             Sample::Noise(noise) => noise.set(brightness(values.sample_pitch)),
@@ -128,6 +127,14 @@ impl Parts {
                 }
             }
         }
+    }
+
+    /// Moves the tone along its sweep in a tick without new parameters.
+    pub(super) fn go_on(&mut self) {
+        let values = &self.values;
+        let frequency = frequency(values, self.sweep);
+        self.tone
+            .set(frequency, values.ratio, values.index, values.feedback);
     }
 
     /// Writes the next frames over `output`, which has at most those of a tick.
@@ -169,21 +176,28 @@ impl Parts {
         recordings: &[Recording<'_>],
         output: &mut [f32],
     ) -> Result<(), RecordingError> {
-        let missing = Err(RecordingError::Format);
-        match &mut self.sample {
-            Sample::Nothing => Ok(()),
+        let recording = recording(recordings, entry).ok_or(RecordingError::Format);
+        let has_played = match &mut self.sample {
+            Sample::Nothing => false,
             Sample::Noise(noise) => {
                 noise.render(output);
-                Ok(())
+                false
             }
-            Sample::ThreeBit(decoder) => recording(recordings, entry)
-                .map_or(missing, |recording| {
-                    recording.render_three_bit(decoder, output)
-                }),
-            Sample::FourBit(decoder) => recording(recordings, entry).map_or(missing, |recording| {
-                recording.render_four_bit(decoder, output)
-            }),
+            Sample::ThreeBit(decoder) => {
+                let recording = recording?;
+                recording.render_three_bit(decoder, output)?;
+                recording.has_played(decoder)
+            }
+            Sample::FourBit(decoder) => {
+                let recording = recording?;
+                recording.render_four_bit(decoder, output)?;
+                recording.has_played_four_bit(decoder)
+            }
+        };
+        if has_played {
+            self.sample = Sample::Nothing;
         }
+        Ok(())
     }
 
     const fn plays_a_sample(&self) -> bool {
@@ -198,7 +212,7 @@ impl Parts {
     /// Returns the sum of what the envelopes and the levels give to both parts.
     pub(super) fn level(&self) -> f32 {
         let [tone, sample] = &self.envelopes;
-        let [tone_level, sample_level] = self.levels;
+        let [tone_level, sample_level] = self.values.levels;
         let sample = if self.plays_a_sample() {
             sample.level() * sample_level
         } else {
