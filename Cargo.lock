@@ -114,6 +114,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "vave-hal"
+version = "0.1.0"
+dependencies = [
+ "vave-mod",
+ "vave-project",
+ "vave-seq",
+]
+
+[[package]]
 name = "vave-kernels"
 version = "0.1.0"
 dependencies = [

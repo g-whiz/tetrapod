@@ -1,3 +1,4 @@
 # Crates that access hardware, whose source may hold short line comments that explain why.
 crates/vave-recovery-core
 crates/vave-firmware
+crates/vave-hal

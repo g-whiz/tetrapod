@@ -5,6 +5,7 @@ members = [
     "crates/vave-dsp",
     "crates/vave-engine",
     "crates/vave-firmware",
+    "crates/vave-hal",
     "crates/vave-kernels",
     "crates/vave-mod",
     "crates/vave-project",

@@ -771,6 +771,7 @@ impl<F: ProjectFlash> Store<F> {
     pub fn scan(flash: F) -> Self;
     pub fn rescan(&mut self);
     pub const fn flash(&self) -> &F;
+    pub const fn flash_mut(&mut self) -> &mut F;
     pub fn into_flash(self) -> F;
     pub fn slot(&self, slot: ProjectSlot) -> SlotState;
     pub fn check(&self, slot: ProjectSlot, catalogue: &Catalogue, scratch: &mut Patch) -> Result<(), LoadError>;
@@ -804,6 +805,7 @@ impl DamagedCopy {
 - `Progress` is `Working` or `Done`. The store updates the states of its places with `Done`, in `rescan`, and during the cleaning. Section 7.2 says which copy is current after a `Save` that failed or was dropped.
 - `replace` is `None`, except after a yes to the question of `DamagedCopy`. It then is the value of that error.
 - A `Save` holds the catalogue and the scratch `Patch` until it ends, because its check goes on from step to step. The rejected alternative was to pass both to each step, where a caller could pass another `Patch` or a changed one.
+- `flash_mut` is for what the hardware layer needs before and after a save, such as the start of the protection of the boot area. Nothing is erased or programmed through it, because the store would not know of it.
 - `into_flash` gives up what the store has remembered since the start. Only a new `scan` can use the flash again.
 - After a `Save` or a `Delete` has ended, `step` returns the same result again and writes nothing.
 
@@ -974,7 +976,7 @@ Two sequences have two interruptions and show the gap of Section 7.3. Their test
 1. `counts`, `number`, `code`, `crc`, `header`, and `project` with its catalogue.
 2. The encoder and the decoder, with the round trips, the damaged input, and the example files.
 3. The store with the simulated flash and the power cuts.
-4. The implementation of `ProjectFlash` in `vave-hal`, in M5. It makes the allow-list of the firmware non-empty, so the check that no image links flash code changes with it (Section 11.3 of `docs/design/recovery-core.md`).
+4. The implementation of `ProjectFlash` in `vave-hal`. It exists and has run on the host and in the emulator only (`docs/design/flash-storage.md`). The firmware does not link it yet.
 
 The first playable version has the list with all 4 projects (proposal). The store supports them from the start, and the choice at power-on (OD-60) needs the list anyway.
 

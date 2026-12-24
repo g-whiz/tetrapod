@@ -1,0 +1,453 @@
+use core::sync::atomic::AtomicU32;
+
+use vave_hal::{
+    Facts, HEADER_WORDS, Hardware, Job, Look, RamWord, Refusal, Register, Registers, Reporter,
+    Reports,
+    simulated::{self, CHIP_BYTES, Command, Extent, FlashPort, HAS_RESET, Variant},
+    store_range::{STORE, place_address, window_address},
+};
+use vave_project::{FlashPlace, PLACE_BYTES};
+
+pub(crate) const MILLISECOND: u32 = 24_000;
+pub(crate) const USUAL_STATUS: [u8; 2] = [0x00, 0x02];
+pub(crate) const CONTROL: u32 = 0x0020_0301;
+const STABLE: u32 = 0x0020_0f01;
+const ENTRY: u32 = 0x01c4_0000;
+const AUDIO_BUFFER: u32 = 0x01c1_0000;
+const AUDIO_HALF: u32 = 256;
+const GATES: u32 = 0x300;
+const KEY: u8 = 0x5a;
+const HEADER: [u32; HEADER_WORDS] = [
+    0x0200_0120,
+    0x3_0000,
+    0x83,
+    u32::from_le_bytes(*b"app_"),
+    u32::from_le_bytes(*b"area"),
+    u32::from_le_bytes(*b"_hea"),
+    u32::from_le_bytes(*b"d\0\x34\x12"),
+];
+
+pub(crate) const FACTS: Facts = Facts {
+    identifier: [0xb3, 0x60, 0x14],
+    status: USUAL_STATUS,
+    control: CONTROL,
+    stable_control: STABLE,
+    exception_entry: ENTRY,
+};
+
+/// A chip that erases in 20 ms and programs in 3 ms.
+pub(crate) const VARIANT: Variant = Variant::new(20 * 24_000, 3 * 24_000);
+
+/// What a test finds in the place of a register or of the memory.
+#[derive(Clone, Debug)]
+pub(crate) struct Settings {
+    pub(crate) header: [u32; HEADER_WORDS],
+    pub(crate) base: u32,
+    pub(crate) copy_control: u32,
+    pub(crate) cpu1_control: u32,
+    pub(crate) exception_entry: u32,
+    pub(crate) audio_control: u32,
+    pub(crate) audio_half: u32,
+    pub(crate) audio: Vec<u32>,
+    pub(crate) cache: u32,
+    /// The bits that read wrong in the control word of the controller, and how often after it
+    /// has been written.
+    pub(crate) wrong_control: (u32, u32),
+    pub(crate) processor: u32,
+    /// The paths that report, each with the time after which it does so again.
+    pub(crate) reporters: Vec<Reporter>,
+    /// The time from the opening of the gates to the first report.
+    pub(crate) report_delay: u32,
+    /// An interrupt writes a sound into the audio buffer just before the gates close.
+    pub(crate) plays_before_gates: bool,
+    /// The copy of the routine in RAM has a wrong bit.
+    pub(crate) has_wrong_routine: bool,
+    pub(crate) ignores_plain_range: bool,
+    pub(crate) port_d: (u32, u32),
+}
+
+/// A device with a simulated chip, whose time is the count of the crystal.
+#[derive(Clone, Debug)]
+pub(crate) struct SimulatedDevice {
+    pub(crate) settings: Settings,
+    pub(crate) port: FlashPort,
+    pub(crate) memory: Vec<u8>,
+    /// What the cache holds of the store.
+    shown: Vec<u8>,
+    time: u64,
+    first_time: u32,
+    opened: u64,
+    control: u32,
+    owner: u32,
+    descrambling: u8,
+    plain: (u32, u32),
+    gates: u32,
+    pub(crate) log: Vec<Command>,
+    pub(crate) has_writer: bool,
+    pub(crate) has_reset: bool,
+    /// The chip and its memory at the moment of a loss of power. The code goes on for nothing.
+    pub(crate) lost: Option<Box<(FlashPort, Vec<u8>, u64)>>,
+    pub(crate) resets: u32,
+    /// The power goes in the erase or program with this number, counted from 1.
+    pub(crate) loses_power_in: Option<u32>,
+    /// A sound begins before the check of the operation with this number.
+    pub(crate) plays_in: Option<u32>,
+    /// What a fault puts in the place of the numbers of each erase and program.
+    pub(crate) numbers: Option<(u32, u32)>,
+    /// The bits that read wrong each time after the controller has been turned on, and how
+    /// often.
+    pub(crate) wrong_after_write: Option<(u32, u32)>,
+    /// The first erase or program with this code stops the counter of the crystal.
+    pub(crate) stops_timer_in: Option<u8>,
+    /// When the counter of the crystal stopped.
+    pub(crate) stopped_at: Option<u64>,
+    /// The erases and programs that the chip has begun.
+    begun: u32,
+    reports: &'static Reports,
+}
+
+impl SimulatedDevice {
+    pub(crate) fn new() -> Self {
+        let mut memory: Vec<u8> = (0..CHIP_BYTES).map(pattern).collect();
+        for address in STORE {
+            memory[usize::try_from(address).unwrap()] = 0xff;
+        }
+        let port = FlashPort::new(VARIANT, USUAL_STATUS);
+        Self::with(memory, port)
+    }
+
+    pub(crate) fn with(memory: Vec<u8>, port: FlashPort) -> Self {
+        let mut device = Self {
+            settings: Settings {
+                header: HEADER,
+                base: 0x4000,
+                copy_control: 0,
+                cpu1_control: 1 << 1,
+                exception_entry: ENTRY,
+                audio_control: 1 << 11,
+                audio_half: AUDIO_HALF,
+                audio: vec![0; 2 * usize::try_from(AUDIO_HALF).unwrap()],
+                cache: 1 << 14,
+                wrong_control: (0, 0),
+                processor: 0,
+                reporters: vec![
+                    Reporter::MainLoop,
+                    Reporter::Audio,
+                    Reporter::Usb,
+                    Reporter::Watchdog,
+                ],
+                report_delay: MILLISECOND,
+                plays_before_gates: false,
+                has_wrong_routine: false,
+                ignores_plain_range: false,
+                port_d: (0b1101, 0),
+            },
+            port,
+            memory,
+            shown: Vec::new(),
+            time: 0,
+            // The count comes round in the middle of a test.
+            first_time: u32::MAX - 100 * MILLISECOND,
+            opened: 0,
+            control: CONTROL,
+            owner: 1 << 5 | 0x8000,
+            descrambling: 1,
+            plain: (0, 0),
+            gates: GATES,
+            log: Vec::new(),
+            has_writer: false,
+            has_reset: false,
+            lost: None,
+            resets: 0,
+            loses_power_in: None,
+            plays_in: None,
+            numbers: None,
+            wrong_after_write: None,
+            stops_timer_in: None,
+            stopped_at: None,
+            begun: 0,
+            reports: Box::leak(Box::default()),
+        };
+        for line in STORE.step_by(32) {
+            device.load_line(line);
+        }
+        device.report();
+        device
+    }
+
+    /// Switches the power off and on, after a part of the operation that the chip makes.
+    pub(crate) fn restart(mut self, extent: Extent) -> Self {
+        let mut now = self.time;
+        if let Some(lost) = self.lost.take() {
+            (self.port, self.memory, now) = *lost;
+        }
+        self.port.cut_power(now, &mut self.memory, extent);
+        Self::with(self.memory, self.port)
+    }
+
+    /// Resets the cores, which leaves the chip as it is. The bootloader takes longer than the
+    /// chip still works.
+    pub(crate) fn restart_cores(mut self) -> Self {
+        let time = self.time + 3_000 * u64::from(MILLISECOND);
+        self.port.settle(time, &mut self.memory);
+        self.port.reset_processor();
+        let mut device = Self::with(self.memory, self.port);
+        device.time = time;
+        device.report();
+        device
+    }
+
+    pub(crate) fn reports(&self) -> &'static Reports {
+        self.reports
+    }
+
+    fn now(&self) -> u32 {
+        let time = self.stopped_at.unwrap_or(self.time);
+        let time = u32::try_from(time & u64::from(u32::MAX)).unwrap();
+        self.first_time.wrapping_add(time)
+    }
+
+    pub(crate) fn pass(&mut self, ticks: u32) {
+        self.time += u64::from(ticks);
+        if self.gates & GATES == GATES
+            && self.time - self.opened >= u64::from(self.settings.report_delay)
+        {
+            self.report();
+        }
+    }
+
+    fn report(&self) {
+        for reporter in &self.settings.reporters {
+            self.reports.note(*reporter, self.now());
+        }
+    }
+
+    fn load_line(&mut self, flash: u32) {
+        let window = window_address(flash);
+        let is_plain = self.descrambling & 2 != 0
+            && (self.plain.0..=self.plain.1).contains(&window)
+            && !self.settings.ignores_plain_range;
+        let key = if is_plain { 0 } else { KEY };
+        let start = usize::try_from(flash).unwrap();
+        let place = usize::try_from(flash - STORE.start).unwrap();
+        self.shown.resize(self.shown.len().max(place + 32), 0);
+        for (shown, byte) in self.shown[place..]
+            .iter_mut()
+            .zip(&self.memory[start..][..32])
+        {
+            *shown = byte ^ key;
+        }
+    }
+
+    /// Returns whether everything outside the store holds what it held at first.
+    pub(crate) fn is_untouched_outside(&self) -> bool {
+        (0..CHIP_BYTES)
+            .filter(|address| !STORE.contains(&u32::try_from(*address).unwrap()))
+            .all(|address| self.memory[address] == pattern(address))
+    }
+
+    pub(crate) fn has_window(&self) -> bool {
+        (self.control ^ CONTROL) & STABLE == 0
+    }
+
+    fn run(&mut self, run: impl FnOnce(&mut Self) -> u32) -> u32 {
+        assert!(!self.has_reset, "the device goes on after a reset");
+        let gates = self.gates;
+        let port_d = self.settings.port_d;
+        let code = run(self);
+        assert_eq!(self.has_reset, code == HAS_RESET);
+        if !self.has_reset {
+            assert_eq!(self.gates, gates, "the gates stay closed");
+            assert_eq!(self.owner, 1 << 5 | 0x8000);
+            assert_eq!(self.settings.port_d, port_d);
+        }
+        code
+    }
+}
+
+fn pattern(address: usize) -> u8 {
+    let [low, middle, high, ..] = address.to_le_bytes();
+    low ^ middle.rotate_left(3) ^ high.wrapping_mul(0x35)
+}
+
+impl Registers for SimulatedDevice {
+    fn read(&mut self, register: Register) -> u32 {
+        // The code then waits for seconds.
+        let ticks = if self.port.has_failed() { 1_000 } else { 1 };
+        self.pass(ticks);
+        match register {
+            Register::TIMER4_COUNT => self.now(),
+            Register::FLASH_CONTROL => {
+                let (bits, times) = self.settings.wrong_control;
+                if times > 0 && self.control != 0 {
+                    self.settings.wrong_control.1 -= 1;
+                    return self.control ^ bits;
+                }
+                self.control
+            }
+            Register::FLASH_BASE => self.settings.base,
+            Register::COPY_CONTROL => self.settings.copy_control,
+            Register::PORT_D_OUTPUT => self.settings.port_d.0,
+            Register::PORT_D_DIRECTION => self.settings.port_d.1,
+            Register::PIN_OWNER => self.owner,
+            Register::CORE_RESET => 0x100,
+            Register::SPI_CONTROL | Register::SPI_SPEED | Register::SPI_DATA => {
+                let offset = register.address() - Register::SPI_CONTROL.address();
+                self.port.read(offset)
+            }
+            Register::AUDIO_CONTROL => self.settings.audio_control,
+            Register::AUDIO_BUFFER => AUDIO_BUFFER,
+            Register::AUDIO_HALF => self.settings.audio_half,
+            Register::EXCEPTION_ENTRY => self.settings.exception_entry,
+            Register::CPU1_CONTROL => self.settings.cpu1_control,
+            Register::CACHE => self.settings.cache,
+            _ => panic!("the driver reads {register:?}"),
+        }
+    }
+
+    fn write(&mut self, register: Register, value: u32) {
+        assert_eq!(self.gates & GATES, 0, "the gates are open");
+        self.pass(1);
+        match register {
+            Register::FLASH_CONTROL => {
+                assert!(
+                    value == 0 || !self.port.is_busy(self.time),
+                    "the chip works"
+                );
+                let was_off = core::mem::replace(&mut self.control, value) == 0;
+                if let Some(wrong) = self.wrong_after_write
+                    && value != 0
+                    && was_off
+                {
+                    self.settings.wrong_control = wrong;
+                }
+            }
+            Register::PORT_D_OUTPUT => {
+                self.settings.port_d.0 = value;
+                let is_selected = value & 1 == 0;
+                assert!(!is_selected || self.control == 0, "the window is on");
+                let command = self.port.select(is_selected, self.time, &mut self.memory);
+                self.log.extend(command);
+                let has_begun =
+                    command.is_some_and(|command| command.has_effect && command.code != 0x01);
+                if has_begun && self.stops_timer_in == command.map(|command| command.code) {
+                    self.stopped_at = Some(self.time);
+                }
+                self.begun += u32::from(has_begun);
+                if has_begun && self.loses_power_in == Some(self.begun) {
+                    let state = (self.port.clone(), self.memory.clone(), self.time);
+                    self.lost = Some(Box::new(state));
+                }
+            }
+            Register::PORT_D_DIRECTION => self.settings.port_d.1 = value,
+            Register::PIN_OWNER => self.owner = value,
+            Register::CORE_RESET => {
+                assert_eq!(value, 0x110);
+                self.has_reset = true;
+            }
+            Register::SPI_CONTROL | Register::SPI_SPEED | Register::SPI_DATA => {
+                if register == Register::SPI_DATA {
+                    assert_eq!(self.control, 0, "the window is on");
+                    assert_eq!(self.owner & 1 << 5, 0, "the controller has the pins");
+                    self.pass(14);
+                }
+                let offset = register.address() - Register::SPI_CONTROL.address();
+                self.port.write(offset, value, self.time, &mut self.memory);
+            }
+            Register::PLAIN_FIRST => self.plain.0 = value,
+            Register::PLAIN_LAST => self.plain.1 = value,
+            _ => panic!("the driver writes {register:?}"),
+        }
+    }
+
+    fn descrambling(&mut self) -> u8 {
+        self.descrambling
+    }
+
+    fn set_descrambling(&mut self, value: u8) {
+        self.descrambling = value;
+    }
+
+    fn read_ram(&mut self, word: RamWord) -> u32 {
+        let index = usize::try_from((word.address() - AUDIO_BUFFER) / 4).unwrap();
+        self.settings.audio[index]
+    }
+
+    fn sync(&mut self) {}
+
+    fn close_gates(&mut self) -> u32 {
+        if self.settings.plays_before_gates {
+            self.settings.audio[300] = 1;
+        }
+        core::mem::replace(&mut self.gates, 0)
+    }
+
+    fn restore_gates(&mut self, setting: u32) {
+        self.gates = setting;
+        self.opened = self.time;
+    }
+
+    fn processor(&mut self) -> u32 {
+        self.settings.processor
+    }
+
+    fn discard(&mut self, line: u32) {
+        assert_eq!(line % 32, 0);
+        self.load_line(line - window_address(STORE.start) + STORE.start);
+    }
+
+    fn await_reset(&mut self) {
+        assert!(self.has_reset);
+        self.resets += 1;
+    }
+}
+
+impl Hardware for SimulatedDevice {
+    fn ticks(&mut self) -> u32 {
+        self.read(Register::TIMER4_COUNT)
+    }
+
+    fn check_before_write(&mut self, facts: &Facts, last_feed: &AtomicU32) -> Result<(), Refusal> {
+        if let Some(left) = &mut self.plays_in {
+            *left -= 1;
+            if *left == 0 {
+                self.plays_in = None;
+                self.settings.audio[0] = 1;
+            }
+        }
+        simulated::check_before_write(self, facts, last_feed)
+    }
+
+    fn look(&mut self, look: &mut Look) -> u32 {
+        self.run(|device| simulated::look(device, look))
+    }
+
+    fn load_writer(&mut self) {
+        self.has_writer = true;
+    }
+
+    fn has_writer(&mut self) -> bool {
+        self.has_writer && !self.settings.has_wrong_routine
+    }
+
+    fn write(&mut self, job: &mut Job<'_>) -> u32 {
+        assert!(self.has_writer);
+        if let Some((place, number)) = self.numbers {
+            simulated::set_numbers(job, place, number);
+        }
+        self.run(|device| simulated::write(device, job))
+    }
+
+    fn remove_writer(&mut self) {
+        self.has_writer = false;
+    }
+
+    fn application_header(&mut self) -> [u32; HEADER_WORDS] {
+        self.settings.header
+    }
+
+    fn window(&self, place: FlashPlace) -> &[u8; PLACE_BYTES] {
+        let start = usize::try_from(place_address(place) - STORE.start).unwrap();
+        self.shown[start..].first_chunk().unwrap()
+    }
+}
