@@ -91,6 +91,30 @@ fn a_chop_is_kept_until_it_is_one_fade_old() {
 }
 
 #[test]
+fn a_repeat_of_the_same_number_ends_the_sounding_chop_even_if_it_starts_none() {
+    let data = noise(24);
+    let recordings = [recording(&data, 12_001, 1)];
+    let repeat = |number, level| Press {
+        frame: 100,
+        key: 20,
+        note: Some((number, level)),
+    };
+    let play = |presses: &[Press]| {
+        let mut stage = Stage::new(&recordings, &whole(), &PLAIN);
+        stage.press(presses);
+        stage.run(4000);
+        (stage.dropped, stage.audio)
+    };
+    let (_, alone) = play(&[down(0, 5)]);
+    let (_, released) = play(&[down(0, 5), up(100, 5)]);
+    assert_ne!(alone, released);
+    assert_eq!(play(&[down(0, 5), repeat(5, 128)]), (1, released.clone()));
+    assert_eq!(play(&[down(0, 5), repeat(5, 0)]), (0, released));
+    assert_eq!(play(&[down(0, 5), repeat(6, 128)]), (1, alone.clone()));
+    assert_eq!(play(&[down(0, 5), repeat(6, 0)]), (0, alone));
+}
+
+#[test]
 fn a_note_without_a_recording_leaves_the_sounding_chop_alone() {
     let data = noise(24);
     let four_bit = Recording::new(SampleFormat::FourBit, &[0; 256], SAMPLE_RATE, 505, 1).unwrap();
@@ -178,6 +202,20 @@ fn the_level_and_the_pan_of_a_chop_set_its_gains() {
 
 #[test]
 fn a_recording_that_is_gone_before_its_tick_is_silent_and_counted() {
+    let data = noise(24);
+    let recordings = [recording(&data, 12_001, 1)];
+    let mut stage = Stage::new(&recordings, &whole(), &PLAIN);
+    stage.loses_recordings = true;
+    stage.press(&[down(0, 1)]);
+    stage.run(1000);
+    assert!(stage.is_idle());
+    assert_eq!(stage.dropped, 0);
+    assert_eq!(stage.silent_recordings(), 1);
+    assert!(stage.audio[0].iter().all(|sample| *sample == 0.0));
+}
+
+#[test]
+fn a_chop_whose_recording_disappears_falls_silent_and_is_not_counted() {
     let data = noise(24);
     let recordings = [recording(&data, 12_001, 1)];
     let mut stage = Stage::new(&recordings, &whole(), &PLAIN);

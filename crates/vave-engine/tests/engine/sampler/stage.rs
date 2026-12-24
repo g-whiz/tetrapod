@@ -27,6 +27,7 @@ pub(super) mod number {
     pub(in super::super) const PITCH: u8 = 1;
     pub(in super::super) const ATTACK: u8 = 2;
     pub(in super::super) const RELEASE: u8 = 3;
+    pub(in super::super) const LEVEL: u8 = 4;
     pub(in super::super) const PAN: u8 = 5;
 }
 
@@ -107,6 +108,10 @@ pub(super) struct Stage<'a> {
     pub(super) report: TrackReport,
     /// Returns the pitch in semitones for a frame, if it moves.
     pub(super) pitch: Option<Box<dyn Fn(u32) -> f32>>,
+    /// Changes each note before the sampler gets it.
+    pub(super) change: fn(NoteStart) -> NoteStart,
+    /// Whether all recordings disappear between the start of a note and its tick.
+    pub(super) loses_recordings: bool,
     pub(super) sampler: Sampler,
     patches: [Patch; TRACKS],
     song: Song,
@@ -130,6 +135,8 @@ impl<'a> Stage<'a> {
             dropped: 0,
             report: TrackReport::new(),
             pitch: None,
+            change: |note| note,
+            loses_recordings: false,
             sampler: Sampler::new(&Patch::new()),
             patches: [const { Patch::new() }; TRACKS],
             song: Song::new(),
@@ -165,7 +172,7 @@ impl<'a> Stage<'a> {
         left
     }
 
-    fn apply(&mut self, change: PatchChange) {
+    pub(super) fn apply(&mut self, change: PatchChange) {
         self.modulation.apply(&change).unwrap();
         self.patches[0].apply(&change).unwrap();
     }
@@ -230,9 +237,13 @@ impl<'a> Stage<'a> {
             for event in self.output.events(track, tick) {
                 match event {
                     Event::NoteStart(start) => {
+                        let start = (self.change)(start);
                         let placement =
                             self.sampler
                                 .note_on(start, &self.recordings, &mut self.modulation);
+                        if self.loses_recordings {
+                            self.recordings.clear();
+                        }
                         self.dropped += usize::from(placement.has_lost_note());
                     }
                     Event::NoteEnd(end) => self.sampler.note_off(end, &mut self.modulation),
