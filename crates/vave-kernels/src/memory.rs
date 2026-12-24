@@ -1,7 +1,8 @@
 use vave_mod::TrackModulation;
 
 use crate::{
-    LINE_SAMPLES, engine,
+    LINE_SAMPLES,
+    engine::{self, kit},
     load::{DELAY_SAMPLES, FullLoad, Lines},
     project, sequencer,
 };
@@ -13,12 +14,11 @@ macro_rules! states {
         /// One of the states. A parameter stands for the type of each, so that the lint on
         /// the sizes of variants, whose result would change with each new state, is silent.
         ///
-        /// The representation makes the first variant the number 0. A memory that holds only
-        /// zeros takes no room in the file of an image.
+        /// The first variant has the tag 0, so that a new memory consists of zeros and takes
+        /// no flash in an image.
         #[derive(Clone, Debug)]
-        #[repr(u32)]
+        #[repr(u8)]
         enum AnyState<$($name),+> {
-            /// Before the first start.
             Empty,
             $($name($name),)+
         }
@@ -27,8 +27,8 @@ macro_rules! states {
 
         $(impl Shared for $state {
             fn replace(state: &mut State) {
-                const NEW: $state = <$state>::new();
-                *state = State::$name(NEW);
+                const NEW: State = State::$name(<$state>::new());
+                *state = NEW;
             }
 
             fn find(state: &mut State) -> Option<&mut Self> {
@@ -49,6 +49,7 @@ states! {
     Project(project::State),
     Store(project::StoreState),
     Instruments(engine::State),
+    Kit(kit::State),
     Inserts(engine::InsertState),
     Mixer(engine::mixer::State),
 }
