@@ -678,7 +678,7 @@ The firmware holds a second `Project` in RAM. It loads the next project there be
 | Memory | Bytes |
 | --- | --- |
 | Room for the open project, 48 KiB | 49,152 |
-| In use by the design of `vave-seq`, with 4,156 bytes for the history of the undo | 30,556 |
+| Song, patches, and state of `vave-seq`, with 4,156 bytes for the planned history of the undo | 30,556 |
 | Name, settings, chops, and shared modules of the open project | 1,028 |
 | Scratch `Patch` of a check | 944 |
 | Second `Project` | 15,044 |
