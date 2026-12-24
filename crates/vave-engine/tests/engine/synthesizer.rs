@@ -3,6 +3,7 @@ mod divisions;
 mod extremes;
 mod glides;
 mod levels;
+mod modulators;
 mod pitches;
 mod stage;
 mod unisons;
