@@ -87,7 +87,7 @@ The other device recipes run Cargo offline. The one exception to working offline
 | `-machine-outliner-reruns` | Never used | LLVM 23.1.8-3 has a known miscompilation with it |
 | Profile | `opt-level = "s"`, fat LTO, one codegen unit, `panic = "abort"` | Flash is limited, and these are the settings that the trial measured |
 | Profile of `vave-dsp`, `vave-engine`, and `vave-mod` | `opt-level = 3` | The sound engine does not fit into the time of a block at `"s"` (Section 5.5 of `docs/design/benchmark.md`) |
-| Profile of `vave-canvas` | `opt-level = 3` | The slowest step of a picture does not fit into 40% of a block at `"s"` (Section 3.1 of `docs/design/interface-code.md`) |
+| Profile of `vave-canvas` | `opt-level = 3` | At `"s"`, the slowest step of a picture needed 49.7% of a block instead of 39.6% (Section 3.1 of `docs/design/interface-code.md`) |
 | Warnings | Denied, including those of the linker | A linker message can hide a broken image |
 | Settings from outside | Environment variables that start with `CARGO` or `RUST`, and Cargo configuration files outside `.toolchain/cargo/`, have no effect | They would change an image, and the repository would not show it |
 | `core` | Built from source for the target `pi32v2-none` of fm1-rust | The verifier then also checks `core` |
