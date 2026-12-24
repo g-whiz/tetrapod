@@ -148,6 +148,7 @@ fn has_case(kernel: Kernel, mode: Mode) -> bool {
         Computation::Words(_)
         | Computation::Track(_)
         | Computation::Sequencer(_)
+        | Computation::Project(_)
         | Computation::Instrument(_) => false,
         Computation::Blocks(_) => {
             has_noise || mode.other_core() == OtherCore::Idle && mode.cache() != Cache::HalfCold

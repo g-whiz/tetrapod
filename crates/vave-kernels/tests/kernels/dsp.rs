@@ -31,7 +31,7 @@ pub(crate) const KNOWN: [&[(&str, usize, u64)]; 16] = [
     ring_down::KNOWN,
     envelope::KNOWN,
     limiter::KNOWN,
-    three_bit::KNOWN,
     engine::KNOWN,
+    three_bit::KNOWN,
     load::KNOWN,
 ];

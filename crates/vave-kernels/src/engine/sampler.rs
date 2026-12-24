@@ -35,7 +35,7 @@ const SET_UP: SetUp = SetUp {
 };
 
 impl Instrument for Sampler {
-    const STAGE: Stage = Stage::Breaks;
+    const STAGE: Stage = Stage::Sampler;
 
     fn note_on(
         &mut self,

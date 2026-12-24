@@ -82,6 +82,20 @@ fake() {
     printf '%s\n' "$2" >"${FAKE}/set/$1"
 }
 
+# The fake write goes on until release_write, or until the case ends.
+hold_write() {
+    fake holder "${BASHPID}"
+    fake write held
+}
+
+release_write() {
+    touch "${FAKE}/released"
+}
+
+stop_clock() {
+    fake now "$(date +%s)"
+}
+
 hash_of() {
     sha256sum <"$1" | cut -d ' ' -f 1
 }
@@ -276,12 +290,13 @@ case_flash_without_an_answer_to_the_cancellation() {
 
 case_flash_that_is_ended_while_it_waits() {
     local gate status=0
-    fake write slow
+    hold_write
     repository/scripts/flash-gate flash vave-firmware-test </dev/null >output 2>&1 &
     gate=$!
     wait_for "${marker}"
     kill -TERM "${gate}"
     wait "${gate}" || status=$?
+    release_write
     same "${status}" 3
     contains output "unknown: flash-gate was ended. A write may have happened"
 }
@@ -479,11 +494,12 @@ case_battery_accepts_the_answer_of_the_owner() {
 }
 
 case_battery_shows_an_old_low_count_to_the_owner() {
+    stop_clock
     mkdir state/vave-breaker
     printf 'time = %s\nbattery = 100\n' "$(($(date +%s) - 700))" >state/vave-breaker/status
     printf 'download\n' >fake/unit
     attended 1 no -- flash-gate flash vave-firmware-test
-    contains output "The last count was 100, 70"
+    contains output "What is known about the battery: no battery count from the last 10 minutes. The last count was 100, 700 s ago."
     nothing_written
 }
 
@@ -495,12 +511,14 @@ case_battery_refuses_a_low_count_even_with_the_owner() {
 }
 
 case_battery_refuses_an_old_count() {
+    stop_clock
     fake status-age 601
     refuses "no battery count from the last 10 minutes"
 }
 
 case_battery_refuses_a_count_from_the_future() {
-    fake status-age -60
+    stop_clock
+    fake status-age -1
     refuses "no battery count from the last 10 minutes"
 }
 
@@ -575,7 +593,7 @@ case_unit_refuses_to_run_one_attempt_twice() {
 }
 
 case_unit_refuses_a_second_session() {
-    fake write slow
+    hold_write
     write_run "${FAKE_DIRECTORY}/runs/one"
     write_run "${FAKE_DIRECTORY}/runs/two"
     tmux new-session -d -s first bash "${FAKE_DIRECTORY}/runs/one/flash-unit" write "${FAKE_DIRECTORY}/runs/one/write"
@@ -584,6 +602,7 @@ case_unit_refuses_a_second_session() {
     contains result "refused: another session uses the unit"
     unattended 1 flash-gate power on
     contains output "refused: another session uses the unit"
+    release_write
     wait_for "${FAKE_DIRECTORY}/runs/one/write/result"
     contains "${FAKE_DIRECTORY}/runs/one/write/result" "done: "
     same "$(count --yes)" 1
@@ -1408,13 +1427,16 @@ case_unit_command_leaves_an_incomplete_write_alone() {
 
 case_unit_command_waits_for_no_session() {
     build_unit_tool
-    fake write slow
+    hold_write
     write_run "${FAKE_DIRECTORY}/runs/one"
     tmux new-session -d -s first bash "${FAKE_DIRECTORY}/runs/one/flash-unit" write "${FAKE_DIRECTORY}/runs/one/write"
     wait_for "${marker}"
     unattended 1 flash-gate unit test panic
     contains output "refused: another session uses the unit"
+    same "$(count 'vave-unit test')" 0
+    release_write
     wait_for "${FAKE_DIRECTORY}/runs/one/write/result"
+    contains "${FAKE_DIRECTORY}/runs/one/write/result" "done: "
 }
 
 case_power_switches_the_5_v() {

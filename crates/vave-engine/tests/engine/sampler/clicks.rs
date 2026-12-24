@@ -22,6 +22,9 @@ const PHASES: usize = 16;
 const REPLACED: f64 = -54.5;
 const RELEASED: f64 = -44.5;
 
+/// The same for a release that begins with the fade at the end of a chop.
+const RELEASED_AT_THE_END: f64 = -43.5;
+
 /// Returns the energy that an event adds from 500 Hz to 2 kHz, in decibels relative to all
 /// energy of the sound with the event. A Hann window weights both.
 fn click(without: &[f64], with: &[f64]) -> f64 {
@@ -189,7 +192,7 @@ type Rise = fn(f32) -> f32;
 
 /// Returns the sound of a chop that plays a tone at its original speed, in the window around
 /// the event, at which its fade begins.
-fn ending(data: &[u8], rise: Rise, ends: bool) -> Vec<f64> {
+fn ending(data: &[u8], rise: Rise, ends: bool, others: &[Press]) -> Vec<f64> {
     let semitones = move |frame: u32| rise(milliseconds_after_event(frame));
     let samples = u32::try_from(data.len() / 192 * 505).unwrap();
     let ticks = (0..EVENT).step_by(32);
@@ -204,6 +207,7 @@ fn ending(data: &[u8], rise: Rise, ends: bool) -> Vec<f64> {
     let mut stage = Stage::new(&[recording(data, samples, 1)], &chops, &PLAIN);
     stage.pitch = Some(Box::new(semitones));
     stage.press(&[down(0, 0)]);
+    stage.press(others);
     stage.run(u32::try_from(LENGTH).unwrap());
     let part = &stage.audio[0][LENGTH - WINDOW..LENGTH];
     part.iter().map(|sample| f64::from(*sample)).collect()
@@ -230,15 +234,33 @@ fn worst_tone(measure: impl Fn(&[u8]) -> f64) -> f64 {
 
 #[test]
 fn the_end_of_a_chop_clicks_no_more_than_its_fade_may() {
-    let worst =
-        worst_tone(|data| click(&ending(data, |_| 0.0, false), &ending(data, |_| 0.0, true)));
+    let worst = worst_tone(|data| {
+        let held = ending(data, |_| 0.0, false, &[]);
+        click(&held, &ending(data, |_| 0.0, true, &[]))
+    });
     assert!(worst < REPLACED, "{worst} dB");
     assert!(worst > REPLACED - 2.0, "{worst} dB");
 }
 
+#[test]
+fn a_release_during_the_fade_at_the_end_of_a_chop_clicks_little_more_than_alone() {
+    let mut loudest = f64::NEG_INFINITY;
+    for frame in (EVENT - 64..EVENT + 256).step_by(16) {
+        let worst = worst_tone(|data| {
+            let held = ending(data, |_| 0.0, false, &[]);
+            click(&held, &ending(data, |_| 0.0, true, &[up(frame, 0)]))
+        });
+        println!("{worst:.1} dB for a release at {frame}");
+        loudest = loudest.max(worst);
+    }
+    assert!(loudest < RELEASED_AT_THE_END, "{loudest} dB");
+    assert!(loudest > RELEASED_AT_THE_END - 2.0, "{loudest} dB");
+}
+
 /// The comparison with the sound that goes on fails here, because that one holds the click of
 /// the pitch itself. The limit applies to the sound that ends, and is 0.5 dB higher, because
-/// the fastest rise ends at 220 Hz, whose own fade lies nearer to the band.
+/// the fastest rise ends at 220 Hz, whose own fade lies nearer to the band. It holds for these
+/// curves only.
 #[test]
 fn the_end_of_a_chop_does_not_click_while_its_pitch_rises() {
     let rises: [(&str, Rise); 8] = [
@@ -271,7 +293,7 @@ fn the_end_of_a_chop_does_not_click_while_its_pitch_rises() {
     ];
     for (name, rise) in rises {
         let worst = worst_tone(|data| {
-            let (of_band, all) = energies(&ending(data, rise, true));
+            let (of_band, all) = energies(&ending(data, rise, true, &[]));
             decibels(of_band, all)
         });
         println!("{worst:.1} dB for {name}");

@@ -85,12 +85,13 @@ fn limit_voices(&mut self, count: u8, modulation: &mut TrackModulation);
 - The sampler differs in two ways (proposal). Its `note_on` also takes the recordings, because only they show whether a chop can play (Section 4.2.2). It has no `limit_voices`, because one chop may sound at every pressure (Section 10.1). The track gets the recordings in `TrackInput`, which it does not own, so it can lend them to `note_on` while it changes its instrument and its modulation.
 - `Placement` comes from the choice of the voice (Section 5.1) and is `Started`, `Dropped`, or `Silent`. `Started` names the voice and says whether it was free, sounded, or would have started another note in the same tick. In the last case, that other note is lost. `Placement::has_lost_note` covers both ways to lose a note, and the track counts one dropped note for each (proposal).
 - `TickContext` holds the `TrackModulation`, the recordings, and the tempo in quarter notes per frame. `TickBuffer` is `[f32; TICK_FRAMES]`. `render` writes over both buffers.
-- `render` gets the report as an argument of its own, because only the tick shows whether a recording is missing (proposal). It counts one `Fault::SilentRecording` in the first tick of such a note. The rejected alternative was a report inside `TickContext`, which would make the context mutable for one counter.
+- `render` gets the report as an argument of its own, because only the tick shows whether a recording is missing (proposal). It counts one `Fault::SilentRecording` in the first tick of such a note. The sampler already drops a note without a recording in `note_on`, so it counts this fault only if the recording disappears between `note_on` and the tick. The rejected alternative was a report inside `TickContext`, which would make the context mutable for one counter.
 - `limit_voices` serves the case of overload (Section 10). The track calls it before the events of the first tick of a block.
 - `note_values` of the module `note` turns a `NoteStart` into the `NoteValues` for `vave-mod`, and `pan_gains` gives the two gains of Section 7.4 for the pan of a voice and of its note. `ParameterTable` of the module `context` holds the places of the parameters of a module. All three instruments use them (proposal).
 - `note_on` chooses the voice before the tick is computed. All other parameters of the sound, and the recordings of the kit, are read afterwards in `render`, so a value that a lane sets on the step of the note already applies to it.
 - The choice of the voice itself needs `Voices` of the synthesizer earlier. `TrackModulation::next_choice` gives the value that this list has after the next tick, with the segments that the events of this tick have set (proposal). It works because no modulator moves a list.
 - A note at level 0 starts nothing, replaces nothing, and is `Silent`. It does not count as dropped, because the pattern asks for silence (proposal). The note of a chop that is not set is `Silent` too. Otherwise the counter of faults would fill up while a user sets the first chops.
+- `note_on` of a note that is dropped or silent leaves the sounding notes alone. A repeat of the same number is different, because the sequencer ends the sounding note of that number first, in the same frame. The old note therefore gets its release, also if the repeat has level 0 or comes too early to start.
 - Each instrument has the constructor `new(patch: &Patch)`, which finds the places of its parameters in the patch and starts without a sounding voice. The patch holds the module of the instrument, and a parameter that it does not declare counts as 0 (proposal). `Track::new` stays `const`, because its slots start as `Empty`.
 - `table_size` calculates the size of a `ParameterTable` from the descriptor of the module, at compile time. A number can be larger than the number of parameters: the kit has 121 parameters and needs 127 places.
 - `Voices::note_off` also returns a voice that is leaving, because its note can end while it fades out. The instrument does not give such a voice its normal release.
@@ -101,7 +102,7 @@ A voice computes one channel, and its level and pan then place it in the stereo 
 
 The owner named this instrument (OD-90). It plays the breaks, and a recording is still called a break where it is one.
 
-The number of a note selects one of 16 chops. A chop is a part of a recording with a start and an end of its own (OD-91, OD-92). The sounding chop also stops when its note ends, or when another note starts a chop.
+The number of a note selects one of 16 chops. A chop is a part of a recording with a start and an end of its own (OD-91, OD-92). The sounding chop also stops when its note ends, or when another note starts a chop. A repeat of its own number always ends it, and then starts a chop if Section 5.2 allows it.
 
 - One chop sounds at a time, and the one that it replaces fades out as a tail. These are the 2 voices of OD-10. `vave-mod` sees one voice, because a tail reads no parameters.
 - With `Keep pitch`, the speed of the decoder is the sample rate of the recording divided by `SAMPLE_RATE`. With `Follow tempo`, it is length x q / (4 x bars), where q is the number of quarter notes per frame, so the whole recording would last as many bars as it states (OD-11). A chop therefore takes the tempo from the bars of its recording and not from its own length.
@@ -184,6 +185,8 @@ With equal parts, the attack of an early hit therefore belongs to the part befor
 | The recording is missing, has 4 bits, or ends before the start of the chop | The same |
 | The recording ends before the end of the chop | The chop ends with its recording |
 
+If the note repeats the number of the sounding chop, that chop gets its release in every one of these cases, because the sequencer ends the old note first (Section 4.1).
+
 The rejected alternative was to find a missing recording in `render`, when the sounding chop has already given way and its note end is forgotten.
 
 A sounding chop keeps the recording, the start, and the end that it had when its note started. An editor that moves them therefore plays the chop again to let the user hear the change. The proposal for the firmware has these rules:
@@ -258,13 +261,13 @@ The screen shows a chop or a recording as a waveform. `Waveform` calculates it a
 - `add_block` adds one block of the format, of at most 505 samples, and returns whether more follow. The main loop can do other work between two blocks. If the user moves the view, a new picture replaces an unfinished one.
 - A column after the end of the recording stays empty.
 
-Nothing is stored with the recordings. The kernel `waveform` estimates at most 32,835 cycles for a block, which are 0.1 ms at 320 MHz (calibrated value). The next table follows from that figure (calculated):
+Nothing is stored with the recordings. The kernel `waveform` estimates at most 38,399 cycles for a block, which are 0.12 ms at 320 MHz (calibrated value). This is a whole block that fills all columns of the 240 pixels of the screen. The next table follows from that figure (calculated):
 
 | Picture | Blocks | Time |
 | --- | --- | --- |
-| One bar of about 1.6 s at 21.82 kHz | 70 | 7 ms |
-| The 3 bars of the Amen, about 113,500 samples | 225 | 23 ms |
-| 16 small pictures, each of the whole Amen | 3,600 | 370 ms |
+| One bar of about 1.6 s at 21.82 kHz | 70 | 8 ms |
+| The 3 bars of the Amen, about 113,500 samples | 225 | 27 ms |
+| 16 small pictures, each of the whole Amen | 3,600 | 430 ms |
 
 The last row is the worst case for a grid of all chops, and real chops are far shorter. A picture of 56 columns takes 112 bytes, so 16 of them take 1,792 bytes. `add_block` uses about 1.1 KiB of the stack. The rejected alternative was an overview that is stored in flash, which would take space from the samples and would not serve the close views.
 
@@ -336,22 +339,71 @@ A synthesizer track has 1 to 4 voices, set by the parameter `Voices`. With 1 voi
 The module `synthesizer` follows these rules, which are proposals:
 
 - `Mix` is the share m of the second oscillator, in a sum of (1 - m) and m. It moves in a straight line over a tick.
-- A voice that is taken over keeps all its old parameters up to the exact frame of the new note. The new values begin there.
+- A voice that is taken over keeps all its old parameters up to the exact frame of the new note. The new values begin there, except for the place between left and right. The voice moves to it over 256 frames.
 - With `Retrigger` off, the envelope goes on only if the glide says `PreviousNote::Connected` and the voice is still held. An old note that ends on the frame of the new one counts as held. In all other cases, the envelope starts its attack from the present level.
 - `Glide curve` and `Glide when` are read at the start of a note, so a change of them never moves a pitch that sounds.
 - A voice that is too many ends in the shortest release, whatever `Release` says, and its modulators are released too. The end of its note does not change this. `limit_voices` with 0 allows no voice.
+- A pulse is constant between two steps. For low notes, what a high-pass or band-pass filter leaves of it falls through the subnormal numbers, which reach the output. They cost nothing extra on an FM-1 (Section 2.1 of `docs/research/hardware.md`), so nothing removes them.
 - A voice ends with its envelope, also when it decays to a sustain level of 0 while the key is held.
 
 `just device-cost` estimates its slowest block, by the calibrated value of Section 5.5 of `docs/design/benchmark.md`:
 
 | 4 voices, slowest block | Kernel `synthesizer` | `load-track-synthesizer`, without its inserts |
 | --- | --- | --- |
-| Modulation | 110,075 | 57,669 |
-| Synthesizer | 129,657 | 69,402 |
+| Modulation | 61,607 | 57,669 |
+| Synthesizer | 142,464 | 69,402 |
 
-The kernel does more on purpose. All 4 voices are taken over in one tick, all 32 connections are used, and each parameter that a modulator can move changes in each tick, so every gain, the mix, and the envelope settings move. The load has no amplitude envelope, no glide, no mix, and no gains for the level and the pan of a note. The full load therefore counts too little for a synthesizer until step 17 replaces its hand-made tracks (inferred). The fastest block of the kernel takes 174,168 cycles for both parts.
+The slowest block of the kernel is the one in which 4 new notes take over all voices. The kernel first renders a block that it does not report, because the first tick of a new patch costs more modulation than any later one. The kernel does more than the load on purpose. All 32 connections are used, and each parameter that a modulator can move changes in each tick, so every gain, the mix, and the envelope settings move. The load has no amplitude envelope, no glide, no mix, and no gains for the level and the pan of a note. The full load therefore counts too little for a synthesizer until step 17 replaces its hand-made tracks (inferred). The fastest block of the kernel takes 176,443 cycles for both parts. The kernel `synthesizer-unison`, which plays one note on all voices, takes 54,970 and 141,298 in its slowest block.
 
-By the call graph of the image, the kernel uses at most 1,964 bytes of stack. The largest frames are 1,420 bytes in the function that creates the synthesizer and 1,236 in the one that renders a block.
+By the call graph of the image, the kernels use at most 1,968 bytes of stack. The largest frames are 1,576 bytes in the function that creates the synthesizer and 1,220 in the one that renders a block.
+
+#### Unison
+
+With `Unison` on, one note plays all voices that `Voices` allows, detuned against each other and spread over the stereo field. With 4 voices, a note has 8 saws, and the track plays one note at a time. The whole section is a proposal, and the module implements it.
+
+- Voices: `note_on` starts the note on one voice after another, by the table of Section 5.1. While the old note sounds, the new one takes over its voices in the order in which they started, so each voice keeps its place in the note. `Voices` needs no change.
+- Note ends: `note_off` releases all voices that hold the note.
+- Limits: `limit_voices` and a lower `Voices` remove the oldest voices of the note first. The rest keep their places, and the note loses power until the next one starts. A second note in the same tick is dropped, and counts as one lost note.
+- Glide and `Retrigger`: each voice glides by itself with the same times, so the distances stay the same.
+- Modulation: all voices get the same note values and start their modulators in the same tick, so a modulator for each voice moves the note as a whole.
+- Detuning: voice k of n lies at `Detune` x (2k / (n - 1) - 1) from the pitch of the note, with k from 0. `Detune` is therefore the distance of the outer voices. `Spread` places the voices in the same way around the pan, so the lowest one is on the left.
+- Start phases: a table gives each voice a start phase for both of its oscillators, with one row for each number of voices. If all voices started at 0, the note would begin with a peak as high as the sum of all saws. If they started at even distances, the fundamental would cancel until the detuning has moved the voices apart. The rows for 2 and 3 voices come from a search for the most even power of the fundamental and of the whole sound in the first 100 ms. The phases are the same for each note that starts on silence. A takeover keeps the phases that it finds, so the start of a note that follows without a rest can still be louder or quieter.
+- Takeover: a voice can get another place in the note, for example after `Voices` or the voice limit has changed. Its pan then moves by up to the whole width. Over one tick, that clicked at -40 to -22 dB (measured). Over 256 frames along a smooth curve, it stays below the limit of a release in Section 12.1. All parts together, this raised the synthesizer by about 1,200 cycles in the slowest block. The same holds for the pan of a note without unison.
+- Level: each voice has the gain 1 / sqrt(n). A note that starts on silence with 2 to 4 voices has the power of one voice to within 1.6 dB, and its fundamental to within 2.4 dB. This holds for the first 100 ms and for the first 2 s, with `Mix` at 0 and at 0.5, and with `Detune` from 0.05 to 0.3 (measured in the host tests). The peaks still grow, because the saws meet in phase from time to time.
+
+A note with 4 voices costs what a chord of 4 notes costs. A chord of supersaws would need more saws in each voice. By the calibrated estimate, one saw takes about 610 cycles per voice and tick, and its frequency about 120 more. With 4 voices, each further saw per voice then costs about 11,700 cycles per block, and 7 saws in place of 2 cost about 58,000 (calculated). That is 6% of a block of one core at 320 MHz and adds 45% to the cycles of the synthesizer. The state grows by 16 bytes for each saw. This form is not built, because the full load leaves almost no room for it.
+
+#### Desired Patches
+
+The owner wants five patches (2026-12-24). They are patches of this engine and not engines: "Supersaw isn't an engine per se, just a desired patch". On the other four, the owner said "All 4 of those are definitely desired." The values below are proposals that a listening test has to confirm. A parameter that a row leaves out matters little, and "envelope" and "LFO" are modulators for each voice.
+
+| Patch | Oscillators and filter | Amplitude and notes | Connections | Inserts |
+| --- | --- | --- | --- | --- |
+| Supersaw | Two saws, `Interval` 0.11, `Cutoff` 5,200 Hz, `Resonance` 0.8 | `Unison` on with 4 voices, `Detune` 0.16, `Spread` 0.85, `Release` 0.28 s | Envelope with 0.3 s of decay to `Cutoff`, 0.12 | None |
+| Reese bass | Two saws, `Interval` 0.4, `Cutoff` 420 Hz, `Resonance` 1.8 | 1 voice, `Retrigger` off, `Sustain` 1, `Glide time` 70 ms, `Connected` | LFO at 0.3 Hz that never restarts to `Cutoff`, 0.14 | Distortion, 9 dB |
+| Acid line | One saw, `Mix` 0, `Cutoff` 110 to 660 Hz by hand, `Resonance` 14 | 1 voice, `Retrigger` off, `Decay` 1.2 s to 0, `Glide time` 60 ms, `Settling`, `Connected` | Envelope with 0.25 s of decay to `Cutoff`, 0.26. Note level to `Cutoff`, 0.16, and to `Resonance`, 0.1 | Distortion, 15 dB |
+| Hoover | Saw, and a pulse at `Interval` -12, `Cutoff` 3,800 Hz | `Unison` on with 4 voices, `Detune` 0.25, `Spread` 0.7, `Glide time` 80 ms | Envelope with 0.16 s of decay to `Pitch`, 0.11, which is 7 semitones. LFO at 4.5 Hz to `Osc 2 width`, 0.4 | None |
+| Plucks | Saw and pulse, `Interval` 0.06, `Cutoff` 220 Hz, `Resonance` 2 | 4 voices, `Attack` 1 ms, `Decay` 0.45 s to 0 | Envelope with 0.16 s of decay to `Cutoff`, 0.45. Note level to `Cutoff`, 0.06 | None |
+
+What was checked:
+
+- The finest step of `Interval` is 48 / 32,768 semitones, or 0.15 cents, and its range is 24 semitones each way (calculated). Two saws of 55 Hz that lie one step apart beat once in about 215 s, so the steps are fine enough for a Reese bass.
+- Overlapping notes slide already. `vave-seq` marks a note as `Connected` if the earlier one still sounds or ends in the same frame, so a step that lasts longer than its place in the clip makes a slide. The legato that `vave-seq` lacks concerns the launch of clips. No setting of a step says "slide", so the length has to say it.
+- The filter has no self-oscillation, because it is linear and `Resonance` ends at 40. At 14, it rings clearly.
+- The control tick does not blunt a pluck. A new voice reads its parameters for the end of its first tick and has them from its first sample, so the filter starts open. By then, an envelope with 0.16 s of decay has lost at most 0.5% of its way (calculated). The amplitude envelope moves with each sample, and its attack is at least 1 ms.
+
+What is missing, ordered by the number of patches that it blocks:
+
+| Missing part | Patches | Smallest change |
+| --- | --- | --- |
+| Insert slots, which hold the distortion | 2: Reese bass, acid line | Step 12. The kernel exists. |
+| Sub oscillator beside a saw and a pulse | 1: hoover. A Reese bass gains from it too. | A parameter `Sub level` with the number 24, and a third oscillator one octave below the first. It costs about 15,000 cycles per block with 4 voices (calculated). Until then, the second oscillator is both the pulse and the sub. |
+| Chorus | 1: hoover | An insert with a delay line, for which Section 11 reserves the memory |
+| Chords in unison | 1: supersaw | More saws in each voice, as above |
+| Filter that drives itself and oscillates | 1: acid line | The acid filter of the roadmap |
+| Setting for a slide | 1: acid line, for convenience only | A key of the step editor that sets the length of the note |
+
+Nothing blocks the plucks and the lead form of the supersaw.
 
 ### 4.5. Values of a Note
 
@@ -412,7 +464,7 @@ The first version has no such lines. The number of cycles is unknown, because no
 The sampler moves the replaced chop into a tail. The tail keeps its decoder, its gains, and its last values, and the fade kernel of `vave-dsp` lowers its gains to 0. If the chop was already fading out before its end, the tail goes on with that fade. The kit has no tails, because its hits end in the ring-down of Section 5.6. Both call `end_voice` and then `note_on` for the index, so the modulation envelopes of the new note start from 0.
 
 - The fade begins at the start of the tick that contains the new note, and the new note starts on its exact frame. The fade is thus up to one tick early, which keeps frame offsets out of the fade kernel.
-- A chop is too young to be replaced before it is one fade length old, counted from its exact first frame. The sampler has one voice, so it drops and counts a chop that starts within one fade length of one that still sounds. A chop that starts after the last one has ended is not dropped.
+- A chop is too young to be replaced before it is one fade length old, counted from its exact first frame. The sampler has one voice, so it drops and counts a chop that starts within one fade length of one that still sounds. A chop that starts in a later tick than the one in which the last one has ended is not dropped. In the same tick the voice is not free yet, so a note in the last frames of that tick is dropped if the chop that ends is younger than one fade.
 - The tail keeps the level that the envelope has when the fade begins, and stops at a missing or damaged recording. It counts no fault, because its note has started long before (proposal).
 
 The second rule guarantees that the tail is free whenever a note replaces a chop, so a new note never cuts a fade off. The guarantee does not cover a chop that ends at a `load` (Section 9). The tail begins at or before the first frame of the chop that replaces it, and it lasts one fade length. For this, the sampler calls `Tail::start` before `Tail::add` in the tick of the new note. If it started the tail after that tick, some tails would be cut off, as a test shows. When that chop is old enough to be replaced, the tail has ended. The choice therefore does not ask whether the tail sounds. Because a fade lasts at least one tick, which the crate checks at compile time, a chop starts at most once per tick.
@@ -676,6 +728,11 @@ Synthesizer:
 | 18 | `Glide when` | `Always`, `Connected` | `Always` | Choice |
 | 19 | `Level` | `Decibels`, -60 to 0 dB | -12 dB | Voice |
 | 20 | `Pan` | `Linear`, -1 to 1 | 0 | Voice |
+| 21 | `Unison` | `Off`, `On` | `Off` | Choice |
+| 22 | `Detune` | `Square`, 0 to 1 semitone | 0.16 semitones | Track |
+| 23 | `Spread` | `Linear`, 0 to 1 | 0.5 | Track |
+
+The numbers from 24 to 127 are free.
 
 ### 7.3. Tables of the Inserts and the Channel
 
@@ -821,14 +878,15 @@ No function of the audio path returns an error or panics. Each fault has a count
 | Note without a voice, or with an unknown chop or hit | The note does not sound |
 | Patch change that `TrackModulation` refuses | It is skipped. The copies of the patch differ, so the firmware loads the whole patch. |
 | Unknown module kind | The slot stays empty |
-| Missing recording, or `RecordingError` from a recording of the wrong format | The recording is silent for this note, and the tone of a hit plays on |
+| Sampler: the recording of a chop is missing, has the wrong format, or ends before the chop starts | The note is dropped, and the sounding chop goes on. If the recording disappears after `note_on`, the chop is silent. |
+| Kit: missing recording, or `RecordingError` from a recording of the wrong format | The recording is silent for this note, and the tone of the hit plays on |
 | Output block of a track with a sample that is not finite | The block becomes silent, and the instrument and the inserts start anew |
 
 The check of the output block keeps a faulty track out of the delay and the reverb, whose lines would repeat the fault.
 
 ## 11. Memory
 
-`Engine::new` and `Track::new` are `const`, so the engine lives in a static, and all modules start as `Empty`. A kit creates its voices one by one as notes start, because the stack holds 8 KiB (Section 6 of `docs/design/modulation.md`).
+`Engine::new` and `Track::new` are `const`, so the engine lives in a static, and all modules start as `Empty`. A kit creates its voices one by one as notes start, because a whole kit could fill the largest frame that Section 11.1 allows on its own.
 
 The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/architecture.md`). They are proposals, and the crate checks them with `size_of` at compile time:
 
@@ -862,6 +920,30 @@ Longer lines for physical modelling would take the reserve and most of the lines
 
 The mixer has its kernels and five stereo blocks of 1,024 bytes: three in the sum and one in each send. For these, 6 KiB of the audio buffers suffice. The caller lends the lines of the delay and the reverb. The recordings stay in flash.
 
+### 11.1. Stack
+
+These limits are proposals. They hold for each core on which the engine runs:
+
+- The engine uses at most 6 KiB of stack below its entry. This includes the functions of `vave-dsp`, `vave-mod`, and `vave-seq` that it calls.
+- No function has a frame above 2 KiB.
+- Large values are built in place, in the static that holds them. A function that returns a large value, or takes one by value, can put a copy into the frame of each function on the way.
+- A function that builds a large value does not call the code that renders, because its frame would stay below all of it.
+
+On CPU0 the engine shares the main stack with the main loop. Of its 16 KiB (Section 7.1 of `docs/design/architecture.md`), 1 KiB stays unused and the test build takes 2,908 bytes at most (Section 5 of `docs/design/device-toolchain.md`). With the 6 KiB of the engine, 6,308 bytes are left for the screen, the controls, and saving (calculated). On CPU1, a stack of 8 KiB would hold the 6 KiB, the 1 KiB that stays unused, and 1 KiB for the worker.
+
+The limits leave room for what exists. These depths include every function below the named one (calculated from linked device images with the firmware profile):
+
+| Function | Bytes |
+| --- | --- |
+| `Reverb::process`, the deepest that renders | 1,836 |
+| `TrackModulation::tick` | 652 |
+| `Synthesizer::render`, with the frame of the kernel `synthesizer`, into which the compiler puts it | 1,640 |
+| The function of that kernel that creates a synthesizer | 1,624 |
+
+The deepest kernel of `vave-dsp-check` uses 6,252 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,140 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
+
+No check measures the engine alone. `just check-device-stack-depth` covers its calls on CPU0 once the firmware contains it.
+
 ## 12. Host Tests
 
 ### 12.1. Simulation of the Fades
@@ -881,10 +963,13 @@ The click test of Section 12.2 cannot use this limit for every event, because th
 | --- | --- |
 | Fade with `FadeOut`: a replaced chop, the end of a chop, a mute, and a change of a module | -54.5 dB |
 | Release, and a takeover by a quieter note with a sustain level of 1 or a decay of at least 30 ms | -44.5 dB |
+| Release while a chop already fades out before its end, or up to 64 frames before that fade | -43.5 dB |
 
 A takeover with a shorter decay to a lower sustain level is not tested, because the corner of that decay belongs to the note. A linear fade over 32 frames gives -23.4 dB, so it fails both limits.
 
-For the end of a chop whose pitch rises, the comparison with the sound that goes on does not work, because a jump of the pitch clicks by itself. The test then applies the measure to the sound that ends, with a limit of -54 dB (proposal). Section 4.2.3 holds the results.
+The release shortly before the end of a chop has the highest value of -43.9 dB, one tick after the fade has begun (measured in simulation). Both curves then act at once. The shortest release alone gives -45.0 dB. The engine does not prevent the case, so it has a limit of its own (proposal).
+
+For the end of a chop whose pitch rises, the comparison with the sound that goes on does not work, because a jump of the pitch clicks by itself. The test then applies the measure to the sound that ends, with a limit of -54 dB (proposal). Section 4.2.3 holds the results. The limit holds only for the curves that the test plays. At a constant pitch of -24 semitones the end of a chop gives -50.5 dB in this measure, and with a vibrato of 12 semitones at 50 Hz up to -49.4 dB, depending on its phase (measured in simulation).
 
 ### 12.2. Tests of the Engine
 
@@ -901,8 +986,8 @@ The tests drive the engine with a real `Sequencer`, because only `vave-seq` can 
 - Noise: two notes of a hit give different noise, and two runs with the same project seed give the same bits.
 - Choke: a hit ends every other sounding hit of its group and none outside it or on another track. A choked hit leaves the same bits as a replaced one, also if it has just started. At `Off`, nothing is choked.
 - Glide: both curves start and end at the exact pitches, a changed time causes no jump, and a takeover during a glide goes on from the present pitch. For the stairs of a glide of 2 octaves in 20 ms, a listening test decides (question 3 in Section 16).
-- Sampler: each chop starts at its exact sample, plays nothing from its end on at any speed and with any movement of the pitch, and falls silent at most one tick and the rounding of the fade before its end. A changed chop changes no other and no sounding one.
-- Waveforms: each column holds the lowest and the highest of its samples, as the decoder plays them, from a whole break down to one sample for each column. With `Follow tempo`, a recording lasts its bars to within 0.1% at 60, 120, and 180 BPM.
+- Sampler: each chop starts at its exact sample, plays nothing from its end on at any speed and with any movement of the pitch, and falls silent at most one tick and the rounding of the fade before its end. A changed chop changes no other and no sounding one. Samples after the end change no bit of the output, and a chop gives the same bits as a recording that ends at the same sample. With `Follow tempo`, a recording lasts its bars to within 0.1% at 60, 120, and 180 BPM.
+- Waveforms: each column holds the lowest and the highest of its samples, as the decoder plays them, from a whole break down to one sample for each column.
 - Limiter: for random input up to 1,000 times full scale, NaN, and infinities, the output is finite and stays within the ceiling.
 - Changes: random patches, modules, and mixer changes in every block for 60 s keep the output finite, and a refused change is counted. After a change to another instrument, no note of the new one is lost, apart from those that Section 5 drops. After a `load` with the same instrument, no voice goes on, and each one that sounded ends.
 - Overload: each pressure keeps its limits, also while notes start in every tick and the removed voices still fade, and the return to 0 allows all voices again.
@@ -1101,7 +1186,7 @@ Each step is a change of its own that passes `just check`, is reviewed, and is m
 | 6 | `vave-dsp`: `Filter::process_mono` and `StereoGain`, which exist | 2 |
 | 7 | `vave-mod`: `TrackModulation::load`, and the indices of a place in one pass with `Patch::parameters`, which exist | 3 |
 | 8 | `vave-engine`: `counts`, `recording`, `report`, the tables, and `voices` with tails, which exist. Also `context`, `note`, and empty modules for steps 9 to 11. `DELAY_SAMPLES` comes with step 13, and `Pressure` with step 15. | 1, 3, 4 |
-| 9 | Module `synthesizer`, with takeover and glide, which exists | 6, 7, 8 |
+| 9 | Module `synthesizer`, with takeover, glide, and unison, which exists | 6, 7, 8 |
 | 10 | Module `kit`, with the ring-down of `vave-dsp`, which exists | 6, 7, 8, 18 |
 | 11 | Modules `sampler`, `chops`, and `waveform`, which exist | 6, 7, 8 |
 | 12 | Modules `insert` and `slot`, with the crossfade | 7, 8 |

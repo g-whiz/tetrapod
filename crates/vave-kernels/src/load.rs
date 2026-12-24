@@ -78,7 +78,7 @@ pub enum Stage {
     /// The modulators, the connections, the lanes, and the start of the notes.
     Modulation,
     /// The voices of the sampler, which decode compressed samples.
-    Breaks,
+    Sampler,
     /// The hits of the drum kit, each a sample and an FM pair.
     Drums,
     /// The voices of a synthesizer, each with two oscillators and a filter.

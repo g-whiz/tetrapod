@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-23 |
+| Date | 2026-12-24 |
 | Applies to | The pinned compiler, the emulator checks, and the crates that they build |
 
 ## Abstract
@@ -148,14 +148,23 @@ The runner uses `fm1-soc`, the library of fm1-emu, with its just-in-time (JIT) c
 
 The tone image writes no marker, because it plays for as long as it runs. The time limit does not apply to the recovery scenarios, which have limits of their own.
 
-The linker script of `fm1` gives the main code and the interrupts 8 KiB of stack each. The stack of the interrupts lies directly below the main one [BSP-LD]. If the main code needs more than 8 KiB, the next interrupt overwrites the variables of the function that runs. This gives wrong results without a fault, and only if an interrupt comes at the wrong moment, so an unrelated change to the code can hide or show it. A comparison of results is therefore no reliable test for it.
+The images have one stack for the main code and one for the interrupts directly below it (Section 7.1 of `docs/design/architecture.md`). They replace the two stacks of 8 KiB that the linker script of `fm1` sets [BSP-LD]. If the main code needs more than its stack, the next interrupt overwrites the variables of the function that runs. This gives wrong results without a fault, and only if an interrupt comes at the wrong moment, so an unrelated change to the code can hide or show it. A comparison of results is therefore no reliable test for it.
 
-The runner accepts an image that keeps the stack pointers it found at power-on, or one whose stacks lie where the linker script of `fm1` puts them. It rejects every other place, because it cannot tell which bytes to check there. It checks the stacks in two ways:
+The runner accepts an image that keeps the stack pointers it found at power-on, or one whose stacks lie where `crates/vave-firmware/stacks.ld` puts them. It rejects every other place, because it cannot tell which bytes to check there. It checks the stacks in two ways:
 
 - It fills both stacks with a pattern before an image starts. An image that has changed any of the last 1,024 bytes of a stack is rejected. The runner looks at these bytes each time it stops the image, which includes the moment before each reset.
 - It compares the stack pointer with the same limit. In `just device-cost`, which runs `vave-dsp-check` one instruction at a time, it does this after every instruction. In all other runs it does this only when the emulator returns from the machine code that it compiled.
 
-A frame that skips the last 1,024 bytes without a write to them is therefore certain to be found only by `just device-cost`, which `just check-device` does not run. The other runs may miss it. The deepest kernel of `vave-dsp-check` uses 6,152 bytes of the main stack (measured in the emulator). A function that builds a large value on its way into a static holds one or more copies on the stack, so it must not call the code that renders.
+A frame that skips the last 1,024 bytes without a write to them is therefore certain to be found only by `just device-cost`, which `just check-device` does not run. The other runs may miss it. The deepest kernel of `vave-dsp-check` uses 6,252 bytes of the main stack (measured in the emulator). A function that builds a large value on its way into a static holds one or more copies on the stack, so it must not call the code that renders.
+
+`just check-device-stack-depth` looks at the release build and the test build without running them. It follows every path through the code and through the recovery core in it, and adds up the frames of all functions that can be active at the same time. It fails in these cases:
+
+- Less than 1,024 bytes of a stack would stay unused. On the stack of the interrupts, all interrupt entries count together, because interrupts of different priorities can nest. The check knows these entries by their return from an interrupt.
+- The entry for exceptions, `vave_exception_entry`, is missing or uses the stack. It never returns, and the stack pointer may be the fault that it handles.
+- A function can call itself, or does not leave the stack as it found it.
+- A call or a jump leads to an address in a register that the check cannot find, and `scripts/stack-depth-code` does not list the call.
+
+The largest sums are 2,908 bytes for the main stack and 712 bytes for that of the interrupts, both in the test build (calculated by the check). The emulator measured 2,908 and 636 bytes there. `vave-dsp-check` is not part of this check.
 
 The USB driver of `fm1` needs two parts of the chip that the emulator leaves out (Section 4 of `docs/research/rust-toolchain.md`). The runner puts them on the emulated bus, with the behaviour that the driver expects [BSP-COPY]:
 
@@ -221,6 +230,7 @@ The host and the target run the same kernels with the same inputs, and every res
 | `exp2` of `vave-dsp` | Exponent arithmetic, an `f32` polynomial, and special values as inputs |
 | Track of `vave-mod` | All modulators, curves, note values, and macros, with connections, lanes, and a jump in the song, over 300 control ticks |
 | Song of `vave-seq` | 3,000 random edits, tuned notes, and 400 blocks of the clock and of every lane, with swing and changes of tempo. Then the events of 600 blocks with random clips, commands, and live notes, of 96 blocks with a full song, and of 2 x 48 blocks in which the swing, the tempo, and the lanes change. |
+| Project of `vave-project` | A project with full lists that is encoded, loaded, and encoded again, 20 copies with a wrong bit, and 80 with a wrong byte and corrected checksums |
 | `tan` and `log2` of `vave-dsp` | Division, conversions through the bits of an `f32`, and special values |
 | Empty kernel | The noise and the silence that every component gets as input |
 | Each component of the sound engine | Blocks at full scale, of subnormal numbers, and of silence. The reverb runs for 100 blocks and gives one digest for each, because its moving diffusers reach the output late. Section 3.4 of `docs/design/benchmark.md` says how one joins. |
@@ -242,7 +252,7 @@ The chip can get a multiply with a 64-bit result wrong (Section 9 of `docs/resea
 
 ## 8. Recipes and CI
 
-`just check` stays limited to the host, so it needs no device toolchain. `just check-device` runs Clippy, rustdoc, `check-feature-docs`, `cargo-deny`, and the tests on the runner, builds the five images, runs the checks of Sections 6 and 7, of Section 11 of `docs/design/recovery-core.md`, of Section 5 of `docs/design/clock-and-status.md`, of the RAM reader (Section 5), of the timing program (Section 7 of `docs/design/ram-timing.md`), of the interface (Section 4 of `docs/design/interface-code.md`), and of Section 4 of `docs/design/flash-gate.md` with their self-tests, and reports the image sizes. `AGENTS.md` says when it is required.
+`just check` stays limited to the host, so it needs no device toolchain. `just check-device` runs Clippy, rustdoc, `check-feature-docs`, `cargo-deny`, and the tests on the runner, builds the five images, runs the checks of Sections 6 and 7, of Section 11 of `docs/design/recovery-core.md`, of Section 5 of `docs/design/clock-and-status.md`, of the RAM reader (Section 5), of the timing program (Section 7 of `docs/design/ram-timing.md`), of the stacks (Section 5), of the interface (Section 4 of `docs/design/interface-code.md`), and of Section 4 of `docs/design/flash-gate.md` with their self-tests, and reports the image sizes. `AGENTS.md` says when it is required.
 
 The CI job `device` does the following:
 
@@ -259,7 +269,7 @@ The other jobs do not depend on the device toolchain, so a fault in a community 
 
 - Arithmetic on the chip. The emulator computes `f32` with the floating-point unit of the host. A match shows that the compiler generated correct code, and does not show that the chip computes the same result.
 - The 64-bit multiply fault (Section 9 of `docs/research/hardware.md`). The compiler emits the instruction pattern, also at the `opt-level = "s"` of the images (Section 2.4 of `docs/research/rust-toolchain.md`), and no emulator reproduces the fault. `vave-firmware` contains no 64-bit multiply. Device code avoids 64-bit multiplies in audio paths until M4 has measured them. Audio code that needs one can put it in a function of its own that is never inlined. felucca-bsp reports that this form ran for 8 minutes at 360 MHz without a fault. The decoder that it tested then took 7.8 ms per frame instead of 5.1 ms, which is about 53% more time (calculated). The source calls this about 50% of the speed [BSP-CPU].
-- Stack use that no scenario reaches. The checks of Section 5 see only the paths that an image takes in the emulator, and only the interrupts that come there. Outside `just device-cost`, they can also miss a frame that no code writes to.
+- Stack use that no scenario reaches. The checks of Section 5 see only the paths that an image takes in the emulator, and only the interrupts that come there. Outside `just device-cost`, they can also miss a frame that no code writes to. `just check-device-stack-depth` closes both gaps for the release build and the test build, and not for `vave-dsp-check` or for code on CPU1.
 - A muted start on the unit. The evidence for it is the source of `fm1` and the recording from the emulator (Section 6).
 - Speed. `just device-cost` gives an estimate from the costs that other projects and this one measured for single instructions, and only the unit shows the true cost.
 - The clock. SAFE-13 of `docs/design/device-access.md` requires 320 MHz in firmware that is flashed. No call in fm1-rust that sets the CPU clock was found, so `vave-firmware` has code of its own for it, which `docs/design/clock-and-status.md` specifies. `vave-dsp-check` leaves the clock alone. The emulator runs at a fixed rate whatever the clock registers say, so its checks can show the register writes but not the clock of the chip.

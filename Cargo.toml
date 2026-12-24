@@ -6,6 +6,7 @@ members = [
     "crates/vave-firmware",
     "crates/vave-kernels",
     "crates/vave-mod",
+    "crates/vave-project",
     "crates/vave-ram-timing",
     "crates/vave-recovery",
     "crates/vave-recovery-core",
@@ -34,6 +35,7 @@ vave-dsp = { path = "crates/vave-dsp", version = "0.1.0" }
 vave-engine = { path = "crates/vave-engine", version = "0.1.0" }
 vave-kernels = { path = "crates/vave-kernels", version = "0.1.0" }
 vave-mod = { path = "crates/vave-mod", version = "0.1.0" }
+vave-project = { path = "crates/vave-project", version = "0.1.0" }
 vave-recovery = { path = "crates/vave-recovery", version = "0.1.0" }
 vave-seq = { path = "crates/vave-seq", version = "0.1.0" }
 vave-ui = { path = "crates/vave-ui", version = "0.1.0" }

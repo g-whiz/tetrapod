@@ -11,6 +11,7 @@ use vave_seq::{NoteStart, PreviousNote};
 use super::{
     glide::Glide,
     settings::{Settings, Values, limited},
+    unison::Part,
 };
 use crate::{TickBuffer, note::pan_gains, voices::NoteFrames};
 
@@ -31,9 +32,13 @@ pub(super) struct Tone {
     /// The loudest gain that the envelope can lead to.
     level: f32,
     glide: Glide,
-    /// The gain that the level of the note gives.
+    /// The gain that the level of the note and the number of its voices give.
     note_gain: f32,
     note_pan: Amount,
+    part: Part,
+    /// The present place between left and right, from -1 to 1.
+    pan: f32,
+    pan_lag: PanLag,
     is_held: bool,
     is_leaving: bool,
 }
@@ -43,7 +48,7 @@ impl Tone {
     /// What `memory` holds before has no effect.
     pub(super) fn render(
         tone: &mut Option<Self>,
-        next: Option<NoteStart>,
+        next: Option<(NoteStart, Part)>,
         frames: NoteFrames,
         settings: &Settings,
         values: &Values,
@@ -59,13 +64,15 @@ impl Tone {
                 tone.set(settings, values, TICK);
                 tone
             }
-            (Some(tone), Some(note)) => {
+            (Some(tone), Some((note, part))) => {
                 let end = place(frames.previous_end()).filter(|end| *end < start);
                 tone.add_part(end, left_before, right_before, memory);
-                tone.take_over(note, settings, values, TICK - start);
+                tone.take_over(note, part, settings, values, TICK - start);
                 tone
             }
-            (tone, Some(note)) => tone.insert(Self::new(note, settings, values, TICK - start)),
+            (tone, Some((note, part))) => {
+                tone.insert(Self::new(note, part, settings, values, TICK - start))
+            }
             (None, None) => return,
         };
         let end = place(frames.end()).map(|end| end.saturating_sub(start));
@@ -73,13 +80,21 @@ impl Tone {
     }
 
     /// Starts `note`, of which the tick holds this number of `frames`.
-    fn new(note: NoteStart, settings: &Settings, values: &Values, frames: usize) -> Self {
+    fn new(
+        note: NoteStart,
+        part: Part,
+        settings: &Settings,
+        values: &Values,
+        frames: usize,
+    ) -> Self {
         let mut glide = Glide::new(note, None, settings);
         glide.advance(to_f32(frames), settings);
-        let note_gain = gain_of(note);
+        let note_gain = gain_of(note, part);
         let note_pan = note.pan().into();
         let level = note_gain * values.level;
-        let [left, right] = pan_gains(values.pan, note_pan).map(|gain| gain * level);
+        let pan = pan_of(settings, values, part, note_pan);
+        let [left, right] = pan_gains(pan, Amount::ZERO).map(|gain| gain * level);
+        let [first, second] = frequencies(&glide, settings, values, part);
         let mut envelope = Envelope::new(
             settings.attack,
             settings.decay,
@@ -88,7 +103,10 @@ impl Tone {
         );
         envelope.start();
         Self {
-            oscillators: frequencies(&glide, values).map(Oscillator::new),
+            oscillators: [
+                Oscillator::with_phase(first, part.phase()),
+                Oscillator::with_phase(second, part.phase()),
+            ],
             shapes: shapes(settings, values),
             mix: Ramp::new(values.mix),
             mix_target: values.mix,
@@ -99,6 +117,9 @@ impl Tone {
             glide,
             note_gain,
             note_pan,
+            part,
+            pan,
+            pan_lag: PanLag::OVER,
             is_held: true,
             is_leaving: false,
         }
@@ -107,10 +128,10 @@ impl Tone {
     /// Moves to the parameters of a tick, or of the `frames` at its end.
     fn set(&mut self, settings: &Settings, values: &Values, frames: usize) {
         self.glide.advance(to_f32(frames), settings);
-        for (oscillator, frequency) in self
-            .oscillators
-            .iter_mut()
-            .zip(frequencies(&self.glide, values))
+        for (oscillator, frequency) in
+            self.oscillators
+                .iter_mut()
+                .zip(frequencies(&self.glide, settings, values, self.part))
         {
             oscillator.set(frequency);
         }
@@ -132,21 +153,31 @@ impl Tone {
             },
         );
         self.level = self.note_gain * values.level;
-        let [left, right] = pan_gains(values.pan, self.note_pan).map(|gain| gain * self.level);
+        self.pan = pan_of(settings, values, self.part, self.note_pan) + self.pan_lag.advance();
+        let [left, right] = pan_gains(self.pan, Amount::ZERO).map(|gain| gain * self.level);
         self.gain.set(left, right);
     }
 
     /// Goes on with `note` in place of the old one, with the present loudness.
-    fn take_over(&mut self, note: NoteStart, settings: &Settings, values: &Values, frames: usize) {
+    fn take_over(
+        &mut self,
+        note: NoteStart,
+        part: Part,
+        settings: &Settings,
+        values: &Values,
+        frames: usize,
+    ) {
         let is_connected = note
             .glide()
             .is_some_and(|glide| glide.previous() == PreviousNote::Connected);
         let is_legato = settings.is_legato && is_connected && self.is_held;
-        let note_gain = gain_of(note);
+        let note_gain = gain_of(note, part);
         self.gain.scale(note_gain / self.note_gain);
         self.envelope.scale(self.note_gain / note_gain);
         self.note_gain = note_gain;
+        self.part = part;
         self.note_pan = note.pan().into();
+        self.pan_lag = PanLag::new(self.pan - pan_of(settings, values, part, self.note_pan));
         self.glide = Glide::new(note, Some(&self.glide), settings);
         self.is_held = true;
         self.is_leaving = false;
@@ -172,15 +203,9 @@ impl Tone {
         self.envelope.is_finished()
     }
 
-    /// Returns the gain of the voice, which in an attack is the one at its end.
+    /// Returns the present gain of the voice, by which the quietest voices are found.
     pub(super) fn loudness(&self) -> f32 {
-        let is_rising = self.envelope.is_rising();
-        self.level
-            * if is_rising {
-                1.0
-            } else {
-                self.envelope.level()
-            }
+        self.level * self.envelope.level()
     }
 
     /// Adds the next frames to both channels, of which the note ends at `end`.
@@ -226,6 +251,39 @@ impl Tone {
     }
 }
 
+/// How far a voice still lies from the place of the note that took it over.
+///
+/// The distance shrinks over several ticks, because a jump within one tick clicks.
+#[derive(Clone, Copy, Debug)]
+struct PanLag {
+    distance: f32,
+    ticks: u8,
+}
+
+impl PanLag {
+    const TICKS: u8 = 8;
+    const OVER: Self = Self::new(0.0);
+
+    const fn new(distance: f32) -> Self {
+        Self {
+            distance,
+            ticks: Self::TICKS,
+        }
+    }
+
+    /// Moves on by a tick and returns the distance at its end.
+    fn advance(&mut self) -> f32 {
+        self.ticks = self.ticks.saturating_sub(1);
+        let left = f32::from(self.ticks) / f32::from(Self::TICKS);
+        self.distance * left * left * (3.0 - 2.0 * left)
+    }
+}
+
+/// Returns the place of a voice between left and right, from -1 to 1.
+fn pan_of(settings: &Settings, values: &Values, part: Part, note: Amount) -> f32 {
+    (values.pan + part.place() * settings.spread + note.to_f32()).clamp(-1.0, 1.0)
+}
+
 /// Moves each sample of `output` towards that of `second` by the share `mix`.
 #[inline]
 fn blend(output: &mut [f32], second: &[f32], mut mix: impl FnMut() -> f32) {
@@ -246,17 +304,17 @@ fn shapes(settings: &Settings, values: &Values) -> [Shape; 2] {
     })
 }
 
-fn frequencies(glide: &Glide, values: &Values) -> [Frequency; 2] {
-    let pitch = glide.semitones();
+fn frequencies(glide: &Glide, settings: &Settings, values: &Values, part: Part) -> [Frequency; 2] {
+    let pitch = glide.semitones() + part.place() * settings.detune;
     values.intervals.map(|interval| {
         let octaves = (pitch + interval - 69.0) * (1.0 / 12.0);
         limited!(Frequency, hertz, 440.0 * exp2(octaves))
     })
 }
 
-fn gain_of(note: NoteStart) -> f32 {
+fn gain_of(note: NoteStart, part: Part) -> f32 {
     let level = Norm::from(note.level()).to_f32();
-    level * level
+    level * level * part.gain()
 }
 
 #[expect(

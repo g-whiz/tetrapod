@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-23 |
+| Date | 2026-12-24 |
 | Applies to | The firmware as a whole: its features, crates, data flow, and resource budgets |
 
 ## Abstract
@@ -162,7 +162,7 @@ Project Status of `AGENTS.md` says which crates exist. The names of crates that 
 
 Section 4 of `docs/design/device-toolchain.md` specifies `vave-dsp-check`, `vave-kernels`, and the runner. `docs/design/recovery-core.md` specifies the two recovery crates, and `docs/design/clock-and-status.md` specifies the clock switch and the status message in `vave-firmware`. Section 9 of `docs/design/flash-gate.md` specifies `vave-unit`, and Section 4.2.1 of `docs/design/engine.md` the formats that `vave-samples` writes. `docs/design/engine.md` specifies `vave-engine`, which also uses `vave-seq`. `docs/design/interface-code.md` specifies `vave-ui` and `vave-prototype`.
 
-Dependencies point downwards only. `vave-dsp` and `vave-recovery` depend on no other crate of the project, `vave-engine`, `vave-seq`, `vave-ui`, and `vave-project` use `vave-mod`, which uses `vave-dsp`, `vave-project` and `vave-ui` also use `vave-seq`, and only `vave-firmware` depends on `vave-hal`. `vave-recovery-core` and `vave-unit` use `vave-recovery`, and no firmware image contains `vave-unit` or `vave-samples`, which uses `vave-dsp`. `vave-firmware` embeds the linked program `vave-recovery-core` and takes the interface to it from `vave-recovery`. `vave-kernels` and `vave-firmware` use `vave-dsp`, and `vave-kernels` also uses `vave-mod` and `vave-seq`. The runner uses `vave-kernels`, and `vave-firmware` uses it only with its feature `emulator-log`. With its feature `emulator-prototype`, `vave-firmware` also uses `vave-engine`, `vave-mod`, `vave-seq`, and `vave-ui`. Until `vave-hal` exists, `vave-firmware` depends on `fm1`, the board support crate of fm1-rust, directly.
+Dependencies point downwards only. `vave-dsp` and `vave-recovery` depend on no other crate of the project, `vave-engine`, `vave-seq`, `vave-project`, and `vave-ui` use `vave-mod`, which uses `vave-dsp`, `vave-project` and `vave-ui` also use `vave-seq`, and only `vave-firmware` depends on `vave-hal`. `vave-recovery-core` and `vave-unit` use `vave-recovery`, and no firmware image contains `vave-unit` or `vave-samples`, which uses `vave-dsp`. `vave-firmware` embeds the linked program `vave-recovery-core` and takes the interface to it from `vave-recovery`. `vave-kernels` and `vave-firmware` use `vave-dsp`, and `vave-kernels` also uses `vave-mod`, `vave-seq`, `vave-engine`, and `vave-project`. The runner uses `vave-kernels`, and `vave-firmware` uses it only with its feature `emulator-log`. With its feature `emulator-prototype`, `vave-firmware` also uses `vave-engine`, `vave-mod`, `vave-seq`, and `vave-ui`. Until `vave-hal` exists, `vave-firmware` depends on `fm1`, the board support crate of fm1-rust, directly.
 
 Portable crates use `no_std` and allocate nothing. They take buffers and tables from their caller, so the same code runs in a host test, in the emulator, and on the unit.
 
@@ -283,6 +283,8 @@ The design uses the lower figure of 464 KiB. This split is a proposal for the be
 | Code that runs from RAM | 64 |
 | Stacks and system | 32 |
 | Reserve | 32 |
+
+The main code has a stack of 16 KiB, and the interrupts have one of 4 KiB directly below it. `crates/vave-firmware/stacks.ld` sets both sizes and fails the build if the static data reaches the stacks. The kernels already fill three quarters of a stack of 8 KiB, and rendering on CPU0 (PROP-4) comes on top of the main loop. The interrupts use little, because none of them renders (Section 6.1). `just check-device-stack-depth` reports the use of both stacks (Section 5 of `docs/design/device-toolchain.md`). CPU1 needs a stack of its own, which has to fit into the other 12 KiB of the row.
 
 ### 7.2. Flash
 

@@ -23,12 +23,15 @@ pub(super) mod number {
     pub(super) const DECAY: u8 = 11;
     pub(super) const SUSTAIN: u8 = 12;
     pub(super) const RELEASE: u8 = 13;
+    pub(in super::super) const UNISON: u8 = 21;
     pub(super) const RETRIGGER: u8 = 15;
     pub(super) const GLIDE_TIME: u8 = 16;
     pub(super) const GLIDE_CURVE: u8 = 17;
     pub(super) const GLIDE_WHEN: u8 = 18;
     pub(super) const LEVEL: u8 = 19;
     pub(super) const PAN: u8 = 20;
+    pub(super) const DETUNE: u8 = 22;
+    pub(super) const SPREAD: u8 = 23;
 }
 
 /// Makes a parameter of a kernel from a value and the name of its getter. A value outside the
@@ -67,6 +70,10 @@ pub(super) struct Settings {
     pub(super) glide_rate: f32,
     pub(super) glide_curve: GlideCurve,
     pub(super) glides_after_rest: bool,
+    /// The distance of the outer voices of a note from its pitch, in semitones.
+    pub(super) detune: f32,
+    /// The distance of the outer voices of a note from its place, in the unit of the pan.
+    pub(super) spread: f32,
 }
 
 impl Settings {
@@ -94,6 +101,8 @@ impl Settings {
                 GlideCurve::Settling
             },
             glides_after_rest: is_first(number::GLIDE_WHEN),
+            detune: value(number::DETUNE),
+            spread: value(number::SPREAD),
         }
     }
 }

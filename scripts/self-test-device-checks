@@ -86,14 +86,14 @@ for image in "${release}" "${test}"; do
     printf '\x89\x08\x00\x00' | dd of="${work}/clock-${image##*/}" bs=1 seek=496 conv=notrunc status=none
 done
 
-# Lets the main stack start 2 KiB lower: `sp = 0x01c7c000` becomes `sp = 0x01c7b800`.
-replace '\xee\xff\x00\xc0\xc7\x01' '\xee\xff\x00\xb8\xc7\x01' "${images}/vave-dsp-check.bin" \
+# Lets the main stack start 10 KiB lower: `sp = 0x01c7c000` becomes `sp = 0x01c79800`.
+replace '\xee\xff\x00\xc0\xc7\x01' '\xee\xff\x00\x98\xc7\x01' "${images}/vave-dsp-check.bin" \
     "${work}/stack.bin"
 
 # Lets the recovery core run on the last bytes of the stack of the interrupts from
 # just before it resets the chip: `r4 = 4; r4 += -1; if (r4 == 0) goto 18`, the start
-# of the loop that asks for the reset, becomes `sp = 0x01c78100`.
-replace '\x44\x24\xfc\x3f\x04\x49' '\xee\xff\x00\x81\xc7\x01' "${test}" "${work}/reset-stack.bin"
+# of the loop that asks for the reset, becomes `sp = 0x01c77100`.
+replace '\x44\x24\xfc\x3f\x04\x49' '\xee\xff\x00\x71\xc7\x01' "${test}" "${work}/reset-stack.bin"
 
 # shellcheck source=scripts/device-toolchain.bash
 source "${root}/scripts/device-toolchain.bash"
@@ -190,6 +190,68 @@ assemble_switch "${work}/filled.elf" 16 <<'EOF'
     if (--r1 != 0) goto 1b
 EOF
 
+# Links an image whose entry calls a function with the lines on standard input. It
+# lacks the calls into the recovery core that the check of the stacks lists.
+assemble_calls() {
+    {
+        printf '    .globl _start\n_start:\n    sp = 0x01c7c000\n    call other\n1:\n    goto 1b\n'
+        printf '    .globl other\n    .type other,@function\nother:\n'
+        cat
+        printf '    .globl entry\n    .type entry,@function\nentry:\n    [--sp] = {psr, reti}\n    {psr, reti} = [sp++]\n    rti\n'
+    } | assemble "$1.o"
+    "${toolchain}/llvm/bin/ld.lld" --image-base=0 --section-start=.text=0x02000120 --entry=0 \
+        --defsym=__fm1_image_entry=0x02000120 --defsym=__stack_top=0x01c7c000 \
+        --defsym=__sstack_top=0x01c78000 --defsym=__interrupt_stack_end=0x01c77000 -o "$1" "$1.o"
+}
+assemble_calls "${work}/plain-calls.elf" <<'EOF'
+    [--sp] = {rets, r4}
+    if (r0 == 0) goto 1f
+    sp += -8
+    sp += 8
+1:
+    {pc, r4} = [sp++]
+EOF
+assemble_calls "${work}/register-call.elf" <<'EOF'
+    [--sp] = rets
+    call r4
+    pc = [sp++]
+EOF
+assemble_calls "${work}/register-jump.elf" <<<"    goto r4"
+assemble_calls "${work}/register-stack.elf" <<'EOF'
+    sp = r4
+    rts
+EOF
+assemble_calls "${work}/recursion.elf" <<'EOF'
+    [--sp] = rets
+    call other
+    pc = [sp++]
+EOF
+assemble_calls "${work}/left-over.elf" <<'EOF'
+    [--sp] = {r4}
+    rts
+EOF
+assemble_calls "${work}/loop.elf" <<'EOF'
+    [--sp] = {r4}
+    if (--r0 != 0) goto other
+    {r4} = [sp++]
+    rts
+EOF
+
+# Gives an image other sizes of its stacks.
+resize_stacks() {
+    "${toolchain}/llvm/bin/llvm-objcopy" --strip-symbol="$2" --add-symbol "$2=$3" "${images}/vave-firmware.elf" "$1"
+}
+resize_stacks "${work}/small-main.elf" __sstack_top 0x01c7b800
+resize_stacks "${work}/small-interrupts.elf" __interrupt_stack_end 0x01c77b00
+
+# The entry for exceptions starts with `cli; csync; goto -2`. The first of them becomes
+# `[--sp] = rets`. The recovery core masks interrupts with the same instruction, so the
+# text holds all three.
+replace '\x60\x00\x20\x00\xf7\x9f' '\x10\x04\x20\x00\xf7\x9f' "${images}/vave-firmware.elf" \
+    "${work}/exception-stack.elf"
+"${toolchain}/llvm/bin/llvm-objcopy" --strip-symbol=vave_exception_entry "${images}/vave-firmware.elf" \
+    "${work}/no-exception.elf"
+
 expect_rejection tone "${images}/vave-firmware-emulator.bin" "the address of the log register"
 expect_rejection tone-with-log "${images}/vave-firmware.bin" "expected the log"
 expect_rejection tone "${images}/vave-dsp-check.bin" "the address of the log register"
@@ -247,6 +309,21 @@ PATH="${work}/bin:${PATH}" expect_package_failure "cannot be compared" vave-firm
 expect_failure "holds the symbol" "${root}/scripts/check-flash-code" "${work}/symbol.elf"
 expect_failure "its section .fm1_storage_ram has" "${root}/scripts/check-flash-code" "${work}/section.elf"
 expect_failure "no symbols" "${root}/scripts/check-flash-code" "${work}/none.elf"
+
+expect_depth_failure() {
+    expect_failure "$1" "${root}/scripts/check-stack-depth" "${work}/$2"
+}
+expect_depth_failure "of the recovery core 0 times, and the list says" plain-calls.elf
+expect_depth_failure "the list has no such call" register-call.elf
+expect_depth_failure "other jumps to an address in a register" register-jump.elf
+expect_depth_failure "other holds the instruction 'sp = r4'" register-stack.elf
+expect_depth_failure "can call itself" recursion.elf
+expect_depth_failure "other leaves with the wrong stack" left-over.elf
+expect_depth_failure "with two depths of the stack" loop.elf
+expect_depth_failure "of the 2048 bytes of the main stack, and 1024 must stay unused" small-main.elf
+expect_depth_failure "of the 1280 bytes of the stack of the interrupts, and 1024 must" small-interrupts.elf
+expect_depth_failure "vave_exception_entry uses 4 bytes of a stack" exception-stack.elf
+expect_depth_failure "it does not hold vave_exception_entry" no-exception.elf
 
 expect_failure "holds the clock switch 0 times" "${root}/scripts/check-clock-code" "${work}/none.elf"
 expect_failure "calls another function" "${root}/scripts/check-clock-code" "${work}/call.elf"

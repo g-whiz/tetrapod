@@ -109,6 +109,11 @@ Installs ${product} (0x04000-0x0FFFF)."
         case "$(value write good)" in
             good) ;;
             slow) /bin/sleep 1.5 ;;
+            held)
+                while [[ -e "${FAKE}/commands" && ! -e "${FAKE}/released" ]] && kill -0 "$(value holder "")" 2>/dev/null; do
+                    /bin/sleep 0.05
+                done
+                ;;
             killed)
                 kill -KILL "${PPID}"
                 exit 1
