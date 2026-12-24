@@ -241,10 +241,10 @@ check-host-doctest:
 test-host:
     CARGO_BUILD_WARNINGS=deny cargo nextest run ${CI:+--locked} --workspace --all-features --profile default --no-tests=fail
 
-# Run the long tests of the sequencer and the projects on the host, with optimization and overflow checks, run by CI only
+# Run the long tests of the sound engine, the sequencer, and the projects on the host, with optimization and overflow checks, run by CI only
 [group('host')]
 test-host-long:
-    CARGO_BUILD_WARNINGS=deny CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo nextest run ${CI:+--locked} --release --package vave-seq --package vave-project --run-ignored only --no-tests=fail -E 'not test(/::large_/)'
+    CARGO_BUILD_WARNINGS=deny CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo nextest run ${CI:+--locked} --release --package vave-engine --package vave-seq --package vave-project --run-ignored only --no-tests=fail -E 'not test(/::large_/)'
 
 # Search the states of the project store with 3 and 4 projects, which takes hours, after a change to the store
 [group('host')]
