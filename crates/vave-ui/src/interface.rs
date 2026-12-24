@@ -508,6 +508,7 @@ impl Interface {
     }
 
     fn press_button(&mut self, button: Button, session: &mut Session) {
+        self.keep_held_notes();
         match button {
             Button::Home => self.home = Home::Down,
             Button::Edit => self.press_edit(session),
@@ -598,7 +599,6 @@ impl Interface {
     }
 
     fn press_octave(&mut self, direction: i8, session: &mut Session) {
-        self.keep_held_notes();
         match (self.screen, Session::kind(self.track)) {
             (Screen::Steps, TrackKind::Drums | TrackKind::Sampler) => {
                 let page = self.page.saturating_add_signed(direction).min(PAGES - 1);
