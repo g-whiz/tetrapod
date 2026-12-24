@@ -95,13 +95,103 @@ A voice computes one channel, and its level and pan then place it in the stereo 
 
 ### 4.2. Break Sampler
 
-The number of a note selects the slice. The slice starts at sample number x length / count of the recording, rounded down, in 32-bit arithmetic. A number at or above the count of slices starts nothing (proposal). `note_on` compares it with `next_choice` of `Slices` before it calls `start_slice`, and returns `Placement::Dropped`. The sounding slice therefore goes on, no voice is taken, and the track counts one dropped note. The rejected alternative was to find this out in `render`, when the sounding slice has already given way and its note end is forgotten.
+The number of a note selects the slice. The slice starts at sample number x length / count of the recording, rounded down, in 32-bit arithmetic. The count is `Slices` for a recording of one bar (Section 4.2.3). A number at or above the count of slices starts nothing (proposal). `note_on` compares it with `next_choice` of `Slices` before it calls `start_slice`, and returns `Placement::Dropped`. The sounding slice therefore goes on, no voice is taken, and the track counts one dropped note. The rejected alternative was to find this out in `render`, when the sounding slice has already given way and its note end is forgotten.
 
 - One slice sounds at a time, and the one that it replaces fades out as a tail. These are the 2 voices of OD-10. `vave-mod` sees one voice, because a tail reads no parameters.
 - A slice whose note is longer than the slice plays on into the next slice of the recording and stops at the end of its note (proposal). It stops earlier only if another note starts a slice or the recording ends. Stopping at the end of the slice was rejected for the first version, because the decoder does not tell its position and a long note could then not play a whole break.
-- All slices have the same length (proposal). Markers at the hits of a recording come later and need a table in `Recording`.
+- `Slices` counts the slices of one bar (proposal). See Section 4.2.3.
+- All slices have the same length (proposal). Markers at the hits of a recording come later and need a table in `Recording` (Section 4.2.2).
 - With `Keep pitch`, the speed of the decoder is the sample rate of the recording divided by `SAMPLE_RATE`. With `Follow tempo`, it is length x q / beats, where q is the number of quarter notes per frame, so the whole recording lasts as many beats as it states (OD-11).
 - The parameter `Pitch` multiplies both speeds by 2^(p / 12), and the limits of `Speed` apply last.
+
+#### 4.2.1. Format of the Recordings
+
+Breaks are stored in 3 bits per sample (OD-64) and drum hits in 4 bits. The owner compared the formats on breaks only, so drum hits stay as they are until a listening test covers them.
+
+| | 3 bits | 4 bits |
+| --- | --- | --- |
+| Decoder in `vave-dsp` | `three_bit::Decoder` | `decoder::Decoder` |
+| Block | 192 bytes, 505 samples | 256 bytes, 505 samples |
+| Header | The first sample in 16 bits, signed, with the low byte first, and the index of the step size in 8 | The same, and a byte that is 0 |
+| Codes | 63 groups of 3 bytes with 8 codes each. The bytes of a group form a number of 24 bits with the low byte first, and the first code is in its lowest bits. | 252 bytes with 2 codes each, the first code in the lowest bits |
+| Bits per sample, with the header | 3.04 | 4.06 |
+
+The decoders compute each sample from the last one, as IMA ADPCM does [IMA]:
+
+1. The top bit of a code is the sign. If it is set, the distance is subtracted.
+2. The distance is the sum of step >> 3 and, for each set bit of the other three from the highest down, of step, step >> 1, and step >> 2. Each shift drops its fraction before the sum.
+3. The new sample is limited to 16 bits.
+4. The index of the step size falls by 1 if the bit after the sign is not set. Otherwise it rises by 2, 4, 6, or 8, in the order of the two lowest bits. It is limited to the range from 0 to 88.
+
+A header with an index above 88 is an error.
+
+A code of 3 bits is one of 4 bits whose lowest bit is left out and counts as 0. Both decoders therefore share the table of 4 KiB that gives the distance and the next step size for each code, and bytes of 0 decode to exact silence. In a trial on 8 breaks at 22.05 kHz with the search of `vave-samples`, the median noise lay 20.1 dB below the signal. The distances and index changes of the 3-bit form of IMA ADPCM gave 18.6 dB. They would also need a table of their own, and bytes of 0 would drift.
+
+A block of 505 samples has these advantages:
+
+- An exact start at any sample costs up to 504 samples more, as in the 4-bit format. A block of 256 bytes would hold 673 samples and cost up to 672.
+- The place of a sample in the data differs between the formats only in the size of a block.
+- A block fills 3 cache lines of 64 bytes if the data starts at a multiple of 64.
+
+Smaller blocks were rejected, because each header takes the space of 8 samples.
+
+Both formats in one image cost about 1 KiB of code and no second table. Section 5.5 of `docs/design/benchmark.md` compares the cycles of the decoders.
+
+`Recording` knows only the 4-bit format so far. For both formats, it needs these changes:
+
+- `Recording::new` takes the format from its caller. The length cannot show it, because 768 bytes are whole blocks of both.
+- It holds the type `Samples` of the module that decodes the format. Both types work in the same way and give the same errors, and both decoders play silence after the last sample.
+- `Recording::render` takes the decoder of its format, and a function returns the format.
+
+The proposal is one type of decoder for each instrument, so that no voice needs a branch for the format. Breaks then have 3 bits and drum hits 4, and an instrument refuses the other format. If the owner accepts 3 bits for drum hits (question 13 in Section 16), the kit changes its decoder.
+
+Breaks are made with noise shaping of 0.5 and without added treble (`--shaping 0.5`), which the owner weakly preferred (OD-64). Shaping moves noise from high to low frequencies. Drum hits in 4 bits have neither, because nobody has heard them with it (question 12 in Section 16).
+
+The recipe `just samples` turns a part of a WAV file into either format. It sums the channels, fades the end of the part, and sets its loudest sample to -1 dBFS. Two bars that are cut one by one, such as those of Think, therefore lose their relative level. The recipe prints the gain, so that a level in the instrument can restore it.
+
+For a loop, the recipe moves the sample rate by up to 2%, so that the last block is full and needs no silence. It refuses a part that would need more. For a sound that does not loop, such as a drum hit, `--pad` keeps the rate and fills the last block with silence, which the decoder does not play. The fade at the end is needed because users start single slices: a sound that runs over the bar line ends with the part, and nothing of it is mixed into the start.
+
+#### 4.2.2. Length and Timing of Slices
+
+Slices are stored whole. The owner heard three ways to cut the tails of slices and found all of them choppy (OD-64 in Section 3 of `docs/design/architecture.md`). One shortened every slice to its length at 135 BPM, and two cut each slice where its rest is quiet. They would have saved 6 to 17% of the space.
+
+A drummer does not play on an even grid, so the hits do not lie exactly at the starts of equal slices. The next table counts the hits of each recording against sixteenths that start at its first hit, at the original tempo (measured by this project). The measurement is unsure for quiet hits:
+
+| Recording | Hits | More than 10 ms early | More than 10 ms late | Median |
+| --- | --- | --- | --- | --- |
+| Amen, bars 2 to 4 | 40 | 4 | 21 | +11 ms |
+| Think, bar 1 | 14 | 1 | 5 | +1 ms |
+| Think, bar 7 | 16 | 3 | 7 | +7 ms |
+| Soul Pride, bars 3 and 4 | 22 | 5 | 12 | +11 ms |
+| Apache, bar 2 | 16 | 2 | 7 | +8 ms |
+| Hot Pants, bars 1 and 2 | 31 | 0 | 22 | +15 ms |
+| Funky Drummer, bar 1 | 16 | 2 | 6 | +5 ms |
+
+- Slices that play in their order at the tempo of the recording join without a gap, so the timing of the drummer is kept.
+- In a new order, a late hit sounds late. The attack of an early hit sounds at the end of the slice before it, and its own slice starts inside the sound.
+- One offset for a whole recording does not help, because it moves the hits that are on time too.
+- A start for each slice, stored in `Recording`, would cure early hits. Whether breaks need it is open (question 14 in Section 16), because nobody has heard slices in a new order yet.
+
+#### 4.2.3. Recordings of Several Bars
+
+Bars that follow each other are one recording (OD-65, and Section 7.2 of `docs/design/architecture.md`), so a recording has 1 to 3 bars. With one count for the whole recording, no value of `Slices` divides 3 bars into sixteenths. The proposal is that `Slices` counts the slices of one bar and that the recording states its number of bars. The value `16` then means sixteenths in every recording, and the parameter table stays as it is.
+
+| Bars | Notes at `16` | At `32` | At `64` |
+| --- | --- | --- | --- |
+| 1 | 0 to 15 | 0 to 31 | 0 to 63 |
+| 2 | 0 to 31 | 0 to 63 | 0 to 127 |
+| 3 | 0 to 47 | 0 to 95 | 0 to 127, of 192 slices |
+
+A note has a number up to 127. With 3 bars at `64`, no note starts the last bar, and a long note still plays into it. The count is at most 256, and the product of number and length stays far below 2^32.
+
+The engine needs these changes:
+
+- `Recording::new` takes the number of bars, from 1 to 4. All breaks of OD-65 are in 4/4, so `beats` can become 4 x bars.
+- The start of a slice uses the count `Slices` x bars.
+- `note_on` compares the number of a note with that count. It therefore needs the recording as well, from `next_choice` of `Sample`. Without a recording, the note is dropped.
+- A change to a recording with fewer bars drops the notes above its count, as a smaller value of `Slices` does.
+
+The rejected alternative was to add the counts 3, 6, 12, 24, and 48. One value would then mean different note lengths in different recordings, and a list can only grow at its end (question 2 in Section 16), so the counts would be out of order.
 
 ### 4.3. Drum Kit
 
@@ -367,7 +457,7 @@ The present kernel trades thump for click. An earlier version read 32 samples an
 | 262 Hz | -6.1 dB | -16.2 dB | -33.6 dB | -23.6 dB | -20.0 dB |
 | 300 Hz | -7.7 dB | -18.2 dB | -30.2 dB | -22.8 dB | -19.6 dB |
 
-By the measure of Section 5.3, a sine of 55 Hz gives -57 dB when it stops at its peak, and -50 dB at the worst phase (measured in simulation). The second value misses the provisional limit of -60 dB, so the click test of Section 12.2 leaves out the kit. The kit has limits of its own instead, because the owner judged an earlier version of the ring-down by ear (OD-62).
+By the measure of Section 5.3, a sine of 55 Hz gives -57 dB when it stops at its peak, and -50 dB at the worst phase (measured in simulation). The second value misses the provisional limit of -60 dB, so the click test of Section 12.2 leaves out the kit. The kit has limits of its own instead, because the owner judged the ring-down by ear. They heard the present kernel on 2026-12-24 with recorded drums and FM tones, beside the full fade, and said that all of it sounds fine (OD-62).
 
 A hit can become louder after it stops. A sine that stops while it rises goes on rising, to at most 2.5 times the peak of its last 32 samples. The peak stays within 1.2 times the amplitude of the sine. For the triangles from 200 to 400 Hz, it reaches 1.7 times their amplitude. The FM tone of 300 Hz with a ratio of 1 and an index of 0.5 reaches 1.41 times its amplitude, and the one of 400 Hz 1.68 times. The worst input that a search found, among all inputs within full scale, reaches 1.97 times full scale (all measured in simulation). Sines from 235 Hz up, triangles from 450 Hz up, and noise fall at once. The peaks of several replaced hits and of the new one can add up, so the mixer and the limiter need the headroom for them. A limit of 1.25 times the peak of the last samples was tried. It raised the click of a sine of 55 Hz between 2 and 8 kHz by 18 dB, so the kernel has none.
 
@@ -825,7 +915,7 @@ pub fn check_instruments(kinds: [Option<ModuleKind>; TRACKS]) -> Result<(), Inst
 - `Pressure` has the levels 0 to 3 of Section 10.1. `raised` and `lowered` move it by one level and stop at the ends.
 - `TrackReport` holds the counters of Section 10.2, the peak of each channel, and the values of up to 8 shown parameters. `record` raises the counter of a `Fault`, which stays at its largest value once it is full. The peaks are those of the last block.
 - `SOUNDING_HITS` and `SYNTHESIZER_VOICES` are the constant `VOICES` of `vave-mod`, so the number 4 is stated once, there.
-- `Recording::new` checks that the data consists of whole blocks of 256 bytes, that the last stated sample lies in the last block, that every step index is at most 88, and that the rate and the beats are above 0 and finite. It refuses a recording without samples and one with whole surplus blocks (proposal). The type `Samples` of `vave_dsp::decoder` reads the blocks, so that only the decoder knows their format. `Recording::new` runs when a project or a sample set is loaded and not in the audio path.
+- `Recording::new` checks that the data consists of whole blocks of 256 bytes (the 4-bit format of Section 4.2.1), that the last stated sample lies in the last block, that every step index is at most 88, and that the rate and the beats are above 0 and finite. It refuses a recording without samples and one with whole surplus blocks (proposal). The type `Samples` of `vave_dsp::decoder` reads the blocks, so that only the decoder knows their format. `Recording::new` runs when a project or a sample set is loaded and not in the audio path.
 - The last block can hold up to 504 surplus samples, because a block has a fixed size. `Recording::render` plays silence in their place. It is the only way to the samples of a `Recording`, so no instrument needs code for the end (proposal).
 
 ### 14.1. Units of Work
@@ -924,6 +1014,9 @@ Questions for the owner, which need listening or taste:
 | 3 | Does a fast glide have audible stairs? | One pitch per tick |
 | 4 | Which ceiling and which volume does the first audible build have? | A ceiling of -1 dBFS, and `Master level` at -20 dB |
 | 8 | May a replaced slice end in the ring-down of Section 5.6, so that no slice is dropped for being too young? | Slices fade out as in Section 5.2 |
+| 12 | Do drum hits sound better with noise shaping, as the breaks have it (Section 4.2.1)? | No shaping |
+| 13 | Do drum hits sound good in 3 bits? | 4 bits |
+| 14 | Do slices in a new order need a start of their own, because some hits are early (Section 4.2.2)? | Equal slices |
 
 Questions for a measurement or a later design:
 
@@ -951,6 +1044,7 @@ The crate has no Cargo features and supports the host and the device. Section 10
 
 ## 19. References
 
+- [IMA] IMA, "Recommended Practices for Enhancing Digital Audio Compatibility in Multimedia Systems", 1992-10-21, <http://www.cs.columbia.edu/~hgs/audio/dvi/IMA_ADPCM.pdf>.
 - [LCG-WIKI] Wikipedia, "Linear congruential generator", read on 2026-12-23, <https://en.wikipedia.org/wiki/Linear_congruential_generator>. It gives the conditions after Hull and Dobell, "Random Number Generators", SIAM Review 4(3), 1962, whose text was not read.
 - [MURMUR] Appleby, `src/MurmurHash3.cpp` of SMHasher, function `fmix32`, read on 2026-12-23, <https://github.com/aappleby/smhasher>.
 - [NUMREC] Press, Teukolsky, Vetterling, Flannery, "Numerical Recipes in C", second edition, Cambridge University Press, 1992, Section 7.1, equation 7.1.6. Only the numbers are used, and no code.

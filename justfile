@@ -276,6 +276,12 @@ check-host-features:
 check-host-msrv:
     CARGO_BUILD_WARNINGS=deny cargo hack check ${CI:+--locked} --workspace --all-targets --rust-version
 
+# Turn a part of a WAV file into compressed samples, by default of 3 bits at 22,050 Hz. ARGUMENTS are the options, the WAV file, and the file to write, with paths from the current directory. --help prints the options
+[group('host')]
+[no-cd]
+samples *ARGUMENTS:
+    @cargo run --quiet ${CI:+--locked} --release --manifest-path "{{ justfile_directory() }}/Cargo.toml" --package vave-samples -- "$@"
+
 # Write a coverage report of the host tests to target/lcov.info, run by CI only
 [group('host')]
 coverage:
@@ -392,7 +398,7 @@ check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmw
     @scripts/self-test-device-checks
     @scripts/self-test-recovery-hashes
 
-# Estimate the cycles of the slowest block and of a busy one, with each of their parts, from the instructions that the emulator runs
+# Estimate the cycles of the slowest block and of a busy one, with each of their parts, and of a frame of both decoders for samples, from the instructions that the emulator runs
 [group('device')]
 device-cost: (device-build "vave-dsp-check")
     @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin
