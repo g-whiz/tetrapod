@@ -1,7 +1,10 @@
 use vave_mod::VOICES;
-use vave_seq::{Frame, NoteNumber};
+use vave_seq::{Frame, NOTE_STARTS, NoteNumber};
 
-use super::{Cycles, costs};
+use super::{
+    Cycles,
+    costs::{self, VoiceCost},
+};
 
 /// How long a voice may still sound.
 #[expect(
@@ -30,6 +33,9 @@ pub struct VoiceLoad {
 impl VoiceLoad {
     /// Describes a voice that plays the note `number`, which started `age` frames ago, and
     /// costs `cost` in each block.
+    ///
+    /// A count of the age stops at its largest value and does not start again at 0, because
+    /// the plan would otherwise take the oldest voice for the newest one.
     #[must_use]
     pub const fn new(age: u32, number: NoteNumber, cost: Cycles, state: VoiceState) -> Self {
         Self {
@@ -46,13 +52,13 @@ impl VoiceLoad {
 pub struct NewNote {
     pub(super) frame: Frame,
     pub(super) number: NoteNumber,
-    pub(super) cost: Cycles,
+    pub(super) cost: VoiceCost,
 }
 
 impl NewNote {
-    /// Describes a note that costs `cost` in this block, with all voices that it plays.
+    /// Describes a note. `cost` is that of all voices that it plays together.
     #[must_use]
-    pub const fn new(frame: Frame, number: NoteNumber, cost: Cycles) -> Self {
+    pub const fn new(frame: Frame, number: NoteNumber, cost: VoiceCost) -> Self {
         Self {
             frame,
             number,
@@ -69,13 +75,15 @@ impl NewNote {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sharing {
     /// A drum kit. A hit replaces the one with the same number, and one hit gives way if
-    /// too many sound. Each replaced hit ends in the ring-down.
+    /// too many sound. Each replaced hit ends in the ring-down, and so does one that another
+    /// hit chokes. The plan does not know which hits do that, so it counts the end of every
+    /// hit but the last one in a block with new hits.
     Hits,
     /// A synthesizer, of which at most so many voices sound. A new note takes over a voice
     /// that has to go, without a ring-down.
     Voices(u8),
-    /// A sampler, or a synthesizer in unison. A new note replaces all voices. What their
-    /// end costs is a part of the cost of the note.
+    /// A sampler, or a synthesizer in unison. A new note replaces all voices but the leaving
+    /// ones. What their end costs is a part of the cost of the note.
     Single,
 }
 
@@ -128,5 +136,10 @@ impl<'a> TrackLoad<'a> {
     #[must_use]
     pub const fn with_notes(self, notes: &'a [NewNote]) -> Self {
         Self { notes, ..self }
+    }
+
+    /// Returns the notes that the plan looks at.
+    pub(super) fn new_notes(&self) -> &'a [NewNote] {
+        self.notes.get(..NOTE_STARTS).unwrap_or(self.notes)
     }
 }

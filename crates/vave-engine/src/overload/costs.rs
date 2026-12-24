@@ -5,42 +5,7 @@
 //! thousands of cycles, except those of a ring-down. This table is the only place that
 //! holds them, and no other code relies on their values.
 
-/// A number of cycles of a core in one block.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Cycles(u32);
-
-impl Cycles {
-    /// No cycles.
-    pub const ZERO: Self = Self(0);
-
-    /// Creates a number of cycles.
-    #[must_use]
-    pub const fn new(cycles: u32) -> Self {
-        Self(cycles)
-    }
-
-    /// Returns the number.
-    #[must_use]
-    pub const fn number(self) -> u32 {
-        self.0
-    }
-
-    /// Adds two numbers. The sum stops at the largest number.
-    #[must_use]
-    pub const fn plus(self, other: Self) -> Self {
-        Self(self.0.saturating_add(other.0))
-    }
-
-    /// Subtracts a number. The difference stops at 0.
-    #[must_use]
-    pub const fn minus(self, other: Self) -> Self {
-        Self(self.0.saturating_sub(other.0))
-    }
-
-    const fn thousands(thousands: u32) -> Self {
-        Self(thousands * 1000)
-    }
-}
+use super::Cycles;
 
 /// What a voice costs, with its level and its pan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +15,25 @@ pub struct VoiceCost {
 }
 
 impl VoiceCost {
+    /// Creates the cost of a voice in the block in which its note starts, and in each later
+    /// one. A start that costs less than a later block counts as much as that one.
+    #[must_use]
+    pub const fn new(start: Cycles, running: Cycles) -> Self {
+        Self {
+            start: running.plus(start.minus(running)),
+            running,
+        }
+    }
+
+    /// Returns the cost of a note that plays this number of voices like this one.
+    #[must_use]
+    pub const fn times(self, voices: u8) -> Self {
+        Self {
+            start: self.start.times(voices),
+            running: self.running.times(voices),
+        }
+    }
+
     const fn thousands(start: u32, running: u32) -> Self {
         Self {
             start: Cycles::thousands(start),
@@ -62,6 +46,11 @@ impl VoiceCost {
     #[must_use]
     pub const fn start(self) -> Cycles {
         self.start
+    }
+
+    /// Returns what the start of the note adds to the running cost.
+    pub(super) const fn of_start(self) -> Cycles {
+        self.start.minus(self.running)
     }
 
     /// Returns the cost in each later block.
@@ -83,6 +72,9 @@ pub enum VoiceKind {
     Chop,
     /// A chop that replaces another one, whose tail its start includes.
     ReplacingChop,
+    /// A chop near its original speed that replaces another one, in whose patch only the level
+    /// and the pan move.
+    PlainChop,
     /// A drum hit with a recording and a tone.
     Recording,
     /// A drum hit with the model of a bass drum.
@@ -97,11 +89,12 @@ pub enum VoiceKind {
 
 impl VoiceKind {
     /// Every kind.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Synthesizer,
         Self::PlainSynthesizer,
         Self::Chop,
         Self::ReplacingChop,
+        Self::PlainChop,
         Self::Recording,
         Self::Kick,
         Self::Snare,
@@ -114,7 +107,7 @@ impl VoiceKind {
     /// | Kinds | Origin |
     /// | --- | --- |
     /// | Synthesizers | A quarter of the kernels `synthesizer` and `synthesizer-plain`, with a quarter of what 4 new notes add to the modulation |
-    /// | Chops | The kernel `sampler`, whose chops play at the largest speed and start inside a block of the format |
+    /// | Chops | The kernel `sampler`, whose chops play at the largest speed and start inside a block of the format, and the kernel `sampler-plain` |
     /// | Recording | The kernel `load-busy`, whose hits are made by hand |
     /// | Models | The kernels `hit-*` with settings that move, and 5 thousand cycles for level and pan |
     ///
@@ -127,6 +120,7 @@ impl VoiceKind {
             Self::PlainSynthesizer => VoiceCost::thousands(28, 23),
             Self::Chop => VoiceCost::thousands(48, 36),
             Self::ReplacingChop => VoiceCost::thousands(62, 36),
+            Self::PlainChop => VoiceCost::thousands(56, 28),
             Self::Recording => VoiceCost::thousands(29, 29),
             Self::Kick => VoiceCost::thousands(26, 26),
             Self::Snare => VoiceCost::thousands(39, 39),
@@ -164,6 +158,24 @@ pub const PLAIN_SYNTHESIZER_MODULATION: Cycles = Cycles::thousands(21);
 /// `sampler`. The first block of a new patch takes about 19 thousand cycles more.
 pub const SAMPLER_MODULATION: Cycles = Cycles::thousands(31);
 
+/// The same with the patch of the kernel `sampler-plain`.
+pub const PLAIN_SAMPLER_MODULATION: Cycles = Cycles::thousands(21);
+
 /// The modulation of a drum track with the start of 4 hits, from the kernel
 /// `load-track-drums`.
 pub const KIT_MODULATION: Cycles = Cycles::thousands(56);
+
+/// The quick sum with which each plan begins, with the step of the pressure, from the kernel
+/// `voice-plan-quiet`. The reserve of the budget has to hold it.
+pub const QUICK_SUM: Cycles = Cycles::thousands(2);
+
+/// A plan that leaves something out, for a core without new notes, from the kernel
+/// `voice-plan`.
+pub const DECISION: Cycles = Cycles::thousands(7);
+
+/// What each new note on the core adds to such a plan.
+pub const DECISION_NOTE: Cycles = Cycles::new(500);
+
+/// What a plan needs to add up a track exactly, beside [`DECISION_NOTE`] for each of its new
+/// notes. It does so only if the quick sum exceeds the budget and is too high.
+pub const EXACT_SUM: Cycles = Cycles::new(2200);

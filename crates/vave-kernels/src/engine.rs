@@ -40,9 +40,14 @@ pub(crate) const KERNELS: &[Kernel] = &[
         (80, 0xbea0_e0c8_2ffd_c6d2),
     ),
     Kernel::from_state("sampler", sampler::run, (80, 0x41ee_2afe_7949_0813)),
+    Kernel::from_state(
+        "sampler-plain",
+        sampler::run_plain,
+        (80, 0x6812_d742_7e21_c93e),
+    ),
     Kernel::from_state("inserts", inserts::run, (160, 0xbf58_dbe8_a779_c323)),
     Kernel::from_state("waveform", waveform::run, (33, 0x512c_b617_817f_5d56)),
-    Kernel::from_state("voice-plan", plan::run, (48, 0xe578_aef1_6961_0f48)),
+    Kernel::from_state("voice-plan", plan::run, (48, 0xc803_32e8_6609_0b81)),
     Kernel::from_state(
         "voice-plan-quiet",
         plan::run_quiet,
