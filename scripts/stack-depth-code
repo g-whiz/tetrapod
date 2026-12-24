@@ -1,0 +1,383 @@
+#!/usr/bin/env -S python3 -I
+import bisect
+import collections
+import re
+import struct
+import subprocess
+import sys
+
+USAGE = """usage: stack-depth-code LLVM_BIN FILE.elf
+
+Follows every path through a firmware image and adds up the frames of the functions
+that can be active at the same time. Prints the largest sum for the main stack and
+for the stack of the interrupts, or the first broken rule, and then exits 1.
+check-stack-depth describes the rules."""
+
+# The part of each stack that must stay unused.
+RESERVE = 1024
+CORE = ".recovery_core"
+# The places of the functions in the table at the start of the recovery core.
+CORE_FUNCTIONS = {12: "start", 16: "progress", 20: "receive", 24: "tick", 28: "answer", 32: "answer_sent"}
+# Every call through the address in a register, by the function that holds it. All of
+# them lead into the recovery core, through its table. A new one needs a look at where
+# its address comes from before it comes into this list.
+CORE_CALLS = {
+    "vave_firmware::run": ["start"],
+    "vave_firmware::play": ["progress", "progress"],
+    "vave_firmware::service::handle": ["answer", "answer_sent", "progress", "receive", "tick"],
+}
+# The entry for exceptions. It never returns, so its instructions do not show that an
+# interrupt leads to it. The stack pointer may be the fault that it handles.
+EXCEPTION_ENTRY = "vave_exception_entry"
+# How many instructions before a call or a jump may load its address.
+LOAD_DISTANCE = 8
+
+LINE = re.compile(r"^\s*([0-9a-f]+):\s+(.*?)\s*$")
+# The name of the target of a jump, and not a comparison.
+LABEL = re.compile(r"\s*<[^<>=\s]+>\s*$")
+JUMP = re.compile(r"(if\w* \(.*\) )?(goto|call) (-?\d+|r\d+)")
+BLOCK = re.compile(r"if\w* \(.*\) \{")
+REPEAT = re.compile(r"rep (\d+) \S+ \{")
+PUSH = re.compile(r"\[--sp\] = \{?([^{}]+?)\}?")
+POP = re.compile(r"\{?([^{}]+?)\}? = \[sp\+\+\]")
+MOVE = re.compile(r"sp \+= (-?\d+)")
+SET = re.compile(r"sp = (\d+)")
+TABLE = re.compile(r"tb([bh]) \[r\d+\]")
+# Anything else that changes the stack pointer, or that leaves for a place that the text
+# does not name.
+UNKNOWN = re.compile(r"\bsp\s*[^\s\w=<>!)\]]{0,2}=(?!=)|\bsp\+\+|--sp|\bpc\b|\b(?:callns|swi|trap|goto|call)\b|<unknown>")
+
+
+class Rejection(Exception):
+    pass
+
+
+Depth = collections.namedtuple("Depth", "bytes path returns interrupt")
+
+
+def tool(directory, name, *arguments):
+    command = [f"{directory}/{name}", *arguments]
+    return subprocess.run(command, check=True, capture_output=True, text=True).stdout
+
+
+def registers(text):
+    """Returns the names in the list of registers of a push or a pop."""
+    names = []
+    for part in text.split(","):
+        match = re.fullmatch(r"r(\d+)-r(\d+)", part.strip())
+        if match:
+            names += [f"r{number}" for number in range(int(match[2]), int(match[1]) + 1)]
+        else:
+            names.append(part.strip())
+    return names
+
+
+class Image:
+    def __init__(self, directory, elf):
+        self.directory, self.elf = directory, elf
+        with open(elf, "rb") as file:
+            self.file = file.read()
+        self.sections = {}
+        for line in tool(directory, "llvm-readelf", "-S", "-W", elf).splitlines():
+            match = re.match(
+                r"\s*\[\s*\d+\]\s+(\.\S+)\s+PROGBITS\s+([0-9a-f]+)\s+([0-9a-f]+)\s+([0-9a-f]+)", line
+            )
+            if match and int(match[2], 16):
+                self.sections[match[1]] = tuple(int(field, 16) for field in match.groups()[1:])
+        self.names, self.symbols = {}, {}
+        for line in tool(directory, "llvm-readelf", "-s", "-W", "--demangle", elf).splitlines():
+            fields = line.split(maxsplit=7)
+            if len(fields) != 8 or fields[7].startswith("."):
+                continue
+            address = int(fields[1], 16) if fields[0] != "Num:" else 0
+            self.symbols[fields[7]] = address
+            in_code = fields[6] != "ABS" and self.section(address) not in (None, CORE)
+            if fields[3] == "FUNC" or fields[3] == "NOTYPE" and in_code:
+                self.names.setdefault(address, fields[7])
+        self.starts = sorted(self.names)
+        self.core = {}
+        if CORE in self.sections:
+            start = self.sections[CORE][0]
+            self.core = {name: self.word(start + place) for place, name in CORE_FUNCTIONS.items()}
+        self.decoded, self.before = {}, {}
+
+    def section(self, address):
+        for name, (start, _, size) in self.sections.items():
+            if start <= address < start + size:
+                return name
+        return None
+
+    def bytes(self, address, size):
+        section = self.section(address)
+        if section is None or self.section(address + size - 1) != section:
+            raise Rejection(f"it holds nothing at {address:#x}")
+        start, offset, _ = self.sections[section]
+        return self.file[offset + address - start : offset + address - start + size]
+
+    def word(self, address):
+        return struct.unpack("<I", self.bytes(address, 4))[0]
+
+    def function(self, address):
+        """Returns the name, the first address, and the end of the function at an
+        address."""
+        section = self.section(address)
+        if section is None:
+            raise Rejection(f"it runs code at {address:#x}, outside its sections")
+        start, _, size = self.sections[section]
+        if section == CORE:
+            return "the recovery core", min(self.core.values()), start + size
+        place = bisect.bisect_right(self.starts, address)
+        if not place or self.starts[place - 1] < start:
+            raise Rejection(f"no function holds {address:#x}")
+        after = self.starts[place] if place < len(self.starts) else start + size
+        first = self.starts[place - 1]
+        return self.names[first], first, min(after, start + size)
+
+    def decode(self, address):
+        """Returns the text of the instruction and the address after it."""
+        if address not in self.decoded:
+            section, (_, _, end) = self.section(address), self.function(address)
+            text = tool(
+                self.directory, "llvm-objdump", "--disassemble-all", "--no-show-raw-insn",
+                f"--section={section}", f"--start-address={address}", f"--stop-address={end}", self.elf,
+            )
+            found = [match.groups() for match in map(LINE.match, text.splitlines()) if match]
+            places = [int(place, 16) for place, _ in found] + [end]
+            for (_, instruction), place, after in zip(found, places, places[1:]):
+                code = LABEL.sub("", instruction.removesuffix("#").rstrip())
+                self.decoded.setdefault(place, (code, after))
+                self.before.setdefault(after, place)
+            if address not in self.decoded:
+                raise Rejection(f"it has no instruction at {address:#x}")
+        return self.decoded[address]
+
+    def loaded(self, address, pattern):
+        """Returns the fields of the last instruction before an address that matches."""
+        for _ in range(LOAD_DISTANCE):
+            address = self.before.get(address)
+            if address is None:
+                break
+            match = re.fullmatch(pattern, self.decode(address)[0])
+            if match:
+                return address, match.groups()
+        return None, None
+
+    def offsets(self, start, kind, reached):
+        """Returns the targets of a table of distances. It ends before the first of
+        them, before code that another path reaches, and before an entry that leads out
+        of the function. An entry too many can only reject a good image."""
+        _, first, end = self.function(start)
+        size, place, targets = (1 if kind == "b" else 2), start, []
+        while place + size <= min([end, *targets]) and place not in reached:
+            entry = int.from_bytes(self.bytes(place, size), "little")
+            target = start + 2 * entry
+            # A table of bytes may end with a zero that fills up the halfword.
+            if entry:
+                if not first <= target < end:
+                    break
+                targets.append(target)
+            place += size
+        if not targets:
+            raise Rejection(f"the table of jumps at {start:#x} is empty")
+        return targets
+
+    def addresses(self, address, register):
+        """Returns the targets of a jump to an address from a table in memory. The table
+        has no length, so it ends at the first word that leads out of the function. A
+        word too many can only reject a good image."""
+        place, table = self.loaded(address, rf"{register} = \[(r\d+)\+r\d+<<2\]")
+        _, start = self.loaded(place, rf"{table[0]} = (\d+)") if table else (None, None)
+        if not start:
+            return []
+        _, first, end = self.function(address)
+        place, targets = int(start[0]), []
+        while self.section(place) and first <= self.word(place) < end:
+            targets.append(self.word(place))
+            place += 4
+        return targets
+
+
+class Walk:
+    def __init__(self, image):
+        self.image = image
+        self.known = {}
+        self.active = []
+        self.core_calls = {}
+
+    def core_call(self, address, register):
+        """Returns the function of the recovery core that a listed call leads to."""
+        name = self.image.function(address)[0]
+        _, load = self.image.loaded(address, rf"{register} = \[r\d+\+(\d+)\]")
+        callee = CORE_FUNCTIONS.get(int(load[0])) if load else None
+        if callee not in CORE_CALLS.get(name, []) or callee not in self.image.core:
+            raise Rejection(f"{name} calls an address in a register at {address:#x}, and the list has no such call")
+        self.core_calls[address] = (name, callee)
+        return self.image.core[callee]
+
+    def check_list(self):
+        found = collections.Counter(self.core_calls.values())
+        listed = collections.Counter((name, callee) for name, callees in CORE_CALLS.items() for callee in callees)
+        for name, callee in sorted(found.keys() | listed.keys()):
+            count, expected = found[name, callee], listed[name, callee]
+            if count != expected:
+                raise Rejection(f"{name} calls {callee} of the recovery core {count} times, and the list says {expected}")
+
+    def from_start(self, start):
+        """Returns the largest depth below the start of a function."""
+        if start in self.known:
+            return self.known[start]
+        name = self.image.function(start)[0]
+        if start in self.active:
+            raise Rejection(f"{name} at {start:#x} can call itself")
+        self.active.append(start)
+        depth = self.follow(start, name)
+        self.active.pop()
+        self.known[start] = depth
+        return depth
+
+    def follow(self, start, name):
+        image = self.image
+        depths, ends = {}, {}
+        largest, below = 0, []
+        returns = interrupt = False
+        paths, tables = [(start, 0)], []
+        while paths or tables:
+            if not paths:
+                place, kind, depth = tables.pop(0)
+                paths.extend((target, depth) for target in image.offsets(place, kind, depths))
+            address, depth = paths.pop()
+            if address in depths:
+                if depths[address] != depth:
+                    raise Rejection(f"{name} reaches {address:#x} with two depths of the stack")
+                continue
+            depths[address] = depth
+            code, after = image.decode(address)
+            onward = ends.get(address, after)
+            jump, push, pop = JUMP.fullmatch(code), PUSH.fullmatch(code), POP.fullmatch(code)
+            move, reset, table = MOVE.fullmatch(code), SET.fullmatch(code), TABLE.fullmatch(code)
+            repeat = REPEAT.fullmatch(code)
+            left = code in ("rts", "rti") or bool(pop) and "pc" in registers(pop[1])
+            if push:
+                depth += 4 * len(registers(push[1]))
+            elif pop:
+                depth -= 4 * len(registers(pop[1]))
+            elif move:
+                depth -= int(move[1])
+            elif reset:
+                if int(reset[1]) != image.symbols.get("__stack_top") or depth:
+                    raise Rejection(f"{name} moves the stack at {address:#x}")
+            elif jump:
+                condition, kind, target = jump.groups()
+                if target.startswith("r"):
+                    targets = [self.core_call(address, target)] if kind == "call" else image.addresses(address, target)
+                    if not targets:
+                        raise Rejection(f"{name} jumps to an address in a register at {address:#x}")
+                else:
+                    targets = [after + int(target)]
+                if kind == "goto":
+                    paths.extend((target, depth) for target in targets)
+                    left = not condition
+                else:
+                    callee = self.from_start(targets[0])
+                    if depth + callee.bytes > largest:
+                        largest, below = depth + callee.bytes, [(name, depth), *callee.path]
+                    left = not callee.returns and not condition
+                if left:
+                    continue
+            elif table:
+                tables.append((after, table[1], depth))
+                continue
+            elif BLOCK.fullmatch(code):
+                self.block(address, after, depth, onward, paths, ends)
+                continue
+            elif repeat:
+                place = after
+                while place < after + int(repeat[1]):
+                    text, place = image.decode(place)
+                    if any(form.fullmatch(text) for form in (PUSH, POP, MOVE, SET)):
+                        raise Rejection(f"{name} moves the stack in the loop at {address:#x}")
+            elif not left and UNKNOWN.search(code):
+                raise Rejection(f"{name} holds the instruction {code!r} at {address:#x}")
+            if depth > largest:
+                largest, below = depth, [(name, depth)]
+            if depth < 0 or left and depth:
+                raise Rejection(f"{name} leaves with the wrong stack at {address:#x}")
+            if left:
+                returns = True
+                interrupt |= code == "rti"
+            else:
+                paths.append((onward, depth))
+        return Depth(largest, below or [(name, 0)], returns, interrupt)
+
+    def block(self, address, after, depth, onward, paths, ends):
+        """Adds both parts of a condition that covers the next instructions. Its last
+        four bits hold their numbers."""
+        word = self.image.word(address)
+        parts, place = [], after
+        for count in ((word >> 30) + 1, word >> 28 & 3):
+            parts.append(place)
+            for _ in range(count):
+                last = place
+                code, place = self.image.decode(place)
+                if BLOCK.fullmatch(code) or REPEAT.fullmatch(code):
+                    raise Rejection(f"one condition covers another at {address:#x}")
+            if len(parts) == 1:
+                last_of_first = last
+        end = place if onward == after else onward
+        ends[last_of_first] = end
+        if place != parts[1]:
+            ends[last] = end
+        paths.extend((start, depth) for start in (parts[0], parts[1] if place != parts[1] else end))
+
+
+def check(directory, elf):
+    image = Image(directory, elf)
+    walk = Walk(image)
+    depths = {start: walk.from_start(start) for start in image.starts}
+    walk.check_list()
+    symbols = image.symbols
+    main = walk.from_start(symbols["__fm1_image_entry"])
+    if EXCEPTION_ENTRY not in symbols:
+        raise Rejection(f"it does not hold {EXCEPTION_ENTRY}")
+    exception = walk.from_start(symbols[EXCEPTION_ENTRY])
+    if exception.bytes:
+        raise Rejection(f"{EXCEPTION_ENTRY} uses {exception.bytes} bytes of a stack, and it must use none")
+    # Interrupts of different priorities can nest, and each one only once.
+    interrupts = [depth for depth in depths.values() if depth.interrupt]
+    if not interrupts:
+        raise Rejection("it holds no function that returns from an interrupt")
+    stacks = [
+        ("main stack", symbols["__stack_top"] - symbols["__sstack_top"], [main]),
+        ("stack of the interrupts", symbols["__sstack_top"] - symbols["__interrupt_stack_end"], interrupts),
+    ]
+    lines = []
+    for name, size, parts in stacks:
+        used = sum(depth.bytes for depth in parts)
+        path = "\n".join(
+            "  " + " > ".join(f"{function} {bytes}" for function, bytes in depth.path) for depth in parts
+        )
+        if used > size - RESERVE:
+            raise Rejection(
+                f"it can use {used} of the {size} bytes of the {name}, and {RESERVE} must stay unused:\n{path}"
+            )
+        lines.append(f"at most {used} of the {size} bytes of the {name}")
+    return ", ".join(lines)
+
+
+def main(arguments):
+    if arguments in (["-h"], ["--help"]):
+        print(USAGE)
+        return 0
+    if len(arguments) != 2:
+        print(USAGE, file=sys.stderr)
+        return 2
+    try:
+        print(check(*arguments))
+    except Rejection as rejection:
+        print(rejection)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

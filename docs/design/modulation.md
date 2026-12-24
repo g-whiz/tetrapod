@@ -179,7 +179,7 @@ The sizes in this table are those that the pinned compiler gives for the device:
 
 The ramps belong to `vave-engine` and are not part of `TrackModulation`, but they use the same 32 KiB. The table leaves out the ramps for the parameters of the inserts and the channel, because their number is known only with those effects.
 
-The `Patch` of CPU0 takes 944 more bytes per track, in the memory of the open project. A `TrackModulation` belongs in a static. A function that creates one at run time also puts temporary copies of its parts on the stack, and these do not fit in a stack of 8 KiB, the size that `fm1` sets.
+The `Patch` of CPU0 takes 944 more bytes per track, in the memory of the open project. A `TrackModulation` belongs in a static. A function that creates one at run time also puts temporary copies of its parts on the stack, and a single copy already exceeds the largest frame that Section 11.1 of `docs/design/engine.md` allows.
 
 The figures below are counted instructions and not measured cycles. They come from the image `vave-dsp-check` with the firmware profile (`opt-level = "s"`), which `just device-cost` runs in the emulator of `docs/design/device-toolchain.md` one instruction at a time.
 
