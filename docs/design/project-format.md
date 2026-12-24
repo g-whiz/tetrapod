@@ -67,7 +67,7 @@ This document does not choose instruments, effects, or parameters. It needs the 
 1. One `ModuleDescriptor` for each instrument, insert, set of note effects, and channel, and for each module in a shared place. `vave-seq` already has `MELODIC_EFFECTS`.
 2. A kind number that is never used again in the same place, and a parameter number from 0 to 254 that is never used again in the same kind (Section 3 of `docs/design/modulation.md`). Numbers start at 0 and leave gaps only for planned parameters, because each unused number below the highest one costs 2 bytes.
 3. The meaning of each of the 8 shared places. Section 8.2 of `docs/design/engine.md` defines it, and in the first version only place 0 is in use.
-4. For each instrument, the number of tracks that may use it: 1 for the sampler (OD-49), 2 for the drum kit (OD-52), and 4 for the others. The firmware builds the catalogue with the constants `SAMPLER_TRACKS` and `DRUM_TRACKS` of `vave-engine`, and this crate checks them in each load and save.
+4. For each instrument, the number of tracks that may use it: 1 for the sampler (OD-49), 2 for the drum kit (OD-52), and 4 for the others. The catalogue (Section 3.4) uses the constants `SAMPLER_TRACKS` and `DRUM_TRACKS` of `vave-engine`, and this crate checks them in each load and save.
 5. For each parameter that is added later, a default that leaves the sound of older projects as it was.
 6. A way to give CPU1 a whole `Patch` while the audio is silent, because a load replaces the `Patch` of every track.
 7. A defined behaviour for an empty place, and for a note that names no hit or chop.
@@ -95,6 +95,36 @@ A project whose recording is missing still loads (proposal). This crate does not
 
 Tracks, clips, and scenes have no names (OD-61). The screen shows the instrument of a track and the number of a clip or a scene.
 
+### 3.4. The Catalogue
+
+The public static `CATALOGUE` of `vave-project` lists the real modules (proposal). The firmware, the emulator check, and a web page of this project use it, so each of them reads and refuses the same projects. The crate already depends on `vave-engine` and `vave-seq`, which hold the tables, and needs no new dependency for it.
+
+Two alternatives were rejected. A list in `vave-firmware` cannot be used on a computer, so every other program would need a copy, and the copies could differ. A list in `vave-engine` would need the types of `vave-project`, which depends on that crate.
+
+| Place | Modules now | Joins later |
+| --- | --- | --- |
+| Instrument | Sampler (kind 1, 1 track, with chops), synthesizer (kind 3, 4 tracks) | Drum kit (kind 2, 2 tracks), when `vave-engine` plays it |
+| Insert | Filter (kind 1), distortion (kind 2) | The other inserts |
+| Note effects | `MELODIC_EFFECTS` (kind 0) | The rhythm effects |
+| Channel | `CHANNEL` (kind 0) | |
+| Shared place 0 | `MIXER` (kind 0) | |
+| Shared places 1 to 7 | None | The master chain |
+
+`Catalogue::lists` returns the lists, so that a screen can offer the modules.
+
+These rules keep the identifiers that projects store stable. They bind from the build that fixes version 1 (Section 8):
+
+1. A module keeps its place and its kind, and the kind of a removed module is never used again.
+2. A parameter keeps its number, its curve with the range, and its scope. A changed one gets a new number, and the old number stays reserved.
+3. A list keeps its entries in their order. New ones join at the end.
+4. A parameter that takes a lane or a connection goes on to do so. A load would otherwise refuse the projects that have one.
+5. An instrument keeps its chops, and at least as many tracks.
+6. A parameter that joins later has a default that leaves the sound of older projects as it was, and that default never changes. The defaults of the first parameters of a module may change, because a save stores every value.
+
+The file `tests/project/files/v1/identifiers.txt` records rules 1 to 5 as facts, one in each line, with the names of the parameters and entries. A test fails if a recorded line is no longer true. A second test fails if a new fact is missing in the file, so an addition only adds lines. The modulators of `vave-mod` are in the file too, because a project stores their numbers in the same way. A new name for the same parameter also changes a line, and the reviewer decides that it is only a name. The tests do not check rule 6, because the first version has no parameter that joined later.
+
+A new format version gets a file of its own. Until version 1 is fixed, a change may replace the file.
+
 ## 4. Sizes
 
 The largest body follows from the counts in `vave-seq` and `vave-mod`, with 4 slots per track (OD-55), and from the records of Section 5.4. It assumes that every slot holds the step modulator, and that every module stores as many values as its place allows parameters. The second assumption holds while each parameter number is below that count, as in all tables of `docs/design/engine.md`. `Catalogue::new` calculates the size from the actual numbers.
@@ -117,7 +147,7 @@ The largest body follows from the counts in `vave-seq` and `vave-mod`, with 4 sl
 | Body | | 14,256 | 3,403 |
 | Flash place, with 512 bytes for the pages of the header and the confirmation | | 14,768 | 3,915 |
 
-`Catalogue::new` calculates the largest body for the real modules. The slots above count the 8 parameters that a slot may have. The step modulator has the largest record of all kinds and only 5 parameters, so with otherwise full places the calculation gives 14,160 bytes. Only one track can have a sampler (OD-49), so the chops count once. With chops on all 4 tracks, the body would take 14,652 bytes and still fit.
+`Catalogue::new` calculates the largest body for the modules of a catalogue. That of `CATALOGUE` is 12,655 bytes, without the drum kit. The slots above count the 8 parameters that a slot may have. The step modulator has the largest record of all kinds and only 5 parameters, so with otherwise full places the calculation gives 14,160 bytes. Only one track can have a sampler (OD-49), so the chops count once. With chops on all 4 tracks, the body would take 14,652 bytes and still fit.
 
 The typical project is an assumption, because no project exists yet. Its modules are those of `docs/design/engine.md`:
 
@@ -657,8 +687,7 @@ A project that uses none of the additions still opens in the older firmware.
 - The crate reads every version from 1 up to its own and writes only its own. A reader of a changed section gets the version and fills the present types directly. A chain of conversions from version to version would need a buffer for a whole project.
 - A load never writes. An old project is written in the new version at the next save, and the copy in the old version stays until a save needs its place.
 - A project that an older firmware refuses for one of these reasons stays current in its place and takes part in the numbering, so going back to the newer firmware loses nothing.
-- A changed range or curve takes a new parameter number (Section 3 of `docs/design/modulation.md`). The first such change adds a table to the catalogue: kind, old number, new number, and a function that converts the value. The table also applies to the lanes and connections that name the old number. It is not built before it is needed.
-- Entries of a list are only added at the end, and none is removed or moved.
+- A changed range or curve takes a new parameter number (Section 3.4). The first such change adds a table to the catalogue: kind, old number, new number, and a function that converts the value. The table also applies to the lanes and connections that name the old number. It is not built before it is needed.
 
 Version 1 is fixed with the first build that the owner uses to save projects (proposal). Before that, a change replaces version 1 and its example files, and stored test projects are lost.
 
@@ -690,11 +719,13 @@ impl ProjectName {
 }
 impl Catalogue {
     pub const fn new(modules: ModuleLists) -> Result<Self, CatalogueError>;
+    pub const fn lists(&self) -> &ModuleLists;
 }
 impl Instrument {
     pub const fn new(module: &'static ModuleDescriptor, tracks: usize) -> Self;
     pub const fn with_chops(self) -> Self;
 }
+pub static CATALOGUE: Catalogue;
 impl<'a> StoredCopy<'a> {
     pub fn read(place: &'a [u8; PLACE_BYTES]) -> Option<Self>;
     pub fn check(&self, catalogue: &Catalogue, scratch: &mut Patch) -> Result<(), LoadError>;
@@ -740,7 +771,7 @@ impl DamagedCopy {
 - `into_flash` gives up what the store has remembered since the start. Only a new `scan` can use the flash again.
 - After a `Save` or a `Delete` has ended, `step` returns the same result again and writes nothing.
 
-The crate depends on `vave-seq`, on `vave-mod`, and for the types `Chop` and `Chops` on `vave-engine`. The rejected alternative was a chop type of its own, whose limits could differ from those of the sampler. The tables of the modules still come from the firmware in the catalogue. A `Project` belongs in a static, since a function that creates one at run time puts copies on the stack.
+The crate depends on `vave-seq`, on `vave-mod`, and on `vave-engine` for the tables of the catalogue and the types `Chop` and `Chops`. The rejected alternative to the last two was a chop type of its own, whose limits could differ from those of the sampler. Every function takes the catalogue as an argument, so the tests can use small and full modules. A `Project` belongs in a static, since a function that creates one at run time puts copies on the stack.
 
 Saving and loading run on the main stack, which Section 7.1 of `docs/design/architecture.md` sizes and Section 11.1 of `docs/design/engine.md` divides. The crate uses these buffers on it:
 
@@ -755,7 +786,7 @@ The check before a save runs the encoder inside the decoder, so both of their bu
 | Module | Content |
 | --- | --- |
 | `counts`, `number` | The sizes of Section 4, `ProjectSlot`, `FlashPlace`, and the other indices |
-| `project`, `catalogue` | `Project`, `ProjectName`, `Settings`, `SharedModule`, and the module lists |
+| `project`, `catalogue`, `modules` | `Project`, `ProjectName`, `Settings`, `SharedModule`, the module lists, and `CATALOGUE` |
 | `code`, `value` | The codes of Section 5.5 and the parameter values of Section 5.6, each in both directions |
 | `crc`, `header` | The CRC-32 and the header |
 | `write`, `read` | The encoder, which can write any part of the body, and the two passes of the decoder |
@@ -770,10 +801,12 @@ The check before a save runs the encoder inside the decoder, so both of their bu
 
 ## 10. Host Tests
 
-The tests use a catalogue of their own with small and full modules, and a simulated flash. Random tests use fixed seeds and the kind of generator that the tests of `vave-seq` have, without a new dependency. `just test-host` runs a short form, and `just test-host-long` the full number of cases.
+Most tests use a catalogue of their own with small and full modules, and a simulated flash. Random tests use fixed seeds and the kind of generator that the tests of `vave-seq` have, without a new dependency. `just test-host` runs a short form, and `just test-host-long` the full number of cases.
 
 - Round trip: 10,000 random valid projects give an equal project after save and load, apart from the order of notes and the exact value of choices. Saving the loaded project gives the same bytes. The empty and the largest project are named cases, and the largest has the body size that `Catalogue::new` calculates.
 - Example files: `tests/project/files/` holds images of a flash place for each version: an empty project, a typical one, one with the codes of the lists, places, notes, and lanes, and the largest one. A test builds the same project in code and compares. A file of a fixed version is never written again. The current version also has to encode to the same bytes. The files come from the tests and not from a unit.
+- Identifiers: the two tests of Section 3.4 compare `CATALOGUE` with the recorded file. Further tests change each kind of identifier in a small module and show that a recorded line breaks, and that an addition breaks none.
+- Playback: a project with the modules of `CATALOGUE` plays from its first scene, once as it is and once after a save and a load. Every sample after the inserts and every value of the tracks and the mixer has the same bits. The cases are each parameter of the sampler track and of a synthesizer track at each of its ends, all parameters at one end, and random values. The project has all inserts, modulators, connections, lanes, chops, and chords whose notes were not added in the order of a save.
 - Codes: each code of Section 5.5 and each byte of a note is compared with a literal number, because the writer and the reader share their tables, and a round trip does not notice two codes that change places. The names in the lists of `MELODIC_EFFECTS` and of the modulators are pinned in their order as well.
 - Damaged input: for each example file, every possible truncation, every changed bit, and 100,000 random changes of several bytes, each once with the old CRC and once with a corrected one. No case panics. Each load goes over an open project. It gives an error and leaves that project unchanged, or it gives a valid project that equals the one of a load into an empty project and survives another round trip.
 - Structure: random sequences of sections and records with correct lengths and random content reach each fault of Section 6 at least once. Each fault also has a named case.
