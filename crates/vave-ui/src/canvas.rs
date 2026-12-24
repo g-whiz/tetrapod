@@ -1,5 +1,8 @@
 //! The few functions that every shape on the display goes through.
 
+use core::ops::Range;
+
+use crate::keys::{self, Keys, Shape, TILE_WIDTH, TILES};
 pub use crate::shapes::{LARGE, SMALL};
 
 /// The width of the display in pixels.
@@ -54,6 +57,11 @@ impl Colour {
             (channel as u16 * steps + 127) / 255
         }
         nearest(self.red, 31) << 11 | nearest(self.green, 63) << 5 | nearest(self.blue, 31)
+    }
+
+    /// Returns the three channels as one number of 24 bits.
+    pub(crate) const fn bits(self) -> u32 {
+        (self.red as u32) << 16 | (self.green as u32) << 8 | self.blue as u32
     }
 
     const fn from_pixel(pixel: u16) -> Self {
@@ -206,12 +214,26 @@ impl Font {
     }
 }
 
+/// What a [`Canvas`] does with a shape.
+#[derive(Debug)]
+enum Target<'target> {
+    /// Draws it.
+    Pixels(&'target mut Pixels),
+    /// Only adds it to the keys of the tiles that it touches.
+    Keys(&'target mut Keys),
+}
+
 /// Eight rows of the display. Each function draws the part of its shape that lies in
 /// them.
+///
+/// Whoever draws calls the same functions in the same order for the same content, because
+/// a [`Picture`](crate::Picture) first lets them find the parts that changed.
 #[derive(Debug)]
 pub struct Canvas<'pixels> {
-    pixels: &'pixels mut Pixels,
+    target: Target<'pixels>,
     top: i16,
+    /// The first column that is drawn, and the one after the last.
+    columns: (i16, i16),
 }
 
 impl<'pixels> Canvas<'pixels> {
@@ -221,7 +243,26 @@ impl<'pixels> Canvas<'pixels> {
     /// Creates a canvas whose first row is the row `top` of the display.
     #[must_use]
     pub const fn new(pixels: &'pixels mut Pixels, top: i16) -> Self {
-        Self { pixels, top }
+        Self::part(pixels, top, (0, 240))
+    }
+
+    /// Creates a canvas that changes only the columns from the first one up to the
+    /// second.
+    pub(crate) const fn part(pixels: &'pixels mut Pixels, top: i16, columns: (i16, i16)) -> Self {
+        Self {
+            target: Target::Pixels(pixels),
+            top,
+            columns,
+        }
+    }
+
+    /// Creates a canvas that draws nothing and adds each shape to the keys of its tiles.
+    pub(crate) const fn keys(keys: &'pixels mut Keys, top: i16) -> Self {
+        Self {
+            target: Target::Keys(keys),
+            top,
+            columns: (0, 240),
+        }
     }
 
     /// Returns whether any of `height` rows from `y` on lies on the canvas.
@@ -232,27 +273,42 @@ impl<'pixels> Canvas<'pixels> {
 
     /// Fills the whole canvas.
     pub fn clear(&mut self, colour: Colour) {
-        *self.pixels = [[colour.to_pixel(); WIDTH]; ROWS];
+        let area = Area::new(0, self.top, 240, Self::HEIGHT);
+        match &mut self.target {
+            Target::Pixels(_) => self.fill(area, colour),
+            Target::Keys(keys) => {
+                keys::add_area(keys, self.top, (Shape::Clear, colour), area, (1, 0));
+            }
+        }
     }
 
     /// Fills a rectangle with sharp corners.
     pub fn fill(&mut self, area: Area, colour: Colour) {
-        let column = |x: i16| usize::try_from(x).unwrap_or(0).min(WIDTH);
-        let columns = column(area.x)..column(area.x + area.width);
-        let pixel = colour.to_pixel();
-        let first = area.y - self.top;
-        for (number, row) in (0..).zip(&mut *self.pixels) {
-            if (first..first + area.height).contains(&number)
-                && let Some(row) = row.get_mut(columns.clone())
-            {
-                row.fill(pixel);
+        let rows = self.rows_of(area);
+        let columns = self.columns_of(area.x..area.x + area.width);
+        let pixels = match &mut self.target {
+            Target::Pixels(pixels) => pixels,
+            Target::Keys(keys) => {
+                keys::add_area(keys, self.top, (Shape::Rounded, colour), area, (1, 0));
+                return;
             }
+        };
+        let place = |coordinate: i16| usize::try_from(coordinate).unwrap_or(0);
+        let rows = place(rows.start - self.top)..place(rows.end - self.top);
+        let columns = place(columns.start)..place(columns.end);
+        let pixel = colour.to_pixel();
+        for row in pixels.get_mut(rows).unwrap_or_default() {
+            row.get_mut(columns.clone()).unwrap_or_default().fill(pixel);
         }
     }
 
     /// Fills a rectangle whose corners have this radius.
     pub fn rounded(&mut self, area: Area, radius: i16, colour: Colour) {
         let radius = radius.min(area.width / 2).min(area.height / 2);
+        if let Target::Keys(keys) = &mut self.target {
+            keys::add_area(keys, self.top, (Shape::Rounded, colour), area, (1, radius));
+            return;
+        }
         for y in self.rows_of(area) {
             let from_edge = (y - area.y).min(area.y + area.height - 1 - y);
             let corner = if from_edge < radius { radius } else { 0 };
@@ -261,7 +317,9 @@ impl<'pixels> Canvas<'pixels> {
                 colour,
             );
             let right = area.x + area.width;
-            for x in (area.x..area.x + corner).chain(right - corner..right) {
+            let corners = [area.x..area.x + corner, right - corner..right];
+            let corners = corners.map(|corner| self.columns_of(corner));
+            for x in corners.into_iter().flatten() {
                 self.blend(x, y, colour, area.coverage(radius, x, y));
             }
         }
@@ -269,6 +327,11 @@ impl<'pixels> Canvas<'pixels> {
 
     /// Draws a border inside an area whose corners have this radius.
     pub fn frame(&mut self, area: Area, radius: i16, border: i16, colour: Colour) {
+        if let Target::Keys(keys) = &mut self.target {
+            let reach = radius.max(border);
+            keys::add_area(keys, self.top, (Shape::Frame, colour), area, (1, reach));
+            return;
+        }
         self.border(area, radius, border, colour, |_, _| true);
     }
 
@@ -287,7 +350,7 @@ impl<'pixels> Canvas<'pixels> {
         let drawn = drawn.checked_div(whole.into()).unwrap_or_default();
         let drawn = i16::try_from(drawn).map_or(around, |drawn| drawn.min(around));
         let half = width / 2;
-        self.border(area, radius, border, colour, |x, y| {
+        let is_drawn = |x: i16, y: i16| {
             let (from_right, from_bottom) = (width - 1 - x, height - 1 - y);
             let nearest = x.min(from_right).min(y).min(from_bottom);
             let way = if y == nearest {
@@ -300,7 +363,22 @@ impl<'pixels> Canvas<'pixels> {
                 half + height + width + from_bottom
             };
             way < drawn
-        });
+        };
+        if let Target::Keys(keys) = &mut self.target {
+            let (area, top) = (area, self.top);
+            keys::add_area(
+                keys,
+                top,
+                (Shape::Frame, colour),
+                area,
+                (1, radius.max(border)),
+            );
+            if (1..around).contains(&drawn) {
+                add_drawn(keys, top, area, radius.max(border), is_drawn);
+            }
+            return;
+        }
+        self.border(area, radius, border, colour, is_drawn);
     }
 
     /// Draws the pixels of a border for which `is_drawn` returns `true`. It gets
@@ -320,7 +398,7 @@ impl<'pixels> Canvas<'pixels> {
             let corner = if from_edge < radius { radius } else { border };
             let corner = corner.max(border).min(area.width / 2);
             let straight = area.x + corner..area.x + area.width - corner;
-            for x in area.x..area.x + area.width {
+            for x in self.columns_of(area.x..area.x + area.width) {
                 let is_straight = straight.contains(&x);
                 if is_straight && !is_line || !is_drawn(x - area.x, y - area.y) {
                     continue;
@@ -339,6 +417,10 @@ impl<'pixels> Canvas<'pixels> {
     /// Fills a rectangle whose place and size are in sixteenths of a pixel. Pixels at
     /// its edges are covered partly.
     pub fn fine(&mut self, area: Area, colour: Colour) {
+        if let Target::Keys(keys) = &mut self.target {
+            keys::add_area(keys, self.top, (Shape::Fine, colour), area, (16, 0));
+            return;
+        }
         let covered = |pixel: i16, start: i16, size: i16| {
             let (first, end) = (start.max(pixel * 16), (start + size).min(pixel * 16 + 16));
             (end - first).max(0).unsigned_abs()
@@ -347,7 +429,7 @@ impl<'pixels> Canvas<'pixels> {
             let end = start + size;
             start.div_euclid(16)..end.div_euclid(16) + i16::from(end.rem_euclid(16) > 0)
         };
-        let columns = pixels(area.x, area.width);
+        let columns = self.columns_of(pixels(area.x, area.width));
         for y in pixels(area.y, area.height) {
             if !self.shows(y, 1) {
                 continue;
@@ -360,9 +442,28 @@ impl<'pixels> Canvas<'pixels> {
     }
 
     /// Draws an icon.
-    pub fn icon(&mut self, icon: &Icon, (x, y): (i16, i16), colour: Colour) {
+    pub fn icon(&mut self, icon: &'static Icon, (x, y): (i16, i16), colour: Colour) {
         let (x, y) = (x + icon.x, y + icon.y);
-        for (y, row) in (y..).zip(icon.coverage.chunks_exact(icon.width.div_ceil(2).max(1))) {
+        let bytes = icon.width.div_ceil(2).max(1);
+        let coordinate = |pixels: usize| i16::try_from(pixels).unwrap_or(i16::MAX);
+        let width = coordinate(icon.width);
+        let area = Area::new(x, y, width, coordinate(icon.coverage.len() / bytes));
+        if self.rows_of(area).is_empty() {
+            return;
+        }
+        if let Target::Keys(keys) = &mut self.target {
+            keys::add_picture(
+                keys,
+                colour,
+                Area::new(x, y - self.top, width, 0),
+                icon.coverage,
+            );
+            return;
+        }
+        if self.columns_of(x..x + width).is_empty() {
+            return;
+        }
+        for (y, row) in (y..).zip(icon.coverage.chunks_exact(bytes)) {
             if !self.shows(y, 1) {
                 continue;
             }
@@ -386,17 +487,29 @@ impl<'pixels> Canvas<'pixels> {
         }
     }
 
-    fn rows_of(&self, area: Area) -> core::ops::Range<i16> {
+    /// Returns the part of these columns that is drawn.
+    fn columns_of(&self, columns: Range<i16>) -> Range<i16> {
+        let first = columns.start.max(self.columns.0);
+        first..columns.end.min(self.columns.1).max(first)
+    }
+
+    fn rows_of(&self, area: Area) -> Range<i16> {
         let first = area.y.max(self.top);
         let end = (area.y + area.height).min(self.top + Self::HEIGHT);
         first..end.max(first)
     }
 
     fn blend(&mut self, x: i16, y: i16, colour: Colour, weight: u16) {
+        if x < self.columns.0 || x >= self.columns.1 {
+            return;
+        }
         let (Ok(x), Ok(row)) = (usize::try_from(x), usize::try_from(y - self.top)) else {
             return;
         };
-        let pixel = self.pixels.get_mut(row).and_then(|row| row.get_mut(x));
+        let Target::Pixels(pixels) = &mut self.target else {
+            return;
+        };
+        let pixel = pixels.get_mut(row).and_then(|row| row.get_mut(x));
         if let Some(pixel) = pixel.filter(|_| weight > 0) {
             *pixel = if weight >= SOLID {
                 colour.to_pixel()
@@ -405,5 +518,39 @@ impl<'pixels> Canvas<'pixels> {
                 below.mixed(colour, weight).to_pixel()
             };
         }
+    }
+}
+
+/// Adds to the key of each tile how many places near the edge of an area are drawn.
+/// Longer parts of a border hold the shorter ones, so the number tells the part.
+fn add_drawn(
+    keys: &mut Keys,
+    top: i16,
+    area: Area,
+    reach: i16,
+    is_drawn: impl Fn(i16, i16) -> bool,
+) {
+    let mut counts = [0; TILES];
+    let rows = (top - area.y).max(0)..(top - area.y + Canvas::HEIGHT).min(area.height);
+    for y in rows {
+        let is_line = y.min(area.height - 1 - y) < reach;
+        let sides = if is_line {
+            [0..area.width, 0..0]
+        } else {
+            [0..reach, area.width - reach..area.width]
+        };
+        for x in sides.into_iter().flatten().filter(|x| is_drawn(*x, y)) {
+            let tile = usize::try_from(area.x + x).unwrap_or_default() / TILE_WIDTH;
+            if let Some(count) = counts.get_mut(tile) {
+                *count += 1;
+            }
+        }
+    }
+    for (tile, count) in counts
+        .into_iter()
+        .enumerate()
+        .filter(|(_, count)| *count > 0)
+    {
+        keys::add_number(keys, tile, count);
     }
 }

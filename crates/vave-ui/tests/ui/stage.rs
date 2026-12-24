@@ -205,27 +205,39 @@ impl Stage {
         notes
     }
 
-    /// Draws the whole display and returns how many pixels it was sent.
+    /// Finishes the picture that was begun, or draws a whole one, and returns how many
+    /// pixels the display was sent.
     pub(crate) fn draw(&mut self) -> usize {
+        let mut sent = 0;
+        loop {
+            let (is_complete, pixels) = self.draw_step();
+            sent += pixels;
+            if is_complete {
+                return sent;
+            }
+        }
+    }
+
+    /// Goes one step on in the picture. Returns whether it was the last one, and how many
+    /// pixels the display was sent.
+    pub(crate) fn draw_step(&mut self) -> (bool, usize) {
         let now = self.time();
         let mut sent = 0;
-        for _ in 0..Picture::STRIPS {
-            self.picture.draw_next(
-                |canvas| self.interface.draw(canvas, &self.session, now),
-                |region| {
-                    let width = usize::from(region.width());
-                    let (pixels, []) = region.bytes().as_chunks::<2>() else {
-                        panic!("a region ends in the middle of a pixel");
-                    };
-                    assert_eq!(pixels.len(), width * 8);
-                    for (row, pixels) in pixels.chunks(width).enumerate() {
-                        let start = (usize::from(region.y()) + row) * 240 + usize::from(region.x());
-                        self.display[start..start + width].copy_from_slice(pixels);
-                    }
-                    sent += pixels.len();
-                },
-            );
-        }
-        sent
+        let is_complete = self.picture.draw_next(
+            |canvas| self.interface.draw(canvas, &self.session, now),
+            |region| {
+                let width = usize::from(region.width());
+                let (pixels, []) = region.bytes().as_chunks::<2>() else {
+                    panic!("a region ends in the middle of a pixel");
+                };
+                assert_eq!(pixels.len(), width * 8);
+                for (row, pixels) in pixels.chunks(width).enumerate() {
+                    let start = (usize::from(region.y()) + row) * 240 + usize::from(region.x());
+                    self.display[start..start + width].copy_from_slice(pixels);
+                }
+                sent = pixels.len();
+            },
+        );
+        (is_complete, sent)
     }
 }

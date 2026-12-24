@@ -240,8 +240,13 @@ fn no_order_of_events_breaks_the_interface() {
             }
             _ => stage.play(below(400)),
         }
+        for _ in 0..below(8) {
+            stage.draw_step();
+        }
         if below(20) == 0 {
             stage.draw();
+            stage.draw();
+            assert!(stage.drawn_from(0) == stage.display, "a change is missing");
         }
     }
 }

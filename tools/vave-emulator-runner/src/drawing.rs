@@ -4,28 +4,28 @@ use crate::{
     machine::power_on,
 };
 
-/// What the drawing of a strip costs, and how many tiles of 30 x 8 pixels it changed.
+/// What a step of a picture costs, and how many tiles of 30 x 8 pixels it changed.
 #[derive(Clone, Copy, Debug, Default)]
 #[non_exhaustive]
-pub struct Strip {
-    /// The cost of drawing the strip and of finding the tiles that changed.
+pub struct Step {
+    /// The cost of finding a change in a strip and of drawing it.
     pub cost: Cost,
     /// The number of tiles that go to the display.
     pub tiles: usize,
 }
 
-/// The pictures of a screen, each with its strips. The first one shows everything anew.
+/// The pictures of a screen, each with its steps. The first one shows everything anew.
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct ScreenCost {
     /// The name of the screen.
     pub name: String,
-    /// The strips of each picture, from the top.
-    pub pictures: Vec<Vec<Strip>>,
+    /// The steps of each picture.
+    pub pictures: Vec<Vec<Step>>,
 }
 
-/// Runs `image`, which draws the screens of the interface and marks each strip in its
-/// log, one instruction at a time, and returns what the strips cost.
+/// Runs `image`, which draws the screens of the interface and marks each step in its
+/// log, one instruction at a time, and returns what the steps cost.
 ///
 /// # Errors
 ///
@@ -71,13 +71,13 @@ pub fn measure_drawing(image: &[u8], limit_ms: u64) -> Result<Vec<ScreenCost>, R
             ("start", Some(_)) => {}
             ("picture", Some(pictures)) => pictures.push(Vec::new()),
             ("drawn", Some(pictures)) => {
-                if let Some(strips) = pictures.last_mut() {
-                    strips.push(Strip { cost, tiles: 0 });
+                if let Some(steps) = pictures.last_mut() {
+                    steps.push(Step { cost, tiles: 0 });
                 }
             }
             ("tile", Some(pictures)) => {
-                if let Some(strip) = pictures.last_mut().and_then(|strips| strips.last_mut()) {
-                    strip.tiles += 1;
+                if let Some(step) = pictures.last_mut().and_then(|steps| steps.last_mut()) {
+                    step.tiles += 1;
                 }
             }
             _ => {

@@ -117,7 +117,7 @@ fn text_before(canvas: &mut Canvas<'_>, text: &str, (x, y): (i16, i16), colour: 
     canvas.text(&SMALL, text, (x - SMALL.width(text), y), colour);
 }
 
-fn placeholder(canvas: &mut Canvas<'_>, icon: Option<&Icon>) {
+fn placeholder(canvas: &mut Canvas<'_>, icon: Option<&'static Icon>) {
     canvas.rounded(Area::new(72, 72, 96, 96), 20, theme::PANEL);
     if let Some(icon) = icon {
         canvas.icon(icon, (96, 96), theme::PLACEHOLDER);

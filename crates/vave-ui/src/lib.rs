@@ -28,6 +28,7 @@ mod control;
 mod demo;
 mod draw;
 mod interface;
+mod keys;
 mod mixer;
 mod notes;
 mod picture;

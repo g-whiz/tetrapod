@@ -124,7 +124,7 @@ impl Device {
                     self.take_input(now);
                 }
                 if self.picture_is_due() {
-                    self.draw_strip();
+                    self.draw_step();
                 } else {
                     sleep();
                 }
@@ -161,7 +161,7 @@ impl Device {
         service::set_lights(self.interface.lights(self.session, now));
     }
 
-    fn draw_strip(&mut self) {
+    fn draw_step(&mut self) {
         let now = service::now();
         let draw = |canvas: &mut Canvas<'_>| {
             if self.shows_notice {

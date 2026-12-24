@@ -1,6 +1,6 @@
 //! Draws each screen of the interface while the demo plays, for the emulator only.
 //!
-//! The lines in the log tell the host where the drawing of each strip begins and ends,
+//! The lines in the log tell the host where each step of a picture begins and ends,
 //! so that it can add up the cycles between them.
 
 #![cfg_attr(target_os = "none", no_std, no_main, feature(asm_experimental_arch))]
@@ -113,10 +113,11 @@ impl Device {
         for _ in 0..=LATER_PICTURES {
             write_line("picture");
             let now = self.now();
-            for _ in 0..Picture::STRIPS {
+            let mut is_complete = false;
+            while !is_complete {
                 let mut tiles = 0;
                 write_line("start");
-                self.picture.draw_next(
+                is_complete = self.picture.draw_next(
                     |canvas| self.interface.draw(canvas, self.session, now),
                     |region| tiles += region.width() / 30,
                 );

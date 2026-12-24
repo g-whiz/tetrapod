@@ -1,4 +1,4 @@
-use vave_ui::canvas::{Area, Canvas, Colour, ROWS};
+use vave_ui::canvas::{Area, Canvas, Colour, Pixels, ROWS, SMALL, WIDTH};
 use vave_ui::{Button, Knob, Picture};
 
 use crate::stage::{Stage, black, button, track, white};
@@ -245,15 +245,118 @@ fn a_change_of_any_channel_or_of_the_order_of_pixels_is_sent() {
     ];
     let mut picture = Picture::new();
     for look in looks {
-        for _ in 0..Picture::STRIPS {
-            let mut sent = 0;
+        let mut sent = 0;
+        let mut is_complete = false;
+        while !is_complete {
             let draw = |canvas: &mut Canvas<'_>| {
                 for x in 0..240 {
                     canvas.fill(Area::new(x, 0, 1, 240), look(x));
                 }
             };
-            picture.draw_next(draw, |region| sent += region.bytes().len());
-            assert_eq!(sent, 240 * ROWS * 2);
+            is_complete = picture.draw_next(draw, |region| sent += region.bytes().len());
+        }
+        assert_eq!(sent, 240 * 240 * 2);
+    }
+}
+
+/// A shape with random numbers: its kind, its area, its corner, a part, and its colour.
+#[derive(Clone, Copy)]
+struct RandomShape([i16; 8]);
+
+impl RandomShape {
+    fn draw(self, canvas: &mut Canvas<'_>) {
+        let [kind, x, y, width, height, radius, part, colour] = self.0;
+        let area = Area::new(x, y, width, height);
+        let shade = u8::try_from(colour * 60).unwrap();
+        let colour = Colour::new(shade, 255 - shade, 90);
+        match kind {
+            0 => canvas.fill(area, colour),
+            1 => canvas.rounded(area, radius, colour),
+            2 => canvas.frame(area, radius, 2, colour),
+            3 => {
+                let part = part.unsigned_abs().into();
+                canvas.frame_part(area, (radius, 2), colour, (part, 200));
+            }
+            4 => canvas.fine(
+                Area::new(x * 16 + part, y * 16 + radius, width * 5, height * 5),
+                colour,
+            ),
+            _ => canvas.text(
+                &SMALL,
+                ["1", "R108", "C#2"][usize::from(shade / 100)],
+                (x, y),
+                colour,
+            ),
         }
     }
+}
+
+/// Changes one number of one shape at a time, and compares the display with a new
+/// drawing of all shapes.
+#[test]
+fn every_change_of_any_shape_reaches_the_display() {
+    let mut random = 3_u32;
+    let mut below = |end: i16| {
+        random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        i16::try_from((random >> 8) % u32::from(end.unsigned_abs())).unwrap()
+    };
+    let ends = [6, 260, 260, 120, 120, 14, 210, 5];
+    let offsets = [0, -10, -10, 1, 1, 0, 0, 0];
+    let mut shapes = [RandomShape([0; 8]); 9];
+    let mut picture = Picture::new();
+    let mut display = vec![[0; 2]; 240 * 240];
+    for round in 0..3_000 {
+        let number = usize::from(below(8).unsigned_abs());
+        let shape = &mut shapes[usize::from(below(9).unsigned_abs())].0;
+        if round % 4 == 0 {
+            *shape = core::array::from_fn(|number| below(ends[number]) + offsets[number]);
+        } else if round % 4 < 3 {
+            let lowest = offsets[number];
+            let near = shape[number] + below(3) - 1;
+            shape[number] = near.clamp(lowest, ends[number] + lowest - 1);
+        } else {
+            shape[number] = below(ends[number]) + offsets[number];
+        }
+        let draw = |canvas: &mut Canvas<'_>| {
+            canvas.clear(Colour::new(0, 0, 0));
+            for shape in shapes {
+                shape.draw(canvas);
+            }
+        };
+        let mut is_complete = false;
+        while !is_complete {
+            is_complete = picture.draw_next(draw, |region| {
+                let width = usize::from(region.width());
+                let start = usize::from(region.y()) * 240 + usize::from(region.x());
+                for (row, pixels) in region.bytes().as_chunks().0.chunks(width).enumerate() {
+                    display[start + row * 240..][..width].copy_from_slice(pixels);
+                }
+            });
+        }
+        let mut expected = Vec::new();
+        for top in (0..240).step_by(ROWS) {
+            let mut pixels: Pixels = [[0; WIDTH]; ROWS];
+            draw(&mut Canvas::new(&mut pixels, top));
+            expected.extend(pixels.into_iter().flatten().map(u16::to_be_bytes));
+        }
+        assert!(display == expected, "round {round}: a change is missing");
+    }
+}
+
+/// While a clip plays, only the place in its frame moves on the overview, and only two
+/// columns and the small line in the page do in an editor.
+#[test]
+fn a_playing_clip_redraws_only_what_moves() {
+    const TILE: usize = 30 * ROWS;
+    let mut stage = Stage::with_demo();
+    stage.tap(white(0));
+    stage.play(2_000);
+    stage.draw();
+    let mut most = 0;
+    for _ in 0..60 {
+        stage.play(33);
+        most = most.max(stage.draw());
+        assert_eq!(stage.draw(), 0);
+    }
+    assert!((1..=4 * TILE).contains(&most), "overview: {most}");
 }

@@ -10,8 +10,9 @@ pub const FRAMES: usize = 128;
 pub const PICTURE_BYTES: usize = SIZE as usize * SIZE as usize * 4;
 
 const SAMPLE_RATE: u64 = 44_100;
-/// The number of strips of the display that are drawn after each block.
-const STRIPS: usize = 3;
+/// The number of steps of a picture that follow each block. A step looks at one strip
+/// of the display or draws half of one.
+const STEPS: usize = 6;
 /// The shortest time between the starts of two pictures.
 const PICTURE_MILLIS: u32 = 33;
 
@@ -140,8 +141,8 @@ impl Device {
         self.frames += FRAMES as u64;
         let now = self.now();
         self.interface.advance(&mut self.session, now);
-        for _ in 0..STRIPS {
-            self.draw_strip(now);
+        for _ in 0..STEPS {
+            self.draw_step(now);
         }
         &self.samples
     }
@@ -188,7 +189,7 @@ impl Device {
         Time::from_millis(millis)
     }
 
-    fn draw_strip(&mut self, now: Time) {
+    fn draw_step(&mut self, now: Time) {
         if !self.is_drawing {
             if now.millis_since(self.picture_start) < PICTURE_MILLIS {
                 return;

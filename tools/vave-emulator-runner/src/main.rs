@@ -10,7 +10,7 @@ use std::{
 };
 
 use vave_emulator_runner::{
-    BlockCost, Cost, ImageCost, Package, RamTimingCheck, SILENT_FRAMES, StopAt, Strip, TONE_FRAMES,
+    BlockCost, Cost, ImageCost, Package, RamTimingCheck, SILENT_FRAMES, Step, StopAt, TONE_FRAMES,
     check_block, check_prototype, check_ram_reader, check_ram_timing, check_recovery,
     check_results, check_tone, describe_log, emulator_package, holds_log_register, largest_stages,
     measure_cost, measure_drawing, record, report_ram_timing,
@@ -332,25 +332,25 @@ fn drawing_cost(image: &[u8]) -> Result<String, String> {
     let screens = measure_drawing(image, DRAWING_LIMIT_MS).map_err(|error| error.to_string())?;
     let percent = |part: u64, whole: u64| part * 1_000 / whole;
     let tenths = |value: u64| format!("{}.{} %", value / 10, value % 10);
-    let cycles = |strips: &[Strip]| -> u64 {
-        let costs = strips.iter().map(|strip| strip.cost.calibrated_cycles());
+    let cycles = |steps: &[Step]| -> u64 {
+        let costs = steps.iter().map(|step| step.cost.calibrated_cycles());
         costs.sum()
     };
-    let tiles = |strips: &[Strip]| -> usize { strips.iter().map(|strip| strip.tiles).sum() };
+    let tiles = |steps: &[Step]| -> usize { steps.iter().map(|step| step.tiles).sum() };
     let mut lines = vec![format!(
         "calibrated cycles of a picture, without the transfer to the display and without misses of the caches\n{:<28} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>9} {:>9}",
-        "screen", "full", "of 1/30 s", "tiles", "later", "of 1/30 s", "tiles", "strip", "of block"
+        "screen", "full", "of 1/30 s", "tiles", "later", "of 1/30 s", "tiles", "step", "of block"
     )];
     for screen in &screens {
         let Some((full, later)) = screen.pictures.split_first() else {
             continue;
         };
-        let slowest = later.iter().map(|strips| cycles(strips)).max();
+        let slowest = later.iter().map(|steps| cycles(steps)).max();
         let slowest = slowest.unwrap_or_default();
-        let most_tiles = later.iter().map(|strips| tiles(strips)).max();
-        let strips = screen.pictures.iter().flatten();
-        let strip = strips.map(|strip| strip.cost.calibrated_cycles()).max();
-        let strip = strip.unwrap_or_default();
+        let most_tiles = later.iter().map(|steps| tiles(steps)).max();
+        let steps = screen.pictures.iter().flatten();
+        let step = steps.map(|step| step.cost.calibrated_cycles()).max();
+        let step = step.unwrap_or_default();
         lines.push(format!(
             "{:<28} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>9} {:>9}",
             screen.name,
@@ -360,8 +360,8 @@ fn drawing_cost(image: &[u8]) -> Result<String, String> {
             slowest,
             tenths(percent(slowest, CYCLES_PER_PICTURE)),
             most_tiles.unwrap_or_default(),
-            strip,
-            tenths(percent(strip, CYCLES_PER_BLOCK)),
+            step,
+            tenths(percent(step, CYCLES_PER_BLOCK)),
         ));
     }
     Ok(lines.join("\n"))

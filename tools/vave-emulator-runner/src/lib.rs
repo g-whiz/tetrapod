@@ -53,7 +53,7 @@ mod unit;
 
 pub use block::{BlockError, check_block};
 pub use cost::{Cost, Meter};
-pub use drawing::{ScreenCost, Strip, measure_drawing};
+pub use drawing::{ScreenCost, Step, measure_drawing};
 pub use emulator_package::emulator_package;
 pub use load::{BlockCost, CostError, ImageCost, largest_stages, measure_cost};
 pub use machine::{RecordError, Recording, StopAt, describe_log, holds_log_register, record};
