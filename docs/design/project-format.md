@@ -686,7 +686,7 @@ The firmware holds a second `Project` in RAM. It loads the next project there be
 
 The sizes are calculated for the device. The history belongs to the open project and is emptied by a switch. A second history of 4,156 bytes would not fit.
 
-1. **Load in steps.** One call of `Store::load` takes an estimated 6 ms of a whole core for the usual project and 22 ms for the largest one (Section 9), and a block lasts 2.9 ms. The main loop therefore reads a few records at a time in the time that the engine leaves. The reader can go on in another call, as the check of a save does, but `Store::load` has no such form yet. The second `Project` is not playing, so one pass that empties it after a fault can replace the check and the transfer.
+1. **Load in steps.** One call of `Store::load` takes an estimated 5 ms of a whole core for the usual project and 18 ms for the largest one (Section 9), and a block lasts 2.9 ms. The main loop therefore reads a few records at a time in the time that the engine leaves. The reader can go on in another call, as the check of a save does, but `Store::load` has no such form yet. The second `Project` is not playing, so one pass that empties it after a fault can replace the check and the transfer.
 2. **Switch.** At the launch time, the sequencer takes the song and the settings of the second project, and the engine takes its patches. It takes at most one patch per block, so the 4 tracks need 4 blocks, or 11.6 ms. All voices of the old project end, while the tails of the delay and the reverb go on. The first notes of a track can be late by up to 4 blocks, and by one more fade length if its instrument is of another kind (Section 9 of `docs/design/engine.md`).
 3. **Save the old project later.** Flash is written only while playback is stopped (OD-18). If the old project has changes, it stays in the second place until playback stops, and the user can save it then. Until it is saved or dropped, no third project can be loaded.
 
@@ -810,22 +810,22 @@ The kernels `store-usual` and `store-largest` save, check, and load a project of
 
 | Function | Stack in bytes | Usual project, in cycles | Largest project, in cycles |
 | --- | --- | --- | --- |
-| `Store::scan` | 756 | 338,668 | 1,207,659 |
-| `Store::save`, before a write | 2,496 | 606,046 | 1,968,666 |
-| `Store::save`, which returns `AlreadySaved` | 2,496 | 1,967,988 | 7,301,180 |
-| `Save::step`, the longest call | 3,804 | 527,329 | 1,472,606 |
-| `Save::step`, all calls | 3,804 | 8,141,457 | 31,415,449 |
-| `Store::check` | 1,508 | 876,167 | 2,963,133 |
-| `Store::load`, with its check | 1,648 | 1,965,008 | 7,114,714 |
+| `Store::scan` | 756 | 338,535 | 1,207,793 |
+| `Store::save`, before a write | 2,504 | 537,321 | 1,885,484 |
+| `Store::save`, which returns `AlreadySaved` | 2,504 | 1,737,101 | 6,854,638 |
+| `Save::step`, the longest call | 3,812 | 429,046 | 1,472,739 |
+| `Save::step`, all calls | 3,812 | 7,033,246 | 28,763,385 |
+| `Store::check` | 1,484 | 657,287 | 2,283,783 |
+| `Store::load`, with its check | 1,648 | 1,526,680 | 5,752,686 |
 | `Store::delete` | 2,000 | | |
 | `Delete::step` | 2,384 | | |
 
 - The largest project has the 12,655 bytes that `Catalogue::new` calculates. The usual one is the typical project of Section 4 with a synthesizer in place of the drum kit, and its body takes 3,208 bytes. With the kit, one record grows by 206 bytes. The other 4 places hold copies of the same size, so every reading of the states takes as long as it can.
-- At 320 MHz, a load takes 6.1 ms for the usual project and 22.2 ms for the largest one (calculated). A whole save takes 27 and 104 ms, and its longest step 1.6 and 4.6 ms, without the time of the flash.
-- The longest call for the largest project is the `Store::save` that returns `AlreadySaved`, with 22.8 ms. It writes nothing and compares the whole project with flash.
+- At 320 MHz, a load takes 4.8 ms for the usual project and 18.0 ms for the largest one (calculated). A whole save takes 24 and 96 ms, and its longest step 1.3 and 4.6 ms, without the time of the flash.
+- The longest call for the largest project is the `Store::save` that returns `AlreadySaved`, with 21.4 ms. It writes nothing and compares the whole project with flash.
 - The cycles leave out the misses of the caches, for code and for the bytes in flash, so the unit is slower.
 - The stack counts from the caller down, with everything that the function calls, and is the largest value of three kernels. The third one, `store-faults`, runs saves, deletions, checks, and loads while erases or programs fail, a page gets a wrong bit, copies are damaged, or the flash changes during a load. None of these paths goes deeper than the others, except that a failed deletion needs the 2,384 bytes of the table.
-- The stack stays within the 6,308 bytes that Section 11.1 of `docs/design/engine.md` leaves for the screen, the controls, and saving. No function of this crate has a frame above 2 KiB. The largest ones are the encoder with 1,644 bytes and the decoder with 864 (measured in the linked image).
+- The stack stays within the 6,308 bytes that Section 11.1 of `docs/design/engine.md` leaves for the screen, the controls, and saving. No function of this crate has a frame above 2 KiB. The largest ones are the encoder with 1,652 bytes and the decoder with 864 (measured in the linked image).
 
 Once the firmware saves projects, `just check-device-stack-depth` also covers the paths that the kernels do not reach (Section 5 of `docs/design/device-toolchain.md`). That check stops at calls through a pointer until they are listed, and the encoder and the decoder have such calls.
 

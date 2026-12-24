@@ -1414,7 +1414,7 @@ These limits are proposals. They hold for each core on which the engine runs:
 - Large values are built in place, in the static that holds them. A function that returns a large value, or takes one by value, can put a copy into the frame of each function on the way.
 - A function that builds a large value does not call the code that renders, because its frame would stay below all of it.
 
-On CPU0 the engine shares the main stack with the main loop. Of its 16 KiB (Section 7.1 of `docs/design/architecture.md`), 1 KiB stays unused and the test build takes 2,908 bytes at most (Section 5 of `docs/design/device-toolchain.md`). With the 6 KiB of the engine, 6,308 bytes are left for the screen, the controls, and saving (calculated). `Save::step`, the deepest function of the project store, takes 3,804 of them (Section 9 of `docs/design/project-format.md`). On CPU1, a stack of 8 KiB would hold the 6 KiB, the 1 KiB that stays unused, and 1 KiB for the worker.
+On CPU0 the engine shares the main stack with the main loop. Of its 16 KiB (Section 7.1 of `docs/design/architecture.md`), 1 KiB stays unused and the test build takes 2,908 bytes at most (Section 5 of `docs/design/device-toolchain.md`). With the 6 KiB of the engine, 6,308 bytes are left for the screen, the controls, and saving (calculated). `Save::step`, the deepest function of the project store, takes 3,812 of them (Section 9 of `docs/design/project-format.md`). On CPU1, a stack of 8 KiB would hold the 6 KiB, the 1 KiB that stays unused, and 1 KiB for the worker.
 
 The limits leave room for what exists. These depths include every function below the named one (calculated from linked device images with the firmware profile):
 
