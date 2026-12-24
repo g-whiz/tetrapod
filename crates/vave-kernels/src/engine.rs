@@ -2,8 +2,8 @@ use core::hint::black_box;
 
 use vave_engine::{SYNTHESIZER, TrackReport, context::TickContext, synthesizer::Synthesizer};
 use vave_mod::{
-    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place, Scope,
-    SlotIndex, Source, TrackModulation,
+    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, Norm, PatchChange, Place, SLOTS,
+    Scope, SlotIndex, Source, TrackModulation,
 };
 use vave_seq::{
     BLOCK_FRAMES, Event as TrackEvent, Frames, Level, LiveNote, MELODIC_EFFECTS, NoteNumber,
@@ -20,7 +20,6 @@ const BLOCKS: u32 = 8;
 const BLOCKS_PER_CHORD: u32 = 4;
 
 const VOICES: u8 = 4;
-const SLOTS: u8 = vave_mod::SLOTS as u8;
 const TICK: usize = vave_dsp::TICK_FRAMES as usize;
 const BLOCK: usize = BLOCK_FRAMES as usize;
 
@@ -120,7 +119,7 @@ fn connect(modulation: &mut TrackModulation, state: &mut sequencer::State) {
     let targets = of_voices.chain(TRACK_PARAMETERS.into_iter().cycle());
     for (place, number) in ConnectionIndex::all().zip(targets) {
         if let Some(target) = modulation.patch().parameter(Place::Instrument, number)
-            && let Ok(slot) = SlotIndex::new(place.number() % SLOTS)
+            && let Some(slot) = SlotIndex::all().nth(usize::from(place.number()) % SLOTS)
             && let Ok(amount) = Amount::new(black_box(1500))
         {
             let connection = Connection::new(Source::Slot(slot), target, amount);
