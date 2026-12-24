@@ -42,7 +42,7 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 
 ## 3. Owner Decisions
 
-The owner made these decisions on 2026-12-22, except OD-36 to OD-63 and the present forms of OD-4, OD-13, OD-17, OD-18, OD-32, and OD-43, which date from 2026-12-23.
+The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-18, OD-32, and OD-43, which date from 2026-12-23.
 
 | Decision | Subject | Content |
 | --- | --- | --- |
@@ -109,8 +109,8 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-63 and the pres
 | OD-61 | Names | Only projects have names, of at most 12 characters. A track shows its instrument, and a clip or a scene its number. |
 | OD-62 | End of a replaced drum hit | It rings down (PROP-18) and does not go on for a full fade. The paragraphs after this table quote what the owner heard. That they accept the ring-down is an agent's reading of it. |
 | OD-63 | Noise in drum hits | Noise is a choice in the parameter that selects the recording of a hit, so a hit has a recording or noise beside its tone, and never both. For noise, `Smp level` sets the level and `Smp pitch` the brightness. Each hit also gets three parameters: a separate decay for the recording or noise, the FM feedback of the tone, and a choke for hi-hats. The owner answered "Yes, sounds good" to this proposal. |
-| OD-64 | Format of the breaks | Mono, in 3 bits per sample at about 22.05 kHz: "mono is fine for the breaks. just sum their channels" and "i think 3 bit is acceptable for all 3. sample rate matters way more". A lower rate for slow breaks is ruled out. The paragraphs after this table describe the test. |
-| OD-65 | Breaks in the firmware | 11 bars from 6 breaks: the Amen with bars 2 to 4, Think with bar 1 (voices) and bar 7 (drums), Soul Pride with one bar of each of its two kinds, Apache with 1 bar, Hot Pants with 2, and Funky Drummer with 1. |
+| OD-64 | Format of the breaks | Mono, in 3 bits per sample at about 22.05 kHz: "mono is fine for the breaks. just sum their channels" and "i think 3 bit is acceptable for all 3. sample rate matters way more". The paragraphs after this table describe the test, and two ways to save space that the owner allows or likes and that are not used now. |
+| OD-65 | Breaks in the firmware | 11 bars from 6 breaks: 3 of the Amen, 2 of Think (the one with the voices and one with drums only), 2 of Soul Pride, 2 of Hot Pants, 1 of Apache, and 1 of Funky Drummer. Which bars of each recording are used is an agent's choice, except for Think. The owner has not judged the cuts yet. |
 
 The owner was also offered four as the number of connections, inserts, and drum hits, and did not choose it. The 32 connections (OD-43), 3 inserts (OD-6), and 8 configurable hits (OD-12) therefore stay.
 
@@ -118,9 +118,11 @@ For OD-62, the owner compared the full fade, a ring-down, and a hard cut on 2026
 
 On the same day, the owner heard a blind file with a cowbell, a rim shot, and high toms, once with the full fade and once with the ring-down of commit `83a3ff2`, which read only the last 32 samples of a hit. That commit is not on `main`. About both parts they said, with corrected spelling: "They sound a bit weird, but I can't hear any thump. I think I just need to get you some reference samples". The kernel was changed again after both tests, so the owner has not heard the present one. Open Question 6 of `docs/design/benchmark.md` plans the next comparison.
 
-For OD-64, the owner compared four versions of the Amen, Funky Drummer, and Think at 165 BPM on 2026-12-23, in a blind file: the original, 4 bits at 22.05 kHz, 4 bits at 16 kHz, and 3 bits at 22.05 kHz. They found 3 bits "a bit muddy" for the Amen and acceptable for the other two, and 4 bits at 16 kHz acceptable for the Amen and muddy for the other two. After listening again they said: "ok, i think 3 bit is acceptable for all 3. sample rate matters way more". That this rules out a lower rate for slow breaks is an agent's reading. The 3-bit version used the step sizes of IMA ADPCM. The present format has less noise (Section 4.2.1 of `docs/design/engine.md`), and the owner has not judged it yet.
+For OD-64, the owner compared four versions of the Amen, Funky Drummer, and Think at 165 BPM on 2026-12-23, in a blind file: the original, 4 bits at 22.05 kHz, 4 bits at 16 kHz, and 3 bits at 22.05 kHz. They found 3 bits "a bit muddy" for the Amen and acceptable for the other two, and 4 bits at 16 kHz acceptable for the Amen and muddy for the other two. After listening again they said: "ok, i think 3 bit is acceptable for all 3. sample rate matters way more". The 3-bit version of that test used the distances and the index changes of the 3-bit form of IMA ADPCM. The present format has others, which give less noise (Section 4.2.1 of `docs/design/engine.md`), and the owner has not judged it yet.
 
-For OD-65, the owner said on the same day: "3 from amen, 2 from think (woo yea, and drums only)", and later: "you can drop tighten up. i want a second hot pants bar though". They were answering a proposal that named the other bars too. That they accept those is an agent's reading. On the bar of Think with the voices they said that its loop is better without the end of the voice at its start: "the tail of the woo sounds weird on the kick when not continuing a loop". Every recording is therefore cut so that its start holds only its own sound.
+After that test, the owner allowed another way to save space: "you are permitted to cut space by resampling the slower breaks to a faster tempo (e.g. 135 bpm)". This stores a slow break at a lower rate. When an agent offered to cut the tails of the slices instead, they said: "trimming the tails is clever. I like it". Neither is used now, because the breaks of OD-65 fit without them (Section 7.2). Section 4.2.2 of `docs/design/engine.md` describes the cut tails.
+
+For OD-65, the owner said on the same day: "3 from amen, 2 from think (woo yea, and drums only)", and later: "you can drop tighten up. i want a second hot pants bar though". The second answer was to a list with 2 bars of Soul Pride and 1 each of Apache, Hot Pants, Funky Drummer, and Tighten Up, beside the bars of the Amen and Think, so it settles the breaks and the number of their bars. On the bar of Think with the voices they said that its loop is better without the end of the voice at its start: "the tail of the woo sounds weird on the kick when not continuing a loop". Every recording is therefore cut so that its start holds only its own sound.
 
 `docs/design/project-format.md` proposes the details of OD-58 to OD-61. `docs/design/sequencer.md` proposes the details of OD-40 and OD-41 in its Section 4, and those of OD-45 in its Section 8. PROP-18 proposes what happens to a fifth hit (OD-50) and how the replaced hit ends (OD-62). Sections 4.3 and 7.2 of `docs/design/engine.md` propose the details of OD-63, such as the seed and the level of the noise, the choke groups, and all ranges and defaults.
 
@@ -163,7 +165,7 @@ Portable crates use `no_std` and allocate nothing. They take buffers and tables 
 | PROP-5 | Budget | The slowest block of the heaviest supported project uses at most 80% of a block, which is 2,320 us, on each core | Owner |
 | PROP-6 | Fallback | If CPU1 fails its checks, CPU0 renders with fewer voices | Benchmark |
 | PROP-7 | Sample arithmetic | `f32` inside the engine, converted to Q23 at the output. WaveGraph's effects work in Q23, so reusing them needs conversions or a change to this proposal. | Benchmark |
-| PROP-8 | Codec | Breaks in 3 bits (OD-64), in blocks of 192 bytes that use the step sizes of IMA ADPCM. Drum hits in 4-bit IMA ADPCM, in blocks of 256 bytes (Section 4.2.1 of `docs/design/engine.md`). | Listening test of drum hits in 3 bits |
+| PROP-8 | Codec | Breaks in 3 bits (OD-64), in blocks of 192 bytes with the step sizes of IMA ADPCM and with distances and index changes of their own. Drum hits in 4-bit IMA ADPCM, in blocks of 256 bytes (Section 4.2.1 of `docs/design/engine.md`). | Listening test of drum hits in 3 bits |
 | PROP-9 | Rate of the samples | 21.85 kHz for the breaks of OD-65, so that they fit in 176 KiB. 22.05 kHz by default for drum hits, and 44.1 kHz per sample. | Owner, and listening |
 | PROP-10 | Interpolation | Hold, linear, and smooth, chosen per automated parameter in a clip | Owner |
 | PROP-11 | FFT unit | Spectrum display first, then a test for time-stretch | Benchmark |
@@ -288,7 +290,7 @@ The owner wants the 16 KiB that a fifth project would have taken to be used else
 
 The recommended use is samples, because 16 KiB hold about 1.5 s more at 22.05 kHz in 4 bits, or 2.0 s in 3 bits (calculated from Section 5.2 of `docs/research/feasibility.md`). The alternative is code, if the image grows beyond 528 KiB. The choice can wait until the size of the image is known (question 15 in Section 10).
 
-With the free space, samples have 256 KiB. The proposed split is 176 KiB for breaks and 80 KiB for drum hits. The bars of OD-65 last 21.7 s. In the 3-bit format, they take 177.4 KiB at 22.05 kHz and 175.9 KiB at a common rate of 21.85 kHz (calculated with `vave-samples`). The rate of each recording differs from this by up to 0.6%, because it fills whole blocks:
+With the free space, samples would have 256 KiB. The proposed split is 176 KiB for breaks and 80 KiB for drum hits. The bars of OD-65 last 21.7 s. In the 3-bit format, they take 177.4 KiB at 22.05 kHz and 175.9 KiB at a common rate of 21.85 kHz (calculated with `vave-samples`). The rate of each recording differs from this by up to 0.6%, because it fills whole blocks:
 
 | Recording | Seconds | Rate in Hz | KiB |
 | --- | --- | --- | --- |

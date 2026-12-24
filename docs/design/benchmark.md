@@ -68,7 +68,7 @@ The decoder reads one code byte with its two samples at a time, because decoding
 
 A recording can end inside its last block. The type `Samples` holds checked data with the number of its samples, and `Decoder::render_samples` plays silence after the last one. Up to there it gives the same results as `render`. By the calibrated estimate, it costs about 120 cycles more per audio block than `render`, which takes about 9,000 for a drum hit and 24,000 for a break at four times the speed. From the last sample until at most one ADPCM block later, silencing the surplus costs up to about 2,000 cycles more per audio block.
 
-`vave-dsp` also has a decoder for the 3-bit format of the breaks (Section 4.2.1 of `docs/design/engine.md`). The kernel `decoder-3-bit` checks it in the emulator. The loads still play breaks with the 4-bit decoder. Section 5.5 estimates the difference.
+`vave-dsp` also has a decoder for the 3-bit format of the breaks (Section 4.2.1 of `docs/design/engine.md`). The kernels `decoder-3-bit`, `decoder-3-bit-slow`, and `decoder-3-bit-end` check it in the emulator. The loads still play breaks with the 4-bit decoder. Section 5.5 estimates the difference.
 
 WaveGraph's effects use Q23, and its sampler uses 64-byte blocks, so it is a model here and not a dependency. Its licence, and that of the STM32F modules of Mutable Instruments, would allow reuse (Section 2 of `docs/research/prior-art.md`). `audio-codec-algorithms` is a development dependency for the tests only, under Apache-2.0, one of its two licences. It reads the block format of [RIFF], but it limits a step index above 88 where the decoder returns an error.
 
@@ -447,11 +447,11 @@ One track costs this much, with its modulation, its three inserts, and its level
 
 The two slices read up to 16 lines of 64 bytes from flash in the block in which they start. If none of them is cached, these add 8 to 12 (calculated). A break track then still costs less than a synthesizer track.
 
-The loads play breaks with the 4-bit decoder. The decoder for the 3-bit format of OD-64 costs this much by the calibrated value at `"s"`, in cycles per frame and voice, without the start of a slice:
+The loads play breaks with the 4-bit decoder. The decoder for the 3-bit format of OD-64 costs this much by the calibrated value at `"s"`, in cycles per frame and voice, without the start of a slice. `just device-cost` prints these figures after the loads:
 
 | Speed of the recording | 4 bits | 3 bits |
 | --- | --- | --- |
-| 0.6 | 52 | 55 |
+| 0.6 | 52 | 56 |
 | 3.9 | 140 | 153 |
 
 With 3 bits, two slices in the slowest block, of which one starts, take about 6 thousand cycles more (calculated).
