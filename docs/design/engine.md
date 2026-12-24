@@ -14,7 +14,7 @@ The engine turns the events of the sequencer into sound. Each track holds its mo
 
 The owner decided on 4 tracks at most (OD-4), 3 inserts and shared sends (OD-6), the instruments (OD-10 to OD-13), three values per note (OD-16), glide with two curves (OD-27, OD-47), one break track at most (OD-49), 4 sounding drum hits (OD-50), a control tick that may last 64 frames (OD-51), and 2 drum tracks at most (OD-52). Depth of sound design comes before tracks and voices (OD-5).
 
-On 2026-12-23, the owner also decided on at most 4 modulators per track (OD-55), with 32 connections and 4 macros (OD-43), 3 inserts (OD-6), and 8 configurable drum hits (OD-12) as before, and on physical modelling as the fourth synthesizer engine after virtual analogue, FM, and wavetable (OD-57). The 4 scenes (OD-56) and 4 projects (OD-58) of that day do not affect the engine. OD-63 gives a drum hit noise as an alternative to a recording, and parameters for a separate decay of the recording or noise, the FM feedback of the tone, and a choke. On 2026-12-24, the owner accepted the sound of separate models for the drums of two analogue machines (OD-80).
+On 2026-12-23, the owner also decided on at most 4 modulators per track (OD-55), with 32 connections and 4 macros (OD-43), 3 inserts (OD-6), and 8 configurable drum hits (OD-12) as before, and on physical modelling as the fourth synthesizer engine after virtual analogue, FM, and wavetable (OD-57). The 4 scenes (OD-56) and 4 projects (OD-58) of that day do not affect the engine. OD-63 gives a drum hit noise as an alternative to a recording, and parameters for a separate decay of the recording or noise, the FM feedback of the tone, and a choke. On 2026-12-24, the owner accepted the sound of separate models for the drums of two analogue machines (OD-93).
 
 Everything else here is a proposal. Section 3 of `docs/design/architecture.md` holds the decisions, and its Section 5 the proposals cited as PROP.
 
@@ -253,7 +253,7 @@ A clap needs several bursts in a row, which one decay cannot give. The clap mode
 
 #### 4.3.1. Drum Models
 
-The owner asked on 2026-12-24 whether the kit could use "several different synthesis engines for different drum hits", heard the result, and accepted it (OD-80). The models, their split into kernels, and all details below are proposals.
+The owner asked on 2026-12-24 whether the kit could use "several different synthesis engines for different drum hits", heard the result, and accepted it (OD-93). The models, their split into kernels, and all details below are proposals.
 
 The module `drums` of `vave-dsp` has four kernels. Each follows the circuit of a group of sounds, and a `Kind` selects the constants of one sound or machine:
 
@@ -266,8 +266,14 @@ The module `drums` of `vave-dsp` has four kernels. Each follows the circuit of a
 
 "808" and "909" stand for the Roland TR-808 and TR-909. The project wrote the models from published descriptions of the circuits [TR-808] [TR-909] [WERNER-BD] [WERNER-CY] and fitted the constants and settings to recordings of the machines. It copied no code, and no recording is in the repository or in the models.
 
-- A model works in segments of 32 frames from its own start. Settings that `set` passes apply from the next segment, in which levels, pitch, and filters move in a straight line.
-- `level` gives about the largest level that the next samples can reach, and `is_finished` tells that the sound is below -80 dB. Both serve the choice of a voice.
+- A model works in segments of 32 frames from its own start. Settings that `set` passes apply from the next segment, in which levels, filters, and the pitch of `Kick` move in a straight line. The pitch of `Snare` moves in one step per segment.
+- The pitch of `Snare` has already fallen for one segment when the first one sounds, so a sweep starts below the interval that `Sweep` sets.
+- `level` gives about the largest level that the next samples can reach, with the click of `Kick` and the noise. It serves the choice of a voice.
+- `is_finished` tells that the decays have ended, at -80 dB or where the amplifier of the machine cuts them off. It does not look at the levels of the settings, so a hit goes on when a modulator holds its level at 0 for a while. The tail of `Clap` is the exception: at a level of 0 it counts as ended, so that it does not hold a voice in silence. A modulator that holds `Tail level` at 0 when the last burst is over therefore ends the clap.
+- The last burst of `Clap` decays 5.92 times as slowly as the others in the 808 and 5.09 times in the 909, by the fits. `Bst decay` therefore ends at 0.5 s, so the last burst is over after at most 4 s (calculated). The presets use up to 0.02 s.
+- With decays near 0, the filters after the amplifier can still ring when a hit is finished, so its end can click. A reviewer of this project measured up to -33.5 dB, with the rim shot of the 808. `Snare` now waits until its offset has fallen below -80 dB. The kit can end the hits of the other models through the ring-down of Section 5.6 (proposal).
+- Peaks go above full scale: a closed hi-hat reaches up to 8.5 dBFS (measured in the review of the models), so loud settings need headroom before the limiter.
+- The kernels do not oversample. At full `Drive`, the aliases of a bass drum with a sine of 2 kHz are at -23 dB (measured in the same review).
 - `drums::presets` holds 27 fitted sounds, 17 of the 808 and 10 of the 909, as constants with names of at most 12 characters. They become presets of the kit.
 - The hi-hats and cymbals of the 909 are recordings in the machine itself [TR-909], so the kit plays them as recordings, which the owner found good: "cymbal samples for the 909 sounds good".
 
@@ -280,7 +286,7 @@ A model is an entry of `Sample`, after `Noise`. A hit with a model plays the mod
 The hit reads `Sample` in the first tick of its note, as before, so a lane can give each step another model.
 
 - Values: the settings of a model use the numbers of the hit that the tone and the recording would use. Section 7.2 gives their names and curves for each model. A number stores a value from 0 to 1, which every curve accepts, so each value stays valid for each model.
-- Choice by hand: when the user selects a model entry, or goes from one to another kind of entry, the firmware also sets the numbers of the hit to the defaults of the new entry. A step from one recording to another changes only `Sample`. These are at most 13 changes, and a block takes 32 (Section 9). Without this, a decay or a level of the old sound would set some other property of the new one.
+- Choice by hand: when the user selects a model entry, or goes from one to another kind of entry, the firmware also sets the numbers of the hit to the defaults of the new entry. A step from one recording to another changes only `Sample`. These are at most 12 changes, and a block takes 32 (Section 9). Without this, a decay or a level of the old sound would set some other property of the new one.
 - Choice by a lane or a stored value: nothing else changes. A lane that switches between entries therefore suits entries with the same table, such as the bass drums of both machines.
 - Modulation: a connection stays on its number and moves the value from 0 to 1, whatever the number means. After a change of the model, it can move another property. The interface shows the present name, and it does not remove the connection.
 - Lanes: a lane also stays on its number and keeps its values.
@@ -298,10 +304,10 @@ Six kernels `Oscillator` would take about 30 thousand cycles per block (estimate
 
 - The loops take 7,392 bytes of RAM, once for both kits. The firmware lends the memory, as for the lines of the delay and the reverb, and the engine passes the loops to each kit. They come from the reserve of Section 7.1 of `docs/design/architecture.md`.
 - Flash would save the RAM, but a block reads 768 bytes of the loops, and the 12 to 15 cache lines would cost 6 to 11 thousand cycles if none is cached (calculated from Section 5.5 of `docs/design/benchmark.md`).
-- Metal hits that overlap share one place in the waves, as in the machine. When a hit starts while no other metal hit sounds, the kit creates `Oscillators` anew from the seed that noise would get (Section 4.3), so repeated hits differ and a clip still sounds the same after each start of playback.
+- Metal hits that overlap share one place in the waves, as in the machine. When a hit starts while no other metal hit sounds, the kit creates `Oscillators` anew from the seed that noise would get (Section 4.3), so repeated hits differ and a clip still sounds the same after each start of playback. The exception is a cymbal that still rings when playback starts: the oscillators go on, and the first metal hits of the clip differ from those of the last start.
 - The rate of the loops is the full 44.1 kHz. At half the rate, the hi-hats and the cymbal would lose what lies above 11 kHz, which holds between a tenth and a half of the energy of the originals (measured by this project on recordings).
 
-An earlier estimate suggested that a sound of `Metal` has to count as two of the 4 sounding hits. The shared loops make this rule unnecessary, so a kit keeps 4 sounding hits with any mixture (OD-50). The figures are in Section 5.5 of `docs/design/benchmark.md`.
+With the shared loops, a sound of `Metal` costs no more than a snare. A mixture of the dearest models still costs more than the drum hits that the loads count with, so Section 4.3.5 proposes a limit.
 
 #### 4.3.4. Models and the Voice Rules
 
@@ -309,6 +315,22 @@ An earlier estimate suggested that a sound of `Metal` has to count as two of the
 - End of a hit: a hit with a model ends when `is_finished` is true.
 - Choke: `Choke` acts as for any other hit. The closed and the open hi-hat of the 808 choke each other when both are in one group.
 - Replaced hits: a model renders the ticks into the same two buffers, before the gain, so the ring-down needs nothing new. Section 5.6 gives its measurements.
+
+#### 4.3.5. Cost Limit of a Kit
+
+A cymbal with three snares whose settings move costs about 58 thousand cycles per block more at `"s"` than the 4 hits of the loads, and 48 more at level 3. Two such kits do not fit beside the slowest load even at level 3 (Section 5.5 of `docs/design/benchmark.md`). The pressure of Section 10.1 does not prevent this, because it rises only after a block that was late or nearly late.
+
+The proposal is a weight for each hit, which a kit adds up when a hit starts:
+
+- A hit with `Snare` or `Metal` weighs 3, and any other hit weighs 2.
+- The sounding hits of a kit weigh at most 8 together. If a new hit would exceed this, the kit ends further hits as in Section 5.1, the quietest one first, and each goes on in the ring-down.
+
+Four recordings, tones, bass drums, or claps still sound together, and so do a cymbal, a snare, and a bass drum. A fourth hit beside these ends the quietest one. The dearest mixture then costs about 119 thousand cycles at `"s"`, which is 5 more than the loads count with, and 112 at level 3, which is 1 less (calculated from the table in Section 5.5 of `docs/design/benchmark.md`).
+
+The rule narrows OD-50, by which 4 hits sound at the same time, so it needs a decision of the owner (question 15 in Section 16). Two alternatives were rejected:
+
+- A limit of two snares: a cymbal, two snares, and a bass drum still cost about 160 at `"s"`.
+- Half the rate for the filters of the models: it halves only what moving settings add, which is 7 to 11 of the 36 thousand cycles of a snare or a cymbal (calculated).
 
 ### 4.4. Virtual Analogue Synthesizer
 
@@ -668,7 +690,8 @@ The next table gives the name of each number, and the one after it the curves. A
 | All that end in `level` | `Decibels`, -60 to 0 dB |
 | `Clk tone`, `Nse tone`, `Tone`, `Low cut` | `Linear`, -32 to 32 semitones from the filter of the machine |
 | `Tone freq`, `Sweep`, `Sweep time`, `Ratio` | As `Tone freq`, `Sweep`, `Sweep time`, and `FM ratio` above |
-| `Decay`, `Clk decay`, `Nse decay`, `Bst decay`, and `Tail decay` of `Clap` | `Square`, 0 to 4 s |
+| `Decay`, `Clk decay`, `Nse decay`, and `Tail decay` of `Clap` | `Square`, 0 to 4 s |
+| `Bst decay` | `Square`, 0 to 0.5 s, because the last burst takes 5 to 6 times as long |
 | `Decay` and `Tail decay` of `Metal` | `Square`, 0 to 8 s, because the cymbal of the 808 rings for more than 4 s |
 | `Hold` | `Square`, 0 to 0.25 s |
 | `Spacing` | `Exponential`, 2 ms, 4.643856 octaves, which ends at 50 ms |
@@ -678,7 +701,7 @@ The next table gives the name of each number, and the one after it the curves. A
 - Times of a model are the times of a fall by 60 dB. `Clk noise` is the share of noise in the click, `Balance` the share of the second sine, and `Bite` the strength of the uneven amplifier.
 - The hi-hats have no tail, so `Tail level` and `Tail decay` have no effect on them.
 - `Sample` and `Choke` are choices for each model, and no other number is one. This has to stay so, because a project stores a choice by its index and all other values as steps (Section 5.6 of `docs/design/project-format.md`). The descriptors that `vave-mod` and `vave-project` read therefore need no knowledge of the models. The kit has one more function, which returns the descriptor of a number for an entry of `Sample`, for the interface and for its own conversion of values.
-- Two machines share one table for each kernel, so a new kind of an existing kernel is only a new entry at the end of the list. The LinnDrum, which comes next for the owner (OD-80), needs none, because it plays recordings.
+- Two machines share one table for each kernel, so a new kind of an existing kernel is only a new entry at the end of the list. The LinnDrum, which comes next for the owner (OD-93), needs none, because it plays recordings.
 
 Number 15 is `Pitch`, `Linear` from -32 to 32 semitones, per voice, with `NoteValue::Engine`. For the hit that the voice plays, it shifts the tone and either the recording or the brightness of the noise, or a model as Section 4.3.2 states. The parameters of the hits exist once per track, because an entry per voice for 8 hits would multiply the targets (Section 4 of `docs/design/modulation.md`).
 
@@ -858,7 +881,7 @@ The check of the output block keeps a faulty track out of the delay and the reve
 
 ## 11. Memory
 
-`Engine::new` and `Track::new` are `const`, so the engine lives in a static, and all modules start as `Empty`. A kit creates its voices one by one as notes start, because a whole kit could fill the largest frame that Section 11.1 allows on its own.
+`Engine::new` and `Track::new` are `const`, so the engine lives in a static, and all modules start as `Empty`. A kit may take 2,560 bytes, which is more than the largest frame that Section 11.1 allows, so a kit never lies on the stack as a whole. An empty kit is a constant. The function that changes the instrument copies it from flash into its place in the static, and no function takes or returns a kit by value. The kit then creates its voices one by one in their places as notes start.
 
 The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/architecture.md`). They are proposals, and the crate checks them with `size_of` at compile time:
 
@@ -967,10 +990,15 @@ These tests belong to `vave-dsp`, beside those that Section 3.3 of `docs/design/
 These tests belong to `vave-dsp`, beside those that Section 3.3 of `docs/design/benchmark.md` asks of every kernel. The repository holds no recording, so no test compares a model with its original.
 
 - Splits: any split gives the same bits, for each model and for the oscillators.
-- Presets: each preset has a name of at most 12 characters, a peak within the full scale and not far below it, and an end.
+- Presets: all 27 are in the list, 17 of the 808 and 10 of the 909. Each one has a name of its own of at most 12 characters, a peak within the full scale and not far below it, and an end.
 - Settings: the output stays finite while all settings jump to random values, and a jump of level, pitch, and drive makes no step above 0.12 of full scale.
-- Parts: a kick sounds at its frequency, starts its sweep at the set interval, and falls by 60 dB in its decay after the hold. A clap has four bursts at its spacing.
-- `level` never rises, except in a clap, and the next 512 frames reach at most 3 times its value plus 0.02.
+- Parts of a kick: it sounds at its frequency, starts its sweep at the set interval, has the slow part of the sweep, rises in a few frames, and falls by 60 dB in its decay after the hold. It ends where the amplifier of its machine cuts it off, but not before its click.
+- Pitch: the presets of `Kick` end within 10% of the pitches of the machines.
+- Parts of a snare: the sweep, the second sine, and the noise fall in their own times, and the noise ends at its cut. The strength of the even overtones matches the uneven clip.
+- Parts of a metal hit: each band has its own decay and cut, and a share of the squares passes beside the bands of the cowbell.
+- Parts of a clap: it has four bursts at its spacing, the last one falls 5 to 6 times as slowly, and the tail falls in its decay.
+- Ends: a level of 0 for ten ticks ends no hit of a kick, a snare, a hat, a cymbal, or a cowbell. After its end, a kick without a click is exactly silent, and a snare stays below -80 dB.
+- `level` includes the click of a kick. It never rises, except in a clap, and the next 512 frames reach at most 3 times its value plus 0.02.
 - Oscillators: the loops have the frequencies of the machine, and the cowbell gets only two of them.
 
 The tests of the kit cover what Section 4.3.2 states: a sounding hit keeps its model and its settings while `Sample` names another entry, and `Pitch` moves each model.
@@ -1182,6 +1210,7 @@ Questions for the owner, which need listening or taste:
 | 12 | Do drum hits sound better with noise shaping, as the breaks have it (Section 4.2.1)? | No shaping |
 | 13 | Do drum hits sound good in 3 bits? | 4 bits |
 | 14 | Do slices in a new order need a start of their own, because some hits are early (Section 4.2.2)? | Equal slices |
+| 15 | May a snare, a hi-hat, or a cymbal count as one and a half of the 4 sounding hits of a kit (Section 4.3.5)? | Four hits of any kind, with the pressure of Section 10.1 |
 
 Questions for a measurement or a later design:
 

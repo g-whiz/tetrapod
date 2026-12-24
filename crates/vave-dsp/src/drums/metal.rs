@@ -395,6 +395,8 @@ impl Metal {
     /// `squares` comes from [`Oscillators::render`]. It is `pair` for a
     /// [cowbell](Kind::Cowbell) and `all` for the others. The frames that only one of the
     /// slices has stay as they are. The function is safe to call in the audio path.
+    ///
+    /// All `squares` are finite, because one that is not stays in the filters.
     pub fn render(&mut self, squares: &[f32], output: &mut [f32]) {
         let mut done = 0;
         while let (Some(squares @ [_, ..]), Some(rest @ [_, ..])) =
@@ -415,13 +417,20 @@ impl Metal {
     #[must_use]
     pub fn level(&self) -> f32 {
         let [first, second] = &self.bands;
-        (first.level.value + second.level.value) * (1.0 + self.bite.value)
+        let levels = first.level.value.max(0.0) + second.level.value.max(0.0);
+        levels * (1.0 + self.bite.value)
     }
 
-    /// Returns whether the hit has fallen below -80 dB.
+    /// Returns whether the decays of all bands have ended.
+    ///
+    /// The levels of the settings have no effect, because they can rise again.
     #[must_use]
     pub fn is_finished(&self) -> bool {
-        self.bands.iter().all(|band| band.level.is_silent())
+        let Constants { levels, cut, .. } = self.constants;
+        let mut bands = self.bands.iter().zip(levels);
+        bands.all(|(band, level)| {
+            *level == 0.0 || cut_off(band.fall.0, *cut) == 0.0 && band.level.is_silent()
+        })
     }
 
     /// Moves the filters to the settings.

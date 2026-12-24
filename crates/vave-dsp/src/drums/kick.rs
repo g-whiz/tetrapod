@@ -258,19 +258,28 @@ impl Kick {
         }
     }
 
-    /// Returns the largest level that the next samples can reach, apart from the click.
+    /// Returns about the largest level that the next samples can reach.
     ///
     /// The function is safe to call in the audio path.
     #[must_use]
     pub fn level(&self) -> f32 {
         let [before, after] = &self.levels;
-        after.value * bend(before.value)
+        let sine = (after.value * bend(before.value)).max(0.0);
+        if !self.clicks {
+            return sine;
+        }
+        let pulse = (self.pulse_level.value * self.pulse_fall).abs();
+        let noise = self.noise_level.value * (1.0 / WORD);
+        let [_, low] = self.noise_lows;
+        sine + pulse.max(self.pulse_low.abs()) + noise.max(low.abs())
     }
 
-    /// Returns whether all samples from now on are 0.
+    /// Returns whether the decays of the sine and of the click have ended.
+    ///
+    /// The levels of the settings have no effect, because they can rise again.
     #[must_use]
     pub fn is_finished(&self) -> bool {
-        self.levels[0].is_silent() && !self.clicks
+        self.levels[0].is_silent() && !self.clicks && self.noise_fall.0 == 0.0
     }
 
     fn start_segment(&mut self) {
@@ -296,7 +305,7 @@ impl Kick {
         self.levels[0].start(before * cut_off(fall, self.constants.cut));
         self.levels[1].start(settings.level.value() * after);
 
-        if !self.clicks {
+        if !self.clicks && self.noise_fall.0 == 0.0 {
             return;
         }
         let [pulse, noise] = click_levels(self.constants, settings);

@@ -5,10 +5,13 @@ use vave_dsp::{
     Frequency, TICK_FRAMES,
     drums::{
         Amount, FallTime, Hold, Shift, Sweep,
-        clap::{self, Clap, Spacing},
+        clap::{self, BurstDecay, Clap, Spacing},
         kick::{self, Kick},
         metal::{self, LOOP_SAMPLES, Loops, Metal, Oscillators},
-        presets::{ALL, KICK_808, Preset, SNARE_808, Sound},
+        presets::{
+            ALL, CLAP_808, COWBELL_808, CYMBAL_808, KICK_808, OPEN_HAT_808, Preset, SNARE_808,
+            SNARE_909, Sound,
+        },
         snare::{self, Snare},
     },
     fm::Ratio,
@@ -162,6 +165,7 @@ fn any_settings(random: &mut Random, sound: Sound) -> Sound {
     let [first, second, third, fourth] = [(); 4].map(|()| amount());
     let mut time = || FallTime::new(random.between(0.0, 8.0)).unwrap();
     let [decay, other_decay, sweep_time] = [(); 3].map(|()| time());
+    let burst_decay = BurstDecay::new(random.between(0.0, 0.5)).unwrap();
     let mut shift = || Shift::new(random.between(-64.0, 64.0)).unwrap();
     let [tone, low_cut] = [(); 2].map(|()| shift());
     let sweep = Sweep::new(random.between(0.0, 48.0)).unwrap();
@@ -216,7 +220,7 @@ fn any_settings(random: &mut Random, sound: Sound) -> Sound {
             clap::Settings {
                 level: first,
                 spacing: Spacing::new(random.between(0.002, 0.05)).unwrap(),
-                decay,
+                decay: burst_decay,
                 tail: second,
                 tail_decay: other_decay,
                 tone,
@@ -235,6 +239,7 @@ fn every_parameter_keeps_its_range() {
     assert_range(Amount::new, Amount::value, 0.0, 1.0);
     assert_range(Shift::new, Shift::semitones, -64.0, 64.0);
     assert_range(Spacing::new, Spacing::seconds, 0.002, 0.05);
+    assert_range(BurstDecay::new, BurstDecay::seconds, 0.0, 0.5);
 }
 
 #[test]
@@ -507,7 +512,7 @@ fn a_clap_has_four_bursts_at_its_spacing() {
     let settings = clap::Settings {
         level: Amount::MAX,
         spacing: Spacing::new(0.02).unwrap(),
-        decay: FallTime::new(0.01).unwrap(),
+        decay: BurstDecay::new(0.01).unwrap(),
         tail: Amount::MIN,
         tail_decay: FallTime::MIN,
         tone: Shift::new(12.0).unwrap(),
@@ -539,4 +544,484 @@ fn the_click_of_a_kick_is_brighter_with_a_higher_tone() {
     };
     let gain = bright_part(24.0) / bright_part(0.0);
     assert!(gain > 2.0, "only {gain} times");
+}
+
+fn snare_settings(preset: &Preset) -> snare::Settings {
+    match preset.sound {
+        Sound::Snare(_, settings) => settings,
+        _ => panic!("the preset is no snare"),
+    }
+}
+
+fn metal_settings(preset: &Preset) -> metal::Settings {
+    match preset.sound {
+        Sound::Metal(_, settings) => settings,
+        _ => panic!("the preset is no metal"),
+    }
+}
+
+fn seconds(time: f32) -> FallTime {
+    FallTime::new(time).unwrap()
+}
+
+/// Returns the seconds until a hit is finished.
+fn length(sound: Sound) -> f32 {
+    let mut hit = Hit::new(sound, 1);
+    let mut ticks = 0_u16;
+    while !hit.is_finished() {
+        hit.render(&mut [0.0; TICK]);
+        ticks += 1;
+    }
+    f32::from(ticks) * f32::from(TICK_FRAMES) / 44_117.65
+}
+
+/// Returns the level in decibels around a time in seconds.
+fn level_at(samples: &[f32], time: f32) -> f64 {
+    let middle = rounded(time * 44_117.65);
+    let part = &samples[middle - 220..middle + 220];
+    let sum: f64 = part.iter().map(|sample| f64::from(*sample).powi(2)).sum();
+    decibels((sum / 440.0).sqrt())
+}
+
+/// Returns the pitch between two frames from the rising zero crossings.
+fn pitch(samples: &[f32], from: usize, to: usize) -> f64 {
+    let crossings: Vec<f64> = (from..to)
+        .filter(|place| samples[*place] < 0.0 && samples[place + 1] >= 0.0)
+        .map(|place| {
+            let (before, after) = (f64::from(samples[place]), f64::from(samples[place + 1]));
+            f64::from(u32::try_from(place).unwrap()) - before / (after - before)
+        })
+        .collect();
+    let cycles = u32::try_from(crossings.len() - 1).unwrap();
+    f64::from(cycles) * SAMPLE_RATE / (crossings[crossings.len() - 1] - crossings[0])
+}
+
+#[test]
+fn the_presets_are_complete_and_their_names_fit_the_screen() {
+    let names: Vec<&str> = ALL.iter().map(|preset| preset.name).collect();
+    let of = |machine: &str| {
+        names
+            .iter()
+            .filter(|name| name.starts_with(machine))
+            .count()
+    };
+    assert_eq!([of("808 "), of("909 "), names.len()], [17, 10, 27]);
+    for (place, name) in names.iter().enumerate() {
+        assert!(name.len() <= 12, "{name}");
+        assert!(!names[..place].contains(name), "{name} is there twice");
+    }
+}
+
+#[test]
+fn the_drums_of_the_presets_end_at_the_pitches_of_the_machines() {
+    let mut pitches = Vec::new();
+    for Preset { name, sound, .. } in ALL {
+        let Sound::Kick(..) = sound else {
+            continue;
+        };
+        let end = rounded(0.95 * 44_117.65 * length(*sound)).min(8800);
+        let samples = samples(*sound, 1, end + 2);
+        pitches.push((*name, pitch(&samples, 2 * end / 5, end)));
+    }
+    let expected = [
+        ("808 Kick", 50.0),
+        ("808 Kick S", 50.0),
+        ("808 Tom L", 89.0),
+        ("808 Tom M", 136.0),
+        ("808 Tom H", 189.0),
+        ("808 Conga L", 201.0),
+        ("808 Conga M", 282.0),
+        ("808 Conga H", 413.0),
+        ("909 Kick", 53.0),
+        ("909 Kick S", 53.0),
+        ("909 Kick Sf", 53.0),
+    ];
+    assert_eq!(pitches.len(), expected.len(), "{pitches:?}");
+    for ((name, hertz), (expected_name, expected)) in pitches.into_iter().zip(expected) {
+        assert_eq!(name, expected_name);
+        assert!((hertz / expected - 1.0).abs() < 0.1, "{name}: {hertz} Hz");
+    }
+}
+
+#[test]
+fn a_level_of_0_for_a_few_ticks_ends_no_hit() {
+    let silent = |sound| match sound {
+        Sound::Metal(kind, settings) => Sound::Metal(
+            kind,
+            metal::Settings {
+                level: Amount::MIN,
+                second: Amount::MIN,
+                ..settings
+            },
+        ),
+        Sound::Snare(kind, settings) => Sound::Snare(
+            kind,
+            snare::Settings {
+                noise: Amount::MIN,
+                ..settings
+            },
+        ),
+        Sound::Kick(kind, settings) => Sound::Kick(
+            kind,
+            kick::Settings {
+                click: Amount::MIN,
+                ..settings
+            },
+        ),
+        sound => sound,
+    };
+    let noise_only = |preset: &Preset| {
+        let settings = snare::Settings {
+            level: Amount::MIN,
+            decay: FallTime::MIN,
+            noise: Amount::MAX,
+            noise_decay: seconds(0.5),
+            ..snare_settings(preset)
+        };
+        Sound::Snare(snare::Kind::Snare808, settings)
+    };
+    let click_only = Sound::Kick(
+        kick::Kind::Kick808,
+        kick::Settings {
+            level: Amount::MIN,
+            hold: Hold::MIN,
+            decay: FallTime::MIN,
+            click: Amount::MAX,
+            click_noise: Amount::MAX,
+            click_decay: seconds(0.5),
+            ..steady_kick(100.0)
+        },
+    );
+    let hits = [
+        OPEN_HAT_808.sound,
+        CYMBAL_808.sound,
+        COWBELL_808.sound,
+        noise_only(&SNARE_808),
+        click_only,
+    ];
+    for sound in hits {
+        let mut hit = Hit::new(sound, 1);
+        let mut block = [0.0; 40 * TICK];
+        hit.render(&mut block);
+        hit.set(silent(sound));
+        for _ in 0..10 {
+            hit.render(&mut block[..TICK]);
+            assert!(!hit.is_finished(), "{sound:?} ends");
+        }
+        hit.set(sound);
+        hit.render(&mut block);
+        assert!(peak(&block) > 0.02, "{sound:?} stays silent");
+    }
+}
+
+#[test]
+fn a_kick_is_finished_only_after_its_click() {
+    let settings = kick::Settings {
+        level: Amount::MIN,
+        hold: Hold::MIN,
+        decay: FallTime::MIN,
+        click: Amount::MAX,
+        click_noise: Amount::new(0.5).unwrap(),
+        click_decay: seconds(0.3),
+        ..steady_kick(100.0)
+    };
+    let length = length(Sound::Kick(kick::Kind::Kick909, settings));
+    assert!((0.35..0.45).contains(&length), "{length} s");
+}
+
+#[test]
+fn a_kick_is_silent_from_the_frame_after_it_is_finished() {
+    let settings = kick::Settings {
+        hold: Hold::MIN,
+        decay: seconds(0.03),
+        ..steady_kick(5000.0)
+    };
+    let mut kick = Kick::new(kick::Kind::Kick909, 1, settings);
+    let mut last = [0.0];
+    while !kick.is_finished() {
+        kick.render(&mut last);
+    }
+    let mut rest = [1.0; 4 * TICK];
+    kick.render(&mut rest);
+    assert!(peak(&rest) == 0.0, "{}", peak(&rest));
+}
+
+#[test]
+fn the_level_of_a_kick_includes_its_click() {
+    for click_noise in [Amount::MIN, Amount::MAX] {
+        let settings = kick::Settings {
+            level: Amount::MIN,
+            click: Amount::MAX,
+            click_noise,
+            click_decay: seconds(0.1),
+            click_tone: Shift::new(24.0).unwrap(),
+            ..steady_kick(100.0)
+        };
+        let mut kick = Kick::new(kick::Kind::Kick808, 1, settings);
+        let level = kick.level();
+        let mut block = [0.0; 512];
+        kick.render(&mut block);
+        let peak = peak(&block);
+        assert!(peak > 0.2 && peak <= level, "{peak} at a level of {level}");
+    }
+}
+
+#[test]
+fn a_kick_is_cut_off_before_an_even_fall_would_end() {
+    let settings = kick::Settings {
+        hold: Hold::MIN,
+        decay: seconds(1.0),
+        ..steady_kick(100.0)
+    };
+    for (kind, expected) in [
+        (kick::Kind::Tom808, 80.0 / 60.0),
+        (kick::Kind::Kick808, 54.1 / 60.0),
+        (kick::Kind::Kick909, 35.4 / 60.0),
+    ] {
+        let length = length(Sound::Kick(kind, settings));
+        assert!(
+            (length - expected).abs() < 0.01,
+            "{kind:?} takes {length} s"
+        );
+    }
+}
+
+#[test]
+fn the_sweep_of_a_kick_has_a_slow_part() {
+    let settings = kick::Settings {
+        sweep: Sweep::new(24.0).unwrap(),
+        sweep_time: seconds(0.05),
+        ..steady_kick(1000.0)
+    };
+    let kick = samples(Sound::Kick(kick::Kind::Kick808, settings), 1, 5000);
+    let left = pitch(&kick, 2100, 2300) - 1000.0;
+    let expected = 3000.0 * 0.125 * 10_f64.powf(-3.0 * 2200.0 / SAMPLE_RATE / 0.2);
+    assert!(
+        (left / expected - 1.0).abs() < 0.15,
+        "{left} Hz, not {expected}"
+    );
+}
+
+#[test]
+fn a_kick_rises_within_a_few_frames() {
+    let first = |kind| samples(Sound::Kick(kind, steady_kick(50.0)), 1, 4);
+    let steps = first(kick::Kind::Kick909);
+    let full = steps[3] / (3.0 * 0.306 + 0.082);
+    for (step, share) in steps.iter().zip([0.306, 0.612, 0.918]) {
+        assert!((step / full - share).abs() < 0.03, "{steps:?}");
+    }
+    assert!(steps[3] > 0.5, "{steps:?}");
+}
+
+#[test]
+fn the_sweep_of_a_snare_falls_by_60_db_in_its_time() {
+    let settings = snare::Settings {
+        level: Amount::MAX,
+        frequency: Frequency::new(1000.0).unwrap(),
+        balance: Amount::MIN,
+        sweep: Sweep::new(12.0).unwrap(),
+        sweep_time: seconds(0.3),
+        decay: FallTime::MAX,
+        drive: Amount::MIN,
+        noise: Amount::MIN,
+        ..snare_settings(&SNARE_808)
+    };
+    let snare = samples(Sound::Snare(snare::Kind::Snare808, settings), 1, 5000);
+    for (from, to) in [(100, 300), (4300, 4500)] {
+        let middle = f64::from(u32::try_from(from + to).unwrap()) / 2.0 / SAMPLE_RATE;
+        let expected = 1000.0 * (1.0 + 10_f64.powf(-3.0 * middle / 0.3));
+        let found = pitch(&snare, from, to);
+        assert!(
+            (found / expected - 1.0).abs() < 0.02,
+            "{found}, not {expected}"
+        );
+    }
+}
+
+#[test]
+fn the_second_sine_of_a_snare_has_a_decay_of_its_own() {
+    for (kind, part) in [
+        (snare::Kind::Snare808, 0.28),
+        (snare::Kind::Snare909, 0.74),
+        (snare::Kind::Tom909, 0.929),
+        (snare::Kind::Rim808, 0.546),
+        (snare::Kind::Claves808, 0.039_8),
+    ] {
+        let settings = snare::Settings {
+            level: Amount::MAX,
+            frequency: Frequency::new(1000.0).unwrap(),
+            balance: Amount::MAX,
+            ratio: Ratio::new(1.0).unwrap(),
+            sweep: Sweep::MIN,
+            decay: FallTime::MAX,
+            drive: Amount::MIN,
+            noise: Amount::MIN,
+            ..snare_settings(&SNARE_808)
+        };
+        let snare = samples(Sound::Snare(kind, settings), 1, 12_000);
+        let fallen = level_at(&snare, 0.05) - level_at(&snare, 0.25);
+        let expected = 60.0 * 0.2 / (8.0 * part);
+        assert!(
+            (fallen / expected - 1.0).abs() < 0.05,
+            "{kind:?}: {fallen} dB"
+        );
+    }
+}
+
+#[test]
+fn a_snare_that_leans_has_even_overtones() {
+    let second = |kind| {
+        let settings = snare::Settings {
+            level: Amount::MAX,
+            frequency: Frequency::new(1000.0).unwrap(),
+            balance: Amount::MIN,
+            sweep: Sweep::MIN,
+            decay: FallTime::MAX,
+            drive: Amount::MIN,
+            noise: Amount::MIN,
+            ..snare_settings(&SNARE_808)
+        };
+        let snare = samples(Sound::Snare(kind, settings), 1, 8192);
+        decibels(amplitude(&snare, 2000.0) / amplitude(&snare, 1000.0))
+    };
+    assert!(second(snare::Kind::Snare808) < -60.0);
+    for (kind, lean) in [
+        (snare::Kind::Snare909, 0.271),
+        (snare::Kind::Tom909, 0.282),
+        (snare::Kind::Rim808, 0.549),
+        (snare::Kind::Rim909, 0.022_9),
+    ] {
+        let expected = decibels(4.0 / (3.0 * TAU) * lean / (1.0 - lean / 2.0));
+        let found = second(kind);
+        assert!(
+            (found - expected).abs() < 1.0,
+            "{kind:?}: {found}, not {expected}"
+        );
+    }
+}
+
+#[test]
+fn the_noise_of_a_snare_has_a_decay_and_a_cut_of_its_own() {
+    let settings = snare::Settings {
+        level: Amount::MIN,
+        decay: FallTime::MIN,
+        sweep: Sweep::MIN,
+        noise: Amount::MAX,
+        noise_decay: seconds(0.6),
+        ..snare_settings(&SNARE_909)
+    };
+    let even = length(Sound::Snare(snare::Kind::Snare808, settings));
+    assert!((even - 0.8).abs() < 0.01, "{even} s");
+    let cut = length(Sound::Snare(snare::Kind::Snare909, settings));
+    assert!((cut - 0.6 * 8.73 / 60.0).abs() < 0.005, "{cut} s");
+}
+
+#[test]
+fn the_bands_of_a_metal_hit_fall_on_their_own_and_are_cut_off() {
+    let settings = metal::Settings {
+        level: Amount::MAX,
+        second: Amount::MAX,
+        ..plain_hat()
+    };
+    let with = |kind, decay, second_decay| {
+        Sound::Metal(
+            kind,
+            metal::Settings {
+                decay: seconds(decay),
+                second_decay: seconds(second_decay),
+                ..settings
+            },
+        )
+    };
+    for (kind, cut) in [
+        (metal::Kind::ClosedHat, 42.5),
+        (metal::Kind::OpenHat, 6.2),
+        (metal::Kind::Cymbal, 22.44),
+    ] {
+        let length = length(with(kind, 1.0, 0.0));
+        assert!(
+            (length - cut / 60.0).abs() < 0.01,
+            "{kind:?} takes {length} s"
+        );
+    }
+    let long = length(with(metal::Kind::Cymbal, 0.1, 1.0));
+    assert!((long - 22.44 / 60.0).abs() < 0.01, "{long} s");
+    let bell = length(with(metal::Kind::Cowbell, 0.1, 0.3));
+    assert!((bell - 0.4).abs() < 0.01, "{bell} s");
+}
+
+#[test]
+fn a_part_of_the_squares_passes_beside_the_bands_of_a_cowbell() {
+    let settings = metal::Settings {
+        level: Amount::MAX,
+        decay: FallTime::MAX,
+        bite: Amount::MIN,
+        ..metal_settings(&COWBELL_808)
+    };
+    let bell = samples(Sound::Metal(metal::Kind::Cowbell, settings), 1, 16_384);
+    let mut pair = vec![0.0; 16_384];
+    Oscillators::new(1).render(loops(), &mut pair, &mut vec![0.0; 16_384]);
+    let high = |samples: &[f32]| Spectrum::new(samples).power(10_000.0..20_000.0, &[]).sqrt();
+    let share = high(&bell) / high(&pair);
+    assert!((0.13..0.22).contains(&share), "a share of {share}");
+}
+
+#[test]
+fn the_last_burst_and_the_tail_of_a_clap_fall_as_set() {
+    let bursts = clap::Settings {
+        level: Amount::MAX,
+        spacing: Spacing::new(0.01).unwrap(),
+        decay: BurstDecay::new(0.1).unwrap(),
+        tail: Amount::MIN,
+        tail_decay: FallTime::MAX,
+        tone: Shift::new(0.0).unwrap(),
+        low_cut: Shift::new(0.0).unwrap(),
+    };
+    for (kind, factor) in [(clap::Kind::Clap808, 5.92), (clap::Kind::Clap909, 5.09)] {
+        let length = length(Sound::Clap(kind, bursts));
+        let expected = 0.03 + 0.1 * factor * 80.0 / 60.0;
+        assert!(
+            (length - expected).abs() < 0.01,
+            "{kind:?} takes {length} s"
+        );
+    }
+    let Sound::Clap(kind, settings) = CLAP_808.sound else {
+        panic!("the preset is no clap");
+    };
+    let tail = clap::Settings {
+        level: Amount::MIN,
+        tail: Amount::MAX,
+        tail_decay: seconds(1.0),
+        ..settings
+    };
+    let length = length(Sound::Clap(kind, tail));
+    assert!((length - 80.0 / 60.0).abs() < 0.01, "{length} s");
+    let samples = samples(Sound::Clap(kind, tail), 1, 44_118);
+    let fallen = level_at(&samples, 0.1) - level_at(&samples, 0.8);
+    assert!((fallen - 42.0).abs() < 4.0, "{fallen} dB in 0.7 s");
+}
+
+#[test]
+fn a_snare_with_a_short_decay_ends_without_a_step() {
+    for kind in [
+        snare::Kind::Rim808,
+        snare::Kind::Snare909,
+        snare::Kind::Tom909,
+        snare::Kind::Rim909,
+    ] {
+        let settings = snare::Settings {
+            level: Amount::MAX,
+            decay: FallTime::MIN,
+            noise: Amount::MIN,
+            noise_decay: FallTime::MIN,
+            ..snare_settings(&SNARE_909)
+        };
+        let mut snare = Snare::new(kind, 1, settings);
+        while !snare.is_finished() {
+            snare.render(&mut [0.0; TICK]);
+        }
+        let mut next = [0.0];
+        snare.render(&mut next);
+        assert!(peak(&next) <= 0.000_1, "{kind:?} ends at {}", next[0]);
+    }
 }
