@@ -6,8 +6,12 @@ usage() {
 usage: publish-page
 
 Starts the workflow that publishes the page of the interface from main on GitHub
-Pages, where everyone can see it, and waits until it has ended. Exits 1 if the
-workflow fails, or if main here is not main on GitHub.
+Pages, where everyone can see it, and waits until it has ended. Starts nothing
+and exits 1 if main here is not main on GitHub, if Pages does not take its files
+from GitHub Actions, or if the environment github-pages is missing or lets
+another branch than main deploy. Cancels the run and exits 1 if it is for another
+commit. Also exits 1 if the workflow fails. It reads the settings and does not
+change them.
 USAGE
 }
 
@@ -28,6 +32,10 @@ fail() {
     printf 'publish-page: %s\n' "$1" >&2
     exit 1
 }
+# Prints a value of the repository on GitHub, or nothing if it does not exist.
+setting() {
+    gh api "repos/{owner}/{repo}/$1" --jq "$2" 2>/dev/null || true
+}
 newest_run() {
     gh run list --workflow "${workflow}" --branch main --event workflow_dispatch --limit 1 \
         --json databaseId --jq '.[0].databaseId // 0'
@@ -36,6 +44,15 @@ newest_run() {
 local_main="$(git rev-parse --verify refs/heads/main)"
 remote_main="$(git ls-remote --exit-code origin refs/heads/main | cut -f 1)"
 [[ "${local_main}" == "${remote_main}" ]] || fail "main here is ${local_main}, but on GitHub it is ${remote_main}"
+
+[[ "$(setting pages .build_type)" == workflow ]] ||
+    fail "Pages is off, or does not take its files from GitHub Actions. Change that in the settings of the repository"
+environment=environments/github-pages
+[[ "$(setting "${environment}" .deployment_branch_policy.custom_branch_policies)" == true ]] ||
+    fail "the environment github-pages is missing, or does not name the branches that may deploy"
+branches="$(setting "${environment}/deployment-branch-policies" '[.branch_policies[] | "\(.type) \(.name)"] | join(", ")')"
+[[ "${branches}" == "branch main" ]] ||
+    fail "the environment github-pages has to let only the branch main deploy, and it lets: ${branches:-nothing}"
 
 before="$(newest_run)"
 gh workflow run "${workflow}" --ref main
@@ -47,4 +64,9 @@ for _ in {1..30}; do
     [[ "${run}" == "${before}" ]] || break
 done
 [[ "${run}" != "${before}" ]] || fail "the workflow did not start within a minute"
+run_commit="$(gh run view "${run}" --json headSha --jq .headSha)"
+if [[ "${run_commit}" != "${local_main}" ]]; then
+    gh run cancel "${run}"
+    fail "run ${run} is for ${run_commit} and not for ${local_main}, so it was cancelled"
+fi
 gh run watch "${run}" --exit-status

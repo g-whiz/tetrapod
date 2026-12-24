@@ -102,6 +102,13 @@ The emulator was the first plan for this page. It can start the plain image with
 
 The workflow `.github/workflows/pages.yml` publishes the page on GitHub Pages, where everyone can see it. It starts only by hand and only on `main`. Its first job builds the page with `just interface-page-publishable` and uploads the files. Its second job may publish, so it checks out nothing and runs no code of the repository. `just check-workflow-pins` accepts the permissions `pages: write` and `id-token: write` in this job and nowhere else. In return, it requires that the workflow starts only by hand, and that every step of this job uses `actions/deploy-pages`.
 
+The repository on GitHub needs these two settings, which only a person with access to its settings changes:
+
+- Pages is on, and its source is GitHub Actions.
+- The environment `github-pages` exists, and its deployment branches are limited to the branch `main`.
+
+`just interface-page-publish` reads both settings and starts nothing if one of them is different. When the run appears, the recipe compares its commit with the `main` that it checked, and cancels the run if they differ. `just publish-page-self-test` checks this with a stand-in for `gh`.
+
 These conditions hold for every page that is published:
 
 - It holds no recordings, and nothing that is made from them, such as pictures of waveforms.

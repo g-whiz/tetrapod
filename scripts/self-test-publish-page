@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'USAGE'
+usage: self-test-publish-page
+
+Runs scripts/publish-page in a throwaway repository with a program in place of
+gh, and fails unless it starts the workflow only with the right settings, and
+cancels a run for another commit. Nothing reaches GitHub.
+USAGE
+}
+
+case "$#:${1:-}" in
+    0:) ;;
+    1:-h | 1:--help)
+        usage
+        exit 0
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
+
+script="$(realpath "$(dirname "${BASH_SOURCE[0]}")")/publish-page"
+work="$(mktemp -d)"
+trap 'rm -rf -- "${work}"' EXIT
+mkdir "${work}/bin"
+# The answers are in the variables that each case sets. The log holds what would
+# change something on GitHub.
+cat >"${work}/bin/gh" <<'GH'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$1 $2" in
+    "api repos/{owner}/{repo}/pages") [[ -n "${PAGES}" ]] && printf '%s\n' "${PAGES}" ;;
+    "api repos/{owner}/{repo}/environments/github-pages") [[ -n "${POLICY}" ]] && printf '%s\n' "${POLICY}" ;;
+    "api repos/{owner}/{repo}/environments/github-pages/deployment-branch-policies") printf '%s\n' "${BRANCHES}" ;;
+    "run list") if [[ -e "${GH_LOG}" ]]; then printf '2\n'; else printf '1\n'; fi ;;
+    "run view") printf '%s\n' "${RUN_COMMIT}" ;;
+    "workflow run") printf 'start\n' >>"${GH_LOG}" ;;
+    "run cancel") printf 'cancel %s\n' "$3" >>"${GH_LOG}" ;;
+    "run watch")
+        printf 'watch %s\n' "$3" >>"${GH_LOG}"
+        exit "${WATCH_STATUS}"
+        ;;
+    *) exit 99 ;;
+esac
+GH
+printf '#!/usr/bin/env bash\n' >"${work}/bin/sleep"
+chmod +x "${work}/bin/gh" "${work}/bin/sleep"
+
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+git init --quiet --bare --initial-branch=main "${work}/github"
+git init --quiet --initial-branch=main "${work}/clone"
+cd "${work}/clone"
+commit() {
+    git -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty --message "$1"
+}
+commit first
+git remote add origin "${work}/github"
+git push --quiet origin main
+main="$(git rev-parse HEAD)"
+
+cases=0
+# expect NAME STATUS LOG [VARIABLE=VALUE ...]
+expect() {
+    local name="$1" wanted_status="$2" wanted_log="$3" status=0 log=""
+    shift 3
+    rm -f -- "${work}/log"
+    env PATH="${work}/bin:${PATH}" GH_LOG="${work}/log" PAGES=workflow POLICY=true \
+        BRANCHES="branch main" RUN_COMMIT="${main}" WATCH_STATUS=0 "$@" \
+        "${script}" >"${work}/output" 2>&1 || status=$?
+    [[ ! -e "${work}/log" ]] || log="$(paste -s -d ' ' "${work}/log")"
+    if [[ "${status}" != "${wanted_status}" || "${log}" != "${wanted_log}" ]]; then
+        printf 'self-test-publish-page: %s: exit %s with "%s", expected %s with "%s"\n' \
+            "${name}" "${status}" "${log}" "${wanted_status}" "${wanted_log}" >&2
+        cat -- "${work}/output" >&2
+        exit 1
+    fi
+    cases=$((cases + 1))
+}
+
+expect "right settings" 0 "start watch 2"
+expect "a failed run" 1 "start watch 2" WATCH_STATUS=1
+expect "a run for another commit" 1 "start cancel 2" RUN_COMMIT=0123456789
+expect "Pages is off" 1 "" PAGES=
+expect "Pages takes a branch" 1 "" PAGES=legacy
+expect "no environment" 1 "" POLICY=
+expect "no named branches" 1 "" POLICY=false
+expect "no branch" 1 "" BRANCHES=
+expect "another branch" 1 "" BRANCHES="branch main, branch feature/*"
+expect "a tag called main" 1 "" BRANCHES="tag main"
+commit second
+expect "main here is not on GitHub" 1 ""
+printf 'publish-page self-test passed: %s cases\n' "${cases}"
