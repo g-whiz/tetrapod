@@ -595,14 +595,14 @@ The profile of the firmware sets `opt-level = 3` for `vave-dsp`, `vave-mod`, and
 | --- | --- | --- |
 | Slowest load | 1,091 | 955 |
 | Kernel `synthesizer`, stage of the synthesizer | 142 | 115 |
-| `vave-dsp-check` | 514,288 bytes | 569,716 bytes |
+| `vave-dsp-check` | 548,224 bytes | 611,792 bytes |
 | `vave-firmware`, which holds only the test tone | 18,588 bytes | 18,588 bytes |
 | Program of `docs/design/ram-timing.md` | 274,764 bytes | 307,764 bytes |
 
 - Recovery core: its bytes and the core hash stay the same. The dependency hash changes, because it covers the profile. No bootstrap session has taken place yet, so the change costs no extra session.
 - Stack: the largest depths of the release build and the test build stay the same.
 - 64-bit multiplies: at 3, the compiler turns a division by a constant into a multiplication with a result of 64 bits, which can fail on the chip (Section 9 of `docs/research/hardware.md`). `just check-device-dsp` found this in the delay and in the decoders. They now hide the divisor or do without the division, and new code has to do the same. Division by a power of 2 is not affected.
-- Flash: an image may take 585,440 bytes by the linker script of `fm1`. With the kit, `vave-dsp-check` would exceed this at 3, because its static memory held a kernel with values other than 0 and took 158 KB of flash. The memory now starts empty and takes none, and the image has 570,056 bytes.
+- Flash: at 3, `vave-dsp-check` exceeds the first limit of the linker script of `fm1`, so it uses the whole application area (Section 5 of `docs/design/device-toolchain.md`). The static memory of its kernels starts empty, because one that held a kernel would take 158 KB more of the flash.
 - Cache: whether the larger code costs more in the cache than it saves is still open, and only the unit can show it. If it does, the best mix above is the next to measure.
 
 ### 5.6. Load From the Real Parts
