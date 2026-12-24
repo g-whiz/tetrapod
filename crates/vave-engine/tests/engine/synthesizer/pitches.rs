@@ -8,7 +8,7 @@ use super::stage::{SAMPLE_RATE, Stage, down, number, plain, share};
 ///
 /// The phase of the tone against a sine of `hertz` moves between two windows, which gives
 /// the difference of the two frequencies.
-fn cents_above(samples: &[f32], hertz: f64) -> f64 {
+pub(super) fn cents_above(samples: &[f32], hertz: f64) -> f64 {
     let window = samples.len() / 2;
     let phase = |start: usize| {
         let (mut real, mut imaginary) = (0.0, 0.0);
@@ -27,11 +27,25 @@ fn cents_above(samples: &[f32], hertz: f64) -> f64 {
     1200.0 * (1.0 + difference / hertz).log2()
 }
 
+/// Returns the size of the sine of `hertz` in `samples`.
+pub(super) fn size_of_tone(samples: &[f32], hertz: f64) -> f64 {
+    let (mut real, mut imaginary, mut weights) = (0.0, 0.0, 0.0);
+    for (place, sample) in (0_u32..).zip(samples) {
+        let place = f64::from(place);
+        let weight = 0.5 - 0.5 * (TAU * place / to_f64(samples.len())).cos();
+        let angle = TAU * (hertz * place / SAMPLE_RATE).fract();
+        real += weight * f64::from(*sample) * angle.cos();
+        imaginary += weight * f64::from(*sample) * angle.sin();
+        weights += weight;
+    }
+    2.0 * real.hypot(imaginary) / weights
+}
+
 fn to_f64(frames: usize) -> f64 {
     f64::from(u32::try_from(frames).unwrap())
 }
 
-fn hertz(semitones: f64) -> f64 {
+pub(super) fn hertz(semitones: f64) -> f64 {
     440.0 * ((semitones - 69.0) / 12.0).exp2()
 }
 

@@ -142,3 +142,41 @@ fn a_released_voice_is_taken_over_before_a_held_one() {
     let line = Stage::play(&mono, &presses[1..], 20_000);
     assert_equal(&rest, &line);
 }
+
+#[test]
+fn a_note_on_a_voice_that_was_too_many_has_its_own_release() {
+    let mut settings = plain();
+    settings.push((number::RELEASE, Norm::ONE));
+    let mut stage = Stage::new(&settings);
+    stage.press(&chord(0));
+    stage.run(1024);
+    stage.synthesizer.limit_voices(0, &mut stage.modulation);
+    stage.synthesizer.limit_voices(4, &mut stage.modulation);
+    stage.press(&[down(1100, 9, 60, 128), super::stage::up(6400, 9)]);
+    stage.run(20_000);
+    assert!(super::stage::largest(&stage.audio[0][19_000..]) > 0.1);
+}
+
+#[test]
+fn a_connected_note_on_a_released_voice_starts_its_envelope() {
+    let mut settings = plain();
+    settings.extend([
+        (number::VOICES, Norm::for_choice(1, 4)),
+        (number::RETRIGGER, Norm::for_choice(1, 2)),
+        (number::RELEASE, seconds(1.0, 10.0)),
+    ]);
+    let presses = [
+        down(0, 0, 40, 128),
+        down(100, 1, 52, 128),
+        super::stage::up(1000, 0),
+        down(12_000, 2, 64, 128),
+    ];
+    let sound = Stage::play(&settings, &presses, 24_000);
+    let held = Stage::play(&settings, &presses[1..2], 24_000);
+    let rest: Vec<f32> = sound
+        .iter()
+        .zip(&held)
+        .map(|(all, held)| all - held)
+        .collect();
+    assert!(super::stage::largest(&rest[20_000..]) > 0.5);
+}

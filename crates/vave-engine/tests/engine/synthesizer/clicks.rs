@@ -1,6 +1,7 @@
 use core::{f64::consts::TAU, ops::Range};
 
 use vave_mod::Norm;
+use vave_seq::Balance;
 
 use super::stage::{Press, SAMPLE_RATE, Stage, cutoff, down, number, plain, share, up};
 
@@ -107,6 +108,49 @@ fn a_takeover_by_a_quieter_note_clicks_no_more_than_a_release() {
             let taken = window(&[note, up(EVENT - 1, 0), down(EVENT, 1, number, level)]);
             let click = click(&held, &taken);
             assert!(click < LIMIT, "{click} dB for {number} at {level}");
+        }
+    });
+}
+
+#[test]
+fn a_takeover_that_moves_the_voice_to_the_side_clicks_no_more_than_a_release() {
+    for_each_phase(|number, start| {
+        for is_unison in [false, true] {
+            let play = |is_taken: bool| {
+                let mut settings = settings();
+                settings.push((number::PAN, Norm::HALF));
+                if is_unison {
+                    settings.extend([
+                        (number::UNISON, Norm::ONE),
+                        (number::SPREAD, Norm::ONE),
+                        (number::VOICES, Norm::for_choice(1, 4)),
+                        (number::DETUNE, Norm::ZERO),
+                    ]);
+                }
+                let mut stage = Stage::new(&settings);
+                stage.press(&[down(start, 0, number, 128)]);
+                stage.run(EVENT - 128);
+                if is_taken {
+                    stage.note_pan = Balance::new(-64).unwrap();
+                    stage.press(&[up(EVENT - 1, 0), down(EVENT, 1, number, 128)]);
+                }
+                stage.run(EVENT + 2048);
+                let middle = usize::try_from(EVENT).unwrap();
+                stage.audio.map(|samples| {
+                    let part = &samples[middle - WINDOW / 2..middle + WINDOW / 2];
+                    part.iter()
+                        .map(|sample| f64::from(*sample))
+                        .collect::<Vec<_>>()
+                })
+            };
+            let (held, taken) = (play(false), play(true));
+            for (held, taken) in held.iter().zip(&taken) {
+                let click = click(held, taken);
+                assert!(
+                    click < LIMIT,
+                    "{click} dB for {number}, unison is {is_unison}"
+                );
+            }
         }
     });
 }

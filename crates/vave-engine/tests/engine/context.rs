@@ -78,7 +78,8 @@ fn a_table_ignores_numbers_that_it_has_no_place_for() {
 fn a_table_reads_the_values_of_the_track_and_of_a_voice() {
     const LEVEL: u8 = 19;
     let mut modulation = modulation(Place::Instrument, &SYNTHESIZER);
-    let table = ParameterTable::<21>::new(modulation.patch(), Place::Instrument);
+    let table =
+        ParameterTable::<{ table_size(&SYNTHESIZER) }>::new(modulation.patch(), Place::Instrument);
     let level = table.get(LEVEL).unwrap();
     let connection = Connection::new(Source::NoteLevel, level, Amount::new(-8192).unwrap());
     let change = PatchChange::Connection(ConnectionIndex::new(0).unwrap(), Some(connection));

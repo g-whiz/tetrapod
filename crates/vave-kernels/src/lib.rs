@@ -284,6 +284,7 @@ impl Kernel {
     ///
     /// - `synthesizer`: The synthesizer of `vave-engine` with 4 voices that glide and take
     ///   over notes, while all their parameters move.
+    /// - `synthesizer-unison`: The same with one note on all voices.
     /// - `sampler`: The sampler of `vave-engine` at its largest speed, while a chop
     ///   replaces another one near its end and all their parameters move.
     /// - `waveform`: The columns of a wide and of a close view of a recording, and of one of
@@ -415,7 +416,7 @@ impl Kernel {
     }
 
     /// Runs the kernel like [`trace`](Self::trace) in the smaller memory, in which the
-    /// kernels `sequencer`, `synthesizer`, `sampler`, and `waveform` do nothing.
+    /// kernels `sequencer`, `synthesizer*`, `sampler`, and `waveform` do nothing.
     pub fn trace_engine(self, memory: &mut EngineMemory<'_>, emit: &mut dyn FnMut(Event)) {
         let emit_word = &mut |word| emit(Event::Result(word));
         match self.computation {

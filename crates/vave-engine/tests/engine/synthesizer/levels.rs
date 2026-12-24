@@ -1,6 +1,10 @@
 use vave_mod::Norm;
+use vave_seq::Balance;
 
-use super::stage::{Press, Stage, down, frames, number, plain, seconds, share, up};
+use super::{
+    pitches::{hertz, size_of_tone},
+    stage::{Press, Stage, down, frames, largest, number, plain, seconds, share, up},
+};
 
 /// Returns the level of the envelope for each frame, or `None` where the tone is too near
 /// to 0 to tell.
@@ -83,6 +87,41 @@ fn the_pan_moves_the_voice_with_the_same_power() {
 }
 
 #[test]
+fn the_pan_of_a_note_moves_its_voice_also_in_a_takeover() {
+    let mut settings = plain();
+    settings.push((number::PAN, Norm::HALF));
+    settings.push((number::VOICES, Norm::for_choice(0, 4)));
+    let mut stage = Stage::new(&settings);
+    stage.note_pan = Balance::new(-64).unwrap();
+    stage.press(&[down(0, 0, 45, 128)]);
+    stage.run(4096);
+    stage.note_pan = Balance::new(64).unwrap();
+    stage.press(&[down(5000, 1, 45, 128)]);
+    stage.run(9000);
+    let [left, right] = &stage.audio;
+    assert!(largest(&left[100..5000]) > 0.9 && largest(&right[..5000]) < 1e-6);
+    assert!(largest(&right[5300..]) > 0.9 && largest(&left[5300..]) < 1e-6);
+}
+
+#[test]
+fn a_note_takes_over_the_quieter_of_two_released_voices() {
+    let mut settings = plain();
+    settings.push((number::VOICES, Norm::for_choice(1, 4)));
+    settings.push((number::RELEASE, Norm::ONE));
+    let presses = [
+        down(0, 0, 40, 128),
+        down(100, 1, 47, 30),
+        up(1000, 0),
+        up(1000, 1),
+        down(2000, 2, 64, 128),
+    ];
+    let sound = Stage::play(&settings, &presses, 24_000);
+    let loud = Stage::play(&settings, &[presses[0], presses[2]], 24_000);
+    let size = |samples: &[f32]| size_of_tone(&samples[8000..], hertz(40.0));
+    assert!((size(&sound) / size(&loud) - 1.0).abs() < 0.05);
+}
+
+#[test]
 fn a_released_voice_becomes_exactly_silent_and_stays_so() {
     let mut settings = plain();
     settings.push((number::RESONANCE, Norm::ONE));
@@ -145,7 +184,7 @@ fn a_connected_note_keeps_the_envelope_only_without_a_retrigger() {
             let mut presses = [down(0, 0, 60, 128), up(end, 0), down(8000, 1, 60, 128)];
             presses.sort_by_key(|press| press.frame);
             let sound = Stage::play(&settings, &presses, 12_000);
-            let peak = super::stage::largest(&sound[8000..]);
+            let peak = largest(&sound[8000..]);
             let keeps_on = is_legato && is_connected;
             assert_eq!(peak < 0.1, keeps_on, "{peak} for {choice} and {end}");
         }

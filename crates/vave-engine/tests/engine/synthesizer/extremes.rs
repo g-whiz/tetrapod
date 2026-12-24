@@ -3,10 +3,10 @@ use vave_mod::{
     SlotIndex, Source,
 };
 
-use super::stage::{Stage, down, up};
+use super::stage::{Stage, down, largest, number, plain, up};
 use crate::random::Random;
 
-const PARAMETERS: u8 = 21;
+const PARAMETERS: u8 = 24;
 
 /// The loudest sound of 4 voices at the highest resonance, with a margin for the overshoot
 /// of moving parameters.
@@ -46,6 +46,25 @@ fn every_parameter_at_its_ends_gives_finite_sound() {
     }
 }
 
+/// Between two steps, a low pulse is constant, and what the filter leaves of it falls
+/// through the subnormal numbers.
+#[test]
+fn a_filtered_pulse_that_falls_through_subnormal_numbers_sounds_again() {
+    for choice in [1, 2] {
+        let mut settings = plain();
+        settings.extend([
+            (number::FIRST_SHAPE, Norm::ONE),
+            (number::FILTER, Norm::for_choice(choice, 3)),
+        ]);
+        let sound = Stage::play(&settings, &[down(0, 0, 0, 128)], 30_000);
+        assert!(sound.iter().any(|sample| sample.is_subnormal()));
+        for cycle in sound[..30_000].chunks(6000) {
+            let peak = largest(cycle);
+            assert!((0.01..1.5).contains(&peak), "{peak}");
+        }
+    }
+}
+
 #[test]
 fn full_modulation_and_random_changes_give_finite_sound() {
     const KINDS: [ModulatorKind; 4] = [
@@ -74,7 +93,7 @@ fn full_modulation_and_random_changes_give_finite_sound() {
             let connection = Connection::new(Source::Slot(slot), target, sign);
             let change = PatchChange::Connection(place, Some(connection));
             if stage.modulation.apply(&change).is_ok() {
-                assert!((4..=20).contains(&number) || [1, 3].contains(&number));
+                assert!((4..=20).contains(&number) || [1, 3, 22, 23].contains(&number));
             }
         }
         play_notes(&mut stage, &mut random, 100);

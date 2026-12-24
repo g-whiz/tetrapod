@@ -339,22 +339,71 @@ A synthesizer track has 1 to 4 voices, set by the parameter `Voices`. With 1 voi
 The module `synthesizer` follows these rules, which are proposals:
 
 - `Mix` is the share m of the second oscillator, in a sum of (1 - m) and m. It moves in a straight line over a tick.
-- A voice that is taken over keeps all its old parameters up to the exact frame of the new note. The new values begin there.
+- A voice that is taken over keeps all its old parameters up to the exact frame of the new note. The new values begin there, except for the place between left and right. The voice moves to it over 256 frames.
 - With `Retrigger` off, the envelope goes on only if the glide says `PreviousNote::Connected` and the voice is still held. An old note that ends on the frame of the new one counts as held. In all other cases, the envelope starts its attack from the present level.
 - `Glide curve` and `Glide when` are read at the start of a note, so a change of them never moves a pitch that sounds.
 - A voice that is too many ends in the shortest release, whatever `Release` says, and its modulators are released too. The end of its note does not change this. `limit_voices` with 0 allows no voice.
+- A pulse is constant between two steps. For low notes, what a high-pass or band-pass filter leaves of it falls through the subnormal numbers, which reach the output. They cost nothing extra on an FM-1 (Section 2.1 of `docs/research/hardware.md`), so nothing removes them.
 - A voice ends with its envelope, also when it decays to a sustain level of 0 while the key is held.
 
 `just device-cost` estimates its slowest block, by the calibrated value of Section 5.5 of `docs/design/benchmark.md`:
 
 | 4 voices, slowest block | Kernel `synthesizer` | `load-track-synthesizer`, without its inserts |
 | --- | --- | --- |
-| Modulation | 110,075 | 57,669 |
-| Synthesizer | 129,657 | 69,402 |
+| Modulation | 61,607 | 57,669 |
+| Synthesizer | 142,464 | 69,402 |
 
-The kernel does more on purpose. All 4 voices are taken over in one tick, all 32 connections are used, and each parameter that a modulator can move changes in each tick, so every gain, the mix, and the envelope settings move. The load has no amplitude envelope, no glide, no mix, and no gains for the level and the pan of a note. The full load therefore counts too little for a synthesizer until step 17 replaces its hand-made tracks (inferred). The fastest block of the kernel takes 174,168 cycles for both parts.
+The slowest block of the kernel is the one in which 4 new notes take over all voices. The kernel first renders a block that it does not report, because the first tick of a new patch costs more modulation than any later one. The kernel does more than the load on purpose. All 32 connections are used, and each parameter that a modulator can move changes in each tick, so every gain, the mix, and the envelope settings move. The load has no amplitude envelope, no glide, no mix, and no gains for the level and the pan of a note. The full load therefore counts too little for a synthesizer until step 17 replaces its hand-made tracks (inferred). The fastest block of the kernel takes 176,443 cycles for both parts. The kernel `synthesizer-unison`, which plays one note on all voices, takes 54,970 and 141,298 in its slowest block.
 
-By the call graph of the image, the kernel uses at most 1,964 bytes of stack. The largest frames are 1,420 bytes in the function that creates the synthesizer and 1,236 in the one that renders a block.
+By the call graph of the image, the kernels use at most 1,968 bytes of stack. The largest frames are 1,576 bytes in the function that creates the synthesizer and 1,220 in the one that renders a block.
+
+#### Unison
+
+With `Unison` on, one note plays all voices that `Voices` allows, detuned against each other and spread over the stereo field. With 4 voices, a note has 8 saws, and the track plays one note at a time. The whole section is a proposal, and the module implements it.
+
+- Voices: `note_on` starts the note on one voice after another, by the table of Section 5.1. While the old note sounds, the new one takes over its voices in the order in which they started, so each voice keeps its place in the note. `Voices` needs no change.
+- Note ends: `note_off` releases all voices that hold the note.
+- Limits: `limit_voices` and a lower `Voices` remove the oldest voices of the note first. The rest keep their places, and the note loses power until the next one starts. A second note in the same tick is dropped, and counts as one lost note.
+- Glide and `Retrigger`: each voice glides by itself with the same times, so the distances stay the same.
+- Modulation: all voices get the same note values and start their modulators in the same tick, so a modulator for each voice moves the note as a whole.
+- Detuning: voice k of n lies at `Detune` x (2k / (n - 1) - 1) from the pitch of the note, with k from 0. `Detune` is therefore the distance of the outer voices. `Spread` places the voices in the same way around the pan, so the lowest one is on the left.
+- Start phases: a table gives each voice a start phase for both of its oscillators, with one row for each number of voices. If all voices started at 0, the note would begin with a peak as high as the sum of all saws. If they started at even distances, the fundamental would cancel until the detuning has moved the voices apart. The rows for 2 and 3 voices come from a search for the most even power of the fundamental and of the whole sound in the first 100 ms. The phases are the same for each note that starts on silence. A takeover keeps the phases that it finds, so the start of a note that follows without a rest can still be louder or quieter.
+- Takeover: a voice can get another place in the note, for example after `Voices` or the voice limit has changed. Its pan then moves by up to the whole width. Over one tick, that clicked at -40 to -22 dB (measured). Over 256 frames along a smooth curve, it stays below the limit of a release in Section 12.1. All parts together, this raised the synthesizer by about 1,200 cycles in the slowest block. The same holds for the pan of a note without unison.
+- Level: each voice has the gain 1 / sqrt(n). A note that starts on silence with 2 to 4 voices has the power of one voice to within 1.6 dB, and its fundamental to within 2.4 dB. This holds for the first 100 ms and for the first 2 s, with `Mix` at 0 and at 0.5, and with `Detune` from 0.05 to 0.3 (measured in the host tests). The peaks still grow, because the saws meet in phase from time to time.
+
+A note with 4 voices costs what a chord of 4 notes costs. A chord of supersaws would need more saws in each voice. By the calibrated estimate, one saw takes about 610 cycles per voice and tick, and its frequency about 120 more. With 4 voices, each further saw per voice then costs about 11,700 cycles per block, and 7 saws in place of 2 cost about 58,000 (calculated). That is 6% of a block of one core at 320 MHz and adds 45% to the cycles of the synthesizer. The state grows by 16 bytes for each saw. This form is not built, because the full load leaves almost no room for it.
+
+#### Desired Patches
+
+The owner wants five patches (2026-12-24). They are patches of this engine and not engines: "Supersaw isn't an engine per se, just a desired patch". On the other four, the owner said "All 4 of those are definitely desired." The values below are proposals that a listening test has to confirm. A parameter that a row leaves out matters little, and "envelope" and "LFO" are modulators for each voice.
+
+| Patch | Oscillators and filter | Amplitude and notes | Connections | Inserts |
+| --- | --- | --- | --- | --- |
+| Supersaw | Two saws, `Interval` 0.11, `Cutoff` 5,200 Hz, `Resonance` 0.8 | `Unison` on with 4 voices, `Detune` 0.16, `Spread` 0.85, `Release` 0.28 s | Envelope with 0.3 s of decay to `Cutoff`, 0.12 | None |
+| Reese bass | Two saws, `Interval` 0.4, `Cutoff` 420 Hz, `Resonance` 1.8 | 1 voice, `Retrigger` off, `Sustain` 1, `Glide time` 70 ms, `Connected` | LFO at 0.3 Hz that never restarts to `Cutoff`, 0.14 | Distortion, 9 dB |
+| Acid line | One saw, `Mix` 0, `Cutoff` 110 to 660 Hz by hand, `Resonance` 14 | 1 voice, `Retrigger` off, `Decay` 1.2 s to 0, `Glide time` 60 ms, `Settling`, `Connected` | Envelope with 0.25 s of decay to `Cutoff`, 0.26. Note level to `Cutoff`, 0.16, and to `Resonance`, 0.1 | Distortion, 15 dB |
+| Hoover | Saw, and a pulse at `Interval` -12, `Cutoff` 3,800 Hz | `Unison` on with 4 voices, `Detune` 0.25, `Spread` 0.7, `Glide time` 80 ms | Envelope with 0.16 s of decay to `Pitch`, 0.11, which is 7 semitones. LFO at 4.5 Hz to `Osc 2 width`, 0.4 | None |
+| Plucks | Saw and pulse, `Interval` 0.06, `Cutoff` 220 Hz, `Resonance` 2 | 4 voices, `Attack` 1 ms, `Decay` 0.45 s to 0 | Envelope with 0.16 s of decay to `Cutoff`, 0.45. Note level to `Cutoff`, 0.06 | None |
+
+What was checked:
+
+- The finest step of `Interval` is 48 / 32,768 semitones, or 0.15 cents, and its range is 24 semitones each way (calculated). Two saws of 55 Hz that lie one step apart beat once in about 215 s, so the steps are fine enough for a Reese bass.
+- Overlapping notes slide already. `vave-seq` marks a note as `Connected` if the earlier one still sounds or ends in the same frame, so a step that lasts longer than its place in the clip makes a slide. The legato that `vave-seq` lacks concerns the launch of clips. No setting of a step says "slide", so the length has to say it.
+- The filter has no self-oscillation, because it is linear and `Resonance` ends at 40. At 14, it rings clearly.
+- The control tick does not blunt a pluck. A new voice reads its parameters for the end of its first tick and has them from its first sample, so the filter starts open. By then, an envelope with 0.16 s of decay has lost at most 0.5% of its way (calculated). The amplitude envelope moves with each sample, and its attack is at least 1 ms.
+
+What is missing, ordered by the number of patches that it blocks:
+
+| Missing part | Patches | Smallest change |
+| --- | --- | --- |
+| Insert slots, which hold the distortion | 2: Reese bass, acid line | Step 12. The kernel exists. |
+| Sub oscillator beside a saw and a pulse | 1: hoover. A Reese bass gains from it too. | A parameter `Sub level` with the number 24, and a third oscillator one octave below the first. It costs about 15,000 cycles per block with 4 voices (calculated). Until then, the second oscillator is both the pulse and the sub. |
+| Chorus | 1: hoover | An insert with a delay line, for which Section 11 reserves the memory |
+| Chords in unison | 1: supersaw | More saws in each voice, as above |
+| Filter that drives itself and oscillates | 1: acid line | The acid filter of the roadmap |
+| Setting for a slide | 1: acid line, for convenience only | A key of the step editor that sets the length of the note |
+
+Nothing blocks the plucks and the lead form of the supersaw.
 
 ### 4.5. Values of a Note
 
@@ -679,6 +728,11 @@ Synthesizer:
 | 18 | `Glide when` | `Always`, `Connected` | `Always` | Choice |
 | 19 | `Level` | `Decibels`, -60 to 0 dB | -12 dB | Voice |
 | 20 | `Pan` | `Linear`, -1 to 1 | 0 | Voice |
+| 21 | `Unison` | `Off`, `On` | `Off` | Choice |
+| 22 | `Detune` | `Square`, 0 to 1 semitone | 0.16 semitones | Track |
+| 23 | `Spread` | `Linear`, 0 to 1 | 0.5 | Track |
+
+The numbers from 24 to 127 are free.
 
 ### 7.3. Tables of the Inserts and the Channel
 
@@ -883,7 +937,8 @@ The limits leave room for what exists. These depths include every function below
 | --- | --- |
 | `Reverb::process`, the deepest that renders | 1,836 |
 | `TrackModulation::tick` | 652 |
-| `ParameterTable::new`, the deepest of `vave-engine` | 328 |
+| `Synthesizer::render`, with the frame of the kernel `synthesizer`, into which the compiler puts it | 1,640 |
+| The function of that kernel that creates a synthesizer | 1,624 |
 
 The deepest kernel of `vave-dsp-check` uses 6,252 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,140 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
 
@@ -1131,7 +1186,7 @@ Each step is a change of its own that passes `just check`, is reviewed, and is m
 | 6 | `vave-dsp`: `Filter::process_mono` and `StereoGain`, which exist | 2 |
 | 7 | `vave-mod`: `TrackModulation::load`, and the indices of a place in one pass with `Patch::parameters`, which exist | 3 |
 | 8 | `vave-engine`: `counts`, `recording`, `report`, the tables, and `voices` with tails, which exist. Also `context`, `note`, and empty modules for steps 9 to 11. `DELAY_SAMPLES` comes with step 13, and `Pressure` with step 15. | 1, 3, 4 |
-| 9 | Module `synthesizer`, with takeover and glide, which exists | 6, 7, 8 |
+| 9 | Module `synthesizer`, with takeover, glide, and unison, which exists | 6, 7, 8 |
 | 10 | Module `kit`, with the ring-down of `vave-dsp`, which exists | 6, 7, 8, 18 |
 | 11 | Modules `sampler`, `chops`, and `waveform`, which exist | 6, 7, 8 |
 | 12 | Modules `insert` and `slot`, with the crossfade | 7, 8 |

@@ -55,8 +55,8 @@ impl<'a> TickContext<'a> {
 /// The places of the parameters of a module, found by their numbers.
 ///
 /// `COUNT` is at least the [`table_size`] of the module, so that no parameter is left out.
-/// The table is made once when the module enters the patch, and a lookup in it takes the same time for
-/// each number.
+/// The table is made once when the module enters the patch, and a lookup in it takes the
+/// same time for each number.
 ///
 /// # Examples
 ///
