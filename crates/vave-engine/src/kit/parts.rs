@@ -111,6 +111,10 @@ impl Parts {
     }
 
     /// Moves to the parameters of a tick.
+    #[expect(
+        clippy::float_cmp,
+        reason = "a value that differs at all needs a conversion"
+    )]
     pub(super) fn set(&mut self, entry: u8, values: &PartValues, recordings: &[Recording<'_>]) {
         let old = mem::replace(&mut self.values, *values);
         self.semitones = semitones(values, self.sweep);
@@ -144,6 +148,10 @@ impl Parts {
     }
 
     /// Moves the tone along its sweep in a tick without new parameters.
+    #[expect(
+        clippy::float_cmp,
+        reason = "a value that differs at all needs a conversion"
+    )]
     pub(super) fn go_on(&mut self) {
         let semitones = semitones(&self.values, self.sweep);
         if semitones != self.semitones {
