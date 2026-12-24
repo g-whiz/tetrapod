@@ -213,6 +213,13 @@ impl FadeOut {
         }
     }
 
+    /// Returns the present gains, as gains that stay where they are.
+    #[must_use]
+    pub fn gain(&self) -> StereoGain {
+        let [left, right] = self.gains.values();
+        StereoGain::new(left, right)
+    }
+
     /// Returns the number of frames until the gains reach 0.
     #[must_use]
     pub const fn frames_left(&self) -> usize {

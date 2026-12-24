@@ -9,6 +9,8 @@ mod clicks;
 #[cfg(test)]
 mod context;
 #[cfg(test)]
+mod endings;
+#[cfg(test)]
 mod inserts;
 #[cfg(test)]
 mod instruments;

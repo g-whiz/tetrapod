@@ -10,6 +10,8 @@ use super::{
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TrackPlan {
     ended: u8,
+    /// The number of ended voices that new notes can take over.
+    takeovers: u8,
     skipped: u16,
 }
 
@@ -22,6 +24,7 @@ impl TrackPlan {
     /// The plan of a track that keeps everything.
     pub const NOTHING: Self = Self {
         ended: 0,
+        takeovers: 0,
         skipped: 0,
     };
 
@@ -36,6 +39,12 @@ impl TrackPlan {
     #[must_use]
     pub fn skips(self, place: usize) -> bool {
         place < NOTE_STARTS && self.skipped >> place & 1 == 1
+    }
+
+    /// Returns how many of the ended voices sound on until a new note takes them over. The
+    /// others end before the first tick of the block.
+    pub(crate) const fn takeovers(self) -> u8 {
+        self.takeovers
     }
 }
 
@@ -105,7 +114,10 @@ pub fn plan<const TRACKS: usize>(
     }
     let mut drafts = tracks.each_ref().map(Draft::new);
     decide(&mut drafts, budget);
-    drafts.map(|draft| draft.plan)
+    drafts.map(|draft| TrackPlan {
+        takeovers: draft.tally.takeovers(),
+        ..draft.plan
+    })
 }
 
 /// Returns a quick estimate of what a track costs with everything that it asks for. It is

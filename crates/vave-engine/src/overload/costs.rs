@@ -136,14 +136,14 @@ impl VoiceKind {
     }
 }
 
-/// The first block of a ring-down that takes the end of one voice, from a trial with the
-/// kernel of the ring-down in `load-busy`.
-pub const RING_DOWN_FIRST: Cycles = Cycles::new(5700);
+/// The first block of a ring-down that takes the end of one voice of a synthesizer. It
+/// includes the choice of the voice.
+pub const RING_DOWN_FIRST: Cycles = Cycles::new(7300);
 
-/// Each further voice whose end a ring-down takes in the same block, from the same trial.
-pub const RING_DOWN_FURTHER: Cycles = Cycles::new(700);
+/// Each further voice whose end a ring-down takes in the same block.
+pub const RING_DOWN_FURTHER: Cycles = Cycles::new(1800);
 
-/// Each later block of a ring-down, calculated from its loop.
+/// Each later block of a ring-down.
 pub const RING_DOWN_LATER: Cycles = Cycles::thousands(3);
 
 /// The three inserts and the channel of a track, from the kernels `load-track-synthesizer`

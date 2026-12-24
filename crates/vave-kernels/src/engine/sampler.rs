@@ -2,8 +2,12 @@ use core::hint::black_box;
 
 use vave_dsp::SAMPLE_RATE;
 use vave_engine::{
-    Recording, SAMPLER, SampleFormat, TickBuffer, TrackReport, chops::Chop, context::TickContext,
-    sampler::Sampler, voices::Placement,
+    Recording, SAMPLER, SampleFormat, TickBuffer, TrackReport,
+    chops::Chop,
+    context::TickContext,
+    overload::{Cycles, TrackPlan},
+    sampler::Sampler,
+    voices::Placement,
 };
 use vave_mod::{CONNECTIONS, TrackModulation};
 use vave_seq::{
@@ -11,7 +15,10 @@ use vave_seq::{
     TrackIndex,
 };
 
-use super::{BLOCKS, EVERY_MODULATOR, Instrument, SetUp, State, render_block, set_up};
+use super::{
+    BLOCKS, EVERY_MODULATOR, Instrument, SetUp, State, endings::ending_all_but, render_block,
+    set_up,
+};
 use crate::{Event, Memory, dsp::THREE_BIT_SAMPLES, load::Stage, sequencer};
 
 /// The number of blocks from one chop to the next.
@@ -56,6 +63,10 @@ impl Instrument for Sampler {
         self.note_off(end, modulation);
     }
 
+    fn follow_plan(&mut self, plan: TrackPlan, modulation: &mut TrackModulation) {
+        self.follow_plan(plan, modulation);
+    }
+
     fn render(
         &mut self,
         context: &TickContext<'_>,
@@ -74,6 +85,18 @@ impl Instrument for Sampler {
 /// Plays a recording whose rate asks for more than the largest speed, so that the decoder
 /// stays at that speed while the pitch moves.
 pub(super) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+    play(memory, BLOCKS, None, emit);
+}
+
+/// Plays the first chop alone, which a plan ends in the second block. The ring-down is over
+/// before the last block.
+pub(super) fn run_ending(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+    play(memory, 12, Some(1), emit);
+}
+
+/// Plays this number of blocks with a chop in every fourth one. If a plan ends the chop at the
+/// start of the block `ending`, no other one follows.
+fn play(memory: &mut Memory, blocks: u32, ending: Option<u32>, emit: &mut dyn FnMut(Event)) {
     let recording = Recording::new(
         SampleFormat::ThreeBit,
         black_box(&THREE_BIT_SAMPLES),
@@ -98,12 +121,22 @@ pub(super) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
     if sampler.chops_mut().set(NUMBER, chop.ok()).is_err() {
         return;
     }
-    for number in 0..BLOCKS {
-        if number % BLOCKS_PER_CHOP == 0 {
+    for number in 0..blocks {
+        if number % BLOCKS_PER_CHOP == 0 && ending.is_none_or(|ending| number < ending) {
             play_chop(sequencer, number);
         }
+        let is_last = ending == Some(number);
+        let plan = is_last.then(|| ending_all_but(0, sampler.voice_loads(Cycles::new(30_000))));
         sequencer.next_block();
-        render_block(sampler, &recordings, block, modulation, sequencer, emit);
+        render_block(
+            sampler,
+            &recordings,
+            plan,
+            block,
+            modulation,
+            sequencer,
+            emit,
+        );
     }
 }
 

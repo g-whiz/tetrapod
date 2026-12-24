@@ -1,8 +1,12 @@
 use vave_dsp::Crossfade;
+use vave_engine::overload::{Cycles, Sharing, TrackLoad, TrackPlan, plan};
 use vave_mod::{Norm, TICK_FRAMES};
 use vave_seq::Balance;
 
-use crate::clicks::{LIMIT, WINDOW, click, to_f64};
+use crate::{
+    clicks::{LIMIT, WINDOW, click, to_f64},
+    random::Random,
+};
 
 use super::stage::{Press, Stage, cutoff, down, number, plain, share, up};
 
@@ -127,6 +131,97 @@ fn a_voice_that_is_too_many_clicks_no_more_than_a_release() {
         let click = click(&play(false), &play(true));
         assert!(click < LIMIT, "{click} dB for {number} from {start}");
     });
+}
+
+/// The most energy that the ring-down of a dark tone may put between 500 Hz and 2 kHz, in
+/// decibels relative to all energy. It is measured and lies above the limit for a release.
+const RING_DOWN: f64 = -37.5;
+
+/// Settings for a saw through a low-pass at 120 Hz.
+fn dark() -> Vec<(u8, Norm)> {
+    let mut settings = plain();
+    settings.push((number::CUTOFF, cutoff(120.0)));
+    settings
+}
+
+/// Returns the plan for a block without new notes that has room for this number of voices.
+fn plan_for(stage: &Stage, staying: u32) -> TrackPlan {
+    let voices = stage.synthesizer.voice_loads(Cycles::new(30_000));
+    let track = TrackLoad::new(Sharing::Voices(4), Cycles::ZERO).with_voices(voices);
+    let [plan] = plan(&[track], Cycles::new(30_000 * staying + 13_000));
+    plan
+}
+
+/// Returns the window around `event`, at which a plan leaves this number of voices.
+fn window_with_plan(presses: &[Press], event: u32, staying: u32) -> Vec<f64> {
+    let mut stage = Stage::new(&dark());
+    stage.press(presses);
+    stage.run(event);
+    let plan = plan_for(&stage, staying);
+    stage.synthesizer.follow_plan(plan, &mut stage.modulation);
+    stage.run(event + 1024);
+    let end = usize::try_from(event).unwrap() + WINDOW / 2;
+    let part = &stage.audio[0][end - WINDOW..end];
+    part.iter().map(|sample| f64::from(*sample)).collect()
+}
+
+#[test]
+fn a_voice_that_a_plan_ends_clicks_far_less_than_a_cut() {
+    let (mut worst, mut worst_cut) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for_each_phase(|number, start| {
+        let notes = [down(start, 0, number, 128)];
+        let held = window_with_plan(&notes, 4096, 4);
+        worst = worst.max(click(&held, &window_with_plan(&notes, 4096, 0)));
+        let (before, _) = held.split_at(WINDOW / 2);
+        let cut: Vec<f64> = before.iter().copied().chain([0.0; WINDOW / 2]).collect();
+        worst_cut = worst_cut.max(click(&held, &cut));
+    });
+    assert!(worst < RING_DOWN, "{worst} dB");
+    assert!(worst < worst_cut - 18.0, "{worst} beside {worst_cut} dB");
+}
+
+#[test]
+fn voices_that_end_together_ring_down_like_each_one_alone() {
+    let mut random = Random::new(3);
+    for staying in [0, 1, 2, 3].repeat(5) {
+        let mut notes: Vec<Press> = (0..4)
+            .map(|key| {
+                let (start, number) = (random.below(2048), 28 + 9 * key + random.byte_below(9));
+                down(start, key, number, 32 + random.byte_below(97))
+            })
+            .collect();
+        notes.sort_by_key(|note| note.frame);
+        let together = window_with_plan(&notes, 4096, staying);
+        let mut sum = vec![0.0; WINDOW];
+        for (place, note) in (0..).zip(&notes) {
+            let has_ended = place < 4 - staying;
+            let alone = window_with_plan(&[*note], 4096, u32::from(!has_ended));
+            for (sum, sample) in sum.iter_mut().zip(alone) {
+                *sum += sample;
+            }
+        }
+        for (sample, sum) in together.iter().zip(sum) {
+            assert!((sample - sum).abs() < 1e-5, "{sample} and not {sum}");
+        }
+    }
+}
+
+/// The samples of the voice before the takeover belong to another gain than those after it.
+#[test]
+fn a_voice_that_ends_shortly_after_a_takeover_clicks_no_more() {
+    let mut worst = f64::NEG_INFINITY;
+    for_each_phase(|number, start| {
+        for frames in [10, 20, 40, 60] {
+            let mut notes = vec![down(start, 0, number, 128)];
+            notes.extend((1..4).map(|key| down(start, key, number + 24, 1)));
+            let taken = 4096 - frames;
+            notes.extend([up(taken - 1, 0), down(taken, 4, number, 16)]);
+            let held = window_with_plan(&notes, 4096, 4);
+            let ended = window_with_plan(&notes, 4096, 0);
+            worst = worst.max(click(&held, &ended));
+        }
+    });
+    assert!(worst < RING_DOWN, "{worst} dB");
 }
 
 /// The harmonics of the saw differ in each output of the filter, so the energy between

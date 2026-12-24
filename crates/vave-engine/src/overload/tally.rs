@@ -20,9 +20,11 @@ pub(super) struct Tally {
     dearest: [Kept; VOICES],
     /// The largest number of entries in `dearest`.
     limit: u8,
+    /// The voices that only fade out.
+    leaving: u8,
     counts: Counts,
     /// The sum of the entries. For [`Sharing::Single`], which has no entries, it is what the
-    /// voices or the notes cost.
+    /// voices or the notes cost, and with a new note also what the leaving voices cost.
     sum: Cycles,
     cost: Cycles,
 }
@@ -38,7 +40,8 @@ struct Kept {
 struct Counts {
     /// The entries in `dearest`.
     kept: u8,
-    /// The voices that go.
+    /// The voices that go. With a new note, [`Sharing::Single`] counts only the leaving ones
+    /// here.
     ended: u8,
     /// The hits that a new one replaces.
     replaced: u8,
@@ -68,17 +71,22 @@ impl Tally {
     /// Starts with the voices and notes that all go.
     pub(super) fn new(track: &TrackLoad<'_>) -> Self {
         let least_voice = track.first_end.max(RING_DOWN_FURTHER);
-        let (mut sounding, mut sum, mut largest) = (0, Cycles::ZERO, Cycles::ZERO);
+        let (mut sounding, mut leaving) = (0, 0);
+        let (mut staying, mut largest) = (Cycles::ZERO, Cycles::ZERO);
         for voice in track.voices.iter().flatten() {
             let cost = voice.cost.max(least_voice);
             sounding += 1;
-            sum = sum.plus(cost);
             largest = largest.max(cost);
+            if voice.state == VoiceState::Leaving {
+                leaving += 1;
+            } else {
+                staying = staying.plus(cost);
+            }
         }
         let (limit, least_note) = match track.sharing {
             Sharing::Hits => (LARGEST_LIMIT, largest),
             Sharing::Voices(limit) => (limit.clamp(1, LARGEST_LIMIT).max(sounding), largest),
-            Sharing::Single => (0, sum),
+            Sharing::Single => (0, staying),
         };
         let counts = Counts {
             kept: 0,
@@ -97,6 +105,7 @@ impl Tally {
                 hit: None,
             }; VOICES],
             limit,
+            leaving,
             counts,
             sum: Cycles::ZERO,
             cost: Cycles::ZERO,
@@ -110,17 +119,28 @@ impl Tally {
         self.cost
     }
 
+    /// Returns how many of the voices that go are taken over by a new note.
+    pub(super) fn takeovers(&self) -> u8 {
+        match self.sharing {
+            Sharing::Voices(_) => self.counts.ended.min(self.counts.notes),
+            Sharing::Hits | Sharing::Single => 0,
+        }
+    }
+
     /// Returns what happens if a voice stays that goes so far.
     pub(super) fn with_voice(&self, voice: &VoiceLoad) -> Change {
+        let is_leaving = voice.state == VoiceState::Leaving;
         let counts = Counts {
             ended: self.counts.ended.saturating_sub(1),
             ..self.counts
         };
         let cost = voice.cost.max(self.least_voice);
         match self.sharing {
-            Sharing::Single if counts.notes > 0 => self.change(None, counts, self.sum),
+            Sharing::Single if counts.notes > 0 && !is_leaving => {
+                self.change(None, self.counts, self.sum)
+            }
             Sharing::Single => self.change(None, counts, self.sum.plus(cost)),
-            Sharing::Hits if voice.state == VoiceState::Leaving => self.add(cost, None, counts),
+            Sharing::Hits if is_leaving => self.add(cost, None, counts),
             Sharing::Hits => self.add(cost, Some(voice.number), counts),
             Sharing::Voices(_) => self.add(cost, None, counts),
         }
@@ -137,7 +157,10 @@ impl Tally {
             Sharing::Single if self.counts.notes > 0 => {
                 self.change(None, counts, self.sum.max(cost))
             }
-            Sharing::Single => self.change(None, counts, cost),
+            Sharing::Single => {
+                let ended = self.leaving;
+                self.change(None, Counts { ended, ..counts }, cost)
+            }
             Sharing::Hits => self.add(cost, Some(note.number), counts),
             Sharing::Voices(_) => self.add(cost, None, counts),
         }
@@ -212,7 +235,6 @@ impl Tally {
         let ring_downs = match self.sharing {
             Sharing::Hits => counts.ended.saturating_add(counts.replaced),
             Sharing::Voices(_) => counts.ended.saturating_sub(counts.notes),
-            Sharing::Single if counts.notes > 0 => 0,
             Sharing::Single => counts.ended,
         };
         let ends = match ring_downs {

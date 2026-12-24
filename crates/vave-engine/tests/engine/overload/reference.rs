@@ -1,7 +1,7 @@
 use core::cmp::Reverse;
 use vave_engine::overload::{
     Cycles, NewNote, Sharing, TrackLoad, TrackPlan, VoiceLoad, VoiceState,
-    costs::{RING_DOWN_FIRST, RING_DOWN_FURTHER},
+    costs::{RING_DOWN_FIRST, RING_DOWN_FURTHER, RING_DOWN_LATER},
     plan,
 };
 use vave_mod::VOICES;
@@ -12,32 +12,32 @@ use crate::random::Random;
 const TRACKS: usize = 2;
 
 #[derive(Clone, Copy, Debug)]
-struct Voice {
-    age: u32,
-    cost: u32,
-    hit: u8,
-    state: VoiceState,
+pub(crate) struct Voice {
+    pub(crate) age: u32,
+    pub(crate) cost: u32,
+    pub(crate) hit: u8,
+    pub(crate) state: VoiceState,
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Note {
-    frame: u8,
-    cost: u32,
-    hit: u8,
+pub(crate) struct Note {
+    pub(crate) frame: u8,
+    pub(crate) cost: u32,
+    pub(crate) hit: u8,
 }
 
 /// A track in plain numbers.
 #[derive(Clone, Debug)]
-struct Track {
-    sharing: Sharing,
-    fixed: u32,
-    has_ring_down: bool,
-    voices: [Option<Voice>; VOICES],
-    notes: Vec<Note>,
+pub(crate) struct Track {
+    pub(crate) sharing: Sharing,
+    pub(crate) fixed: u32,
+    pub(crate) has_ring_down: bool,
+    pub(crate) voices: [Option<Voice>; VOICES],
+    pub(crate) notes: Vec<Note>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Item {
+pub(crate) enum Item {
     Voice(usize),
     Note(usize),
 }
@@ -81,7 +81,7 @@ impl Track {
         }
     }
 
-    fn items(&self) -> Vec<Item> {
+    pub(crate) fn items(&self) -> Vec<Item> {
         let voices = (0..VOICES).filter(|place| self.voices[*place].is_some());
         let voices = voices.map(Item::Voice);
         voices
@@ -91,7 +91,7 @@ impl Track {
 
     fn first_end(&self) -> u32 {
         if self.has_ring_down {
-            RING_DOWN_FURTHER.number()
+            RING_DOWN_FIRST.minus(RING_DOWN_LATER).number()
         } else {
             RING_DOWN_FIRST.number()
         }
@@ -99,12 +99,17 @@ impl Track {
 
     /// Returns what the track costs if it keeps some of its voices and notes.
     ///
-    /// The members of a group sound one after another, so only the dearest one counts.
-    fn cost(&self, kept: &[Item]) -> u32 {
+    /// The members of a group sound one after another, so only the dearest one counts. Leaving
+    /// voices of [`Sharing::Single`] sound beside a new note.
+    pub(crate) fn cost(&self, kept: &[Item]) -> u32 {
         let counted = |voice: Voice| voice.cost.max(self.first_end());
         let voices = || self.voices.iter().flatten();
+        let is_staying = |voice: &&Voice| voice.state != VoiceState::Leaving;
         let floor = match self.sharing {
-            Sharing::Single => voices().map(|voice| counted(*voice)).sum(),
+            Sharing::Single => {
+                let staying = voices().filter(is_staying);
+                staying.map(|voice| counted(*voice)).sum()
+            }
             Sharing::Hits | Sharing::Voices(_) => {
                 voices().map(|voice| counted(*voice)).max().unwrap_or(0)
             }
@@ -113,6 +118,12 @@ impl Track {
         let new = kept.iter().filter(|item| matches!(item, Item::Note(_)));
         let new = new.count();
         let gone = old - (kept.len() - new);
+        let kept_leaving = kept.iter().filter(|item| match item {
+            Item::Voice(place) => self.voices[*place].unwrap().state == VoiceState::Leaving,
+            Item::Note(_) => false,
+        });
+        let leaving = voices().filter(|voice| !is_staying(voice)).count();
+        let gone_leaving = leaving - kept_leaving.count();
 
         let mut groups: Vec<((bool, usize), u32)> = Vec::new();
         for (place, item) in kept.iter().enumerate() {
@@ -132,7 +143,7 @@ impl Track {
             };
             let key = match self.sharing {
                 Sharing::Hits if may_give_way => (true, usize::from(hit)),
-                Sharing::Single if new > 0 => (true, 0),
+                Sharing::Single if new > 0 && may_give_way => (true, 0),
                 Sharing::Hits | Sharing::Single | Sharing::Voices(_) => (false, place),
             };
             match groups.iter_mut().find(|(other, _)| *other == key) {
@@ -150,7 +161,7 @@ impl Track {
         let ring_downs = match self.sharing {
             Sharing::Hits => gone + kept.len() - costs.len(),
             Sharing::Voices(_) => gone.saturating_sub(new),
-            Sharing::Single if new > 0 => 0,
+            Sharing::Single if new > 0 => gone_leaving,
             Sharing::Single => gone,
         };
         let ends = match u32::try_from(ring_downs).unwrap() {

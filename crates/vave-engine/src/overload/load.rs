@@ -74,8 +74,8 @@ pub enum Sharing {
     /// A synthesizer, of which at most so many voices sound. A new note takes over a voice
     /// that has to go, without a ring-down.
     Voices(u8),
-    /// A sampler, or a synthesizer in unison. A new note replaces all voices. What their
-    /// end costs is a part of the cost of the note.
+    /// A sampler, or a synthesizer in unison. A new note replaces all voices but the leaving
+    /// ones. What their end costs is a part of the cost of the note.
     Single,
 }
 
@@ -105,12 +105,12 @@ impl<'a> TrackLoad<'a> {
         }
     }
 
-    /// Says that a ring-down already sounds, so that the first voice that ends costs as
-    /// little as a further one.
+    /// Says that a ring-down already sounds. The first voice that ends then costs less,
+    /// because `fixed` holds the [cost](costs::RING_DOWN_LATER) of what sounds.
     #[must_use]
     pub const fn with_ring_down(self) -> Self {
         Self {
-            first_end: costs::RING_DOWN_FURTHER,
+            first_end: costs::RING_DOWN_FIRST.minus(costs::RING_DOWN_LATER),
             ..self
         }
     }

@@ -1,6 +1,6 @@
 use vave_engine::overload::{
     Cycles, NewNote, Sharing, TrackLoad, TrackPlan, VoiceLoad, VoiceState,
-    costs::{RING_DOWN_FIRST, RING_DOWN_FURTHER, VoiceKind},
+    costs::{RING_DOWN_FIRST, RING_DOWN_FURTHER, RING_DOWN_LATER, VoiceKind},
     plan,
 };
 use vave_mod::VoiceIndex;
@@ -8,7 +8,7 @@ use vave_seq::{Frame, NOTE_STARTS, NoteNumber};
 
 mod instrument;
 mod pressure;
-mod reference;
+pub(crate) mod reference;
 
 const NO_CYCLES: Cycles = Cycles::ZERO;
 
@@ -187,7 +187,7 @@ fn a_ring_down_that_sounds_makes_the_next_end_cheaper() {
         None,
     ];
     let track = synthesizer().with_voices(voices);
-    let budget = cycles([running, running, RING_DOWN_FURTHER]);
+    let budget = cycles([running, running, RING_DOWN_FIRST.minus(RING_DOWN_LATER)]);
     let [without] = plan(&[track], budget);
     let [with] = plan(&[track.with_ring_down()], budget);
     assert_eq!((ended(without), ended(with)), (vec![0, 1], vec![0]));
