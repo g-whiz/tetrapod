@@ -262,7 +262,7 @@ function takeFrames(frames) {
   const isSlow = share < 0.97;
   statusLine.classList.toggle("warning", isSlow);
   statusLine.textContent = isSlow
-    ? `This device is too slow. The simulation runs at ${Math.round(share * 100)} % of its speed, so the sound breaks up.`
+    ? `The simulation runs at ${Math.round(share * 100)} % of its speed, so the sound breaks up.`
     : READY;
 }
 
@@ -315,7 +315,7 @@ async function start() {
       outputChannelCount: [2],
       processorOptions: { bytes: await response.arrayBuffer(), volume },
     });
-    node.onprocessorerror = () => fail("it stopped with an error. Reload the page to start again.");
+    node.onprocessorerror = () => fail("it stopped with an error. Reload the page.");
     node.connect(context.destination);
     port = node.port;
     port.onmessage = takeMessage;
