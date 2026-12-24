@@ -137,14 +137,17 @@ The constructor `new` takes the parameters in the order of this table. A functio
 
 The delay and the reverb are sends, so they give only the delayed sound. Their caller clears the line before the first call and lends the same one to each call. The two channels share it. The delay time is limited to what the line holds. A line of the delay below 72 samples cannot hold the shortest time of 64 frames, so it gives silence. After the last sample, the decoder gives silence.
 
-A new kernel changes four files, whose names are the same as that of its module:
+A new kernel of `vave-dsp` changes three files, whose names are the same as that of its module:
 
 1. `crates/vave-dsp/src/<module>.rs` gets the kernel type.
 2. `crates/vave-dsp/tests/dsp/<module>.rs` gets the acceptance tests of Section 3.3.
-3. `crates/vave-kernels/src/dsp/<module>.rs` gets an entry in `KERNELS` for each setting, made with `Kernel::from_blocks` from a function that sets the kernel up and hands it to `drive`. This puts it into `Kernel::ALL`. Its parameters go through `black_box`, so the compiler cannot compute the result in advance.
-4. `crates/vave-kernels/tests/kernels/dsp/<module>.rs` gets the name, the number of results, and their digest for each entry. The failing test `every_kernel_emits_its_known_results` prints them.
+3. `crates/vave-kernels/src/dsp/<module>.rs` gets an entry in `KERNELS` for each setting, made with `Kernel::from_blocks`. It holds the name, a function that sets the kernel up and hands it to `drive`, and the number of results with their digest. This puts it into `Kernel::ALL`. Its parameters go through `black_box`, so the compiler cannot compute the result in advance. The failing test `every_kernel_emits_its_known_results` prints the last two values.
+
+A new module also gets a line for its `KERNELS` in the list `GROUPS`, in `crates/vave-kernels/src/dsp.rs`. No other list names a kernel or holds their number.
 
 `just test-host` and `just check-device-dsp` then cover the kernel without another edit.
+
+A kernel with a state of its own, such as those of `vave-engine`, is made with `Kernel::from_state`. All kernels share the memory of their states, because only one of them runs at a time. The type of the state gets a line in the table `states!` of `crates/vave-kernels/src/memory.rs`, and `Memory::start` lends the kernel a new one with both delay lines empty. The memory is therefore as large as the largest state and the lines, and not as large as the sum of the states.
 
 ## 4. Benchmark Image
 
@@ -584,7 +587,7 @@ Part A is merged first. It fixes the interfaces and gives each kernel its own so
 | Part | Content | Files |
 | --- | --- | --- |
 | A | Parameters, `tan`, `log2`, test helpers, kernel list, records, and the hooks of Section 4.1 | Shared files of the three crates |
-| B to F | Oscillator and FM pair, filter and EQ, distortion and compressor, delay and reverb, decoder with a test encoder | The four files of Section 3.4 for each kernel |
+| B to F | Oscillator and FM pair, filter and EQ, distortion and compressor, delay and reverb, decoder with a test encoder | The three files of Section 3.4 for each kernel |
 | G, H, I | CPU1 worker and mailbox, timing with filler, statistics, and long runs, FFT driver | `cpu1.rs`, `timing.rs`, and `fft.rs` in `benchmark/`, and for H one new module in `vave-kernels` with the statistics and the input signals |
 | J, K | Emulator scenarios, and the command of the host tool, which needs `vave-unit` | One new file in the runner, one in `vave-unit` |
 | L, M | Modulation cases, which need `vave-mod`. Then the full load, which needs all other parts, the runs on the unit after the second bootstrap session, and the results. | One file each in `vave-kernels`, and the research document |

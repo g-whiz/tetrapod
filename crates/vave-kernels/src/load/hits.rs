@@ -18,53 +18,97 @@ use crate::Kernel;
 /// The kernels that render one drum hit of each model, first with fixed settings and then
 /// with settings that change in each control tick.
 pub(crate) const KERNELS: &[Kernel] = &[
-    hit("hit-oscillators", |_, lines, drive| {
-        let Some(memory) = lines.reverb.first_chunk_mut() else {
-            return;
-        };
-        let loops = Loops::new(memory);
-        let mut oscillators = Oscillators::new(black_box(1));
-        let mut pair = [0.0; TICK];
-        render(drive, |output, _| {
-            oscillators.render(loops, &mut pair, output);
-        });
-    }),
-    hit("hit-kick", |_, _, drive| {
-        play(&presets::KICK_909, 0.0, drive);
-    }),
-    hit("hit-snare", |_, _, drive| {
-        play(&presets::SNARE_909, 0.0, drive);
-    }),
-    hit("hit-hat", |_, _, drive| {
-        play(&presets::OPEN_HAT_808, 0.0, drive);
-    }),
-    hit("hit-cymbal", |_, _, drive| {
-        play(&presets::CYMBAL_808, 0.0, drive);
-    }),
-    hit("hit-clap", |_, _, drive| {
-        play(&presets::CLAP_808, 0.0, drive);
-    }),
-    hit("hit-kick-moving", |_, _, drive| {
-        play(&presets::KICK_909, 1.0, drive);
-    }),
-    hit("hit-snare-moving", |_, _, drive| {
-        play(&presets::SNARE_909, 1.0, drive);
-    }),
-    hit("hit-hat-moving", |_, _, drive| {
-        play(&presets::OPEN_HAT_808, 1.0, drive);
-    }),
-    hit("hit-cymbal-moving", |_, _, drive| {
-        play(&presets::CYMBAL_808, 1.0, drive);
-    }),
-    hit("hit-clap-moving", |_, _, drive| {
-        play(&presets::CLAP_808, 1.0, drive);
-    }),
+    hit(
+        "hit-oscillators",
+        |_, lines, drive| {
+            let Some(memory) = lines.reverb.first_chunk_mut() else {
+                return;
+            };
+            let loops = Loops::new(memory);
+            let mut oscillators = Oscillators::new(black_box(1));
+            let mut pair = [0.0; TICK];
+            render(drive, |output, _| {
+                oscillators.render(loops, &mut pair, output);
+            });
+        },
+        (24, 0x128d_1994_3407_c110),
+    ),
+    hit(
+        "hit-kick",
+        |_, _, drive| {
+            play(&presets::KICK_909, 0.0, drive);
+        },
+        (24, 0x2921_0e1a_49b3_34bd),
+    ),
+    hit(
+        "hit-snare",
+        |_, _, drive| {
+            play(&presets::SNARE_909, 0.0, drive);
+        },
+        (24, 0xbd0c_d036_fc97_c095),
+    ),
+    hit(
+        "hit-hat",
+        |_, _, drive| {
+            play(&presets::OPEN_HAT_808, 0.0, drive);
+        },
+        (24, 0x96aa_fddc_6a79_1ef8),
+    ),
+    hit(
+        "hit-cymbal",
+        |_, _, drive| {
+            play(&presets::CYMBAL_808, 0.0, drive);
+        },
+        (24, 0x2de4_914e_675c_b18d),
+    ),
+    hit(
+        "hit-clap",
+        |_, _, drive| {
+            play(&presets::CLAP_808, 0.0, drive);
+        },
+        (24, 0x9b66_a651_7230_4373),
+    ),
+    hit(
+        "hit-kick-moving",
+        |_, _, drive| {
+            play(&presets::KICK_909, 1.0, drive);
+        },
+        (24, 0x594d_d4bf_3b8c_bd48),
+    ),
+    hit(
+        "hit-snare-moving",
+        |_, _, drive| {
+            play(&presets::SNARE_909, 1.0, drive);
+        },
+        (24, 0x9c35_973c_6070_d4fc),
+    ),
+    hit(
+        "hit-hat-moving",
+        |_, _, drive| {
+            play(&presets::OPEN_HAT_808, 1.0, drive);
+        },
+        (24, 0x6dc6_8a52_92a9_931f),
+    ),
+    hit(
+        "hit-cymbal-moving",
+        |_, _, drive| {
+            play(&presets::CYMBAL_808, 1.0, drive);
+        },
+        (24, 0x2f3b_14d7_8511_ac1d),
+    ),
+    hit(
+        "hit-clap-moving",
+        |_, _, drive| {
+            play(&presets::CLAP_808, 1.0, drive);
+        },
+        (24, 0x2f5a_9077_cf7d_18a8),
+    ),
 ];
 
 const TICK: usize = TICK_FRAMES as usize;
 
-const fn hit(name: &'static str, set_up: SetUp) -> Kernel {
-    Kernel::from_load(name, LoadKernel::new(set_up, Cores::Either))
+const fn hit(name: &'static str, set_up: SetUp, known: (usize, u64)) -> Kernel {
+    Kernel::from_load(name, LoadKernel::new(set_up, Cores::Either), known)
 }
 
 /// Renders the left channel in control ticks, whose number `tick` gets modulo 2.

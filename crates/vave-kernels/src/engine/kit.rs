@@ -12,18 +12,8 @@ use vave_mod::{
 };
 use vave_seq::{FineOffset, Frame, Key, NoteId, NoteNumber, NoteStart, TICKS, Tuning};
 
-use super::{BLOCKS, Block, State, TICK};
-use crate::{Digest, Event, Kernel, Memory, bits, dsp::THREE_BIT_SAMPLES, load::Stage};
-
-pub(super) const MODELS: Kernel = Kernel::from_instrument("kit-models", |memory, emit| {
-    run(memory, [CYMBAL, SNARE, SNARE, SNARE], &MOVED, emit);
-});
-pub(super) const PLAIN: Kernel = Kernel::from_instrument("kit-plain", |memory, emit| {
-    run(memory, [CYMBAL, SNARE, SNARE, SNARE], &USUAL, emit);
-});
-pub(super) const RECORDINGS: Kernel = Kernel::from_instrument("kit-recordings", |memory, emit| {
-    run(memory, [0; HITS], &MOVED, emit);
-});
+use super::{BLOCKS, Block, TICK};
+use crate::{Digest, Event, Memory, bits, dsp::THREE_BIT_SAMPLES, load::Stage, memory::Lent};
 
 /// The hits that sound at once.
 const HITS: usize = 4;
@@ -49,26 +39,56 @@ const USUAL: [u8; 2] = [2, 9];
 
 const SAMPLE_RATE: f32 = 22_050.0;
 
+/// A kit with its modulation and the block that it renders, which are too large for the
+/// stack.
+#[derive(Clone, Debug)]
+pub(crate) struct State {
+    modulation: TrackModulation,
+    kit: Kit,
+    block: Block,
+}
+
+impl State {
+    pub(crate) const fn new() -> Self {
+        Self {
+            modulation: TrackModulation::new(),
+            kit: Kit::new(),
+            block: Block::SILENT,
+        }
+    }
+}
+
+/// Plays the dearest models while eight parameters of each hit move.
+pub(super) fn run_models(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+    run(memory, [CYMBAL, SNARE, SNARE, SNARE], &MOVED, emit);
+}
+
+/// Plays the same hits while two parameters of each move.
+pub(super) fn run_plain(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+    run(memory, [CYMBAL, SNARE, SNARE, SNARE], &USUAL, emit);
+}
+
+/// Plays four hits of a recording and a tone while eight parameters of each move.
+pub(super) fn run_recordings(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+    run(memory, [0; HITS], &MOVED, emit);
+}
+
 /// Starts four hits at once that all replace a sounding one the second time. Before them
 /// comes a block that no event reports, because the first tick of a new patch costs more than
 /// any other.
 fn run(memory: &mut Memory, sounds: [u8; HITS], moved: &[u8], emit: &mut dyn FnMut(Event)) {
-    const EMPTY: TrackModulation = TrackModulation::new();
-    const SILENT: Kit = Kit::new();
-    let modulation = &mut memory.engine.track;
-    *modulation = EMPTY;
-    memory.instruments.kit = SILENT;
-    set_up(modulation, sounds, moved);
-    let (Some(loops), Some(recording)) = (memory.line.first_chunk_mut(), recording()) else {
+    let Lent { state, line, .. } = memory.start::<State>();
+    set_up(&mut state.modulation, sounds, moved);
+    let (Some(loops), Some(recording)) = (line.first_chunk_mut(), recording()) else {
         return;
     };
     let context = (Loops::new(loops), &[recording][..]);
-    render_block(&mut memory.instruments, modulation, context, &mut |_| {});
+    render_block(state, context, &mut |_| {});
     for block in 0..BLOCKS {
         if block % BLOCKS_PER_BEAT == 0 {
-            start_hits(&mut memory.instruments.kit, modulation, block);
+            start_hits(state, block);
         }
-        render_block(&mut memory.instruments, modulation, context, emit);
+        render_block(state, context, emit);
     }
 }
 
@@ -132,7 +152,12 @@ fn connect(modulation: &mut TrackModulation, moved: &[u8]) {
 }
 
 /// Starts the hits in the first frames of the next block.
-fn start_hits(kit: &mut Kit, modulation: &mut TrackModulation, block: u32) {
+fn start_hits(
+    State {
+        modulation, kit, ..
+    }: &mut State,
+    block: u32,
+) {
     for hit in (0_u8..).take(HITS) {
         if let (Ok(frame), Ok(number)) = (Frame::new(hit), NoteNumber::new(hit)) {
             let pitch = Tuning::EQUAL.pitch(number, FineOffset::ZERO, Key::C);
@@ -145,8 +170,11 @@ fn start_hits(kit: &mut Kit, modulation: &mut TrackModulation, block: u32) {
 
 #[inline(never)]
 fn render_block(
-    State { kit, block, .. }: &mut State,
-    modulation: &mut TrackModulation,
+    State {
+        modulation,
+        kit,
+        block,
+    }: &mut State,
     (loops, recordings): (Loops<'_>, &[Recording<'_>]),
     emit: &mut dyn FnMut(Event),
 ) {
