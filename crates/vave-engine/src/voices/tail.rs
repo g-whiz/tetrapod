@@ -44,11 +44,17 @@ impl Tail {
         Self(None)
     }
 
-    /// Lets a slice fade out from the next tick on.
+    /// Lets a slice fade out from the next call of [`add`](Self::add) on, in place of the
+    /// slice that the tail held.
     ///
-    /// `recording` is the place of its recording among those that [`add`](Self::add) gets.
-    /// `level` is the present level of its envelope, which stays as it is, and `gain` holds
-    /// its present gains. The function is safe to call in the audio path.
+    /// The caller calls the function before `add` in the tick in which the new note
+    /// starts. A tail that begins a tick later can still sound when the next slice needs
+    /// it, and is then cut off.
+    ///
+    /// `recording` is the place of the recording among those that `add` gets. `level` is
+    /// the present level of the envelope, which stays as it is, and `gain` holds the
+    /// present gains. All of them have to be finite. The function is safe to call in the
+    /// audio path.
     pub fn start(&mut self, recording: u8, decoder: Decoder, level: f32, gain: &StereoGain) {
         self.0 = Some(Slice {
             recording,
@@ -76,7 +82,7 @@ impl Tail {
             return;
         };
         let mut samples: TickBuffer = [0.0; TICK_FRAMES as usize];
-        let result = slice.decoder.render(recording.data(), &mut samples);
+        let result = recording.render(&mut slice.decoder, &mut samples);
         for sample in &mut samples {
             *sample *= slice.level;
         }
