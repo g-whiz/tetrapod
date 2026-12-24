@@ -1,5 +1,6 @@
 use std::{env, fs, path::Path};
 
+use vave_engine::{KIT, kit::model_descriptor};
 use vave_mod::{
     Access, Curve, Descriptor, ModulatorKind, ModuleDescriptor, ModuleKind, Norm, NoteValue, Unit,
 };
@@ -35,7 +36,24 @@ fn describe_instrument(instrument: &Instrument) -> Vec<String> {
     if instrument.has_chops() {
         lines.push(format!("{name} with chops"));
     }
+    if instrument.module() == &KIT {
+        lines.extend(describe_models(&name));
+    }
     lines
+}
+
+/// Returns what the numbers of a hit mean for each drum model, which the table of the
+/// kit does not say.
+fn describe_models(kit: &str) -> Vec<String> {
+    let numbers = (0..=u8::MAX).flat_map(|sample| (0..16).map(move |number| (sample, number)));
+    let lines = numbers.filter_map(|(sample, number)| {
+        let parameter = model_descriptor(sample, number)?;
+        let (name, curve) = (parameter.name(), parameter.curve());
+        Some(format!(
+            "{kit}, sample {sample}: number {number} is {name} {curve:?}"
+        ))
+    });
+    lines.collect()
 }
 
 /// Returns ascending numbers as ranges, such as `0-6, 8-11`.

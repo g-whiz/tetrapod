@@ -67,7 +67,7 @@ This document does not choose instruments, effects, or parameters. It needs the 
 1. One `ModuleDescriptor` for each instrument, insert, set of note effects, and channel, and for each module in a shared place. `vave-seq` already has `MELODIC_EFFECTS`.
 2. A kind number that is never used again in the same place, and a parameter number from 0 to 254 that is never used again in the same kind (Section 3 of `docs/design/modulation.md`). Numbers start at 0 and leave gaps only for planned parameters, because each unused number below the highest one costs 2 bytes.
 3. The meaning of each of the 8 shared places. Section 8.2 of `docs/design/engine.md` defines it, and in the first version only place 0 is in use.
-4. For each instrument, the number of tracks that may use it: 1 for the sampler (OD-49), 2 for the drum kit (OD-52), and 4 for the others. The catalogue (Section 3.4) uses the constant `SAMPLER_TRACKS` of `vave-engine`, and `DRUM_TRACKS` when the drum kit joins it. This crate checks the numbers of the catalogue in each load and save.
+4. For each instrument, the number of tracks that may use it: 1 for the sampler (OD-49), 2 for the drum kit (OD-52), and 4 for the others. The catalogue (Section 3.4) uses the constant `SAMPLER_TRACKS` of `vave-engine`, and `DRUM_TRACKS`. This crate checks the numbers of the catalogue in each load and save.
 5. For each parameter that is added later, a default that leaves the sound of older projects as it was.
 6. A way to give CPU1 a whole `Patch` while the audio is silent, because a load replaces the `Patch` of every track.
 7. A defined behaviour for an empty place, and for a note that names no hit or chop.
@@ -105,7 +105,7 @@ Two alternatives were rejected. A list in `vave-firmware` cannot be used on a co
 
 | Place | Modules now | Joins later |
 | --- | --- | --- |
-| Instrument | Sampler (kind 1, 1 track, with chops), synthesizer (kind 3, 4 tracks) | Drum kit (kind 2, 2 tracks), which `vave-engine` already plays |
+| Instrument | Sampler (kind 1, 1 track, with chops), synthesizer (kind 3, 4 tracks), drum kit (kind 2, 2 tracks) | |
 | Insert | Filter (kind 1), distortion (kind 2), EQ (kind 3), compressor (kind 4), gate (kind 5), ring modulator (kind 6) | Chorus, and the other filters (OD-8) |
 | Note effects | `MELODIC_EFFECTS` (kind 0) | The rhythm effects |
 | Channel | `CHANNEL` (kind 0) | |
@@ -123,7 +123,7 @@ These rules keep the identifiers that projects store stable. They bind from the 
 5. An instrument keeps its chops, and at least as many tracks.
 6. A parameter that joins later has a default that leaves the sound of older projects as it was, and that default never changes. The defaults of the parameters that a module had at first may change, because a save always stores their values.
 
-The file `tests/project/files/v1/identifiers.txt` records these rules as facts, one in each line, with the names of the parameters and entries. A test fails if a recorded line is no longer true. A second test fails if a new fact is missing in the file, so an addition only adds lines. It then writes the complete new file to `target/tmp/identifiers.txt`, and its message names the path. The modulators of `vave-mod` are in the file too, because a project stores their numbers in the same way. A new name for the same parameter also changes a line, and the reviewer decides that it is only a name. For rule 6, the file lists for each module the numbers of the parameters that it had at first, such as `0-6, 8-11` for `MIXER`, and it records the default of every other one. A parameter that fills a gap therefore counts as a later one. The first version has none. A third test fails if a later parameter lacks the mark `Descriptor::added_later`, or if one of the first ones has it. Whether a default leaves older projects as they were is up to the reviewer.
+The file `tests/project/files/v1/identifiers.txt` records these rules as facts, one in each line, with the names of the parameters and entries. It also records which settings a drum model makes of the numbers that a hit stores, because the numbers mean different things in different models. A test fails if a recorded line is no longer true. A second test fails if a new fact is missing in the file, so an addition only adds lines. It then writes the complete new file to `target/tmp/identifiers.txt`, and its message names the path. The modulators of `vave-mod` are in the file too, because a project stores their numbers in the same way. A new name for the same parameter also changes a line, and the reviewer decides that it is only a name. For rule 6, the file lists for each module the numbers of the parameters that it had at first, such as `0-6, 8-11` for `MIXER`, and it records the default of every other one. A parameter that fills a gap therefore counts as a later one. The first version has none. A third test fails if a later parameter lacks the mark `Descriptor::added_later`, or if one of the first ones has it. Whether a default leaves older projects as they were is up to the reviewer.
 
 A new format version gets a file of its own. Until version 1 is fixed, a change may replace the file.
 
@@ -149,7 +149,7 @@ The largest body follows from the counts in `vave-seq` and `vave-mod`, with 4 sl
 | Body | | 14,238 | 3,433 |
 | Flash place, with 512 bytes for the pages of the header and the confirmation | | 14,750 | 3,945 |
 
-`Catalogue::new` calculates the largest body for the modules of a catalogue. That of `CATALOGUE` is 12,805 bytes, without the drum kit. The slots above count the 8 parameters that a slot may have. The step modulator has the largest record of all kinds and only 5 parameters, so with otherwise full places the calculation gives 14,142 bytes. Only one track can have a sampler (OD-49), so the chops count once. With chops on all 4 tracks, the body would take 14,634 bytes and still fit.
+`Catalogue::new` calculates the largest body for the modules of a catalogue. That of `CATALOGUE` is 13,217 bytes. The slots above count the 8 parameters that a slot may have. The step modulator has the largest record of all kinds and only 5 parameters, so with otherwise full places the calculation gives 14,142 bytes. Only one track can have a sampler (OD-49), so the chops count once. With chops on all 4 tracks, the body would take 14,634 bytes and still fit.
 
 The typical project is an assumption, because no project exists yet. Its modules are those of `docs/design/engine.md`:
 
@@ -902,7 +902,7 @@ The kernels `store-usual` and `store-largest` save, check, and load a project of
 | `Store::delete` | 2,000 | | |
 | `Delete::step` | 2,376 | | |
 
-- The largest project has the size that `Catalogue::new` calculates (Section 4). The usual one is the typical project of Section 4 with a synthesizer in place of the drum kit, and its body takes 3,238 bytes. With the kit, one record grows by 206 bytes. The other 4 places hold copies of the same size, so every reading of the states takes as long as it can.
+- The largest project has the size that `Catalogue::new` calculates (Section 4). The usual one is the typical project of Section 4, and its body takes 3,433 bytes. The table comes from a version of 3,238 bytes with a synthesizer in place of the drum kit, and from a largest project without drum kits. The other 4 places hold copies of the same size, so every reading of the states takes as long as it can.
 - At 320 MHz, a load takes 5.3 ms for the usual project and 20.3 ms for the largest one (calculated). A whole save takes 25 and 98 ms, and its longest step 1.4 and 4.7 ms, without the time of the flash.
 - No step reads the states of all places more than once, also after a write that failed. With the usual project, the longest step of a save with faults takes 1.4 ms, and that of a deletion 1.7 ms (estimated from `store-faults`). When each place holds the largest project, one reading takes 3.8 ms.
 - The longest call for the largest project is the `Store::save` that returns `AlreadySaved`, with 22.0 ms. It writes nothing and compares the whole project with flash.
