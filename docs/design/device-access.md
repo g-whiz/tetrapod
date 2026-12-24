@@ -210,6 +210,8 @@ An agent sends only these messages:
 | `F0 7D 56 42 01 F7`, the keep-alive message (proposal, Section 7.2 of `docs/design/recovery-core.md`) | Builds of this project |
 | `F0 7D 56 42 03 F7`, the status request (proposal, Section 4 of `docs/design/clock-and-status.md`) | Builds of this project |
 | `F0 7D 56 42 10 F7` to `F0 7D 56 42 16 F7`, the test commands (proposal, Section 10 of `docs/design/recovery-core.md`) | Test builds of this project |
+| `F0 7D 56 42 05 F7`, the storage report (proposal, Section 7.3 of `docs/design/flash-storage.md`). No build answers it yet. | Builds of this project |
+| `F0 7D 56 42 30 F7` to `F0 7D 56 42 33 F7`, the storage stages (proposal, Section 7.3 of `docs/design/flash-storage.md`). No build answers them yet. | Test builds of the stage that the message names |
 
 Every other message that starts with `F0 00 32` is forbidden. On some stock versions one of those commands erases a flash sector with no check, and it differs from a read command by one bit. The tool that sends messages holds this list and refuses everything else. An agent does not build these messages from data.
 
@@ -493,6 +495,8 @@ The dependency hash is the SHA-256 over the hash of each listed file and this se
 
 One effect stays outside both hashes. The linker optimizes the whole firmware at once, so a change in an unlisted file can change the machine code of the glue, while its source and the compiler stay the same. The emulator scenarios therefore run on each build.
 
+The hashes also do not show what an unlisted file does. A trial on 2026-12-24 added code to such a file that erases a sector through the registers of SPI0. Both hashes stayed the same, and `check-flash-code` accepted the image, because it looks only for the routine of fm1-rust. Section 7.1 of `docs/design/flash-storage.md` describes the trial and proposes changes to the gate. They have to come before the owner writes the second part of the attestation (proposal).
+
 Before the core resets the chip into download mode, it stops the audio output and the watchdog. A watchdog that survives the reset could restart the unit during a flash (Section 11). Section 8 of `docs/design/recovery-core.md` gives the steps, the order of the two resets, and the reasons.
 
 fm1-rust has no failed-boot counter and no handler for the `7D` message, and its watchdog can only be started after the board is set up. This project therefore writes the recovery core itself.
@@ -505,7 +509,7 @@ These functions do not cover a build that hangs before the core starts. M-Bootlo
 
 The lowest-level erase and program routine holds a fixed list of writable ranges, set when the firmware is compiled. No caller can pass a different range. The list contains the store and nothing else, so the routine refuses the boot area, unit data, and everything from `0xDC000` up.
 
-The proposed store is `0xC8000..0xDC000`, the 80 KiB for projects in Section 7.2 of `docs/design/architecture.md` (calculated). A build that saves nothing has an empty list and links no code that erases or programs flash, which a check confirms (Section 11.3 of `docs/design/recovery-core.md`).
+The proposed store is `0xC8000..0xDC000`, the 80 KiB for projects in Section 7.2 of `docs/design/architecture.md` (calculated). `docs/design/flash-storage.md` proposes the routine and its checks. A build that saves nothing has an empty list and links no code that erases or programs flash, which a check confirms (Section 11.3 of `docs/design/recovery-core.md`).
 
 M-Bootloader does not stop an application that erases the boot area. Such a build would remove the way back through REC, so this check and the allow-list protect M-Bootloader too.
 

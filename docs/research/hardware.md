@@ -265,11 +265,12 @@ No source shows this unit doing audio processing on the FM-1. fm1-tona drives it
 | Chip identifiers | `0x856014` (Puya P25Q80) or `0xB36014` (UC25HQ80, on newer units) | [BSP] `chip/fm1_flash.h` | Code | High |
 | Execution | Code runs in place from a window at `0x02000000`, through the cache | [WIKI-MEM] [OPEN] | Web | High |
 | Cache miss | About 1.29 us for a 64-byte line, or roughly 50 MB/s (derived). Another project cites about 480 cycles for 64 bytes of sequential code, which is 1.33 us at 360 MHz (calculated). | [EMU] [MATRYOSHKA-EMU] | Code | Medium |
-| Sector erase | 4 KiB in 17 to 18 ms with interrupts off | [WIKI-FLASH] | Web | High |
-| Page program | 1.70 ms with interrupts off | [WIKI-FLASH] | Web | Medium |
-| Sliced erase | 21 to 25 ms per sector, with interrupts off for at most about 1 ms at a time | [WIKI-FLASH] | Web | Medium |
+| Sector erase | 4 KiB in 17 to 18 ms with interrupts off, on units with the P25Q80 | [WIKI-FLASH] | Web | High |
+| Page program | 1.70 ms with interrupts off. The source does not name the flash chip. | [WIKI-FLASH] | Web | Medium |
+| Sliced erase | 21 to 25 ms per sector, with interrupts off for at most about 1 ms at a time, on units with the P25Q80 | [WIKI-FLASH] | Web | Medium |
+| Descrambling | Reads through the window are descrambled with the key of the chip, except in one range that registers `0x40300`, `0x40308`, and `0x4030C` set | [BSP] `chip/fm1_flash.h` | Code | High |
 
-Execution from flash stops while the flash is erased or programmed, so all code that runs during that time must be in RAM [BSP].
+Execution from flash stops while the flash is erased or programmed, so all code that runs during that time must be in RAM [BSP]. No measured time for the UC25HQ80, the chip of this unit, was found. `docs/design/flash-storage.md` compares the data sheet with the times above.
 
 This is the stock V15 layout, as the community wiki states it ([WIKI-FLASH], code, High). Each range excludes its end.
 
