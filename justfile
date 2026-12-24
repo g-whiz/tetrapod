@@ -451,6 +451,11 @@ unit-build:
 interface-screens DIRECTORY:
     @cargo run --quiet --locked --package vave-ui --example screens -- "$1"
 
+# Play the demonstration song on the host into DIRECTORY, as a WAV file and a table of what enters when
+[group('host')]
+music DIRECTORY:
+    @cargo run --quiet --locked --release --package vave-project --example music -- "$1"
+
 # Draw the icons and characters of the interface into crates/vave-ui/src/shapes.rs. The first run downloads Pillow, which it draws with, into target/interface-shapes
 [group('host')]
 interface-shapes:
