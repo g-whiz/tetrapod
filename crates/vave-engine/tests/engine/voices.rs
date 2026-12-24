@@ -10,7 +10,7 @@ use vave_mod::{TICK_FRAMES, VOICES, VoiceIndex};
 use vave_seq::TICKS;
 
 use crate::{
-    model::{Model, Rule, end, note, silent_note, started, voice},
+    model::{Model, Rule, end, note, silent_note, started, surplus, voice},
     random::Random,
 };
 
@@ -55,6 +55,17 @@ fn check_random_notes(rule: Rule, seed: u32) {
             .map(|_| random.byte_below(TICK_FRAMES.into()))
             .collect();
         offsets.sort_unstable();
+        if !matches!(rule, Rule::Slices) && random.below(3) == 0 {
+            loop {
+                let voice = surplus(rule, &mut voices, limit, loudness);
+                assert_eq!(voice, model.surplus(rule, limit.into(), loudness));
+                model.assert_matches(&voices);
+                if voice.is_none() {
+                    break;
+                }
+            }
+            assert!(model.staying() <= limit.into());
+        }
         for offset in offsets {
             let frame = first_frame(tick) + offset;
             if random.below(5) < 2 {
@@ -104,16 +115,37 @@ fn check_random_notes(rule: Rule, seed: u32) {
 #[test]
 fn of_more_hits_in_one_frame_than_voices_one_gives_way_and_is_lost() {
     let mut voices = Voices::new();
-    let mut loudness = EVEN;
-    loudness[1] = 0.5;
+    let unknown = |voice: VoiceIndex| -> f32 { panic!("{voice:?} has no loudness yet") };
     for number in 0..HITS {
-        let placement = voices.start_hit(note(9, number.into(), number), HITS, |_| 1.0);
+        let placement = voices.start_hit(note(9, number.into(), number), HITS, unknown);
         assert_eq!(placement, started(number, Previous::Nothing));
         assert!(!placement.has_lost_note());
     }
-    let placement = Rule::Hits.start(&mut voices, note(9, 90, 90), HITS, loudness);
-    assert_eq!(placement, started(1, Previous::Unstarted));
+    let placement = voices.start_hit(note(9, 90, 90), HITS, unknown);
+    assert_eq!(placement, started(0, Previous::Unstarted));
     assert!(placement.has_lost_note());
+}
+
+#[test]
+fn a_hit_that_was_just_placed_outlasts_every_hit_that_already_sounds() {
+    let mut voices = Voices::new();
+    for number in 0..HITS {
+        voices.start_hit(note(0, number.into(), number), HITS, |_| 1.0);
+    }
+    voices.finish_tick();
+    let mut placed = Vec::new();
+    for number in 20..20 + HITS {
+        let placement = voices.start_hit(note(0, number.into(), number), HITS, |voice| {
+            assert!(!placed.contains(&voice), "{voice:?} has not started");
+            if voice.number() == 2 { 0.1 } else { 1.0 }
+        });
+        let Placement::Started { voice, previous } = placement else {
+            panic!("{number} was dropped");
+        };
+        assert_eq!(previous, Previous::Sounding);
+        placed.push(voice);
+    }
+    assert_eq!(placed[0], voice(2));
 }
 
 #[test]
@@ -241,31 +273,49 @@ fn a_slice_can_be_replaced_however_long_it_has_sounded() {
     }
 }
 
-#[test]
-fn no_tail_is_cut_off_by_the_next_one() {
+/// Plays random slices and returns the numbers of tails and of those that were cut off.
+/// `is_late` starts each tail after its tick has been computed.
+fn count_tails(is_late: bool) -> (u32, u32) {
     let data = [0; 256];
     let recordings = [Recording::new(&data, 44_100.0, 505, 1.0).unwrap()];
     let decoder = Decoder::new(Speed::new(1.0).unwrap());
+    let gain = StereoGain::new(1.0, 1.0);
     let mut random = Random::new(3);
     let (mut voices, mut tail) = (Voices::new(), Tail::new());
-    let mut tails = 0;
+    let (mut tails, mut cut) = (0, 0);
     for tick in 0..60_000 {
+        let mut is_replaced = false;
         if random.below(3) == 0 {
             let frame = first_frame(tick) + random.byte_below(TICK_FRAMES.into());
             let placement = voices.start_slice(note(frame, 0, random.byte_below(16)));
-            if placement == started(0, Previous::Sounding) {
-                assert!(!tail.is_sounding(), "a tail still sounds in tick {tick}");
-                tail.start(0, decoder.clone(), 1.0, &StereoGain::new(1.0, 1.0));
-                tails += 1;
-            }
+            is_replaced = placement == started(0, Previous::Sounding);
+        }
+        if is_replaced {
+            tails += 1;
+            cut += u32::from(tail.is_sounding());
+        }
+        if is_replaced && !is_late {
+            tail.start(0, decoder.clone(), 1.0, &gain);
         }
         let mut buffers = [[0.0; TICK_FRAMES as usize]; 2];
         let [left, right] = &mut buffers;
         tail.add(&recordings, left, right);
+        if is_replaced && is_late {
+            tail.start(0, decoder.clone(), 1.0, &gain);
+        }
         if random.below(20) == 0 {
             voices.end_voice(voice(0));
         }
         voices.finish_tick();
     }
+    (tails, cut)
+}
+
+#[test]
+fn a_tail_is_cut_off_only_if_it_starts_too_late() {
+    let (tails, cut) = count_tails(false);
     assert!(tails > 1000, "{tails}");
+    assert_eq!(cut, 0);
+    let (tails, cut) = count_tails(true);
+    assert!(tails > 1000 && cut > 0, "{cut} of {tails}");
 }
