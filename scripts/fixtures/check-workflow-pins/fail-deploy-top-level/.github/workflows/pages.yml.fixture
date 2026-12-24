@@ -1,0 +1,10 @@
+name: Pages
+on: workflow_dispatch
+
+permissions:
+  pages: write
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
