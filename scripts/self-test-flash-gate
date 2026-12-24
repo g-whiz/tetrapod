@@ -716,6 +716,35 @@ case_unit_checks_again_before_the_write() {
     refuses "found 0 units in download mode, expected 1"
 }
 
+# M-Flasher lost the unit after the plan, so the unit may have started again.
+case_unit_does_not_wait_between_the_plan_and_the_write() {
+    fake after-plan device
+    refuses "found 0 units in download mode, expected 1"
+    same "$(count 'sleep 0.5')" 0
+}
+
+case_flash_waits_until_m_flasher_finds_the_unit() {
+    fake sg-late 3
+    unattended 0 flash-gate flash vave-firmware-test
+    same "$(count --yes)" 1
+}
+
+case_flash_waits_for_a_unit_that_is_already_in_download_mode() {
+    mkdir state/vave-breaker
+    printf 'time = %s\nbattery = 700\n' "$(date +%s)" >state/vave-breaker/status
+    printf 'download\n' >fake/unit
+    fake sg-late 3
+    unattended 0 flash-gate flash vave-firmware-test
+    contains output "boot_record = valid"
+}
+
+case_repeat_waits_until_m_flasher_finds_the_unit() {
+    write_fails failed "failed: the write is not verified"
+    fake write good
+    fake sg-late 3
+    unattended 0 flash-gate repeat
+}
+
 case_unit_names_the_missing_driver() {
     mkdir state/vave-breaker
     printf 'time = %s\nbattery = 700\n' "$(date +%s)" >state/vave-breaker/status
@@ -1655,6 +1684,15 @@ case_attest_needs_the_unit_once() {
     same "$(count 'm-flasher info')" 1
 }
 
+case_attest_waits_until_m_flasher_finds_the_unit() {
+    printf 'download\n' >fake/unit
+    fake sg-units 0
+    attest_refuses "found 0 units in download mode, expected 1"
+    fake sg-units 1
+    fake sg-late 3
+    attended 0 "${attest_answers[@]}" no yes -- flash-attest
+}
+
 case_attest_needs_a_working_m_flasher() {
     fake info broken
     attest_refuses "M-Flasher cannot read the unit"
@@ -1698,6 +1736,38 @@ case_restart_finds_no_unit() {
     contains output "refused: found 0 units in download mode, expected 1"
 }
 
+case_restart_waits_until_m_flasher_finds_the_unit() {
+    build_unit_tool
+    build_ram_reader
+    printf 'download\n' >fake/unit
+    fake sg-late 3
+    unattended 0 flash-gate restart
+    contains output "boot_record = valid"
+    contains output "the unit answers"
+}
+
+case_restart_finds_a_unit_that_m_flasher_never_finds() {
+    build_unit_tool
+    build_ram_reader
+    printf 'download\n' >fake/unit
+    fake sg-units 0
+    unattended 1 flash-gate restart
+    contains output "refused: found 0 units in download mode, expected 1"
+    same "$(count 'm-flasher run-ram')" 0
+    same "$(count 'm-flasher restart')" 0
+}
+
+case_restart_finds_two_units() {
+    build_unit_tool
+    build_ram_reader
+    printf 'download\n' >fake/unit
+    fake usb-units 2
+    fake sg-late 3
+    unattended 1 flash-gate restart
+    contains output "refused: found 2 units in download mode, expected 1"
+    same "$(count 'sleep 0.5')" 0
+}
+
 restart_fails() {
     build_unit_tool
     build_ram_reader
@@ -1709,6 +1779,13 @@ restart_fails() {
 
 case_restart_into_download_mode() {
     restart_fails after-restart download "the firmware did not start and the unit is in download mode"
+}
+
+case_restart_reads_the_records_of_a_unit_that_comes_back_late() {
+    fake sg-late-after-restart 3
+    restart_fails after-restart download "the firmware did not start and the unit is in download mode"
+    same "$(count 'm-flasher run-ram')" 2
+    lacks output "the records of the unit could not be read"
 }
 
 case_restart_into_other_firmware_after_a_write() {
@@ -1782,6 +1859,22 @@ case_timing_starts_from_a_fresh_download_mode() {
     printf 'download\n' >fake/unit
     unattended 0 flash-gate timing s
     in_order "m-flasher restart" "vave-unit download-mode" "m-flasher run-ram" "m-flasher restart"
+}
+
+case_timing_waits_until_m_flasher_finds_the_unit() {
+    timing_is_ready
+    fake sg-late 3
+    unattended 0 flash-gate timing s
+    printf 'download\n' >fake/unit
+    fake sg-late 3
+    unattended 0 flash-gate timing s
+}
+
+case_timing_needs_a_unit_that_m_flasher_finds() {
+    timing_is_ready
+    fake sg-units 0
+    timing_fails "refused: found 0 units in download mode, expected 1"
+    same "$(count 'm-flasher run-ram')" 0
 }
 
 case_timing_needs_the_pinned_crates() {
@@ -1865,9 +1958,11 @@ case_timing_leaves_a_failed_unit_alone() {
 case_timing_with_a_second_unit() {
     timing_is_ready
     fake usb-units 2
+    fake sg-late 3
     timing_fails "refused: found 2 units in download mode, expected 1"
     contains output "just unit-restart"
     same "$(count 'm-flasher run-ram')" 0
+    same "$(count 'sleep 0.5')" 0
 }
 
 case_timing_that_hangs() {
@@ -2053,6 +2148,45 @@ case_prove_rec_needs_an_unchanged_or_lost_record() {
     done
 }
 
+prove_each_in_download_mode() {
+    local reason
+    prove_is_ready
+    for reason in failed-starts:2 usb-recovery:1 keep-alive:3 rec:1; do
+        rm -f "${FAKE_DIRECTORY}/proof-${reason%:*}" fake/restarted
+        : >fake/commands
+        fake boot-reason "${reason#*:}"
+        fake sg-late "$1"
+        unattended 0 flash-gate prove "${reason%:*}"
+        contains output "${reason%:*} is proven"
+        same "$(count 'm-flasher run-ram')" "$2"
+        same "$(failures)" ""
+    done
+}
+
+case_prove_waits_until_m_flasher_finds_the_unit() {
+    prove_each_in_download_mode 3 1
+}
+
+case_prove_waits_until_m_flasher_may_open_the_unit() {
+    fake sg-access late
+    prove_each_in_download_mode 3 1
+    prove_each_in_download_mode 0 2
+}
+
+case_prove_needs_a_unit_that_m_flasher_finds() {
+    local name
+    fake sg-units 0
+    for name in failed-starts usb-recovery keep-alive rec; do
+        prove_is_ready
+        rm "${FAKE_DIRECTORY}/proof-${name}"
+        unattended 1 flash-gate prove "${name}"
+        contains output "failed: ${name} is not proven: found 0 units in download mode, expected 1"
+        contains "$(failures)" "name = ${name}"
+        [[ ! -e "${FAKE_DIRECTORY}/proof-${name}" ]] || fail "there is a proof"
+        rm "$(failures)"
+    done
+}
+
 case_prove_rec_counts_a_start_before_rec() {
     prove_is_ready
     rm "${FAKE_DIRECTORY}/proof-rec"
@@ -2133,7 +2267,10 @@ case_prove_counts_an_unclear_end_as_a_failure() {
     prove_is_ready
     fake run-ram good
     fake usb-units 2
+    fake sg-late 3
+    : >fake/commands
     unattended 1 flash-gate prove usb-recovery
+    same "$(count 'sleep 0.5')" 0
     contains output "failed: usb-recovery is not proven: found 2 units in download mode, expected 1"
     contains "$(failures)" "name = usb-recovery"
 }
