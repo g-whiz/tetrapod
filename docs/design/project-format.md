@@ -475,15 +475,18 @@ After a start, the first save therefore always writes, because nothing shows tha
 | `Refused` | The check refused the project, with its `LoadError` | Nothing was written, unless step 4 finds the fault. The old copy is current. |
 | `TooLarge` | The body is longer than 15,872 bytes | Nothing was written |
 | `SequenceExhausted` | The slot has a copy or a note with the number `0xFFFFFFFF` | At most the cleaning has run |
+| `FlashRefused` | The hardware layer refused a write before it began | As for a save that is dropped in that step |
 
 After a failed erase, program, or comparison, the store remembers the place as failed until the next start and chooses another free one if there is one. With 4 projects there is only one free place, so one bad place makes every save end with `NoGoodPlace`. A new save still tries the place again, because the fault may have been temporary. A `Save` that is dropped needs no action, because the next `Store::save` reads the places again.
+
+A refusal is no failure (Section 7.7). The store counts no place as failed and ends the save at once, also between the zeros and the erase of step 1. If the erase is refused there, the old copy could come back, so the store keeps its note about that copy, and the next write begins with the cleaning. A new save can succeed as soon as the hardware layer accepts writes again.
 
 The project stays open in RAM after every result. Each result has one message for the user, whose wording is a proposal:
 
 | Result | Message |
 | --- | --- |
 | `Done`, or `SaveStart::AlreadySaved` | Saved |
-| `Flash`, `Verify`, or a dropped `Save` | Not saved. Save again before you switch off. |
+| `Flash`, `Verify`, `FlashRefused`, or a dropped `Save` | Not saved. Save again before you switch off. |
 | `NoGoodPlace` | Not saved. The storage has a fault. Try again, or delete another project to make room. |
 | `DamagedCopy` | Not saved. The only room holds a newer, damaged version of project N. Replace it? |
 | Battery too low (Section 7.3) | Not saved. The battery is low. Connect USB power, and save again when it has charged. |
@@ -569,7 +572,7 @@ A load does not fall back to an older copy when the check of Section 6 refuses t
 
 - The rules of Sections 7.2 and 7.3 for errors, weak bits, and dropping apply unchanged. After a cut or an error, the project is still there or it is deleted, and a new `Store::delete` starts from the beginning.
 - `DamagedCopy` and `replace` work as for a save.
-- The messages are "Deleted" after `Done` and `None`, "Not deleted. Delete again." after `Flash`, `Verify`, or a dropped `Delete`, and the question of Section 7.2 after `DamagedCopy`. After `NotErased`, the message is "The storage has a fault. The project may still be there, or may come back after a restart." The list then shows whether it is still there.
+- The messages are "Deleted" after `Done` and `None`, "Not deleted. Delete again." after `Flash`, `Verify`, `FlashRefused`, or a dropped `Delete`, and the question of Section 7.2 after `DamagedCopy`. After `NotErased`, the message is "The storage has a fault. The project may still be there, or may come back after a restart." The list then shows whether it is still there.
 - The mark takes one place, as the project did, until the project slot is saved again.
 
 The alternative was to erase sector 0 of each copy. It was rejected as the normal way because the numbering would then start again at 1. An old copy with weak bits that later reads as valid could then win against a new project in the same slot.
@@ -597,6 +600,7 @@ A deletion has errors of its own, because `NoGoodPlace` would have another meani
 | `DeleteError` | Meaning |
 | --- | --- |
 | `Flash`, `Verify`, `DamagedCopy` | As for a save |
+| `FlashRefused` | As for a save. The deletion does not go on with erasing. |
 | `NotErased` | An old copy could be neither erased nor made invalid. The project is still there if that copy was an older one of it, and otherwise it may come back. |
 
 Deleting by erasing is weaker than a mark. After an interruption, weak bits can bring back the deleted project or an older version of it, also against a new project in the slot, because the numbering starts again at 1 once a restart has removed the notes. It needs a crafted header or a bad place, and an interruption as well, so this design accepts it.
@@ -620,6 +624,13 @@ pub trait ProjectFlash {
     fn program(&mut self, place: FlashPlace, page: PageIndex, bytes: &[u8; PAGE_BYTES]) -> Result<(), FlashError>;
 }
 ```
+
+`FlashError` tells two cases apart, because only one of them says something about the place:
+
+| Error | Meaning |
+| --- | --- |
+| `Failed` | The operation began, or may have begun, and the sector or page may hold something else |
+| `Refused` | The operation did not begin, and nothing has changed |
 
 The trait has no addresses. `FlashPlace` runs from 0 to 4, `SectorIndex` from 0 to 3, and `PageIndex` from 0 to 63, so this crate cannot name a byte outside the store.
 
@@ -891,12 +902,14 @@ The model had no kept copies, chose the place before the cleaning, and treated a
 The exhaustive test drives the real `Store` through a simulated flash. From each state, it tries a start, and a save and a deletion of every project slot. Each of them runs to its end and is dropped after each write, except after a page of the body, where a drop leaves the same as a drop before it. A search with n project slots has n + 1 places. Other projects, which never change, fill the rest of the 5 places. Each search adds one of these faults:
 
 - An interruption: one erase or program is cut or reports an error, once in a sequence. After it, the header, the confirmation, and the body that it hit each read as valid or invalid at every later start, in all combinations.
+- A refusal: any erase or program can be refused, as often as the search likes, and changes nothing. The searches with more than 2 project slots leave refusals out.
 - A bad place: from some state on, each erase in one place fails, and leaves the copy there as an interruption does.
 - Damage: the header, the confirmation, or the body of one sound copy becomes unreliable in the same way, once in a sequence and without an interruption. This is the way to a kept copy.
 
 These properties hold in every state:
 
 - Each project slot shows the last version that was reported as saved, or a later one whose save did not end. It shows no project only if it held none, or if a deletion has begun.
+- A refusal ends a save or a deletion with `FlashRefused` and leaves a state in which all these properties hold.
 - A save or a deletion fails only in a run with a fault, and `DamagedCopy` appears only with damage, or with a bad place and an interruption together.
 - With damage, no other project than the damaged one changes. The newest confirmed copy of the damaged one, if its body is damaged, stays as it is until a save or a deletion of the same slot, or one with `replace`.
 - A save or a deletion after `Done` that repeats the last one writes nothing, unless the deletion had to erase.
@@ -906,12 +919,12 @@ The test normalizes the sequence numbers and the order of the project slots, so 
 | Search | States | Recipe |
 | --- | --- | --- |
 | 1 project slot, with each fault, and 2 without a fault | 4,000 to 29,000 each | `just test-host` |
-| 2 project slots, with each fault, and with a bad place and an interruption together | 123,015 to 1,852,480 each | `just test-host-long` |
-| 3 and 4 project slots, the same | The next table | `just test-host-store-search` |
+| 2 project slots, with each fault, and with a bad place and an interruption together, with and without refusals | 34,968 to 3,512,062 each | `just test-host-long` |
+| 3 and 4 project slots, the same without refusals | The next table | `just test-host-store-search` |
 
 The searches with 4 project slots begin with a stored project in each, so one place is free. The others begin with empty slots.
 
-The searches of the first two rows run in CI, so they cover the present `Save` and `Delete`. The large ones ran on 2026-12-24 with an earlier form of the code, in which each check of a save took one call and `Done` came without the last look at the new copy (step 8 in Section 7.2). They have to run again with the present form. These are the results of the earlier form:
+The searches of the first two rows run in CI, so they cover the present `Save` and `Delete`. The large ones ran on 2026-12-24 with an earlier form of the code, in which a write could fail but not be refused (Section 7.7). They have to run again with the present form. These are the results of the earlier form:
 
 | Project slots | Fault | States | Result |
 | --- | --- | --- | --- |

@@ -177,6 +177,9 @@ pub enum SaveError {
     /// The slot has no higher number for a new copy. A deletion of its project
     /// makes room.
     SequenceExhausted,
+    /// The flash refused a write, which says nothing against the place. The steps before it
+    /// leave what an interrupted save can leave. Another save can succeed.
+    FlashRefused,
 }
 
 impl core::fmt::Display for SaveError {
@@ -189,6 +192,7 @@ impl core::fmt::Display for SaveError {
             Self::Refused(error) => write!(formatter, "refused project: {error}"),
             Self::TooLarge => formatter.write_str("project too large"),
             Self::SequenceExhausted => formatter.write_str("no sequence number left"),
+            Self::FlashRefused => formatter.write_str("flash operation refused"),
         }
     }
 }
@@ -210,6 +214,9 @@ pub enum DeleteError {
     /// An old copy could be neither erased nor made invalid. If it is a copy of this
     /// project, the project is still there. Otherwise it may come back after a restart.
     NotErased,
+    /// The flash refused a write, which says nothing against the place. The project is still
+    /// there or it is deleted. Another deletion can succeed.
+    FlashRefused,
 }
 
 impl core::fmt::Display for DeleteError {
@@ -219,6 +226,7 @@ impl core::fmt::Display for DeleteError {
             Self::Verify => formatter.write_str("flash holds other bytes than were written"),
             Self::DamagedCopy(copy) => write_damaged_copy(formatter, copy.slot),
             Self::NotErased => formatter.write_str("old copy could not be erased"),
+            Self::FlashRefused => formatter.write_str("flash operation refused"),
         }
     }
 }

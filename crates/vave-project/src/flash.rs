@@ -3,22 +3,27 @@ use crate::{
     counts::{PAGE_BYTES, PLACE_BYTES},
 };
 
-/// The flash did not finish an erase or a program without a fault.
-#[non_exhaustive]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct FlashError;
-
-impl FlashError {
-    /// Creates the error.
-    #[must_use]
-    pub const fn new() -> Self {
-        Self
-    }
+/// The reason why an erase or a program did not succeed.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a store has to tell both apart, and nothing else can happen to the flash"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FlashError {
+    /// The operation began, or may have begun, and did not end without a fault. The sector or
+    /// page may hold something else.
+    Failed,
+    /// The operation did not begin, and the flash holds what it held before. This says
+    /// nothing against the place, so another try can succeed.
+    Refused,
 }
 
 impl core::fmt::Display for FlashError {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        formatter.write_str("flash operation failed")
+        formatter.write_str(match self {
+            Self::Failed => "flash operation failed",
+            Self::Refused => "flash operation refused",
+        })
     }
 }
 
@@ -43,7 +48,8 @@ pub trait ProjectFlash {
     ///
     /// # Errors
     ///
-    /// Returns [`FlashError`] when the sector may hold something else.
+    /// Returns [`FlashError::Failed`] when the sector may hold something else, and
+    /// [`FlashError::Refused`] when nothing has changed.
     fn erase(&mut self, place: FlashPlace, sector: SectorIndex) -> Result<(), FlashError>;
 
     /// Clears the bits of a page that are 0 in `bytes`. A [`Store`](crate::Store) also
@@ -51,7 +57,8 @@ pub trait ProjectFlash {
     ///
     /// # Errors
     ///
-    /// Returns [`FlashError`] when the page may hold something else.
+    /// Returns [`FlashError::Failed`] when the page may hold something else, and
+    /// [`FlashError::Refused`] when nothing has changed.
     fn program(
         &mut self,
         place: FlashPlace,

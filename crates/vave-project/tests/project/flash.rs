@@ -26,6 +26,8 @@ pub(crate) enum Fault {
     Error,
     /// The write reports success and leaves one wrong bit.
     WrongBit,
+    /// The write does not begin and reports that.
+    Refused,
 }
 
 /// A flash in which bits that an interrupted write has left can change with each
@@ -163,6 +165,13 @@ impl RamFlash {
         result
     }
 
+    /// Returns whether this erase or program is refused, which counts as a write.
+    fn refuses(&mut self) -> bool {
+        let is_refused = self.fault.get() == Some((self.writes, Fault::Refused));
+        self.writes += usize::from(is_refused);
+        is_refused
+    }
+
     fn write_now(
         &mut self,
         place: FlashPlace,
@@ -171,13 +180,13 @@ impl RamFlash {
         is_bad: bool,
     ) -> Result<(), FlashError> {
         if self.is_off {
-            return Err(FlashError::new());
+            return Err(FlashError::Failed);
         }
         self.settle();
         let number = self.writes;
         self.writes += 1;
         if self.dead.borrow().contains(&place.number()) {
-            return Err(FlashError::new());
+            return Err(FlashError::Failed);
         }
         let fault = self.fault.get().filter(|(after, _)| *after == number);
         let fault = fault.map(|(_, fault)| fault);
@@ -187,9 +196,9 @@ impl RamFlash {
         match fault {
             Some(Fault::CutBefore) => {
                 self.is_off = true;
-                return Err(FlashError::new());
+                return Err(FlashError::Failed);
             }
-            None if !is_bad => {
+            None | Some(Fault::Refused) if !is_bad => {
                 bytes.copy_from_slice(new);
                 weak.fill(0);
                 return Ok(());
@@ -203,7 +212,7 @@ impl RamFlash {
                 }
                 self.is_off = true;
             }
-            None | Some(Fault::Cut | Fault::Error) => {
+            None | Some(Fault::Cut | Fault::Error | Fault::Refused) => {
                 for ((byte, weak), new) in bytes.iter_mut().zip(weak).zip(new) {
                     *weak |= *byte ^ new;
                     *byte = *byte & !*weak | self.random.byte() & *weak;
@@ -211,7 +220,7 @@ impl RamFlash {
                 self.is_off = fault == Some(Fault::Cut);
             }
         }
-        Err(FlashError::new())
+        Err(FlashError::Failed)
     }
 }
 
@@ -230,6 +239,9 @@ impl ProjectFlash for RamFlash {
             sector > 0 || self.zeroed == Some(place_number),
             "the header of place {place_number} is valid before its erase"
         );
+        if self.refuses() {
+            return Err(FlashError::Refused);
+        }
         self.erased.push(place_number);
         let is_bad = self.bad.borrow().contains(&place_number)
             || self.bad_sector.get() == Some((place_number, sector.try_into().unwrap()));
@@ -258,6 +270,10 @@ impl ProjectFlash for RamFlash {
         let (number, page) = (usize::from(place.number()), usize::from(page.number()));
         let is_zeros = bytes == &[0; PAGE_BYTES];
         let is_invalidation = is_zeros && (page == 0 || page == 1 && self.has_failed_erase[number]);
+        self.zeroed = None;
+        if self.refuses() {
+            return Err(FlashError::Refused);
+        }
         self.zeroed = (is_zeros && page == 0).then_some(place.number());
         let is_second = core::mem::replace(&mut self.is_programmed[number][page], true);
         assert!(
@@ -274,7 +290,7 @@ impl ProjectFlash for RamFlash {
         if let Some((_, is_reported)) = read_only {
             self.writes += 1;
             return if is_reported {
-                Err(FlashError::new())
+                Err(FlashError::Failed)
             } else {
                 Ok(())
             };

@@ -2,16 +2,16 @@ use core::cell::Cell;
 
 use vave_mod::{InsertIndex, Interpolation, LaneIndex, ModuleDescriptor, ModuleKind, Patch, Place};
 use vave_project::{
-    FlashError, FlashPlace, LoadFault, PAGE_BYTES, PLACE_BYTES, PLACES, PROJECTS, PageIndex,
-    Progress, Project, ProjectFlash, ProjectName, SaveError, SaveStart, SectorIndex, SlotContent,
-    Store,
+    DeleteError, FlashError, FlashPlace, LoadFault, PAGE_BYTES, PLACE_BYTES, PLACES, PROJECTS,
+    PageIndex, Progress, Project, ProjectFlash, ProjectName, SaveError, SaveStart, SectorIndex,
+    SlotContent, Store,
 };
 
 use vave_seq::{Edit, LaneSettings, Note, PhantomStep, RepeatLevel, Repeats};
 
 use crate::{
     compare::assert_same,
-    flash::{CONFIRMATION, Fault, Unit, slot},
+    flash::{CONFIRMATION, Fault, Unit, ZEROS, slot},
     modules::{CATALOGUE, FILTER, SAMPLER},
     projects::{add_module, clip, edit, largest, note, random, typical},
     raw::{BODY, Image, body_of, correct, crc, stored},
@@ -101,6 +101,86 @@ fn a_project_whose_body_begins_like_the_stored_one_is_written() {
         assert!(unit.writes() > writes);
         assert_same(&unit.load(0).unwrap(), second);
     }
+}
+
+/// Returns whether a unit still has the projects of three slots, and in slot 0 the old or
+/// the new one. A deletion leaves nothing there.
+fn has_all(unit: &Unit, new: Option<&str>) -> bool {
+    let is_first = [Some("Old"), new].map(|name| name.map_or(SlotContent::Empty, ready));
+    let others = [(1, "B"), (2, "C"), (3, "D")];
+    is_first.contains(&state(unit, 0).0)
+        && others
+            .iter()
+            .all(|(number, name)| state(unit, *number).0 == ready(name))
+}
+
+/// The writes of the cleaning when one place is free. Only the first try after a start makes
+/// them, so the refused write of the later ones comes that much further on.
+const CLEANING: usize = 2;
+
+/// Repeats an operation with a refusal of each of its writes in turn, and then without one.
+/// A place that counted as failed would change the place of the last try.
+fn refuse_each_write<E: core::fmt::Debug + PartialEq>(
+    new: Option<&str>,
+    refused: &E,
+    operate: impl Fn(&mut Unit) -> Result<(), E>,
+) -> usize {
+    let mut start = Unit::new(1);
+    for (number, name) in (0..).zip(["Old", "B", "C", "D"]) {
+        start.save(number, &named(name)).unwrap();
+    }
+    start.start();
+    let mut expected = start.clone();
+    operate(&mut expected).unwrap();
+    let count = expected.writes() - start.writes();
+    for write in 0..count {
+        let mut unit = start.clone();
+        for _ in 0..PLACES {
+            unit.fail_after(write, Fault::Refused);
+            let result = operate(&mut unit);
+            if result.is_ok() {
+                break;
+            }
+            assert_eq!(result.as_ref(), Err(refused), "{write}");
+            assert!(has_all(&unit, new), "{write}");
+            let mut restarted = unit.clone();
+            restarted.start();
+            assert!(has_all(&restarted, new), "{write} after a start");
+        }
+        unit.clear_fault();
+        operate(&mut unit).unwrap();
+        assert!(has_all(&unit, new), "{write}");
+        let has_header = write + CLEANING + 2 > count;
+        let is_same = (0..)
+            .zip([(); PLACES])
+            .all(|(place, ())| unit.place(place) == expected.place(place));
+        assert!(has_header || is_same, "{write} led to another place");
+    }
+    count
+}
+
+#[test]
+fn a_refused_write_counts_no_place_as_failed() {
+    let mut project = largest();
+    project.set_name(ProjectName::new("New").unwrap());
+    let save = |unit: &mut Unit| unit.save(0, &project);
+    let writes = refuse_each_write(Some("New"), &SaveError::FlashRefused, save);
+    assert!(writes > 50, "{writes}");
+    let delete = |unit: &mut Unit| unit.delete(0);
+    refuse_each_write(None, &DeleteError::FlashRefused, delete);
+}
+
+/// A deletion that has to erase, because no mark can be written, does not begin to erase
+/// after a refusal.
+#[test]
+fn a_deletion_does_not_erase_after_a_refusal() {
+    let mut unit = Unit::new(1);
+    unit.save(0, &named("A")).unwrap();
+    let erased = unit.erased().len();
+    unit.fail_after(ZEROS, Fault::Refused);
+    assert_eq!(unit.delete(0), Err(DeleteError::FlashRefused));
+    assert_eq!(unit.erased().len(), erased);
+    assert_eq!(state(&unit, 0).0, ready("A"));
 }
 
 #[test]
@@ -380,7 +460,7 @@ impl ProjectFlash for Unstable {
     }
 
     fn erase(&mut self, _: FlashPlace, _: SectorIndex) -> Result<(), FlashError> {
-        Err(FlashError::new())
+        Err(FlashError::Failed)
     }
 
     fn program(
@@ -389,7 +469,7 @@ impl ProjectFlash for Unstable {
         _: PageIndex,
         _: &[u8; PAGE_BYTES],
     ) -> Result<(), FlashError> {
-        Err(FlashError::new())
+        Err(FlashError::Failed)
     }
 }
 

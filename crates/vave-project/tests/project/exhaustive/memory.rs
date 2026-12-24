@@ -87,7 +87,7 @@ impl ProjectFlash for Current {
     fn erase(&mut self, place: FlashPlace, sector: SectorIndex) -> Result<(), FlashError> {
         VIEW.with_borrow_mut(|view| match view {
             View::Blank => Ok(()),
-            View::Contents(_) => Err(FlashError::new()),
+            View::Contents(_) => Err(FlashError::Failed),
             View::Run(flash) => flash.erase(place, sector),
         })
     }
@@ -100,7 +100,7 @@ impl ProjectFlash for Current {
     ) -> Result<(), FlashError> {
         VIEW.with_borrow_mut(|view| match view {
             View::Blank => Ok(()),
-            View::Contents(_) => Err(FlashError::new()),
+            View::Contents(_) => Err(FlashError::Failed),
             View::Run(flash) => flash.program(place, page, bytes),
         })
     }
