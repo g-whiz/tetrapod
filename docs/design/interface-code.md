@@ -4,7 +4,7 @@
 | --- | --- |
 | Status | Draft |
 | Date | 2026-12-24 |
-| Applies to | The crates `vave-ui`, `vave-demo`, and `vave-web`, the image `vave-prototype`, and the two pages |
+| Applies to | The crates `vave-canvas`, `vave-ui`, `vave-demo`, and `vave-web`, the image `vave-prototype`, and the two pages |
 
 ## Abstract
 
@@ -35,8 +35,9 @@ The font Rubik was shown to the owner, who did not object. That is not a decisio
 | --- | --- |
 | `Interface` | The present screen, the held controls, and the notes that wait for a second tap. It takes an `Event` with its time and changes the session. |
 | `Session` | The song and the sequencer of `vave-seq`, a mixer, and the peaks of the tracks |
-| `Picture` | Goes through the 30 strips and passes on only the regions that changed |
-| `canvas` | The only functions that write pixels: rectangle, rounded rectangle, frame, part of a frame, rectangle with a place in sixteenths of a pixel, icon, and text |
+| `Shown` | What the display shows, as numbers: the counts of changes, and the parts that move by themselves |
+| `Picture` | Goes through the strips that can differ and passes on only the regions that changed |
+| `canvas` | The crate `vave-canvas` with the two fonts. It holds the only functions that write pixels: rectangle, rounded rectangle, frame, part of a frame, rectangle with a place in sixteenths of a pixel, icon, and text |
 | `Lights` | Which controls are lit |
 
 A key that holds a note changes this note only while the editor that it was pressed in stays open. When an editor opens or moves to another page, the keys that are down only sound until they go up. A short press removes a note only if nothing else happened meanwhile. A turn of a knob, a press of any button, or another screen at the release each keep the note, whichever control goes up first. A black key keeps a held step of drums or a break, too, because it has no function in that editor. In a melody each key is a note of its own, so a short press of two keys removes both notes.
@@ -53,9 +54,43 @@ The palette takes its dark tones, its track colours, and the ends of its pan sca
 
 ### 3.1. The Time to Draw
 
-`just device-drawing-cost` estimates the cycles that each screen needs. The image `vave-drawing-cost` opens the screens while the demo plays, and draws each one four times, 46 ms apart. The runner counts its instructions with the calibrated costs of `just device-cost`, so the figures leave out the misses of the caches and the transfer to the display.
+A step draws at most 4 tiles of one strip. It finds them in three stages:
 
-CPU0 has about 928,800 cycles in a block of 128 frames, and 10.67 million in the 1/30 s from one picture to the next (calculated for 320 MHz). With the firmware profile, a whole picture takes 52% to 94% of this time (estimate), and one in which nothing changed takes 37% to 74%, because each strip is drawn before its checksums show that it is the same. The slowest strip takes 99% of a block.
+1. `Shown` is compared with that of the last step. If it is the same, the step ends. Otherwise it names the strips that can differ.
+2. For each of these strips, the shapes are gone through without drawing, which gives a checksum for each tile.
+3. The tiles with a new checksum are drawn and passed on.
+
+Every event and every change of the song or the mixer names all strips. Only what moves by itself names fewer. The tests compare this with a search through all strips, on every screen, and a test with random events compares the display with a full drawing. A caller that puts another `Session` in the place of the old one has to call `Picture::forget`, because the counts of changes of two sessions can be equal.
+
+When another screen opens, the drawing starts again at the top. The old screen stays below until the drawing arrives there, so the change is a wipe from the top to the bottom, and no region appears half drawn.
+
+`just device-drawing-cost` estimates the cycles that each screen needs. The image `vave-drawing-cost` opens the screens while the demo plays, and draws each one four times, 46 ms apart. The step editors show the page that plays. The runner counts the instructions with the calibrated costs of `just device-cost`, so the figures leave out the misses of the caches and the transfer to the display.
+
+CPU0 has about 928,800 cycles in a block of 128 frames (calculated for 320 MHz). The interface may use 40% of them, which is a proposal. The table holds estimates with the firmware profile. A later picture is the dearest of the three after the first one:
+
+| Screen | Whole picture, million cycles | Later picture, million cycles | Tiles of a later picture | Slowest step, part of a block |
+| --- | --- | --- | --- | --- |
+| Overview | 10.97 | 1.33 | 6 | 39.6% |
+| Mixer | 5.90 | 0.52 | 10 | 18.9% |
+| Steps of the drums | 6.20 | 2.55 | 57 | 17.8% |
+| Steps of the break | 5.57 | 2.31 | 57 | 15.7% |
+| Steps of the bass | 8.55 | 3.48 | 49 | 22.2% |
+| Steps of the pads | 7.39 | 2.75 | 49 | 26.5% |
+| Tracks | 4.42 to 6.43 | 0.002 | 0 | 16.2 to 27.6% |
+
+A change of the screen therefore takes 35 to 86 ms of drawing, if the steps fill 40% of each block. The transfer of a whole picture takes about 77 ms (Section 6 of `docs/research/hardware.md`). With DMA, both run at the same time, so a change takes about 80 to 90 ms. It takes about 170 ms if the firmware draws only one step in each block (calculated). No unit has run this.
+
+In a step editor, the lit column of the playhead moves by one step, which changes up to 57 tiles. That is 18 ms of transfer and 2.3 to 3.5 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
+
+The firmware builds `vave-canvas` at `opt-level = 3` and `vave-ui` at `"s"`. The image `vave-drawing-cost` shows what this costs:
+
+| Level 3 for | Size, bytes | Whole overview, million cycles | Slowest step, part of a block |
+| --- | --- | --- | --- |
+| Neither | 264,584 | 13.91 | 49.7% |
+| `vave-canvas` | 267,588 | 10.97 | 39.6% |
+| Both | 285,816 | 8.83 | 31.3% |
+
+Most of the gain in `vave-canvas` comes from the soft edges in `Canvas::rounded`, where level 3 puts the small functions for one pixel into the loop.
 
 ## 4. The Image `vave-prototype`
 
@@ -157,7 +192,7 @@ Samples stay out of the repository, and this image has none. An image with sampl
 
 ## 9. Operational Considerations
 
-- `vave-ui` has no Cargo features. It uses `core`, `vave-mod`, and `vave-seq`, and runs on the host and on the target.
+- `vave-canvas` and `vave-ui` have no Cargo features. `vave-canvas` uses only `core`. `vave-ui` uses it, `vave-mod`, and `vave-seq`. Both run on the host and on the target.
 - `vave-firmware` has the feature `emulator-prototype`, which is off by default and builds the binaries `vave-prototype` and `vave-drawing-cost`.
 - `vave-demo` and `vave-web` have no Cargo features. `vave-web` uses the standard library and runs in a browser and on the host.
 - A full song refuses a new note. The interface keeps the song as it is, and a flag tells the caller.

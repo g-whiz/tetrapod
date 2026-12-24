@@ -1,0 +1,580 @@
+use core::ops::Range;
+
+use crate::keys::{self, Keys, Shape, TILE_WIDTH, TILES};
+
+/// The width of the display in pixels.
+pub const WIDTH: usize = 240;
+/// The number of rows that a [`Canvas`] holds.
+pub const ROWS: usize = 8;
+
+/// The pixels of a [`Canvas`], row by row, each as 5 bits of red, 6 of green, and 5
+/// of blue.
+pub type Pixels = [[u16; WIDTH]; ROWS];
+
+/// The weight that covers a pixel fully.
+const SOLID: u16 = 256;
+
+/// A colour with 8 bits for each of red, green, and blue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Colour {
+    red: u8,
+    green: u8,
+    blue: u8,
+}
+
+impl Colour {
+    /// Creates a colour.
+    #[must_use]
+    pub const fn new(red: u8, green: u8, blue: u8) -> Self {
+        Self { red, green, blue }
+    }
+
+    /// Returns this colour with a part of another one, from 0 to 256 for all of it.
+    #[must_use]
+    pub const fn mixed(self, other: Self, part: u16) -> Self {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a mean of two bytes is a byte"
+        )]
+        const fn mix(from: u8, to: u8, part: u16) -> u8 {
+            let part = if part > SOLID { SOLID } else { part };
+            let sum = from as u32 * (SOLID - part) as u32 + to as u32 * part as u32;
+            (sum >> 8) as u8
+        }
+        Self {
+            red: mix(self.red, other.red, part),
+            green: mix(self.green, other.green, part),
+            blue: mix(self.blue, other.blue, part),
+        }
+    }
+
+    /// Returns 5 bits of red, 6 bits of green, and 5 bits of blue.
+    const fn to_pixel(self) -> u16 {
+        const fn nearest(channel: u8, steps: u16) -> u16 {
+            (channel as u16 * steps + 127) / 255
+        }
+        nearest(self.red, 31) << 11 | nearest(self.green, 63) << 5 | nearest(self.blue, 31)
+    }
+
+    /// Returns the three channels as one number of 24 bits.
+    pub(crate) const fn bits(self) -> u32 {
+        (self.red as u32) << 16 | (self.green as u32) << 8 | self.blue as u32
+    }
+
+    const fn from_pixel(pixel: u16) -> Self {
+        let red = (pixel >> 11) as u8;
+        let green = (pixel >> 5 & 0x3f) as u8;
+        let blue = (pixel & 0x1f) as u8;
+        Self {
+            red: red << 3 | red >> 2,
+            green: green << 2 | green >> 4,
+            blue: blue << 3 | blue >> 2,
+        }
+    }
+}
+
+/// A rectangle, which may reach past the edges of the display.
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "a rectangle has no other properties"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Area {
+    /// The column of the left edge.
+    pub x: i16,
+    /// The row of the upper edge.
+    pub y: i16,
+    /// The number of columns.
+    pub width: i16,
+    /// The number of rows.
+    pub height: i16,
+}
+
+impl Area {
+    /// Creates an area.
+    #[must_use]
+    pub const fn new(x: i16, y: i16, width: i16, height: i16) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// Returns the area without a border of this thickness.
+    #[must_use]
+    pub const fn inset(self, border: i16) -> Self {
+        Self::new(
+            self.x + border,
+            self.y + border,
+            self.width - 2 * border,
+            self.height - 2 * border,
+        )
+    }
+
+    /// Returns how much of a pixel lies inside the area with corners of this
+    /// radius, from 0 to [`SOLID`].
+    fn coverage(self, radius: i16, x: i16, y: i16) -> u16 {
+        let (x, y) = (x - self.x, y - self.y);
+        if x < 0 || y < 0 || x >= self.width || y >= self.height {
+            return 0;
+        }
+        let from_edge = |place: i16, size: i16| place.min(size - 1 - place);
+        let (x, y) = (from_edge(x, self.width), from_edge(y, self.height));
+        if x >= radius || y >= radius {
+            return SOLID;
+        }
+        let distance = |place: i16| u32::from((2 * (radius - place) - 1).unsigned_abs()) * 128;
+        let (x, y) = (distance(x), distance(y));
+        let from_centre = x * x + y * y;
+        let end = u32::from(radius.unsigned_abs()) * 256 + 128;
+        let solid = end - u32::from(SOLID);
+        if from_centre >= end * end {
+            0
+        } else if from_centre <= solid * solid {
+            SOLID
+        } else {
+            let inside = end.saturating_sub(from_centre.isqrt());
+            u16::try_from(inside).map_or(SOLID, |inside| inside.min(SOLID))
+        }
+    }
+}
+
+/// A shape with 4 bits of coverage for each pixel.
+#[derive(Debug)]
+pub struct Icon {
+    x: i16,
+    y: i16,
+    width: usize,
+    coverage: &'static [u8],
+}
+
+impl Icon {
+    /// Creates an icon that is drawn `x` and `y` pixels away from its place.
+    ///
+    /// A byte holds two pixels, with the left one in the higher bits, and each row
+    /// starts with a new byte.
+    #[must_use]
+    pub const fn new(x: i16, y: i16, width: usize, coverage: &'static [u8]) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            coverage,
+        }
+    }
+}
+
+/// A character of a [`Font`].
+#[derive(Debug)]
+pub struct Glyph {
+    advance: i16,
+    shape: Icon,
+}
+
+impl Glyph {
+    /// Creates a character after which the next one follows `advance` pixels to the
+    /// right. The place of `shape` is relative to the left edge and to the middle of
+    /// the capitals.
+    #[must_use]
+    pub const fn new(advance: i16, shape: Icon) -> Self {
+        Self { advance, shape }
+    }
+}
+
+/// The characters of one size.
+#[derive(Debug)]
+pub struct Font {
+    first: u8,
+    glyphs: &'static [Glyph],
+}
+
+impl Font {
+    /// Creates a font whose first character has the ASCII code `first`.
+    #[must_use]
+    pub const fn new(first: u8, glyphs: &'static [Glyph]) -> Self {
+        Self { first, glyphs }
+    }
+
+    /// Returns the width of a text in pixels.
+    #[must_use]
+    pub fn width(&self, text: &str) -> i16 {
+        self.glyphs_of(text).map(|glyph| glyph.advance).sum()
+    }
+
+    /// Returns the characters of a text without those that the font does not have.
+    fn glyphs_of(&self, text: &str) -> impl Iterator<Item = &'static Glyph> {
+        let (first, glyphs) = (self.first, self.glyphs);
+        text.bytes()
+            .filter_map(move |byte| glyphs.get(usize::from(byte.checked_sub(first)?)))
+    }
+}
+
+/// What a [`Canvas`] does with a shape.
+#[derive(Debug)]
+enum Target<'target> {
+    /// Draws it.
+    Pixels(&'target mut Pixels),
+    /// Only adds it to the keys of the tiles that it touches.
+    Keys(&'target mut Keys),
+}
+
+/// Eight rows of the display. Each function draws the part of its shape that lies in
+/// them.
+///
+/// Whoever draws calls the same functions in the same order for the same content, because
+/// a picture first lets them find the parts that changed.
+#[derive(Debug)]
+pub struct Canvas<'pixels> {
+    target: Target<'pixels>,
+    top: i16,
+    /// The first column that is drawn, and the one after the last.
+    columns: (i16, i16),
+}
+
+impl<'pixels> Canvas<'pixels> {
+    /// The number of rows, as a coordinate.
+    pub const HEIGHT: i16 = 8;
+
+    /// Creates a canvas whose first row is the row `top` of the display.
+    #[must_use]
+    pub const fn new(pixels: &'pixels mut Pixels, top: i16) -> Self {
+        Self::part(pixels, top, (0, 240))
+    }
+
+    /// Creates a canvas that changes only the columns from the first one up to the
+    /// second.
+    #[must_use]
+    pub const fn part(pixels: &'pixels mut Pixels, top: i16, columns: (i16, i16)) -> Self {
+        Self {
+            target: Target::Pixels(pixels),
+            top,
+            columns,
+        }
+    }
+
+    /// Creates a canvas that draws nothing and adds each shape to the keys of its tiles.
+    #[must_use]
+    pub const fn keys(keys: &'pixels mut Keys, top: i16) -> Self {
+        Self {
+            target: Target::Keys(keys),
+            top,
+            columns: (0, 240),
+        }
+    }
+
+    /// Returns whether any of `height` rows from `y` on lies on the canvas.
+    #[must_use]
+    pub const fn shows(&self, y: i16, height: i16) -> bool {
+        y < self.top + Self::HEIGHT && y + height > self.top
+    }
+
+    /// Returns whether any pixel of an area lies in the rows and the columns that are
+    /// drawn.
+    #[must_use]
+    pub const fn touches(&self, area: Area) -> bool {
+        self.shows(area.y, area.height)
+            && area.x < self.columns.1
+            && area.x + area.width > self.columns.0
+    }
+
+    /// Fills the whole canvas.
+    pub fn clear(&mut self, colour: Colour) {
+        let area = Area::new(0, self.top, 240, Self::HEIGHT);
+        match &mut self.target {
+            Target::Pixels(_) => self.fill(area, colour),
+            Target::Keys(keys) => {
+                keys::add_area(keys, self.top, (Shape::Clear, colour), area, (1, 0, 0));
+            }
+        }
+    }
+
+    /// Fills a rectangle with sharp corners.
+    pub fn fill(&mut self, area: Area, colour: Colour) {
+        let rows = self.rows_of(area);
+        let columns = self.columns_of(area.x..area.x + area.width);
+        let pixels = match &mut self.target {
+            Target::Pixels(pixels) => pixels,
+            Target::Keys(keys) => {
+                keys::add_area(keys, self.top, (Shape::Rounded, colour), area, (1, 0, 0));
+                return;
+            }
+        };
+        let place = |coordinate: i16| usize::try_from(coordinate).unwrap_or(0);
+        let rows = place(rows.start - self.top)..place(rows.end - self.top);
+        let columns = place(columns.start)..place(columns.end);
+        let pixel = colour.to_pixel();
+        for row in pixels.get_mut(rows).unwrap_or_default() {
+            row.get_mut(columns.clone()).unwrap_or_default().fill(pixel);
+        }
+    }
+
+    /// Fills a rectangle whose corners have this radius.
+    pub fn rounded(&mut self, area: Area, radius: i16, colour: Colour) {
+        let radius = radius.min(area.width / 2).min(area.height / 2);
+        if let Target::Keys(keys) = &mut self.target {
+            keys::add_area(
+                keys,
+                self.top,
+                (Shape::Rounded, colour),
+                area,
+                (1, radius, keys::pair(radius, 0)),
+            );
+            return;
+        }
+        self.fill(
+            Area::new(
+                area.x,
+                area.y + radius,
+                area.width,
+                area.height - 2 * radius,
+            ),
+            colour,
+        );
+        let bottom = area.y + area.height;
+        let ends = [area.y..area.y + radius, bottom - radius..bottom];
+        for y in ends.into_iter().flatten() {
+            if !self.shows(y, 1) {
+                continue;
+            }
+            self.fill(
+                Area::new(area.x + radius, y, area.width - 2 * radius, 1),
+                colour,
+            );
+            let right = area.x + area.width;
+            let corners = [area.x..area.x + radius, right - radius..right];
+            let corners = corners.map(|corner| self.columns_of(corner));
+            for x in corners.into_iter().flatten() {
+                self.blend(x, y, colour, area.coverage(radius, x, y));
+            }
+        }
+    }
+
+    /// Draws a border inside an area whose corners have this radius.
+    pub fn frame(&mut self, area: Area, radius: i16, border: i16, colour: Colour) {
+        if let Target::Keys(keys) = &mut self.target {
+            add_frame(keys, self.top, area, (radius, border), colour);
+            return;
+        }
+        self.border(area, radius, border, colour, |_, _| true);
+    }
+
+    /// Draws a part of a border, which starts at the top middle and goes clockwise.
+    /// Its length is `drawn` pixels.
+    pub fn frame_part(
+        &mut self,
+        area: Area,
+        (radius, border): (i16, i16),
+        colour: Colour,
+        drawn: i16,
+    ) {
+        let Area { width, height, .. } = area;
+        let around = 2 * (width + height);
+        let half = width / 2;
+        let is_drawn = |x: i16, y: i16| {
+            let (from_right, from_bottom) = (width - 1 - x, height - 1 - y);
+            let nearest = x.min(from_right).min(y).min(from_bottom);
+            let way = if y == nearest {
+                (x - half).rem_euclid(around)
+            } else if from_right == nearest {
+                half + y
+            } else if from_bottom == nearest {
+                half + height + from_right
+            } else {
+                half + height + width + from_bottom
+            };
+            way < drawn
+        };
+        if let Target::Keys(keys) = &mut self.target {
+            add_frame(keys, self.top, area, (radius, border), colour);
+            add_drawn(keys, self.top, area, radius.max(border), is_drawn);
+            return;
+        }
+        self.border(area, radius, border, colour, is_drawn);
+    }
+
+    /// Draws the pixels of a border for which `is_drawn` returns `true`. It gets
+    /// their place inside the area.
+    fn border(
+        &mut self,
+        area: Area,
+        radius: i16,
+        border: i16,
+        colour: Colour,
+        is_drawn: impl Fn(i16, i16) -> bool,
+    ) {
+        let (inner, inner_radius) = (area.inset(border), (radius - border).max(0));
+        for y in self.rows_of(area) {
+            let from_edge = (y - area.y).min(area.y + area.height - 1 - y);
+            let is_line = from_edge < border;
+            let corner = if from_edge < radius { radius } else { border };
+            let corner = corner.max(border).min(area.width / 2);
+            let straight = area.x + corner..area.x + area.width - corner;
+            for x in self.columns_of(area.x..area.x + area.width) {
+                let is_straight = straight.contains(&x);
+                if is_straight && !is_line || !is_drawn(x - area.x, y - area.y) {
+                    continue;
+                }
+                let weight = if is_straight || from_edge >= radius {
+                    SOLID
+                } else {
+                    let outside = area.coverage(radius, x, y);
+                    outside.saturating_sub(inner.coverage(inner_radius, x, y))
+                };
+                self.blend(x, y, colour, weight);
+            }
+        }
+    }
+
+    /// Fills a rectangle whose place and size are in sixteenths of a pixel. Pixels at
+    /// its edges are covered partly.
+    pub fn fine(&mut self, area: Area, colour: Colour) {
+        if let Target::Keys(keys) = &mut self.target {
+            keys::add_area(keys, self.top, (Shape::Fine, colour), area, (16, 0, 0));
+            return;
+        }
+        let covered = |pixel: i16, start: i16, size: i16| {
+            let (first, end) = (start.max(pixel * 16), (start + size).min(pixel * 16 + 16));
+            (end - first).max(0).unsigned_abs()
+        };
+        let pixels = |start: i16, size: i16| {
+            let end = start + size;
+            start.div_euclid(16)..end.div_euclid(16) + i16::from(end.rem_euclid(16) > 0)
+        };
+        let columns = self.columns_of(pixels(area.x, area.width));
+        for y in pixels(area.y, area.height) {
+            if !self.shows(y, 1) {
+                continue;
+            }
+            let row = covered(y, area.y, area.height);
+            for x in columns.clone() {
+                self.blend(x, y, colour, row * covered(x, area.x, area.width));
+            }
+        }
+    }
+
+    /// Draws an icon.
+    pub fn icon(&mut self, icon: &'static Icon, (x, y): (i16, i16), colour: Colour) {
+        let (x, y) = (x + icon.x, y + icon.y);
+        let bytes = icon.width.div_ceil(2).max(1);
+        let coordinate = |pixels: usize| i16::try_from(pixels).unwrap_or(i16::MAX);
+        let width = coordinate(icon.width);
+        let area = Area::new(x, y, width, coordinate(icon.coverage.len() / bytes));
+        if self.rows_of(area).is_empty() {
+            return;
+        }
+        if let Target::Keys(keys) = &mut self.target {
+            keys::add_picture(
+                keys,
+                colour,
+                Area::new(x, y - self.top, width, 0),
+                icon.coverage,
+            );
+            return;
+        }
+        if self.columns_of(x..x + width).is_empty() {
+            return;
+        }
+        for (y, row) in (y..).zip(icon.coverage.chunks_exact(bytes)) {
+            if !self.shows(y, 1) {
+                continue;
+            }
+            let weight = |steps: u8| u16::from(steps) * SOLID / 15;
+            let weights = row
+                .iter()
+                .flat_map(|byte| [weight(byte >> 4), weight(byte & 15)]);
+            for (x, weight) in (x..).zip(weights.take(icon.width)) {
+                self.blend(x, y, colour, weight);
+            }
+        }
+    }
+
+    /// Writes a text from `x` on to the right. The row `y` is the middle of its
+    /// capitals.
+    pub fn text(&mut self, font: &Font, text: &str, (x, y): (i16, i16), colour: Colour) {
+        let mut x = x;
+        for glyph in font.glyphs_of(text) {
+            self.icon(&glyph.shape, (x, y), colour);
+            x += glyph.advance;
+        }
+    }
+
+    /// Returns the part of these columns that is drawn.
+    fn columns_of(&self, columns: Range<i16>) -> Range<i16> {
+        let first = columns.start.max(self.columns.0);
+        first..columns.end.min(self.columns.1).max(first)
+    }
+
+    fn rows_of(&self, area: Area) -> Range<i16> {
+        let first = area.y.max(self.top);
+        let end = (area.y + area.height).min(self.top + Self::HEIGHT);
+        first..end.max(first)
+    }
+
+    fn blend(&mut self, x: i16, y: i16, colour: Colour, weight: u16) {
+        if x < self.columns.0 || x >= self.columns.1 {
+            return;
+        }
+        let (Ok(x), Ok(row)) = (usize::try_from(x), usize::try_from(y - self.top)) else {
+            return;
+        };
+        let Target::Pixels(pixels) = &mut self.target else {
+            return;
+        };
+        let pixel = pixels.get_mut(row).and_then(|row| row.get_mut(x));
+        if let Some(pixel) = pixel.filter(|_| weight > 0) {
+            *pixel = if weight >= SOLID {
+                colour.to_pixel()
+            } else {
+                let below = Colour::from_pixel(*pixel);
+                below.mixed(colour, weight).to_pixel()
+            };
+        }
+    }
+}
+
+/// Adds a border to the keys. In a narrow area, a corner ends in the middle, so an edge
+/// counts up to twice the radius away.
+fn add_frame(keys: &mut Keys, top: i16, area: Area, (radius, border): (i16, i16), colour: Colour) {
+    let reach = 2 * radius.max(border);
+    let detail = keys::pair(radius, border);
+    keys::add_area(keys, top, (Shape::Frame, colour), area, (1, reach, detail));
+}
+
+/// Adds to the key of each tile how many places near the edge of an area are drawn.
+/// Longer parts of a border hold the shorter ones, so the number tells the part. A tile
+/// without any such place gets a 0, which tells it apart from one with a whole border.
+fn add_drawn(
+    keys: &mut Keys,
+    top: i16,
+    area: Area,
+    reach: i16,
+    is_drawn: impl Fn(i16, i16) -> bool,
+) {
+    let rows = (top - area.y).max(0)..(top - area.y + Canvas::HEIGHT).min(area.height);
+    if rows.is_empty() {
+        return;
+    }
+    let mut counts = [0; TILES];
+    for y in rows {
+        let is_line = y.min(area.height - 1 - y) < reach;
+        let sides = if is_line {
+            [0..area.width, 0..0]
+        } else {
+            [0..reach, area.width - reach..area.width]
+        };
+        for x in sides.into_iter().flatten().filter(|x| is_drawn(*x, y)) {
+            let tile = usize::try_from(area.x + x).unwrap_or_default() / TILE_WIDTH;
+            if let Some(count) = counts.get_mut(tile) {
+                *count += 1;
+            }
+        }
+    }
+    let touched = keys::tiles(area.x, area.x + area.width);
+    for (tile, count) in counts.into_iter().enumerate() {
+        if touched.contains(&tile) {
+            keys::add_part(keys, tile, area, count);
+        }
+    }
+}

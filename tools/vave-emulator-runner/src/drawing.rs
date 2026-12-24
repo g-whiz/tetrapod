@@ -53,7 +53,6 @@ pub fn measure_drawing(image: &[u8], limit_ms: u64) -> Result<Vec<ScreenCost>, R
             continue;
         };
         let line = String::from_utf8_lossy(&new[..length]).into_owned();
-        // The writer fills the last word of a line with zeros.
         read = log.len();
         let cost = meter.take();
         if line == "end" {

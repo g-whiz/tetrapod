@@ -11,7 +11,12 @@ repository.workspace = true
 
 [features]
 emulator-log = ["dep:static_cell", "dep:vave-kernels"]
-emulator-prototype = ["emulator-log", "dep:vave-demo", "dep:vave-ui"]
+emulator-prototype = [
+    "emulator-log",
+    "dep:vave-demo",
+    "dep:vave-seq",
+    "dep:vave-ui",
+]
 recovery-test = []
 
 [[bin]]
@@ -40,6 +45,7 @@ vave-demo = { workspace = true, optional = true }
 vave-dsp.workspace = true
 vave-kernels = { workspace = true, optional = true }
 vave-recovery.workspace = true
+vave-seq = { workspace = true, optional = true }
 vave-ui = { workspace = true, optional = true }
 
 [lints]

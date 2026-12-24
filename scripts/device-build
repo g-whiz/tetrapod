@@ -34,7 +34,7 @@ case "${1:-}" in
     vave-prototype)
         selection=(--bin vave-prototype --features emulator-prototype)
         # One core renders the whole song in this image, so the code is built for speed.
-        for package in vave-demo vave-dsp vave-engine vave-ui vave-firmware; do
+        for package in vave-canvas vave-demo vave-dsp vave-engine vave-ui vave-firmware; do
             selection+=(--config "profile.firmware.package.${package}.opt-level=3")
         done
         ;;

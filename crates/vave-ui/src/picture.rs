@@ -1,6 +1,7 @@
+use vave_canvas::{Keys, TILE_WIDTH, TILES};
+
 use crate::{
     canvas::{Canvas, Pixels, ROWS, WIDTH},
-    keys::{Keys, TILE_WIDTH, TILES},
     shown::{Shown, Strips},
 };
 
@@ -87,7 +88,8 @@ impl Picture {
     }
 
     /// Sends the whole display again in the next round, for example after a transfer
-    /// to the display failed.
+    /// to the display failed. A caller that opens another [`Session`](crate::Session)
+    /// needs it too, because the changes of each session are counted from 0.
     pub fn forget(&mut self) {
         self.keys = [[None; TILES]; STRIPS];
         self.waiting = Strips::ALL;
@@ -100,6 +102,9 @@ impl Picture {
     /// region of at most half the width of the display and passes it to `show`. When
     /// nothing changed since the last round, it only compares `shown`.
     ///
+    /// When another screen opens, the step starts at the top, so the display changes once
+    /// from the top to the bottom.
+    ///
     /// `shown` stands for what `draw` puts on the canvas, which is everything that the
     /// display shows, starting with [`Canvas::clear`]. A step calls `draw` once to find
     /// the change and once to draw it, so `draw` does the same both times.
@@ -109,8 +114,11 @@ impl Picture {
         draw: impl Fn(&mut Canvas<'_>),
         show: impl FnOnce(Region<'_>),
     ) -> bool {
-        let changed = self.shown.replace(shown);
-        let changed = changed.map_or(Strips::ALL, |old| shown.changed_since(&old));
+        let old = self.shown.replace(shown);
+        if old.is_some_and(|old| shown.is_other_view(&old)) {
+            self.next = (0, 0);
+        }
+        let changed = old.map_or(Strips::ALL, |old| shown.changed_since(&old));
         self.waiting.add(changed);
         if self.next.1 == 0 {
             let Some(strip) = self.waiting.next(self.next.0) else {
@@ -118,7 +126,6 @@ impl Picture {
                 return true;
             };
             self.next = (strip, 0);
-            // A change from now on makes the strip wait again.
             self.waiting.remove(strip);
         }
 
@@ -179,10 +186,13 @@ fn copy<'bytes>(
     columns: core::ops::Range<usize>,
     bytes: &'bytes mut [u8],
 ) -> &'bytes [u8] {
-    let count = columns.len() * ROWS * 2;
-    let row_parts = pixels.iter().filter_map(|row| row.get(columns.clone()));
-    for (pixel, place) in row_parts.flatten().zip(bytes.as_chunks_mut().0) {
-        *place = pixel.to_be_bytes();
+    let width = columns.len();
+    let (places, _) = bytes.as_chunks_mut::<2>();
+    for (row, places) in pixels.iter().zip(places.chunks_exact_mut(width.max(1))) {
+        let row = row.get(columns.clone()).unwrap_or_default();
+        for (pixel, place) in row.iter().zip(places) {
+            *place = pixel.to_be_bytes();
+        }
     }
-    bytes.get(..count).unwrap_or_default()
+    bytes.get(..width * ROWS * 2).unwrap_or_default()
 }

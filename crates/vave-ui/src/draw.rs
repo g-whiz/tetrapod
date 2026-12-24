@@ -151,7 +151,7 @@ fn card_place(track: TrackIndex) -> (i16, i16) {
 fn overview(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, now: Time) {
     for track in TrackIndex::all() {
         let (x, y) = card_place(track);
-        if !canvas.shows(y - 2, CARD_SIZE + 4) {
+        if !canvas.touches(Area::new(x - 2, y - 2, CARD_SIZE + 4, CARD_SIZE + 4)) {
             continue;
         }
         let colour = theme::track(track).full;
@@ -163,7 +163,7 @@ fn overview(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, n
         slider(canvas, (x + 35, y + 14, 70), level, theme::RAISED, colour);
         for clip in ClipIndex::all() {
             let area = clip_area(ClipId::new(track, clip));
-            if canvas.shows(area.y, area.height) {
+            if canvas.touches(area) {
                 clip_square(canvas, session, ClipId::new(track, clip), area, now);
             }
         }
@@ -323,6 +323,9 @@ fn channel(canvas: &mut Canvas<'_>, session: &Session, track: TrackIndex, select
     const HEIGHT: i16 = METER_HEIGHT;
     const BOTTOM: i16 = METER_BOTTOM;
     let x = GAP + i16::from(track.number()) * COLUMN;
+    if !canvas.touches(Area::new(x, GAP, COLUMN_WIDTH, 232)) {
+        return;
+    }
     let strip = session.mixer().strip(track);
     let is_heard = session.mixer().is_heard(track);
     let shades = theme::track(track);
@@ -404,7 +407,7 @@ fn track(canvas: &mut Canvas<'_>, interface: &Interface) {
     for sound in 0..sounds {
         let (x, y) = (GAP + sound % 4 * COLUMN, GAP + sound / 4 * distance);
         let area = Area::new(x, y, COLUMN_WIDTH, distance - GAP);
-        if !canvas.shows(y - 2, distance) {
+        if !canvas.touches(Area::new(x - 2, y - 2, COLUMN, distance)) {
             continue;
         }
         let is_selected = sound == i16::from(interface.sound());
@@ -443,18 +446,21 @@ fn keyboard(canvas: &mut Canvas<'_>, interface: &Interface, shades: &TrackShades
             colour
         }
     };
-    for (whites, key) in (0..).zip((0..).map_while(Key::white)) {
-        let area = Area::new(8 + whites * WIDTH, TOP, WIDTH - 1, 110);
-        canvas.rounded(area, 4, colour(key, theme::WHITE_KEY));
-    }
-    for key in (0..).map_while(Key::black) {
-        let before = Key::all().filter(|other| {
-            other.number() < key.number() && matches!(other.place(), Place::White(_))
-        });
-        let before = i16::try_from(before.count()).unwrap_or_default();
-        let area = Area::new(8 + before * WIDTH - 5, TOP - 1, 9, 68);
-        canvas.rounded(area.inset(-1), 4, theme::PANEL);
-        canvas.rounded(area, 3, colour(key, theme::BLACK_KEY));
+    if canvas.shows(TOP - 2, 112) {
+        for (whites, key) in (0..).zip((0..).map_while(Key::white)) {
+            let area = Area::new(8 + whites * WIDTH, TOP, WIDTH - 1, 110);
+            canvas.rounded(area, 4, colour(key, theme::WHITE_KEY));
+        }
+        let mut whites = 0;
+        for key in Key::all() {
+            if matches!(key.place(), Place::White(_)) {
+                whites += 1;
+                continue;
+            }
+            let area = Area::new(8 + whites * WIDTH - 5, TOP - 1, 9, 68);
+            canvas.rounded(area.inset(-1), 4, theme::PANEL);
+            canvas.rounded(area, 3, colour(key, theme::BLACK_KEY));
+        }
     }
     let (lowest, highest) = interface.key_range();
     let (lowest, highest) = (note_name(lowest), note_name(highest));
@@ -514,9 +520,14 @@ fn pages(
         let (row, colour) = look(note, number);
         let first = u16::from(note.step().number());
         let end = (first + notes::steps(note)).min(64);
-        for step in first..end {
-            let width = if step + 1 == end { 36 } else { 49 };
-            canvas.fine(Area::new(place(step), 120 + row, width, 20), colour);
+        let mut start = first;
+        while start < end {
+            let page_end = (start / 16 + 1) * 16;
+            let steps = i16::try_from(page_end.min(end) - start).unwrap_or_default();
+            let gap = if page_end < end { 0 } else { 13 };
+            let area = Area::new(place(start), 120 + row, steps * 49 - gap, 20);
+            canvas.fine(area, colour);
+            start = page_end;
         }
     }
     if let Some(step) = played_step(session, clip) {
@@ -543,13 +554,15 @@ fn hits(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, kind:
         });
     }
 
-    let is_shown = |sound: u8| {
-        let mut numbers = session.clip(clip).notes().filter_map(notes::number);
-        kind == TrackKind::Drums
-            || sound == selected
-            || numbers.any(|number| number.number() == sound)
+    let sounds = if kind == TrackKind::Drums {
+        u128::MAX
+    } else {
+        let numbers = session.clip(clip).notes().filter_map(notes::number);
+        numbers.fold(bit(selected), |sounds, number| {
+            sounds | bit(number.number())
+        })
     };
-    let shown = (0..kind.sounds()).filter(|sound| is_shown(*sound));
+    let shown = (0..kind.sounds()).filter(|sound| sounds & bit(*sound) != 0);
     let others = i16::try_from(shown.clone().count()).unwrap_or(i16::MAX) - 1;
     let row_height = 180_i16
         .checked_div(others)
@@ -567,6 +580,10 @@ fn hits(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, kind:
         }
         y += height;
     }
+}
+
+const fn bit(number: u8) -> u128 {
+    1 << (number & 127)
 }
 
 fn hit_row(
@@ -608,11 +625,10 @@ fn hit_row(
         canvas.fill(Area::new(column(step), y, STEP_WIDTH, height), back);
     }
     for note in session.clip(clip).notes() {
-        let number = notes::number(note).map(NoteNumber::number);
-        let step = note.step().number().checked_sub(first);
-        let Some(step) = step.filter(|step| *step < PAGE_STEPS && number == Some(sound)) else {
+        let step = note.step().number().wrapping_sub(first);
+        if step >= PAGE_STEPS || notes::number(note).map(NoteNumber::number) != Some(sound) {
             continue;
-        };
+        }
         let colour = if played == Some(first + step) {
             theme::TEXT
         } else if is_selected {

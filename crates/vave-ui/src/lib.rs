@@ -11,7 +11,7 @@
 //! only the [`Region`]s that differ from what the display already shows, so no
 //! memory holds a whole picture.
 //!
-//! The crate is portable. It builds on `vave-seq` and `vave-mod`, uses only
+//! The crate is portable. It builds on `vave-canvas`, `vave-seq`, and `vave-mod`, uses only
 //! `core`, allocates nothing, and holds no unsafe code. Nothing in it is meant for
 //! the audio path except [`Session::next_block`], [`Session::mixer`], and
 //! [`Session::set_peak`].
@@ -28,7 +28,6 @@ mod control;
 mod demo;
 mod draw;
 mod interface;
-mod keys;
 mod mixer;
 mod notes;
 mod picture;

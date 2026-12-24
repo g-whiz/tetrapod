@@ -1,8 +1,9 @@
 use crate::canvas::{Area, Colour, ROWS, WIDTH};
 
 /// The width of a tile in pixels. Its height is that of a strip.
-pub(crate) const TILE_WIDTH: usize = 30;
-pub(crate) const TILES: usize = WIDTH / TILE_WIDTH;
+pub const TILE_WIDTH: usize = 30;
+/// The number of tiles in a strip.
+pub const TILES: usize = WIDTH / TILE_WIDTH;
 
 const COLUMNS: i16 = 30;
 const HEIGHT: i16 = 8;
@@ -15,7 +16,7 @@ const _: () = assert!(
 ///
 /// Two tiles with the same shapes in the same order have the same pixels, so a tile
 /// whose key stays the same need not be drawn.
-pub(crate) type Keys = [u32; TILES];
+pub type Keys = [u32; TILES];
 
 /// The kinds of shapes, which tell apart shapes with the same numbers.
 #[derive(Clone, Copy, Debug)]

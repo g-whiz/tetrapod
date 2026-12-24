@@ -81,9 +81,9 @@ const CHECKSUMS: [u32; 9] = [
     0xd3ce_25e6,
     0xfc93_7574,
     0x25fb_eac3,
-    0x0754_70a2,
-    0xf672_94b8,
-    0x53c3_1fd3,
+    0xa054_7e2b,
+    0x7993_4028,
+    0xc5b6_2a29,
 ];
 
 fn checksum(picture: &[[u8; 2]]) -> u32 {
@@ -396,4 +396,36 @@ fn no_strip_with_a_change_is_left_out() {
             stage.play(41);
         }
     }
+}
+
+#[test]
+fn another_screen_is_drawn_once_from_the_top_to_the_bottom() {
+    let mut stage = Stage::with_demo();
+    stage.draw();
+    let mut picture = Picture::new();
+    let step = |stage: &Stage, picture: &mut Picture| {
+        let now = stage.time();
+        let mut place = None;
+        let is_complete = picture.draw_next(
+            stage.interface.shown(&stage.session, now),
+            |canvas| stage.interface.draw(canvas, &stage.session, now),
+            |region| place = Some((region.y(), region.x())),
+        );
+        (is_complete, place)
+    };
+    for _ in 0..31 {
+        step(&stage, &mut picture);
+    }
+    stage.tap(black(1));
+    let mut places = Vec::new();
+    loop {
+        let (is_complete, place) = step(&stage, &mut picture);
+        places.extend(place);
+        if is_complete {
+            break;
+        }
+    }
+    assert_eq!(places.first(), Some(&(0, 0)));
+    assert!(places.is_sorted());
+    assert!(places.len() <= 60);
 }

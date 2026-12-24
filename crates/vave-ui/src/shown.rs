@@ -63,6 +63,14 @@ enum Moving {
     Played(Option<u8>, u8),
 }
 
+/// A screen, with the clip and the page that a step editor shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct View {
+    screen: Screen,
+    track: Option<TrackIndex>,
+    page: Option<(ClipIndex, u8)>,
+}
+
 /// Stands for everything that the display shows.
 ///
 /// Two equal values mean that the display stays the same. Two different ones tell which
@@ -71,6 +79,7 @@ enum Moving {
 pub struct Shown {
     /// The numbers of changes of the interface, and of the song and the mixer.
     changes: [u32; 2],
+    view: Option<View>,
     moving: Moving,
 }
 
@@ -81,6 +90,7 @@ impl Shown {
     pub const fn other(number: u32) -> Self {
         Self {
             changes: [number, u32::MAX],
+            view: None,
             moving: Moving::Nothing,
         }
     }
@@ -106,7 +116,24 @@ impl Shown {
             | Screen::SecondFree
             | Screen::Track => Moving::Nothing,
         };
-        Self { changes, moving }
+        let screen = interface.screen();
+        let is_editor = screen == Screen::Steps;
+        let view = View {
+            screen,
+            track: (is_editor || screen == Screen::Track).then(|| interface.track()),
+            page: is_editor.then(|| (interface.clip().clip(), interface.page())),
+        };
+        Self {
+            changes,
+            view: Some(view),
+            moving,
+        }
+    }
+
+    /// Returns whether nearly everything looks different from `old`, because another
+    /// screen opened.
+    pub(crate) fn is_other_view(&self, old: &Self) -> bool {
+        self.view != old.view
     }
 
     /// Returns the strips that can look different from those of `old`.
@@ -114,7 +141,7 @@ impl Shown {
         if self == old {
             return Strips::default();
         }
-        if self.changes != old.changes {
+        if self.changes != old.changes || self.is_other_view(old) {
             return Strips::ALL;
         }
         let mut strips = Strips::default();

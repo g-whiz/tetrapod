@@ -11,6 +11,7 @@ mod stop;
 use fm1::{Board, entry};
 use static_cell::ConstStaticCell;
 use vave_demo::{Frame, Memory, Sound};
+use vave_seq::TrackIndex;
 use vave_ui::{Button, Control, Event, Interface, Key, Knob, Picture, Session, Time};
 
 use crate::emulator_log::write_line;
@@ -60,6 +61,7 @@ impl Device {
         let edit = Control::Button(Button::Edit);
         let home = Control::Button(Button::Home);
         let instrument = Control::Button(Button::Seq);
+        let next_page = Control::Button(Button::OctaveUp);
 
         self.tap(black(6));
         self.play(100);
@@ -96,6 +98,14 @@ impl Device {
             self.press(white(key));
             self.tap(edit);
             self.release(white(key));
+            for _ in 0..self.played_page(key / 4) {
+                if key < 8 {
+                    self.tap(next_page);
+                } else {
+                    let turn = Event::Turn(Knob::Select, 16);
+                    self.interface.handle(turn, self.session, self.now());
+                }
+            }
             self.measure(steps);
             self.press(white(0));
             self.interface
@@ -135,6 +145,14 @@ impl Device {
             self.blocks += 1;
         }
         self.interface.advance(self.session, self.now());
+    }
+
+    /// Returns the page of 16 steps that plays on a track, so that the measured editor
+    /// shows the moving column.
+    fn played_page(&self, track: u8) -> u8 {
+        let track = TrackIndex::all().nth(track.into());
+        let position = track.and_then(|track| self.session.status().track(track).position());
+        position.map_or(0, |position| position.step().number() / 16)
     }
 
     fn now(&self) -> Time {
