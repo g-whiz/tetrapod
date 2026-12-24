@@ -172,3 +172,32 @@ fn a_scaled_gain_goes_on_to_its_scaled_target_in_the_same_time() {
     scaled.scale(4.0);
     assert_eq!(render(&mut plain, 4.0, 40), render(&mut scaled, 1.0, 40));
 }
+
+#[test]
+fn a_fade_that_has_to_end_early_falls_in_the_frames_that_are_left() {
+    for (frames, calls) in [
+        (0, 1),
+        (31, 1),
+        (32, 1),
+        (95, 2),
+        (160, 5),
+        (255, 7),
+        (256, 8),
+        (900, 8),
+    ] {
+        let mut fade = StereoGain::new(1.0, 1.0).fade_out();
+        let mut output = Vec::new();
+        for call in 0..calls {
+            assert!(!fade.is_over(), "{frames}");
+            fade.end_within(frames - (32 * call).min(frames));
+            let (mut left, mut right) = ([0.0; TICK], [0.0; TICK]);
+            fade.add(&[1.0; TICK], &mut left, &mut right);
+            output.extend(left);
+        }
+        assert!(fade.is_over(), "{frames}");
+        assert!(output.windows(2).all(|pair| pair[1] <= pair[0]));
+        assert!(output.last().unwrap().abs() < 1e-6);
+        let largest = output.windows(2).map(|pair| pair[0] - pair[1]);
+        assert!(largest.fold(0.0, f32::max) < 0.15 / f32::from(u8::try_from(calls).unwrap()));
+    }
+}

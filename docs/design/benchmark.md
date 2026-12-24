@@ -455,7 +455,7 @@ The loads play breaks with the 4-bit decoder. The decoder for the 3-bit format o
 | Speed of the recording | 4 bits | 3 bits |
 | --- | --- | --- |
 | 0.6 | 52 | 56 |
-| 3.9 | 140 | 153 |
+| 3.9 | 140 | 154 |
 
 With 3 bits, two slices in the slowest block, of which one starts, take about 6 thousand cycles more (calculated).
 
