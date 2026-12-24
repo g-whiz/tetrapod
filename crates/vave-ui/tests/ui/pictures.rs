@@ -1,7 +1,13 @@
-use vave_ui::canvas::{Area, Canvas, Colour, Pixels, ROWS, SMALL, WIDTH};
-use vave_ui::{Button, Knob, Picture, Shown};
+use core::cell::Cell;
 
-use crate::stage::{Stage, black, button, track, white};
+use vave_seq::{ClipSettings, ClipSwing, Edit, StepCount, StepLength};
+use vave_ui::canvas::{Area, Canvas, Colour, Pixels, ROWS, SMALL, WIDTH};
+use vave_ui::{Button, Knob, Picture, Screen, Shown};
+
+use crate::stage::{Stage, black, button, clip, track, white};
+
+/// The widest region that a step may send.
+const WIDEST: u16 = 120;
 
 #[test]
 fn a_picture_without_a_change_sends_nothing() {
@@ -361,29 +367,42 @@ fn a_playing_clip_redraws_only_what_moves() {
 }
 
 /// Compares the strips that are named from what a screen shows with a search through all
-/// of them, on every screen and with clips that play, wait, and change.
+/// of them, on every screen and with clips that play, wait, and change. Each step names
+/// the screen that it opens and tells whether something moves there by itself.
 #[test]
 fn no_strip_with_a_change_is_left_out() {
-    let steps: [fn(&mut Stage); 12] = [
-        |stage| stage.tap(black(6)),
-        |stage| stage.tap(white(1)),
-        |stage| stage.tap(white(6)),
-        |stage| stage.tap(black(1)),
-        |stage| stage.tap(button(Button::Home)),
-        |stage| stage.open(0, 0),
-        |stage| stage.tap(button(Button::OctaveUp)),
-        |stage| stage.open(1, 1),
-        |stage| stage.open(2, 0),
-        |stage| stage.press(white(3)),
-        |stage| stage.tap(button(Button::Seq)),
-        |stage| stage.tap(button(Button::Play)),
+    type Case = (Screen, bool, fn(&mut Stage));
+    let steps: [Case; 13] = [
+        (Screen::Overview, true, |stage| stage.tap(black(6))),
+        (Screen::Overview, true, |stage| stage.tap(white(1))),
+        (Screen::Overview, true, |stage| stage.tap(white(6))),
+        (Screen::Mixer, true, |stage| stage.tap(black(1))),
+        (Screen::Overview, true, |stage| {
+            stage.tap(button(Button::Home));
+        }),
+        (Screen::Steps, true, |stage| stage.open(0, 1)),
+        (Screen::Steps, true, |stage| {
+            stage.tap(button(Button::OctaveUp));
+        }),
+        (Screen::Steps, true, |stage| stage.open(1, 2)),
+        (Screen::Steps, true, |stage| stage.open(2, 0)),
+        (Screen::Steps, true, |stage| stage.turn(Knob::Select, 16)),
+        (Screen::Steps, true, |stage| stage.press(white(3))),
+        (Screen::Track, false, |stage| {
+            stage.tap(button(Button::Seq));
+        }),
+        (Screen::Track, false, |stage| {
+            stage.tap(button(Button::Play));
+        }),
     ];
     let mut stage = Stage::with_demo();
     let mut searched = Picture::new();
     let mut number = 0;
-    for (place, step) in steps.into_iter().enumerate() {
+    for (place, (screen, is_moving, step)) in steps.into_iter().enumerate() {
         step(&mut stage);
-        for round in 0..70 {
+        assert_eq!(stage.interface.screen(), screen, "step {place}");
+        let mut moved = 0;
+        for round in 0..180 {
             number += 1;
             for on in 0..4 {
                 let peak = f32::from(u8::try_from((number * 7 + on * 31) % 100).unwrap()) / 100.0;
@@ -393,9 +412,118 @@ fn no_strip_with_a_change_is_left_out() {
             }
             let expected = stage.draw_searched(&mut searched, number);
             assert_eq!(stage.draw(), expected, "step {place}, round {round}");
+            if round > 0 {
+                moved += usize::from(expected > 0);
+            }
             stage.play(41);
         }
+        assert_eq!(moved > 20, is_moving, "step {place} moved {moved} times");
     }
+}
+
+/// The playhead leaves the page in view and comes back, and the pages above follow it.
+#[test]
+fn the_playhead_leaves_no_trace_when_it_changes_the_page() {
+    for on in 0..4 {
+        let mut stage = Stage::with_demo();
+        stage.tap(black(7));
+        stage.play(3_000);
+        stage.open(on, 1);
+        let settings = ClipSettings::new(
+            StepCount::new(32).unwrap(),
+            StepLength::Sixteenth,
+            ClipSwing::Follows,
+        );
+        let edit = Edit::Settings(clip(on, 1), settings);
+        stage.session.edit(&edit).unwrap();
+        stage.draw();
+        let mut pages = Vec::new();
+        for _ in 0..200 {
+            stage.play(23);
+            stage.draw();
+            assert!(stage.drawn_from(0) == stage.display, "track {on}");
+            let status = stage.session.status(&stage.patches).track(track(on));
+            pages.push(status.position().unwrap().step().number() / 16);
+        }
+        pages.dedup();
+        assert!(pages.len() >= 3, "track {on} plays the pages {pages:?}");
+    }
+}
+
+/// A step draws the shapes at most once, and sends at most a limited part of a strip.
+#[test]
+fn a_step_does_a_limited_amount_of_work() {
+    let mut stage = Stage::with_demo();
+    stage.tap(black(6));
+    stage.play(2_000);
+    let mut picture = Picture::new();
+    let mut round = |stage: &Stage| {
+        let (now, calls) = (stage.time(), Cell::new(0));
+        let mut steps = 0;
+        let mut is_complete = false;
+        while !is_complete {
+            let before = calls.get();
+            is_complete = picture.draw_next(
+                stage.interface.shown(&stage.session, now),
+                |canvas| {
+                    calls.set(calls.get() + 1);
+                    stage.interface.draw(canvas, &stage.session, now);
+                },
+                |region| assert!(region.width() <= WIDEST, "{} pixels", region.width()),
+            );
+            assert!(calls.get() - before <= 1);
+            steps += 1;
+        }
+        (steps, calls.get())
+    };
+    let (steps, calls) = round(&stage);
+    assert_eq!(steps, calls);
+    for _ in 0..3 {
+        assert_eq!(round(&stage), (1, 0), "nothing changed");
+    }
+}
+
+/// The content differs between the search and the drawing, and then it is the old one
+/// again.
+#[test]
+fn a_change_between_two_steps_reaches_the_display() {
+    let mut picture = Picture::new();
+    let mut display = vec![0; 240 * 240 * 2];
+    let mut step = |number: u32, shade: u8| {
+        picture.draw_next(
+            Shown::other(number),
+            |canvas| canvas.clear(Colour::new(shade, 0, 0)),
+            |region| {
+                let width = usize::from(region.width()) * 2;
+                let start = (usize::from(region.y()) * 240 + usize::from(region.x())) * 2;
+                for (row, bytes) in region.bytes().chunks(width).enumerate() {
+                    display[start + row * 480..][..width].copy_from_slice(bytes);
+                }
+            },
+        )
+    };
+    step(1, 0);
+    step(2, 255);
+    while !step(3, 0) {}
+    while !step(3, 0) {}
+    assert!(display.iter().all(|byte| *byte == 0));
+}
+
+/// A tap on a note from an earlier step removes it only when no second tap can follow, which no event
+/// marks.
+#[test]
+fn a_change_without_an_event_reaches_the_display() {
+    let mut stage = Stage::with_demo();
+    stage.open(2, 0);
+    stage.turn(Knob::Select, 3);
+    let before = stage.notes(2, 0).len();
+    stage.tap(white(0));
+    stage.draw();
+    assert_eq!(stage.notes(2, 0).len(), before);
+    stage.wait(250);
+    assert!(stage.draw() > 0);
+    assert_eq!(stage.notes(2, 0).len(), before - 1);
+    assert_eq!(stage.drawn_from(0), stage.display);
 }
 
 #[test]

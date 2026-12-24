@@ -12,7 +12,7 @@ pub const PICTURE_BYTES: usize = SIZE as usize * SIZE as usize * 4;
 const SAMPLE_RATE: u64 = 44_100;
 /// The number of steps of a picture that follow each block. A step looks at one strip
 /// of the display or draws half of one.
-const STEPS: usize = 6;
+const STEPS: usize = 9;
 /// The shortest time between the starts of two pictures.
 const PICTURE_MILLIS: u32 = 33;
 

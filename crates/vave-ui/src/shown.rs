@@ -33,6 +33,10 @@ impl Strips {
         self.0 &= !(1 << strip);
     }
 
+    pub(crate) const fn contains(self, strip: usize) -> bool {
+        self.0 >> strip & 1 == 1
+    }
+
     /// Returns the first strip from `first` on.
     pub(crate) const fn next(self, first: usize) -> Option<usize> {
         let rest = (self.0 as u64 >> first) << first;
