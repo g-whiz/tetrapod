@@ -12,7 +12,10 @@ use vave_seq::{
 
 use crate::{Digest, Event, Kernel, Memory, bits, load::Stage, sequencer};
 
-pub(crate) const KERNELS: &[Kernel] = &[Kernel::from_instrument("synthesizer", run)];
+pub(crate) const KERNELS: &[Kernel] = &[
+    Kernel::from_instrument("synthesizer", |memory, emit| run(memory, VOICES, emit)),
+    Kernel::from_instrument("synthesizer-unison", |memory, emit| run(memory, 1, emit)),
+];
 
 const BLOCKS: u32 = 8;
 
@@ -20,6 +23,9 @@ const BLOCKS: u32 = 8;
 const BLOCKS_PER_CHORD: u32 = 4;
 
 const VOICES: u8 = 4;
+
+/// The number of the parameter that lets one note play all voices.
+const UNISON: u8 = 21;
 const TICK: usize = vave_dsp::TICK_FRAMES as usize;
 const BLOCK: usize = BLOCK_FRAMES as usize;
 
@@ -56,16 +62,31 @@ impl State {
     }
 }
 
-fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+/// Plays chords of `notes` notes, or a note in unison if this is 1. Before them comes a block
+/// that no event reports, because the first tick of a new patch costs more than any other.
+fn run(memory: &mut Memory, notes: u8, emit: &mut dyn FnMut(Event)) {
     const EMPTY: TrackModulation = TrackModulation::new();
     let modulation = &mut memory.engine.track;
     *modulation = EMPTY;
     memory.sequencer.reset();
     set_up(modulation, &mut memory.sequencer);
+    if notes == 1
+        && let Some(unison) = modulation.patch().parameter(Place::Instrument, UNISON)
+    {
+        let item = PatchChange::Base(unison, Norm::ONE);
+        change(modulation, &mut memory.sequencer, item);
+    }
     create(&mut memory.synthesizer.synthesizer, modulation);
+    memory.sequencer.next_block();
+    render_block(
+        &mut memory.synthesizer,
+        modulation,
+        &memory.sequencer,
+        &mut |_| {},
+    );
     for block in 0..BLOCKS {
         if block % BLOCKS_PER_CHORD == 0 {
-            play_chord(&mut memory.sequencer, block);
+            play_chord(&mut memory.sequencer, block, notes);
         }
         memory.sequencer.next_block();
         render_block(&mut memory.synthesizer, modulation, &memory.sequencer, emit);
@@ -129,16 +150,17 @@ fn connect(modulation: &mut TrackModulation, state: &mut sequencer::State) {
     }
 }
 
-/// Presses 4 keys at the start of the next block, whose notes take over all voices.
-fn play_chord(state: &mut sequencer::State, block: u32) {
-    let start = (block * u32::from(BLOCK_FRAMES)).wrapping_sub(BLOCK_FRAMES.into());
+/// Presses this number of keys at the start of the next block, whose notes take over all
+/// voices.
+fn play_chord(state: &mut sequencer::State, block: u32, notes: u8) {
+    let start = block * u32::from(BLOCK_FRAMES);
     let is_first = block == 0;
-    for key in 0..VOICES {
+    for key in 0..notes {
         let number = NoteNumber::new(if is_first { 45 } else { 57 } + 4 * key);
         if let (Ok(track), Ok(number)) = (TrackIndex::new(0), number) {
             let source = NoteSource::Key(key + if is_first { 0 } else { VOICES });
             let note = LiveNote::new(source, Pitch::Note(number), Level::FULL);
-            let arrival = Frames::new(start.wrapping_add(key.into()));
+            let arrival = Frames::new(start + u32::from(key));
             let _is_full = state.sequencer.note_on(track, note, arrival).is_err();
         }
     }

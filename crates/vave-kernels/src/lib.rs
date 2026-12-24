@@ -105,7 +105,7 @@ impl Memory {
         }
     }
 
-    /// Lends the parts that every kernel but `sequencer` and `synthesizer` uses.
+    /// Lends the parts that every kernel but `sequencer` and `synthesizer*` uses.
     pub const fn engine(&mut self) -> EngineMemory<'_> {
         EngineMemory::new(&mut self.engine, &mut self.line, &mut self.delay)
     }
@@ -141,7 +141,7 @@ impl Default for EngineState {
     }
 }
 
-/// What every kernel but `sequencer` and `synthesizer` needs, borrowed from a [`Memory`] or from
+/// What every kernel but `sequencer` and `synthesizer*` needs, borrowed from a [`Memory`] or from
 /// statics of a program without room for the rest.
 #[derive(Debug)]
 pub struct EngineMemory<'a> {
@@ -284,6 +284,7 @@ impl Kernel {
     ///
     /// - `synthesizer`: The synthesizer of `vave-engine` with 4 voices that glide and take
     ///   over notes, while all their parameters move.
+    /// - `synthesizer-unison`: The same with one note on all voices.
     /// - `load`: The full load of the module [`load`] on one core.
     /// - `load-cpu0`, `load-cpu1`: The share of each core when both render it.
     /// - `load-busy`, `load-busy-cpu0`, `load-busy-cpu1`: The same for one track of
@@ -394,7 +395,7 @@ impl Kernel {
 
     /// Runs the kernel like [`run`](Self::run) and says what each word means.
     ///
-    /// Only `synthesizer` and the kernels of [`load`] report blocks and stages, followed by one
+    /// Only `synthesizer*` and the kernels of [`load`] report blocks and stages, followed by one
     /// result for each block. A count of the instructions between two words then
     /// gives the cost of a stage.
     pub fn trace(self, memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
@@ -411,7 +412,7 @@ impl Kernel {
     }
 
     /// Runs the kernel like [`trace`](Self::trace) in the smaller memory, in which the
-    /// kernels `sequencer` and `synthesizer` do nothing.
+    /// kernels `sequencer` and `synthesizer*` do nothing.
     pub fn trace_engine(self, memory: &mut EngineMemory<'_>, emit: &mut dyn FnMut(Event)) {
         let emit_word = &mut |word| emit(Event::Result(word));
         match self.computation {
