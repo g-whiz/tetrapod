@@ -1,5 +1,7 @@
 //! The emulated FM-1.
 
+use core::ops::Range;
+
 use fm1_core::{Bus as _, Cpu};
 use fm1_soc::{
     Soc,
@@ -16,6 +18,100 @@ use crate::{
 const ERASED: u8 = 0xff;
 /// How far the first processor may run ahead of the second one.
 const INSTRUCTIONS_PER_TURN: u32 = 128;
+/// The stack of the code that runs outside interrupts.
+const MAIN_STACK: Stack = Stack {
+    name: "main stack",
+    place: 0x01c7_a000..0x01c7_c000,
+};
+/// The stack of the interrupts, which an image names in the register `ssp`.
+const INTERRUPT_STACK: Stack = Stack {
+    name: "stack of the interrupts",
+    place: 0x01c7_8000..0x01c7_a000,
+};
+/// The part of each stack that an image must leave unused.
+const STACK_RESERVE: u32 = 0x400;
+/// What fills both stacks before an image starts.
+const UNUSED: u32 = 0xa5a5_a5a5;
+
+/// The place that an image must give to one of its two stacks.
+struct Stack {
+    name: &'static str,
+    place: Range<u32>,
+}
+
+impl Stack {
+    const fn reserve(&self) -> Range<u32> {
+        self.place.start..self.place.start + STACK_RESERVE
+    }
+
+    fn overflow(&self) -> String {
+        let Self { name, .. } = self;
+        format!("the {name} has fewer than {STACK_RESERVE} bytes left")
+    }
+
+    fn check_pointer(&self, pointer: u32) -> Result<(), String> {
+        let Self { name, place } = self;
+        if pointer > place.end {
+            Err(format!(
+                "the stack pointer {pointer:#010x} lies above the {name}"
+            ))
+        } else if pointer < self.reserve().end {
+            Err(self.overflow())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// The two stack pointers that an image finds.
+#[derive(Clone, Copy, Debug)]
+struct StackPointers {
+    main: u32,
+    interrupts: u32,
+}
+
+impl StackPointers {
+    const fn of(cpu: &Cpu) -> Self {
+        Self {
+            main: cpu.sp,
+            interrupts: cpu.ssp,
+        }
+    }
+
+    /// Returns whether the image has named the stack of its interrupts, which it does
+    /// before it names the main stack.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description of a place that is neither the one that the image found
+    /// nor the one that the checks know.
+    fn are_replaced(self, cpu: &Cpu) -> Result<bool, String> {
+        let end = INTERRUPT_STACK.place.end;
+        if cpu.ssp == end {
+            Ok(true)
+        } else if cpu.ssp == self.interrupts {
+            Ok(false)
+        } else {
+            Err(format!(
+                "the {} starts at {:#010x}, and the checks know only one that starts at {end:#010x}",
+                INTERRUPT_STACK.name, cpu.ssp
+            ))
+        }
+    }
+
+    /// Checks the stack pointer that is in use.
+    fn check(self, cpu: &Cpu) -> Result<(), String> {
+        if !self.are_replaced(cpu)? || cpu.user && cpu.sp == self.main {
+            return Ok(());
+        }
+        let stack = if cpu.user {
+            MAIN_STACK
+        } else {
+            INTERRUPT_STACK
+        };
+        stack.check_pointer(cpu.sp)
+    }
+}
 
 /// Why [`Board::run`] returned.
 #[derive(Clone, Debug)]
@@ -40,6 +136,7 @@ pub(crate) struct Board {
     bus: BoardBus,
     ticked: bool,
     steps_singly: bool,
+    found: StackPointers,
     flash: Vec<u8>,
 }
 
@@ -57,7 +154,11 @@ impl Board {
         let entry = FLASH_WINDOW + u32::from(ENTRY_OFFSET);
         let Machine { cpu, mut soc, .. } = Machine::from_image(window, entry, &options);
         soc.take_boot(&cpu);
+        for address in (INTERRUPT_STACK.place.start..MAIN_STACK.place.end).step_by(4) {
+            soc.write32(address, UNUSED);
+        }
         Self {
+            found: StackPointers::of(&cpu),
             cpu,
             cpu1: None,
             flash: soc.flash.mem.clone(),
@@ -85,19 +186,29 @@ impl Board {
         self.soc().flash.revision != 0 || self.soc().flash.mem != self.flash
     }
 
-    /// Runs `instructions` instructions, or fewer when a reset comes due.
+    /// Runs `instructions` instructions, or fewer when a reset comes due, and then
+    /// checks that the image has left the reserve of both stacks unused.
     ///
     /// # Errors
     ///
-    /// Returns a description of what the processor could not do, or of the
-    /// guard that it tripped.
+    /// Returns a description of what the processor could not do, of the guard
+    /// that it tripped, or of the stack that is almost full.
     pub(crate) fn run(&mut self, instructions: u32) -> Result<Stop, String> {
+        let stop = self.advance(instructions)?;
+        self.check_reserves()?;
+        Ok(stop)
+    }
+
+    /// Runs like [`run`](Self::run) and checks only the stack pointer, whenever the
+    /// processor comes back from compiled code and after each single step.
+    fn advance(&mut self, instructions: u32) -> Result<Stop, String> {
         let Self {
             cpu,
             cpu1,
             bus,
             ticked,
             steps_singly,
+            found,
             ..
         } = self;
         let mut left = instructions;
@@ -140,6 +251,7 @@ impl Board {
                 ran = 1;
             }
             left = left.saturating_sub(ran);
+            found.check(cpu)?;
             if let Some(misuse) = bus.misuse() {
                 return Err(misuse);
             }
@@ -165,7 +277,22 @@ impl Board {
         Ok(Stop::Budget)
     }
 
-    /// Runs one instruction and adds its cost to `meter`.
+    /// Finds a write to a reserve that no check of the stack pointer has seen.
+    fn check_reserves(&mut self) -> Result<(), String> {
+        if !self.found.are_replaced(&self.cpu)? {
+            return Ok(());
+        }
+        for stack in [MAIN_STACK, INTERRUPT_STACK] {
+            let is_unused = |address| self.bus.soc.read32(address) == UNUSED;
+            if !stack.reserve().step_by(4).all(is_unused) {
+                return Err(stack.overflow());
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs one instruction, checks the stack pointer, and adds the cost of the
+    /// instruction to `meter`.
     ///
     /// # Errors
     ///
@@ -173,7 +300,7 @@ impl Board {
     pub(crate) fn step(&mut self, meter: &mut Meter) -> Result<(), String> {
         let address = self.cpu.pc;
         self.steps_singly = true;
-        let stop = self.run(1);
+        let stop = self.advance(1);
         self.steps_singly = false;
         match stop? {
             Stop::Budget => meter.add(address, self.cpu.pc, || {
