@@ -11,6 +11,9 @@ mod drums;
 #[path = "../emulator_log.rs"]
 mod emulator_log;
 mod mixer;
+// The shared interrupt entry calls `service::handle`. The file has a name of its own, so
+// that it does not pass for the module of the firmware.
+#[path = "panel_scan.rs"]
 mod service;
 mod sound;
 #[path = "../stop.rs"]
