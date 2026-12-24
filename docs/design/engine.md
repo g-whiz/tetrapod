@@ -386,7 +386,7 @@ Six kernels `Oscillator` would take about 30 thousand cycles per block (estimate
 - Metal hits that overlap share one place in the waves, as in the machine. When a hit starts while no other metal hit sounds, the kit creates `Oscillators` anew from the seed that noise would get (Section 4.3), so repeated hits differ and a clip still sounds the same after each start of playback. The exception is a cymbal that still rings when playback starts: the oscillators go on, and the first metal hits of the clip differ from those of the last start.
 - The rate of the loops is the full 44.1 kHz. At half the rate, the hi-hats and the cymbal would lose what lies above 11 kHz, which holds between a tenth and a half of the energy of the originals (measured by this project on recordings).
 
-With the shared loops, a sound of `Metal` costs little more than a snare. Section 4.3.5 holds the cost of each kind of hit.
+With the shared loops, a hi-hat costs about as much as a snare, and a cymbal or a cowbell about 10 thousand cycles per block more. Section 4.3.5 holds the cost of each kind of hit.
 
 #### 4.3.4. Models and the Voice Rules
 
@@ -395,23 +395,34 @@ With the shared loops, a sound of `Metal` costs little more than a snare. Sectio
 - Choke: `Choke` acts as for any other hit. The closed and the open hi-hat of the 808 choke each other when both are in one group.
 - Replaced hits: a model renders the ticks into the same two buffers, before the gain, so the ring-down needs nothing new. Section 5.6 gives its measurements.
 
-#### 4.3.5. Cost Limit of a Kit
+#### 4.3.5. Cost of the Hits
 
-A cymbal with three snares whose settings move costs about 58 thousand cycles per block more at `"s"` than the 4 hits of the loads, and 48 more at level 3. Two such kits do not fit beside the slowest load even at level 3 (Section 5.5 of `docs/design/benchmark.md`). The pressure of Section 10.1 does not prevent this, because it rises only after a block that was late or nearly late.
+All 4 sounding hits of a kit may be of any kind (OD-50), and an ordinary beat has to fit without the end of a hit. For extreme cases, the owner gave this direction on 2026-12-24: "If we're running into computing power constraints under extreme conditions, rather than ordinary conditions, consider the idea of using a voice stealing scheme where the least recently triggered voice is just cancelled and swapped out for anyone." The time of the whole engine therefore decides when a hit has to end, and Section 10.1 is the place for that budget, which is not designed yet. The kit supplies two things for it: the cost of each hit, and `Kit::end_oldest_hit`.
 
-The proposal is a weight for each hit, which a kit adds up when a hit starts:
+`end_oldest_hit` ends the hit that started first. The hit goes on in the ring-down of the kit, like a replaced one (Section 5.1). The function returns whether a hit sounded, and it lowers no limit, so the next note can start a hit again.
 
-- A hit with `Snare` or `Metal` weighs 3, and any other hit weighs 2.
-- The sounding hits of a kit weigh at most 8 together. If a new hit would exceed this, the kit ends further hits as in Section 5.1, the quietest one first, and each goes on in the ring-down.
+This is what one hit adds to a kit in a block of 128 frames, in thousands of cycles. A trial kernel, which the repository does not hold, ran in the emulator with 8 settings per hit that move in each tick. The values are calibrated (Section 5.5 of `docs/design/benchmark.md`). "Replaces" is the block in which the hit starts in place of the same hit, which ends in the ring-down:
 
-Four recordings, tones, bass drums, or claps still sound together, and so do a cymbal, a snare, and a bass drum. A fourth hit beside these ends the quietest one. The dearest mixture then costs about 119 thousand cycles at `"s"`, which is 5 more than the loads count with, and 112 at level 3, which is 1 less (calculated from the table in Section 5.5 of `docs/design/benchmark.md`).
+| Hit | Starts, at `"s"` | Sounds, at `"s"` | Replaces, at `"s"` | Starts, at 3 | Sounds, at 3 | Replaces, at 3 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Recording and tone | 36 | 32 | 41 | 29 | 28 | 34 |
+| Noise and tone | 47 | 44 | 49 | 39 | 39 | 41 |
+| 808 bass drum, 808 tom | 34 | 31 | 40 | 27 | 25 | 32 |
+| 909 bass drum | 34 | 31 | 37 | 27 | 25 | 30 |
+| 909 tom, both snares, rim shot, claves | 45 | 43 | 47 | 38 | 37 | 40 |
+| Hi-hats | 48 | 44 | 50 | 38 | 38 | 41 |
+| Cymbal, cowbell | 56 | 53 | 58 | 47 | 47 | 49 |
+| Claps | 31 | 29 | 33 | 24 | 23 | 26 |
 
-These figures come from the kernels alone. A real kit costs more, because it also reads and converts its parameters in each tick, and figures for it follow with the module `kit`.
+- A kit in which nothing sounds takes 11 at `"s"` and 6 at 3. The modulation of its track is not in the table.
+- The hits of `Metal` include the shared oscillators, which take 8 to 9 and which a second such hit does not pay again.
+- A hit that ends frees what it costs while it sounds. The ring-down takes back 2 to 5 of this in the block in which it starts.
 
-The rule narrows OD-50, by which 4 hits sound at the same time, so it needs a decision of the owner (question 15 in Section 16). Two alternatives were rejected:
+Three proposals for a lower cost were rejected:
 
-- A limit of two snares: a cymbal, two snares, and a bass drum still cost about 160 at `"s"`.
-- Half the rate for the filters of the models: it halves only what moving settings add, which is 7 to 11 of the 36 thousand cycles of a snare or a cymbal (calculated).
+- A weight for each hit. A hit with `Snare` or `Metal` would weigh 3, any other hit 2, and the sounding hits of a kit at most 8 together. This ends hits also when the rest of the engine leaves enough time, and it narrows OD-50. It would also not have been enough at `"s"`: a cymbal, a snare, and a bass drum that start together would take about 30 more than the 4 hits of the loads (calculated).
+- The preparation of a hit in the blocks before it starts. A start costs at most 4 more than a block in which the hit sounds, so this would save little, and live notes are not known in advance.
+- Half the rate for the filters of the models. It halves only what moving settings add, which is 7 to 11 of the 36 thousand cycles of the kernels for a snare or a cymbal at `"s"` (calculated).
 
 ### 4.4. Virtual Analogue Synthesizer
 
@@ -1107,7 +1118,7 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 | Part | Limit in bytes | Basis |
 | --- | --- | --- |
 | `TrackModulation` | 6,144 | 5,732 with 4 voices (Section 6 of `docs/design/modulation.md`) |
-| Two instruments | 5,632 | 2 x 2,816. The kit is the largest one, as calculated below. |
+| Two instruments | 5,632 | 2 x 2,816. The kit is the largest one, as described below. |
 | Three insert slots, two states each | 1,536 | 6 x 256. The EQ, the largest kernel, has 160. |
 | Output block with the send levels | 1,088 | 2 x 128 x 4, and 2 levels per tick |
 | Parameter indices of the inserts and the channel, and report | 512 | 2 bytes for each number, up to the largest one of a module. An instrument holds its own indices. |
@@ -1116,17 +1127,7 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 | Reserve | 448 | |
 | Total | 32,768 | |
 
-A sketch of the kit with the drum models takes about 2,550 bytes (calculated):
-
-| Part of the kit | Bytes |
-| --- | --- |
-| Last two ticks of 4 voices | 1,024 |
-| State of 4 hits, with up to 340 each | 1,360 |
-| `Voices` | 88 |
-| Ring-down | 48 |
-| Oscillators | 24 |
-
-The largest model takes 288 bytes. A hit shares its memory between a model and the parts of a hybrid hit, because it never has both, and the noise shares the memory of the decoder. The kit needs no `ParameterTable`, because its parameters follow each other in the patch.
+The kit with the drum models takes 2,376 bytes on a target with addresses of 32 bits (measured with `size_of`). The largest parts are the last two ticks of its 4 voices, with 1,024 bytes, and the state of 4 hits, with 300 each. The largest model takes 288 bytes. A hit shares its memory between a model and the parts of a hybrid hit, because it never has both, and the noise shares the memory of the decoder. The kit needs no `ParameterTable`, because its parameters follow each other in the patch.
 
 No instrument needs more than 4 voices in `vave-mod`, because tails have none there.
 
@@ -1154,9 +1155,10 @@ The limits leave room for what exists. These depths include every function below
 | `Reverb::process`, the deepest that renders | 1,836 |
 | `TrackModulation::tick` | 652 |
 | `Synthesizer::render`, with the frame of the kernel `synthesizer`, into which the compiler puts it | 1,640 |
-| The function of that kernel that creates a synthesizer | 1,624 |
+| `Kit::render`, with the frames of the kernels `kit-*`, into which the compiler puts it (measured in the emulator, at most) | 1,976 |
+| The function of the kernel `synthesizer` that creates a synthesizer | 1,624 |
 
-The deepest kernel of `vave-dsp-check` uses 6,572 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,140 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
+The deepest kernel of `vave-dsp-check` uses 7,408 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,140 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
 
 No check measures the engine alone. `just check-device-stack-depth` covers its calls on CPU0 once the firmware contains it.
 
@@ -1487,7 +1489,6 @@ Questions for the owner, which need listening or taste:
 | 8 | May a replaced chop end in the ring-down of Section 5.6, so that no chop is dropped for being too young? | Chops fade out as in Section 5.2 |
 | 12 | Do drum hits sound better with noise shaping, as the breaks have it (Section 4.2.1)? | No shaping |
 | 13 | Do drum hits sound good in 3 bits? | 4 bits |
-| 15 | May a snare, a hi-hat, or a cymbal count as one and a half of the 4 sounding hits of a kit (Section 4.3.5)? | Four hits of any kind, with the pressure of Section 10.1 |
 
 Questions for a measurement or a later design:
 

@@ -462,7 +462,7 @@ The loads play breaks with the 4-bit decoder. The decoder for the 3-bit format o
 
 With 3 bits, two slices in the slowest block, of which one starts, take about 6 thousand cycles more (calculated).
 
-The loads play drum hits with a recording and a tone, and none with a drum model. The kernels `hit-*` time one hit of each model for an audio block, without its level and pan. The calibrated values in thousands of cycles are:
+The loads play drum hits with a recording and a tone, and none with a drum model. The kernels `hit-*` time one hit of each model for an audio block, without its level and pan and without the kit. The calibrated values in thousands of cycles are:
 
 | Kernel | At `"s"` | Settings that move in each tick, at `"s"` | At 3 | Settings that move, at 3 |
 | --- | --- | --- | --- | --- |
@@ -475,26 +475,34 @@ The loads play drum hits with a recording and a tone, and none with a drum model
 
 For comparison, one hit with a recording and a tone takes 28.5 at `"s"` and 28.1 at 3 in the busy load, with its level, its pan, and its part of the ring-down. Level and pan take 5.0 for a stereo signal, which is the upper limit for a hit. A kit renders the oscillators once, and only while a hit of `Metal` sounds.
 
-The drum hits of the loads have settings that move, so the figures below also use moving settings, with 5.0 more for the level and pan of each hit. They are for one kit and one block, in thousands of cycles, calculated from the table:
+The kernels `kit-*` time the kit of `vave-engine`. Four hits start in the same block and replace the four that sound, which is the slowest case. They give these calibrated values in thousands of cycles, for one kit and its slowest block, without the modulation of the track:
 
-| Four hits of a kit | At `"s"` | Above the loads | At 3 | Above the loads |
+| Kernel | Hits | Settings per hit that move in each tick | At `"s"` | At 3 |
 | --- | --- | --- | --- | --- |
-| With a recording and a tone, as in the loads | 114 | - | 113 | - |
-| Cymbal, open hi-hat, bass drum, and snare | 151 | 37 | 137 | 24 |
-| Cymbal and three snares | 172 | 58 | 161 | 48 |
+| `kit-models` | Cymbal and three snares | 8 | 209 | 176 |
+| `kit-plain` | The same | 2 | 198 | 169 |
+| `kit-recordings` | Four with a recording and a tone | 8 | 160 | 128 |
+| Hand-made hits of the loads | Four with a recording and a tone | - | 116 | 112 |
 
-- With fixed settings, a cymbal with three snares takes 139 and 140.
-- When all four hits start in the same block, they add 4 at `"s"` and 2 at 3.
-- A reviewer of this project measured the cymbal with three snares on its own in the emulator. The result was 59 above the loads at `"s"` and 49 at 3, and twice as much for two kits.
+- The modulation of the track takes 27 at `"s"` and 24 at 3 in `kit-models` and `kit-recordings`, and 14 and 13 in `kit-plain`. The loads count their own modulation.
+- The kernels alone, with moving settings and with level and pan, add up to 172 at `"s"` and 161 at 3 for the cymbal and the three snares (calculated). The kit adds the reading and conversion of its settings, the starts, the ring-down, and the buffers.
+- Section 4.3.5 of `docs/design/engine.md` holds the cost of each kind of hit.
 
-Both kits run on CPU1. This is what two kits with a cymbal and three snares leave there of the 742 thousand cycles that CPU1 may use:
+Both kits run on CPU1. The slowest load has two kits and the busy load has one. This is what they leave there of the 742 thousand cycles that CPU1 may use, if the kits of the kernels take the place of the hand-made hits (calculated):
 
-| Load | Left at `"s"` | With two such kits | Left at 3 | With two such kits |
+| Hits in each kit | Slowest load at `"s"` | Slowest load at 3 | Busy load at `"s"` | Busy load at 3 |
 | --- | --- | --- | --- | --- |
-| Slowest load | -11 | -127 | 91 | -5 |
-| Busy load | 47 | -69 | 148 | 52 |
+| Hand-made, as in the loads | -11 | 91 | 47 | 148 |
+| `kit-recordings` | -103 | 59 | 1 | 132 |
+| `kit-plain` | -181 | -27 | -38 | 89 |
+| `kit-models` | -203 | -40 | -49 | 82 |
 
-Two such kits therefore exceed the slowest load at both levels, and the busy load at `"s"`. The pressure of Section 10.1 of `docs/design/engine.md` lowers the number of hits only after a late or nearly late block, so it shortens such an overload and does not prevent it. Section 4.3.5 there proposes a limit that does. With it, the dearest kit is 5 above the loads at `"s"` and 1 below them at 3. The loads get a case with drum models when the module `kit` exists.
+- At 3, only two kits that each play a cymbal and three snares exceed the slowest load, by the time of one or two hits. The busy load fits with every kit.
+- At `"s"`, the slowest load does not fit with any of these kits, and the busy load fits only with recordings, with nothing to spare. With `kit-models`, five hits would have to end in the slowest load.
+- The end of the least recently triggered voice is meant for such extremes (Section 4.3.5 of `docs/design/engine.md`). The pressure of Section 10.1 there reacts only after a late or nearly late block, so it shortens an overload and does not prevent it.
+- The busy load stands for ordinary use, and it fits with the drum models only at 3.
+
+The loads keep their hand-made hits until the engine itself becomes the load.
 
 Before OD-62, each replaced hit was computed for 2 more blocks while it faded out. The ring-down in its place saves this much, in thousands of cycles:
 
