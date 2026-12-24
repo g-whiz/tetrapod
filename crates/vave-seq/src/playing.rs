@@ -1,8 +1,9 @@
-use vave_mod::hash;
+use vave_mod::{Norm, hash};
 
 use crate::{
     Chance, ClipId, ClipIndex, ClipSettings, ClipStep, Condition, Note, SongTime, Swing, TickTime,
     span::{PlaceInClip, step_number},
+    status::ClipPosition,
 };
 
 const CHANCE: u32 = 1;
@@ -129,6 +130,24 @@ impl Playing {
         let length = note.length().number().min(self.settings.pulses());
         let end = self.swing.apply(step.start.plus(length.into()));
         end.pulses_since(step.time).max(1).cast_unsigned()
+    }
+
+    /// Returns the place of `now` in the clip, which is its start until the first
+    /// step has played.
+    pub(crate) fn position(&self, now: SongTime) -> ClipPosition {
+        let length = u32::from(self.settings.pulses());
+        let time = self.swing.latest_until(now);
+        let offset = if time.pulses_since(self.origin) < 0 {
+            0
+        } else {
+            time.offset_in(self.origin, length)
+        };
+        let progress = (offset * u32::from(Norm::ONE.steps())).checked_div(length);
+        let progress = progress.and_then(|steps| u16::try_from(steps).ok());
+        ClipPosition {
+            step: step_number(offset, self.settings.step_length().pulses().into()),
+            progress: Norm::saturating(progress.unwrap_or_default()),
+        }
     }
 
     /// Returns the place of a tick in the clip.

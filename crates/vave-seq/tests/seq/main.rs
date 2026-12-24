@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod automation;
 #[cfg(test)]
+mod cancels;
+#[cfg(test)]
 mod chances;
 #[cfg(test)]
 mod clips;
@@ -28,6 +30,8 @@ mod spans;
 mod splits;
 #[cfg(test)]
 mod stage;
+#[cfg(test)]
+mod status;
 #[cfg(test)]
 mod swing_changes;
 #[cfg(test)]

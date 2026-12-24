@@ -124,6 +124,11 @@ fn command(random: &mut Random, stage: &Stage) -> Command {
             let scene = SceneIndex::new(random.byte_below(4)).unwrap();
             Command::Scene(*stage.song.scene(scene))
         }
+        12 => random.item(&[
+            Command::CancelScene,
+            Command::CancelLaunch(track(0)),
+            Command::CancelLaunch(track(1)),
+        ]),
         _ => Command::Launch(track(random.byte_below(TRACKS)), launch(random)),
     }
 }
