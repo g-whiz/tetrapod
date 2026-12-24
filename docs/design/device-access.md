@@ -211,7 +211,7 @@ An agent sends only these messages:
 | `F0 7D 56 42 03 F7`, the status request (proposal, Section 4 of `docs/design/clock-and-status.md`) | Builds of this project |
 | `F0 7D 56 42 10 F7` to `F0 7D 56 42 16 F7`, the test commands (proposal, Section 10 of `docs/design/recovery-core.md`) | Test builds of this project |
 | `F0 7D 56 42 05 F7`, the storage report (proposal, Section 7.3 of `docs/design/flash-storage.md`). No build answers it yet. | Builds of this project |
-| `F0 7D 56 42 30 F7` to `F0 7D 56 42 32 F7`, the storage stages (proposal, Section 7.3 of `docs/design/flash-storage.md`). No build answers them yet. | Test builds of the stage that the message names |
+| `F0 7D 56 42 30 F7` to `F0 7D 56 42 33 F7`, the storage stages (proposal, Section 7.3 of `docs/design/flash-storage.md`). No build answers them yet. | Test builds of the stage that the message names |
 
 Every other message that starts with `F0 00 32` is forbidden. On some stock versions one of those commands erases a flash sector with no check, and it differs from a read command by one bit. The tool that sends messages holds this list and refuses everything else. An agent does not build these messages from data.
 
