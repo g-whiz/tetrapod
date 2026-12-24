@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-23 |
+| Date | 2026-12-24 |
 | Applies to | The order of the work, from the repository to the full feature set |
 
 ## Abstract
@@ -113,14 +113,15 @@ The owner suggested effects for a performance mode on 2026-12-22. They are a pos
 
 On 2026-12-23 the owner offered to develop some presets once the interface is in good shape. A preset saved separately from a project is a proposal, and no design for it exists.
 
-On 2026-12-23 the owner named these features for a web tool, which is a later feature:
+A web tool is a later feature. The owner named the first four of its features on 2026-12-23:
 
 - Export projects from the unit in the DAWproject format. The owner called this a nice-to-have.
 - Export projects in a format that can be put back onto the unit.
 - Edit presets.
 - Change the samples that are loaded on the unit.
+- Match a drum sound to a recording. The user drops a drum sample into the tool, and an optimizer on the computer finds the closest settings of the drum engine. The user can then put these settings on the unit, which receives only the parameter values. An agent proposed this feature, and the owner agreed on 2026-12-24.
 
-No design for the tool exists, and its place in the order is open. Changing samples depends on question 5 in Section 10 of `docs/design/architecture.md`, which asks how samples get onto the unit.
+No design for the tool exists, and its place in the order is open. Changing samples depends on question 5 in Section 10 of `docs/design/architecture.md`, which asks how samples get onto the unit. Matching a drum sound depends on the optimizer that fits the project's own 808 and 909 sounds, and how close the matches come is an open question.
 
 ## 7. Risks
 
