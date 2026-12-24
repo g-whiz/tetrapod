@@ -183,6 +183,7 @@ name = "vave-ui"
 version = "0.1.0"
 dependencies = [
  "vave-canvas",
+ "vave-engine",
  "vave-mod",
  "vave-seq",
 ]

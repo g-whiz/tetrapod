@@ -47,6 +47,7 @@ fn run(_: Board) -> ! {
         interface: Interface::new(),
         blocks: 0,
     };
+    device.session.set_breaks(device.sound.breaks());
     if vave_ui::fill_with_demo(device.session).is_err() {
         write_line("the demo does not fit");
         stop::halt_masked();
@@ -79,7 +80,7 @@ impl Device {
                 4,
                 "screen break steps",
                 "screen break steps, step held",
-                "screen sampler",
+                "screen chops",
             ),
             (
                 8,
@@ -113,7 +114,50 @@ impl Device {
             self.measure(held);
             self.release(white(0));
             self.tap(instrument);
+            self.read_waveforms();
             self.measure(track);
+        }
+        self.tap(home);
+        self.turn(Knob::Select, -2);
+        self.tap(edit);
+        self.press(white(2));
+        self.tap(edit);
+        self.release(white(2));
+        self.read_waveforms();
+        self.measure("screen chop");
+        self.measure_scrolling();
+        self.measure_reading();
+    }
+
+    fn turn(&mut self, knob: Knob, detents: i8) {
+        let event = Event::Turn(knob, detents);
+        self.interface.handle(event, self.session, self.now());
+    }
+
+    fn read_waveforms(&mut self) {
+        while self.interface.prepare(self.session) {}
+    }
+
+    /// Scrolls the waveform before each picture, so that nearly all of it moves.
+    fn measure_scrolling(&mut self) {
+        write_line("screen chop, scrolling");
+        for detents in [0, 3, 3, -4] {
+            self.turn(Knob::Four, detents);
+            self.read_waveforms();
+            self.measure_picture();
+        }
+    }
+
+    /// Reads blocks of samples for a new view of a whole break, one in each step.
+    fn measure_reading(&mut self) {
+        write_line("screen reading 505 samples");
+        self.turn(Knob::Three, -20);
+        write_line("picture");
+        let mut is_reading = true;
+        while is_reading {
+            write_line("start");
+            is_reading = self.interface.prepare(self.session);
+            write_line("drawn");
         }
     }
 
@@ -121,21 +165,25 @@ impl Device {
         write_line(name);
         self.picture.forget();
         for _ in 0..=LATER_PICTURES {
-            write_line("picture");
-            let now = self.now();
-            let mut is_complete = false;
-            while !is_complete {
-                let mut tiles = 0;
-                write_line("start");
-                is_complete = self.picture.draw_next(
-                    self.interface.shown(self.session, now),
-                    |canvas| self.interface.draw(canvas, self.session, now),
-                    |region| tiles += region.width() / 30,
-                );
-                write_line("drawn");
-                (0..tiles).for_each(|_| write_line("tile"));
-            }
+            self.measure_picture();
             self.play(BLOCKS_BETWEEN);
+        }
+    }
+
+    fn measure_picture(&mut self) {
+        write_line("picture");
+        let now = self.now();
+        let mut is_complete = false;
+        while !is_complete {
+            let mut tiles = 0;
+            write_line("start");
+            is_complete = self.picture.draw_next(
+                self.interface.shown(self.session, now),
+                |canvas| self.interface.draw(canvas, self.session, now),
+                |region| tiles += region.width() / 30,
+            );
+            write_line("drawn");
+            (0..tiles).for_each(|_| write_line("tile"));
         }
     }
 

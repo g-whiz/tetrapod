@@ -24,6 +24,7 @@
 #![forbid(unsafe_code)]
 
 pub mod canvas;
+mod chop;
 mod control;
 mod demo;
 mod draw;
@@ -35,6 +36,7 @@ mod session;
 mod shapes;
 mod shown;
 mod theme;
+mod waves;
 
 pub use control::{Button, Control, Event, Key, Knob, Lights, Time};
 pub use demo::fill_with_demo;

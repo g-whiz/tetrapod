@@ -227,6 +227,8 @@ fn no_order_of_events_breaks_the_interface() {
         Knob::Presets,
         Knob::Algorithm,
         Knob::One,
+        Knob::Two,
+        Knob::Three,
         Knob::Four,
     ];
     for _ in 0..4_000 {
@@ -236,7 +238,7 @@ fn no_order_of_events_breaks_the_interface() {
             3..6 => stage.release(control),
             6 => {
                 let detents = i8::try_from(below(9)).unwrap() - 4;
-                stage.turn(knobs[below(5) as usize], detents);
+                stage.turn(knobs[below(7) as usize], detents);
             }
             _ => stage.play(below(400)),
         }

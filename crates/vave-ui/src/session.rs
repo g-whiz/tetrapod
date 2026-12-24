@@ -1,3 +1,7 @@
+use vave_engine::{
+    Recording,
+    chops::{Chop, ChopLength, Chops},
+};
 use vave_mod::Patch;
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, ClipId, ClipIndex, ClipPosition, ClipView, Command, Edit, EditError,
@@ -40,6 +44,9 @@ pub struct Session {
     song: Song,
     sequencer: Sequencer,
     mixer: Mixer,
+    /// The recordings of the device, which belong to every project.
+    breaks: &'static [Recording<'static>],
+    chops: Chops,
     block_start: u32,
     /// The loudest sample of each track in its last blocks, from 0 to 128.
     peaks: [u8; TRACKS],
@@ -72,6 +79,8 @@ impl Session {
             song: Song::new(),
             sequencer: Sequencer::new(),
             mixer: Mixer::START,
+            breaks: &[],
+            chops: Chops::new(),
             block_start: 0,
             peaks: [0; TRACKS],
             changes: 0,
@@ -89,6 +98,36 @@ impl Session {
     #[must_use]
     pub const fn mixer(&self) -> &Mixer {
         &self.mixer
+    }
+
+    /// Returns the chops of the sampler, whose recordings are places in the breaks.
+    #[must_use]
+    pub const fn chops(&self) -> &Chops {
+        &self.chops
+    }
+
+    /// Sets the recordings from which the sampler can play chops, and cuts the first one
+    /// into eighths.
+    ///
+    /// The caller does this once for each session, before the first picture.
+    pub fn set_breaks(&mut self, breaks: &'static [Recording<'static>]) {
+        self.breaks = breaks;
+        self.changes = self.changes.wrapping_add(1);
+        self.chops = Chops::new();
+        if let Some(first) = breaks.first() {
+            let divided = self.chops.divide(0, first, ChopLength::Eighth);
+            debug_assert!(divided.is_ok(), "a break has eighths that are long enough");
+        }
+    }
+
+    pub(crate) const fn breaks(&self) -> &'static [Recording<'static>] {
+        self.breaks
+    }
+
+    pub(crate) fn set_chop(&mut self, number: u8, chop: Chop) {
+        self.changes = self.changes.wrapping_add(1);
+        let set = self.chops.set(number, Some(chop));
+        debug_assert!(set.is_ok(), "the interface shows only chops that exist");
     }
 
     /// Reports the loudest sample of a track in a block, of which 1.0 is full

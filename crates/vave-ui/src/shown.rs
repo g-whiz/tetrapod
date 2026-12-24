@@ -114,13 +114,15 @@ impl Shown {
             | Screen::Macros
             | Screen::FirstFree
             | Screen::SecondFree
-            | Screen::Track => Moving::Nothing,
+            | Screen::Track
+            | Screen::Chop => Moving::Nothing,
         };
         let screen = interface.screen();
         let is_editor = screen == Screen::Steps;
         let view = View {
             screen,
-            track: (is_editor || screen == Screen::Track).then(|| interface.track()),
+            track: (is_editor || matches!(screen, Screen::Track | Screen::Chop))
+                .then(|| interface.track()),
             page: is_editor.then(|| (interface.clip().clip(), interface.page())),
         };
         Self {

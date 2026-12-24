@@ -454,7 +454,7 @@ unit-build:
 # Draw each screen of the interface on the host into DIRECTORY, one PNG file each
 [group('host')]
 interface-screens DIRECTORY:
-    @cargo run --quiet --locked --package vave-ui --example screens -- "$1"
+    @cargo run --quiet --locked --package vave-demo --example screens -- "$1"
 
 # Draw the icons and characters of the interface into crates/vave-ui/src/shapes.rs. The first run downloads Pillow, which it draws with, into target/interface-shapes
 [group('host')]

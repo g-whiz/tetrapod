@@ -34,17 +34,17 @@ The font Rubik was shown to the owner, who did not object. That is not a decisio
 | Part | Content |
 | --- | --- |
 | `Interface` | The present screen, the held controls, and the notes that wait for a second tap. It takes an `Event` with its time and changes the session. |
-| `Session` | The song and the sequencer of `vave-seq`, a mixer, and the peaks of the tracks |
+| `Session` | The song and the sequencer of `vave-seq`, a mixer, the peaks of the tracks, the breaks, and the 16 chops |
 | `Shown` | What the display shows, as numbers: the counts of changes, and the parts that move by themselves |
 | `Picture` | Goes through the strips that can differ and passes on only the regions that changed |
-| `canvas` | The crate `vave-canvas` with the two fonts. It holds the only functions that write pixels: rectangle, rounded rectangle, frame, part of a frame, rectangle with a place in sixteenths of a pixel, icon, and text |
+| `canvas` | The crate `vave-canvas` with the two fonts. It holds the only functions that write pixels: rectangle, rounded rectangle, frame, part of a frame, rectangle with a place in sixteenths of a pixel, lines of a waveform, icon, and text |
 | `Lights` | Which controls are lit |
 
 A key that holds a note changes this note only while the editor that it was pressed in stays open. When an editor opens or moves to another page, the keys that are down only sound until they go up. A short press removes a note only if nothing else happened meanwhile. A turn of a knob, a press of any button, or another screen at the release each keep the note, whichever control goes up first. A black key keeps a held step of drums or a break, too, because it has no function in that editor. In a melody each key is a note of its own, so a short press of two keys removes both notes.
 
 The interface has no clock. Each call gets the time in milliseconds, so a test can state exactly when a key was pressed. A second tap counts within 250 ms, which one constant sets.
 
-The memory holds one strip and a checksum for each tile of 30 by 8 pixels, and no whole picture. A shape is drawn once for each strip that it touches, so every function computes a pixel from its place on the display and never from the strip. A test compares pictures drawn with different strips. It also compares the checksums of nine pictures with stored ones, so a change of what a screen shows needs new checksums, and somebody looks at the new picture first.
+The memory holds one strip and a checksum for each tile of 30 by 8 pixels, and no whole picture. A shape is drawn once for each strip that it touches, so every function computes a pixel from its place on the display and never from the strip. A test compares pictures drawn with different strips. It also compares the checksums of 12 pictures with stored ones, so a change of what a screen shows needs new checksums, and somebody looks at the new picture first.
 
 All colours are in the module `theme`, with names for their purpose. No other module names a colour value or writes a pixel. Icons and characters are tables with 4 bits of coverage for each pixel. The characters are pictures of Rubik 2.300 in two sizes, under the SIL Open Font License 1.1 [RUBIK].
 
@@ -52,7 +52,29 @@ All colours are in the module `theme`, with names for their purpose. No other mo
 
 The palette takes its dark tones, its track colours, and the ends of its pan scale from Tokyo Night (Apache-2.0) [TOKYO], and its yellow, white, and grey tones from the palette of Radix (MIT) [RADIX].
 
-### 3.1. The Time to Draw
+### 3.1. The Sampler
+
+The grid shows the 16 chops, each with its number and its waveform. A white key plays its chop and selects it. Holding the key and pressing EDIT opens the editor of this chop, and EDIT alone goes one level up.
+
+The editor shows the waveform with its start and its end, and above it the whole break with a frame around the visible part. The values are milliseconds from the start of the break, with up to two decimals in a close view. These controls work there:
+
+| Control | Function |
+| --- | --- |
+| SELECT | Chooses the start or the end, which is then yellow |
+| Knob 1 | Moves this edge by 8 columns of the display |
+| Knob 2 | Moves this edge by one column |
+| Knob 3 | Zooms around the chosen edge |
+| Knob 4 | Scrolls the waveform, and changes neither the zoom nor the chop |
+| PRESETS | Takes another break, at the same relative place |
+| White keys | Play their chop and show it in the editor |
+
+The steps of knobs 1 and 2 depend on the zoom, so a detent always moves the edge by the same distance on the display. In the closest view, a column is one sample. This and the milliseconds are proposals. A chop keeps at least 256 samples, the smallest length of `vave-engine`.
+
+While an edge moves, the interface plays the chop again, at most every 100 ms and once after the last change.
+
+`Interface::prepare` reads the waveforms, 505 samples in each call. The caller calls it in the time that is left until it returns `false`. The editor shows the last finished waveform until the next one is ready. The markers belong to the same view as the waveform, so both move together. A block of samples costs at most 23,284 cycles with the calibrated costs, which is 2.5% of a block of 128 frames.
+
+### 3.2. The Time to Draw
 
 A step draws at most 4 tiles of one strip. It finds them in three stages:
 
@@ -70,19 +92,22 @@ CPU0 has about 928,800 cycles in a block of 128 frames (calculated for 320 MHz).
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Tiles of a later picture | Slowest step, part of a block |
 | --- | --- | --- | --- | --- |
-| Overview | 10.97 | 1.33 | 6 | 39.6% |
-| Mixer | 5.90 | 0.52 | 10 | 18.9% |
-| Steps of the drums | 6.20 | 2.55 | 57 | 17.8% |
-| Steps of the break | 5.57 | 2.31 | 57 | 15.7% |
-| Steps of the bass | 8.55 | 3.48 | 49 | 22.2% |
-| Steps of the pads | 7.39 | 2.75 | 49 | 26.5% |
-| Tracks | 4.42 to 6.43 | 0.002 | 0 | 16.2 to 27.6% |
+| Overview | 10.94 | 1.33 | 6 | 39.5% |
+| Mixer | 5.87 | 0.42 | 8 | 18.9% |
+| Steps of the drums | 6.18 | 2.54 | 57 | 17.8% |
+| Steps of the break | 5.56 | 2.31 | 57 | 15.7% |
+| Steps of the bass | 8.42 | 3.43 | 49 | 22.0% |
+| Steps of the pads | 7.33 | 2.73 | 49 | 26.4% |
+| Grid of the chops | 6.21 | 0.002 | 0 | 19.8% |
+| Editor of a chop | 6.30 | 0.002 | 0 | 19.0% |
+| Editor of a chop, while the waveform scrolls | 6.30 | 5.62 | 151 | 20.5% |
+| Drums, bass, and pads | 4.39 to 6.42 | 0.002 | 0 | 16.2 to 27.6% |
 
 A change of the screen therefore takes 35 to 86 ms of drawing, if the steps fill 40% of each block. The transfer of a whole picture takes about 77 ms (Section 6 of `docs/research/hardware.md`). With DMA, both run at the same time, so a change takes about 80 to 90 ms. It takes about 170 ms if the firmware draws only one step in each block (calculated). No unit has run this.
 
 In a step editor, the lit column of the playhead moves by one step, which changes up to 57 tiles. That is 18 ms of transfer and 2.3 to 3.5 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
 
-The firmware builds `vave-canvas` at `opt-level = 3` and `vave-ui` at `"s"`. The image `vave-drawing-cost` shows what this costs:
+The firmware builds `vave-canvas` at `opt-level = 3` and `vave-ui` at `"s"`. The image `vave-drawing-cost` showed what this costs, before it held the sampler and the breaks:
 
 | Level 3 for | Size, bytes | Whole overview, million cycles | Slowest step, part of a block |
 | --- | --- | --- | --- |
@@ -96,7 +121,7 @@ Most of the gain in `vave-canvas` comes from the soft edges in `Canvas::rounded`
 
 One core renders the sound and draws. The main loop hands over a finished block of 256 frames, renders the next one, and uses the time that is left for one strip after another. An interrupt scans the panel every 200 us, half as often as the board support crate recommends, because the emulator has to emulate each scan. When a block comes late, the image writes a line to the log and takes one voice from the pads.
 
-The crate `vave-demo` makes the sounds. The bass and the pads use the synthesizer of `vave-engine`. Drums and breaks are placeholders of a sine and noise, so there are no samples.
+The crate `vave-demo` makes the sounds. The bass and the pads use the synthesizer of `vave-engine`. The drums are placeholders of a sine and noise. Two breaks of 2 bars are computed from such hits at the start, with an echo for the room, and coded with 3 bits for each sample. The sampler of `vave-engine` plays them. The repository and the image therefore hold no recording. The breaks take 49 KB of RAM.
 
 The image is for the emulator only. It has no recovery core, starts no watchdog, and does not switch the clock. These things keep it away from the unit:
 
@@ -172,7 +197,7 @@ These conditions hold for every page that is published:
 ## 6. Open Questions
 
 1. How much of one core the interface needs on the unit is not known. The emulator counts one cycle for each instruction, and the chip needs more.
-2. The projects, the question about unsaved changes, and the editors of the sampler and the drum kit are planned and not built.
+2. The projects, the question about unsaved changes, the values of the synthesizer, and the editor of the drum kit are planned and not built. The sampler has no levels, envelopes, or modes on the screen yet.
 3. The speed of the simulation on a real phone is not measured.
 
 ## 7. Changes for the Real Firmware

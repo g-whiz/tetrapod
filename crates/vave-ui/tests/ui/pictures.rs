@@ -74,7 +74,7 @@ type View = (&'static str, fn(&mut Stage));
 /// The checksums of the pictures in the next test, in the order of its views. A change
 /// of what a screen shows changes them. Look at the new picture before a new checksum
 /// goes in here.
-const CHECKSUMS: [u32; 9] = [
+const CHECKSUMS: [u32; 12] = [
     0x2920_897a,
     0x2543_5b6a,
     0x3593_45a3,
@@ -84,6 +84,9 @@ const CHECKSUMS: [u32; 9] = [
     0xa054_7e2b,
     0x7993_4028,
     0xc5b6_2a29,
+    0xa24f_fecc,
+    0xa137_96af,
+    0x2a81_6ade,
 ];
 
 fn checksum(picture: &[[u8; 2]]) -> u32 {
@@ -98,7 +101,7 @@ fn checksum(picture: &[[u8; 2]]) -> u32 {
 /// was looked at.
 #[test]
 fn no_screen_depends_on_where_its_strips_start() {
-    let views: [View; 9] = [
+    let views: [View; 12] = [
         ("overview", |stage| {
             stage.tap(black(6));
             stage.play(2_000);
@@ -136,11 +139,30 @@ fn no_screen_depends_on_where_its_strips_start() {
             stage.turn(Knob::Select, 20);
             stage.turn(Knob::Algorithm, i8::MIN);
         }),
+        ("sampler", |stage| {
+            stage.turn(Knob::Select, 1);
+            stage.tap(button(Button::Edit));
+            stage.tap(white(5));
+        }),
+        ("chop", |stage| {
+            stage.turn(Knob::Select, 1);
+            stage.tap(button(Button::Edit));
+            stage.chord(white(2), button(Button::Edit));
+        }),
+        ("close chop", |stage| {
+            stage.turn(Knob::Select, 1);
+            stage.tap(button(Button::Edit));
+            stage.chord(white(2), button(Button::Edit));
+            stage.turn(Knob::Presets, 1);
+            stage.turn(Knob::Select, 1);
+            stage.turn(Knob::Three, 9);
+        }),
     ];
     let mut pictures = Vec::new();
     for (name, open) in views {
         let mut stage = Stage::with_demo();
         open(&mut stage);
+        stage.draw();
         let picture = stage.drawn_from(0);
         for first in -7..0 {
             assert!(stage.drawn_from(first) == picture, "{name} from {first}");
@@ -364,7 +386,7 @@ fn a_playing_clip_redraws_only_what_moves() {
 /// of them, on every screen and with clips that play, wait, and change.
 #[test]
 fn no_strip_with_a_change_is_left_out() {
-    let steps: [fn(&mut Stage); 12] = [
+    let steps: [fn(&mut Stage); 15] = [
         |stage| stage.tap(black(6)),
         |stage| stage.tap(white(1)),
         |stage| stage.tap(white(6)),
@@ -377,6 +399,15 @@ fn no_strip_with_a_change_is_left_out() {
         |stage| stage.press(white(3)),
         |stage| stage.tap(button(Button::Seq)),
         |stage| stage.tap(button(Button::Play)),
+        |stage| {
+            stage.tap(button(Button::Home));
+            stage.turn(Knob::Select, 1);
+            stage.turn(Knob::Select, -2);
+            stage.turn(Knob::Select, 1);
+            stage.tap(button(Button::Edit));
+        },
+        |stage| stage.chord(white(3), button(Button::Edit)),
+        |stage| stage.turn(Knob::Four, 2),
     ];
     let mut stage = Stage::with_demo();
     let mut searched = Picture::new();
@@ -391,6 +422,7 @@ fn no_strip_with_a_change_is_left_out() {
                     .session
                     .set_peak(track(u8::try_from(on).unwrap()), peak);
             }
+            stage.read_waveforms();
             let expected = stage.draw_searched(&mut searched, number);
             assert_eq!(stage.draw(), expected, "step {place}, round {round}");
             stage.play(41);

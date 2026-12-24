@@ -1,3 +1,6 @@
+use std::sync::LazyLock;
+
+use vave_engine::{Recording, SampleFormat};
 use vave_mod::Patch;
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, ClipId, ClipIndex, Event as Sounding, Note, NoteId, Pitch, TRACKS,
@@ -29,6 +32,30 @@ pub(crate) fn button(button: Button) -> Control {
     Control::Button(button)
 }
 
+/// The length of the first break. The second one has half of it.
+pub(crate) const BREAK_SAMPLES: u32 = 64_640;
+
+static BREAKS: LazyLock<[Recording<'static>; 2]> =
+    LazyLock::new(|| [noise(BREAK_SAMPLES), noise(BREAK_SAMPLES / 2)]);
+
+/// Returns two bars of noise that starts loud in every eighth.
+fn noise(samples: u32) -> Recording<'static> {
+    let mut word = samples;
+    let blocks = samples.div_ceil(505);
+    let data: Vec<u8> = (0..blocks)
+        .flat_map(|block| {
+            let step = 76 - u8::try_from(block % (blocks / 16)).unwrap() * 4;
+            let small_steps = [0b0110_1101, 0b1101_1011, 0b1011_0110].into_iter().cycle();
+            let codes = small_steps.take(189).map(|small| {
+                word = word.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (word >> 24) as u8 & small
+            });
+            [0, 0, step].into_iter().chain(codes).collect::<Vec<_>>()
+        })
+        .collect();
+    Recording::new(SampleFormat::ThreeBit, data.leak(), 22_050.0, samples, 2).unwrap()
+}
+
 /// A device with a song, whose display is a buffer.
 pub(crate) struct Stage {
     pub(crate) interface: Interface,
@@ -45,6 +72,12 @@ pub(crate) struct Stage {
 
 impl Stage {
     pub(crate) fn new() -> Self {
+        let mut stage = Self::without_breaks();
+        stage.session.set_breaks(&*BREAKS);
+        stage
+    }
+
+    pub(crate) fn without_breaks() -> Self {
         Self {
             interface: Interface::new(),
             session: Session::new(),
@@ -205,9 +238,14 @@ impl Stage {
         notes
     }
 
+    pub(crate) fn read_waveforms(&mut self) {
+        while self.interface.prepare(&self.session) {}
+    }
+
     /// Finishes the picture that was begun, or draws a whole one, and returns how many
     /// pixels the display was sent.
     pub(crate) fn draw(&mut self) -> usize {
+        self.read_waveforms();
         let mut sent = 0;
         loop {
             let (is_complete, pixels) = self.draw_step();

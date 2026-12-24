@@ -1,0 +1,166 @@
+//! The view of the chop editor, and how its controls move a chop.
+
+use vave_engine::chops::Chop;
+
+use crate::waves::Part;
+
+const COLUMNS: u32 = crate::waves::COLUMNS as u32;
+/// How many columns a coarse step, or a step of scrolling, moves.
+const COARSE_COLUMNS: u32 = 8;
+
+/// The end of a chop that the knobs move.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Edge {
+    #[default]
+    Start,
+    End,
+}
+
+impl Edge {
+    pub(crate) const fn of(self, chop: Chop) -> u32 {
+        match self {
+            Self::Start => chop.start(),
+            Self::End => chop.end(),
+        }
+    }
+}
+
+/// The part of a recording that the editor shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct View {
+    first: u32,
+    length: u32,
+}
+
+impl View {
+    /// Shows a chop with a sixth of the view free on each side.
+    pub(crate) fn around(chop: Chop, samples: u32) -> Self {
+        let length = chop.end() - chop.start();
+        Self {
+            first: chop.start().saturating_sub(length / 4),
+            length: length + length / 2,
+        }
+        .within(samples)
+    }
+
+    /// Keeps the view inside a recording. The closest view has a sample for each column.
+    fn within(self, samples: u32) -> Self {
+        let length = self.length.min(samples).max(COLUMNS);
+        Self {
+            first: self.first.min(samples.saturating_sub(length)),
+            length,
+        }
+    }
+
+    pub(crate) const fn part(self, recording: u8) -> Part {
+        Part {
+            recording,
+            start: self.first,
+            end: self.first + self.length,
+        }
+    }
+
+    /// Shows less for positive `detents`. An edge in view stays where it is on the
+    /// display, and otherwise the middle does.
+    pub(crate) fn zoom(self, detents: i8, edge: u32, samples: u32) -> Self {
+        let offset = edge.checked_sub(self.first);
+        let offset = offset.filter(|offset| *offset <= self.length);
+        let offset = offset.unwrap_or(self.length / 2);
+        let length = (0..detents.unsigned_abs()).fold(self.length, |length, _| {
+            if detents > 0 {
+                (length / 5 * 4).max(COLUMNS)
+            } else {
+                length.saturating_add(length / 4).min(samples)
+            }
+        });
+        let new_offset = scaled(offset, length, self.length);
+        Self {
+            first: (self.first + offset).saturating_sub(new_offset),
+            length,
+        }
+        .within(samples)
+    }
+
+    pub(crate) fn scroll(self, detents: i8, samples: u32) -> Self {
+        Self {
+            first: moved(self.first, detents, self.coarse()),
+            ..self
+        }
+        .within(samples)
+    }
+
+    /// Scrolls no further than it must to show a sample.
+    pub(crate) fn showing(self, sample: u32, samples: u32) -> Self {
+        let margin = self.coarse();
+        let first = self
+            .first
+            .min(sample.saturating_sub(margin))
+            .max((sample + margin).saturating_sub(self.length));
+        Self { first, ..self }.within(samples)
+    }
+
+    const fn coarse(self) -> u32 {
+        self.length * COARSE_COLUMNS / COLUMNS
+    }
+
+    /// Returns a sample moved by coarse steps, or by fine ones of a column.
+    pub(crate) fn moved(self, sample: u32, detents: i8, is_fine: bool) -> u32 {
+        let step = if is_fine {
+            (self.length / COLUMNS).max(1)
+        } else {
+            self.coarse()
+        };
+        moved(sample, detents, step)
+    }
+}
+
+/// Moves one edge of a chop to a sample, or as close to it as the other edge and the
+/// recording allow.
+pub(crate) fn with_edge(chop: Chop, edge: Edge, sample: u32, samples: u32) -> Chop {
+    let (start, end) = match edge {
+        Edge::Start => (
+            sample.min(chop.end().saturating_sub(Chop::MIN_SAMPLES)),
+            chop.end(),
+        ),
+        Edge::End => (
+            chop.start(),
+            sample.clamp(
+                chop.start() + Chop::MIN_SAMPLES,
+                samples.max(chop.start() + Chop::MIN_SAMPLES),
+            ),
+        ),
+    };
+    Chop::new(chop.recording(), start, end).unwrap_or(chop)
+}
+
+/// Returns the chop at the same place of another recording. The place is a share of the
+/// length, so an eighth stays an eighth if both have as many bars.
+pub(crate) fn from_recording(chop: Chop, recording: u8, (old, new): (u32, u32)) -> Option<Chop> {
+    let end = scaled(chop.end(), new, old).min(new);
+    let start = scaled(chop.start(), new, old).min(end.saturating_sub(Chop::MIN_SAMPLES));
+    Chop::new(recording, start, end).ok()
+}
+
+/// Returns `value` x `new` / `old`. A recording has fewer than 2^24 samples, which a
+/// float holds exactly.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "samples are positive and fit into the 24 bits of a float"
+)]
+fn scaled(value: u32, new: u32, old: u32) -> u32 {
+    if new == old {
+        return value;
+    }
+    (value as f32 * (new as f32 / old.max(1) as f32) + 0.5) as u32
+}
+
+fn moved(sample: u32, detents: i8, step: u32) -> u32 {
+    let distance = u32::from(detents.unsigned_abs()) * step;
+    if detents < 0 {
+        sample.saturating_sub(distance)
+    } else {
+        sample.saturating_add(distance)
+    }
+}
