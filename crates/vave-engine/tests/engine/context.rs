@@ -1,10 +1,10 @@
 use vave_engine::{
     BREAKS, CHANNEL, KIT, Recording, SYNTHESIZER,
-    context::{ParameterTable, TickContext},
+    context::{ParameterTable, TickContext, table_size},
 };
 use vave_mod::{
-    Amount, Connection, ConnectionIndex, ModuleDescriptor, Norm, NoteValues, PatchChange, Place,
-    SongPosition, Source, TrackModulation, VoiceIndex,
+    Amount, Connection, ConnectionIndex, Descriptor, ModuleDescriptor, Norm, NoteValues,
+    PatchChange, Place, SongPosition, Source, TrackModulation, VoiceIndex,
 };
 
 fn modulation(place: Place, module: &'static ModuleDescriptor) -> TrackModulation {
@@ -41,6 +41,27 @@ fn a_table_finds_exactly_the_declared_numbers() {
             assert_eq!(table.get(number), expected, "{number}");
         }
     }
+}
+
+#[test]
+fn the_size_of_a_table_leaves_no_parameter_out() {
+    const SIZES: [usize; 4] = [
+        table_size(&BREAKS),
+        table_size(&KIT),
+        table_size(&SYNTHESIZER),
+        table_size(&CHANNEL),
+    ];
+    for (size, module) in SIZES
+        .into_iter()
+        .zip([&BREAKS, &KIT, &SYNTHESIZER, &CHANNEL])
+    {
+        let numbers = module.parameters().iter().map(Descriptor::number);
+        assert_eq!(
+            numbers.max().map(|number| usize::from(number) + 1),
+            Some(size)
+        );
+    }
+    assert_eq!(SIZES[1], 127);
 }
 
 #[test]

@@ -91,6 +91,10 @@ fn limit_voices(&mut self, count: u8, modulation: &mut TrackModulation);
 - The choice of the voice itself needs two parameters earlier: `Slices` and `Voices`. `TrackModulation::next_choice` gives the value that such a list has after the next tick, with the segments that the events of this tick have set (proposal). It works because no modulator moves a list.
 - A note at level 0 starts nothing, replaces nothing, and is `Silent`. It does not count as dropped, because the pattern asks for silence (proposal).
 
+- Each instrument has the constructor `new(patch: &Patch)`, which finds the places of its parameters in the patch and starts without a sounding voice. The patch holds the module of the instrument, and a parameter that it does not declare counts as 0 (proposal). `Track::new` stays `const`, because its slots start as `Empty`.
+- `table_size` calculates the size of a `ParameterTable` from the descriptor of the module, at compile time. A number can be larger than the number of parameters: the kit has 121 parameters and needs 127 places.
+- `Voices::note_off` also returns a voice that is leaving, because its note can end while it fades out. The instrument does not give such a voice its normal release.
+
 A voice computes one channel, and its level and pan then place it in the stereo field. `Filter::process_mono` and `StereoGain` of `vave-dsp` do both for one channel.
 
 ### 4.2. Break Sampler
@@ -650,14 +654,26 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 | Part | Limit in bytes | Basis |
 | --- | --- | --- |
 | `TrackModulation` | 6,144 | 5,732 with 4 voices (Section 6 of `docs/design/modulation.md`) |
-| Two instruments | 4,096 | 2 x 2,048. In a kit, the last two ticks of 4 voices take 1,024 and the ring-down 40. About 246 are left for each voice, of which its tone and its recording take up to 150 by the limits in Section 3.2 of `docs/design/benchmark.md`. The second envelope takes at most 32 and the noise at most 88. They fit if the noise shares its memory with the decoder, because a hit never has both (calculated). |
+| Two instruments | 5,632 | 2 x 2,816. The kit is the largest one, as calculated below. |
 | Three insert slots, two states each | 1,536 | 6 x 256. The EQ, the largest kernel, has 160. |
 | Output block with the send levels | 1,088 | 2 x 128 x 4, and 2 levels per tick |
-| Parameter indices, settings, and report | 1,024 | At most 128 indices of 2 bytes, for two modules |
+| Parameter indices of the inserts and the channel, and report | 512 | 2 bytes for each number, up to the largest one of a module. An instrument holds its own indices. |
 | Reserved for the delay lines of inserts | 9,216 | 768 stereo frames of 16 bits, or 17 ms, in each of 3 slots |
 | Reserved for the delay lines of physical modelling | 8,192 | 1,024 samples of 16 bits for each of 4 voices (Section 4.6) |
-| Reserve | 1,472 | |
+| Reserve | 448 | |
 | Total | 32,768 | |
+
+A sketch of the kit takes 2,390 bytes (calculated):
+
+| Part of the kit | Bytes |
+| --- | --- |
+| Last two ticks of 4 voices | 1,024 |
+| State of 4 hits, with 244 each | 976 |
+| `Voices` | 88 |
+| Ring-down | 48 |
+| `ParameterTable` for the numbers 0 to 126 | 254 |
+
+The limit leaves 426 bytes, or about 106 for each hit. They are meant for the drum models that the kit will get, each with a state of its own. A hit plays one model at a time, so the largest model decides (proposal). In the first version, the noise shares its memory with the decoder, because a hit never has both.
 
 No instrument needs more than 4 voices in `vave-mod`, because tails have none there.
 
@@ -826,7 +842,7 @@ pub fn check_instruments(kinds: [Option<ModuleKind>; TRACKS]) -> Result<(), Inst
 - `TrackReport` holds the counters of Section 10.2, the peak of each channel, and the values of up to 8 shown parameters. `record` raises the counter of a `Fault`, which stays at its largest value once it is full. The peaks are those of the last block.
 - `SOUNDING_HITS` and `SYNTHESIZER_VOICES` are the constant `VOICES` of `vave-mod`, so the number 4 is stated once, there.
 - `Recording::new` checks that the data consists of whole blocks of 256 bytes, that the last stated sample lies in the last block, that every step index is at most 88, and that the rate and the beats are above 0 and finite. It refuses a recording without samples and one with whole surplus blocks (proposal). The type `Samples` of `vave_dsp::decoder` reads the blocks, so that only the decoder knows their format. `Recording::new` runs when a project or a sample set is loaded and not in the audio path.
-- The last block can hold up to 504 surplus samples, because a block has a fixed size. `Recording::render` plays silence in their place. It is the only way to the samples of a `Recording`, so no instrument needs code for the end (proposal).
+- The last block can hold up to 504 surplus samples, because a block has a fixed size. `Recording::render` plays silence in their place. It is the only way to the samples of a `Recording`, so no instrument needs code for the end (proposal). Finding the end takes up to about 2,000 cycles more in the block in which a recording ends. All 8 hits of the two kits need them in one block only if their recordings end in the same block.
 
 ### 14.1. Units of Work
 

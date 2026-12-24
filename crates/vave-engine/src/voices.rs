@@ -336,7 +336,9 @@ impl Voices {
     /// Ends a note and returns its voice, which goes on sounding.
     ///
     /// The result is `None` when the note was dropped or replaced, or its voice has ended.
-    /// The function is safe to call in the audio path.
+    /// A voice that is [leaving](Self::is_leaving) is returned too, although it already
+    /// fades out, so a caller must not give it a longer end than it has. The function is
+    /// safe to call in the audio path.
     pub fn note_off(&mut self, end: NoteEnd) -> Option<VoiceIndex> {
         let (voice, ..) = self
             .sounding()
