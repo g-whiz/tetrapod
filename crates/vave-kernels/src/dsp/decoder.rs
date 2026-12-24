@@ -5,7 +5,8 @@ use vave_dsp::decoder::{Decoder, Samples, Speed};
 use crate::{Kernel, LINE_SAMPLES, Process};
 
 pub(crate) const KERNELS: &[Kernel] = &[
-    Kernel::from_blocks("decoder", set_up),
+    Kernel::from_blocks("decoder", set_up_fast),
+    Kernel::from_blocks("decoder-slow", set_up_slow),
     Kernel::from_blocks("decoder-end", set_up_ends),
 ];
 
@@ -31,10 +32,20 @@ pub(crate) static DATA: [u8; 2048] = {
     data
 };
 
-/// Hands on a decoder near its highest speed, which starts again before the data
-/// ends. An error gives NaN, so that it changes the results.
-fn set_up(_: &mut [i16; LINE_SAMPLES], drive: &mut dyn FnMut(&mut Process<'_>)) {
-    let Ok(speed) = Speed::new(black_box(3.9)) else {
+/// Hands on a decoder near its highest speed.
+fn set_up_fast(_: &mut [i16; LINE_SAMPLES], drive: &mut dyn FnMut(&mut Process<'_>)) {
+    play(black_box(3.9), drive);
+}
+
+/// Hands on a decoder that plays a recording slower than its original.
+fn set_up_slow(_: &mut [i16; LINE_SAMPLES], drive: &mut dyn FnMut(&mut Process<'_>)) {
+    play(black_box(0.6), drive);
+}
+
+/// Hands on a decoder that starts again before the data ends. An error gives NaN, so that
+/// it changes the results.
+fn play(speed: f32, drive: &mut dyn FnMut(&mut Process<'_>)) {
+    let Ok(speed) = Speed::new(speed) else {
         return;
     };
     let data = black_box(&DATA);

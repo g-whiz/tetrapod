@@ -10,11 +10,11 @@ use std::{
 };
 
 use vave_emulator_runner::{
-    BlockCost, Cost, Package, RamTimingCheck, SILENT_FRAMES, StopAt, TONE_FRAMES, check_block,
-    check_ram_reader, check_ram_timing, check_recovery, check_results, check_tone, describe_log,
-    holds_log_register, measure_load, record, report_ram_timing,
+    BlockCost, Cost, ImageCost, Package, RamTimingCheck, SILENT_FRAMES, StopAt, TONE_FRAMES,
+    check_block, check_ram_reader, check_ram_timing, check_recovery, check_results, check_tone,
+    describe_log, holds_log_register, measure_cost, record, report_ram_timing,
 };
-use vave_kernels::{RESULTS_END, TONE_LINE};
+use vave_kernels::{BLOCK_FRAMES, RESULTS_END, TONE_LINE};
 use vave_ram_timing::{CASES, FIRST_COMMAND, IMAGE_START, RESULT_WORDS, RESULTS_START, Results};
 
 const USAGE: &str = "usage: vave-emulator-runner CHECK IMAGE ...
@@ -293,7 +293,7 @@ fn tone(image: &[u8], expected_log: &str) -> Result<String, String> {
 }
 
 fn cost(image: &[u8]) -> Result<String, String> {
-    let kernels = measure_load(image, LIMIT_MS).map_err(|error| error.to_string())?;
+    let costs = measure_cost(image, LIMIT_MS).map_err(|error| error.to_string())?;
     let mut lines = vec![format!(
         "estimated cycles of the slowest block of 128 frames\n{:<26} {:>12} {:>9} {:>9} {:>10} {:>9} {:>7} {:>8} {:>7} {:>6}",
         "kernel",
@@ -307,7 +307,7 @@ fn cost(image: &[u8]) -> Result<String, String> {
         "calls",
         "lines"
     )];
-    for (name, blocks) in kernels {
+    for (name, blocks) in costs.loads() {
         let Some(slowest) = blocks.iter().max_by_key(|block| block.total().cycles()) else {
             continue;
         };
@@ -319,7 +319,44 @@ fn cost(image: &[u8]) -> Result<String, String> {
             lines.push(block_line("  (fastest block)", fastest));
         }
     }
+    lines.extend(decoders(&costs));
     Ok(lines.join("\n"))
+}
+
+/// Describes what a decoder takes for each frame of a median block, in which it does not
+/// start anew. `empty` shows what the input and the results take.
+fn decoders(costs: &ImageCost) -> Vec<String> {
+    let median = |kernel: &str| {
+        let (_, blocks) = costs.kernels().iter().find(|(name, _)| *name == kernel)?;
+        let mut blocks = blocks.clone();
+        blocks.sort_by_key(Cost::calibrated_cycles);
+        let median = blocks.get(blocks.len() / 2)?;
+        let [low, high] = median.cycles();
+        Some([low, high, median.calibrated_cycles()])
+    };
+    let Some(empty) = median("empty") else {
+        return Vec::new();
+    };
+    let title = "estimated cycles of a decoder for each frame, without the start of a sound";
+    let header = format!(
+        "\n{title}\n{:<26} {:>12} {:>9} {:>10}",
+        "kernel", "low", "high", "calibrated"
+    );
+    let decoders = [
+        "decoder-slow",
+        "decoder-3-bit-slow",
+        "decoder",
+        "decoder-3-bit",
+    ];
+    let lines = decoders.iter().filter_map(|name| {
+        let cycles = median(name)?;
+        let [low, high, calibrated] = [0, 1, 2].map(|figure| {
+            let tenths = cycles[figure].saturating_sub(empty[figure]) * 10 / BLOCK_FRAMES as u64;
+            format!("{}.{}", tenths / 10, tenths % 10)
+        });
+        Some(format!("{name:<26} {low:>12} {high:>9} {calibrated:>10}"))
+    });
+    [header].into_iter().chain(lines).collect()
 }
 
 /// Describes the stages of a block that has more than one.

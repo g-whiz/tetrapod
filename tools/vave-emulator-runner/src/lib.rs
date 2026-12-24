@@ -9,8 +9,8 @@
 //! [`check_ram_timing`] does the same for the timing program, and
 //! [`report_ram_timing`] sets its results against the estimate.
 //! [`Package`] unpacks the application from a package for M-Flasher.
-//! [`measure_load`] estimates the cycles of the kernels that render a part of the
-//! full load.
+//! [`measure_cost`] estimates the cycles of the kernels, by stage for those that render a
+//! part of the full load.
 //! The crate runs on the host only. It is a workspace of its own, so that the
 //! firmware never depends on the emulator.
 //!
@@ -48,7 +48,7 @@ mod unit;
 
 pub use block::{BlockError, check_block};
 pub use cost::{Cost, Meter};
-pub use load::{BlockCost, CostError, measure_load};
+pub use load::{BlockCost, CostError, ImageCost, measure_cost};
 pub use machine::{RecordError, Recording, StopAt, describe_log, holds_log_register, record};
 pub use package::{Package, PackageError};
 pub use ram_reader::{RamReaderError, check_ram_reader};
