@@ -67,7 +67,7 @@ impl TrackPlan {
 ///
 /// ```
 /// use vave_engine::overload::{
-///     Cycles, NewNote, TrackLoad, TrackPlan, VoiceLoad, VoiceState, costs::VoiceKind,
+///     Cycles, NewNote, Sharing, TrackLoad, TrackPlan, VoiceLoad, VoiceState, costs::VoiceKind,
 ///     plan,
 /// };
 /// use vave_mod::VoiceIndex;
