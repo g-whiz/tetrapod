@@ -281,6 +281,33 @@ link_at() {
 }
 assemble_switch "${work}/good.elf" 16 48 </dev/null
 "${root}/scripts/check-clock-code" "${work}/good.elf" >/dev/null
+
+# Links a file with the reading routine of the store at the address $2 and the
+# writing one at $3. The second holds the instructions from the standard input.
+assemble_store() {
+    {
+        printf '    .globl other\n    .section .other,"ax",@progbits\nother:\n    rts\n'
+        printf '    .globl vave_store_look\n    .section .vave_look,"ax",@progbits\nvave_store_look:\n    rts\n'
+        printf '    .globl vave_store_write\n    .section .vave_write,"ax",@progbits\nvave_store_write:\n'
+        cat
+        printf '    rts\n'
+    } | assemble "$1.o"
+    "${toolchain}/llvm/bin/ld.lld" --image-base=0 --section-start=.other=0x01c50ff0 \
+        --section-start=.vave_look="$2" --section-start=.vave_write="$3" --entry=0 \
+        -o "$1" "$1.o"
+}
+assemble_store "${work}/store.elf" 0x01c50000 0x01c51000 </dev/null
+"${root}/scripts/check-flash-code" --store "${work}/store.elf" >/dev/null
+assemble_store "${work}/store-call.elf" 0x01c50000 0x01c51000 <<<"    call other"
+assemble_store "${work}/store-jump.elf" 0x01c50000 0x01c51000 <<<"    if (r0 != 0) goto other"
+assemble_store "${work}/store-indirect.elf" 0x01c50000 0x01c51000 <<<"    goto r4"
+assemble_store "${work}/store-flash.elf" 0x01c50000 0x02005000 </dev/null
+assemble "${work}/store-section.elf" <<'EOF'
+    .globl other
+    .section .vave_write,"ax",@progbits
+other:
+    rts
+EOF
 link_at 0x02004000 "${work}/flash.elf" "${work}/good.elf.o"
 assemble_switch "${work}/one-loop.elf" 16 </dev/null
 assemble_switch "${work}/lengths.elf" 16 47 </dev/null
@@ -697,6 +724,14 @@ if "${root}/scripts/device-package" vave-prototype "${work}" 2>/dev/null; then
     printf 'self-test-device-checks: device-package accepts vave-prototype\n' >&2
     exit 1
 fi
+# Nor may one of the image that writes the flash.
+if "${root}/scripts/device-package" vave-store-check "${work}" 2>/dev/null; then
+    printf 'self-test-device-checks: device-package accepts vave-store-check\n' >&2
+    exit 1
+fi
+expect_failure "holds the symbol vave_store_write" "${root}/scripts/check-flash-code" \
+    "${images}/vave-store-check.elf"
+expect_rejection recovery-block "${images}/vave-store-check.bin" "${test}" "${core}" ""
 "${root}/scripts/emulator-runner" run -- emulator-package "${images}/vave-prototype.bin" "${work}/prototype.fwsc"
 expect_package_failure "does not name the FM-1" prototype.fwsc "${images}/vave-prototype.elf"
 # Everyone can download the plain image from the page of the emulator.
@@ -710,6 +745,7 @@ expect_rejection prototype "${work}/mute.bin" "the loudest sample is 0 in: a cli
 expect_rejection prototype "${work}/reset.bin" "the processor faulted: the image reset the chip"
 expect_rejection prototype "${work}/fault.bin" "the processor faulted: "
 expect_rejection cost-table "${work}/slow.bin" "too low"
+expect_rejection store "${images}/vave-prototype.bin" "saves, deletions, and restarts"
 mkdir "${work}/bin"
 printf '#!/usr/bin/env bash\nexit 2\n' >"${work}/bin/cmp"
 chmod +x "${work}/bin/cmp"
@@ -755,6 +791,16 @@ if [[ ${status} -ne 1 || "${found}" != "other at 0x2001400 jumps to 0x4, which i
 fi
 expect_failure "other at 0x0 jumps to 0x100004, which is outside the image" "${root}/scripts/check-flash-code" "${work}/far-jump.elf"
 expect_failure "other at 0x2000120 jumps to 0x876e6, which is outside the image" "${root}/scripts/check-flash-code" "${work}/low-call.elf"
+expect_failure "its section .vave_write has" "${root}/scripts/check-flash-code" "${work}/store-section.elf"
+expect_store_failure() {
+    expect_failure "$1" "${root}/scripts/check-flash-code" --store "$2"
+}
+expect_store_failure "holds the symbol fm1_storage_ram_transfer" "${work}/symbol.elf"
+expect_store_failure "holds vave_store_write 0 times" "${images}/vave-firmware.elf"
+expect_store_failure "calls another function" "${work}/store-call.elf"
+expect_store_failure "jumps out of its function" "${work}/store-jump.elf"
+expect_store_failure "jumps out of its function" "${work}/store-indirect.elf"
+expect_store_failure "is not in RAM" "${work}/store-flash.elf"
 
 expect_depth_failure() {
     expect_failure "$1" "${root}/scripts/check-stack-depth" "${work}/$2"

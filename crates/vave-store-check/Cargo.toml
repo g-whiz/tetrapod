@@ -1,0 +1,47 @@
+[package]
+name = "vave-store-check"
+description = "An image for the emulator that saves, deletes, and loads projects with the flash driver of vave-breaker."
+publish = false
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+emulator-log = [
+    "dep:fm1",
+    "dep:static_cell",
+    "dep:vave-kernels",
+    "dep:vave-project",
+    "dep:vave-mod",
+    "dep:vave-seq",
+    "vave-hal/flash-store",
+]
+
+[lib]
+name = "vave_store_check"
+path = "src/lib.rs"
+
+[[bin]]
+name = "vave-store-check"
+path = "src/main.rs"
+required-features = ["emulator-log"]
+
+[dependencies]
+fm1 = { workspace = true, optional = true }
+static_cell = { workspace = true, optional = true }
+vave-hal.workspace = true
+vave-kernels = { workspace = true, optional = true }
+vave-mod = { workspace = true, optional = true }
+vave-project = { workspace = true, optional = true }
+vave-seq = { workspace = true, optional = true }
+
+# The file `emulator_log.rs` of `vave-firmware`, which the image shares, uses this crate. The
+# tool looks only at the files of this package.
+[package.metadata.cargo-machete]
+ignored = ["vave-kernels"]
+
+[lints]
+workspace = true

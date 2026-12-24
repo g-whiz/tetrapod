@@ -35,9 +35,11 @@ dependencies = [
  "fm1-isa",
  "fm1-soc",
  "vave-engine",
+ "vave-hal",
  "vave-kernels",
  "vave-panel",
  "vave-ram-timing",
+ "vave-store-check",
  "vave-unit",
 ]
 
@@ -48,6 +50,13 @@ dependencies = [
  "vave-dsp",
  "vave-mod",
  "vave-seq",
+]
+
+[[package]]
+name = "vave-hal"
+version = "0.1.0"
+dependencies = [
+ "vave-project",
 ]
 
 [[package]]
@@ -98,6 +107,13 @@ name = "vave-seq"
 version = "0.1.0"
 dependencies = [
  "vave-mod",
+]
+
+[[package]]
+name = "vave-store-check"
+version = "0.1.0"
+dependencies = [
+ "vave-hal",
 ]
 
 [[package]]

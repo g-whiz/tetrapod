@@ -15,10 +15,13 @@ use crate::{
     cpu1::{Cpu1, Program},
     machine::{ENTRY_OFFSET, FLASH_WINDOW},
     special,
+    store_board::StoreBoard,
     unit::TIMER4_COUNT,
 };
 
 const ERASED: u8 = 0xff;
+/// Where the window starts in the flash chip.
+pub(crate) const APPLICATION_START: usize = 0x4000;
 /// How far the first processor may run ahead of the second one.
 const INSTRUCTIONS_PER_TURN: u32 = 128;
 /// The stack of the code that runs outside interrupts.
@@ -153,7 +156,13 @@ impl Board {
     /// Creates a board that has just been switched on, with `image` in its flash
     /// window and a processor clock of `mhz`.
     pub(crate) fn power_on(image: &[u8], mhz: u32) -> Self {
-        let mut window = vec![ERASED; usize::from(ENTRY_OFFSET)];
+        Self::power_on_with_header(&[ERASED; ENTRY_OFFSET as usize], image, mhz)
+    }
+
+    /// Creates a board as [`power_on`](Self::power_on) does, with other bytes than erased ones
+    /// before the image.
+    fn power_on_with_header(header: &[u8; ENTRY_OFFSET as usize], image: &[u8], mhz: u32) -> Self {
+        let mut window = header.to_vec();
         window.extend_from_slice(image);
         let options = Options {
             jit: true,
@@ -178,6 +187,23 @@ impl Board {
             stepped: None,
             second_places: Vec::new(),
         }
+    }
+
+    /// Creates a board whose flash chip the image may write. The window shows the header
+    /// and the image from `store`.
+    pub(crate) fn power_on_with_store(image: &[u8], mhz: u32, mut store: StoreBoard) -> Self {
+        let mut header = [ERASED; ENTRY_OFFSET as usize];
+        for (byte, stored) in header.iter_mut().zip(&store.memory[APPLICATION_START..]) {
+            *byte = *stored;
+        }
+        let mut board = Self::power_on_with_header(&header, image, mhz);
+        store.set_up(&mut board.bus.soc);
+        board.bus.store = Some(Box::new(store));
+        board
+    }
+
+    pub(crate) const fn cpu(&mut self) -> &mut Cpu {
+        &mut self.cpu
     }
 
     pub(crate) const fn soc(&self) -> &Soc {
@@ -241,6 +267,9 @@ impl Board {
             }
             cpu0_between(cpu, &mut bus.soc);
             bus.clock.check_instruction(&mut bus.soc, cpu);
+            if let Some(store) = &mut bus.store {
+                store.check_instruction(&mut bus.soc, cpu);
+            }
             let fault = |error, pc: u32, bus: &BoardBus| {
                 let fault = format!("{error:?} at pc {pc:#010x}");
                 match bus.misuse() {
@@ -248,7 +277,8 @@ impl Board {
                     None => fault,
                 }
             };
-            let (mut ran, due) = if *steps_singly || bus.clock.is_switching() {
+            let (mut ran, due) = if *steps_singly || bus.clock.is_switching() || bus.store.is_some()
+            {
                 (0, false)
             } else {
                 let turn = if cpu1.is_some() {

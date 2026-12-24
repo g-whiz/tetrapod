@@ -17,6 +17,7 @@ use crate::{
     host_reads::{ENDPOINT_ACCESS, HostReads},
     machine::{FLASH_WINDOW, FLASH_WINDOW_BYTES},
     panel::{MemoryPart, PanelLog, Transfer},
+    store_board::StoreBoard,
     unit::{TIMER4_CONTROL, TIMER4_COUNT},
 };
 
@@ -170,6 +171,8 @@ pub(crate) struct BoardBus {
     pub(crate) flash_setting: [u32; 2],
     pub(crate) cpu1_rules: Rules,
     cpu1_release: Release,
+    /// The flash of an image that saves projects.
+    pub(crate) store: Option<Box<StoreBoard>>,
     hold: HoldWatch,
     received_bytes: usize,
     copy_control: u32,
@@ -227,6 +230,7 @@ impl BoardBus {
             flash_setting: [0x0090_0300, 1],
             cpu1_rules: Rules::default(),
             cpu1_release: Release::default(),
+            store: None,
             hold: HoldWatch::default(),
             bridge: Bridge::default(),
             retained_ram: RetainedRam::default(),
@@ -282,6 +286,7 @@ impl BoardBus {
             .or_else(|| self.bridge.forbidden_write())
             .or_else(|| self.clock.misuse())
             .or_else(|| self.panel.misuse())
+            .or_else(|| self.store.as_ref().and_then(|store| store.misuse()))
     }
 
     /// Returns how many bytes and blocks of memory the image has sent to the display.
@@ -305,6 +310,17 @@ impl BoardBus {
         let addresses = self.audio_memory.clone().step_by(4);
         let words = addresses.map(|address| self.soc.read32(address));
         words.map(|word| word.cast_signed().unsigned_abs()).max()
+    }
+
+    fn read_store(&mut self, address: u32, bytes: u32) -> Option<u32> {
+        let store = self.store.as_mut()?;
+        store.pass_time(&mut self.soc, address);
+        store.read(address, bytes)
+    }
+
+    fn write_store(&mut self, address: u32, value: u32) -> bool {
+        let store = self.store.as_mut();
+        store.is_some_and(|store| store.write(&mut self.soc, address, value))
     }
 
     fn watchdog_runs(&self) -> bool {
@@ -616,16 +632,26 @@ fn usb_crc(data: &[u8]) -> u16 {
 
 impl Bus for BoardBus {
     fn read8(&mut self, address: u32) -> u8 {
+        if let Some(value) = self.read_store(address, 1) {
+            return value.to_le_bytes()[0];
+        }
         self.clock.note_read(address);
         self.note_flash_read(address, 1);
         self.soc.read8(address)
     }
     fn read16(&mut self, address: u32) -> u16 {
+        if let Some(value) = self.read_store(address, 2) {
+            let [low, high, ..] = value.to_le_bytes();
+            return u16::from_le_bytes([low, high]);
+        }
         self.clock.note_read(address);
         self.note_flash_read(address, 2);
         self.soc.read16(address)
     }
     fn read32(&mut self, address: u32) -> u32 {
+        if let Some(value) = self.read_store(address, 4) {
+            return value;
+        }
         self.clock.note_read(address);
         self.note_flash_read(address, 4);
         self.questions_for_work += u32::from(address == FINISHED_WORK);
@@ -662,6 +688,9 @@ impl Bus for BoardBus {
         self.soc.fetch32(address)
     }
     fn write8(&mut self, address: u32, value: u8) {
+        if self.write_store(address, value.into()) {
+            return;
+        }
         self.clock.note_narrow_write(address);
         if !self.drops_write(address) {
             self.soc.write8(address, value);
@@ -674,6 +703,9 @@ impl Bus for BoardBus {
         }
     }
     fn write32(&mut self, address: u32, value: u32) {
+        if self.write_store(address, value) {
+            return;
+        }
         if self.is_start_gate(address, value) {
             self.soc.write32(address, value);
             return;
@@ -710,7 +742,10 @@ impl Bus for BoardBus {
         self.soc.irq_pending()
     }
     fn jit_mem(&mut self) -> Option<JitMem> {
-        if self.retained_ram == RetainedRam::Works && !self.clock.may_switch(&self.soc) {
+        if self.retained_ram == RetainedRam::Works
+            && self.store.is_none()
+            && !self.clock.may_switch(&self.soc)
+        {
             self.soc.jit_mem()
         } else {
             None

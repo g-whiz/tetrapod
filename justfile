@@ -297,7 +297,7 @@ coverage:
 toolchain-install:
     @scripts/toolchain-install
 
-# Build one device image into target/device: vave-firmware, vave-firmware-test, vave-firmware-emulator, vave-dsp-check, vave-prototype, or vave-drawing-cost
+# Build one device image into target/device: vave-firmware, vave-firmware-test, vave-firmware-emulator, vave-dsp-check, vave-prototype, vave-drawing-cost, or vave-store-check. The last three are for the emulator only
 [group('device')]
 device-build IMAGE:
     @scripts/device-build "$@"
@@ -312,7 +312,7 @@ check-device-tests: check-emulator-runner test-emulator-runner check-device-ram-
 
 # Run the part of check-device that checks the images, the RAM reader, and the timing program, and reports the image sizes
 [group('device')]
-check-device-images: check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-frame-sizes check-device-ram-code check-device-flash-code check-device-wide-math check-device-build-record check-device-package check-device-prototype check-device-song-times check-device-core-times device-drawing-cost check-device-ram-reader check-device-ram-timing device-size
+check-device-images: check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-frame-sizes check-device-ram-code check-device-flash-code check-device-wide-math check-device-build-record check-device-package check-device-prototype check-device-store check-device-song-times check-device-core-times device-drawing-cost check-device-ram-reader check-device-ram-timing device-size
 
 # Check that the release build starts the display with the whole list of commands, shows its screens and lights, obeys the keys, plays the song no louder than a quarter of full scale, answers status requests, that its emulator build also logs, that its default build holds no address of the log register, and that each scene of the song plays without a late block and with at least 15 pictures a second and a move of the water every 60 ms in the time that the chip needs by the model of its caches
 [group('device')]
@@ -446,6 +446,12 @@ check-device-package: (device-build "vave-firmware") (device-build "vave-firmwar
 check-device-prototype: (device-build "vave-prototype")
     @scripts/emulator-runner run -- prototype target/device/vave-prototype.bin
 
+# Check with a simulated flash chip in the emulator that the store saves, deletes, and loads projects, that it writes nothing else, and that it refuses or resets the cores at each fault, also at a loss of power. The image writes flash, so it is for the emulator only and is never flashed
+[group('device')]
+check-device-store: (device-build "vave-store-check")
+    @scripts/check-flash-code --store target/device/vave-store-check.elf
+    @scripts/emulator-runner run -- store target/device/vave-store-check.bin
+
 # Build the interface for the emulator, and the page of the emulator from its pinned commit, into target/emulator-page, and check its files. The image is for the emulator only and is never flashed. The first run downloads the emulator, and the pinned Rust release with its WebAssembly target when that is missing
 [group('device')]
 emulator-page-build:
@@ -463,7 +469,7 @@ recovery-inputs:
 
 # Check that the device checks reject images that they must not accept, and that the dependency hash changes with everything that can alter the recovery functions, and that the check of the build rejects unsafe code that the hashes do not show
 [group('device')]
-check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype")
+check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype") (device-build "vave-store-check")
     @scripts/self-test-device-checks
     @scripts/self-test-recovery-hashes
     @scripts/self-test-build-record
@@ -614,7 +620,7 @@ interface-page PORT="8643": interface-page-build
 
 # Report the size of each device image
 [group('device')]
-device-size: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype") (device-build "vave-drawing-cost")
+device-size: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype") (device-build "vave-drawing-cost") (device-build "vave-store-check")
     @scripts/device-size
 
 # Run Clippy, rustdoc, the feature documentation check, and cargo-deny on the emulator runner, which is a workspace of its own

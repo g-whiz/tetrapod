@@ -17,6 +17,8 @@ target/device/IMAGE.bin. The last four are for the emulator only:
                           core
   vave-drawing-cost       the screens of the interface, with a mark in the log
                           for each strip that is drawn
+  vave-store-check        the project store with the driver that writes flash,
+                          without a recovery core
 The recovery core is linked first, and its bytes go into every image of
 vave-firmware. For the first two images, also writes target/device/IMAGE.record,
 which says which crates and features the image holds and which files bring unsafe code
@@ -25,6 +27,7 @@ it replaces the one of before.
 EOF
 }
 
+package=vave-firmware
 case "${1:-}" in
     -h | --help)
         usage
@@ -52,6 +55,10 @@ case "${1:-}" in
         ;;
     vave-drawing-cost)
         selection=(--bin vave-drawing-cost --features emulator-prototype)
+        ;;
+    vave-store-check)
+        package=vave-store-check
+        selection=(--bin vave-store-check --features emulator-log)
         ;;
     *)
         usage >&2
@@ -120,7 +127,7 @@ if [[ "${image}" == vave-firmware || "${image}" == vave-firmware-test ]]; then
     RUSTC_WORKSPACE_WRAPPER="${scripts}/expand-crate" build --package vave-firmware "${selection[@]}"
     recorded=yes
 else
-    build --package vave-firmware "${selection[@]}"
+    build --package "${package}" "${selection[@]}"
     rm -f -- "${record}" "${output}/${image}.record"
     recorded=no
 fi
