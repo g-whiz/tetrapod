@@ -357,5 +357,5 @@ fn a_knob_scrolls_a_melody_back_to_the_held_note() {
     stage.wait(100);
     assert!(roll(&stage) == away, "nothing scrolls on its own");
     stage.turn(Knob::One, -5);
-    assert!(roll(&stage) != away);
+    assert!(roll(&stage) != away, "the knob shows the note again");
 }
