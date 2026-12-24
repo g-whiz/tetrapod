@@ -4,7 +4,7 @@ use vave_dsp::{
     FadeOut, StereoGain, TICK_FRAMES,
     decoder::{Decoder, Speed},
 };
-use vave_engine::{Recording, TickBuffer, voices::Tail};
+use vave_engine::{Recording, SampleFormat, TickBuffer, voices::Tail};
 
 use crate::random::Random;
 
@@ -31,7 +31,7 @@ fn random_blocks(blocks: usize) -> Vec<u8> {
 
 fn recording(data: &[u8]) -> Recording<'_> {
     let samples = u32::try_from(data.len() / 256 * 505).unwrap();
-    Recording::new(data, 44_100.0, samples, 1.0).unwrap()
+    Recording::new(SampleFormat::FourBit, data, 44_100.0, samples, 1).unwrap()
 }
 
 fn decoder() -> Decoder {
@@ -125,7 +125,7 @@ fn a_tail_without_its_recording_falls_silent() {
 #[test]
 fn a_tail_stops_at_the_end_of_its_recording() {
     let data = constant(16_384, 1);
-    let recordings = [Recording::new(&data, 44_100.0, 40, 1.0).unwrap()];
+    let recordings = [Recording::new(SampleFormat::FourBit, &data, 44_100.0, 40, 1).unwrap()];
     let mut tail = Tail::new();
     tail.start(0, decoder(), 1.0, &StereoGain::new(1.0, 1.0));
     let [left, _] = play(&mut tail, &recordings);

@@ -11,10 +11,10 @@ use crate::{Recording, TickBuffer};
 ///
 /// ```
 /// use vave_dsp::{FadeOut, StereoGain, TICK_FRAMES, decoder::{Decoder, Speed}};
-/// use vave_engine::{Recording, voices::Tail};
+/// use vave_engine::{Recording, SampleFormat, voices::Tail};
 ///
 /// let data = [0; 256];
-/// let recordings = [Recording::new(&data, 44_100.0, 505, 1.0)?];
+/// let recordings = [Recording::new(SampleFormat::FourBit, &data, 44_100.0, 505, 1)?];
 /// let mut tail = Tail::new();
 /// tail.start(0, Decoder::new(Speed::new(1.0)?), 1.0, &StereoGain::new(0.5, 0.5));
 ///
@@ -82,7 +82,7 @@ impl Tail {
             return;
         };
         let mut samples: TickBuffer = [0.0; TICK_FRAMES as usize];
-        let result = recording.render(&mut slice.decoder, &mut samples);
+        let result = recording.render_four_bit(&mut slice.decoder, &mut samples);
         for sample in &mut samples {
             *sample *= slice.level;
         }
