@@ -3,7 +3,13 @@
 
 use core::{f32::consts::PI, mem};
 
-use crate::{SAMPLE_RATE, TICK_FRAMES, parameter::parameter, ramp::Ramps, tan};
+use crate::{
+    SAMPLE_RATE, TICK_FRAMES,
+    gain::{FADE_SHAPE, POINT_FRAMES},
+    parameter::parameter,
+    ramp::Ramps,
+    tan,
+};
 
 parameter! {
     /// The frequency at which a filter starts to act, from 20 to 20,000 Hz.
@@ -59,8 +65,7 @@ pub struct Filter {
     /// The tangent of half the angle that the cutoff turns in one sample, and the
     /// damping 1/Q.
     shape: Ramps<2, TICK_FRAMES>,
-    /// The shares of the input, the low-pass, and the band-pass in the output.
-    mix: Ramps<3, TICK_FRAMES>,
+    output: OutputFade,
     states: [[f32; 2]; 2],
 }
 
@@ -70,19 +75,21 @@ impl Filter {
     pub fn new(output: Output, cutoff: Cutoff, resonance: Resonance) -> Self {
         Self {
             shape: Ramps::new(shape(cutoff, resonance)),
-            mix: Ramps::new(mix(output)),
+            output: OutputFade::new(output),
             states: [[0.0; 2]; 2],
         }
     }
 
     /// Changes the parameters and keeps the sound that is in the filter.
     ///
-    /// The filter moves to them in a straight line over the next
-    /// [`TICK_FRAMES`] frames, so that the change does not click. A change of the output
-    /// fades from one to the other. The function is safe to call in the audio path.
+    /// The cutoff and the resonance move in a straight line over the next
+    /// [`TICK_FRAMES`] frames. A change of the output fades from one to the other over
+    /// [`Crossfade::FRAMES`](crate::Crossfade::FRAMES) frames. Another change during this
+    /// time waits until it is over, and then only the newest one counts. None of this
+    /// clicks. The function is safe to call in the audio path.
     pub fn set(&mut self, output: Output, cutoff: Cutoff, resonance: Resonance) {
         self.shape.set_target(shape(cutoff, resonance));
-        self.mix.set_target(mix(output));
+        self.output.wanted = output;
     }
 
     /// Filters one slice of each channel in place.
@@ -109,22 +116,55 @@ impl Filter {
         self.run(samples.len(), [samples]);
     }
 
+    /// Filters one channel like a band-pass, whatever the output of the filter is. `put`
+    /// gets each frame of `output` with the input and the band-pass, which saves a loop
+    /// of its own.
+    #[inline]
+    pub(crate) fn process_band_into(
+        &mut self,
+        input: &[f32],
+        output: &mut [f32],
+        mut put: impl FnMut(&mut f32, f32, f32),
+    ) {
+        let (mut input, mut output) = (input, output);
+        while !input.is_empty() && !output.is_empty() {
+            let wanted = input.len().min(output.len());
+            let (count, values) = self.shape.advance_group(wanted);
+            let (group, later_input) = input.split_at(count);
+            let (target, later_output) = output.split_at_mut(count);
+            let coefficients = Coefficients::new(values);
+            let mut states = self.states[0];
+            for (output, sample) in target.iter_mut().zip(group) {
+                let [_, band] = coefficients.step(*sample, &mut states);
+                put(output, *sample, band);
+            }
+            self.states[0] = states;
+            (input, output) = (later_input, later_output);
+        }
+    }
+
     /// Filters `frames` frames of the first channels.
     fn run<const CHANNELS: usize>(&mut self, frames: usize, mut channels: [&mut [f32]; CHANNELS]) {
-        let fading = self.mix.moving_frames(frames);
-        if fading > 0 {
-            let line = self.mix.line();
+        let mut resting = frames;
+        loop {
+            let fading = self.output.moving_frames(resting);
+            if fading == 0 {
+                break;
+            }
+            let line = self.output.old_share.line();
+            let (new, old) = (self.output.new, self.output.old);
             self.run_with(fading, &mut channels, |frame| {
                 let mut line = line.after(frame);
                 move |input, low, band| {
-                    let [input_share, low_share, band_share] = line.advance();
-                    input_share * input + low_share * low + band_share * band
+                    let [old_share] = line.advance();
+                    let new = pick(new, input, low, band);
+                    new + old_share * (pick(old, input, low, band) - new)
                 }
             });
-            self.mix.skip(fading);
+            self.output.old_share.skip(fading);
+            resting -= fading;
         }
-        let resting = frames - fading;
-        match output_of(self.mix.values()) {
+        match self.output.new {
             Output::Low => self.run_with(resting, &mut channels, |_| |_, low, _| low),
             Output::Band => self.run_with(resting, &mut channels, |_| |_, _, band| band),
             Output::High => self.run_with(resting, &mut channels, |_| {
@@ -154,6 +194,56 @@ impl Filter {
             }
             done += count;
         }
+    }
+}
+
+/// The output of a filter, and the change to it from another one.
+#[derive(Clone, Debug)]
+struct OutputFade {
+    old: Output,
+    new: Output,
+    /// The output that follows when the change is over.
+    wanted: Output,
+    /// The number of points of [`FADE_SHAPE`] that have begun.
+    points: usize,
+    old_share: Ramps<1, POINT_FRAMES>,
+}
+
+impl OutputFade {
+    const fn new(output: Output) -> Self {
+        Self {
+            old: output,
+            new: output,
+            wanted: output,
+            points: FADE_SHAPE.len(),
+            old_share: Ramps::new([0.0]),
+        }
+    }
+
+    /// Returns how many of the next `limit` frames belong to one straight part of a change,
+    /// or 0 without a change. It starts the next part or the next change if one is due.
+    fn moving_frames(&mut self, limit: usize) -> usize {
+        let moving = self.old_share.moving_frames(limit);
+        if moving > 0 || limit == 0 {
+            return moving;
+        }
+        if self.points >= FADE_SHAPE.len() {
+            if self.wanted == self.new {
+                return 0;
+            }
+            *self = Self {
+                old: self.new,
+                new: self.wanted,
+                wanted: self.wanted,
+                points: 0,
+                old_share: Ramps::new([1.0]),
+            };
+        }
+        if let Some(share) = FADE_SHAPE.get(self.points) {
+            self.old_share.set_target([*share]);
+            self.points += 1;
+        }
+        self.old_share.moving_frames(limit)
     }
 }
 
@@ -201,14 +291,21 @@ impl Coefficients {
     fn advance(
         &self,
         sample: &mut f32,
-        [band_state, low_state]: &mut [f32; 2],
+        states: &mut [f32; 2],
         mut mix: impl FnMut(f32, f32, f32) -> f32,
     ) {
-        let band = self.first * *band_state + self.second * (*sample - *low_state);
+        let [low, band] = self.step(*sample, states);
+        *sample = mix(*sample, low, band);
+    }
+
+    /// Moves the states by one frame and returns the low-pass and the band-pass.
+    #[inline]
+    fn step(&self, sample: f32, [band_state, low_state]: &mut [f32; 2]) -> [f32; 2] {
+        let band = self.first * *band_state + self.second * (sample - *low_state);
         let low = *low_state + self.angle * band;
         *band_state = 2.0 * band - *band_state;
         *low_state = 2.0 * low - *low_state;
-        *sample = mix(*sample, low, self.damping * band);
+        [low, self.damping * band]
     }
 }
 
@@ -217,23 +314,12 @@ fn shape(cutoff: Cutoff, resonance: Resonance) -> [f32; 2] {
     [angle, 1.0 / resonance.value()]
 }
 
-/// Returns the shares that make `output`. The high-pass is the input without the
-/// other two.
-fn mix(output: Output) -> [f32; 3] {
+/// Returns the sample of `output`. The high-pass is the input without the other two.
+#[inline]
+fn pick(output: Output, input: f32, low: f32, band: f32) -> f32 {
     match output {
-        Output::Low => [0.0, 1.0, 0.0],
-        Output::Band => [0.0, 0.0, 1.0],
-        Output::High => [1.0, -1.0, -1.0],
-    }
-}
-
-/// Returns the output that the shares of [`mix`] make.
-fn output_of([input, low, _]: [f32; 3]) -> Output {
-    if input > 0.0 {
-        Output::High
-    } else if low > 0.0 {
-        Output::Low
-    } else {
-        Output::Band
+        Output::Low => low,
+        Output::Band => band,
+        Output::High => input - low - band,
     }
 }

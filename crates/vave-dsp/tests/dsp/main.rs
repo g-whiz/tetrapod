@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod compressor;
 #[cfg(test)]
+mod crossfades;
+#[cfg(test)]
 mod decibels;
 #[cfg(test)]
 mod decoder;
@@ -10,6 +12,8 @@ mod decoder;
 mod delay;
 #[cfg(test)]
 mod distortion;
+#[cfg(test)]
+mod drums;
 #[cfg(test)]
 mod envelope;
 #[cfg(test)]

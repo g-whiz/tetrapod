@@ -1,5 +1,6 @@
 use core::num::NonZeroU32;
 
+use vave_engine::chops::{Chop, Chops};
 use vave_mod::{
     Connection, ConnectionIndex, Interpolation, LaneIndex, Modulator, ModulatorKind,
     ModuleDescriptor, ParameterIndex, Patch, PatchChange, Place, Scope, SlotIndex, Source,
@@ -15,13 +16,13 @@ use vave_seq::{
 };
 
 use crate::{
-    Digest,
+    Digest, Event, Memory,
     modulation::{CHANNEL, INSTRUMENT, amount},
     random::Random,
 };
 
 static CATALOGUE: Catalogue = {
-    const INSTRUMENTS: &[Instrument] = &[Instrument::new(&INSTRUMENT, 4)];
+    const INSTRUMENTS: &[Instrument] = &[Instrument::new(&INSTRUMENT, 4).with_chops()];
     const NOTE_EFFECTS: &[&ModuleDescriptor] = &[&MELODIC_EFFECTS];
     const CHANNELS: &[&ModuleDescriptor] = &[&CHANNEL];
     let lists = ModuleLists::new()
@@ -145,7 +146,9 @@ impl Default for State {
 /// Saves a project, loads the copy, and saves the project again. Then it checks
 /// copies with a wrong bit, which their checksums show, and copies with a wrong byte
 /// and corrected checksums, which only the checks of the records can refuse.
-pub(crate) fn run(state: &mut State, emit: &mut dyn FnMut(u32)) {
+pub(crate) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+    let state: &mut State = memory.start().state;
+    let emit = &mut |word| emit(Event::Result(word));
     let mut random = Random::new();
     fill(&mut state.project, &mut random, emit);
     state.save(emit);
@@ -194,6 +197,13 @@ fn fill(project: &mut Project, random: &mut Random, emit: &mut dyn FnMut(u32)) {
     }
     for track in TrackIndex::all() {
         fill_patch(project, track, random, &mut count);
+        for number in (0..=u8::MAX).take(Chops::COUNT) {
+            let start = random.word() >> 9;
+            let end = start + Chop::MIN_SAMPLES + u32::from(random.below(255));
+            let chop = Chop::new(random.below(64), start, end);
+            let chops = project.chops_mut(track);
+            count(chop.is_ok_and(|chop| chops.set(number, Some(chop)).is_ok()));
+        }
         for (index, scene) in ClipIndex::all().zip(SceneIndex::all()) {
             let launch = Edit::Launch(scene, track, Launch::Start(index));
             count(project.edit_song(&launch).is_ok());

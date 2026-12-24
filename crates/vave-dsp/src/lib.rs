@@ -37,6 +37,7 @@ mod decibels;
 pub mod decoder;
 pub mod delay;
 pub mod distortion;
+pub mod drums;
 pub mod envelope;
 pub mod eq;
 mod exp2;
@@ -58,7 +59,7 @@ pub mod three_bit;
 
 pub use decibels::decibels_to_gain;
 pub use exp2::exp2;
-pub use gain::{FadeOut, StereoGain};
+pub use gain::{Crossfade, FadeOut, StereoGain};
 pub use log2::log2;
 pub use parameter::{Frequency, RangeError};
 pub use ramp::Ramp;
