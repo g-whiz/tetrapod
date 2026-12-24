@@ -1,5 +1,5 @@
 use vave_engine::{
-    CHANNEL, DISTORTION, FILTER, MIXER, SAMPLER, SYNTHESIZER,
+    CHANNEL, DISTORTION, FILTER, KIT, MIXER, SAMPLER, SYNTHESIZER,
     chops::{Chop, Chops},
 };
 use vave_mod::{
@@ -14,13 +14,15 @@ use vave_seq::{
 
 use crate::{modulation::amount, random::Random};
 
-/// How much a project holds. The first track has a sampler with all chops, and the others
-/// have synthesizers.
+/// How much a project holds. The first track has a sampler with all chops, the next ones
+/// have drum kits, and the others have synthesizers.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Content {
     name: &'static str,
     inserts: &'static [&'static ModuleDescriptor],
-    has_note_effects_on_sampler: bool,
+    kits: u8,
+    /// Whether the sampler and the kits have note effects, as the synthesizers do.
+    has_all_note_effects: bool,
     slots: [ModulatorKind; 4],
     connections: usize,
     clips: usize,
@@ -35,7 +37,8 @@ pub(crate) struct Content {
 pub(crate) const LARGEST: Content = Content {
     name: "Largest",
     inserts: &[&FILTER, &FILTER, &FILTER],
-    has_note_effects_on_sampler: true,
+    kits: 2,
+    has_all_note_effects: true,
     slots: [ModulatorKind::Steps; 4],
     connections: 32,
     clips: 4,
@@ -49,7 +52,8 @@ pub(crate) const LARGEST: Content = Content {
 pub(crate) const USUAL: Content = Content {
     name: "Usual",
     inserts: &[&FILTER, &DISTORTION],
-    has_note_effects_on_sampler: false,
+    kits: 1,
+    has_all_note_effects: false,
     slots: [
         ModulatorKind::Lfo,
         ModulatorKind::Lfo,
@@ -142,10 +146,13 @@ impl Filling<'_> {
 
     #[inline(never)]
     fn fill_patch(&mut self, track: TrackIndex, content: &Content) {
-        let is_sampler = track.number() == 0;
-        let instrument = if is_sampler { &SAMPLER } else { &SYNTHESIZER };
+        let instrument = match track.number() {
+            0 => &SAMPLER,
+            number if number <= content.kits => &KIT,
+            _ => &SYNTHESIZER,
+        };
         self.add_module(track, Place::Instrument, instrument);
-        if content.has_note_effects_on_sampler || !is_sampler {
+        if content.has_all_note_effects || instrument == &SYNTHESIZER {
             self.add_module(track, Place::NoteEffects, &MELODIC_EFFECTS);
         }
         self.add_module(track, Place::Channel, &CHANNEL);

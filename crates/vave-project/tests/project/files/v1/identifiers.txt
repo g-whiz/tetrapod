@@ -112,6 +112,1187 @@ instrument, module 3 on 1 of 4 tracks
 instrument, module 3 on 2 of 4 tracks
 instrument, module 3 on 3 of 4 tracks
 instrument, module 3 on 4 of 4 tracks
+instrument, module 2
+instrument, module 2: first parameters 0-30, 32-46, 48-62, 64-78, 80-94, 96-110, 112-126
+instrument, module 2, parameter 0 1 Sample: Track Choices
+instrument, module 2, parameter 0 1 Sample: entry 0 Off
+instrument, module 2, parameter 0 1 Sample: entry 1 1
+instrument, module 2, parameter 0 1 Sample: entry 2 2
+instrument, module 2, parameter 0 1 Sample: entry 3 3
+instrument, module 2, parameter 0 1 Sample: entry 4 4
+instrument, module 2, parameter 0 1 Sample: entry 5 5
+instrument, module 2, parameter 0 1 Sample: entry 6 6
+instrument, module 2, parameter 0 1 Sample: entry 7 7
+instrument, module 2, parameter 0 1 Sample: entry 8 8
+instrument, module 2, parameter 0 1 Sample: entry 9 9
+instrument, module 2, parameter 0 1 Sample: entry 10 10
+instrument, module 2, parameter 0 1 Sample: entry 11 11
+instrument, module 2, parameter 0 1 Sample: entry 12 12
+instrument, module 2, parameter 0 1 Sample: entry 13 13
+instrument, module 2, parameter 0 1 Sample: entry 14 14
+instrument, module 2, parameter 0 1 Sample: entry 15 15
+instrument, module 2, parameter 0 1 Sample: entry 16 16
+instrument, module 2, parameter 0 1 Sample: entry 17 17
+instrument, module 2, parameter 0 1 Sample: entry 18 18
+instrument, module 2, parameter 0 1 Sample: entry 19 19
+instrument, module 2, parameter 0 1 Sample: entry 20 20
+instrument, module 2, parameter 0 1 Sample: entry 21 21
+instrument, module 2, parameter 0 1 Sample: entry 22 22
+instrument, module 2, parameter 0 1 Sample: entry 23 23
+instrument, module 2, parameter 0 1 Sample: entry 24 24
+instrument, module 2, parameter 0 1 Sample: entry 25 25
+instrument, module 2, parameter 0 1 Sample: entry 26 26
+instrument, module 2, parameter 0 1 Sample: entry 27 27
+instrument, module 2, parameter 0 1 Sample: entry 28 28
+instrument, module 2, parameter 0 1 Sample: entry 29 29
+instrument, module 2, parameter 0 1 Sample: entry 30 30
+instrument, module 2, parameter 0 1 Sample: entry 31 31
+instrument, module 2, parameter 0 1 Sample: entry 32 32
+instrument, module 2, parameter 0 1 Sample: entry 33 33
+instrument, module 2, parameter 0 1 Sample: entry 34 34
+instrument, module 2, parameter 0 1 Sample: entry 35 35
+instrument, module 2, parameter 0 1 Sample: entry 36 36
+instrument, module 2, parameter 0 1 Sample: entry 37 37
+instrument, module 2, parameter 0 1 Sample: entry 38 38
+instrument, module 2, parameter 0 1 Sample: entry 39 39
+instrument, module 2, parameter 0 1 Sample: entry 40 40
+instrument, module 2, parameter 0 1 Sample: entry 41 41
+instrument, module 2, parameter 0 1 Sample: entry 42 42
+instrument, module 2, parameter 0 1 Sample: entry 43 43
+instrument, module 2, parameter 0 1 Sample: entry 44 44
+instrument, module 2, parameter 0 1 Sample: entry 45 45
+instrument, module 2, parameter 0 1 Sample: entry 46 46
+instrument, module 2, parameter 0 1 Sample: entry 47 47
+instrument, module 2, parameter 0 1 Sample: entry 48 48
+instrument, module 2, parameter 0 1 Sample: entry 49 49
+instrument, module 2, parameter 0 1 Sample: entry 50 50
+instrument, module 2, parameter 0 1 Sample: entry 51 51
+instrument, module 2, parameter 0 1 Sample: entry 52 52
+instrument, module 2, parameter 0 1 Sample: entry 53 53
+instrument, module 2, parameter 0 1 Sample: entry 54 54
+instrument, module 2, parameter 0 1 Sample: entry 55 55
+instrument, module 2, parameter 0 1 Sample: entry 56 56
+instrument, module 2, parameter 0 1 Sample: entry 57 57
+instrument, module 2, parameter 0 1 Sample: entry 58 58
+instrument, module 2, parameter 0 1 Sample: entry 59 59
+instrument, module 2, parameter 0 1 Sample: entry 60 60
+instrument, module 2, parameter 0 1 Sample: entry 61 61
+instrument, module 2, parameter 0 1 Sample: entry 62 62
+instrument, module 2, parameter 0 1 Sample: entry 63 63
+instrument, module 2, parameter 0 1 Sample: entry 64 64
+instrument, module 2, parameter 0 1 Sample: entry 65 Noise
+instrument, module 2, parameter 0 1 Sample: entry 66 808 kick
+instrument, module 2, parameter 0 1 Sample: entry 67 909 kick
+instrument, module 2, parameter 0 1 Sample: entry 68 808 tom
+instrument, module 2, parameter 0 1 Sample: entry 69 909 tom
+instrument, module 2, parameter 0 1 Sample: entry 70 808 snare
+instrument, module 2, parameter 0 1 Sample: entry 71 909 snare
+instrument, module 2, parameter 0 1 Sample: entry 72 808 rim
+instrument, module 2, parameter 0 1 Sample: entry 73 909 rim
+instrument, module 2, parameter 0 1 Sample: entry 74 808 claves
+instrument, module 2, parameter 0 1 Sample: entry 75 808 hat cl
+instrument, module 2, parameter 0 1 Sample: entry 76 808 hat op
+instrument, module 2, parameter 0 1 Sample: entry 77 808 cymbal
+instrument, module 2, parameter 0 1 Sample: entry 78 808 cowbell
+instrument, module 2, parameter 0 1 Sample: entry 79 808 clap
+instrument, module 2, parameter 0 1 Sample: entry 80 909 clap
+instrument, module 2, parameter 0 1 Sample: takes a lane
+instrument, module 2, parameter 1 1 Smp level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 1 1 Smp level: takes a lane
+instrument, module 2, parameter 1 1 Smp level: takes a connection
+instrument, module 2, parameter 2 1 Smp pitch: Track Linear { min: -32.0, max: 32.0 }
+instrument, module 2, parameter 2 1 Smp pitch: takes a lane
+instrument, module 2, parameter 2 1 Smp pitch: takes a connection
+instrument, module 2, parameter 3 1 Tone level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 3 1 Tone level: takes a lane
+instrument, module 2, parameter 3 1 Tone level: takes a connection
+instrument, module 2, parameter 4 1 Tone freq: Track Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, parameter 4 1 Tone freq: takes a lane
+instrument, module 2, parameter 4 1 Tone freq: takes a connection
+instrument, module 2, parameter 5 1 Sweep: Track Linear { min: 0.0, max: 48.0 }
+instrument, module 2, parameter 5 1 Sweep: takes a lane
+instrument, module 2, parameter 5 1 Sweep: takes a connection
+instrument, module 2, parameter 6 1 Sweep time: Track Square { max: 1.0 }
+instrument, module 2, parameter 6 1 Sweep time: takes a lane
+instrument, module 2, parameter 6 1 Sweep time: takes a connection
+instrument, module 2, parameter 7 1 FM ratio: Track Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, parameter 7 1 FM ratio: takes a lane
+instrument, module 2, parameter 7 1 FM ratio: takes a connection
+instrument, module 2, parameter 8 1 FM index: Track Linear { min: 0.0, max: 10.0 }
+instrument, module 2, parameter 8 1 FM index: takes a lane
+instrument, module 2, parameter 8 1 FM index: takes a connection
+instrument, module 2, parameter 9 1 Decay: Track Square { max: 4.0 }
+instrument, module 2, parameter 9 1 Decay: takes a lane
+instrument, module 2, parameter 9 1 Decay: takes a connection
+instrument, module 2, parameter 10 1 Level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 10 1 Level: takes a lane
+instrument, module 2, parameter 10 1 Level: takes a connection
+instrument, module 2, parameter 11 1 Pan: Track Linear { min: -1.0, max: 1.0 }
+instrument, module 2, parameter 11 1 Pan: takes a lane
+instrument, module 2, parameter 11 1 Pan: takes a connection
+instrument, module 2, parameter 12 1 Smp decay: Track Square { max: 4.0 }
+instrument, module 2, parameter 12 1 Smp decay: takes a lane
+instrument, module 2, parameter 12 1 Smp decay: takes a connection
+instrument, module 2, parameter 13 1 Feedback: Track Linear { min: 0.0, max: 1.0 }
+instrument, module 2, parameter 13 1 Feedback: takes a lane
+instrument, module 2, parameter 13 1 Feedback: takes a connection
+instrument, module 2, parameter 14 1 Choke: Track Choices
+instrument, module 2, parameter 14 1 Choke: entry 0 Off
+instrument, module 2, parameter 14 1 Choke: entry 1 1
+instrument, module 2, parameter 14 1 Choke: entry 2 2
+instrument, module 2, parameter 14 1 Choke: entry 3 3
+instrument, module 2, parameter 14 1 Choke: entry 4 4
+instrument, module 2, parameter 14 1 Choke: takes a lane
+instrument, module 2, parameter 16 2 Sample: Track Choices
+instrument, module 2, parameter 16 2 Sample: entry 0 Off
+instrument, module 2, parameter 16 2 Sample: entry 1 1
+instrument, module 2, parameter 16 2 Sample: entry 2 2
+instrument, module 2, parameter 16 2 Sample: entry 3 3
+instrument, module 2, parameter 16 2 Sample: entry 4 4
+instrument, module 2, parameter 16 2 Sample: entry 5 5
+instrument, module 2, parameter 16 2 Sample: entry 6 6
+instrument, module 2, parameter 16 2 Sample: entry 7 7
+instrument, module 2, parameter 16 2 Sample: entry 8 8
+instrument, module 2, parameter 16 2 Sample: entry 9 9
+instrument, module 2, parameter 16 2 Sample: entry 10 10
+instrument, module 2, parameter 16 2 Sample: entry 11 11
+instrument, module 2, parameter 16 2 Sample: entry 12 12
+instrument, module 2, parameter 16 2 Sample: entry 13 13
+instrument, module 2, parameter 16 2 Sample: entry 14 14
+instrument, module 2, parameter 16 2 Sample: entry 15 15
+instrument, module 2, parameter 16 2 Sample: entry 16 16
+instrument, module 2, parameter 16 2 Sample: entry 17 17
+instrument, module 2, parameter 16 2 Sample: entry 18 18
+instrument, module 2, parameter 16 2 Sample: entry 19 19
+instrument, module 2, parameter 16 2 Sample: entry 20 20
+instrument, module 2, parameter 16 2 Sample: entry 21 21
+instrument, module 2, parameter 16 2 Sample: entry 22 22
+instrument, module 2, parameter 16 2 Sample: entry 23 23
+instrument, module 2, parameter 16 2 Sample: entry 24 24
+instrument, module 2, parameter 16 2 Sample: entry 25 25
+instrument, module 2, parameter 16 2 Sample: entry 26 26
+instrument, module 2, parameter 16 2 Sample: entry 27 27
+instrument, module 2, parameter 16 2 Sample: entry 28 28
+instrument, module 2, parameter 16 2 Sample: entry 29 29
+instrument, module 2, parameter 16 2 Sample: entry 30 30
+instrument, module 2, parameter 16 2 Sample: entry 31 31
+instrument, module 2, parameter 16 2 Sample: entry 32 32
+instrument, module 2, parameter 16 2 Sample: entry 33 33
+instrument, module 2, parameter 16 2 Sample: entry 34 34
+instrument, module 2, parameter 16 2 Sample: entry 35 35
+instrument, module 2, parameter 16 2 Sample: entry 36 36
+instrument, module 2, parameter 16 2 Sample: entry 37 37
+instrument, module 2, parameter 16 2 Sample: entry 38 38
+instrument, module 2, parameter 16 2 Sample: entry 39 39
+instrument, module 2, parameter 16 2 Sample: entry 40 40
+instrument, module 2, parameter 16 2 Sample: entry 41 41
+instrument, module 2, parameter 16 2 Sample: entry 42 42
+instrument, module 2, parameter 16 2 Sample: entry 43 43
+instrument, module 2, parameter 16 2 Sample: entry 44 44
+instrument, module 2, parameter 16 2 Sample: entry 45 45
+instrument, module 2, parameter 16 2 Sample: entry 46 46
+instrument, module 2, parameter 16 2 Sample: entry 47 47
+instrument, module 2, parameter 16 2 Sample: entry 48 48
+instrument, module 2, parameter 16 2 Sample: entry 49 49
+instrument, module 2, parameter 16 2 Sample: entry 50 50
+instrument, module 2, parameter 16 2 Sample: entry 51 51
+instrument, module 2, parameter 16 2 Sample: entry 52 52
+instrument, module 2, parameter 16 2 Sample: entry 53 53
+instrument, module 2, parameter 16 2 Sample: entry 54 54
+instrument, module 2, parameter 16 2 Sample: entry 55 55
+instrument, module 2, parameter 16 2 Sample: entry 56 56
+instrument, module 2, parameter 16 2 Sample: entry 57 57
+instrument, module 2, parameter 16 2 Sample: entry 58 58
+instrument, module 2, parameter 16 2 Sample: entry 59 59
+instrument, module 2, parameter 16 2 Sample: entry 60 60
+instrument, module 2, parameter 16 2 Sample: entry 61 61
+instrument, module 2, parameter 16 2 Sample: entry 62 62
+instrument, module 2, parameter 16 2 Sample: entry 63 63
+instrument, module 2, parameter 16 2 Sample: entry 64 64
+instrument, module 2, parameter 16 2 Sample: entry 65 Noise
+instrument, module 2, parameter 16 2 Sample: entry 66 808 kick
+instrument, module 2, parameter 16 2 Sample: entry 67 909 kick
+instrument, module 2, parameter 16 2 Sample: entry 68 808 tom
+instrument, module 2, parameter 16 2 Sample: entry 69 909 tom
+instrument, module 2, parameter 16 2 Sample: entry 70 808 snare
+instrument, module 2, parameter 16 2 Sample: entry 71 909 snare
+instrument, module 2, parameter 16 2 Sample: entry 72 808 rim
+instrument, module 2, parameter 16 2 Sample: entry 73 909 rim
+instrument, module 2, parameter 16 2 Sample: entry 74 808 claves
+instrument, module 2, parameter 16 2 Sample: entry 75 808 hat cl
+instrument, module 2, parameter 16 2 Sample: entry 76 808 hat op
+instrument, module 2, parameter 16 2 Sample: entry 77 808 cymbal
+instrument, module 2, parameter 16 2 Sample: entry 78 808 cowbell
+instrument, module 2, parameter 16 2 Sample: entry 79 808 clap
+instrument, module 2, parameter 16 2 Sample: entry 80 909 clap
+instrument, module 2, parameter 16 2 Sample: takes a lane
+instrument, module 2, parameter 17 2 Smp level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 17 2 Smp level: takes a lane
+instrument, module 2, parameter 17 2 Smp level: takes a connection
+instrument, module 2, parameter 18 2 Smp pitch: Track Linear { min: -32.0, max: 32.0 }
+instrument, module 2, parameter 18 2 Smp pitch: takes a lane
+instrument, module 2, parameter 18 2 Smp pitch: takes a connection
+instrument, module 2, parameter 19 2 Tone level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 19 2 Tone level: takes a lane
+instrument, module 2, parameter 19 2 Tone level: takes a connection
+instrument, module 2, parameter 20 2 Tone freq: Track Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, parameter 20 2 Tone freq: takes a lane
+instrument, module 2, parameter 20 2 Tone freq: takes a connection
+instrument, module 2, parameter 21 2 Sweep: Track Linear { min: 0.0, max: 48.0 }
+instrument, module 2, parameter 21 2 Sweep: takes a lane
+instrument, module 2, parameter 21 2 Sweep: takes a connection
+instrument, module 2, parameter 22 2 Sweep time: Track Square { max: 1.0 }
+instrument, module 2, parameter 22 2 Sweep time: takes a lane
+instrument, module 2, parameter 22 2 Sweep time: takes a connection
+instrument, module 2, parameter 23 2 FM ratio: Track Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, parameter 23 2 FM ratio: takes a lane
+instrument, module 2, parameter 23 2 FM ratio: takes a connection
+instrument, module 2, parameter 24 2 FM index: Track Linear { min: 0.0, max: 10.0 }
+instrument, module 2, parameter 24 2 FM index: takes a lane
+instrument, module 2, parameter 24 2 FM index: takes a connection
+instrument, module 2, parameter 25 2 Decay: Track Square { max: 4.0 }
+instrument, module 2, parameter 25 2 Decay: takes a lane
+instrument, module 2, parameter 25 2 Decay: takes a connection
+instrument, module 2, parameter 26 2 Level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 26 2 Level: takes a lane
+instrument, module 2, parameter 26 2 Level: takes a connection
+instrument, module 2, parameter 27 2 Pan: Track Linear { min: -1.0, max: 1.0 }
+instrument, module 2, parameter 27 2 Pan: takes a lane
+instrument, module 2, parameter 27 2 Pan: takes a connection
+instrument, module 2, parameter 28 2 Smp decay: Track Square { max: 4.0 }
+instrument, module 2, parameter 28 2 Smp decay: takes a lane
+instrument, module 2, parameter 28 2 Smp decay: takes a connection
+instrument, module 2, parameter 29 2 Feedback: Track Linear { min: 0.0, max: 1.0 }
+instrument, module 2, parameter 29 2 Feedback: takes a lane
+instrument, module 2, parameter 29 2 Feedback: takes a connection
+instrument, module 2, parameter 30 2 Choke: Track Choices
+instrument, module 2, parameter 30 2 Choke: entry 0 Off
+instrument, module 2, parameter 30 2 Choke: entry 1 1
+instrument, module 2, parameter 30 2 Choke: entry 2 2
+instrument, module 2, parameter 30 2 Choke: entry 3 3
+instrument, module 2, parameter 30 2 Choke: entry 4 4
+instrument, module 2, parameter 30 2 Choke: takes a lane
+instrument, module 2, parameter 32 3 Sample: Track Choices
+instrument, module 2, parameter 32 3 Sample: entry 0 Off
+instrument, module 2, parameter 32 3 Sample: entry 1 1
+instrument, module 2, parameter 32 3 Sample: entry 2 2
+instrument, module 2, parameter 32 3 Sample: entry 3 3
+instrument, module 2, parameter 32 3 Sample: entry 4 4
+instrument, module 2, parameter 32 3 Sample: entry 5 5
+instrument, module 2, parameter 32 3 Sample: entry 6 6
+instrument, module 2, parameter 32 3 Sample: entry 7 7
+instrument, module 2, parameter 32 3 Sample: entry 8 8
+instrument, module 2, parameter 32 3 Sample: entry 9 9
+instrument, module 2, parameter 32 3 Sample: entry 10 10
+instrument, module 2, parameter 32 3 Sample: entry 11 11
+instrument, module 2, parameter 32 3 Sample: entry 12 12
+instrument, module 2, parameter 32 3 Sample: entry 13 13
+instrument, module 2, parameter 32 3 Sample: entry 14 14
+instrument, module 2, parameter 32 3 Sample: entry 15 15
+instrument, module 2, parameter 32 3 Sample: entry 16 16
+instrument, module 2, parameter 32 3 Sample: entry 17 17
+instrument, module 2, parameter 32 3 Sample: entry 18 18
+instrument, module 2, parameter 32 3 Sample: entry 19 19
+instrument, module 2, parameter 32 3 Sample: entry 20 20
+instrument, module 2, parameter 32 3 Sample: entry 21 21
+instrument, module 2, parameter 32 3 Sample: entry 22 22
+instrument, module 2, parameter 32 3 Sample: entry 23 23
+instrument, module 2, parameter 32 3 Sample: entry 24 24
+instrument, module 2, parameter 32 3 Sample: entry 25 25
+instrument, module 2, parameter 32 3 Sample: entry 26 26
+instrument, module 2, parameter 32 3 Sample: entry 27 27
+instrument, module 2, parameter 32 3 Sample: entry 28 28
+instrument, module 2, parameter 32 3 Sample: entry 29 29
+instrument, module 2, parameter 32 3 Sample: entry 30 30
+instrument, module 2, parameter 32 3 Sample: entry 31 31
+instrument, module 2, parameter 32 3 Sample: entry 32 32
+instrument, module 2, parameter 32 3 Sample: entry 33 33
+instrument, module 2, parameter 32 3 Sample: entry 34 34
+instrument, module 2, parameter 32 3 Sample: entry 35 35
+instrument, module 2, parameter 32 3 Sample: entry 36 36
+instrument, module 2, parameter 32 3 Sample: entry 37 37
+instrument, module 2, parameter 32 3 Sample: entry 38 38
+instrument, module 2, parameter 32 3 Sample: entry 39 39
+instrument, module 2, parameter 32 3 Sample: entry 40 40
+instrument, module 2, parameter 32 3 Sample: entry 41 41
+instrument, module 2, parameter 32 3 Sample: entry 42 42
+instrument, module 2, parameter 32 3 Sample: entry 43 43
+instrument, module 2, parameter 32 3 Sample: entry 44 44
+instrument, module 2, parameter 32 3 Sample: entry 45 45
+instrument, module 2, parameter 32 3 Sample: entry 46 46
+instrument, module 2, parameter 32 3 Sample: entry 47 47
+instrument, module 2, parameter 32 3 Sample: entry 48 48
+instrument, module 2, parameter 32 3 Sample: entry 49 49
+instrument, module 2, parameter 32 3 Sample: entry 50 50
+instrument, module 2, parameter 32 3 Sample: entry 51 51
+instrument, module 2, parameter 32 3 Sample: entry 52 52
+instrument, module 2, parameter 32 3 Sample: entry 53 53
+instrument, module 2, parameter 32 3 Sample: entry 54 54
+instrument, module 2, parameter 32 3 Sample: entry 55 55
+instrument, module 2, parameter 32 3 Sample: entry 56 56
+instrument, module 2, parameter 32 3 Sample: entry 57 57
+instrument, module 2, parameter 32 3 Sample: entry 58 58
+instrument, module 2, parameter 32 3 Sample: entry 59 59
+instrument, module 2, parameter 32 3 Sample: entry 60 60
+instrument, module 2, parameter 32 3 Sample: entry 61 61
+instrument, module 2, parameter 32 3 Sample: entry 62 62
+instrument, module 2, parameter 32 3 Sample: entry 63 63
+instrument, module 2, parameter 32 3 Sample: entry 64 64
+instrument, module 2, parameter 32 3 Sample: entry 65 Noise
+instrument, module 2, parameter 32 3 Sample: entry 66 808 kick
+instrument, module 2, parameter 32 3 Sample: entry 67 909 kick
+instrument, module 2, parameter 32 3 Sample: entry 68 808 tom
+instrument, module 2, parameter 32 3 Sample: entry 69 909 tom
+instrument, module 2, parameter 32 3 Sample: entry 70 808 snare
+instrument, module 2, parameter 32 3 Sample: entry 71 909 snare
+instrument, module 2, parameter 32 3 Sample: entry 72 808 rim
+instrument, module 2, parameter 32 3 Sample: entry 73 909 rim
+instrument, module 2, parameter 32 3 Sample: entry 74 808 claves
+instrument, module 2, parameter 32 3 Sample: entry 75 808 hat cl
+instrument, module 2, parameter 32 3 Sample: entry 76 808 hat op
+instrument, module 2, parameter 32 3 Sample: entry 77 808 cymbal
+instrument, module 2, parameter 32 3 Sample: entry 78 808 cowbell
+instrument, module 2, parameter 32 3 Sample: entry 79 808 clap
+instrument, module 2, parameter 32 3 Sample: entry 80 909 clap
+instrument, module 2, parameter 32 3 Sample: takes a lane
+instrument, module 2, parameter 33 3 Smp level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 33 3 Smp level: takes a lane
+instrument, module 2, parameter 33 3 Smp level: takes a connection
+instrument, module 2, parameter 34 3 Smp pitch: Track Linear { min: -32.0, max: 32.0 }
+instrument, module 2, parameter 34 3 Smp pitch: takes a lane
+instrument, module 2, parameter 34 3 Smp pitch: takes a connection
+instrument, module 2, parameter 35 3 Tone level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 35 3 Tone level: takes a lane
+instrument, module 2, parameter 35 3 Tone level: takes a connection
+instrument, module 2, parameter 36 3 Tone freq: Track Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, parameter 36 3 Tone freq: takes a lane
+instrument, module 2, parameter 36 3 Tone freq: takes a connection
+instrument, module 2, parameter 37 3 Sweep: Track Linear { min: 0.0, max: 48.0 }
+instrument, module 2, parameter 37 3 Sweep: takes a lane
+instrument, module 2, parameter 37 3 Sweep: takes a connection
+instrument, module 2, parameter 38 3 Sweep time: Track Square { max: 1.0 }
+instrument, module 2, parameter 38 3 Sweep time: takes a lane
+instrument, module 2, parameter 38 3 Sweep time: takes a connection
+instrument, module 2, parameter 39 3 FM ratio: Track Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, parameter 39 3 FM ratio: takes a lane
+instrument, module 2, parameter 39 3 FM ratio: takes a connection
+instrument, module 2, parameter 40 3 FM index: Track Linear { min: 0.0, max: 10.0 }
+instrument, module 2, parameter 40 3 FM index: takes a lane
+instrument, module 2, parameter 40 3 FM index: takes a connection
+instrument, module 2, parameter 41 3 Decay: Track Square { max: 4.0 }
+instrument, module 2, parameter 41 3 Decay: takes a lane
+instrument, module 2, parameter 41 3 Decay: takes a connection
+instrument, module 2, parameter 42 3 Level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 42 3 Level: takes a lane
+instrument, module 2, parameter 42 3 Level: takes a connection
+instrument, module 2, parameter 43 3 Pan: Track Linear { min: -1.0, max: 1.0 }
+instrument, module 2, parameter 43 3 Pan: takes a lane
+instrument, module 2, parameter 43 3 Pan: takes a connection
+instrument, module 2, parameter 44 3 Smp decay: Track Square { max: 4.0 }
+instrument, module 2, parameter 44 3 Smp decay: takes a lane
+instrument, module 2, parameter 44 3 Smp decay: takes a connection
+instrument, module 2, parameter 45 3 Feedback: Track Linear { min: 0.0, max: 1.0 }
+instrument, module 2, parameter 45 3 Feedback: takes a lane
+instrument, module 2, parameter 45 3 Feedback: takes a connection
+instrument, module 2, parameter 46 3 Choke: Track Choices
+instrument, module 2, parameter 46 3 Choke: entry 0 Off
+instrument, module 2, parameter 46 3 Choke: entry 1 1
+instrument, module 2, parameter 46 3 Choke: entry 2 2
+instrument, module 2, parameter 46 3 Choke: entry 3 3
+instrument, module 2, parameter 46 3 Choke: entry 4 4
+instrument, module 2, parameter 46 3 Choke: takes a lane
+instrument, module 2, parameter 48 4 Sample: Track Choices
+instrument, module 2, parameter 48 4 Sample: entry 0 Off
+instrument, module 2, parameter 48 4 Sample: entry 1 1
+instrument, module 2, parameter 48 4 Sample: entry 2 2
+instrument, module 2, parameter 48 4 Sample: entry 3 3
+instrument, module 2, parameter 48 4 Sample: entry 4 4
+instrument, module 2, parameter 48 4 Sample: entry 5 5
+instrument, module 2, parameter 48 4 Sample: entry 6 6
+instrument, module 2, parameter 48 4 Sample: entry 7 7
+instrument, module 2, parameter 48 4 Sample: entry 8 8
+instrument, module 2, parameter 48 4 Sample: entry 9 9
+instrument, module 2, parameter 48 4 Sample: entry 10 10
+instrument, module 2, parameter 48 4 Sample: entry 11 11
+instrument, module 2, parameter 48 4 Sample: entry 12 12
+instrument, module 2, parameter 48 4 Sample: entry 13 13
+instrument, module 2, parameter 48 4 Sample: entry 14 14
+instrument, module 2, parameter 48 4 Sample: entry 15 15
+instrument, module 2, parameter 48 4 Sample: entry 16 16
+instrument, module 2, parameter 48 4 Sample: entry 17 17
+instrument, module 2, parameter 48 4 Sample: entry 18 18
+instrument, module 2, parameter 48 4 Sample: entry 19 19
+instrument, module 2, parameter 48 4 Sample: entry 20 20
+instrument, module 2, parameter 48 4 Sample: entry 21 21
+instrument, module 2, parameter 48 4 Sample: entry 22 22
+instrument, module 2, parameter 48 4 Sample: entry 23 23
+instrument, module 2, parameter 48 4 Sample: entry 24 24
+instrument, module 2, parameter 48 4 Sample: entry 25 25
+instrument, module 2, parameter 48 4 Sample: entry 26 26
+instrument, module 2, parameter 48 4 Sample: entry 27 27
+instrument, module 2, parameter 48 4 Sample: entry 28 28
+instrument, module 2, parameter 48 4 Sample: entry 29 29
+instrument, module 2, parameter 48 4 Sample: entry 30 30
+instrument, module 2, parameter 48 4 Sample: entry 31 31
+instrument, module 2, parameter 48 4 Sample: entry 32 32
+instrument, module 2, parameter 48 4 Sample: entry 33 33
+instrument, module 2, parameter 48 4 Sample: entry 34 34
+instrument, module 2, parameter 48 4 Sample: entry 35 35
+instrument, module 2, parameter 48 4 Sample: entry 36 36
+instrument, module 2, parameter 48 4 Sample: entry 37 37
+instrument, module 2, parameter 48 4 Sample: entry 38 38
+instrument, module 2, parameter 48 4 Sample: entry 39 39
+instrument, module 2, parameter 48 4 Sample: entry 40 40
+instrument, module 2, parameter 48 4 Sample: entry 41 41
+instrument, module 2, parameter 48 4 Sample: entry 42 42
+instrument, module 2, parameter 48 4 Sample: entry 43 43
+instrument, module 2, parameter 48 4 Sample: entry 44 44
+instrument, module 2, parameter 48 4 Sample: entry 45 45
+instrument, module 2, parameter 48 4 Sample: entry 46 46
+instrument, module 2, parameter 48 4 Sample: entry 47 47
+instrument, module 2, parameter 48 4 Sample: entry 48 48
+instrument, module 2, parameter 48 4 Sample: entry 49 49
+instrument, module 2, parameter 48 4 Sample: entry 50 50
+instrument, module 2, parameter 48 4 Sample: entry 51 51
+instrument, module 2, parameter 48 4 Sample: entry 52 52
+instrument, module 2, parameter 48 4 Sample: entry 53 53
+instrument, module 2, parameter 48 4 Sample: entry 54 54
+instrument, module 2, parameter 48 4 Sample: entry 55 55
+instrument, module 2, parameter 48 4 Sample: entry 56 56
+instrument, module 2, parameter 48 4 Sample: entry 57 57
+instrument, module 2, parameter 48 4 Sample: entry 58 58
+instrument, module 2, parameter 48 4 Sample: entry 59 59
+instrument, module 2, parameter 48 4 Sample: entry 60 60
+instrument, module 2, parameter 48 4 Sample: entry 61 61
+instrument, module 2, parameter 48 4 Sample: entry 62 62
+instrument, module 2, parameter 48 4 Sample: entry 63 63
+instrument, module 2, parameter 48 4 Sample: entry 64 64
+instrument, module 2, parameter 48 4 Sample: entry 65 Noise
+instrument, module 2, parameter 48 4 Sample: entry 66 808 kick
+instrument, module 2, parameter 48 4 Sample: entry 67 909 kick
+instrument, module 2, parameter 48 4 Sample: entry 68 808 tom
+instrument, module 2, parameter 48 4 Sample: entry 69 909 tom
+instrument, module 2, parameter 48 4 Sample: entry 70 808 snare
+instrument, module 2, parameter 48 4 Sample: entry 71 909 snare
+instrument, module 2, parameter 48 4 Sample: entry 72 808 rim
+instrument, module 2, parameter 48 4 Sample: entry 73 909 rim
+instrument, module 2, parameter 48 4 Sample: entry 74 808 claves
+instrument, module 2, parameter 48 4 Sample: entry 75 808 hat cl
+instrument, module 2, parameter 48 4 Sample: entry 76 808 hat op
+instrument, module 2, parameter 48 4 Sample: entry 77 808 cymbal
+instrument, module 2, parameter 48 4 Sample: entry 78 808 cowbell
+instrument, module 2, parameter 48 4 Sample: entry 79 808 clap
+instrument, module 2, parameter 48 4 Sample: entry 80 909 clap
+instrument, module 2, parameter 48 4 Sample: takes a lane
+instrument, module 2, parameter 49 4 Smp level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 49 4 Smp level: takes a lane
+instrument, module 2, parameter 49 4 Smp level: takes a connection
+instrument, module 2, parameter 50 4 Smp pitch: Track Linear { min: -32.0, max: 32.0 }
+instrument, module 2, parameter 50 4 Smp pitch: takes a lane
+instrument, module 2, parameter 50 4 Smp pitch: takes a connection
+instrument, module 2, parameter 51 4 Tone level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 51 4 Tone level: takes a lane
+instrument, module 2, parameter 51 4 Tone level: takes a connection
+instrument, module 2, parameter 52 4 Tone freq: Track Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, parameter 52 4 Tone freq: takes a lane
+instrument, module 2, parameter 52 4 Tone freq: takes a connection
+instrument, module 2, parameter 53 4 Sweep: Track Linear { min: 0.0, max: 48.0 }
+instrument, module 2, parameter 53 4 Sweep: takes a lane
+instrument, module 2, parameter 53 4 Sweep: takes a connection
+instrument, module 2, parameter 54 4 Sweep time: Track Square { max: 1.0 }
+instrument, module 2, parameter 54 4 Sweep time: takes a lane
+instrument, module 2, parameter 54 4 Sweep time: takes a connection
+instrument, module 2, parameter 55 4 FM ratio: Track Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, parameter 55 4 FM ratio: takes a lane
+instrument, module 2, parameter 55 4 FM ratio: takes a connection
+instrument, module 2, parameter 56 4 FM index: Track Linear { min: 0.0, max: 10.0 }
+instrument, module 2, parameter 56 4 FM index: takes a lane
+instrument, module 2, parameter 56 4 FM index: takes a connection
+instrument, module 2, parameter 57 4 Decay: Track Square { max: 4.0 }
+instrument, module 2, parameter 57 4 Decay: takes a lane
+instrument, module 2, parameter 57 4 Decay: takes a connection
+instrument, module 2, parameter 58 4 Level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 58 4 Level: takes a lane
+instrument, module 2, parameter 58 4 Level: takes a connection
+instrument, module 2, parameter 59 4 Pan: Track Linear { min: -1.0, max: 1.0 }
+instrument, module 2, parameter 59 4 Pan: takes a lane
+instrument, module 2, parameter 59 4 Pan: takes a connection
+instrument, module 2, parameter 60 4 Smp decay: Track Square { max: 4.0 }
+instrument, module 2, parameter 60 4 Smp decay: takes a lane
+instrument, module 2, parameter 60 4 Smp decay: takes a connection
+instrument, module 2, parameter 61 4 Feedback: Track Linear { min: 0.0, max: 1.0 }
+instrument, module 2, parameter 61 4 Feedback: takes a lane
+instrument, module 2, parameter 61 4 Feedback: takes a connection
+instrument, module 2, parameter 62 4 Choke: Track Choices
+instrument, module 2, parameter 62 4 Choke: entry 0 Off
+instrument, module 2, parameter 62 4 Choke: entry 1 1
+instrument, module 2, parameter 62 4 Choke: entry 2 2
+instrument, module 2, parameter 62 4 Choke: entry 3 3
+instrument, module 2, parameter 62 4 Choke: entry 4 4
+instrument, module 2, parameter 62 4 Choke: takes a lane
+instrument, module 2, parameter 64 5 Sample: Track Choices
+instrument, module 2, parameter 64 5 Sample: entry 0 Off
+instrument, module 2, parameter 64 5 Sample: entry 1 1
+instrument, module 2, parameter 64 5 Sample: entry 2 2
+instrument, module 2, parameter 64 5 Sample: entry 3 3
+instrument, module 2, parameter 64 5 Sample: entry 4 4
+instrument, module 2, parameter 64 5 Sample: entry 5 5
+instrument, module 2, parameter 64 5 Sample: entry 6 6
+instrument, module 2, parameter 64 5 Sample: entry 7 7
+instrument, module 2, parameter 64 5 Sample: entry 8 8
+instrument, module 2, parameter 64 5 Sample: entry 9 9
+instrument, module 2, parameter 64 5 Sample: entry 10 10
+instrument, module 2, parameter 64 5 Sample: entry 11 11
+instrument, module 2, parameter 64 5 Sample: entry 12 12
+instrument, module 2, parameter 64 5 Sample: entry 13 13
+instrument, module 2, parameter 64 5 Sample: entry 14 14
+instrument, module 2, parameter 64 5 Sample: entry 15 15
+instrument, module 2, parameter 64 5 Sample: entry 16 16
+instrument, module 2, parameter 64 5 Sample: entry 17 17
+instrument, module 2, parameter 64 5 Sample: entry 18 18
+instrument, module 2, parameter 64 5 Sample: entry 19 19
+instrument, module 2, parameter 64 5 Sample: entry 20 20
+instrument, module 2, parameter 64 5 Sample: entry 21 21
+instrument, module 2, parameter 64 5 Sample: entry 22 22
+instrument, module 2, parameter 64 5 Sample: entry 23 23
+instrument, module 2, parameter 64 5 Sample: entry 24 24
+instrument, module 2, parameter 64 5 Sample: entry 25 25
+instrument, module 2, parameter 64 5 Sample: entry 26 26
+instrument, module 2, parameter 64 5 Sample: entry 27 27
+instrument, module 2, parameter 64 5 Sample: entry 28 28
+instrument, module 2, parameter 64 5 Sample: entry 29 29
+instrument, module 2, parameter 64 5 Sample: entry 30 30
+instrument, module 2, parameter 64 5 Sample: entry 31 31
+instrument, module 2, parameter 64 5 Sample: entry 32 32
+instrument, module 2, parameter 64 5 Sample: entry 33 33
+instrument, module 2, parameter 64 5 Sample: entry 34 34
+instrument, module 2, parameter 64 5 Sample: entry 35 35
+instrument, module 2, parameter 64 5 Sample: entry 36 36
+instrument, module 2, parameter 64 5 Sample: entry 37 37
+instrument, module 2, parameter 64 5 Sample: entry 38 38
+instrument, module 2, parameter 64 5 Sample: entry 39 39
+instrument, module 2, parameter 64 5 Sample: entry 40 40
+instrument, module 2, parameter 64 5 Sample: entry 41 41
+instrument, module 2, parameter 64 5 Sample: entry 42 42
+instrument, module 2, parameter 64 5 Sample: entry 43 43
+instrument, module 2, parameter 64 5 Sample: entry 44 44
+instrument, module 2, parameter 64 5 Sample: entry 45 45
+instrument, module 2, parameter 64 5 Sample: entry 46 46
+instrument, module 2, parameter 64 5 Sample: entry 47 47
+instrument, module 2, parameter 64 5 Sample: entry 48 48
+instrument, module 2, parameter 64 5 Sample: entry 49 49
+instrument, module 2, parameter 64 5 Sample: entry 50 50
+instrument, module 2, parameter 64 5 Sample: entry 51 51
+instrument, module 2, parameter 64 5 Sample: entry 52 52
+instrument, module 2, parameter 64 5 Sample: entry 53 53
+instrument, module 2, parameter 64 5 Sample: entry 54 54
+instrument, module 2, parameter 64 5 Sample: entry 55 55
+instrument, module 2, parameter 64 5 Sample: entry 56 56
+instrument, module 2, parameter 64 5 Sample: entry 57 57
+instrument, module 2, parameter 64 5 Sample: entry 58 58
+instrument, module 2, parameter 64 5 Sample: entry 59 59
+instrument, module 2, parameter 64 5 Sample: entry 60 60
+instrument, module 2, parameter 64 5 Sample: entry 61 61
+instrument, module 2, parameter 64 5 Sample: entry 62 62
+instrument, module 2, parameter 64 5 Sample: entry 63 63
+instrument, module 2, parameter 64 5 Sample: entry 64 64
+instrument, module 2, parameter 64 5 Sample: entry 65 Noise
+instrument, module 2, parameter 64 5 Sample: entry 66 808 kick
+instrument, module 2, parameter 64 5 Sample: entry 67 909 kick
+instrument, module 2, parameter 64 5 Sample: entry 68 808 tom
+instrument, module 2, parameter 64 5 Sample: entry 69 909 tom
+instrument, module 2, parameter 64 5 Sample: entry 70 808 snare
+instrument, module 2, parameter 64 5 Sample: entry 71 909 snare
+instrument, module 2, parameter 64 5 Sample: entry 72 808 rim
+instrument, module 2, parameter 64 5 Sample: entry 73 909 rim
+instrument, module 2, parameter 64 5 Sample: entry 74 808 claves
+instrument, module 2, parameter 64 5 Sample: entry 75 808 hat cl
+instrument, module 2, parameter 64 5 Sample: entry 76 808 hat op
+instrument, module 2, parameter 64 5 Sample: entry 77 808 cymbal
+instrument, module 2, parameter 64 5 Sample: entry 78 808 cowbell
+instrument, module 2, parameter 64 5 Sample: entry 79 808 clap
+instrument, module 2, parameter 64 5 Sample: entry 80 909 clap
+instrument, module 2, parameter 64 5 Sample: takes a lane
+instrument, module 2, parameter 65 5 Smp level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 65 5 Smp level: takes a lane
+instrument, module 2, parameter 65 5 Smp level: takes a connection
+instrument, module 2, parameter 66 5 Smp pitch: Track Linear { min: -32.0, max: 32.0 }
+instrument, module 2, parameter 66 5 Smp pitch: takes a lane
+instrument, module 2, parameter 66 5 Smp pitch: takes a connection
+instrument, module 2, parameter 67 5 Tone level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 67 5 Tone level: takes a lane
+instrument, module 2, parameter 67 5 Tone level: takes a connection
+instrument, module 2, parameter 68 5 Tone freq: Track Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, parameter 68 5 Tone freq: takes a lane
+instrument, module 2, parameter 68 5 Tone freq: takes a connection
+instrument, module 2, parameter 69 5 Sweep: Track Linear { min: 0.0, max: 48.0 }
+instrument, module 2, parameter 69 5 Sweep: takes a lane
+instrument, module 2, parameter 69 5 Sweep: takes a connection
+instrument, module 2, parameter 70 5 Sweep time: Track Square { max: 1.0 }
+instrument, module 2, parameter 70 5 Sweep time: takes a lane
+instrument, module 2, parameter 70 5 Sweep time: takes a connection
+instrument, module 2, parameter 71 5 FM ratio: Track Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, parameter 71 5 FM ratio: takes a lane
+instrument, module 2, parameter 71 5 FM ratio: takes a connection
+instrument, module 2, parameter 72 5 FM index: Track Linear { min: 0.0, max: 10.0 }
+instrument, module 2, parameter 72 5 FM index: takes a lane
+instrument, module 2, parameter 72 5 FM index: takes a connection
+instrument, module 2, parameter 73 5 Decay: Track Square { max: 4.0 }
+instrument, module 2, parameter 73 5 Decay: takes a lane
+instrument, module 2, parameter 73 5 Decay: takes a connection
+instrument, module 2, parameter 74 5 Level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 74 5 Level: takes a lane
+instrument, module 2, parameter 74 5 Level: takes a connection
+instrument, module 2, parameter 75 5 Pan: Track Linear { min: -1.0, max: 1.0 }
+instrument, module 2, parameter 75 5 Pan: takes a lane
+instrument, module 2, parameter 75 5 Pan: takes a connection
+instrument, module 2, parameter 76 5 Smp decay: Track Square { max: 4.0 }
+instrument, module 2, parameter 76 5 Smp decay: takes a lane
+instrument, module 2, parameter 76 5 Smp decay: takes a connection
+instrument, module 2, parameter 77 5 Feedback: Track Linear { min: 0.0, max: 1.0 }
+instrument, module 2, parameter 77 5 Feedback: takes a lane
+instrument, module 2, parameter 77 5 Feedback: takes a connection
+instrument, module 2, parameter 78 5 Choke: Track Choices
+instrument, module 2, parameter 78 5 Choke: entry 0 Off
+instrument, module 2, parameter 78 5 Choke: entry 1 1
+instrument, module 2, parameter 78 5 Choke: entry 2 2
+instrument, module 2, parameter 78 5 Choke: entry 3 3
+instrument, module 2, parameter 78 5 Choke: entry 4 4
+instrument, module 2, parameter 78 5 Choke: takes a lane
+instrument, module 2, parameter 80 6 Sample: Track Choices
+instrument, module 2, parameter 80 6 Sample: entry 0 Off
+instrument, module 2, parameter 80 6 Sample: entry 1 1
+instrument, module 2, parameter 80 6 Sample: entry 2 2
+instrument, module 2, parameter 80 6 Sample: entry 3 3
+instrument, module 2, parameter 80 6 Sample: entry 4 4
+instrument, module 2, parameter 80 6 Sample: entry 5 5
+instrument, module 2, parameter 80 6 Sample: entry 6 6
+instrument, module 2, parameter 80 6 Sample: entry 7 7
+instrument, module 2, parameter 80 6 Sample: entry 8 8
+instrument, module 2, parameter 80 6 Sample: entry 9 9
+instrument, module 2, parameter 80 6 Sample: entry 10 10
+instrument, module 2, parameter 80 6 Sample: entry 11 11
+instrument, module 2, parameter 80 6 Sample: entry 12 12
+instrument, module 2, parameter 80 6 Sample: entry 13 13
+instrument, module 2, parameter 80 6 Sample: entry 14 14
+instrument, module 2, parameter 80 6 Sample: entry 15 15
+instrument, module 2, parameter 80 6 Sample: entry 16 16
+instrument, module 2, parameter 80 6 Sample: entry 17 17
+instrument, module 2, parameter 80 6 Sample: entry 18 18
+instrument, module 2, parameter 80 6 Sample: entry 19 19
+instrument, module 2, parameter 80 6 Sample: entry 20 20
+instrument, module 2, parameter 80 6 Sample: entry 21 21
+instrument, module 2, parameter 80 6 Sample: entry 22 22
+instrument, module 2, parameter 80 6 Sample: entry 23 23
+instrument, module 2, parameter 80 6 Sample: entry 24 24
+instrument, module 2, parameter 80 6 Sample: entry 25 25
+instrument, module 2, parameter 80 6 Sample: entry 26 26
+instrument, module 2, parameter 80 6 Sample: entry 27 27
+instrument, module 2, parameter 80 6 Sample: entry 28 28
+instrument, module 2, parameter 80 6 Sample: entry 29 29
+instrument, module 2, parameter 80 6 Sample: entry 30 30
+instrument, module 2, parameter 80 6 Sample: entry 31 31
+instrument, module 2, parameter 80 6 Sample: entry 32 32
+instrument, module 2, parameter 80 6 Sample: entry 33 33
+instrument, module 2, parameter 80 6 Sample: entry 34 34
+instrument, module 2, parameter 80 6 Sample: entry 35 35
+instrument, module 2, parameter 80 6 Sample: entry 36 36
+instrument, module 2, parameter 80 6 Sample: entry 37 37
+instrument, module 2, parameter 80 6 Sample: entry 38 38
+instrument, module 2, parameter 80 6 Sample: entry 39 39
+instrument, module 2, parameter 80 6 Sample: entry 40 40
+instrument, module 2, parameter 80 6 Sample: entry 41 41
+instrument, module 2, parameter 80 6 Sample: entry 42 42
+instrument, module 2, parameter 80 6 Sample: entry 43 43
+instrument, module 2, parameter 80 6 Sample: entry 44 44
+instrument, module 2, parameter 80 6 Sample: entry 45 45
+instrument, module 2, parameter 80 6 Sample: entry 46 46
+instrument, module 2, parameter 80 6 Sample: entry 47 47
+instrument, module 2, parameter 80 6 Sample: entry 48 48
+instrument, module 2, parameter 80 6 Sample: entry 49 49
+instrument, module 2, parameter 80 6 Sample: entry 50 50
+instrument, module 2, parameter 80 6 Sample: entry 51 51
+instrument, module 2, parameter 80 6 Sample: entry 52 52
+instrument, module 2, parameter 80 6 Sample: entry 53 53
+instrument, module 2, parameter 80 6 Sample: entry 54 54
+instrument, module 2, parameter 80 6 Sample: entry 55 55
+instrument, module 2, parameter 80 6 Sample: entry 56 56
+instrument, module 2, parameter 80 6 Sample: entry 57 57
+instrument, module 2, parameter 80 6 Sample: entry 58 58
+instrument, module 2, parameter 80 6 Sample: entry 59 59
+instrument, module 2, parameter 80 6 Sample: entry 60 60
+instrument, module 2, parameter 80 6 Sample: entry 61 61
+instrument, module 2, parameter 80 6 Sample: entry 62 62
+instrument, module 2, parameter 80 6 Sample: entry 63 63
+instrument, module 2, parameter 80 6 Sample: entry 64 64
+instrument, module 2, parameter 80 6 Sample: entry 65 Noise
+instrument, module 2, parameter 80 6 Sample: entry 66 808 kick
+instrument, module 2, parameter 80 6 Sample: entry 67 909 kick
+instrument, module 2, parameter 80 6 Sample: entry 68 808 tom
+instrument, module 2, parameter 80 6 Sample: entry 69 909 tom
+instrument, module 2, parameter 80 6 Sample: entry 70 808 snare
+instrument, module 2, parameter 80 6 Sample: entry 71 909 snare
+instrument, module 2, parameter 80 6 Sample: entry 72 808 rim
+instrument, module 2, parameter 80 6 Sample: entry 73 909 rim
+instrument, module 2, parameter 80 6 Sample: entry 74 808 claves
+instrument, module 2, parameter 80 6 Sample: entry 75 808 hat cl
+instrument, module 2, parameter 80 6 Sample: entry 76 808 hat op
+instrument, module 2, parameter 80 6 Sample: entry 77 808 cymbal
+instrument, module 2, parameter 80 6 Sample: entry 78 808 cowbell
+instrument, module 2, parameter 80 6 Sample: entry 79 808 clap
+instrument, module 2, parameter 80 6 Sample: entry 80 909 clap
+instrument, module 2, parameter 80 6 Sample: takes a lane
+instrument, module 2, parameter 81 6 Smp level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 81 6 Smp level: takes a lane
+instrument, module 2, parameter 81 6 Smp level: takes a connection
+instrument, module 2, parameter 82 6 Smp pitch: Track Linear { min: -32.0, max: 32.0 }
+instrument, module 2, parameter 82 6 Smp pitch: takes a lane
+instrument, module 2, parameter 82 6 Smp pitch: takes a connection
+instrument, module 2, parameter 83 6 Tone level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 83 6 Tone level: takes a lane
+instrument, module 2, parameter 83 6 Tone level: takes a connection
+instrument, module 2, parameter 84 6 Tone freq: Track Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, parameter 84 6 Tone freq: takes a lane
+instrument, module 2, parameter 84 6 Tone freq: takes a connection
+instrument, module 2, parameter 85 6 Sweep: Track Linear { min: 0.0, max: 48.0 }
+instrument, module 2, parameter 85 6 Sweep: takes a lane
+instrument, module 2, parameter 85 6 Sweep: takes a connection
+instrument, module 2, parameter 86 6 Sweep time: Track Square { max: 1.0 }
+instrument, module 2, parameter 86 6 Sweep time: takes a lane
+instrument, module 2, parameter 86 6 Sweep time: takes a connection
+instrument, module 2, parameter 87 6 FM ratio: Track Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, parameter 87 6 FM ratio: takes a lane
+instrument, module 2, parameter 87 6 FM ratio: takes a connection
+instrument, module 2, parameter 88 6 FM index: Track Linear { min: 0.0, max: 10.0 }
+instrument, module 2, parameter 88 6 FM index: takes a lane
+instrument, module 2, parameter 88 6 FM index: takes a connection
+instrument, module 2, parameter 89 6 Decay: Track Square { max: 4.0 }
+instrument, module 2, parameter 89 6 Decay: takes a lane
+instrument, module 2, parameter 89 6 Decay: takes a connection
+instrument, module 2, parameter 90 6 Level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 90 6 Level: takes a lane
+instrument, module 2, parameter 90 6 Level: takes a connection
+instrument, module 2, parameter 91 6 Pan: Track Linear { min: -1.0, max: 1.0 }
+instrument, module 2, parameter 91 6 Pan: takes a lane
+instrument, module 2, parameter 91 6 Pan: takes a connection
+instrument, module 2, parameter 92 6 Smp decay: Track Square { max: 4.0 }
+instrument, module 2, parameter 92 6 Smp decay: takes a lane
+instrument, module 2, parameter 92 6 Smp decay: takes a connection
+instrument, module 2, parameter 93 6 Feedback: Track Linear { min: 0.0, max: 1.0 }
+instrument, module 2, parameter 93 6 Feedback: takes a lane
+instrument, module 2, parameter 93 6 Feedback: takes a connection
+instrument, module 2, parameter 94 6 Choke: Track Choices
+instrument, module 2, parameter 94 6 Choke: entry 0 Off
+instrument, module 2, parameter 94 6 Choke: entry 1 1
+instrument, module 2, parameter 94 6 Choke: entry 2 2
+instrument, module 2, parameter 94 6 Choke: entry 3 3
+instrument, module 2, parameter 94 6 Choke: entry 4 4
+instrument, module 2, parameter 94 6 Choke: takes a lane
+instrument, module 2, parameter 96 7 Sample: Track Choices
+instrument, module 2, parameter 96 7 Sample: entry 0 Off
+instrument, module 2, parameter 96 7 Sample: entry 1 1
+instrument, module 2, parameter 96 7 Sample: entry 2 2
+instrument, module 2, parameter 96 7 Sample: entry 3 3
+instrument, module 2, parameter 96 7 Sample: entry 4 4
+instrument, module 2, parameter 96 7 Sample: entry 5 5
+instrument, module 2, parameter 96 7 Sample: entry 6 6
+instrument, module 2, parameter 96 7 Sample: entry 7 7
+instrument, module 2, parameter 96 7 Sample: entry 8 8
+instrument, module 2, parameter 96 7 Sample: entry 9 9
+instrument, module 2, parameter 96 7 Sample: entry 10 10
+instrument, module 2, parameter 96 7 Sample: entry 11 11
+instrument, module 2, parameter 96 7 Sample: entry 12 12
+instrument, module 2, parameter 96 7 Sample: entry 13 13
+instrument, module 2, parameter 96 7 Sample: entry 14 14
+instrument, module 2, parameter 96 7 Sample: entry 15 15
+instrument, module 2, parameter 96 7 Sample: entry 16 16
+instrument, module 2, parameter 96 7 Sample: entry 17 17
+instrument, module 2, parameter 96 7 Sample: entry 18 18
+instrument, module 2, parameter 96 7 Sample: entry 19 19
+instrument, module 2, parameter 96 7 Sample: entry 20 20
+instrument, module 2, parameter 96 7 Sample: entry 21 21
+instrument, module 2, parameter 96 7 Sample: entry 22 22
+instrument, module 2, parameter 96 7 Sample: entry 23 23
+instrument, module 2, parameter 96 7 Sample: entry 24 24
+instrument, module 2, parameter 96 7 Sample: entry 25 25
+instrument, module 2, parameter 96 7 Sample: entry 26 26
+instrument, module 2, parameter 96 7 Sample: entry 27 27
+instrument, module 2, parameter 96 7 Sample: entry 28 28
+instrument, module 2, parameter 96 7 Sample: entry 29 29
+instrument, module 2, parameter 96 7 Sample: entry 30 30
+instrument, module 2, parameter 96 7 Sample: entry 31 31
+instrument, module 2, parameter 96 7 Sample: entry 32 32
+instrument, module 2, parameter 96 7 Sample: entry 33 33
+instrument, module 2, parameter 96 7 Sample: entry 34 34
+instrument, module 2, parameter 96 7 Sample: entry 35 35
+instrument, module 2, parameter 96 7 Sample: entry 36 36
+instrument, module 2, parameter 96 7 Sample: entry 37 37
+instrument, module 2, parameter 96 7 Sample: entry 38 38
+instrument, module 2, parameter 96 7 Sample: entry 39 39
+instrument, module 2, parameter 96 7 Sample: entry 40 40
+instrument, module 2, parameter 96 7 Sample: entry 41 41
+instrument, module 2, parameter 96 7 Sample: entry 42 42
+instrument, module 2, parameter 96 7 Sample: entry 43 43
+instrument, module 2, parameter 96 7 Sample: entry 44 44
+instrument, module 2, parameter 96 7 Sample: entry 45 45
+instrument, module 2, parameter 96 7 Sample: entry 46 46
+instrument, module 2, parameter 96 7 Sample: entry 47 47
+instrument, module 2, parameter 96 7 Sample: entry 48 48
+instrument, module 2, parameter 96 7 Sample: entry 49 49
+instrument, module 2, parameter 96 7 Sample: entry 50 50
+instrument, module 2, parameter 96 7 Sample: entry 51 51
+instrument, module 2, parameter 96 7 Sample: entry 52 52
+instrument, module 2, parameter 96 7 Sample: entry 53 53
+instrument, module 2, parameter 96 7 Sample: entry 54 54
+instrument, module 2, parameter 96 7 Sample: entry 55 55
+instrument, module 2, parameter 96 7 Sample: entry 56 56
+instrument, module 2, parameter 96 7 Sample: entry 57 57
+instrument, module 2, parameter 96 7 Sample: entry 58 58
+instrument, module 2, parameter 96 7 Sample: entry 59 59
+instrument, module 2, parameter 96 7 Sample: entry 60 60
+instrument, module 2, parameter 96 7 Sample: entry 61 61
+instrument, module 2, parameter 96 7 Sample: entry 62 62
+instrument, module 2, parameter 96 7 Sample: entry 63 63
+instrument, module 2, parameter 96 7 Sample: entry 64 64
+instrument, module 2, parameter 96 7 Sample: entry 65 Noise
+instrument, module 2, parameter 96 7 Sample: entry 66 808 kick
+instrument, module 2, parameter 96 7 Sample: entry 67 909 kick
+instrument, module 2, parameter 96 7 Sample: entry 68 808 tom
+instrument, module 2, parameter 96 7 Sample: entry 69 909 tom
+instrument, module 2, parameter 96 7 Sample: entry 70 808 snare
+instrument, module 2, parameter 96 7 Sample: entry 71 909 snare
+instrument, module 2, parameter 96 7 Sample: entry 72 808 rim
+instrument, module 2, parameter 96 7 Sample: entry 73 909 rim
+instrument, module 2, parameter 96 7 Sample: entry 74 808 claves
+instrument, module 2, parameter 96 7 Sample: entry 75 808 hat cl
+instrument, module 2, parameter 96 7 Sample: entry 76 808 hat op
+instrument, module 2, parameter 96 7 Sample: entry 77 808 cymbal
+instrument, module 2, parameter 96 7 Sample: entry 78 808 cowbell
+instrument, module 2, parameter 96 7 Sample: entry 79 808 clap
+instrument, module 2, parameter 96 7 Sample: entry 80 909 clap
+instrument, module 2, parameter 96 7 Sample: takes a lane
+instrument, module 2, parameter 97 7 Smp level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 97 7 Smp level: takes a lane
+instrument, module 2, parameter 97 7 Smp level: takes a connection
+instrument, module 2, parameter 98 7 Smp pitch: Track Linear { min: -32.0, max: 32.0 }
+instrument, module 2, parameter 98 7 Smp pitch: takes a lane
+instrument, module 2, parameter 98 7 Smp pitch: takes a connection
+instrument, module 2, parameter 99 7 Tone level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 99 7 Tone level: takes a lane
+instrument, module 2, parameter 99 7 Tone level: takes a connection
+instrument, module 2, parameter 100 7 Tone freq: Track Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, parameter 100 7 Tone freq: takes a lane
+instrument, module 2, parameter 100 7 Tone freq: takes a connection
+instrument, module 2, parameter 101 7 Sweep: Track Linear { min: 0.0, max: 48.0 }
+instrument, module 2, parameter 101 7 Sweep: takes a lane
+instrument, module 2, parameter 101 7 Sweep: takes a connection
+instrument, module 2, parameter 102 7 Sweep time: Track Square { max: 1.0 }
+instrument, module 2, parameter 102 7 Sweep time: takes a lane
+instrument, module 2, parameter 102 7 Sweep time: takes a connection
+instrument, module 2, parameter 103 7 FM ratio: Track Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, parameter 103 7 FM ratio: takes a lane
+instrument, module 2, parameter 103 7 FM ratio: takes a connection
+instrument, module 2, parameter 104 7 FM index: Track Linear { min: 0.0, max: 10.0 }
+instrument, module 2, parameter 104 7 FM index: takes a lane
+instrument, module 2, parameter 104 7 FM index: takes a connection
+instrument, module 2, parameter 105 7 Decay: Track Square { max: 4.0 }
+instrument, module 2, parameter 105 7 Decay: takes a lane
+instrument, module 2, parameter 105 7 Decay: takes a connection
+instrument, module 2, parameter 106 7 Level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 106 7 Level: takes a lane
+instrument, module 2, parameter 106 7 Level: takes a connection
+instrument, module 2, parameter 107 7 Pan: Track Linear { min: -1.0, max: 1.0 }
+instrument, module 2, parameter 107 7 Pan: takes a lane
+instrument, module 2, parameter 107 7 Pan: takes a connection
+instrument, module 2, parameter 108 7 Smp decay: Track Square { max: 4.0 }
+instrument, module 2, parameter 108 7 Smp decay: takes a lane
+instrument, module 2, parameter 108 7 Smp decay: takes a connection
+instrument, module 2, parameter 109 7 Feedback: Track Linear { min: 0.0, max: 1.0 }
+instrument, module 2, parameter 109 7 Feedback: takes a lane
+instrument, module 2, parameter 109 7 Feedback: takes a connection
+instrument, module 2, parameter 110 7 Choke: Track Choices
+instrument, module 2, parameter 110 7 Choke: entry 0 Off
+instrument, module 2, parameter 110 7 Choke: entry 1 1
+instrument, module 2, parameter 110 7 Choke: entry 2 2
+instrument, module 2, parameter 110 7 Choke: entry 3 3
+instrument, module 2, parameter 110 7 Choke: entry 4 4
+instrument, module 2, parameter 110 7 Choke: takes a lane
+instrument, module 2, parameter 112 8 Sample: Track Choices
+instrument, module 2, parameter 112 8 Sample: entry 0 Off
+instrument, module 2, parameter 112 8 Sample: entry 1 1
+instrument, module 2, parameter 112 8 Sample: entry 2 2
+instrument, module 2, parameter 112 8 Sample: entry 3 3
+instrument, module 2, parameter 112 8 Sample: entry 4 4
+instrument, module 2, parameter 112 8 Sample: entry 5 5
+instrument, module 2, parameter 112 8 Sample: entry 6 6
+instrument, module 2, parameter 112 8 Sample: entry 7 7
+instrument, module 2, parameter 112 8 Sample: entry 8 8
+instrument, module 2, parameter 112 8 Sample: entry 9 9
+instrument, module 2, parameter 112 8 Sample: entry 10 10
+instrument, module 2, parameter 112 8 Sample: entry 11 11
+instrument, module 2, parameter 112 8 Sample: entry 12 12
+instrument, module 2, parameter 112 8 Sample: entry 13 13
+instrument, module 2, parameter 112 8 Sample: entry 14 14
+instrument, module 2, parameter 112 8 Sample: entry 15 15
+instrument, module 2, parameter 112 8 Sample: entry 16 16
+instrument, module 2, parameter 112 8 Sample: entry 17 17
+instrument, module 2, parameter 112 8 Sample: entry 18 18
+instrument, module 2, parameter 112 8 Sample: entry 19 19
+instrument, module 2, parameter 112 8 Sample: entry 20 20
+instrument, module 2, parameter 112 8 Sample: entry 21 21
+instrument, module 2, parameter 112 8 Sample: entry 22 22
+instrument, module 2, parameter 112 8 Sample: entry 23 23
+instrument, module 2, parameter 112 8 Sample: entry 24 24
+instrument, module 2, parameter 112 8 Sample: entry 25 25
+instrument, module 2, parameter 112 8 Sample: entry 26 26
+instrument, module 2, parameter 112 8 Sample: entry 27 27
+instrument, module 2, parameter 112 8 Sample: entry 28 28
+instrument, module 2, parameter 112 8 Sample: entry 29 29
+instrument, module 2, parameter 112 8 Sample: entry 30 30
+instrument, module 2, parameter 112 8 Sample: entry 31 31
+instrument, module 2, parameter 112 8 Sample: entry 32 32
+instrument, module 2, parameter 112 8 Sample: entry 33 33
+instrument, module 2, parameter 112 8 Sample: entry 34 34
+instrument, module 2, parameter 112 8 Sample: entry 35 35
+instrument, module 2, parameter 112 8 Sample: entry 36 36
+instrument, module 2, parameter 112 8 Sample: entry 37 37
+instrument, module 2, parameter 112 8 Sample: entry 38 38
+instrument, module 2, parameter 112 8 Sample: entry 39 39
+instrument, module 2, parameter 112 8 Sample: entry 40 40
+instrument, module 2, parameter 112 8 Sample: entry 41 41
+instrument, module 2, parameter 112 8 Sample: entry 42 42
+instrument, module 2, parameter 112 8 Sample: entry 43 43
+instrument, module 2, parameter 112 8 Sample: entry 44 44
+instrument, module 2, parameter 112 8 Sample: entry 45 45
+instrument, module 2, parameter 112 8 Sample: entry 46 46
+instrument, module 2, parameter 112 8 Sample: entry 47 47
+instrument, module 2, parameter 112 8 Sample: entry 48 48
+instrument, module 2, parameter 112 8 Sample: entry 49 49
+instrument, module 2, parameter 112 8 Sample: entry 50 50
+instrument, module 2, parameter 112 8 Sample: entry 51 51
+instrument, module 2, parameter 112 8 Sample: entry 52 52
+instrument, module 2, parameter 112 8 Sample: entry 53 53
+instrument, module 2, parameter 112 8 Sample: entry 54 54
+instrument, module 2, parameter 112 8 Sample: entry 55 55
+instrument, module 2, parameter 112 8 Sample: entry 56 56
+instrument, module 2, parameter 112 8 Sample: entry 57 57
+instrument, module 2, parameter 112 8 Sample: entry 58 58
+instrument, module 2, parameter 112 8 Sample: entry 59 59
+instrument, module 2, parameter 112 8 Sample: entry 60 60
+instrument, module 2, parameter 112 8 Sample: entry 61 61
+instrument, module 2, parameter 112 8 Sample: entry 62 62
+instrument, module 2, parameter 112 8 Sample: entry 63 63
+instrument, module 2, parameter 112 8 Sample: entry 64 64
+instrument, module 2, parameter 112 8 Sample: entry 65 Noise
+instrument, module 2, parameter 112 8 Sample: entry 66 808 kick
+instrument, module 2, parameter 112 8 Sample: entry 67 909 kick
+instrument, module 2, parameter 112 8 Sample: entry 68 808 tom
+instrument, module 2, parameter 112 8 Sample: entry 69 909 tom
+instrument, module 2, parameter 112 8 Sample: entry 70 808 snare
+instrument, module 2, parameter 112 8 Sample: entry 71 909 snare
+instrument, module 2, parameter 112 8 Sample: entry 72 808 rim
+instrument, module 2, parameter 112 8 Sample: entry 73 909 rim
+instrument, module 2, parameter 112 8 Sample: entry 74 808 claves
+instrument, module 2, parameter 112 8 Sample: entry 75 808 hat cl
+instrument, module 2, parameter 112 8 Sample: entry 76 808 hat op
+instrument, module 2, parameter 112 8 Sample: entry 77 808 cymbal
+instrument, module 2, parameter 112 8 Sample: entry 78 808 cowbell
+instrument, module 2, parameter 112 8 Sample: entry 79 808 clap
+instrument, module 2, parameter 112 8 Sample: entry 80 909 clap
+instrument, module 2, parameter 112 8 Sample: takes a lane
+instrument, module 2, parameter 113 8 Smp level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 113 8 Smp level: takes a lane
+instrument, module 2, parameter 113 8 Smp level: takes a connection
+instrument, module 2, parameter 114 8 Smp pitch: Track Linear { min: -32.0, max: 32.0 }
+instrument, module 2, parameter 114 8 Smp pitch: takes a lane
+instrument, module 2, parameter 114 8 Smp pitch: takes a connection
+instrument, module 2, parameter 115 8 Tone level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 115 8 Tone level: takes a lane
+instrument, module 2, parameter 115 8 Tone level: takes a connection
+instrument, module 2, parameter 116 8 Tone freq: Track Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, parameter 116 8 Tone freq: takes a lane
+instrument, module 2, parameter 116 8 Tone freq: takes a connection
+instrument, module 2, parameter 117 8 Sweep: Track Linear { min: 0.0, max: 48.0 }
+instrument, module 2, parameter 117 8 Sweep: takes a lane
+instrument, module 2, parameter 117 8 Sweep: takes a connection
+instrument, module 2, parameter 118 8 Sweep time: Track Square { max: 1.0 }
+instrument, module 2, parameter 118 8 Sweep time: takes a lane
+instrument, module 2, parameter 118 8 Sweep time: takes a connection
+instrument, module 2, parameter 119 8 FM ratio: Track Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, parameter 119 8 FM ratio: takes a lane
+instrument, module 2, parameter 119 8 FM ratio: takes a connection
+instrument, module 2, parameter 120 8 FM index: Track Linear { min: 0.0, max: 10.0 }
+instrument, module 2, parameter 120 8 FM index: takes a lane
+instrument, module 2, parameter 120 8 FM index: takes a connection
+instrument, module 2, parameter 121 8 Decay: Track Square { max: 4.0 }
+instrument, module 2, parameter 121 8 Decay: takes a lane
+instrument, module 2, parameter 121 8 Decay: takes a connection
+instrument, module 2, parameter 122 8 Level: Track Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, parameter 122 8 Level: takes a lane
+instrument, module 2, parameter 122 8 Level: takes a connection
+instrument, module 2, parameter 123 8 Pan: Track Linear { min: -1.0, max: 1.0 }
+instrument, module 2, parameter 123 8 Pan: takes a lane
+instrument, module 2, parameter 123 8 Pan: takes a connection
+instrument, module 2, parameter 124 8 Smp decay: Track Square { max: 4.0 }
+instrument, module 2, parameter 124 8 Smp decay: takes a lane
+instrument, module 2, parameter 124 8 Smp decay: takes a connection
+instrument, module 2, parameter 125 8 Feedback: Track Linear { min: 0.0, max: 1.0 }
+instrument, module 2, parameter 125 8 Feedback: takes a lane
+instrument, module 2, parameter 125 8 Feedback: takes a connection
+instrument, module 2, parameter 126 8 Choke: Track Choices
+instrument, module 2, parameter 126 8 Choke: entry 0 Off
+instrument, module 2, parameter 126 8 Choke: entry 1 1
+instrument, module 2, parameter 126 8 Choke: entry 2 2
+instrument, module 2, parameter 126 8 Choke: entry 3 3
+instrument, module 2, parameter 126 8 Choke: entry 4 4
+instrument, module 2, parameter 126 8 Choke: takes a lane
+instrument, module 2, parameter 15 Pitch: Voice Linear { min: -32.0, max: 32.0 }
+instrument, module 2, parameter 15 Pitch: adds the Engine of a note
+instrument, module 2, parameter 15 Pitch: takes a lane
+instrument, module 2, parameter 15 Pitch: takes a connection
+instrument, module 2 on 1 of 4 tracks
+instrument, module 2 on 2 of 4 tracks
+instrument, module 2, sample 66: number 1 is Clk level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 66: number 2 is Clk tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 66: number 3 is Tone level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 66: number 4 is Tone freq Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, sample 66: number 5 is Sweep Linear { min: 0.0, max: 48.0 }
+instrument, module 2, sample 66: number 6 is Sweep time Square { max: 1.0 }
+instrument, module 2, sample 66: number 7 is Hold Square { max: 0.25 }
+instrument, module 2, sample 66: number 8 is Clk noise Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 66: number 9 is Decay Square { max: 4.0 }
+instrument, module 2, sample 66: number 12 is Clk decay Square { max: 4.0 }
+instrument, module 2, sample 66: number 13 is Drive Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 67: number 1 is Clk level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 67: number 2 is Clk tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 67: number 3 is Tone level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 67: number 4 is Tone freq Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, sample 67: number 5 is Sweep Linear { min: 0.0, max: 48.0 }
+instrument, module 2, sample 67: number 6 is Sweep time Square { max: 1.0 }
+instrument, module 2, sample 67: number 7 is Hold Square { max: 0.25 }
+instrument, module 2, sample 67: number 8 is Clk noise Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 67: number 9 is Decay Square { max: 4.0 }
+instrument, module 2, sample 67: number 12 is Clk decay Square { max: 4.0 }
+instrument, module 2, sample 67: number 13 is Drive Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 68: number 1 is Clk level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 68: number 2 is Clk tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 68: number 3 is Tone level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 68: number 4 is Tone freq Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, sample 68: number 5 is Sweep Linear { min: 0.0, max: 48.0 }
+instrument, module 2, sample 68: number 6 is Sweep time Square { max: 1.0 }
+instrument, module 2, sample 68: number 7 is Hold Square { max: 0.25 }
+instrument, module 2, sample 68: number 8 is Clk noise Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 68: number 9 is Decay Square { max: 4.0 }
+instrument, module 2, sample 68: number 12 is Clk decay Square { max: 4.0 }
+instrument, module 2, sample 68: number 13 is Drive Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 69: number 1 is Nse level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 69: number 2 is Nse tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 69: number 3 is Tone level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 69: number 4 is Tone freq Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, sample 69: number 5 is Sweep Linear { min: 0.0, max: 48.0 }
+instrument, module 2, sample 69: number 6 is Sweep time Square { max: 1.0 }
+instrument, module 2, sample 69: number 7 is Ratio Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, sample 69: number 8 is Balance Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 69: number 9 is Decay Square { max: 4.0 }
+instrument, module 2, sample 69: number 12 is Nse decay Square { max: 4.0 }
+instrument, module 2, sample 69: number 13 is Drive Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 70: number 1 is Nse level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 70: number 2 is Nse tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 70: number 3 is Tone level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 70: number 4 is Tone freq Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, sample 70: number 5 is Sweep Linear { min: 0.0, max: 48.0 }
+instrument, module 2, sample 70: number 6 is Sweep time Square { max: 1.0 }
+instrument, module 2, sample 70: number 7 is Ratio Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, sample 70: number 8 is Balance Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 70: number 9 is Decay Square { max: 4.0 }
+instrument, module 2, sample 70: number 12 is Nse decay Square { max: 4.0 }
+instrument, module 2, sample 70: number 13 is Drive Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 71: number 1 is Nse level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 71: number 2 is Nse tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 71: number 3 is Tone level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 71: number 4 is Tone freq Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, sample 71: number 5 is Sweep Linear { min: 0.0, max: 48.0 }
+instrument, module 2, sample 71: number 6 is Sweep time Square { max: 1.0 }
+instrument, module 2, sample 71: number 7 is Ratio Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, sample 71: number 8 is Balance Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 71: number 9 is Decay Square { max: 4.0 }
+instrument, module 2, sample 71: number 12 is Nse decay Square { max: 4.0 }
+instrument, module 2, sample 71: number 13 is Drive Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 72: number 1 is Nse level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 72: number 2 is Nse tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 72: number 3 is Tone level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 72: number 4 is Tone freq Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, sample 72: number 5 is Sweep Linear { min: 0.0, max: 48.0 }
+instrument, module 2, sample 72: number 6 is Sweep time Square { max: 1.0 }
+instrument, module 2, sample 72: number 7 is Ratio Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, sample 72: number 8 is Balance Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 72: number 9 is Decay Square { max: 4.0 }
+instrument, module 2, sample 72: number 12 is Nse decay Square { max: 4.0 }
+instrument, module 2, sample 72: number 13 is Drive Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 73: number 1 is Nse level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 73: number 2 is Nse tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 73: number 3 is Tone level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 73: number 4 is Tone freq Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, sample 73: number 5 is Sweep Linear { min: 0.0, max: 48.0 }
+instrument, module 2, sample 73: number 6 is Sweep time Square { max: 1.0 }
+instrument, module 2, sample 73: number 7 is Ratio Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, sample 73: number 8 is Balance Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 73: number 9 is Decay Square { max: 4.0 }
+instrument, module 2, sample 73: number 12 is Nse decay Square { max: 4.0 }
+instrument, module 2, sample 73: number 13 is Drive Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 74: number 1 is Nse level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 74: number 2 is Nse tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 74: number 3 is Tone level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 74: number 4 is Tone freq Exponential { min: 20.0, octaves: 8.0 }
+instrument, module 2, sample 74: number 5 is Sweep Linear { min: 0.0, max: 48.0 }
+instrument, module 2, sample 74: number 6 is Sweep time Square { max: 1.0 }
+instrument, module 2, sample 74: number 7 is Ratio Exponential { min: 0.125, octaves: 7.0 }
+instrument, module 2, sample 74: number 8 is Balance Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 74: number 9 is Decay Square { max: 4.0 }
+instrument, module 2, sample 74: number 12 is Nse decay Square { max: 4.0 }
+instrument, module 2, sample 74: number 13 is Drive Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 75: number 1 is Tail level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 75: number 2 is Tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 75: number 3 is Main level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 75: number 4 is Low cut Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 75: number 7 is Bite Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 75: number 9 is Decay Square { max: 8.0 }
+instrument, module 2, sample 75: number 12 is Tail decay Square { max: 8.0 }
+instrument, module 2, sample 76: number 1 is Tail level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 76: number 2 is Tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 76: number 3 is Main level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 76: number 4 is Low cut Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 76: number 7 is Bite Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 76: number 9 is Decay Square { max: 8.0 }
+instrument, module 2, sample 76: number 12 is Tail decay Square { max: 8.0 }
+instrument, module 2, sample 77: number 1 is Tail level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 77: number 2 is Tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 77: number 3 is Main level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 77: number 4 is Low cut Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 77: number 7 is Bite Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 77: number 9 is Decay Square { max: 8.0 }
+instrument, module 2, sample 77: number 12 is Tail decay Square { max: 8.0 }
+instrument, module 2, sample 78: number 1 is Tail level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 78: number 2 is Tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 78: number 3 is Main level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 78: number 4 is Low cut Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 78: number 7 is Bite Linear { min: 0.0, max: 1.0 }
+instrument, module 2, sample 78: number 9 is Decay Square { max: 8.0 }
+instrument, module 2, sample 78: number 12 is Tail decay Square { max: 8.0 }
+instrument, module 2, sample 79: number 1 is Tail level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 79: number 2 is Tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 79: number 3 is Bst level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 79: number 4 is Low cut Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 79: number 5 is Spacing Exponential { min: 0.002, octaves: 4.643856 }
+instrument, module 2, sample 79: number 9 is Bst decay Square { max: 0.5 }
+instrument, module 2, sample 79: number 12 is Tail decay Square { max: 4.0 }
+instrument, module 2, sample 80: number 1 is Tail level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 80: number 2 is Tone Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 80: number 3 is Bst level Decibels { min: -60.0, max: 0.0 }
+instrument, module 2, sample 80: number 4 is Low cut Linear { min: -32.0, max: 32.0 }
+instrument, module 2, sample 80: number 5 is Spacing Exponential { min: 0.002, octaves: 4.643856 }
+instrument, module 2, sample 80: number 9 is Bst decay Square { max: 0.5 }
+instrument, module 2, sample 80: number 12 is Tail decay Square { max: 4.0 }
 insert, module 1
 insert, module 1: first parameters 0-3
 insert, module 1, parameter 0 On: Track Choices

@@ -103,7 +103,7 @@ Two alternatives were rejected. A list in `vave-firmware` cannot be used on a co
 
 | Place | Modules now | Joins later |
 | --- | --- | --- |
-| Instrument | Sampler (kind 1, 1 track, with chops), synthesizer (kind 3, 4 tracks) | Drum kit (kind 2, 2 tracks), when `vave-engine` plays it |
+| Instrument | Sampler (kind 1, 1 track, with chops), synthesizer (kind 3, 4 tracks), drum kit (kind 2, 2 tracks) | |
 | Insert | Filter (kind 1), distortion (kind 2) | The other inserts |
 | Note effects | `MELODIC_EFFECTS` (kind 0) | The rhythm effects |
 | Channel | `CHANNEL` (kind 0) | |
@@ -121,7 +121,7 @@ These rules keep the identifiers that projects store stable. They bind from the 
 5. An instrument keeps its chops, and at least as many tracks.
 6. A parameter that joins later has a default that leaves the sound of older projects as it was, and that default never changes. The defaults of the parameters that a module had at first may change, because a save stores every value.
 
-The file `tests/project/files/v1/identifiers.txt` records these rules as facts, one in each line, with the names of the parameters and entries. A test fails if a recorded line is no longer true. A second test fails if a new fact is missing in the file, so an addition only adds lines. The modulators of `vave-mod` are in the file too, because a project stores their numbers in the same way. A new name for the same parameter also changes a line, and the reviewer decides that it is only a name. For rule 6, the file lists for each module the numbers of the parameters that it had at first, such as `0-6, 8-11` for `MIXER`, and it records the default of every other one. A parameter that fills a gap therefore counts as a later one. The first version has none. Whether a default leaves older projects as they were is up to the reviewer.
+The file `tests/project/files/v1/identifiers.txt` records these rules as facts, one in each line, with the names of the parameters and entries. It also records which settings a drum model makes of the numbers that a hit stores, because the numbers mean different things in different models. A test fails if a recorded line is no longer true. A second test fails if a new fact is missing in the file, so an addition only adds lines. The modulators of `vave-mod` are in the file too, because a project stores their numbers in the same way. A new name for the same parameter also changes a line, and the reviewer decides that it is only a name. For rule 6, the file lists for each module the numbers of the parameters that it had at first, such as `0-6, 8-11` for `MIXER`, and it records the default of every other one. A parameter that fills a gap therefore counts as a later one. The first version has none. Whether a default leaves older projects as they were is up to the reviewer.
 
 A new format version gets a file of its own. Until version 1 is fixed, a change may replace the file.
 
@@ -147,7 +147,7 @@ The largest body follows from the counts in `vave-seq` and `vave-mod`, with 4 sl
 | Body | | 14,256 | 3,403 |
 | Flash place, with 512 bytes for the pages of the header and the confirmation | | 14,768 | 3,915 |
 
-`Catalogue::new` calculates the largest body for the modules of a catalogue. That of `CATALOGUE` is 12,655 bytes, without the drum kit. The slots above count the 8 parameters that a slot may have. The step modulator has the largest record of all kinds and only 5 parameters, so with otherwise full places the calculation gives 14,160 bytes. Only one track can have a sampler (OD-49), so the chops count once. With chops on all 4 tracks, the body would take 14,652 bytes and still fit.
+`Catalogue::new` calculates the largest body for the modules of a catalogue. That of `CATALOGUE` is 13,067 bytes. The slots above count the 8 parameters that a slot may have. The step modulator has the largest record of all kinds and only 5 parameters, so with otherwise full places the calculation gives 14,160 bytes. Only one track can have a sampler (OD-49), so the chops count once. With chops on all 4 tracks, the body would take 14,652 bytes and still fit.
 
 The typical project is an assumption, because no project exists yet. Its modules are those of `docs/design/engine.md`:
 
@@ -642,7 +642,7 @@ Both data sheets give a page of 256 bytes. Their times are typical and maximum v
 
 The erase time used here is above both typical values, below the maximum of the P25Q80H, and above that of the UC25HQ80. The page time lies within the range of both chips. With the largest values of the table, 20 and 3 ms, the largest project takes 257 ms without the cleaning, and the longest call 23 ms (calculated). Question 5 in Section 12 asks whether the data sheets fit the chips of the FM-1.
 
-Encoding, checking, and calculating the CRCs take additional time, an estimated 0.10 s for the largest project (Section 9). The encoder and both checks go on from step to step (Section 7.2), so the longest call computes for an estimated 4.6 ms, or about 7.5 ms after a write that failed (Section 9). Reading the states of all places takes 3.8 ms when each place holds the largest project. A test on the unit measures the whole save and its longest step in M5.
+Encoding, checking, and calculating the CRCs take additional time, an estimated 0.11 s for the largest project (Section 9). The encoder and both checks go on from step to step (Section 7.2), so the longest call computes for an estimated 4.8 ms, or about 7.8 ms after a write that failed (Section 9). Reading the states of all places takes 3.9 ms when each place holds the largest project. A test on the unit measures the whole save and its longest step in M5.
 
 ### 7.8. List of Projects
 
@@ -684,7 +684,7 @@ The firmware holds a second `Project` in RAM. It loads the next project there be
 
 The sizes are calculated for the device. The history belongs to the open project and is emptied by a switch. A second history of 4,156 bytes would not fit.
 
-1. **Load in steps.** One call of `Store::load` takes an estimated 5 ms of a whole core for the usual project and 19 ms for the largest one (Section 9), and a block lasts 2.9 ms. The main loop therefore reads a few records at a time in the time that the engine leaves. The reader can go on in another call, as the check of a save does, but `Store::load` has no such form yet. The second `Project` is not playing, so one pass that empties it after a fault can replace the check and the transfer.
+1. **Load in steps.** One call of `Store::load` takes an estimated 6 ms of a whole core for the usual project and 21 ms for the largest one (Section 9), and a block lasts 2.9 ms. The main loop therefore reads a few records at a time in the time that the engine leaves. The reader can go on in another call, as the check of a save does, but `Store::load` has no such form yet. The second `Project` is not playing, so one pass that empties it after a fault can replace the check and the transfer.
 2. **Switch.** At the launch time, the sequencer takes the song and the settings of the second project, and the engine takes its patches. It takes at most one patch per block, so the 4 tracks need 4 blocks, or 11.6 ms. All voices of the old project end, while the tails of the delay and the reverb go on. The first notes of a track can be late by up to 4 blocks, and by one more fade length if its instrument is of another kind (Section 9 of `docs/design/engine.md`).
 3. **Save the old project later.** Flash is written only while playback is stopped (OD-18). If the old project has changes, it stays in the second place until playback stops, and the user can save it then. Until it is saved or dropped, no third project can be loaded.
 
@@ -812,20 +812,20 @@ The kernels `store-usual` and `store-largest` save, check, and load a project of
 
 | Function | Stack in bytes | Usual project, in cycles | Largest project, in cycles |
 | --- | --- | --- | --- |
-| `Store::scan` | 856 | 339,039 | 1,208,030 |
-| `Store::save`, before a write | 2,504 | 543,002 | 1,920,086 |
-| `Store::save`, which returns `AlreadySaved` | 2,504 | 1,759,377 | 6,992,457 |
-| `Save::step`, the longest call | 3,808 | 433,196 | 1,472,861 |
-| `Save::step`, all calls | 3,808 | 7,099,933 | 29,099,038 |
-| `Store::check` | 1,484 | 657,287 | 2,283,783 |
-| `Store::load`, with its check | 1,720 | 1,554,794 | 5,954,081 |
+| `Store::scan` | 856 | 356,846 | 1,245,934 |
+| `Store::save`, before a write | 2,504 | 677,666 | 2,194,208 |
+| `Store::save`, which returns `AlreadySaved` | 2,504 | 2,141,842 | 7,770,003 |
+| `Save::step`, the longest call | 3,932 | 604,133 | 1,520,374 |
+| `Save::step`, all calls | 3,932 | 8,576,003 | 32,786,661 |
+| `Store::check` | 1,484 | 803,697 | 2,583,958 |
+| `Store::load`, with its check | 1,720 | 1,850,018 | 6,559,273 |
 | `Store::delete` | 2,000 | | |
 | `Delete::step` | 2,380 | | |
 
-- The largest project has the 12,655 bytes that `Catalogue::new` calculates. The usual one is the typical project of Section 4 with a synthesizer in place of the drum kit, and its body takes 3,208 bytes. With the kit, one record grows by 206 bytes. The other 4 places hold copies of the same size, so every reading of the states takes as long as it can.
-- At 320 MHz, a load takes 4.9 ms for the usual project and 18.6 ms for the largest one (calculated). A whole save takes 24 and 97 ms, and its longest step 1.4 and 4.6 ms, without the time of the flash.
-- After a write that failed, a step reads the states of all places twice. With the usual project, the longest such step of a save takes 2.0 ms, and that of a deletion 2.4 ms (estimated from `store-faults`). When each place holds the largest project, two readings take about 7.5 ms (calculated), which is then the longest step.
-- The longest call for the largest project is the `Store::save` that returns `AlreadySaved`, with 21.9 ms. It writes nothing and compares the whole project with flash.
+- The largest project has the 13,067 bytes that `Catalogue::new` calculates, with 2 drum kits. The usual one is the typical project of Section 4, and its body takes 3,403 bytes. The other 4 places hold copies of the same size, so every reading of the states takes as long as it can.
+- At 320 MHz, a load takes 5.8 ms for the usual project and 20.5 ms for the largest one (calculated). A whole save takes 29 and 109 ms, and its longest step 1.9 and 4.8 ms, without the time of the flash.
+- After a write that failed, a step reads the states of all places twice. With the usual project, the longest such step of a save takes 2.1 ms, and that of a deletion 2.5 ms (estimated from `store-faults`). When each place holds the largest project, two readings take about 7.8 ms (calculated), which is then the longest step.
+- The longest call for the largest project is the `Store::save` that returns `AlreadySaved`, with 24.3 ms. It writes nothing and compares the whole project with flash.
 - The cycles leave out the misses of the caches, for code and for the bytes in flash, so the unit is slower.
 - The stack counts from the caller down, with everything that the function calls, and is the largest value of three kernels. The third one, `store-faults`, runs saves, deletions, checks, and loads while erases or programs fail, a page gets a wrong bit, copies are damaged, or the flash changes during a load. None of these paths goes deeper than the others, except that a failed deletion needs the 2,380 bytes of the table.
 - The stack stays within the 6,308 bytes that Section 11.1 of `docs/design/engine.md` leaves for the screen, the controls, and saving. No function of this crate has a frame above 2 KiB. The largest ones are the encoder with 1,652 bytes and the decoder with 864 (measured in the linked image).

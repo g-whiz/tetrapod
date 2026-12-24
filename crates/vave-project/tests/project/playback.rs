@@ -1,12 +1,17 @@
 use vave_engine::{
-    CHANNEL, DISTORTION, FILTER, MIXER, Recording, SAMPLER, SYNTHESIZER, SampleFormat, TrackReport,
-    chops::Chop, context::TickContext, sampler::Sampler, slot::InsertSlot,
+    CHANNEL, DISTORTION, FILTER, KIT, MIXER, Recording, SAMPLER, SYNTHESIZER, SampleFormat,
+    TrackReport,
+    chops::Chop,
+    context::TickContext,
+    kit::{Kit, model_descriptor},
+    sampler::Sampler,
+    slot::InsertSlot,
     synthesizer::Synthesizer,
 };
 use vave_mod::{
-    Connection, ConnectionIndex, InsertIndex, Interpolation, LaneIndex, Modulator, ModulatorKind,
-    ModuleDescriptor, Norm, ParameterIndex, Patch, PatchChange, Place, Scope, Source, StepIndex,
-    Sum, TICK_FRAMES, TrackModulation,
+    Connection, ConnectionIndex, Curve, InsertIndex, Interpolation, LaneIndex, Modulator,
+    ModulatorKind, ModuleDescriptor, Norm, ParameterIndex, Patch, PatchChange, Place, Scope,
+    Source, StepIndex, Sum, TICK_FRAMES, TrackModulation,
 };
 use vave_project::{CATALOGUE, Project, Settings, SharedModule, StoredCopy};
 use vave_seq::{
@@ -25,7 +30,11 @@ use crate::{
 const SAMPLE_RATE: f32 = 24_000_000.0 / 544.0;
 const TICK: usize = TICK_FRAMES as usize;
 const ALL: [u8; 4] = [0, 1, 2, 3];
-const MELODIC_TRACKS: [u8; 3] = [1, 2, 3];
+const MELODIC_TRACKS: [u8; 2] = [1, 3];
+const DRUM_TRACK: u8 = 2;
+
+/// What the hits of the kit play besides their tones: recordings and a model of each kind.
+const HIT_SAMPLES: [u8; 8] = [1, 1, 1, 1, 66, 70, 77, 79];
 /// More than a step of the clips.
 const SHORT: usize = 24;
 const LONG: usize = 700;
@@ -47,6 +56,7 @@ fn recording_data() -> Vec<u8> {
 /// An instrument as a track plays it.
 enum Player {
     Sampler(Box<Sampler>),
+    Kit(Box<Kit>),
     Synthesizer(Box<Synthesizer>),
     Empty,
 }
@@ -69,6 +79,8 @@ impl Track {
             let mut sampler = Box::new(Sampler::new(patch));
             sampler.chops_mut().clone_from(&project.chops()[position]);
             Player::Sampler(sampler)
+        } else if kind == Some(KIT.kind()) {
+            Player::Kit(Box::new(Kit::new()))
         } else if kind == Some(SYNTHESIZER.kind()) {
             Player::Synthesizer(Box::new(Synthesizer::new(patch)))
         } else {
@@ -88,6 +100,9 @@ impl Track {
                 Player::Sampler(sampler) => {
                     sampler.note_on(start, recordings, modulation);
                 }
+                Player::Kit(kit) => {
+                    kit.note_on(start, modulation);
+                }
                 Player::Synthesizer(synthesizer) => {
                     synthesizer.note_on(start, modulation);
                 }
@@ -95,6 +110,7 @@ impl Track {
             },
             Event::NoteEnd(end) => match &mut self.instrument {
                 Player::Sampler(sampler) => sampler.note_off(end, modulation),
+                Player::Kit(kit) => kit.note_off(end, modulation),
                 Player::Synthesizer(synthesizer) => synthesizer.note_off(end, modulation),
                 Player::Empty => {}
             },
@@ -115,6 +131,7 @@ impl Track {
             Player::Sampler(sampler) => {
                 sampler.render(&context, &mut report, &mut left, &mut right);
             }
+            Player::Kit(kit) => kit.render(&context, &mut report, &mut left, &mut right),
             Player::Synthesizer(synthesizer) => {
                 synthesizer.render(&context, &mut report, &mut left, &mut right);
             }
@@ -125,6 +142,7 @@ impl Track {
         }
         match &mut self.instrument {
             Player::Sampler(sampler) => sampler.finish_tick(&mut self.modulation),
+            Player::Kit(kit) => kit.finish_tick(&mut self.modulation),
             Player::Synthesizer(synthesizer) => synthesizer.finish_tick(&mut self.modulation),
             Player::Empty => {}
         }
@@ -215,7 +233,7 @@ fn assert_plays_the_same(project: &Project, blocks: usize, heard: &[u8], case: &
     before
 }
 
-/// A sampler and three synthesizers with both inserts, all modulators, connections, and
+/// A sampler, a drum kit, and two synthesizers with both inserts, all modulators, connections, and
 /// lanes. The notes of a chord are not in the order in which a save stores them.
 fn project() -> Project {
     let mut project = Project::new();
@@ -235,6 +253,23 @@ fn project() -> Project {
         add_module(&mut project, on, Place::Instrument, &SYNTHESIZER);
         add_module(&mut project, on, Place::NoteEffects, &MELODIC_EFFECTS);
     }
+    add_module(&mut project, DRUM_TRACK, Place::Instrument, &KIT);
+    for (hit, sample) in (0..).zip(HIT_SAMPLES) {
+        let first = (DRUM_TRACK, Place::Instrument, 16 * hit);
+        set(
+            &mut project,
+            first,
+            Norm::for_choice(sample, sample_count()),
+        );
+        for number in 1..15 {
+            if let Some(model) = model_descriptor(sample, number) {
+                let place = (DRUM_TRACK, Place::Instrument, 16 * hit + number);
+                set(&mut project, place, model.default_value());
+            }
+        }
+        let choke = (DRUM_TRACK, Place::Instrument, 16 * hit + 14);
+        set(&mut project, choke, Norm::for_choice(1 + hit % 4, 5));
+    }
     for on in 0..4 {
         add_module(&mut project, on, insert(0), &FILTER);
         add_module(&mut project, on, insert(1), &DISTORTION);
@@ -247,6 +282,17 @@ fn project() -> Project {
         edit(&mut project, Edit::Launch(scene, track(on), launch));
     }
     project
+}
+
+/// Returns the number of entries that each hit of the kit can play.
+fn sample_count() -> u8 {
+    let [sample, ..] = KIT.parameters() else {
+        panic!("the kit has parameters");
+    };
+    let Curve::Choices(entries) = sample.curve() else {
+        panic!("a sample is a choice");
+    };
+    entries.len().try_into().unwrap()
 }
 
 fn track(number: u8) -> TrackIndex {
@@ -297,11 +343,11 @@ fn fill_clip(project: &mut Project, on: u8) {
     );
     edit(project, Edit::Settings(id, settings));
     for number in 0..16 {
-        for (key, pan) in [(0, -40), (7, 0), (4, 40)] {
-            let pitch = if on == 0 {
-                number
-            } else {
-                36 + 12 * on + key + number % 5
+        for (place, key, pan) in [(0, 0, -40), (1, 7, 0), (2, 4, 40), (3, 12, 20)] {
+            let pitch = match on {
+                0 => number,
+                DRUM_TRACK => number % 2 * 4 + place,
+                _ => 36 + 12 * on + key + number % 5,
             };
             let pitch = Pitch::Note(NoteNumber::new(pitch).unwrap());
             let note = Note::new(step(number), NoteLength::new(400).unwrap(), pitch)
@@ -381,7 +427,7 @@ fn each_parameter_at_its_ends_plays_the_same_after_a_load() {
     let before = project.clone();
     let mut unheard = Vec::new();
     for (on, place, number) in parameters(&before) {
-        if on > 1 {
+        if on > DRUM_TRACK {
             continue;
         }
         let sounds = [Norm::ZERO, Norm::ONE].map(|value| {
@@ -394,7 +440,7 @@ fn each_parameter_at_its_ends_plays_the_same_after_a_load() {
         }
         project.clone_from(&before);
     }
-    let automated = [0, 1].map(|on| AUTOMATED.map(|number| (on, insert(2), number)));
+    let automated = [0, 1, DRUM_TRACK].map(|on| AUTOMATED.map(|number| (on, insert(2), number)));
     assert_eq!(unheard, automated.as_flattened());
 }
 
