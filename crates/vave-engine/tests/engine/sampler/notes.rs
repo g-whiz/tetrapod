@@ -139,6 +139,25 @@ fn a_note_without_a_recording_leaves_the_sounding_chop_alone() {
 }
 
 #[test]
+fn a_note_at_level_0_that_could_not_play_anyway_is_not_lost() {
+    let data = noise(24);
+    let recordings = [recording(&data, 12_001, 1)];
+    for (number, level, dropped) in [(9, 0, 0), (9, 1, 1), (16, 0, 0), (16, 1, 1), (127, 0, 0)] {
+        let mut stage = Stage::new(&recordings, &whole(), &PLAIN);
+        let missing = Some(chop(1, 0, 505));
+        stage.sampler.chops_mut().set(9, missing).unwrap();
+        stage.press(&[Press {
+            frame: 0,
+            key: 1,
+            note: Some((number, level)),
+        }]);
+        stage.run(100);
+        assert_eq!(stage.dropped, dropped, "{number} {level}");
+        assert!(stage.is_idle());
+    }
+}
+
+#[test]
 fn a_released_chop_falls_to_silence_and_frees_its_voice() {
     let data = noise(48);
     let recordings = [recording(&data, 24_000, 1)];
