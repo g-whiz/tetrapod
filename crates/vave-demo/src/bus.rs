@@ -1,6 +1,3 @@
-//! Adds the tracks with their levels, pans, and sends.
-
-use static_cell::ConstStaticCell;
 use vave_dsp::{
     StereoGain, TICK_FRAMES,
     delay::{Delay, Feedback, Time},
@@ -17,12 +14,29 @@ const DELAY_FRAMES: f32 = 12_032.0;
 const DELAY_LINE: usize = 12_288;
 const TICK: usize = TICK_FRAMES as usize;
 
-static DELAY_MEMORY: ConstStaticCell<[i16; DELAY_LINE]> = ConstStaticCell::new([0; DELAY_LINE]);
-static REVERB_MEMORY: ConstStaticCell<[i16; Reverb::LINE_SAMPLES]> =
-    ConstStaticCell::new([0; Reverb::LINE_SAMPLES]);
+/// The lines of the delay and the reverb.
+#[derive(Debug)]
+pub(crate) struct Lines {
+    delay: [i16; DELAY_LINE],
+    reverb: [i16; Reverb::LINE_SAMPLES],
+}
+
+impl Lines {
+    #[expect(
+        clippy::large_stack_arrays,
+        reason = "a static or the heap takes the value, and no stack of the device holds it"
+    )]
+    pub(crate) const fn new() -> Self {
+        Self {
+            delay: [0; DELAY_LINE],
+            reverb: [0; Reverb::LINE_SAMPLES],
+        }
+    }
+}
 
 type Stereo = [TickBuffer; 2];
 
+#[derive(Debug)]
 pub(crate) struct Bus {
     channels: [StereoGain; TRACKS],
     sends: [[StereoGain; 2]; TRACKS],
@@ -33,12 +47,11 @@ pub(crate) struct Bus {
     peaks: [f32; TRACKS],
     main: Stereo,
     sent: [Stereo; 2],
-    delay_line: &'static mut [i16; DELAY_LINE],
-    reverb_line: &'static mut [i16; Reverb::LINE_SAMPLES],
+    lines: &'static mut Lines,
 }
 
 impl Bus {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(lines: &'static mut Lines) -> Self {
         let silent = StereoGain::new(0.0, 0.0);
         Self {
             channels: [silent; TRACKS],
@@ -53,8 +66,7 @@ impl Bus {
             peaks: [0.0; TRACKS],
             main: [[0.0; TICK]; 2],
             sent: [[[0.0; TICK]; 2]; 2],
-            delay_line: DELAY_MEMORY.take(),
-            reverb_line: REVERB_MEMORY.take(),
+            lines,
         }
     }
 
@@ -115,9 +127,9 @@ impl Bus {
     pub(crate) fn finish(&mut self) -> Stereo {
         let [delayed, echoed] = &mut self.sent;
         let [left, right] = delayed;
-        self.delay.process(left, right, self.delay_line);
+        self.delay.process(left, right, &mut self.lines.delay);
         let [left, right] = echoed;
-        self.reverb.process(left, right, self.reverb_line);
+        self.reverb.process(left, right, &mut self.lines.reverb);
         for sent in &self.sent {
             add(&mut self.main, [&sent[0], &sent[1]]);
         }

@@ -1,6 +1,5 @@
-//! Plays the four tracks of a session.
+use core::{fmt, mem};
 
-use fm1::audio::Block;
 use static_cell::{ConstStaticCell, StaticCell};
 use vave_dsp::TICK_FRAMES;
 use vave_engine::{SYNTHESIZER, TrackReport, context::TickContext, synthesizer::Synthesizer};
@@ -11,15 +10,12 @@ use vave_seq::{
 use vave_ui::Session;
 
 use crate::{
+    bus::{Bus, Lines},
     drums::{BREAK, CHOPS, Hit, KIT, Recipe},
-    mixer::Bus,
 };
 
-const BLOCKS: usize = 2;
-/// The number of frames that the output takes at once.
-pub(crate) const FRAMES: usize = BLOCKS * BLOCK_FRAMES as usize;
-/// The samples that the output takes at once.
-pub(crate) type Samples = Block<FRAMES>;
+/// A sample of 24 bits for the left and the right channel.
+pub type Frame = [i32; 2];
 
 const TICK: usize = TICK_FRAMES as usize;
 /// The numbers of a closed and an open hi-hat in the kit.
@@ -68,25 +64,57 @@ const PADS: Settings = settings(
     24_030,
 );
 
-/// The parts that are too large for the stack, even for a moment.
-struct Memory {
+/// Everything that a [`Sound`] keeps outside of the stack.
+///
+/// A program holds it in a static and lends it to one [`Sound`].
+pub struct Memory {
+    tables: ConstStaticCell<Tables>,
+    kit: StaticCell<[Hit; KIT.len()]>,
+    chops: StaticCell<[Hit; BREAK.len()]>,
+    synthesizers: [StaticCell<Synthesizer>; 2],
+    bus: StaticCell<Bus>,
+}
+
+#[derive(Debug)]
+struct Tables {
     patches: [Patch; TRACKS],
     output: BlockOutput,
     modulations: [TrackModulation; 2],
+    lines: Lines,
 }
 
-static MEMORY: ConstStaticCell<Memory> = ConstStaticCell::new(Memory {
-    patches: [const { Patch::new() }; TRACKS],
-    output: BlockOutput::new(),
-    modulations: [const { TrackModulation::new() }; 2],
-});
+impl fmt::Debug for Memory {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Memory").finish_non_exhaustive()
+    }
+}
 
-static KIT_HITS: StaticCell<[Hit; KIT.len()]> = StaticCell::new();
-static BREAK_HITS: StaticCell<[Hit; BREAK.len()]> = StaticCell::new();
-static SYNTHESIZERS: [StaticCell<Synthesizer>; 2] = [const { StaticCell::new() }; 2];
-static BUS: StaticCell<Bus> = StaticCell::new();
+impl Default for Memory {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
-// Each of these functions keeps its temporary copies off the stack of its caller.
+impl Memory {
+    /// Creates the memory, which a constant or a static holds without a temporary
+    /// copy on the stack.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            tables: ConstStaticCell::new(Tables {
+                patches: [const { Patch::new() }; TRACKS],
+                output: BlockOutput::new(),
+                modulations: [const { TrackModulation::new() }; 2],
+                lines: Lines::new(),
+            }),
+            kit: StaticCell::new(),
+            chops: StaticCell::new(),
+            synthesizers: [const { StaticCell::new() }; 2],
+            bus: StaticCell::new(),
+        }
+    }
+}
+
 #[inline(never)]
 fn hits<const COUNT: usize>(
     cell: &'static StaticCell<[Hit; COUNT]>,
@@ -102,65 +130,103 @@ fn synthesizer(cell: &'static StaticCell<Synthesizer>, patch: &Patch) -> &'stati
 }
 
 #[inline(never)]
-fn bus() -> &'static mut Bus {
-    BUS.init_with(Bus::new)
+fn bus(cell: &'static StaticCell<Bus>, lines: &'static mut Lines) -> &'static mut Bus {
+    cell.init_with(|| Bus::new(lines))
 }
 
+#[derive(Debug)]
 struct Melodic {
     modulation: &'static mut TrackModulation,
     synthesizer: &'static mut Synthesizer,
     voices: u8,
 }
 
-pub(crate) struct Sound {
+/// The four tracks and the mixer.
+///
+/// # Examples
+///
+/// ```
+/// use vave_demo::{Memory, Sound};
+/// use vave_ui::Session;
+///
+/// static MEMORY: Memory = Memory::new();
+/// let (mut sound, mut session) = (Sound::new(&MEMORY), Session::new());
+/// let mut frames = [[1; 2]; 128];
+/// sound.render(&mut session, &mut frames);
+/// assert_eq!(frames, [[0; 2]; 128]);
+/// ```
+#[derive(Debug)]
+pub struct Sound {
     patches: &'static mut [Patch; TRACKS],
     output: &'static mut BlockOutput,
     kit: &'static mut [Hit; KIT.len()],
     chops: &'static mut [Hit; BREAK.len()],
     melodic: [Melodic; 2],
     bus: &'static mut Bus,
+    has_refused: bool,
+    /// Whether the meters skip the next block, so that they fall at half the rate.
+    skips_meters: bool,
 }
 
 impl Sound {
-    pub(crate) fn new() -> Self {
-        let Memory {
+    /// Creates the sounds of the demo project.
+    ///
+    /// # Panics
+    ///
+    /// Panics if another value has already used `memory`.
+    #[must_use]
+    pub fn new(memory: &'static Memory) -> Self {
+        let Tables {
             patches,
             output,
             modulations: [bass, pads],
-        } = MEMORY.take();
+            lines,
+        } = memory.tables.take();
         let [_, _, bass_patch, pad_patch] = patches;
-        let [bass_cell, pad_cell] = &SYNTHESIZERS;
-        set_up(bass, bass_patch, BASS);
-        set_up(pads, pad_patch, PADS);
+        let [bass_cell, pad_cell] = &memory.synthesizers;
+        let is_bass_set = set_up(bass, bass_patch, BASS);
+        let are_pads_set = set_up(pads, pad_patch, PADS);
         let melodic = [(bass, bass_cell, 1), (pads, pad_cell, 4)];
         Self {
-            kit: hits(&KIT_HITS, KIT),
-            chops: hits(&BREAK_HITS, BREAK),
+            kit: hits(&memory.kit, KIT),
+            chops: hits(&memory.chops, BREAK),
             melodic: melodic.map(|(modulation, cell, voices)| Melodic {
                 synthesizer: synthesizer(cell, modulation.patch()),
                 modulation,
                 voices,
             }),
-            bus: bus(),
+            bus: bus(&memory.bus, lines),
             patches,
             output,
+            has_refused: !(is_bass_set && are_pads_set),
+            skips_meters: false,
         }
     }
 
-    pub(crate) fn set_volume(&mut self, volume: f32) {
+    /// Returns whether an instrument has refused a setting since the last call.
+    pub const fn take_refusal(&mut self) -> bool {
+        mem::replace(&mut self.has_refused, false)
+    }
+
+    /// Sets the volume of both channels, from 0 to 1.
+    pub fn set_volume(&mut self, volume: f32) {
         self.bus.set_volume(volume);
     }
 
-    /// Takes a voice away from the pads, because the sound does not finish in time.
-    pub(crate) fn drop_voice(&mut self) {
+    /// Takes a voice away from the pads, down to one, when the sound does not finish
+    /// in time.
+    pub fn drop_voice(&mut self) {
         let [_, pads] = &mut self.melodic;
         pads.voices = pads.voices.saturating_sub(1).max(1);
         pads.synthesizer.limit_voices(pads.voices, pads.modulation);
     }
 
-    pub(crate) fn render(&mut self, session: &mut Session, block: &mut Samples) {
-        let (blocks, _) = block.as_chunks_mut::<{ BLOCK_FRAMES as usize }>();
-        for block in blocks {
+    /// Replaces `frames` with the next ones, and moves the song and its meters on.
+    ///
+    /// The function works in blocks of [`BLOCK_FRAMES`] frames, and leaves a rest that
+    /// is smaller as it was. It is safe to call in the audio path.
+    pub fn render(&mut self, session: &mut Session, frames: &mut [Frame]) {
+        for block in frames.as_chunks_mut::<{ BLOCK_FRAMES as usize }>().0 {
             session.next_block(self.patches, self.output);
             self.bus.follow(session.mixer());
             for (tick, frames) in TickIndex::all().zip(block.as_chunks_mut::<TICK>().0) {
@@ -170,8 +236,11 @@ impl Sound {
                     *frame = [to_sample(left), to_sample(right)];
                 }
             }
+            if self.skips_meters {
+                self.bus.show_peaks(session);
+            }
+            self.skips_meters = !self.skips_meters;
         }
-        self.bus.show_peaks(session);
     }
 
     fn render_tick(&mut self, tick: TickIndex) {
@@ -200,7 +269,7 @@ impl Sound {
                 }
                 _ => {
                     if let Some(melodic) = self.melodic.get_mut(number - 2) {
-                        melodic.take(events);
+                        self.has_refused |= !melodic.take(events);
                         melodic.modulation.tick(self.output.position(tick));
                         melodic.render(&mut left, &mut right);
                     }
@@ -211,12 +280,12 @@ impl Sound {
     }
 }
 
-/// Gives a track a synthesizer with these settings.
-fn set_up(modulation: &mut TrackModulation, patch: &mut Patch, settings: Settings) {
+/// Gives a track a synthesizer with these settings, and returns whether it accepted
+/// all of them.
+fn set_up(modulation: &mut TrackModulation, patch: &mut Patch, settings: Settings) -> bool {
+    let mut is_accepted = true;
     let mut apply = |modulation: &mut TrackModulation, change: PatchChange| {
-        if modulation.apply(&change).is_err() || patch.apply(&change).is_err() {
-            crate::emulator_log::write_line("vave-prototype: a setting is refused");
-        }
+        is_accepted &= modulation.apply(&change).is_ok() && patch.apply(&change).is_ok();
     };
     for (place, module) in [
         (Place::NoteEffects, &MELODIC_EFFECTS),
@@ -229,6 +298,7 @@ fn set_up(modulation: &mut TrackModulation, patch: &mut Patch, settings: Setting
             apply(modulation, PatchChange::Base(parameter, value));
         }
     }
+    is_accepted
 }
 
 fn starts(events: impl Iterator<Item = Event>) -> impl Iterator<Item = NoteStart> {
@@ -251,7 +321,9 @@ fn start_hit(hits: &mut [Hit], number: usize, note: NoteStart) {
 }
 
 impl Melodic {
-    fn take(&mut self, events: impl Iterator<Item = Event>) {
+    /// Returns whether the instrument accepted every change.
+    fn take(&mut self, events: impl Iterator<Item = Event>) -> bool {
+        let mut is_accepted = true;
         for event in events {
             match event {
                 Event::NoteStart(start) => {
@@ -259,15 +331,14 @@ impl Melodic {
                 }
                 Event::NoteEnd(end) => self.synthesizer.note_off(end, self.modulation),
                 Event::Patch(change) => {
-                    if self.modulation.apply(&change).is_err() {
-                        crate::emulator_log::write_line("vave-prototype: a change is refused");
-                    }
+                    is_accepted &= self.modulation.apply(&change).is_ok();
                 }
                 Event::Jump(position) => self.modulation.set_position(position),
                 Event::ClipStart(start) => self.modulation.start_clip(start.origin()),
                 Event::Segment(lane, segment) => self.modulation.set_segment(lane, segment),
             }
         }
+        is_accepted
     }
 
     fn render(&mut self, left: &mut [f32; TICK], right: &mut [f32; TICK]) {

@@ -73,6 +73,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "vave-demo"
+version = "0.1.0"
+dependencies = [
+ "static_cell",
+ "vave-dsp",
+ "vave-engine",
+ "vave-mod",
+ "vave-seq",
+ "vave-ui",
+]
+
+[[package]]
 name = "vave-dsp"
 version = "0.1.0"
 dependencies = [
@@ -94,12 +106,10 @@ version = "0.1.0"
 dependencies = [
  "fm1",
  "static_cell",
+ "vave-demo",
  "vave-dsp",
- "vave-engine",
  "vave-kernels",
- "vave-mod",
  "vave-recovery",
- "vave-seq",
  "vave-ui",
 ]
 
@@ -175,6 +185,14 @@ name = "vave-unit"
 version = "0.1.0"
 dependencies = [
  "vave-recovery",
+]
+
+[[package]]
+name = "vave-web"
+version = "0.1.0"
+dependencies = [
+ "vave-demo",
+ "vave-ui",
 ]
 
 [[package]]

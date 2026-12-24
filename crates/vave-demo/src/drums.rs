@@ -1,6 +1,3 @@
-//! Drum hits from a sine that falls in pitch and a filtered noise, which stand in for
-//! the drum kit and the sampler of the engine.
-
 use vave_dsp::{
     SAMPLE_RATE, TICK_FRAMES, exp2,
     noise::{Brightness, Noise},
@@ -10,7 +7,7 @@ use vave_engine::{TickBuffer, note::pan_gains};
 use vave_seq::NoteStart;
 
 /// How a hit sounds. Each time is that in which a level falls by 60 dB.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Recipe {
     /// The pitch at the end, in hertz.
     pitch: f32,
@@ -84,6 +81,7 @@ pub(crate) const CHOPS: [[Option<usize>; 2]; 16] = [
 ];
 
 /// A voice that plays one hit after another.
+#[derive(Debug)]
 pub(crate) struct Hit {
     recipe: Recipe,
     noise: Noise,

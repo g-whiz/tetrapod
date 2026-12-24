@@ -7,15 +7,12 @@
 
 #![cfg_attr(target_os = "none", no_std, no_main, feature(asm_experimental_arch))]
 
-mod drums;
 #[path = "../emulator_log.rs"]
 mod emulator_log;
-mod mixer;
 // The shared interrupt entry calls `service::handle`. The file has a name of its own, so
 // that it does not pass for the module of the firmware.
 #[path = "panel_scan.rs"]
 mod service;
-mod sound;
 #[path = "../stop.rs"]
 mod stop;
 #[path = "../vector.rs"]
@@ -23,26 +20,26 @@ mod vector;
 
 use fm1::{
     Board,
-    audio::{Refill, RefillInterval, Stream},
+    audio::{Block, Refill, RefillInterval, Stream},
     display::Display,
     entry,
 };
 use static_cell::{ConstStaticCell, StaticCell};
+use vave_demo::{Memory, Sound};
 use vave_ui::{
     Interface, Picture, Session, Time,
     canvas::{Canvas, Colour, text_width},
 };
 
-use crate::{
-    service::Input,
-    sound::{FRAMES, Samples, Sound},
-};
+use crate::service::Input;
 
 entry!(run);
 
-/// How long the first screen shows unless a control moves.
+/// The number of frames that the output takes at once.
+const FRAMES: usize = 256;
 /// The pause after a picture, which leaves the processor idle for most of the time.
 const PICTURE_MILLIS: u32 = 40;
+/// How long the first screen shows unless a control moves.
 const NOTICE_MILLIS: u32 = 4_000;
 const NOTICE: [&str; 6] = [
     "vave-breaker",
@@ -56,7 +53,8 @@ const NOTICE: [&str; 6] = [
 static SESSION: ConstStaticCell<Session> = ConstStaticCell::new(Session::new());
 static PICTURE: ConstStaticCell<Picture> = ConstStaticCell::new(Picture::new());
 static INTERFACE: StaticCell<Interface> = StaticCell::new();
-static BLOCK: ConstStaticCell<Samples> = ConstStaticCell::new([[0; 2]; FRAMES]);
+static MEMORY: Memory = Memory::new();
+static BLOCK: ConstStaticCell<Block<FRAMES>> = ConstStaticCell::new([[0; 2]; FRAMES]);
 
 fn run(board: Board) -> ! {
     set_up(board).run()
@@ -82,7 +80,7 @@ fn set_up(board: Board) -> Device {
     emulator_log::write_line("vave-prototype: started");
     Device {
         session,
-        sound: Sound::new(),
+        sound: Sound::new(&MEMORY),
         interface: INTERFACE.init_with(Interface::new),
         picture: PICTURE.take(),
         block: BLOCK.take(),
@@ -99,7 +97,7 @@ struct Device {
     sound: Sound,
     interface: &'static mut Interface,
     picture: &'static mut Picture,
-    block: &'static mut Samples,
+    block: &'static mut Block<FRAMES>,
     display: Display,
     stream: Stream<FRAMES>,
     shows_notice: bool,
@@ -137,6 +135,9 @@ impl Device {
                 self.sound.drop_voice();
             }
             self.sound.render(self.session, self.block);
+            if self.sound.take_refusal() {
+                emulator_log::write_line("vave-prototype: a setting is refused");
+            }
         }
     }
 
