@@ -429,7 +429,7 @@ This is what one hit adds to a kit in a block of 128 frames, in thousands of cyc
 
 Two rules keep these costs down without a change of any sample:
 
-- A hit converts a setting for its kernel only when the value has changed. A setting that moves in every tick is still converted in every tick.
+- A hit converts a setting for its kernel only when the value has changed. The speed of a recording also follows a new recording with another sample rate under the same entry. A setting that moves in every tick is still converted in every tick.
 - A part without a level is not computed. This holds for the second sine of a snare model, for every noise, and for the bands of `Metal`. The generator of a skipped noise still moves on, so the noise that follows is the same.
 
 With these rules and the present loops, the dearest four hits take 170 at 3 (Section 5.5 of `docs/design/benchmark.md`). The following changes would save more, but each one changes the sound a little. They are proposals for the owner, and the code contains none of them. "Error" is the energy of the difference between the old and the new sound, relative to the sound itself. It is the worst case of the 16 models, the tone, the noise, and a recording, at their default values and with 8 settings that move by small LFOs (measured on the host). The savings are in thousands of cycles at 3, for the kernels `kit-models` and `kit-recordings`:
