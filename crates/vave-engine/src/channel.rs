@@ -51,15 +51,80 @@ mod number {
 #[derive(Clone, Debug)]
 pub struct Channel {
     table: ParameterTable<{ table_size(&CHANNEL) }>,
-    /// The gains of both sides, or `None` before the first tick.
-    gain: Option<StereoGain>,
+    /// What moves the sound, or `None` before the first tick.
+    motion: Option<Motion>,
+}
+
+/// The gains of both sides, and the glides whose products they are.
+#[derive(Clone, Debug)]
+struct Motion {
+    level: Glide,
+    /// The factors with which the pan lowers the left and the right side.
+    balance: [Glide; 2],
+    gain: StereoGain,
+}
+
+impl Motion {
+    const fn new(level: f32, [left, right]: [f32; 2]) -> Self {
+        Self {
+            level: Glide::new(level),
+            balance: [Glide::new(left), Glide::new(right)],
+            gain: StereoGain::new(level * left, level * right),
+        }
+    }
+}
+
+/// A value that takes some ticks to reach each new end.
+#[derive(Clone, Copy, Debug)]
+struct Glide {
+    end: f32,
+    /// The change in each tick.
+    step: f32,
+    /// The number of ticks until the value reaches its end.
+    ticks: u8,
+}
+
+impl Glide {
+    /// The number of ticks in which a change that nothing but the user makes is over.
+    const TICKS: u8 = 4;
+
+    const fn new(value: f32) -> Self {
+        Self {
+            end: value,
+            step: 0.0,
+            ticks: 0,
+        }
+    }
+
+    /// Moves one tick ahead and returns the new value.
+    ///
+    /// `is_moved` tells whether modulation gives the parameter a new value in each tick. The
+    /// value is then at its end after this tick.
+    #[expect(
+        clippy::float_cmp,
+        reason = "an end that differs at all needs a new glide"
+    )]
+    fn tick(&mut self, end: f32, is_moved: impl FnOnce() -> bool) -> f32 {
+        if end != self.end {
+            let ticks = if is_moved() { 1 } else { Self::TICKS };
+            self.step = (end - self.value()) / f32::from(ticks);
+            self.end = end;
+            self.ticks = ticks;
+        }
+        self.ticks = self.ticks.saturating_sub(1);
+        self.value()
+    }
+
+    fn value(&self) -> f32 {
+        self.end - self.step * f32::from(self.ticks)
+    }
 }
 
 impl Channel {
     /// The channel of a track without a patch, which is silent.
     pub(crate) const EMPTY: Self = Self {
         table: ParameterTable::EMPTY,
-        gain: None,
+        motion: None,
     };
 
     /// Finds the parameters again after the module of the channel has changed. The gains move
@@ -75,23 +140,32 @@ impl Channel {
     pub fn new(patch: &Patch) -> Self {
         Self {
             table: ParameterTable::new(patch, Place::Channel),
-            gain: None,
+            motion: None,
         }
     }
 
     /// Changes the level and the place of a tick, and sets its sends.
     ///
-    /// `modulation` has computed the values for the end of the tick. The gains move there in
-    /// a straight line, except in the first tick, in which they are there at once. The
-    /// function is safe to call in the audio path.
+    /// `modulation` has computed the values for the end of the tick. The gains reach a level
+    /// or a pan that a lane or a connection moves at that end. Any other change of them takes
+    /// 128 frames, because a turned knob would click in a single tick. All movements are
+    /// straight lines, and in the first tick the gains are there at once. The function is
+    /// safe to call in the audio path.
     pub fn process(&mut self, modulation: &TrackModulation, tick: &mut TickAudio<'_>) {
         let value = |number| self.table.track_value(modulation, number);
         let (level, pan) = (value(number::LEVEL), value(number::PAN));
-        let left = level * (1.0 - pan).min(1.0);
-        let right = level * (1.0 + pan).min(1.0);
+        let balance = [(1.0 - pan).min(1.0), (1.0 + pan).min(1.0)];
         *tick.sends = number::SENDS.map(value);
-        let gain = self.gain.get_or_insert(StereoGain::new(left, right));
-        gain.set(left, right);
-        gain.process(tick.left, tick.right);
+        let is_moved = |number| {
+            let parameter = self.table.get(number);
+            parameter.is_some_and(|parameter| modulation.is_moved(parameter))
+        };
+        let motion = self.motion.get_or_insert(Motion::new(level, balance));
+        let level = motion.level.tick(level, || is_moved(number::LEVEL));
+        let [left, right] = &mut motion.balance;
+        let left = level * left.tick(balance[0], || is_moved(number::PAN));
+        let right = level * right.tick(balance[1], || is_moved(number::PAN));
+        motion.gain.set(left, right);
+        motion.gain.process(tick.left, tick.right);
     }
 }

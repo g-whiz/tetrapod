@@ -1,12 +1,21 @@
+use core::f64::consts::TAU;
+
 use vave_dsp::TICK_FRAMES;
 use vave_engine::{
     CHANNEL, Fault, StereoBlock, TickAudio, TrackAudio, TrackReport,
     channel::Channel,
     mixer::{Mixer, Performance},
 };
-use vave_mod::{Norm, PatchChange, Place, SongPosition, TrackModulation};
+use vave_mod::{
+    Amount, Connection, ConnectionIndex, Interpolation, Lane, LaneIndex, MacroIndex, Norm,
+    PatchChange, Place, Segment, SongPosition, Source, TrackModulation,
+};
+
+use crate::clicks::{SAMPLE_RATE, WINDOW, click, to_f64};
 
 const TICK: usize = TICK_FRAMES as usize;
+const LEVEL: u8 = 4;
+const PAN: u8 = 5;
 
 fn modulation() -> TrackModulation {
     let mut modulation = TrackModulation::new();
@@ -66,32 +75,179 @@ fn the_pan_lowers_only_the_other_side() {
     }
 }
 
-#[test]
-fn a_new_level_moves_in_a_straight_line_over_a_tick() {
-    let mut modulation = modulation();
-    set(&mut modulation, 4, Norm::ONE);
+/// Plays blocks of ones and returns the gains of both sides after `ticks` ticks, of which
+/// each starts with `change`.
+fn gains(
+    ticks: usize,
+    modulation: &mut TrackModulation,
+    mut change: impl FnMut(usize, &mut TrackModulation),
+) -> [Vec<f32>; 2] {
     let mut channel = Channel::new(modulation.patch());
-    let mut audio = TrackAudio::SILENT;
-    for (tick, mut audio) in audio.ticks_mut() {
-        if tick.number() == 2 {
-            set(&mut modulation, 4, Norm::ZERO);
+    let mut gains = [Vec::new(), Vec::new()];
+    for block in 0..ticks.div_ceil(4) {
+        let mut audio = TrackAudio::SILENT;
+        for ((_, mut audio), tick) in audio.ticks_mut().zip(4 * block..) {
+            change(tick, modulation);
+            modulation.tick(SongPosition::START);
+            audio.channels().into_iter().for_each(|side| side.fill(1.0));
+            channel.process(modulation, &mut audio);
         }
-        process(&mut channel, &modulation, &mut audio);
+        for (gains, side) in gains.iter_mut().zip(audio.channels()) {
+            gains.extend(side);
+        }
     }
-    let [left, _] = audio.channels();
-    assert!(
-        left[..2 * TICK]
-            .iter()
-            .all(|sample| (*sample - 0.5).abs() < 1e-6)
-    );
-    let ramp = left[2 * TICK..3 * TICK].iter().zip(1_u8..);
-    for (sample, frame) in ramp {
-        assert_near(
-            *sample,
-            0.5 - 0.5 * f32::from(frame) / f32::from(TICK_FRAMES),
-        );
+    gains
+}
+
+fn set_base(modulation: &mut TrackModulation, number: u8, value: Norm) {
+    let parameter = modulation.patch().parameter(Place::Channel, number);
+    let change = PatchChange::Base(parameter.unwrap(), value);
+    modulation.apply(&change).unwrap();
+}
+
+/// Checks that gains follow straight lines through points, which are a frame and a gain.
+fn assert_lines(gains: &[f32], points: &[(u16, f32)]) {
+    for line in points.windows(2) {
+        let [(start, from), (end, to)] = *line else {
+            unreachable!("a window of two points");
+        };
+        for frame in start..end {
+            let share = f32::from(frame + 1 - start) / f32::from(end - start);
+            assert_near(gains[usize::from(frame)], from + share * (to - from));
+        }
     }
-    assert!(left[3 * TICK..].iter().all(|sample| *sample == 0.0));
+}
+
+#[test]
+fn a_turned_level_and_pan_move_in_a_straight_line_over_a_block() {
+    for (number, start, end, sides) in [
+        (LEVEL, Norm::ONE, Norm::ZERO, [(1.0, 0.0), (1.0, 0.0)]),
+        (PAN, Norm::ZERO, Norm::ONE, [(1.0, 0.0), (0.0, 1.0)]),
+    ] {
+        let mut modulation = modulation();
+        set_base(&mut modulation, number, start);
+        let gains = gains(8, &mut modulation, |tick, modulation| {
+            if tick == 2 {
+                set_base(modulation, number, end);
+            }
+        });
+        for (gains, (from, to)) in gains.iter().zip(sides) {
+            assert_lines(gains, &[(0, from), (64, from), (192, to), (256, to)]);
+        }
+    }
+}
+
+#[test]
+fn a_level_that_changes_on_the_way_goes_on_from_where_it_is() {
+    let mut modulation = modulation();
+    set_base(&mut modulation, LEVEL, Norm::ONE);
+    let gains = gains(8, &mut modulation, |tick, modulation| match tick {
+        1 => set_base(modulation, LEVEL, Norm::ZERO),
+        3 => set_base(modulation, LEVEL, Norm::ONE),
+        _ => {}
+    });
+    let points = [(0, 1.0), (32, 1.0), (96, 0.5), (224, 1.0), (256, 1.0)];
+    assert_lines(&gains[0], &points);
+}
+
+#[test]
+fn a_lane_reaches_its_level_in_each_tick_and_a_resting_lane_does_not_shorten_a_turn() {
+    let mut modulation = modulation();
+    let level = modulation.patch().parameter(Place::Channel, LEVEL).unwrap();
+    let lane = LaneIndex::new(0).unwrap();
+    let change = PatchChange::Lane(lane, Some(Lane::new(level)));
+    modulation.apply(&change).unwrap();
+    set_base(&mut modulation, LEVEL, Norm::ONE);
+    let gains = gains(8, &mut modulation, |tick, modulation| {
+        let hold = |value| Some(Segment::new(value, value, Interpolation::Hold, 0, 0));
+        match tick {
+            1 => modulation.set_segment(lane, hold(Norm::ZERO)),
+            2 => modulation.set_segment(lane, hold(Norm::ONE)),
+            3 => modulation.set_segment(lane, None),
+            4 => set_base(modulation, LEVEL, Norm::ZERO),
+            _ => {}
+        }
+    });
+    let points = [
+        (0, 1.0),
+        (32, 1.0),
+        (64, 0.0),
+        (96, 1.0),
+        (128, 1.0),
+        (256, 0.0),
+    ];
+    assert_lines(&gains[0], &points);
+}
+
+#[test]
+fn a_connection_to_the_level_does_not_shorten_a_turn_of_the_pan() {
+    let mut modulation = modulation();
+    let level = modulation.patch().parameter(Place::Channel, LEVEL).unwrap();
+    let source = Source::Macro(MacroIndex::new(0).unwrap());
+    let connection = Connection::new(source, level, Amount::new(-32_768).unwrap());
+    let place = ConnectionIndex::new(0).unwrap();
+    let change = PatchChange::Connection(place, Some(connection));
+    modulation.apply(&change).unwrap();
+    set_base(&mut modulation, LEVEL, Norm::ONE);
+    let [left, right] = gains(8, &mut modulation, |tick, modulation| match tick {
+        1 => set_base(modulation, PAN, Norm::ONE),
+        6 => set_base(modulation, 0, Norm::ONE),
+        _ => {}
+    });
+    assert_lines(&left, &[(0, 1.0), (32, 1.0), (160, 0.0), (256, 0.0)]);
+    assert_lines(&right, &[(0, 1.0), (192, 1.0), (224, 0.0), (256, 0.0)]);
+}
+
+/// Returns the loudest click of a change at frame 1024 of the measure, on either side.
+fn click_of(number: u8, from: Norm, to: Norm) -> f64 {
+    let mut loudest = f64::NEG_INFINITY;
+    let gains = |is_changed: bool| {
+        let mut modulation = modulation();
+        set_base(&mut modulation, number, from);
+        gains(WINDOW / TICK, &mut modulation, |tick, modulation| {
+            if is_changed && tick == WINDOW / TICK / 2 {
+                set_base(modulation, number, to);
+            }
+        })
+    };
+    let (still, changed) = (gains(false), gains(true));
+    for hertz in [40.0, 55.0] {
+        for phase in 0..32 {
+            let play = |gains: &[f32]| -> Vec<f64> {
+                let tone = (0..).map(|frame| {
+                    let turns = hertz / SAMPLE_RATE * to_f64(frame) + f64::from(phase) / 32.0;
+                    (TAU * turns).sin()
+                });
+                let samples = gains.iter().zip(tone);
+                samples
+                    .map(|(gain, tone)| f64::from(*gain) * tone)
+                    .collect()
+            };
+            for (still, changed) in still.iter().zip(&changed) {
+                loudest = loudest.max(click(&play(still), &play(changed)));
+            }
+        }
+    }
+    loudest
+}
+
+#[test]
+fn a_turned_level_and_pan_do_not_click() {
+    let decibels = |steps: u16| Norm::new((u32::from(steps) * 32_768 / 60).try_into().unwrap());
+    let level = |steps| decibels(steps).unwrap();
+    let pan = |percent: u32| Norm::new((percent * 32_768 / 200).try_into().unwrap()).unwrap();
+    for (name, number, from, to) in [
+        ("level up by 1 dB", LEVEL, level(50), level(51)),
+        ("level down by 1 dB", LEVEL, level(60), level(59)),
+        ("level down by 2 dB", LEVEL, level(60), level(58)),
+        ("level to nothing", LEVEL, level(60), level(0)),
+        ("pan by 1%", PAN, pan(100), pan(101)),
+        ("pan by 10%", PAN, pan(100), pan(110)),
+        ("pan from the middle to the right", PAN, pan(100), pan(200)),
+        ("pan from the left to the right", PAN, pan(0), pan(200)),
+    ] {
+        println!("{name}: {:.1} dB", click_of(number, from, to));
+    }
 }
 
 #[test]

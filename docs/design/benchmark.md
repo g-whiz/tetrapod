@@ -48,6 +48,7 @@ All kernels are written from the cited descriptions, and no code is copied. The 
 | Drum models | `Kick`, `Snare`, `Metal`, and `Clap`, and the loops and oscillators of `Metal` (Section 4.3.1 of `docs/design/engine.md`) | 288 bytes, 24 for the oscillators, and 7,392 bytes lent for the loops | `render(&mut self, output: &mut [f32])`. `Metal` also takes the square waves. |
 | Ring-down | Two critically damped decays for each channel, which start from the last 64 samples of a voice (Section 5.6 of `docs/design/engine.md`) | 48 bytes | `stop(&mut self, last: [&[f32; 32]; 2], gain: &StereoGain)`, and `add(&mut self, left: &mut [f32], right: &mut [f32])` |
 | Envelope | A line to 1, then a constant factor per frame towards the sustain level or 0 (Section 6 of `docs/design/engine.md`) | 32 bytes | `process(&mut self, samples: &mut [f32])` |
+| DC blocker | High-pass filter of the first order at 5 Hz (Section 8.2.4 of `docs/design/engine.md`) | 8 bytes | Stereo |
 | Limiter | One gain for both channels, with an instant attack (Section 8.3 of `docs/design/engine.md`) | 8 bytes | Stereo |
 | Modulation | `TrackModulation` of the crate `vave-mod` | `docs/design/modulation.md` | The same |
 
@@ -93,6 +94,7 @@ The test profile optimizes `vave-dsp`, because some tests run minutes of sound. 
 | Drum models | Section 12.4 of `docs/design/engine.md` |
 | Ring-down | For full-scale tones that stop at any of 64 phases, relative to a full-scale sine. Click from 2 to 8 kHz: below -80 dB at 55 Hz, -72 dB at 130 Hz, and -67 dB at 200 Hz. Thump from 30 to 200 Hz: at most 2 dB above that of a hard cut for sines from 240 to 1,200 Hz and for triangles of 450 and 600 Hz, and at most 3 dB for noise above 7 kHz. Click from 500 Hz to 8 kHz of a sine of 262 Hz: below -23.1 dB, and at least 3 dB below that of a hard cut. Thump of tones with long straight flanks, for which the kernel is worse than a hard cut: FM at a ratio of 1 below -5.2 dB at 262 Hz with an index of 0.3, and below -4.5 and -3.7 dB at 300 and 350 Hz with 0.5, and triangles below -4.1 and -3.2 dB at 262 and 350 Hz. Peak: at most 1.2 times the amplitude of a sine, 1.45 times that of the FM tone of 300 Hz, and for sines and triangles from 262 Hz up that of the last 32 samples. Exact silence after 1,280 frames. |
 | Envelope | Times within 1% or one frame, and the simulation in Section 12.1 of `docs/design/engine.md` |
+| DC blocker | Within 0.01 dB of the analytic response from 20 Hz to 18 kHz. A tone of 30, 40, or 60 Hz loses at most 0.13 dB and moves by at most 9.6 degrees. The slice after a broken one is that of a new filter. |
 | Limiter | No sample above the ceiling for random bits, NaN, infinities, and every power of two. For a sine from 40 Hz, the distortion is at most -36, -30, and -22 dB at 3, 6, and 12 dB above the ceiling. |
 | Modulation | Section 9 of `docs/design/modulation.md` |
 | Every kernel: stability | Output stays finite for 60 s of full-scale noise, while each parameter jumps at every control tick to a random value or to an end of its range. The filter covers 20 Hz to 20 kHz with Q up to 40, and is below -120 dBFS 20 s after the input stops. |
@@ -131,6 +133,7 @@ The constructor `new` takes the parameters in the order of this table. A functio
 | `noise` | `Noise` | `Brightness`. Only `new` also takes a seed, as its first argument. |
 | `drums::kick`, `drums::snare`, `drums::metal`, `drums::clap` | `Kick`, `Snare`, `Metal`, `Clap` | `Settings` of the module. Only `new` also takes a `Kind`, as its first argument, and a seed after it where the model has noise. |
 | `envelope` | `Envelope` | `Attack`, `Decay`, `Sustain`, `Release` |
+| `dc_blocker` | `DcBlocker` | None, and it has no `set` |
 | `limiter` | `Limiter` | None, and it has no `set` |
 
 `Oscillator` and `FmPair` also have a function `add`, which adds to the output instead of replacing it. `StereoGain`, at the root of the crate, sets the level and the pan of a signal in one pass and ramps both over one control tick. A voice can therefore stay in one channel until its last step and needs no buffer for each generator. `RingDown`, also at the root, ends the drum hits that give way to others (PROP-18 in Section 5 of `docs/design/architecture.md`). It has no parameters. `FadeOut` fades a voice that goes on sounding for 256 frames, as the engine plans for a replaced slice.

@@ -1029,7 +1029,7 @@ A project stores the mixer as one shared module: shared place 0, kind 0, with th
 
 Shared places 1 to 7 stay empty in the first version. A shared module holds at most 12 parameters, so the EQ and the compressor of the master chain (OD-9) become modules in places of their own. `MixerChange` then also gets the place.
 
-- The channel sets the level and the pan of a track and gives the levels of its two sends to the mixer. The gains and the sends move in a straight line over each tick.
+- The channel sets the level and the pan of a track and gives the levels of its two sends to the mixer. The gains and the sends move in a straight line over each tick. If neither a lane nor a connection moves the level, a new value of it takes 128 frames instead, and the same holds for the pan (proposal). A turned knob would click in a single tick, and a lane or an LFO already gives a value for each tick. The table after this list has the clicks.
 - The sends take the signal after the level, pan, and mute of the channel, so a quieter track also sends less.
 - The return of the reverb has a fixed factor of 0.25. Full-scale noise at the longest decay gave a peak of 3.1 (Section 3.2 of `docs/design/benchmark.md`), which this factor brings below 1 for one track that sends at full level. Several tracks together can exceed 1, and the limiter then lowers the output.
 - The tempo is the difference between the positions of the first and the last tick of a block, divided by the ticks between them. The positions are rounded, so a steady song gives slightly different values. A new value therefore counts only if it differs from the last one by more than 0.001% (proposal). The smallest step of the tempo is 0.003% at 300 BPM, where it is smallest. Each track measures the tempo in the same way. The sequencer changes the tempo only at frame 0 of a block and a jump lies before the first of these positions, so the engine needs no further event. The positions go on while playback is stopped. If they do not move, the last tempo stays.
@@ -1109,6 +1109,24 @@ These ideas were rejected:
 
 By the call graph of the image, the kernel needs 2,176 bytes of stack, and its largest frame, that of the reverb, has 1,080 bytes. Both keep the limits of Section 11.1.
 
+#### 8.2.4. Offset
+
+A pulse whose width is not 0.5 has a constant offset, and the distortion keeps it. A reviewer of this project measured up to -4.5 dBFS at the output, for three tracks of 4 notes with both pulses at a width of 0.25 and 12 dB of drive. The offset cannot be heard, and it takes up headroom ahead of the limiter. The master therefore runs the kernel `DcBlocker` of `vave-dsp` between its level and the limiter (proposal). It is a high-pass filter of the first order at 5 Hz.
+
+| Tone | Level | Phase |
+| --- | --- | --- |
+| 30 Hz | -0.12 dB | 9.5 degrees |
+| 40 Hz | -0.07 dB | 7.1 degrees |
+| 50 Hz | -0.04 dB | 5.7 degrees |
+| 60 Hz | -0.03 dB | 4.8 degrees |
+
+The table is calculated from the formula of the filter, and the tests of the kernel check 30, 40, and 60 Hz.
+
+- An offset that begins at once falls to 37% in 32 ms and to 1% in 147 ms (calculated). Until then it still takes up headroom.
+- The filter behind the limiter was rejected. It moves the phases of a limited signal, so the peaks reached 1.55 in a measurement by the reviewer, and nothing would limit them any more.
+- A sample that is not finite makes the rest of its block silent, on its side of the output. The filter starts anew in the next block. This also happens after an offset above 1,000, which no sound of the engine has.
+- Whether the analogue output of the unit blocks an offset (question 9 in Section 16) does not matter for this filter, because the limiter comes first.
+
 ### 8.3. Safety Limiter
 
 The limiter is the last step, and no parameter can switch it off. It is the kernel `Limiter` of `vave-dsp`. For each frame, it finds the louder channel, lowers the gain of both at once if that channel would exceed the ceiling, and lets the gain recover with a time constant of 100 ms. A final limit to the ceiling catches rounding, and a sample that is not finite becomes 0.
@@ -1116,7 +1134,7 @@ The limiter is the last step, and no parameter can switch it off. It is the kern
 - For every input, each sample of the output lies between -0.891 and 0.891, which is -1 dBFS (proposal).
 - It adds no delay. An instant attack distorts loud peaks, which is acceptable for a safety function.
 - The gain is 0 while a sample is more than about 150 dB above the ceiling, because an `f32` cannot hold the exact gain beside 1. Such a sample becomes silence.
-- It does not remove an offset: a constant input of 1,000 gives a constant output of 0.891. Question 10 in Section 16 covers this.
+- It does not remove an offset: a constant input of 1,000 gives a constant output of 0.891. The filter of Section 8.2.4 lies ahead of it for this reason.
 - After its creation, the master stays silent until its first block and then rises over 4,096 frames, or 93 ms.
 
 The distortion of a steady sine is all energy beside the sine from 20 Hz to 20 kHz, relative to the sine. A plain clip at the ceiling gives the same value for each of these frequencies (measured on the host):
@@ -1832,7 +1850,7 @@ Questions for a measurement or a later design:
 | 6 | Does the decoder read flash directly, or from a RAM buffer that is filled ahead (question 4 in Section 5.2 of `docs/design/benchmark.md`)? A buffer changes `Recording` and its caller, and no other part. | Directly |
 | 7 | How do recordings get onto the unit (question 5 in Section 10 of `docs/design/architecture.md`)? | The tests make their own recordings |
 | 9 | Does the analogue output of the unit block a constant offset? No source of this project says so. | Nothing relies on it |
-| 10 | Does the master need a filter that removes an offset ahead of the limiter? The answer to question 9 decides. | No filter |
+| 10 | Does the filter that removes an offset ahead of the limiter (Section 8.2.4) suit the owner? | The filter at 5 Hz |
 
 ## 17. Security Considerations
 

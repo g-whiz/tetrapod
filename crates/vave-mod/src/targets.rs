@@ -573,6 +573,11 @@ impl Targets {
         })
     }
 
+    /// Returns whether a connection moves a parameter for the whole track.
+    pub(crate) fn is_linked(&self, parameter: ParameterIndex) -> bool {
+        self.linked.contains(parameter)
+    }
+
     /// Returns the target of a parameter, if a connection or a note moves it.
     #[inline]
     pub(crate) fn of(&self, parameter: ParameterIndex) -> Option<&Target> {

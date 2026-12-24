@@ -422,6 +422,45 @@ impl TrackModulation {
         self.targets.modulation(parameter, &self.sources)
     }
 
+    /// Returns whether a lane or a connection moves a parameter for the whole track, as of
+    /// the last [`tick`](Self::tick).
+    ///
+    /// A lane counts only while it has a segment. A parameter that nothing moves changes
+    /// only with its base value, so a caller can give such a change more time.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_mod::{
+    ///     Curve, Descriptor, Interpolation, Lane, LaneIndex, ModuleDescriptor, ModuleKind, Norm,
+    ///     PatchChange, Place, Segment, SongPosition, TrackModulation, Unit,
+    /// };
+    ///
+    /// static MODULE: ModuleDescriptor = ModuleDescriptor::declare(ModuleKind::new(1), &[
+    ///     Descriptor::new(0, "Mix", Unit::Percent, Curve::Linear { min: 0.0, max: 1.0 }, Norm::ZERO),
+    /// ]);
+    /// let mut track = TrackModulation::new();
+    /// track.apply(&PatchChange::Module(Place::Instrument, Some(&MODULE)))?;
+    /// let mix = track.patch().parameter(Place::Instrument, 0).ok_or("no parameter")?;
+    /// let lane = LaneIndex::new(0)?;
+    /// track.apply(&PatchChange::Lane(lane, Some(Lane::new(mix))))?;
+    /// track.tick(SongPosition::START);
+    /// assert!(!track.is_moved(mix));
+    ///
+    /// let segment = Segment::new(Norm::ZERO, Norm::ONE, Interpolation::Linear, 0, 1 << 30);
+    /// track.set_segment(lane, Some(segment));
+    /// assert!(track.is_moved(mix));
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn is_moved(&self, parameter: ParameterIndex) -> bool {
+        let mut lanes = self.patch.lanes().iter().zip(&self.segments);
+        self.targets.is_linked(parameter)
+            || lanes.any(|(lane, segment)| {
+                segment.is_some() && lane.is_some_and(|lane| lane.parameter() == parameter)
+            })
+    }
+
     /// Returns the value of a parameter for a voice after its curve.
     ///
     /// The value belongs to the last tick, so a new voice has none before the
