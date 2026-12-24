@@ -12,7 +12,15 @@ The crate `vave-ui` turns presses and turns of the controls into changes of a so
 
 ## 1. Introduction
 
-The screens and what each control does are planned on the branch `feature/interface-design`. This document covers only the code. Everything here is a proposal, except that the owner decided on 2026-12-24 that the interface can be tried in the emulator, and chose the palette.
+The screens and what each control does are planned on the branch `feature/interface-design`. This document covers only the code. Everything here is a proposal, except these points, which the owner decided on 2026-12-24:
+
+- The interface can be tried in the emulator.
+- The palette.
+- Larger shapes are rounded, and the notes in the step editors are rectangles.
+- The icons of the drums.
+- The page of the simulation is published.
+
+The font Rubik was shown to the owner, who did not object. That is not a decision.
 
 ## 2. Terminology
 
