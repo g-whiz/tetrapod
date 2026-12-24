@@ -249,13 +249,24 @@ impl FullLoad {
     /// What the load held before has no effect. The function is not for the audio
     /// path.
     pub fn start(&mut self) {
-        self.start_with(slowest(HITS));
+        self.set_up(slowest(HITS));
     }
 
+    fn set_up(&mut self, instruments: [Instrument; TRACKS]) {
+        self.start_with(instruments);
+        for track in &mut self.tracks {
+            track.render(&mut |_| {});
+        }
+    }
+
+    /// Sets up all tracks and the master chain.
+    ///
+    /// The function stays a call. The sound of a track passes over the stack on its way
+    /// into the track, and that memory must not stay in use while the track renders.
+    #[inline(never)]
     fn start_with(&mut self, instruments: [Instrument; TRACKS]) {
         for ((track, instrument), number) in self.tracks.iter_mut().zip(instruments).zip(0..) {
             track.start(instrument, number);
-            track.render(&mut |_| {});
         }
         self.master.start();
     }

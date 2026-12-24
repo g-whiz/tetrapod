@@ -80,11 +80,11 @@ impl PartialLoad {
         let (load, _) = memory.full_load();
         match self {
             Self::Slowest => load.start(),
-            Self::WithoutFade => load.start_with(slowest(0)),
+            Self::WithoutFade => load.set_up(slowest(0)),
             Self::Busy => busy::start(load),
-            Self::Breaks => load.start_with([Instrument::Breaks(FASTEST); TRACKS]),
-            Self::Drums => load.start_with([Instrument::Drums(HITS); TRACKS]),
-            Self::Synthesizer => load.start_with([Instrument::Synthesizer; TRACKS]),
+            Self::Breaks => load.set_up([Instrument::Breaks(FASTEST); TRACKS]),
+            Self::Drums => load.set_up([Instrument::Drums(HITS); TRACKS]),
+            Self::Synthesizer => load.set_up([Instrument::Synthesizer; TRACKS]),
         }
     }
 
