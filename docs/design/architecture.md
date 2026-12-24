@@ -42,7 +42,7 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 
 ## 3. Owner Decisions
 
-The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-18, OD-32, and OD-43, which date from 2026-12-23.
+The owner made these decisions on 2026-12-22, except OD-36 to OD-90 and the present forms of OD-4, OD-13, OD-17, OD-18, OD-32, and OD-43, which date from 2026-12-23.
 
 | Decision | Subject | Content |
 | --- | --- | --- |
@@ -111,6 +111,7 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the pres
 | OD-63 | Noise in drum hits | Noise is a choice in the parameter that selects the recording of a hit, so a hit has a recording or noise beside its tone, and never both. For noise, `Smp level` sets the level and `Smp pitch` the brightness. Each hit also gets three parameters: a separate decay for the recording or noise, the FM feedback of the tone, and a choke for hi-hats. The owner answered "Yes, sounds good" to this proposal. |
 | OD-64 | Format of the breaks | Mono, in 3 bits per sample at about 22.05 kHz: "mono is fine for the breaks. just sum their channels" and "i think 3 bit is acceptable for all 3. sample rate matters way more". The paragraphs after this table describe the tests, and two ways to save space that are not used. |
 | OD-65 | Breaks in the firmware | 11 bars from 6 breaks: 3 of the Amen, 2 of Think (the one with the voices and one with drums only), 2 of Soul Pride, 2 of Hot Pants, 1 of Apache, and 1 of Funky Drummer. Which bars of each recording are used is an agent's choice, except for Think. The owner has not judged the cuts yet. |
+| OD-90 | Name of the instrument for breaks | Sampler: "This instrument should really be called a sampler" |
 
 The owner was also offered four as the number of connections, inserts, and drum hits, and did not choose it. The 32 connections (OD-43), 3 inserts (OD-6), and 8 configurable hits (OD-12) therefore stay.
 

@@ -99,7 +99,7 @@ A voice computes one channel, and its level and pan then place it in the stereo 
 
 ### 4.2. Sampler
 
-The owner named this instrument on 2026-12-24. It plays the breaks, and a recording is still called a break where it is one.
+The owner named this instrument (OD-90). It plays the breaks, and a recording is still called a break where it is one.
 
 The number of a note selects the slice. The slice starts at sample number x length / count of the recording, rounded down, in 32-bit arithmetic. The count is `Slices` for a recording of one bar (Section 4.2.3). A number at or above the count of slices starts nothing (proposal). The same holds if the chosen recording is missing or has 4 bits. `note_on` finds this out with `next_choice` of `Sample` and `Slices` before it calls `start_slice`, and returns `Placement::Dropped`. The sounding slice therefore goes on, no voice is taken, and the track counts one dropped note. The rejected alternative was to find this out in `render`, when the sounding slice has already given way and its note end is forgotten.
 
@@ -206,10 +206,10 @@ The rejected alternative was to add the counts 3, 6, 12, 24, and 48. One value w
 
 | Slowest block | Kernel `sampler` | `load-track-breaks`, without its inserts |
 | --- | --- | --- |
-| Modulation | 80,489 | 38,750 |
-| Sampler | 49,438 | 58,722 |
+| Modulation | 80,451 | 38,750 |
+| Sampler | 49,465 | 58,722 |
 
-In the kernel, a slice replaces another one at the largest speed, and its first sample lies 483 samples into a block of the format, which the decoder has to pass first. All 32 connections are used, and all parameters that a modulator can move change in each tick. The hand-made track plays 4 bits, although its decoder is cheaper for each frame. The reason why it still costs more has not been examined. The fastest block of the kernel takes 64,056 cycles for both parts.
+In the kernel, a slice replaces another one at the largest speed, and its first sample lies 483 samples into a block of the format, which the decoder has to pass first. All 32 connections are used, and all parameters that a modulator can move change in each tick. The hand-made track plays 4 bits, although its decoder is cheaper for each frame. The reason why it still costs more has not been examined. The fastest block of the kernel takes 64,067 cycles for both parts.
 
 By the call graph of the image, the kernel uses about 1,800 bytes of stack, with 1,060 in its largest frame.
 
