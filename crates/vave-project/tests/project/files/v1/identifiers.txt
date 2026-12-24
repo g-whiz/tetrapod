@@ -1,4 +1,5 @@
 instrument, module 1
+instrument, module 1: defaults matter from parameter 6
 instrument, module 1, parameter 0 Speed: Track Choices
 instrument, module 1, parameter 0 Speed: entry 0 Keep pitch
 instrument, module 1, parameter 0 Speed: entry 1 Follow tempo
@@ -21,6 +22,7 @@ instrument, module 1, parameter 5 Pan: takes a connection
 instrument, module 1 on 1 of 4 tracks
 instrument, module 1 with chops
 instrument, module 3
+instrument, module 3: defaults matter from parameter 24
 instrument, module 3, parameter 0 Osc 1 shape: Track Choices
 instrument, module 3, parameter 0 Osc 1 shape: entry 0 Saw
 instrument, module 3, parameter 0 Osc 1 shape: entry 1 Pulse
@@ -109,6 +111,7 @@ instrument, module 3 on 2 of 4 tracks
 instrument, module 3 on 3 of 4 tracks
 instrument, module 3 on 4 of 4 tracks
 insert, module 1
+insert, module 1: defaults matter from parameter 4
 insert, module 1, parameter 0 On: Track Choices
 insert, module 1, parameter 0 On: entry 0 On
 insert, module 1, parameter 0 On: entry 1 Off
@@ -125,6 +128,7 @@ insert, module 1, parameter 3 Resonance: Track Exponential { min: 0.5, octaves: 
 insert, module 1, parameter 3 Resonance: takes a lane
 insert, module 1, parameter 3 Resonance: takes a connection
 insert, module 2
+insert, module 2: defaults matter from parameter 3
 insert, module 2, parameter 0 On: Track Choices
 insert, module 2, parameter 0 On: entry 0 On
 insert, module 2, parameter 0 On: entry 1 Off
@@ -136,6 +140,7 @@ insert, module 2, parameter 2 Level: Track Decibels { min: -60.0, max: 0.0 }
 insert, module 2, parameter 2 Level: takes a lane
 insert, module 2, parameter 2 Level: takes a connection
 note effects, module 0
+note effects, module 0: defaults matter from parameter 4
 note effects, module 0, parameter 0 Key: Track Choices
 note effects, module 0, parameter 0 Key: entry 0 Project
 note effects, module 0, parameter 0 Key: entry 1 C
@@ -190,6 +195,7 @@ note effects, module 0, parameter 3 Tuning: entry 8 User 3
 note effects, module 0, parameter 3 Tuning: entry 9 User 4
 note effects, module 0, parameter 3 Tuning: takes a lane
 channel, module 0
+channel, module 0: defaults matter from parameter 8
 channel, module 0, parameter 0 Macro 1: Track Linear { min: 0.0, max: 1.0 }
 channel, module 0, parameter 0 Macro 1: takes a lane
 channel, module 0, parameter 1 Macro 2: Track Linear { min: 0.0, max: 1.0 }
@@ -211,6 +217,7 @@ channel, module 0, parameter 7 Reverb send: Track Decibels { min: -60.0, max: 0.
 channel, module 0, parameter 7 Reverb send: takes a lane
 channel, module 0, parameter 7 Reverb send: takes a connection
 slot, module 0
+slot, module 0: defaults matter from parameter 7
 slot, module 0, parameter 0 Shape: Track Choices
 slot, module 0, parameter 0 Shape: entry 0 Sine
 slot, module 0, parameter 0 Shape: entry 1 Triangle
@@ -249,6 +256,7 @@ slot, module 0, parameter 6 Restart: entry 0 Note
 slot, module 0, parameter 6 Restart: entry 1 Clip
 slot, module 0, parameter 6 Restart: entry 2 Never
 slot, module 1
+slot, module 1: defaults matter from parameter 6
 slot, module 1, parameter 0 Attack: Track Square { max: 10.0 }
 slot, module 1, parameter 0 Attack: takes a lane
 slot, module 1, parameter 0 Attack: takes a connection
@@ -268,6 +276,7 @@ slot, module 1, parameter 5 Bend: Track Exponential { min: 0.0625, octaves: 8.0 
 slot, module 1, parameter 5 Bend: takes a lane
 slot, module 1, parameter 5 Bend: takes a connection
 slot, module 2
+slot, module 2: defaults matter from parameter 5
 slot, module 2, parameter 0 Length: Track Choices
 slot, module 2, parameter 0 Length: entry 0 1
 slot, module 2, parameter 0 Length: entry 1 2
@@ -312,6 +321,7 @@ slot, module 2, parameter 4 Restart: entry 0 Note
 slot, module 2, parameter 4 Restart: entry 1 Clip
 slot, module 2, parameter 4 Restart: entry 2 Never
 slot, module 3
+slot, module 3: defaults matter from parameter 5
 slot, module 3, parameter 0 Rate: Track Exponential { min: 0.01, octaves: 11.965784 }
 slot, module 3, parameter 0 Rate: takes a lane
 slot, module 3, parameter 0 Rate: takes a connection
@@ -357,6 +367,7 @@ slot, module 3, parameter 4 Restart: entry 0 Note
 slot, module 3, parameter 4 Restart: entry 1 Clip
 slot, module 3, parameter 4 Restart: entry 2 Never
 shared place 0, module 0
+shared place 0, module 0: defaults matter from parameter 12
 shared place 0, module 0, parameter 0 Delay note: Track Choices
 shared place 0, module 0, parameter 0 Delay note: entry 0 Free
 shared place 0, module 0, parameter 0 Delay note: entry 1 1/32

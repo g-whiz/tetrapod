@@ -29,7 +29,7 @@ fn module(kind: u8, parameters: &[Descriptor]) -> ModuleDescriptor {
 }
 
 fn describe_instrument(instrument: &Instrument) -> Vec<String> {
-    let mut lines = describe("instrument", instrument.module());
+    let mut lines = describe("instrument", instrument.module(), RECORDED);
     let name = lines[0].clone();
     lines.extend((1..=instrument.tracks()).map(|count| format!("{name} on {count} of 4 tracks")));
     if instrument.has_chops() {
@@ -38,9 +38,17 @@ fn describe_instrument(instrument: &Instrument) -> Vec<String> {
     lines
 }
 
-fn describe(place: &str, module: &ModuleDescriptor) -> Vec<String> {
+/// Returns the facts about a module. `recorded` says which parameters the module had at
+/// first. A save stores every value, so only a parameter that joined later takes its
+/// default when an older project loads.
+fn describe(place: &str, module: &ModuleDescriptor, recorded: &str) -> Vec<String> {
     let name = format!("{place}, module {}", module.kind().number());
-    let mut lines = vec![name.clone()];
+    let later = format!("{name}: defaults matter from parameter ");
+    let numbers = module.parameters().iter().map(Descriptor::number);
+    let next = numbers.max().map_or(0, |number| number + 1);
+    let first = recorded.lines().find_map(|line| line.strip_prefix(&later));
+    let first = first.map_or(next, |number| number.parse().unwrap());
+    let mut lines = vec![name.clone(), format!("{later}{first}")];
     for parameter in module.parameters() {
         let name = format!(
             "{name}, parameter {} {}",
@@ -54,6 +62,10 @@ fn describe(place: &str, module: &ModuleDescriptor) -> Vec<String> {
             lines.extend(entries.map(|(index, entry)| format!("{name}: entry {index} {entry}")));
         } else {
             lines.push(format!("{name}: {scope:?} {:?}", parameter.curve()));
+        }
+        if parameter.number() >= first {
+            let default = parameter.default_value();
+            lines.push(format!("{name}: {default:?} by default"));
         }
         if place.starts_with(SHARED) {
             continue;
@@ -79,16 +91,16 @@ fn present() -> Vec<String> {
     let of_tracks = places.into_iter().flat_map(|(place, modules)| {
         modules
             .iter()
-            .flat_map(move |module| describe(place, module))
+            .flat_map(move |module| describe(place, module, RECORDED))
     });
-    let slots = ModulatorKind::ALL.map(|kind| describe("slot", kind.descriptor()));
+    let slots = ModulatorKind::ALL.map(|kind| describe("slot", kind.descriptor(), RECORDED));
     let shared = (0..)
         .zip(lists.shared())
         .flat_map(|(place, modules): (u8, _)| {
             let place = format!("{SHARED} {place}");
             modules
                 .iter()
-                .flat_map(move |module| describe(&place, module))
+                .flat_map(move |module| describe(&place, module, RECORDED))
         });
     instruments
         .chain(of_tracks)
@@ -189,9 +201,9 @@ fn a_changed_identifier_breaks_a_recorded_line() {
             ),
         ),
     ];
-    let recorded = describe("insert", &MODULE);
+    let recorded = describe("insert", &MODULE, "");
     for (change, module) in &changed {
-        let present = describe("insert", module);
+        let present = describe("insert", module, "");
         assert!(
             !missing(&lines(&recorded), &lines(&present)).is_empty(),
             "{change}"
@@ -215,8 +227,9 @@ fn an_addition_only_adds_lines() {
     let [_, attack, release] = PARAMETERS;
     let longer = parameter(0, "Type", Curve::Choices(&["Low", "High", "Band"]));
     let decay = parameter(3, "Decay", Curve::Square { max: 8.0 });
-    let recorded = describe("insert", &MODULE);
-    let present = describe("insert", &module(1, &[longer, attack, release, decay]));
+    let recorded = describe("insert", &MODULE, "");
+    let present = module(1, &[longer, attack, release, decay]);
+    let present = describe("insert", &present, &recorded.join("\n"));
     assert_eq!(missing(&lines(&recorded), &lines(&present)), [""; 0]);
     assert_eq!(
         missing(&lines(&present), &lines(&recorded)),
@@ -224,8 +237,33 @@ fn an_addition_only_adds_lines() {
             "insert, module 1, parameter 0 Type: entry 2 Band",
             "insert, module 1, parameter 0 Type: takes a connection",
             "insert, module 1, parameter 3 Decay: Track Square { max: 8.0 }",
+            "insert, module 1, parameter 3 Decay: Norm(0) by default",
             "insert, module 1, parameter 3 Decay: takes a lane",
             "insert, module 1, parameter 3 Decay: takes a connection",
         ]
     );
+}
+
+#[test]
+fn only_the_default_of_a_later_parameter_is_a_fact() {
+    let [kind, attack, release] = PARAMETERS;
+    let with_default = |parameter: Descriptor, default| {
+        let (number, name) = (parameter.number(), parameter.name());
+        Descriptor::new(number, name, Unit::None, parameter.curve(), default)
+    };
+    let decay = parameter(3, "Decay", release.curve());
+    let first = describe("insert", &MODULE, "").join("\n");
+    let recorded = module(1, &[kind, attack, release, decay]);
+    let recorded = describe("insert", &recorded, &first);
+    let changed = with_default(decay, Norm::ONE);
+    let changed = module(1, &[kind, attack, release, changed]);
+    let changed = describe("insert", &changed, &recorded.join("\n"));
+    assert_eq!(
+        missing(&lines(&recorded), &lines(&changed)),
+        ["insert, module 1, parameter 3 Decay: Norm(0) by default"]
+    );
+
+    let release = with_default(release, Norm::ONE);
+    let present = describe("insert", &module(1, &[kind, attack, release]), &first);
+    assert_eq!(present.join("\n"), first);
 }
