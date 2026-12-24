@@ -207,6 +207,38 @@ With `Unison` on, one note plays all voices that `Voices` allows, detuned agains
 
 A note with 4 voices costs what a chord of 4 notes costs. A chord of supersaws would need more saws in each voice. By the calibrated estimate, one saw takes about 610 cycles per voice and tick, and its frequency about 120 more. With 4 voices, each further saw per voice then costs about 11,700 cycles per block, and 7 saws in place of 2 cost about 58,000 (calculated). That is 6% of a block of one core at 320 MHz and adds 45% to the cycles of the synthesizer. The state grows by 16 bytes for each saw. This form is not built, because the full load leaves almost no room for it.
 
+#### Desired Patches
+
+The owner wants five patches (2026-12-24). They are patches of this engine and not engines: "Supersaw isn't an engine per se, just a desired patch". On the other four, the owner said "All 4 of those are definitely desired." The values below are proposals that a listening test has to confirm. A parameter that a row leaves out matters little, and "envelope" and "LFO" are modulators for each voice.
+
+| Patch | Oscillators and filter | Amplitude and notes | Connections | Inserts |
+| --- | --- | --- | --- | --- |
+| Supersaw | Two saws, `Interval` 0.11, `Cutoff` 5,200 Hz, `Resonance` 0.8 | `Unison` on with 4 voices, `Detune` 0.16, `Spread` 0.85, `Release` 0.28 s | Envelope with 0.3 s of decay to `Cutoff`, 0.12 | None |
+| Reese bass | Two saws, `Interval` 0.4, `Cutoff` 420 Hz, `Resonance` 1.8 | 1 voice, `Retrigger` off, `Sustain` 1, `Glide time` 70 ms, `Connected` | LFO at 0.3 Hz that never restarts to `Cutoff`, 0.14 | Distortion, 9 dB |
+| Acid line | One saw, `Mix` 0, `Cutoff` 110 to 660 Hz by hand, `Resonance` 14 | 1 voice, `Retrigger` off, `Decay` 1.2 s to 0, `Glide time` 60 ms, `Settling`, `Connected` | Envelope with 0.25 s of decay to `Cutoff`, 0.26. Note level to `Cutoff`, 0.16, and to `Resonance`, 0.1 | Distortion, 15 dB |
+| Hoover | Saw, and a pulse at `Interval` -12, `Cutoff` 3,800 Hz | `Unison` on with 4 voices, `Detune` 0.25, `Spread` 0.7, `Glide time` 80 ms | Envelope with 0.16 s of decay to `Pitch`, 0.11, which is 7 semitones. LFO at 4.5 Hz to `Osc 2 width`, 0.4 | None |
+| Plucks | Saw and pulse, `Interval` 0.06, `Cutoff` 220 Hz, `Resonance` 2 | 4 voices, `Attack` 1 ms, `Decay` 0.45 s to 0 | Envelope with 0.16 s of decay to `Cutoff`, 0.45. Note level to `Cutoff`, 0.06 | None |
+
+What was checked:
+
+- The finest step of `Interval` is 48 / 32,768 semitones, or 0.15 cents, and its range is 24 semitones each way (calculated). Two saws of 55 Hz that lie one step apart beat once in about 215 s, so the steps are fine enough for a Reese bass.
+- Overlapping notes slide already. `vave-seq` marks a note as `Connected` if the earlier one still sounds or ends in the same frame, so a step that lasts longer than its place in the clip makes a slide. The legato that `vave-seq` lacks concerns the launch of clips. No setting of a step says "slide", so the length has to say it.
+- The filter has no self-oscillation, because it is linear and `Resonance` ends at 40. At 14, it rings clearly.
+- The control tick does not blunt a pluck. A new voice reads its parameters for the end of its first tick and has them from its first sample, so the filter starts open. By then, an envelope with 0.16 s of decay has lost at most 0.5% of its way (calculated). The amplitude envelope moves with each sample, and its attack is at least 1 ms.
+
+What is missing, ordered by the number of patches that it blocks:
+
+| Missing part | Patches | Smallest change |
+| --- | --- | --- |
+| Insert slots, which hold the distortion | 2: Reese bass, acid line | Step 12. The kernel exists. |
+| Sub oscillator beside a saw and a pulse | 1: hoover. A Reese bass gains from it too. | A parameter `Sub level` with the number 24, and a third oscillator one octave below the first. It costs about 15,000 cycles per block with 4 voices (calculated). Until then, the second oscillator is both the pulse and the sub. |
+| Chorus | 1: hoover | An insert with a delay line, for which Section 11 reserves the memory |
+| Chords in unison | 1: supersaw | More saws in each voice, as above |
+| Filter that drives itself and oscillates | 1: acid line | The acid filter of the roadmap |
+| Setting for a slide | 1: acid line, for convenience only | A key of the step editor that sets the length of the note |
+
+Nothing blocks the plucks and the lead form of the supersaw.
+
 ### 4.5. Values of a Note
 
 | Value | Use in the engine | Marked in the descriptor |
