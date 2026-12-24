@@ -1181,7 +1181,8 @@ fn a_sweep_time_from_before_the_first_segment_counts_from_the_start() {
         };
         changed.set(settings);
         let mut plain = Kick::new(kind, 1, settings);
-        let [mut first, mut second] = [[0.0; 100 * TICK]; 2];
+        let mut first = [0.0; 100 * TICK];
+        let mut second = first;
         changed.render(&mut first);
         plain.render(&mut second);
         assert!(first.iter().eq(&second), "{kind:?} mixes two times");
