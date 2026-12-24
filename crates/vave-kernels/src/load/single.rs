@@ -34,6 +34,6 @@ fn render(
     instrument: Instrument,
     drive: &mut dyn FnMut(&mut StagedProcess<'_>),
 ) {
-    load.start_with([instrument; TRACKS]);
+    load.set_up([instrument; TRACKS]);
     render_first(1, load, drive);
 }

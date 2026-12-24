@@ -131,3 +131,14 @@ fn an_image_without_results_has_no_cost() {
         "{error}"
     );
 }
+
+#[test]
+fn a_stack_pointer_that_skips_the_reserve_is_found_without_a_write() {
+    /// `ssp = 0x01c7a000; sp = 0x01c7c000; sp = 0x01c79000; sp = 0x01c7c000; 1: goto 1b`
+    const SKIP: [u8; 26] = [
+        0xed, 0xff, 0x00, 0xa0, 0xc7, 0x01, 0xee, 0xff, 0x00, 0xc0, 0xc7, 0x01, 0xee, 0xff, 0x00,
+        0x90, 0xc7, 0x01, 0xee, 0xff, 0x00, 0xc0, 0xc7, 0x01, 0xf7, 0x9f,
+    ];
+    let error = measure_load(&SKIP, 5).unwrap_err().to_string();
+    assert!(error.contains("the main stack has fewer"), "{error}");
+}

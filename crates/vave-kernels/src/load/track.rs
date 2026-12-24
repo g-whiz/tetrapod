@@ -37,6 +37,7 @@ pub(super) enum Instrument {
 pub struct Track {
     pub(super) modulation: TrackModulation,
     pub(super) position: SongPosition,
+    voices: Option<Voices>,
     sound: Option<Sound>,
     blocks: u8,
     left: [f32; BLOCK_FRAMES],
@@ -45,7 +46,6 @@ pub struct Track {
 
 #[derive(Clone, Debug)]
 struct Sound {
-    voices: Voices,
     /// Memory for the samples of one voice.
     samples: Slice,
     of_voice: [Option<ParameterIndex>; 7],
@@ -75,6 +75,7 @@ impl Track {
         Self {
             modulation: TrackModulation::new(),
             position: SongPosition::START,
+            voices: None,
             sound: None,
             blocks: 0,
             left: [0.0; BLOCK_FRAMES],
@@ -86,7 +87,8 @@ impl Track {
         self.start_modulation(number);
         patch::set_up(&mut self.modulation, FULL);
         self.blocks = 0;
-        self.sound = Some(Sound::new(instrument, &self.modulation));
+        self.sound = Some(Sound::new(&self.modulation));
+        self.voices = Some(Voices::new(instrument));
     }
 
     /// Empties the modulation of the track, whose seed depends on `number`.
@@ -102,7 +104,7 @@ impl Track {
     ///
     /// The function is for the audio path, whose limit it measures.
     pub fn render(&mut self, observe: &mut dyn FnMut(Stage)) {
-        let Some(sound) = &mut self.sound else {
+        let (Some(voices), Some(sound)) = (&mut self.voices, &mut self.sound) else {
             return;
         };
         let starts = self.blocks == 0;
@@ -111,13 +113,13 @@ impl Track {
         let (right, _) = self.right.as_chunks_mut::<TICK_FRAMES>();
         for (tick, (left, right)) in left.iter_mut().zip(right).enumerate() {
             if starts && tick == 0 {
-                patch::start_notes(&mut self.modulation, sound.voices.count(), self.position);
-                sound.voices.start();
+                patch::start_notes(&mut self.modulation, voices.count(), self.position);
+                voices.start();
             }
             self.position = self.position.advanced(TICK_ADVANCE);
             self.modulation.tick(self.position);
             observe(Stage::Modulation);
-            sound.render(&self.modulation, left, right, observe);
+            sound.render(voices, &self.modulation, left, right, observe);
         }
     }
 
@@ -129,19 +131,9 @@ impl Track {
 }
 
 impl Sound {
-    fn new(instrument: Instrument, modulation: &TrackModulation) -> Self {
+    fn new(modulation: &TrackModulation) -> Self {
         let find = |number| modulation.patch().parameter(Place::Instrument, number);
         Self {
-            voices: match instrument {
-                Instrument::Breaks(reading) => Voices::Breaks {
-                    slice: Mixed::new(Break::new(reading)),
-                    replaced: None,
-                },
-                Instrument::Drums(replacing) => Voices::Drums(Kit::new(replacing)),
-                Instrument::Synthesizer => {
-                    Voices::Synthesizer([(); 4].map(|()| Mixed::new(Synth::new())))
-                }
-            },
             samples: [0.0; TICK_FRAMES],
             of_voice: [64, 68, 72, 65, 69, 73, 66].map(find),
             of_track: [0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3].map(find),
@@ -155,6 +147,7 @@ impl Sound {
     /// Renders one control tick over `left` and `right`.
     fn render(
         &mut self,
+        voices: &mut Voices,
         modulation: &TrackModulation,
         left: &mut Slice,
         right: &mut Slice,
@@ -162,7 +155,7 @@ impl Sound {
     ) {
         let numbers = &self.of_voice;
         let values = |voice| voice_values(modulation, numbers, voice);
-        observe(match &mut self.voices {
+        observe(match voices {
             Voices::Breaks { slice, replaced } => {
                 let samples = &mut self.samples;
                 mix_voices(slice::from_mut(slice), values, samples, left, right);
@@ -217,6 +210,19 @@ impl Sound {
 }
 
 impl Voices {
+    fn new(instrument: Instrument) -> Self {
+        match instrument {
+            Instrument::Breaks(reading) => Self::Breaks {
+                slice: Mixed::new(Break::new(reading)),
+                replaced: None,
+            },
+            Instrument::Drums(replacing) => Self::Drums(Kit::new(replacing)),
+            Instrument::Synthesizer => {
+                Self::Synthesizer([(); 4].map(|()| Mixed::new(Synth::new())))
+            }
+        }
+    }
+
     const fn count(&self) -> usize {
         match self {
             Self::Breaks { .. } => 1,
