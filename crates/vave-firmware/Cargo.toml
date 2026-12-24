@@ -28,6 +28,11 @@ name = "vave-prototype"
 path = "src/prototype/main.rs"
 required-features = ["emulator-prototype"]
 
+[[bin]]
+name = "vave-drawing-cost"
+path = "src/drawing_cost.rs"
+required-features = ["emulator-prototype"]
+
 [dependencies]
 fm1.workspace = true
 static_cell = { workspace = true, optional = true }

@@ -155,6 +155,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | Once per clone, and after `scripts/device-pins.bash` or either `Cargo.lock` changes | `just toolchain-install`, which `just check-device` needs |
 | The recovery core, its glue, the clock switch, the status message, or their scenarios | `just check-device-recovery`, `just check-device-recovery-block`, `just check-device-clock-code`. `just recovery-inputs` shows why the dependency hash changed. |
 | Code of the sound engine, for an estimate of its cycles | `just device-cost` |
+| Code that draws, for an estimate of its cycles | `just device-drawing-cost` |
 | The RAM reader or its checks | `just check-device-ram-reader`, `just check-device-ram-reader-self-test` |
 | The timing program or its checks | `just check-device-ram-timing`, `just check-device-ram-timing-self-test`, `just test-emulator-runner`. `just ram-timing-unexecuted LEVEL` prints what a review has to read. |
 | The interface or its image | `just test-host`, `just check-device-prototype`. `just interface-screens DIRECTORY` draws the screens, `just emulator-page` shows the image in the browser, and `just interface-page` shows the page of the simulation. |

@@ -10,10 +10,10 @@ use std::{
 };
 
 use vave_emulator_runner::{
-    BlockCost, Cost, ImageCost, Package, RamTimingCheck, SILENT_FRAMES, StopAt, TONE_FRAMES,
+    BlockCost, Cost, ImageCost, Package, RamTimingCheck, SILENT_FRAMES, StopAt, Strip, TONE_FRAMES,
     check_block, check_prototype, check_ram_reader, check_ram_timing, check_recovery,
     check_results, check_tone, describe_log, emulator_package, holds_log_register, measure_cost,
-    record, report_ram_timing,
+    measure_drawing, record, report_ram_timing,
 };
 use vave_kernels::{BLOCK_FRAMES, RESULTS_END, TONE_LINE};
 use vave_ram_timing::{CASES, FIRST_COMMAND, IMAGE_START, RESULT_WORDS, RESULTS_START, Results};
@@ -36,6 +36,9 @@ FM-1 emulator and checks what they do. CHECK is one of:
   results IMAGE   the kernel results in the log match those of this computer
   cost IMAGE      an estimate of the cycles that each block of the full load and
                   of the modulation takes, without misses of the caches
+  drawing-cost IMAGE
+                  an estimate of the cycles that the drawing of each screen takes,
+                  without misses of the caches
   prototype IMAGE the interface starts, answers keys on every screen that the
                   script opens, plays its song in time, and stops
   recovery RELEASE TEST
@@ -70,6 +73,7 @@ Exits 1 when a file fails the check, and 2 when one cannot be read or written.
 ";
 
 const LIMIT_MS: u64 = 10_000;
+const DRAWING_LIMIT_MS: u64 = 60_000;
 const HOLDS_LOG_REGISTER: &str = "the image holds the address of the log register";
 
 fn main() -> io::Result<ExitCode> {
@@ -118,6 +122,7 @@ fn main() -> io::Result<ExitCode> {
         ("silence", [image]) => silence(image),
         ("results", [image]) => results(image),
         ("cost", [image]) => cost(image),
+        ("drawing-cost", [image]) => drawing_cost(image),
         ("prototype", [image]) => check_prototype(image)
             .map(|()| "answers its keys and plays in time".to_owned())
             .map_err(|error| error.to_string()),
@@ -316,6 +321,49 @@ fn tone(image: &[u8], expected_log: &str) -> Result<String, String> {
     let [left, right] =
         check_tone(recording.frames()).map_err(|error| format!("{error}, {log}"))?;
     Ok(format!("left {left}, right {right}, {log}"))
+}
+
+/// The cycles of a block of 128 frames and those of a thirtieth of a second, at 320 MHz.
+const CYCLES_PER_BLOCK: u64 = 928_798;
+const CYCLES_PER_PICTURE: u64 = 320_000_000 / 30;
+
+fn drawing_cost(image: &[u8]) -> Result<String, String> {
+    let screens = measure_drawing(image, DRAWING_LIMIT_MS).map_err(|error| error.to_string())?;
+    let percent = |part: u64, whole: u64| part * 1_000 / whole;
+    let tenths = |value: u64| format!("{}.{} %", value / 10, value % 10);
+    let cycles = |strips: &[Strip]| -> u64 {
+        let costs = strips.iter().map(|strip| strip.cost.calibrated_cycles());
+        costs.sum()
+    };
+    let tiles = |strips: &[Strip]| -> usize { strips.iter().map(|strip| strip.tiles).sum() };
+    let mut lines = vec![format!(
+        "calibrated cycles of a picture, without the transfer to the display and without misses of the caches\n{:<28} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>9} {:>9}",
+        "screen", "full", "of 1/30 s", "tiles", "later", "of 1/30 s", "tiles", "strip", "of block"
+    )];
+    for screen in &screens {
+        let Some((full, later)) = screen.pictures.split_first() else {
+            continue;
+        };
+        let slowest = later.iter().map(|strips| cycles(strips)).max();
+        let slowest = slowest.unwrap_or_default();
+        let most_tiles = later.iter().map(|strips| tiles(strips)).max();
+        let strips = screen.pictures.iter().flatten();
+        let strip = strips.map(|strip| strip.cost.calibrated_cycles()).max();
+        let strip = strip.unwrap_or_default();
+        lines.push(format!(
+            "{:<28} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>9} {:>9}",
+            screen.name,
+            cycles(full),
+            tenths(percent(cycles(full), CYCLES_PER_PICTURE)),
+            tiles(full),
+            slowest,
+            tenths(percent(slowest, CYCLES_PER_PICTURE)),
+            most_tiles.unwrap_or_default(),
+            strip,
+            tenths(percent(strip, CYCLES_PER_BLOCK)),
+        ));
+    }
+    Ok(lines.join("\n"))
 }
 
 fn cost(image: &[u8]) -> Result<String, String> {

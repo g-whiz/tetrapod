@@ -7,7 +7,7 @@ usage: device-build IMAGE
 
 Builds one device image with the pinned toolchain and writes it to
 target/device/IMAGE.elf and, as the raw contents of the application flash, to
-target/device/IMAGE.bin. The last three are for the emulator only:
+target/device/IMAGE.bin. The last four are for the emulator only:
   vave-firmware           the firmware with its default features
   vave-firmware-test      the firmware as a test build, with silent audio and
                           commands that make it fail
@@ -15,6 +15,8 @@ target/device/IMAGE.bin. The last three are for the emulator only:
   vave-dsp-check          the results of the signal processing kernels
   vave-prototype          the interface with simple sounds, without a recovery
                           core
+  vave-drawing-cost       the screens of the interface, with a mark in the log
+                          for each strip that is drawn
 The recovery core is linked first, and its bytes go into every image of
 vave-firmware.
 EOF
@@ -35,6 +37,9 @@ case "${1:-}" in
         for package in vave-demo vave-dsp vave-engine vave-ui vave-firmware; do
             selection+=(--config "profile.firmware.package.${package}.opt-level=3")
         done
+        ;;
+    vave-drawing-cost)
+        selection=(--bin vave-drawing-cost --features emulator-prototype)
         ;;
     *)
         usage >&2

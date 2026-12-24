@@ -43,6 +43,12 @@ All colours are in the module `theme`, with names for their purpose. No other mo
 
 The palette takes its dark tones, its track colours, and the ends of its pan scale from Tokyo Night (Apache-2.0) [TOKYO], and its yellow, white, and grey tones from the palette of Radix (MIT) [RADIX].
 
+### 3.1. The Time to Draw
+
+`just device-drawing-cost` estimates the cycles that each screen needs. The image `vave-drawing-cost` opens the screens while the demo plays, and draws each one four times, 46 ms apart. The runner counts its instructions with the calibrated costs of `just device-cost`, so the figures leave out the misses of the caches and the transfer to the display.
+
+CPU0 has about 928,800 cycles in a block of 128 frames, and 10.67 million in the 1/30 s from one picture to the next (calculated for 320 MHz). With the firmware profile, a whole picture takes 52% to 94% of this time (estimate), and one in which nothing changed takes 37% to 74%, because each strip is drawn before its checksums show that it is the same. The slowest strip takes 99% of a block.
+
 ## 4. The Image `vave-prototype`
 
 One core renders the sound and draws. The main loop hands over a finished block of 256 frames, renders the next one, and uses the time that is left for one strip after another. An interrupt scans the panel every 200 us, half as often as the board support crate recommends, because the emulator has to emulate each scan. When a block comes late, the image writes a line to the log and takes one voice from the pads.
@@ -135,7 +141,7 @@ Samples stay out of the repository, and this image has none. An image with sampl
 ## 9. Operational Considerations
 
 - `vave-ui` has no Cargo features. It uses `core`, `vave-mod`, and `vave-seq`, and runs on the host and on the target.
-- `vave-firmware` has the feature `emulator-prototype`, which is off by default and builds the binary `vave-prototype`.
+- `vave-firmware` has the feature `emulator-prototype`, which is off by default and builds the binaries `vave-prototype` and `vave-drawing-cost`.
 - `vave-demo` and `vave-web` have no Cargo features. `vave-web` uses the standard library and runs in a browser and on the host.
 - A full song refuses a new note. The interface keeps the song as it is, and a flag tells the caller.
 - If the browser cannot emulate the image in real time, the sound breaks up. Another clock can be chosen in the page. At 120 MHz the image itself is too slow, and at 160 MHz it is not (measured in the emulator).

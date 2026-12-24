@@ -1,0 +1,172 @@
+//! Draws each screen of the interface while the demo plays, for the emulator only.
+//!
+//! The lines in the log tell the host where the drawing of each strip begins and ends,
+//! so that it can add up the cycles between them.
+
+#![cfg_attr(target_os = "none", no_std, no_main, feature(asm_experimental_arch))]
+
+mod emulator_log;
+mod stop;
+
+use fm1::{Board, entry};
+use static_cell::ConstStaticCell;
+use vave_demo::{Frame, Memory, Sound};
+use vave_ui::{Button, Control, Event, Interface, Key, Knob, Picture, Session, Time};
+
+use crate::emulator_log::write_line;
+
+entry!(run);
+
+const FRAMES: usize = 256;
+/// The pictures of a screen after the first one, which shows everything anew.
+const LATER_PICTURES: u32 = 3;
+/// The blocks between two pictures, which last 46 ms.
+const BLOCKS_BETWEEN: u32 = 8;
+
+static SESSION: ConstStaticCell<Session> = ConstStaticCell::new(Session::new());
+static PICTURE: ConstStaticCell<Picture> = ConstStaticCell::new(Picture::new());
+static MEMORY: Memory = Memory::new();
+static BLOCK: ConstStaticCell<[Frame; FRAMES]> = ConstStaticCell::new([[0; 2]; FRAMES]);
+
+struct Device {
+    session: &'static mut Session,
+    picture: &'static mut Picture,
+    block: &'static mut [Frame; FRAMES],
+    sound: Sound,
+    interface: Interface,
+    blocks: u32,
+}
+
+fn run(_: Board) -> ! {
+    let mut device = Device {
+        session: SESSION.take(),
+        picture: PICTURE.take(),
+        block: BLOCK.take(),
+        sound: Sound::new(&MEMORY),
+        interface: Interface::new(),
+        blocks: 0,
+    };
+    if vave_ui::fill_with_demo(device.session).is_err() {
+        write_line("the demo does not fit");
+        stop::halt_masked();
+    }
+    device.show_screens();
+    write_line("end");
+    stop::halt_masked()
+}
+
+impl Device {
+    fn show_screens(&mut self) {
+        let edit = Control::Button(Button::Edit);
+        let home = Control::Button(Button::Home);
+        let instrument = Control::Button(Button::Seq);
+
+        self.tap(black(6));
+        self.play(100);
+        self.measure("screen overview");
+        self.tap(black(1));
+        self.measure("screen mixer");
+        for (key, steps, held, track) in [
+            (
+                0,
+                "screen drum steps",
+                "screen drum steps, step held",
+                "screen drums",
+            ),
+            (
+                4,
+                "screen break steps",
+                "screen break steps, step held",
+                "screen sampler",
+            ),
+            (
+                8,
+                "screen bass steps",
+                "screen bass steps, note held",
+                "screen bass",
+            ),
+            (
+                12,
+                "screen pad steps",
+                "screen pad steps, note held",
+                "screen pads",
+            ),
+        ] {
+            self.tap(home);
+            self.press(white(key));
+            self.tap(edit);
+            self.release(white(key));
+            self.measure(steps);
+            self.press(white(0));
+            self.interface
+                .handle(Event::Turn(Knob::One, 1), self.session, self.now());
+            self.measure(held);
+            self.release(white(0));
+            self.tap(instrument);
+            self.measure(track);
+        }
+    }
+
+    fn measure(&mut self, name: &str) {
+        write_line(name);
+        self.picture.forget();
+        for _ in 0..=LATER_PICTURES {
+            write_line("picture");
+            let now = self.now();
+            for _ in 0..Picture::STRIPS {
+                let mut tiles = 0;
+                write_line("start");
+                self.picture.draw_next(
+                    |canvas| self.interface.draw(canvas, self.session, now),
+                    |region| tiles += region.width() / 30,
+                );
+                write_line("drawn");
+                (0..tiles).for_each(|_| write_line("tile"));
+            }
+            self.play(BLOCKS_BETWEEN);
+        }
+    }
+
+    fn play(&mut self, blocks: u32) {
+        for _ in 0..blocks {
+            self.sound.render(self.session, self.block);
+            self.blocks += 1;
+        }
+        self.interface.advance(self.session, self.now());
+    }
+
+    fn now(&self) -> Time {
+        Time::from_millis(self.blocks * 1_000 / 172)
+    }
+
+    fn press(&mut self, control: Option<Control>) {
+        if let Some(control) = control {
+            let now = self.now();
+            self.interface
+                .handle(Event::Press(control), self.session, now);
+        }
+    }
+
+    fn release(&mut self, control: Option<Control>) {
+        if let Some(control) = control {
+            let now = self.now();
+            self.interface
+                .handle(Event::Release(control), self.session, now);
+        }
+    }
+
+    fn tap(&mut self, control: impl Into<Option<Control>>) {
+        let control = control.into();
+        self.press(control);
+        self.play(4);
+        self.release(control);
+    }
+}
+
+fn white(number: u8) -> Option<Control> {
+    Key::white(number).map(Control::Key)
+}
+
+fn black(number: u8) -> Option<Control> {
+    Key::black(number).map(Control::Key)
+}
