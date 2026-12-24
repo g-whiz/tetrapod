@@ -1,6 +1,6 @@
 use vave_seq::{
     ClipId, ClipPosition, ClipSettings, ClipSwing, Command, Edit, Launch, LaunchQuantization,
-    StepCount, StepLength, Swing, SwingGrid, Tempo, TrackStatus,
+    Sequencer, StepCount, StepLength, Swing, SwingGrid, Tempo, TrackStatus,
 };
 
 use crate::{
@@ -204,6 +204,18 @@ fn a_stopped_song_has_clips_and_launches_but_no_times() {
     assert_eq!(first.waiting(), Launch::Keep);
     assert_eq!(second.waiting(), Launch::Start(clip(3)));
     assert_eq!(second.pulses_until_launch(), None);
+}
+
+#[test]
+fn a_reset_empties_the_status_at_once() {
+    let mut stage = Stage::new();
+    stage.play(3);
+    stage.blocks(100);
+    stage.launch(1, 3);
+    stage.sequencer.reset();
+    assert_eq!(stage.sequencer.status(), Sequencer::new().status());
+    stage.blocks(3);
+    assert_eq!(stage.sequencer.status(), Sequencer::new().status());
 }
 
 #[test]

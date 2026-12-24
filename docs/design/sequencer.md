@@ -199,14 +199,17 @@ The firmware decides what the 27 keys, 14 buttons, and 7 encoders do. The crate 
 `Sequencer::status` returns a small value that borrows nothing, so the firmware can take it after a block, keep it, and draw a whole frame from it. By PROP-4, the screen and the sequencer run on the same core. If they ever do not, the value can go through the mailbox like any other data.
 
 - The status belongs to one moment, the start of the next block, and holds what the last block used. If the user edits a clip after that block, the status follows with the next one, so its step can lie after the new end of the clip until then.
-- For each track, it names the clip that plays, or that the next start would play, and what a waiting launch will do. While the song plays, it also gives the position in the clip and the pulses until the launch.
-- A stopped song has no position, because the next start begins at step 0, and no time until the launch, because the launch waits for that start.
-- The position is the step and the part of the clip that has passed, from 0 to 1. Both come from the time without swing, so the step changes exactly when its notes play. The part therefore moves unevenly with swing. For a clip that starts late inside a swung pair (Section 3.2), it stays at 0 until the first step plays.
+- For each track, it names the clip that plays, or that the next start would play if no launch waits, and what a waiting launch will do. While the song plays, it also gives the position in the clip and the pulses until the launch.
+- A stopped song has no position, because the next start begins at step 0, and no time until the launch, because the launch waits for that start. After the start, both appear with the first block.
+- The position is the step and the part of the clip that has passed, from 0 to just below 1. Both come from the time without swing, so the step changes exactly when its notes play. The part therefore moves unevenly with swing. For a clip that starts late inside a swung pair (Section 3.2), it stays at 0 until the first step plays.
+- A change of the swing, the step length, or the number of steps during playback moves the position to the new grid at once. Until the next step plays, the position can go back or show a step that did not play.
 - The use of each pool comes from `Song`, which the screen reads anyway.
 
 ### 6.2. Splitting a Note
 
-`Edit::Split` names a clip, a step, and a pitch. It ends the note with that pitch that sounds on the step there, and a second one begins (proposal). `ClipView::note_at` finds the same note for the screen: the one that begins on the step, or else the latest one that still lasts there, also across the end of the clip.
+`Edit::Split` names a clip, a step, and a pitch. It ends the note with that pitch that sounds on the step there, and a second one begins (proposal). `ClipView::note_at` finds the same note for the screen: the one with the latest start at or before the step, also across the end of the clip, if it still lasts there. An older and longer note does not count, because the player ends it when the same pitch starts again.
+
+If the later note has a chance or a condition and does not play in a pass, the older one sounds on in that pass. The search ignores this, because it would otherwise depend on the pass. A split then finds the later note, or none if that one is already over.
 
 It is one edit, because the two edits `Edit::Note` for the second part and `Edit::Note` for the first cannot replace it safely. `Edit::Note` overwrites a note with the same step and pitch, so it would destroy one that already begins there. A block or a full queue between the two edits would also leave the clip with both the long note and the new one.
 
@@ -216,8 +219,8 @@ It is one edit, because the two edits `Edit::Note` for the second part and `Edit
 - The length of a note counts from the time at which it plays, with its micro-timing. The same micro-timing on both parts therefore leaves neither a gap nor an overlap.
 - Each part plays all repeats within its own length. A note with 4 repeats becomes two notes with 4 repeats each.
 - Each part draws its own chance. With a chance of 50%, both parts play in a quarter of the passes.
-- Each part follows the condition in the pass in which it begins. If a note lasts across the end of the clip, its second part lies at the start of the clip and so belongs to the next pass.
-- A note that already sounds goes on as it started. If the second part plays in the same pass, the older note ends in the frame in which the second one starts, because they have the same pitch. If the second part does not play, or if its step has passed, the older note keeps its old end until the next pass.
+- Each part follows the condition in the pass in which it begins. If a note lasts across the end of the clip, its second part lies at the start of the clip and so belongs to the next pass. That part also plays at the start of the first pass, where the whole note did not sound.
+- A note that already sounds goes on as it started. If the second part plays in the same pass, the older note ends in the frame in which the second one starts, because they have the same pitch. The parts of a scale degree have the same pitch only if the key and the mode have not changed since the older note started. If the second part does not play, or if its step has passed, the older note keeps its old end until the next pass.
 
 ## 7. Note Effects
 
@@ -356,9 +359,9 @@ impl Sequencer {
 | In each block, the tempo, the swing, and a lane of each track change, and 32 live notes arrive. 8 lanes have values on the first and the last of 64 steps, and 8 notes lie on each step. | 190,100 | 262,100 | 28% |
 | The same with values on every step of a clip of 16 thirty-second triplets | 183,700 | 287,000 | 31% |
 
-The functions for the screen run outside `next_block`. They were counted in the same way on 2026-12-24, and the cycles use the calibrated costs of `just device-cost`, so they are estimates too:
+`status` and the edits run outside `next_block`. They were counted in the same way on 2026-12-24, and the cycles use the calibrated costs of `just device-cost`, so they are estimates too:
 
-| Function | Largest number of instructions | Cycles | Share of a block |
+| Call | Largest number of instructions | Cycles | Share of a block |
 | --- | --- | --- | --- |
 | `status`, with 4 clips | 1,318 | 3,340 | 0.4% |
 | `Edit::Split`, in a clip that has 126 notes afterwards | 39,100 | 97,900 | 11% |
