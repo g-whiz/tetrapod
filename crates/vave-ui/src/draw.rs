@@ -2,6 +2,7 @@
 
 use core::fmt::{self, Write as _};
 
+use vave_mod::Norm;
 use vave_seq::{ClipId, ClipIndex, Condition, Level, Note, NoteNumber, TrackIndex};
 
 use crate::{
@@ -10,7 +11,7 @@ use crate::{
     control::Place,
     interface::MELODY_ROWS,
     mixer::FULL,
-    notes::{self, NotePlace, PAGE_STEPS, PAGES, STEP_PULSES, ValuePage},
+    notes::{self, NotePlace, PAGE_STEPS, PAGES, ValuePage},
     shapes,
     theme::{self, TrackShades},
 };
@@ -137,12 +138,10 @@ fn overview(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, n
 
 fn clip_square(canvas: &mut Canvas<'_>, session: &Session, clip: ClipId, area: Area, now: Time) {
     let shades = theme::track(clip.track());
-    let playhead = session.playhead(clip.track());
-    let playhead = playhead.filter(|playhead| playhead.clip() == clip.clip());
     let is_waiting = session.waiting(clip.track()) == Some(clip.clip());
-    if let Some(playhead) = playhead {
-        let pulses = u32::from(session.clip(clip).settings().pulses());
-        let whole = (playhead.pulse(), pulses);
+    if let Some(position) = session.position(clip) {
+        let progress = position.progress().steps();
+        let whole = (progress.into(), Norm::ONE.steps().into());
         canvas.rounded(area, CLIP_RADIUS, shades.rest);
         canvas.frame_part(area, (CLIP_RADIUS, 3), theme::TEXT, whole);
         canvas.rounded(area.inset(3), CLIP_RADIUS - 3, theme::INK);
@@ -382,9 +381,8 @@ fn column(step: u8) -> i16 {
 
 /// Returns the step of a clip that plays now.
 fn played_step(session: &Session, clip: ClipId) -> Option<u8> {
-    let playhead = session.playhead(clip.track());
-    let playhead = playhead.filter(|playhead| playhead.clip() == clip.clip())?;
-    u8::try_from(playhead.pulse() / u32::from(STEP_PULSES)).ok()
+    let position = session.position(clip)?;
+    Some(position.step().number())
 }
 
 /// Draws the four pages of a clip in small, with a frame around the one in view.

@@ -1,11 +1,12 @@
+use vave_seq::ClipIndex;
 use vave_ui::{Button, Control, Knob, MixerRow, Screen, Send};
 
 use crate::stage::{Stage, black, button, track, white};
 
 fn clips(stage: &Stage) -> [Option<u8>; 4] {
     [0, 1, 2, 3].map(|on| {
-        let playhead = stage.session.playhead(track(on));
-        playhead.map(|playhead| playhead.clip().number())
+        let status = stage.session.status().track(track(on));
+        status.position().and(status.clip()).map(ClipIndex::number)
     })
 }
 

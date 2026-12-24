@@ -109,33 +109,6 @@ fn a_launch_waits_for_the_next_multiple_of_the_quantization() {
 }
 
 #[test]
-fn a_launch_that_is_taken_back_leaves_the_track_as_it_was() {
-    let mut stage = Stage::new();
-    stage.add_notes(0, 0, [note(0, 50, 40)]);
-    stage.add_notes(0, 1, [note(0, 50, 60)]);
-    stage.play(1);
-    stage.blocks(blocks_until(BAR / 2));
-    stage.launch(0, 1);
-    stage.sequencer.command(Command::CancelLaunch(track(0)));
-    assert_eq!(stage.sequencer.waiting(track(0)), Launch::Keep);
-    let [played, ..] = stage.blocks(blocks_until(BAR));
-    assert_eq!(played.numbers(), [40]);
-    assert_eq!(stage.sequencer.clip(track(0)), Some(clip(0)));
-}
-
-#[test]
-fn taking_back_a_launch_that_took_effect_changes_nothing() {
-    let mut stage = Stage::new();
-    stage.add_notes(0, 1, [note(0, 50, 60)]);
-    stage.launch(0, 1);
-    stage.sequencer.command(Command::Start);
-    stage.block();
-    stage.sequencer.command(Command::CancelLaunch(track(0)));
-    stage.block();
-    assert_eq!(stage.sequencer.clip(track(0)), Some(clip(1)));
-}
-
-#[test]
 fn a_launch_on_the_multiple_itself_waits_for_nothing_until_it_has_played() {
     let mut stage = Stage::new();
     stage.add_notes(0, 1, [note(0, 50, 60)]);

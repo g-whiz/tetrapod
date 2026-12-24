@@ -1,8 +1,8 @@
-use vave_mod::{Patch, SongPosition};
+use vave_mod::Patch;
 use vave_seq::{
-    BLOCK_FRAMES, BlockOutput, ClipId, ClipIndex, ClipView, Command, Edit, EditError, Event,
-    Frames, Launch, Level, LiveNote, NoteNumber, NoteSource, PULSES_PER_QUARTER, Pitch, Sequencer,
-    Song, TRACKS, TickIndex, TrackIndex,
+    BLOCK_FRAMES, BlockOutput, ClipId, ClipIndex, ClipPosition, ClipView, Command, Edit, EditError,
+    Frames, Launch, Level, LiveNote, NoteNumber, NoteSource, Pitch, Sequencer, Song, Status,
+    TRACKS, TrackIndex,
 };
 
 use crate::{Key, Mixer, mixer::FULL};
@@ -34,36 +34,12 @@ impl TrackKind {
     }
 }
 
-/// The place in a clip that a track plays now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Playhead {
-    clip: ClipIndex,
-    pulse: u32,
-}
-
-impl Playhead {
-    /// Returns the clip.
-    #[must_use]
-    pub const fn clip(self) -> ClipIndex {
-        self.clip
-    }
-
-    /// Returns the time since the start of the clip in pulses.
-    #[must_use]
-    pub const fn pulse(self) -> u32 {
-        self.pulse
-    }
-}
-
 /// An open project: its song, the sequencer that plays it, and its mixer.
 #[derive(Clone, Debug)]
 pub struct Session {
     song: Song,
     sequencer: Sequencer,
     mixer: Mixer,
-    /// When the clip of each track started.
-    origins: [SongPosition; TRACKS],
-    position: SongPosition,
     block_start: u32,
     /// The loudest sample of each track in its last blocks, from 0 to 128.
     peaks: [u8; TRACKS],
@@ -94,8 +70,6 @@ impl Session {
             song: Song::new(),
             sequencer: Sequencer::new(),
             mixer: Mixer::START,
-            origins: [SongPosition::START; TRACKS],
-            position: SongPosition::START,
             block_start: 0,
             peaks: [0; TRACKS],
         }
@@ -106,16 +80,6 @@ impl Session {
     pub fn next_block(&mut self, patches: &[Patch; TRACKS], output: &mut BlockOutput) {
         self.sequencer.next_block(&self.song, patches, output);
         self.block_start = self.block_start.wrapping_add(BLOCK_FRAMES.into());
-        for (track, origin) in TrackIndex::all().zip(&mut self.origins) {
-            for event in TickIndex::all().flat_map(|tick| output.events(track, tick)) {
-                if let Event::ClipStart(start) = event {
-                    *origin = start.origin();
-                }
-            }
-        }
-        if let Some(tick) = TickIndex::all().last() {
-            self.position = output.position(tick);
-        }
     }
 
     /// Returns the mixer.
@@ -150,23 +114,19 @@ impl Session {
         self.sequencer.is_running()
     }
 
-    /// Returns the clip that a track plays, and where in it, or `None` while
-    /// playback is stopped.
+    /// Returns what plays and what waits.
     #[must_use]
-    pub fn playhead(&self, track: TrackIndex) -> Option<Playhead> {
-        let clip = self.sequencer.clip(track).filter(|_| self.is_running())?;
-        let origin = self.origins.get(usize::from(track.number()))?;
-        let quarters = self
-            .position
-            .quarter_notes()
-            .wrapping_sub(origin.quarter_notes());
-        let pulses = quarters
-            .wrapping_mul(PULSES_PER_QUARTER.into())
-            .wrapping_add(pulses(self.position))
-            .wrapping_sub(pulses(*origin));
-        let length = self.clip(ClipId::new(track, clip)).settings().pulses();
-        let pulse = pulses.checked_rem(length.into())?;
-        Some(Playhead { clip, pulse })
+    pub fn status(&self) -> Status {
+        self.sequencer.status()
+    }
+
+    /// Returns the place in a clip that plays, or `None` while another clip of its
+    /// track plays, or none.
+    pub(crate) fn position(&self, clip: ClipId) -> Option<ClipPosition> {
+        let status = self.status().track(clip.track());
+        status
+            .position()
+            .filter(|_| status.clip() == Some(clip.clip()))
     }
 
     /// Changes the tempo, a launch, or another part of the playback.
@@ -236,9 +196,4 @@ impl Session {
             self.sequencer.release_all(track);
         }
     }
-}
-
-/// Returns the part of a quarter note after the whole ones, in pulses.
-const fn pulses(position: SongPosition) -> u32 {
-    ((position.fraction() >> 16) * PULSES_PER_QUARTER as u32) >> 16
 }

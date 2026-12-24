@@ -1,8 +1,8 @@
 //! The state of the screens, and what each control does on them.
 
 use vave_seq::{
-    CLIP_STEPS, CLIPS, ClipId, ClipIndex, ClipStep, Command, EditError, Launch, Level, NoteNumber,
-    SceneIndex, TRACKS, TrackIndex,
+    CLIP_STEPS, CLIPS, ClipId, ClipIndex, ClipStep, Command, Edit, EditError, Launch, Level,
+    NoteNumber, Pitch, SceneIndex, TRACKS, TrackIndex,
 };
 
 use crate::{
@@ -377,12 +377,8 @@ impl Interface {
                     let step = notes::step(self.page * PAGE_STEPS + number);
                     let is_set = NoteNumber::new(self.sound())
                         .is_ok_and(|sound| notes::get(session, self.place(step, sound)).is_some());
-                    let playhead = session.playhead(self.track);
-                    let is_played = playhead.is_some_and(|playhead| {
-                        playhead.clip() == self.clip().clip()
-                            && playhead.pulse() / u32::from(notes::STEP_PULSES)
-                                == step.number().into()
-                    });
+                    let position = session.position(self.clip());
+                    let is_played = position.is_some_and(|position| position.step() == step);
                     is_set != is_played
                 }
                 (_, Place::Black(_)) => false,
@@ -467,7 +463,8 @@ impl Interface {
         } else if note.place.step == note.selected {
             notes::remove(session, note.place)
         } else if note.origin == Origin::SecondTap {
-            notes::split(session, note.place, note.selected)
+            let pitch = Pitch::Note(note.place.number);
+            session.edit(&Edit::Split(note.place.clip, note.selected, pitch))
         } else {
             self.tapped = Some(TappedNote {
                 place: note.place,
@@ -946,8 +943,7 @@ fn launch_scene(scene: SceneIndex, session: &mut Session) {
 }
 
 fn plays(session: &Session, clip: ClipId) -> bool {
-    let playhead = session.playhead(clip.track());
-    playhead.is_some_and(|playhead| playhead.clip() == clip.clip())
+    session.position(clip).is_some()
 }
 
 fn is_scene_lit(number: u8, session: &Session, now: Time) -> bool {

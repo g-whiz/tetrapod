@@ -111,9 +111,7 @@ pub(crate) fn get(session: &Session, place: NotePlace) -> Option<Note> {
 pub(crate) fn sounding(session: &Session, place: NotePlace) -> Option<Note> {
     session
         .clip(place.clip)
-        .notes()
-        .filter(|note| number(*note) == Some(place.number) && covers(*note, place.step))
-        .max_by_key(|note| note.step())
+        .note_at(place.step, Pitch::Note(place.number))
 }
 
 /// Adds a note that lasts for a step.
@@ -172,7 +170,7 @@ pub(crate) fn stretch(
     let difference = steps.saturating_mul(STEP_PULSES.cast_signed());
     let length = note.length().number().saturating_add_signed(difference);
     NoteLength::new(length.clamp(shortest, longest)).map_or(Ok(()), |length| {
-        put(session, place.clip, with_length(note, length))
+        put(session, place.clip, note.with_length(length))
     })
 }
 
@@ -189,46 +187,6 @@ pub(crate) fn remove_covered(session: &mut Session, place: NotePlace) -> Result<
         }
     }
     Ok(())
-}
-
-/// Divides the note at a place at a later step, so that one part ends there and
-/// the other begins. Both keep all other values.
-///
-/// A refusal of the second note leaves the first one whole.
-pub(crate) fn split(
-    session: &mut Session,
-    place: NotePlace,
-    at: ClipStep,
-) -> Result<(), EditError> {
-    let Some(note) = get(session, place).filter(|note| at > place.step && covers(*note, at)) else {
-        return Ok(());
-    };
-    let time = u16::from(at.number()) * STEP_PULSES;
-    let lengths = (
-        NoteLength::new(time - start(note)),
-        NoteLength::new(end(note) - time),
-    );
-    let (Ok(first), Ok(second)) = lengths else {
-        return Ok(());
-    };
-    put(session, place.clip, moved(note, at, second))?;
-    put(session, place.clip, with_length(note, first))
-}
-
-fn with_length(note: Note, length: NoteLength) -> Note {
-    moved(note, note.step(), length)
-}
-
-fn moved(note: Note, step: ClipStep, length: NoteLength) -> Note {
-    Note::new(step, length, note.pitch())
-        .with_fine_offset(note.fine_offset())
-        .with_micro_timing(note.micro_timing())
-        .with_level(note.level())
-        .with_pan(note.pan())
-        .with_engine_value(note.engine_value())
-        .with_chance(note.chance())
-        .with_condition(note.condition())
-        .with_repeats(note.repeats())
 }
 
 /// Returns a note after a turn of the knob with this number, counted from 0.

@@ -40,4 +40,4 @@ pub use demo::fill_with_demo;
 pub use interface::{Interface, Screen};
 pub use mixer::{Mixer, MixerRow, Send, Strip};
 pub use picture::{Picture, Region, SIZE};
-pub use session::{Playhead, Session, TrackKind};
+pub use session::{Session, TrackKind};
