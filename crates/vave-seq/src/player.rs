@@ -6,7 +6,8 @@ use crate::{
     live::{Action, Inbox},
     output::TrackOutput,
     playing::Fill,
-    track::{Context, LaneRefresh, Pulse, Track, Waiting},
+    status::{Status, TrackStatus},
+    track::{Context, LaneRefresh, LaunchedBy, Pulse, Track, Waiting},
 };
 
 /// The multiple of a time in the song for which a launch waits.
@@ -67,8 +68,20 @@ pub enum Command {
     Quantization(LaunchQuantization),
     /// Starts or stops the clip of a track, in place of a launch that waits there.
     Launch(TrackIndex, Launch),
+    /// Takes back the launch that waits on a track, if there is one.
+    ///
+    /// The track goes on as if nothing had been launched. A launch that this one
+    /// had replaced does not come back. The key and the mode of a scene still
+    /// wait.
+    CancelLaunch(TrackIndex),
     /// Launches what a scene holds for every track, and its key and mode.
     Scene(Scene),
+    /// Takes back everything that waits from scenes: their launches, the key, and
+    /// the mode.
+    ///
+    /// A launch that a track got by itself, in place of that of a scene, still
+    /// waits.
+    CancelScene,
 }
 
 /// Plays the clips of a [`Song`] and the notes of the user, block by block.
@@ -186,14 +199,27 @@ impl Sequencer {
             Command::PressFill => self.fill = Fill::Held,
             Command::ReleaseFill => self.fill = Fill::Released,
             Command::Quantization(quantization) => self.quantization = quantization,
-            Command::Launch(track, launch) => self.launch(track, launch),
+            Command::Launch(track, launch) => self.launch(track, launch, LaunchedBy::Track),
+            Command::CancelLaunch(track) => {
+                if let Some(track) = self.tracks.get_mut(track.position()) {
+                    track.waiting = None;
+                }
+            }
             Command::Scene(scene) => {
                 for track in TrackIndex::all() {
-                    self.launch(track, scene.launch(track));
+                    self.launch(track, scene.launch(track), LaunchedBy::Scene);
                 }
                 if let Some((key, mode)) = scene.mode() {
                     self.waiting_mode = Some((self.launch_time(), key, mode));
                 }
+            }
+            Command::CancelScene => {
+                for track in &mut self.tracks {
+                    track
+                        .waiting
+                        .take_if(|launch| launch.by == LaunchedBy::Scene);
+                }
+                self.waiting_mode = None;
             }
         }
     }
@@ -290,6 +316,9 @@ impl Sequencer {
         let block = self.clock.next_block();
         if core::mem::take(&mut self.has_jumped) {
             output.set_jump(block.position(self.time));
+            if self.is_running {
+                self.tracks.iter_mut().for_each(Track::restart);
+            }
         }
 
         let mut playback = Playback {
@@ -335,13 +364,69 @@ impl Sequencer {
         self.block_start = self.block_start.plus(BLOCK_FRAMES.into());
     }
 
+    /// Returns what plays and what waits, as a value that a screen can keep.
+    ///
+    /// It describes the start of the next block with the clips as the last block
+    /// read them. The function has a small, fixed cost and is safe to call in the
+    /// audio path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_mod::Patch;
+    /// use vave_seq::{
+    ///     BlockOutput, ClipIndex, Command, Launch, LaunchQuantization, Sequencer, Song, TrackIndex,
+    /// };
+    ///
+    /// let (song, patches) = (Song::new(), [const { Patch::new() }; 4]);
+    /// let (mut sequencer, mut output) = (Sequencer::new(), BlockOutput::new());
+    /// let (track, clip) = (TrackIndex::new(0)?, ClipIndex::new(0)?);
+    /// sequencer.command(Command::Launch(track, Launch::Start(clip)));
+    /// sequencer.command(Command::Start);
+    /// // A bar at 120 BPM lasts 690 blocks.
+    /// for _ in 0..345 {
+    ///     sequencer.next_block(&song, &patches, &mut output);
+    /// }
+    /// sequencer.command(Command::Quantization(LaunchQuantization::Bar));
+    /// sequencer.command(Command::Launch(track, Launch::Stop));
+    ///
+    /// let status = sequencer.status().track(track);
+    /// let position = status.position().ok_or("the clip does not play")?;
+    /// assert_eq!((status.clip(), position.step().number()), (Some(clip), 8));
+    /// assert_eq!(status.waiting(), Launch::Stop);
+    /// assert!(status.pulses_until_launch().is_some_and(|pulses| pulses <= 1_920));
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn status(&self) -> Status {
+        let mut tracks = [TrackStatus::EMPTY; TRACKS];
+        for (status, track) in tracks.iter_mut().zip(&self.tracks) {
+            let playing = track
+                .playing
+                .filter(|_| self.is_running && !self.has_jumped);
+            let waiting = track.waiting.filter(|_| self.is_running);
+            *status = TrackStatus {
+                clip: track.playing.map(|playing| playing.clip),
+                position: playing.map(|playing| playing.position(self.time)),
+                waiting: track.launch(),
+                pulses_until_launch: waiting
+                    .map(|launch| launch.time.pulses_since(self.time).max(0).cast_unsigned()),
+            };
+        }
+        Status {
+            tracks,
+            is_running: self.is_running,
+        }
+    }
+
     /// Returns whether the song plays.
     #[must_use]
     pub const fn is_running(&self) -> bool {
         self.is_running
     }
 
-    /// Returns the clip that a track plays, or that the next start would play.
+    /// Returns the clip that a track plays, or that the next start would play if no
+    /// launch waits.
     #[must_use]
     pub fn clip(&self, track: TrackIndex) -> Option<ClipIndex> {
         self.track(track)?.playing.map(|playing| playing.clip)
@@ -350,13 +435,7 @@ impl Sequencer {
     /// Returns what a waiting launch will do on a track.
     #[must_use]
     pub fn waiting(&self, track: TrackIndex) -> Launch {
-        match self.track(track).and_then(|track| track.waiting) {
-            None => Launch::Keep,
-            Some(Waiting { clip: None, .. }) => Launch::Stop,
-            Some(Waiting {
-                clip: Some(clip), ..
-            }) => Launch::Start(clip),
-        }
+        self.track(track).map_or(Launch::Keep, Track::launch)
     }
 
     /// Returns how many notes of a track did not start, because too many others
@@ -381,15 +460,9 @@ impl Sequencer {
         for track in &mut self.tracks {
             track.notes.release_sequenced();
             track.notes.forget_chord();
-            let clip = match (track.waiting, track.playing) {
-                (Some(waiting), _) => Some(waiting.clip),
-                (None, Some(playing)) => Some(Some(playing.clip)),
-                (None, None) => None,
-            };
-            track.waiting = clip.map(|clip| Waiting {
-                time: SongTime::START,
-                clip,
-            });
+            if let Some(waiting) = &mut track.waiting {
+                waiting.time = SongTime::START;
+            }
         }
         if let Some((time, ..)) = &mut self.waiting_mode {
             *time = SongTime::START;
@@ -418,7 +491,7 @@ impl Sequencer {
         self.sent_seed = None;
     }
 
-    fn launch(&mut self, track: TrackIndex, launch: Launch) {
+    fn launch(&mut self, track: TrackIndex, launch: Launch, by: LaunchedBy) {
         let clip = match launch {
             Launch::Keep => return,
             Launch::Stop => None,
@@ -426,7 +499,7 @@ impl Sequencer {
         };
         let time = self.launch_time();
         if let Some(track) = self.tracks.get_mut(track.position()) {
-            track.waiting = Some(Waiting { time, clip });
+            track.waiting = Some(Waiting { time, clip, by });
         }
     }
 

@@ -2,8 +2,8 @@ use vave_mod::{Access, Curve, LANES, Lane, LaneIndex, Patch};
 
 use crate::{
     BlockTime, ClipId, ClipIndex, ClipStart, ClipView, FineOffset, Frame, Key, LaneSegment,
-    LaneSpan, LiveNote, Mode, NoteId, NoteStart, Song, SongTime, Swing, TickIndex, TickTime,
-    TrackIndex,
+    LaneSpan, Launch, LiveNote, Mode, NoteId, NoteStart, Song, SongTime, Swing, TickIndex,
+    TickTime, TrackIndex,
     effects::{Automation, Effects},
     output::TrackOutput,
     playing::{Fill, Playing, Step},
@@ -32,6 +32,14 @@ pub(crate) struct Waiting {
     pub(crate) time: SongTime,
     /// The clip to start, or `None` to stop the track.
     pub(crate) clip: Option<ClipIndex>,
+    pub(crate) by: LaunchedBy,
+}
+
+/// What a launch belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LaunchedBy {
+    Track,
+    Scene,
 }
 
 impl Waiting {
@@ -94,6 +102,25 @@ impl Track {
             revision: 0,
             has_lost_lanes: false,
         }
+    }
+
+    /// Lets the clip that plays begin again at the start of the song, unless a
+    /// launch replaces it there.
+    pub(crate) fn restart(&mut self) {
+        self.waiting = self.waiting.or_else(|| {
+            self.playing.map(|playing| Waiting {
+                time: SongTime::START,
+                clip: Some(playing.clip),
+                by: LaunchedBy::Track,
+            })
+        });
+    }
+
+    /// Returns what the waiting launch will do.
+    pub(crate) fn launch(&self) -> Launch {
+        self.waiting.map_or(Launch::Keep, |waiting| {
+            waiting.clip.map_or(Launch::Stop, Launch::Start)
+        })
     }
 
     /// Makes the next block send every movement again.
