@@ -39,7 +39,7 @@ The font Rubik was shown to the owner, who did not object. That is not a decisio
 | `canvas` | The only functions that write pixels: rectangle, rounded rectangle, frame, part of a frame, rectangle with a place in sixteenths of a pixel, icon, and text |
 | `Lights` | Which controls are lit |
 
-A key that holds a note changes this note only while the editor that it was pressed in stays open. When an editor opens or moves to another page, the keys that are down only sound until they go up. A short press removes a note only if nothing else happened meanwhile. A turn of a knob, a press of any button, or another screen at the release each keep the note, whichever control goes up first.
+A key that holds a note changes this note only while the editor that it was pressed in stays open. When an editor opens or moves to another page, the keys that are down only sound until they go up. A short press removes a note only if nothing else happened meanwhile. A turn of a knob, a press of any button, or another screen at the release each keep the note, whichever control goes up first. A black key keeps a held step of drums or a break, too, because it has no function in that editor. In a melody each key is a note of its own, so a short press of two keys removes both notes.
 
 The interface has no clock. Each call gets the time in milliseconds, so a test can state exactly when a key was pressed. A second tap counts within 250 ms, which one constant sets.
 
@@ -116,14 +116,14 @@ The emulator was the first plan for this page. It can start the plain image with
 
 ### 5.3. Publishing
 
-The workflow `.github/workflows/pages.yml` publishes the page on GitHub Pages, where everyone can see it. It starts only by hand and only on `main`. Its first job builds the page with `just interface-page-publishable` and uploads the files. Its second job may publish, so it checks out nothing and runs no code of the repository. `just check-workflow-pins` accepts the permissions `pages: write` and `id-token: write` in this job and nowhere else. In return, it requires that the workflow starts only by hand, and that every step of this job uses `actions/deploy-pages`.
+The workflow `.github/workflows/pages.yml` publishes the page on GitHub Pages, where everyone can see it. It starts only by hand and only on `main`. Its first job builds the page with `just interface-page-publishable` and uploads the files. Its second job may publish, so it checks out nothing and runs no code of the repository. `just check-workflow-pins` accepts the permissions `pages: write` and `id-token: write` in this job and nowhere else. In return, it requires that the workflow starts only by hand, that this job names the environment `github-pages`, and that every step of it uses `actions/deploy-pages`.
 
 The repository on GitHub needs these two settings, which only a person with access to its settings changes:
 
 - Pages is on, and its source is GitHub Actions.
 - The environment `github-pages` exists, and its deployment branches are limited to the branch `main`.
 
-`just interface-page-publish` reads both settings and starts nothing if one of them is different. When the run appears, the recipe compares its commit with the `main` that it checked, and cancels the run if they differ. `just publish-page-self-test` checks this with a stand-in for `gh`.
+`just interface-page-publish` reads both settings and starts nothing if one of them is different or cannot be read. When the run appears, the recipe compares its commit with the `main` that it checked, and cancels the run if they differ. `just publish-page-self-test` checks this with a stand-in for `gh`.
 
 These conditions hold for every page that is published:
 

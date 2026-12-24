@@ -1,7 +1,7 @@
 //! What a held key does when the screen, the clip, or a knob changes meanwhile.
 
 use vave_seq::{ClipSettings, Edit, StepCount};
-use vave_ui::{Button, Knob, Screen};
+use vave_ui::{Button, Control, Knob, Screen};
 
 use crate::stage::{Stage, black, button, track, white};
 
@@ -420,4 +420,60 @@ fn home_and_a_screen_key_after_a_short_press_keep_the_note() {
         stage.wait(1_000);
         assert_eq!(stage.notes(on, 0).len(), 1, "track {on}");
     }
+}
+
+/// Taps a set step or note with another key pressed meanwhile, in both orders of release,
+/// and returns whether the first note is still there.
+fn is_kept_with(on: u8, other: Control) -> [bool; 2] {
+    [true, false].map(|is_first| {
+        let mut stage = Stage::new();
+        stage.open(on, 0);
+        stage.tap(white(0));
+        stage.wait(1_000);
+        let before = stage.notes(on, 0);
+        stage.press(white(0));
+        stage.press(other);
+        let mut order = [white(0), other];
+        if !is_first {
+            order.reverse();
+        }
+        for control in order {
+            stage.release(control);
+        }
+        stage.wait(1_000);
+        stage.notes(on, 0).contains(&before[0])
+    })
+}
+
+#[test]
+fn a_black_key_keeps_a_held_step_and_is_a_note_of_its_own_in_a_melody() {
+    for number in 0..11 {
+        for on in [0, 1] {
+            assert_eq!(is_kept_with(on, black(number)), [true; 2], "{on}, {number}");
+        }
+    }
+    assert_eq!(is_kept_with(2, black(0)), [false; 2]);
+}
+
+#[test]
+fn a_short_press_of_two_notes_of_a_melody_removes_both() {
+    let mut stage = Stage::new();
+    stage.open(2, 0);
+    let keys = [white(0), black(0)];
+    for key in keys {
+        stage.press(key);
+    }
+    for key in keys {
+        stage.release(key);
+    }
+    stage.wait(1_000);
+    assert_eq!(stage.notes(2, 0).len(), 2);
+    for key in keys {
+        stage.press(key);
+    }
+    for key in keys {
+        stage.release(key);
+    }
+    stage.wait(1_000);
+    assert_eq!(stage.notes(2, 0), []);
 }

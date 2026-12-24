@@ -7,4 +7,5 @@ permissions:
 
 jobs:
   deploy:
+    environment: github-pages
     runs-on: ubuntu-latest

@@ -35,23 +35,23 @@ const BUSY: Rows = [
 ];
 const BREAKDOWN: Rows = [
     "9...............",
-    "............9...",
+    "......e.f.g.9ghi",
     "",
     "7...7...7...7...",
     "",
     "8...............",
-    "..........4.5.6.",
+    "..ff..gg..4.5.6.",
     "",
 ];
 
 const HALF_TIME: Rows = [
     "9.....7...8.....",
-    "........9.....3.",
+    "......fg9...fg3i",
     "........6.......",
     "8...6...8...6...",
     "..5...5...5...5.",
     "",
-    "...........4..56",
+    "..gh......f4g.56",
     "4..4..4...4..4..",
 ];
 
@@ -174,8 +174,8 @@ pub fn fill_with_demo(session: &mut Session) -> Result<(), EditError> {
         (1, 1),
         chops(&BREAK_LONG).chain((0..4).flat_map(fill)),
     )?;
-    add(session, (1, 2), chops(&BREAK_CUT))?;
-    add(session, (1, 3), chops(&BREAK_HALF_TIME))?;
+    add(session, (1, 2), chops(&BREAK_CUT).chain(fill(0)))?;
+    add(session, (1, 3), chops(&BREAK_HALF_TIME).chain(fill(0)))?;
     let melodies: [[&[DemoNote]; 4]; 2] = [
         [&BASS, &BASS_SHORT, &BASS_LONG, &BASS_HALF_TIME],
         [&PADS, &STABS, &PADS_HIGH, &BROKEN_CHORD],

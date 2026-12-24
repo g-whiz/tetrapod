@@ -26,7 +26,8 @@ other than read or none, such as write-all or contents: write. One job may
 have more: the job deploy of .github/workflows/pages.yml may have
 pages: write and id-token: write, which a deploy to GitHub Pages needs. In
 return, that workflow starts only with on: workflow_dispatch, and its job deploy
-has only steps that use actions/deploy-pages. A file
+names the environment github-pages and has only steps that use
+actions/deploy-pages. A file
 named action.yml or action.yaml outside .github/workflows/ is read as a
 composite action, and any other file as a workflow.
 The files are read line by line, not with a YAML parser. Anything that
@@ -58,6 +59,7 @@ DEPLOY_WORKFLOW = ".github/workflows/pages.yml"
 DEPLOY_JOB = "deploy"
 DEPLOY_PERMISSIONS = ("pages", "id-token")
 DEPLOY_TRIGGER = "workflow_dispatch"
+DEPLOY_ENVIRONMENT = "github-pages"
 DEPLOY_ACTION = "actions/deploy-pages@"
 DEPLOY_JOB_KEYS = ("name", "needs", "if", "runs-on", "timeout-minutes", "permissions", "environment", "steps")
 DEPLOY_STEP_KEYS = ("name", "id", "uses", "with")
@@ -226,6 +228,10 @@ def check_job_value(value):
     return None
 
 
+def names_environment(path):
+    return path[2:] in (["environment"], ["environment", "name"])
+
+
 def check_deploy(path, key, value):
     """Returns why a line of the workflow that deploys lets something else start or run."""
     if path == ["on"] and unquote(value) != DEPLOY_TRIGGER:
@@ -241,6 +247,8 @@ def check_deploy(path, key, value):
             return f"a step of the job that deploys uses something other than {DEPLOY_ACTION[:-1]}"
         if len(path) == 4 and key not in DEPLOY_STEP_KEYS:
             return f"a step of the job that deploys may not have the key {key}"
+    elif names_environment(path) and value and unquote(value) != DEPLOY_ENVIRONMENT:
+        return f"the job that deploys may name only the environment {DEPLOY_ENVIRONMENT}"
     elif len(path) == 3 and key not in DEPLOY_JOB_KEYS:
         return f"the job that deploys may not have the key {key}"
     return None
@@ -259,6 +267,8 @@ def check_text(text, workflow, deploys):
     parents = []
     has_top_level = False
     has_trigger = False
+    deploy_line = None
+    has_environment = False
     block = None
     for number, column, key, value in logical_lines(text, findings):
         if key == "uses":
@@ -278,6 +288,10 @@ def check_text(text, workflow, deploys):
         plain = PROPERTIES.sub("", value)
         if deploys:
             has_trigger = has_trigger or path == ["on"]
+            if path == ["jobs", DEPLOY_JOB]:
+                deploy_line = number
+            elif path[:2] == ["jobs", DEPLOY_JOB] and names_environment(path) and plain:
+                has_environment = True
             message = check_deploy(path, key, plain)
             if message:
                 findings.append((number, message))
@@ -308,6 +322,8 @@ def check_text(text, workflow, deploys):
         findings.append((1, "workflow has no top-level permissions key"))
     if deploys and not has_trigger:
         findings.append((1, "the workflow that deploys has no key on:"))
+    if deploy_line is not None and not has_environment:
+        findings.append((deploy_line, f"the job that deploys has to name the environment {DEPLOY_ENVIRONMENT}"))
     return findings
 
 

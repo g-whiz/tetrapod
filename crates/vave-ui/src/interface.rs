@@ -446,7 +446,10 @@ impl Interface {
             (_, Screen::Steps) => match (Session::kind(self.track), place) {
                 (TrackKind::Synthesizer, _) => self.press_melody_key(key, session),
                 (_, Place::White(number)) => self.press_step_key(key, number, session),
-                (_, Place::Black(_)) => Action::Nothing,
+                (_, Place::Black(_)) => {
+                    self.keep_held_notes();
+                    Action::Nothing
+                }
             },
             (
                 _,

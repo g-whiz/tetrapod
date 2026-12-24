@@ -75,13 +75,13 @@ type View = (&'static str, fn(&mut Stage));
 /// of what a screen shows changes them. Look at the new picture before a new checksum
 /// goes in here.
 const CHECKSUMS: [u32; 9] = [
-    0xe4b3_28c7,
+    0x2920_897a,
     0x2543_5b6a,
     0x3593_45a3,
     0xd3ce_25e6,
     0xfc93_7574,
     0x25fb_eac3,
-    0xc841_8865,
+    0x0754_70a2,
     0xf672_94b8,
     0x53c3_1fd3,
 ];
