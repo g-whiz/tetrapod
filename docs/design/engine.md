@@ -185,6 +185,8 @@ With equal parts, the attack of an early hit therefore belongs to the part befor
 | The recording is missing, has 4 bits, or ends before the start of the chop | The same |
 | The recording ends before the end of the chop | The chop ends with its recording |
 
+If the note repeats the number of the sounding chop, that chop gets its release in every one of these cases, because the sequencer ends the old note first (Section 4.1).
+
 The rejected alternative was to find a missing recording in `render`, when the sounding chop has already given way and its note end is forgotten.
 
 A sounding chop keeps the recording, the start, and the end that it had when its note started. An editor that moves them therefore plays the chop again to let the user hear the change. The proposal for the firmware has these rules:
@@ -259,13 +261,13 @@ The screen shows a chop or a recording as a waveform. `Waveform` calculates it a
 - `add_block` adds one block of the format, of at most 505 samples, and returns whether more follow. The main loop can do other work between two blocks. If the user moves the view, a new picture replaces an unfinished one.
 - A column after the end of the recording stays empty.
 
-Nothing is stored with the recordings. The kernel `waveform` estimates at most 32,835 cycles for a block, which are 0.1 ms at 320 MHz (calibrated value). The next table follows from that figure (calculated):
+Nothing is stored with the recordings. The kernel `waveform` estimates at most 38,399 cycles for a block, which are 0.12 ms at 320 MHz (calibrated value). This is a whole block that fills all columns of the 240 pixels of the screen. The next table follows from that figure (calculated):
 
 | Picture | Blocks | Time |
 | --- | --- | --- |
-| One bar of about 1.6 s at 21.82 kHz | 70 | 7 ms |
-| The 3 bars of the Amen, about 113,500 samples | 225 | 23 ms |
-| 16 small pictures, each of the whole Amen | 3,600 | 370 ms |
+| One bar of about 1.6 s at 21.82 kHz | 70 | 8 ms |
+| The 3 bars of the Amen, about 113,500 samples | 225 | 27 ms |
+| 16 small pictures, each of the whole Amen | 3,600 | 430 ms |
 
 The last row is the worst case for a grid of all chops, and real chops are far shorter. A picture of 56 columns takes 112 bytes, so 16 of them take 1,792 bytes. `add_block` uses about 1.1 KiB of the stack. The rejected alternative was an overview that is stored in flash, which would take space from the samples and would not serve the close views.
 
@@ -883,10 +885,13 @@ The click test of Section 12.2 cannot use this limit for every event, because th
 | --- | --- |
 | Fade with `FadeOut`: a replaced chop, the end of a chop, a mute, and a change of a module | -54.5 dB |
 | Release, and a takeover by a quieter note with a sustain level of 1 or a decay of at least 30 ms | -44.5 dB |
+| Release while a chop already fades out before its end, or up to 64 frames before that fade | -43.5 dB |
 
 A takeover with a shorter decay to a lower sustain level is not tested, because the corner of that decay belongs to the note. A linear fade over 32 frames gives -23.4 dB, so it fails both limits.
 
-For the end of a chop whose pitch rises, the comparison with the sound that goes on does not work, because a jump of the pitch clicks by itself. The test then applies the measure to the sound that ends, with a limit of -54 dB (proposal). Section 4.2.3 holds the results.
+The release shortly before the end of a chop has the highest value of -43.9 dB, one tick after the fade has begun (measured in simulation). Both curves then act at once. The shortest release alone gives -45.0 dB. The engine does not prevent the case, so it has a limit of its own (proposal).
+
+For the end of a chop whose pitch rises, the comparison with the sound that goes on does not work, because a jump of the pitch clicks by itself. The test then applies the measure to the sound that ends, with a limit of -54 dB (proposal). Section 4.2.3 holds the results. The limit holds only for the curves that the test plays. At a constant pitch of -24 semitones the end of a chop gives -50.5 dB in this measure, and with a vibrato of 12 semitones at 50 Hz up to -49.4 dB, depending on its phase (measured in simulation).
 
 ### 12.2. Tests of the Engine
 
@@ -903,8 +908,8 @@ The tests drive the engine with a real `Sequencer`, because only `vave-seq` can 
 - Noise: two notes of a hit give different noise, and two runs with the same project seed give the same bits.
 - Choke: a hit ends every other sounding hit of its group and none outside it or on another track. A choked hit leaves the same bits as a replaced one, also if it has just started. At `Off`, nothing is choked.
 - Glide: both curves start and end at the exact pitches, a changed time causes no jump, and a takeover during a glide goes on from the present pitch. For the stairs of a glide of 2 octaves in 20 ms, a listening test decides (question 3 in Section 16).
-- Sampler: each chop starts at its exact sample, plays nothing from its end on at any speed and with any movement of the pitch, and falls silent at most one tick and the rounding of the fade before its end. A changed chop changes no other and no sounding one.
-- Waveforms: each column holds the lowest and the highest of its samples, as the decoder plays them, from a whole break down to one sample for each column. With `Follow tempo`, a recording lasts its bars to within 0.1% at 60, 120, and 180 BPM.
+- Sampler: each chop starts at its exact sample, plays nothing from its end on at any speed and with any movement of the pitch, and falls silent at most one tick and the rounding of the fade before its end. A changed chop changes no other and no sounding one. Samples after the end change no bit of the output, and a chop gives the same bits as a recording that ends at the same sample. With `Follow tempo`, a recording lasts its bars to within 0.1% at 60, 120, and 180 BPM.
+- Waveforms: each column holds the lowest and the highest of its samples, as the decoder plays them, from a whole break down to one sample for each column.
 - Limiter: for random input up to 1,000 times full scale, NaN, and infinities, the output is finite and stays within the ceiling.
 - Changes: random patches, modules, and mixer changes in every block for 60 s keep the output finite, and a refused change is counted. After a change to another instrument, no note of the new one is lost, apart from those that Section 5 drops. After a `load` with the same instrument, no voice goes on, and each one that sounded ends.
 - Overload: each pressure keeps its limits, also while notes start in every tick and the removed voices still fade, and the return to 0 allows all voices again.

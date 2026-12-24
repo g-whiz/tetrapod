@@ -67,7 +67,7 @@ This document does not choose instruments, effects, or parameters. It needs the 
 4. For each instrument, the number of tracks that may use it: 1 for the sampler (OD-49), 2 for the drum kit (OD-52), and 4 for the others. The firmware builds the catalogue with the constants `SAMPLER_TRACKS` and `DRUM_TRACKS` of `vave-engine`, and this crate checks them in each load and save.
 5. For each parameter that is added later, a default that leaves the sound of older projects as it was.
 6. A way to give CPU1 a whole `Patch` while the audio is silent, because a load replaces the `Patch` of every track.
-7. A defined behaviour for an empty place, and for a note that names no hit or slice.
+7. A defined behaviour for an empty place, and for a note that names no hit or chop.
 8. Later, the identity of the samples that a sampler or a drum kit uses. Question 5 in Section 10 of `docs/design/architecture.md` has to be answered first. Section identifiers `0x15`, `0x25`, `0x35`, and `0x45` are reserved for it.
 
 The first version stores only the value of each `Sample` parameter, which is `Off` or a number from 1 to 64 (Section 7.2 of `docs/design/engine.md`). If the sample set on the unit changes, the project opens without a warning and plays whatever recording now has that number. A number without a recording is silent. In the drum kit, the parameter can also be `Noise`, with the index 65, which needs no recording (OD-63).
@@ -83,7 +83,7 @@ The first version stores only the value of each `Sample` parameter, which is `Of
 | FM, wavetable, and physical modelling (OD-13, OD-57), other inserts and filters (OD-7, OD-8) | New kinds in the catalogue |
 | Envelope follower (OD-44) and other modulators | A new `ModulatorKind` with its number |
 | More clips or scenes (OD-37) | Their numbers have room in the records. The size has to be calculated again. |
-| Sample references, slice points, wavetables | The reserved section of each track |
+| Sample references, chops, wavetables | The reserved section of each track |
 | Interface modes, performance effects (OD-34) | A new section |
 
 Tracks, clips, and scenes have no names (OD-61). The screen shows the instrument of a track and the number of a clip or a scene.
