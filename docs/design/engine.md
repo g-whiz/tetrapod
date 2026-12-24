@@ -411,26 +411,47 @@ This is what one hit adds to a kit in a block of 128 frames, in thousands of cyc
 
 | Hit | Starts, at `"s"` | Sounds, at `"s"` | Replaces, at `"s"` | Starts, at 3 | Sounds, at 3 | Replaces, at 3 |
 | --- | --- | --- | --- | --- | --- | --- |
-| Tone alone | 41 | 36 | 48 | 33 | 32 | 39 |
-| Recording of 3 bits and tone | 52 | 46 | 56 | 43 | 41 | 45 |
-| Recording of 4 bits and tone | 49 | 44 | 53 | 40 | 39 | 43 |
-| Noise and tone | 52 | 48 | 57 | 42 | 42 | 45 |
-| 808 bass drum, 808 tom | 37 | 33 | 45 | 30 | 27 | 36 |
-| 909 bass drum | 37 | 33 | 42 | 30 | 27 | 33 |
-| 909 tom, both snares, rim shot, claves | 48 | 44 | 52 | 40 | 38 | 43 |
-| Hi-hats | 52 | 47 | 56 | 42 | 40 | 44 |
-| Cymbal, cowbell | 61 | 56 | 65 | 49 | 48 | 52 |
-| Claps | 34 | 31 | 38 | 27 | 25 | 30 |
+| Tone alone | 38 | 33 | 45 | 29 | 29 | 35 |
+| Recording of 3 bits and tone | 47 | 42 | 52 | 37 | 36 | 40 |
+| Recording of 4 bits and tone | 45 | 40 | 49 | 35 | 34 | 38 |
+| Noise and tone | 48 | 44 | 52 | 37 | 37 | 40 |
+| 808 bass drum, 808 tom | 33 | 28 | 40 | 26 | 23 | 32 |
+| 909 bass drum | 33 | 28 | 37 | 26 | 23 | 29 |
+| 909 tom, both snares, rim shot, claves | 44 | 39 | 48 | 35 | 33 | 38 |
+| Hi-hats | 54 | 48 | 58 | 32 | 29 | 34 |
+| Cymbal, cowbell | 64 | 59 | 68 | 41 | 39 | 43 |
+| Claps | 31 | 26 | 35 | 22 | 20 | 25 |
 
-- A kit in which nothing sounds takes 11 at `"s"` and 6 at 3. The modulation of its track is not in the table.
-- The hits of `Metal` include the shared oscillators, which take 8 to 9 and which a second such hit does not pay again.
+- A kit in which nothing sounds takes 9 at `"s"` and 6 at 3. The modulation of its track is not in the table.
+- The hits of `Metal` include the shared oscillators, which take about 19 at `"s"` and 7 at 3, with the clearing of their buffers. A second such hit does not pay them again.
 - A hit that ends frees what it costs while it sounds. The first block of its ring-down takes back 2, or 5 if the hit has a low part (Section 5.6), whether it dies away, is replaced, or is ended by `end_oldest_hit`.
 - Because a silent hit ends (Section 4.3), a hit of a short recording with a long `Smp decay` no longer costs this for seconds.
+
+Two rules keep these costs down without a change of any sample:
+
+- A hit converts a setting for its kernel only when the value has changed. A setting that moves in every tick is still converted in every tick.
+- A part without a level is not computed. This holds for the second sine of a snare model, for every noise, and for the bands of `Metal`. The generator of a skipped noise still moves on, so the noise that follows is the same.
+
+With these rules and the present loops, the dearest four hits take 170 at 3 (Section 5.5 of `docs/design/benchmark.md`). The following changes would save more, but each one changes the sound a little. They are proposals for the owner, and the code contains none of them. "Error" is the energy of the difference between the old and the new sound, relative to the sound itself. It is the worst case of the 16 models, the tone, the noise, and a recording, at their default values and with 8 settings that move by small LFOs (measured on the host). The savings are in thousands of cycles at 3, for the kernels `kit-models` and `kit-recordings`:
+
+| Proposal | Error | Saves with the dearest models | Saves with recordings and tones |
+| --- | --- | --- | --- |
+| 1. The sines of the snare models come from a recurrence, which starts anew in each tick, instead of the polynomial | -97 dB | 15 | 0 |
+| 2. The filters of the models compute the same response with fewer operations | -80 dB with the cowbell, and -106 dB or less with the others | 7 | 0 |
+| 3. The sines of the tone use a polynomial of degree 5 instead of 7 | -83 dB | 0 | 5 |
+| 4. Moving filters get new coefficients every 16 frames instead of 8 | -52 dB, and none at rest | 4 | 0 |
+| 5. Each hit reads its settings in every second tick | -19 dB, and none at rest | 9 | 9 |
+| 1 to 3 together | -80 dB | 23 | 5 |
+| 1 to 5 together | -19 dB | 36 | 14 |
+
+- Proposals 1 to 3 are far below what anyone can hear, by these figures. Nobody has listened to them yet.
+- The error of proposal 5 comes mostly from small shifts in time, because a moving pitch arrives up to 0.7 ms later. The level of a third of an octave changes by 0.06 dB on average and by 1.4 dB at most.
+- With proposals 1 to 3, the dearest four hits take 147, and with all five 134. A kit of 130 is therefore out of reach without a larger change of the sound.
 
 Three proposals for a lower cost were rejected:
 
 - A weight for each hit. A hit with `Snare` or `Metal` would weigh 3, any other hit 2, and the sounding hits of a kit at most 8 together. This ends hits also when the rest of the engine leaves enough time, and it narrows OD-50. It would also not have been enough, because a cymbal, a snare, and a bass drum that start together already cost more than the 4 hand-made hits of the loads.
-- The preparation of a hit in the blocks before it starts. A start costs at most 3 more at 3 than a block in which the hit sounds, so this would save little, and live notes are not known in advance.
+- The preparation of a hit in the blocks before it starts. A start costs at most 7 more at 3 than a block in which the hit sounds, and at most 3 more for the dearest hits, so this would save little, and live notes are not known in advance.
 - Half the rate for the filters of the models. It halves only what moving settings add, which is 7 to 11 of the 36 thousand cycles of the kernels for a snare or a cymbal at `"s"` (calculated).
 
 ### 4.4. Virtual Analogue Synthesizer
@@ -1181,7 +1202,7 @@ Neither changes the ordinary limits, and `limit_voices` stays for a limit from o
 | Synthesizer voice, if every parameter moves | 32 | 27 |
 | Synthesizer voice with a usual patch | 28 | 23 |
 | Chop | 47 with a start inside a block of the format, and 61 if it replaces another one | 35 |
-| Drum hit, with 8 settings that move (Section 4.3.5) | 43 for a recording of 3 bits with a tone, 40 for one of 4 bits, 42 for noise with a tone, 30 for a bass drum, 40 for a snare, 42 for a hi-hat, 49 for a cymbal, 27 for a clap | 41 for a recording of 3 bits with a tone, 39 for one of 4 bits, 42 for noise with a tone, 27 for a bass drum, 38 for a snare, 40 for a hi-hat, 48 for a cymbal, 25 for a clap |
+| Drum hit, with 8 settings that move (Section 4.3.5) | 37 for a recording of 3 bits with a tone, 35 for one of 4 bits, 37 for noise with a tone, 26 for a bass drum, 35 for a snare, 32 for a hi-hat, 41 for a cymbal, 22 for a clap | 36 for a recording of 3 bits with a tone, 34 for one of 4 bits, 37 for noise with a tone, 23 for a bass drum, 33 for a snare, 29 for a hi-hat, 39 for a cymbal, 20 for a clap |
 | Ring-down of an instrument | 5.7 for the first voice that ends, and 0.7 for each further one | About 3, for 9 blocks |
 
 | Fixed cost | Estimate |
@@ -1346,14 +1367,14 @@ If the pressure rises during ordinary songs, the table of costs is wrong. A bloc
 
 #### How Often It Acts
 
-The table takes the slowest block of each planned load with division A and pressure 0, after the 3% and the work of the other core. A negative number has to be covered by voices. In these blocks every voice starts anew, so a note that is skipped saves its 32, and the voice that it would have taken over ends in the ring-down. The first one on a track therefore saves 26, and each further one 31. A drum hit that is skipped saves about 40, and the number on CPU1 counts only drum hits (calculated):
+The table takes the slowest block of each planned load with division A and pressure 0, after the 3% and the work of the other core. A negative number has to be covered by voices. In these blocks every voice starts anew, so a note that is skipped saves its 32, and the voice that it would have taken over ends in the ring-down. The first one on a track therefore saves 26, and each further one 31. A drum hit that is skipped saves about 35, and the number on CPU1 counts only drum hits (calculated):
 
 | Load | Left on CPU0 | Voices that go | Left on CPU1 | Voices that go |
 | --- | --- | --- | --- | --- |
-| `song-busy` with a usual patch | 18 | 0 | 16 | 0 |
-| `song-busy` with every parameter moving | -23 | 1 | -74 | 2 of 8 |
-| `song-breaks` | -49 | 2 | -156 | 4 of 8 |
-| `song-slowest` | -125 | 5 of 8 | -156 | 4 of 8 |
+| `song-busy` with a usual patch | 18 | 0 | 36 | 0 |
+| `song-busy` with every parameter moving | -23 | 1 | -54 | 2 of 8 |
+| `song-breaks` | -49 | 2 | -117 | 4 of 8 |
+| `song-slowest` | -125 | 5 of 8 | -117 | 4 of 8 |
 | `song-synthesizers` | -125 | 5 of 8 | -4 | 1 of 8 |
 
 With 44% of a block for CPU0 in place of 40%, 37 more are left there. On CPU0, `song-busy` then loses no voice, `song-breaks` 1, and `song-slowest` 3.
@@ -1404,7 +1425,7 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 | Reserve | 448 | |
 | Total | 32,768 | |
 
-The kit with the drum models takes 2,376 bytes on a target with addresses of 32 bits (measured with `size_of`). The largest parts are the last two ticks of its 4 voices, with 1,024 bytes, and the state of 4 hits, with 300 each. The largest model takes 288 bytes. A hit shares its memory between a model and the parts of a hybrid hit, because it never has both, and the noise shares the memory of the decoder. The kit needs no `ParameterTable`, because its parameters follow each other in the patch.
+The kit with the drum models takes 2,600 bytes on a target with addresses of 32 bits (measured with `size_of`). The largest parts are the last two ticks of its 4 voices, with 1,024 bytes, and the state of 4 hits, with 324 each. The largest model takes 280 bytes. A hit shares its memory between a model and the parts of a hybrid hit, because it never has both, and the noise shares the memory of the decoder. The kit needs no `ParameterTable`, because its parameters follow each other in the patch.
 
 No instrument needs more than 4 voices in `vave-mod`, because tails have none there.
 
@@ -1431,8 +1452,8 @@ The limits leave room for what exists. These depths include every function below
 | --- | --- |
 | `Reverb::process` | 1,428 |
 | `TrackModulation::tick` | 592 |
-| `Synthesizer::render`, the deepest that renders, with the frame of the kernel `synthesizer`, into which the compiler puts it | 1,548 |
-| `Kit::render`, with the frame of the kernels `kit-*`, into which the compiler puts it | 1,168 |
+| `Synthesizer::render`, with the frame of the kernel `synthesizer`, into which the compiler puts it | 1,548 |
+| `Kit::render`, the deepest that renders, with the frame of the kernels `kit-*`, into which the compiler puts it | 1,768 |
 | The function of the kernel `synthesizer` that creates a synthesizer | 1,648 |
 
 `vave-dsp-check` uses up to 4,800 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,164 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
