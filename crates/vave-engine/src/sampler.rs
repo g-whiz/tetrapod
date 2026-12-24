@@ -1,4 +1,4 @@
-//! The break sampler, which plays slices of a recording.
+//! The sampler, which plays slices of a recording.
 
 mod slice;
 
@@ -6,16 +6,16 @@ use vave_mod::{Patch, Place, TrackModulation, VoiceIndex};
 use vave_seq::{NoteEnd, NoteNumber, NoteStart};
 
 use crate::{
-    BREAKS, Fault, INSTRUMENT_BYTES, Recording, SampleFormat, TickBuffer, TrackReport,
+    Fault, INSTRUMENT_BYTES, Recording, SAMPLER, SampleFormat, TickBuffer, TrackReport,
     context::{ParameterTable, TickContext, table_size},
     note::note_values,
     voices::{Placement, Previous, Tail, Voices, is_silent},
 };
 use slice::{Slice, Values, number};
 
-type Table = ParameterTable<{ table_size(&BREAKS) }>;
+type Table = ParameterTable<{ table_size(&SAMPLER) }>;
 
-/// The state of a break sampler with the parameters of [`BREAKS`](crate::BREAKS).
+/// The state of a sampler with the parameters of [`SAMPLER`](crate::SAMPLER).
 ///
 /// The number of a note selects a slice of the recording. The slices are equally long, and
 /// the parameter `Slices` says how many of them a bar has. One slice sounds at a time. The
@@ -29,7 +29,7 @@ type Table = ParameterTable<{ table_size(&BREAKS) }>;
 ///
 /// ```
 /// use vave_engine::{
-///     BREAKS, Recording, SampleFormat, TrackReport, breaks::Breaks, context::TickContext,
+///     SAMPLER, Recording, SampleFormat, TrackReport, sampler::Sampler, context::TickContext,
 /// };
 /// use vave_mod::{Norm, PatchChange, Place, SongPosition, TICK_FRAMES, TrackModulation};
 /// use vave_seq::{FineOffset, Frame, Key, NoteId, NoteNumber, NoteStart, Tuning};
@@ -39,29 +39,29 @@ type Table = ParameterTable<{ table_size(&BREAKS) }>;
 /// let recordings = [Recording::new(SampleFormat::ThreeBit, &data, 44_117.0, 1010, 1)?];
 ///
 /// let mut modulation = TrackModulation::new();
-/// modulation.apply(&PatchChange::Module(Place::Instrument, Some(&BREAKS)))?;
+/// modulation.apply(&PatchChange::Module(Place::Instrument, Some(&SAMPLER)))?;
 /// for (number, choice, count) in [(0, 1, 65), (1, 1, 7)] {
 ///     let parameter = modulation.patch().parameter(Place::Instrument, number).unwrap();
 ///     modulation.apply(&PatchChange::Base(parameter, Norm::for_choice(choice, count)))?;
 /// }
-/// let mut breaks = Breaks::new(modulation.patch());
+/// let mut sampler = Sampler::new(modulation.patch());
 ///
 /// let number = NoteNumber::new(1)?;
 /// let pitch = Tuning::EQUAL.pitch(number, FineOffset::ZERO, Key::C);
 /// let second_half = NoteStart::new(Frame::new(0)?, NoteId::new(0), number, pitch, 0);
-/// breaks.note_on(second_half, &recordings, &mut modulation);
+/// sampler.note_on(second_half, &recordings, &mut modulation);
 ///
 /// modulation.tick(SongPosition::START);
 /// let mut report = TrackReport::new();
 /// let (mut left, mut right) = ([0.0; TICK_FRAMES as usize], [0.0; TICK_FRAMES as usize]);
 /// let context = TickContext::new(&modulation, &recordings, 0.0);
-/// breaks.render(&context, &mut report, &mut left, &mut right);
-/// breaks.finish_tick(&mut modulation);
+/// sampler.render(&context, &mut report, &mut left, &mut right);
+/// sampler.finish_tick(&mut modulation);
 /// assert!(left.iter().all(|sample| *sample > 0.0));
 /// # Ok::<(), Box<dyn core::error::Error>>(())
 /// ```
 #[derive(Clone, Debug)]
-pub struct Breaks {
+pub struct Sampler {
     table: Table,
     voices: Voices,
     slice: Option<Slice>,
@@ -78,13 +78,13 @@ struct Next {
 }
 
 const _: () = assert!(
-    size_of::<Breaks>() <= INSTRUMENT_BYTES,
+    size_of::<Sampler>() <= INSTRUMENT_BYTES,
     "an instrument keeps to its share of the memory of a track"
 );
 
-impl Breaks {
-    /// Creates a break sampler without a sounding slice. `patch` holds
-    /// [`BREAKS`](crate::BREAKS) as its instrument.
+impl Sampler {
+    /// Creates a sampler without a sounding slice. `patch` holds
+    /// [`SAMPLER`](crate::SAMPLER) as its instrument.
     ///
     /// A parameter that the patch does not declare counts as 0.
     #[must_use]

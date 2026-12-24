@@ -55,7 +55,7 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the pres
 | OD-7 | Insert types | Compressor, gate, distortion, multiband EQ, ring modulation, and filters |
 | OD-8 | Filters | Clean multimode first, then acid or dirty, then comb, formant, and phaser. A ladder filter was not chosen. |
 | OD-9 | Mixing | A mixer, and a master chain with EQ, compressor, and limiter. A sidechain for the compressor and the gate is nice to have. |
-| OD-10 | Break sampler | Streams compressed breaks from flash, with 2 voices that crossfade |
+| OD-10 | Sampler | Streams compressed breaks from flash, with 2 voices that crossfade |
 | OD-11 | Tempo of breaks | Slices that keep their pitch, or a record-style speed change. Time-stretch is a later experiment. |
 | OD-12 | Drum kit | 8 configurable hits, with sampled transients and synthesized tones. OD-63 adds noise. |
 | OD-13 | Synthesizer | Virtual analogue first, then FM, then wavetable. OD-57 adds a fourth engine. |
@@ -78,7 +78,7 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the pres
 | OD-30 | Tunings | A built-in set. The pitch of each note can be edited on the device and saved with the project. Loading tuning files was not chosen. |
 | OD-31 | First maqamat | The ones with quarter tones: Rast, Bayati, Sikah, and Saba |
 | OD-32 | Changes within a song | Key and mode can change per scene. A scene sets no tuning (OD-45). |
-| OD-33 | Note effects for drums and breaks | The drum kit and the break sampler support the rhythm effects only: note repeats, randomize/humanize, latch, and bouncing repeats |
+| OD-33 | Note effects for drums and breaks | The drum kit and the sampler support the rhythm effects only: note repeats, randomize/humanize, latch, and bouncing repeats |
 | OD-34 | Interface modes | The user interface has several modes, for example sound design, arrangement and sequencing, and performance. The set is not final, and the details come later. |
 | OD-35 | Battery information | The firmware lets a host read battery information over USB, so that an agent can manage charging |
 | OD-36 | Clip playback | Clips loop, as in the clip launcher of Bitwig Studio. A launched clip repeats until another clip is launched on the track or the track stops. |
@@ -94,7 +94,7 @@ The owner made these decisions on 2026-12-22, except OD-36 to OD-65 and the pres
 | OD-46 | First playable version | It includes glide, besides one looping clip per track with values per step. Swing, live recording, and the external clock come right after it. |
 | OD-47 | Glide curves | Two to start with: an even slide, and one that starts fast and settles slowly. An adjustable curve comes later. |
 | OD-48 | Screens and controls | Planned with the owner after the first flash of this project's firmware |
-| OD-49 | Break tracks | At most one track of a project uses the break sampler |
+| OD-49 | Break tracks | At most one track of a project uses the sampler |
 | OD-50 | Sounding drum hits | At most 4 hits of a drum kit sound at the same time. The owner said "less than 8 at a time (e.g. 4)", and 4 is the value chosen from that example. The kit keeps its 8 configurable hits (OD-12). |
 | OD-51 | Longer control tick | "Option 1 sounds good if we need it." A control tick may last 64 frames instead of 32 if the load does not fit otherwise. It stays at 32 until a measurement on the unit shows that the load does not fit. |
 | OD-52 | Drum tracks | At most 2 tracks of a project use the drum kit. The owner said "you may also limit to 1 or 2 drum tracks", and 2 is the value chosen. 1 is also accepted if the load does not fit otherwise. |
@@ -235,7 +235,7 @@ Randomize/humanize comes before key and mode, and the tuning comes last, so a ra
 
 The sequencer records before the first effect (OD-28), so recorded notes pass through the chain on playback, and a changed effect also changes how they sound.
 
-The chain of a drum kit or break sampler track holds only latch, note repeats, bouncing repeats, and randomize/humanize (OD-33). It has no key, mode, or tuning, so a randomized pitch there follows none.
+The chain of a drum kit or sampler track holds only latch, note repeats, bouncing repeats, and randomize/humanize (OD-33). It has no key, mode, or tuning, so a randomized pitch there follows none.
 
 Randomize/humanize varies velocity through the per-note level, and timbre through the per-note parameter that depends on the engine (OD-16). It can only delay a live note, because the note has no earlier time at which it could play. A note from the sequencer can also play early if the sequencer reads ahead.
 

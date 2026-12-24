@@ -2,8 +2,8 @@ use core::hint::black_box;
 
 use vave_dsp::SAMPLE_RATE;
 use vave_engine::{
-    BREAKS, Recording, SampleFormat, TickBuffer, TrackReport, breaks::Breaks, context::TickContext,
-    voices::Placement,
+    Recording, SAMPLER, SampleFormat, TickBuffer, TrackReport, context::TickContext,
+    sampler::Sampler, voices::Placement,
 };
 use vave_mod::{Norm, TrackModulation};
 use vave_seq::{
@@ -26,13 +26,13 @@ const SLICE: u8 = 23;
 
 /// The first recording with 64 slices in each bar.
 const SET_UP: SetUp = SetUp {
-    module: &BREAKS,
+    module: &SAMPLER,
     voice_parameters: &[3, 6, 7],
     track_parameters: &[4, 5],
     settings: &[(0, Norm::for_choice(1, 65)), (1, Norm::ONE)],
 };
 
-impl Instrument for Breaks {
+impl Instrument for Sampler {
     const STAGE: Stage = Stage::Breaks;
 
     fn note_on(
@@ -86,15 +86,15 @@ pub(super) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
     *modulation = EMPTY;
     memory.sequencer.reset();
     set_up(&SET_UP, modulation, &mut memory.sequencer);
-    let State { breaks, block, .. } = &mut memory.instruments;
-    let breaks = create(breaks, modulation);
+    let State { sampler, block, .. } = &mut memory.instruments;
+    let sampler = create(sampler, modulation);
     for number in 0..BLOCKS {
         if number % BLOCKS_PER_SLICE == 0 {
             play_slice(&mut memory.sequencer, number);
         }
         memory.sequencer.next_block();
         render_block(
-            breaks,
+            sampler,
             &recordings,
             block,
             modulation,
@@ -107,8 +107,8 @@ pub(super) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
 /// Makes the sampler in a function of its own, so that its copy on the stack is gone
 /// before a block is rendered.
 #[inline(never)]
-fn create<'a>(breaks: &'a mut Option<Breaks>, modulation: &TrackModulation) -> &'a mut Breaks {
-    breaks.insert(Breaks::new(modulation.patch()))
+fn create<'a>(sampler: &'a mut Option<Sampler>, modulation: &TrackModulation) -> &'a mut Sampler {
+    sampler.insert(Sampler::new(modulation.patch()))
 }
 
 /// Presses a key at the start of the next block, whose slice replaces the sounding one.

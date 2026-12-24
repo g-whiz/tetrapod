@@ -1,5 +1,5 @@
 use vave_engine::{
-    BREAKS, CHANNEL, KIT, Recording, SYNTHESIZER, SampleFormat,
+    CHANNEL, KIT, Recording, SAMPLER, SYNTHESIZER, SampleFormat,
     context::{ParameterTable, TickContext, table_size},
 };
 use vave_mod::{
@@ -18,7 +18,7 @@ fn modulation(place: Place, module: &'static ModuleDescriptor) -> TrackModulatio
 fn a_context_lends_what_it_was_given() {
     let data = [0; 256];
     let recordings = [Recording::new(SampleFormat::FourBit, &data, 44_100.0, 505, 1).unwrap(); 2];
-    let modulation = modulation(Place::Instrument, &BREAKS);
+    let modulation = modulation(Place::Instrument, &SAMPLER);
     let context = TickContext::new(&modulation, &recordings, 0.25);
     assert!(core::ptr::eq(context.modulation(), &raw const modulation));
     assert_eq!(context.recordings().len(), 2);
@@ -28,7 +28,7 @@ fn a_context_lends_what_it_was_given() {
 #[test]
 fn a_table_finds_exactly_the_declared_numbers() {
     let modules = [
-        (Place::Instrument, &BREAKS),
+        (Place::Instrument, &SAMPLER),
         (Place::Instrument, &KIT),
         (Place::Instrument, &SYNTHESIZER),
         (Place::Channel, &CHANNEL),
@@ -46,14 +46,14 @@ fn a_table_finds_exactly_the_declared_numbers() {
 #[test]
 fn the_size_of_a_table_leaves_no_parameter_out() {
     const SIZES: [usize; 4] = [
-        table_size(&BREAKS),
+        table_size(&SAMPLER),
         table_size(&KIT),
         table_size(&SYNTHESIZER),
         table_size(&CHANNEL),
     ];
     for (size, module) in SIZES
         .into_iter()
-        .zip([&BREAKS, &KIT, &SYNTHESIZER, &CHANNEL])
+        .zip([&SAMPLER, &KIT, &SYNTHESIZER, &CHANNEL])
     {
         let numbers = module.parameters().iter().map(Descriptor::number);
         assert_eq!(

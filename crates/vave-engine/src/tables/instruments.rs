@@ -5,11 +5,11 @@ use super::{
 };
 use crate::SYNTHESIZER_VOICES;
 
-/// The break sampler, which plays slices of a recording.
-pub static BREAKS: ModuleDescriptor =
-    ModuleDescriptor::declare(ModuleKind::new(1), &BREAKS_PARAMETERS);
+/// The sampler, which plays slices of a recording.
+pub static SAMPLER: ModuleDescriptor =
+    ModuleDescriptor::declare(ModuleKind::new(1), &SAMPLER_PARAMETERS);
 
-static BREAKS_PARAMETERS: [Descriptor; 8] = [
+static SAMPLER_PARAMETERS: [Descriptor; 8] = [
     choice(0, "Sample", kit::RECORDINGS, 0),
     choice(1, "Slices", &["1", "2", "4", "8", "16", "32", "64"], 4),
     choice(2, "Speed", &["Keep pitch", "Follow tempo"], 0),

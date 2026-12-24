@@ -1,9 +1,9 @@
-mod breaks;
+mod sampler;
 
 use core::hint::black_box;
 
 use vave_engine::{
-    Recording, SYNTHESIZER, TickBuffer, TrackReport, breaks::Breaks, context::TickContext,
+    Recording, SYNTHESIZER, TickBuffer, TrackReport, context::TickContext, sampler::Sampler,
     synthesizer::Synthesizer,
 };
 use vave_mod::{
@@ -19,7 +19,7 @@ use crate::{Digest, Event, Kernel, Memory, bits, load::Stage, sequencer};
 
 pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_instrument("synthesizer", run),
-    Kernel::from_instrument("breaks", breaks::run),
+    Kernel::from_instrument("sampler", sampler::run),
 ];
 
 const BLOCKS: u32 = 8;
@@ -110,7 +110,7 @@ impl Instrument for Synthesizer {
 #[derive(Clone, Debug)]
 pub(crate) struct State {
     synthesizer: Option<Synthesizer>,
-    breaks: Option<Breaks>,
+    sampler: Option<Sampler>,
     block: Block,
 }
 
@@ -125,7 +125,7 @@ impl State {
     pub(crate) const fn new() -> Self {
         Self {
             synthesizer: None,
-            breaks: None,
+            sampler: None,
             block: Block {
                 left: [0.0; BLOCK],
                 right: [0.0; BLOCK],

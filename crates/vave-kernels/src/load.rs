@@ -77,7 +77,7 @@ const BLOCKS_PER_START: u8 = 4;
 pub enum Stage {
     /// The modulators, the connections, the lanes, and the start of the notes.
     Modulation,
-    /// The voices of the break sampler, which decode compressed samples.
+    /// The voices of the sampler, which decode compressed samples.
     Breaks,
     /// The hits of the drum kit, each a sample and an FM pair.
     Drums,

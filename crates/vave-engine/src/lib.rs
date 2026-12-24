@@ -1,6 +1,6 @@
 //! Turns the notes of a track into sound.
 //!
-//! The crate holds what the instruments and effects of a track share. [`BREAKS`],
+//! The crate holds what the instruments and effects of a track share. [`SAMPLER`],
 //! [`KIT`], and [`SYNTHESIZER`] describe the parameters of the instruments, [`FILTER`]
 //! and [`DISTORTION`] those of the insert effects, and [`CHANNEL`] and [`MIXER`] those of
 //! the mixer. [`voices`] finds a voice for each note and lets a replaced slice of a break
@@ -8,7 +8,7 @@
 //! instrument reads in a tick. A [`Recording`] is a checked sample of a break or a drum. A [`TrackReport`]
 //! counts what went wrong in the audio path, which returns no errors.
 //!
-//! [`breaks`] and [`synthesizer`] hold the first two instruments. The module [`kit`] is the
+//! [`sampler`] and [`synthesizer`] hold the first two instruments. The module [`kit`] is the
 //! place for the third and is empty.
 //!
 //! The crate is portable. It builds on `vave-dsp`, `vave-mod`, and `vave-seq`, uses only
@@ -21,25 +21,25 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-pub mod breaks;
 pub mod context;
 mod counts;
 pub mod kit;
 pub mod note;
 mod recording;
 mod report;
+pub mod sampler;
 pub mod synthesizer;
 mod tables;
 pub mod voices;
 
 pub(crate) use counts::INSTRUMENT_BYTES;
 pub use counts::{
-    BREAK_TRACKS, DRUM_TRACKS, InstrumentLimit, SHOWN_PARAMETERS, SOUNDING_HITS,
+    DRUM_TRACKS, InstrumentLimit, SAMPLER_TRACKS, SHOWN_PARAMETERS, SOUNDING_HITS,
     SYNTHESIZER_VOICES, check_instruments,
 };
 pub use recording::{Recording, RecordingError, SampleFormat};
 pub use report::{Fault, TrackReport};
-pub use tables::{BREAKS, CHANNEL, DISTORTION, FILTER, KIT, MIXER, SYNTHESIZER};
+pub use tables::{CHANNEL, DISTORTION, FILTER, KIT, MIXER, SAMPLER, SYNTHESIZER};
 
 /// The samples of one channel for a control tick.
 pub type TickBuffer = [f32; vave_dsp::TICK_FRAMES as usize];

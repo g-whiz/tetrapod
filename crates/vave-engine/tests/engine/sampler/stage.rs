@@ -1,8 +1,8 @@
 use vave_dsp::{SAMPLE_RATE, decoder::Speed, three_bit::Decoder};
 use vave_engine::{
-    BREAKS, Fault, Recording, SampleFormat, TrackReport,
-    breaks::Breaks,
+    Fault, Recording, SAMPLER, SampleFormat, TrackReport,
     context::TickContext,
+    sampler::Sampler,
     voices::{Placement, Previous},
 };
 use vave_mod::{Norm, Patch, PatchChange, Place, TICK_FRAMES, TrackModulation};
@@ -105,7 +105,7 @@ pub(super) fn up(frame: u32, key: u8) -> Press {
     Press { frame, key, note }
 }
 
-/// A break sampler that a real sequencer plays with live notes.
+/// A sampler that a real sequencer plays with live notes.
 pub(super) struct Stage<'a> {
     pub(super) modulation: TrackModulation,
     pub(super) recordings: Vec<Recording<'a>>,
@@ -113,7 +113,7 @@ pub(super) struct Stage<'a> {
     pub(super) audio: [Vec<f32>; 2],
     pub(super) dropped: usize,
     pub(super) report: TrackReport,
-    breaks: Breaks,
+    sampler: Sampler,
     patches: [Patch; TRACKS],
     song: Song,
     sequencer: Sequencer,
@@ -131,7 +131,7 @@ impl<'a> Stage<'a> {
             audio: [Vec::new(), Vec::new()],
             dropped: 0,
             report: TrackReport::new(),
-            breaks: Breaks::new(&Patch::new()),
+            sampler: Sampler::new(&Patch::new()),
             patches: [const { Patch::new() }; TRACKS],
             song: Song::new(),
             sequencer: Sequencer::new(),
@@ -139,11 +139,11 @@ impl<'a> Stage<'a> {
             presses: Vec::new(),
             frame: 0,
         };
-        stage.apply(PatchChange::Module(Place::Instrument, Some(&BREAKS)));
+        stage.apply(PatchChange::Module(Place::Instrument, Some(&SAMPLER)));
         for (number, value) in settings {
             stage.set(*number, *value);
         }
-        stage.breaks = Breaks::new(stage.modulation.patch());
+        stage.sampler = Sampler::new(stage.modulation.patch());
         stage
     }
 
@@ -187,7 +187,7 @@ impl<'a> Stage<'a> {
     /// Returns whether the voice is free, which a note shows that starts on a copy.
     pub(super) fn is_idle(&self) -> bool {
         let data = [0; 192];
-        let (mut breaks, mut modulation) = (self.breaks.clone(), self.modulation.clone());
+        let (mut sampler, mut modulation) = (self.sampler.clone(), self.modulation.clone());
         let (parameter, value) = sample(1);
         let patch = modulation.patch();
         let parameter = patch.parameter(Place::Instrument, parameter).unwrap();
@@ -198,7 +198,7 @@ impl<'a> Stage<'a> {
         let tuned = Tuning::EQUAL.pitch(number, FineOffset::ZERO, Key::C);
         let frame = Frame::new(0).unwrap();
         let note = NoteStart::new(frame, NoteId::new(0), number, tuned, 0);
-        let placement = breaks.note_on(note, &[recording(&data, 505, 1)], &mut modulation);
+        let placement = sampler.note_on(note, &[recording(&data, 505, 1)], &mut modulation);
         let previous = Previous::Nothing;
         matches!(placement, Placement::Started { previous: found, .. } if found == previous)
     }
@@ -231,11 +231,11 @@ impl<'a> Stage<'a> {
                 match event {
                     Event::NoteStart(start) => {
                         let placement =
-                            self.breaks
+                            self.sampler
                                 .note_on(start, &self.recordings, &mut self.modulation);
                         self.dropped += usize::from(placement.has_lost_note());
                     }
-                    Event::NoteEnd(end) => self.breaks.note_off(end, &mut self.modulation),
+                    Event::NoteEnd(end) => self.sampler.note_off(end, &mut self.modulation),
                     Event::Patch(change) => self.modulation.apply(&change).unwrap(),
                     Event::Jump(position) => self.modulation.set_position(position),
                     Event::ClipStart(start) => self.modulation.start_clip(start.origin()),
@@ -249,9 +249,9 @@ impl<'a> Stage<'a> {
                 &self.recordings,
                 self.quarter_notes_per_frame,
             );
-            self.breaks
+            self.sampler
                 .render(&context, &mut self.report, &mut left, &mut right);
-            self.breaks.finish_tick(&mut self.modulation);
+            self.sampler.finish_tick(&mut self.modulation);
             self.audio[0].extend(left);
             self.audio[1].extend(right);
         }

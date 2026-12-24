@@ -105,7 +105,7 @@ impl Memory {
         }
     }
 
-    /// Lends the parts that every kernel but `sequencer`, `synthesizer`, and `breaks` uses.
+    /// Lends the parts that every kernel but `sequencer`, `synthesizer`, and `sampler` uses.
     pub const fn engine(&mut self) -> EngineMemory<'_> {
         EngineMemory::new(&mut self.engine, &mut self.line, &mut self.delay)
     }
@@ -141,7 +141,7 @@ impl Default for EngineState {
     }
 }
 
-/// What every kernel but `sequencer`, `synthesizer`, and `breaks` needs, borrowed from a [`Memory`] or from
+/// What every kernel but `sequencer`, `synthesizer`, and `sampler` needs, borrowed from a [`Memory`] or from
 /// statics of a program without room for the rest.
 #[derive(Debug)]
 pub struct EngineMemory<'a> {
@@ -284,7 +284,7 @@ impl Kernel {
     ///
     /// - `synthesizer`: The synthesizer of `vave-engine` with 4 voices that glide and take
     ///   over notes, while all their parameters move.
-    /// - `breaks`: The break sampler of `vave-engine` at its largest speed, while a slice
+    /// - `sampler`: The sampler of `vave-engine` at its largest speed, while a slice
     ///   replaces another one and all their parameters move.
     /// - `load`: The full load of the module [`load`] on one core.
     /// - `load-cpu0`, `load-cpu1`: The share of each core when both render it.
@@ -396,7 +396,7 @@ impl Kernel {
 
     /// Runs the kernel like [`run`](Self::run) and says what each word means.
     ///
-    /// Only `synthesizer`, `breaks`, and the kernels of [`load`] report blocks and stages,
+    /// Only `synthesizer`, `sampler`, and the kernels of [`load`] report blocks and stages,
     /// followed by one result for each block. A count of the instructions between two words then
     /// gives the cost of a stage.
     pub fn trace(self, memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
@@ -413,7 +413,7 @@ impl Kernel {
     }
 
     /// Runs the kernel like [`trace`](Self::trace) in the smaller memory, in which the
-    /// kernels `sequencer`, `synthesizer`, and `breaks` do nothing.
+    /// kernels `sequencer`, `synthesizer`, and `sampler` do nothing.
     pub fn trace_engine(self, memory: &mut EngineMemory<'_>, emit: &mut dyn FnMut(Event)) {
         let emit_word = &mut |word| emit(Event::Result(word));
         match self.computation {

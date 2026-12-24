@@ -1,4 +1,4 @@
-use vave_engine::{BREAKS, Recording, SampleFormat};
+use vave_engine::{Recording, SAMPLER, SampleFormat};
 use vave_mod::Norm;
 
 use super::stage::{Press, Stage, noise, sample};
@@ -19,7 +19,7 @@ fn random_notes_settings_and_tempos_stay_finite_and_end() {
     let mut frame = 0;
     for _ in 0..1500 {
         frame = u32::try_from(stage.audio[0].len()).unwrap();
-        for parameter in BREAKS.parameters() {
+        for parameter in SAMPLER.parameters() {
             if random.below(4) == 0 {
                 let value = Norm::new(u16::try_from(random.below(32_769)).unwrap()).unwrap();
                 stage.set(parameter.number(), value);

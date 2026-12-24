@@ -1,5 +1,5 @@
 use vave_dsp::{delay, distortion, envelope, filter, fm, noise, oscillator, reverb};
-use vave_engine::{BREAKS, CHANNEL, DISTORTION, FILTER, KIT, MIXER, SYNTHESIZER};
+use vave_engine::{CHANNEL, DISTORTION, FILTER, KIT, MIXER, SAMPLER, SYNTHESIZER};
 use vave_mod::{
     Access, Curve, Descriptor, InsertIndex, MACROS, ModuleDescriptor, Norm, NoteValue, Patch,
     PatchChange, Place, Scope, Sum, Unit,
@@ -7,7 +7,7 @@ use vave_mod::{
 use vave_seq::TRACKS;
 
 const MODULES: [&ModuleDescriptor; 7] = [
-    &BREAKS,
+    &SAMPLER,
     &KIT,
     &SYNTHESIZER,
     &FILTER,
@@ -94,7 +94,7 @@ fn a_track_takes_each_module_at_its_place() {
     }
     let channel = PatchChange::Module(Place::Channel, Some(&CHANNEL));
     patch.apply(&channel).unwrap();
-    for module in [&BREAKS, &KIT, &SYNTHESIZER] {
+    for module in [&SAMPLER, &KIT, &SYNTHESIZER] {
         let change = PatchChange::Module(Place::Instrument, Some(module));
         patch.apply(&change).unwrap();
         for parameter in module.parameters() {
@@ -119,8 +119,8 @@ fn the_screen_shows_each_parameter_in_its_unit() {
         synthesizer.map(|unit| in_unit(&SYNTHESIZER, unit)),
         expected
     );
-    assert_eq!(in_unit(&BREAKS, Unit::Seconds), [4, 5]);
-    assert_eq!(in_unit(&BREAKS, Unit::Semitones), [3]);
+    assert_eq!(in_unit(&SAMPLER, Unit::Seconds), [4, 5]);
+    assert_eq!(in_unit(&SAMPLER, Unit::Semitones), [3]);
     for hit in 0..8 {
         for (offset, unit) in [
             (2, Unit::Semitones),
@@ -207,7 +207,7 @@ fn the_engine_value_of_a_note_moves_one_parameter_of_each_instrument() {
 
 #[test]
 fn a_step_of_the_engine_value_is_a_semitone() {
-    for (module, number) in [(&BREAKS, 3), (&KIT, 15)] {
+    for (module, number) in [(&SAMPLER, 3), (&KIT, 15)] {
         let curve = parameter(module, number).curve();
         for step in -32_i8..=32 {
             let sum = Sum::new(0.5 + f32::from(step) / 64.0);
@@ -228,15 +228,15 @@ fn the_break_sampler_has_its_parameters() {
         (6, "Level"),
         (7, "Pan"),
     ];
-    assert_eq!(names(&BREAKS), expected);
-    assert_curve(&BREAKS, 3, PITCH);
-    assert_curve(&BREAKS, 4, [0.0, 0.1, 0.001]);
-    assert_curve(&BREAKS, 5, [0.0, 1.0, 0.03]);
-    assert_curve(&BREAKS, 6, LEVEL);
-    assert_curve(&BREAKS, 7, PAN);
-    assert_choice(&BREAKS, 1, "16");
-    assert_choice(&BREAKS, 2, "Keep pitch");
-    for (place, count) in choices(&BREAKS, 1).iter().enumerate() {
+    assert_eq!(names(&SAMPLER), expected);
+    assert_curve(&SAMPLER, 3, PITCH);
+    assert_curve(&SAMPLER, 4, [0.0, 0.1, 0.001]);
+    assert_curve(&SAMPLER, 5, [0.0, 1.0, 0.03]);
+    assert_curve(&SAMPLER, 6, LEVEL);
+    assert_curve(&SAMPLER, 7, PAN);
+    assert_choice(&SAMPLER, 1, "16");
+    assert_choice(&SAMPLER, 2, "Keep pitch");
+    for (place, count) in choices(&SAMPLER, 1).iter().enumerate() {
         assert_eq!(*count, (1 << place).to_string());
     }
 }
@@ -250,7 +250,7 @@ fn assert_choice(module: &ModuleDescriptor, number: u8, default: &str) {
 
 #[test]
 fn the_index_of_a_recording_is_its_number() {
-    for module in [&BREAKS, &KIT] {
+    for module in [&SAMPLER, &KIT] {
         let names = choices(module, 0);
         assert_eq!(names[0], "Off");
         for (number, name) in names.iter().enumerate().take(65).skip(1) {
@@ -258,7 +258,7 @@ fn the_index_of_a_recording_is_its_number() {
         }
         assert_choice(module, 0, "Off");
     }
-    assert_eq!(choices(&BREAKS, 0).len(), 65);
+    assert_eq!(choices(&SAMPLER, 0).len(), 65);
     assert_eq!(choices(&KIT, 0)[65..], ["Noise"]);
 }
 
@@ -444,7 +444,7 @@ fn the_mixer_has_its_parameters_and_a_mute_for_each_track() {
 
 #[test]
 fn a_level_just_above_silence_is_60_decibels_down() {
-    for (module, number) in [(&BREAKS, 6), (&KIT, 10), (&SYNTHESIZER, 19), (&MIXER, 6)] {
+    for (module, number) in [(&SAMPLER, 6), (&KIT, 10), (&SYNTHESIZER, 19), (&MIXER, 6)] {
         let lowest = value(parameter(module, number), Norm::new(1).unwrap());
         assert!((lowest / factor(-60.0) - 1.0).abs() < 0.001, "{lowest}");
     }

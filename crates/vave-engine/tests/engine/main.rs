@@ -1,8 +1,6 @@
 //! Integration tests of `vave-engine` through its public interface.
 
 #[cfg(test)]
-mod breaks;
-#[cfg(test)]
 mod context;
 #[cfg(test)]
 mod instruments;
@@ -20,6 +18,8 @@ mod random;
 mod recordings;
 #[cfg(test)]
 mod reports;
+#[cfg(test)]
+mod sampler;
 #[cfg(test)]
 mod sequences;
 #[cfg(test)]
