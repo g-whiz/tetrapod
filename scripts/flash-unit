@@ -167,7 +167,7 @@ read_expected() {
     while IFS=' ' read -r name _ value; do
         expected[${name}]="${value}"
     done <"${attempt}/expected"
-    for name in commit core_hash dependency_hash product_id package_sha256 written_end mode battery flash_chip m_bootloader_version \
+    for name in commit core_hash dependency_hash features product_id package_sha256 written_end mode battery flash_chip m_bootloader_version \
         backup_1 backup_1_sha256 backup_2 backup_2_sha256 backup_directory \
         m_flasher m_flasher_sha256 uhubctl_location uhubctl_port owner; do
         [[ -n "${expected[${name}]:-}" ]] || refuse "the expected value ${name} is missing"
@@ -560,7 +560,7 @@ read_session() {
 }
 
 print_build() {
-    grep --extended-regexp '^(commit|core_hash|dependency_hash) = ' "$1"
+    grep --extended-regexp '^(commit|core_hash|dependency_hash|features) = ' "$1"
 }
 
 # Proofs of an earlier build do not count for this one.
@@ -569,7 +569,7 @@ record_bootstrap() {
     rm -f -- "${directory}"/proof-* "${directory}/normal-starts"
     {
         printf '%s = %s\n' commit "${expected[commit]}" core_hash "${expected[core_hash]}" \
-            dependency_hash "${expected[dependency_hash]}" run "${run}"
+            dependency_hash "${expected[dependency_hash]}" features "${expected[features]}" run "${run}"
         for program in "${session_programs[@]}"; do
             sum="$(sha256sum <"${run}/${program}")"
             printf '%s = %s\n' "${program}" "${sum%% *}"
