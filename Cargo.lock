@@ -80,6 +80,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "vave-engine"
+version = "0.1.0"
+dependencies = [
+ "vave-dsp",
+ "vave-mod",
+ "vave-seq",
+]
+
+[[package]]
 name = "vave-firmware"
 version = "0.1.0"
 dependencies = [
