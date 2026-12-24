@@ -15,7 +15,7 @@ use crate::{
     tables::kit::HITS,
     voices::{Placement, Previous, Voices},
 };
-use hit::{Hit, Note, Squares};
+use hit::{Entrance, Hit, Note, Squares};
 use settings::Parameters;
 
 pub use crate::tables::models::model_descriptor;
@@ -219,14 +219,14 @@ impl Kit {
             let start = self.voices.frames(voice).start();
             let mut has_failed = false;
             if start.is_some() {
-                last.fill(0.0);
+                *last = [0.0; TICK];
                 has_failed = hit.lacks_recording();
             } else {
                 let parameters = parameters.of_hit(hit.number(), voice);
                 hit.set(&parameters, context.recordings());
             }
             let start = start.map_or(0, usize::from).min(TICK);
-            has_failed |= hit.render(start, context.recordings(), &squares, samples);
+            has_failed |= hit.render(start, context.recordings(), squares.as_ref(), samples);
             if has_failed {
                 report.record(Fault::SilentRecording);
             }
@@ -248,9 +248,10 @@ impl Kit {
         };
         let seed = hit::seed(context.modulation().patch().seed(), *count);
         let parameters = parameters.of_hit(note.hit(), voice);
-        let hit = Hit::new(*note, seed, &parameters, context.recordings());
+        let note = *note;
+        let entrance = Entrance::new(&parameters);
         for (other, slot) in VoiceIndex::all().zip(&mut self.slots) {
-            if !slot.hit().is_some_and(|other| hit.chokes(other)) {
+            if !slot.hit().is_some_and(|other| entrance.chokes(other)) {
                 continue;
             }
             if self.voices.frames(other).start().is_some() {
@@ -259,33 +260,31 @@ impl Kit {
                 slot.stop(self.older, &mut self.ring_down);
             }
         }
-        if hit.is_metal() && !self.slots.iter().filter_map(Slot::hit).any(Hit::is_metal) {
+        if entrance.is_metal() && !self.slots.iter().filter_map(Slot::hit).any(Hit::is_metal) {
             self.oscillators = Some(Oscillators::new(seed));
         }
         if let Some(slot) = self.slots.get_mut(place) {
-            slot.state = State::Sounding(hit);
+            slot.state = State::Sounding(Hit::new(note, seed, &parameters, context.recordings()));
         }
     }
 
     /// Computes the square waves of the tick, from the frame at which the first metal hit
-    /// needs them.
-    fn render_squares(&mut self, context: &TickContext<'_>) -> Squares {
+    /// needs them. Without such a hit or the loops, there are none.
+    fn render_squares(&mut self, context: &TickContext<'_>) -> Option<Squares> {
+        let sounding = VoiceIndex::all().zip(&self.slots);
+        let metal = sounding.filter(|(_, slot)| slot.hit().is_some_and(Hit::is_metal));
+        let starts = metal.map(|(voice, _)| self.voices.frames(voice).start());
+        let start = starts.map(|start| start.map_or(0, usize::from)).min()?;
+        let (loops, oscillators) = (context.loops()?, self.oscillators.as_mut()?);
         let mut squares = Squares {
             pair: [0.0; TICK],
             all: [0.0; TICK],
         };
-        let sounding = VoiceIndex::all().zip(&self.slots);
-        let metal = sounding.filter(|(_, slot)| slot.hit().is_some_and(Hit::is_metal));
-        let starts = metal.map(|(voice, _)| self.voices.frames(voice).start());
-        if let Some(start) = starts.map(|start| start.map_or(0, usize::from)).min()
-            && let (Some(loops), Some(oscillators)) = (context.loops(), &mut self.oscillators)
-        {
-            let start = start.min(TICK);
-            let (_, pair) = squares.pair.split_at_mut(start);
-            let (_, all) = squares.all.split_at_mut(start);
-            oscillators.render(loops, pair, all);
-        }
-        squares
+        let start = start.min(TICK);
+        let (_, pair) = squares.pair.split_at_mut(start);
+        let (_, all) = squares.all.split_at_mut(start);
+        oscillators.render(loops, pair, all);
+        Some(squares)
     }
 
     /// Frees the voices whose hits have died away or were choked.

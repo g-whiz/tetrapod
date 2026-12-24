@@ -1,5 +1,5 @@
 use vave_dsp::{
-    StereoGain,
+    StereoGain, TICK_FRAMES,
     drums::{
         clap::Clap,
         kick::Kick,
@@ -84,7 +84,37 @@ enum Sound {
     Clap(Clap),
 }
 
+/// What the other hits need to know of a hit before it starts.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Entrance {
+    group: u8,
+    is_metal: bool,
+}
+
+impl Entrance {
+    pub(super) fn new(parameters: &HitParameters<'_>) -> Self {
+        Self {
+            group: parameters.choice(number::CHOKE),
+            is_metal: matches!(
+                Model::of(parameters.choice(number::SAMPLE)),
+                Some(Model::Metal(_))
+            ),
+        }
+    }
+
+    /// Returns whether `other` ends when the hit starts.
+    pub(super) const fn chokes(self, other: &Hit) -> bool {
+        self.group != 0 && self.group == other.group
+    }
+
+    pub(super) const fn is_metal(self) -> bool {
+        self.is_metal
+    }
+}
+
 impl Hit {
+    /// The caller stores the hit in its slot at once. A call would copy it on the way there.
+    #[inline]
     pub(super) fn new(
         note: Note,
         seed: u32,
@@ -148,21 +178,23 @@ impl Hit {
         &mut self,
         start: usize,
         recordings: &[Recording<'_>],
-        squares: &Squares,
+        squares: Option<&Squares>,
         output: &mut TickBuffer,
     ) -> bool {
         let (before, output) = output.split_at_mut(start);
-        before.fill(0.0);
-        let (_, pair) = squares.pair.split_at(start);
-        let (_, all) = squares.all.split_at(start);
+        for sample in before {
+            *sample = 0.0;
+        }
         match &mut self.sound {
             Sound::Parts(parts) => {
                 return parts.render(self.entry, recordings, output).is_err();
             }
             Sound::Kick(kick) => kick.render(output),
             Sound::Snare(snare) => snare.render(output),
-            Sound::Metal(metal) => metal.render(all, output),
-            Sound::Cowbell(metal) => metal.render(pair, output),
+            Sound::Metal(metal) => render_metal(metal, squares.map(|squares| &squares.all), output),
+            Sound::Cowbell(metal) => {
+                render_metal(metal, squares.map(|squares| &squares.pair), output);
+            }
             Sound::Clap(clap) => clap.render(output),
         }
         false
@@ -183,11 +215,6 @@ impl Hit {
 
     pub(super) const fn number(&self) -> u8 {
         self.note.hit
-    }
-
-    /// Returns whether `other` ends when this hit starts.
-    pub(super) const fn chokes(&self, other: &Self) -> bool {
-        self.group != 0 && self.group == other.group
     }
 
     pub(super) const fn is_metal(&self) -> bool {
@@ -215,6 +242,13 @@ impl Hit {
             Sound::Clap(clap) => clap.is_finished(),
         }
     }
+}
+
+/// Renders the frames at the end of a tick. Without the square waves, the hit is silent.
+fn render_metal(metal: &mut Metal, squares: Option<&TickBuffer>, output: &mut [f32]) {
+    let squares = squares.unwrap_or(const { &[0.0; TICK_FRAMES as usize] });
+    let (_, squares) = squares.split_at(squares.len().saturating_sub(output.len()));
+    metal.render(squares, output);
 }
 
 /// Returns the level of a hit and its gains for both channels.

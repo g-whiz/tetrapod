@@ -46,51 +46,6 @@ macro_rules! limited {
 
 pub(super) use limited;
 
-/// The parameters of a kit in a tick.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Parameters<'a> {
-    modulation: &'a TrackModulation,
-    /// The place of the first parameter in the table of the track. The others follow it in
-    /// the order of the table of the kit.
-    first: Option<ParameterIndex>,
-}
-
-impl<'a> Parameters<'a> {
-    pub(super) fn new(modulation: &'a TrackModulation) -> Self {
-        Self {
-            modulation,
-            first: modulation.patch().parameter(Place::Instrument, 0),
-        }
-    }
-
-    fn index(&self, place: u16) -> Option<ParameterIndex> {
-        ParameterIndex::new(self.first?.number() + place).ok()
-    }
-
-    /// Returns the parameters of the hit that `voice` plays.
-    pub(super) const fn of_hit(self, hit: u8, voice: VoiceIndex) -> HitParameters<'a> {
-        HitParameters {
-            kit: self,
-            hit,
-            voice,
-        }
-    }
-}
-
-/// The parameters of a hit in a tick.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct HitParameters<'a> {
-    kit: Parameters<'a>,
-    hit: u8,
-    voice: VoiceIndex,
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "a kit has at most 128 parameters"
-)]
-const PER_HIT: u16 = HIT_PARAMETERS as u16;
-
 /// The place of `Pitch`, which follows the parameters of all hits.
 #[expect(
     clippy::cast_possible_truncation,
@@ -98,12 +53,55 @@ const PER_HIT: u16 = HIT_PARAMETERS as u16;
 )]
 const PITCH_PLACE: u16 = (HITS * HIT_PARAMETERS) as u16;
 
+/// The parameters of a kit in a tick.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Parameters<'a> {
+    modulation: &'a TrackModulation,
+    /// Those of all hits, in the order of the table of the kit.
+    hits: &'a [[f32; HIT_PARAMETERS]; HITS],
+    pitch: Option<ParameterIndex>,
+}
+
+const SILENT: [f32; HIT_PARAMETERS] = [0.0; HIT_PARAMETERS];
+
+impl<'a> Parameters<'a> {
+    pub(super) fn new(modulation: &'a TrackModulation) -> Self {
+        let patch = modulation.patch();
+        let first = patch.parameter(Place::Instrument, 0);
+        let values =
+            first.and_then(|first| modulation.track_values::<{ HITS * HIT_PARAMETERS }>(first));
+        Self {
+            modulation,
+            hits: values
+                .and_then(|values| values.as_chunks().0.first_chunk())
+                .unwrap_or(&[SILENT; HITS]),
+            pitch: first.and_then(|first| ParameterIndex::new(first.number() + PITCH_PLACE).ok()),
+        }
+    }
+
+    /// Returns the parameters of the hit that `voice` plays.
+    pub(super) fn of_hit(&self, hit: u8, voice: VoiceIndex) -> HitParameters<'a> {
+        HitParameters {
+            values: self.hits.get(usize::from(hit)).unwrap_or(&SILENT),
+            pitch: self
+                .pitch
+                .map_or(0.0, |index| self.modulation.voice_value(index, voice)),
+        }
+    }
+}
+
+/// The parameters of a hit in a tick.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct HitParameters<'a> {
+    values: &'a [f32; HIT_PARAMETERS],
+    pitch: f32,
+}
+
 impl HitParameters<'_> {
+    #[inline]
     pub(super) fn value(&self, number: u8) -> f32 {
-        let place = u16::from(self.hit) * PER_HIT + u16::from(number);
-        self.kit
-            .index(place)
-            .map_or(0.0, |index| self.kit.modulation.track_value(index))
+        let value = self.values.get(usize::from(number));
+        value.copied().unwrap_or_default()
     }
 
     /// Returns the entry of a list that a parameter selects.
@@ -117,10 +115,8 @@ impl HitParameters<'_> {
     }
 
     /// Returns `Pitch` in semitones.
-    pub(super) fn pitch(&self) -> f32 {
-        self.kit.index(PITCH_PLACE).map_or(0.0, |index| {
-            self.kit.modulation.voice_value(index, self.voice)
-        })
+    pub(super) const fn pitch(&self) -> f32 {
+        self.pitch
     }
 
     /// Returns the value that `curve` gives for the stored value of a parameter whose own
