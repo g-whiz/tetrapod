@@ -88,7 +88,6 @@ fn the_end_of_a_chop_is_exact_to_a_sample_while_its_pitch_moves() {
     let mut differences = 0;
     for rise in rises {
         for end in 3101..3140 {
-            // The data of the shorter recording ends with the block of its last sample.
             let blocks = usize::try_from(end).unwrap().div_ceil(505);
             let shorter = recording(&data[..192 * blocks], end, 1);
             let of_recording = play(shorter, Chop::MAX_END, rise);
@@ -101,12 +100,12 @@ fn the_end_of_a_chop_is_exact_to_a_sample_while_its_pitch_moves() {
     assert!(differences > 30, "{differences}");
 }
 
+/// Code 0 of a block belongs to its second sample, so the header stays as it is.
 #[test]
 fn what_follows_the_end_of_a_chop_changes_no_bit() {
     let first = noise(10);
     for end in [1011, 1100, 1514, 1515, 1516, 2020] {
         let mut second = first.clone();
-        // Code 0 of a block belongs to its second sample, so the header stays as it is.
         for sample in end..5050 {
             let (block, place) = (sample / 505, sample % 505);
             if place > 0 {
@@ -150,14 +149,13 @@ fn the_fade_begins_so_late_that_it_ends_with_the_chop() {
     assert_ends_as(&stage, 31, &FADE.map(|gain| (1.0, gain)));
 }
 
+/// One sample more leaves one frame more in the first tick, which is enough for another tick.
 #[test]
 fn a_chop_that_is_shorter_than_its_fade_skips_points_of_the_curve() {
     let data = noise(10);
     let mut stage = play(&data, 256, 4.0, 31);
     stage.run(256);
     assert_ends_as(&stage, 31, &[(4.0, FADE[3]), (4.0, 0.0)]);
-
-    // One frame more is left here, which is enough for another tick.
     let mut stage = play(&data, 257, 4.0, 31);
     stage.run(256);
     assert_ends_as(&stage, 31, &[(4.0, FADE[2]), (4.0, FADE[5]), (4.0, 0.0)]);
@@ -174,11 +172,11 @@ fn a_chop_frees_its_voice_in_the_tick_in_which_its_fade_ends() {
     assert_ends_as(&stage, 0, &ticks);
 }
 
+/// The fade begins at once and has 256 frames. It ends 31 samples before the chop, which a
+/// rise can catch up.
 #[test]
 fn a_rise_of_the_pitch_may_use_up_the_samples_in_the_rest_of_the_fade() {
     let data = noise(10);
-    // The fade begins at once and has 256 frames. Its end comes 31 samples before that of
-    // the chop, which a rise can catch up.
     for (jump, rest) in [(4_u8, 158.0), (7, 62.0)] {
         let mut stage = play(&data, 287, 1.0, 0);
         let first = u32::from(jump) * 32;
