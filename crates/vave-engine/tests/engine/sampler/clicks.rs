@@ -155,7 +155,7 @@ fn window_with_plan(data: &[u8]) -> Vec<f64> {
     stage.run(EVENT);
     let loads = stage.sampler.voice_loads(Cycles::new(30_000));
     let track = TrackLoad::new(Sharing::Single, Cycles::ZERO).with_voices(loads);
-    let [plan] = plan(&[track], Cycles::ZERO);
+    let [plan] = plan(&[track], Cycles::ZERO).tracks();
     stage.sampler.follow_plan(plan, &mut stage.modulation);
     stage.run(u32::try_from(LENGTH).unwrap());
     let part = &stage.audio[0][LENGTH - WINDOW..LENGTH];

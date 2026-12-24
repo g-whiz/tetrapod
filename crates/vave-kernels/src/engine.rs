@@ -1,5 +1,6 @@
 mod endings;
 mod inserts;
+pub(crate) mod kit;
 pub(crate) mod mixer;
 mod plan;
 mod sampler;
@@ -47,13 +48,30 @@ pub(crate) const KERNELS: &[Kernel] = &[
     ),
     Kernel::from_state("sampler", sampler::run, (80, 0x41ee_2afe_7949_0813)),
     Kernel::from_state(
+        "sampler-plain",
+        sampler::run_plain,
+        (80, 0x6812_d742_7e21_c93e),
+    ),
+    Kernel::from_state(
         "sampler-ending",
         sampler::run_ending,
         (121, 0x624c_e55d_af04_bf3a),
     ),
     Kernel::from_state("inserts", inserts::run, (160, 0xbf58_dbe8_a779_c323)),
     Kernel::from_state("waveform", waveform::run, (33, 0x512c_b617_817f_5d56)),
-    Kernel::from_state("voice-plan", plan::run, (48, 0x3cbb_959d_4b98_8345)),
+    Kernel::from_state("kit-models", kit::run_models, (82, 0x1af6_e9af_bf4f_1dfd)),
+    Kernel::from_state("kit-plain", kit::run_plain, (82, 0x4756_4cf5_e6b4_00ba)),
+    Kernel::from_state(
+        "kit-recordings",
+        kit::run_recordings,
+        (82, 0x9347_dce1_4b91_4228),
+    ),
+    Kernel::from_state(
+        "kit-recordings-4-bit",
+        kit::run_four_bit,
+        (82, 0xab59_70dc_0798_7559),
+    ),
+    Kernel::from_state("voice-plan", plan::run, (48, 0xc803_32e8_6609_0b81)),
     Kernel::from_state(
         "voice-plan-quiet",
         plan::run_quiet,
@@ -200,6 +218,13 @@ struct Block {
     right: [f32; BLOCK],
 }
 
+impl Block {
+    const SILENT: Self = Self {
+        left: [0.0; BLOCK],
+        right: [0.0; BLOCK],
+    };
+}
+
 impl State {
     pub(crate) const fn new() -> Self {
         Self {
@@ -207,10 +232,7 @@ impl State {
             sequencer: sequencer::State::new(),
             synthesizer: None,
             sampler: None,
-            block: Block {
-                left: [0.0; BLOCK],
-                right: [0.0; BLOCK],
-            },
+            block: Block::SILENT,
         }
     }
 }

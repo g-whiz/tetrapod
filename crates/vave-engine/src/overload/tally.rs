@@ -1,7 +1,7 @@
 use vave_mod::VOICES;
 use vave_seq::NoteNumber;
 
-use super::{Cycles, NewNote, Sharing, TrackLoad, VoiceLoad, VoiceState, costs::RING_DOWN_FURTHER};
+use super::{Cycles, NewNote, Sharing, TrackLoad, VoiceLoad, VoiceState};
 
 /// Adds up what a track costs with some of its voices and new notes, while all others go.
 ///
@@ -12,20 +12,27 @@ pub(super) struct Tally {
     sharing: Sharing,
     fixed: Cycles,
     first_end: Cycles,
+    further_end: Cycles,
     /// The least that a voice and a note count for. The end of a voice is then never dearer
-    /// than the voice, and a voice that a note takes over never dearer than the note.
+    /// than the voice, and a voice that a note takes over without a ring-down never dearer
+    /// than the note.
     least_voice: Cycles,
     least_note: Cycles,
     /// The dearest voices and notes that can sound together, the dearest one first.
     dearest: [Kept; VOICES],
     /// The largest number of entries in `dearest`.
     limit: u8,
+    sounding: u8,
     /// The voices that only fade out.
     leaving: u8,
+    has_chokes: bool,
     counts: Counts,
     /// The sum of the entries. For [`Sharing::Single`], which has no entries, it is what the
     /// voices or the notes cost, and with a new note also what the leaving voices cost.
     sum: Cycles,
+    /// What the starts of the new notes add to the voices, however many of them take over the
+    /// same one.
+    starts: Cycles,
     cost: Cycles,
 }
 
@@ -43,8 +50,6 @@ struct Counts {
     /// The voices that go. With a new note, [`Sharing::Single`] counts only the leaving ones
     /// here.
     ended: u8,
-    /// The hits that a new one replaces.
-    replaced: u8,
     notes: u8,
 }
 
@@ -54,6 +59,7 @@ pub(super) struct Change {
     entry: Option<(usize, Kept)>,
     counts: Counts,
     sum: Cycles,
+    starts: Cycles,
     cost: Cycles,
 }
 
@@ -70,7 +76,7 @@ const LARGEST_LIMIT: u8 = VOICES as u8;
 impl Tally {
     /// Starts with the voices and notes that all go.
     pub(super) fn new(track: &TrackLoad<'_>) -> Self {
-        let least_voice = track.first_end.max(RING_DOWN_FURTHER);
+        let least_voice = track.least_voice();
         let (mut sounding, mut leaving) = (0, 0);
         let (mut staying, mut largest) = (Cycles::ZERO, Cycles::ZERO);
         for voice in track.voices.iter().flatten() {
@@ -84,20 +90,20 @@ impl Tally {
             }
         }
         let (limit, least_note) = match track.sharing {
-            Sharing::Hits => (LARGEST_LIMIT, largest),
+            Sharing::Hits => (LARGEST_LIMIT, Cycles::ZERO),
             Sharing::Voices(limit) => (limit.clamp(1, LARGEST_LIMIT).max(sounding), largest),
             Sharing::Single => (0, staying),
         };
         let counts = Counts {
             kept: 0,
             ended: sounding,
-            replaced: 0,
             notes: 0,
         };
         let mut tally = Self {
             sharing: track.sharing,
             fixed: track.fixed,
             first_end: track.first_end,
+            further_end: track.further_end,
             least_voice,
             least_note,
             dearest: [Kept {
@@ -105,12 +111,15 @@ impl Tally {
                 hit: None,
             }; VOICES],
             limit,
+            sounding,
             leaving,
+            has_chokes: track.has_chokes,
             counts,
             sum: Cycles::ZERO,
+            starts: Cycles::ZERO,
             cost: Cycles::ZERO,
         };
-        tally.cost = tally.cost_of(counts, Cycles::ZERO);
+        tally.cost = tally.cost_of(counts, Cycles::ZERO, Cycles::ZERO);
         tally
     }
 
@@ -137,12 +146,13 @@ impl Tally {
         let cost = voice.cost.max(self.least_voice);
         match self.sharing {
             Sharing::Single if counts.notes > 0 && !is_leaving => {
-                self.change(None, self.counts, self.sum)
+                self.change(None, self.counts, self.sum, self.starts)
             }
-            Sharing::Single => self.change(None, counts, self.sum.plus(cost)),
-            Sharing::Hits if is_leaving => self.add(cost, None, counts),
-            Sharing::Hits => self.add(cost, Some(voice.number), counts),
-            Sharing::Voices(_) => self.add(cost, None, counts),
+            Sharing::Single => self.change(None, counts, self.sum.plus(cost), self.starts),
+            Sharing::Hits if counts.notes > 0 && !is_leaving => {
+                self.add(cost, Some(voice.number), counts, self.starts)
+            }
+            Sharing::Hits | Sharing::Voices(_) => self.add(cost, None, counts, self.starts),
         }
     }
 
@@ -152,17 +162,18 @@ impl Tally {
             notes: self.counts.notes.saturating_add(1),
             ..self.counts
         };
-        let cost = note.cost.max(self.least_note);
+        let cost = note.cost.running().max(self.least_note);
+        let starts = self.starts.plus(note.cost.of_start());
         match self.sharing {
             Sharing::Single if self.counts.notes > 0 => {
-                self.change(None, counts, self.sum.max(cost))
+                self.change(None, counts, self.sum.max(cost), starts)
             }
             Sharing::Single => {
                 let ended = self.leaving;
-                self.change(None, Counts { ended, ..counts }, cost)
+                self.change(None, Counts { ended, ..counts }, cost, starts)
             }
-            Sharing::Hits => self.add(cost, Some(note.number), counts),
-            Sharing::Voices(_) => self.add(cost, None, counts),
+            Sharing::Hits => self.add(cost, Some(note.number), counts, starts),
+            Sharing::Voices(_) => self.add(cost, None, counts, starts),
         }
     }
 
@@ -170,6 +181,7 @@ impl Tally {
     pub(super) fn apply(&mut self, change: &Change) {
         self.counts = change.counts;
         self.sum = change.sum;
+        self.starts = change.starts;
         self.cost = change.cost;
         let Some((mut place, entry)) = change.entry else {
             return;
@@ -192,58 +204,72 @@ impl Tally {
 
     /// Adds an entry to the dearest ones. If it replaces another hit, or if no more may
     /// sound, the cheaper one of the two gives way.
-    fn add(&self, cost: Cycles, hit: Option<NoteNumber>, counts: Counts) -> Change {
+    fn add(&self, cost: Cycles, hit: Option<NoteNumber>, counts: Counts, starts: Cycles) -> Change {
         let same = hit.and_then(|_| self.dearest.iter().position(|kept| kept.hit == hit));
         if same.is_none() && counts.kept < self.limit {
-            let place = usize::from(counts.kept);
+            let entry = (usize::from(counts.kept), Kept { cost, hit });
             let counts = Counts {
                 kept: counts.kept + 1,
                 ..counts
             };
-            return self.change(
-                Some((place, Kept { cost, hit })),
-                counts,
-                self.sum.plus(cost),
-            );
+            return self.change(Some(entry), counts, self.sum.plus(cost), starts);
         }
         let place = same.unwrap_or_else(|| usize::from(self.limit.saturating_sub(1)));
-        let counts = Counts {
-            replaced: counts.replaced.saturating_add(1),
-            ..counts
-        };
         let before = self
             .dearest
             .get(place)
             .map_or(Cycles::ZERO, |kept| kept.cost);
         if cost <= before {
-            return self.change(None, counts, self.sum);
+            return self.change(None, counts, self.sum, starts);
         }
         let sum = self.sum.minus(before).plus(cost);
-        self.change(Some((place, Kept { cost, hit })), counts, sum)
+        self.change(Some((place, Kept { cost, hit })), counts, sum, starts)
     }
 
-    fn change(&self, entry: Option<(usize, Kept)>, counts: Counts, sum: Cycles) -> Change {
+    fn change(
+        &self,
+        entry: Option<(usize, Kept)>,
+        counts: Counts,
+        sum: Cycles,
+        starts: Cycles,
+    ) -> Change {
         Change {
             entry,
             counts,
             sum,
-            cost: self.cost_of(counts, sum),
+            starts,
+            cost: self.cost_of(counts, sum, starts),
         }
     }
 
-    fn cost_of(&self, counts: Counts, sum: Cycles) -> Cycles {
+    fn cost_of(&self, counts: Counts, sum: Cycles, starts: Cycles) -> Cycles {
         let ring_downs = match self.sharing {
-            Sharing::Hits => counts.ended.saturating_add(counts.replaced),
+            Sharing::Hits => match counts.notes {
+                0 => counts.ended,
+                notes => {
+                    let survivors = if self.has_chokes || self.leaving > 0 {
+                        1
+                    } else {
+                        counts.kept
+                    };
+                    self.sounding
+                        .saturating_add(notes)
+                        .saturating_sub(survivors)
+                }
+            },
             Sharing::Voices(_) => counts.ended.saturating_sub(counts.notes),
             Sharing::Single => counts.ended,
         };
-        let ends = match ring_downs {
-            0 => Cycles::ZERO,
-            count => {
-                let further = RING_DOWN_FURTHER.number() * u32::from(count - 1);
-                self.first_end.plus(Cycles::new(further))
-            }
-        };
-        self.fixed.plus(sum).plus(ends)
+        let ends = ends(self.first_end, self.further_end, ring_downs);
+        self.fixed.plus(sum).plus(starts).plus(ends)
+    }
+}
+
+/// Returns what a ring-down costs in the block in which it takes the end of this number of
+/// voices.
+pub(super) fn ends(first: Cycles, further: Cycles, voices: u8) -> Cycles {
+    match voices {
+        0 => Cycles::ZERO,
+        count => first.plus(further.times(count - 1)),
     }
 }

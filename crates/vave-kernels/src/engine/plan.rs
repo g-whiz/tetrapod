@@ -1,8 +1,9 @@
 use core::hint::black_box;
 
 use vave_engine::overload::{
-    Budget, Cycles, NewNote, PressureState, Sharing, TrackLoad, TrackPlan, VoiceLoad, VoiceState,
-    costs::{INSERTS_AND_CHANNEL, SYNTHESIZER_MODULATION, VoiceKind},
+    Budget, CorePlan, Cycles, NewNote, PressureState, Sharing, TrackLoad, TrackPlan, VoiceLoad,
+    VoiceState,
+    costs::{INSERTS_AND_CHANNEL, SYNTHESIZER_MODULATION, VoiceCost, VoiceKind},
     plan,
 };
 use vave_mod::{VOICES, VoiceIndex};
@@ -18,7 +19,7 @@ const COUNTS: [usize; 4] = [0, 1, 4, NOTE_STARTS];
 
 const SHARINGS: [Sharing; 3] = [Sharing::Voices(4), Sharing::Hits, Sharing::Single];
 
-const RESERVE: Cycles = Cycles::new(18_000);
+const RESERVE: Cycles = Cycles::new(20_000);
 
 /// Plans blocks that exceed the budget of a core. All start with the same voices, and up to
 /// 16 new notes start on each track.
@@ -36,7 +37,7 @@ fn run_with(limit: Cycles, emit: &mut dyn FnMut(Event)) {
     let mut pressure = PressureState::new();
     let kind = VoiceKind::Synthesizer.cost();
     let voices = black_box(voices(kind.running()));
-    let Some(notes) = black_box(notes(kind.start())) else {
+    let Some(notes) = black_box(notes(kind)) else {
         return;
     };
     let fixed = INSERTS_AND_CHANNEL.plus(SYNTHESIZER_MODULATION);
@@ -48,10 +49,10 @@ fn run_with(limit: Cycles, emit: &mut dyn FnMut(Event)) {
                 .with_notes(notes);
             let tracks = [track; TRACKS];
             emit(Event::BlockStart);
-            pressure.finish_block(fixed, limit);
+            pressure.finish_block(fixed, fixed, budget);
             let plans = plan_block(&tracks, budget.cycles(pressure.pressure()));
             emit(Event::StageEnd(Stage::Modulation));
-            for plan in plans {
+            for plan in plans.tracks() {
                 emit(Event::Result(digest(plan)));
             }
         }
@@ -59,7 +60,7 @@ fn run_with(limit: Cycles, emit: &mut dyn FnMut(Event)) {
 }
 
 #[inline(never)]
-fn plan_block(tracks: &[TrackLoad<'_>; TRACKS], budget: Cycles) -> [TrackPlan; TRACKS] {
+fn plan_block(tracks: &[TrackLoad<'_>; TRACKS], budget: Cycles) -> CorePlan<TRACKS> {
     plan(tracks, budget)
 }
 
@@ -74,7 +75,7 @@ fn voices(cost: Cycles) -> [Option<VoiceLoad>; VOICES] {
 }
 
 /// Returns notes with different numbers, one in every eighth frame.
-fn notes(cost: Cycles) -> Option<[NewNote; NOTE_STARTS]> {
+fn notes(cost: VoiceCost) -> Option<[NewNote; NOTE_STARTS]> {
     let note = |place: u8| {
         let (frame, number) = (Frame::new(place * 8).ok()?, NoteNumber::new(place).ok()?);
         Some(NewNote::new(frame, number, cost))

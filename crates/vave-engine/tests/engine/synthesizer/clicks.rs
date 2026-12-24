@@ -148,7 +148,7 @@ fn dark() -> Vec<(u8, Norm)> {
 fn plan_for(stage: &Stage, staying: u32) -> TrackPlan {
     let voices = stage.synthesizer.voice_loads(Cycles::new(30_000));
     let track = TrackLoad::new(Sharing::Voices(4), Cycles::ZERO).with_voices(voices);
-    let [plan] = plan(&[track], Cycles::new(30_000 * staying + 13_000));
+    let [plan] = plan(&[track], Cycles::new(30_000 * staying + 20_000)).tracks();
     plan
 }
 

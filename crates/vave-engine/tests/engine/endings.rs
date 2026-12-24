@@ -231,10 +231,9 @@ impl<'a> Player<'a> {
         }
     }
 
-    fn cost_of_note(&self) -> Cycles {
-        let cost = self.costs().start();
+    fn cost_of_note(&self) -> VoiceCost {
         let count = if self.is_unison { self.limit } else { 1 };
-        Cycles::new(cost.number() * u32::from(count))
+        self.costs().times(count)
     }
 
     fn request(&self, events: Vec<Event>) -> Request {
@@ -261,13 +260,15 @@ impl<'a> Player<'a> {
         });
         let plain = notes.iter().map(|_| Note {
             frame: 0,
-            cost: cost.number(),
+            start: cost.start().minus(cost.running()).number(),
+            cost: cost.running().number(),
             hit: 0,
         });
         let track = Track {
             sharing: self.sharing(),
             fixed: self.fixed(),
             has_ring_down: self.is_ringing_down(),
+            has_chokes: false,
             voices,
             notes: plain.collect(),
         };
@@ -433,7 +434,8 @@ impl<'a> Player<'a> {
                 if usize::from(voice.number()) == place);
             if is_started || self.is_unison && is_new && !was_new {
                 self.known[place] = Some(known);
-                spent[place] = spent[place].max(cost.start().number());
+                let of_start = cost.start().minus(cost.running()).number();
+                spent[place] = spent[place].max(cost.running().number()) + of_start;
             }
         }
         placement
@@ -480,7 +482,7 @@ fn play_block(players: &mut [Player<'_>; 2], requests: &[Request; 2], budget: u3
             load
         }
     });
-    let [first_plan, second_plan] = plan(&loads, Cycles::new(budget));
+    let [first_plan, second_plan] = plan(&loads, Cycles::new(budget)).tracks();
     let [first, second] = players;
     [
         first.play(&requests[0], first_plan),

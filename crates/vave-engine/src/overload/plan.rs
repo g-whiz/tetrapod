@@ -1,9 +1,9 @@
 use vave_mod::{VOICES, VoiceIndex};
-use vave_seq::{Frame, NOTE_STARTS};
+use vave_seq::{Frame, NOTE_STARTS, NoteNumber};
 
 use super::{
-    Cycles, NewNote, TrackLoad, VoiceLoad, VoiceState, costs,
-    tally::{Change, Tally},
+    Cycles, NewNote, Sharing, TrackLoad, VoiceLoad, VoiceState, costs,
+    tally::{Change, Tally, ends},
 };
 
 /// What a track does without in the next block.
@@ -48,11 +48,37 @@ impl TrackPlan {
     }
 }
 
+/// The plans of the tracks of a core for the next block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CorePlan<const TRACKS: usize> {
+    tracks: [TrackPlan; TRACKS],
+    cost: Cycles,
+}
+
+impl<const TRACKS: usize> CorePlan<TRACKS> {
+    /// Returns the plan of each track.
+    #[must_use]
+    pub const fn tracks(&self) -> [TrackPlan; TRACKS] {
+        self.tracks
+    }
+
+    /// Returns an estimate of what the block costs with this plan, which is never too low if
+    /// the costs of the voices are right.
+    ///
+    /// It includes what the plan itself takes beyond its quick sum. It can exceed the budget,
+    /// because the last new note of each track always starts.
+    #[must_use]
+    pub const fn cost(&self) -> Cycles {
+        self.cost
+    }
+}
+
 /// Decides which voices of the tracks of a core end, and which new notes never start, so
 /// that the core stays within its budget.
 ///
-/// If everything fits, nothing goes. Otherwise the plan keeps voices and notes as long as
-/// they fit, in this order:
+/// If everything fits, nothing goes. A quick sum shows this in most blocks. Otherwise the
+/// plan first takes [what it costs itself](costs::DECISION) off the budget, and then keeps
+/// voices and notes as long as they fit, in this order:
 ///
 /// 1. The last new note of each track. It stays even if it does not fit.
 /// 2. The protected voice of each track without a new note, the most recently triggered one
@@ -89,14 +115,14 @@ impl TrackPlan {
 /// };
 /// let pad = TrackLoad::new(Sharing::Voices(4), Cycles::ZERO)
 ///     .with_voices([voice(9000, 60), voice(7000, 64), None, None]);
-/// let note = [NewNote::new(Frame::new(0)?, NoteNumber::new(36)?, cost.start())];
+/// let note = [NewNote::new(Frame::new(0)?, NoteNumber::new(36)?, cost)];
 /// let bass = TrackLoad::new(Sharing::Voices(4), Cycles::ZERO).with_notes(&note);
 ///
 /// let enough = Cycles::new(1_000_000);
-/// assert_eq!(plan(&[pad, bass], enough), [TrackPlan::NOTHING; 2]);
+/// assert_eq!(plan(&[pad, bass], enough).tracks(), [TrackPlan::NOTHING; 2]);
 ///
-/// let two_voices = cost.start().plus(cost.start()).plus(Cycles::new(6000));
-/// let [pad, bass] = plan(&[pad, bass], two_voices);
+/// let two_voices = cost.start().plus(cost.start()).plus(Cycles::new(20_000));
+/// let [pad, bass] = plan(&[pad, bass], two_voices).tracks();
 /// assert!(pad.ends(VoiceIndex::new(0)?) && !pad.ends(VoiceIndex::new(1)?));
 /// assert_eq!(bass, TrackPlan::NOTHING);
 /// # Ok::<(), Box<dyn core::error::Error>>(())
@@ -105,35 +131,145 @@ impl TrackPlan {
 pub fn plan<const TRACKS: usize>(
     tracks: &[TrackLoad<'_>; TRACKS],
     budget: Cycles,
-) -> [TrackPlan; TRACKS] {
-    let most = tracks
-        .iter()
-        .fold(Cycles::ZERO, |sum, track| sum.plus(most(track)));
+) -> CorePlan<TRACKS> {
+    let everything = |cost| CorePlan {
+        tracks: [TrackPlan::NOTHING; TRACKS],
+        cost,
+    };
+    let estimates = tracks.each_ref().map(most);
+    let sums = estimates.iter().map(|estimate| estimate.cost);
+    let most = sums.fold(Cycles::ZERO, Cycles::plus);
     if most <= budget {
-        return [TrackPlan::NOTHING; TRACKS];
+        return everything(most);
     }
+    let of_notes = |track: &TrackLoad<'_>| {
+        let notes = track.new_notes().iter();
+        notes.fold(Cycles::ZERO, |sum, _| sum.plus(costs::DECISION_NOTE))
+    };
+    let (mut whole, mut own) = (Cycles::ZERO, Cycles::ZERO);
+    for (track, estimate) in tracks.iter().zip(&estimates) {
+        if estimate.is_exact {
+            whole = whole.plus(estimate.cost);
+        } else {
+            whole = whole.plus(self::whole(track));
+            own = own.plus(costs::EXACT_SUM).plus(of_notes(track));
+        }
+    }
+    if whole.plus(own) <= budget {
+        return everything(whole.plus(own));
+    }
+    let own = tracks.iter().fold(own.plus(costs::DECISION), |sum, track| {
+        sum.plus(of_notes(track))
+    });
     let mut drafts = tracks.each_ref().map(Draft::new);
-    decide(&mut drafts, budget);
-    drafts.map(|draft| TrackPlan {
-        takeovers: draft.tally.takeovers(),
-        ..draft.plan
-    })
+    let spent = decide(&mut drafts, budget.minus(own));
+    CorePlan {
+        tracks: drafts.map(|draft| TrackPlan {
+            takeovers: draft.tally.takeovers(),
+            ..draft.plan
+        }),
+        cost: spent.plus(own),
+    }
 }
 
-/// Returns a quick estimate of what a track costs with everything that it asks for. It is
-/// never too low.
-fn most(track: &TrackLoad<'_>) -> Cycles {
-    let end = track.first_end.max(costs::RING_DOWN_FURTHER);
-    let (mut sum, mut largest) = (Cycles::ZERO, Cycles::ZERO);
+/// An estimate that is never too low.
+struct Estimate {
+    cost: Cycles,
+    is_exact: bool,
+}
+
+/// Returns a quick estimate of what a track costs with everything that it asks for.
+fn most(track: &TrackLoad<'_>) -> Estimate {
+    let least = track.least_voice();
+    let mut numbers = 0_u32;
+    let (mut sounding, mut staying) = (0_u8, Cycles::ZERO);
+    let (mut leaving, mut largest) = (Cycles::ZERO, Cycles::ZERO);
+    let mut smallest = Cycles::new(u32::MAX);
     for voice in track.voices.iter().flatten() {
-        let cost = voice.cost.max(end);
-        sum = sum.plus(cost);
+        let cost = voice.cost.max(least);
+        sounding += 1;
+        numbers |= bit_of(voice.number);
         largest = largest.max(cost);
+        smallest = smallest.min(cost);
+        if voice.state == VoiceState::Leaving {
+            leaving = leaving.plus(cost);
+        } else {
+            staying = staying.plus(cost);
+        }
     }
-    let notes = track.notes.iter().take(NOTE_STARTS);
-    notes.fold(track.fixed.plus(sum), |sum, note| {
-        sum.plus(note.cost.max(largest)).plus(end)
-    })
+    let voices = staying.plus(leaving);
+    let (mut count, mut starts, mut sum, mut dearest) = (0, Cycles::ZERO, voices, Cycles::ZERO);
+    for note in track.new_notes() {
+        let cost = note.cost.running();
+        count += 1;
+        numbers |= bit_of(note.number);
+        starts = starts.plus(note.cost.of_start());
+        dearest = dearest.max(cost);
+        smallest = smallest.min(cost.max(largest));
+        sum = sum.plus(cost.max(largest));
+    }
+    if count == 0 {
+        return Estimate {
+            cost: track.fixed.plus(voices),
+            is_exact: true,
+        };
+    }
+    let largest = largest.max(dearest);
+    let all_cost_the_same = smallest == largest;
+    let is_exact = match track.sharing {
+        Sharing::Hits => false,
+        Sharing::Voices(_) => all_cost_the_same,
+        Sharing::Single => true,
+    };
+    let sounding_together = match track.sharing {
+        Sharing::Hits => {
+            let survivors = if track.has_chokes || leaving > Cycles::ZERO {
+                1
+            } else {
+                count_up_to_voices(numbers)
+            };
+            let ended = (sounding + count).saturating_sub(survivors);
+            let ends = ends(track.first_end, track.further_end, ended);
+            sum.min(largest.times(ALL_VOICES)).plus(ends)
+        }
+        Sharing::Voices(limit) => sum.min(largest.times(limit.clamp(1, ALL_VOICES).max(sounding))),
+        Sharing::Single => dearest.max(staying).plus(leaving),
+    };
+    Estimate {
+        cost: track.fixed.plus(starts).plus(sounding_together),
+        is_exact,
+    }
+}
+
+/// Returns a bit for the number of a hit. Different hits can have the same one.
+fn bit_of(number: NoteNumber) -> u32 {
+    1 << (number.number() % 32)
+}
+
+/// Returns how many bits are set, up to the number of voices.
+fn count_up_to_voices(bits: u32) -> u8 {
+    let mut rest = bits;
+    let mut count = 0;
+    while rest != 0 && count < ALL_VOICES {
+        rest &= rest - 1;
+        count += 1;
+    }
+    count
+}
+
+#[expect(clippy::cast_possible_truncation, reason = "a track has few voices")]
+const ALL_VOICES: u8 = VOICES as u8;
+
+/// Returns what a track costs with everything that it asks for.
+fn whole(track: &TrackLoad<'_>) -> Cycles {
+    let mut tally = Tally::new(track);
+    for note in track.new_notes() {
+        tally.apply(&tally.with_note(*note));
+    }
+    for voice in track.voices.iter().flatten() {
+        tally.apply(&tally.with_voice(voice));
+    }
+    tally.cost()
 }
 
 /// A voice and its place in the track.
@@ -154,7 +290,7 @@ struct Draft<'a> {
 
 impl<'a> Draft<'a> {
     fn new(track: &'a TrackLoad<'a>) -> Self {
-        let notes = track.notes.get(..NOTE_STARTS).unwrap_or(track.notes);
+        let notes = track.new_notes();
         let mut plan = TrackPlan::NOTHING;
         for _ in notes {
             plan.skipped = plan.skipped << 1 | 1;
@@ -245,7 +381,8 @@ impl Room {
     }
 }
 
-fn decide(drafts: &mut [Draft<'_>], budget: Cycles) {
+/// Decides about every voice and every note, and returns what is spent.
+fn decide(drafts: &mut [Draft<'_>], budget: Cycles) -> Cycles {
     let mut spent = Cycles::ZERO;
     for draft in drafts.iter_mut() {
         if let Some((place, note)) = draft.take_note() {
@@ -269,6 +406,7 @@ fn decide(drafts: &mut [Draft<'_>], budget: Cycles) {
         }
     }
     keep_voices(drafts, &mut room, Draft::next_voice);
+    room.spent
 }
 
 /// Keeps the voices that `next` finds in each track, as long as they fit, the most recently

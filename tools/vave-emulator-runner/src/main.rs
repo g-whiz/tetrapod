@@ -10,15 +10,17 @@ use std::{
 };
 
 use vave_emulator_runner::{
-    BlockCost, Cost, ImageCost, Package, RamTimingCheck, SILENT_FRAMES, StopAt, TONE_FRAMES,
-    check_block, check_ram_reader, check_ram_timing, check_recovery, check_results, check_tone,
-    describe_log, holds_log_register, largest_stages, measure_cost, record, report_ram_timing,
+    BlockCost, Cost, CostFigure, ImageCost, Package, RamTimingCheck, SILENT_FRAMES, StopAt,
+    TONE_FRAMES, check_block, check_prototype, check_ram_reader, check_ram_timing, check_recovery,
+    check_results, check_tone, compare_cost_table, describe_log, emulator_package,
+    holds_log_register, largest_stages, measure_cost, record, report_ram_timing,
 };
 use vave_kernels::{BLOCK_FRAMES, RESULTS_END, TONE_LINE, load::Stage};
 use vave_ram_timing::{CASES, FIRST_COMMAND, IMAGE_START, RESULT_WORDS, RESULTS_START, Results};
 
 const USAGE: &str = "usage: vave-emulator-runner CHECK IMAGE ...
        vave-emulator-runner package PACKAGE OUTPUT
+       vave-emulator-runner emulator-package IMAGE OUTPUT
        vave-emulator-runner ram-timing-estimate PROGRAM OUTPUT
        vave-emulator-runner ram-timing-executed PROGRAM OUTPUT
        vave-emulator-runner ram-timing-arguments
@@ -35,6 +37,11 @@ FM-1 emulator and checks what they do. CHECK is one of:
   cost IMAGE      an estimate of the cycles that each block of the full load and
                   of the modulation takes, without misses of the caches,
                   and the largest cost of each stage in any block
+  cost-table IMAGE
+                  the costs with which the engine plans a block match the
+                  estimates for this image
+  prototype IMAGE the interface starts, answers keys on every screen that the
+                  script opens, plays its song in time, and stops
   recovery RELEASE TEST
                   the recovery core of a release build and of a test build
                   resets a build that hangs, asks for download mode when it
@@ -55,6 +62,8 @@ FM-1 emulator and checks what they do. CHECK is one of:
 The check package boots nothing. It accepts a .fwsc package that holds one
 application for the application area of the flash and nothing else, and writes
 the application to OUTPUT, which the other checks can boot.
+emulator-package packs IMAGE into a .fwsc file that the web version of the
+emulator opens. Never install it on a unit.
 ram-timing-estimate writes the results that PROGRAM would give if the lowest
 estimate were right, in the form that ram-timing-report reads.
 ram-timing-executed runs the check ram-timing, and writes the address of each
@@ -75,6 +84,12 @@ fn main() -> io::Result<ExitCode> {
     if check == "package" {
         return match paths {
             [package, output] => unpack(package, output),
+            _ => usage(),
+        };
+    }
+    if check == "emulator-package" {
+        return match paths {
+            [image, output] => pack_for_emulator(image, output),
             _ => usage(),
         };
     }
@@ -107,6 +122,10 @@ fn main() -> io::Result<ExitCode> {
         ("silence", [image]) => silence(image),
         ("results", [image]) => results(image),
         ("cost", [image]) => cost(image),
+        ("cost-table", [image]) => cost_table(image),
+        ("prototype", [image]) => check_prototype(image)
+            .map(|()| "answers its keys and plays in time".to_owned())
+            .map_err(|error| error.to_string()),
         ("recovery", [release, test]) => recovery(release, test),
         ("recovery-block", [release, test, core]) => recovery_block(release, test, core),
         ("ram-reader", [program]) => ram_reader(program),
@@ -163,6 +182,17 @@ fn unpack(path: &str, output: &str) -> io::Result<ExitCode> {
         package.application().len()
     );
     report(path, Ok(summary))
+}
+
+fn pack_for_emulator(path: &str, output: &str) -> io::Result<ExitCode> {
+    let image = match fs::read(path) {
+        Ok(image) => image,
+        Err(error) => return file_error(path, &error),
+    };
+    if let Err(error) = fs::write(output, emulator_package(&image)) {
+        return file_error(output, &error);
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn ram_timing_arguments() -> String {
@@ -327,6 +357,23 @@ fn cost(image: &[u8]) -> Result<String, String> {
     }
     lines.extend(decoders(&costs));
     Ok(lines.join("\n"))
+}
+
+/// Compares the costs with which the engine plans a block with those of the image.
+fn cost_table(image: &[u8]) -> Result<String, String> {
+    let costs = measure_cost(image, LIMIT_MS).map_err(|error| error.to_string())?;
+    let figures = compare_cost_table(&costs.cycles()).map_err(|error| error.to_string())?;
+    let mut lines = vec![format!(
+        "cycles of a block in the table of the engine, and by the calibrated estimate\n{:<36} {:>7} {:>8}  {:>18}",
+        "part", "table", "estimate", "allowed"
+    )];
+    lines.extend(figures.iter().map(ToString::to_string));
+    let text = lines.join("\n");
+    if figures.iter().all(CostFigure::is_right) {
+        Ok(text)
+    } else {
+        Err(text)
+    }
 }
 
 /// Describes what a decoder takes for each frame of a median block, in which it does not

@@ -107,22 +107,30 @@ const CALM_BLOCKS: u16 = 345;
 /// The pressure of a core, which follows the time that its blocks take.
 ///
 /// It rises by one level after a block that took longer than the limit of the core, at most
-/// once in 8 blocks. It falls by one level after 345 blocks in a row, which is one second,
-/// that took at most 5% of the limit more than the level allows. A song that fills the
-/// lower budget therefore leaves it again, unless the estimates are too low.
+/// once in 8 blocks. It falls by one level after 345 calm blocks in a row, which is one
+/// second. A block within the limit is calm in either of these cases:
+///
+/// - It took at most 5% of the limit more than the level allows.
+/// - Its plan exceeds the budget of the level, because the last new note of each track always
+///   starts. The level then has nothing left to take away.
+///
+/// A song within the limit whose blocks take at most 9% more than their plans therefore comes
+/// back to the level 0, if the reserve is right. If they take more, a song can stay at a
+/// higher level. One that is late at a level and fits at the next goes back and forth.
 ///
 /// # Examples
 ///
 /// ```
-/// use vave_engine::overload::{Cycles, Pressure, PressureState};
+/// use vave_engine::overload::{Budget, Cycles, Pressure, PressureState};
 ///
-/// let limit = Cycles::new(371_000);
+/// let budget = Budget::new(Cycles::new(371_000), Cycles::new(18_000));
+/// let planned = Cycles::new(312_000);
 /// let mut state = PressureState::new();
-/// state.finish_block(Cycles::new(380_000), limit);
+/// state.finish_block(Cycles::new(380_000), planned, budget);
 /// assert_eq!(state.pressure(), Pressure::One);
 ///
 /// for _ in 0..345 {
-///     state.finish_block(Cycles::new(330_000), limit);
+///     state.finish_block(Cycles::new(330_000), planned, budget);
 /// }
 /// assert_eq!(state.pressure(), Pressure::Zero);
 /// ```
@@ -152,10 +160,12 @@ impl PressureState {
         self.pressure
     }
 
-    /// Takes the time that a block took on the core, whose limit is `limit`.
+    /// Takes the time that a block took on the core, and the [cost](super::CorePlan::cost) of
+    /// its plan.
     ///
     /// The function is safe to call in the audio path.
-    pub const fn finish_block(&mut self, spent: Cycles, limit: Cycles) {
+    pub fn finish_block(&mut self, spent: Cycles, planned: Cycles, budget: Budget) {
+        let limit = budget.limit;
         let can_rise = self.pause == 0;
         self.pause = self.pause.saturating_sub(1);
         if spent.number() > limit.number() {
@@ -166,8 +176,9 @@ impl PressureState {
             }
             return;
         }
-        let allowed = percent_of(limit, self.pressure.percent() + MARGIN_PERCENT);
-        if percent_of(spent, 100) > allowed {
+        let of_level = percent_of(limit, self.pressure.percent() + MARGIN_PERCENT);
+        let is_level_used_up = planned > budget.cycles(self.pressure);
+        if percent_of(spent, 100) > of_level && !is_level_used_up {
             self.calm = 0;
             return;
         }
@@ -179,8 +190,8 @@ impl PressureState {
     }
 }
 
-/// How much more of its limit a block may take than its level allows, in percent, before
-/// the estimates count as wrong.
+/// How much more of the limit than its level allows a block may take before the estimates
+/// count as wrong, in percent.
 const MARGIN_PERCENT: u32 = 5;
 
 /// Multiplies by a percentage of at most 105. Numbers far above the length of a block count

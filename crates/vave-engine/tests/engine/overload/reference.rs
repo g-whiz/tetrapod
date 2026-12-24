@@ -1,7 +1,10 @@
 use core::cmp::Reverse;
 use vave_engine::overload::{
-    Cycles, NewNote, Sharing, TrackLoad, TrackPlan, VoiceLoad, VoiceState,
-    costs::{RING_DOWN_FIRST, RING_DOWN_FURTHER, RING_DOWN_LATER},
+    CorePlan, Cycles, NewNote, Sharing, TrackLoad, TrackPlan, VoiceLoad, VoiceState,
+    costs::{
+        DECISION, DECISION_NOTE, EXACT_SUM, KIT_RING_DOWN_FIRST, KIT_RING_DOWN_FURTHER,
+        RING_DOWN_FIRST, RING_DOWN_FURTHER, RING_DOWN_LATER, VoiceCost,
+    },
     plan,
 };
 use vave_mod::VOICES;
@@ -22,6 +25,8 @@ pub(crate) struct Voice {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Note {
     pub(crate) frame: u8,
+    /// What the start adds to the running cost.
+    pub(crate) start: u32,
     pub(crate) cost: u32,
     pub(crate) hit: u8,
 }
@@ -32,6 +37,7 @@ pub(crate) struct Track {
     pub(crate) sharing: Sharing,
     pub(crate) fixed: u32,
     pub(crate) has_ring_down: bool,
+    pub(crate) has_chokes: bool,
     pub(crate) voices: [Option<Voice>; VOICES],
     pub(crate) notes: Vec<Note>,
 }
@@ -67,7 +73,8 @@ impl Track {
         let mut notes: Vec<Note> = (0..random.below(4))
             .map(|_| Note {
                 frame: random.byte_below(4),
-                cost: random.below(largest + 5000),
+                start: random.below(5000),
+                cost: random.below(largest),
                 hit: random.byte_below(5),
             })
             .collect();
@@ -76,6 +83,7 @@ impl Track {
             sharing,
             fixed: random.below(3000),
             has_ring_down: random.below(3) == 0,
+            has_chokes: random.below(3) == 0,
             voices,
             notes,
         }
@@ -90,11 +98,27 @@ impl Track {
     }
 
     fn first_end(&self) -> u32 {
+        let first = match self.sharing {
+            Sharing::Hits => KIT_RING_DOWN_FIRST,
+            Sharing::Voices(_) | Sharing::Single => RING_DOWN_FIRST,
+        };
         if self.has_ring_down {
-            RING_DOWN_FIRST.minus(RING_DOWN_LATER).number()
+            first.minus(RING_DOWN_LATER).number()
         } else {
-            RING_DOWN_FIRST.number()
+            first.number()
         }
+    }
+
+    fn further_end(&self) -> u32 {
+        match self.sharing {
+            Sharing::Hits => KIT_RING_DOWN_FURTHER.number(),
+            Sharing::Voices(_) | Sharing::Single => RING_DOWN_FURTHER.number(),
+        }
+    }
+
+    /// Returns the least that a voice counts for.
+    fn least(&self) -> u32 {
+        self.first_end().max(self.further_end())
     }
 
     /// Returns what the track costs if it keeps some of its voices and notes.
@@ -102,7 +126,7 @@ impl Track {
     /// The members of a group sound one after another, so only the dearest one counts. Leaving
     /// voices of [`Sharing::Single`] sound beside a new note.
     pub(crate) fn cost(&self, kept: &[Item]) -> u32 {
-        let counted = |voice: Voice| voice.cost.max(self.first_end());
+        let counted = |voice: Voice| voice.cost.max(self.least());
         let voices = || self.voices.iter().flatten();
         let is_staying = |voice: &&Voice| voice.state != VoiceState::Leaving;
         let floor = match self.sharing {
@@ -110,9 +134,8 @@ impl Track {
                 let staying = voices().filter(is_staying);
                 staying.map(|voice| counted(*voice)).sum()
             }
-            Sharing::Hits | Sharing::Voices(_) => {
-                voices().map(|voice| counted(*voice)).max().unwrap_or(0)
-            }
+            Sharing::Hits => 0,
+            Sharing::Voices(_) => voices().map(|voice| counted(*voice)).max().unwrap_or(0),
         };
         let old = voices().count();
         let new = kept.iter().filter(|item| matches!(item, Item::Note(_)));
@@ -124,6 +147,10 @@ impl Track {
         });
         let leaving = voices().filter(|voice| !is_staying(voice)).count();
         let gone_leaving = leaving - kept_leaving.count();
+        let starts = kept.iter().map(|item| match item {
+            Item::Note(place) => self.notes[*place].start,
+            Item::Voice(_) => 0,
+        });
 
         let mut groups: Vec<((bool, usize), u32)> = Vec::new();
         for (place, item) in kept.iter().enumerate() {
@@ -142,7 +169,7 @@ impl Track {
                 }
             };
             let key = match self.sharing {
-                Sharing::Hits if may_give_way => (true, usize::from(hit)),
+                Sharing::Hits if new > 0 && may_give_way => (true, usize::from(hit)),
                 Sharing::Single if new > 0 && may_give_way => (true, 0),
                 Sharing::Hits | Sharing::Single | Sharing::Voices(_) => (false, place),
             };
@@ -159,16 +186,17 @@ impl Track {
         };
         costs.truncate(limit);
         let ring_downs = match self.sharing {
-            Sharing::Hits => gone + kept.len() - costs.len(),
+            Sharing::Hits if new > 0 && (self.has_chokes || leaving > 0) => old + new - 1,
+            Sharing::Hits if new > 0 => old + new - costs.len(),
             Sharing::Voices(_) => gone.saturating_sub(new),
             Sharing::Single if new > 0 => gone_leaving,
-            Sharing::Single => gone,
+            Sharing::Hits | Sharing::Single => gone,
         };
         let ends = match u32::try_from(ring_downs).unwrap() {
             0 => 0,
-            count => self.first_end() + (count - 1) * RING_DOWN_FURTHER.number(),
+            count => self.first_end() + (count - 1) * self.further_end(),
         };
-        self.fixed + costs.iter().sum::<u32>() + ends
+        self.fixed + costs.iter().chain(&[ends]).sum::<u32>() + starts.sum::<u32>()
     }
 
     /// Returns the voice that goes last if no note starts.
@@ -255,11 +283,41 @@ fn best_choice(tracks: &[Track; TRACKS], budget: u32) -> Vec<(usize, Item)> {
     choice(fitting.map(|(set, _)| *set).max().unwrap())
 }
 
-fn plan_of(tracks: &[Track; TRACKS], budget: u32) -> [TrackPlan; TRACKS] {
+/// Returns what a plan costs that adds up this track exactly.
+fn exact_sum(track: &Track) -> u32 {
+    let costs = track.voices.iter().flatten();
+    let costs: Vec<u32> = costs.map(|voice| voice.cost.max(track.least())).collect();
+    let floor = costs.iter().copied().max().unwrap_or(0);
+    let mut all = costs
+        .into_iter()
+        .chain(track.notes.iter().map(|note| note.cost.max(floor)));
+    let first = all.next();
+    let is_equal = all.all(|cost| Some(cost) == first);
+    let is_simple = match track.sharing {
+        Sharing::Hits => track.notes.is_empty(),
+        Sharing::Voices(_) => track.notes.is_empty() || is_equal,
+        Sharing::Single => true,
+    };
+    if is_simple {
+        0
+    } else {
+        EXACT_SUM.number() + of_notes(track)
+    }
+}
+
+fn of_notes(track: &Track) -> u32 {
+    u32::try_from(track.notes.len()).unwrap() * DECISION_NOTE.number()
+}
+
+fn plan_of(tracks: &[Track; TRACKS], budget: u32) -> CorePlan<TRACKS> {
     let notes = tracks.each_ref().map(|track| -> Vec<NewNote> {
         let notes = track.notes.iter();
         notes
-            .map(|note| new_note(note.frame, note.hit, Cycles::new(note.cost)))
+            .map(|note| {
+                let start = Cycles::new(note.cost + note.start);
+                let cost = VoiceCost::new(start, Cycles::new(note.cost));
+                new_note(note.frame, note.hit, cost)
+            })
             .collect()
     });
     let loads = core::array::from_fn(|place| {
@@ -277,6 +335,11 @@ fn plan_of(tracks: &[Track; TRACKS], budget: u32) -> [TrackPlan; TRACKS] {
         let load = TrackLoad::new(track.sharing, Cycles::new(track.fixed))
             .with_voices(voices)
             .with_notes(&notes[place]);
+        let load = if track.has_chokes {
+            load.with_chokes()
+        } else {
+            load
+        };
         if track.has_ring_down {
             load.with_ring_down()
         } else {
@@ -311,16 +374,24 @@ fn the_plan_is_the_best_of_all_choices() {
         }
         let whole = cost_of(&tracks, &items);
         let budget = random.below(whole + 2000);
-        let plans = plan_of(&tracks, budget);
-        let kept = kept_by(&tracks, plans);
-        assert_eq!(kept, best_choice(&tracks, budget), "{budget}: {tracks:?}");
-        check_voices_that_do_not_exist(&tracks, plans);
-
+        let plan = plan_of(&tracks, budget);
+        let planned = plan.cost().number();
+        let kept = kept_by(&tracks, plan.tracks());
+        check_voices_that_do_not_exist(&tracks, plan.tracks());
         let spent = cost_of(&tracks, &kept);
-        if whole <= budget {
+        let sums: u32 = tracks.iter().map(exact_sum).sum();
+        if planned <= budget && kept == items {
             full += 1;
-            assert_eq!(kept, items);
-        } else if spent <= budget {
+            assert!((whole..=budget).contains(&planned), "{planned} for {whole}");
+            continue;
+        }
+
+        assert!(whole + sums > budget, "{budget}: {tracks:?}");
+        let decision = DECISION.number() + sums + tracks.iter().map(of_notes).sum::<u32>();
+        let budget = budget.saturating_sub(decision);
+        assert_eq!(planned, spent + decision, "{tracks:?}");
+        assert_eq!(kept, best_choice(&tracks, budget), "{budget}: {tracks:?}");
+        if spent <= budget {
             tight += 1;
             check_that_each_loss_was_needed(&tracks, &kept, budget);
         } else {

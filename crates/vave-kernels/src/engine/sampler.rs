@@ -9,7 +9,7 @@ use vave_engine::{
     sampler::Sampler,
     voices::Placement,
 };
-use vave_mod::{CONNECTIONS, TrackModulation};
+use vave_mod::{CONNECTIONS, ModulatorKind, Scope, TrackModulation};
 use vave_seq::{
     BLOCK_FRAMES, Frames, Level, LiveNote, NoteEnd, NoteNumber, NoteSource, NoteStart, Pitch,
     TrackIndex,
@@ -40,6 +40,19 @@ const SET_UP: SetUp = SetUp {
     connections: CONNECTIONS,
     voice_parameters: &[1, 4, 5],
     track_parameters: &[2, 3],
+    settings: &[],
+};
+
+/// A usual patch: an LFO of the track moves the pan, and an envelope for each chop its level.
+const PLAIN: SetUp = SetUp {
+    module: &SAMPLER,
+    modulators: &[
+        (ModulatorKind::Lfo, Scope::Track),
+        (ModulatorKind::Envelope, Scope::Voice),
+    ],
+    connections: 2,
+    voice_parameters: &[5, 4],
+    track_parameters: &[],
     settings: &[],
 };
 
@@ -85,22 +98,51 @@ impl Instrument for Sampler {
 /// Plays a recording whose rate asks for more than the largest speed, so that the decoder
 /// stays at that speed while the pitch moves.
 pub(super) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
-    play(memory, BLOCKS, None, emit);
+    play(memory, &FAST, emit);
 }
 
 /// Plays the first chop alone, which a plan ends in the second block. The ring-down is over
 /// before the last block.
 pub(super) fn run_ending(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
-    play(memory, 12, Some(1), emit);
+    let song = Song {
+        blocks: 12,
+        ending: Some(1),
+        ..FAST
+    };
+    play(memory, &song, emit);
 }
 
-/// Plays this number of blocks with a chop in every fourth one. If a plan ends the chop at the
-/// start of the block `ending`, no other one follows.
-fn play(memory: &mut Memory, blocks: u32, ending: Option<u32>, emit: &mut dyn FnMut(Event)) {
+/// Plays the chops of a usual patch at their original speed.
+pub(super) fn run_plain(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+    let song = Song {
+        set_up: &PLAIN,
+        sample_rate: SAMPLE_RATE,
+        ..FAST
+    };
+    play(memory, &song, emit);
+}
+
+/// Chops in every fourth block, until a plan ends one.
+struct Song {
+    set_up: &'static SetUp,
+    sample_rate: f32,
+    blocks: u32,
+    /// The block at whose start a plan ends the chop. No other one follows.
+    ending: Option<u32>,
+}
+
+const FAST: Song = Song {
+    set_up: &SET_UP,
+    sample_rate: 8.0 * SAMPLE_RATE,
+    blocks: BLOCKS,
+    ending: None,
+};
+
+fn play(memory: &mut Memory, song: &Song, emit: &mut dyn FnMut(Event)) {
     let recording = Recording::new(
         SampleFormat::ThreeBit,
         black_box(&THREE_BIT_SAMPLES),
-        8.0 * SAMPLE_RATE,
+        song.sample_rate,
         SAMPLES,
         1,
     );
@@ -115,17 +157,17 @@ fn play(memory: &mut Memory, blocks: u32, ending: Option<u32>, emit: &mut dyn Fn
         block,
         ..
     } = memory.start().state;
-    set_up(&SET_UP, modulation, sequencer);
+    set_up(song.set_up, modulation, sequencer);
     let sampler = create(sampler, modulation);
     let chop = Chop::new(0, START, END);
     if sampler.chops_mut().set(NUMBER, chop.ok()).is_err() {
         return;
     }
-    for number in 0..blocks {
-        if number % BLOCKS_PER_CHOP == 0 && ending.is_none_or(|ending| number < ending) {
+    for number in 0..song.blocks {
+        if number % BLOCKS_PER_CHOP == 0 && song.ending.is_none_or(|ending| number < ending) {
             play_chop(sequencer, number);
         }
-        let is_last = ending == Some(number);
+        let is_last = song.ending == Some(number);
         let plan = is_last.then(|| ending_all_but(0, sampler.voice_loads(Cycles::new(30_000))));
         sequencer.next_block();
         render_block(

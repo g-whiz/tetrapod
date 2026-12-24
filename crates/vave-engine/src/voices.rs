@@ -387,7 +387,7 @@ impl Voices {
     ///
     /// let loads = voices.loads(|_| Cycles::new(30_000));
     /// let track = TrackLoad::new(Sharing::Voices(4), Cycles::ZERO).with_voices(loads);
-    /// let [plan] = plan(&[track], Cycles::new(70_000));
+    /// let [plan] = plan(&[track], Cycles::new(80_000)).tracks();
     /// voices.follow(plan);
     /// assert_eq!(voices.next_to_end(4, |_| 1.0), Some(VoiceIndex::new(0)?));
     /// assert_eq!(voices.next_to_end(4, |_| 1.0), None);
