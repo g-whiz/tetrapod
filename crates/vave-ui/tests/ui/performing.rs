@@ -140,12 +140,17 @@ fn a_look_from_a_track_returns_to_it() {
 
 #[test]
 fn scenes_start_the_clips_that_exist() {
-    let mut stage = Stage::with_demo();
+    let mut stage = Stage::new();
+    for (on, place) in [(0, 0), (1, 0), (2, 0), (3, 0), (0, 2), (1, 2)] {
+        stage.open(on, place);
+        stage.tap(white(0));
+        stage.tap(button(Button::Home));
+    }
     stage.tap(black(6));
     stage.play(10);
     assert_eq!(clips(&stage), [Some(0); 4]);
     stage.tap(black(8));
-    stage.play(2_000);
+    stage.play(2_500);
     assert_eq!(clips(&stage), [Some(2), Some(2), Some(0), Some(0)]);
 }
 
@@ -275,4 +280,47 @@ fn play_starts_the_clips_that_wait() {
     stage.tap(button(Button::Play));
     stage.play(10);
     assert_eq!(clips(&stage), [Some(1); 4]);
+}
+
+/// Four bars at 165 BPM, the length of the longest clip of the demo.
+const FOUR_BARS: u32 = 5_819;
+
+#[test]
+fn each_scene_of_the_demo_changes_what_every_track_plays() {
+    let mut stage = Stage::with_demo();
+    let mut heard: Vec<Vec<(u8, u8)>> = Vec::new();
+    for scene in 0..4 {
+        stage.tap(black(6 + scene));
+        stage.play(FOUR_BARS);
+        let starts = stage.starts_within(FOUR_BARS);
+        for on in 0..4 {
+            let mut notes = starts.clone();
+            notes.retain(|(from, _)| *from == on);
+            assert!(!notes.is_empty(), "track {on} in scene {scene}");
+            assert!(!heard.contains(&notes), "track {on} in scene {scene}");
+            heard.push(notes);
+        }
+    }
+}
+
+#[test]
+fn the_fill_key_adds_notes_to_the_first_two_scenes_of_the_demo() {
+    for scene in 0..2 {
+        let mut stage = Stage::with_demo();
+        stage.tap(black(6 + scene));
+        stage.play(FOUR_BARS);
+        let count = |starts: &[(u8, u8)], on| starts.iter().filter(|(from, _)| *from == on).count();
+        let without = stage.starts_within(FOUR_BARS);
+        stage.press(black(10));
+        let with = stage.starts_within(FOUR_BARS);
+        stage.release(black(10));
+        for on in 0..2 {
+            assert!(
+                count(&with, on) >= count(&without, on) + 16,
+                "track {on} in scene {scene}"
+            );
+        }
+        let after = stage.starts_within(FOUR_BARS);
+        assert!(after.len().abs_diff(without.len()) <= 2, "the fill ends");
+    }
 }
