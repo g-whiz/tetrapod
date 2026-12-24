@@ -15,7 +15,7 @@ use slice::{Slice, Values, number};
 
 type Table = ParameterTable<{ table_size(&SAMPLER) }>;
 
-/// The state of a sampler with the parameters of [`SAMPLER`](crate::SAMPLER).
+/// The state of a sampler with the parameters of [`SAMPLER`].
 ///
 /// The number of a note selects a slice of the recording. The slices are equally long, and
 /// the parameter `Slices` says how many of them a bar has. One slice sounds at a time. The
@@ -84,7 +84,7 @@ const _: () = assert!(
 
 impl Sampler {
     /// Creates a sampler without a sounding slice. `patch` holds
-    /// [`SAMPLER`](crate::SAMPLER) as its instrument.
+    /// [`SAMPLER`] as its instrument.
     ///
     /// A parameter that the patch does not declare counts as 0.
     #[must_use]
@@ -223,8 +223,7 @@ impl Sampler {
             return None;
         }
         let choice = self.next_choice(number::SLICES, modulation)?;
-        let slices_per_bar = 1_u32.checked_shl(choice.into())?;
-        let count = slices_per_bar.checked_mul(recording.bars().into())?;
+        let count = u32::from(recording.bars()).checked_shl(choice.into())?;
         let number = u32::from(number.number());
         (number < count).then(|| first_sample(recording.samples(), number, count))
     }

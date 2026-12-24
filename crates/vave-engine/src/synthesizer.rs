@@ -18,7 +18,7 @@ use tone::Tone;
 
 type Table = ParameterTable<{ table_size(&SYNTHESIZER) }>;
 
-/// The state of a synthesizer with the parameters of [`SYNTHESIZER`](crate::SYNTHESIZER).
+/// The state of a synthesizer with the parameters of [`SYNTHESIZER`].
 ///
 /// In each control tick, the caller passes the notes, moves the modulation on, renders the
 /// tick, and finishes it, in this order. All functions but [`new`](Self::new) are safe to
@@ -95,7 +95,7 @@ impl Synthesizer {
     };
 
     /// Creates a synthesizer without a sounding voice. `patch` holds
-    /// [`SYNTHESIZER`](crate::SYNTHESIZER) as its instrument.
+    /// [`SYNTHESIZER`] as its instrument.
     ///
     /// A parameter that the patch does not declare counts as 0.
     #[must_use]
