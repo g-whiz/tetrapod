@@ -165,7 +165,7 @@ impl Sound {
                         *replaced = None;
                     }
                 }
-                Stage::Breaks
+                Stage::Sampler
             }
             Voices::Drums(kit) => {
                 kit.render(values, left, right);

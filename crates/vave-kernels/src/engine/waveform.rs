@@ -29,7 +29,7 @@ pub(super) fn run(_: &mut Memory, emit: &mut dyn FnMut(Event)) {
         loop {
             emit(Event::BlockStart);
             let is_unfinished = add_block(&mut waveform, &recording, &mut columns);
-            emit(Event::StageEnd(Stage::Breaks));
+            emit(Event::StageEnd(Stage::Sampler));
             emit(Event::Result(digest(&columns)));
             if !is_unfinished {
                 break;
