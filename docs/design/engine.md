@@ -924,7 +924,7 @@ The limits leave room for what exists. These depths include every function below
 | `TrackModulation::tick` | 652 |
 | `ParameterTable::new`, the deepest of `vave-engine` | 328 |
 
-The deepest kernel of `vave-dsp-check` uses 6,252 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,140 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
+The deepest kernel of `vave-dsp-check` uses 6,472 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,140 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
 
 No check measures the engine alone. `just check-device-stack-depth` covers its calls on CPU0 once the firmware contains it.
 
