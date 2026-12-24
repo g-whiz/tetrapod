@@ -9,7 +9,7 @@ use vave_mod::{Curve, ParameterIndex, Place, Sum, TrackModulation, VoiceIndex};
 use crate::tables::{
     PITCH, SHARE,
     kit::{HIT_PARAMETERS, HITS, stored_value},
-    models::{HOLD, METAL_DECAY, SPACING},
+    models::{BURST_DECAY, HOLD, METAL_DECAY, SPACING},
 };
 
 /// The numbers of the parameters of a hit. A drum model gives most of them another meaning.
@@ -210,12 +210,12 @@ impl HitParameters<'_> {
     }
 
     pub(super) fn clap(&self, pitch: f32) -> clap::Settings {
-        use clap::Spacing;
+        use clap::{BurstDecay, Spacing};
 
         clap::Settings {
             level: self.amount(number::TONE_LEVEL),
             spacing: limited!(Spacing, seconds, self.through(number::SWEEP, SPACING)),
-            decay: self.fall(number::DECAY),
+            decay: limited!(BurstDecay, seconds, BURST_DECAY * self.value(number::DECAY)),
             tail: self.amount(number::SAMPLE_LEVEL),
             tail_decay: self.fall(number::SAMPLE_DECAY),
             tone: self.tone(pitch),

@@ -17,8 +17,15 @@ pub(crate) const SPACING: Curve = Curve::Exponential {
 pub(super) const LONGEST_DECAY: f32 = 4.0;
 const LONGEST_METAL_DECAY: f32 = 8.0;
 
+/// The longest decay of a burst of a [`Model::Clap`], in seconds.
+const LONGEST_BURST_DECAY: f32 = 0.5;
+
 /// The factor from a decay of a hit to that of a [`Model::Metal`] with the same stored value.
 pub(crate) const METAL_DECAY: f32 = LONGEST_METAL_DECAY / LONGEST_DECAY;
+
+/// The factor from a decay of a hit to that of a burst of a [`Model::Clap`] with the same
+/// stored value.
+pub(crate) const BURST_DECAY: f32 = LONGEST_BURST_DECAY / LONGEST_DECAY;
 
 /// The drum model that an entry of `Sample` names.
 #[derive(Clone, Copy, Debug)]
@@ -46,8 +53,8 @@ static MODELS: [(Model, [u16; 11]); 15] = [
     (Model::Metal(metal::Kind::OpenHat), [0, 16_384, 32_768, 16_384, 0, 0, 4194, 0, 22_012, 0, 0]),
     (Model::Metal(metal::Kind::Cymbal), [31_076, 16_384, 32_768, 16_384, 0, 0, 17_138, 0, 12_040, 26_240, 0]),
     (Model::Metal(metal::Kind::Cowbell), [31_076, 16_384, 32_768, 16_384, 0, 0, 42, 0, 2901, 9939, 0]),
-    (Model::Clap(clap::Kind::Clap808), [26_304, 16_384, 32_768, 16_384, 17_538, 0, 0, 0, 2300, 16_789, 0]),
-    (Model::Clap(clap::Kind::Clap909), [32_162, 16_384, 32_768, 16_384, 16_485, 0, 0, 0, 2246, 12_293, 0]),
+    (Model::Clap(clap::Kind::Clap808), [26_304, 16_384, 32_768, 16_384, 17_538, 0, 0, 0, 6504, 16_789, 0]),
+    (Model::Clap(clap::Kind::Clap909), [32_162, 16_384, 32_768, 16_384, 16_485, 0, 0, 0, 6354, 12_293, 0]),
 ];
 
 /// The numbers of a hit whose meaning depends on the model.
@@ -100,7 +107,7 @@ impl Model {
             (Self::Clap(_), 5) => {
                 Descriptor::new(number, "Spacing", Unit::Seconds, SPACING, default)
             }
-            (Self::Clap(_), 9) => decay("Bst decay"),
+            (Self::Clap(_), 9) => time("Bst decay", LONGEST_BURST_DECAY),
             (Self::Clap(_), 12) => decay("Tail decay"),
             _ => return None,
         };

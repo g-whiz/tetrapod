@@ -230,7 +230,10 @@ fn model(sound: &Sound, values: &[(u8, f32)], frames: usize) -> Vec<f32> {
     }
     use vave_dsp::{
         Frequency,
-        drums::{Amount, FallTime, Hold, Shift, Sweep, clap::Spacing},
+        drums::{
+            Amount, FallTime, Hold, Shift, Sweep,
+            clap::{BurstDecay, Spacing},
+        },
         fm::Ratio,
     };
     let seed = hash(0, &[u32::from_be_bytes(*b"hit "), 2]);
@@ -285,7 +288,7 @@ fn model(sound: &Sound, values: &[(u8, f32)], frames: usize) -> Vec<f32> {
             clap.level = parameter!(Amount, 3);
             clap.low_cut = parameter!(Shift, 4);
             clap.spacing = parameter!(Spacing, 5);
-            clap.decay = parameter!(FallTime, 9);
+            clap.decay = parameter!(BurstDecay, 9);
             clap.tail_decay = parameter!(FallTime, 12);
             Clap::new(kind, seed, clap).render(&mut output);
         }
