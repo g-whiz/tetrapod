@@ -669,6 +669,29 @@ The list always has 4 entries, in the order of the project slots. Before it appe
 - The list does not offer to delete an empty slot.
 - The same list opens another project later. If the open project has changes that were not saved, the firmware asks first.
 
+### 7.9. Switching Projects During Playback
+
+This is a proposal for a later version, and the owner has not decided on it (question 11 in Section 12). Until then, a load comes only while playback is stopped.
+
+The firmware holds a second `Project` in RAM. It loads the next project there beside playback, and switches at a launch time, such as the next bar.
+
+| Memory | Bytes |
+| --- | --- |
+| Room for the open project, 48 KiB | 49,152 |
+| In use by the design of `vave-seq`, with 4,156 bytes for the history of the undo | 30,556 |
+| Name, settings, chops, and shared modules of the open project | 1,028 |
+| Scratch `Patch` of a check | 944 |
+| Second `Project` | 15,044 |
+| Left for the state of the screen | 1,580 |
+
+The sizes are calculated for the device. The history belongs to the open project and is emptied by a switch. A second history of 4,156 bytes would not fit.
+
+1. **Load in steps.** One call of `Store::load` takes an estimated 7 ms of a whole core for the usual project and 26 ms for the largest one (Section 9), and a block lasts 2.9 ms. The main loop therefore reads a few records at a time in the time that the engine leaves. `Store::load` cannot do this yet, because its reader keeps its state on the stack. The second `Project` is not playing, so one pass that empties it after a fault can replace the check and the transfer.
+2. **Switch.** At the launch time, the sequencer takes the song and the settings of the second project, and the engine takes its patches. It takes at most one patch per block, so the 4 tracks need 4 blocks, or 11.6 ms. All voices of the old project end, while the tails of the delay and the reverb go on. The first notes of a track can be late by up to 4 blocks, and by one more fade length if its instrument is of another kind (Section 9 of `docs/design/engine.md`).
+3. **Save the old project later.** Flash is written only while playback is stopped (OD-18). If the old project has changes, it stays in the second place until playback stops, and the user can save it then. Until it is saved or dropped, no third project can be loaded.
+
+The alternative without a second project is to stop, load, and start again. The pause then lasts at least as long as the load.
+
 ## 8. Versions and Migration
 
 The format version is 1. It rises by one when existing bytes get another meaning or layout, because an older firmware could then misread them. It stays the same for an addition that the checks of an older firmware already refuse as unknown:
@@ -951,6 +974,10 @@ Technical questions:
     - After the zeros, read the header page many times, also after a restart. Every read has to give zeros, because a weak bit shows only in some of them.
     - Read the confirmation page, the rest of the sector, and the neighbouring sectors as well. Nothing there may have changed.
     - Cut the power during the zeros, at different moments, and read the same areas again. Only the header page may differ.
+
+Later question for the owner:
+
+11. Shall projects be switched without a gap during playback, as Section 7.9 proposes? It takes almost all the memory that is left for the open project, and an old project with changes blocks the next switch until playback stops. The alternative is a short pause for each load.
 
 ## 13. Security Considerations
 
