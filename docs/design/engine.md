@@ -33,7 +33,7 @@ Section 2 of `docs/design/architecture.md` defines block, control tick, track, i
 - recording: Compressed samples in flash, for a break or a drum hit.
 - chop: A part of a recording that a note of the sampler plays (Section 4.2).
 - tail: A replaced chop while it fades out. It has no `VoiceIndex` and reads no parameters.
-- ring-down: The signal in which the hits of a drum kit end (Section 5.6).
+- ring-down: The signal in which the hits of a drum kit end, and the voices that a plan ends in the other instruments (Sections 5.6 and 10.1).
 - takeover: A new note that continues in a sounding voice, without a tail.
 - frozen: Keeping the last parameter values and reading no new ones.
 - unit of work: A part of the engine that one core runs from start to end.
@@ -1179,7 +1179,7 @@ Neither changes the ordinary limits, and `limit_voices` stays for a limit from o
 The table is in `overload::costs`, with the origin of each figure, and nowhere else. The recordings, the snares, the cymbals, and the bass drums take the figures of the kernels `kit-*` and of trials with 4 equal hits, which are up to 6% higher than those of Section 4.3.5 at 3. The other hits take the figures of that section, so they can be as much too low. The unit replaces all of them. `just check-device-cost-table` compares the table with the estimates of the kernels, and fails if a figure is more than 2% lower, or more than 10% higher. For the plan itself and the ring-down of a kit, which are small, 80% is allowed. It does not see these figures, because no kernel measures them alone:
 
 - a hit with a tone alone, and one with noise
-- the ring-down of a synthesizer or a sampler, and the later blocks of any ring-down
+- the later blocks of the ring-down of a kit
 - the snare and the cymbal of a usual patch, of which it sees only the sum of 3 snares and a cymbal
 - the end of a bass drum, whose ring-down costs more than that of the hits in the kernels
 - the level, the pan, and the settings of a single hit, for which it adds a constant
@@ -1285,7 +1285,15 @@ This project chose the ring-down for a stolen synthesizer voice, for these reaso
 - The owner heard all three ways in blind files (Section 3 of `docs/design/architecture.md`). The takes in which they heard clicks were the ones with the hard cut, by the key of the files. In the file with the plucks they heard no click, and one take as louder, which was the fade. The owner judged the sound and did not choose a method. The ring-down is a choice of this project, although it misses the limit above.
 - It costs far less than the fade. It frees most of the cost of a voice in the block in which the new note starts.
 
-The synthesizer is to use the kernel `RingDown` that exists for the kit, one for all its voices. Each voice renders its ticks, before its gain, into two buffers in turn, as a hit does (Section 5.6). This adds 1,072 bytes (calculated) to the 1,584 of the synthesizer (measured on the host), which stays within the 2,816 of Section 11. The code comes with the load from the real parts, after the mixer and the kit. How a chop sounds in the ring-down has not been heard (question 16 in Section 16).
+The synthesizer and the sampler use the kernel `RingDown` that exists for the kit, one for all voices of an instrument. Each voice renders its ticks, before its gain, into two buffers in turn, as a hit does (Section 5.6). The shared part is `voices::LastTicks`. If a note takes over a voice, the buffers are scaled from the old gain to the new one, so an end shortly after a takeover clicks no more than another one.
+
+Both instruments have these functions for a plan:
+
+- `voice_loads` describes the voices, and `is_ringing_down` says whether a ring-down sounds. The caller uses them between two blocks.
+- `follow_plan` carries out the plan before the first tick of a block. A track without a plan never calls it, and an empty plan changes no bit of the sound.
+- `note_on` drops each note that the plan leaves out, and returns `Placement::Dropped`, so the track can count it. The caller lists only notes that sound, in the order in which it starts them. A note at level 0 does not count, and neither does one whose chop is not set.
+
+A chop that ends for a note on another track has at most -49.5 dB in the measure of the table, at least 18 dB less than a hard cut (measured on the host with sines). Its sound in the ring-down has not been heard (question 16 in Section 16). The kit does not follow plans yet.
 
 #### Two Cores
 
@@ -1309,7 +1317,7 @@ The plan charges each track for the voices that can sound together after the new
 - The sum is never too low if the costs are right, and a voice can end a little too early.
 - Each new note counts for its start, also if another one replaces it in the same block.
 - A voice counts at least what its end costs. A new note of a synthesizer or a sampler counts at least what the voice costs that it takes over. A hit counts only its own cost, because the hit that it does not replace counts beside it. Keeping something therefore never makes a track cheaper. This is why the function can decide about one after the other, without a search.
-- For `Voices`, the instrument has to give a new note the voices that the plan ends, before any other one, and end the rest in the ring-down. The module `synthesizer` cannot do this yet.
+- For `Voices`, the instrument has to give a new note the voices that the plan ends, before any other one, and end the rest in the ring-down. `Voices::follow` takes the plan for this, `Voices::next_to_end` names each voice that ends at once, and `Voices::start_note` gives away the others first.
 - For `Hits`, the kit has to end exactly the hits that the plan names. `Kit::end_oldest_hit` is not enough. A new hit replaces an older one with the same number anyway, so the plan keeps that one and ends a newer hit. If the kit ends the oldest hit there, one hit more sounds than the plan counts. In a test, such a block of bass drums cost 5% more than the plan said (by the table). The kit has no such function yet.
 
 ```rust
@@ -1350,7 +1358,7 @@ impl PressureState {
 }
 ```
 
-One call plans one core. `VoiceCost::times` gives the cost of a note in unison. `fixed` holds the inserts, the channel, the modulation, and the tails and ring-downs that still sound, and on CPU1 one track also carries the mixer. The age of a voice counts frames. `Voices` stops counting after 1.5 s, so the track has to report a longer count. That count has to stop at its largest value, because the oldest voice would otherwise become the newest.
+One call plans one core. `VoiceCost::times` gives the cost of a note in unison. `fixed` holds the inserts, the channel, the modulation, and the tails and ring-downs that still sound, and on CPU1 one track also carries the mixer. The age of a voice counts frames. `Voices::age` returns it, also for the kit, and stops at the largest value after 27 hours, because the oldest voice would otherwise become the newest.
 
 `just device-cost` runs the plan for two tracks with 4 voices each in the kernels `voice-plan`, in which something has to go, and `voice-plan-quiet`. One call and the step of the pressure take these cycles by the calibrated value, for each kind of instrument:
 
@@ -1548,6 +1556,8 @@ The tests of whole tracks will drive the engine with a real `Sequencer`, because
 - Voices: for random notes, no more than 4 hits, 4 synthesizer voices, and 1 chop sound beside the ring-down and the tail, a note does not cut the tail off, and the replaced voice is the one that Section 5.1 names. Of 5 hits in one frame, 4 sound, and the one that gives way is counted. A repeat of a hit always replaces it.
 - No hanging sound: after `release_all`, each synthesizer and break voice falls to 0 by its release, and each hit by its two decays.
 - Parts of a hit: with equal decays, a hit gives the same sound as the sum of both parts under one envelope, apart from rounding. A hit ends with the longer decay, and with `Decay` alone if it has neither a recording nor noise, apart from the ring-down.
+- Plans: a synthesizer and a sampler carry out 6,400 random plans of two tracks, with random notes, limits, and unison. Each voice that the plan ends rings down or is taken over, each note that it leaves out is dropped, no note hangs, and no block costs more than its plan says, by the table of costs.
+- Ends by a plan: a voice of the synthesizer that a plan ends stays below -37.5 dB in the measure of Section 5.3, also shortly after a takeover, and a chop below -49.5 dB. Voices that end together ring down like each one alone.
 - Noise: two notes of a hit give different noise, and two runs with the same project seed give the same bits.
 - Plain rules: a second kit in the tests follows the rules of Sections 4.3 and 5 without any sharing of work. It has one kernel for each hit, which it drives with `set`, and one ring-down for each hit that ends. For random notes, settings, chokes, and recordings, and for each entry with settings that change in every tick, both kits give the same sound to within 0.5% of the peak, and drop the same notes.
 - Ends of hits: each entry frees its voice when it has died away, below the levels that Section 4.3 names, and leaves no step. A recording ends its hit. A connection or a lane on a level keeps a silent hit, and one on another parameter does not.
