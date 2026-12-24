@@ -558,7 +558,6 @@ Part A is merged first. It fixes the interfaces and gives each kernel its own so
 3. Can the linker script select the kernels after link-time optimization? If not, wrappers in `vave-firmware` place them in RAM.
 4. How long does the battery last? The long runs take 4 hours, so the exchange run and the multiply run have commands of their own.
 5. Does the distortion need a compensation in the treble? Its antialiasing dampens quiet signals by 0.6 dB at 5 kHz and by 2.4 dB at 10 kHz (calculated). The first listening test decides. (Owner)
-6. Does the ring-down of the present kernel sound as good as the full fade? The owner has heard only earlier versions of it (OD-62 in Section 3 of `docs/design/architecture.md`). The next blind comparison uses the reference samples of the owner when they arrive, a soft snare or tom tone at a ratio of 1 with an index of 0.3 to 0.5, and an exposed kick. (Listening)
 
 ## 9. Security Considerations
 

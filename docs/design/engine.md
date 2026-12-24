@@ -145,34 +145,32 @@ Both formats in one image cost about 1 KiB of code and no second table. Section 
 
 The proposal is one type of decoder for each instrument, so that no voice needs a branch for the format. Breaks then have 3 bits and drum hits 4, and an instrument refuses the other format. If the owner accepts 3 bits for drum hits (question 13 in Section 16), the kit changes its decoder.
 
+Breaks are made with noise shaping of 0.5 and without added treble (`--shaping 0.5`), which the owner weakly preferred (OD-64). Shaping moves noise from high to low frequencies. Drum hits in 4 bits have neither, because nobody has heard them with it (question 12 in Section 16).
+
 The recipe `just samples` turns a part of a WAV file into either format. It sums the channels, fades the end of the part, and sets its loudest sample to -1 dBFS. Two bars that are cut one by one, such as those of Think, therefore lose their relative level. The recipe prints the gain, so that a level in the instrument can restore it.
 
 For a loop, the recipe moves the sample rate by up to 2%, so that the last block is full and needs no silence. It refuses a part that would need more. For a sound that does not loop, such as a drum hit, `--pad` keeps the rate and fills the last block with silence, which the decoder does not play. The fade at the end is needed because users start single slices: a sound that runs over the bar line ends with the part, and nothing of it is mixed into the start.
 
-#### 4.2.2. Slices Without Their Tails
+#### 4.2.2. Length and Timing of Slices
 
-A slice could be stored without the end of its tail, which leaves a short gap before the next slice (proposal). The owner likes the idea, and whether it sounds good is open (question 11 in Section 16). These sizes are calculated for the bars of OD-65 at 22.05 kHz with 16 slices for each bar:
+Slices are stored whole. The owner heard three ways to cut the tails of slices and found all of them choppy (OD-64 in Section 3 of `docs/design/architecture.md`). One shortened every slice to its length at 135 BPM, and two cut each slice where its rest is quiet. They would have saved 6 to 17% of the space.
 
-| Slices | KiB | Saved |
-| --- | --- | --- |
-| Whole | 177.4 | - |
-| Each one shortened to its length at 135 BPM | 159.2 | 10% |
-| Cut where the rest is 20 dB below the loudest part of the slice or 30 dB below that of the bar, in each of 4 bands | 166.1 | 6% |
-| The same with 25 dB for the bar | 147.2 | 17% |
+A drummer does not play on an even grid, so the hits do not lie exactly at the starts of equal slices. The next table counts the hits of each recording against sixteenths that start at its first hit, at the original tempo (measured by this project). The measurement is unsure for quiet hits:
 
-Tails that are really quiet hardly occur. With limits of 25 and 40 dB, the cut saves 0.1%.
+| Recording | Hits | More than 10 ms early | More than 10 ms late | Median |
+| --- | --- | --- | --- | --- |
+| Amen, bars 2 to 4 | 40 | 4 | 21 | +11 ms |
+| Think, bar 1 | 14 | 1 | 5 | +1 ms |
+| Think, bar 7 | 16 | 3 | 7 | +7 ms |
+| Soul Pride, bars 3 and 4 | 22 | 5 | 12 | +11 ms |
+| Apache, bar 2 | 16 | 2 | 7 | +8 ms |
+| Hot Pants, bars 1 and 2 | 31 | 0 | 22 | +15 ms |
+| Funky Drummer, bar 1 | 16 | 2 | 6 | +5 ms |
 
-- With `Keep pitch`, a slice that is shortened to 135 BPM has no gap at 135 BPM or faster, because the next slice starts before the cut.
-- With `Follow tempo`, the gap keeps its share of the slice at every tempo.
-- A slice that plays slowly, or longer than its place in the bar, ends early.
-
-Slices of different lengths need the following:
-
-- The format of the samples does not change. The recording needs a table with the start of each slice, which takes 4 bytes for a slice and 704 bytes for 11 bars.
-- `Recording` holds that table and the length before the cut. `Follow tempo` calculates the speed from that length.
-- The decoder needs an end for each slice, so that it does not play on into the next one, which would come too early. `Samples` ends only at the last sample of a recording.
-- A note that plays several slices, up to the whole break, needs the engine to start each of them at its time.
-- `Slices` counts equal parts now. With a table, a smaller count joins stored slices and keeps their gaps, and a larger one divides them.
+- Slices that play in their order at the tempo of the recording join without a gap, so the timing of the drummer is kept.
+- In a new order, a late hit sounds late. The attack of an early hit sounds at the end of the slice before it, and its own slice starts inside the sound.
+- One offset for a whole recording does not help, because it moves the hits that are on time too.
+- A start for each slice, stored in `Recording`, would cure early hits. Whether breaks need it is open (question 14 in Section 16), because nobody has heard slices in a new order yet.
 
 #### 4.2.3. Recordings of Several Bars
 
@@ -459,7 +457,7 @@ The present kernel trades thump for click. An earlier version read 32 samples an
 | 262 Hz | -6.1 dB | -16.2 dB | -33.6 dB | -23.6 dB | -20.0 dB |
 | 300 Hz | -7.7 dB | -18.2 dB | -30.2 dB | -22.8 dB | -19.6 dB |
 
-By the measure of Section 5.3, a sine of 55 Hz gives -57 dB when it stops at its peak, and -50 dB at the worst phase (measured in simulation). The second value misses the provisional limit of -60 dB, so the click test of Section 12.2 leaves out the kit. The kit has limits of its own instead, because the owner judged an earlier version of the ring-down by ear (OD-62).
+By the measure of Section 5.3, a sine of 55 Hz gives -57 dB when it stops at its peak, and -50 dB at the worst phase (measured in simulation). The second value misses the provisional limit of -60 dB, so the click test of Section 12.2 leaves out the kit. The kit has limits of its own instead, because the owner judged the ring-down by ear. They heard the present kernel on 2026-12-24 with recorded drums and FM tones, beside the full fade, and said that all of it sounds fine (OD-62).
 
 A hit can become louder after it stops. A sine that stops while it rises goes on rising, to at most 2.5 times the peak of its last 32 samples. The peak stays within 1.2 times the amplitude of the sine. For the triangles from 200 to 400 Hz, it reaches 1.7 times their amplitude. The FM tone of 300 Hz with a ratio of 1 and an index of 0.5 reaches 1.41 times its amplitude, and the one of 400 Hz 1.68 times. The worst input that a search found, among all inputs within full scale, reaches 1.97 times full scale (all measured in simulation). Sines from 235 Hz up, triangles from 450 Hz up, and noise fall at once. The peaks of several replaced hits and of the new one can add up, so the mixer and the limiter need the headroom for them. A limit of 1.25 times the peak of the last samples was tried. It raised the click of a sine of 55 Hz between 2 and 8 kHz by 18 dB, so the kernel has none.
 
@@ -1016,9 +1014,9 @@ Questions for the owner, which need listening or taste:
 | 3 | Does a fast glide have audible stairs? | One pitch per tick |
 | 4 | Which ceiling and which volume does the first audible build have? | A ceiling of -1 dBFS, and `Master level` at -20 dB |
 | 8 | May a replaced slice end in the ring-down of Section 5.6, so that no slice is dropped for being too young? | Slices fade out as in Section 5.2 |
-| 11 | Do breaks sound good without the tails of their slices, and with which cut (Section 4.2.2)? | Whole slices |
-| 12 | Do breaks sound better with their noise moved to low frequencies, or with more treble against the loss by interpolation? | Neither |
+| 12 | Do drum hits sound better with noise shaping, as the breaks have it (Section 4.2.1)? | No shaping |
 | 13 | Do drum hits sound good in 3 bits? | 4 bits |
+| 14 | Do slices in a new order need a start of their own, because some hits are early (Section 4.2.2)? | Equal slices |
 
 Questions for a measurement or a later design:
 
