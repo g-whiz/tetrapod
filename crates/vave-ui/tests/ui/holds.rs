@@ -291,6 +291,9 @@ fn a_look_ends_the_wait_for_a_second_tap() {
     assert_eq!(stage.notes(2, 0), []);
 }
 
+/// The name of something that a user does meanwhile, and how.
+type Way = (&'static str, fn(&mut Stage));
+
 /// Presses the key of a note, does something else, and releases the key soon.
 fn is_kept(on: u8, meanwhile: fn(&mut Stage)) -> bool {
     let mut stage = Stage::new();
@@ -307,7 +310,7 @@ fn is_kept(on: u8, meanwhile: fn(&mut Stage)) -> bool {
 fn a_short_press_removes_no_note_that_no_longer_shows() {
     for on in [0, 1, 2] {
         assert!(!is_kept(on, |_| {}), "a tap removes a note of track {on}");
-        let ways: [(&str, fn(&mut Stage)); 5] = [
+        let ways: [Way; 5] = [
             ("HOME", |stage| stage.tap(button(Button::Home))),
             ("SEQ", |stage| stage.tap(button(Button::Seq))),
             ("OCT+", |stage| stage.tap(button(Button::OctaveUp))),
