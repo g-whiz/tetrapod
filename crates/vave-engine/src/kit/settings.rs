@@ -81,7 +81,7 @@ impl<'a> Parameters<'a> {
     }
 }
 
-/// Returns whether a connection or an automation lane moves a level of a hit.
+/// Returns whether a connection or an automation lane moves the level of a part of a hit.
 pub(super) fn moves_level(modulation: &TrackModulation, hit: u8) -> bool {
     let patch = modulation.patch();
     let Some(first) = patch.parameter(Place::Instrument, 0) else {
@@ -89,7 +89,7 @@ pub(super) fn moves_level(modulation: &TrackModulation, hit: u8) -> bool {
     };
     let first = usize::from(first.number()) + usize::from(hit) * HIT_PARAMETERS;
     let is_level = |target: ParameterIndex| {
-        [number::SAMPLE_LEVEL, number::TONE_LEVEL, number::LEVEL]
+        [number::SAMPLE_LEVEL, number::TONE_LEVEL]
             .into_iter()
             .any(|number| usize::from(target.number()) == first + usize::from(number))
     };

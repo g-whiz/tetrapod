@@ -22,6 +22,7 @@ pub(super) mod number {
     pub(in super::super) const TONE_FREQUENCY: u8 = 4;
     pub(in super::super) const SWEEP: u8 = 5;
     pub(in super::super) const SWEEP_TIME: u8 = 6;
+    pub(in super::super) const INDEX: u8 = 8;
     pub(in super::super) const DECAY: u8 = 9;
     pub(in super::super) const LEVEL: u8 = 10;
     pub(in super::super) const PAN: u8 = 11;
@@ -32,6 +33,7 @@ pub(super) mod number {
 pub(super) const PITCH: u8 = 15;
 pub(super) const NOISE: u8 = 65;
 pub(super) const KICK_808: u8 = 66;
+pub(super) const CLAVES: u8 = 74;
 pub(super) const CLOSED_HAT: u8 = 75;
 pub(super) const OPEN_HAT: u8 = 76;
 pub(super) const CYMBAL: u8 = 77;
