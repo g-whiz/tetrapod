@@ -13,7 +13,7 @@ mod reverb;
 mod ring_down;
 mod three_bit;
 
-use crate::{GENERAL, Kernel, load};
+use crate::{GENERAL, Kernel, engine, load};
 
 pub(crate) use decoder::DATA as SAMPLES;
 
@@ -33,6 +33,7 @@ pub(crate) const GROUPS: [&[Kernel]; 20] = [
     ring_down::KERNELS,
     envelope::KERNELS,
     limiter::KERNELS,
+    engine::KERNELS,
     three_bit::KERNELS,
     load::KERNELS,
     load::BUSY_KERNELS,

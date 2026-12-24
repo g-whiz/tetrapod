@@ -157,3 +157,18 @@ fn a_loud_low_tone_clicks_far_less_than_with_a_straight_line() {
     assert!(level < -55.0, "the click has {level} dB");
     assert!(short > -30.0, "the short fade makes only {short} dB");
 }
+
+#[test]
+fn a_scaled_gain_goes_on_to_its_scaled_target_in_the_same_time() {
+    let mut plain = StereoGain::new(0.0, 1.0);
+    plain.set(1.0, 0.25);
+    let mut scaled = plain;
+    let render = |gain: &mut StereoGain, input: f32, frames: usize| {
+        let (mut left, mut right) = (vec![0.0; frames], vec![0.0; frames]);
+        gain.render(&vec![input; frames], &mut left, &mut right);
+        (left, right)
+    };
+    assert_eq!(render(&mut plain, 1.0, 13), render(&mut scaled, 1.0, 13));
+    scaled.scale(4.0);
+    assert_eq!(render(&mut plain, 4.0, 40), render(&mut scaled, 1.0, 40));
+}
