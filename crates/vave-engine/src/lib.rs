@@ -36,7 +36,7 @@ pub use counts::{
     BREAK_TRACKS, DRUM_TRACKS, InstrumentLimit, SHOWN_PARAMETERS, SOUNDING_HITS,
     SYNTHESIZER_VOICES, check_instruments,
 };
-pub use recording::{Recording, RecordingError};
+pub use recording::{Recording, RecordingError, SampleFormat};
 pub use report::{Fault, TrackReport};
 pub use tables::{BREAKS, CHANNEL, DISTORTION, FILTER, KIT, MIXER, SYNTHESIZER};
 

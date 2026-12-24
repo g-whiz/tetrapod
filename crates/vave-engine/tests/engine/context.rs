@@ -1,5 +1,5 @@
 use vave_engine::{
-    BREAKS, CHANNEL, KIT, Recording, SYNTHESIZER,
+    BREAKS, CHANNEL, KIT, Recording, SYNTHESIZER, SampleFormat,
     context::{ParameterTable, TickContext},
 };
 use vave_mod::{
@@ -17,7 +17,7 @@ fn modulation(place: Place, module: &'static ModuleDescriptor) -> TrackModulatio
 #[test]
 fn a_context_lends_what_it_was_given() {
     let data = [0; 256];
-    let recordings = [Recording::new(&data, 44_100.0, 505, 1.0).unwrap(); 2];
+    let recordings = [Recording::new(SampleFormat::FourBit, &data, 44_100.0, 505, 1).unwrap(); 2];
     let modulation = modulation(Place::Instrument, &BREAKS);
     let context = TickContext::new(&modulation, &recordings, 0.25);
     assert!(core::ptr::eq(context.modulation(), &raw const modulation));
