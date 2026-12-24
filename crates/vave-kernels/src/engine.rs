@@ -37,14 +37,18 @@ pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_state("sampler", sampler::run, (80, 0x41ee_2afe_7949_0813)),
     Kernel::from_state("inserts", inserts::run, (160, 0xbf58_dbe8_a779_c323)),
     Kernel::from_state("waveform", waveform::run, (33, 0x512c_b617_817f_5d56)),
-    Kernel::from_state("kit-models", kit::run_models, (80, 0xd6c0_06e2_7ebe_1489)),
-    Kernel::from_state("kit-plain", kit::run_plain, (80, 0x07c1_edcd_15b7_274f)),
+    Kernel::from_state("kit-models", kit::run_models, (82, 0x1af6_e9af_bf4f_1dfd)),
+    Kernel::from_state("kit-plain", kit::run_plain, (82, 0x4756_4cf5_e6b4_00ba)),
     Kernel::from_state(
         "kit-recordings",
         kit::run_recordings,
-        (80, 0xa3b9_5fa6_f5e9_889c),
+        (82, 0x9347_dce1_4b91_4228),
     ),
-    Kernel::from_state("kit-recordings-4-bit", kit::run_four_bit, (80, 0)),
+    Kernel::from_state(
+        "kit-recordings-4-bit",
+        kit::run_four_bit,
+        (82, 0xab59_70dc_0798_7559),
+    ),
     Kernel::from_state("mixer", mixer::run, (336, 0xf94e_a6d4_e79c_6bb3)),
 ];
 
