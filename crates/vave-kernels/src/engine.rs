@@ -88,6 +88,26 @@ pub(crate) const KERNELS: &[Kernel] = &[
         |memory, emit| song::run(memory, &song::BUSY, Share::Cpu1, emit),
         (64, 0x0871_0450_8cb7_31bc),
     ),
+    Kernel::from_state(
+        "song-load",
+        |memory, emit| song::run(memory, &song::LOAD, Share::Both, emit),
+        (80, 0xdf91_3863_b5bc_44f5),
+    ),
+    Kernel::from_state(
+        "song-drums",
+        |memory, emit| song::run(memory, &song::DRUMS, Share::Both, emit),
+        (80, 0x39cb_4fcf_577d_422f),
+    ),
+    Kernel::from_state(
+        "song-drums-cpu0",
+        |memory, emit| song::run(memory, &song::DRUMS, Share::Cpu0, emit),
+        (32, 0x982f_d7b3_53d7_4b87),
+    ),
+    Kernel::from_state(
+        "song-drums-cpu1",
+        |memory, emit| song::run(memory, &song::DRUMS, Share::Cpu1, emit),
+        (64, 0xc2b2_4990_cabe_b5af),
+    ),
 ];
 
 const BLOCKS: u32 = 8;

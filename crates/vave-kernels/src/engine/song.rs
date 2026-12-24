@@ -49,6 +49,8 @@ pub(super) struct Song {
     level: u8,
     /// Whether the levels and the times of the mixer move in each block.
     moves_mixer: bool,
+    /// The track whose whole patch is loaded in the block of the second beat.
+    loaded: Option<usize>,
 }
 
 /// What a track plays.
@@ -160,6 +162,7 @@ pub(super) const SLOWEST: Song = Song {
     drums: [ALL_HITS; 2],
     level: 4,
     moves_mixer: true,
+    loaded: None,
 };
 
 /// What music can produce: each instrument with a usual patch, and a second beat that
@@ -174,6 +177,28 @@ pub(super) const BUSY: Song = Song {
     drums: [ALL_HITS, &[0, 1]],
     level: 128,
     moves_mixer: false,
+    loaded: None,
+};
+
+/// The busy song while a synthesizer gets a whole patch in the block of the second beat.
+pub(super) const LOAD: Song = Song {
+    loaded: Some(1),
+    ..BUSY
+};
+
+/// Two synthesizers and two kits with usual patches, whose voices are all taken over at once.
+/// The notes are quiet, as in the largest load.
+pub(super) const DRUMS: Song = Song {
+    tracks: [
+        &PLAIN_SYNTHESIZER,
+        &PLAIN_SYNTHESIZER,
+        &PLAIN_KIT,
+        &PLAIN_KIT,
+    ],
+    drums: [ALL_HITS; 2],
+    level: 4,
+    moves_mixer: false,
+    loaded: None,
 };
 
 /// The part of a song that a kernel reports.
@@ -249,7 +274,7 @@ pub(super) fn run(memory: &mut Memory, song: &Song, share: Share, emit: &mut dyn
         output,
     };
     sequencer.next_block();
-    player.render(sequencer, &lent, true, share, &mut |_| {});
+    player.render(sequencer, &lent, [true; TRACKS], share, &mut |_| {});
     for block in 0..BLOCKS {
         if block % super::BLOCKS_PER_CHORD == 0 {
             start_notes(song, sequencer, block);
@@ -262,7 +287,11 @@ pub(super) fn run(memory: &mut Memory, song: &Song, share: Share, emit: &mut dyn
             holds_every_chord(song, &sequencer.output, block),
             "a chord lost a note"
         );
-        player.render(sequencer, &lent, false, share, emit);
+        let mut loads = [false; TRACKS];
+        if let Some(track) = song.loaded.and_then(|track| loads.get_mut(track)) {
+            *track = block == super::BLOCKS_PER_CHORD;
+        }
+        player.render(sequencer, &lent, loads, share, emit);
     }
     for track in &*player.tracks {
         let faults = [
@@ -455,7 +484,7 @@ impl Player<'_> {
         &mut self,
         state: &sequencer::State,
         lent: &LentParts<'_>,
-        loads: bool,
+        loads: [bool; TRACKS],
         share: Share,
         emit: &mut dyn FnMut(Event),
     ) {
@@ -464,7 +493,7 @@ impl Player<'_> {
             let input = TrackInput::new(index, events, lent.recordings)
                 .with_chops(lent.chops)
                 .with_loops(lent.loops);
-            if loads {
+            if loads[usize::from(index.number())] {
                 input.with_patch(patch)
             } else {
                 input

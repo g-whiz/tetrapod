@@ -613,12 +613,14 @@ The kernels `song-*` play four tracks on the engine of `vave-engine`, with the s
 | --- | --- | --- |
 | `song-slowest` | 2 synthesizers, 2 kits | All voices are taken over in one block. All 8 modulators run, and 32 connections move parameters of the instrument, the inserts, and the channel. The mixer moves its levels and times in each block. The kits play a cymbal and three snares, which are the dearest hits. |
 | `song-busy` | 1 sampler, 2 synthesizers, 1 kit | Each instrument has a usual patch, with 2 to 8 connections. A second beat replaces the chop, both chords, and 2 of the 4 hits. The mixer rests. |
+| `song-load` | As `song-busy` | As `song-busy`, and one synthesizer gets a whole patch in the block of the second beat |
+| `song-drums` | 2 synthesizers, 2 kits | The usual patches of `song-busy`. The second beat replaces all chords and hits. |
 | `song-*-cpu0` | The first two tracks | The share of CPU0 |
-| `song-*-cpu1` | The other two tracks and the mixer | The share of CPU1 |
+| `song-*-cpu1` | The other two tracks and the mixer | The share of CPU1. `song-load` has no kernels for the shares. |
 
 The inserts of each track are a distortion, a filter, and a distortion. Each kernel plays 8 blocks after one that is not counted, because the first tick of a new patch costs more than any other. The sequencer runs outside the counted part. `just check-device-dsp` compares the digest of each kernel with the host.
 
-The notes of `song-slowest` are quiet, because a distortion then takes longer (Section 5.5). With loud notes it takes 1,194 instead of 1,222. `song-busy` plays loud notes. With quiet ones it takes 916 instead of 887.
+The notes of `song-slowest` and `song-drums` are quiet, because a distortion then takes longer (Section 5.5). With loud notes, `song-slowest` takes 1,194 instead of 1,222. `song-busy` plays loud notes. With quiet ones it takes 916 instead of 887.
 
 These are the calibrated estimates of the slowest block at 3, in thousands of cycles:
 
@@ -651,15 +653,19 @@ CPU1 may use 742, CPU0 371, and both together 1,114. The columns "Left" include 
 | Load | CPU0 | CPU1 | Both | Left on CPU0 | Left on CPU1 | Other core, on CPU0 | Other core, on CPU1 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `song-busy` | 286 | 600 | 887 | 76 | 124 | 14 | 32 |
+| `song-load`, with the load on CPU0 | 329 | 600 | 929 | 32 | 124 | 14 | 32 |
+| `song-drums` | 367 | 710 | 1,077 | -7 | 11 | 18 | 38 |
 | `song-slowest` | 463 | 759 | 1,222 | -106 | -40 | 23 | 40 |
 | 4 synthesizers with the conditions of `song-slowest` (calculated) | 463 | 647 | 1,110 | -106 | 76 | - | - |
 | `song-slowest` with a break track in place of one synthesizer (calculated) | 387 | 759 | 1,146 | -28 | -40 | - | - |
 | `song-slowest` with a control tick of 64 frames, OD-51 (calculated) | 408 | 704 | 1,112 | -49 | 17 | - | - |
 
 - `song-busy` fits on both cores by the estimate, also with the work of the other core. If the master chain gets its EQ and compressor, 63 of the 124 are left on CPU1. Three inserts that cost as much as the hand-made ones would take 22 more on each core.
+- The load of a whole patch adds 43 to its block, which is the difference between `song-load` and `song-busy`. The value for CPU0 is calculated from it. The song still fits, also with the load on CPU1, where 80 are then left (calculated).
+- `song-drums` is ordinary music, because two drum tracks are allowed, and it does not fit. CPU0 lacks 7 and with the work of the other core 25. CPU1 has 11 left and with the work of the other core lacks 27. This holds for a block in which all voices are taken over at once with the dearest hits. The budget of Section 10.1 of `docs/design/engine.md` has to end voices there.
 - `song-slowest` fits on neither core, and no division makes it fit, because both cores together lack 145. The longer control tick halves the modulation, which saves about 110, and CPU0 is still over its limit. The voices have to be cut, by step 3 of Section 5.3 or by the budget of Section 10.1 of `docs/design/engine.md`.
 - A busy load in which every parameter moves has no kernel. It lies between the two.
-- Neither song changes a module. A change of one insert adds about 18 for the length of a fade (Section 8.1 of `docs/design/engine.md`).
+- No song changes a module in a slot. A change of one insert adds about 18 for the length of a fade (Section 8.1 of `docs/design/engine.md`).
 
 Cache misses, reads of samples from flash, the sequencer, and note effects are not in these figures (Section 5.5). A block runs code from 1,005 lines of 64 bytes in `song-slowest` and 1,023 in `song-busy`. That is twice what the cache of 512 lines holds. The hand-made load runs 595. If each line of `song-busy` missed once, this would add 491 to 737 thousand cycles (calculated), so the estimate does not show that the busy song fits. Only the unit can show it.
 

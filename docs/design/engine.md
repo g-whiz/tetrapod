@@ -1144,7 +1144,7 @@ This section describes the goal. Step 15 of Section 15 brings the parts of it th
 - A new instrument plays the notes that start in the same block.
 - A single change that sets the same kind of instrument again keeps the voices.
 
-The firmware owns the `Patch` of each track and passes the changes of a block in `TrackInput`. The engine applies them before the events of the first tick. A block has at most 32 changes per track, which is the constant `PATCH_CHANGES`. A track applies the first 32 of a longer list and counts one refused change for the rest (proposal).
+The firmware owns the `Patch` of each track and passes the changes of a block in `TrackInput`. The engine applies them before the events of the first tick. A block has at most 32 changes per track, which is the constant `PATCH_CHANGES`. A track applies the first 32 of a longer list. The rest is lost, and one refused change counts for all of it (proposal). A caller sends a whole kit, which is about 121 changes, as a `load`.
 
 | Change | What is heard |
 | --- | --- |
@@ -1428,7 +1428,7 @@ These sizes were measured with `size_of` on a target with addresses of 32 bits:
 
 A track has one instrument at present, so the second instrument of the table is still to come with step 15.
 
- The largest parts of the kit are the last two ticks of its 4 voices, with 1,024 bytes, and the state of 4 hits, with 300 each. The largest model takes 288 bytes. A hit shares its memory between a model and the parts of a hybrid hit, because it never has both, and the noise shares the memory of the decoder. The kit needs no `ParameterTable`, because its parameters follow each other in the patch.
+The largest parts of the kit are the last two ticks of its 4 voices, with 1,024 bytes, and the state of 4 hits, with 300 each. The largest model takes 288 bytes. A hit shares its memory between a model and the parts of a hybrid hit, because it never has both, and the noise shares the memory of the decoder. The kit needs no `ParameterTable`, because its parameters follow each other in the patch.
 
 No instrument needs more than 4 voices in `vave-mod`, because tails have none there.
 
