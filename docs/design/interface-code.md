@@ -31,11 +31,13 @@ The screens and what each control does are planned on the branch `feature/interf
 | `canvas` | The only functions that write pixels: rectangle, rounded rectangle, frame, part of a frame, triangle, icon, and text |
 | `Lights` | Which controls are lit |
 
+A key that holds a note changes this note only while the editor that it was pressed in stays open. When an editor opens, the keys that are down only sound until they go up. Each turn of a knob also turns the release of a held note into more than a tap, so that a short press with a turn never removes the note.
+
 The interface has no clock. Each call gets the time in milliseconds, so a test can state exactly when a key was pressed. A second tap counts within 250 ms, which one constant sets.
 
 The memory holds one strip and a checksum for each tile of 30 by 8 pixels, and no whole picture. A shape is drawn once for each strip that it touches, so every function computes a pixel from its place on the display and never from the strip. A test compares pictures drawn with different strips.
 
-All colours are in the module `theme`, with names for their purpose. No other module names a colour value or writes a pixel. Icons and characters are tables with 2 bits of coverage for each pixel. The characters come from GNU Unifont, which is under the GPL-2.0-or-later with a font exception, and also under the SIL Open Font License 1.1 [UNIFONT].
+All colours are in the module `theme`, with names for their purpose. No other module names a colour value or writes a pixel. Icons and characters are tables with 2 bits of coverage for each pixel. The characters come from GNU Unifont 18.0.02, which is under the GPL-2.0-or-later with a font exception, and also under the SIL Open Font License 1.1 [UNIFONT].
 
 The palette takes its dark tones, its track colours, and the ends of its pan scale from Tokyo Night (Apache-2.0) [TOKYO], and its yellow, white, and grey tones from the palette of Radix (MIT) [RADIX].
 
@@ -49,16 +51,17 @@ The image is for the emulator only. It has no recovery core, starts no watchdog,
 
 - Its first screen says that it must never be flashed.
 - `device-package`, `flash-check`, and `flash` accept only `vave-firmware` and `vave-firmware-test`.
+- The check of a package rejects an application that holds the address of the log register, whatever name the file and the package have (Section 4.3 of `docs/design/flash-gate.md`). This image writes its log there.
 - Its package names the product `EMULATOR`. M-Flasher installs only a package that names the connected model (Section 4.1 of `docs/design/flash-gate.md`).
 - The CRCs of the package's list and of its `flash.bin` are wrong, and its application is scrambled with another key than that of the chip. The emulator checks neither CRC and reads the key from the package.
 
-Nobody has tried to install the package, so the last two points are not shown to stop an installer.
+Nobody has tried to install the package, so the last two points are not shown to stop an installer. They also do not stop anyone who installs the plain image with another tool.
 
 ## 5. The Pages
 
 ### 5.1. The Page of the Emulator
 
-`just emulator-page` builds the page of fm1-emu with this image and serves it on 127.0.0.1. The commit identifies all files of the emulator, and Cargo checks its crates against their published checksums. The server sends the header `connect-src 'self'`, so the browser neither loads other firmware nor sends the image anywhere. The list of the page holds only this image.
+`just emulator-page` builds the page of fm1-emu with this image and serves it on 127.0.0.1. The commit identifies all files of the emulator, and Cargo checks its crates against their published checksums. The server sends the header `connect-src 'self'`, so the browser neither loads other firmware nor sends the image anywhere. The list of the page holds only this image, and the parts of the emulator's site for its authors and for another device are left out.
 
 A control is held by a click with Shift and released by another click or by Esc. On the computer's keyboard, a key is held as long as it is pressed. The keys F3 to B3 and the four knobs have no key on the keyboard, so they need the mouse.
 
@@ -95,13 +98,22 @@ The emulator was the first plan for this page. It can start the plain image with
 3. The projects, the question about unsaved changes, and the editors of the sampler and the drum kit are planned and not built.
 4. The speed of the simulation on a real phone is not measured.
 
-## 7. Security Considerations
+## 7. Changes for the Real Firmware
+
+These points came up in the review of the first version. They are recorded here and not built.
+
+- The interface now changes the session directly. In the firmware, the audio path owns the sequencer, so the interface has to send commands one way and read a snapshot the other way.
+- The values of the mixer are in this crate. They belong to the engine or to the project.
+- Each track has a fixed instrument. A project will choose it.
+- The editors expect steps of a sixteenth and notes with a number. `vave-seq` also has other step lengths and degrees of a scale.
+
+## 8. Security Considerations
 
 The threat is a flash write of this image by mistake, because a unit without the recovery functions may not come back. Section 4 lists what prevents it. An agent that acts against the rules of `docs/design/device-access.md` is out of scope. `vave-ui` holds no unsafe code and has no build script. Its events come from the panel and not from outside the device.
 
 Samples stay out of the repository, and this image has none. An image with samples may not be uploaded either.
 
-## 8. Operational Considerations
+## 9. Operational Considerations
 
 - `vave-ui` has no Cargo features. It uses `core`, `vave-mod`, and `vave-seq`, and runs on the host and on the target.
 - `vave-firmware` has the feature `emulator-prototype`, which is off by default and builds the binary `vave-prototype`.
@@ -109,7 +121,7 @@ Samples stay out of the repository, and this image has none. An image with sampl
 - A full song refuses a new note. The interface keeps the song as it is, and a flag tells the caller.
 - If the browser cannot emulate the image in real time, the sound breaks up. Another clock can be chosen in the page. At 120 MHz the image itself is too slow, and at 160 MHz it is not (measured in the emulator).
 
-## 9. References
+## 10. References
 
 - [RADIX] The palette of Radix, the repository `radix-ui/colors` on GitHub, read on 2026-12-24.
 - [TOKYO] Tokyo Night, read on 2026-12-24, <https://github.com/folke/tokyonight.nvim>.

@@ -240,3 +240,28 @@ fn no_order_of_events_breaks_the_interface() {
         }
     }
 }
+
+#[test]
+fn edit_changes_nothing_that_plays_after_the_launch_came_true() {
+    let mut stage = Stage::with_demo();
+    stage.tap(white(0));
+    stage.play(100);
+    stage.tap(white(2));
+    stage.press(white(1));
+    stage.play(2_000);
+    assert_eq!(clips(&stage)[0], Some(1));
+    stage.tap(button(Button::Edit));
+    stage.release(white(1));
+    stage.play(2_000);
+    assert_eq!(clips(&stage)[0], Some(1));
+}
+
+#[test]
+fn play_in_a_step_editor_starts_its_clip() {
+    let mut stage = Stage::with_demo();
+    stage.open(0, 3);
+    stage.tap(white(0));
+    stage.tap(button(Button::Play));
+    stage.play(10);
+    assert_eq!(clips(&stage), [Some(3), None, None, None]);
+}

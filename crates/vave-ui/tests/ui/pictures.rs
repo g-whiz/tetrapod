@@ -1,6 +1,7 @@
+use vave_ui::canvas::{Area, Canvas, Colour, ROWS};
 use vave_ui::{Button, Knob, Picture};
 
-use crate::stage::{Stage, black, button, white};
+use crate::stage::{Stage, black, button, track, white};
 
 #[test]
 fn a_picture_without_a_change_sends_nothing() {
@@ -33,17 +34,7 @@ fn the_changed_regions_add_up_to_the_whole_picture() {
     for step in steps {
         step(&mut stage);
         stage.draw();
-        let mut fresh = Picture::new();
-        let mut whole = vec![[0; 2]; 240 * 240];
-        for strip in whole.chunks_mut(240 * 8) {
-            fresh.draw_next(
-                |canvas| {
-                    stage.interface.draw(canvas, &stage.session, stage.time());
-                },
-                |region| strip.copy_from_slice(region.bytes().as_chunks().0),
-            );
-        }
-        assert_eq!(whole, stage.display);
+        assert_eq!(stage.drawn_from(0), stage.display);
     }
 }
 
@@ -75,4 +66,169 @@ fn a_louder_note_in_a_melody_is_brighter_and_its_pan_changes_the_hue() {
         left[2] > left[0] && right[0] > right[2],
         "{left:?} {right:?}"
     );
+}
+
+/// The name of a screen, and how to open it.
+type View = (&'static str, fn(&mut Stage));
+
+/// Draws every screen in strips that start elsewhere, so that a shape which is left
+/// out of a strip that it touches shows.
+#[test]
+fn no_screen_depends_on_where_its_strips_start() {
+    let views: [View; 9] = [
+        ("overview", |stage| {
+            stage.tap(black(6));
+            stage.play(2_000);
+            stage.tap(black(7));
+        }),
+        ("mixer", |stage| {
+            stage.tap(black(1));
+            stage.tap(white(0));
+            stage.tap(white(5));
+            stage.turn(Knob::Select, 1);
+            stage.turn(Knob::Three, -20);
+        }),
+        ("effects", |stage| stage.tap(black(2))),
+        ("kit", |stage| stage.tap(button(Button::Edit))),
+        ("synthesizer", |stage| {
+            stage.turn(Knob::Select, 2);
+            stage.tap(button(Button::Edit));
+            stage.press(white(3));
+        }),
+        ("drum steps", |stage| {
+            stage.open(0, 0);
+            stage.press(white(0));
+        }),
+        ("chops", |stage| {
+            stage.open(1, 3);
+            for chop in 0..16 {
+                stage.tap(white(chop));
+                stage.turn(Knob::Select, 1);
+            }
+        }),
+        ("melody", |stage| stage.open(3, 0)),
+        ("low melody", |stage| {
+            stage.open(2, 0);
+            stage.press(white(0));
+            stage.turn(Knob::Select, 20);
+            stage.turn(Knob::Algorithm, i8::MIN);
+        }),
+    ];
+    let mut pictures = Vec::new();
+    for (name, open) in views {
+        let mut stage = Stage::with_demo();
+        open(&mut stage);
+        let picture = stage.drawn_from(0);
+        for first in -7..0 {
+            assert!(stage.drawn_from(first) == picture, "{name} from {first}");
+        }
+        assert!(
+            !pictures.contains(&picture),
+            "{name} looks like another one"
+        );
+        pictures.push(picture);
+    }
+}
+
+#[test]
+fn a_forgotten_picture_is_sent_again() {
+    let mut stage = Stage::with_demo();
+    stage.draw();
+    stage.forget_picture();
+    assert_eq!(stage.draw(), 240 * 240);
+}
+
+#[test]
+fn the_page_and_the_rows_of_a_melody_follow_the_selected_step() {
+    let mut stage = Stage::new();
+    stage.open(2, 0);
+    stage.tap(white(0));
+    let near = stage.drawn_from(0);
+    stage.turn(Knob::Select, 20);
+    let far = stage.drawn_from(0);
+    let selected = near[240 * 14 + 30];
+    let frames = |picture: &[[u8; 2]]| [30, 90].map(|x| picture[240 * 14 + x] == selected);
+    assert_eq!(
+        (frames(&near), frames(&far)),
+        ([true, false], [false, true])
+    );
+    stage.turn(Knob::Select, -20);
+    assert_eq!(stage.drawn_from(0), near);
+    stage.turn(Knob::Select, 1);
+    stage.turn(Knob::Algorithm, 60);
+    stage.turn(Knob::Select, -1);
+    let is_marked = |picture: &[[u8; 2]]| {
+        let rows = picture.chunks(240).skip(15).take(199);
+        rows.filter(|row| row[1] == selected).count() >= 13
+    };
+    assert!(
+        is_marked(&stage.drawn_from(0)),
+        "the note scrolls into view"
+    );
+}
+
+#[test]
+fn a_melody_scrolls_by_a_row_an_octave_or_to_its_highest_note() {
+    let first_marked = |stage: &Stage| {
+        let picture = stage.drawn_from(0);
+        let yellow = (0xfe27_u16).to_be_bytes();
+        let mut rows = picture.chunks(240).enumerate().skip(16);
+        rows.find(|(_, row)| row[1] == yellow).map(|(row, _)| row)
+    };
+    let mut stage = Stage::new();
+    stage.open(2, 0);
+    stage.tap(white(0));
+    let row = first_marked(&stage).unwrap();
+    stage.tap(button(Button::OctaveDown));
+    assert_eq!(first_marked(&stage), Some(row - 12 * 14));
+    stage.turn(Knob::Algorithm, 3);
+    assert_eq!(first_marked(&stage), Some(row - 9 * 14));
+
+    let mut stage = Stage::with_demo();
+    stage.open(3, 0);
+    let highest_at_the_first_step = row - 13 * 14 + (72 + 2 - 67) * 14;
+    assert_eq!(first_marked(&stage), Some(highest_at_the_first_step));
+}
+
+#[test]
+fn a_meter_falls_slowly_to_nothing() {
+    let mut stage = Stage::new();
+    stage.tap(black(1));
+    let silent = stage.drawn_from(0);
+    stage.session.set_peak(track(0), 1.0);
+    let loud = stage.drawn_from(0);
+    assert_ne!(loud, silent);
+    for _ in 0..64 {
+        stage.session.set_peak(track(0), 0.0);
+    }
+    let falling = stage.drawn_from(0);
+    assert!(falling != silent && falling != loud);
+    for _ in 0..64 {
+        stage.session.set_peak(track(0), 0.0);
+    }
+    assert_eq!(stage.drawn_from(0), silent);
+}
+
+#[test]
+fn a_change_of_any_channel_or_of_the_order_of_pixels_is_sent() {
+    let looks: [fn(i16) -> Colour; 5] = [
+        |_| Colour::new(0, 0, 0),
+        |_| Colour::new(128, 0, 0),
+        |_| Colour::new(0, 0, 128),
+        |x| Colour::new(0, 0, if x % 2 == 0 { 8 } else { 16 }),
+        |x| Colour::new(0, 0, if x % 2 == 0 { 16 } else { 8 }),
+    ];
+    let mut picture = Picture::new();
+    for look in looks {
+        for _ in 0..Picture::STRIPS {
+            let mut sent = 0;
+            let draw = |canvas: &mut Canvas<'_>| {
+                for x in 0..240 {
+                    canvas.fill(Area::new(x, 0, 1, 240), look(x));
+                }
+            };
+            picture.draw_next(draw, |region| sent += region.bytes().len());
+            assert_eq!(sent, 240 * ROWS * 2);
+        }
+    }
 }

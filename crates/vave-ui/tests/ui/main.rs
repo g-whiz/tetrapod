@@ -3,6 +3,10 @@
 #[cfg(test)]
 mod hits;
 #[cfg(test)]
+mod holds;
+#[cfg(test)]
+mod lights;
+#[cfg(test)]
 mod melodies;
 #[cfg(test)]
 mod performing;
@@ -10,5 +14,7 @@ mod performing;
 mod pictures;
 #[cfg(test)]
 mod shapes;
+#[cfg(test)]
+mod sounds;
 #[cfg(test)]
 mod stage;

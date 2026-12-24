@@ -126,33 +126,43 @@ pub(crate) fn add(session: &mut Session, place: NotePlace) -> Result<(), EditErr
 
 /// Adds a note, or replaces the one at its place.
 pub(crate) fn put(session: &mut Session, clip: ClipId, note: Note) -> Result<(), EditError> {
-    session.edit(&Edit::Note(clip, note))?;
-    fit(session, clip)
+    edit(session, clip, &Edit::Note(clip, note))
 }
 
 pub(crate) fn remove(session: &mut Session, place: NotePlace) -> Result<(), EditError> {
-    session.edit(&Edit::RemoveNote(
+    let pitch = Pitch::Note(place.number);
+    edit(
+        session,
         place.clip,
-        place.step,
-        Pitch::Note(place.number),
-    ))?;
-    fit(session, place.clip)
+        &Edit::RemoveNote(place.clip, place.step, pitch),
+    )
 }
 
-/// Makes a clip as many pages long as its notes need, and at least one.
-fn fit(session: &mut Session, clip: ClipId) -> Result<(), EditError> {
-    let view = session.clip(clip);
-    let last = view.notes().map(end).max().unwrap_or(1).saturating_sub(1);
-    let pages = (last / (STEP_PULSES * u16::from(PAGE_STEPS)) + 1).min(PAGES.into());
-    let steps = u8::try_from(pages).unwrap_or(PAGES) * PAGE_STEPS;
-    let old = view.settings();
-    if let Ok(steps) = StepCount::new(steps)
-        && steps != old.steps()
-    {
+/// Changes a note, and lets the clip end with the last page that its notes need.
+///
+/// A clip that was longer than its notes needed keeps its length, unless they need
+/// more.
+fn edit(session: &mut Session, clip: ClipId, edit: &Edit) -> Result<(), EditError> {
+    let before = needed_steps(session, clip);
+    session.edit(edit)?;
+    let after = needed_steps(session, clip);
+    let old = session.clip(clip).settings();
+    let steps = old.steps().number();
+    if after > steps || (before == steps && after < steps) {
+        let steps = StepCount::new(after).unwrap_or(old.steps());
         let settings = ClipSettings::new(steps, old.step_length(), old.swing());
         session.edit(&Edit::Settings(clip, settings))?;
     }
     Ok(())
+}
+
+/// Returns the number of steps up to the end of the last page that holds a part of a
+/// note, and at least one page.
+fn needed_steps(session: &Session, clip: ClipId) -> u8 {
+    let last = session.clip(clip).notes().map(end).max();
+    let last = last.unwrap_or(1).saturating_sub(1);
+    let pages = (last / (STEP_PULSES * u16::from(PAGE_STEPS)) + 1).min(PAGES.into());
+    u8::try_from(pages).unwrap_or(PAGES) * PAGE_STEPS
 }
 
 /// Lets the note at a place last for more steps, or for fewer if `steps` is

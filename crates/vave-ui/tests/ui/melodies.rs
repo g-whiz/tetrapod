@@ -1,3 +1,4 @@
+use vave_seq::{ClipStep, Edit, Note, NoteLength, NoteNumber, Pitch};
 use vave_ui::{Button, Control, Knob, Screen};
 
 use crate::stage::{Stage, black, button, white};
@@ -227,4 +228,88 @@ fn a_key_that_was_down_before_the_editor_opened_changes_no_note() {
     stage.turn(Knob::Select, 5);
     stage.release(white(8));
     assert_eq!(stage.notes(2, 0), before);
+}
+
+#[test]
+fn a_split_keeps_every_value_of_the_note() {
+    let mut stage = with_note(white(0), 4, 3);
+    stage.press(white(0));
+    for (knob, detents) in [
+        (Knob::One, -10),
+        (Knob::Two, 5),
+        (Knob::Three, 3),
+        (Knob::Four, -2),
+    ] {
+        stage.turn(knob, detents);
+    }
+    stage.turn(Knob::Presets, 1);
+    for (knob, detents) in [
+        (Knob::One, 3),
+        (Knob::Two, 2),
+        (Knob::Three, 1),
+        (Knob::Four, -4),
+    ] {
+        stage.turn(knob, detents);
+    }
+    stage.release(white(0));
+    let [whole] = stage.raw_notes(2, 0)[..] else {
+        panic!("one note");
+    };
+    assert_ne!(whole.engine_value().number(), 0);
+    stage.tap(white(0));
+    stage.tap(white(0));
+    let [first, second] = stage.raw_notes(2, 0)[..] else {
+        panic!("two notes");
+    };
+    let at = |note: Note, like: Note| note.with_step(like.step()).with_length(like.length());
+    assert_eq!(first, at(whole, first));
+    assert_eq!(second, at(whole, second));
+    assert_eq!((first.step().number(), first.length().number()), (0, 720));
+    assert_eq!((second.step().number(), second.length().number()), (3, 240));
+}
+
+#[test]
+fn a_turn_back_stops_at_the_start_of_the_latest_held_note() {
+    let mut stage = melody();
+    stage.press(white(0));
+    stage.turn(Knob::Select, 4);
+    stage.press(white(2));
+    stage.turn(Knob::Select, -10);
+    for key in [white(0), white(2)] {
+        stage.release(key);
+    }
+    stage.tap(white(4));
+    let steps: Vec<_> = stage
+        .notes(2, 0)
+        .iter()
+        .map(|note| (note.0, note.1))
+        .collect();
+    assert_eq!(steps, [(0, 80), (4, 16), (4, 16)]);
+}
+
+#[test]
+fn a_tap_at_another_step_does_not_count_as_a_second_one() {
+    let mut stage = with_note(white(0), 4, 2);
+    stage.tap(white(0));
+    stage.tap(white(1));
+    assert_eq!(stage.notes(2, 0).len(), 1, "another key ends the wait");
+}
+
+#[test]
+fn a_note_keeps_at_least_a_step_and_ends_with_the_last_page() {
+    let number = NoteNumber::new(LOWEST).unwrap();
+    let note = |step: u8, length: u16| {
+        let step = ClipStep::new(step).unwrap();
+        Note::new(step, NoteLength::new(length).unwrap(), Pitch::Note(number))
+    };
+    for (length, turn, expected) in [(360, -1, 240), (1_920, 61, 62 * 240)] {
+        let mut stage = melody();
+        let edit = Edit::Note(crate::stage::clip(2, 0), note(2, length));
+        stage.session.edit(&edit).unwrap();
+        stage.turn(Knob::Select, if turn < 0 { 3 } else { 2 });
+        stage.press(white(0));
+        stage.turn(Knob::Select, turn);
+        stage.release(white(0));
+        assert_eq!(stage.raw_notes(2, 0)[0].length().number(), expected);
+    }
 }

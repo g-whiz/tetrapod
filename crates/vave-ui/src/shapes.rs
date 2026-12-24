@@ -620,8 +620,8 @@ pub(crate) static MACROS: Icon = Icon::new(
 
 /// The characters from the space to the tilde, 16 rows of 8 pixels each.
 ///
-/// The shapes come from GNU Unifont, which is licensed under the GPL, version 2 or later, and
-/// under the SIL Open Font License 1.1.
+/// The shapes come from GNU Unifont 18.0.02, <https://unifoundry.com/unifont/>, and are used under
+/// the SIL Open Font License 1.1. Copyright (C) 1998-2026 Roman Czyborra, Paul Hardy, et al.
 pub(crate) static CHARACTERS: [[u8; 32]; 95] = [
     [
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,

@@ -492,7 +492,7 @@ fn hit_row(
         if let Some((icon, _)) = KIT_ICONS.get(usize::from(sound)) {
             canvas.icon(icon, (1, y + (height - 22) / 2), front);
         }
-    } else if height >= 11 {
+    } else if height >= 10 {
         let number = Label::new(format_args!("{}", sound + 1));
         let x = 12 - text_width(number.as_str()) / 2;
         canvas.text(number.as_str(), (x, y + (height - 16) / 2), front);

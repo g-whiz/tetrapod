@@ -127,7 +127,6 @@ struct Peek {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct TappedNote {
     place: NotePlace,
-    selected: ClipStep,
     since: Time,
 }
 
@@ -296,7 +295,11 @@ impl Interface {
     pub(crate) fn held_notes(&self) -> impl Iterator<Item = NotePlace> {
         self.present_holds().filter_map(|hold| match hold.action {
             Action::Note(note) => Some(note.place),
-            _ => None,
+            Action::Nothing
+            | Action::Sound(_)
+            | Action::Clip(..)
+            | Action::Fill
+            | Action::Throw(..) => None,
         })
     }
 
@@ -326,7 +329,16 @@ impl Interface {
                 let octave = self.octave();
                 (octave < 0, octave > 0)
             }
-            _ => (false, false),
+            (Screen::Track, TrackKind::Drums | TrackKind::Sampler)
+            | (
+                Screen::Overview
+                | Screen::Mixer
+                | Screen::Effects
+                | Screen::Macros
+                | Screen::FirstFree
+                | Screen::SecondFree,
+                _,
+            ) => (false, false),
         };
         for (is_lit, button) in [
             (is_down_lit, Button::OctaveDown),
@@ -383,7 +395,16 @@ impl Interface {
                 }
                 (_, Place::Black(_)) => false,
             },
-            _ => is_down,
+            (
+                _,
+                Screen::Overview
+                | Screen::Mixer
+                | Screen::Effects
+                | Screen::Macros
+                | Screen::FirstFree
+                | Screen::SecondFree
+                | Screen::Track,
+            ) => is_down,
         }
     }
 
@@ -397,7 +418,7 @@ impl Interface {
                 self.use_home();
                 self.peek_at(key, *screen, session, now);
             } else if self.screen.is_for_performing() {
-                let action = press_performance_key(number - 6, session);
+                let action = self.press_performance_key(number - 6, session);
                 self.hold_key(key, action, now);
             }
             return;
@@ -413,7 +434,15 @@ impl Interface {
                 (_, Place::White(number)) => self.press_step_key(key, number, session),
                 (_, Place::Black(_)) => Action::Nothing,
             },
-            _ => Action::Nothing,
+            (
+                _,
+                Screen::Overview
+                | Screen::Mixer
+                | Screen::Effects
+                | Screen::Macros
+                | Screen::FirstFree
+                | Screen::SecondFree,
+            ) => Action::Nothing,
         };
         self.hold_key(key, action, now);
     }
@@ -434,7 +463,9 @@ impl Interface {
             if now.millis_since(peek.since) >= TAP_MILLIS {
                 let clip;
                 (self.screen, self.track, clip) = peek.back;
-                self.remember(ClipId::new(self.track, clip));
+                if self.screen == Screen::Steps {
+                    self.remember(ClipId::new(self.track, clip));
+                }
             }
             return;
         }
@@ -468,7 +499,6 @@ impl Interface {
         } else {
             self.tapped = Some(TappedNote {
                 place: note.place,
-                selected: note.selected,
                 since: now,
             });
             Ok(())
@@ -483,7 +513,13 @@ impl Interface {
             Button::Seq => {
                 let screen = match self.screen {
                     Screen::Steps => Screen::Track,
-                    _ => Screen::Steps,
+                    Screen::Overview
+                    | Screen::Mixer
+                    | Screen::Effects
+                    | Screen::Macros
+                    | Screen::FirstFree
+                    | Screen::SecondFree
+                    | Screen::Track => Screen::Steps,
                 };
                 if screen == Screen::Steps {
                     self.open_steps(self.clip(), session);
@@ -519,7 +555,11 @@ impl Interface {
         }
         let clip = self.present_holds().find_map(|hold| match hold.action {
             Action::Clip(clip, undo) => Some((clip, undo)),
-            _ => None,
+            Action::Nothing
+            | Action::Sound(_)
+            | Action::Fill
+            | Action::Throw(..)
+            | Action::Note(_) => None,
         });
         if let Some((clip, undo)) = clip {
             match undo {
@@ -544,7 +584,13 @@ impl Interface {
         if is_alone {
             let screen = match self.screen {
                 Screen::Overview => Screen::Track,
-                _ => Screen::Overview,
+                Screen::Mixer
+                | Screen::Effects
+                | Screen::Macros
+                | Screen::FirstFree
+                | Screen::SecondFree
+                | Screen::Track
+                | Screen::Steps => Screen::Overview,
             };
             self.show(screen, session);
         }
@@ -567,11 +613,21 @@ impl Interface {
                     }
                 }
             }
-            _ => {}
+            (Screen::Track, TrackKind::Drums | TrackKind::Sampler)
+            | (
+                Screen::Overview
+                | Screen::Mixer
+                | Screen::Effects
+                | Screen::Macros
+                | Screen::FirstFree
+                | Screen::SecondFree,
+                _,
+            ) => {}
         }
     }
 
     fn turn(&mut self, knob: Knob, detents: i8, session: &mut Session) {
+        self.keep_held_notes();
         let number = match knob {
             Knob::Select => return self.turn_select(detents, session),
             Knob::Presets => {
@@ -596,19 +652,42 @@ impl Interface {
             Knob::Four => 3,
         };
         match self.screen {
-            Screen::Overview | Screen::Mixer => {
-                let row = match self.screen {
-                    Screen::Mixer => self.mixer_row,
-                    _ => MixerRow::Level,
-                };
-                let track = TrackIndex::new(number).ok();
-                if let Some(strip) = track.and_then(|track| session.mixer_mut().strip_mut(track)) {
-                    strip.change(row, 4 * i16::from(detents));
-                }
-            }
+            Screen::Overview => change_strip(number, MixerRow::Level, detents, session),
+            Screen::Mixer => change_strip(number, self.mixer_row, detents, session),
             Screen::Steps => self.change_notes(number, detents, session),
-            _ => {}
+            Screen::Effects
+            | Screen::Macros
+            | Screen::FirstFree
+            | Screen::SecondFree
+            | Screen::Track => {}
         }
+    }
+
+    /// Lets the release of a held note no longer count as a tap, which could remove or
+    /// split the note.
+    fn keep_held_notes(&mut self) {
+        for hold in self.holds.iter_mut().flatten() {
+            if let Action::Note(note) = &mut hold.action {
+                note.is_changed = true;
+            }
+        }
+    }
+
+    /// Ends the hold of every note, whose key then only sounds until it goes up.
+    ///
+    /// An editor that opens shows another clip or another step, so a turn must not
+    /// change a note that was held before.
+    fn let_go_of_notes(&mut self, session: &mut Session) {
+        let mut result = Ok(());
+        for hold in self.holds.iter_mut().flatten() {
+            if let Action::Note(note) = hold.action {
+                if note.is_changed {
+                    result = result.and(notes::remove_covered(session, note.place));
+                }
+                hold.action = Action::Sound(note.place.clip.track());
+            }
+        }
+        self.note(result);
     }
 
     fn turn_select(&mut self, detents: i8, session: &mut Session) {
@@ -623,11 +702,20 @@ impl Interface {
                 self.mixer_row = row.copied().unwrap_or_default();
             }
             (Screen::Steps, TrackKind::Synthesizer) => self.turn_step(detents, session),
-            (Screen::Steps, kind) if self.held_notes().next().is_none() => {
-                let sound = moved(self.sound(), detents, kind.sounds().into());
-                self.select_sound(sound);
+            (Screen::Steps, kind @ (TrackKind::Drums | TrackKind::Sampler)) => {
+                if self.held_notes().next().is_none() {
+                    let sound = moved(self.sound(), detents, kind.sounds().into());
+                    self.select_sound(sound);
+                }
             }
-            _ => {}
+            (
+                Screen::Effects
+                | Screen::Macros
+                | Screen::FirstFree
+                | Screen::SecondFree
+                | Screen::Track,
+                _,
+            ) => {}
         }
     }
 
@@ -643,13 +731,9 @@ impl Interface {
         let difference = i16::from(step.number()) - i16::from(self.step.number());
         self.step = step;
         self.page = step.number() / PAGE_STEPS;
-        let screen = self.screen;
         let mut result = Ok(());
-        for hold in self.holds.iter_mut().flatten() {
-            if let Action::Note(note) = &mut hold.action
-                && hold.screen == screen
-            {
-                note.is_changed = true;
+        for hold in self.holds.iter().flatten() {
+            if let Action::Note(note) = hold.action {
                 result = result.and(notes::stretch(session, note.place, difference));
             }
         }
@@ -659,14 +743,12 @@ impl Interface {
 
     /// Changes a value of each held note.
     fn change_notes(&mut self, knob: u8, detents: i8, session: &mut Session) {
-        let (screen, page) = (self.screen, self.value_page);
+        let page = self.value_page;
         let mut result = Ok(());
-        for hold in self.holds.iter_mut().flatten() {
-            if let Action::Note(held) = &mut hold.action
-                && hold.screen == screen
+        for hold in self.holds.iter().flatten() {
+            if let Action::Note(held) = hold.action
                 && let Some(note) = notes::get(session, held.place)
             {
-                held.is_changed = true;
                 let note = notes::turned(note, page, knob, detents);
                 result = result.and(notes::put(session, held.place.clip, note));
             }
@@ -688,16 +770,38 @@ impl Interface {
         Action::Clip(clip, Undo::Stop)
     }
 
+    /// Launches the clips of a scene that hold notes. The other tracks play on.
+    fn launch_scene(&mut self, scene: SceneIndex, session: &mut Session) {
+        for clip in clips_of_scene(scene) {
+            if session.has_notes(clip) {
+                self.remember(clip);
+                session.command(Command::Launch(clip.track(), Launch::Start(clip.clip())));
+            }
+        }
+    }
+
+    fn press_performance_key(&mut self, number: u8, session: &mut Session) -> Action {
+        let Ok(scene) = SceneIndex::new(number) else {
+            session.command(Command::PressFill);
+            return Action::Fill;
+        };
+        self.launch_scene(scene, session);
+        if !session.is_running() {
+            session.command(Command::Start);
+        }
+        Action::Nothing
+    }
+
     /// Starts playback with the clips that played last, or with the first scene. In a
     /// step editor, its clip plays too.
-    fn start(&self, session: &mut Session) {
+    fn start(&mut self, session: &mut Session) {
         if self.screen == Screen::Steps {
             let clip = self.clip();
             session.command(Command::Launch(clip.track(), Launch::Start(clip.clip())));
         } else if TrackIndex::all().all(|track| session.chosen(track).is_none())
             && let Ok(scene) = SceneIndex::new(0)
         {
-            launch_scene(scene, session);
+            self.launch_scene(scene, session);
         }
         session.command(Command::Start);
     }
@@ -709,7 +813,7 @@ impl Interface {
                 self.select_sound(sound);
                 NoteNumber::new(sound).ok()
             }
-            _ => None,
+            (TrackKind::Drums | TrackKind::Sampler, Place::White(_) | Place::Black(_)) => None,
         };
         let Some(number) = number else {
             return Action::Nothing;
@@ -753,9 +857,7 @@ impl Interface {
         };
         let here = self.place(self.step, number);
         let is_same = |tapped: &mut TappedNote| {
-            tapped.place.number == number
-                && tapped.place.clip == here.clip
-                && tapped.selected == here.step
+            tapped.place.number == number && tapped.place.clip == here.clip
         };
         let first_tap = self.tapped.take_if(is_same);
         self.finish_tap(session);
@@ -766,6 +868,9 @@ impl Interface {
                 step: note.step(),
                 ..here
             };
+            if self.held_notes().any(|held| held == place) {
+                return Action::Sound(self.track);
+            }
             let origin = first_tap.map_or(Origin::Old, |_| Origin::SecondTap);
             (place, origin)
         } else {
@@ -804,6 +909,7 @@ impl Interface {
 
     fn open_steps(&mut self, clip: ClipId, session: &mut Session) {
         self.show(Screen::Steps, session);
+        self.let_go_of_notes(session);
         self.track = clip.track();
         self.remember(clip);
         self.page = 0;
@@ -933,15 +1039,6 @@ fn clips_of_scene(scene: SceneIndex) -> impl Iterator<Item = ClipId> {
     TrackIndex::all().filter_map(move |track| Some(ClipId::new(track, clip?)))
 }
 
-/// Launches the clips of a scene that hold notes. The other tracks play on.
-fn launch_scene(scene: SceneIndex, session: &mut Session) {
-    for clip in clips_of_scene(scene) {
-        if session.has_notes(clip) {
-            session.command(Command::Launch(clip.track(), Launch::Start(clip.clip())));
-        }
-    }
-}
-
 fn plays(session: &Session, clip: ClipId) -> bool {
     session.position(clip).is_some()
 }
@@ -955,18 +1052,6 @@ fn is_scene_lit(number: u8, session: &Session, now: Time) -> bool {
         return now.is_blink_on();
     }
     clips().next().is_some() && clips().all(|clip| plays(session, clip))
-}
-
-fn press_performance_key(number: u8, session: &mut Session) -> Action {
-    let Ok(scene) = SceneIndex::new(number) else {
-        session.command(Command::PressFill);
-        return Action::Fill;
-    };
-    launch_scene(scene, session);
-    if !session.is_running() {
-        session.command(Command::Start);
-    }
-    Action::Nothing
 }
 
 fn press_mixer_key(number: u8, session: &mut Session) -> Action {
@@ -990,6 +1075,13 @@ fn press_mixer_key(number: u8, session: &mut Session) -> Action {
     };
     set_throw(session, track, send, true);
     Action::Throw(track, send)
+}
+
+fn change_strip(number: u8, row: MixerRow, detents: i8, session: &mut Session) {
+    let track = TrackIndex::new(number).ok();
+    if let Some(strip) = track.and_then(|track| session.mixer_mut().strip_mut(track)) {
+        strip.change(row, 4 * i16::from(detents));
+    }
 }
 
 fn set_throw(session: &mut Session, track: TrackIndex, send: Send, is_on: bool) {

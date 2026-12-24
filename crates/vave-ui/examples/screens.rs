@@ -182,5 +182,13 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.tap(Control::Button(Button::Seq));
     device.event(Event::Press(white(3)?));
     device.save("track-synth")?;
+
+    device.tap(home);
+    device.open(white(7)?);
+    for number in 0..16 {
+        device.tap(white(number)?);
+        device.event(Event::Turn(Knob::Select, 1));
+    }
+    device.save("chops-all")?;
     Ok(())
 }

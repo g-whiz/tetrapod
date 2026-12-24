@@ -77,6 +77,12 @@ impl Picture {
         }
     }
 
+    /// Sends the whole display again in the next round, for example after a transfer
+    /// to the display failed.
+    pub fn forget(&mut self) {
+        self.checksums = [[None; TILES]; STRIPS];
+    }
+
     /// Lets `draw` fill the next strip, and passes each region that changed to
     /// `show`. After the last strip, it returns `true` and goes on at the top.
     ///

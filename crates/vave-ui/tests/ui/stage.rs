@@ -1,5 +1,9 @@
 use vave_mod::Patch;
-use vave_seq::{BLOCK_FRAMES, BlockOutput, ClipId, ClipIndex, Note, Pitch, TRACKS, TrackIndex};
+use vave_seq::{
+    BLOCK_FRAMES, BlockOutput, ClipId, ClipIndex, Event as Sounding, Note, NoteId, Pitch, TRACKS,
+    TickIndex, TrackIndex,
+};
+use vave_ui::canvas::{Canvas, Pixels, ROWS, WIDTH};
 use vave_ui::{Button, Control, Event, Interface, Key, Knob, Picture, Session, Time};
 
 /// The step, the length in sixteenths of a step, the number, and the level of a note.
@@ -33,6 +37,10 @@ pub(crate) struct Stage {
     picture: Picture,
     pub(crate) display: Vec<[u8; 2]>,
     patches: [Patch; TRACKS],
+    /// The track and the number of each start of a note.
+    pub(crate) starts: Vec<(u8, u8)>,
+    /// The notes that started and did not end.
+    sounding: Vec<(NoteId, (u8, u8))>,
 }
 
 impl Stage {
@@ -44,6 +52,8 @@ impl Stage {
             picture: Picture::new(),
             display: vec![[0; 2]; 240 * 240],
             patches: [const { Patch::new() }; TRACKS],
+            starts: Vec::new(),
+            sounding: Vec::new(),
         }
     }
 
@@ -51,6 +61,10 @@ impl Stage {
         let mut stage = Self::new();
         vave_ui::fill_with_demo(&mut stage.session).unwrap();
         stage
+    }
+
+    pub(crate) fn forget_picture(&mut self) {
+        self.picture.forget();
     }
 
     pub(crate) fn time(&self) -> Time {
@@ -104,8 +118,70 @@ impl Stage {
         let mut output = BlockOutput::new();
         for _ in 0..(millis * 44_100 / 1_000).div_ceil(BLOCK_FRAMES.into()) {
             self.session.next_block(&self.patches, &mut output);
+            self.keep_events(&output);
         }
         self.wait(millis);
+    }
+
+    fn keep_events(&mut self, output: &BlockOutput) {
+        for tick in TickIndex::all() {
+            for on in TrackIndex::all() {
+                for event in output.events(on, tick) {
+                    match event {
+                        Sounding::NoteStart(note) => {
+                            let start = (on.number(), note.number().number());
+                            self.starts.push(start);
+                            self.sounding.push((note.id(), start));
+                        }
+                        Sounding::NoteEnd(note) => {
+                            self.sounding.retain(|(id, _)| *id != note.id());
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    /// Returns the track and the number of each note that sounds.
+    pub(crate) fn sounding(&self) -> Vec<(u8, u8)> {
+        self.sounding.iter().map(|(_, note)| *note).collect()
+    }
+
+    /// Returns the notes that start within `millis`.
+    pub(crate) fn starts_within(&mut self, millis: u32) -> Vec<(u8, u8)> {
+        self.starts.clear();
+        self.play(millis);
+        self.starts.clone()
+    }
+
+    pub(crate) fn is_lit(&self, control: Control) -> bool {
+        let lights = self.interface.lights(&self.session, self.time());
+        lights.is_on(control)
+    }
+
+    /// Returns the numbers of the lit white keys, and those of the lit black ones.
+    pub(crate) fn lit_keys(&self) -> (Vec<u8>, Vec<u8>) {
+        let lit = |control: fn(u8) -> Control, count: u8| {
+            (0..count)
+                .filter(|key| self.is_lit(control(*key)))
+                .collect()
+        };
+        (lit(white, 16), lit(black, 11))
+    }
+
+    /// Draws the whole display anew in strips that start at row `first`, from -7 to 0.
+    pub(crate) fn drawn_from(&self, first: i16) -> Vec<[u8; 2]> {
+        let mut rows = Vec::new();
+        for top in (first..240).step_by(ROWS) {
+            let mut pixels: Pixels = [[0x5a5a; WIDTH]; ROWS];
+            let canvas = &mut Canvas::new(&mut pixels, top);
+            self.interface.draw(canvas, &self.session, self.time());
+            rows.extend(pixels);
+        }
+        let above = usize::from(first.unsigned_abs());
+        let rows = rows.into_iter().skip(above).take(240);
+        rows.flatten().map(u16::to_be_bytes).collect()
     }
 
     pub(crate) fn raw_notes(&self, on: u8, place: u8) -> Vec<Note> {
