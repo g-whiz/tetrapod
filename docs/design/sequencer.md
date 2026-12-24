@@ -89,7 +89,7 @@ For each block, CPU0 fills this output for the job of Section 6.1 of `docs/desig
 With counts, a flag, and padding, a track takes 68 + 12 + 320 + 128 + 384 + 8 = 920 bytes, and the output of 4 tracks 4 x 920 + 4 + 12 + 32 = 3,728.
 
 - Ends and starts have separate lists in the order of their frames. CPU1 merges the two lists of a tick by frame, with ends first in the same frame, so a note shorter than a tick starts before it ends.
-- The number of a note start selects the drum hit or the slice of a break. The pitch cannot select it, because a fine offset of 100 cents gives hit 5 the pitch of hit 6. Neither the tuning nor the fine offset changes the number.
+- The number of a note start selects the drum hit or the chop of a sampler. The pitch cannot select it, because a fine offset of 100 cents gives hit 5 the pitch of hit 6. Neither the tuning nor the fine offset changes the number.
 - The note count, which `vave-mod` hashes for its random values, is made from the clip, the pass, the step, the pitch, and the repeat number of a sequenced note. Equal clips in two places of a track therefore get different values. Live notes use a counter of their own, so playing along never changes the random values of a clip.
 - A block ends at most the 16 notes that sound at its start and the 16 that start in it, so an end always fits. A track that has used its 16 starts refuses the next one, counts it, and steals no note for it. No track can take the room of another.
 - A segment goes out in the tick that contains its keyframe. Its phase belongs to the end of the tick, as in Section 7 of `docs/design/modulation.md`, so the tick already gives the new value.
@@ -110,7 +110,7 @@ A clip loops: after its last step, it goes on with its first one, until another 
 | Field | Range | Bytes |
 | --- | --- | --- |
 | Step, length | 0 to 63, and 1 pulse to the length of the clip (at most 61,440) | 1 + 2 |
-| Pitch, fine offset | Note 0 to 127 or scale degree -64 to 63, and -100 to 100 cents (PROP-13). On a drum track, the note is the number of the hit, and on a break track that of the slice, so a step can play any slice. Degree 0 is the key itself in the octave from note 60 upwards, so note 60 + key. | 1 + 1 |
+| Pitch, fine offset | Note 0 to 127 or scale degree -64 to 63, and -100 to 100 cents (PROP-13). On a drum track, the note is the number of the hit, and on a sampler track that of the chop, so a step can play any chop. Degree 0 is the key itself in the octave from note 60 upwards, so note 60 + key. | 1 + 1 |
 | Micro-timing | -128 to 127, in 1/256 of a step | 1 |
 | Level, pan, engine value | 0 to 128, and -64 to 64 for the other two. A factor of 256 converts them for `vave-mod`. | 3 |
 | Chance, condition, repeats | 1 to 100%, a condition, and 1 to 8 repeats with a level that stays, falls, or rises | 3 |
@@ -183,7 +183,7 @@ While a launch waits for time t, no note of the old clip plays whose step lies a
 The firmware decides what the 27 keys, 14 buttons, and 7 encoders do. The crate gives it:
 
 - Note start and end by key. The end names the key and neither the note nor the track, and the crate remembers both (rule 3 of Section 7.2). A change of octave or track during a held key therefore leaves nothing sounding.
-- Layouts from key to pitch (chromatic, degrees of the mode, drum hits, slices), and edits of a step, of the values of a held step, launches, fill, transport, tempo, and swing. A page of 16 steps leaves 11 keys for other uses.
+- Layouts from key to pitch (chromatic, degrees of the mode, drum hits, chops), and edits of a step, of the values of a held step, launches, fill, transport, tempo, and swing. A page of 16 steps leaves 11 keys for other uses.
 - The current step, the content of a page, playing and waiting clips, and the use of each pool, for the LEDs and the screen.
 
 ## 7. Note Effects
