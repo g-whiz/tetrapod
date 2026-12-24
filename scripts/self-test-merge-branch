@@ -337,7 +337,8 @@ case_signal_keeps_the_messages() {
 case_concurrent_merges() {
     local pid status=0
     add_branch feature/y y y
-    hook pre-commit "touch '${PWD}/../started'; while [[ ! -e '${PWD}/../release' ]]; do sleep 0.05; done"
+    # A case that ends early never makes the file, and its directory may be gone.
+    hook pre-commit "touch '${PWD}/../started'; while [[ -d '${PWD}' && ! -e '${PWD}/../release' ]] && kill -0 ${BASHPID}; do sleep 0.05; done"
     "${scripts}/merge-branch" feature/x >../first 2>&1 &
     pid=$!
     wait_for ../started

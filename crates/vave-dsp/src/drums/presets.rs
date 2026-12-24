@@ -390,7 +390,7 @@ pub const CLAP_808: Preset = Preset {
         clap::Settings {
             level: Amount::MAX,
             spacing: spacing(0.011_2),
-            decay: FallTime(0.019_7),
+            decay: burst_decay(0.019_7),
             tail: Amount(0.256),
             tail_decay: FallTime(1.05),
             tone: Shift(0.0),
@@ -596,7 +596,7 @@ pub const CLAP_909: Preset = Preset {
         clap::Settings {
             level: Amount::MAX,
             spacing: spacing(0.010_1),
-            decay: FallTime(0.018_8),
+            decay: burst_decay(0.018_8),
             tail: Amount(0.88),
             tail_decay: FallTime(0.563),
             tone: Shift(0.0),
@@ -623,5 +623,12 @@ const fn spacing(seconds: f32) -> clap::Spacing {
     match clap::Spacing::new(seconds) {
         Ok(spacing) => spacing,
         Err(_) => clap::Spacing::MIN,
+    }
+}
+
+const fn burst_decay(seconds: f32) -> clap::BurstDecay {
+    match clap::BurstDecay::new(seconds) {
+        Ok(decay) => decay,
+        Err(_) => clap::BurstDecay::MIN,
     }
 }

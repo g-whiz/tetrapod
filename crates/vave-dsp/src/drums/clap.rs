@@ -13,6 +13,14 @@ parameter! {
     Spacing as seconds from 0.002 to 0.05
 }
 
+parameter! {
+    /// The time in which a burst of a clap falls by 60 dB, from 0 to 0.5 seconds.
+    ///
+    /// Times below 2 ms sound like 2 ms. The last burst of each machine takes 5 to 6 times
+    /// as long, so it can sound for up to 4 seconds before it is below -80 dB.
+    BurstDecay as seconds from 0.0 to 0.5
+}
+
 /// The machine that the constants of a [`Clap`] belong to.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,8 +42,9 @@ pub struct Settings {
     pub level: Amount,
     /// The time between the bursts.
     pub spacing: Spacing,
-    /// The decay of each burst. The last one falls more slowly.
-    pub decay: FallTime,
+    /// The decay of each burst but the last one, whose decay is 5.92 times as long in the
+    /// 808 and 5.09 times in the 909.
+    pub decay: BurstDecay,
     /// The level of the noise behind the bursts, which stands for the room.
     pub tail: Amount,
     /// The decay of that noise.
@@ -120,13 +129,13 @@ impl Rates {
 /// ```
 /// use vave_dsp::drums::{
 ///     Amount, FallTime, Shift,
-///     clap::{Clap, Kind, Settings, Spacing},
+///     clap::{BurstDecay, Clap, Kind, Settings, Spacing},
 /// };
 ///
 /// let settings = Settings {
 ///     level: Amount::MAX,
 ///     spacing: Spacing::new(0.011)?,
-///     decay: FallTime::new(0.02)?,
+///     decay: BurstDecay::new(0.02)?,
 ///     tail: Amount::new(0.3)?,
 ///     tail_decay: FallTime::new(0.8)?,
 ///     tone: Shift::new(0.0)?,
@@ -234,13 +243,17 @@ impl Clap {
         } else {
             self.burst
         };
-        (burst * self.level.value + self.tail * self.tail_level.value) * (1.0 / WORD)
+        let level = burst * self.level.value + self.tail * self.tail_level.value;
+        level.max(0.0) * (1.0 / WORD)
     }
 
-    /// Returns whether the clap has fallen below -80 dB.
+    /// Returns whether the last burst and the tail have fallen below -80 dB. A tail with a
+    /// level of 0 counts as ended, so it holds no clap that is over.
     #[must_use]
-    pub const fn is_finished(&self) -> bool {
-        self.bursts_left == 0 && self.burst == 0.0 && self.tail == 0.0
+    pub fn is_finished(&self) -> bool {
+        self.bursts_left == 0
+            && self.burst == 0.0
+            && (self.tail == 0.0 || self.tail_level.is_silent())
     }
 
     fn start_segment(&mut self) {

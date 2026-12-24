@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# A case that needs an exact age stops the clock.
+if [[ -e "${FAKE}/set/now" && "$*" == +%s ]]; then
+    exec cat -- "${FAKE}/set/now"
+fi
 # Each request of flash-gate for the time finds a clock that has gone on, so that
 # a case need not wait for a limit.
 step="$(cat -- "${FAKE}/set/clock-step" 2>/dev/null || true)"

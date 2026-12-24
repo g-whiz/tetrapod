@@ -1,7 +1,7 @@
 //! Snares, the toms of the TR-909, rim shots, and claves: two sines with a noise.
 
 use super::{
-    Amount, Drive, Fall, FallTime, Line, Segment, Shift, Sweep, WORD, bend, cut_off,
+    Amount, Drive, END, Fall, FallTime, Line, Segment, Shift, Sweep, WORD, bend, cut_off,
     limited_increment, segment_factor, shifted, smoothing, sweep_distance,
 };
 use crate::{
@@ -303,13 +303,21 @@ impl Snare {
     #[must_use]
     pub fn level(&self) -> f32 {
         let [first, second] = &self.levels;
-        self.after.value * bend(first.value + second.value) + self.noise_level.value
+        let sines = self.after.value * bend(first.value + second.value);
+        sines.max(0.0) + self.noise_level.value.max(0.0)
     }
 
-    /// Returns whether the hit has fallen below -80 dB.
+    /// Returns whether the decays of the sines and of the noise have ended.
+    ///
+    /// The levels of the settings have no effect, because they can rise again.
     #[must_use]
     pub fn is_finished(&self) -> bool {
-        self.levels.iter().all(Line::is_silent) && self.noise_level.is_silent()
+        let noise = cut_off(self.noise_fall.0, self.constants.noise_cut);
+        self.falls.iter().all(|fall| fall.0 == 0.0)
+            && self.levels.iter().all(Line::is_silent)
+            && noise == 0.0
+            && self.noise_level.is_silent()
+            && self.offset.abs() <= END
     }
 
     fn start_segment(&mut self) {
