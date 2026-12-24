@@ -24,6 +24,8 @@ pub(super) enum End {
     Done,
     Dropped,
     Failed,
+    /// The flash has refused a write.
+    Refused,
     /// A deletion could not remove an old copy, and has said so.
     NotErased,
     /// This damaged copy is in the way.
@@ -63,6 +65,7 @@ pub(super) fn run(
                     Ok(Progress::Done) => Some(End::Done),
                     Err(DeleteError::DamagedCopy(copy)) => Some(End::Blocked(copy)),
                     Err(DeleteError::NotErased) => Some(End::NotErased),
+                    Err(DeleteError::FlashRefused) => Some(End::Refused),
                     Err(_) => Some(End::Failed),
                 })
             })
@@ -77,6 +80,7 @@ pub(super) fn run(
             Ok(Progress::Working) => None,
             Ok(Progress::Done) => Some(End::Done),
             Err(SaveError::DamagedCopy(copy)) => Some(End::Blocked(copy)),
+            Err(SaveError::FlashRefused) => Some(End::Refused),
             Err(SaveError::Flash | SaveError::Verify | SaveError::NoGoodPlace) => Some(End::Failed),
             Err(error) => panic!("a save ends with {error:?}"),
         })

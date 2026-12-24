@@ -41,6 +41,8 @@ struct Search {
     has_bad_place: bool,
     /// Whether one part of one sound copy may become unreliable.
     has_damage: bool,
+    /// Whether the flash may refuse each erase and each program.
+    has_refusal: bool,
     /// The largest number of operations in a sequence, which are the saves, the
     /// deletions, the starts, and the faults that hit between them.
     operations: usize,
@@ -173,6 +175,7 @@ const NOTHING: Search = Search {
     has_interruption: false,
     has_bad_place: false,
     has_damage: false,
+    has_refusal: false,
     operations: usize::MAX,
     states: 200_000_000,
 };
@@ -197,6 +200,16 @@ const BAD_PLACE_AND_INTERRUPTION: Search = Search {
     ..BAD_PLACE
 };
 
+const REFUSAL: Search = Search {
+    has_refusal: true,
+    ..NOTHING
+};
+
+const REFUSAL_AND_FAULTS: Search = Search {
+    has_refusal: true,
+    ..BAD_PLACE_AND_INTERRUPTION
+};
+
 macro_rules! searches {
     ($($(#[$attribute:meta])* $name:ident: $slots:literal, $search:expr;)*) => {
         $(
@@ -214,7 +227,12 @@ searches! {
     one_slot_with_an_interruption: 1, INTERRUPTION;
     one_slot_with_damage: 1, DAMAGE;
     one_slot_with_a_bad_place_and_an_interruption: 1, BAD_PLACE_AND_INTERRUPTION;
+    one_slot_with_refusals_a_bad_place_and_an_interruption: 1, REFUSAL_AND_FAULTS;
     two_slots_without_a_fault: 2, NOTHING;
+    #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
+    two_slots_with_refusals: 2, REFUSAL;
+    #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
+    two_slots_with_refusals_a_bad_place_and_an_interruption: 2, REFUSAL_AND_FAULTS;
     #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
     two_slots_with_an_interruption: 2, INTERRUPTION;
     #[ignore = "takes minutes without optimization, and a recipe of its own runs it"]
