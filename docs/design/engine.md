@@ -264,22 +264,23 @@ A synthesizer track has 1 to 4 voices, set by the parameter `Voices`. With 1 voi
 The module `synthesizer` follows these rules, which are proposals:
 
 - `Mix` is the share m of the second oscillator, in a sum of (1 - m) and m. It moves in a straight line over a tick.
-- A voice that is taken over keeps all its old parameters up to the exact frame of the new note. The new values begin there.
+- A voice that is taken over keeps all its old parameters up to the exact frame of the new note. The new values begin there, except for the place between left and right. The voice moves to it over 256 frames.
 - With `Retrigger` off, the envelope goes on only if the glide says `PreviousNote::Connected` and the voice is still held. An old note that ends on the frame of the new one counts as held. In all other cases, the envelope starts its attack from the present level.
 - `Glide curve` and `Glide when` are read at the start of a note, so a change of them never moves a pitch that sounds.
 - A voice that is too many ends in the shortest release, whatever `Release` says, and its modulators are released too. The end of its note does not change this. `limit_voices` with 0 allows no voice.
+- A pulse is constant between two steps. For low notes, what a high-pass or band-pass filter leaves of it falls through the subnormal numbers, which reach the output. They cost nothing extra on an FM-1 (Section 2.1 of `docs/research/hardware.md`), so nothing removes them.
 - A voice ends with its envelope, also when it decays to a sustain level of 0 while the key is held.
 
 `just device-cost` estimates its slowest block, by the calibrated value of Section 5.5 of `docs/design/benchmark.md`:
 
 | 4 voices, slowest block | Kernel `synthesizer` | `load-track-synthesizer`, without its inserts |
 | --- | --- | --- |
-| Modulation | 113,805 | 57,669 |
-| Synthesizer | 130,377 | 69,402 |
+| Modulation | 61,607 | 57,669 |
+| Synthesizer | 142,464 | 69,402 |
 
-The kernel does more on purpose. All 4 voices are taken over in one tick, all 32 connections are used, and each parameter that a modulator can move changes in each tick, so every gain, the mix, and the envelope settings move. The load has no amplitude envelope, no glide, no mix, and no gains for the level and the pan of a note. The full load therefore counts too little for a synthesizer until step 17 replaces its hand-made tracks (inferred). The fastest block of the kernel takes 175,479 cycles for both parts.
+The slowest block of the kernel is the one in which 4 new notes take over all voices. The kernel first renders a block that it does not report, because the first tick of a new patch costs more modulation than any later one. The kernel does more than the load on purpose. All 32 connections are used, and each parameter that a modulator can move changes in each tick, so every gain, the mix, and the envelope settings move. The load has no amplitude envelope, no glide, no mix, and no gains for the level and the pan of a note. The full load therefore counts too little for a synthesizer until step 17 replaces its hand-made tracks (inferred). The fastest block of the kernel takes 176,443 cycles for both parts. The kernel `synthesizer-unison`, which plays one note on all voices, takes 54,970 and 141,298 in its slowest block.
 
-By the call graph of the image, the kernel uses at most 1,948 bytes of stack. The largest frames are 1,528 bytes in the function that creates the synthesizer and 1,220 in the one that renders a block.
+By the call graph of the image, the kernels use at most 1,968 bytes of stack. The largest frames are 1,528 bytes in the function that creates the synthesizer and 1,220 in the one that renders a block.
 
 #### Unison
 
@@ -291,8 +292,9 @@ With `Unison` on, one note plays all voices that `Voices` allows, detuned agains
 - Glide and `Retrigger`: each voice glides by itself with the same times, so the distances stay the same.
 - Modulation: all voices get the same note values and start their modulators in the same tick, so a modulator for each voice moves the note as a whole.
 - Detuning: voice k of n lies at `Detune` x (2k / (n - 1) - 1) from the pitch of the note, with k from 0. `Detune` is therefore the distance of the outer voices. `Spread` places the voices in the same way around the pan, so the lowest one is on the left.
-- Start phases: the oscillators of the voices start at multiples of the golden section of a cycle, and those of the first voice at 0. If all started at 0, the note would begin with a peak as high as the sum of all saws. The phases are the same for each note that starts on silence. A takeover keeps the phases that it finds.
-- Level: each voice has the gain 1 / sqrt(n), which keeps the power of the note to within 1 dB for 1 to 4 voices (measured in the host tests). The peaks still grow, because the saws meet in phase from time to time.
+- Start phases: a table gives each voice a start phase for both of its oscillators, with one row for each number of voices. If all voices started at 0, the note would begin with a peak as high as the sum of all saws. If they started at even distances, the fundamental would cancel until the detuning has moved the voices apart. The rows for 2 and 3 voices come from a search for the most even power of the fundamental and of the whole sound in the first 100 ms. The phases are the same for each note that starts on silence. A takeover keeps the phases that it finds, so the start of a note that follows without a rest can still be louder or quieter.
+- Takeover: a voice can get another place in the note, for example after `Voices` or the voice limit has changed. Its pan then moves by up to the whole width. Over one tick, that clicked at -40 to -22 dB (measured). Over 256 frames along a smooth curve, it stays below the limit of a release in Section 12.1. All parts together, this raised the synthesizer by about 1,200 cycles in the slowest block. The same holds for the pan of a note without unison.
+- Level: each voice has the gain 1 / sqrt(n). A note that starts on silence with 2 to 4 voices has the power of one voice to within 1.6 dB, and its fundamental to within 2.4 dB. This holds for the first 100 ms and for the first 2 s, with `Mix` at 0 and at 0.5, and with `Detune` from 0.05 to 0.3 (measured in the host tests). The peaks still grow, because the saws meet in phase from time to time.
 
 A note with 4 voices costs what a chord of 4 notes costs. A chord of supersaws would need more saws in each voice. By the calibrated estimate, one saw takes about 610 cycles per voice and tick, and its frequency about 120 more. With 4 voices, each further saw per voice then costs about 11,700 cycles per block, and 7 saws in place of 2 cost about 58,000 (calculated). That is 6% of a block of one core at 320 MHz and adds 45% to the cycles of the synthesizer. The state grows by 16 bytes for each saw. This form is not built, because the full load leaves almost no room for it.
 
