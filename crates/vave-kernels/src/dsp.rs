@@ -18,9 +18,8 @@ use crate::{GENERAL, Kernel, engine, load};
 pub(crate) use decoder::DATA as SAMPLES;
 pub(crate) use three_bit::DATA as THREE_BIT_SAMPLES;
 
-/// Every test kernel, first those of each component of the sound engine. The list
-/// of a component that does not exist is empty.
-pub(crate) const GROUPS: [&[Kernel]; 21] = [
+/// Every test kernel, first those of each component of the sound engine.
+pub(crate) const GROUPS: &[&[Kernel]] = &[
     oscillator::KERNELS,
     filter::KERNELS,
     distortion::KERNELS,
