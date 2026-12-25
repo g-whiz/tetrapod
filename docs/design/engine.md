@@ -1594,7 +1594,7 @@ The limits leave room for what exists. These depths include every function below
 | The function of the kernel `synthesizer` that creates a synthesizer | 1,648 |
 | `Instrument::replace`, which starts a new instrument in its place | 1,700 |
 | `ReverbSend::run` | 1,792 |
-| `Track::render`, with the frame of the kernels `song-*`, into which the compiler puts it | 2,892, through `Instrument::replace`. The path through `Kit::render` takes 2,836. |
+| `Track::render`, with the frame of the kernels `song-*`, into which the compiler puts it | 2,900, through `Instrument::replace`. The path through `Kit::render` takes 2,844. |
 
 The largest frames of the engine in these songs are those of `Instrument::replace` with 1,652 bytes, `Kit::render` with 1,524, and `Track::render` with 1,192. All stay below 2 KiB.
 
