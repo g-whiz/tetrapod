@@ -152,8 +152,17 @@ pub enum ProjectRequest {
 /// memory.serve(&mut interface, &mut session);
 /// assert_eq!(interface.screen(), Screen::Projects);
 /// ```
-#[derive(Clone, Debug, Default)]
-pub struct ProjectMemory([Option<Content>; PROJECTS]);
+#[derive(Clone, Debug)]
+pub struct ProjectMemory {
+    contents: [Content; PROJECTS],
+    is_saved: [bool; PROJECTS],
+}
+
+impl Default for ProjectMemory {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl ProjectMemory {
     /// Creates a memory without projects. A constant or a static holds the result
@@ -164,7 +173,10 @@ impl ProjectMemory {
     )]
     #[must_use]
     pub const fn new() -> Self {
-        Self([const { None }; PROJECTS])
+        Self {
+            contents: [const { Content::new() }; PROJECTS],
+            is_saved: [false; PROJECTS],
+        }
     }
 
     /// Saves the session as the first project, and lets the interface show the list.
@@ -173,8 +185,9 @@ impl ProjectMemory {
         self.save(first, session);
         session.set_saved();
         let mut stored = [None; PROJECTS];
-        for (miniature, content) in stored.iter_mut().zip(&self.0) {
-            *miniature = content.as_ref().map(|content| Miniature::of(&content.song));
+        for (miniature, number) in stored.iter_mut().zip(ProjectNumber::all()) {
+            let content = self.content(number);
+            *miniature = content.map(|content| Miniature::of(&content.song));
         }
         interface.offer_projects(&stored, first);
     }
@@ -184,18 +197,23 @@ impl ProjectMemory {
         while let Some(request) = interface.project_request() {
             match request {
                 ProjectRequest::Save(number) => self.save(number, session),
-                ProjectRequest::Open(number) => {
-                    let content = self.0.get(number.index()).and_then(Option::as_ref);
-                    session.open(content);
-                }
+                ProjectRequest::Open(number) => session.open(self.content(number)),
             }
             interface.finish_project_request(session, true);
         }
     }
 
+    fn content(&self, number: ProjectNumber) -> Option<&Content> {
+        let is_saved = self.is_saved.get(number.index()) == Some(&true);
+        self.contents.get(number.index()).filter(|_| is_saved)
+    }
+
     fn save(&mut self, number: ProjectNumber, session: &Session) {
-        if let Some(place) = self.0.get_mut(number.index()) {
-            session.copy_to(place.get_or_insert_default());
+        if let Some(content) = self.contents.get_mut(number.index()) {
+            session.copy_to(content);
+        }
+        if let Some(is_saved) = self.is_saved.get_mut(number.index()) {
+            *is_saved = true;
         }
     }
 }

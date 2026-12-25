@@ -16,6 +16,12 @@ use crate::{Key, Mixer, Strip, chop, mixer::FULL};
 /// clip.
 pub(crate) const NO_SOUND: &[Patch; TRACKS] = &[const { Patch::new() }; TRACKS];
 
+/// The tempo of an empty project, 120 BPM.
+const TEMPO: Tempo = match Tempo::new(12_000) {
+    Ok(tempo) => tempo,
+    Err(_) => Tempo::MIN,
+};
+
 /// What makes the sound of a track.
 #[expect(
     clippy::exhaustive_enums,
@@ -55,16 +61,16 @@ pub(crate) struct Content {
     quantization: LaunchQuantization,
 }
 
-impl Default for Content {
-    fn default() -> Self {
-        let status = Sequencer::new().status(NO_SOUND);
+impl Content {
+    /// Creates an empty project with the settings of a new sequencer.
+    pub(crate) const fn new() -> Self {
         Self {
             song: Song::new(),
             mixer: Mixer::START,
             chops: Chops::new(),
-            tempo: status.tempo(),
-            swing: status.swing(),
-            quantization: status.quantization(),
+            tempo: TEMPO,
+            swing: Swing::STRAIGHT,
+            quantization: LaunchQuantization::Bar,
         }
     }
 }
@@ -187,15 +193,14 @@ impl Session {
                 Command::Quantization(content.quantization),
             ]
         } else {
-            let status = Sequencer::new().status(NO_SOUND);
             let reset = self.song.apply(&Edit::Reset);
             debug_assert!(reset.is_ok(), "a song can always be emptied");
             self.mixer = Mixer::START;
             self.cut_first_break();
             [
-                Command::Tempo(status.tempo()),
-                Command::Swing(status.swing()),
-                Command::Quantization(status.quantization()),
+                Command::Tempo(TEMPO),
+                Command::Swing(Swing::STRAIGHT),
+                Command::Quantization(LaunchQuantization::Bar),
             ]
         };
         for setting in settings {

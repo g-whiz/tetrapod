@@ -362,6 +362,8 @@ fn clip_square(canvas: &mut Canvas<'_>, session: &Session, clip: ClipId, area: A
 const NOTE_CYCLES: u32 = 350;
 /// The estimated cycles to find the place or the colour of a note.
 const PLACE_CYCLES: u32 = 800;
+/// The estimated cycles for the frame of a selected note beside its shapes.
+const FRAMED_NOTE_CYCLES: u32 = 1_500;
 
 /// Returns the estimated cycles to go once through the notes of a clip.
 fn walk(session: &Session, clip: ClipId) -> u32 {
@@ -1051,6 +1053,9 @@ fn melody(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
             }
             canvas.spend(PLACE_CYCLES);
             if is_selected(note) == is_drawn_selected {
+                if is_drawn_selected {
+                    canvas.spend(FRAMED_NOTE_CYCLES);
+                }
                 melody_note(canvas, interface, (note, y), is_drawn_selected);
             }
         });

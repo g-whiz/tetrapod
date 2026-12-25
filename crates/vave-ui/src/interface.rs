@@ -37,6 +37,9 @@ const REPLAY_MILLIS: u32 = 100;
 /// shows.
 pub(crate) const MELODY_ROWS: u8 = 14;
 
+/// The octaves by which the keys of each track are moved at first.
+const OCTAVES: [i8; TRACKS] = [0, 0, -2, 0];
+
 /// A screen of the device.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -298,7 +301,7 @@ impl Interface {
             clips: [clip; TRACKS],
             mixer_row: MixerRow::Level,
             sounds: [0; TRACKS],
-            octaves: [0, 0, -2, 0],
+            octaves: OCTAVES,
             page: 0,
             step: notes::step(0),
             top: 72,
@@ -388,14 +391,7 @@ impl Interface {
             }
             ProjectRequest::Open(number) if is_done => {
                 projects.open = number;
-                *self = Self {
-                    projects: self.projects.take(),
-                    holds: self.holds,
-                    home: self.home,
-                    edit: self.edit,
-                    events: self.events,
-                    ..Self::new()
-                };
+                self.look_from_start();
             }
             ProjectRequest::Save(_) | ProjectRequest::Open(_) => {
                 if self.screen == Screen::SaveQuestion {
@@ -909,6 +905,17 @@ impl Interface {
             Target::Selection if self.screen == Screen::Projects => self.choose_project(session),
             Target::Selection => {}
         }
+    }
+
+    /// Selects in a project that has just opened what a new interface selects.
+    fn look_from_start(&mut self) {
+        let track = TrackIndex::new(0).unwrap_or(self.track);
+        self.screen = Screen::Overview;
+        self.track = track;
+        self.clips = ClipIndex::new(0).map_or(self.clips, |clip| [clip; TRACKS]);
+        self.mixer_row = MixerRow::Level;
+        self.sounds = [0; TRACKS];
+        self.octaves = OCTAVES;
     }
 
     fn go_up(&mut self, session: &mut Session) {
