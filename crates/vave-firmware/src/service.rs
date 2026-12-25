@@ -8,12 +8,13 @@ use fm1::{
     time::{Alarm, Timer2, Timers},
     usb_midi::{EventPacket, Identity, MidiDevice, PacketBuffer, SysExPackets, UsbPort},
 };
-use vave_recovery::{ANSWER_BYTES, Connection, PacketQueue, Path, STATUS_BYTES, sysex_bytes};
+use vave_recovery::{ANSWER_BYTES, Connection, PacketQueue, Path, sysex_bytes};
 
 use crate::{
     recovery::{self, Core},
     scanner::Scanner,
-    status, vector,
+    status::{self, LONGEST_ANSWER},
+    vector,
 };
 
 // Half the rate that the driver of the panel recommends, because each scan takes time
@@ -28,8 +29,10 @@ const IDENTITY: Identity = Identity {
     product: "vave-breaker",
 };
 
+pub(crate) const RECEIVED_PACKETS: usize = 64;
+
 /// The packets that the host has sent, for the main loop.
-pub(crate) static RECEIVED: PacketQueue<64> = PacketQueue::new();
+pub(crate) static RECEIVED: PacketQueue<RECEIVED_PACKETS> = PacketQueue::new();
 
 struct Service {
     alarm: Alarm,
@@ -120,21 +123,22 @@ impl Service {
             if send::<{ ANSWER_BYTES.div_ceil(3) }>(usb, &answer) {
                 self.core.answer_sent();
             }
-        } else if let Some(answer) = status::ANSWER.peek()
-            && send::<{ STATUS_BYTES.div_ceil(3) }>(usb, &answer)
+        } else if let Some((answer, length)) = status::ANSWER.peek()
+            && let Some(answer) = answer.get(..length)
+            && send::<{ LONGEST_ANSWER.div_ceil(3) }>(usb, answer)
         {
             status::ANSWER.clear();
         }
     }
 }
 
-/// Hands over a message of `PACKETS` packets, which fit into one transfer, and
+/// Hands over a message of at most `PACKETS` packets, which fit into one transfer, and
 /// returns whether the driver has accepted all of them. It accepts none while
 /// the last transfer is under way.
 fn send<const PACKETS: usize>(usb: &mut MidiDevice, message: &[u8]) -> bool {
     let mut buffer = [EventPacket::default(); PACKETS];
     SysExPackets::new(message).is_some_and(|mut packets| {
-        packets.send_with(&mut buffer, |packets| usb.send(packets)) == PACKETS
+        packets.send_with(&mut buffer, |packets| usb.send(packets)) == message.len().div_ceil(3)
     })
 }
 

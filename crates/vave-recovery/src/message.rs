@@ -1,3 +1,5 @@
+use core::ops::RangeInclusive;
+
 use crate::sysex::{MESSAGE_BYTES, MESSAGE_HEADER};
 
 /// Asks any FM-1 to enter download mode.
@@ -20,7 +22,51 @@ pub const STATUS_ANSWER: u8 = 0x04;
 pub const STATUS_VERSION: u8 = 2;
 
 /// The length of the answer to [`STATUS_MESSAGE`].
-pub const STATUS_BYTES: usize = 24;
+pub const STATUS_BYTES: usize = 44;
+
+/// The commands whose meaning the instrument chooses. Only a test build passes them on.
+pub const APP_COMMANDS: RangeInclusive<u8> = 0x40..=0x5f;
+
+/// The command in the answer to one of the [`APP_COMMANDS`].
+pub const APP_ANSWER: u8 = 0x05;
+
+/// The number of bytes that the instrument chooses in such an answer.
+pub const APP_ANSWER_CONTENT: usize = 18;
+
+/// The length of such an answer.
+pub const APP_ANSWER_BYTES: usize = 24;
+
+/// Returns the command of a message whose meaning the instrument chooses.
+///
+/// # Examples
+///
+/// ```
+/// use vave_recovery::{STATUS_MESSAGE, app_command};
+///
+/// assert_eq!(app_command([0xf0, 0x7d, 0x56, 0x42, 0x40, 0xf7]), Some(0x40));
+/// assert_eq!(app_command(STATUS_MESSAGE), None);
+/// ```
+#[must_use]
+pub fn app_command(message: [u8; MESSAGE_BYTES]) -> Option<u8> {
+    let [.., command, _] = message;
+    (message == own_message(command) && APP_COMMANDS.contains(&command)).then_some(command)
+}
+
+/// Returns the answer to one of the [`APP_COMMANDS`]. Only the low 7 bits of each byte of
+/// `content` go into it, so it always is one whole message.
+#[must_use]
+pub fn app_answer(content: [u8; APP_ANSWER_CONTENT]) -> [u8; APP_ANSWER_BYTES] {
+    const { assert!(APP_ANSWER_BYTES == MESSAGE_HEADER.len() + 1 + APP_ANSWER_CONTENT + 1) };
+    let mut answer = [0xf7; APP_ANSWER_BYTES];
+    let bytes = MESSAGE_HEADER
+        .into_iter()
+        .chain([APP_ANSWER])
+        .chain(content.map(|byte| byte & 0x7f));
+    for (place, byte) in answer.iter_mut().zip(bytes) {
+        *place = byte;
+    }
+    answer
+}
 
 /// A command that only a test build obeys, most of them by failing on purpose.
 #[expect(

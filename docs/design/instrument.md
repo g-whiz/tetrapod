@@ -39,12 +39,24 @@ The sounds are those of `vave-demo` (Section 4 of `docs/design/interface-code.md
 | `draw_next` | Prepares the next part of a waveform, or draws the next step of a picture when it is due, and passes on each region that changed. The next picture starts 40 ms after the end of the last one. |
 | `note_block`, `take_load` | Collect and return the figures of the load report (Section 4.1 of `docs/design/clock-and-status.md`) |
 | `play_demo` | Starts a scene as its key does, for the test command `17` |
+| `take_message` | Obeys a command from `40` to `5F` and returns the 18 bytes of its answer, only in the test build (Section 3.1) |
 
 The crate exists so that most changes stay out of the dependency hash. The hash covers `main.rs`, but no safe crate of the workspace except `vave-recovery` and `vave-panel`. `main.rs` names only `vave-app`, so other sounds and screens need no new bootstrap session.
 
 `App::new` computes the two breaks that stand in for the recordings of the sampler. This takes longer than a block, so the firmware creates the `App` before it starts the audio output.
 
 The memory of an `App` lies in a `Storage`, which the firmware keeps in a static. The main stack of 16 KiB could not hold it.
+
+### 3.1. Other Contents
+
+A later version of the crate can measure a whole song instead of running the interface, without a new bootstrap session. The hashed files leave these choices to it (proposal):
+
+- Memory: `vave-app` defines the type `Storage` and may hold statics of its own. All statics of the image together have 476 KiB. One static that is not all zero counts as a whole for the part from `0x01C40000` on, which has 220 KiB, so large buffers of zeros go into statics of their own.
+- Time: `App::new` takes a function that returns the ticks of the 24 MHz crystal. The interface uses it for its first two values: the longest input and the longest step of a picture since the last answer, with the transfer to the display. The other two are 0.
+- Values: the status message carries the blocks since the start and four numbers of 28 bits that `vave-app` chooses.
+- Commands: the test build passes `F0 7D 56 42 cc F7` with `cc` from `40` to `5F` to `take_message`, and answers `F0 7D 56 42 05`, 18 bytes, and `F7`. It cuts each byte to 7 bits, so no content can end the message or start another one. An answer is dropped while another one waits, and the host asks again. The release build ignores these commands. At present, `40` returns itself and the blocks since the start in 4 bytes, and the others have no answer.
+
+The recovery core reads every message itself in the service interrupt, before the main loop sees it. These commands do not restart its keep-alive timer. The main loop takes at most 64 packets in a pass, so a host that never stops sending does not keep it from the audio.
 
 ## 4. The Display
 
@@ -92,9 +104,10 @@ Each pass does this:
 
 1. It reports the path of the main loop to the recovery core, reads the supply flags when they are due, and takes the messages of the host.
 2. If the audio output has room, it hands over the finished block, reports the path of the audio, and renders the next block.
-3. Otherwise, it obeys the panel once a millisecond and draws at most one step of a picture.
+3. It obeys the panel once a millisecond.
+4. If the output had no room, it draws at most one step of a picture.
 
-The path of the audio is reported only when the output has accepted a block, and the path of the main loop only once in a pass. A picture or a song that never ends therefore leads to a watchdog reset. A late block does not. It is counted, and the pads lose a voice.
+The path of the audio is reported only when the output has accepted a block, and the path of the main loop only once in a pass. A picture or a song that never ends therefore leads to a watchdog reset. A late block does not. It is counted, and the pads lose a voice. If every block is late, no picture is drawn, but the keys, the time, and the messages still work.
 
 The output holds two blocks of 256 frames, about 5.8 ms each.
 

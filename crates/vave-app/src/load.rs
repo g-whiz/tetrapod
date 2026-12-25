@@ -23,12 +23,30 @@ impl LoadMeter {
         let permille = ticks.min(u32::MAX / 1_000) * 1_000 / BLOCK_TICKS;
         self.permille = self.permille.saturating_add(permille);
         self.blocks += 1;
+        self.report.blocks = self.report.blocks.saturating_add(1);
         let permille = u16::try_from(permille).unwrap_or(u16::MAX);
         self.report.slowest_permille = self.report.slowest_permille.max(permille);
     }
 
+    pub(crate) const fn blocks(&self) -> u32 {
+        self.report.blocks
+    }
+
     pub(crate) const fn add_late_block(&mut self) {
         self.report.late_blocks = self.report.late_blocks.saturating_add(1);
+    }
+
+    /// Notes how long an input took. The longest one is the first value of the report.
+    pub(crate) fn add_input(&mut self, ticks: u32) {
+        let [input, ..] = &mut self.report.values;
+        *input = ticks.max(*input);
+    }
+
+    /// Notes how long a step of a picture took, with the transfer to the display. The
+    /// longest one is the second value of the report.
+    pub(crate) fn add_drawing(&mut self, ticks: u32) {
+        let [_, drawing, ..] = &mut self.report.values;
+        *drawing = ticks.max(*drawing);
     }
 
     pub(crate) const fn add_picture(&mut self) {
@@ -47,10 +65,11 @@ impl LoadMeter {
         (self.permille, self.blocks, self.pictures) = (0, 0, 0);
     }
 
-    /// Returns the report, and forgets the slowest block.
+    /// Returns the report, and forgets the slowest block and the longest parts.
     pub(crate) const fn take_report(&mut self) -> LoadReport {
         let report = self.report;
         self.report.slowest_permille = 0;
+        self.report.values = [0; 4];
         report
     }
 }

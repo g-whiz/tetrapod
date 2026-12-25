@@ -1,7 +1,7 @@
 //! The status message, with which the image tells the host its clock, the battery
 //! count, the supply flags, how long it has run, and how busy it is.
 
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use fm1::{
     power::{Power, SupplyStatus},
@@ -26,29 +26,34 @@ const FOURTEEN_BITS: u32 = (1 << 14) - 1;
 const TWENTY_ONE_BITS: u32 = (1 << 21) - 1;
 const NO_READING: [u8; 2] = [0x7f; 2];
 
+/// The longest answer that goes through the [`Outbox`].
+pub(crate) const LONGEST_ANSWER: usize = STATUS_BYTES;
+
 /// Holds one answer between the main loop, which only puts, and the interrupt on
 /// the same processor, which only takes.
 #[derive(Debug)]
 pub(crate) struct Outbox {
-    words: [AtomicU32; STATUS_BYTES / 4],
-    full: AtomicBool,
+    words: [AtomicU32; LONGEST_ANSWER / 4],
+    /// The length of the answer that waits, or 0.
+    length: AtomicUsize,
 }
 
 impl Outbox {
     const fn new() -> Self {
         Self {
-            words: [const { AtomicU32::new(0) }; STATUS_BYTES / 4],
-            full: AtomicBool::new(false),
+            words: [const { AtomicU32::new(0) }; LONGEST_ANSWER / 4],
+            length: AtomicUsize::new(0),
         }
     }
 
     fn is_full(&self) -> bool {
-        self.full.load(Ordering::Acquire)
+        self.length.load(Ordering::Acquire) != 0
     }
 
     /// Stores the answer, or drops it when another one still waits, because the
     /// interrupt may send that one while this runs.
-    fn put(&self, answer: [u8; STATUS_BYTES]) {
+    pub(crate) fn put<const BYTES: usize>(&self, answer: [u8; BYTES]) {
+        const { assert!(BYTES > 0 && BYTES <= LONGEST_ANSWER && BYTES.is_multiple_of(4)) };
         if self.is_full() {
             return;
         }
@@ -56,23 +61,25 @@ impl Outbox {
         for (slot, word) in self.words.iter().zip(words) {
             slot.store(u32::from_le_bytes(*word), Ordering::Relaxed);
         }
-        self.full.store(true, Ordering::Release);
+        self.length.store(BYTES, Ordering::Release);
     }
 
     /// Returns the answer that waits, which stays until [`clear`](Self::clear).
-    pub(crate) fn peek(&self) -> Option<[u8; STATUS_BYTES]> {
-        self.full.load(Ordering::Acquire).then(|| {
-            let mut answer = [0; STATUS_BYTES];
+    /// Only its first bytes belong to it, as many as the number tells.
+    pub(crate) fn peek(&self) -> Option<([u8; LONGEST_ANSWER], usize)> {
+        let length = self.length.load(Ordering::Acquire);
+        (length != 0).then(|| {
+            let mut answer = [0; LONGEST_ANSWER];
             let (places, _) = answer.as_chunks_mut::<4>();
             for (place, word) in places.iter_mut().zip(&self.words) {
                 *place = word.load(Ordering::Relaxed).to_le_bytes();
             }
-            answer
+            (answer, length)
         })
     }
 
     pub(crate) fn clear(&self) {
-        self.full.store(false, Ordering::Release);
+        self.length.store(0, Ordering::Release);
     }
 }
 
@@ -133,17 +140,7 @@ impl Status {
         });
         let [_, seconds_high, seconds_middle, seconds_low] =
             seven_bits(self.seconds.min(TWENTY_ONE_BITS));
-        let [
-            mean_high,
-            mean_low,
-            slowest_high,
-            slowest_low,
-            late_high,
-            late_low,
-            pictures,
-            display,
-        ] = load.to_bytes();
-        [
+        let head = [
             start,
             manufacturer,
             v,
@@ -159,16 +156,14 @@ impl Status {
             seconds_high,
             seconds_middle,
             seconds_low,
-            mean_high,
-            mean_low,
-            slowest_high,
-            slowest_low,
-            late_high,
-            late_low,
-            pictures,
-            display,
-            0xf7,
-        ]
+        ];
+        const { assert!(STATUS_BYTES == 15 + LoadReport::BYTES + 1) };
+        let mut answer = [0xf7; STATUS_BYTES];
+        let content = head.into_iter().chain(load.to_bytes());
+        for (place, byte) in answer.iter_mut().zip(content) {
+            *place = byte;
+        }
+        answer
     }
 
     fn tenths_of_mhz(&self) -> u32 {

@@ -12,9 +12,9 @@ pub(crate) const STATUS_REQUEST: [u8; 6] = [0xf0, 0x7d, 0x56, 0x42, 0x03, 0xf7];
 pub(crate) const KEEP_ALIVE: [u8; 6] = [0xf0, 0x7d, 0x56, 0x42, 0x01, 0xf7];
 
 /// The same answer from a build that also tells its load.
-pub(crate) const STATUS_WITH_LOAD: [u8; 24] = [
-    0xf0, 0x7d, 0x56, 0x42, 0x04, 2, 1, 25, 1, 4, 100, 0x41, 1, 1, 1, 3, 16, 6, 32, 0, 2, 11, 1,
-    0xf7,
+pub(crate) const STATUS_WITH_LOAD: [u8; 44] = [
+    0xf0, 0x7d, 0x56, 0x42, 0x04, 2, 1, 25, 1, 4, 100, 0x41, 1, 1, 1, 3, 16, 6, 32, 0, 2, 11, 1, 0,
+    1, 0, 2, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 1, 0, 127, 127, 127, 127, 0xf7,
 ];
 pub(crate) const LOAD_TEXT: &str = "\
 block_mean_permille = 400
@@ -22,6 +22,8 @@ block_slowest_permille = 800
 late_blocks = 2
 pictures_per_s = 11
 display = yes
+blocks = 16386
+values = 5 0 128 268435455
 ";
 
 /// A status answer with the battery count 612, the 5 V present, and an uptime of

@@ -1,4 +1,5 @@
 const SEVEN_BITS: u16 = 0x7f;
+const TWENTY_EIGHT_BITS: u32 = (1 << 28) - 1;
 
 /// How busy the main loop of the firmware is, as the answer to a status request
 /// tells it.
@@ -19,14 +20,21 @@ pub struct LoadReport {
     pub pictures: u8,
     /// Whether the display works. The firmware runs on without it after a failure.
     pub has_display: bool,
+    /// The blocks that were rendered since the start.
+    pub blocks: u32,
+    /// Numbers whose meaning the instrument chooses. The other parts of the firmware pass
+    /// them on.
+    pub values: [u32; 4],
 }
 
 impl LoadReport {
     /// The length of the report in a message.
-    pub const BYTES: usize = 8;
+    pub const BYTES: usize = 28;
 
     /// Returns the report in bytes of 7 bits, with the higher ones first. Each number
-    /// that is too large becomes the largest one that fits.
+    /// that is too large becomes the largest one that fits, which has 28 bits for the
+    /// blocks and the values, 14 for the times and the late blocks, and 7 for the
+    /// pictures.
     ///
     /// # Examples
     ///
@@ -38,14 +46,17 @@ impl LoadReport {
     ///     late_blocks: 20_000,
     ///     ..LoadReport::default()
     /// };
-    /// assert_eq!(report.to_bytes(), [3, 16, 0, 0, 127, 127, 0, 0]);
+    /// let bytes = report.to_bytes();
+    /// assert_eq!(bytes[..8], [3, 16, 0, 0, 127, 127, 0, 0]);
+    /// assert_eq!(LoadReport::from_bytes(bytes).map(|report| report.late_blocks), Some(16_383));
     /// ```
     #[must_use]
     pub fn to_bytes(self) -> [u8; Self::BYTES] {
         let [mean_high, mean_low] = split(self.mean_permille);
         let [slowest_high, slowest_low] = split(self.slowest_permille);
         let [late_high, late_low] = split(self.late_blocks);
-        [
+        let mut bytes = [0; Self::BYTES];
+        let head = [
             mean_high,
             mean_low,
             slowest_high,
@@ -54,7 +65,14 @@ impl LoadReport {
             late_low,
             self.pictures.min(0x7f),
             self.has_display.into(),
-        ]
+        ];
+        let [first, second, third, fourth] = self.values;
+        let numbers = [self.blocks, first, second, third, fourth];
+        let rest = numbers.into_iter().flat_map(split_long);
+        for (place, byte) in bytes.iter_mut().zip(head.into_iter().chain(rest)) {
+            *place = byte;
+        }
+        bytes
     }
 
     /// Returns the report that [`to_bytes`](Self::to_bytes) gave, or nothing for bytes
@@ -73,8 +91,13 @@ impl LoadReport {
             late_low,
             pictures,
             display @ 0..=1,
+            ref numbers @ ..,
         ] = bytes
         else {
+            return None;
+        };
+        let (numbers, _) = numbers.as_chunks::<4>();
+        let &[blocks, first, second, third, fourth] = numbers else {
             return None;
         };
         let join = |high: u8, low: u8| u16::from(high) << 7 | u16::from(low);
@@ -84,8 +107,21 @@ impl LoadReport {
             late_blocks: join(late_high, late_low),
             pictures,
             has_display: display == 1,
+            blocks: join_long(blocks),
+            values: [first, second, third, fourth].map(join_long),
         })
     }
+}
+
+fn split_long(number: u32) -> [u8; 4] {
+    let number = number.min(TWENTY_EIGHT_BITS);
+    [21, 14, 7, 0].map(|shift| (number >> shift).to_le_bytes()[0] & 0x7f)
+}
+
+fn join_long(bytes: [u8; 4]) -> u32 {
+    bytes
+        .into_iter()
+        .fold(0, |number, byte| number << 7 | u32::from(byte))
 }
 
 fn split(number: u16) -> [u8; 2] {

@@ -17,8 +17,8 @@ use fm1_soc::p33::P33;
 
 use crate::{
     block::{
-        CLOCK_TICKS, Parameters, RELEASE_PARAMETERS, TEST_PARAMETERS, clock_ticks, parameter_words,
-        with_parameters,
+        CLOCK_TICKS, Parameters, RELEASE_PARAMETERS, TEST_PARAMETERS, clock_ticks, clock_ticks_at,
+        parameter_words, with_clock_ticks, with_parameters,
     },
     bus::{EXPIRY_KEEPS_RUNNING, RetainedRam, SYSTEM_POWER_ON, SYSTEM_RESET, WATCHDOG_MODE, Words},
     clock_and_status,
@@ -46,6 +46,10 @@ pub(crate) const MASK_AND_STOP: u8 = 0x13;
 const PANIC: u8 = 0x14;
 const FAIL_STARTS: u8 = 0x15;
 const START_WITHOUT_USB: u8 = 0x16;
+const PLAY_DEMO: u8 = 0x17;
+
+/// A clock at which each block of the demo song comes too late.
+const OVERLOAD_MHZ: u32 = 60;
 
 /// Limits that no scenario waits for.
 pub(crate) const PATIENT: Parameters = Parameters {
@@ -89,6 +93,20 @@ impl Images<'_> {
 
     pub(crate) fn test(&self, parameters: Parameters) -> Unit {
         Unit::new(&with_parameters(self.test, parameters))
+    }
+
+    /// Returns a connected unit whose clock is too slow for the demo song, which plays.
+    pub(crate) fn overloaded(&self) -> Result<Unit, String> {
+        let image = with_clock_ticks(
+            &with_parameters(self.test, PATIENT),
+            clock_ticks_at(OVERLOAD_MHZ),
+        );
+        let mut unit = Unit::at(&image, OVERLOAD_MHZ);
+        unit.connect()?;
+        unit.expect_no_reset(4_000)?;
+        unit.send_command(PLAY_DEMO);
+        unit.expect_no_reset(12_000)?;
+        Ok(unit)
     }
 
     /// Returns a unit for a start that must fail before the main loop.
@@ -149,6 +167,21 @@ const SCENARIOS: &[Scenario] = &[
     }),
     ("stopped audio reports", |images| {
         fails_after(images, STOP_AUDIO_REPORTS, AFTER_STOPPING)
+    }),
+    ("stopped audio reports while each block is late", |images| {
+        let mut unit = images.overloaded()?;
+        unit.send_command(STOP_AUDIO_REPORTS);
+        fails(unit, AFTER_STOPPING)
+    }),
+    ("stopped main loop while each block is late", |images| {
+        let mut unit = images.overloaded()?;
+        unit.send_command(STOP_MAIN_LOOP);
+        fails(unit, AFTER_STOPPING)
+    }),
+    ("download message while each block is late", |images| {
+        let mut unit = images.overloaded()?;
+        unit.send_download();
+        enters_download_mode(unit, MESSAGE)
     }),
     ("masked interrupts", |images| {
         fails_after(images, MASK_AND_STOP, AFTER_MASKING)

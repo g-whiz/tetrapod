@@ -61,6 +61,8 @@ use fm1::{
 use static_cell::ConstStaticCell;
 use vave_app::{App, BLOCK_FRAMES, Block, Input, LoadReport, REGION_HEIGHT, Storage, Time};
 use vave_recovery::{Path, SysExReader, sysex_bytes};
+#[cfg(feature = "recovery-test")]
+use vave_recovery::{app_answer, app_command};
 
 use crate::status::Status;
 
@@ -129,7 +131,7 @@ fn run() -> ! {
 /// Returns before the main loop starts, so that its temporary values leave the stack.
 #[inline(never)]
 fn create_app() -> App {
-    App::new(&STORAGE)
+    App::new(&STORAGE, cycles)
 }
 
 /// What the main loop uses.
@@ -175,15 +177,20 @@ impl Device {
             recovery::report(Path::MainLoop);
             self.status.update();
             self.take_messages();
-            if !self.play() {
-                self.take_inputs();
+            let has_played = self.play();
+            self.take_inputs();
+            if !has_played {
                 self.draw();
             }
         }
     }
 
     fn take_messages(&mut self) {
-        while let Some(packet) = service::RECEIVED.pop() {
+        // A host that never stops sending must not keep the loop from the audio.
+        for _ in 0..service::RECEIVED_PACKETS {
+            let Some(packet) = service::RECEIVED.pop() else {
+                return;
+            };
             for &byte in sysex_bytes(&packet) {
                 let Some(message) = self.reader.push(byte) else {
                     continue;
@@ -197,6 +204,11 @@ impl Device {
                     self.commands.take(message);
                     if self.commands.take_demo() {
                         self.app.play_demo(now());
+                    }
+                    if let Some(content) =
+                        app_command(message).and_then(|command| self.app.take_message(command))
+                    {
+                        status::ANSWER.put(app_answer(content));
                     }
                 }
             }

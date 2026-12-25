@@ -209,7 +209,8 @@ An agent sends only these messages:
 | Note, controller, and clock messages | Builds of this project |
 | `F0 7D 56 42 01 F7`, the keep-alive message (proposal, Section 7.2 of `docs/design/recovery-core.md`) | Builds of this project |
 | `F0 7D 56 42 03 F7`, the status request (proposal, Section 4 of `docs/design/clock-and-status.md`) | Builds of this project |
-| `F0 7D 56 42 10 F7` to `F0 7D 56 42 16 F7`, the test commands (proposal, Section 10 of `docs/design/recovery-core.md`) | Test builds of this project |
+| `F0 7D 56 42 10 F7` to `F0 7D 56 42 17 F7`, the test commands (proposal, Section 10 of `docs/design/recovery-core.md`) | Test builds of this project |
+| `F0 7D 56 42 40 F7` to `F0 7D 56 42 5F F7`, the commands of `vave-app` (proposal, Section 3.1 of `docs/design/instrument.md`) | Test builds of this project |
 
 Every other message that starts with `F0 00 32` is forbidden. On some stock versions one of those commands erases a flash sector with no check, and it differs from a read command by one bit. The tool that sends messages holds this list and refuses everything else. An agent does not build these messages from data.
 

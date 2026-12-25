@@ -154,7 +154,7 @@ If the address holds no valid record, the cause is unknown. This does not mean t
 
 ### 4.1. Format
 
-The request is `F0 7D 56 42 03 F7`, and all builds answer it. The answer has 24 bytes, `F0 7D 56 42 04 vv kk mh ml bh bl ss uh um ul ah al gh gl lh ll pp dd F7`. No other message uses the commands `03` and `04`.
+The request is `F0 7D 56 42 03 F7`, and all builds answer it. The answer has 44 bytes, `F0 7D 56 42 04 vv kk mh ml bh bl ss uh um ul ah al gh gl lh ll pp dd`, then `nn` and four times `xx` with 4 bytes each, then `F7`. It fits into one USB transfer of 64 bytes. No other message uses the commands `03` and `04`.
 
 | Byte | Content |
 | --- | --- |
@@ -169,6 +169,8 @@ The request is `F0 7D 56 42 03 F7`, and all builds answer it. The answer has 24 
 | `lh`, `ll` | Blocks that came too late since the start, high 7 bits first, at most 16,383 |
 | `pp` | Pictures in the last whole second, at most 127 |
 | `dd` | 1 while the firmware uses the display, 0 after the display did not answer |
+| `nn` | Blocks since the start, high 7 bits first, at most 268,435,455 |
+| `xx` | Four values that `vave-app` chooses, in the same format (Section 3 of `docs/design/instrument.md`) |
 
 The time of a block includes the interrupts that came while it was rendered. A host that wants the slowest block of a song asks once after the start of the song, waits, and asks again. The mean and the pictures are 0 before the first second has passed.
 
@@ -182,7 +184,7 @@ Stock V13 reads another candidate, bit 1 of `0x51004`, and drives GPIO 149 aroun
 
 ### 4.3. Handling
 
-The code goes into `crates/vave-firmware/src/status.rs`, which is on the dependency list because the service interrupt uses its buffer. The main loop finds the request in the queue of received packets, builds the answer from the last values, and puts it into a buffer for one message. While the buffer is full, it drops further requests. The interrupt may send the waiting answer at any moment, so the main loop never changes it. The service interrupt owns the USB device and sends the answer. It sends the answer of the recovery core first and never mixes two messages. It empties the buffer when the USB driver has accepted all eight packets. It also empties the buffer when the connection to the host ends or changes, so that a new host does not get an answer that another one asked for. One case is accepted: if the connection changes while the main loop stores an answer, the new host can get that answer. It is whole, but it is old.
+The code goes into `crates/vave-firmware/src/status.rs`, which is on the dependency list because the service interrupt uses its buffer. The main loop finds the request in the queue of received packets, builds the answer from the last values, and puts it into a buffer for one message. While the buffer is full, it drops further requests. The interrupt may send the waiting answer at any moment, so the main loop never changes it. The service interrupt owns the USB device and sends the answer. It sends the answer of the recovery core first and never mixes two messages. It empties the buffer when the USB driver has accepted all packets, 15 for a status. The answers to the commands of `vave-app` go through the same buffer (Section 3.1 of `docs/design/instrument.md`). It also empties the buffer when the connection to the host ends or changes, so that a new host does not get an answer that another one asked for. One case is accepted: if the connection changes while the main loop stores an answer, the new host can get that answer. It is whole, but it is old.
 
 A host that stays connected and does not read its MIDI input can still find up to two old answers later, one in the USB unit and one in the buffer. A host tool therefore reads its input empty before it sends a request.
 
@@ -212,6 +214,10 @@ The scenarios join those of `just check-device-recovery`. The runner sets the V1
 | 100 status requests in a row | No reset, only whole answers, and from 5 to 30 of them, because the others are dropped |
 | 100 status requests in 10 s | The supply flags are read 19 to 21 times |
 | Test command `13` behind 20 status requests | Watchdog reset, so no packet was lost |
+| Demo song at 60 MHz, where each block comes too late | No reset. The mean stays above the length of a block, late blocks and blocks are counted, and PLAY still stops the song. |
+| The same with command `10`, command `12`, or the `7D` message | Watchdog reset at the normal time, or download mode with reason 1 |
+| Command `40` in the test build and in the release build | One whole answer, and none |
+| 8 commands `40` each millisecond and no keep-alive message for `keep_alive_s` | Download mode with reason 3 at the normal time |
 | Status requests every 100 ms and no keep-alive message for `keep_alive_s` | Download mode with reason 3 at the normal time, because a status request does not restart that timer |
 | Status 200 s after the start | The seconds, across a wrap of TIMER4 |
 | Battery counts 0, 127, 128, 564, 565, and 1,023, and each supply flag alone | The count and the flag |

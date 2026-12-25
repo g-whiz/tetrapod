@@ -249,6 +249,8 @@ The main loop reads the commands from the queue of Section 5.2, and the core doe
 | `14` | Panic |
 | `15` | Make the next three starts fail by stopping |
 | `16` | Make the next three starts fail by running without a USB device |
+| `17` | Play the demo song, which breaks nothing |
+| `40` to `5F` | Whatever `vave-app` does with them (Section 3.1 of `docs/design/instrument.md`) |
 
 Commands `15` and `16` need state that survives a reset. The test code owns a second small record at `0x01C7F100..0x01C7F10C`, clear of the boot record and of the clock record (Section 3.6 of `docs/design/clock-and-status.md`), with its own marker and check word. On either command it sets the number of starts to fail to 3, masks interrupts, and stops. At each start the test code runs directly after the clock switch, before `Board::from_reset()`. If the number is above 0, it lowers the number and fails the start in the chosen way.
 

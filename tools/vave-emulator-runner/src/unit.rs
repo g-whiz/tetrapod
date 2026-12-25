@@ -14,6 +14,7 @@ use crate::{
     clock::ClockRegisters,
     cpu1::{Cpu1, Program},
     machine::NOMINAL_MHZ,
+    prototype::PLAY,
 };
 
 /// The processor clock of the scenarios, at which the image renders its sound in time. The
@@ -105,6 +106,8 @@ pub(crate) struct Load {
     /// The pictures in the last second.
     pub(crate) pictures: u8,
     pub(crate) has_display: bool,
+    /// The blocks since the start.
+    pub(crate) blocks: u32,
 }
 
 /// An answer of either kind.
@@ -199,6 +202,16 @@ impl Unit {
     /// Releases REC when the unit has run for `ms`.
     pub(crate) fn release_rec_at(&mut self, ms: u64) {
         self.schedule_rec(ms, false);
+    }
+
+    /// Presses PLAY for 50 ms.
+    pub(crate) fn tap_play(&mut self) -> Result<(), String> {
+        for (ms, down) in [(1, true), (51, false)] {
+            let cycle = (self.ms() + ms) * self.mhz * 1000;
+            let action = Action::Key { id: PLAY, down };
+            self.soc().periph.schedule(cycle, action);
+        }
+        self.expect_no_reset(100)
     }
 
     fn schedule_rec(&mut self, ms: u64, down: bool) {
@@ -696,6 +709,11 @@ pub(crate) fn read_status(message: &[u8]) -> Result<StatusAnswer, String> {
         late_low,
         pictures,
         display @ 0..=1,
+        blocks_highest,
+        blocks_high,
+        blocks_middle,
+        blocks_low,
+        ref values @ ..,
         0xf7,
     ] = message
     else {
@@ -703,6 +721,9 @@ pub(crate) fn read_status(message: &[u8]) -> Result<StatusAnswer, String> {
             "expected a status of version 2, found {message:02x?}"
         ));
     };
+    if values.len() != 16 {
+        return Err(format!("the status has {} bytes of values", values.len()));
+    }
     let pair = |high: u8, low: u8| u16::from(high) << 7 | u16::from(low);
     let join = |high: u32, low: u8| high << 7 | u32::from(low);
     Ok(StatusAnswer {
@@ -717,6 +738,10 @@ pub(crate) fn read_status(message: &[u8]) -> Result<StatusAnswer, String> {
             late: pair(late_high, late_low),
             pictures,
             has_display: display == 1,
+            blocks: join(
+                join(join(blocks_highest.into(), blocks_high), blocks_middle),
+                blocks_low,
+            ),
         },
     })
 }

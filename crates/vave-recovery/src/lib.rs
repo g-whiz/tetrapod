@@ -47,8 +47,9 @@ pub use connection::Connection;
 pub use failing_starts::{FailingStarts, StartFailure};
 pub use load_report::LoadReport;
 pub use message::{
-    DOWNLOAD_MESSAGE, KEEP_ALIVE_ANSWER, KEEP_ALIVE_MESSAGE, STATUS_ANSWER, STATUS_BYTES,
-    STATUS_MESSAGE, STATUS_VERSION, TestCommand,
+    APP_ANSWER, APP_ANSWER_BYTES, APP_ANSWER_CONTENT, APP_COMMANDS, DOWNLOAD_MESSAGE,
+    KEEP_ALIVE_ANSWER, KEEP_ALIVE_MESSAGE, STATUS_ANSWER, STATUS_BYTES, STATUS_MESSAGE,
+    STATUS_VERSION, TestCommand, app_answer, app_command,
 };
 pub use packet_queue::PacketQueue;
 pub use parameters::Parameters;

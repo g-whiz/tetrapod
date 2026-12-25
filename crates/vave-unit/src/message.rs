@@ -187,7 +187,10 @@ impl Display for Status {
         )?;
         writeln!(formatter, "late_blocks = {}", load.late_blocks)?;
         writeln!(formatter, "pictures_per_s = {}", load.pictures)?;
-        writeln!(formatter, "display = {}", yes_or_no(load.has_display))
+        writeln!(formatter, "display = {}", yes_or_no(load.has_display))?;
+        writeln!(formatter, "blocks = {}", load.blocks)?;
+        let [first, second, third, fourth] = load.values;
+        writeln!(formatter, "values = {first} {second} {third} {fourth}")
     }
 }
 

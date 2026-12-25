@@ -1,11 +1,19 @@
+use core::sync::atomic::{AtomicU32, Ordering};
+
 use vave_app::{App, BLOCK_FRAMES, Block, Input, PacketKind, Storage, Time};
 
 const PLAY: u8 = 39;
 /// The ticks of the 24 MHz crystal that a block lasts.
 const BLOCK_TICKS: u32 = 139_264;
 
+/// A clock that advances by 7 ticks each time it is read.
+fn ticks() -> u32 {
+    static TICKS: AtomicU32 = AtomicU32::new(0);
+    TICKS.fetch_add(7, Ordering::Relaxed)
+}
+
 fn new_app() -> App {
-    App::new(Box::leak(Box::new(Storage::new())))
+    App::new(Box::leak(Box::new(Storage::new())), ticks)
 }
 
 fn tap(app: &mut App, number: u8, now: Time) {
@@ -86,6 +94,7 @@ fn the_load_is_reported_by_the_second() {
     let report = app.take_load();
     assert_eq!((report.mean_permille, report.slowest_permille), (333, 250));
     assert_eq!((report.late_blocks, report.pictures), (1, 1));
+    assert_eq!(report.blocks, 3);
     assert_eq!(app.take_load().slowest_permille, 0);
 
     app.advance(Time::from_millis(2_000));
@@ -93,4 +102,27 @@ fn the_load_is_reported_by_the_second() {
     assert_eq!((report.mean_permille, report.pictures), (0, 0));
     app.note_block(u32::MAX);
     assert_eq!(app.take_load().slowest_permille, 30_840);
+}
+
+#[test]
+fn the_parts_of_the_main_loop_are_timed() {
+    let mut app = new_app();
+    assert_eq!(app.take_load().values, [0; 4]);
+    tap(&mut app, PLAY, Time::from_millis(0));
+    let [input, drawing, ..] = app.take_load().values;
+    assert!(input >= 7 && drawing == 0);
+    draw(&mut app, Time::from_millis(0));
+    let [input, drawing, ..] = app.take_load().values;
+    assert!(input == 0 && drawing >= 7);
+}
+
+#[test]
+fn a_command_returns_the_number_of_blocks() {
+    let mut app = new_app();
+    for _ in 0..130 {
+        app.note_block(1);
+    }
+    let content = app.take_message(0x40).expect("the command has an answer");
+    assert_eq!(content[..6], [0x40, 0, 0, 1, 2, 0]);
+    assert_eq!(app.take_message(0x41), None);
 }

@@ -2,7 +2,7 @@ use core::fmt;
 
 use static_cell::{ConstStaticCell, StaticCell};
 use vave_demo::{Memory, Sound};
-use vave_recovery::LoadReport;
+use vave_recovery::{APP_ANSWER_CONTENT, LoadReport};
 use vave_ui::{Event, Interface, Picture, Region, Session, Time, canvas::Canvas, fill_with_demo};
 
 use crate::{CONTROLS, Input, input::control, load::LoadMeter};
@@ -18,6 +18,8 @@ pub type Block = [[i32; 2]; BLOCK_FRAMES];
 
 /// The number of the key that starts the scene.
 const DEMO_SCENE_KEY: u8 = 15;
+/// The command that asks for the number of blocks.
+const COUNT_BLOCKS: u8 = 0x40;
 /// The pause after a picture.
 const PICTURE_MILLIS: u32 = 40;
 
@@ -64,7 +66,7 @@ impl Default for Storage {
 /// use vave_app::{App, BLOCK_FRAMES, Input, PacketKind, Storage, Time};
 ///
 /// static STORAGE: Storage = Storage::new();
-/// let mut app = App::new(&STORAGE);
+/// let mut app = App::new(&STORAGE, || 0);
 /// let press_play = [PacketKind::Press as u8, 39, 0, 0];
 /// if let Some(input) = Input::from_packet(press_play) {
 ///     app.take(input, Time::from_millis(1));
@@ -82,6 +84,7 @@ pub struct App {
     /// The end of the last picture, or nothing while one is being drawn.
     last_picture: Option<Time>,
     load: LoadMeter,
+    cycles: fn() -> u32,
     has_whole_demo: bool,
 }
 
@@ -89,11 +92,14 @@ impl App {
     /// Creates the instrument with its demo song. It computes the breaks of the sampler,
     /// which takes longer than a block of audio, so the caller creates it first.
     ///
+    /// `cycles` returns the ticks of the 24 MHz crystal, which wrap around. The instrument
+    /// times its own parts with it.
+    ///
     /// # Panics
     ///
     /// Panics if another value has already used `storage`.
     #[must_use]
-    pub fn new(storage: &'static Storage) -> Self {
+    pub fn new(storage: &'static Storage, cycles: fn() -> u32) -> Self {
         let session = storage.session.take();
         let sound = Sound::new(&storage.sounds);
         session.set_breaks(sound.breaks());
@@ -106,6 +112,7 @@ impl App {
             sound,
             last_picture: None,
             load: LoadMeter::default(),
+            cycles,
         }
     }
 
@@ -146,10 +153,30 @@ impl App {
 
     /// Obeys an input.
     pub fn take(&mut self, input: Input, now: Time) {
+        let start = (self.cycles)();
         match input {
             Input::Event(event) => self.interface.handle(event, self.session, now),
             Input::Volume(volume) => self.sound.set_volume(volume),
         }
+        self.load.add_input((self.cycles)().wrapping_sub(start));
+    }
+
+    /// Obeys a command that the firmware does not know, from 0x40 to 0x5f, and returns
+    /// the content of an answer. Only the low 7 bits of each byte reach the host, and the
+    /// answer is lost while another one waits.
+    ///
+    /// The command 0x40 returns itself and the blocks since the start, in 4 bytes of 7 bits
+    /// with the highest first. Nothing obeys the others yet.
+    pub fn take_message(&mut self, command: u8) -> Option<[u8; APP_ANSWER_CONTENT]> {
+        (command == COUNT_BLOCKS).then(|| {
+            let mut content = [0; APP_ANSWER_CONTENT];
+            let blocks = self.load.blocks();
+            let count = [21, 14, 7, 0].map(|shift| (blocks >> shift).to_le_bytes()[0] & 0x7f);
+            for (place, byte) in content.iter_mut().zip([command].into_iter().chain(count)) {
+                *place = byte;
+            }
+            content
+        })
     }
 
     /// Lets the time pass for what the interface does by itself. The caller calls it
@@ -180,9 +207,15 @@ impl App {
         {
             return false;
         }
-        if self.interface.prepare(self.session) {
-            return true;
+        let start = (self.cycles)();
+        if !self.interface.prepare(self.session) {
+            self.draw_step(now, show);
         }
+        self.load.add_drawing((self.cycles)().wrapping_sub(start));
+        true
+    }
+
+    fn draw_step(&mut self, now: Time, show: impl FnMut(Region<'_>)) {
         let shown = self.interface.shown(self.session, now);
         let draw = |canvas: &mut Canvas<'_>| {
             self.interface.draw(canvas, self.session, now);
@@ -193,7 +226,6 @@ impl App {
         } else {
             self.last_picture = None;
         }
-        true
     }
 
     /// Returns how busy the main loop is, and starts to look for the slowest block anew.
