@@ -42,7 +42,7 @@ fn main() {}
 /// The blocks before the first timed one, after which no parameter moves.
 const LEAD_BLOCKS: usize = 8;
 const TIMED_BLOCKS: usize = 24;
-const _: () = assert!(TIMED_BLOCKS <= vave_ram_timing::MOST_SAMPLES);
+const _: () = assert!(TIMED_BLOCKS <= vave_ram_timing::MAX_SAMPLES);
 
 const BLOCK_BYTES: usize = 31;
 const ANSWER_BYTES: u32 = 16;
@@ -137,7 +137,8 @@ unsafe extern "C" fn ram_timing_handle(
         let is_allowed = start
             .checked_sub(RESULTS_START)
             .and_then(|offset| offset.checked_add(length))
-            .is_some_and(|end| end as usize <= 4 * RESULT_WORDS);
+            .and_then(|end| usize::try_from(end).ok())
+            .is_some_and(|end| end <= 4 * RESULT_WORDS);
         if !is_allowed || length == 0 {
             return 0;
         }
@@ -279,6 +280,10 @@ static KERNELS: [Option<BlockKernel>; CASES.len()] = {
 
 /// Returns the kernel of the one case with control ticks. As a constant, it leaves the
 /// program without the code for other kinds of kernels.
+#[expect(
+    clippy::expect_used,
+    reason = "the compiler calls the function, and a missing kernel stops the build"
+)]
 const fn ticks_kernel() -> Kernel {
     let mut kernel = None;
     let mut index = 0;
@@ -289,11 +294,7 @@ const fn ticks_kernel() -> Kernel {
         }
         index += 1;
     }
-    assert!(kernel.is_some(), "a case names no kernel");
-    match kernel {
-        Some(kernel) => kernel,
-        None => Kernel::ALL[0],
-    }
+    kernel.expect("a case names a kernel")
 }
 
 const fn find(name: &str) -> Option<Kernel> {
