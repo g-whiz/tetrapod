@@ -8,8 +8,10 @@
 use vave_demo::{Frame, Memory, Sound};
 use vave_dsp::{decoder::Speed, three_bit::Decoder};
 use vave_engine::Recording;
-use vave_seq::{ClipIndex, Command, Launch, TrackIndex};
-use vave_ui::{Button, Control, Event, Interface, Key, Knob, Session, Time, fill_with_demo};
+use vave_seq::{ClipId, ClipIndex, Command, Launch, TrackIndex};
+use vave_ui::{
+    Button, Control, Event, Interface, Key, Knob, ProjectMemory, Session, Time, fill_with_demo,
+};
 
 const SECOND: usize = 344 * 128;
 
@@ -154,4 +156,32 @@ fn the_breaks_of_the_firmware_fill_the_chops_and_follow_the_tempo() {
         gap.unwrap() > 1 << 14,
         "a bar ends before its next one: {gap:?}"
     );
+}
+
+#[test]
+fn an_empty_project_has_the_breaks_of_the_firmware_too() {
+    let data = include_bytes!("../../../../assets/breaks/breaks.bin");
+    let sound = Sound::with_breaks(Box::leak(Box::new(Memory::new())), data).unwrap();
+    let mut session = Box::new(Session::new());
+    session.set_breaks(sound.breaks());
+    fill_with_demo(&mut session).unwrap();
+    let chops = session.chops().clone();
+    let mut interface = Interface::new();
+    let mut projects = Box::new(ProjectMemory::new());
+    projects.offer(&mut interface, &mut session);
+    let time = Time::from_millis(0);
+    let [home, sel] = [Button::Home, Button::Sel].map(Control::Button);
+    for event in [
+        Event::Press(home),
+        Event::Release(home),
+        Event::Turn(Knob::Select, 1),
+        Event::Press(sel),
+        Event::Release(sel),
+    ] {
+        interface.handle(event, &mut session, time);
+    }
+    projects.serve(&mut interface, &mut session);
+    let clip = ClipId::new(TrackIndex::new(0).unwrap(), ClipIndex::new(0).unwrap());
+    assert_eq!(session.song().clip(clip).notes().count(), 0);
+    assert_eq!(*session.chops(), chops);
 }
