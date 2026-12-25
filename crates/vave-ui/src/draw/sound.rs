@@ -1,0 +1,639 @@
+//! The first screen of a synthesizer, and the pages of the sounds.
+
+use vave_dsp::{exp2, log2};
+use vave_mod::Norm;
+
+use super::{
+    CARD_RADIUS, CARD_SIZE, COLUMN, COLUMN_WIDTH, GAP, PANEL_RADIUS, card, card_place,
+    plot::{CURVE_CYCLES, Plot, fall, fraction, root},
+    text_around, text_before, value,
+};
+use crate::{
+    Interface, Session,
+    canvas::{Area, Canvas, Colour, Icon, LARGE, SMALL},
+    pages::{CARDS, MAIN_VALUES, Page, Picture},
+    shapes,
+    sound::{ENVELOPE, OPENING, SynthesizerSound},
+    theme::{self, TrackShades},
+};
+
+/// The panel above the values, and its two halves.
+const PANEL: Area = Area::new(GAP, GAP, 232, 138);
+const LEFT_PANEL: Area = Area::new(GAP, GAP, 114, 138);
+const RIGHT_PANEL: Area = Area::new(122, GAP, 114, 138);
+/// The first row of the values below the panel, and their height.
+const VALUES_TOP: i16 = 146;
+const VALUES_HEIGHT: i16 = 74;
+/// The row of the marks for the pages.
+const MARKS_TOP: i16 = 227;
+
+/// Half of the width of a line, in sixteenths of a pixel.
+const LINE: i16 = 20;
+const THIN_LINE: i16 = 12;
+/// The part of the colour of a track in the area under a curve, of 256.
+const AREA_SHARE: u16 = 92;
+/// The part of a colour that stays in the icon of a value without an effect, of 256.
+const QUIET_SHARE: u16 = 102;
+
+/// The number of the modulator that the pages show as the filter envelope.
+const ENVELOPE_NUMBER: &str = "2";
+
+/// Draws the four cards of a synthesizer, each with its main value.
+pub(super) fn synthesizer(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
+    let track = interface.track();
+    let Some(sound) = session.sounds().synthesizer(track) else {
+        return;
+    };
+    let shades = theme::track(track);
+    for (number, value_number) in (0..CARDS).zip(MAIN_VALUES) {
+        let (x, y) = card_place(number);
+        let area = Area::new(x, y, CARD_SIZE, CARD_SIZE);
+        if !canvas.touches(area.inset(-2)) {
+            continue;
+        }
+        let is_selected = number == interface.sound();
+        let back = if is_selected {
+            theme::RAISED
+        } else {
+            theme::PANEL
+        };
+        canvas.begin_part(0);
+        card(canvas, area, PANEL_RADIUS, is_selected, back);
+        if let Some(value_number) = value_number {
+            let has_effect = has_effect(sound, value_number);
+            let (front, text) = if has_effect {
+                (shades.full, theme::TEXT)
+            } else {
+                (back.mixed(shades.full, QUIET_SHARE), theme::QUIET_TEXT)
+            };
+            if let Some(icon) = icon(value_number) {
+                canvas.icon(icon, (x + 9, y + 7), front);
+            }
+            let descriptor = session.sounds().descriptor(track, value_number);
+            if let Some(descriptor) = descriptor.filter(|_| canvas.shows(y + 10, 16)) {
+                let (label, unit) = value::text(&descriptor, sound.stored(value_number));
+                let end = (x + 104, y + 18);
+                text_before(canvas, unit, end, text);
+                let end = (end.0 - SMALL.width(unit) - 4, end.1);
+                text_before(canvas, label.as_str(), end, text);
+            }
+        }
+        let inside = Area::new(x + 11, y + 40, 92, 62);
+        let look = Look { shades, back };
+        match number {
+            0 => mix(canvas, sound, inside, 2.999, &look),
+            1 => filter(canvas, sound, inside, &look),
+            2 => envelope(canvas, sound, 10, inside, &look),
+            _ => voices(canvas, sound, inside.inset(2), &look),
+        }
+    }
+}
+
+/// Draws the page of a sound that is in view.
+pub(super) fn page(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
+    let number = interface.sound_page();
+    let pages = interface.sound_pages();
+    let Some(page) = pages.get(usize::from(number)) else {
+        return;
+    };
+    let look = Look {
+        shades: theme::track(interface.track()),
+        back: theme::PANEL,
+    };
+    if canvas.shows(PANEL.y, PANEL.height)
+        && let Some(sound) = session.sounds().synthesizer(interface.track())
+    {
+        synthesizer_picture(canvas, sound, page.picture, &look);
+    }
+    values(canvas, interface, session, page);
+    marks(canvas, number, pages.len());
+}
+
+/// The colours of a picture.
+struct Look {
+    shades: &'static TrackShades,
+    /// The colour of the panel.
+    back: Colour,
+}
+
+impl Look {
+    fn area(&self) -> Colour {
+        self.back.mixed(self.shades.full, AREA_SHARE)
+    }
+
+    /// Returns the colour of a line in the background of a picture.
+    fn guide(&self) -> Colour {
+        self.back.mixed(theme::QUIET_TEXT, 70)
+    }
+}
+
+fn synthesizer_picture(
+    canvas: &mut Canvas<'_>,
+    sound: &SynthesizerSound,
+    picture: Picture,
+    look: &Look,
+) {
+    let inside = PANEL.inset(12);
+    if matches!(picture, Picture::Waves | Picture::Unison) {
+        canvas.rounded(LEFT_PANEL, PANEL_RADIUS, theme::PANEL);
+        canvas.rounded(RIGHT_PANEL, PANEL_RADIUS, theme::PANEL);
+    } else {
+        canvas.rounded(PANEL, PANEL_RADIUS, theme::PANEL);
+    }
+    match picture {
+        Picture::Waves => {
+            for (panel, number) in [(LEFT_PANEL, 0), (RIGHT_PANEL, 2)] {
+                let area = Area::new(panel.x + 11, 37, 92, 72);
+                canvas.fill(Area::new(area.x, 73, area.width, 1), look.guide());
+                let (is_pulse, width) = oscillator(sound, number);
+                curve(canvas, area, 1, look, |place| {
+                    0.5 + 0.5 * wave(is_pulse, width, place * 1.999)
+                });
+            }
+        }
+        Picture::Mix => {
+            canvas.fill(Area::new(inside.x, 73, inside.width, 1), look.guide());
+            mix(canvas, sound, inside, 3.999, look);
+        }
+        Picture::Filter => filter_with_envelope(canvas, sound, inside, look),
+        Picture::FilterEnvelope => {
+            badge(canvas, (12, 12));
+            canvas.icon(&shapes::CUTOFF, (207, 10), theme::QUIET_TEXT);
+            let area = Area::new(16, 38, 208, 92);
+            envelope(canvas, sound, ENVELOPE, area, look);
+            envelope_corners(canvas, sound, ENVELOPE, area);
+        }
+        Picture::Envelope => {
+            let area = Area::new(16, 18, 208, 112);
+            envelope(canvas, sound, 10, area, look);
+            envelope_corners(canvas, sound, 10, area);
+        }
+        Picture::Output => {
+            let place = stage_place(sound.stored(20), sound.stored(19));
+            stage(canvas, look);
+            tile(canvas, place, &shapes::LARGE_SYNTH_TRACK, look);
+        }
+        Picture::Unison => {
+            voices(canvas, sound, Area::new(16, 24, 90, 98), look);
+            spread(canvas, sound, look);
+        }
+        Picture::Glide => glide(canvas, sound, look),
+    }
+}
+
+/// Draws a curve as a line, if the canvas is not past it.
+fn curve(
+    canvas: &mut Canvas<'_>,
+    area: Area,
+    step: usize,
+    look: &Look,
+    height: impl FnMut(f32) -> f32,
+) {
+    if canvas.touches(area.inset(-2)) && canvas.begin_part(CURVE_CYCLES) {
+        Plot::new(area, step, height).stroke(canvas, LINE, look.shades.full);
+    }
+}
+
+/// Returns whether an oscillator is a pulse, and its width from 0 to 1.
+fn oscillator(sound: &SynthesizerSound, number: u8) -> (bool, f32) {
+    let width = 0.05 + 0.9 * sound.stored(number + 1).to_f32();
+    (sound.is_on(number), width)
+}
+
+/// Returns a wave from -1 to 1 after a number of periods.
+fn wave(is_pulse: bool, width: f32, periods: f32) -> f32 {
+    let place = fraction(periods);
+    match (is_pulse, place < width) {
+        (false, _) => 2.0 * place - 1.0,
+        (true, true) => 1.0,
+        (true, false) => -1.0,
+    }
+}
+
+fn mix(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, area: Area, periods: f32, look: &Look) {
+    let [(first, first_width), (second, second_width)] = [0, 2].map(|n| oscillator(sound, n));
+    let part = sound.stored(5).to_f32();
+    let ratio = exp2(4.0 * sound.stored(4).to_f32() - 2.0);
+    curve(canvas, area, 1, look, |place| {
+        let place = place * periods;
+        let first = wave(first, first_width, place);
+        let second = wave(second, second_width, place * ratio);
+        0.5 + 0.48 * (first + part * (second - first))
+    });
+}
+
+/// The loudness of a filter from 36 dB below that of the input to 18 dB above it, from 0 to
+/// 1, at a place from 20 to 20,000 Hz.
+struct Response {
+    /// The type of the filter: low, band, or high.
+    kind: u8,
+    cutoff: f32,
+    /// Twice the logarithm of the resonance to the base 2.
+    peak: f32,
+}
+
+impl Response {
+    const OCTAVES: f32 = 9.965_784;
+
+    fn new(sound: &SynthesizerSound, moved: f32) -> Self {
+        Self {
+            kind: sound.stored(7).choice(3),
+            cutoff: (sound.stored(8).to_f32() + moved).clamp(0.0, 1.0),
+            peak: 2.0 * (6.321_928 * sound.stored(9).to_f32() - 1.0),
+        }
+    }
+
+    fn at(&self, place: f32) -> f32 {
+        /// The decibels of a power that doubles.
+        const DOUBLED: f32 = 3.010_3;
+        let octaves = 2.0 * Self::OCTAVES * (place - self.cutoff);
+        let square = exp2(octaves);
+        let below = (1.0 - square) * (1.0 - square) + square * exp2(-self.peak);
+        let above = match self.kind {
+            0 => 0.0,
+            1 => octaves - self.peak,
+            _ => 2.0 * octaves,
+        };
+        let decibels = DOUBLED * (above - log2(below.max(1e-9)));
+        ((decibels + 36.0) / 54.0).clamp(0.0, 1.0)
+    }
+}
+
+fn filter(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, area: Area, look: &Look) {
+    if !canvas.touches(area.inset(-6)) || !canvas.begin_part(CURVE_CYCLES) {
+        return;
+    }
+    let response = Response::new(sound, 0.0);
+    let plot = Plot::new(area, 3, |place| response.at(place));
+    plot.fill(canvas, look.area());
+    plot.stroke(canvas, LINE, look.shades.full);
+    let place = point(area, response.cutoff, response.at(response.cutoff));
+    dot(canvas, place, look.back);
+}
+
+/// Draws the filter, and as a white line where its envelope moves it.
+fn filter_with_envelope(
+    canvas: &mut Canvas<'_>,
+    sound: &SynthesizerSound,
+    area: Area,
+    look: &Look,
+) {
+    for share in [0.233, 0.566, 0.9] {
+        let (x, _) = point(area, share, 0.0);
+        canvas.fill(Area::new(x, area.y, 1, area.height), look.guide());
+    }
+    filter(canvas, sound, area, look);
+    let opening = sound.opening().to_f32();
+    if opening == 0.0 || !canvas.touches(area.inset(-6)) || !canvas.begin_part(CURVE_CYCLES) {
+        return;
+    }
+    let (rest, moved) = (Response::new(sound, 0.0), Response::new(sound, opening));
+    Plot::new(area, 3, |place| moved.at(place)).stroke(canvas, THIN_LINE, theme::TEXT);
+    let (from, y) = point(area, rest.cutoff, rest.at(rest.cutoff));
+    let (to, _) = point(area, moved.cutoff, 0.0);
+    dot(canvas, (from, y), look.back);
+    arrow(canvas, (from, to, y), look);
+}
+
+/// Draws an arrow with the number of the modulator, where it has room.
+fn arrow(canvas: &mut Canvas<'_>, (from, to, y): (i16, i16, i16), look: &Look) {
+    const HEAD: i16 = 8;
+    let (left, right) = (from.min(to), from.max(to));
+    if right - left < 44 {
+        return;
+    }
+    let line = Area::new(left + 9, y - 1, right - left - 18, 2);
+    canvas.fill(line, theme::TEXT);
+    let head = |width: i16| (y * 16 - 10 * width, y * 16 + 10 * width);
+    if to > from {
+        canvas.lines(to - 2 - HEAD, (1..=HEAD).rev().map(head), theme::TEXT);
+    } else {
+        canvas.lines(to + 2, (1..=HEAD).map(head), theme::TEXT);
+    }
+    let middle = i16::midpoint(left, right);
+    canvas.fill(Area::new(middle - 10, y - 6, 20, 12), look.back);
+    badge(canvas, (middle - 7, y - 8));
+}
+
+/// Draws the number of the modulator that is the filter envelope.
+fn badge(canvas: &mut Canvas<'_>, (x, y): (i16, i16)) {
+    canvas.rounded(Area::new(x, y, 14, 16), 4, theme::TEXT);
+    text_around(canvas, ENVELOPE_NUMBER, (x + 7, y + 8), theme::INK);
+}
+
+/// The corners of an envelope, from 0 to 1 in both directions.
+struct Corners {
+    peak: f32,
+    sustain: (f32, f32),
+    release: f32,
+    end: f32,
+}
+
+impl Corners {
+    /// Each stage takes up to a quarter of the width. Short times get more room than their
+    /// share.
+    fn new(sound: &SynthesizerSound, first: u8) -> Self {
+        let numbers = if first == ENVELOPE {
+            [0, 2, 3, 4]
+        } else {
+            [0, 1, 2, 3]
+        };
+        let [attack, decay, sustain, release] =
+            numbers.map(|number| sound.stored(first + number).to_f32());
+        let peak = 0.25 * root(attack);
+        let start = peak + 0.25 * root(decay);
+        Self {
+            peak,
+            sustain: (start, sustain),
+            release: start + 0.25,
+            end: start + 0.25 + 0.25 * root(release),
+        }
+    }
+
+    fn at(&self, place: f32) -> f32 {
+        let part = |from: f32, to: f32| (place - from) / (to - from).max(0.001);
+        let (start, level) = self.sustain;
+        if place < self.peak {
+            part(0.0, self.peak)
+        } else if place < start {
+            level + (1.0 - level) * fall(part(self.peak, start))
+        } else if place < self.release {
+            level
+        } else {
+            level * fall(part(self.release, self.end))
+        }
+    }
+}
+
+fn envelope(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, first: u8, area: Area, look: &Look) {
+    if !canvas.touches(area.inset(-2)) || !canvas.begin_part(CURVE_CYCLES) {
+        return;
+    }
+    let corners = Corners::new(sound, first);
+    let plot = Plot::new(area, 2, |place| corners.at(place));
+    plot.fill(canvas, look.area());
+    plot.stroke(canvas, LINE, look.shades.full);
+}
+
+/// Marks the four places of an envelope that the knobs move.
+fn envelope_corners(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, first: u8, area: Area) {
+    let corners = Corners::new(sound, first);
+    let (start, level) = corners.sustain;
+    for (place, height) in [
+        (corners.peak, 1.0),
+        (start, level),
+        (corners.release, level),
+        (corners.end, 0.0),
+    ] {
+        dot(canvas, point(area, place, height), theme::PANEL);
+    }
+}
+
+/// Returns the number of voices, and whether they all play one note.
+fn voice_count(sound: &SynthesizerSound) -> (u8, bool) {
+    (sound.stored(14).choice(4) + 1, sound.is_on(21))
+}
+
+/// Returns the place of a voice among others, from -1 to 1.
+fn voice_place(voice: u8, count: u8) -> f32 {
+    if count < 2 {
+        return 0.0;
+    }
+    f32::from(2 * voice) / f32::from(count - 1) - 1.0
+}
+
+/// Draws a line for each voice. The lines of one note begin together and drift apart by the
+/// detune, and those of several notes run side by side.
+fn voices(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, area: Area, look: &Look) {
+    let (count, is_unison) = voice_count(sound);
+    let detune = 0.08 + 0.38 * root(sound.stored(22).to_f32());
+    for voice in 0..count {
+        let place = voice_place(voice, count);
+        let height = |along: f32| {
+            if is_unison {
+                0.5 - detune * place * along * root(along)
+            } else {
+                0.5 - 0.36 * place
+            }
+        };
+        curve(canvas, area, 4, look, height);
+        let end = point(area, 1.0, height(1.0));
+        disc(canvas, end, 4, look.shades.full);
+    }
+}
+
+/// Draws where the voices of one note stand between left and right. Neighbours in pitch
+/// stand on opposite sides, so that neither side sounds higher.
+fn spread(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, look: &Look) {
+    let area = Area::new(134, 24, 90, 98);
+    canvas.begin_part(0);
+    for share in [0.0, 0.5, 1.0] {
+        let (x, _) = point(area, share, 0.0);
+        canvas.fill(Area::new(x, area.y, 1, area.height), look.guide());
+    }
+    let (count, is_unison) = voice_count(sound);
+    let (width, colour) = if is_unison {
+        (sound.stored(23).to_f32(), look.shades.full)
+    } else {
+        (0.0, look.back.mixed(look.shades.full, QUIET_SHARE))
+    };
+    let detune = 0.08 + 0.38 * root(sound.stored(22).to_f32());
+    for voice in 0..count {
+        let place = voice_place(voice, count);
+        let side = if voice % 2 == 0 { place } else { -place };
+        let end = point(area, 0.5 + 0.5 * width * side, 0.5 - detune * place);
+        disc(canvas, end, 6, colour);
+    }
+}
+
+/// Draws the pitch on its way from one note to the next, above the lengths of both notes.
+fn glide(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, look: &Look) {
+    const START: f32 = 0.35;
+    let (is_settling, only_connected) = (sound.is_on(17), sound.is_on(18));
+    let time = 0.6 * sound.stored(16).to_f32();
+    let line = Area::new(16, 22, 208, 72);
+    curve(canvas, line, 1, look, |place| {
+        let part = (place - START) / time.max(0.001);
+        let rest = match (place < START, is_settling) {
+            (true, _) => 1.0,
+            (false, true) => fall(part),
+            (false, false) => (1.0 - part).max(0.0),
+        };
+        1.0 - rest
+    });
+    canvas.begin_part(0);
+    let first_end = if only_connected { 104 } else { 80 };
+    for (x, end, y) in [(16, first_end, 120), (89, 224, 108)] {
+        let area = Area::new(x, y, end - x, 8);
+        canvas.rounded(area, 3, look.area());
+    }
+}
+
+/// Returns the pixel at a place of an area, both from 0 to 1.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a place is limited to that of the display"
+)]
+fn point(area: Area, place: f32, height: f32) -> (i16, i16) {
+    let along = place.clamp(0.0, 1.0) * f32::from(area.width);
+    let down = (1.0 - height.clamp(0.0, 1.0)) * f32::from(area.height);
+    (area.x + (along + 0.5) as i16, area.y + (down + 0.5) as i16)
+}
+
+fn disc(canvas: &mut Canvas<'_>, (x, y): (i16, i16), radius: i16, colour: Colour) {
+    let area = Area::new(x - radius, y - radius, 2 * radius, 2 * radius);
+    canvas.rounded(area, radius, colour);
+}
+
+/// Marks a place that a knob moves.
+fn dot(canvas: &mut Canvas<'_>, place: (i16, i16), back: Colour) {
+    disc(canvas, place, 6, back);
+    disc(canvas, place, 4, theme::TEXT);
+}
+
+/// The places from the left to the right and from silent to loud.
+const STAGE: Area = Area::new(30, 30, 180, 86);
+
+/// Draws the lines for the left, the middle, and the right of a stage.
+fn stage(canvas: &mut Canvas<'_>, look: &Look) {
+    for (share, colour) in [
+        (0.25, look.guide()),
+        (0.5, look.back.mixed(theme::QUIET_TEXT, 150)),
+        (0.75, look.guide()),
+    ] {
+        let (x, _) = point(STAGE, share, 0.0);
+        canvas.fill(Area::new(x, 14, 1, 118), colour);
+    }
+}
+
+/// Returns the place of a pan and a level on a stage. Its lower edge is a level of -30 dB.
+fn stage_place(pan: Norm, level: Norm) -> (i16, i16) {
+    point(STAGE, pan.to_f32(), 2.0 * level.to_f32() - 1.0)
+}
+
+fn tile(canvas: &mut Canvas<'_>, (x, y): (i16, i16), icon: &'static Icon, look: &Look) {
+    let area = Area::new(x - 23, y - 23, 46, 46);
+    card(canvas, area, CARD_RADIUS, true, theme::RAISED);
+    canvas.icon(icon, (x - 16, y - 16), look.shades.full);
+}
+
+/// Returns whether a turn of a value changes the sound at present.
+fn has_effect(sound: &SynthesizerSound, number: u8) -> bool {
+    match number {
+        1 | 3 => sound.is_on(number - 1),
+        17 | 18 => sound.stored(16) > Norm::ZERO,
+        22 | 23 => sound.is_on(21),
+        ENVELOPE..OPENING => sound.stored(OPENING) != Norm::HALF,
+        _ => true,
+    }
+}
+
+/// Returns the icon of a value of a synthesizer. A wave shows its own shape instead.
+fn icon(number: u8) -> Option<&'static Icon> {
+    const HOLD: u8 = ENVELOPE + 1;
+    Some(match number {
+        1 | 3 => &shapes::WIDTH,
+        4 => &shapes::INTERVAL,
+        5 => &shapes::MIX,
+        6 => &shapes::PITCH,
+        7 => &shapes::FILTER,
+        8 => &shapes::CUTOFF,
+        9 => &shapes::RESONANCE,
+        10 | ENVELOPE => &shapes::ATTACK,
+        11 | 26 => &shapes::DECAY,
+        12 | 27 => &shapes::SUSTAIN,
+        13 | 28 => &shapes::RELEASE,
+        14 => &shapes::VOICES,
+        15 => &shapes::RETRIGGER,
+        16 => &shapes::TIME,
+        17 => &shapes::GLIDE,
+        18 => &shapes::GLIDE_WHEN,
+        19 => &shapes::SOUND_LEVEL,
+        20 => &shapes::SOUND_PAN,
+        21 => &shapes::UNISON,
+        22 => &shapes::DETUNE,
+        23 => &shapes::SPREAD,
+        OPENING => &shapes::OPENING,
+        0 | 2 | HOLD.. => return None,
+    })
+}
+
+/// Draws the values of a page in the order of the knobs. One without an effect is dim.
+fn values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, page: &Page) {
+    if !canvas.shows(VALUES_TOP, VALUES_HEIGHT) {
+        return;
+    }
+    canvas.begin_part(0);
+    let track = interface.track();
+    let colour = theme::track(track).full;
+    for (column, number) in (0..).zip(page.knobs) {
+        let x = GAP + column * COLUMN;
+        let area = Area::new(x, VALUES_TOP, COLUMN_WIDTH, VALUES_HEIGHT);
+        let parameter = number.and_then(|number| {
+            let descriptor = session.sounds().descriptor(track, number)?;
+            Some((number, descriptor))
+        });
+        let Some((number, descriptor)) = parameter else {
+            canvas.rounded(area, CARD_RADIUS, theme::EMPTY_OUTLINE);
+            canvas.rounded(area.inset(1), CARD_RADIUS - 1, theme::BACKGROUND);
+            continue;
+        };
+        let stored = session.sounds().stored(track, number);
+        let synthesizer = session.sounds().synthesizer(track);
+        let has_effect = synthesizer.is_none_or(|sound| has_effect(sound, number));
+        let (back, front, text) = if has_effect {
+            (theme::PANEL, colour, theme::TEXT)
+        } else {
+            let back = theme::QUIET_PANEL;
+            (back, back.mixed(colour, QUIET_SHARE), theme::QUIET_TEXT)
+        };
+        canvas.rounded(area, CARD_RADIUS, back);
+        let Some(icon) = icon(number) else {
+            let shape = if stored.choice(2) == 1 {
+                &shapes::PULSE
+            } else {
+                &shapes::SAW
+            };
+            canvas.icon(shape, (x + 10, VALUES_TOP + 20), text);
+            continue;
+        };
+        canvas.icon(icon, (x + 16, VALUES_TOP + 7), front);
+        let (label, unit) = value::text(&descriptor, stored);
+        let y = VALUES_TOP + if unit.is_empty() { 50 } else { 46 };
+        large_text_around(canvas, label.as_str(), (x + COLUMN_WIDTH / 2, y), text);
+        let place = (x + COLUMN_WIDTH / 2, VALUES_TOP + 64);
+        text_around(canvas, unit, place, theme::QUIET_TEXT);
+    }
+}
+
+/// Writes a text around a column, in the large size if a card has room for it.
+fn large_text_around(canvas: &mut Canvas<'_>, text: &str, (x, y): (i16, i16), colour: Colour) {
+    let width = LARGE.width(text);
+    if width <= COLUMN_WIDTH - 3 {
+        canvas.text(&LARGE, text, (x - width / 2, y), colour);
+    } else {
+        text_around(canvas, text, (x, y), colour);
+    }
+}
+
+/// Draws a mark for each page. The one in view is longer, and the pages of a card stand
+/// closer together.
+fn marks(canvas: &mut Canvas<'_>, page: u8, count: usize) {
+    if !canvas.shows(MARKS_TOP, 5) {
+        return;
+    }
+    canvas.begin_part(0);
+    let count = i16::try_from(count).unwrap_or_default();
+    let gap_after = |mark: i16| if count > 4 && mark % 2 == 1 { 10 } else { 4 };
+    let gaps: i16 = (0..count - 1).map(gap_after).sum();
+    let mut x = 120 - (count * 5 + 7 + gaps) / 2;
+    for mark in 0..count {
+        let (width, colour) = if mark == i16::from(page) {
+            (12, theme::SELECTED)
+        } else {
+            (5, theme::OUTSIDE)
+        };
+        canvas.rounded(Area::new(x, MARKS_TOP, width, 5), 2, colour);
+        x += width + gap_after(mark);
+    }
+}

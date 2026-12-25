@@ -69,7 +69,7 @@ enum Moving {
     Played(Option<u8>, u8),
 }
 
-/// A screen, with the clip and the page that a step editor shows.
+/// A screen, with the clip and the page that a step editor shows, or the page of a sound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct View {
     screen: Screen,
@@ -122,16 +122,22 @@ impl Shown {
             | Screen::SecondFree
             | Screen::Track
             | Screen::Chop
+            | Screen::Sound
             | Screen::Projects
             | Screen::SaveQuestion => Moving::Nothing,
         };
         let screen = interface.screen();
         let is_editor = screen == Screen::Steps;
+        let is_sound = screen == Screen::Sound;
         let view = View {
             screen,
-            track: (is_editor || matches!(screen, Screen::Track | Screen::Chop))
+            track: (is_editor || is_sound || matches!(screen, Screen::Track | Screen::Chop))
                 .then(|| interface.track()),
-            page: is_editor.then(|| (interface.clip().clip(), interface.page())),
+            page: if is_sound {
+                Some((interface.clip().clip(), interface.sound_page()))
+            } else {
+                is_editor.then(|| (interface.clip().clip(), interface.page()))
+            },
         };
         Self {
             changes,

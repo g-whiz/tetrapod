@@ -15,8 +15,9 @@ use crate::{
     control::Place,
     draw,
     notes::{self, NotePlace, PAGE_STEPS, PAGES, ValuePage},
+    pages::{self, CARDS, PAGES_OF_CARD, Page},
     projects::PROJECTS,
-    session::NO_SOUND,
+    session::{NO_SOUND, sound_of_key},
     waves::{Part, Progress, Waves},
 };
 
@@ -62,6 +63,8 @@ pub enum Screen {
     Steps,
     /// The editor of a chop of the sampler.
     Chop,
+    /// The pages with the values of a sound.
+    Sound,
     /// The list of projects.
     Projects,
     /// The question whether to save before another project opens.
@@ -72,7 +75,7 @@ impl Screen {
     /// Returns the screen one level up. The list of projects is the highest one.
     const fn above(self) -> Self {
         match self {
-            Self::Chop => Self::Track,
+            Self::Chop | Self::Sound => Self::Track,
             Self::Overview | Self::Projects | Self::SaveQuestion => Self::Projects,
             Self::Mixer
             | Self::Effects
@@ -222,10 +225,12 @@ pub struct Interface {
     /// The clip of each track that was launched or opened last.
     clips: [ClipIndex; TRACKS],
     mixer_row: MixerRow,
-    /// The selected sound of each track.
+    /// The selected sound of each track, or the selected card of a synthesizer.
     sounds: [u8; TRACKS],
     octaves: [i8; TRACKS],
     page: u8,
+    /// The page in view on the screen of a sound.
+    sound_page: u8,
     /// The selected step of a melody.
     step: ClipStep,
     /// The number of the note in the top row of a melody.
@@ -303,6 +308,7 @@ impl Interface {
             sounds: [0; TRACKS],
             octaves: OCTAVES,
             page: 0,
+            sound_page: 0,
             step: notes::step(0),
             top: 72,
             value_page: ValuePage::Sound,
@@ -514,10 +520,6 @@ impl Interface {
             .is_some_and(|projects| projects.discards)
     }
 
-    pub(crate) fn is_down(&self, key: Key) -> bool {
-        self.hold(key).is_some()
-    }
-
     pub(crate) const fn track(&self) -> TrackIndex {
         self.track
     }
@@ -532,6 +534,18 @@ impl Interface {
 
     pub(crate) const fn page(&self) -> u8 {
         self.page
+    }
+
+    pub(crate) const fn sound_page(&self) -> u8 {
+        self.sound_page
+    }
+
+    /// Returns the pages of the sound that the selected track shows.
+    pub(crate) fn sound_pages(&self) -> &'static [Page] {
+        match Session::kind(self.track) {
+            TrackKind::Synthesizer => &pages::SYNTHESIZER,
+            TrackKind::Drums | TrackKind::Sampler => &[],
+        }
     }
 
     pub(crate) const fn step(&self) -> ClipStep {
@@ -605,6 +619,10 @@ impl Interface {
         }
         let (is_down_lit, is_up_lit) = match (self.screen, Session::kind(self.track)) {
             (Screen::Steps, _) => (self.page > 0, self.page + 1 < PAGES),
+            (Screen::Sound, _) => {
+                let next = usize::from(self.sound_page) + 1;
+                (self.sound_page > 0, next < self.sound_pages().len())
+            }
             (Screen::Track, TrackKind::Synthesizer) => {
                 let octave = self.octave();
                 (octave < 0, octave > 0)
@@ -685,6 +703,7 @@ impl Interface {
                 | Screen::SecondFree
                 | Screen::Track
                 | Screen::Chop
+                | Screen::Sound
                 | Screen::Projects
                 | Screen::SaveQuestion,
             ) => is_down,
@@ -709,7 +728,7 @@ impl Interface {
                 clip_of_key(number).map_or(Action::Nothing, |clip| self.launch(clip, session))
             }
             (Place::White(number), Screen::Mixer) => press_mixer_key(number, session),
-            (_, Screen::Track) => self.press_instrument_key(key, session),
+            (_, Screen::Track | Screen::Sound) => self.press_instrument_key(key, session),
             (_, Screen::Chop) => self.press_chop_key(key, session),
             (_, Screen::Steps) => match (Session::kind(self.track), place) {
                 (TrackKind::Synthesizer, _) => self.press_melody_key(key, session),
@@ -816,6 +835,7 @@ impl Interface {
                     | Screen::SecondFree
                     | Screen::Track
                     | Screen::Chop
+                    | Screen::Sound
                     | Screen::Projects
                     | Screen::SaveQuestion => Screen::Steps,
                 };
@@ -882,9 +902,10 @@ impl Interface {
             && let Some(number) = self.held_sound()
         {
             self.edit = EditButton::Down(Target::Chop(number));
-        } else if self
-            .present_holds()
-            .all(|hold| matches!(hold.action, Action::Nothing | Action::Fill))
+        } else if self.shows_cards()
+            || self
+                .present_holds()
+                .all(|hold| matches!(hold.action, Action::Nothing | Action::Fill))
         {
             self.edit = EditButton::Down(Target::Selection);
         }
@@ -902,6 +923,10 @@ impl Interface {
                 self.show(Screen::Track, session);
             }
             Target::Selection if self.shows_chops() => self.open_chop(session),
+            Target::Selection if self.shows_cards() => {
+                self.sound_page = PAGES_OF_CARD * self.sound();
+                self.show(Screen::Sound, session);
+            }
             Target::Selection if self.screen == Screen::Projects => self.choose_project(session),
             Target::Selection => {}
         }
@@ -991,6 +1016,10 @@ impl Interface {
         self.screen == Screen::Track && Session::kind(self.track) == TrackKind::Sampler
     }
 
+    fn shows_cards(&self) -> bool {
+        self.screen == Screen::Track && Session::kind(self.track) == TrackKind::Synthesizer
+    }
+
     fn press_octave(&mut self, direction: i8, session: &mut Session) {
         match (self.screen, Session::kind(self.track)) {
             (Screen::Steps, TrackKind::Drums | TrackKind::Sampler) => {
@@ -1007,6 +1036,7 @@ impl Interface {
                 }
             }
             (Screen::Track, TrackKind::Synthesizer) => self.change_octave(direction),
+            (Screen::Sound, _) => self.turn_page(direction),
             (Screen::Track, TrackKind::Drums | TrackKind::Sampler)
             | (
                 Screen::Chop
@@ -1020,6 +1050,29 @@ impl Interface {
                 | Screen::SecondFree,
                 _,
             ) => {}
+        }
+    }
+
+    /// Shows another page of the sound, and selects the card that it belongs to.
+    fn turn_page(&mut self, direction: i8) {
+        let page = self.sound_page.saturating_add_signed(direction);
+        if usize::from(page) < self.sound_pages().len() {
+            self.sound_page = page;
+            self.select_sound(page / PAGES_OF_CARD);
+        }
+    }
+
+    /// Changes the value of the sound that a knob has on the present screen.
+    fn turn_sound(&mut self, knob: usize, detents: i8, session: &mut Session) {
+        let knobs = if self.screen == Screen::Sound {
+            let page = self.sound_pages().get(usize::from(self.sound_page));
+            page.map(|page| page.knobs)
+        } else {
+            self.shows_cards().then_some(pages::MAIN_VALUES)
+        };
+        if let Some(Some(number)) = knobs.and_then(|knobs| knobs.get(knob).copied()) {
+            let result = session.turn_sound(self.track, number, detents);
+            self.note(result);
         }
     }
 
@@ -1068,11 +1121,11 @@ impl Interface {
             Screen::Mixer => change_strip(number, self.mixer_row, detents, session),
             Screen::Steps => self.change_notes(number, detents, session),
             Screen::Chop => self.turn_chop(number, detents, session, now),
+            Screen::Track | Screen::Sound => self.turn_sound(number.into(), detents, session),
             Screen::Effects
             | Screen::Macros
             | Screen::FirstFree
             | Screen::SecondFree
-            | Screen::Track
             | Screen::Projects
             | Screen::SaveQuestion => {}
         }
@@ -1137,12 +1190,16 @@ impl Interface {
                 self.edge = if detents < 0 { Edge::Start } else { Edge::End };
                 self.show_edge(session);
             }
-            (
+            (Screen::Track, TrackKind::Synthesizer) => {
+                self.select_sound(moved(self.sound(), detents, CARDS.into()));
+            }
+            (Screen::Track, TrackKind::Drums | TrackKind::Sampler)
+            | (
                 Screen::Effects
                 | Screen::Macros
                 | Screen::FirstFree
                 | Screen::SecondFree
-                | Screen::Track,
+                | Screen::Sound,
                 _,
             ) => {}
         }
@@ -1553,9 +1610,24 @@ impl Interface {
                     self.open_chop(session);
                 }
             }
+            (Some(Changed::Other(key)), Screen::Sound) => self.show_value(key),
             _ => {}
         }
         self.look_at_project(session);
+    }
+
+    /// Turns to the page with the value that a key of the undo names, if the screen shows
+    /// the pages of its sound.
+    fn show_value(&mut self, key: u16) {
+        let value = sound_of_key(key).filter(|(track, _)| *track == self.track);
+        let Some((_, number)) = value.filter(|_| self.screen == Screen::Sound) else {
+            return;
+        };
+        let mut pages = (0..).zip(self.sound_pages());
+        if let Some((page, _)) = pages.find(|(_, page)| page.knobs.contains(&Some(number))) {
+            self.sound_page = page;
+            self.select_sound(page / PAGES_OF_CARD);
+        }
     }
 
     fn remember(&mut self, clip: ClipId) {

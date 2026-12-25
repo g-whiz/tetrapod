@@ -21,6 +21,8 @@ mod sampler;
 #[cfg(test)]
 mod shapes;
 #[cfg(test)]
+mod shaping;
+#[cfg(test)]
 mod sounds;
 #[cfg(test)]
 mod stage;

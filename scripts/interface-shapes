@@ -113,6 +113,10 @@ class Paper:
     def disc(self, x, y, radius, colour):
         self.paint.ellipse((x - radius, y - radius, x + radius - 1, y + radius - 1), fill=colour)
 
+    def quiet_line(self, *points):
+        """Draws a line with less than half of the coverage. What comes later covers it."""
+        self.paint.line(self.place(points), fill=115, width=round(self.width * SAMPLES), joint="curve")
+
     def dot(self, x, y, radius, colour=255):
         [(x, y)] = self.place([(x, y)])
         self.disc(x, y, radius * self.scale * SAMPLES, colour)
@@ -395,6 +399,124 @@ def draw_macros(paper):
     paper.dot(12, 12, 1.7)
 
 
+def wave(height, count=45, step=0.5):
+    """Returns points from the left to the right, whose rows `height` computes from their number."""
+    return [(1 + number * step, height(number)) for number in range(count)]
+
+
+def draw_saw(paper):
+    paper.line((1, 20), (12, 4), (12, 20), (23, 4))
+
+
+def draw_pulse(paper):
+    paper.line((1, 19), (1, 5), (9, 5), (9, 19), (22, 19), (22, 5))
+
+
+def draw_width(paper):
+    paper.line((4, 14), (4, 3), (20, 3), (20, 14))
+    paper.line((4, 20), (20, 20))
+    paper.line((7.5, 16.5), (4, 20), (7.5, 23))
+    paper.line((16.5, 16.5), (20, 20), (16.5, 23))
+
+
+def draw_pitch(paper):
+    paper.line(*wave(lambda number: 12 - 7 * math.sin(number / 26 * 3 * math.pi), 27))
+    paper.line((19.5, 4), (19.5, 20))
+    paper.line((16.5, 7), (19.5, 3.5), (22.5, 7))
+    paper.line((16.5, 17), (19.5, 20.5), (22.5, 17))
+
+
+def draw_interval(paper):
+    paper.dot(6, 18.5, 4)
+    paper.dot(18, 5.5, 4)
+    paper.line((6, 11), (6, 5.5), (10, 5.5))
+    paper.line((18, 13), (18, 18.5), (14, 18.5))
+
+
+def draw_mix(paper):
+    paper.ring(8.5, 12, 7, 7)
+    paper.dot(15.5, 12, 7)
+
+
+def draw_filter(paper):
+    hump = [(9 + number / 2, 9 - 4 * math.sin(number / 9 * math.pi)) for number in range(1, 10)]
+    paper.line((1, 9), (9, 9), *hump, (15, 12), (20, 21))
+
+
+def draw_cutoff(paper):
+    paper.line((1, 8), (12, 8), (20, 21))
+    paper.stroke([(12, 2), (12, 22)], 0.75 * paper.width)
+
+
+def draw_resonance(paper):
+    paper.line(*wave(lambda number: 20 - 17 * math.exp(-(((number - 22) / 6.5) ** 2))))
+
+
+def draw_opening(paper):
+    paper.line((2, 21), (6, 9), (11, 16), (16, 16), (20, 21))
+    paper.line((20, 14), (20, 2))
+    paper.line((16.5, 5.5), (20, 2), (23.5, 5.5))
+
+
+def draw_attack(paper):
+    paper.quiet_line((13, 4), (22, 4))
+    paper.line((2, 21), (13, 4))
+
+
+def draw_decay(paper):
+    paper.line((2, 4), (7, 14), (13, 19), (22, 20.5))
+
+
+def draw_sustain(paper):
+    paper.quiet_line((1, 18), (8, 6))
+    paper.line((8, 6), (23, 6))
+    paper.line((15.5, 11), (15.5, 21))
+
+
+def draw_release(paper):
+    paper.quiet_line((1, 5), (9, 5))
+    paper.line((9, 5), (12, 13), (16, 18), (23, 20.5))
+
+
+def draw_retrigger(paper):
+    paper.line((1, 21), (5, 4), (11, 15), (11, 21), (15, 4), (22, 17))
+
+
+def draw_voices(paper):
+    for y in (4, 9.3, 14.7, 20):
+        paper.line((2, y), (22, y))
+
+
+def draw_detune(paper):
+    for y in (4, 9.3, 14.7, 20):
+        paper.line((2, 12), (22, y))
+
+
+def draw_waves(paper):
+    paper.line(*wave(lambda number: 8 - 5 * math.sin(number / 44 * 4 * math.pi)))
+    paper.line(*wave(lambda number: 16 - 5 * math.sin(number / 44 * 5 * math.pi)))
+
+
+def draw_spread(paper):
+    paper.line((12, 21), (2, 5))
+    paper.line((12, 21), (12, 3))
+    paper.line((12, 21), (22, 5))
+
+
+def draw_time(paper):
+    paper.ring(12, 12, 10, 10)
+    paper.line((12, 6), (12, 12), (16.5, 14.5))
+
+
+def draw_glide(paper):
+    paper.line((1, 20), (7, 20), (17, 4), (23, 4))
+
+
+def draw_glide_when(paper):
+    paper.line((1, 18), (14, 18))
+    paper.line((10, 6), (23, 6))
+
+
 def draw_disk(paper):
     paper.fill([(2, 2), (18, 2), (22, 6), (22, 22), (2, 22)])
     paper.box(6.5, 2, 10, 6.8, 0, 0)
@@ -443,6 +565,35 @@ ICONS = [
     ("REPEATS", draw_repeats, 14, 1.6),
     ("CONDITION", draw_condition, 14, 1.6),
     ("FINE_OFFSET", draw_fine, 14, 1.6),
+    ("SAW", draw_saw, 34, 3),
+    ("PULSE", draw_pulse, 34, 3),
+    *(
+        (name, draw, 22, 2)
+        for name, draw in (
+            ("WIDTH", draw_width),
+            ("PITCH", draw_pitch),
+            ("INTERVAL", draw_interval),
+            ("MIX", draw_mix),
+            ("FILTER", draw_filter),
+            ("CUTOFF", draw_cutoff),
+            ("RESONANCE", draw_resonance),
+            ("OPENING", draw_opening),
+            ("ATTACK", draw_attack),
+            ("DECAY", draw_decay),
+            ("SUSTAIN", draw_sustain),
+            ("RELEASE", draw_release),
+            ("SOUND_LEVEL", draw_level),
+            ("SOUND_PAN", draw_pan),
+            ("RETRIGGER", draw_retrigger),
+            ("VOICES", draw_voices),
+            ("UNISON", draw_waves),
+            ("DETUNE", draw_detune),
+            ("SPREAD", draw_spread),
+            ("TIME", draw_time),
+            ("GLIDE", draw_glide),
+            ("GLIDE_WHEN", draw_glide_when),
+        )
+    ),
     ("PLAY", draw_play, 24, 2),
     ("EFFECTS", draw_effects, 48, 3),
     ("MACROS", draw_macros, 48, 3.4),
@@ -457,7 +608,7 @@ FONT_DOC = """///
 # The name, the first line of the documentation, the size in pixels, the weight, and the characters.
 FONTS = [
     ("SMALL", "The characters from the space to the tilde for all labels and values.", 13, 600, range(32, 127)),
-    ("LARGE", "The ten digits in a large size.", 22, 500, range(48, 58)),
+    ("LARGE", "The characters from the plus sign to the small z in a large size.", 22, 500, range(43, 123)),
 ]
 
 

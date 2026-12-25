@@ -2,7 +2,7 @@ use vave_engine::{
     Recording,
     chops::{Chop, ChopLength, Chops},
 };
-use vave_mod::Patch;
+use vave_mod::{Norm, Patch};
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, Changed, ClipId, ClipIndex, ClipPosition, ClipView, Command, Edit,
     EditError, Frames, History, HistoryError, Launch, LaunchQuantization, Level, LiveNote,
@@ -10,7 +10,7 @@ use vave_seq::{
     Swing, TRACKS, Tempo, TrackIndex,
 };
 
-use crate::{Key, Mixer, Strip, chop, mixer::FULL};
+use crate::{Key, Mixer, Sounds, Strip, chop, mixer::FULL, sound};
 
 /// Stands for the sound where it makes no difference, such as for the position in a
 /// clip.
@@ -56,6 +56,7 @@ pub(crate) struct Content {
     pub(crate) song: Song,
     mixer: Mixer,
     chops: Chops,
+    sounds: Sounds,
     tempo: Tempo,
     swing: Swing,
     quantization: LaunchQuantization,
@@ -68,6 +69,7 @@ impl Content {
             song: Song::new(),
             mixer: Mixer::START,
             chops: Chops::new(),
+            sounds: Sounds::new(),
             tempo: TEMPO,
             swing: Swing::STRAIGHT,
             quantization: LaunchQuantization::Bar,
@@ -85,6 +87,7 @@ pub struct Session {
     /// The recordings of the device, which belong to every project.
     breaks: &'static [Recording<'static>],
     chops: Chops,
+    sounds: Sounds,
     block_start: u32,
     /// The loudest sample of each track in its last blocks, from 0 to 128.
     peaks: [u8; TRACKS],
@@ -122,6 +125,7 @@ impl Session {
             mixer: Mixer::START,
             breaks: &[],
             chops: Chops::new(),
+            sounds: Sounds::new(),
             block_start: 0,
             peaks: [0; TRACKS],
             changes: 0,
@@ -146,6 +150,35 @@ impl Session {
     #[must_use]
     pub const fn chops(&self) -> &Chops {
         &self.chops
+    }
+
+    /// Returns the sounds that the screens shape.
+    #[must_use]
+    pub const fn sounds(&self) -> &Sounds {
+        &self.sounds
+    }
+
+    /// Turns a value of the sound of a track by a number of detents.
+    pub(crate) fn turn_sound(
+        &mut self,
+        track: TrackIndex,
+        number: u8,
+        detents: i8,
+    ) -> Result<(), HistoryError> {
+        let Some(parameter) = self.sounds.descriptor(track, number) else {
+            return Ok(());
+        };
+        let old = self.sounds.stored(track, number);
+        let new = sound::turned(&parameter, old, detents);
+        if new == old {
+            return Ok(());
+        }
+        self.history
+            .record(&self.song, sound_entry(track, number, old))?;
+        self.sounds.replace(track, number, new);
+        self.is_unsaved = true;
+        self.changes = self.changes.wrapping_add(1);
+        Ok(())
     }
 
     /// Sets the recordings from which the sampler can play chops, and cuts the first one
@@ -204,6 +237,7 @@ impl Session {
         content.song.clone_from(&self.song);
         content.mixer = self.mixer.without_throws();
         content.chops.clone_from(&self.chops);
+        content.sounds.clone_from(&self.sounds);
         content.tempo = status.tempo();
         content.swing = status.swing();
         content.quantization = status.quantization();
@@ -218,6 +252,7 @@ impl Session {
             self.song.clone_from(&content.song);
             self.mixer = content.mixer;
             self.chops.clone_from(&content.chops);
+            self.sounds.clone_from(&content.sounds);
             [
                 Command::Tempo(content.tempo),
                 Command::Swing(content.swing),
@@ -227,6 +262,7 @@ impl Session {
             let reset = self.song.apply(&Edit::Reset);
             debug_assert!(reset.is_ok(), "a song can always be emptied");
             self.mixer = Mixer::START;
+            self.sounds = Sounds::new();
             if !self.place_bars() {
                 self.cut_first_break();
             }
@@ -289,9 +325,10 @@ impl Session {
             history,
             song,
             chops,
+            sounds,
             ..
         } = self;
-        let changed = history.undo(song, |other| exchange_chop(chops, other));
+        let changed = history.undo(song, |other| exchange(chops, sounds, other));
         self.is_unsaved |= changed.is_some();
         changed
     }
@@ -303,9 +340,10 @@ impl Session {
             history,
             song,
             chops,
+            sounds,
             ..
         } = self;
-        let changed = history.redo(song, |other| exchange_chop(chops, other));
+        let changed = history.redo(song, |other| exchange(chops, sounds, other));
         self.is_unsaved |= changed.is_some();
         changed
     }
@@ -448,6 +486,40 @@ impl Session {
             self.sequencer.release_all(track);
         }
     }
+}
+
+/// The keys of the undo below this one belong to chops.
+const SOUND_KEYS: u16 = 256;
+
+/// Returns what the undo keeps of a value of a sound.
+fn sound_entry(track: TrackIndex, number: u8, value: Norm) -> Other {
+    let key = SOUND_KEYS * (u16::from(track.number()) + 1) + u16::from(number);
+    Other::new(key, to_bytes(value))
+}
+
+fn to_bytes(value: Norm) -> [u8; OTHER_BYTES] {
+    let mut bytes = [0; OTHER_BYTES];
+    [bytes[0], bytes[1]] = value.steps().to_le_bytes();
+    bytes
+}
+
+/// Returns the track and the number of the value that a key of the undo names, or `None` if
+/// it names a chop.
+pub(crate) fn sound_of_key(key: u16) -> Option<(TrackIndex, u8)> {
+    let [number, place] = key.to_le_bytes();
+    Some((TrackIndex::new(place.checked_sub(1)?).ok()?, number))
+}
+
+/// Puts back what the undo kept, and returns what it replaces.
+fn exchange(chops: &mut Chops, sounds: &mut Sounds, other: Other) -> [u8; OTHER_BYTES] {
+    let Some((track, number)) = sound_of_key(other.key()) else {
+        return exchange_chop(chops, other);
+    };
+    let [low, high, ..] = other.value();
+    let value = Norm::saturating(u16::from_le_bytes([low, high]));
+    let old = sounds.replace(track, number, value);
+    debug_assert!(old.is_some(), "the undo keeps only values that existed");
+    old.map_or(other.value(), to_bytes)
 }
 
 /// Puts back what the undo kept of a chop, and returns what it replaces.

@@ -80,15 +80,139 @@ fn a_louder_note_in_a_melody_is_brighter_and_its_pan_changes_the_hue() {
 /// The name of a screen, and how to open it.
 type View = (&'static str, fn(&mut Stage));
 
-/// The checksums of the pictures in the next test, in the order of its views. A change
+/// Opens a page of the first synthesizer, counted from 1.
+fn open_page(stage: &mut Stage, page: u8) {
+    stage.turn(Knob::Select, 2);
+    stage.tap(button(Button::Edit));
+    stage.tap(button(Button::Edit));
+    for _ in 1..page {
+        stage.tap(button(Button::OctaveUp));
+    }
+}
+
+const VIEWS: [View; 27] = [
+    ("overview", |stage| {
+        stage.tap(black(6));
+        stage.play(2_000);
+        stage.tap(black(7));
+    }),
+    ("mixer", |stage| {
+        stage.tap(black(1));
+        stage.tap(white(0));
+        stage.tap(white(5));
+        stage.turn(Knob::Select, 1);
+        stage.turn(Knob::Three, -20);
+    }),
+    ("effects", |stage| stage.tap(black(2))),
+    ("kit", |stage| stage.tap(button(Button::Edit))),
+    ("synthesizer", |stage| {
+        stage.turn(Knob::Select, 2);
+        stage.tap(button(Button::Edit));
+    }),
+    ("page 1 of a synthesizer", |stage| open_page(stage, 1)),
+    ("page 2 of a synthesizer", |stage| open_page(stage, 2)),
+    ("page 3 of a synthesizer", |stage| open_page(stage, 3)),
+    ("page 4 of a synthesizer", |stage| open_page(stage, 4)),
+    ("page 5 of a synthesizer", |stage| open_page(stage, 5)),
+    ("page 6 of a synthesizer", |stage| open_page(stage, 6)),
+    ("page 7 of a synthesizer", |stage| open_page(stage, 7)),
+    ("page 8 of a synthesizer", |stage| open_page(stage, 8)),
+    ("filter with its envelope", |stage| {
+        open_page(stage, 3);
+        stage.turn(Knob::Four, 15);
+    }),
+    ("closing envelope of a filter", |stage| {
+        open_page(stage, 3);
+        stage.turn(Knob::One, 2);
+        stage.turn(Knob::Four, -20);
+    }),
+    ("unison", |stage| {
+        open_page(stage, 7);
+        stage.turn(Knob::One, 3);
+        stage.turn(Knob::Two, 1);
+    }),
+    ("glide", |stage| {
+        open_page(stage, 8);
+        stage.turn(Knob::One, 60);
+        stage.turn(Knob::Two, 1);
+        stage.turn(Knob::Three, 1);
+    }),
+    ("drum steps", |stage| {
+        stage.open(0, 0);
+        stage.press(white(0));
+    }),
+    ("chops", |stage| {
+        stage.open(1, 3);
+        for chop in 0..16 {
+            stage.tap(white(chop));
+            stage.turn(Knob::Select, 1);
+        }
+    }),
+    ("melody", |stage| stage.open(3, 0)),
+    ("low melody", |stage| {
+        stage.open(2, 0);
+        stage.press(white(0));
+        stage.turn(Knob::Select, 20);
+        stage.turn(Knob::Algorithm, i8::MIN);
+    }),
+    ("sampler", |stage| {
+        stage.turn(Knob::Select, 1);
+        stage.tap(button(Button::Edit));
+        stage.tap(white(5));
+    }),
+    ("chop", |stage| {
+        stage.turn(Knob::Select, 1);
+        stage.tap(button(Button::Edit));
+        stage.chord(white(2), button(Button::Edit));
+    }),
+    ("close chop", |stage| {
+        stage.turn(Knob::Select, 1);
+        stage.tap(button(Button::Edit));
+        stage.chord(white(2), button(Button::Edit));
+        stage.turn(Knob::Presets, 1);
+        stage.turn(Knob::Select, 1);
+        stage.turn(Knob::Three, 9);
+    }),
+    ("projects", |stage| {
+        stage.tap(button(Button::Home));
+        stage.turn(Knob::Select, 1);
+    }),
+    ("save question", |stage| {
+        stage.turn(Knob::One, 1);
+        stage.tap(button(Button::Home));
+        stage.turn(Knob::Select, 1);
+        stage.tap(button(Button::Sel));
+    }),
+    ("red button", |stage| {
+        stage.turn(Knob::One, 1);
+        stage.tap(button(Button::Home));
+        stage.turn(Knob::Select, 1);
+        stage.tap(button(Button::Sel));
+        stage.turn(Knob::Select, 1);
+    }),
+];
+
+/// The checksums of the pictures in the next test, in the order of [`VIEWS`]. A change
 /// of what a screen shows changes them. Look at the new picture before a new checksum
 /// goes in here.
-const CHECKSUMS: [u32; 15] = [
+const CHECKSUMS: [u32; 27] = [
     0x2920_897a,
     0x2543_5b6a,
     0x3593_45a3,
     0xd3ce_25e6,
-    0xfc93_7574,
+    0xc9e6_3315,
+    0x6428_e514,
+    0xa0c0_d3cf,
+    0xe0ad_6bb7,
+    0xab89_fd20,
+    0x3404_bb2b,
+    0xcbfd_b257,
+    0x8de0_fcc0,
+    0x5828_f173,
+    0xa260_4231,
+    0x54a1_49fe,
+    0x3ba8_32fe,
+    0x0c03_edfb,
     0x25fb_eac3,
     0xa054_7e2b,
     0x7993_4028,
@@ -113,82 +237,8 @@ fn checksum(picture: &[[u8; 2]]) -> u32 {
 /// was looked at.
 #[test]
 fn no_screen_depends_on_where_its_strips_start() {
-    let views: [View; 15] = [
-        ("overview", |stage| {
-            stage.tap(black(6));
-            stage.play(2_000);
-            stage.tap(black(7));
-        }),
-        ("mixer", |stage| {
-            stage.tap(black(1));
-            stage.tap(white(0));
-            stage.tap(white(5));
-            stage.turn(Knob::Select, 1);
-            stage.turn(Knob::Three, -20);
-        }),
-        ("effects", |stage| stage.tap(black(2))),
-        ("kit", |stage| stage.tap(button(Button::Edit))),
-        ("synthesizer", |stage| {
-            stage.turn(Knob::Select, 2);
-            stage.tap(button(Button::Edit));
-            stage.press(white(3));
-        }),
-        ("drum steps", |stage| {
-            stage.open(0, 0);
-            stage.press(white(0));
-        }),
-        ("chops", |stage| {
-            stage.open(1, 3);
-            for chop in 0..16 {
-                stage.tap(white(chop));
-                stage.turn(Knob::Select, 1);
-            }
-        }),
-        ("melody", |stage| stage.open(3, 0)),
-        ("low melody", |stage| {
-            stage.open(2, 0);
-            stage.press(white(0));
-            stage.turn(Knob::Select, 20);
-            stage.turn(Knob::Algorithm, i8::MIN);
-        }),
-        ("sampler", |stage| {
-            stage.turn(Knob::Select, 1);
-            stage.tap(button(Button::Edit));
-            stage.tap(white(5));
-        }),
-        ("chop", |stage| {
-            stage.turn(Knob::Select, 1);
-            stage.tap(button(Button::Edit));
-            stage.chord(white(2), button(Button::Edit));
-        }),
-        ("close chop", |stage| {
-            stage.turn(Knob::Select, 1);
-            stage.tap(button(Button::Edit));
-            stage.chord(white(2), button(Button::Edit));
-            stage.turn(Knob::Presets, 1);
-            stage.turn(Knob::Select, 1);
-            stage.turn(Knob::Three, 9);
-        }),
-        ("projects", |stage| {
-            stage.tap(button(Button::Home));
-            stage.turn(Knob::Select, 1);
-        }),
-        ("save question", |stage| {
-            stage.turn(Knob::One, 1);
-            stage.tap(button(Button::Home));
-            stage.turn(Knob::Select, 1);
-            stage.tap(button(Button::Sel));
-        }),
-        ("red button", |stage| {
-            stage.turn(Knob::One, 1);
-            stage.tap(button(Button::Home));
-            stage.turn(Knob::Select, 1);
-            stage.tap(button(Button::Sel));
-            stage.turn(Knob::Select, 1);
-        }),
-    ];
     let mut pictures = Vec::new();
-    for (name, open) in views {
+    for (name, open) in VIEWS {
         let mut stage = Stage::with_projects();
         stage.interface.set_asks_to_save(true);
         open(&mut stage);
@@ -204,7 +254,7 @@ fn no_screen_depends_on_where_its_strips_start() {
         pictures.push(picture);
     }
     let checksums: Vec<u32> = pictures.iter().map(|picture| checksum(picture)).collect();
-    assert_eq!(checksums, CHECKSUMS);
+    assert!(checksums == CHECKSUMS, "{checksums:#010x?}");
 }
 
 #[test]

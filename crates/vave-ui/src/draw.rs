@@ -1,5 +1,9 @@
 //! What each screen shows.
 
+mod plot;
+mod sound;
+mod value;
+
 use core::fmt::{self, Write as _};
 
 use vave_engine::waveform::Column;
@@ -9,17 +13,15 @@ use vave_seq::{
 };
 
 use crate::{
-    Interface, Key, Miniature, MixerRow, ProjectNumber, Screen, Send, Session, Time, TrackKind,
+    Interface, Miniature, MixerRow, ProjectNumber, Screen, Send, Session, Time, TrackKind,
     canvas::{Area, Canvas, Colour, Icon, SMALL},
     chop::Edge,
-    control::Place,
     interface::{MELODY_ROWS, is_wait_on},
     mixer::FULL,
     notes::{self, NotePlace, PAGE_STEPS, PAGES, ValuePage},
     projects::PICTURE_COLUMNS,
     session::NO_SOUND,
-    shapes,
-    theme::{self, TrackShades},
+    shapes, theme,
     waves::{COLUMNS, Part},
 };
 
@@ -68,7 +70,7 @@ const METER_HEIGHT: i16 = 96;
 /// A short text that is made while drawing. Characters without a place are lost.
 #[derive(Clone, Copy, Debug, Default)]
 struct Label {
-    bytes: [u8; 8],
+    bytes: [u8; 12],
     length: usize,
 }
 
@@ -107,6 +109,7 @@ pub(crate) fn screen(canvas: &mut Canvas<'_>, interface: &Interface, session: &S
         Screen::FirstFree | Screen::SecondFree => placeholder(canvas, None),
         Screen::Track => track(canvas, interface, session),
         Screen::Chop => chop(canvas, interface, session),
+        Screen::Sound => sound::page(canvas, interface, session),
         Screen::Projects => projects(canvas, interface),
         Screen::SaveQuestion => save_question(canvas, interface.discards()),
         Screen::Steps => match Session::kind(interface.track()) {
@@ -549,13 +552,13 @@ fn channel(canvas: &mut Canvas<'_>, session: &Session, track: TrackIndex, select
     }
 }
 
-/// Draws the sounds of a kit or a sampler, or the keyboard of a synthesizer.
+/// Draws the sounds of a kit or a sampler, or the cards of a synthesizer.
 fn track(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     let kind = Session::kind(interface.track());
     let shades = theme::track(interface.track());
     let sounds = kind.sounds();
     if sounds == 0 {
-        keyboard(canvas, interface, shades);
+        sound::synthesizer(canvas, interface, session);
         return;
     }
     let rows = sounds / 4;
@@ -765,41 +768,6 @@ fn milliseconds(sample: u32, sample_rate: f32, view: Part) -> Label {
         let hundredths = rounded(100.0);
         Label::new(format_args!("{}.{:02}", hundredths / 100, hundredths % 100))
     }
-}
-
-fn keyboard(canvas: &mut Canvas<'_>, interface: &Interface, shades: &TrackShades) {
-    const TOP: i16 = 70;
-    const WIDTH: i16 = 14;
-    let area = Area::new(GAP, GAP, 232, 232);
-    canvas.rounded(area, PANEL_RADIUS, theme::PANEL);
-    canvas.icon(&shapes::LARGE_SYNTH_TRACK, (104, 22), shades.full);
-    let colour = |key: Key, colour: Colour| {
-        if interface.is_down(key) {
-            shades.full
-        } else {
-            colour
-        }
-    };
-    if canvas.shows(TOP - 2, 112) {
-        for (whites, key) in (0..).zip((0..).map_while(Key::white)) {
-            let area = Area::new(8 + whites * WIDTH, TOP, WIDTH - 1, 110);
-            canvas.rounded(area, 4, colour(key, theme::WHITE_KEY));
-        }
-        let mut whites = 0;
-        for key in Key::all() {
-            if matches!(key.place(), Place::White(_)) {
-                whites += 1;
-                continue;
-            }
-            let area = Area::new(8 + whites * WIDTH - 5, TOP - 1, 9, 68);
-            canvas.rounded(area.inset(-1), 4, theme::PANEL);
-            canvas.rounded(area, 3, colour(key, theme::BLACK_KEY));
-        }
-    }
-    let (lowest, highest) = interface.key_range();
-    let (lowest, highest) = (note_name(lowest), note_name(highest));
-    canvas.text(&SMALL, lowest.as_str(), (12, 200), theme::TEXT);
-    text_before(canvas, highest.as_str(), (228, 200), theme::TEXT);
 }
 
 /// The width of a step in a step editor.
