@@ -5,7 +5,7 @@ the GNU General Public License, version 3 or later. The page links the source co
 exactly this version, and gpl-3.0.txt beside this file holds the licence. The drum breaks
 in the file breaks.bin are not under that licence. Entry 7 is about them.
 
-It contains work of others under these licences:
+The page and its files contain work of others under these licences:
 
 1. Rubik 2.300, the characters on the display, and the file rubik.ttf, which is the font
    of the page. SIL Open Font License 1.1.
@@ -13,7 +13,7 @@ It contains work of others under these licences:
 2. Tokyo Night, dark tones and track colours. Apache License 2.0.
    https://github.com/folke/tokyonight.nvim
    The values are used in another program, and some were changed.
-3. Radix Colors, yellow, white, and grey tones. MIT License.
+3. Radix Colors, yellow, white, grey, green, and red tones. MIT License.
    https://github.com/radix-ui/colors
 4. The Rust crates static_cell and portable-atomic. MIT License.
 5. The standard library of Rust, with the crates that it contains. MIT License.

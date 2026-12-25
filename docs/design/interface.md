@@ -219,6 +219,7 @@ If computing power is left, the owner wants to consider a fourth effect slot for
 | 4 | A part of a track, such as a chop, a drum hit, or a step | Its track |
 | 4 | The effects of a track | FX |
 | 4 | The page of one modulator | The view of the 16 modulators, with SEL or EDIT (OD-106), or the overview, with LFO held and a white key (OD-105) |
+| 4 | The pages of a sound, and the choice of an engine | The first screen of a synthesizer or a drum kit, with EDIT for the pages, or with ALGORITHM for the engine of a synthesizer (Section 5.11) |
 | 5 | The page of one insert | The effects of the track, where SELECT chooses a card and EDIT opens it (OD-109 and Section 5.10) |
 | 5 | The connections of one modulator | Its page, with EDIT (OD-111) |
 
@@ -244,7 +245,10 @@ This table gives the functions that change with the screen. A cell or a part of 
 | --- | --- | --- | --- | --- | --- |
 | Overview | Launch the 16 clips or stop a playing one (OD-131), four keys for each track. The lights show the state of each clip (OD-130, OD-132). | Section 5.6 | Selects the track (OD-73) | Set the mixer levels of tracks 1 to 4 | General function |
 | Mixer | Four keys for each track (Section 5.7) | Section 5.6 | Chooses the row | Change the value of the row for tracks 1 to 4 | General function |
-| Track | Play the instrument | Play notes on a synthesizer track (Section 5.6) | - | - | General function |
+| First screen of a synthesizer | Play the instrument | Play notes (Section 5.6) | Selects a card (Section 5.11.1) | Change the main value of each card | ALGORITHM opens the choice of an engine (Section 5.11.2) |
+| First screen of the drum kit | Play the hits and select them (Section 5.11.3) | - | Selects a hit | 1 changes the pitch of the kit. 2 to 4 change the pan, the choke group, and the level of the selected hit. | General function |
+| Pages of a sound | Play the instrument. On a drum kit, they also select the hit. | Play notes on a synthesizer track | - | Change the values of the page (Section 5.11) | - |
+| Choice of an engine | - | - | - | - | ALGORITHM moves the frame, and SEL takes the engine (Section 5.11.2) |
 | Grid of the sampler | Highlight and play the 16 chops (OD-68) | Question 4 in Section 6 | - | - | General function |
 | Editor of a chop | - | - | Chooses the start or the end | 1 moves it in coarse steps, and 2 in fine steps. 3 zooms the waveform. 4 scrolls it, and changes neither the zoom nor the start or the end (OD-69). | PRESETS changes the break (OD-69) |
 | Step editor of a drum clip | The 16 steps in view (OD-74) | Question 4 in Section 6 | Chooses the hit (OD-74) | Change the values of the held note (OD-78 and Section 5.8) | General function |
@@ -271,7 +275,7 @@ The buttons do the same on every screen, except LFO, SEL, OCT-, and OCT+. Tappin
 | ARP | Note effects of the track |
 | GLO | Tempo, swing, and settings. The mixer has its screen key instead. |
 | SAVE | Saves the project |
-| SEL | Confirms. In the view of the 16 modulators, it opens the selected one (OD-106). |
+| SEL | Confirms, for example the choice of an engine (Section 5.11.2). In the view of the 16 modulators, it opens the selected one (OD-106). |
 | OCT-, OCT+ | Turn the pages on every screen that has pages (OD-112), which are 16 steps each in a step editor (OD-75). On the other screens, they change the octave. While EDIT is held, they undo and redo (OD-116). |
 | PLAY/STOP, REC | No proposal beyond their names yet |
 
@@ -445,6 +449,48 @@ While LFO is held, each parameter shows its set value, its present position, and
 
 The page with the connections of one modulator (OD-111) is a list, with the target and the amount of each. SELECT chooses a row, and knob 1 changes the amount. All modulators and macros of a track share at most 32 connections (OD-43), so the list has to scroll.
 
+### 5.11. Sounds of the Instruments
+
+Everything in this section is a proposal, except where it cites an owner decision.
+
+On the first screen of a synthesizer or a drum kit, EDIT opens the pages of the selected sound (OD-109). OCT+ and OCT- turn them (OD-112), so the octave of a synthesizer changes only on its first screen. Each page has a picture above the values of knobs 1 to 4. A value that has no effect at present is dim, such as the detune while unison is off.
+
+#### 5.11.1. Synthesizer
+
+The first screen shows four cards, each with a picture and its main value. SELECT selects a card, and EDIT opens the first of its two pages. The 8 pages follow each other, and turning to a page selects its card.
+
+| Card | Main value | First page | Second page |
+| --- | --- | --- | --- |
+| Oscillators | Mix | Wave and width of each oscillator | Pitch, interval, and mix |
+| Filter | Cutoff | Type, cutoff, resonance, and how far the filter envelope moves the cutoff | Attack, decay, sustain, and release of the filter envelope |
+| Envelope | Release | Attack, decay, sustain, and release | Level, pan, and retrigger |
+| Voices | Detune | Number of voices, unison, detune, and spread | Time and shape of the glide, and whether only connected notes glide |
+
+#### 5.11.2. Choice of an Engine
+
+ALGORITHM changes the engine of a synthesizer (Section 5.4):
+
+- The first turn only opens the choice, with the frame on the engine in use. An accidental turn therefore changes nothing.
+- Each further turn moves the frame. SEL takes the engine, and HOME leaves the choice without a change.
+- The choice shows four engines, of which only the first exists. The other three are dim, and SEL does nothing on them (question 31 in Section 6).
+
+#### 5.11.3. Drum Kit
+
+The first screen shows the 8 hits. SELECT selects one, and so does playing it. White keys 1 to 8 play the hits at full level. White keys 9 to 16 play the same hits at half the level, which gives a quarter of the gain and makes them 12 dB quieter (question 32 in Section 6).
+
+The pages depend on the kind of the hit. The last page of each kind has the pan, the choke group, and the level. Its knob 1 shows what the hit plays and cannot change it yet.
+
+| Hit | Pages |
+| --- | --- |
+| Kick and tom | Tone, sweep, click, and the last page |
+| Snare | Tone, sweep of both tones, noise, and the last page |
+| Clap | Bursts, tail, and the last page |
+| Hi-hats | Metal, and the last page |
+| Cymbal and cowbell | Metal, tail, and the last page |
+
+- Playing another hit on a page keeps the number of the page. If the other hit has fewer pages, its last page shows. The last page of one hit leads to the last page of the other.
+- Choking works in both directions, as Section 4.3 of `docs/design/engine.md` specifies. A closed hi-hat ends an open one, and an open one ends a closed one (question 30 in Section 6).
+
 ## 6. Open Questions
 
 The owner answers these questions, unless one names another way.
@@ -478,6 +524,9 @@ The owner answers these questions, unless one names another way.
 27. What does the key of an empty slot do on the overview? The user also needs a way to open an empty clip, to fill it.
 28. Answered by OD-137 (Section 1).
 29. What happens when the user presses the key of a playing clip while another clip of the same track waits for its launch? By Section 5 of `docs/design/sequencer.md`, a later launch replaces a waiting one. If a stop does the same, the track falls silent at the bar and the other clip does not start.
+30. Does an open hi-hat also end a closed one, or does only a closed one end an open one (Section 5.11.3)?
+31. Are the engines that do not exist yet dim, or are they hidden (Section 5.11.2)?
+32. Is the quieter level of white keys 9 to 16 on the drum kit right (Section 5.11.3)?
 
 ## 7. Security Considerations
 
