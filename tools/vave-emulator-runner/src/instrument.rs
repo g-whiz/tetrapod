@@ -3,15 +3,14 @@ use core::{error::Error, fmt};
 use crate::{
     machine::{NOMINAL_MHZ, power_on},
     prototype::{
-        CLIP_KEYS, EDIT, HOME, MIXER_KEY, OVERVIEW_KEY, PrototypeError, SCENE_KEY, Script,
+        CLIP_KEYS, EDIT, HOME, MIXER_KEY, OVERVIEW_KEY, PrototypeError, SCENE_KEY, Script, expect,
     },
-    unit::{BATTERY_CHANNEL, StatusAnswer, read_status},
+    unit::{BATTERY_CHANNEL, STATUS, StatusAnswer, read_status},
 };
 
 const MASTER_CHANNEL: usize = 4;
-const STATUS: [u8; 6] = [0xf0, 0x7d, 0x56, 0x42, 0x03, 0xf7];
 /// The loudest sample of the song is at least this, of 32,768.
-const LOUD: u16 = 700;
+pub(crate) const LOUD: u16 = 700;
 /// A quarter of full scale, which no sample may exceed.
 const HIGHEST: u16 = 8_192;
 /// Half of the highest sample. The loudest part of the script exceeds it, so an image that
@@ -173,8 +172,9 @@ pub fn check_instrument(
 
     script.board.bus().soc.periph.adc_value[MASTER_CHANNEL] = 0;
     script.wait(500)?;
-    let level = script.wait(500)?;
-    expect(level <= SILENCE, "the song with MASTER at 0", level)?;
+    let step = "the song with MASTER at 0";
+    let level = script.listen(500, step)?.loudest();
+    expect(level <= SILENCE, step, level)?;
 
     let samples = &script.board.soc().periph.audio;
     let sizes = samples.iter().map(|sample| sample.unsigned_abs());
@@ -204,9 +204,13 @@ fn expect_song(
     output: Output,
     step: &'static str,
 ) -> Result<(), InstrumentError> {
-    let level = script.wait(3_000)?;
+    let heard = script.listen(3_000, step)?;
+    let level = heard.loudest();
     match output {
-        Output::Audible => Ok(expect((LOUD..=HIGHEST).contains(&level), step, level)?),
+        Output::Audible => {
+            expect(level <= HIGHEST, step, level)?;
+            Ok(heard.expect_song(LOUD, step)?)
+        }
         Output::Silent => expect_silence(level),
     }
 }
@@ -218,14 +222,6 @@ fn expect_in_time(status: &StatusAnswer) -> Result<(), InstrumentError> {
         )));
     }
     Ok(())
-}
-
-fn expect(is_right: bool, step: &'static str, level: u16) -> Result<(), PrototypeError> {
-    if is_right {
-        Ok(())
-    } else {
-        Err(PrototypeError::Level(step, level))
-    }
 }
 
 /// Checks that the light of a clip is on, and that of EDIT is off.

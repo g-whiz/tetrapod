@@ -23,6 +23,8 @@ use crate::{
     bus::{EXPIRY_KEEPS_RUNNING, RetainedRam, SYSTEM_POWER_ON, SYSTEM_RESET, WATCHDOG_MODE, Words},
     clock_and_status,
     cpu1::Program,
+    instrument::LOUD,
+    prototype::{FIRST_KEY, SCENE_KEY},
     unit::{Answer, Unit, WATCHDOG_RESET, record_words},
 };
 
@@ -47,6 +49,12 @@ const PANIC: u8 = 0x14;
 const FAIL_STARTS: u8 = 0x15;
 const START_WITHOUT_USB: u8 = 0x16;
 const PLAY_DEMO: u8 = 0x17;
+
+const OCTAVE_UP: u8 = 1;
+/// The third black key, which opens a screen whose white keys are lit while they are held.
+const KEYS_SCREEN: u8 = FIRST_KEY + 5;
+const HELD_KEY: u8 = FIRST_KEY;
+const OTHER_KEY: u8 = FIRST_KEY + 2;
 
 /// A clock at which a block of the demo song takes longer than it lasts.
 const OVERLOAD_MHZ: u32 = 60;
@@ -206,17 +214,24 @@ const SCENARIOS: &[Scenario] = &[
         |images| stays_silent(images, STOP_MAIN_LOOP, AFTER_STOPPING),
     ),
     ("display that never answers", |images| {
-        plays_without_display(images.test(PATIENT), Some(0))
+        ends_in_download_mode(plays_without_display(images.test(PATIENT), Some(0))?)
     }),
     ("display that never answers a release build", |images| {
-        plays_without_display(images.release(PATIENT), Some(0))
+        let unit = plays_without_display(images.release(PATIENT), Some(0))?;
+        unit.expect_sound(LOUD)?;
+        ends_in_download_mode(unit)
     }),
     ("display that stops during its start-up", |images| {
-        plays_without_display(images.test(PATIENT), Some(START_UP_TRANSFER))
+        let unit = images.test(PATIENT);
+        ends_in_download_mode(plays_without_display(unit, Some(START_UP_TRANSFER))?)
     }),
     ("display that stops during the song", |images| {
-        plays_without_display(images.test(PATIENT), None)
+        ends_in_download_mode(plays_without_display(images.test(PATIENT), None)?)
     }),
+    (
+        "key released while the queue of the panel is full",
+        releases_key,
+    ),
     ("processor exception", |images| {
         let mut unit = images.running()?;
         unit.raise_exception();
@@ -703,14 +718,42 @@ fn stays_silent(
     Ok(unit)
 }
 
+/// Holds a key, fills the queue of the panel while the main loop is held, and lets the key
+/// go. Expects that the image notices it.
+fn releases_key(images: &Images<'_>) -> Result<Unit, String> {
+    const TAPS: u64 = 50;
+    let mut unit = images.running()?;
+    unit.tap(KEYS_SCREEN)?;
+    unit.schedule_key(HELD_KEY, 1, true);
+    unit.expect_no_reset(50)?;
+    if !unit.is_lit(HELD_KEY)? {
+        return Err("a held key has no light".to_owned());
+    }
+    unit.send_command(HOLD_MAIN_LOOP);
+    for tap in 0..TAPS {
+        unit.schedule_key(OTHER_KEY, 100 + 40 * tap, true);
+        unit.schedule_key(OTHER_KEY, 120 + 40 * tap, false);
+    }
+    unit.schedule_key(HELD_KEY, 200 + 40 * TAPS, false);
+    unit.expect_no_reset(5_000)?;
+    for key in [HELD_KEY, OTHER_KEY] {
+        if unit.is_lit(key)? {
+            return Err(format!("key {key} is still held"));
+        }
+    }
+    Ok(unit)
+}
+
 /// Lets the display stop answering after `last` transfers, or in the middle of the song,
-/// and expects that everything else goes on.
+/// and expects that everything else goes on. The driver waits up to 50 ms for the end of a
+/// transfer, so a display that stops during the song may cost it one late block.
 fn plays_without_display(mut unit: Unit, last: Option<u32>) -> Result<Unit, String> {
     unit.bus().last_display_transfer = last;
     unit.connect()?;
     unit.reach_main_loop()?;
-    unit.tap_play()?;
-    unit.expect_no_reset(1_000)?;
+    let idle = unit.status()?.load.mean;
+    unit.tap(SCENE_KEY)?;
+    unit.expect_no_reset(3_000)?;
     if last.is_none() {
         let before = unit.status()?;
         if !before.load.has_display {
@@ -720,19 +763,26 @@ fn plays_without_display(mut unit: Unit, last: Option<u32>) -> Result<Unit, Stri
         unit.expect_no_reset(1_000)?;
     }
     let before = unit.status()?.load;
-    unit.tap_play()?;
+    unit.tap(OCTAVE_UP)?;
     unit.expect_no_reset(12_000)?;
     let after = unit.status()?.load;
     let is_right = !before.has_display
         && !after.has_display
+        && before.late <= u16::from(last.is_none())
         && after.late == before.late
         && after.blocks > before.blocks + 2_000
-        && after.input > 0;
+        && after.input > 0
+        && before.mean > idle
+        && after.mean > idle;
     if !is_right {
         return Err(format!(
-            "expected a build that plays in time without its display, found {before:?} and then {after:?}"
+            "expected a build that plays in time without its display, found {before:?} and then {after:?}, and a mean of {idle} before the song"
         ));
     }
+    Ok(unit)
+}
+
+fn ends_in_download_mode(mut unit: Unit) -> Result<Unit, String> {
     unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
     unit.send_download();
     enters_download_mode(unit, MESSAGE)

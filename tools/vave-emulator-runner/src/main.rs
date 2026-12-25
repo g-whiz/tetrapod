@@ -6,7 +6,7 @@ use core::iter::{self, zip};
 use std::{
     env, fs,
     io::{self, Write},
-    process::ExitCode,
+    process::{self, ExitCode},
 };
 
 use vave_emulator_runner::{
@@ -87,36 +87,27 @@ fn main() -> io::Result<ExitCode> {
     let Some((check, paths)) = arguments.split_first() else {
         return usage();
     };
-    if check == "package" {
-        return match paths {
-            [package, output] => unpack(package, output),
-            _ => usage(),
-        };
-    }
-    if check == "emulator-package" {
-        return match paths {
-            [image, output] => pack_for_emulator(image, output),
-            _ => usage(),
-        };
-    }
-    if check == "ram-timing-estimate" {
-        return match paths {
-            [program, output] => write_estimate(program, output),
-            _ => usage(),
-        };
-    }
-    if check == "ram-timing-executed" {
-        return match paths {
-            [program, output] => write_executed(program, output),
-            _ => usage(),
-        };
-    }
-    if check == "ram-timing-arguments" {
-        writeln!(io::stdout(), "{}", ram_timing_arguments())?;
-        return Ok(ExitCode::SUCCESS);
+    let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+    match (check.as_str(), paths.as_slice()) {
+        ("package", [package, output]) => return convert(package, output, unpack),
+        ("emulator-package", [image, output]) => {
+            return convert(image, output, |image| Ok((emulator_package(image), None)));
+        }
+        ("ram-timing-estimate", [program, output]) => {
+            return convert(program, output, |program| {
+                let summary = format!("wrote the lowest estimate to {output}");
+                Ok((lowest_estimate(program)?, Some(summary)))
+            });
+        }
+        ("ram-timing-executed", [program, output]) => return convert(program, output, executed),
+        ("ram-timing-arguments", []) => {
+            writeln!(io::stdout(), "{}", ram_timing_arguments())?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        _ => {}
     }
     let mut images = Vec::new();
-    for path in paths {
+    for path in &paths {
         match fs::read(path) {
             Ok(image) => images.push(image),
             Err(error) => return file_error(path, &error),
@@ -168,18 +159,31 @@ fn file_error(path: &str, error: &io::Error) -> io::Result<ExitCode> {
     Ok(ExitCode::from(2))
 }
 
-fn unpack(path: &str, output: &str) -> io::Result<ExitCode> {
-    let file = match fs::read(path) {
-        Ok(file) => file,
+/// The contents of a file to write, and what to print about them.
+type Converted = Result<(Vec<u8>, Option<String>), String>;
+
+/// Writes what `of` makes of the file at `path` to `output`. A write that fails leaves what was
+/// there.
+fn convert(path: &str, output: &str, of: impl FnOnce(&[u8]) -> Converted) -> io::Result<ExitCode> {
+    let input = match fs::read(path) {
+        Ok(input) => input,
         Err(error) => return file_error(path, &error),
     };
-    let package = match Package::parse(&file) {
-        Ok(package) => package,
-        Err(error) => return report(path, Err(error.to_string())),
+    let (contents, summary) = match of(&input) {
+        Ok(converted) => converted,
+        Err(reason) => return report(path, Err(reason)),
     };
-    if let Err(error) = fs::write(output, package.application()) {
+    let part = format!("{output}.{}.part", process::id());
+    let written = fs::write(&part, contents).and_then(|()| fs::rename(&part, output));
+    if let Err(error) = written {
+        drop(fs::remove_file(&part));
         return file_error(output, &error);
     }
+    summary.map_or(Ok(ExitCode::SUCCESS), |summary| report(path, Ok(summary)))
+}
+
+fn unpack(file: &[u8]) -> Converted {
+    let package = Package::parse(file).map_err(|error| error.to_string())?;
     let written = package.written();
     let summary = format!(
         "{}, writes {:#07x}..{:#07x} of the flash, with an application of {} bytes",
@@ -188,18 +192,7 @@ fn unpack(path: &str, output: &str) -> io::Result<ExitCode> {
         written.end,
         package.application().len()
     );
-    report(path, Ok(summary))
-}
-
-fn pack_for_emulator(path: &str, output: &str) -> io::Result<ExitCode> {
-    let image = match fs::read(path) {
-        Ok(image) => image,
-        Err(error) => return file_error(path, &error),
-    };
-    if let Err(error) = fs::write(output, emulator_package(&image)) {
-        return file_error(output, &error);
-    }
-    Ok(ExitCode::SUCCESS)
+    Ok((package.application().to_vec(), Some(summary)))
 }
 
 fn ram_timing_arguments() -> String {
@@ -215,39 +208,19 @@ fn ram_timing_arguments() -> String {
     )
 }
 
-fn write_executed(path: &str, output: &str) -> io::Result<ExitCode> {
-    let program = match fs::read(path) {
-        Ok(program) => program,
-        Err(error) => return file_error(path, &error),
-    };
-    let check = match check_ram_timing(&program) {
-        Ok(check) => check,
-        Err(error) => return report(path, Err(error.to_string())),
-    };
-    let addresses = check
-        .executed()
-        .iter()
-        .map(|address| format!("{address:#010x}\n"));
-    if let Err(error) = fs::write(output, addresses.collect::<String>()) {
-        return file_error(output, &error);
+fn executed(program: &[u8]) -> Converted {
+    let check = check_ram_timing(program).map_err(|error| error.to_string())?;
+    let mut lines = Vec::new();
+    for address in check.executed() {
+        writeln!(lines, "{address:#010x}").map_err(|error| error.to_string())?;
     }
-    report(path, Ok(ram_timing(&check)))
+    Ok((lines, Some(ram_timing(&check))))
 }
 
-fn write_estimate(path: &str, output: &str) -> io::Result<ExitCode> {
-    let program = match fs::read(path) {
-        Ok(program) => program,
-        Err(error) => return file_error(path, &error),
-    };
-    let check = match check_ram_timing(&program) {
-        Ok(check) => check,
-        Err(error) => return report(path, Err(error.to_string())),
-    };
+fn lowest_estimate(program: &[u8]) -> Result<Vec<u8>, String> {
+    let check = check_ram_timing(program).map_err(|error| error.to_string())?;
     let [low, _, _] = check.estimates();
-    if let Err(error) = fs::write(output, low.to_bytes()) {
-        return file_error(output, &error);
-    }
-    report(path, Ok(format!("wrote the lowest estimate to {output}")))
+    Ok(low.to_bytes().to_vec())
 }
 
 fn recovery(release: &[u8], test: &[u8]) -> Result<String, String> {
@@ -373,6 +346,7 @@ fn drawing_cost(image: &[u8]) -> Result<String, String> {
 
 fn cost(image: &[u8]) -> Result<String, String> {
     let costs = measure_cost(image, LIMIT_MS).map_err(|error| error.to_string())?;
+    let calibrated = |block: &BlockCost| block.total().calibrated_cycles();
     let mut lines = vec![format!(
         "estimated cycles of the slowest block of 128 frames, and the largest calibrated ones of each stage in any block\n{:<26} {:>12} {:>9} {:>9} {:>10} {:>9} {:>7} {:>8} {:>7} {:>6} {:>10}",
         "kernel",
@@ -388,7 +362,7 @@ fn cost(image: &[u8]) -> Result<String, String> {
         "largest"
     )];
     for (name, blocks) in costs.loads() {
-        let Some(slowest) = blocks.iter().max_by_key(|block| block.total().cycles()) else {
+        let Some(slowest) = blocks.iter().max_by_key(|block| calibrated(block)) else {
             continue;
         };
         let largest = largest_stages(blocks.iter().map(BlockCost::stages));
@@ -399,11 +373,11 @@ fn cost(image: &[u8]) -> Result<String, String> {
         let sum: u64 = largest.iter().map(|(_, cycles)| cycles).sum();
         lines.push(format!("{} {sum:>10}", block_line(name, slowest)));
         lines.extend(stages(slowest, &largest));
-        if let Some(fastest) = blocks.iter().min_by_key(|block| block.total().cycles()) {
+        if let Some(fastest) = blocks.iter().min_by_key(|block| calibrated(block)) {
             lines.push(block_line("  (fastest block)", fastest));
         }
     }
-    lines.extend(decoders(&costs));
+    lines.extend(decoders(&costs)?);
     lines.extend(store_calls(&costs));
     Ok(lines.join("\n"))
 }
@@ -449,18 +423,18 @@ fn store_calls(costs: &ImageCost) -> Vec<String> {
 
 /// Describes what a decoder takes for each frame of a median block, in which it does not
 /// start anew. `empty` shows what the input and the results take.
-fn decoders(costs: &ImageCost) -> Vec<String> {
+fn decoders(costs: &ImageCost) -> Result<Vec<String>, String> {
     let median = |kernel: &str| {
-        let (_, blocks) = costs.kernels().iter().find(|(name, _)| *name == kernel)?;
-        let mut blocks = blocks.clone();
+        let mut kernels = costs.kernels().iter();
+        let blocks = kernels.find(|(name, _)| *name == kernel);
+        let mut blocks = blocks.map_or_else(Vec::new, |(_, blocks)| blocks.clone());
         blocks.sort_by_key(Cost::calibrated_cycles);
-        let median = blocks.get(blocks.len() / 2)?;
+        let median = blocks.get(blocks.len() / 2);
+        let median = median.ok_or_else(|| format!("the image has no blocks of {kernel}"))?;
         let [low, high] = median.cycles();
-        Some([low, high, median.calibrated_cycles()])
+        Ok::<_, String>([low, high, median.calibrated_cycles()])
     };
-    let Some(empty) = median("empty") else {
-        return Vec::new();
-    };
+    let empty = median("empty")?;
     let title = "estimated cycles of a decoder for each frame, without the start of a sound";
     let header = format!(
         "\n{title}\n{:<26} {:>12} {:>9} {:>10}",
@@ -472,15 +446,15 @@ fn decoders(costs: &ImageCost) -> Vec<String> {
         "decoder",
         "decoder-3-bit",
     ];
-    let lines = decoders.iter().filter_map(|name| {
+    let lines = decoders.iter().map(|name| {
         let cycles = median(name)?;
         let [low, high, calibrated] = [0, 1, 2].map(|figure| {
             let tenths = cycles[figure].saturating_sub(empty[figure]) * 10 / BLOCK_FRAMES as u64;
             format!("{}.{}", tenths / 10, tenths % 10)
         });
-        Some(format!("{name:<26} {low:>12} {high:>9} {calibrated:>10}"))
+        Ok(format!("{name:<26} {low:>12} {high:>9} {calibrated:>10}"))
     });
-    [header].into_iter().chain(lines).collect()
+    iter::once(Ok(header)).chain(lines).collect()
 }
 
 /// Describes the stages of a block, each with its largest cost in any block.
