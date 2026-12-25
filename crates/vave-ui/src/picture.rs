@@ -11,6 +11,9 @@ pub const SIZE: u16 = 240;
 const STRIPS: usize = WIDTH / ROWS;
 /// The most tiles that are drawn at once, which limits how long a step takes.
 const PART: usize = 4;
+/// The estimated cycles after which a step begins no further shape. The shapes that it only
+/// counts come on top.
+const CYCLES: u32 = 80_000;
 
 /// A rectangle of the display with its new pixels.
 #[derive(Clone, Copy, Debug)]
@@ -69,6 +72,11 @@ pub struct Picture {
     next: (usize, usize),
     /// The new keys of this strip, if a change was found and is not drawn yet.
     found: Option<[Option<u32>; TILES]>,
+    /// The keys of the shapes that the search in this strip has gone through.
+    searched: Keys,
+    /// The first shape that the search or the drawing has not reached yet. Above 0, the next
+    /// step goes on with the same strip or region.
+    shape: u32,
 }
 
 impl Default for Picture {
@@ -89,6 +97,8 @@ impl Picture {
             waiting: Strips::ALL,
             next: (0, 0),
             found: None,
+            searched: [0; TILES],
+            shape: 0,
         }
     }
 
@@ -99,6 +109,7 @@ impl Picture {
         self.keys = [[None; TILES]; STRIPS];
         self.waiting = Strips::ALL;
         self.found = None;
+        self.shape = 0;
     }
 
     /// Goes one step on, from the top of the display to the bottom. Returns `true` when
@@ -106,7 +117,8 @@ impl Picture {
     ///
     /// A step either looks for changes in one strip of 8 rows, or it draws one region of
     /// the changes that were found there and passes it to `show`. When nothing changed
-    /// since the last round, it only compares `shown`.
+    /// since the last round, it only compares `shown`. A strip or a region with many shapes
+    /// takes several steps, and begins anew when its content changes meanwhile.
     ///
     /// When another screen opens, the step starts at the top, so the display changes once
     /// from the top to the bottom.
@@ -123,9 +135,13 @@ impl Picture {
         if old.is_some_and(|old| shown.is_other_view(&old)) {
             self.next = (0, 0);
             self.found = None;
+            self.shape = 0;
         }
         let changed = old.map_or(Strips::ALL, |old| shown.changed_since(&old));
         self.waiting.add(changed);
+        if changed.contains(self.next.0) {
+            self.shape = 0;
+        }
         match self.found {
             Some(new) => self.draw_found(new, draw, show),
             None => self.find_change(draw),
@@ -133,15 +149,24 @@ impl Picture {
     }
 
     fn find_change(&mut self, draw: impl Fn(&mut Canvas<'_>)) -> bool {
-        let Some(strip) = self.waiting.next(self.next.0) else {
-            self.next = (0, 0);
-            return true;
-        };
-        self.next = (strip, 0);
-        self.waiting.remove(strip);
-        let mut new: Keys = [0; TILES];
-        draw(&mut Canvas::keys(&mut new, top_of(strip).cast_signed()));
-        let new = new.map(Some);
+        if self.shape == 0 {
+            let Some(strip) = self.waiting.next(self.next.0) else {
+                self.next = (0, 0);
+                return true;
+            };
+            self.next = (strip, 0);
+            self.waiting.remove(strip);
+            self.searched = [0; TILES];
+        }
+        let strip = self.next.0;
+        let canvas = Canvas::keys(&mut self.searched, top_of(strip).cast_signed());
+        let mut canvas = canvas.limited(self.shape, CYCLES);
+        draw(&mut canvas);
+        self.shape = canvas.rest().unwrap_or(0);
+        if self.shape > 0 {
+            return false;
+        }
+        let new = self.searched.map(Some);
         let old = self.keys.get(strip);
         let Some(tile) = old.and_then(|old| changed_tile(old, &new, 0)) else {
             return self.leave_strip();
@@ -166,11 +191,17 @@ impl Picture {
             .unwrap_or_else(|| TILES.min(start + PART));
         let top = top_of(strip);
         let columns = coordinate(start * TILE_WIDTH)..coordinate(end * TILE_WIDTH);
-        draw(&mut Canvas::part(
+        let mut canvas = Canvas::part(
             &mut self.pixels,
             top.cast_signed(),
             (columns.start.cast_signed(), columns.end.cast_signed()),
-        ));
+        )
+        .limited(self.shape, CYCLES);
+        draw(&mut canvas);
+        self.shape = canvas.rest().unwrap_or(0);
+        if self.shape > 0 {
+            return false;
+        }
         show(Region {
             x: columns.start,
             y: top,

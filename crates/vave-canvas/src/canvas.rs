@@ -220,6 +220,45 @@ enum Target<'target> {
     Keys(&'target mut Keys),
 }
 
+/// The shapes that a canvas takes, so that a long picture can be drawn in parts.
+#[derive(Clone, Copy, Debug)]
+struct Limit {
+    /// The place of the next shape: the number of its part in the higher 16 bits, and its
+    /// number in the part. Only shapes that touch the canvas count.
+    next: u32,
+    /// The place of the first shape that is drawn.
+    first: u32,
+    /// The estimated cycles that are left. The shape that begins last can exceed them.
+    cycles: u32,
+    /// Whether [`next`](Self::next) lies after [`first`](Self::first), so that the canvas
+    /// may stop.
+    has_progress: bool,
+    /// Whether a shape found no cycles left. All later ones are left out too.
+    is_full: bool,
+}
+
+impl Limit {
+    const NONE: Self = Self {
+        next: 0,
+        first: 0,
+        cycles: u32::MAX,
+        has_progress: false,
+        is_full: false,
+    };
+    /// The distance between the places of two parts.
+    const PART: u32 = 1 << 16;
+}
+
+/// The estimated cycles of a shape for a row, and for each of its pixels.
+type Effort = (u32, u32);
+
+/// Whole rows get one colour.
+const COPIED: Effort = (60, 2);
+/// Rows are blended with one weight.
+const EVEN: Effort = (1_500, 10);
+/// Each pixel has a weight of its own.
+const SINGLE: Effort = (200, 45);
+
 /// Eight rows of the display. Each function draws the part of its shape that lies in
 /// them.
 ///
@@ -231,6 +270,7 @@ pub struct Canvas<'pixels> {
     top: i16,
     /// The first column that is drawn, and the one after the last.
     columns: (i16, i16),
+    limit: Limit,
 }
 
 impl<'pixels> Canvas<'pixels> {
@@ -251,6 +291,7 @@ impl<'pixels> Canvas<'pixels> {
             target: Target::Pixels(pixels),
             top,
             columns,
+            limit: Limit::NONE,
         }
     }
 
@@ -261,7 +302,110 @@ impl<'pixels> Canvas<'pixels> {
             target: Target::Keys(keys),
             top,
             columns: (0, 240),
+            limit: Limit::NONE,
         }
+    }
+
+    /// Leaves out the shapes before the place `first`, and those after this many cycles,
+    /// which are an estimate. The place 0 is the beginning.
+    ///
+    /// The same calls on canvases with the same rows and columns, each of which begins with
+    /// the [`rest`](Self::rest) of the one before, draw the whole content.
+    #[must_use]
+    pub const fn limited(mut self, first: u32, cycles: u32) -> Self {
+        self.limit = Limit {
+            next: 0,
+            first,
+            cycles,
+            has_progress: false,
+            is_full: false,
+        };
+        self
+    }
+
+    /// Begins a part of the content, which takes this many cycles beside its shapes.
+    /// Returns whether any shape before the next part is still to be drawn. Otherwise the
+    /// caller can leave out the work for the part, as long as no other part begins in it.
+    pub const fn begin_part(&mut self, cycles: u32) -> bool {
+        let limit = &mut self.limit;
+        if limit.is_full {
+            return false;
+        }
+        limit.next = (limit.next / Limit::PART + 1) * Limit::PART;
+        if limit.next / Limit::PART < limit.first / Limit::PART {
+            return false;
+        }
+        limit.has_progress |= limit.next > limit.first;
+        limit.is_full = limit.cycles == 0 && limit.has_progress;
+        limit.cycles = limit.cycles.saturating_sub(cycles);
+        !limit.is_full
+    }
+
+    /// Returns the place of the first shape for which no cycles were left, or `None` if there
+    /// is none.
+    #[must_use]
+    pub const fn rest(&self) -> Option<u32> {
+        if self.limit.is_full {
+            Some(self.limit.next)
+        } else {
+            None
+        }
+    }
+
+    /// Returns whether all further shapes are left out, so the caller need not compute
+    /// them.
+    #[must_use]
+    pub const fn is_full(&self) -> bool {
+        self.limit.is_full
+    }
+
+    /// Takes estimated cycles off for work beside the shapes. The next shape may then be
+    /// left for later.
+    pub const fn spend(&mut self, cycles: u32) {
+        self.limit.cycles = self.limit.cycles.saturating_sub(cycles);
+    }
+
+    /// Counts a shape that touches the canvas. Returns whether it is drawn now.
+    fn takes(&mut self, area: Area, effort: Effort) -> bool {
+        const FIXED: u32 = 600;
+        const KEY_COLUMN: u32 = 5;
+        if self.limit.is_full || !self.touches(area) {
+            return false;
+        }
+        if self.limit.next < self.limit.first {
+            self.limit.next += 1;
+            return false;
+        }
+        if self.limit.cycles == 0 && self.limit.has_progress {
+            self.limit.is_full = true;
+            return false;
+        }
+        self.limit.has_progress = true;
+        self.limit.next += 1;
+        let size = |range: Range<i16>| u32::try_from(range.len()).unwrap_or_default();
+        let width = size(self.columns_of(area.x..area.x + area.width));
+        let cycles = match self.target {
+            Target::Pixels(_) => {
+                let (row, pixel) = effort;
+                size(self.rows_of(area)) * (row + width * pixel)
+            }
+            Target::Keys(_) => width * KEY_COLUMN,
+        };
+        self.limit.cycles = self.limit.cycles.saturating_sub(FIXED + cycles);
+        true
+    }
+
+    /// Adds the soft corners of a shape to its effort, if they lie on the canvas.
+    fn with_corners(&self, area: Area, radius: i16, (row, pixel): Effort) -> Effort {
+        const CORNER_PIXEL: u32 = 400;
+        let has_corners =
+            self.shows(area.y, radius) || self.shows(area.y + area.height - radius, radius);
+        let corners = if has_corners {
+            radius.unsigned_abs().into()
+        } else {
+            0
+        };
+        (row + CORNER_PIXEL * corners, pixel)
     }
 
     /// Returns whether any of `height` rows from `y` on lies on the canvas.
@@ -282,8 +426,11 @@ impl<'pixels> Canvas<'pixels> {
     /// Fills the whole canvas.
     pub fn clear(&mut self, colour: Colour) {
         let area = Area::new(0, self.top, 240, Self::HEIGHT);
+        if !self.takes(area, COPIED) {
+            return;
+        }
         match &mut self.target {
-            Target::Pixels(_) => self.fill(area, colour),
+            Target::Pixels(_) => self.fill_pixels(area, colour),
             Target::Keys(keys) => {
                 keys::add_area(keys, self.top, (Shape::Clear, colour), area, (1, 0, 0));
             }
@@ -292,14 +439,22 @@ impl<'pixels> Canvas<'pixels> {
 
     /// Fills a rectangle with sharp corners.
     pub fn fill(&mut self, area: Area, colour: Colour) {
-        let rows = self.rows_of(area);
-        let columns = self.columns_of(area.x..area.x + area.width);
-        let pixels = match &mut self.target {
-            Target::Pixels(pixels) => pixels,
+        if !self.takes(area, COPIED) {
+            return;
+        }
+        match &mut self.target {
+            Target::Pixels(_) => self.fill_pixels(area, colour),
             Target::Keys(keys) => {
                 keys::add_area(keys, self.top, (Shape::Rounded, colour), area, (1, 0, 0));
-                return;
             }
+        }
+    }
+
+    fn fill_pixels(&mut self, area: Area, colour: Colour) {
+        let rows = self.rows_of(area);
+        let columns = self.columns_of(area.x..area.x + area.width);
+        let Target::Pixels(pixels) = &mut self.target else {
+            return;
         };
         let place = |coordinate: i16| usize::try_from(coordinate).unwrap_or(0);
         let rows = place(rows.start - self.top)..place(rows.end - self.top);
@@ -313,6 +468,9 @@ impl<'pixels> Canvas<'pixels> {
     /// Fills a rectangle whose corners have this radius.
     pub fn rounded(&mut self, area: Area, radius: i16, colour: Colour) {
         let radius = radius.min(area.width / 2).min(area.height / 2);
+        if !self.takes(area, self.with_corners(area, radius, COPIED)) {
+            return;
+        }
         if let Target::Keys(keys) = &mut self.target {
             keys::add_area(
                 keys,
@@ -323,7 +481,7 @@ impl<'pixels> Canvas<'pixels> {
             );
             return;
         }
-        self.fill(
+        self.fill_pixels(
             Area::new(
                 area.x,
                 area.y + radius,
@@ -338,7 +496,7 @@ impl<'pixels> Canvas<'pixels> {
             if !self.shows(y, 1) {
                 continue;
             }
-            self.fill(
+            self.fill_pixels(
                 Area::new(area.x + radius, y, area.width - 2 * radius, 1),
                 colour,
             );
@@ -353,6 +511,9 @@ impl<'pixels> Canvas<'pixels> {
 
     /// Draws a border inside an area whose corners have this radius.
     pub fn frame(&mut self, area: Area, radius: i16, border: i16, colour: Colour) {
+        if !self.takes(area, self.with_corners(area, radius, EVEN)) {
+            return;
+        }
         if let Target::Keys(keys) = &mut self.target {
             add_frame(keys, self.top, area, (radius, border), colour);
             return;
@@ -369,6 +530,9 @@ impl<'pixels> Canvas<'pixels> {
         colour: Colour,
         drawn: i16,
     ) {
+        if !self.takes(area, self.with_corners(area, radius, SINGLE)) {
+            return;
+        }
         let Area { width, height, .. } = area;
         let around = 2 * (width + height);
         let half = width / 2;
@@ -430,6 +594,20 @@ impl<'pixels> Canvas<'pixels> {
     /// Fills a rectangle whose place and size are in sixteenths of a pixel. Pixels at
     /// its edges are covered partly.
     pub fn fine(&mut self, area: Area, colour: Colour) {
+        let pixels = |start: i16, size: i16| {
+            let end = start + size;
+            start.div_euclid(16)..end.div_euclid(16) + i16::from(end.rem_euclid(16) > 0)
+        };
+        let (columns, rows) = (pixels(area.x, area.width), pixels(area.y, area.height));
+        let touched = Area::new(
+            columns.start,
+            rows.start,
+            columns.end - columns.start,
+            rows.end - rows.start,
+        );
+        if !self.takes(touched, EVEN) {
+            return;
+        }
         if let Target::Keys(keys) = &mut self.target {
             keys::add_area(keys, self.top, (Shape::Fine, colour), area, (16, 0, 0));
             return;
@@ -438,12 +616,8 @@ impl<'pixels> Canvas<'pixels> {
             let (first, end) = (start.max(pixel * 16), (start + size).min(pixel * 16 + 16));
             (end - first).max(0).unsigned_abs()
         };
-        let pixels = |start: i16, size: i16| {
-            let end = start + size;
-            start.div_euclid(16)..end.div_euclid(16) + i16::from(end.rem_euclid(16) > 0)
-        };
-        let columns = self.columns_of(pixels(area.x, area.width));
-        for y in self.rows_of_range(pixels(area.y, area.height)) {
+        let columns = self.columns_of(columns);
+        for y in self.rows_of_range(rows) {
             let row = covered(y, area.y, area.height);
             let mut cover = |columns: Range<i16>, weight: u16| {
                 self.blend_row((columns, y), colour, row * weight);
@@ -466,6 +640,9 @@ impl<'pixels> Canvas<'pixels> {
     /// Each line has an upper and a lower end in sixteenths of a pixel. Pixels at the ends
     /// are covered partly.
     pub fn lines(&mut self, x: i16, lines: impl Iterator<Item = (i16, i16)>, colour: Colour) {
+        if !self.takes(Area::new(0, self.top, 240, Self::HEIGHT), SINGLE) {
+            return;
+        }
         let strip = (self.top * 16, (self.top + Self::HEIGHT) * 16);
         for (x, (upper, lower)) in (x..).zip(lines) {
             let (upper, lower) = (upper.max(strip.0), lower.min(strip.1));
@@ -490,7 +667,7 @@ impl<'pixels> Canvas<'pixels> {
         let coordinate = |pixels: usize| i16::try_from(pixels).unwrap_or(i16::MAX);
         let width = coordinate(icon.width);
         let area = Area::new(x, y, width, coordinate(icon.coverage.len() / bytes));
-        if self.rows_of(area).is_empty() {
+        if !self.takes(area, SINGLE) {
             return;
         }
         if let Target::Keys(keys) = &mut self.target {
@@ -500,9 +677,6 @@ impl<'pixels> Canvas<'pixels> {
                 Area::new(x, y - self.top, width, 0),
                 icon.coverage,
             );
-            return;
-        }
-        if self.columns_of(x..x + width).is_empty() {
             return;
         }
         for (y, row) in (y..).zip(icon.coverage.chunks_exact(bytes)) {

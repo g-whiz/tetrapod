@@ -1,6 +1,9 @@
 use core::cell::Cell;
 
-use vave_seq::{ClipSettings, ClipSwing, Edit, StepCount, StepLength};
+use vave_seq::{
+    ClipSettings, ClipStep, ClipSwing, Edit, Note, NoteLength, NoteNumber, Pitch, StepCount,
+    StepLength,
+};
 use vave_ui::canvas::{Area, Canvas, Colour, Pixels, ROWS, SMALL, WIDTH};
 use vave_ui::{Button, Knob, Picture, Screen, Shown};
 
@@ -588,4 +591,124 @@ fn another_screen_is_drawn_once_from_the_top_to_the_bottom() {
     assert_eq!(places.first(), Some(&(0, 0)));
     assert!(places.is_sorted());
     assert!(places.len() <= 60);
+}
+
+/// Fills a clip with 128 notes that lie over each other on all pages.
+fn fill(stage: &mut Stage, on: u8) {
+    for number in 0..128 {
+        let step = ClipStep::new(number / 2 % 64).unwrap();
+        let length = NoteLength::new(16 * 240).unwrap();
+        let sound = if on < 2 { number % 8 } else { 40 + number % 24 };
+        let pitch = Pitch::Note(NoteNumber::new(sound).unwrap());
+        let edit = Edit::Note(clip(on, 0), Note::new(step, length, pitch));
+        stage.session.edit(&edit).unwrap();
+    }
+}
+
+/// A canvas that stops after a few cycles and goes on from there draws the same pixels as
+/// one that draws everything at once.
+#[test]
+fn a_picture_in_parts_is_the_same_as_a_whole_one() {
+    let mut stage = Stage::new();
+    for on in 0..4 {
+        fill(&mut stage, on);
+    }
+    for on in 0..5 {
+        if on < 4 {
+            stage.open(on, 0);
+        } else {
+            stage.tap(button(Button::Home));
+            stage.tap(button(Button::Home));
+        }
+        let whole = stage.drawn_from(0);
+        for (cycles, columns) in [(1, (0, 240)), (30_000, (120, 240))] {
+            let mut most = 0;
+            for top in (0..240).step_by(ROWS) {
+                let mut pixels: Pixels = [[0; WIDTH]; ROWS];
+                let (mut place, mut passes) = (Some(0), 0);
+                while let Some(first) = place {
+                    let canvas = Canvas::part(&mut pixels, top, columns);
+                    let mut canvas = canvas.limited(first, cycles);
+                    let now = stage.time();
+                    stage.interface.draw(&mut canvas, &stage.session, now);
+                    place = canvas.rest();
+                    assert!(place.is_none_or(|place| place > first), "no progress");
+                    passes += 1;
+                }
+                most = most.max(passes);
+                let row = usize::try_from(top).unwrap();
+                let (first, end) = (columns.0.unsigned_abs(), columns.1.unsigned_abs());
+                let columns = usize::from(first)..usize::from(end);
+                for (pixels, whole) in pixels.iter().zip(whole.chunks(240).skip(row)) {
+                    let pixels = pixels[columns.clone()]
+                        .iter()
+                        .map(|pixel| pixel.to_be_bytes());
+                    assert!(
+                        pixels.eq(whole[columns.clone()].iter().copied()),
+                        "track {on}"
+                    );
+                }
+            }
+            assert!(most > 2, "{most} passes");
+        }
+    }
+}
+
+/// A strip with many shapes changes while its search and its drawing go on.
+#[test]
+fn a_change_between_the_parts_of_a_strip_reaches_the_display() {
+    let mut stage = Stage::new();
+    fill(&mut stage, 3);
+    stage.open(3, 0);
+    stage.draw();
+    let mut picture = Picture::new();
+    let mut display = vec![[0; 2]; 240 * 240];
+    let mut is_complete = false;
+    for step in 0..6_000 {
+        if step < 3_000 && step % 7 == 0 {
+            stage.turn(Knob::Select, if step % 2 == 0 { 1 } else { -1 });
+        }
+        let now = stage.time();
+        is_complete = picture.draw_next(
+            stage.interface.shown(&stage.session, now),
+            |canvas| stage.interface.draw(canvas, &stage.session, now),
+            |region| {
+                let width = usize::from(region.width());
+                let start = usize::from(region.y()) * 240 + usize::from(region.x());
+                for (row, pixels) in region.bytes().as_chunks().0.chunks(width).enumerate() {
+                    display[start + row * 240..][..width].copy_from_slice(pixels);
+                }
+            },
+        );
+    }
+    assert!(is_complete);
+    assert_eq!(display, stage.drawn_from(0));
+}
+
+/// Returns how often the clip that plays on track 0 changes its colour in four beats.
+fn colour_changes(stage: &mut Stage) -> usize {
+    let red = (0xda69_u16).to_be_bytes();
+    let mut seen = Vec::new();
+    for _ in 0..110 {
+        stage.play(12);
+        stage.draw();
+        let pixels = stage.display.iter().filter(|pixel| **pixel == red).count();
+        seen.push(pixels > 900);
+    }
+    assert_eq!(stage.drawn_from(0), stage.display);
+    seen.windows(2).filter(|pair| pair[0] != pair[1]).count()
+}
+
+#[test]
+fn a_playing_clip_flashes_on_the_display_only_while_it_waits_for_its_end() {
+    let mut stage = Stage::with_demo();
+    stage.tap(white(0));
+    stage.play(20);
+    assert_eq!(colour_changes(&mut stage), 0);
+    let mut stage = Stage::with_demo();
+    stage.tap(white(0));
+    stage.play(20);
+    stage.tap(white(0));
+    let changes = colour_changes(&mut stage);
+    assert!((11..=17).contains(&changes), "{changes} changes");
 }

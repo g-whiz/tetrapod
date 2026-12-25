@@ -11,8 +11,8 @@ pub const PICTURE_BYTES: usize = SIZE as usize * SIZE as usize * 4;
 
 const SAMPLE_RATE: u64 = 44_100;
 /// The number of steps of a picture that follow each block. A step looks at one strip
-/// of the display or draws half of one.
-const STEPS: usize = 9;
+/// of the display or draws half of one, or a part of that if there are many shapes.
+const STEPS: usize = 16;
 /// The number of times that the waveforms read samples after each block.
 const READS: usize = 8;
 /// The shortest time between the starts of two pictures.

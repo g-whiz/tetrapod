@@ -327,11 +327,8 @@ fn tone(image: &[u8], expected_log: &str) -> Result<String, String> {
 /// The cycles of a block of 128 frames and those of a thirtieth of a second, at 320 MHz.
 const CYCLES_PER_BLOCK: u64 = 928_798;
 const CYCLES_PER_PICTURE: u64 = 320_000_000 / 30;
-/// What plays while a step may need more than [`STEP_LIMIT`]: more long notes than anybody
-/// can hear at once, one over the other.
-const UNLIMITED: &str = "long notes";
 /// The most that a step of a picture may need, in thousandths of a block.
-const STEP_LIMIT: u64 = 400;
+const STEP_LIMIT: u64 = 200;
 
 fn drawing_cost(image: &[u8]) -> Result<String, String> {
     let screens = measure_drawing(image, DRAWING_LIMIT_MS).map_err(|error| error.to_string())?;
@@ -357,9 +354,7 @@ fn drawing_cost(image: &[u8]) -> Result<String, String> {
         let steps = screen.pictures.iter().flatten();
         let step = steps.map(|step| step.cost.calibrated_cycles()).max();
         let step = step.unwrap_or_default();
-        if !screen.name.starts_with(UNLIMITED) {
-            largest = largest.max(percent(step, CYCLES_PER_BLOCK));
-        }
+        largest = largest.max(percent(step, CYCLES_PER_BLOCK));
         lines.push(format!(
             "{:<42} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>9} {:>9}",
             screen.name,
@@ -375,7 +370,7 @@ fn drawing_cost(image: &[u8]) -> Result<String, String> {
     }
     let (largest_text, limit) = (tenths(largest), tenths(STEP_LIMIT));
     lines.push(format!(
-        "the slowest step needs {largest_text} of a block, and the limit is {limit}, which does not count for {UNLIMITED}"
+        "the slowest step needs {largest_text} of a block, and the limit is {limit}"
     ));
     let table = lines.join("\n");
     if largest > STEP_LIMIT {

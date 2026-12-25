@@ -104,6 +104,7 @@ impl Device {
         }
         self.show_chop();
         self.tap(home);
+        self.tap(home);
         if self.fill_clips(1).is_none() {
             write_line("the notes do not fit");
             return;

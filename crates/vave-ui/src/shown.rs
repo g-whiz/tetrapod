@@ -1,4 +1,4 @@
-use vave_seq::{ClipId, ClipIndex, TRACKS, TrackIndex};
+use vave_seq::{ClipId, ClipIndex, Launch, TRACKS, TrackIndex};
 
 use crate::{
     Interface, Screen, Session, Time,
@@ -54,7 +54,7 @@ impl Strips {
 struct ShownTrack {
     /// The clip that plays, and how much of the line around it is drawn.
     playing: Option<(ClipIndex, i16)>,
-    /// The clip that waits, and whether it is bright now.
+    /// The clip that waits for its launch or its end, and whether its flash is on.
     waiting: Option<(ClipIndex, bool)>,
 }
 
@@ -191,9 +191,12 @@ fn shown_track(session: &Session, track: TrackIndex, now: Time) -> ShownTrack {
     let playing = status.clip().zip(status.position());
     ShownTrack {
         playing: playing.map(|(clip, position)| (clip, draw::line_length(position))),
-        waiting: session
-            .waiting(track)
-            .map(|clip| (clip, is_wait_on(status, now))),
+        waiting: match status.waiting() {
+            Launch::Start(clip) => Some(clip),
+            Launch::Stop => status.clip(),
+            Launch::Keep => None,
+        }
+        .map(|clip| (clip, is_wait_on(status, now))),
     }
 }
 
