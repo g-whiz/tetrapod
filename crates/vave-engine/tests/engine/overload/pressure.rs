@@ -246,7 +246,8 @@ impl Song {
 
 /// Three late blocks at the start raise the pressure to its highest level. Two notes in every
 /// half second then exceed the threshold of that level, because the last note of each track
-/// always starts. Real blocks take up to 6% more than their plan.
+/// always starts. The blocks of the first song take up to 5% more than their plan, and those of
+/// the second one up to 4%. With 1% more, a full block of the song would be late.
 #[test]
 fn a_song_whose_last_notes_exceed_the_budget_leaves_the_highest_level() {
     let synthesizer = INSERTS_AND_CHANNEL.plus(SYNTHESIZER_MODULATION);
@@ -256,17 +257,19 @@ fn a_song_whose_last_notes_exceed_the_budget_leaves_the_highest_level() {
             [Kind::Notes, Kind::Notes],
             [VoiceKind::Synthesizer; 2],
             [synthesizer; 2],
+            105,
         ),
         (
             [Kind::Chops, Kind::Notes],
             [VoiceKind::ReplacingChop, VoiceKind::Synthesizer],
             [sampler, synthesizer],
+            104,
         ),
     ];
-    let songs = songs
-        .into_iter()
-        .flat_map(|song| [100, 106].map(|percent| (song, percent)));
-    for ((kinds, costs, fixed), percent) in songs {
+    let songs = songs.into_iter().flat_map(|(kinds, costs, fixed, most)| {
+        [100, most].map(|percent| (kinds, costs, fixed, percent))
+    });
+    for (kinds, costs, fixed, percent) in songs {
         let mut random = Random::new(5);
         let mut song = Song::new(kinds, costs, fixed);
         let mut state = PressureState::new();

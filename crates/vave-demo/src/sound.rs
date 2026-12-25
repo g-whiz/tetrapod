@@ -160,7 +160,9 @@ fn modulation(cell: &'static StaticCell<TrackModulation>) -> &'static mut TrackM
 
 #[inline(never)]
 fn synthesizer(cell: &'static StaticCell<Synthesizer>, patch: &Patch) -> &'static mut Synthesizer {
-    cell.init_with(|| Synthesizer::new(patch))
+    let synthesizer = cell.init_with(|| Synthesizer::EMPTY);
+    synthesizer.follow(patch);
+    synthesizer
 }
 
 #[inline(never)]
