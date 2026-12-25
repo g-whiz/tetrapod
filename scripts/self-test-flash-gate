@@ -388,12 +388,31 @@ case_keep_alive_messages_end_after_three_restarts() {
     same "$(count 'vave-unit wait')" 3
     contains output "restart 1 of at most 3, and the next answer names the cause of the reset"
     contains output "restart 3 of at most 3"
-    contains output "failed: the unit left USB again after 3 restarts"
+    contains output "failed: the unit left USB or started again after 3 restarts"
+}
+
+case_keep_alive_messages_end_for_a_build_that_is_back_before_the_next_one() {
+    build_unit_tool
+    fake uptime-pause 0.1
+    fake crashes-every 4
+    unattended 1 flash-gate unit keep-alive
+    same "$(count 'vave-unit keep-alive')" 4
+    contains output "restart 3 of at most 3"
+    contains output "failed: the unit left USB or started again after 3 restarts"
+}
+
+case_keep_alive_messages_go_on_while_the_unit_runs() {
+    build_unit_tool
+    fake uptime-pause 0.1
+    fake keep-alive-lasts 15
+    unattended 0 flash-gate unit keep-alive
+    same "$(count 'vave-unit keep-alive')" 1
+    lacks output "restart 1"
 }
 
 case_flash_ends_the_keep_alive_messages_for_the_old_build() {
     mkdir -p "${FAKE_DIRECTORY}"
-    tmux new-session -d -s vave-keep-alive flock "${FAKE_DIRECTORY}/keep-alive-lock" /bin/sleep 30
+    tmux new-session -d -s vave-keep-alive flock "${FAKE_DIRECTORY}/keep-alive-lock" /bin/sleep 600
     unattended 0 flash-gate flash vave-firmware-test
 }
 
@@ -2038,7 +2057,7 @@ case_timing_runs_and_reports() {
 
 keep_alive_messages_are_sent() {
     mkdir -p "${FAKE_DIRECTORY}"
-    tmux new-session -d -s vave-keep-alive flock "${FAKE_DIRECTORY}/keep-alive-lock" /bin/sleep 30
+    tmux new-session -d -s vave-keep-alive flock "${FAKE_DIRECTORY}/keep-alive-lock" /bin/sleep 600
     : >fake/commands
 }
 

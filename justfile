@@ -568,7 +568,7 @@ flash-forget-failure:
 unit-power STATE:
     @scripts/flash-gate power "$1"
 
-# Run a command of vave-unit on the recovery computer, which the unit is connected to: status, keep-alive, wait, test NAME, count-blocks, download-mode, or records FILE
+# Run a command of vave-unit on the recovery computer, which the unit is connected to: status, keep-alive, wait, test NAME, download-mode, or records FILE
 [group('unit')]
 unit +COMMAND:
     @scripts/flash-gate unit "$@"

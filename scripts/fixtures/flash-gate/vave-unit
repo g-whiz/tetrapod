@@ -12,6 +12,8 @@ case "$1" in
         [[ "${unit}" == running ]] || exit 3
         status="$(printf 'time = %s\nclock_mhz = 320.0\nbattery = %s' "$(($(date +%s) - $(value status-age 0)))" "$(value battery 700)")"
         printf '%s\n' "${status}"
+        read -r now _ </proc/uptime
+        printf 'uptime_s = %s\n' "$((${now%.*} % $(value crashes-every 1000000000)))"
         ;;
     download-mode)
         [[ "$(value download-mode good)" == good ]] || exit 3
@@ -61,7 +63,7 @@ case "$1" in
             exit 7
         fi
         # It ends with the case.
-        while [[ -e "${FAKE}/commands" && "${SECONDS}" -lt 30 ]]; do
+        while [[ -e "${FAKE}/commands" && "${SECONDS}" -lt "$(value keep-alive-lasts 120)" ]]; do
             /bin/sleep 0.1
         done
         ;;
