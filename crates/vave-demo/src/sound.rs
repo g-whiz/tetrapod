@@ -257,10 +257,6 @@ impl Sound {
     /// Fills a new session with the demo as the first of four projects, whose changes are
     /// not lost without a question.
     ///
-    /// # Errors
-    ///
-    /// Returns [`EditError`] if the demo does not fit into a song.
-    ///
     /// # Examples
     ///
     /// ```
@@ -273,6 +269,10 @@ impl Sound {
     /// sound.set_up(&mut session, &mut interface, &mut projects)?;
     /// # Ok::<(), Box<dyn core::error::Error>>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError`] if the demo does not fit into a song.
     pub fn set_up(
         &self,
         session: &mut Session,
