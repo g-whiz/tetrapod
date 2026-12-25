@@ -62,7 +62,10 @@ use static_cell::ConstStaticCell;
 use vave_app::{App, BLOCK_FRAMES, Block, Input, LoadReport, REGION_HEIGHT, Storage, Time};
 use vave_recovery::{Path, SysExReader, sysex_bytes};
 
-use crate::status::Status;
+use crate::{service::handle as handle_service, status::Status};
+
+/// The time after which the lights follow the song without an input.
+const LIGHTS_MILLIS: u32 = 40;
 
 static STORAGE: Storage = Storage::new();
 static BLOCK: ConstStaticCell<Block> = ConstStaticCell::new([[0; 2]; BLOCK_FRAMES]);

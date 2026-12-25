@@ -7,17 +7,13 @@ use fm1::{
     panel::{Button, Controls, Encoder, Event, Leds, PianoKey, Play, PlayLedState, Switch},
     time::{Timers, cycles},
 };
+use vave_app::PacketKind;
 use vave_recovery::PacketQueue;
 
 const TICKS_PER_MS: u32 = Timers::CRYSTAL_HZ / 1000;
 /// The reads of a running counter in which it must change. It counts every 13 cycles.
 const COUNTER_READS: u32 = 64;
 const NO_COUNT: u32 = u32::MAX;
-
-const PRESS: u8 = 0;
-const RELEASE: u8 = 1;
-const TURN: u8 = 2;
-const VOLUME: u8 = 3;
 
 pub(crate) const INPUT_PACKETS: usize = 64;
 
@@ -56,6 +52,10 @@ pub(crate) struct Scanner {
     /// What `leds` shows, or nothing at the start.
     lights: Option<[u32; 2]>,
     last_millisecond: u32,
+    /// The keys and buttons whose release waits for room in the queue, one bit each.
+    releases: u64,
+    /// The position of MASTER that waits for room.
+    volume: Option<[u8; 4]>,
 }
 
 impl Scanner {
@@ -67,6 +67,8 @@ impl Scanner {
             leds: Leds::default(),
             lights: None,
             last_millisecond: cycles(),
+            releases: 0,
+            volume: None,
         }
     }
 
@@ -87,11 +89,59 @@ impl Scanner {
         if let Some(scan) = self.controls.scan(&self.leds) {
             let count = scan.battery_raw().map_or(NO_COUNT, u32::from);
             BATTERY.store(count, Ordering::Relaxed);
-            for packet in scan.events().filter_map(encode) {
-                INPUTS.push(packet);
+            for event in scan.events() {
+                self.report(event);
             }
         }
+        self.send_waiting();
         self.show_lights();
+    }
+
+    /// Puts an event into the queue. A press or a turn that finds it full is lost. A lost
+    /// release would leave a key held for good, so a release waits, and so does the last
+    /// position of MASTER.
+    fn report(&mut self, event: Event) {
+        match event {
+            Event::Pressed(switch) => {
+                // A press must not overtake the release before it.
+                if self.releases == 0
+                    && let Some(number) = number(switch)
+                {
+                    INPUTS.push([PacketKind::Press as u8, number, 0, 0]);
+                }
+            }
+            Event::Released(switch) => {
+                if let Some(number) = number(switch) {
+                    self.releases |= 1 << number;
+                    self.send_waiting();
+                }
+            }
+            Event::Turned { encoder, detents } => {
+                let mut knobs = (0..).zip(Encoder::ALL);
+                if let Some((number, _)) = knobs.find(|(_, other)| *other == encoder) {
+                    INPUTS.push([PacketKind::Turn as u8, number, detents.cast_unsigned(), 0]);
+                }
+            }
+            Event::MasterChanged(level) => {
+                if let Some(level) = level {
+                    let [high, low] = level.raw().to_be_bytes();
+                    self.volume = Some([PacketKind::Volume as u8, high, low, 0]);
+                }
+            }
+        }
+    }
+
+    fn send_waiting(&mut self) {
+        while self.releases != 0 {
+            let [number, ..] = self.releases.trailing_zeros().to_le_bytes();
+            if !INPUTS.push([PacketKind::Release as u8, number, 0, 0]) {
+                return;
+            }
+            self.releases &= self.releases - 1;
+        }
+        if self.volume.is_some_and(|packet| INPUTS.push(packet)) {
+            self.volume = None;
+        }
     }
 
     fn show_lights(&mut self) {
@@ -114,22 +164,6 @@ impl Scanner {
             }
         }
     }
-}
-
-fn encode(event: Event) -> Option<[u8; 4]> {
-    Some(match event {
-        Event::Pressed(switch) => [PRESS, number(switch)?, 0, 0],
-        Event::Released(switch) => [RELEASE, number(switch)?, 0, 0],
-        Event::Turned { encoder, detents } => {
-            let mut knobs = (0..).zip(Encoder::ALL);
-            let (number, _) = knobs.find(|(_, other)| *other == encoder)?;
-            [TURN, number, detents.cast_unsigned(), 0]
-        }
-        Event::MasterChanged(level) => {
-            let [high, low] = level?.raw().to_be_bytes();
-            [VOLUME, high, low, 0]
-        }
-    })
 }
 
 fn number(switch: Switch) -> Option<u8> {

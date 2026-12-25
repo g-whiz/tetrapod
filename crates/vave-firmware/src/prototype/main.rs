@@ -9,9 +9,9 @@
 
 #[path = "../emulator_log.rs"]
 mod emulator_log;
-// The shared interrupt entry calls `service::handle`. The file has a name of its own, so
-// that it does not pass for the module of the firmware.
-#[path = "panel_scan.rs"]
+#[expect(dead_code, reason = "the prototype shows no battery")]
+#[path = "../scanner.rs"]
+mod scanner;
 mod service;
 #[path = "../stop.rs"]
 mod stop;
@@ -25,13 +25,14 @@ use fm1::{
     entry,
 };
 use static_cell::{ConstStaticCell, StaticCell};
+use vave_app::Input;
 use vave_demo::{Memory, Sound};
 use vave_ui::{
     Interface, Picture, Session, Shown, Time,
     canvas::{Canvas, Colour, SMALL},
 };
 
-use crate::service::Input;
+use crate::service::handle as handle_service;
 
 entry!(run);
 
@@ -39,8 +40,8 @@ entry!(run);
 const FRAMES: usize = 256;
 /// The pause after a picture, which leaves the processor idle for most of the time.
 const PICTURE_MILLIS: u32 = 40;
-/// How long the first screen shows unless a control moves.
-const NOTICE_MILLIS: u32 = 4_000;
+/// The time after which the lights follow the song without an input.
+const LIGHTS_MILLIS: u32 = 40;
 const NOTICE: [&str; 6] = [
     "vave-breaker",
     "",
@@ -73,7 +74,7 @@ fn set_up(board: Board) -> Device {
         emulator_log::write_line("vave-prototype: no display");
         stop::halt();
     };
-    service::start(board.timer2, board.panel.into_controls());
+    service::start(board.timer2, board.panel);
     let Ok(stream) = board.audio.into_stream_with_frames::<FRAMES>() else {
         emulator_log::write_line("vave-prototype: no audio output");
         stop::halt();
@@ -85,11 +86,12 @@ fn set_up(board: Board) -> Device {
         interface: INTERFACE.init_with(Interface::new),
         picture: PICTURE.take(),
         block: BLOCK.take(),
-        display,
+        display: Some(display),
         stream,
         shows_notice: true,
         last_picture: None,
-        last_input: Time::from_millis(0),
+        last_input: now(),
+        last_lights: now(),
     }
 }
 
@@ -99,12 +101,14 @@ struct Device {
     interface: &'static mut Interface,
     picture: &'static mut Picture,
     block: &'static mut Block<FRAMES>,
-    display: Display,
+    /// The display, unless it has failed. Its driver then refuses everything.
+    display: Option<Display>,
     stream: Stream<FRAMES>,
     shows_notice: bool,
     /// The end of the last picture, or nothing while one is being drawn.
     last_picture: Option<Time>,
     last_input: Time,
+    last_lights: Time,
 }
 
 impl Device {
@@ -119,7 +123,7 @@ impl Device {
                 block
             });
             if refill == Refill::WouldBlock {
-                let now = service::now();
+                let now = now();
                 if self.last_input != now {
                     self.last_input = now;
                     self.take_input(now);
@@ -146,27 +150,38 @@ impl Device {
     }
 
     fn picture_is_due(&self) -> bool {
-        self.last_picture
-            .is_none_or(|then| service::now().millis_since(then) >= PICTURE_MILLIS)
+        self.display.is_some()
+            && self
+                .last_picture
+                .is_none_or(|then| now().millis_since(then) >= PICTURE_MILLIS)
     }
 
     fn take_input(&mut self, now: Time) {
         self.interface.advance(self.session, now);
-        while let Some(input) = service::next_input() {
+        let mut has_input = false;
+        while let Some(packet) = scanner::INPUTS.pop() {
+            let Some(input) = Input::from_packet(packet) else {
+                continue;
+            };
+            has_input = true;
             match input {
                 Input::Volume(volume) => self.sound.set_volume(volume),
                 Input::Event(_) if self.shows_notice => self.shows_notice = false,
                 Input::Event(event) => self.interface.handle(event, self.session, now),
+                _ => {}
             }
         }
-        if now.millis_since(Time::from_millis(0)) >= NOTICE_MILLIS {
-            self.shows_notice = false;
+        if has_input || now.millis_since(self.last_lights) >= LIGHTS_MILLIS {
+            self.last_lights = now;
+            scanner::set_lights(self.interface.lights(self.session, now).by_number());
         }
-        service::set_lights(self.interface.lights(self.session, now));
     }
 
     fn draw_step(&mut self) {
-        let now = service::now();
+        let Some(display) = &mut self.display else {
+            return;
+        };
+        let now = now();
         let draw = |canvas: &mut Canvas<'_>| {
             if self.shows_notice {
                 draw_notice(canvas);
@@ -174,7 +189,6 @@ impl Device {
                 self.interface.draw(canvas, self.session, now);
             }
         };
-        let display = &mut self.display;
         let mut is_lost = false;
         let shown = if self.shows_notice {
             Shown::other(0)
@@ -188,11 +202,15 @@ impl Device {
             is_lost |= written.is_err();
         });
         self.last_picture = is_complete.then_some(now);
-        if self.display.flush().is_err() || is_lost {
-            self.picture.forget();
+        if display.flush().is_err() || is_lost {
+            self.display = None;
             emulator_log::write_line("vave-prototype: the display does not answer");
         }
     }
+}
+
+fn now() -> Time {
+    Time::from_millis(scanner::millis())
 }
 
 /// Waits for the next interrupt, of which the timer raises one every 200 us.

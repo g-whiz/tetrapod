@@ -1,5 +1,7 @@
-//! The entries of the service interrupt and of processor exceptions, and the
-//! registers that lead to them.
+//! The entries of the service interrupt and of processor exceptions, the registers
+//! that lead to them, and the cell for the data of the handler.
+
+use core::cell::UnsafeCell;
 
 #[cfg(target_os = "none")]
 pub(crate) use device::{enable_exceptions, enable_service};
@@ -10,7 +12,56 @@ pub(crate) const fn enable_exceptions() {}
 /// Checks on the host that the handler has the type that the entry calls.
 #[cfg(not(target_os = "none"))]
 pub(crate) const fn enable_service() {
-    let _: extern "C" fn() = crate::service::handle;
+    let _: extern "C" fn() = crate::handle_service;
+}
+
+/// What the handler of the service interrupt owns once the interrupt is enabled.
+pub(crate) struct HandlerCell<T>(UnsafeCell<Option<T>>);
+
+#[expect(
+    unsafe_code,
+    reason = "an interrupt handler reaches its data only through a static"
+)]
+// SAFETY: The callers of `fill` and `with` promise that these never run at the same
+// time. Both run on CPU0, so a value that must stay on one processor may be inside.
+unsafe impl<T> Sync for HandlerCell<T> {}
+
+impl<T> HandlerCell<T> {
+    pub(crate) const fn new() -> Self {
+        Self(UnsafeCell::new(None))
+    }
+
+    /// Stores what the handler will use.
+    ///
+    /// # Safety
+    ///
+    /// The service interrupt is off.
+    #[expect(
+        unsafe_code,
+        reason = "an interrupt handler reaches its data only through a static"
+    )]
+    pub(crate) unsafe fn fill(&self, value: T) {
+        // SAFETY: The interrupt is off, so nothing else uses the cell.
+        unsafe { *self.0.get() = Some(value) };
+    }
+
+    /// Lets the handler use its data, if the cell is filled.
+    ///
+    /// # Safety
+    ///
+    /// Only the handler of the service interrupt calls it, and `run` does not call it
+    /// again.
+    #[expect(
+        unsafe_code,
+        reason = "an interrupt handler reaches its data only through a static"
+    )]
+    pub(crate) unsafe fn with(&self, run: impl FnOnce(&mut T)) {
+        // SAFETY: The cell was filled before the interrupt was enabled, only the
+        // handler uses it now, and a handler does not interrupt itself.
+        if let Some(value) = unsafe { &mut *self.0.get() } {
+            run(value);
+        }
+    }
 }
 
 #[cfg(target_os = "none")]
@@ -45,7 +96,7 @@ mod device {
         "{{psr, reti}} = [sp++]",
         "csync",
         "rti",
-        handle = sym crate::service::handle,
+        handle = sym crate::handle_service,
     );
 
     // An exception may come from a bad stack pointer, so its entry uses no
