@@ -107,10 +107,7 @@ fn set_base(modulation: &mut TrackModulation, number: u8, value: Norm) {
 
 /// Checks that gains follow straight lines through points, which are a frame and a gain.
 fn assert_lines(gains: &[f32], points: &[(u16, f32)]) {
-    for line in points.windows(2) {
-        let [(start, from), (end, to)] = *line else {
-            unreachable!("a window of two points");
-        };
+    for (&(start, from), &(end, to)) in points.iter().zip(&points[1..]) {
         for frame in start..end {
             let share = f32::from(frame + 1 - start) / f32::from(end - start);
             assert_near(gains[usize::from(frame)], from + share * (to - from));
@@ -125,6 +122,7 @@ fn a_turned_level_and_pan_move_in_a_straight_line_over_a_block() {
         (PAN, Norm::ZERO, Norm::ONE, [(1.0, 0.0), (0.0, 1.0)]),
     ] {
         let mut modulation = modulation();
+        set_base(&mut modulation, LEVEL, Norm::ONE);
         set_base(&mut modulation, number, start);
         let gains = gains(8, &mut modulation, |tick, modulation| {
             if tick == 2 {
@@ -184,10 +182,12 @@ fn a_connection_to_the_level_does_not_shorten_a_turn_of_the_pan() {
     let mut modulation = modulation();
     let level = modulation.patch().parameter(Place::Channel, LEVEL).unwrap();
     let source = Source::Macro(MacroIndex::new(0).unwrap());
-    let connection = Connection::new(source, level, Amount::new(-32_768).unwrap());
-    let place = ConnectionIndex::new(0).unwrap();
-    let change = PatchChange::Connection(place, Some(connection));
-    modulation.apply(&change).unwrap();
+    let connection = Connection::new(source, level, Amount::new(-Amount::ONE.steps()).unwrap());
+    for place in [0, 1] {
+        let place = ConnectionIndex::new(place).unwrap();
+        let change = PatchChange::Connection(place, Some(connection));
+        modulation.apply(&change).unwrap();
+    }
     set_base(&mut modulation, LEVEL, Norm::ONE);
     let [left, right] = gains(8, &mut modulation, |tick, modulation| match tick {
         1 => set_base(modulation, PAN, Norm::ONE),
@@ -232,21 +232,22 @@ fn click_of(number: u8, from: Norm, to: Norm) -> f64 {
 }
 
 #[test]
-fn a_turned_level_and_pan_do_not_click() {
+fn a_turned_level_and_pan_click_no_more_than_this() {
     let decibels = |steps: u16| Norm::new((u32::from(steps) * 32_768 / 60).try_into().unwrap());
     let level = |steps| decibels(steps).unwrap();
     let pan = |percent: u32| Norm::new((percent * 32_768 / 200).try_into().unwrap()).unwrap();
-    for (name, number, from, to) in [
-        ("level up by 1 dB", LEVEL, level(50), level(51)),
-        ("level down by 1 dB", LEVEL, level(60), level(59)),
-        ("level down by 2 dB", LEVEL, level(60), level(58)),
-        ("level to nothing", LEVEL, level(60), level(0)),
-        ("pan by 1%", PAN, pan(100), pan(101)),
-        ("pan by 10%", PAN, pan(100), pan(110)),
-        ("pan from the middle to the right", PAN, pan(100), pan(200)),
-        ("pan from the left to the right", PAN, pan(0), pan(200)),
+    for (name, number, from, to, limit) in [
+        ("level up by 1 dB", LEVEL, level(50), level(51), -59.0),
+        ("level down by 1 dB", LEVEL, level(60), level(59), -59.0),
+        ("level down by 2 dB", LEVEL, level(60), level(58), -53.2),
+        ("level to nothing", LEVEL, level(60), level(0), -37.3),
+        ("pan by 1%", PAN, pan(100), pan(101), -80.3),
+        ("pan by 10%", PAN, pan(100), pan(110), -59.9),
+        ("pan to the right", PAN, pan(100), pan(200), -37.3),
+        ("pan across", PAN, pan(0), pan(200), -35.5),
     ] {
-        println!("{name}: {:.1} dB", click_of(number, from, to));
+        let click = click_of(number, from, to);
+        assert!(click < limit, "{name}: {click:.1} dB");
     }
 }
 

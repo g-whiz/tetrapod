@@ -69,11 +69,11 @@ pub(crate) const KERNELS: &[Kernel] = &[
         plan::run_quiet,
         (48, 0x9fb9_7756_a260_4775),
     ),
-    Kernel::from_state("mixer", mixer::run, (336, 0xf94e_a6d4_e79c_6bb3)),
+    Kernel::from_state("mixer", mixer::run, (336, 0xc515_eb12_2b0b_e5cf)),
     Kernel::from_state(
         "song-slowest",
         |memory, emit| song::run(memory, &song::SLOWEST, Share::Both, emit),
-        (80, 0xb237_b70c_7bd2_0dfe),
+        (80, 0x4012_67a8_3ffd_b5bb),
     ),
     Kernel::from_state(
         "song-slowest-cpu0",
@@ -83,12 +83,12 @@ pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_state(
         "song-slowest-cpu1",
         |memory, emit| song::run(memory, &song::SLOWEST, Share::Cpu1, emit),
-        (64, 0x2038_99bb_56b3_669e),
+        (64, 0x97dc_b9dd_b1f9_375b),
     ),
     Kernel::from_state(
         "song-busy",
         |memory, emit| song::run(memory, &song::BUSY, Share::Both, emit),
-        (80, 0xb94e_ba97_fa46_7c74),
+        (80, 0xcc24_e2aa_a644_1a41),
     ),
     Kernel::from_state(
         "song-busy-cpu0",
@@ -98,17 +98,17 @@ pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_state(
         "song-busy-cpu1",
         |memory, emit| song::run(memory, &song::BUSY, Share::Cpu1, emit),
-        (64, 0x0871_0450_8cb7_31bc),
+        (64, 0xef68_cd81_7bbd_19c5),
     ),
     Kernel::from_state(
         "song-load",
         |memory, emit| song::run(memory, &song::LOAD, Share::Both, emit),
-        (80, 0xdf91_3863_b5bc_44f5),
+        (80, 0x44d2_78be_78cd_da41),
     ),
     Kernel::from_state(
         "song-drums",
         |memory, emit| song::run(memory, &song::DRUMS, Share::Both, emit),
-        (80, 0x39cb_4fcf_577d_422f),
+        (80, 0x15c2_889d_1490_478e),
     ),
     Kernel::from_state(
         "song-drums-cpu0",
@@ -118,7 +118,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_state(
         "song-drums-cpu1",
         |memory, emit| song::run(memory, &song::DRUMS, Share::Cpu1, emit),
-        (64, 0xc2b2_4990_cabe_b5af),
+        (64, 0x2340_48c6_6a50_0cee),
     ),
 ];
 

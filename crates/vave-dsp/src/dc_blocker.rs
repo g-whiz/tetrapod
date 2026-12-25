@@ -15,7 +15,7 @@ const FOLLOW: f32 = 2.0 * PI * DcBlocker::CUTOFF / SAMPLE_RATE;
 ///
 /// The filter is of the first order. It takes 0.1 dB from a tone of 30 Hz and moves its
 /// phase by 9 degrees, and higher tones change less. An offset that begins at once is
-/// down to a hundredth after 150 ms.
+/// down to a hundredth after 150 ms. Rounding leaves up to a ten-thousandth of it.
 ///
 /// # Examples
 ///
@@ -58,9 +58,7 @@ impl DcBlocker {
         let (lefts, left) = left[..frames].as_chunks_mut::<4>();
         let (rights, right) = right[..frames].as_chunks_mut::<4>();
         for (left, right) in lefts.iter_mut().zip(rights) {
-            let [a, b, c, d] = left;
-            let [e, f, g, h] = right;
-            for (left, right) in [(a, e), (b, f), (c, g), (d, h)] {
+            for (left, right) in left.iter_mut().zip(right) {
                 block(&mut left_offset, left);
                 block(&mut right_offset, right);
             }

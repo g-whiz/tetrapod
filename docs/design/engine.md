@@ -1050,7 +1050,7 @@ A project stores the mixer as one shared module: shared place 0, kind 0, with th
 
 Shared places 1 to 7 stay empty in the first version. A shared module holds at most 12 parameters, so the EQ and the compressor of the master chain (OD-9) become modules in places of their own. `MixerChange` then also gets the place.
 
-- The channel sets the level and the pan of a track and gives the levels of its two sends to the mixer. The gains and the sends move in a straight line over each tick. If neither a lane nor a connection moves the level, a new value of it takes 128 frames instead, and the same holds for the pan (proposal). A turned knob would click in a single tick, and a lane or an LFO already gives a value for each tick. The table after this list has the clicks.
+- The channel sets the level and the pan of a track and gives the levels of its two sends to the mixer. The gains and the sends move in a straight line over each tick. If neither a lane nor a connection moves the level, a new value of it takes 128 frames instead, and the same holds for the pan (proposal). A turned knob would click in a single tick, and a lane or an LFO already gives a value for each tick. The second table after this list has the clicks.
 - The sends take the signal after the level, pan, and mute of the channel, so a quieter track also sends less.
 - The return of the reverb has a fixed factor of 0.25. Full-scale noise at the longest decay gave a peak of 3.1 (Section 3.2 of `docs/design/benchmark.md`), which this factor brings below 1 for one track that sends at full level. Several tracks together can exceed 1, and the limiter then lowers the output.
 - The tempo is the difference between the positions of the first and the last tick of a block, divided by the ticks between them. The positions are rounded, so a steady song gives slightly different values. A new value therefore counts only if it differs from the last one by more than 0.001% (proposal). The smallest step of the tempo is 0.003% at 300 BPM, where it is smallest. Each track measures the tempo in the same way. The sequencer changes the tempo only at frame 0 of a block and a jump lies before the first of these positions, so the engine needs no further event. The positions go on while playback is stopped. If they do not move, the last tempo stays.
@@ -1071,6 +1071,20 @@ The level of the mix gives these clicks in the measure of Section 12.1 (measured
 | From 0 to -60 dB at once | -37.4 dB | -23.0 dB |
 
 A single step of more than about 1.7 dB therefore exceeds the limit (calculated). Such a step comes from a jump of the value and not from a turned knob, so the engine does not smooth it further.
+
+The channel gives nearly the same clicks for its level. These are the turns of a track at 40 and 55 Hz, each in one step (measured on the host):
+
+| Turn of the channel | Line over 128 frames | Line over 32 frames |
+| --- | --- | --- |
+| Level, 1 dB | -59.1 dB | -44.9 dB |
+| Level, 2 dB | -53.3 dB | -39.0 dB |
+| Level, from 0 dB to nothing | -37.4 dB | -22.9 dB |
+| Pan, 1% of the way to one side | -80.4 dB | -66.1 dB |
+| Pan, 10% of the way | -60.0 dB | -45.7 dB |
+| Pan, from the middle to one side | -37.4 dB | -22.9 dB |
+| Pan, from one side to the other | -35.6 dB | -22.5 dB |
+
+The sends keep the line over one tick. A click in them reaches the output only through the delay and the reverb (not measured).
 
 #### 8.2.1. Mute, Solo, and Throws
 
@@ -1143,7 +1157,7 @@ A pulse whose width is not 0.5 has a constant offset, and the distortion keeps i
 
 The table is calculated from the formula of the filter, and the tests of the kernel check 30, 40, and 60 Hz.
 
-- An offset that begins at once falls to 37% in 32 ms and to 1% in 147 ms (calculated). Until then it still takes up headroom.
+- An offset that begins at once falls to 37% in 32 ms and to 1% in 147 ms (calculated). Rounding then leaves up to 0.01% of it, which is -80 dB. Until then it still takes up headroom.
 - The filter behind the limiter was rejected. It moves the phases of a limited signal, so the peaks reached 1.55 in a measurement by the reviewer, and nothing would limit them any more.
 - A sample that is not finite makes the rest of its block silent, on its side of the output. The filter starts anew in the next block. This also happens after an offset above 1,000, which no sound of the engine has.
 - Whether the analogue output of the unit blocks an offset (question 9 in Section 16) does not matter for this filter, because the limiter comes first.
