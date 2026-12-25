@@ -132,13 +132,13 @@ fn the_planned_loads_lose_this_many_voices() {
             "busy, usual patch",
             [plain_chop, plain()],
             [plain_kit, plain()],
-            [0, 1, 0],
+            [0, 0, 0],
         ),
         (
             "busy",
             [moving_chop, synthesizer()],
             [kit(), synthesizer()],
-            [2, 3, 1],
+            [2, 2, 1],
         ),
         (
             "breaks",

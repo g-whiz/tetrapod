@@ -20,9 +20,9 @@ const NOTES: [u32; 4] = [0, 1, 4, 16];
 /// The new notes in these blocks belong to drum kits.
 const KIT_BLOCKS: core::ops::Range<usize> = 4..8;
 
-/// What the level, the pan, and the settings of a hit take beside its model: the difference
-/// between a snare in a kit and the kernel `hit-snare-moving`.
-const HIT_WITHOUT_MODEL: u64 = 8000;
+/// What the level, the pan, and the settings of a hit take beside its model: a quarter of the
+/// difference between the hits of the kernel `kit-models` and the kernels of their models.
+const HIT_WITHOUT_MODEL: u64 = 9500;
 
 /// How far the table may lie above an estimate, in percent.
 const MARGIN: u64 = 10;

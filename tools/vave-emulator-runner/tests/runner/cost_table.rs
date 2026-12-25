@@ -8,7 +8,7 @@ use vave_kernels::load::Stage;
 const VOICES: u64 = 4;
 
 /// What a hit takes beside its model.
-const HIT_WITHOUT_MODEL: u64 = 8000;
+const HIT_WITHOUT_MODEL: u64 = 9500;
 const OSCILLATORS: u64 = 8000;
 
 fn number(cycles: Cycles) -> u64 {
@@ -256,10 +256,10 @@ fn a_line_shows_the_range_that_the_estimate_allows() {
         [
             "hit-kick-moving",
             &table,
-            "8000",
-            "7840",
+            "9500",
+            "9310",
             "to",
-            "8800",
+            "10450",
             "too",
             "high"
         ]
