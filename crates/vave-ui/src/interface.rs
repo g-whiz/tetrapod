@@ -192,7 +192,6 @@ struct Projects {
     selected: ProjectNumber,
     /// Whether the question has the choice that does not save.
     discards: bool,
-    asks: bool,
     request: Option<ProjectRequest>,
     /// The project that opens after the request to save.
     next: Option<ProjectNumber>,
@@ -249,6 +248,8 @@ pub struct Interface {
     /// The last edit that the song refused, for a caller that reports it.
     refusal: Option<HistoryError>,
     projects: Option<Projects>,
+    /// Whether the interface asks before it opens another project over unsaved changes.
+    asks_to_save: bool,
     /// The number of events, each of which can change what the display shows.
     events: u32,
 }
@@ -323,6 +324,7 @@ impl Interface {
             turned: None,
             refusal: None,
             projects: None,
+            asks_to_save: false,
             events: 0,
         }
     }
@@ -350,7 +352,6 @@ impl Interface {
             present: Miniature::EMPTY,
             selected: open,
             discards: false,
-            asks: false,
             request: None,
             next: None,
         });
@@ -360,9 +361,7 @@ impl Interface {
     /// Sets whether the interface asks before it opens another project while the present
     /// one has unsaved changes. At first, it saves them without a question.
     pub const fn set_asks_to_save(&mut self, asks: bool) {
-        if let Some(projects) = &mut self.projects {
-            projects.asks = asks;
-        }
+        self.asks_to_save = asks;
     }
 
     /// Returns what the keeper of the projects is to do now, until
@@ -1004,13 +1003,13 @@ impl Interface {
     /// Opens the selected project. Unsaved changes of the present one are saved before,
     /// or the interface asks.
     fn choose_project(&mut self, session: &mut Session) {
-        self.let_go_of_notes(session);
+        self.finish_notes(session);
         let Some(projects) = &mut self.projects else {
             return;
         };
         if projects.selected == projects.open {
             self.show(Screen::Overview, session);
-        } else if session.is_unsaved() && projects.asks {
+        } else if session.is_unsaved() && self.asks_to_save {
             projects.discards = false;
             self.show(Screen::SaveQuestion, session);
         } else {

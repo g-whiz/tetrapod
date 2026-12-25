@@ -272,6 +272,8 @@ function takeMessage({ data }) {
     port.postMessage({ picture: data.picture }, [data.picture]);
   } else if (data.lights) {
     showLights(data.lights);
+  } else if (data.failure) {
+    fail(data.failure);
   } else {
     takeFrames(data.frames);
   }

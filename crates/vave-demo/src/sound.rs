@@ -11,9 +11,10 @@ use vave_mod::{
     PatchChange, Place, Scope, SlotIndex, Source, TrackModulation,
 };
 use vave_seq::{
-    BLOCK_FRAMES, BlockOutput, Event, MELODIC_EFFECTS, NoteStart, TRACKS, TickIndex, TrackIndex,
+    BLOCK_FRAMES, BlockOutput, EditError, Event, MELODIC_EFFECTS, NoteStart, TRACKS, TickIndex,
+    TrackIndex,
 };
-use vave_ui::{Session, Sounds, SynthesizerSound};
+use vave_ui::{Interface, ProjectMemory, Session, Sounds, SynthesizerSound};
 
 use crate::{
     breaks,
@@ -255,6 +256,38 @@ impl Sound {
         self.breaks
     }
 
+    /// Fills a new session with the demo as the first of four projects, whose changes are
+    /// not lost without a question.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditError`] if the demo does not fit into a song.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_demo::{Memory, Sound};
+    /// use vave_ui::{Interface, ProjectMemory, Session};
+    ///
+    /// static MEMORY: Memory = Memory::new();
+    /// let (sound, mut session) = (Sound::new(&MEMORY), Session::new());
+    /// let (mut interface, mut projects) = (Interface::new(), ProjectMemory::new());
+    /// sound.set_up(&mut session, &mut interface, &mut projects)?;
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    pub fn set_up(
+        &self,
+        session: &mut Session,
+        interface: &mut Interface,
+        projects: &mut ProjectMemory,
+    ) -> Result<(), EditError> {
+        session.set_breaks(self.breaks);
+        vave_ui::fill_with_demo(session)?;
+        projects.offer(interface, session);
+        interface.set_asks_to_save(true);
+        Ok(())
+    }
+
     /// Returns whether an instrument has refused a setting since the last call.
     pub const fn take_refusal(&mut self) -> bool {
         mem::replace(&mut self.has_refused, false)
@@ -451,8 +484,9 @@ fn follow(modulation: &mut TrackModulation, event: Event) -> bool {
 #[inline(never)]
 fn compute_breaks(memory: &'static Memory) -> Option<&'static [Recording<'static>]> {
     let line = memory.room.take();
-    let first = breaks::compute(0, memory.first_break.take(), line).ok()?;
-    let second = breaks::compute(1, memory.second_break.take(), line).ok()?;
+    let [first, second] = breaks::PATTERNS;
+    let first = breaks::compute(first, memory.first_break.take(), line).ok()?;
+    let second = breaks::compute(second, memory.second_break.take(), line).ok()?;
     Some(memory.computed.init([first, second]))
 }
 

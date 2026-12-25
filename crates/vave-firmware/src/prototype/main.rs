@@ -67,8 +67,9 @@ fn set_up(board: Board) -> Device {
     vector::enable_exceptions();
     let session = SESSION.take();
     let sound = Sound::new(&MEMORY);
-    session.set_breaks(sound.breaks());
-    if vave_ui::fill_with_demo(session).is_err() {
+    let interface = INTERFACE.init_with(Interface::new);
+    let projects = PROJECTS.take();
+    if sound.set_up(session, interface, projects).is_err() {
         emulator_log::write_line("vave-prototype: the demo song does not fit");
     }
     let Ok(display) = board.display.init() else {
@@ -80,10 +81,6 @@ fn set_up(board: Board) -> Device {
         emulator_log::write_line("vave-prototype: no audio output");
         stop::halt();
     };
-    let interface = INTERFACE.init_with(Interface::new);
-    let projects = PROJECTS.take();
-    projects.offer(interface, session);
-    interface.set_asks_to_save(true);
     emulator_log::write_line("vave-prototype: started");
     Device {
         session,

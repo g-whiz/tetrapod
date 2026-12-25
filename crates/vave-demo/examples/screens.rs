@@ -138,8 +138,8 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
         directory: directory.into(),
     };
     let sound = Sound::new(Box::leak(Box::new(Memory::new())));
-    device.session.set_breaks(sound.breaks());
-    vave_ui::fill_with_demo(&mut device.session)?;
+    let mut projects = ProjectMemory::new();
+    sound.set_up(&mut device.session, &mut device.interface, &mut projects)?;
     let white = |number| Key::white(number).map(Control::Key).ok_or("no such key");
     let black = |number| Key::black(number).map(Control::Key).ok_or("no such key");
     let home = Control::Button(Button::Home);
@@ -225,7 +225,7 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.open(white(2)?);
     device.event(Event::Turn(Knob::Three, 11));
     device.save("chop-close")?;
-    show_projects(&mut device)
+    show_projects(&mut device, &mut projects)
 }
 
 fn show_synthesizer(device: &mut Device) -> io::Result<()> {
@@ -260,12 +260,12 @@ fn show_synthesizer(device: &mut Device) -> io::Result<()> {
     device.save("track-synth-turned")
 }
 
-fn show_projects(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+fn show_projects(
+    device: &mut Device,
+    projects: &mut ProjectMemory,
+) -> Result<(), Box<dyn core::error::Error>> {
     let white = |number| Key::white(number).map(Control::Key).ok_or("no such key");
     let home = Control::Button(Button::Home);
-    let mut projects = ProjectMemory::new();
-    projects.offer(&mut device.interface, &mut device.session);
-    device.interface.set_asks_to_save(true);
     let confirm = Control::Button(Button::Sel);
     for _ in 0..3 {
         device.tap(home);

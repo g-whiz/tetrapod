@@ -6,17 +6,27 @@ const REPORT_BLOCKS = 100;
 class Interface extends AudioWorkletProcessor {
   constructor({ processorOptions: { bytes, breaks, volume } }) {
     super();
-    const module = new WebAssembly.Module(bytes);
-    this.device = new WebAssembly.Instance(module, {}).exports;
-    const place = this.device.breaks(breaks.byteLength);
-    new Uint8Array(this.device.memory.buffer).set(new Uint8Array(breaks), place);
-    if (!this.device.start()) throw new Error("the breaks do not match the simulation");
+    try {
+      this.start(bytes, breaks);
+    } catch (error) {
+      this.port.postMessage({ failure: error.message });
+      return;
+    }
     this.device.set_volume(volume);
     this.blocks = 0;
     this.pictures = 0;
     this.lights = [0, 0];
     this.spare = [];
     this.port.onmessage = ({ data }) => this.take(data);
+  }
+
+  start(bytes, breaks) {
+    const module = new WebAssembly.Module(bytes);
+    this.device = new WebAssembly.Instance(module, {}).exports;
+    const place = this.device.breaks(breaks.byteLength);
+    new Uint8Array(this.device.memory.buffer).set(new Uint8Array(breaks), place);
+    if (!this.device.start()) throw new Error("the breaks do not match the simulation");
+    this.isRunning = true;
   }
 
   take(message) {
@@ -29,6 +39,7 @@ class Interface extends AudioWorkletProcessor {
   }
 
   process(_inputs, [output]) {
+    if (!this.isRunning) return false;
     const { device } = this;
     for (let start = 0; start + FRAMES <= output[0].length; start += FRAMES) {
       const address = device.render();

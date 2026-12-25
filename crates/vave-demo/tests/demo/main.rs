@@ -8,7 +8,7 @@
 use vave_demo::{Frame, Memory, Sound};
 use vave_dsp::{decoder::Speed, three_bit::Decoder};
 use vave_engine::Recording;
-use vave_seq::{ClipId, ClipIndex, Command, Launch, TrackIndex};
+use vave_seq::{ClipIndex, Command, Launch, TrackIndex};
 use vave_ui::{
     Button, Control, Event, Interface, Key, Knob, ProjectMemory, Session, Time, fill_with_demo,
 };
@@ -159,31 +159,44 @@ fn the_breaks_of_the_firmware_fill_the_chops_and_follow_the_tempo() {
 }
 
 #[test]
-fn an_empty_project_has_the_breaks_of_the_firmware_too() {
+fn each_project_has_its_own_chops() {
     let data = include_bytes!("../../../../assets/breaks/breaks.bin");
     let sound = Sound::with_breaks(Box::leak(Box::new(Memory::new())), data).unwrap();
     let mut session = Box::new(Session::new());
-    session.set_breaks(sound.breaks());
-    fill_with_demo(&mut session).unwrap();
-    let chops = session.chops().clone();
     let mut interface = Interface::new();
     let mut projects = Box::new(ProjectMemory::new());
-    projects.offer(&mut interface, &mut session);
-    let time = Time::from_millis(0);
-    let [home, sel] = [Button::Home, Button::Sel].map(Control::Button);
-    for event in [
-        Event::Press(home),
-        Event::Release(home),
-        Event::Turn(Knob::Select, 1),
-        Event::Press(sel),
-        Event::Release(sel),
-    ] {
-        interface.handle(event, &mut session, time);
-    }
-    projects.serve(&mut interface, &mut session);
-    let clip = ClipId::new(TrackIndex::new(0).unwrap(), ClipIndex::new(0).unwrap());
-    assert_eq!(session.song().clip(clip).notes().count(), 0);
-    assert_eq!(*session.chops(), chops);
+    let set_up = sound.set_up(&mut session, &mut interface, &mut projects);
+    assert_eq!(set_up, Ok(()));
+    let first = session.chops().clone();
+
+    let key = Control::Key(Key::white(4).unwrap());
+    let [home, edit, sel] = [Button::Home, Button::Edit, Button::Sel].map(Control::Button);
+    let mut send = |events: &[Event]| {
+        for event in events {
+            interface.handle(*event, &mut session, Time::from_millis(0));
+            projects.serve(&mut interface, &mut session);
+        }
+        session.chops().clone()
+    };
+    let tap = |control| [Event::Press(control), Event::Release(control)];
+    send(&[Event::Turn(Knob::Select, 1)]);
+    send(&tap(edit));
+    send(&[Event::Press(key)]);
+    send(&tap(edit));
+    let changed = send(&[Event::Release(key), Event::Turn(Knob::One, 3)]);
+    assert_ne!(changed, first);
+    let mut open = |place: i8| {
+        send(&[tap(home), tap(home), tap(home)].concat());
+        send(&[Event::Turn(Knob::Select, place)]);
+        send(&tap(sel));
+        send(&tap(sel))
+    };
+    assert_eq!(
+        open(1),
+        first,
+        "an empty project has the chops of the breaks"
+    );
+    assert_eq!(open(-1), changed, "the first project is as it was saved");
 }
 
 /// Plays keys of a track for a sixteenth of a second each after `change`, which starts on the

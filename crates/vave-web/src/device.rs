@@ -52,11 +52,13 @@ const KNOBS: [Knob; 7] = [
 /// ```
 /// use vave_web::Device;
 ///
-/// let mut device = Device::new();
+/// let breaks = include_bytes!("../../../assets/breaks/breaks.bin");
+/// let mut device = Device::with_breaks(breaks.to_vec()).ok_or("another file")?;
 /// // The first white key launches the first clip.
 /// device.press(0);
 /// let is_loud = |samples: &[f32]| samples.iter().any(|sample| sample.abs() > 0.01);
 /// assert!((0..400).any(|_| is_loud(device.render().as_flattened())));
+/// # Ok::<(), &str>(())
 /// ```
 #[derive(Debug)]
 pub struct Device {
@@ -75,21 +77,7 @@ pub struct Device {
     pictures: u32,
 }
 
-impl Default for Device {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Device {
-    /// Creates a stopped device with the demo project, whose breaks are computed.
-    ///
-    /// Its sounds keep their memory until the program ends.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::with_sound(Sound::new(Box::leak(Box::new(Memory::new()))))
-    }
-
     /// Creates a stopped device with the demo project and the breaks of the firmware.
     ///
     /// `data` is the content of the file with the breaks, which this crate does not hold.
@@ -103,13 +91,10 @@ impl Device {
 
     fn with_sound(sound: Sound) -> Self {
         let mut session = Box::new(Session::new());
-        session.set_breaks(sound.breaks());
-        let is_filled = vave_ui::fill_with_demo(&mut session).is_ok();
-        debug_assert!(is_filled, "the demo project fits into a song");
         let mut interface = Interface::new();
         let mut projects = Box::new(ProjectMemory::new());
-        projects.offer(&mut interface, &mut session);
-        interface.set_asks_to_save(true);
+        let is_filled = sound.set_up(&mut session, &mut interface, &mut projects);
+        debug_assert!(is_filled.is_ok(), "the demo project fits into a song");
         Self {
             session,
             interface,
