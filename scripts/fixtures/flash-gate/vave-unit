@@ -60,7 +60,7 @@ case "$1" in
                 rm -- "${FAKE}/set/restarts"
             fi
             [[ -z "$(value after-keep-alive "")" ]] || value after-keep-alive "" >"${FAKE}/unit"
-            exit 7
+            exit "$(value restart-status 7)"
         fi
         # It ends with the case.
         while [[ -e "${FAKE}/commands" && "${SECONDS}" -lt "$(value keep-alive-lasts 120)" ]]; do

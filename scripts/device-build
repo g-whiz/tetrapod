@@ -24,7 +24,6 @@ or nightly features into it.
 EOF
 }
 
-package=vave-firmware
 case "${1:-}" in
     -h | --help)
         usage
@@ -96,10 +95,10 @@ fi
 
 # The core hash covers the recovery core, so the record leaves it out.
 rm -f -- "${record}"
-build --package "${package}" "${selection[@]}"
+build --package vave-firmware "${selection[@]}"
 # Nothing checks the record of an image for the emulator.
 if [[ "${image}" == vave-firmware || "${image}" == vave-firmware-test ]]; then
-    list_unsafe_code --package "${package}" "${selection[@]}"
+    list_unsafe_code --package vave-firmware "${selection[@]}"
     recorded=yes
 else
     rm -f -- "${record}" "${output}/${image}.record"

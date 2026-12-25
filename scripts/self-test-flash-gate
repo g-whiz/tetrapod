@@ -380,6 +380,24 @@ case_keep_alive_messages_end_with_download_mode() {
     same "$(count 'vave-unit keep-alive')" 1
 }
 
+case_keep_alive_messages_go_on_when_the_unit_was_not_found() {
+    build_unit_tool
+    fake restarts once
+    fake restart-status 3
+    fake keep-alive-lasts 2
+    unattended 0 flash-gate unit keep-alive
+    in_order "vave-unit keep-alive" "vave-unit wait" "vave-unit keep-alive"
+}
+
+case_keep_alive_messages_end_when_the_unit_stays_away() {
+    build_unit_tool
+    fake restarts once
+    fake after-keep-alive gone
+    unattended 3 flash-gate unit keep-alive
+    same "$(count 'vave-unit keep-alive')" 1
+    same "$(count 'vave-unit wait')" 1
+}
+
 case_keep_alive_messages_end_after_three_restarts() {
     build_unit_tool
     fake restarts always
