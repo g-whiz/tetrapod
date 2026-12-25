@@ -124,6 +124,7 @@ impl Shown {
             | Screen::Track
             | Screen::Chop
             | Screen::Sound
+            | Screen::Engines
             | Screen::Projects
             | Screen::SaveQuestion => Moving::Nothing,
         };
@@ -132,8 +133,10 @@ impl Shown {
         let is_sound = screen == Screen::Sound;
         let view = View {
             screen,
-            track: (is_editor || is_sound || matches!(screen, Screen::Track | Screen::Chop))
-                .then(|| interface.track()),
+            track: (is_editor
+                || is_sound
+                || matches!(screen, Screen::Track | Screen::Chop | Screen::Engines))
+            .then(|| interface.track()),
             page: if is_sound {
                 Some((interface.clip().clip(), interface.sound_page()))
             } else {

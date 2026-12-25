@@ -195,6 +195,11 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.event(Event::Release(black(1)?));
     device.tap(Control::Button(Button::Seq));
     device.save("track-synth")?;
+    device.event(Event::Turn(Knob::Algorithm, 1));
+    device.save("engines")?;
+    device.event(Event::Turn(Knob::Algorithm, 1));
+    device.save("engines-other")?;
+    device.tap(home);
     show_synthesizer(&mut device)?;
 
     device.tap(home);

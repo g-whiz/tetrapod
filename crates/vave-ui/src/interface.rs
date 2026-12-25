@@ -22,6 +22,10 @@ use crate::{
     waves::{Part, Progress, Waves},
 };
 
+/// The number of engines that a synthesizer is to have, and the one that exists.
+pub(crate) const ENGINES: u8 = 4;
+pub(crate) const ENGINE_IN_USE: u8 = 0;
+
 /// The level of the hits on the second eight white keys, which is a quarter of full power.
 const QUIET_LEVEL: Level = match Level::new(64) {
     Ok(level) => level,
@@ -72,6 +76,8 @@ pub enum Screen {
     Chop,
     /// The pages with the values of a sound.
     Sound,
+    /// The choice of the engine of a synthesizer.
+    Engines,
     /// The list of projects.
     Projects,
     /// The question whether to save before another project opens.
@@ -82,7 +88,7 @@ impl Screen {
     /// Returns the screen one level up. The list of projects is the highest one.
     const fn above(self) -> Self {
         match self {
-            Self::Chop | Self::Sound => Self::Track,
+            Self::Chop | Self::Sound | Self::Engines => Self::Track,
             Self::Overview | Self::Projects | Self::SaveQuestion => Self::Projects,
             Self::Mixer
             | Self::Effects
@@ -237,6 +243,8 @@ pub struct Interface {
     page: u8,
     /// The page in view on the screen of a sound.
     sound_page: u8,
+    /// The engine with the frame in the choice of an engine.
+    engine: u8,
     /// The selected step of a melody.
     step: ClipStep,
     /// The number of the note in the top row of a melody.
@@ -317,6 +325,7 @@ impl Interface {
             octaves: OCTAVES,
             page: 0,
             sound_page: 0,
+            engine: ENGINE_IN_USE,
             step: notes::step(0),
             top: 72,
             value_page: ValuePage::Sound,
@@ -546,6 +555,10 @@ impl Interface {
         self.page
     }
 
+    pub(crate) const fn engine(&self) -> u8 {
+        self.engine
+    }
+
     pub(crate) const fn sound_page(&self) -> u8 {
         self.sound_page
     }
@@ -639,6 +652,9 @@ impl Interface {
         if session.is_running() {
             lights.switch_on(Control::Button(Button::Play));
         }
+        if self.screen == Screen::Engines && self.engine == ENGINE_IN_USE {
+            lights.switch_on(Control::Button(Button::Sel));
+        }
         if self.screen == Screen::SaveQuestion {
             lights.switch_on(Control::Button(Button::Sel));
             if now.is_blink_on() {
@@ -659,6 +675,7 @@ impl Interface {
             (Screen::Track, TrackKind::Drums | TrackKind::Sampler)
             | (
                 Screen::Chop
+                | Screen::Engines
                 | Screen::Projects
                 | Screen::SaveQuestion
                 | Screen::Overview
@@ -733,6 +750,7 @@ impl Interface {
                 | Screen::Track
                 | Screen::Chop
                 | Screen::Sound
+                | Screen::Engines
                 | Screen::Projects
                 | Screen::SaveQuestion,
             ) => is_down,
@@ -775,6 +793,7 @@ impl Interface {
                 | Screen::Macros
                 | Screen::FirstFree
                 | Screen::SecondFree
+                | Screen::Engines
                 | Screen::Projects
                 | Screen::SaveQuestion,
             ) => Action::Nothing,
@@ -884,6 +903,7 @@ impl Interface {
                     | Screen::Track
                     | Screen::Chop
                     | Screen::Sound
+                    | Screen::Engines
                     | Screen::Projects
                     | Screen::SaveQuestion => Screen::Steps,
                 };
@@ -909,6 +929,9 @@ impl Interface {
             Button::Sel => match self.screen {
                 Screen::Projects => self.choose_project(session),
                 Screen::SaveQuestion => self.leave_project(!self.discards(), session),
+                Screen::Engines if self.engine == ENGINE_IN_USE => {
+                    self.show(Screen::Track, session);
+                }
                 Screen::Overview
                 | Screen::Mixer
                 | Screen::Effects
@@ -918,7 +941,8 @@ impl Interface {
                 | Screen::Track
                 | Screen::Steps
                 | Screen::Chop
-                | Screen::Sound => {}
+                | Screen::Sound
+                | Screen::Engines => {}
             },
             Button::Save if self.screen == Screen::SaveQuestion => {
                 self.leave_project(true, session);
@@ -1103,6 +1127,7 @@ impl Interface {
             (Screen::Track, TrackKind::Drums | TrackKind::Sampler)
             | (
                 Screen::Chop
+                | Screen::Engines
                 | Screen::Projects
                 | Screen::SaveQuestion
                 | Screen::Overview
@@ -1175,6 +1200,13 @@ impl Interface {
             Knob::Algorithm => {
                 if self.shows_melody() {
                     self.scroll(detents);
+                } else if self.screen == Screen::Engines {
+                    self.engine = moved(self.engine, detents, ENGINES.into());
+                } else if self.screen == Screen::Track
+                    && Session::kind(self.track) == TrackKind::Synthesizer
+                {
+                    self.engine = ENGINE_IN_USE;
+                    self.show(Screen::Engines, session);
                 }
                 return;
             }
@@ -1193,6 +1225,7 @@ impl Interface {
             | Screen::Macros
             | Screen::FirstFree
             | Screen::SecondFree
+            | Screen::Engines
             | Screen::Projects
             | Screen::SaveQuestion => {}
         }
@@ -1276,7 +1309,8 @@ impl Interface {
                 | Screen::Macros
                 | Screen::FirstFree
                 | Screen::SecondFree
-                | Screen::Sound,
+                | Screen::Sound
+                | Screen::Engines,
                 _,
             ) => {}
         }
@@ -1729,6 +1763,7 @@ impl Interface {
                 | Screen::Steps
                 | Screen::Chop
                 | Screen::Sound
+                | Screen::Engines
                 | Screen::Projects
                 | Screen::SaveQuestion,
             ) => {}

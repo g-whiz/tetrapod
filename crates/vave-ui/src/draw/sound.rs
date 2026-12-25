@@ -30,7 +30,7 @@ const MARKS_TOP: i16 = 227;
 /// The part of the colour of a track in the area under a curve, of 256.
 const AREA_SHARE: u16 = 92;
 /// The part of a colour that stays in the icon of a value without an effect, of 256.
-const QUIET_SHARE: u16 = 102;
+pub(super) const QUIET_SHARE: u16 = 102;
 
 /// The number of the modulator that the pages show as the filter envelope.
 const ENVELOPE_NUMBER: &str = "2";

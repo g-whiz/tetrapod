@@ -4,7 +4,7 @@ use vave_mod::Patch;
 use vave_seq::{BlockOutput, Event, TickIndex};
 use vave_ui::{Button, Knob, Screen};
 
-use crate::stage::{Stage, button, track, white};
+use crate::stage::{Stage, black, button, track, white};
 
 const KNOBS: [Knob; 4] = [Knob::One, Knob::Two, Knob::Three, Knob::Four];
 
@@ -464,4 +464,74 @@ fn a_turned_knob_of_a_hit_redraws_only_the_picture_and_its_value() {
             stage.tap(button(Button::OctaveUp));
         }
     }
+}
+
+#[test]
+fn algorithm_opens_the_engines_and_moves_the_frame() {
+    let mut stage = first_screen(2);
+    stage.turn(Knob::Algorithm, 3);
+    assert_eq!(stage.interface.screen(), Screen::Engines);
+    let first = stage.drawn_from(0);
+    assert!(stage.is_lit(button(Button::Sel)), "the first engine exists");
+    let mut seen = vec![first.clone()];
+    for _ in 0..3 {
+        stage.turn(Knob::Algorithm, 1);
+        let picture = stage.drawn_from(0);
+        assert!(!seen.contains(&picture));
+        seen.push(picture);
+        assert!(!stage.is_lit(button(Button::Sel)));
+        stage.tap(button(Button::Sel));
+        assert_eq!(
+            stage.interface.screen(),
+            Screen::Engines,
+            "it does not exist"
+        );
+    }
+    stage.turn(Knob::Algorithm, 1);
+    assert!(
+        stage.drawn_from(0) == seen[3],
+        "the frame stops at the last one"
+    );
+    stage.turn(Knob::Algorithm, -3);
+    assert!(stage.drawn_from(0) == first, "the frame is back");
+}
+
+#[test]
+fn the_choice_of_an_engine_ends_without_a_change() {
+    let mut stage = first_screen(2);
+    stage.tap(button(Button::Save));
+    let start = values(&stage, 2);
+    for (detents, end) in [(0, Button::Sel), (0, Button::Home), (2, Button::Home)] {
+        stage.turn(Knob::Algorithm, 1);
+        stage.turn(Knob::Algorithm, detents);
+        for control in [
+            white(0),
+            black(0),
+            button(Button::Edit),
+            button(Button::OctaveUp),
+        ] {
+            stage.tap(control);
+        }
+        for knob in KNOBS {
+            stage.turn(knob, 4);
+        }
+        assert_eq!(stage.starts_within(50), [], "no key plays");
+        assert_eq!(stage.interface.screen(), Screen::Engines);
+        stage.tap(button(end));
+        assert_eq!(stage.interface.screen(), Screen::Track);
+        assert_eq!(values(&stage, 2), start);
+    }
+}
+
+#[test]
+fn only_a_synthesizer_has_engines_to_choose_from() {
+    for on in [0, 1] {
+        let mut stage = first_screen(on);
+        stage.turn(Knob::Algorithm, 1);
+        assert_eq!(stage.interface.screen(), Screen::Track);
+    }
+    let mut stage = first_screen(2);
+    stage.tap(button(Button::Edit));
+    stage.turn(Knob::Algorithm, 1);
+    assert_eq!(stage.interface.screen(), Screen::Sound);
 }
