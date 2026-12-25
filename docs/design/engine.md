@@ -1458,10 +1458,10 @@ The table of costs is never lower than the kernels `song-*`, which play the real
 
 | Kernel | By the table, CPU0 | By the kernel, CPU0 | By the table, CPU1 | By the kernel, CPU1 |
 | --- | --- | --- | --- | --- |
-| `song-busy` | 335 | 286 | 656 | 579 |
-| `song-slowest` | 466 | 462 | 803 | 714 |
+| `song-busy` | 335 | 279 | 656 | 573 |
+| `song-slowest` | 466 | 456 | 803 | 708 |
 
-Two entries explain most of the difference on CPU1, and the first one about half of it on CPU0 in `song-busy`. `INSERTS_AND_CHANNEL` comes from the hand-made inserts, among them an EQ. `MIXER` includes the EQ and the compressor of the master chain, which the engine does not have yet. The plan can therefore end voices in blocks that would fit by the kernels.
+Two entries explain most of the difference on CPU1. `INSERTS_AND_CHANNEL` comes from the hand-made inserts, among them an EQ. `MIXER` includes the EQ and the compressor of the master chain, which the engine does not have yet. The plan can therefore end voices in blocks that would fit by the kernels.
 
 `song-busy` with a usual patch therefore loses no voice, even in the block in which a kit replaces its four dearest hits and all other voices start.
 
