@@ -23,8 +23,20 @@ CORE_FUNCTIONS = {12: "start", 16: "progress", 20: "receive", 24: "tick", 28: "a
 # its address comes from before it comes into this list.
 CORE_CALLS = {
     "vave_firmware::run": ["start"],
-    "vave_firmware::play": ["progress", "progress"],
-    "vave_firmware::service::handle": ["answer", "answer_sent", "progress", "receive", "tick"],
+    "vave_firmware::recovery::report": ["progress"],
+    "vave_firmware::service::handle": ["answer", "answer_sent", "receive", "tick"],
+}
+WRITER = r"<.+ as core::fmt::Write>::write_(str|char)"
+# The calls through an address in a register that the formatting code of the standard
+# library makes. Each may lead to every function of that name whose address the image
+# holds. A writer's write_fmt is not among them, because that code never calls it.
+FORMAT_CALLS = {
+    "core::fmt::write": rf"{WRITER}|<.+ as core::fmt::\w+>::fmt",
+    "<core::fmt::Formatter>::pad_integral": WRITER,
+    "<core::fmt::Formatter>::pad_integral::write_prefix": WRITER,
+    "<core::fmt::Formatter>::padding": WRITER,
+    "<core::fmt::PostPadding>::write": WRITER,
+    "<&str as core::fmt::Display>::fmt": WRITER,
 }
 # The entry for exceptions. It never returns, so its instructions do not show that an
 # interrupt leads to it. The stack pointer may be the fault that it handles.
@@ -85,6 +97,7 @@ class Image:
             if match and int(match[2], 16):
                 self.sections[match[1]] = tuple(int(field, 16) for field in match.groups()[1:])
         self.names, self.symbols = {}, {}
+        ends = set()
         for line in tool(directory, "llvm-readelf", "-s", "-W", "--demangle", elf).splitlines():
             fields = line.split(maxsplit=7)
             if len(fields) != 8 or fields[7].startswith("."):
@@ -94,7 +107,11 @@ class Image:
             in_code = fields[6] != "ABS" and self.section(address) not in (None, CORE)
             if fields[3] == "FUNC" or fields[3] == "NOTYPE" and in_code:
                 self.names.setdefault(address, fields[7])
+            elif fields[3] == "OBJECT":
+                ends.add(address)
         self.starts = sorted(self.names)
+        # Data can follow a function in RAM, and its zeros are no instructions.
+        self.ends = sorted(ends.union(self.starts))
         self.core = {}
         if CORE in self.sections:
             start = self.sections[CORE][0]
@@ -129,7 +146,8 @@ class Image:
         place = bisect.bisect_right(self.starts, address)
         if not place or self.starts[place - 1] < start:
             raise Rejection(f"no function holds {address:#x}")
-        after = self.starts[place] if place < len(self.starts) else start + size
+        later = bisect.bisect_right(self.ends, address)
+        after = self.ends[later] if later < len(self.ends) else start + size
         first = self.starts[place - 1]
         return self.names[first], first, min(after, start + size)
 
@@ -150,6 +168,17 @@ class Image:
             if address not in self.decoded:
                 raise Rejection(f"it has no instruction at {address:#x}")
         return self.decoded[address]
+
+    def held(self, pattern):
+        """Returns the functions with a matching name whose address the image holds, in
+        its data or as a constant of an instruction."""
+        found = set()
+        for start, offset, size in self.sections.values():
+            for place in range(offset, offset + size - 3, 2):
+                address = struct.unpack_from("<I", self.file, place)[0]
+                if re.fullmatch(pattern, self.names.get(address, "")):
+                    found.add(address)
+        return sorted(found)
 
     def loaded(self, address, pattern):
         """Returns the fields of the last instruction before an address that matches."""
@@ -203,6 +232,11 @@ class Walk:
         self.known = {}
         self.active = []
         self.core_calls = {}
+        self.format_calls = {name: image.held(pattern) for name, pattern in FORMAT_CALLS.items()}
+
+    def register_call(self, address, register):
+        """Returns the functions that a call through an address in a register can lead to."""
+        return self.format_calls.get(self.image.function(address)[0]) or [self.core_call(address, register)]
 
     def core_call(self, address, register):
         """Returns the function of the recovery core that a listed call leads to."""
@@ -269,7 +303,7 @@ class Walk:
             elif jump:
                 condition, kind, target = jump.groups()
                 if target.startswith("r"):
-                    targets = [self.core_call(address, target)] if kind == "call" else image.addresses(address, target)
+                    targets = self.register_call(address, target) if kind == "call" else image.addresses(address, target)
                     if not targets:
                         raise Rejection(f"{name} jumps to an address in a register at {address:#x}")
                 else:
@@ -278,10 +312,11 @@ class Walk:
                     paths.extend((target, depth) for target in targets)
                     left = not condition
                 else:
-                    callee = self.from_start(targets[0])
+                    callees = [self.from_start(target) for target in targets]
+                    callee = max(callees, key=lambda callee: callee.bytes)
                     if depth + callee.bytes > largest:
                         largest, below = depth + callee.bytes, [(name, depth), *callee.path]
-                    left = not callee.returns and not condition
+                    left = not any(callee.returns for callee in callees) and not condition
                 if left:
                     continue
             elif table:

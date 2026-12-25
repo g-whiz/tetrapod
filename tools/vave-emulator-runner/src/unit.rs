@@ -24,8 +24,8 @@ pub(crate) const MHZ: u32 = NOMINAL_MHZ;
 /// processor only makes shorter to emulate.
 const SLOW_MHZ: u32 = 24;
 /// The time in milliseconds after which the main loop runs, because the display has been
-/// set up.
-const MAIN_LOOP_START: u64 = 850;
+/// set up and the breaks of the sampler have been computed.
+const MAIN_LOOP_START: u64 = 1_500;
 const INSTRUCTIONS_PER_STEP: u32 = 2_400;
 
 const RECORD_MARKER: u32 = u32::from_le_bytes(*b"VBBR");

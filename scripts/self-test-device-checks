@@ -273,6 +273,29 @@ assemble_calls "${work}/register-call.elf" <<'EOF'
     pc = [sp++]
 EOF
 assemble_calls "${work}/register-jump.elf" <<<"    goto r4"
+# Gives an image a formatter that uses the stack and starts formatting again, which only
+# its address in the data shows.
+assemble_calls "${work}/formatter.elf" <<'EOF'
+    [--sp] = rets
+    call "core::fmt::write"
+    pc = [sp++]
+    .globl "core::fmt::write"
+    .type "core::fmt::write",@function
+"core::fmt::write":
+    [--sp] = rets
+    call r4
+    pc = [sp++]
+    .globl "<Loop as core::fmt::Display>::fmt"
+    .type "<Loop as core::fmt::Display>::fmt",@function
+"<Loop as core::fmt::Display>::fmt":
+    [--sp] = rets
+    call "core::fmt::write"
+    pc = [sp++]
+    .globl table
+    .type table,@object
+table:
+    .long "<Loop as core::fmt::Display>::fmt"
+EOF
 assemble_calls "${work}/register-stack.elf" <<'EOF'
     sp = r4
     rts
@@ -389,6 +412,7 @@ expect_depth_failure "the list has no such call" register-call.elf
 expect_depth_failure "other jumps to an address in a register" register-jump.elf
 expect_depth_failure "other holds the instruction 'sp = r4'" register-stack.elf
 expect_depth_failure "can call itself" recursion.elf
+expect_depth_failure "core::fmt::write at" formatter.elf
 expect_depth_failure "other leaves with the wrong stack" left-over.elf
 expect_depth_failure "with two depths of the stack" loop.elf
 expect_depth_failure "of the 2048 bytes of the main stack, and 1024 must stay unused" small-main.elf

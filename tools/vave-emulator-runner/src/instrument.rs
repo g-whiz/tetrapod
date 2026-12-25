@@ -76,14 +76,16 @@ impl From<PrototypeError> for InstrumentError {
 pub struct InstrumentReport {
     loudest: u16,
     status: StatusAnswer,
+    stacks: [u32; 2],
 }
 
 impl fmt::Display for InstrumentReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let load = self.status.load;
+        let [main, interrupts] = self.stacks;
         write!(
             f,
-            "sets the display up, answers its keys, and plays in time, the loudest sample is {} of 32,768, and in the emulated time a block takes {} thousandths of its length, the slowest {}, with {} pictures a second",
+            "sets the display up, answers its keys, and plays in time, the loudest sample is {} of 32,768, and in the emulated time a block takes {} thousandths of its length, the slowest {}, with {} pictures a second. It used {main} bytes of the main stack and {interrupts} of that of the interrupts",
             self.loudest, load.mean, load.slowest, load.pictures
         )
     }
@@ -161,7 +163,11 @@ pub fn check_instrument(
         Output::Audible => expect(loudest <= HIGHEST, "the whole song", loudest)?,
         Output::Silent => expect_silence(loudest)?,
     }
-    Ok(InstrumentReport { loudest, status })
+    Ok(InstrumentReport {
+        loudest,
+        status,
+        stacks: script.board.used_stacks(),
+    })
 }
 
 const fn expect_silence(loudest: u16) -> Result<(), InstrumentError> {

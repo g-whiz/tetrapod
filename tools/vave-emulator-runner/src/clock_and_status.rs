@@ -331,7 +331,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
     }),
     ("status requests without a keep-alive message", |images| {
         let mut unit = images.test(Parameters {
-            keep_alive_s: 2,
+            keep_alive_s: 3,
             ..PATIENT
         });
         unit.connect()?;
@@ -340,7 +340,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
             unit.status()?;
             unit.expect_no_reset(80)?;
         }
-        unit.expect_download_mode(200..=700, Some(KEEP_ALIVE))?;
+        unit.expect_download_mode(300..=900, Some(KEEP_ALIVE))?;
         Ok(unit)
     }),
     ("100 status requests in a row", |images| {

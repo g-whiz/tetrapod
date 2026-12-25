@@ -291,6 +291,16 @@ impl Board {
         Ok(())
     }
 
+    /// Returns how many bytes of the main stack and of the stack of the interrupts the image
+    /// has written so far.
+    pub(crate) fn used_stacks(&mut self) -> [u32; 2] {
+        [MAIN_STACK, INTERRUPT_STACK].map(|stack| {
+            let mut words = stack.place.clone().step_by(4);
+            let deepest = words.find(|address| self.bus.soc.read32(*address) != UNUSED);
+            deepest.map_or(0, |address| stack.place.end - address)
+        })
+    }
+
     /// Runs one instruction, checks the stack pointer, and adds the cost of the
     /// instruction to `meter`.
     ///

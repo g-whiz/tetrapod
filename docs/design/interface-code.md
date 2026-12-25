@@ -8,7 +8,7 @@
 
 ## Abstract
 
-The crate `vave-ui` turns presses and turns of the controls into changes of a song, and the song into pictures and lights. The image `vave-prototype` runs this crate with simple sounds, so that the owner can try the interface in the web version of the emulator. A page of this project runs the same source without the emulator, also on a phone. This document specifies the parts of the crate, how it draws, what keeps the image away from the unit, and the two pages.
+The crate `vave-ui` turns presses and turns of the controls into changes of a song, and the song into pictures and lights. The image `vave-prototype` runs this crate with simple sounds, so that the owner can try the interface in the web version of the emulator. The firmware runs the same crate on the unit (`docs/design/instrument.md`). A page of this project runs the same source without the emulator, also on a phone. This document specifies the parts of the crate, how it draws, what keeps the image away from the unit, and the two pages.
 
 ## 1. Introduction
 

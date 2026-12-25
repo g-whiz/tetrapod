@@ -517,7 +517,7 @@ check-emulator-runner:
     python3 -I scripts/check-feature-docs tools/vave-emulator-runner/Cargo.toml
     scripts/emulator-runner deny
 
-# Run the tests of the emulator runner, which prove that its checks reject a wrong frequency, a wrong level, silence, a corrupted result, and a changed or missing recovery core
+# Run the tests of the emulator runner, which prove that its checks reject a song in the test build, silence or a level too high in the release build, a wrong start-up of the display, a corrupted result, and a changed or missing recovery core
 [group('device')]
 test-emulator-runner:
     CARGO_BUILD_WARNINGS=deny scripts/emulator-runner nextest run --no-tests=fail

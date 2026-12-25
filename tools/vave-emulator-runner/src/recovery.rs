@@ -105,7 +105,7 @@ impl Images<'_> {
     /// Returns a unit that has run for a while, so that every path has reported.
     pub(crate) fn running(&self) -> Result<Unit, String> {
         let mut unit = self.connected(PATIENT)?;
-        unit.expect_no_reset(1_000)?;
+        unit.reach_main_loop()?;
         Ok(unit)
     }
 }
@@ -343,7 +343,7 @@ const SCENARIOS: &[Scenario] = &[
     ("download message with the main loop stopped", |images| {
         let mut unit = images.connected(PATIENT)?;
         unit.send_command(STOP_MAIN_LOOP);
-        unit.expect_no_reset(1_000)?;
+        unit.reach_main_loop()?;
         unit.send_download();
         enters_download_mode(unit, MESSAGE)
     }),
@@ -587,7 +587,7 @@ fn starts_after_losing(images: &Images<'_>, write: (u16, u8)) -> Result<Unit, St
     let mut unit = images.test(PATIENT);
     unit.bus().bridge.lost_write = Some(write);
     unit.connect()?;
-    unit.expect_no_reset(1_000)?;
+    unit.reach_main_loop()?;
     unit.send_command(MASK_AND_STOP);
     fails(unit, AFTER_MASKING)
 }
@@ -624,7 +624,7 @@ fn three_failed_starts(
 ) -> Result<Unit, String> {
     let mut unit = images.connected(QUICK_TO_CLEAR)?;
     unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
-    unit.expect_no_reset(1_000)?;
+    unit.reach_main_loop()?;
     unit.expect_record(0, NO_REASON)?;
     unit.send_command(command);
     unit.expect_watchdog_reset(AFTER_MASKING)?;
