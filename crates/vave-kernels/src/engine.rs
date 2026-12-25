@@ -3,6 +3,7 @@ pub(crate) mod kit;
 pub(crate) mod mixer;
 mod plan;
 mod sampler;
+pub(crate) mod song;
 mod waveform;
 
 use core::hint::black_box;
@@ -21,6 +22,8 @@ use vave_seq::{
 };
 
 use crate::{Digest, Event, Kernel, Memory, bits, load::Stage, sequencer};
+
+use song::Share;
 
 pub(crate) use inserts::State as InsertState;
 
@@ -48,17 +51,17 @@ pub(crate) const KERNELS: &[Kernel] = &[
     ),
     Kernel::from_state("inserts", inserts::run, (160, 0xbf58_dbe8_a779_c323)),
     Kernel::from_state("waveform", waveform::run, (33, 0x512c_b617_817f_5d56)),
-    Kernel::from_state("kit-models", kit::run_models, (82, 0x1af6_e9af_bf4f_1dfd)),
-    Kernel::from_state("kit-plain", kit::run_plain, (82, 0x4756_4cf5_e6b4_00ba)),
+    Kernel::from_state("kit-models", kit::run_models, (82, 0xf58e_b00e_91f2_af52)),
+    Kernel::from_state("kit-plain", kit::run_plain, (82, 0xd890_33ef_b290_11b6)),
     Kernel::from_state(
         "kit-recordings",
         kit::run_recordings,
-        (82, 0x9347_dce1_4b91_4228),
+        (82, 0xb10e_13f5_88eb_da61),
     ),
     Kernel::from_state(
         "kit-recordings-4-bit",
         kit::run_four_bit,
-        (82, 0xab59_70dc_0798_7559),
+        (82, 0x3bae_22c4_00a1_be6e),
     ),
     Kernel::from_state("voice-plan", plan::run, (48, 0xc803_32e8_6609_0b81)),
     Kernel::from_state(
@@ -67,6 +70,56 @@ pub(crate) const KERNELS: &[Kernel] = &[
         (48, 0x9fb9_7756_a260_4775),
     ),
     Kernel::from_state("mixer", mixer::run, (336, 0xf94e_a6d4_e79c_6bb3)),
+    Kernel::from_state(
+        "song-slowest",
+        |memory, emit| song::run(memory, &song::SLOWEST, Share::Both, emit),
+        (80, 0xd2e0_1191_d6bc_bd5e),
+    ),
+    Kernel::from_state(
+        "song-slowest-cpu0",
+        |memory, emit| song::run(memory, &song::SLOWEST, Share::Cpu0, emit),
+        (32, 0xe9eb_70f1_e8b3_1359),
+    ),
+    Kernel::from_state(
+        "song-slowest-cpu1",
+        |memory, emit| song::run(memory, &song::SLOWEST, Share::Cpu1, emit),
+        (64, 0x3157_1497_0a62_4abe),
+    ),
+    Kernel::from_state(
+        "song-busy",
+        |memory, emit| song::run(memory, &song::BUSY, Share::Both, emit),
+        (80, 0x3521_3e4b_9445_5a64),
+    ),
+    Kernel::from_state(
+        "song-busy-cpu0",
+        |memory, emit| song::run(memory, &song::BUSY, Share::Cpu0, emit),
+        (32, 0x8115_ebde_f7d4_7272),
+    ),
+    Kernel::from_state(
+        "song-busy-cpu1",
+        |memory, emit| song::run(memory, &song::BUSY, Share::Cpu1, emit),
+        (64, 0x16d2_3c33_2fbb_0724),
+    ),
+    Kernel::from_state(
+        "song-load",
+        |memory, emit| song::run(memory, &song::LOAD, Share::Both, emit),
+        (80, 0x628e_2ede_9179_425f),
+    ),
+    Kernel::from_state(
+        "song-drums",
+        |memory, emit| song::run(memory, &song::DRUMS, Share::Both, emit),
+        (80, 0xceaf_c9a7_3a78_af89),
+    ),
+    Kernel::from_state(
+        "song-drums-cpu0",
+        |memory, emit| song::run(memory, &song::DRUMS, Share::Cpu0, emit),
+        (32, 0x982f_d7b3_53d7_4b87),
+    ),
+    Kernel::from_state(
+        "song-drums-cpu1",
+        |memory, emit| song::run(memory, &song::DRUMS, Share::Cpu1, emit),
+        (64, 0xcc25_f526_586a_7809),
+    ),
 ];
 
 const BLOCKS: u32 = 8;
