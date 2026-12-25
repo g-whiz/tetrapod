@@ -8,12 +8,14 @@ use vave_seq::{
 };
 
 use crate::{
-    Button, Control, Event, Key, Knob, Lights, MixerRow, Send, Session, Shown, Time, TrackKind,
+    Button, Control, Event, Key, Knob, Lights, Miniature, MixerRow, ProjectNumber, ProjectRequest,
+    Send, Session, Shown, Time, TrackKind,
     canvas::Canvas,
     chop::{self, Edge, View},
     control::Place,
     draw,
     notes::{self, NotePlace, PAGE_STEPS, PAGES, ValuePage},
+    projects::PROJECTS,
     session::NO_SOUND,
     waves::{Part, Progress, Waves},
 };
@@ -34,6 +36,9 @@ const REPLAY_MILLIS: u32 = 100;
 /// The number of rows, one for each semitone, that the step editor of a melody
 /// shows.
 pub(crate) const MELODY_ROWS: u8 = 14;
+
+/// The octaves by which the keys of each track are moved at first.
+const OCTAVES: [i8; TRACKS] = [0, 0, -2, 0];
 
 /// A screen of the device.
 #[non_exhaustive]
@@ -57,15 +62,19 @@ pub enum Screen {
     Steps,
     /// The editor of a chop of the sampler.
     Chop,
+    /// The list of projects.
+    Projects,
+    /// The question whether to save before another project opens.
+    SaveQuestion,
 }
 
 impl Screen {
-    /// Returns the screen one level up. The overview is the highest one.
+    /// Returns the screen one level up. The list of projects is the highest one.
     const fn above(self) -> Self {
         match self {
             Self::Chop => Self::Track,
-            Self::Overview
-            | Self::Mixer
+            Self::Overview | Self::Projects | Self::SaveQuestion => Self::Projects,
+            Self::Mixer
             | Self::Effects
             | Self::Macros
             | Self::FirstFree
@@ -170,6 +179,22 @@ struct Replay {
     is_due: bool,
 }
 
+/// The list of projects, and what the user does with it.
+#[derive(Clone, Debug)]
+struct Projects {
+    stored: [Option<Miniature>; PROJECTS],
+    /// The project that is open, and what it looked like when the list opened.
+    open: ProjectNumber,
+    present: Miniature,
+    selected: ProjectNumber,
+    /// Whether the question has the choice that does not save.
+    discards: bool,
+    asks: bool,
+    request: Option<ProjectRequest>,
+    /// The project that opens after the request to save.
+    next: Option<ProjectNumber>,
+}
+
 /// The present screen, and what the user selected and holds.
 ///
 /// The caller passes every event with its time to [`handle`](Self::handle), and
@@ -218,6 +243,7 @@ pub struct Interface {
     turned: Option<(Knob, Time)>,
     /// The last edit that the song refused, for a caller that reports it.
     refusal: Option<HistoryError>,
+    projects: Option<Projects>,
     /// The number of events, each of which can change what the display shows.
     events: u32,
 }
@@ -275,7 +301,7 @@ impl Interface {
             clips: [clip; TRACKS],
             mixer_row: MixerRow::Level,
             sounds: [0; TRACKS],
-            octaves: [0, 0, -2, 0],
+            octaves: OCTAVES,
             page: 0,
             step: notes::step(0),
             top: 72,
@@ -290,6 +316,7 @@ impl Interface {
             edit: EditButton::Up,
             turned: None,
             refusal: None,
+            projects: None,
             events: 0,
         }
     }
@@ -303,6 +330,75 @@ impl Interface {
     /// Returns why the song refused a change since the last call, if it did.
     pub const fn take_refusal(&mut self) -> Option<HistoryError> {
         self.refusal.take()
+    }
+
+    /// Lets a tap on HOME open the list of projects from the overview, and SAVE save.
+    ///
+    /// `stored` holds what the places of the projects show, and `open` is the place of
+    /// the session. A device that cannot save leaves this call out, and then neither HOME
+    /// nor SAVE does this.
+    pub fn offer_projects(&mut self, stored: &[Option<Miniature>; 4], open: ProjectNumber) {
+        self.projects = Some(Projects {
+            stored: *stored,
+            open,
+            present: Miniature::EMPTY,
+            selected: open,
+            discards: false,
+            asks: false,
+            request: None,
+            next: None,
+        });
+        self.events = self.events.wrapping_add(1);
+    }
+
+    /// Sets whether the interface asks before it opens another project while the present
+    /// one has unsaved changes. At first, it saves them without a question.
+    pub const fn set_asks_to_save(&mut self, asks: bool) {
+        if let Some(projects) = &mut self.projects {
+            projects.asks = asks;
+        }
+    }
+
+    /// Returns what the keeper of the projects is to do now, until
+    /// [`finish_project_request`](Self::finish_project_request).
+    ///
+    /// The song is stopped then. Until the request is done, the interface takes no
+    /// presses and no turns, so the session stays as it is.
+    #[must_use]
+    pub fn project_request(&self) -> Option<ProjectRequest> {
+        self.projects.as_ref()?.request
+    }
+
+    /// Ends the present request. A project that was to open after a save that failed does
+    /// not open. After this, the caller asks for the next request.
+    pub fn finish_project_request(&mut self, session: &mut Session, is_done: bool) {
+        self.events = self.events.wrapping_add(1);
+        let Some(projects) = &mut self.projects else {
+            return;
+        };
+        let Some(request) = projects.request.take() else {
+            return;
+        };
+        let next = projects.next.take();
+        match request {
+            ProjectRequest::Save(number) if is_done => {
+                projects.present = Miniature::of(session.song());
+                if let Some(stored) = projects.stored.get_mut(number.index()) {
+                    *stored = Some(projects.present);
+                }
+                projects.request = next.map(ProjectRequest::Open);
+                session.set_saved();
+            }
+            ProjectRequest::Open(number) if is_done => {
+                projects.open = number;
+                self.look_from_start();
+            }
+            ProjectRequest::Save(_) | ProjectRequest::Open(_) => {
+                if self.screen == Screen::SaveQuestion {
+                    self.show(Screen::Projects, session);
+                }
+            }
+        }
     }
 
     /// Lets the taps take effect that wait for a second one, and HOME when it is held.
@@ -347,6 +443,9 @@ impl Interface {
     /// Applies an event, which happened at `now`.
     pub fn handle(&mut self, event: Event, session: &mut Session, now: Time) {
         self.advance(session, now);
+        if self.project_request().is_some() && !matches!(event, Event::Release(_)) {
+            return;
+        }
         self.events = self.events.wrapping_add(1);
         self.begin_gesture(event, session, now);
         match event {
@@ -360,7 +459,7 @@ impl Interface {
             Event::Press(Control::Button(button)) => self.press_button(button, session, now),
             Event::Release(Control::Button(Button::Home)) => {
                 if let Home::Down(_) = core::mem::replace(&mut self.home, Home::Up) {
-                    self.show(self.screen.above(), session);
+                    self.go_up(session);
                 }
             }
             Event::Release(Control::Button(Button::Edit)) => {
@@ -386,6 +485,33 @@ impl Interface {
     #[must_use]
     pub fn shown(&self, session: &Session, now: Time) -> Shown {
         Shown::new(self, session, now, [self.events, session.changes()])
+    }
+
+    /// Returns whether a place of the list holds a project, its picture, and whether it is
+    /// the open one.
+    pub(crate) fn project(&self, number: ProjectNumber) -> (Option<&Miniature>, bool) {
+        let Some(projects) = &self.projects else {
+            return (None, false);
+        };
+        let is_open = number == projects.open;
+        let stored = projects.stored.get(number.index()).and_then(Option::as_ref);
+        let picture = if is_open {
+            Some(&projects.present)
+        } else {
+            stored
+        };
+        (picture, is_open)
+    }
+
+    pub(crate) fn selected_project(&self) -> Option<ProjectNumber> {
+        Some(self.projects.as_ref()?.selected)
+    }
+
+    /// Returns whether the question has the choice that does not save.
+    pub(crate) fn discards(&self) -> bool {
+        self.projects
+            .as_ref()
+            .is_some_and(|projects| projects.discards)
     }
 
     pub(crate) fn is_down(&self, key: Key) -> bool {
@@ -470,6 +596,13 @@ impl Interface {
         if session.is_running() {
             lights.switch_on(Control::Button(Button::Play));
         }
+        if self.screen == Screen::SaveQuestion {
+            lights.switch_on(Control::Button(Button::Sel));
+            if now.is_blink_on() {
+                lights.switch_on(Control::Button(Button::Save));
+                lights.switch_on(Control::Button(Button::Home));
+            }
+        }
         let (is_down_lit, is_up_lit) = match (self.screen, Session::kind(self.track)) {
             (Screen::Steps, _) => (self.page > 0, self.page + 1 < PAGES),
             (Screen::Track, TrackKind::Synthesizer) => {
@@ -479,6 +612,8 @@ impl Interface {
             (Screen::Track, TrackKind::Drums | TrackKind::Sampler)
             | (
                 Screen::Chop
+                | Screen::Projects
+                | Screen::SaveQuestion
                 | Screen::Overview
                 | Screen::Mixer
                 | Screen::Effects
@@ -549,7 +684,9 @@ impl Interface {
                 | Screen::FirstFree
                 | Screen::SecondFree
                 | Screen::Track
-                | Screen::Chop,
+                | Screen::Chop
+                | Screen::Projects
+                | Screen::SaveQuestion,
             ) => is_down,
         }
     }
@@ -589,7 +726,9 @@ impl Interface {
                 | Screen::Effects
                 | Screen::Macros
                 | Screen::FirstFree
-                | Screen::SecondFree,
+                | Screen::SecondFree
+                | Screen::Projects
+                | Screen::SaveQuestion,
             ) => Action::Nothing,
         };
         self.hold_key(key, action, now);
@@ -654,6 +793,14 @@ impl Interface {
 
     fn press_button(&mut self, button: Button, session: &mut Session, now: Time) {
         self.keep_held_notes();
+        if self.screen == Screen::SaveQuestion
+            && !matches!(
+                button,
+                Button::Home | Button::Sel | Button::Save | Button::Play
+            )
+        {
+            return;
+        }
         match button {
             Button::Home if self.edit == EditButton::Up => self.home = Home::Down(now),
             Button::Home => self.edit = EditButton::Used,
@@ -668,7 +815,9 @@ impl Interface {
                     | Screen::FirstFree
                     | Screen::SecondFree
                     | Screen::Track
-                    | Screen::Chop => Screen::Steps,
+                    | Screen::Chop
+                    | Screen::Projects
+                    | Screen::SaveQuestion => Screen::Steps,
                 };
                 if screen == Screen::Steps {
                     self.open_steps(self.clip(), session);
@@ -689,14 +838,16 @@ impl Interface {
             }
             Button::OctaveDown => self.press_octave(-1, session),
             Button::OctaveUp => self.press_octave(1, session),
-            Button::Fx
-            | Button::Sel
-            | Button::Env
-            | Button::Lfo
-            | Button::Glo
-            | Button::Save
-            | Button::Arp
-            | Button::Rec => {}
+            Button::Sel => match self.screen {
+                Screen::Projects => self.choose_project(session),
+                Screen::SaveQuestion => self.leave_project(!self.discards(), session),
+                _ => {}
+            },
+            Button::Save if self.screen == Screen::SaveQuestion => {
+                self.leave_project(true, session);
+            }
+            Button::Save => self.save(session),
+            Button::Fx | Button::Env | Button::Lfo | Button::Glo | Button::Arp | Button::Rec => {}
         }
     }
 
@@ -751,7 +902,83 @@ impl Interface {
                 self.show(Screen::Track, session);
             }
             Target::Selection if self.shows_chops() => self.open_chop(session),
+            Target::Selection if self.screen == Screen::Projects => self.choose_project(session),
             Target::Selection => {}
+        }
+    }
+
+    /// Selects in a project that has just opened what a new interface selects.
+    fn look_from_start(&mut self) {
+        let track = TrackIndex::new(0).unwrap_or(self.track);
+        self.screen = Screen::Overview;
+        self.track = track;
+        self.clips = ClipIndex::new(0).map_or(self.clips, |clip| [clip; TRACKS]);
+        self.mixer_row = MixerRow::Level;
+        self.sounds = [0; TRACKS];
+        self.octaves = OCTAVES;
+    }
+
+    fn go_up(&mut self, session: &mut Session) {
+        let above = self.screen.above();
+        if self.screen == Screen::Overview {
+            let Some(projects) = &mut self.projects else {
+                return;
+            };
+            projects.selected = projects.open;
+        }
+        self.show(above, session);
+        self.look_at_project(session);
+    }
+
+    /// Takes a new picture of the open project if the list of projects shows it.
+    fn look_at_project(&mut self, session: &Session) {
+        if let Some(projects) = &mut self.projects
+            && self.screen == Screen::Projects
+        {
+            projects.present = Miniature::of(session.song());
+        }
+    }
+
+    /// Opens the selected project. Unsaved changes of the present one are saved before,
+    /// or the interface asks.
+    fn choose_project(&mut self, session: &mut Session) {
+        self.let_go_of_notes(session);
+        let Some(projects) = &mut self.projects else {
+            return;
+        };
+        if projects.selected == projects.open {
+            self.show(Screen::Overview, session);
+        } else if session.is_unsaved() && projects.asks {
+            projects.discards = false;
+            self.show(Screen::SaveQuestion, session);
+        } else {
+            self.leave_project(session.is_unsaved(), session);
+        }
+    }
+
+    /// Stops playback and asks for the selected project.
+    fn leave_project(&mut self, saves: bool, session: &mut Session) {
+        let Some(projects) = &mut self.projects else {
+            return;
+        };
+        if session.is_running() {
+            session.command(Command::Stop);
+        }
+        if saves {
+            projects.request = Some(ProjectRequest::Save(projects.open));
+            projects.next = Some(projects.selected);
+        } else {
+            projects.request = Some(ProjectRequest::Open(projects.selected));
+        }
+    }
+
+    /// Asks to save the project, which needs a song that is stopped.
+    fn save(&mut self, session: &mut Session) {
+        self.finish_tap(session);
+        if let Some(projects) = &mut self.projects
+            && !session.is_running()
+        {
+            projects.request = Some(ProjectRequest::Save(projects.open));
         }
     }
 
@@ -778,6 +1005,8 @@ impl Interface {
             (Screen::Track, TrackKind::Drums | TrackKind::Sampler)
             | (
                 Screen::Chop
+                | Screen::Projects
+                | Screen::SaveQuestion
                 | Screen::Overview
                 | Screen::Mixer
                 | Screen::Effects
@@ -838,7 +1067,9 @@ impl Interface {
             | Screen::Macros
             | Screen::FirstFree
             | Screen::SecondFree
-            | Screen::Track => {}
+            | Screen::Track
+            | Screen::Projects
+            | Screen::SaveQuestion => {}
         }
     }
 
@@ -885,6 +1116,16 @@ impl Interface {
                 if self.held_notes().next().is_none() {
                     let sound = moved(self.sound(), detents, kind.sounds().into());
                     self.select_sound(sound);
+                }
+            }
+            (Screen::Projects, _) => {
+                if let Some(projects) = &mut self.projects {
+                    projects.selected = projects.selected.moved(detents);
+                }
+            }
+            (Screen::SaveQuestion, _) => {
+                if let Some(projects) = &mut self.projects {
+                    projects.discards = detents > 0;
                 }
             }
             (Screen::Chop, _) => {
@@ -1309,6 +1550,7 @@ impl Interface {
             }
             _ => {}
         }
+        self.look_at_project(session);
     }
 
     fn remember(&mut self, clip: ClipId) {
@@ -1469,16 +1711,13 @@ fn press_mixer_key(number: u8, session: &mut Session) -> Action {
     let Ok(track) = TrackIndex::new(number / 4) else {
         return Action::Nothing;
     };
-    let Some(strip) = session.mixer_mut().strip_mut(track) else {
-        return Action::Nothing;
-    };
     let send = match number % 4 {
         0 => {
-            strip.is_muted = !strip.is_muted;
+            session.change_strip(track, |strip| strip.is_muted = !strip.is_muted);
             return Action::Nothing;
         }
         1 => {
-            strip.is_solo = !strip.is_solo;
+            session.change_strip(track, |strip| strip.is_solo = !strip.is_solo);
             return Action::Nothing;
         }
         2 => Send::Delay,
@@ -1489,14 +1728,11 @@ fn press_mixer_key(number: u8, session: &mut Session) -> Action {
 }
 
 fn change_strip(number: u8, row: MixerRow, detents: i8, session: &mut Session) {
-    let track = TrackIndex::new(number).ok();
-    if let Some(strip) = track.and_then(|track| session.mixer_mut().strip_mut(track)) {
-        strip.change(row, 4 * i16::from(detents));
+    if let Ok(track) = TrackIndex::new(number) {
+        session.change_strip(track, |strip| strip.change(row, 4 * i16::from(detents)));
     }
 }
 
 fn set_throw(session: &mut Session, track: TrackIndex, send: Send, is_on: bool) {
-    if let Some(strip) = session.mixer_mut().strip_mut(track) {
-        strip.throws[send as usize] = is_on;
-    }
+    session.change_strip(track, |strip| strip.throws[send as usize] = is_on);
 }

@@ -15,6 +15,8 @@ mod performing;
 #[cfg(test)]
 mod pictures;
 #[cfg(test)]
+mod projects;
+#[cfg(test)]
 mod sampler;
 #[cfg(test)]
 mod shapes;

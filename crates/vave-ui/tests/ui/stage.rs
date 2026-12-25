@@ -8,7 +8,8 @@ use vave_seq::{
 };
 use vave_ui::canvas::{Canvas, Pixels, ROWS, WIDTH};
 use vave_ui::{
-    Button, Control, Event, Interface, Key, Knob, Picture, Screen, Session, Shown, Time,
+    Button, Control, Event, Interface, Key, Knob, Picture, ProjectMemory, Screen, Session, Shown,
+    Time,
 };
 
 /// The step, the length in sixteenths of a step, the number, and the level of a note.
@@ -70,6 +71,8 @@ pub(crate) struct Stage {
     pub(crate) starts: Vec<(u8, u8)>,
     /// The notes that started and did not end.
     sounding: Vec<(NoteId, (u8, u8))>,
+    /// What serves the requests for projects, if anything does.
+    pub(crate) memory: Option<Box<ProjectMemory>>,
 }
 
 impl Stage {
@@ -89,12 +92,22 @@ impl Stage {
             patches: [const { Patch::new() }; TRACKS],
             starts: Vec::new(),
             sounding: Vec::new(),
+            memory: None,
         }
     }
 
     pub(crate) fn with_demo() -> Self {
         let mut stage = Self::new();
         vave_ui::fill_with_demo(&mut stage.session).unwrap();
+        stage
+    }
+
+    /// Returns a device with the demo as the first of four projects.
+    pub(crate) fn with_projects() -> Self {
+        let mut stage = Self::with_demo();
+        let mut memory = Box::new(ProjectMemory::new());
+        memory.offer(&mut stage.interface, &mut stage.session);
+        stage.memory = Some(memory);
         stage
     }
 
@@ -109,6 +122,9 @@ impl Stage {
     pub(crate) fn event(&mut self, event: Event) {
         let now = self.time();
         self.interface.handle(event, &mut self.session, now);
+        if let Some(memory) = &mut self.memory {
+            memory.serve(&mut self.interface, &mut self.session);
+        }
     }
 
     pub(crate) fn press(&mut self, control: Control) {

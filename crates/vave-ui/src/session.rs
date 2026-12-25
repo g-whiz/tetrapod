@@ -5,15 +5,22 @@ use vave_engine::{
 use vave_mod::Patch;
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, Changed, ClipId, ClipIndex, ClipPosition, ClipView, Command, Edit,
-    EditError, Frames, History, HistoryError, Launch, Level, LiveNote, NoteNumber, NoteSource,
-    OTHER_BYTES, Other, PULSES_PER_QUARTER, Pitch, Sequencer, Song, Status, TRACKS, TrackIndex,
+    EditError, Frames, History, HistoryError, Launch, LaunchQuantization, Level, LiveNote,
+    NoteNumber, NoteSource, OTHER_BYTES, Other, PULSES_PER_QUARTER, Pitch, Sequencer, Song, Status,
+    Swing, TRACKS, Tempo, TrackIndex,
 };
 
-use crate::{Key, Mixer, chop, mixer::FULL};
+use crate::{Key, Mixer, Strip, chop, mixer::FULL};
 
 /// Stands for the sound where it makes no difference, such as for the position in a
 /// clip.
 pub(crate) const NO_SOUND: &[Patch; TRACKS] = &[const { Patch::new() }; TRACKS];
+
+/// The tempo of an empty project, 120 BPM.
+const TEMPO: Tempo = match Tempo::new(12_000) {
+    Ok(tempo) => tempo,
+    Err(_) => Tempo::MIN,
+};
 
 /// What makes the sound of a track.
 #[expect(
@@ -42,6 +49,32 @@ impl TrackKind {
     }
 }
 
+/// What a project keeps of a [`Session`]. No screen changes its key and mode yet, so
+/// these are not a part of it.
+#[derive(Clone, Debug)]
+pub(crate) struct Content {
+    pub(crate) song: Song,
+    mixer: Mixer,
+    chops: Chops,
+    tempo: Tempo,
+    swing: Swing,
+    quantization: LaunchQuantization,
+}
+
+impl Content {
+    /// Creates an empty project with the settings of a new sequencer.
+    pub(crate) const fn new() -> Self {
+        Self {
+            song: Song::new(),
+            mixer: Mixer::START,
+            chops: Chops::new(),
+            tempo: TEMPO,
+            swing: Swing::STRAIGHT,
+            quantization: LaunchQuantization::Bar,
+        }
+    }
+}
+
 /// An open project: its song, the sequencer that plays it, and its mixer.
 #[derive(Clone, Debug)]
 pub struct Session {
@@ -57,6 +90,8 @@ pub struct Session {
     peaks: [u8; TRACKS],
     /// The number of changes of the song and of the mixer.
     changes: u32,
+    /// Whether the project differs from what was saved or opened last.
+    is_unsaved: bool,
 }
 
 impl Default for Session {
@@ -90,6 +125,7 @@ impl Session {
             block_start: 0,
             peaks: [0; TRACKS],
             changes: 0,
+            is_unsaved: false,
         }
     }
 
@@ -120,8 +156,12 @@ impl Session {
         self.breaks = breaks;
         self.history.clear();
         self.changes = self.changes.wrapping_add(1);
+        self.cut_first_break();
+    }
+
+    fn cut_first_break(&mut self) {
         self.chops = Chops::new();
-        if let Some(first) = breaks.first() {
+        if let Some(first) = self.breaks.first() {
             let divided = self.chops.divide(0, first, ChopLength::Eighth);
             debug_assert!(divided.is_ok(), "a break has eighths that are long enough");
         }
@@ -154,7 +194,63 @@ impl Session {
         self.chops = chops;
         self.history.clear();
         self.changes = self.changes.wrapping_add(1);
+        self.is_unsaved = true;
         true
+    }
+
+    /// Writes the project to `content`.
+    pub(crate) fn copy_to(&self, content: &mut Content) {
+        let status = self.status(NO_SOUND);
+        content.song.clone_from(&self.song);
+        content.mixer = self.mixer.without_throws();
+        content.chops.clone_from(&self.chops);
+        content.tempo = status.tempo();
+        content.swing = status.swing();
+        content.quantization = status.quantization();
+    }
+
+    /// Stops playback and replaces the project, by an empty one if there is no content.
+    /// The breaks stay.
+    pub(crate) fn open(&mut self, content: Option<&Content>) {
+        self.sequencer.reset();
+        self.history.clear();
+        let settings = if let Some(content) = content {
+            self.song.clone_from(&content.song);
+            self.mixer = content.mixer;
+            self.chops.clone_from(&content.chops);
+            [
+                Command::Tempo(content.tempo),
+                Command::Swing(content.swing),
+                Command::Quantization(content.quantization),
+            ]
+        } else {
+            let reset = self.song.apply(&Edit::Reset);
+            debug_assert!(reset.is_ok(), "a song can always be emptied");
+            self.mixer = Mixer::START;
+            if !self.place_bars() {
+                self.cut_first_break();
+            }
+            [
+                Command::Tempo(TEMPO),
+                Command::Swing(Swing::STRAIGHT),
+                Command::Quantization(LaunchQuantization::Bar),
+            ]
+        };
+        for setting in settings {
+            self.sequencer.command(setting);
+        }
+        self.changes = self.changes.wrapping_add(1);
+        self.is_unsaved = false;
+    }
+
+    /// Returns whether the project differs from what was saved or opened last. An undo
+    /// counts as another change.
+    pub(crate) const fn is_unsaved(&self) -> bool {
+        self.is_unsaved
+    }
+
+    pub(crate) const fn set_saved(&mut self) {
+        self.is_unsaved = false;
     }
 
     pub(crate) const fn breaks(&self) -> &'static [Recording<'static>] {
@@ -166,6 +262,7 @@ impl Session {
             let old = Other::new(number.into(), chop::to_bytes(old));
             self.history.record(&self.song, old)?;
         }
+        self.is_unsaved = true;
         self.changes = self.changes.wrapping_add(1);
         let set = self.chops.set(number, Some(chop));
         debug_assert!(set.is_ok(), "the interface shows only chops that exist");
@@ -175,7 +272,9 @@ impl Session {
     /// Changes the song as a part of the present step of the undo.
     pub(crate) fn change(&mut self, edit: &Edit) -> Result<(), HistoryError> {
         self.changes = self.changes.wrapping_add(1);
-        self.history.apply(&mut self.song, edit)
+        self.history.apply(&mut self.song, edit)?;
+        self.is_unsaved = true;
+        Ok(())
     }
 
     /// Lets the next change begin another step of the undo.
@@ -192,7 +291,9 @@ impl Session {
             chops,
             ..
         } = self;
-        history.undo(song, |other| exchange_chop(chops, other))
+        let changed = history.undo(song, |other| exchange_chop(chops, other));
+        self.is_unsaved |= changed.is_some();
+        changed
     }
 
     /// Does the last step again that was taken back.
@@ -204,7 +305,9 @@ impl Session {
             chops,
             ..
         } = self;
-        history.redo(song, |other| exchange_chop(chops, other))
+        let changed = history.redo(song, |other| exchange_chop(chops, other));
+        self.is_unsaved |= changed.is_some();
+        changed
     }
 
     /// Reports the loudest sample of a track in a block, of which 1.0 is full
@@ -261,7 +364,9 @@ impl Session {
     /// Returns the reason for a refusal, which leaves the song as it was.
     pub fn edit(&mut self, edit: &Edit) -> Result<(), EditError> {
         self.changes = self.changes.wrapping_add(1);
-        self.song.apply(edit)
+        self.song.apply(edit)?;
+        self.is_unsaved = true;
+        Ok(())
     }
 
     pub(crate) fn kind(track: TrackIndex) -> TrackKind {
@@ -310,9 +415,14 @@ impl Session {
         self.changes
     }
 
-    pub(crate) const fn mixer_mut(&mut self) -> &mut Mixer {
+    /// Changes the channel of a track. A throw is not a part of the project.
+    pub(crate) fn change_strip(&mut self, track: TrackIndex, change: impl FnOnce(&mut Strip)) {
         self.changes = self.changes.wrapping_add(1);
-        &mut self.mixer
+        if let Some(strip) = self.mixer.strip_mut(track) {
+            let before = strip.without_throws();
+            change(strip);
+            self.is_unsaved |= strip.without_throws() != before;
+        }
     }
 
     pub(crate) fn peak(&self, track: TrackIndex) -> u8 {

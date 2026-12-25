@@ -83,7 +83,7 @@ type View = (&'static str, fn(&mut Stage));
 /// The checksums of the pictures in the next test, in the order of its views. A change
 /// of what a screen shows changes them. Look at the new picture before a new checksum
 /// goes in here.
-const CHECKSUMS: [u32; 12] = [
+const CHECKSUMS: [u32; 15] = [
     0x2920_897a,
     0x2543_5b6a,
     0x3593_45a3,
@@ -96,6 +96,9 @@ const CHECKSUMS: [u32; 12] = [
     0xa24f_fecc,
     0xa137_96af,
     0x2a81_6ade,
+    0x3ddc_e4ab,
+    0x1bfc_acbc,
+    0x3d19_0e10,
 ];
 
 fn checksum(picture: &[[u8; 2]]) -> u32 {
@@ -110,7 +113,7 @@ fn checksum(picture: &[[u8; 2]]) -> u32 {
 /// was looked at.
 #[test]
 fn no_screen_depends_on_where_its_strips_start() {
-    let views: [View; 12] = [
+    let views: [View; 15] = [
         ("overview", |stage| {
             stage.tap(black(6));
             stage.play(2_000);
@@ -166,10 +169,28 @@ fn no_screen_depends_on_where_its_strips_start() {
             stage.turn(Knob::Select, 1);
             stage.turn(Knob::Three, 9);
         }),
+        ("projects", |stage| {
+            stage.tap(button(Button::Home));
+            stage.turn(Knob::Select, 1);
+        }),
+        ("save question", |stage| {
+            stage.turn(Knob::One, 1);
+            stage.tap(button(Button::Home));
+            stage.turn(Knob::Select, 1);
+            stage.tap(button(Button::Sel));
+        }),
+        ("red button", |stage| {
+            stage.turn(Knob::One, 1);
+            stage.tap(button(Button::Home));
+            stage.turn(Knob::Select, 1);
+            stage.tap(button(Button::Sel));
+            stage.turn(Knob::Select, 1);
+        }),
     ];
     let mut pictures = Vec::new();
     for (name, open) in views {
-        let mut stage = Stage::with_demo();
+        let mut stage = Stage::with_projects();
+        stage.interface.set_asks_to_save(true);
         open(&mut stage);
         stage.draw();
         let picture = stage.drawn_from(0);
@@ -397,7 +418,7 @@ fn a_playing_clip_redraws_only_what_moves() {
 #[test]
 fn no_strip_with_a_change_is_left_out() {
     type Case = (Screen, bool, fn(&mut Stage));
-    let steps: [Case; 16] = [
+    let steps: [Case; 20] = [
         (Screen::Overview, true, |stage| stage.tap(black(6))),
         (Screen::Overview, true, |stage| stage.tap(white(1))),
         (Screen::Overview, true, |stage| stage.tap(white(6))),
@@ -428,8 +449,22 @@ fn no_strip_with_a_change_is_left_out() {
             stage.chord(white(3), button(Button::Edit));
         }),
         (Screen::Chop, false, |stage| stage.turn(Knob::Four, 2)),
+        (Screen::Projects, false, |stage| {
+            stage.tap(button(Button::Home));
+            stage.tap(button(Button::Home));
+            stage.turn(Knob::One, 1);
+            stage.tap(button(Button::Home));
+        }),
+        (Screen::Projects, false, |stage| stage.turn(Knob::Select, 1)),
+        (Screen::SaveQuestion, false, |stage| {
+            stage.tap(button(Button::Sel));
+        }),
+        (Screen::Overview, false, |stage| {
+            stage.tap(button(Button::Save));
+        }),
     ];
-    let mut stage = Stage::with_demo();
+    let mut stage = Stage::with_projects();
+    stage.interface.set_asks_to_save(true);
     let mut searched = Picture::new();
     let mut number = 0;
     for (place, (screen, is_moving, step)) in steps.into_iter().enumerate() {

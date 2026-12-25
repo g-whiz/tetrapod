@@ -9,13 +9,14 @@ use vave_seq::{
 };
 
 use crate::{
-    Interface, Key, MixerRow, Screen, Send, Session, Time, TrackKind,
+    Interface, Key, Miniature, MixerRow, ProjectNumber, Screen, Send, Session, Time, TrackKind,
     canvas::{Area, Canvas, Colour, Icon, SMALL},
     chop::Edge,
     control::Place,
     interface::{MELODY_ROWS, is_wait_on},
     mixer::FULL,
     notes::{self, NotePlace, PAGE_STEPS, PAGES, ValuePage},
+    projects::PICTURE_COLUMNS,
     session::NO_SOUND,
     shapes,
     theme::{self, TrackShades},
@@ -106,6 +107,8 @@ pub(crate) fn screen(canvas: &mut Canvas<'_>, interface: &Interface, session: &S
         Screen::FirstFree | Screen::SecondFree => placeholder(canvas, None),
         Screen::Track => track(canvas, interface, session),
         Screen::Chop => chop(canvas, interface, session),
+        Screen::Projects => projects(canvas, interface),
+        Screen::SaveQuestion => save_question(canvas, interface.discards()),
         Screen::Steps => match Session::kind(interface.track()) {
             TrackKind::Synthesizer => melody(canvas, interface, session),
             kind => hits(canvas, interface, session, kind),
@@ -152,16 +155,17 @@ const fn track_icon(kind: TrackKind) -> &'static Icon {
     }
 }
 
-/// Returns the left column and the upper row of the card of a track on the overview.
-fn card_place(track: TrackIndex) -> (i16, i16) {
-    let number = i16::from(track.number());
+/// Returns the left column and the upper row of one of four large cards, such as that of
+/// a track on the overview.
+fn card_place(number: u8) -> (i16, i16) {
+    let number = i16::from(number);
     let place = |number: i16| GAP + number * (CARD_SIZE + GAP);
     (place(number % 2), place(number / 2))
 }
 
 fn overview(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, now: Time) {
     for track in TrackIndex::all() {
-        let (x, y) = card_place(track);
+        let (x, y) = card_place(track.number());
         if !canvas.touches(Area::new(x - 2, y - 2, CARD_SIZE + 4, CARD_SIZE + 4)) {
             continue;
         }
@@ -182,6 +186,91 @@ fn overview(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, n
     }
 }
 
+fn projects(canvas: &mut Canvas<'_>, interface: &Interface) {
+    for number in ProjectNumber::all() {
+        let (x, y) = card_place(number.number());
+        if !canvas.touches(Area::new(x - 2, y - 2, CARD_SIZE + 4, CARD_SIZE + 4)) {
+            continue;
+        }
+        let (miniature, is_open) = interface.project(number);
+        let is_selected = interface.selected_project() == Some(number);
+        let colour = miniature.map_or(theme::QUIET_PANEL, |_| theme::PANEL);
+        let area = Area::new(x, y, CARD_SIZE, CARD_SIZE);
+        card(canvas, area, PANEL_RADIUS, is_selected, colour);
+        if let Some(miniature) = miniature {
+            small_clips(canvas, miniature, (x + 6, y + 8));
+            let colour = if is_open {
+                theme::TEXT
+            } else {
+                theme::QUIET_TEXT
+            };
+            let label = Label::new(format_args!("{}", number.number() + 1));
+            text_around(canvas, label.as_str(), (x + CARD_SIZE / 2, y + 100), colour);
+        } else {
+            let middle = CARD_SIZE / 2;
+            for (width, height) in [(28, 6), (6, 28)] {
+                let (x, y) = (x + middle - width / 2, y + middle - height / 2);
+                canvas.rounded(Area::new(x, y, width, height), 2, theme::QUIET_TEXT);
+            }
+        }
+    }
+}
+
+/// Draws the clips of a project, a row for each track.
+fn small_clips(canvas: &mut Canvas<'_>, miniature: &Miniature, (x, y): (i16, i16)) {
+    const ROW: i16 = 28;
+    const NOTE: i16 = 22;
+    for (clip, rows) in miniature.clips() {
+        let column = i16::from(clip.clip().number());
+        let row = i16::from(clip.track().number());
+        let area = Area::new(x + column * 26, y + row * 20, 24, 18);
+        if !canvas.touches(area) {
+            continue;
+        }
+        let shades = theme::track(clip.track());
+        let is_empty = rows.iter().all(|row| *row == 0);
+        let back = if is_empty {
+            theme::BACKGROUND
+        } else {
+            shades.clip
+        };
+        canvas.rounded(area, 4, back);
+        for (y, row) in (0..).map(|row| (area.y + 2) * 16 + row * ROW).zip(rows) {
+            for (first, columns) in runs(*row) {
+                let x = (area.x + 1) * 16 + first * NOTE;
+                canvas.fine(Area::new(x, y, columns * NOTE - 4, 20), shades.full);
+            }
+        }
+    }
+}
+
+/// Returns the first column and the length of each group of columns that are set. The
+/// highest bit is column 0.
+fn runs(row: u16) -> impl Iterator<Item = (i16, i16)> {
+    let is_set = move |column: u8| row & 0x8000 >> column != 0;
+    (0..PICTURE_COLUMNS)
+        .filter(move |column| is_set(*column) && (*column == 0 || !is_set(*column - 1)))
+        .map(move |first| {
+            let columns = (first..PICTURE_COLUMNS).take_while(|column| is_set(*column));
+            (i16::from(first), columns.fold(0, |count, _| count + 1))
+        })
+}
+
+fn save_question(canvas: &mut Canvas<'_>, discards: bool) {
+    const SIDE: i16 = 108;
+    for (x, is_selected, colour) in [(8, !discards, theme::SAVE), (124, discards, theme::DISCARD)] {
+        card(
+            canvas,
+            Area::new(x, 66, SIDE, SIDE),
+            PANEL_RADIUS,
+            is_selected,
+            colour,
+        );
+        canvas.icon(&shapes::DISK, (x + 24, 90), theme::INK);
+    }
+    canvas.icon(&shapes::FORBIDDEN, (124 + 8, 74), theme::TEXT);
+}
+
 /// Draws a value as the filled part of a horizontal line.
 fn slider(
     canvas: &mut Canvas<'_>,
@@ -199,7 +288,7 @@ fn slider(
 
 /// Returns the place of a clip on the overview.
 pub(crate) fn clip_area(clip: ClipId) -> Area {
-    let (x, y) = card_place(clip.track());
+    let (x, y) = card_place(clip.track().number());
     let place = i16::from(clip.clip().number());
     let (x, y) = (x + 8 + place % 2 * 51, y + 30 + place / 2 * 40);
     Area::new(x, y, CLIP_SIZE.0, CLIP_SIZE.1)
@@ -273,6 +362,8 @@ fn clip_square(canvas: &mut Canvas<'_>, session: &Session, clip: ClipId, area: A
 const NOTE_CYCLES: u32 = 350;
 /// The estimated cycles to find the place or the colour of a note.
 const PLACE_CYCLES: u32 = 800;
+/// The estimated cycles for the frame of a selected note beside its shapes.
+const FRAMED_NOTE_CYCLES: u32 = 1_500;
 
 /// Returns the estimated cycles to go once through the notes of a clip.
 fn walk(session: &Session, clip: ClipId) -> u32 {
@@ -962,6 +1053,9 @@ fn melody(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
             }
             canvas.spend(PLACE_CYCLES);
             if is_selected(note) == is_drawn_selected {
+                if is_drawn_selected {
+                    canvas.spend(FRAMED_NOTE_CYCLES);
+                }
                 melody_note(canvas, interface, (note, y), is_drawn_selected);
             }
         });

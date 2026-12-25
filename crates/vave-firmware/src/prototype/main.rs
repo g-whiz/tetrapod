@@ -27,7 +27,7 @@ use fm1::{
 use static_cell::{ConstStaticCell, StaticCell};
 use vave_demo::{Memory, Sound};
 use vave_ui::{
-    Interface, Picture, Session, Shown, Time,
+    Interface, Picture, ProjectMemory, Session, Shown, Time,
     canvas::{Canvas, Colour, SMALL},
 };
 
@@ -52,6 +52,7 @@ const NOTICE: [&str; 6] = [
 
 static SESSION: ConstStaticCell<Session> = ConstStaticCell::new(Session::new());
 static PICTURE: ConstStaticCell<Picture> = ConstStaticCell::new(Picture::new());
+static PROJECTS: ConstStaticCell<ProjectMemory> = ConstStaticCell::new(ProjectMemory::new());
 static INTERFACE: StaticCell<Interface> = StaticCell::new();
 static MEMORY: Memory = Memory::new();
 static BLOCK: ConstStaticCell<Block<FRAMES>> = ConstStaticCell::new([[0; 2]; FRAMES]);
@@ -79,11 +80,16 @@ fn set_up(board: Board) -> Device {
         emulator_log::write_line("vave-prototype: no audio output");
         stop::halt();
     };
+    let interface = INTERFACE.init_with(Interface::new);
+    let projects = PROJECTS.take();
+    projects.offer(interface, session);
+    interface.set_asks_to_save(true);
     emulator_log::write_line("vave-prototype: started");
     Device {
         session,
         sound,
-        interface: INTERFACE.init_with(Interface::new),
+        interface,
+        projects,
         picture: PICTURE.take(),
         block: BLOCK.take(),
         display,
@@ -98,6 +104,7 @@ struct Device {
     session: &'static mut Session,
     sound: Sound,
     interface: &'static mut Interface,
+    projects: &'static mut ProjectMemory,
     picture: &'static mut Picture,
     block: &'static mut Block<FRAMES>,
     display: Display,
@@ -157,7 +164,10 @@ impl Device {
             match input {
                 Input::Volume(volume) => self.sound.set_volume(volume),
                 Input::Event(_) if self.shows_notice => self.shows_notice = false,
-                Input::Event(event) => self.interface.handle(event, self.session, now),
+                Input::Event(event) => {
+                    self.interface.handle(event, self.session, now);
+                    self.projects.serve(self.interface, self.session);
+                }
             }
         }
         if now.millis_since(Time::from_millis(0)) >= NOTICE_MILLIS {

@@ -261,7 +261,33 @@ fn mute_and_solo_stay_and_throws_last_while_held() {
 
 #[test]
 fn no_order_of_events_breaks_the_interface() {
-    let mut stage = Stage::with_demo();
+    let buttons = [
+        Button::OctaveDown,
+        Button::OctaveUp,
+        Button::Edit,
+        Button::Home,
+        Button::Seq,
+        Button::Play,
+        Button::Save,
+    ];
+    disturb(&mut Stage::with_demo(), &buttons, 4_000);
+}
+
+#[test]
+fn no_order_of_events_breaks_the_projects() {
+    let mut stage = Stage::with_projects();
+    stage.interface.set_asks_to_save(true);
+    let others = [Button::Edit, Button::Save, Button::Play];
+    let often = [Button::Home, Button::Sel].into_iter().cycle().take(40);
+    let buttons: Vec<Button> = others.into_iter().chain(often).collect();
+    let questions = disturb(&mut stage, &buttons, 1_500);
+    assert!(questions > 0, "the question never shows");
+}
+
+/// Does random things with the controls, and compares the display with a full drawing.
+/// Returns after how many events the question about unsaved changes shows.
+fn disturb(stage: &mut Stage, buttons: &[Button], events: u32) -> usize {
+    let mut questions = 0;
     let mut random = 7_u32;
     let mut below = |end: u32| {
         random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -270,18 +296,7 @@ fn no_order_of_events_breaks_the_interface() {
     let controls: Vec<Control> = (0..16)
         .map(white)
         .chain((0..11).map(black))
-        .chain(
-            [
-                Button::OctaveDown,
-                Button::OctaveUp,
-                Button::Edit,
-                Button::Home,
-                Button::Seq,
-                Button::Play,
-                Button::Save,
-            ]
-            .map(button),
-        )
+        .chain(buttons.iter().copied().map(button))
         .collect();
     let knobs = [
         Knob::Select,
@@ -292,8 +307,9 @@ fn no_order_of_events_breaks_the_interface() {
         Knob::Three,
         Knob::Four,
     ];
-    for _ in 0..4_000 {
-        let control = controls[below(34) as usize];
+    let count = u32::try_from(controls.len()).unwrap();
+    for _ in 0..events {
+        let control = controls[below(count) as usize];
         match below(8) {
             0..3 => stage.press(control),
             3..6 => stage.release(control),
@@ -303,6 +319,7 @@ fn no_order_of_events_breaks_the_interface() {
             }
             _ => stage.play(below(400)),
         }
+        questions += usize::from(stage.interface.screen() == Screen::SaveQuestion);
         for _ in 0..below(8) {
             stage.draw_step();
         }
@@ -312,6 +329,7 @@ fn no_order_of_events_breaks_the_interface() {
             assert!(stage.drawn_from(0) == stage.display, "a change is missing");
         }
     }
+    questions
 }
 
 #[test]

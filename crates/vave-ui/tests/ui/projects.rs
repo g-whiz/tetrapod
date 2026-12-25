@@ -1,0 +1,346 @@
+//! The list of projects, the question before another one opens, and the memory that keeps
+//! them.
+
+use vave_ui::{Button, Control, Event, Knob, Miniature, ProjectNumber, ProjectRequest, Screen};
+
+use crate::stage::{Stage, black, button, track, white};
+
+fn place(number: u8) -> ProjectNumber {
+    ProjectNumber::new(number).unwrap()
+}
+
+fn sel() -> Control {
+    button(Button::Sel)
+}
+
+fn home() -> Control {
+    button(Button::Home)
+}
+
+/// Selects a place of the list, which is open, and presses SEL.
+fn choose(stage: &mut Stage, number: i8) {
+    stage.turn(Knob::Select, -4);
+    stage.turn(Knob::Select, number);
+    stage.tap(sel());
+}
+
+fn has_notes(stage: &Stage) -> bool {
+    Miniature::of(stage.session.song()) != Miniature::EMPTY
+}
+
+/// Enters a note on the first step of the first clip.
+fn add_note(stage: &mut Stage) {
+    stage.open(0, 0);
+    stage.tap(white(0));
+    stage.tap(home());
+}
+
+#[test]
+fn without_a_store_neither_home_nor_save_does_anything_on_the_overview() {
+    let mut stage = Stage::with_demo();
+    stage.tap(home());
+    assert_eq!(stage.interface.screen(), Screen::Overview);
+    stage.tap(button(Button::Save));
+    assert_eq!(stage.interface.project_request(), None);
+}
+
+#[test]
+fn a_tap_on_home_shows_the_list_while_the_music_goes_on() {
+    let mut stage = Stage::with_projects();
+    stage.tap(white(0));
+    stage.play(100);
+    stage.tap(home());
+    assert_eq!(stage.interface.screen(), Screen::Projects);
+    assert!(stage.session.is_running());
+    stage.tap(home());
+    assert_eq!(stage.interface.screen(), Screen::Projects);
+    stage.press(home());
+    stage.wait(400);
+    stage.release(home());
+    assert_eq!(stage.interface.screen(), Screen::Overview);
+    assert!(stage.session.is_running());
+}
+
+#[test]
+fn the_open_project_is_selected_and_choosing_it_only_leads_back() {
+    for control in [sel(), button(Button::Edit)] {
+        let mut stage = Stage::with_projects();
+        add_note(&mut stage);
+        stage.tap(white(0));
+        stage.tap(home());
+        stage.tap(control);
+        assert_eq!(stage.interface.screen(), Screen::Overview);
+        assert!(stage.session.is_running());
+        assert!(has_notes(&stage));
+    }
+}
+
+#[test]
+fn an_empty_place_opens_an_empty_project_and_the_first_one_comes_back() {
+    let mut stage = Stage::with_projects();
+    let demo = Miniature::of(stage.session.song());
+    let (tempo, chops) = (
+        stage.session.status(&stage.patches).tempo(),
+        stage.session.chops().clone(),
+    );
+    stage.turn(Knob::One, -10);
+    let level = |stage: &Stage| *stage.session.mixer().strip(track(0));
+    let quiet = level(&stage);
+    stage.tap(home());
+    choose(&mut stage, 2);
+    assert_eq!(stage.interface.screen(), Screen::Overview);
+    assert!(!has_notes(&stage));
+    assert_ne!(level(&stage), quiet);
+    assert_ne!(stage.session.status(&stage.patches).tempo(), tempo);
+    stage.tap(home());
+    choose(&mut stage, 0);
+    assert_eq!(Miniature::of(stage.session.song()), demo);
+    assert_eq!(
+        level(&stage),
+        quiet,
+        "the change was saved without a question"
+    );
+    assert_eq!(stage.session.status(&stage.patches).tempo(), tempo);
+    assert_eq!(*stage.session.chops(), chops);
+}
+
+#[test]
+fn opening_another_project_stops_the_music_and_ends_every_note() {
+    let mut stage = Stage::with_projects();
+    stage.tap(black(6));
+    stage.play(300);
+    assert_ne!(stage.starts, []);
+    stage.tap(home());
+    choose(&mut stage, 1);
+    assert!(!stage.session.is_running());
+    stage.play(50);
+    assert_eq!(stage.sounding(), []);
+    stage.tap(button(Button::Play));
+    stage.starts.clear();
+    stage.play(500);
+    assert_eq!(stage.starts, [], "the old clips play on");
+}
+
+#[test]
+fn the_question_comes_only_with_the_setting_and_with_unsaved_changes() {
+    let mut stage = Stage::with_projects();
+    stage.interface.set_asks_to_save(true);
+    stage.press(white(0));
+    stage.release(white(0));
+    stage.tap(black(1));
+    stage.press(white(2));
+    stage.release(white(2));
+    stage.tap(home());
+    stage.tap(home());
+    choose(&mut stage, 1);
+    assert_eq!(
+        stage.interface.screen(),
+        Screen::Overview,
+        "nothing has changed"
+    );
+    add_note(&mut stage);
+    stage.tap(home());
+    choose(&mut stage, 0);
+    assert_eq!(stage.interface.screen(), Screen::SaveQuestion);
+}
+
+/// Returns a device that asks whether to save the note in the second project before the
+/// first one opens.
+fn asked() -> Stage {
+    let mut stage = Stage::with_projects();
+    stage.interface.set_asks_to_save(true);
+    stage.tap(home());
+    choose(&mut stage, 1);
+    add_note(&mut stage);
+    stage.tap(black(6));
+    stage.tap(home());
+    choose(&mut stage, 0);
+    assert_eq!(stage.interface.screen(), Screen::SaveQuestion);
+    assert!(
+        stage.session.is_running(),
+        "the question does not stop the music"
+    );
+    stage
+}
+
+fn has_saved_note(stage: &mut Stage) -> bool {
+    stage.tap(home());
+    choose(stage, 1);
+    has_notes(stage)
+}
+
+#[test]
+fn the_green_button_and_save_save_and_open() {
+    for control in [sel(), button(Button::Save)] {
+        let mut stage = asked();
+        stage.tap(control);
+        assert_eq!(stage.interface.screen(), Screen::Overview);
+        assert!(!stage.session.is_running());
+        assert!(has_saved_note(&mut stage));
+    }
+}
+
+#[test]
+fn save_saves_also_while_the_red_button_is_selected() {
+    let mut stage = asked();
+    stage.turn(Knob::Select, 1);
+    stage.tap(button(Button::Save));
+    assert!(has_saved_note(&mut stage));
+}
+
+#[test]
+fn the_red_button_opens_without_saving() {
+    let mut stage = asked();
+    stage.turn(Knob::Select, 1);
+    stage.tap(sel());
+    assert_eq!(stage.interface.screen(), Screen::Overview);
+    assert!(has_notes(&stage), "the demo is open");
+    assert!(!has_saved_note(&mut stage));
+}
+
+#[test]
+fn home_leaves_the_question_and_saves_nothing() {
+    let mut stage = asked();
+    stage.tap(home());
+    assert_eq!(stage.interface.screen(), Screen::Projects);
+    assert!(stage.session.is_running());
+    choose(&mut stage, 0);
+    assert_eq!(
+        stage.interface.screen(),
+        Screen::SaveQuestion,
+        "it is still not saved"
+    );
+    stage.press(home());
+    stage.wait(400);
+    stage.release(home());
+    assert_eq!(stage.interface.screen(), Screen::Overview);
+    assert!(stage.session.is_running());
+}
+
+#[test]
+fn no_other_button_leaves_the_question() {
+    let mut stage = asked();
+    for other in [
+        Button::Seq,
+        Button::Edit,
+        Button::OctaveDown,
+        Button::Fx,
+        Button::Glo,
+        Button::Rec,
+    ] {
+        stage.tap(button(other));
+        assert_eq!(stage.interface.screen(), Screen::SaveQuestion, "{other:?}");
+    }
+    stage.tap(button(Button::Play));
+    assert_eq!(stage.interface.screen(), Screen::SaveQuestion);
+    assert!(!stage.session.is_running());
+}
+
+#[test]
+fn the_question_lights_sel_and_flashes_save_and_home() {
+    let mut stage = asked();
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        let lights = stage.interface.lights(&stage.session, stage.time());
+        assert!(lights.is_on(sel()));
+        let is_on = lights.is_on(button(Button::Save));
+        assert_eq!(is_on, lights.is_on(home()));
+        seen.push(is_on);
+        stage.wait(250);
+    }
+    assert_eq!(seen.iter().filter(|is_on| **is_on).count(), 2);
+}
+
+#[test]
+fn save_saves_the_open_project_only_while_the_song_is_stopped() {
+    let mut stage = Stage::with_projects();
+    stage.interface.set_asks_to_save(true);
+    add_note(&mut stage);
+    stage.tap(white(0));
+    stage.tap(button(Button::Save));
+    stage.tap(home());
+    choose(&mut stage, 1);
+    assert_eq!(stage.interface.screen(), Screen::SaveQuestion);
+    stage.tap(home());
+    stage.tap(button(Button::Play));
+    stage.tap(button(Button::Save));
+    choose(&mut stage, 1);
+    assert_eq!(stage.interface.screen(), Screen::Overview);
+}
+
+#[test]
+fn a_note_that_is_held_while_a_project_opens_does_not_change_the_new_one() {
+    let mut stage = Stage::with_projects();
+    stage.open(0, 0);
+    stage.press(white(1));
+    stage.turn(Knob::One, 1);
+    stage.tap(home());
+    stage.tap(home());
+    choose(&mut stage, 1);
+    stage.release(white(1));
+    stage.wait(1_000);
+    assert!(!has_notes(&stage));
+    stage.play(50);
+    assert_eq!(stage.sounding(), []);
+}
+
+#[test]
+fn the_undo_does_not_reach_the_project_before() {
+    let mut stage = Stage::with_projects();
+    add_note(&mut stage);
+    stage.tap(home());
+    choose(&mut stage, 1);
+    stage.chord(button(Button::Edit), button(Button::OctaveDown));
+    assert!(!has_notes(&stage));
+}
+
+#[test]
+fn a_slow_store_gets_one_request_after_the_other_and_nothing_changes_meanwhile() {
+    let mut stage = Stage::with_projects();
+    stage.memory = None;
+    add_note(&mut stage);
+    stage.tap(home());
+    choose(&mut stage, 3);
+    let save = Some(ProjectRequest::Save(place(0)));
+    assert_eq!(stage.interface.project_request(), save);
+    stage.event(Event::Turn(Knob::Select, -1));
+    stage.tap(button(Button::Seq));
+    stage.tap(button(Button::Play));
+    assert_eq!(stage.interface.project_request(), save);
+    assert_eq!(stage.interface.screen(), Screen::Projects);
+    assert!(!stage.session.is_running());
+    stage
+        .interface
+        .finish_project_request(&mut stage.session, true);
+    let open = Some(ProjectRequest::Open(place(3)));
+    assert_eq!(stage.interface.project_request(), open);
+    stage
+        .interface
+        .finish_project_request(&mut stage.session, true);
+    assert_eq!(stage.interface.project_request(), None);
+    assert_eq!(stage.interface.screen(), Screen::Overview);
+}
+
+#[test]
+fn a_save_that_fails_opens_nothing() {
+    let mut stage = asked();
+    stage.memory = None;
+    stage.tap(sel());
+    stage
+        .interface
+        .finish_project_request(&mut stage.session, false);
+    assert_eq!(stage.interface.project_request(), None);
+    assert_eq!(stage.interface.screen(), Screen::Projects);
+    choose(&mut stage, 0);
+    assert_eq!(
+        stage.interface.screen(),
+        Screen::SaveQuestion,
+        "it is still not saved"
+    );
+}
+
+#[test]
+fn the_list_has_four_places() {
+    assert_eq!(ProjectNumber::all().count(), 4);
+    assert_eq!(ProjectNumber::new(4), None);
+}

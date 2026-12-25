@@ -1,0 +1,219 @@
+use vave_seq::{ClipId, ClipIndex, Pitch, Song, TrackIndex};
+
+use crate::{Interface, Session, notes, session::Content};
+
+/// The number of projects that a device keeps.
+pub(crate) const PROJECTS: usize = 4;
+/// The numbers of columns and rows in the picture of a clip.
+pub(crate) const PICTURE_COLUMNS: u8 = 16;
+const PICTURE_ROWS: usize = 8;
+
+/// One of the four places for a project, counted from 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ProjectNumber(u8);
+
+impl ProjectNumber {
+    /// Returns the place with this number.
+    #[must_use]
+    pub const fn new(number: u8) -> Option<Self> {
+        if (number as usize) < PROJECTS {
+            Some(Self(number))
+        } else {
+            None
+        }
+    }
+
+    /// Returns every place, from the first to the last.
+    pub fn all() -> impl Iterator<Item = Self> {
+        (0..).map_while(Self::new)
+    }
+
+    /// Returns the number of the place, from 0.
+    #[must_use]
+    pub const fn number(self) -> u8 {
+        self.0
+    }
+
+    pub(crate) const fn index(self) -> usize {
+        self.0 as usize
+    }
+
+    pub(crate) fn moved(self, detents: i8) -> Self {
+        let number = self.0.saturating_add_signed(detents);
+        Self::new(number).unwrap_or(Self(3))
+    }
+}
+
+/// What the list of projects shows of a song: the notes of its 16 clips in small.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Miniature([[u16; PICTURE_ROWS]; 16]);
+
+impl Miniature {
+    /// The picture of a song without notes.
+    pub const EMPTY: Self = Self([[0; PICTURE_ROWS]; 16]);
+
+    /// Creates the picture of a song. It goes through every note, so it is not for the
+    /// audio path.
+    #[must_use]
+    pub fn of(song: &Song) -> Self {
+        let mut miniature = Self::EMPTY;
+        for (rows, clip) in miniature.0.iter_mut().zip(clips()) {
+            draw_clip(song, clip, rows);
+        }
+        miniature
+    }
+
+    /// Returns each clip with its rows from the top, of which the highest bit is the
+    /// first column. A clip without notes has empty rows.
+    pub(crate) fn clips(&self) -> impl Iterator<Item = (ClipId, &[u16; PICTURE_ROWS])> {
+        clips().zip(&self.0)
+    }
+}
+
+fn clips() -> impl Iterator<Item = ClipId> {
+    TrackIndex::all().flat_map(|track| ClipIndex::all().map(move |clip| ClipId::new(track, clip)))
+}
+
+fn draw_clip(song: &Song, clip: ClipId, rows: &mut [u16; PICTURE_ROWS]) {
+    let clip_view = song.clip(clip);
+    let numbers = || clip_view.notes().filter_map(notes::number);
+    let sounds = Session::kind(clip.track()).sounds();
+    let (first, last) = if sounds == 0 {
+        numbers().fold((127, 0), |(first, last), number| {
+            (number.number().min(first), number.number().max(last))
+        })
+    } else {
+        (0, sounds - 1)
+    };
+    let pulses = u32::from(clip_view.settings().pulses());
+    for note in clip_view.notes() {
+        let Pitch::Note(number) = note.pitch() else {
+            continue;
+        };
+        let place = usize::from(number.number().clamp(first, last) - first);
+        let count = usize::from(last - first) + 1;
+        let row = if count <= PICTURE_ROWS {
+            place + (PICTURE_ROWS - count) / 2
+        } else {
+            place * (PICTURE_ROWS - 1) / (count - 1)
+        };
+        let row = if sounds == 0 {
+            PICTURE_ROWS - 1 - row
+        } else {
+            row
+        };
+        let columns = u32::from(PICTURE_COLUMNS);
+        let column = |pulse: u16| (u32::from(pulse) * columns).checked_div(pulses);
+        let last_pulse = notes::end(note).saturating_sub(1);
+        if let (Some(first), Some(last), Some(row)) = (
+            column(notes::start(note)),
+            column(last_pulse),
+            rows.get_mut(row),
+        ) {
+            for column in first..=last.max(first).min(columns - 1) {
+                *row |= 0x8000 >> column;
+            }
+        }
+    }
+}
+
+/// Something that the keeper of the projects is to do while the song is stopped.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a keeper of projects has to know every request"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ProjectRequest {
+    /// Save the session in a place.
+    Save(ProjectNumber),
+    /// Put the project of a place into the session, or an empty one if the place is
+    /// empty.
+    Open(ProjectNumber),
+}
+
+/// Keeps the projects in RAM, so they are lost when the program ends.
+///
+/// It stands in for a storage that lasts. That one answers the same requests of an
+/// [`Interface`], and may take as many steps as it needs for each.
+///
+/// # Examples
+///
+/// ```
+/// use vave_ui::{Button, Control, Event, Interface, ProjectMemory, Screen, Session, Time};
+///
+/// let (mut interface, mut session) = (Interface::new(), Session::new());
+/// let mut memory = ProjectMemory::new();
+/// memory.offer(&mut interface, &mut session);
+///
+/// let home = Control::Button(Button::Home);
+/// let time = Time::from_millis(0);
+/// interface.handle(Event::Press(home), &mut session, time);
+/// interface.handle(Event::Release(home), &mut session, time);
+/// memory.serve(&mut interface, &mut session);
+/// assert_eq!(interface.screen(), Screen::Projects);
+/// ```
+#[derive(Clone, Debug)]
+pub struct ProjectMemory {
+    contents: [Content; PROJECTS],
+    is_saved: [bool; PROJECTS],
+}
+
+impl Default for ProjectMemory {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ProjectMemory {
+    /// Creates a memory without projects. A constant or a static holds the result
+    /// without a temporary copy on the stack.
+    #[expect(
+        clippy::large_stack_arrays,
+        reason = "a constant or a static holds the result"
+    )]
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            contents: [const { Content::new() }; PROJECTS],
+            is_saved: [false; PROJECTS],
+        }
+    }
+
+    /// Saves the session as the first project, and lets the interface show the list.
+    pub fn offer(&mut self, interface: &mut Interface, session: &mut Session) {
+        let first = ProjectNumber::default();
+        self.save(first, session);
+        session.set_saved();
+        let mut stored = [None; PROJECTS];
+        for (miniature, number) in stored.iter_mut().zip(ProjectNumber::all()) {
+            let content = self.content(number);
+            *miniature = content.map(|content| Miniature::of(&content.song));
+        }
+        interface.offer_projects(&stored, first);
+    }
+
+    /// Does what the interface asks for. The caller calls this after each event.
+    pub fn serve(&mut self, interface: &mut Interface, session: &mut Session) {
+        while let Some(request) = interface.project_request() {
+            match request {
+                ProjectRequest::Save(number) => self.save(number, session),
+                ProjectRequest::Open(number) => session.open(self.content(number)),
+            }
+            interface.finish_project_request(session, true);
+        }
+    }
+
+    fn content(&self, number: ProjectNumber) -> Option<&Content> {
+        let is_saved = self.is_saved.get(number.index()) == Some(&true);
+        self.contents.get(number.index()).filter(|_| is_saved)
+    }
+
+    fn save(&mut self, number: ProjectNumber, session: &Session) {
+        if let Some(content) = self.contents.get_mut(number.index()) {
+            session.copy_to(content);
+        }
+        if let Some(is_saved) = self.is_saved.get_mut(number.index()) {
+            *is_saved = true;
+        }
+    }
+}

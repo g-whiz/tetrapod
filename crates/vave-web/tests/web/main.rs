@@ -4,6 +4,8 @@ use vave_web::{Device, FRAMES, PICTURE_BYTES, exports};
 
 const PLAY: u8 = 27 + 12;
 const EDIT: u8 = 27 + 6;
+const HOME: u8 = 27 + 8;
+const SEL: u8 = 27 + 3;
 
 fn run(device: &mut Device, millis: usize) -> f32 {
     (0..millis * 441 / 10 / FRAMES).fold(0.0, |peak, _| {
@@ -70,6 +72,26 @@ fn a_held_key_and_a_turned_knob_change_a_step() {
     device.release(0);
     run(&mut device, 500);
     assert!(device.pixels() != before);
+}
+
+#[test]
+fn another_project_opens_after_the_question_and_the_first_one_comes_back() {
+    let mut device = Device::new();
+    device.press(0);
+    device.turn(3, -1);
+    device.release(0);
+    let choose = |device: &mut Device, detents: i8| {
+        tap(device, HOME);
+        device.turn(0, detents);
+        tap(device, SEL);
+    };
+    choose(&mut device, 1);
+    assert!(is_lit(&device, SEL) && is_lit(&device, PLAY));
+    tap(&mut device, SEL);
+    assert!(!is_lit(&device, SEL) && !is_lit(&device, PLAY));
+    assert!(!is_lit(&device, 0), "the clips are empty");
+    choose(&mut device, -1);
+    assert!(is_lit(&device, 0));
 }
 
 #[test]
