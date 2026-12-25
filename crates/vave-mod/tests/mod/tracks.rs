@@ -1048,3 +1048,63 @@ fn new_lanes_give_the_values_of_a_track_that_prepares_everything_again() {
         }
     }
 }
+
+#[test]
+fn a_parameter_counts_as_moved_by_modulators_lanes_and_the_first_tick_of_a_note() {
+    let [none, some] = [0, -3].map(amount);
+    let notes = [Source::NoteLevel, Source::KeyTracking, Source::NoteRandom];
+    for (source, scaling, amount, in_first_tick, later) in [
+        (slot(0), None, some, true, true),
+        (slot(3), None, some, true, true),
+        (slot(0), None, none, false, false),
+        (macro_source(0), None, some, false, false),
+        (macro_source(3), Some(slot(1)), some, true, true),
+        (macro_source(3), Some(macro_source(1)), some, false, false),
+        (macro_source(3), Some(Source::NoteLevel), some, true, false),
+        (notes[0], None, some, true, false),
+        (notes[1], None, some, true, false),
+        (notes[2], None, some, true, false),
+        (notes[0], None, none, false, false),
+    ] {
+        for is_second_link in [false, true] {
+            let mut track = Track::new();
+            for index in 0..4 {
+                track.set_slot(index, ModulatorKind::Lfo, Scope::Track);
+            }
+            let (target, other) = (track.instrument(3), track.instrument(4));
+            if is_second_link {
+                track.connect(Connection::new(macro_source(2), target, Amount::ONE));
+            }
+            let connection = Connection::new(source, target, amount);
+            track.connect(match scaling {
+                Some(scaling) => connection.scaled_by(scaling),
+                None => connection,
+            });
+            assert!(!track.modulation.is_moved(target));
+            track.tick();
+            let is_modulated = in_first_tick && later;
+            assert_eq!(track.modulation.is_moved(target), is_modulated);
+            track.note_on(0, 1);
+            assert_eq!(track.modulation.is_moved(target), is_modulated);
+            for expected in [in_first_tick, later, later] {
+                track.tick();
+                let is_moved = track.modulation.is_moved(target);
+                assert_eq!(is_moved, expected, "{source:?}, {scaling:?}");
+                assert!(!track.modulation.is_moved(other));
+            }
+        }
+    }
+    for lane in 0..8 {
+        let mut track = Track::new();
+        let (target, other) = (track.instrument(3), track.instrument(4));
+        track.automate(lane, target);
+        track.tick();
+        assert!(!track.modulation.is_moved(target));
+        let segment = Some(constant(Norm::HALF));
+        track.modulation.set_segment(lane_index(lane), segment);
+        assert!(track.modulation.is_moved(target));
+        assert!(!track.modulation.is_moved(other));
+        track.modulation.set_segment(lane_index(lane), None);
+        assert!(!track.modulation.is_moved(target));
+    }
+}

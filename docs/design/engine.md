@@ -1002,7 +1002,7 @@ When a module enters the patch, the engine takes the `ParameterIndex` of each of
 
 - The engine limits each value to `MIN` and `MAX` of the kernel type before it calls the constructor. A curve can end just outside the range through rounding, and a fallback to `MIN` would then turn an open filter into a closed one.
 - A new voice creates its kernels with `new`, so nothing ramps from the values of an earlier note. A sounding voice calls `set`, and the kernels and gains ramp over one tick.
-- A large jump of a level or a pan still moves over one tick only, whether the user, a lane, or a modulator causes it. On a loud low tone, it can click as the linear fade over 32 frames in Section 5.3 does. Question 1 in Section 11 of `docs/design/modulation.md` covers this.
+- A large jump of a level or a pan that a lane, a modulator, or a new note causes still moves over one tick only. On a loud low tone, it can click as the linear fade over 32 frames in Section 5.3 does. A jump from the user takes 128 frames on the channel (Section 8.2) and one tick in an instrument. Question 1 in Section 11 of `docs/design/modulation.md` covers this.
 - The pan of a voice is an equal-power pan: the angle is (pan + 1) / 8 of a turn, the left gain its cosine, and the right gain its sine. The pan of the channel is a balance, which lowers only the opposite side: min(1, 1 - pan) on the left and min(1, 1 + pan) on the right.
 
 ## 8. Effects
@@ -1072,7 +1072,10 @@ A project stores the mixer as one shared module: shared place 0, kind 0, with th
 
 Shared places 1 to 7 stay empty in the first version. A shared module holds at most 12 parameters, so the EQ and the compressor of the master chain (OD-9) become modules in places of their own. `MixerChange` then also gets the place.
 
-- The channel sets the level and the pan of a track and gives the levels of its two sends to the mixer. The gains and the sends move in a straight line over each tick. If neither a lane nor a connection moves the level, a new value of it takes 128 frames instead, and the same holds for the pan (proposal). A turned knob would click in a single tick, and a lane or an LFO already gives a value for each tick. The second table after this list has the clicks.
+- The channel sets the level and the pan of a track and gives the levels of its two sends to the mixer. The gains and the sends move in a straight line over each tick. A new value of the level or of the pan takes 128 frames instead if the user causes it, by a knob or by a macro, or if a lane ends, because it would click in a single tick (proposal). The second table after this list has the clicks. `TrackModulation::is_moved` names the values that keep the single tick:
+  - A lane with a segment, and a modulator that a connection with an amount other than 0 reads or is scaled by. They give a new value in each tick, and a longer line would follow them late. A knob that the user turns on such a parameter still clicks.
+  - The level, the key, or the random value of a note in the first tick of the note. Otherwise a loud note after a quiet one would rise from the quiet level over 128 frames.
+  - A lane that starts while a turned value is on its way. The rest of the way then takes one tick.
 - The sends take the signal after the level, pan, and mute of the channel, so a quieter track also sends less.
 - The return of the reverb has a fixed factor of 0.25. Full-scale noise at the longest decay gave a peak of 3.1 (Section 3.2 of `docs/design/benchmark.md`), which this factor brings below 1 for one track that sends at full level. Several tracks together can exceed 1, and the limiter then lowers the output.
 - The tempo is the difference between the positions of the first and the last tick of a block, divided by the ticks between them. The positions are rounded, so a steady song gives slightly different values. A new value therefore counts only if it differs from the last one by more than 0.001% (proposal). The smallest step of the tempo is 0.003% at 300 BPM, where it is smallest. Each track measures the tempo in the same way. The sequencer changes the tempo only at frame 0 of a block and a jump lies before the first of these positions, so the engine needs no further event. The positions go on while playback is stopped. If they do not move, the last tempo stays.
@@ -1139,18 +1142,16 @@ The kernel `mixer` plays 8 blocks of noise on four tracks. Level, pan, and sends
 
 | Stage | At `"s"` | Hand-made stage of the full load | At 3 | Hand-made stage at 3 |
 | --- | --- | --- | --- | --- |
-| Four channels, with the peaks | 28,272 | 19,488 | 20,362 | 15,144 |
-| `Sum` | 38,702 | 16,717 | 40,817 | 16,717 |
-| `DelaySend` | 84,757 | 76,546 | 54,935 | 49,596 |
-| `ReverbSend` | 115,748 | 101,295 | 90,010 | 80,377 |
-| `Master` | 12,605 | 9,059 | 11,305 | 7,457 |
-| All | 280,084 | 223,105 | 217,429 | 169,291 |
+| Four channels, with the peaks | 35,340 | 19,672 | 24,876 | 15,344 |
+| `Sum` | 38,586 | 16,732 | 41,121 | 16,730 |
+| `DelaySend` | 84,879 | 76,559 | 55,007 | 49,608 |
+| `ReverbSend` | 115,660 | 101,308 | 89,911 | 80,390 |
+| `Master` | 16,360 | 9,072 | 13,643 | 7,469 |
+| All | 290,825 | 223,343 | 224,558 | 169,541 |
 
 The hand-made stages belong to `vave-kernels`, which stays at `"s"`.
 
-The table is older than the filter of Section 8.2.4 and the lines of the channel over 128 frames. At 3, the filter adds 2,600 to `Master`, and the lines add 3,600 to the four channels.
-
-With the real stages, the slowest block of the full load therefore costs at most about 57,000 cycles more at `"s"` and 48,000 more at 3 (calculated from the table, and not from a load with these stages). That is the worst case of the kernel, in which all gains, the decay, and all levels move, and it adds up stages that need the most in different blocks. `Sum` uses a shorter loop for each bus whose gains rest, adds without a product while no track is muted, and clears a bus to which no track goes.
+With the real stages, the slowest block of the full load therefore costs at most about 67,000 cycles more at `"s"` and 55,000 more at 3 (calculated from the table, and not from a load with these stages). That is the worst case of the kernel, in which all gains, the decay, and all levels move, and it adds up stages that need the most in different blocks. `Sum` uses a shorter loop for each bus whose gains rest, adds without a product while no track is muted, and clears a bus to which no track goes.
 
 These changes saved cycles without a change of any bit of the output. The figures are for the slowest block of an earlier version of the kernel, in which no mute moved, so they are lower than those of the first table:
 
@@ -1183,7 +1184,9 @@ The table is calculated from the formula of the filter, and the tests of the ker
 
 - An offset that begins at once falls to 37% in 32 ms and to 1% in 147 ms (calculated). Rounding then leaves up to 0.01% of it, which is -80 dB. Until then it still takes up headroom.
 - The filter behind the limiter was rejected. It moves the phases of a limited signal, so the peaks reached 1.55 in a measurement by the reviewer, and nothing would limit them any more.
-- A sample that is not finite makes the rest of its block silent, on its side of the output. The filter starts anew in the next block. This also happens after an offset above 1,000, which no sound of the engine has.
+- A sample that is not finite makes the rest of its block silent, on its side of the output. The filter starts anew in the next block.
+- The filter also starts anew if its estimate of the offset is above 32 at the end of a block. The largest offset that the engine reached ahead of the filter was 14.5, with 4 tracks of 4 pulses at the smallest width and both sends open (measured on the host). A finite sample that is far too large leaves an offset on its side. A sample above about 45,000 holds the rest of its block at full scale, and then the filter starts anew. A smaller one leaves an offset of up to 32, which falls below half of full scale within 132 ms (calculated). No part of the engine produces such samples.
+- The end of an offset costs headroom too, because the filter then gives the opposite offset until its estimate has fallen. After a pulse of width 0.25 with a peak of 0.9 that ends in 5 ms, a kick reaches 1.31 ahead of the limiter instead of 0.91, and the limiter takes 3.5 dB instead of 0.15 dB (measured by a reviewer of this project).
 - Whether the analogue output of the unit blocks an offset (question 9 in Section 16) does not matter for this filter, because the limiter comes first.
 
 ### 8.3. Safety Limiter
@@ -1225,7 +1228,7 @@ The firmware owns the `Patch` of each track and passes the changes of a block in
 
 | Change | What is heard |
 | --- | --- |
-| Base value, connection, modulator | The value ramps over one tick |
+| Base value, connection, modulator | The value ramps over one tick. The level and the pan of the channel, and the levels of the mixer, take 128 frames after a change by the user (Section 8.2). |
 | Choice, such as a filter type | The kernel fades or spreads the step itself |
 | Insert | Old and new insert process the same signal, and the output crossfades over one fade length |
 | Instrument | The old instrument fades out, and then the new one starts |
@@ -1515,8 +1518,8 @@ The table of costs is never lower than the kernels `song-*`, which play the real
 
 | Kernel | By the table, CPU0 | By the kernel, CPU0 | By the table, CPU1 | By the kernel, CPU1 |
 | --- | --- | --- | --- | --- |
-| `song-busy` | 335 | 279 | 640 | 552 |
-| `song-slowest` | 466 | 456 | 769 | 664 |
+| `song-busy` | 335 | 280 | 640 | 555 |
+| `song-slowest` | 466 | 458 | 769 | 669 |
 
 Two entries explain most of the difference on CPU1. `INSERTS_AND_CHANNEL` comes from the hand-made inserts, among them an EQ. `MIXER` includes the EQ and the compressor of the master chain, which the engine does not have yet. The plan can therefore end voices in blocks that would fit by the kernels.
 
@@ -1611,15 +1614,15 @@ The limits leave room for what exists. These depths include every function below
 | Function | Bytes |
 | --- | --- |
 | `Reverb::process` | 1,428 |
-| `TrackModulation::tick` | 592 |
-| `Synthesizer::render`, with the frame of the kernel `synthesizer`, into which the compiler puts it | 1,548 |
-| `Kit::render`, the deepest that renders | 1,764 |
+| `TrackModulation::tick` | 528 |
+| `Synthesizer::render`, with the frame of the kernel `synthesizer`, into which the compiler puts it | 1,544 |
+| `Kit::render`, the deepest that renders | 1,636 |
 | The function of the kernel `synthesizer` that creates a synthesizer | 1,648 |
 | `Instrument::replace`, which starts a new instrument in its place | 1,720 |
 | `ReverbSend::run` | 1,792 |
-| `Track::render`, with the frame of the kernels `song-*`, into which the compiler puts it | 2,956, through `Kit::render`. The path through `Instrument::replace` takes 2,912. |
+| `Track::render`, with the frame of the kernels `song-*`, into which the compiler puts it | 2,912, through `Instrument::replace`. The path through `Kit::render` takes 2,828. |
 
-The largest frames of the engine in these songs are those of `Instrument::replace` with 1,672 bytes, `Kit::render` with 1,488, and `Track::render` with 1,192. All stay below 2 KiB.
+The largest frames of the engine in these songs are those of `Instrument::replace` with 1,672 bytes, `Kit::render` with 1,516, and `Track::render` with 1,192. All stay below 2 KiB.
 
 `vave-dsp-check` uses up to 4,800 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,164 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
 

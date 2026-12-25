@@ -64,17 +64,50 @@ fn every_split_gives_the_same_bits() {
 }
 
 #[test]
-fn the_filter_works_again_in_the_slice_after_a_broken_one() {
+fn the_filter_works_again_in_the_slice_after_a_broken_one_on_either_side() {
     let mut random = Random::new(5);
-    for broken in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, 1e8] {
+    for broken in [
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::MAX,
+        1e8,
+        -5e4,
+    ] {
+        for is_left in [true, false] {
+            let mut blocker = DcBlocker::new();
+            let (mut bad, mut good) = ([0.0; 4], [0.0; 4]);
+            bad[0] = broken;
+            let (left, right) = if is_left {
+                (&mut bad, &mut good)
+            } else {
+                (&mut good, &mut bad)
+            };
+            blocker.process(left, right);
+            let mut left = [0.0; 128];
+            random.fill(&mut left);
+            let mut right = left.map(|sample| -sample);
+            let (mut expected_left, mut expected_right) = (left, right);
+            blocker.process(&mut left, &mut right);
+            DcBlocker::new().process(&mut expected_left, &mut expected_right);
+            assert_eq!((left, right), (expected_left, expected_right), "{broken}");
+        }
+    }
+}
+
+#[test]
+fn an_offset_up_to_the_largest_one_is_removed() {
+    for (offset, is_removed) in [(31.0, true), (-31.0, true), (33.0, false), (-33.0, false)] {
         let mut blocker = DcBlocker::new();
-        blocker.process(&mut [broken; 4], &mut [0.0; 4]);
-        let mut left = [0.0; 128];
-        random.fill(&mut left);
-        let (mut expected, mut right) = (left, left);
-        blocker.process(&mut left, &mut [0.0; 128]);
-        DcBlocker::new().process(&mut expected, &mut right);
-        assert_eq!(left, expected, "{broken}");
+        let mut last = [0.0; 2];
+        for _ in 0..500 {
+            let (mut left, mut right) = ([offset; 128], [offset; 128]);
+            blocker.process(&mut left, &mut right);
+            last = [left[127], right[127]];
+        }
+        for last in last {
+            assert_eq!(last.abs() < 0.01, is_removed, "{offset}: {last}");
+        }
     }
 }
 

@@ -573,9 +573,15 @@ impl Targets {
         })
     }
 
-    /// Returns whether a connection moves a parameter for the whole track.
-    pub(crate) fn is_linked(&self, parameter: ParameterIndex) -> bool {
-        self.linked.contains(parameter)
+    /// Returns whether a connection gives a parameter a new value for the whole track in a
+    /// tick, which a modulator does in every tick and a note in its first one.
+    pub(crate) fn is_moved(&self, parameter: ParameterIndex, has_new_note: bool) -> bool {
+        let moves = |source: SourceIndex| source.is_slot() || (has_new_note && source.is_note());
+        self.of(parameter).is_some_and(|target| {
+            let others = target.links.others(&self.links);
+            let mut links = others.iter().chain([&target.links.first]);
+            links.any(|link| link.amount != 0.0 && (moves(link.source) || moves(link.scaling)))
+        })
     }
 
     /// Returns the target of a parameter, if a connection or a note moves it.

@@ -98,21 +98,27 @@ impl Glide {
 
     /// Moves one tick ahead and returns the new value.
     ///
-    /// `is_moved` tells whether modulation gives the parameter a new value in each tick. The
-    /// value is then at its end after this tick.
+    /// `is_moved` tells whether something else than the user has given the parameter its
+    /// value. The value is then at its end after this tick, also if it was on its way there.
     #[expect(
         clippy::float_cmp,
         reason = "an end that differs at all needs a new glide"
     )]
     fn tick(&mut self, end: f32, is_moved: impl FnOnce() -> bool) -> f32 {
-        if end != self.end {
-            let ticks = if is_moved() { 1 } else { Self::TICKS };
-            self.step = (end - self.value()) / f32::from(ticks);
-            self.end = end;
-            self.ticks = ticks;
+        let is_new = end != self.end;
+        if (is_new || self.ticks > 1) && is_moved() {
+            self.move_to(end, 1);
+        } else if is_new {
+            self.move_to(end, Self::TICKS);
         }
         self.ticks = self.ticks.saturating_sub(1);
         self.value()
+    }
+
+    fn move_to(&mut self, end: f32, ticks: u8) {
+        self.step = (end - self.value()) / f32::from(ticks);
+        self.end = end;
+        self.ticks = ticks;
     }
 
     fn value(&self) -> f32 {
@@ -147,10 +153,12 @@ impl Channel {
     /// Changes the level and the place of a tick, and sets its sends.
     ///
     /// `modulation` has computed the values for the end of the tick. The gains reach a level
-    /// or a pan that a lane or a connection moves at that end. Any other change of them takes
-    /// 128 frames, because a turned knob would click in a single tick. All movements are
-    /// straight lines, and in the first tick the gains are there at once. The function is
-    /// safe to call in the audio path.
+    /// or a pan that a lane, a modulator, or a new note has given its value at that end, as
+    /// [`TrackModulation::is_moved`] says. Any other change of them takes 128 frames, because
+    /// a turned knob or macro would click in a single tick. The level and the pan each move
+    /// in a straight line. While both move, the gains move in a straight line over each
+    /// tick. In the first tick, they are there at once. The function is safe to call in the
+    /// audio path.
     pub fn process(&mut self, modulation: &TrackModulation, tick: &mut TickAudio<'_>) {
         let value = |number| self.table.track_value(modulation, number);
         let (level, pan) = (value(number::LEVEL), value(number::PAN));

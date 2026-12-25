@@ -7,8 +7,9 @@ use vave_engine::{
     mixer::{Mixer, Performance},
 };
 use vave_mod::{
-    Amount, Connection, ConnectionIndex, Interpolation, Lane, LaneIndex, MacroIndex, Norm,
-    PatchChange, Place, Segment, SongPosition, Source, TrackModulation,
+    Amount, Connection, ConnectionIndex, Interpolation, Lane, LaneIndex, MacroIndex, Modulator,
+    ModulatorKind, Norm, NoteValues, ParameterIndex, PatchChange, Place, Scope, Segment, SlotIndex,
+    SongPosition, Source, TrackModulation, VoiceIndex,
 };
 
 use crate::clicks::{SAMPLE_RATE, WINDOW, click, to_f64};
@@ -181,33 +182,134 @@ fn a_lane_reaches_its_level_in_each_tick_and_a_resting_lane_does_not_shorten_a_t
 }
 
 #[test]
-fn a_connection_to_the_level_does_not_shorten_a_turn_of_the_pan() {
+fn a_lane_that_starts_during_a_turn_reaches_its_value_in_its_first_tick() {
     let mut modulation = modulation();
-    let level = modulation.patch().parameter(Place::Channel, LEVEL).unwrap();
-    let source = Source::Macro(MacroIndex::new(0).unwrap());
-    let connection = Connection::new(source, level, Amount::new(-Amount::ONE.steps()).unwrap());
-    for place in [0, 1] {
-        let place = ConnectionIndex::new(place).unwrap();
-        let change = PatchChange::Connection(place, Some(connection));
-        modulation.apply(&change).unwrap();
-    }
+    let lane = LaneIndex::new(1).unwrap();
+    let level = parameter(&modulation, LEVEL);
+    let change = PatchChange::Lane(lane, Some(Lane::new(level)));
+    modulation.apply(&change).unwrap();
     set_base(&mut modulation, LEVEL, Norm::ONE);
-    set_base(&mut modulation, PAN, Norm::ZERO);
-    let [left, right] = gains(8, &mut modulation, |tick, modulation| match tick {
-        1 => set_base(modulation, PAN, Norm::ONE),
-        6 => set_base(modulation, 0, Norm::ONE),
+    let gains = gains(8, &mut modulation, |tick, modulation| match tick {
+        1 => set_base(modulation, LEVEL, Norm::ZERO),
+        2 => {
+            let end = Segment::new(Norm::ZERO, Norm::ZERO, Interpolation::Hold, 0, 0);
+            modulation.set_segment(lane, Some(end));
+        }
         _ => {}
     });
-    assert_lines(&left, &[(0, 1.0), (32, 1.0), (160, 0.0), (256, 0.0)]);
+    let points = [(0, 1.0), (32, 1.0), (64, 0.75), (96, 0.0), (256, 0.0)];
+    assert_lines(&gains[0], &points);
+}
+
+#[test]
+fn a_modulated_level_takes_a_tick_and_does_not_shorten_a_turn_of_the_pan() {
+    let steps = Source::Slot(SlotIndex::new(0).unwrap());
+    let [modulated, resting] = [Amount::new(-Amount::ONE.steps()).unwrap(), Amount::ZERO];
+    for (amount, end) in [(modulated, 224), (resting, 320)] {
+        let mut modulation = modulation();
+        let change = Modulator::new(ModulatorKind::Steps, Scope::Track);
+        let change = PatchChange::Slot(SlotIndex::new(0).unwrap(), Some(change));
+        modulation.apply(&change).unwrap();
+        let level = parameter(&modulation, LEVEL);
+        connect(&mut modulation, Connection::new(steps, level, amount));
+        set_base(&mut modulation, LEVEL, Norm::ONE);
+        set_base(&mut modulation, PAN, Norm::ZERO);
+        let [left, right] = gains(12, &mut modulation, |tick, modulation| match tick {
+            1 => set_base(modulation, PAN, Norm::ONE),
+            6 => set_base(modulation, LEVEL, Norm::ZERO),
+            _ => {}
+        });
+        assert_lines(&left, &[(0, 1.0), (32, 1.0), (160, 0.0), (384, 0.0)]);
+        let points = [
+            (0, 0.0),
+            (32, 0.0),
+            (160, 1.0),
+            (192, 1.0),
+            (end, 0.0),
+            (384, 0.0),
+        ];
+        assert_lines(&right, &points);
+    }
+}
+
+#[test]
+fn a_modulated_pan_takes_a_tick() {
+    let mut modulation = modulation();
+    let slot = SlotIndex::new(0).unwrap();
+    let steps = Modulator::new(ModulatorKind::Steps, Scope::Track);
+    modulation
+        .apply(&PatchChange::Slot(slot, Some(steps)))
+        .unwrap();
+    let pan = parameter(&modulation, PAN);
+    connect(
+        &mut modulation,
+        Connection::new(Source::Slot(slot), pan, Amount::ONE),
+    );
+    set_base(&mut modulation, LEVEL, Norm::ONE);
+    set_base(&mut modulation, PAN, Norm::ZERO);
+    let [left, right] = gains(4, &mut modulation, |tick, modulation| {
+        if tick == 1 {
+            set_base(modulation, PAN, Norm::ONE);
+        }
+    });
+    assert_lines(&left, &[(0, 1.0), (32, 1.0), (64, 0.0), (128, 0.0)]);
+    assert_lines(&right, &[(0, 0.0), (32, 0.0), (64, 1.0), (128, 1.0)]);
+}
+
+#[test]
+fn a_turned_macro_moves_the_level_over_a_block() {
+    let mut modulation = modulation();
+    let level = parameter(&modulation, LEVEL);
+    let source = Source::Macro(MacroIndex::new(0).unwrap());
+    let amount = Amount::new(-Amount::ONE.steps()).unwrap();
+    connect(&mut modulation, Connection::new(source, level, amount));
+    set_base(&mut modulation, LEVEL, Norm::ONE);
+    let gains = gains(8, &mut modulation, |tick, modulation| {
+        if tick == 2 {
+            set_base(modulation, 0, Norm::ONE);
+        }
+    });
+    let points = [(0, 1.0), (64, 1.0), (192, 0.0), (256, 0.0)];
+    assert_lines(&gains[0], &points);
+}
+
+#[test]
+fn a_note_that_sets_the_level_is_there_in_its_first_tick() {
+    let mut modulation = modulation();
+    let level = parameter(&modulation, LEVEL);
+    connect(
+        &mut modulation,
+        Connection::new(Source::NoteLevel, level, Amount::ONE),
+    );
+    set_base(&mut modulation, LEVEL, Norm::ZERO);
+    let voice = VoiceIndex::new(0).unwrap();
+    let gains = gains(12, &mut modulation, |tick, modulation| match tick {
+        2 => modulation.note_on(voice, &NoteValues::new(0, 60.0, Norm::ONE)),
+        5 => modulation.note_on(voice, &NoteValues::new(1, 60.0, Norm::ZERO)),
+        6 => set_base(modulation, LEVEL, Norm::ONE),
+        _ => {}
+    });
     let points = [
         (0, 0.0),
-        (32, 0.0),
+        (64, 0.0),
+        (96, 1.0),
         (160, 1.0),
-        (192, 1.0),
-        (224, 0.0),
-        (256, 0.0),
+        (192, 0.0),
+        (320, 1.0),
+        (384, 1.0),
     ];
-    assert_lines(&right, &points);
+    assert_lines(&gains[0], &points);
+}
+
+fn parameter(modulation: &TrackModulation, number: u8) -> ParameterIndex {
+    let parameter = modulation.patch().parameter(Place::Channel, number);
+    parameter.unwrap()
+}
+
+fn connect(modulation: &mut TrackModulation, connection: Connection) {
+    let place = ConnectionIndex::new(0).unwrap();
+    let change = PatchChange::Connection(place, Some(connection));
+    modulation.apply(&change).unwrap();
 }
 
 /// Returns the loudest click of a change at frame 1024 of the measure, on either side.
