@@ -277,11 +277,12 @@ assemble_calls "${work}/register-jump.elf" <<<"    goto r4"
 # its address in the data shows.
 assemble_calls "${work}/formatter.elf" <<'EOF'
     [--sp] = rets
-    call "core::fmt::write"
+    call 1f
     pc = [sp++]
     .globl "core::fmt::write"
     .type "core::fmt::write",@function
 "core::fmt::write":
+1:
     [--sp] = rets
     call r4
     pc = [sp++]
@@ -289,7 +290,7 @@ assemble_calls "${work}/formatter.elf" <<'EOF'
     .type "<Loop as core::fmt::Display>::fmt",@function
 "<Loop as core::fmt::Display>::fmt":
     [--sp] = rets
-    call "core::fmt::write"
+    call 1b
     pc = [sp++]
     .globl table
     .type table,@object
