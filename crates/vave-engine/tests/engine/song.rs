@@ -167,12 +167,13 @@ impl<'a> Stage<'a> {
     }
 
     pub(crate) fn input(&self, number: usize) -> TrackInput<'_> {
-        let input = TrackInput::new(track(number), &self.events, &self.recordings)
+        let patch = &self.patches[number];
+        let input = TrackInput::new(track(number), &self.events, patch, &self.recordings)
             .with_chops(&self.chops[number])
             .with_loops(self.loops)
             .with_changes(&self.changes[number]);
         if self.loads[number] {
-            input.with_patch(&self.patches[number])
+            input.with_load()
         } else {
             input
         }

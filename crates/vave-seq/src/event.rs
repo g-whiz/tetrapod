@@ -199,6 +199,12 @@ impl NoteStart {
         }
     }
 
+    /// Moves the start to another frame, for a caller that plays the note later.
+    #[must_use]
+    pub const fn with_frame(self, frame: Frame) -> Self {
+        Self { frame, ..self }
+    }
+
     /// Sets the level.
     #[must_use]
     pub const fn with_level(self, level: Level) -> Self {

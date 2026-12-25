@@ -90,9 +90,10 @@ fn a_refused_change_is_counted_and_the_others_apply() {
         PatchChange::Base(unknown, Norm::ONE),
     ];
     let (events, shown) = (BlockOutput::new(), [level]);
-    let input = TrackInput::new(track(0), &events, &[]).with_shown(&shown);
+    let input = TrackInput::new(track(0), &events, &patch, &[]).with_shown(&shown);
     let mut track = Track::new();
-    track.render(&input.with_patch(&patch).with_changes(&changes));
+    track.render(&input.with_load());
+    track.render(&input.with_changes(&changes));
     assert_eq!(counts(&track), [0, 2, 0, 0, 0]);
     assert_eq!(track.report().shown(), [1.0]);
 }
@@ -115,6 +116,9 @@ fn an_unknown_module_is_counted_once_and_makes_no_sound() {
 
     let module = |place, module| PatchChange::Module(place, Some(module));
     stage.change(0, module(Place::Instrument, &UNKNOWN));
+    next(&mut stage, &mut track);
+    next(&mut stage, &mut track);
+    assert_eq!(counts(&track), [0; 5]);
     for _ in 0..3 {
         next(&mut stage, &mut track);
         assert!(is_silent(track.audio()));

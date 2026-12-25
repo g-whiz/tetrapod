@@ -17,7 +17,8 @@ fn block_bits(block: &StereoBlock) -> Vec<u32> {
     bits(block.left().iter().chain(block.right()))
 }
 
-/// Does in some blocks what a performer does: a throw, a solo, and another clip.
+/// Does in some blocks what a performer does: a throw, a solo, another clip, and
+/// another sound.
 fn perform(stage: &mut Stage<'_>, performance: &mut Performance, block: usize) {
     match block % 97 {
         10 => *performance = performance.with_delay_throw(track(0), true),
@@ -29,6 +30,7 @@ fn perform(stage: &mut Stage<'_>, performance: &mut Performance, block: usize) {
             let launch = Command::Launch(track(block % TRACKS), Launch::Start(clip));
             stage.sequencer.command(launch);
         }
+        number @ (15 | 70 | 71) => stage.load(number % TRACKS),
         _ => {}
     }
 }

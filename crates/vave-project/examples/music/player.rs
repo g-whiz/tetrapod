@@ -89,11 +89,11 @@ pub(crate) fn play(
             .zip(&*patches)
             .zip(project.chops())
         {
-            let mut input = TrackInput::new(index, &events, &[])
+            let mut input = TrackInput::new(index, &events, patch, &[])
                 .with_chops(chops)
                 .with_loops(loops);
             if sound.is_empty() {
-                input = input.with_patch(patch);
+                input = input.with_load();
             }
             track.render(&input);
         }

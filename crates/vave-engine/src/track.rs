@@ -1,22 +1,48 @@
 mod instrument;
+mod leaving;
 
 use vave_dsp::drums::metal::Loops;
 use vave_mod::{
     INSERTS, InsertIndex, ModuleDescriptor, ModuleKind, ParameterIndex, Patch, PatchChange, Place,
     TrackModulation, VoiceIndex,
 };
-use vave_seq::{BlockOutput, Event, TickIndex, TrackIndex};
+use vave_seq::{BlockOutput, Event, NoteStart, TickIndex, TrackIndex};
 
 use crate::{
     Fault, PATCH_CHANGES, Recording, TickAudio, TrackAudio, TrackReport, channel::Channel,
     chops::Chops, context::TickContext, slot::InsertSlot, tempo::Tempo,
 };
 use instrument::Instrument;
+use leaving::Leaving;
 
 /// Everything that a track reads in a block.
 ///
 /// The caller owns the patches and the recordings and lends them. The builder functions add
 /// what not every track or block needs.
+///
+/// # Changes of the patch
+///
+/// The track plays a copy of the patch that the caller lends in each block. It copies the
+/// whole patch at a load, and otherwise follows the single changes of
+/// [`with_changes`](Self::with_changes) and [`Event::Patch`]. A load happens in two cases:
+///
+/// - The caller asks for it with [`with_load`](Self::with_load).
+/// - The lent patch has an instrument of another kind than the one that the track plays.
+///
+/// A load ends all notes and all automation lanes. If the instrument sounds, it first fades
+/// out over [`FadeOut::FRAMES`](vave_dsp::FadeOut::FRAMES) frames, which are two blocks, so
+/// that it does not click. The insert effects and the channel go on. During the fade, these
+/// rules hold:
+///
+/// - The track keeps its copy of the old patch and ignores single changes. In the first block
+///   after the fade, it copies the patch that the caller lends in that block. The caller
+///   therefore changes its patch at any time and in any way, also without a further
+///   [`with_load`](Self::with_load), and is heard after the fade.
+/// - Another load does not lengthen the fade.
+/// - New notes wait and start together in the first frame after the fade. If more notes come
+///   than a track has voices, the later ones are lost, and each counts as a
+///   [`Fault::DroppedNote`].
+/// - The lanes wait too, and then go on at the right time.
 ///
 /// # Examples
 ///
@@ -30,9 +56,9 @@ use instrument::Instrument;
 /// let level = patch.parameter(Place::Channel, 4).ok_or("no level")?;
 ///
 /// let (events, shown) = (BlockOutput::new(), [level]);
-/// let input = TrackInput::new(TrackIndex::new(2)?, &events, &[]);
+/// let input = TrackInput::new(TrackIndex::new(2)?, &events, &patch, &[]);
 /// let mut track = Track::new();
-/// track.render(&input.with_patch(&patch).with_shown(&shown));
+/// track.render(&input.with_load().with_shown(&shown));
 /// assert_eq!(track.report().shown().len(), 1);
 /// # Ok::<(), Box<dyn core::error::Error>>(())
 /// ```
@@ -43,7 +69,8 @@ pub struct TrackInput<'a> {
     recordings: &'a [Recording<'a>],
     chops: Option<&'a Chops>,
     loops: Option<Loops<'a>>,
-    patch: Option<&'a Patch>,
+    patch: &'a Patch,
+    is_load: bool,
     changes: &'a [PatchChange],
     shown: &'a [ParameterIndex],
 }
@@ -51,12 +78,17 @@ pub struct TrackInput<'a> {
 impl<'a> TrackInput<'a> {
     /// Creates the input for the events of `track`.
     ///
+    /// `patch` is the present patch of the track, with all changes of the earlier blocks and
+    /// with those that this input passes to [`with_changes`](Self::with_changes). It may
+    /// leave out the changes among the events of this block.
+    ///
     /// The chops of a sampler and the entries of a drum kit name `recordings` by their places,
     /// so each block gets the same ones in the same order.
     #[must_use]
     pub const fn new(
         track: TrackIndex,
         events: &'a BlockOutput,
+        patch: &'a Patch,
         recordings: &'a [Recording<'a>],
     ) -> Self {
         Self {
@@ -65,7 +97,8 @@ impl<'a> TrackInput<'a> {
             recordings,
             chops: None,
             loops: None,
-            patch: None,
+            patch,
+            is_load: false,
             changes: &[],
             shown: &[],
         }
@@ -93,27 +126,30 @@ impl<'a> TrackInput<'a> {
         }
     }
 
-    /// Replaces the whole patch of the track before the events of the block, and ends all of
-    /// its notes.
+    /// Lets the track take the whole patch, and ends all of its notes.
     ///
-    /// The first tick with a new patch takes long, so a caller does this for one track in a
-    /// block at most. The automation lanes stop, until
-    /// [`Sequencer::resend_lanes`](vave_seq::Sequencer::resend_lanes) sends them again.
+    /// The patch arrives before the events of this block, or two blocks later if the
+    /// instrument sounds. The type describes [what happens until
+    /// then](Self#changes-of-the-patch). The first tick with a new patch takes long, so a
+    /// caller does this for one track in a block at most. The automation lanes stop, until
+    /// [`Sequencer::resend_lanes`](vave_seq::Sequencer::resend_lanes) sends them again. The
+    /// caller also resends them when it changes the kind of the instrument.
     #[must_use]
-    pub const fn with_patch(self, patch: &'a Patch) -> Self {
+    pub const fn with_load(self) -> Self {
         Self {
-            patch: Some(patch),
+            is_load: true,
             ..self
         }
     }
 
-    /// Changes the patch before the events of the block, and after
-    /// [`with_patch`](Self::with_patch).
+    /// Names the changes that the lent patch has got since the last block. The track makes
+    /// them before the events of the block.
     ///
     /// A track takes the first [`PATCH_CHANGES`] of them. The rest is lost, and the track
     /// counts one [`Fault::RefusedChange`] for all of it, however many changes that are. A
     /// caller with more changes, such as all parameters of a drum kit, uses
-    /// [`with_patch`](Self::with_patch).
+    /// [`with_load`](Self::with_load). A track that takes the whole patch in this block, or
+    /// later because its instrument fades out, needs none of the changes and counts none.
     #[must_use]
     pub const fn with_changes(self, changes: &'a [PatchChange]) -> Self {
         Self { changes, ..self }
@@ -155,6 +191,10 @@ struct Chain {
     slots: [InsertSlot; INSERTS],
     channel: Channel,
     tempo: Tempo,
+    /// Present from a load until the old instrument is silent.
+    leaving: Option<Leaving>,
+    /// Whether the instrument was silent in the last tick.
+    is_silent: bool,
 }
 
 /// The slots of a track before the first tick.
@@ -213,6 +253,8 @@ impl Track {
                 slots: NEW_SLOTS,
                 channel: Channel::EMPTY,
                 tempo: Tempo::FIRST,
+                leaving: None,
+                is_silent: true,
             },
             audio: TrackAudio::SILENT,
             report: TrackReport::new(),
@@ -238,6 +280,7 @@ impl Track {
         }
         if !audio.finish(report) {
             chain.start_instrument();
+            chain.is_silent = true;
             chain.slots.iter_mut().for_each(InsertSlot::restart);
         }
         let values = input.shown.iter();
@@ -258,51 +301,80 @@ impl Track {
     }
 }
 
+fn kind_of(patch: &Patch) -> Option<ModuleKind> {
+    let module = patch.module(Place::Instrument);
+    module.map(ModuleDescriptor::kind)
+}
+
 impl Chain {
     /// Does what comes before the events of a block.
     fn start_block(&mut self, input: &TrackInput<'_>, report: &mut TrackReport) {
-        if let Some(patch) = input.patch {
-            self.modulation.load(patch);
-            self.channel.follow(patch);
+        let is_load = input.is_load
+            || self.leaving.is_some()
+            || kind_of(input.patch) != kind_of(self.modulation.patch());
+        if is_load && !self.is_silent {
+            self.leaving.get_or_insert_with(Leaving::new);
+        } else if is_load {
+            self.load(input.patch, report);
+        } else {
+            self.change(input.changes, report);
         }
-        for change in input.changes.iter().take(PATCH_CHANGES) {
-            self.change_patch(change, report);
-        }
-        if input.changes.len() > PATCH_CHANGES {
-            report.record(Fault::RefusedChange);
-        }
-        self.follow_patch(input.patch.is_some(), report);
         if let Some(chops) = input.chops {
             self.instrument.set_chops(chops);
         }
         self.tempo.follow(input.events);
-    }
-
-    fn change_patch(&mut self, change: &PatchChange, report: &mut TrackReport) {
-        if self.modulation.apply(change).is_err() {
-            report.record(Fault::RefusedChange);
-        } else if let PatchChange::Module(Place::Channel, _) = change {
-            self.channel.follow(self.modulation.patch());
+        if is_load && self.is_silent {
+            self.release(input.recordings, report);
         }
     }
 
-    /// Changes the instrument if the patch has one of another kind, or `is_loaded`.
-    fn follow_patch(&mut self, is_loaded: bool, report: &mut TrackReport) {
-        let kind = self.kind();
-        let unknown = kind.filter(|kind| !Instrument::is_known(*kind));
+    fn load(&mut self, patch: &Patch, report: &mut TrackReport) {
+        self.modulation.load(patch);
+        self.channel.follow(patch);
+        self.start_instrument();
+        let unknown = kind_of(patch).filter(|kind| !Instrument::is_known(*kind));
         if unknown.is_some() && unknown != self.unknown {
             report.record(Fault::UnknownModule);
         }
         self.unknown = unknown;
-        let known = kind.filter(|_| unknown.is_none());
-        if is_loaded || !self.instrument.is(known) {
-            self.start_instrument();
+    }
+
+    fn change(&mut self, changes: &[PatchChange], report: &mut TrackReport) {
+        for change in changes.iter().take(PATCH_CHANGES) {
+            self.change_patch(change, report);
+        }
+        if changes.len() > PATCH_CHANGES {
+            report.record(Fault::RefusedChange);
         }
     }
 
-    fn kind(&self) -> Option<ModuleKind> {
-        let module = self.modulation.patch().module(Place::Instrument);
-        module.map(ModuleDescriptor::kind)
+    /// Gives what has waited for the end of a fade to the new instrument.
+    fn release(&mut self, recordings: &[Recording<'_>], report: &mut TrackReport) {
+        let Some(leaving) = self.leaving.take() else {
+            return;
+        };
+        leaving.release_segments(&mut self.modulation);
+        for (start, end) in leaving.notes() {
+            self.start_note(start, recordings, report);
+            if let Some(end) = end {
+                self.instrument.note_off(end, &mut self.modulation);
+            }
+        }
+    }
+
+    fn change_patch(&mut self, change: &PatchChange, report: &mut TrackReport) {
+        let is_other_instrument = |module: Option<&ModuleDescriptor>| {
+            module.map(ModuleDescriptor::kind) != kind_of(self.modulation.patch())
+        };
+        if let PatchChange::Module(Place::Instrument, module) = change
+            && is_other_instrument(*module)
+        {
+            report.record(Fault::RefusedChange);
+        } else if self.modulation.apply(change).is_err() {
+            report.record(Fault::RefusedChange);
+        } else if let PatchChange::Module(Place::Channel, _) = change {
+            self.channel.follow(self.modulation.patch());
+        }
     }
 
     /// Starts the instrument of the patch anew, without a sounding voice.
@@ -310,24 +382,51 @@ impl Chain {
         for voice in VoiceIndex::all() {
             self.modulation.end_voice(voice);
         }
-        self.instrument
-            .replace(self.kind(), self.modulation.patch());
+        let patch = self.modulation.patch();
+        self.instrument.replace(kind_of(patch), patch);
     }
 
     fn apply(&mut self, event: Event, recordings: &[Recording<'_>], report: &mut TrackReport) {
         let modulation = &mut self.modulation;
         match event {
-            Event::Patch(change) => self.change_patch(&change, report),
             Event::Jump(position) => modulation.set_position(position),
             Event::ClipStart(start) => modulation.start_clip(start.origin()),
-            Event::Segment(lane, segment) => modulation.set_segment(lane, segment),
-            Event::NoteEnd(end) => self.instrument.note_off(end, modulation),
-            Event::NoteStart(start) => {
-                let placement = self.instrument.note_on(start, recordings, modulation);
-                if placement.has_lost_note() {
-                    report.record(Fault::DroppedNote);
+            Event::Patch(change) => {
+                if self.leaving.is_none() {
+                    self.change_patch(&change, report);
                 }
             }
+            Event::Segment(lane, segment) => match &mut self.leaving {
+                Some(leaving) => leaving.hold_segment(lane, segment),
+                None => modulation.set_segment(lane, segment),
+            },
+            Event::NoteEnd(end) => {
+                let leaving = self.leaving.as_mut();
+                if !leaving.is_some_and(|leaving| leaving.end_note(end)) {
+                    self.instrument.note_off(end, modulation);
+                }
+            }
+            Event::NoteStart(start) => match &mut self.leaving {
+                Some(leaving) => {
+                    if !leaving.hold_note(start) {
+                        report.record(Fault::DroppedNote);
+                    }
+                }
+                None => self.start_note(start, recordings, report),
+            },
+        }
+    }
+
+    fn start_note(
+        &mut self,
+        start: NoteStart,
+        recordings: &[Recording<'_>],
+        report: &mut TrackReport,
+    ) {
+        let instrument = &mut self.instrument;
+        let placement = instrument.note_on(start, recordings, &mut self.modulation);
+        if placement.has_lost_note() {
+            report.record(Fault::DroppedNote);
         }
     }
 
@@ -350,6 +449,11 @@ impl Chain {
         }
         let [left, right] = audio.channels();
         self.instrument.render(&context, report, left, right);
+        self.is_silent = left.iter().chain(&*right).all(|sample| *sample == 0.0);
+        if let Some(leaving) = &mut self.leaving {
+            leaving.tick(left, right);
+            self.is_silent |= leaving.is_over();
+        }
         for slot in &mut self.slots {
             slot.process(&context, report, left, right);
         }

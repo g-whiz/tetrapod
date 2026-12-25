@@ -144,7 +144,8 @@ impl TickIndex {
 }
 
 impl Frame {
-    pub(crate) const FIRST: Self = Self(0);
+    /// The first frame of a block.
+    pub const FIRST: Self = Self(0);
     pub(crate) const LAST: Self = Self(LAST_FRAME);
 
     /// Returns the frame with this number, or the nearest one of the block.

@@ -43,10 +43,10 @@ use crate::{Track, mixer::Mixer};
 /// let mut output = StereoBlock::SILENT;
 /// for block in 0..8 {
 ///     sequencer.next_block(&song, &patches, &mut events);
-///     for (index, track) in TrackIndex::all().zip(&mut *tracks) {
-///         let mut input = TrackInput::new(index, &events, &[]);
+///     for ((index, track), patch) in TrackIndex::all().zip(&mut *tracks).zip(&patches) {
+///         let mut input = TrackInput::new(index, &events, patch, &[]);
 ///         if block == 0 {
-///             input = input.with_patch(&patches[usize::from(index.number())]);
+///             input = input.with_load();
 ///         }
 ///         track.render(&input);
 ///     }
