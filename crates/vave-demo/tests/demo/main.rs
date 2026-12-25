@@ -185,3 +185,80 @@ fn an_empty_project_has_the_breaks_of_the_firmware_too() {
     assert_eq!(session.song().clip(clip).notes().count(), 0);
     assert_eq!(*session.chops(), chops);
 }
+
+/// Plays keys of a track for a sixteenth of a second each after `change`, which starts on the
+/// first screen of the track. `gap` is the number of frames between two keys.
+fn play_keys(
+    on: i8,
+    keys: &[u8],
+    gap: usize,
+    change: impl FnOnce(&mut dyn FnMut(Event)),
+) -> Vec<Frame> {
+    let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    let mut session = Box::new(Session::new());
+    let mut interface = Interface::new();
+    let time = Time::from_millis(0);
+    let mut send = |event| interface.handle(event, &mut session, time);
+    send(Event::Turn(Knob::Select, on));
+    tap(&mut send, Button::Edit);
+    change(&mut send);
+    let mut frames = Vec::new();
+    for key in keys {
+        let key = Control::Key(Key::white(*key).unwrap());
+        interface.handle(Event::Press(key), &mut session, time);
+        let mut part = vec![[0; 2]; SECOND / 16];
+        sound.render(&mut session, &mut part);
+        frames.extend(part);
+        interface.handle(Event::Release(key), &mut session, time);
+        let mut rest = vec![[0; 2]; gap];
+        sound.render(&mut session, &mut rest);
+        frames.extend(rest);
+    }
+    assert!(!sound.take_refusal());
+    frames
+}
+
+fn tap(send: &mut dyn FnMut(Event), button: Button) {
+    send(Event::Press(Control::Button(button)));
+    send(Event::Release(Control::Button(button)));
+}
+
+const KNOBS: [Knob; 4] = [Knob::One, Knob::Two, Knob::Three, Knob::Four];
+
+#[test]
+fn every_value_on_the_pages_of_a_synthesizer_is_heard() {
+    let play = |gap: usize, turns: &[(u8, Knob, i8)]| {
+        play_keys(2, &[0, 4], gap, |send| {
+            tap(send, Button::Edit);
+            for page in 0..8 {
+                for (_, knob, detents) in turns.iter().filter(|turn| turn.0 == page) {
+                    send(Event::Turn(*knob, *detents));
+                }
+                tap(send, Button::OctaveUp);
+            }
+        })
+    };
+    let all = [
+        (0, Knob::One, 1),
+        (2, Knob::Four, 20),
+        (6, Knob::One, 3),
+        (6, Knob::Two, 1),
+        (7, Knob::One, 90),
+    ];
+    let with_all = play(SECOND / 32, &all);
+    for (page, knob) in (0..8).flat_map(|page| KNOBS.map(|knob| (page, knob))) {
+        let is_free = matches!((page, knob), (1 | 5 | 7, Knob::Four));
+        let (detents, is_restart) = match (page, knob) {
+            (0, Knob::One | Knob::Three) | (6, Knob::One | Knob::Two) => (-1, false),
+            (5, Knob::Three) => (1, true),
+            _ => (1, false),
+        };
+        let turn = (page, knob, detents);
+        let is_same = if is_restart {
+            play(0, &[turn]) == play(0, &[])
+        } else {
+            play(SECOND / 32, &[&all[..], &[turn]].concat()) == with_all
+        };
+        assert_eq!(is_same, is_free, "page {page}, {knob:?}");
+    }
+}

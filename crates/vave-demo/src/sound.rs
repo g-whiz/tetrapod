@@ -6,11 +6,14 @@ use vave_engine::{
     Recording, SAMPLER, SYNTHESIZER, TrackReport, context::TickContext, sampler::Sampler,
     synthesizer::Synthesizer,
 };
-use vave_mod::{ModuleDescriptor, Norm, Patch, PatchChange, Place, TrackModulation};
+use vave_mod::{
+    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, ModuleDescriptor, Norm, Patch,
+    PatchChange, Place, Scope, SlotIndex, Source, TrackModulation,
+};
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, Event, MELODIC_EFFECTS, NoteStart, TRACKS, TickIndex, TrackIndex,
 };
-use vave_ui::Session;
+use vave_ui::{Session, Sounds, SynthesizerSound};
 
 use crate::{
     breaks,
@@ -26,9 +29,6 @@ const TICK: usize = TICK_FRAMES as usize;
 /// The numbers of a closed and an open hi-hat in the kit.
 const HATS: (usize, usize) = (3, 4);
 
-/// Settings of the synthesizer, as numbers of parameters with their values.
-type Settings = [(u8, Norm); 11];
-
 /// Stretches the bars of a break to the tempo of the song by their speed.
 const FOLLOWS_TEMPO: [(u8, Norm); 1] = [(0, Norm::for_choice(1, 2))];
 
@@ -39,45 +39,10 @@ const MELODIC: [Module; 2] = [
     (Place::Instrument, &SYNTHESIZER),
 ];
 
-const fn settings(
-    second: (u8, u16),
-    [cutoff, resonance]: [u16; 2],
-    times: [u16; 4],
-    voices: u8,
-    level: u16,
-) -> Settings {
-    let [attack, decay, sustain, release] = times;
-    [
-        (0, Norm::for_choice(0, 2)),
-        (2, Norm::for_choice(second.0, 2)),
-        (4, Norm::saturating(second.1)),
-        (8, Norm::saturating(cutoff)),
-        (9, Norm::saturating(resonance)),
-        (10, Norm::saturating(attack)),
-        (11, Norm::saturating(decay)),
-        (12, Norm::saturating(sustain)),
-        (13, Norm::saturating(release)),
-        (14, Norm::for_choice(voices - 1, 4)),
-        (19, Norm::saturating(level)),
-    ]
-}
-
-/// A saw with a pulse an octave below, through a filter at 700 Hz.
-const BASS: Settings = settings(
-    (1, 8_192),
-    [16_866, 8_217],
-    [463, 6_130, 19_661, 2_538],
-    1,
-    28_399,
-);
-/// Two saws that are slightly apart, with a slow attack, through a filter at 1,800 Hz.
-const PADS: Settings = settings(
-    (0, 16_439),
-    [21_345, 2_516],
-    [5_181, 10_362, 26_214, 9_268],
-    4,
-    24_030,
-);
+/// The number of the slot with the envelope that moves the cutoff of a synthesizer.
+const FILTER_ENVELOPE: usize = 1;
+/// The number of the parameter `Cutoff` of the synthesizer.
+const CUTOFF: u8 = 8;
 
 /// Everything that a [`Sound`] keeps outside of the stack.
 ///
@@ -196,6 +161,8 @@ pub struct Sound {
     breaks: &'static [Recording<'static>],
     chopped: Chopped,
     melodic: [Melodic; 2],
+    /// The values that the instruments have at present.
+    sounds: Sounds,
     bus: &'static mut Bus,
     has_refused: bool,
     /// Whether the meters skip the next block, so that they fall at half the rate.
@@ -235,24 +202,35 @@ impl Sound {
         let Tables {
             patches,
             output,
-            modulations: [bass, pads],
+            modulations,
             chops,
             lines,
         } = memory.tables.take();
-        let [_, chop_patch, bass_patch, pad_patch] = patches;
-        let [bass_cell, pad_cell] = &memory.synthesizers;
-        let is_bass_set = set_up(bass, bass_patch, &MELODIC, &BASS);
-        let are_pads_set = set_up(pads, pad_patch, &MELODIC, &PADS);
-        let are_chops_set = set_up(
+        let [_, chop_patch, melodic_patches @ ..] = patches;
+        let mut is_set = true;
+        is_set &= set_up(
             chops,
             chop_patch,
             &[(Place::Instrument, &SAMPLER)],
             &FOLLOWS_TEMPO,
         );
+        let sounds = Sounds::new();
+        for ((modulation, patch), track) in modulations
+            .iter_mut()
+            .zip(melodic_patches)
+            .zip(TrackIndex::all().skip(2))
+        {
+            is_set &= set_up(modulation, patch, &MELODIC, &[]);
+            if let Some(sound) = sounds.synthesizer(track) {
+                is_set &= shape(modulation, patch, sound);
+            }
+        }
+        let [bass, pads] = modulations;
+        let [bass_cell, pad_cell] = &memory.synthesizers;
         let melodic = [(bass, bass_cell, 1), (pads, pad_cell, 4)];
         Self {
             kit: hits(&memory.kit, KIT),
-            has_refused: has_refused || !(is_bass_set && are_pads_set && are_chops_set),
+            has_refused: has_refused || !is_set,
             breaks,
             chopped: Chopped {
                 sampler: memory.sampler.init(Sampler::new(chops.patch())),
@@ -263,6 +241,7 @@ impl Sound {
                 modulation,
                 voices,
             }),
+            sounds,
             bus: bus(&memory.bus, lines),
             patches,
             output,
@@ -311,6 +290,9 @@ impl Sound {
             if self.chopped.sampler.chops_mut() != session.chops() {
                 self.chopped.sampler.chops_mut().clone_from(session.chops());
             }
+            if self.sounds != *session.sounds() {
+                self.follow_sounds(session.sounds());
+            }
             let tempo = session.status(self.patches).tempo().hundredths();
             let tempo = f32::from(tempo) / (100.0 * 60.0 * SAMPLE_RATE);
             for (tick, frames) in TickIndex::all().zip(block.as_chunks_mut::<TICK>().0) {
@@ -325,6 +307,19 @@ impl Sound {
             }
             self.skips_meters = !self.skips_meters;
         }
+    }
+
+    #[inline(never)]
+    fn follow_sounds(&mut self, sounds: &Sounds) {
+        let tracks = TrackIndex::all().zip(&mut *self.patches).skip(2);
+        for (melodic, (track, patch)) in self.melodic.iter_mut().zip(tracks) {
+            if let Some(sound) = sounds.synthesizer(track)
+                && self.sounds.synthesizer(track) != Some(sound)
+            {
+                self.has_refused |= !shape(melodic.modulation, patch, sound);
+            }
+        }
+        self.sounds.clone_from(sounds);
     }
 
     fn render_tick(&mut self, tick: TickIndex, tempo: f32) {
@@ -378,6 +373,47 @@ fn set_up(
         if let Some(parameter) = modulation.patch().parameter(Place::Instrument, number) {
             apply(modulation, PatchChange::Base(parameter, value));
         }
+    }
+    is_accepted
+}
+
+/// Gives a synthesizer the values of a sound, and returns whether it accepted all of them.
+///
+/// The filter envelope runs only while it moves the cutoff.
+fn shape(modulation: &mut TrackModulation, patch: &mut Patch, sound: &SynthesizerSound) -> bool {
+    let places = SlotIndex::all().nth(FILTER_ENVELOPE);
+    let (Some(slot), Some(connection)) = (places, ConnectionIndex::all().next()) else {
+        return false;
+    };
+    let mut is_accepted = true;
+    let mut apply = |change: PatchChange| {
+        is_accepted &= modulation.apply(&change).is_ok() && patch.apply(&change).is_ok();
+        modulation.patch().parameter(Place::Instrument, CUTOFF)
+    };
+    let opening = sound.opening();
+    let envelope = Modulator::new(ModulatorKind::Envelope, Scope::Voice);
+    let cutoff = apply(PatchChange::Slot(
+        slot,
+        (opening != Amount::ZERO).then_some(envelope),
+    ));
+    let to_cutoff = cutoff.map(|cutoff| Connection::new(Source::Slot(slot), cutoff, opening));
+    apply(PatchChange::Connection(
+        connection,
+        to_cutoff.filter(|_| opening != Amount::ZERO),
+    ));
+    let mut set = |place: Place, number: u8, value: Norm| {
+        if let Some(parameter) = patch.parameter(place, number)
+            && patch.base(parameter) != value
+        {
+            let change = PatchChange::Base(parameter, value);
+            is_accepted &= modulation.apply(&change).is_ok() && patch.apply(&change).is_ok();
+        }
+    };
+    for (number, value) in sound.parameters() {
+        set(Place::Instrument, number, value);
+    }
+    for (number, value) in sound.envelope() {
+        set(Place::Slot(slot), number, value);
     }
     is_accepted
 }

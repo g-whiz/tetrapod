@@ -193,8 +193,8 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.save("steps-melody-held")?;
     device.event(Event::Release(black(1)?));
     device.tap(Control::Button(Button::Seq));
-    device.event(Event::Press(white(3)?));
     device.save("track-synth")?;
+    show_synthesizer(&mut device)?;
 
     device.tap(home);
     device.open(white(7)?);
@@ -226,6 +226,38 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.event(Event::Turn(Knob::Three, 11));
     device.save("chop-close")?;
     show_projects(&mut device)
+}
+
+fn show_synthesizer(device: &mut Device) -> io::Result<()> {
+    device.tap(Control::Button(Button::Edit));
+    let next = Control::Button(Button::OctaveUp);
+    for number in 1..=8 {
+        device.save(&format!("sound-synth-{number}"))?;
+        device.tap(next);
+    }
+    for (page, knob, detents) in [
+        (7, Knob::Two, 1),
+        (7, Knob::One, 3),
+        (8, Knob::One, 50),
+        (2, Knob::Two, 24),
+        (3, Knob::Four, 15),
+        (3, Knob::Four, -30),
+        (6, Knob::Two, 12),
+        (1, Knob::One, 1),
+    ] {
+        for _ in 0..8 {
+            device.tap(Control::Button(Button::OctaveDown));
+        }
+        for _ in 1..page {
+            device.tap(next);
+        }
+        device.event(Event::Turn(knob, detents));
+        let direction = if detents < 0 { "down" } else { "turned" };
+        device.save(&format!("sound-synth-{page}-{direction}"))?;
+    }
+    device.tap(Control::Button(Button::Home));
+    device.event(Event::Turn(Knob::Select, 1));
+    device.save("track-synth-turned")
 }
 
 fn show_projects(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
