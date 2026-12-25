@@ -38,6 +38,7 @@ The font Rubik was shown to the owner, who did not object. That is not a decisio
 | `Shown` | What the display shows, as numbers: the counts of changes, and the parts that move by themselves |
 | `Picture` | Goes through the strips that can differ and passes on only the regions that changed |
 | `canvas` | The crate `vave-canvas` with the two fonts. It holds the only functions that write pixels: rectangle, rounded rectangle, frame, part of a frame, rectangle with a place in sixteenths of a pixel, lines of a waveform, icon, and text |
+| `ProjectMemory` | Keeps four projects in RAM and does what the interface asks for (Section 3.3) |
 | `Lights` | Which controls are lit |
 
 A key that holds a note changes this note only while the editor that it was pressed in stays open. When an editor opens or moves to another page, the keys that are down only sound until they go up. A short press removes a note only if nothing else happened meanwhile. A turn of a knob, a press of any button, or another screen at the release each keep the note, whichever control goes up first. A black key keeps a held step of drums or a break, too, because it has no function in that editor. In a melody each key is a note of its own, so a short press of two keys removes both notes.
@@ -52,9 +53,9 @@ These controls lead from screen to screen:
 
 | Control | Function |
 | --- | --- |
-| HOME, tapped | Goes one level up: from the editor of a chop to the grid, and from every other screen to the overview. It does nothing on the overview, because the list of projects does not exist. |
+| HOME, tapped | Goes one level up: from the editor of a chop to the grid, from the question about unsaved changes to the list of projects, and from every other screen to the overview. On the overview, it opens the list if the caller has offered one (Section 3.3). It does nothing on the list. |
 | HOME, held for 350 ms | Leads to the overview |
-| EDIT, when it goes up | Goes one level down, into the clip or chop whose key was held, or else into the selected track or chop. It does nothing where no screen lies below. |
+| EDIT, when it goes up | Goes one level down, into the clip or chop whose key was held, or else into the selected track, chop, or project. It does nothing where no screen lies below. |
 | EDIT with OCT- or OCT+ | Takes back a step, or does it again. EDIT then opens nothing. |
 | OCT- and OCT+ | Turn the pages of a step editor, and change the octave of a synthesizer on its track |
 
@@ -66,7 +67,7 @@ The undo covers notes, the lengths of clips, and chops. It covers neither the mi
 
 The interface has no clock. Each call gets the time in milliseconds, so a test can state exactly when a key was pressed. A second tap counts within 250 ms, which one constant sets.
 
-The memory holds one strip and a checksum for each tile of 30 by 8 pixels, and no whole picture. A shape is drawn once for each strip that it touches, so every function computes a pixel from its place on the display and never from the strip. A test compares pictures drawn with different strips. It also compares the checksums of 12 pictures with stored ones, so a change of what a screen shows needs new checksums, and somebody looks at the new picture first.
+The memory holds one strip and a checksum for each tile of 30 by 8 pixels, and no whole picture. A shape is drawn once for each strip that it touches, so every function computes a pixel from its place on the display and never from the strip. A test compares pictures drawn with different strips. It also compares the checksums of 15 pictures with stored ones, so a change of what a screen shows needs new checksums, and somebody looks at the new picture first.
 
 All colours are in the module `theme`, with names for their purpose. No other module names a colour value or writes a pixel. Icons and characters are tables with 4 bits of coverage for each pixel. The characters are pictures of Rubik 2.300 in two sizes, under the SIL Open Font License 1.1 [RUBIK].
 
@@ -144,6 +145,28 @@ The firmware builds `vave-canvas` at `opt-level = 3` and `vave-ui` at `"s"`. The
 | Both | 285,816 | 8.83 | 31.3% |
 
 Most of the gain in `vave-canvas` comes from the soft edges in `Canvas::rounded`, where level 3 puts the small functions for one pixel into the loop.
+
+### 3.3. The Projects
+
+The list shows the four places as cards. A card shows the 16 clips of its project in small, a row for each track, and the number of the place. An empty place shows a plus sign. The number of the open project is white, and the others are grey. The list has no names, because no screen can enter one yet.
+
+SELECT moves the selection, which starts at the open project. SEL or EDIT opens the selected place, and an empty place opens an empty project. If the selected project is already open, they only lead back to the overview. Until then, the music goes on.
+
+If the open project has unsaved changes, the interface asks for a save before the other project opens. `Interface::set_asks_to_save` turns the question of Section 4.1 of `docs/design/interface.md` on. By default, there is no question, as OD-59 says. No screen changes the setting, so the prototype and the page of the simulation turn it on.
+
+These points are proposals:
+
+- SELECT moves only between the two buttons, and the green one is selected first. The third choice, to cancel, has no icon. HOME makes it and leads to the list.
+- On the question, SEL is lit, and SAVE and HOME flash. PLAY/STOP works, and the other buttons do nothing.
+- SAVE saves the open project on every other screen, but only while the song is stopped (OD-18). While it plays, SAVE does nothing.
+- The green and the red are `green9` and `red9` of the palette of Radix [RADIX]. This red is close to the colour of track 1, which question 13 in Section 6 of `docs/design/interface.md` leaves to the owner.
+- A change of a note, a chop, or a level, and muting a track, make a project unsaved. So does an undo, even one that leads back to what was saved. A launch and a throw do not.
+
+The interface does not store anything itself. `Interface::project_request` returns what the keeper of the projects is to do, which is to save the session in a place or to open the project of a place. The keeper takes as many steps as it needs and then calls `Interface::finish_project_request`. Until then, the interface takes no presses and no turns. The song is stopped before each request that opens a project (OD-118).
+
+`ProjectMemory` is a keeper that holds copies in RAM, about 42 KB for four projects, and they are lost at the end of the program. The project store of `vave-project` can take its place. It then has to turn the session into a `Project`, to give the interface a `Miniature` for each place, and to report damaged and refused projects, for which the list has no picture yet (Section 7.8 of `docs/design/project-format.md`). `ProjectMemory` keeps the song, the mixer, the chops, the tempo, the swing, and the launch quantization. It leaves out the key and the mode, which no screen changes.
+
+An interface has the list only after a call of `Interface::offer_projects`. An image that cannot save leaves this call out, so that HOME does nothing on the overview and SAVE does nothing anywhere. That is the setting of the build for the first firmware on the unit. A Cargo feature is not needed for it.
 
 ## 4. The Image `vave-prototype`
 
@@ -225,7 +248,7 @@ These conditions hold for every page that is published:
 ## 6. Open Questions
 
 1. How much of one core the interface needs on the unit is not known. The emulator counts one cycle for each instruction, and the chip needs more.
-2. The projects, the question about unsaved changes, the values of the synthesizer, and the editor of the drum kit are planned and not built. The sampler has no levels, envelopes, or modes on the screen yet.
+2. The names of projects, deleting them, the values of the synthesizer, and the editor of the drum kit are planned and not built. The sampler has no levels, envelopes, or modes on the screen yet.
 3. The speed of the simulation on a real phone is not measured.
 
 ## 7. Changes for the Real Firmware
