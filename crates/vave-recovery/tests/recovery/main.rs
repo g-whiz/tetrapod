@@ -7,6 +7,8 @@ mod connection;
 #[cfg(test)]
 mod failing_starts;
 #[cfg(test)]
+mod load_report;
+#[cfg(test)]
 mod message;
 #[cfg(test)]
 mod packet_queue;

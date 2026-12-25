@@ -1,0 +1,6 @@
+//! Integration tests of `vave-app` through its public interface.
+
+#[cfg(test)]
+mod app;
+#[cfg(test)]
+mod input;

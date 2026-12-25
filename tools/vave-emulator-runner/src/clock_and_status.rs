@@ -4,14 +4,14 @@
 use core::ops::RangeInclusive;
 
 use crate::{
-    block::with_clock_ticks,
+    block::{Parameters, with_clock_ticks},
     clock::{
         BUS_DIVIDERS, CLOCK_PATH, CLOCK_SOURCE, ClockRegisters, Disturbance, MAIN_PLL_CONTROL,
         MAIN_PLL_MULTIPLIER, SECOND_PLL_CONTROL, SECOND_PLL_MULTIPLIER, SWITCH_WRITES,
     },
     recovery::{
         AFTER_MASKING, AT_ONCE, FAILED_STARTS, Images, KEEP_ALIVE, MASK_AND_STOP, MESSAGE,
-        NO_REASON, PATIENT, POWER_ON, QUICK_KEEP_ALIVE, Scenario, answer, starts_normally,
+        NO_REASON, PATIENT, POWER_ON, Scenario, answer, starts_normally,
     },
     unit::{MHZ, Reply, StatusAnswer, Unit, WATCHDOG_RESET},
 };
@@ -31,9 +31,9 @@ const WRONG_SPEED: u32 = 0x50;
 
 const NO_TICKS: RangeInclusive<u32> = 0..=0;
 /// The ticks that the additions take at the clock of the scenarios.
-const TICKS: RangeInclusive<u32> = 32_760..=32_776;
+const TICKS: RangeInclusive<u32> = 3_274..=3_280;
 /// The measured clock at the clock of the scenarios.
-const CLOCK: u16 = 240;
+const CLOCK: RangeInclusive<u16> = 2_398..=2_402;
 /// A clock of 320 MHz gives 2,457.6 ticks, which are read as whole numbers.
 const CLOCK_AT_320_MHZ: RangeInclusive<u16> = 3_198..=3_201;
 
@@ -192,7 +192,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         unit.expect_no_reset(BY_THE_SWITCH)?;
         unit.expect_clock_writes(&[], SWITCH_WRITES)?;
         unit.connect()?;
-        unit.expect_no_reset(200)?;
+        unit.reach_main_loop()?;
         let status = unit.status()?;
         if CLOCK_AT_320_MHZ.contains(&status.clock) {
             Ok(unit)
@@ -205,14 +205,14 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         refuses(unit, SWITCH_WRITES, WRONG_SPEED, 2_180..=2_190)
     }),
     ("clock 3.9% slower than expected", |images| {
-        starts_normally(expecting_ticks(images, 31_538))
+        starts_normally(expecting_ticks(images, 3_154))
     }),
     ("clock 3.9% faster than expected", |images| {
-        starts_normally(expecting_ticks(images, 34_098))
+        starts_normally(expecting_ticks(images, 3_410))
     }),
     ("clock 4.1% slower than expected", |images| {
         refuses(
-            expecting_ticks(images, 31_477),
+            expecting_ticks(images, 3_148),
             SWITCH_WRITES,
             WRONG_SPEED,
             TICKS,
@@ -220,7 +220,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
     }),
     ("clock 4.1% faster than expected", |images| {
         refuses(
-            expecting_ticks(images, 34_169),
+            expecting_ticks(images, 3_417),
             SWITCH_WRITES,
             WRONG_SPEED,
             TICKS,
@@ -229,7 +229,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
     (
         "clock found at 320 MHz and slower than expected",
         |images| {
-            let unit = with_registers(expecting_ticks(images, 31_477), ClockRegisters::V16);
+            let unit = with_registers(expecting_ticks(images, 3_148), ClockRegisters::V16);
             refuses(unit, 0, WRONG_SPEED, TICKS)
         },
     ),
@@ -246,11 +246,13 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         unit.expect_watchdog_reset(AFTER_MASKING)?;
         unit.bus().clock.at_reset = ClockRegisters::V16;
         unit.connect()?;
+        unit.reach_main_loop()?;
         unit.expect_clock_writes(&[SWITCH_WRITES], SWITCH_WRITES)?;
         expect_origin(&mut unit, SWITCHED)?;
         unit.send_command(MASK_AND_STOP);
         unit.expect_watchdog_reset(AFTER_MASKING)?;
         unit.connect()?;
+        unit.reach_main_loop()?;
         unit.expect_clock_writes(&[SWITCH_WRITES; 2], 0)?;
         expect_origin(&mut unit, FOUND)?;
         Ok(unit)
@@ -328,13 +330,17 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         Ok(unit)
     }),
     ("status requests without a keep-alive message", |images| {
-        let mut unit = images.test(QUICK_KEEP_ALIVE);
+        let mut unit = images.test(Parameters {
+            keep_alive_s: 2,
+            ..PATIENT
+        });
         unit.connect()?;
+        unit.reach_main_loop()?;
         for _ in 0..6 {
             unit.status()?;
             unit.expect_no_reset(80)?;
         }
-        unit.expect_download_mode(100..=500, Some(KEEP_ALIVE))?;
+        unit.expect_download_mode(200..=700, Some(KEEP_ALIVE))?;
         Ok(unit)
     }),
     ("100 status requests in a row", |images| {
@@ -437,6 +443,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
     ("status after more than two minutes", |images| {
         let mut unit = images.release(PATIENT);
         unit.connect()?;
+        unit.reach_main_loop()?;
         let first = unit.status()?.seconds;
         unit.expect_no_reset(200_000)?;
         let last = unit.status()?.seconds;
@@ -536,18 +543,18 @@ fn shows_supply(images: &Images<'_>, register: u16, value: u8, flag: u8) -> Resu
     let mut unit = images.test(PATIENT);
     unit.bus().set_power_register(register, value);
     unit.connect()?;
-    unit.expect_no_reset(250)?;
+    unit.reach_main_loop()?;
     expect_values(&mut unit, BATTERY, SUPPLY_READ | flag)?;
     Ok(unit)
 }
 
 fn expect_origin(unit: &mut Unit, origin: u8) -> Result<(), String> {
     let status = unit.status()?;
-    if (status.origin, status.clock) == (origin, CLOCK) {
+    if status.origin == origin && CLOCK.contains(&status.clock) {
         Ok(())
     } else {
         Err(format!(
-            "{status:?}, expected the origin {origin} and the clock {CLOCK}"
+            "{status:?}, expected the origin {origin} and the clock {CLOCK:?}"
         ))
     }
 }
@@ -572,7 +579,7 @@ fn expect_statuses(
     let statuses: Vec<StatusAnswer> = replies
         .iter()
         .filter_map(|reply| match reply {
-            Reply::Status(status) if status.clock == CLOCK => Some(*status),
+            Reply::Status(status) if CLOCK.contains(&status.clock) => Some(*status),
             _ => None,
         })
         .collect();
@@ -597,7 +604,9 @@ fn expect_kinds(unit: &mut Unit, expected: &[Kind]) -> Result<(), String> {
     let replies = unit.take_replies()?;
     let fits = |(reply, kind): (&Reply, &Kind)| match (reply, kind) {
         (Reply::KeepAlive(found), Kind::KeepAlive) => *found == answer(POWER_ON, 1, NO_REASON),
-        (Reply::Status(status), Kind::Status) => (status.origin, status.clock) == (SWITCHED, CLOCK),
+        (Reply::Status(status), Kind::Status) => {
+            status.origin == SWITCHED && CLOCK.contains(&status.clock)
+        }
         _ => false,
     };
     if replies.len() == expected.len() && replies.iter().zip(expected).all(fits) {

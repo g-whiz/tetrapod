@@ -2,8 +2,9 @@
 //! they emit.
 //!
 //! [`record`] runs an image without a display and returns its [`Recording`],
-//! which holds the audio and the log. [`check_tone`] and [`check_results`] judge
-//! a recording. [`check_recovery`] and [`check_block`] judge the recovery core,
+//! which holds the audio and the log. [`check_results`] judges a recording.
+//! [`check_instrument`] plays a script on the firmware and judges the display, the lights,
+//! and the sound. [`check_recovery`] and [`check_block`] judge the recovery core,
 //! the switch of the clock, and the status message. [`check_ram_reader`] judges
 //! the program that reads RAM in download mode, without booting an image.
 //! [`check_ram_timing`] does the same for the timing program, and
@@ -41,16 +42,17 @@ mod drawing;
 mod emulator_package;
 mod hold;
 mod host_reads;
+mod instrument;
 mod load;
 mod machine;
 mod package;
+mod panel;
 mod prototype;
 mod ram_reader;
 mod ram_timing;
 mod ram_timing_report;
 mod recovery;
 mod results;
-mod tone;
 mod unit;
 
 pub use block::{BlockError, check_block};
@@ -58,6 +60,7 @@ pub use cost::{Cost, Meter};
 pub use cost_table::{CostFigure, CostTableError, KernelCycles, compare_cost_table};
 pub use drawing::{ScreenCost, Step, measure_drawing};
 pub use emulator_package::emulator_package;
+pub use instrument::{InstrumentError, InstrumentReport, Output, check_instrument};
 pub use load::{BlockCost, CallCost, CostError, ImageCost, largest_stages, measure_cost};
 pub use machine::{RecordError, Recording, StopAt, describe_log, holds_log_register, record};
 pub use package::{Package, PackageError};
@@ -67,4 +70,3 @@ pub use ram_timing::{CommandCycles, RamTimingCheck, RamTimingError, check_ram_ti
 pub use ram_timing_report::{TimingReport, report_ram_timing};
 pub use recovery::{RecoveryError, check_recovery};
 pub use results::{ResultsError, check_results};
-pub use tone::{SILENT_FRAMES, TONE_FRAMES, Tone, ToneError, check_tone};

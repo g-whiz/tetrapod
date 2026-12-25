@@ -1,0 +1,164 @@
+# The Instrument on the Device
+
+| Field | Value |
+| --- | --- |
+| Status | Draft |
+| Date | 2026-12-25 |
+| Applies to | The crates `vave-app` and `vave-panel`, and the display, the panel, and the main loop of `vave-firmware` |
+
+## Abstract
+
+The firmware images `vave-firmware` and `vave-firmware-test` run the interface and the demo song on the display, the keys, the knobs, and the lights of the FM-1. This document specifies how the portable crate `vave-app` and the hardware code divide this work, how the display starts, how one interrupt serves the panel, USB, and the recovery core, what the main loop does, and which checks run in the emulator.
+
+## 1. Introduction
+
+The owner decided on 2026-12-25 that a unit with an audible build can be unplugged and played. Everything else in this document is a proposal.
+
+The sounds are those of `vave-demo` (Section 4 of `docs/design/interface-code.md`), and not yet the tracks of `vave-engine`. The song is lost when the unit is switched off, because nothing stores it.
+
+## 2. Terminology
+
+- glue, service interrupt: As in Section 2 of `docs/design/recovery-core.md`.
+- test build, audible build, release build: As in Section 2 of `docs/design/device-access.md`.
+- dependency hash: As in Section 6 of `docs/design/device-access.md`.
+- panel: The keys, buttons, knobs, and lights, and the potentiometer MASTER.
+- step: The part of a picture that is drawn at once.
+- start-up: The commands that set the display up after its reset.
+
+## 3. The Crate `vave-app`
+
+`App` holds the song, the interface, the picture, and the sounds. It is portable, and the firmware calls it only from the main loop:
+
+| Call | What it does |
+| --- | --- |
+| `render` | Fills the next block of 256 frames |
+| `give_way` | Takes a voice away and counts a late block |
+| `take` | Obeys an `Input`, which `Input::from_packet` reads from the packets of the panel |
+| `advance` | Lets the time pass, once a millisecond |
+| `lights` | Tells which lights are on, one bit for each key and button |
+| `draw_next` | Draws the next step of a picture when it is due, and passes on each region that changed. The next picture starts 40 ms after the end of the last one. |
+| `note_block`, `take_load` | Collect and return the figures of the load report (Section 4.1 of `docs/design/clock-and-status.md`) |
+| `play_demo` | Starts a scene as its key does, for the test command `17` |
+
+The crate exists so that most changes stay out of the dependency hash. The hash covers `main.rs`, but no safe crate of the workspace except `vave-recovery` and `vave-panel`. `main.rs` names only `vave-app`, so other sounds and screens need no new bootstrap session.
+
+The memory of an `App` lies in a `Storage`, which the firmware keeps in a static. The main stack of 16 KiB could not hold it.
+
+## 4. The Display
+
+### 4.1. Start-Up
+
+The driver of `fm1` resets the display and sends six commands. It leaves the supplies, the porches, the gate voltages, and the gamma curves at the values that the controller has after a reset. felucca-bsp reports that units with a newer panel then show wrong colours or nothing [BSP-INIT]. This project has not seen this on its unit (Section 11 of `docs/research/hardware.md`).
+
+`panel_setup.rs` therefore sends the start-up of felucca-bsp after `DisplayPort::init` and before the first picture. The table is `START_UP` in `crates/vave-panel`. It has the same bytes, order, and waits as `FM1_LCD_INIT` in `boards/fm1/fm1_lcd_init.h` at c29b169. The list goes out whether or not the display would work without it.
+
+The table starts with another reset, so the display is reset twice. `init` waits for 370 ms and the table for another 370 ms. The main loop therefore starts about 740 ms after the service interrupt (calculated), within the 5 s that the recovery core gives a start.
+
+The commands `FA`, `FC`, and `FE` program the permanent memory of the controller [ST7789V]. The table holds none of them, and `Steps` ends before one. The data sheet asks for an external supply of 7.5 V for the programming, which no source shows on the FM-1.
+
+`fm1` switches the display on after the first region that it has sent, and not after the first whole picture. The rest of the display can show old contents for the time of the first picture.
+
+### 4.2. Registers
+
+`panel_setup.rs` sends each byte through SPI1 and waits for its end. It writes these registers, which `DisplayPort::init` has set up:
+
+| Register | Change | Source |
+| --- | --- | --- |
+| `0x11D00` | Bit 14 acknowledges the end of a transfer. Clearing bit 0 switches SPI1 off after a timeout. | [BSP-SPI], [HAL-SPI] |
+| `0x11D08` | The byte to send | [BSP-SPI], [HAL-SPI] |
+| `0x50080` | Bit 7 selects the display, and bit 8 tells data from commands | [BSP-SPI], [HAL-GPIO] |
+
+The clock stays at the value of `fm1`, the peripheral clock divided by 5. At 320 MHz this is about 10.7 MHz, so a whole picture needs at least 86 ms (calculated).
+
+### 4.3. Failures
+
+A byte that takes longer than 50 ms ends the start-up, and the driver of `fm1` has the same limit for a transfer. The firmware then runs without the display until the next reset. The keys and the sound still work, and the status message says that the display is lost.
+
+## 5. The Service Interrupt
+
+TIMER2 is the only periodic interrupt. It comes every 200 us and reads one column of the panel. Every fifth time it also polls USB, calls the recovery core, and sends answers, as Section 7 of `docs/design/recovery-core.md` specifies. The interval of the core therefore stays 1 ms.
+
+`fm1` recommends 10,000 scans a second. The firmware makes 5,000, because each one waits 10 us for the selected column to settle [BSP-PANEL]. A sweep over all columns takes 2.2 ms.
+
+`panel_scan.rs` puts each press, release, and turn into a queue of 64 packets, and drops new packets when it is full. It also stores the battery count, which `fm1` reads during the scan, and it counts the milliseconds of TIMER4. The main loop stores the lights as two words, which the interrupt shows. PLAY is green when it is on and red when it is off.
+
+The packets hold only numbers, in the order of the controls in `fm1`. `vave-app` gives them their meaning, so a changed meaning does not change the dependency hash.
+
+## 6. The Main Loop
+
+Each pass does this:
+
+1. It reports the path of the main loop to the recovery core, reads the supply flags when they are due, and takes the messages of the host.
+2. If the audio output has room, it hands over the finished block, reports the path of the audio, and renders the next block.
+3. Otherwise, it obeys the panel once a millisecond and draws at most one step of a picture.
+
+The path of the audio is reported only when the output has accepted a block, and the path of the main loop only once in a pass. A picture or a song that never ends therefore leads to a watchdog reset. A late block does not. It is counted, and the pads lose a voice.
+
+The output holds two blocks of 256 frames, about 5.8 ms each.
+
+The last stage of a block depends on the build:
+
+| Build | Last stage |
+| --- | --- |
+| Test build | Replaces every sample with 0, after the work to render it. The load report therefore shows the real load. |
+| Audible build | Limits each sample to full scale and divides it by 4, so no sample is louder than -12 dB relative to full scale |
+
+## 7. Without a Cable
+
+A release build plays with no host. These parts could stop it:
+
+| Situation | What happens |
+| --- | --- |
+| No host at the start, or none any more | The service interrupt goes on polling, and a poll without a host counts as progress. The keep-alive timer is off in a release build. The failed-boot counter is cleared 30 s after the start. |
+| The cable is pulled or put in during a song | The song goes on. The interrupt only drops an answer that waits. |
+| A low battery | The firmware does nothing. It shows no warning, and it does not switch off. Whether the unit has a protection of its own is an open question. |
+| Starts that end within 30 s | After three of them in a row, the next start enters download mode, if RAM has kept the boot record. A battery that fails under load can cause this. Switching the unit off for a few seconds does not, because the RAM then lost its records on this unit (question 9 in Section 11 of `docs/research/hardware.md`). Whether a shorter time without power keeps them is not known. |
+
+The test build enters download mode after 300 s without a keep-alive message, so it cannot be unplugged and played.
+
+## 8. Checks
+
+Host tests cover `vave-app` and `vave-panel`. One of them compares the start-up with a second copy of the published list.
+
+`just check-device-sound` and `just check-device-silence` run a script on an image in the emulator. They check this:
+
+- The display gets the six commands of the driver, the whole start-up with its waits, and then a picture. Nothing else comes between them.
+- No command `FA`, `FC`, or `FE` ever goes out. The runner checks this in every scenario.
+- The light of a clip is on, and the light of EDIT is off.
+- The keys start the song and open screens.
+- No sample is louder than a quarter of full scale. In the test build every sample is 0.
+- No block is late in the time of the emulator, and the status message shows pictures.
+
+The tests of the runner plant a fault in each byte of the start-up, in its waits, and in its length, and send each forbidden command. `just check-device-self-test` changes the table in a whole image. The scenarios of `just check-device-recovery` cover Section 7.
+
+The emulator does not show the picture as a real panel does, the colours of the lights, or the speed of the chip.
+
+## 9. Open Questions
+
+1. Does the unit protect its battery when the count falls, and at which count does it stop? The sources that were searched do not say.
+2. How long must the unit be off until RAM loses the boot record?
+3. How long do a block and a step take on the unit? The load report of the test build answers it.
+4. Should the firmware show the battery count, and warn at a low one?
+
+## 10. Security Considerations
+
+The threat is a faulty build, and physical access is out of scope. `panel_setup.rs` contains unsafe code for the three registers of Section 4.2, and both it and `panel_scan.rs` are on the dependency list. `vave-app` and `vave-panel` hold no unsafe code. The packets of the panel come from the interrupt, and `from_packet` refuses every number that names no control.
+
+`vave-panel` has the licence MPL-2.0 of its source (Section 2 of `docs/research/prior-art.md`). It is a crate of its own so that this licence covers no other file.
+
+The remaining risk of the display is a wrong command that no emulator models. The start-up is therefore compared with its source, and none of its commands programs permanent memory.
+
+## 11. Operational Considerations
+
+Neither crate has a Cargo feature. Both build for `pi32v2-none` and for the host. `App::new` panics if its storage is used twice, which only a fault in the firmware can cause. The watchdog then resets the unit.
+
+If the display stays dark while the status message arrives, the byte `dd` of the message tells whether the display has answered. SPI1 only sends, so a display that shows nothing can still count as working.
+
+## 12. References
+
+All files were read on 2026-12-24 and 2026-12-25.
+
+- [BSP-INIT], [BSP-SPI] felucca-bsp at c29b169, `boards/fm1/fm1_lcd_init.h`, and `boards/fm1/fm1_lcd.h` with `boards/fm1/fm1_lcd_hw.h`, <https://github.com/hugelton/felucca-bsp>.
+- [BSP-PANEL] fm1-rust at d498a7d, `fm1/src/panel/controls.rs`, <https://github.com/fm1-rust/fm1-rust>.
+- [HAL-GPIO], [HAL-SPI] fm1-rust at d498a7d, `fm1/src/gpio.rs`, and `wl82-hal/src/spi.rs`.
+- [ST7789V] Sitronix, "ST7789V", data sheet.

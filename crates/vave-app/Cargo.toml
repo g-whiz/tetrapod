@@ -1,0 +1,19 @@
+[package]
+name = "vave-app"
+description = "The instrument that the firmware of vave-breaker runs, without its hardware."
+publish = false
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+static_cell.workspace = true
+vave-demo.workspace = true
+vave-recovery.workspace = true
+vave-ui.workspace = true
+
+[lints]
+workspace = true

@@ -110,9 +110,9 @@ The core makes three attempts and then enters download mode with a reason of its
 
 ### 5.2. Service Interrupt
 
-A 1 kHz interrupt from TIMER2 owns the USB MIDI device. `fm1` uses TIMER4 and TIMER5 itself and hands out TIMER2 [BSP-LIB]. Rust has no interrupt calling convention for this processor [BSP-TIME], so the glue contains a short assembly entry.
+An interrupt from TIMER2 owns the USB MIDI device and the panel. It comes every 200 us and scans the panel (Section 5 of `docs/design/instrument.md`). At every fifth one, which is once a millisecond, it does the work of this section. `fm1` uses TIMER4 and TIMER5 itself and hands out TIMER2 [BSP-LIB]. Rust has no interrupt calling convention for this processor [BSP-TIME], so the glue contains a short assembly entry.
 
-At each interrupt the glue polls the USB device, and it reports USB progress when the poll returns. It passes the bytes that Section 7.1 names to `receive`, and it also queues every packet unchanged for the main loop, so MIDI clock and other SysEx messages still reach the firmware. Then the glue calls `tick` and sends a pending answer of the core. If there is none, it sends a pending answer to a status request (Section 4.3 of `docs/design/clock-and-status.md`).
+The glue then polls the USB device, and it reports USB progress when the poll returns. It passes the bytes that Section 7.1 names to `receive`, and it also queues every packet unchanged for the main loop, so MIDI clock and other SysEx messages still reach the firmware. Then the glue calls `tick` and sends a pending answer of the core. If there is none, it sends a pending answer to a status request (Section 4.3 of `docs/design/clock-and-status.md`).
 
 The queue holds 64 packets. When it is full, the main loop loses a new packet, but the core still receives its bytes.
 

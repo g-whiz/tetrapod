@@ -26,7 +26,6 @@ One third-party package does reach the disk. fm1-emu has the submodule `fm1-sid`
 - pin file: `scripts/device-pins.bash`, which holds the URL and the SHA-256 of the three archives: the Rust fork, the LLVM fork, and Cargo.
 - raw image: The bytes of the application, with no package around them.
 - runner: The host tool `tools/vave-emulator-runner`, which boots a raw image in the emulator (Section 5).
-- tone image: The raw image of `vave-firmware`, which plays the test tone.
 - DSP test image: The raw image of the binary `vave-dsp-check` (Section 4).
 - marker: A fixed text in the log. One marker precedes the DSP results, and another tells the runner that they are complete.
 - kernel: A small function that computes a fixed set of results for the DSP check.
@@ -85,9 +84,10 @@ The other device recipes run Cargo offline. The one exception to working offline
 | --- | --- | --- |
 | Machine verifier | Always on, through `-Cllvm-args=-verify-machineinstrs` | It finds some invalid machine code of a young backend. In the trial the image was the same with and without it. |
 | `-machine-outliner-reruns` | Never used | LLVM 23.1.8-3 has a known miscompilation with it |
-| Profile | `opt-level = "s"`, fat LTO, one codegen unit, `panic = "abort"` | Flash is limited, and these are the settings that the trial measured |
-| Profile of `vave-dsp`, `vave-engine`, and `vave-mod` | `opt-level = 3` | The sound engine does not fit into the time of a block at `"s"` (Section 5.5 of `docs/design/benchmark.md`) |
-| Profile of `vave-canvas` | `opt-level = 3` | At `"s"`, the slowest step of a picture needed 49.7% of a block instead of 39.6% (Section 3.1 of `docs/design/interface-code.md`) |
+| Profile | Fat LTO, one codegen unit, `panic = "abort"` | The settings that the trial measured |
+| Level of outside crates, `vave-firmware`, `vave-kernels`, `vave-project`, `vave-ram-timing`, `vave-recovery`, `vave-recovery-core`, `vave-seq`, and `vave-ui` | `opt-level = "s"` | Flash is limited |
+| Level of every other crate, also of one that does not exist yet | `opt-level = 3` | A new crate then needs no entry in the profile, which the dependency hash covers. The sound engine does not fit into the time of a block at `"s"` (Section 5.5 of `docs/design/benchmark.md`) |
+| Level of `vave-canvas` | `opt-level = 3`, as above | At `"s"`, the slowest step of a picture needed 49.7% of a block instead of 39.6% (Section 3.1 of `docs/design/interface-code.md`) |
 | Warnings | Denied, including those of the linker | A linker message can hide a broken image |
 | Settings from outside | Environment variables that start with `CARGO` or `RUST`, and Cargo configuration files outside `.toolchain/cargo/`, have no effect. A configuration file in that directory stops the build. | They would change an image, and the repository would not show it |
 | `core` | Built from source for the target `pi32v2-none` of fm1-rust | The verifier then also checks `core` |
@@ -121,17 +121,17 @@ The image tool `fm1-cli` of fm1-rust was rejected for raw images, because its co
 
 | Crate | Kind | Content |
 | --- | --- | --- |
-| `vave-dsp` | Portable | The project's DSP code: the parameter ramp, the stereo gain, the functions `sine`, `exp2`, `tan`, and `log2`, and the components that `docs/design/benchmark.md` specifies. The tone uses `sine`, and the kernels run all of them. |
-| `vave-kernels` | Portable | The kernels of Section 7, the full load, the cases, the statistics, and the records of the benchmark (`docs/design/benchmark.md`), and what an image and the runner must agree on about the log: `LOG_REGISTER`, `TONE_LINE`, `RESULTS_START`, and `RESULTS_END` |
-| `vave-firmware` | Hardware | The firmware binary, which plays the tone in M2 and embeds the recovery core, and the second binary `vave-dsp-check`, which runs the kernels as target code and emits the results. A third binary, `vave-prototype`, runs the interface, and a fourth one, `vave-drawing-cost`, draws its screens. |
+| `vave-dsp` | Portable | The project's DSP code: the parameter ramp, the stereo gain, the functions `sine`, `exp2`, `tan`, and `log2`, and the components that `docs/design/benchmark.md` specifies. The kernels run all of them. |
+| `vave-kernels` | Portable | The kernels of Section 7, the full load, the cases, the statistics, and the records of the benchmark (`docs/design/benchmark.md`), and what an image and the runner must agree on about the log: `LOG_REGISTER`, `RESULTS_START`, and `RESULTS_END` |
+| `vave-firmware` | Hardware | The firmware binary, which runs the instrument (`docs/design/instrument.md`) and embeds the recovery core, and the second binary `vave-dsp-check`, which runs the kernels as target code and emits the results. A third binary, `vave-prototype`, runs the interface, and a fourth one, `vave-drawing-cost`, draws its screens. |
 | `vave-ram-timing` | Portable library, hardware program | The cases and results of the timing program, and the program `ram-timing` that runs in RAM in download mode (`docs/design/ram-timing.md`) |
 | `tools/vave-emulator-runner` | Host tool | Section 5. It has its own workspace, which keeps the emulator's dependencies out of the firmware's lockfile. |
 
-`docs/design/recovery-core.md` specifies `vave-recovery` and `vave-recovery-core`. `vave-hal` is not created in M2, because it would have one user. The other crates that access hardware are the recovery core, which must not share code with the firmware, and `vave-ram-timing`, which uses five registers and must not use `fm1`, because that crate takes over the whole chip. `vave-firmware` depends on `fm1` directly until `vave-hal` exists.
+`docs/design/recovery-core.md` specifies `vave-recovery` and `vave-recovery-core`, and `docs/design/instrument.md` specifies `vave-app` and `vave-panel`. `vave-hal` is not created in M2, because it would have one user. The other crates that access hardware are the recovery core, which must not share code with the firmware, and `vave-ram-timing`, which uses five registers and must not use `fm1`, because that crate takes over the whole chip. `vave-firmware` depends on `fm1` directly until `vave-hal` exists.
 
 `vave-dsp-check` is in the package `vave-firmware` because all binaries write to the emulator's log through the same module. That module holds unsafe code, a volatile write to a register, and a second package would need a copy of it or a crate for it. The binary requires the feature `emulator-log`, so a default build leaves it out. The same feature brings in `vave-kernels`, on which the default build of `vave-firmware` does not depend.
 
-The memory that the binary lends to the kernels is too large for the stack. It lies in a static of the crate `static_cell`, which lends it once and needs no unsafe code here. The feature brings in this crate too.
+The memory that the binary lends to the kernels is too large for the stack. It lies in a static of the crate `static_cell`, which lends it once and needs no unsafe code here. `vave-firmware` uses this crate for the block of the audio output too.
 
 The kernels are in a crate of their own so that both sides compile the same source. Two copies could differ, and the check would then compare two programs.
 
@@ -145,13 +145,12 @@ The runner uses `fm1-soc`, the library of fm1-emu, with its just-in-time (JIT) c
 
 | Event | Result |
 | --- | --- |
-| The tone image has played the 44,886 frames that the check needs, about 1.02 s | The runner stops, and the check judges the capture |
 | The DSP test image writes the end marker | The runner stops, and the check judges the capture |
 | 10 s of emulated time pass first | Failure |
 | The emulated CPU faults | Failure |
 | Less than 1 KiB of a stack is still unused | Failure |
 
-The tone image writes no marker, because it plays for as long as it runs. The time limit does not apply to the recovery scenarios, which have limits of their own.
+The time limit does not apply to the sound check, the silence check, and the recovery scenarios, which have limits of their own.
 
 The images have one stack for the main code and one for the interrupts directly below it (Section 7.1 of `docs/design/architecture.md`). They replace the two stacks of 8 KiB that the linker script of `fm1` sets [BSP-LD]. If the main code needs more than its stack, the next interrupt overwrites the variables of the function that runs. This gives wrong results without a fault, and only if an interrupt comes at the wrong moment, so an unrelated change to the code can hide or show it. A comparison of results is therefore no reliable test for it.
 
@@ -180,7 +179,7 @@ The USB driver of `fm1` needs two parts of the chip that the emulator leaves out
 
 For the recovery scenarios the bus also imitates the waiting time and the faults of the bridge to the power domain, the access key, the write limit, and the core reset (Section 11.1 of `docs/design/recovery-core.md`).
 
-For the clock switch, the runner also supplies the clock registers of the V15 bootloader and the expected ticks for its emulated clock, for the tone check and the silence check too (Sections 3.4 and 5.1 of `docs/design/clock-and-status.md`).
+For the clock switch, the runner also supplies the clock registers of the V15 bootloader and the expected ticks for its emulated clock, for the sound check and the silence check too (Sections 3.4 and 5.1 of `docs/design/clock-and-status.md`).
 
 The alternative was the constructor of `fm1` that uses no memory-copy unit. It was rejected because the tests would then exercise a different USB path from the one that is flashed.
 
@@ -199,33 +198,20 @@ The command `ram-reader` of the runner boots no image. It calls the RAM reader o
 
 The commands `ram-timing`, `ram-timing-executed`, `ram-timing-report`, `ram-timing-estimate`, and `ram-timing-arguments` serve the timing program in the same way (Sections 7 to 9 of `docs/design/ram-timing.md`).
 
-## 6. Tone Check
+## 6. Sound Check and Silence Check
 
-The tone image starts silent and then plays a 1,000 Hz sine with a peak of -40 dBFS on both channels. The check compares the log first. It then expects exactly 768 silent frames, about 17 ms. It fits a sine to all of the next 44,118 frames, about 1 s, by least squares and tests each channel. One LSB is one step of a 16-bit sample:
+The checks `sound` and `silence` run a script on a firmware image: they press keys, turn a knob, set MASTER, ask for the status, and judge the picture, the lights, and the sound of each step. Section 8 of `docs/design/instrument.md` names what they check.
 
-| Quantity | Expected | Limit |
-| --- | --- | --- |
-| Frequency | 1,000 Hz | Within 0.01 Hz |
-| Peak level | -40 dBFS | Within 0.01 dB |
-| Residual | 0 | At most 0.5 LSB RMS |
-| Offset | 0 | Within 1.0 LSB |
-
-The first three limits are those that the trial used. The offset limit is twice the -0.5 LSB that the trial measured. The trial measured a residual of 0.29 LSB, which is about the rounding error of 16-bit samples (calculated), so a limit of 0.5 LSB leaves little room for distortion.
-
-The silent frames are the muted start that HW-8 in `docs/rust-coding-standards.md` requires. They are three blocks of 256 frames, in this order:
+The image must be silent before the first key is pressed. This includes the muted start that HW-8 in `docs/rust-coding-standards.md` requires. It has two parts, in this order:
 
 1. The two DMA buffers of `fm1`. At the pinned revision, `fm1` fills both with zeros and drives the data line of the converter low before it starts the output. It raises the line only once the output sends silence [BSP-AUDIO].
 2. The first block that `vave-firmware` hands over, which is silent too.
 
-A sound during these frames fails the check, and so does a tone that starts a block late.
+`check-device-sound` checks two images. `vave-firmware-emulator` must also log the line that names its start. `vave-firmware` must log nothing, and its bytes must not contain the address of the log register. The search skips the recovery core, which is the same in every image and uses two registers beside the log register.
 
-The check assumes a sample rate of 44,117.647 Hz, which is 24 MHz / 544. The emulator's WAV files state 44,100 Hz. Read at that rate, a correct tone appears as 999.6 Hz and fails.
+`check-device-silence` checks `vave-firmware-test` with the same script. The image must obey it, play only silent frames, and log nothing. Its bytes must not contain the address of the log register.
 
-`check-device-tone` checks two images. `vave-firmware-emulator` must also log the expected line. `vave-firmware` must log nothing, and its bytes must not contain the address of the log register. The search skips the recovery core, which is the same in every image and uses two registers beside the log register.
-
-`check-device-silence` checks `vave-firmware-test`. For as long as the tone check listens, the image must play only silent frames and log nothing. Its bytes must not contain the address of the log register.
-
-The tests of the runner feed the check a wrong frequency, a wrong level, silence, an offset, a gap, a square wave, a sound before the tone, a late tone, and a recording that is too short. They pass only if the check rejects each one. `check-device-self-test` also runs the checks on images that they must reject, such as a truncated one.
+`check-device-self-test` runs the checks on images that they must reject, such as a truncated one, one with another start-up of the display, and each build in place of the other.
 
 ## 7. DSP Comparison
 

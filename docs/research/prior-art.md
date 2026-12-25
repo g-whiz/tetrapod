@@ -26,7 +26,9 @@ The firmware is licensed GPL-3.0-or-later, by the owner's decision (OD-3 in Sect
 | GPL-3.0-only | Studied only. Copied code would limit the combined firmware to version 3 (inferred). |
 | Any other licence, or no clear licence | Not reused until the owner has decided |
 
-The FSF lists MIT, Apache-2.0, and the 3-clause BSD licence as compatible with GPL version 3 [FSF]. MPL-2.0 is also normally combinable, and it applies per file, so a reused MPL-2.0 file keeps its licence and its notice. Both statements about MPL-2.0 are general knowledge and were not checked.
+The FSF lists MIT, Apache-2.0, and the 3-clause BSD licence as compatible with GPL version 3 [FSF]. MPL-2.0 applies per file. Its Section 3.3 allows a larger work under the GPL, version 2 or later, unless the source carries the notice "Incompatible With Secondary Licenses" [MPL]. A reused MPL-2.0 file keeps its licence and its notice (Section 3.1 of the licence).
+
+The crate `vave-panel` is reused in this way. Its table comes from `boards/fm1/fm1_lcd_init.h` of felucca-bsp at c29b169, which has no such notice, and whose `LICENSING.md` allows a combination with the GPL (read on 2026-12-24).
 
 ## 3. Firmware for the FM-1
 
@@ -135,4 +137,5 @@ An absence means that the search did not find it. The search budget ran out part
 
 The tables link each project directly. One other page is cited:
 
+- [MPL] Mozilla Public License, version 2.0, <https://www.mozilla.org/en-US/MPL/2.0/>.
 - [FSF] Free Software Foundation, list of licences, read 2026-12-22, <https://www.gnu.org/licenses/license-list.html>.

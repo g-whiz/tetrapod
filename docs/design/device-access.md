@@ -41,7 +41,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 - bootstrap session: A session with the owner present that proves a version of the recovery core on the unit (Section 5.2).
 - test build: A build for development, with the keep-alive timer on and a silent analogue output (Section 9).
 - audible build: Any build whose analogue output is not silenced. It is never a test build. A release build is an audible build.
-- release build: A build for normal use, which runs with no host, so its keep-alive timer is off.
+- release build: A build for normal use, which runs with no host. The keep-alive timer of every audible build is off, because the owner decided on 2026-12-25 that the unit can be unplugged and played with one.
 - attestation: The owner's record, kept outside the repository, of what has been proven on the unit (Section 8.2). It is not an approval.
 
 ## 4. Safety Rules
@@ -399,7 +399,7 @@ The origin "Owner" marks a condition of Section 5.1. The others are proposals.
 | The recovery functions are present and work | Owner | Emulator tests trigger the watchdog and the failed-boot counter | Entry into download mode. The emulator ignores the core reset, and no model of the ROM's download mode was found. |
 | The recovery core is the one proven on the unit | Proposal | The core hash and the dependency hash equal the attested ones, and the attestation names the date of each trigger in Section 5.2. Bootstrap mode leaves this check out. | The triggers themselves |
 | The hashes cover all unsafe code | Proposal | The compiler reports each file with unsafe code, and Cargo each crate and feature. The recipe refuses a file or a crate that the hashes do not cover, in both modes, and a feature that the attestation does not name, in normal mode (Section 5.1 of `docs/design/flash-gate.md`). | Unsafe code from a macro of an outside crate, and a listed function that is safe only by its name |
-| The parameters of the recovery core are right | Proposal | Read the three parameters from the package, and compare them with the table in Section 9.1. An audible build that is not a release build has the values of a test build. | - |
+| The parameters of the recovery core are right | Proposal | Read the three parameters from the package, and compare them with the table in Section 9.1. Every audible build has the values of a release build. | - |
 | The build comes from a clean commit and the pinned toolchain | Proposal | Compare with git, and compare versions and checksums | - |
 | The package stays in the application area | Proposal | Parse the image and every declared resource, and refuse any address outside `0x04000..0xDC000` | - |
 | The running firmware writes only the store | Proposal | Run the package on a 1 MiB image whose unused part holds a known pattern, exercise saving, and fail on any change outside the store. `fm1-live --flash FILE` writes the image back when it ends. | Code paths that the test does not reach. The allow-list of Section 9.2 covers those. |
@@ -471,7 +471,7 @@ The core is linked on its own at a fixed address and calls no other code of the 
 
 Three parameters lie outside the core, at an address that the core reads, so they do not change the core hash. The gate checks them separately:
 
-| Parameter | Meaning | Test build | Release build |
+| Parameter | Meaning | Test build | Audible build |
 | --- | --- | --- | --- |
 | `keep_alive_s` | Seconds with no keep-alive message until the core enters download mode. 0 turns the timer off. | 300 | 0 |
 | `clear_after_s` | Seconds until the core clears the failed-boot counter | 30 | 30 |
@@ -528,7 +528,7 @@ The code is not part of the recovery core. It runs directly after the core has s
 
 The unit plays through its built-in speaker when nothing is in the jack (stated by sources, not tested here). A build-time switch, on in every test build, writes zeros into the I2S buffer as the last stage. USB audio carries the sound instead.
 
-A build with the switch off is an audible build and not a test build. It applies a fixed limit to the gain. Agents never flash one unattended. The owner approves each audible build in the current session and is present.
+A build with the switch off is an audible build and not a test build. It applies a fixed limit to the gain (Section 6 of `docs/design/instrument.md`). Agents never flash one unattended. The owner approves each audible build in the current session and is present.
 
 Digital silence also silences the jack. No source shows a pin that mutes the speaker or disables its amplifier.
 

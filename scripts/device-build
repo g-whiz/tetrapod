@@ -24,6 +24,7 @@ into it.
 EOF
 }
 
+package=vave-firmware
 case "${1:-}" in
     -h | --help)
         usage
@@ -36,12 +37,16 @@ case "${1:-}" in
     vave-prototype)
         selection=(--bin vave-prototype --features emulator-prototype)
         # One core renders the whole song in this image, so the code is built for speed.
-        for package in vave-canvas vave-demo vave-dsp vave-engine vave-ui vave-firmware; do
-            selection+=(--config "profile.firmware.package.${package}.opt-level=3")
+        for crate in vave-canvas vave-demo vave-dsp vave-engine vave-ui vave-firmware; do
+            selection+=(--config "profile.firmware.package.${crate}.opt-level=3")
         done
         ;;
     vave-drawing-cost)
         selection=(--bin vave-drawing-cost --features emulator-prototype)
+        ;;
+    vave-store-check)
+        package=vave-store-check
+        selection=(--bin vave-store-check --features emulator-log)
         ;;
     *)
         usage >&2
@@ -117,8 +122,8 @@ fi
 
 # The core hash covers the recovery core, so the record leaves it out.
 rm -f -- "${record}"
-build --package vave-firmware "${selection[@]}"
-list_unsafe_code --package vave-firmware "${selection[@]}"
+build --package "${package}" "${selection[@]}"
+list_unsafe_code --package "${package}" "${selection[@]}"
 cp -- "${built}/${selection[1]}" "${output}/${image}.elf.part"
 extract "${output}/${image}.elf.part" "${output}/${image}.bin.part"
 # A check that reads an image meanwhile sees the old one or the new one.

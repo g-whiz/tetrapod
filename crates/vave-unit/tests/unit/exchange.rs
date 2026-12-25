@@ -3,7 +3,9 @@ use std::io::ErrorKind;
 
 use vave_unit::Outcome;
 
-use crate::fake::{Fake, START_TIME, STATUS, STATUS_REQUEST, STATUS_TEXT, World};
+use crate::fake::{
+    Fake, LOAD_TEXT, START_TIME, STATUS, STATUS_REQUEST, STATUS_TEXT, STATUS_WITH_LOAD, World,
+};
 
 const DOWNLOAD_MODE: [u8; 6] = [0xf0, 0x22, 0x24, 0x35, 0x7d, 0xf7];
 
@@ -38,6 +40,26 @@ fn status_prints_and_stores_the_answer_with_the_time_of_the_answer() {
     assert_eq!(output, format!("time = {START_TIME}\n{STATUS_TEXT}"));
     assert_eq!(fake.world().stored, [output]);
     assert_eq!(fake.sent(), [STATUS_REQUEST]);
+}
+
+#[test]
+fn an_answer_with_the_load_adds_lines() {
+    let (result, output) = answering(vec![STATUS_WITH_LOAD.to_vec()]).run(&["status"]);
+    result.expect("the unit answers");
+    let lines = output.split_once('\n').expect("the time comes first").1;
+    assert_eq!(lines, format!("{STATUS_TEXT}{LOAD_TEXT}"));
+}
+
+#[test]
+fn an_answer_with_the_length_of_another_version_is_damaged() {
+    let mut old_with_load = STATUS_WITH_LOAD;
+    old_with_load[5] = 1;
+    let mut impossible_display = STATUS_WITH_LOAD;
+    impossible_display[22] = 2;
+    for answer in [old_with_load, impossible_display] {
+        let fake = answering(vec![answer.to_vec()]);
+        assert_eq!(fake.fail(&["status"]), 6, "{answer:?}");
+    }
 }
 
 #[test]
@@ -269,6 +291,7 @@ fn each_test_command_follows_an_answered_status_request() {
         ("panic", 0x14),
         ("fail-starts-stopped", 0x15),
         ("fail-starts-without-usb", 0x16),
+        ("play-demo", 0x17),
     ];
     for (name, number) in commands {
         let fake = Fake::healthy();

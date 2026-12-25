@@ -1,4 +1,4 @@
-//! Commands of the host that make a test build fail on purpose.
+//! Commands of the host that only a test build obeys.
 
 use fm1::time::{Timers, cycles};
 use vave_recovery::{FailingStarts, MESSAGE_BYTES, Record, StartFailure, TestCommand};
@@ -9,18 +9,25 @@ use crate::stop;
 #[derive(Debug)]
 pub(crate) struct TestCommands {
     audio_reports: bool,
+    plays_demo: bool,
 }
 
 impl TestCommands {
     pub(crate) const fn new() -> Self {
         Self {
             audio_reports: true,
+            plays_demo: false,
         }
     }
 
     /// Returns whether the audio path still reports its progress.
     pub(crate) const fn audio_reports(&self) -> bool {
         self.audio_reports
+    }
+
+    /// Returns whether the host has asked for the demo song since the last call.
+    pub(crate) const fn take_demo(&mut self) -> bool {
+        core::mem::replace(&mut self.plays_demo, false)
     }
 
     #[expect(clippy::panic, reason = "one command asks for a panic")]
@@ -36,6 +43,7 @@ impl TestCommands {
             TestCommand::Panic => panic!(),
             TestCommand::FailStartsStopped => fail_starts(StartFailure::Stopped),
             TestCommand::FailStartsWithoutUsb => fail_starts(StartFailure::WithoutUsb),
+            TestCommand::PlayDemo => self.plays_demo = true,
         }
     }
 }

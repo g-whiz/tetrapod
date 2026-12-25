@@ -17,12 +17,12 @@ pub const STATUS_MESSAGE: [u8; MESSAGE_BYTES] = own_message(0x03);
 pub const STATUS_ANSWER: u8 = 0x04;
 
 /// The version of the answer to [`STATUS_MESSAGE`], which follows the command.
-pub const STATUS_VERSION: u8 = 1;
+pub const STATUS_VERSION: u8 = 2;
 
 /// The length of the answer to [`STATUS_MESSAGE`].
-pub const STATUS_BYTES: usize = 16;
+pub const STATUS_BYTES: usize = 24;
 
-/// A command that makes a test build fail on purpose.
+/// A command that only a test build obeys, most of them by failing on purpose.
 #[expect(
     clippy::exhaustive_enums,
     reason = "a test build obeys every command, and a host names each"
@@ -43,6 +43,8 @@ pub enum TestCommand {
     FailStartsStopped,
     /// Makes the next starts run without USB.
     FailStartsWithoutUsb,
+    /// Plays the demo song, which breaks nothing.
+    PlayDemo,
 }
 
 impl TestCommand {
@@ -50,7 +52,7 @@ impl TestCommand {
     pub const HOLD_SECONDS: u32 = 4;
 
     /// Every command.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::StopMainLoop,
         Self::HoldMainLoop,
         Self::StopAudio,
@@ -58,6 +60,7 @@ impl TestCommand {
         Self::Panic,
         Self::FailStartsStopped,
         Self::FailStartsWithoutUsb,
+        Self::PlayDemo,
     ];
 
     /// Returns the message that carries the command.
@@ -81,6 +84,7 @@ impl TestCommand {
             Self::Panic => 0x14,
             Self::FailStartsStopped => 0x15,
             Self::FailStartsWithoutUsb => 0x16,
+            Self::PlayDemo => 0x17,
         })
     }
 

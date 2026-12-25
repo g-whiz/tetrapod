@@ -15,5 +15,3 @@ mod ram_timing;
 mod recovery;
 #[cfg(test)]
 mod results;
-#[cfg(test)]
-mod tone;

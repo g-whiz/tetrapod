@@ -97,6 +97,12 @@ replace '\xee\xff\x00\xc0\xc7\x01' '\xee\xff\x00\x84\xc7\x01' "${images}/vave-ds
 # of the loop that asks for the reset, becomes `sp = 0x01c77100`.
 replace '\x44\x24\xfc\x3f\x04\x49' '\xee\xff\x00\x71\xc7\x01' "${test}" "${work}/reset-stack.bin"
 
+# The start-up of the display: another byte in a curve, a wait of 16 ms in place of
+# 120 ms, and a command that programs permanent memory, before which the image stops.
+replace '\xe1\x0e\xd0\x0d\x14' '\xe1\x0e\xd0\x0d\x15' "${release}" "${work}/curve.bin"
+replace '\x11\x00\x00\x01\x78\xb2' '\x11\x00\x00\x01\x10\xb2' "${release}" "${work}/short-wait.bin"
+replace '\x01\x55\xe7\x01\x00' '\x01\x55\xfa\x01\x00' "${release}" "${work}/programming.bin"
+
 # shellcheck source=scripts/device-toolchain.bash
 source "${root}/scripts/device-toolchain.bash"
 use_toolchain
@@ -302,17 +308,20 @@ replace '\x60\x00\x20\x00\xf7\x9f' '\x10\x04\x20\x00\xf7\x9f' "${images}/vave-fi
 "${toolchain}/llvm/bin/llvm-objcopy" --strip-symbol=vave_exception_entry "${images}/vave-firmware.elf" \
     "${work}/no-exception.elf"
 
-expect_rejection tone "${images}/vave-firmware-emulator.bin" "the address of the log register"
-expect_rejection tone-with-log "${images}/vave-firmware.bin" "expected the log"
-expect_rejection tone "${images}/vave-dsp-check.bin" "the address of the log register"
-expect_rejection tone-with-log "${images}/vave-dsp-check.bin" "no end within"
+expect_rejection sound "${images}/vave-firmware-emulator.bin" "the address of the log register"
+expect_rejection sound-with-log "${images}/vave-firmware.bin" "expected only the line of the start"
+expect_rejection sound "${images}/vave-dsp-check.bin" "the address of the log register"
+expect_rejection sound-with-log "${images}/vave-dsp-check.bin" "expected only the line of the start"
 expect_rejection results "${images}/vave-firmware.bin" "no end within"
 expect_rejection results "${work}/stack.bin" "the main stack has fewer than 1024 bytes left"
 
-expect_rejection tone "${work}/truncated.bin" "faulted"
+expect_rejection sound "${work}/truncated.bin" "faulted"
 
 expect_rejection silence "${images}/vave-firmware.bin" "is not silent"
-expect_rejection tone "${images}/vave-firmware-test.bin" "channel 0 is silent"
+expect_rejection sound "${images}/vave-firmware-test.bin" "the song without a cable"
+expect_rejection sound "${work}/curve.bin" "expected the command 0xe1"
+expect_rejection sound "${work}/short-wait.bin" "too early"
+expect_rejection sound "${work}/programming.bin" "expected the command 0xe7"
 
 expect_rejection recovery "${test}" "${release}" "the parameters of their build"
 expect_rejection recovery "${release}" "${work}/text.bin" "the ROM would read"
@@ -326,7 +335,7 @@ expect_rejection recovery-block "${work}/marker-${release##*/}" "${work}/marker-
 expect_rejection recovery-block "${work}/clock-${release##*/}" "${test}" "${core}" "the release build expects 2185 ticks"
 expect_rejection recovery-block "${release}" "${work}/clock-${test##*/}" "${core}" "the test build expects 2185 ticks"
 expect_rejection recovery "${work}/clock-${release##*/}" "${test}" "do not check for a clock of 320 MHz"
-expect_rejection tone "${work}/clock-${release##*/}" "the image reset the chip"
+expect_rejection sound "${work}/clock-${release##*/}" "the image reset the chip"
 
 expect_package_failure() {
     expect_failure "$1" "${root}/scripts/check-package" "${work}/$2" "$3" "${work}/$2.application"

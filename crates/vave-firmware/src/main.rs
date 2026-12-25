@@ -1,20 +1,23 @@
 //! The firmware image of vave-breaker for the M-VAVE FM-1.
 //!
-//! The image starts silent, then plays a sine of 1,000 Hz at -40 dB relative to
-//! full scale on both channels for as long as it runs. It is a hardware crate
-//! that builds on the board support crate `fm1`. On the host it only compiles,
-//! and starting it there panics.
+//! The image runs the instrument of `vave-app` on the display, the keys, the knobs, the
+//! lights, and the audio output of the device. It is a hardware crate that builds on the
+//! board support crate `fm1`. On the host it only compiles, and starting it there
+//! panics.
 //!
 //! The image embeds the recovery core, a program linked on its own, which it
-//! starts before anything else. An interrupt calls the core once a millisecond
-//! and passes it what the USB host sends. The core feeds the watchdog while the
+//! starts before anything else. An interrupt scans the panel, and calls the core once
+//! a millisecond and passes it what the USB host sends. The core feeds the watchdog while the
 //! main loop, the audio path, and the USB poll all run. A panic or a processor
 //! exception stops the image with interrupts masked, so the watchdog resets it.
 //!
 //! Directly after the core, the image brings the clock from 360 MHz to 320 MHz,
 //! or stops when it cannot. A record in RAM then tells why. The main loop answers
 //! a status request with the measured clock, the battery count, and the supply
-//! flags.
+//! flags, and how busy it is. It plays, obeys the panel, and draws one part of a picture
+//! at a time. A display that does not answer is left out.
+//!
+//! No sample is louder than a quarter of full scale.
 //!
 //! The package holds three more binaries. `vave-dsp-check` emits the results of
 //! `vave-kernels`. Two are for the emulator only: `vave-prototype` runs the
@@ -39,22 +42,30 @@
 mod clock;
 #[cfg(feature = "emulator-log")]
 mod emulator_log;
+mod panel_scan;
+mod panel_setup;
 mod recovery;
 mod service;
 mod status;
 mod stop;
 #[cfg(feature = "recovery-test")]
 mod test_commands;
-mod tone;
 mod vector;
 
 use fm1::{
     Board,
-    audio::{BLOCK_FRAMES, Block, Refill, StartError, Stream},
+    audio::{Refill, RefillInterval, StartError, Stream},
+    display::Display,
+    time::cycles,
 };
+use static_cell::ConstStaticCell;
+use vave_app::{App, BLOCK_FRAMES, Block, Input, LoadReport, REGION_HEIGHT, Storage, Time};
 use vave_recovery::{Path, SysExReader, sysex_bytes};
 
 use crate::status::Status;
+
+static STORAGE: Storage = Storage::new();
+static BLOCK: ConstStaticCell<Block> = ConstStaticCell::new([[0; 2]; BLOCK_FRAMES]);
 
 #[expect(
     unsafe_code,
@@ -99,63 +110,176 @@ fn run() -> ! {
     // the entry of exceptions, which never returns, has been added. The
     // confinement of USB writes is a property of the chip that no source proves.
     // Nothing in the image uses the memory-copy unit but the driver.
-    unsafe { service::start(board.timer2, usb, core) };
+    unsafe { service::start(board.timer2, usb, board.panel, core) };
 
-    let status = Status::new(clock, board.panel, power);
+    let status = Status::new(clock, power);
+    let display = panel_setup::start(board.display);
 
     #[cfg(feature = "emulator-log")]
-    emulator_log::write_line(vave_kernels::TONE_LINE);
+    emulator_log::write_line("vave-firmware: started");
 
-    match board.audio.into_stream() {
-        Ok(stream) => play(stream, status),
+    match board.audio.into_stream_with_frames() {
+        Ok(stream) => Device::new(stream, status, display).run(),
         Err(error) => report(error),
     }
     stop::halt()
 }
 
-/// Plays the tone after a muted start.
-///
-/// `fm1` holds the data line of the converter low and fills its two buffers with
-/// silence before it starts the output. The first block handed over is silent
-/// too, so no sample sounds before this loop runs on time.
-fn play(mut stream: Stream, mut status: Status) -> ! {
+/// What the main loop uses.
+struct Device {
+    app: App,
+    block: &'static mut Block,
+    stream: Stream<BLOCK_FRAMES>,
+    status: Status,
+    display: Option<Display>,
+    reader: SysExReader,
+    last_advance: Time,
     #[cfg(feature = "recovery-test")]
-    let mut commands = test_commands::TestCommands::new();
-    let mut reader = SysExReader::new();
-    let mut block: Block = [[0; 2]; BLOCK_FRAMES];
-    let mut phase = 0;
-    loop {
-        recovery::report(Path::MainLoop);
-        status.update();
+    commands: test_commands::TestCommands,
+}
+
+impl Device {
+    /// Returns before the main loop starts, so that its temporary values leave the stack.
+    #[inline(never)]
+    fn new(stream: Stream<BLOCK_FRAMES>, status: Status, display: Option<Display>) -> Self {
+        Self {
+            app: App::new(&STORAGE),
+            block: BLOCK.take(),
+            stream,
+            status,
+            display,
+            reader: SysExReader::new(),
+            last_advance: now(),
+            #[cfg(feature = "recovery-test")]
+            commands: test_commands::TestCommands::new(),
+        }
+    }
+
+    /// Plays after a muted start.
+    ///
+    /// `fm1` holds the data line of the converter low and fills its two buffers with
+    /// silence before it starts the output. The first block handed over is silent too,
+    /// so no sample sounds before this loop runs on time.
+    fn run(&mut self) -> ! {
+        loop {
+            recovery::report(Path::MainLoop);
+            self.status.update();
+            self.take_messages();
+            if !self.play() {
+                self.take_inputs();
+                self.draw();
+            }
+        }
+    }
+
+    fn take_messages(&mut self) {
         while let Some(packet) = service::RECEIVED.pop() {
             for &byte in sysex_bytes(&packet) {
-                if let Some(message) = reader.push(byte) {
-                    status.take(message);
-                    #[cfg(feature = "recovery-test")]
-                    commands.take(message);
+                let Some(message) = self.reader.push(byte) else {
+                    continue;
+                };
+                self.status.take(message, || LoadReport {
+                    has_display: self.display.is_some(),
+                    ..self.app.take_load()
+                });
+                #[cfg(feature = "recovery-test")]
+                {
+                    self.commands.take(message);
+                    if self.commands.take_demo() {
+                        self.app.play_demo(now());
+                    }
                 }
             }
         }
-        if stream.try_write(&block) != Refill::WouldBlock {
-            #[cfg(feature = "recovery-test")]
-            let reports = commands.audio_reports();
-            #[cfg(not(feature = "recovery-test"))]
-            let reports = true;
-            if reports {
-                recovery::report(Path::Audio);
+    }
+
+    /// Hands over the finished block and renders the next one. Returns whether the
+    /// output had room for it.
+    fn play(&mut self) -> bool {
+        let mut is_late = false;
+        let block = &*self.block;
+        let refill = self.stream.try_write_with_interval(|interval| {
+            is_late = matches!(interval, RefillInterval::Elapsed(periods) if periods.get() > 1);
+            block
+        });
+        if refill == Refill::WouldBlock {
+            return false;
+        }
+        #[cfg(feature = "recovery-test")]
+        let reports = self.commands.audio_reports();
+        #[cfg(not(feature = "recovery-test"))]
+        let reports = true;
+        if reports {
+            recovery::report(Path::Audio);
+        }
+        if is_late || refill == Refill::Late {
+            self.app.give_way();
+        }
+        let start = cycles();
+        self.app.render(self.block);
+        finish(self.block);
+        self.app.note_block(cycles().wrapping_sub(start));
+        true
+    }
+
+    /// Obeys the panel once a millisecond.
+    fn take_inputs(&mut self) {
+        let now = now();
+        if self.last_advance == now {
+            return;
+        }
+        self.last_advance = now;
+        self.app.advance(now);
+        while let Some(packet) = panel_scan::INPUTS.pop() {
+            if let Some(input) = Input::from_packet(packet) {
+                self.app.take(input, now);
             }
-            phase = tone::render(&mut block, phase);
-            #[cfg(feature = "recovery-test")]
-            silence(&mut block);
+        }
+        panel_scan::set_lights(self.app.lights(now));
+    }
+
+    /// Draws the next part of the picture, or waits for the end of the last one. The
+    /// driver of a display that has failed once refuses everything until the next reset.
+    fn draw(&mut self) {
+        let Some(display) = &mut self.display else {
+            return;
+        };
+        let mut has_failed = false;
+        let has_drawn = self.app.draw_next(now(), |region| {
+            has_failed |= display
+                .write_rect_buffered(
+                    region.x(),
+                    region.y(),
+                    region.width(),
+                    REGION_HEIGHT,
+                    region.bytes(),
+                )
+                .is_err();
+        });
+        if has_failed || !has_drawn && display.flush().is_err() {
+            self.display = None;
         }
     }
 }
 
+fn now() -> Time {
+    Time::from_millis(panel_scan::millis())
+}
+
 /// Replaces the finished block with silence, after the work to render it.
 #[cfg(feature = "recovery-test")]
-fn silence(block: &mut Block) {
+fn finish(block: &mut Block) {
     core::hint::black_box(&*block);
     *block = [[0; 2]; BLOCK_FRAMES];
+}
+
+/// Limits every sample to a quarter of full scale, whatever the instrument renders.
+#[cfg(not(feature = "recovery-test"))]
+fn finish(block: &mut Block) {
+    const FULL_SCALE: i32 = 1 << 23;
+    for sample in block.iter_mut().flatten() {
+        *sample = (*sample).clamp(-FULL_SCALE, FULL_SCALE) / 4;
+    }
 }
 
 fn report(error: StartError) {

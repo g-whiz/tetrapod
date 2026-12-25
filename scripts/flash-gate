@@ -206,7 +206,7 @@ check_image() {
     run_check "${scripts}/check-flash-code" "${built}/${image}.elf" || refuse "the image holds flash code"
     run_check "${scripts}/check-clock-code" "${built}/${image}.elf" || refuse "the clock check failed"
     emulate silence "${built}/vave-firmware-test.bin"
-    emulate tone "${built}/vave-firmware.bin"
+    emulate sound "${built}/vave-firmware.bin"
     emulate recovery-block "${built}/vave-firmware.bin" "${built}/vave-firmware-test.bin" "${built}/vave-recovery-core.bin"
     emulate recovery "${built}/vave-firmware.bin" "${built}/vave-firmware-test.bin"
 }

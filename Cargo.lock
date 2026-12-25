@@ -73,6 +73,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vave-app"
+version = "0.1.0"
+dependencies = [
+ "static_cell",
+ "vave-demo",
+ "vave-recovery",
+ "vave-ui",
+]
+
+[[package]]
 name = "vave-canvas"
 version = "0.1.0"
 
@@ -110,9 +120,10 @@ version = "0.1.0"
 dependencies = [
  "fm1",
  "static_cell",
+ "vave-app",
  "vave-demo",
- "vave-dsp",
  "vave-kernels",
+ "vave-panel",
  "vave-recovery",
  "vave-seq",
  "vave-ui",
@@ -135,6 +146,10 @@ version = "0.1.0"
 dependencies = [
  "vave-dsp",
 ]
+
+[[package]]
+name = "vave-panel"
+version = "0.1.0"
 
 [[package]]
 name = "vave-project"

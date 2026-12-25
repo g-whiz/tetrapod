@@ -8,9 +8,8 @@
 //! [`CANONICAL_NAN`].
 //!
 //! The other items describe the log of the emulator, through which an image
-//! reports: the register that it writes to, the line that announces the test
-//! tone, and the words around the results. The module [`record`] holds the
-//! messages that carry the results of a benchmark over USB, [`cases`] lists what it
+//! reports: the register that it writes to, and the words around the results. The
+//! module [`record`] holds the messages that carry the results of a benchmark over USB, [`cases`] lists what it
 //! runs, [`timing`] holds its input and statistics, and [`load`] its heaviest
 //! project.
 //!
@@ -67,9 +66,6 @@ pub const CANONICAL_NAN: u32 = 0x7fc0_0000;
 /// On the chip the same register records the cause of a fault, so only an image
 /// for the emulator may write to it.
 pub const LOG_REGISTER: usize = 0x01ee_e244;
-
-/// The line that the firmware logs before it plays the test tone.
-pub const TONE_LINE: &str = "vave-firmware: 1000 Hz sine at -40 dBFS";
 
 /// The words that precede the results in the log of a device image.
 pub const RESULTS_START: [u32; 2] = [u32::from_le_bytes(*b"DSP "), u32::from_le_bytes(*b"BEGN")];

@@ -1,0 +1,198 @@
+use core::fmt;
+
+use static_cell::{ConstStaticCell, StaticCell};
+use vave_demo::{Memory, Sound};
+use vave_recovery::LoadReport;
+use vave_ui::{Event, Interface, Picture, Region, Session, Time, canvas::Canvas, fill_with_demo};
+
+use crate::{CONTROLS, Input, input::control, load::LoadMeter};
+
+/// The number of frames that [`App::render`] fills.
+pub const BLOCK_FRAMES: usize = 256;
+
+/// The height of each [`Region`] in pixels.
+pub const REGION_HEIGHT: u16 = Canvas::HEIGHT.unsigned_abs();
+
+/// A block of audio, with samples of 24 bits for the left and the right channel.
+pub type Block = [[i32; 2]; BLOCK_FRAMES];
+
+/// The number of the key that starts the scene.
+const DEMO_SCENE_KEY: u8 = 15;
+/// The pause after a picture.
+const PICTURE_MILLIS: u32 = 40;
+
+/// Everything that an [`App`] keeps outside of the stack.
+///
+/// A program holds it in a static and lends it to one [`App`].
+pub struct Storage {
+    session: ConstStaticCell<Session>,
+    picture: ConstStaticCell<Picture>,
+    interface: StaticCell<Interface>,
+    sounds: Memory,
+}
+
+impl fmt::Debug for Storage {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Storage").finish_non_exhaustive()
+    }
+}
+
+impl Storage {
+    /// Creates the storage.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            session: ConstStaticCell::new(Session::new()),
+            picture: ConstStaticCell::new(Picture::new()),
+            interface: StaticCell::new(),
+            sounds: Memory::new(),
+        }
+    }
+}
+
+impl Default for Storage {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The instrument, which starts with its demo song and does not play yet.
+///
+/// # Examples
+///
+/// ```
+/// use vave_app::{App, BLOCK_FRAMES, Input, PacketKind, Storage, Time};
+///
+/// static STORAGE: Storage = Storage::new();
+/// let mut app = App::new(&STORAGE);
+/// let press_play = [PacketKind::Press as u8, 39, 0, 0];
+/// if let Some(input) = Input::from_packet(press_play) {
+///     app.take(input, Time::from_millis(1));
+/// }
+/// let mut block = [[1; 2]; BLOCK_FRAMES];
+/// app.render(&mut block);
+/// assert_ne!(block, [[1; 2]; BLOCK_FRAMES]);
+/// ```
+#[derive(Debug)]
+pub struct App {
+    session: &'static mut Session,
+    picture: &'static mut Picture,
+    interface: &'static mut Interface,
+    sound: Sound,
+    /// The end of the last picture, or nothing while one is being drawn.
+    last_picture: Option<Time>,
+    load: LoadMeter,
+    has_whole_demo: bool,
+}
+
+impl App {
+    /// Creates the instrument with its demo song.
+    ///
+    /// # Panics
+    ///
+    /// Panics if another value has already used `storage`.
+    #[must_use]
+    pub fn new(storage: &'static Storage) -> Self {
+        let session = storage.session.take();
+        let has_whole_demo = fill_with_demo(session).is_ok();
+        Self {
+            has_whole_demo,
+            session,
+            picture: storage.picture.take(),
+            interface: storage.interface.init_with(Interface::new),
+            sound: Sound::new(&storage.sounds),
+            last_picture: None,
+            load: LoadMeter::default(),
+        }
+    }
+
+    /// Returns whether the whole demo song fits. The rest of it is empty otherwise.
+    #[must_use]
+    pub const fn has_whole_demo(&self) -> bool {
+        self.has_whole_demo
+    }
+
+    /// Starts a scene of the demo song, as its key on the first screen does.
+    pub fn play_demo(&mut self, now: Time) {
+        if let Some(key) = control(DEMO_SCENE_KEY) {
+            for event in [Event::Press(key), Event::Release(key)] {
+                self.interface.handle(event, self.session, now);
+            }
+        }
+    }
+
+    /// Replaces `block` with the next one, and moves the song on.
+    ///
+    /// It is safe to call in the audio path.
+    pub fn render(&mut self, block: &mut Block) {
+        self.sound.render(self.session, block);
+    }
+
+    /// Notes how long a block took to render, in ticks of the 24 MHz crystal.
+    pub fn note_block(&mut self, ticks: u32) {
+        self.load.add_block(ticks);
+    }
+
+    /// Makes the next blocks cheaper, because one came too late.
+    ///
+    /// It is safe to call in the audio path.
+    pub fn give_way(&mut self) {
+        self.load.add_late_block();
+        self.sound.drop_voice();
+    }
+
+    /// Obeys an input.
+    pub fn take(&mut self, input: Input, now: Time) {
+        match input {
+            Input::Event(event) => self.interface.handle(event, self.session, now),
+            Input::Volume(volume) => self.sound.set_volume(volume),
+        }
+    }
+
+    /// Lets the time pass for what the interface does by itself. The caller calls it
+    /// about once a millisecond.
+    pub fn advance(&mut self, now: Time) {
+        self.interface.advance(self.session, now);
+        self.load.advance(now);
+    }
+
+    /// Returns which lights are on: bit `n % 32` of word `n / 32` for the key or button
+    /// with the number `n`, of which there are [`CONTROLS`].
+    #[must_use]
+    pub fn lights(&self, now: Time) -> [u32; 2] {
+        let lights = self.interface.lights(self.session, now);
+        (0..CONTROLS)
+            .filter(|number| control(*number).is_some_and(|control| lights.is_on(control)))
+            .fold([0; 2], |[low, high], number| match number.checked_sub(32) {
+                None => [low | 1 << number, high],
+                Some(bit) => [low, high | 1 << bit],
+            })
+    }
+
+    /// Draws the next part of the picture when it is due, and passes each region that
+    /// changed to `show`. Returns whether it has drawn anything.
+    pub fn draw_next(&mut self, now: Time, show: impl FnMut(Region<'_>)) -> bool {
+        if let Some(last) = self.last_picture
+            && now.millis_since(last) < PICTURE_MILLIS
+        {
+            return false;
+        }
+        let shown = self.interface.shown(self.session, now);
+        let draw = |canvas: &mut Canvas<'_>| {
+            self.interface.draw(canvas, self.session, now);
+        };
+        if self.picture.draw_next(shown, draw, show) {
+            self.load.add_picture();
+            self.last_picture = Some(now);
+        } else {
+            self.last_picture = None;
+        }
+        true
+    }
+
+    /// Returns how busy the main loop is, and starts to look for the slowest block anew.
+    /// The caller fills in whether the display works.
+    pub const fn take_load(&mut self) -> LoadReport {
+        self.load.take_report()
+    }
+}

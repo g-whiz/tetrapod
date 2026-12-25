@@ -9,7 +9,7 @@ use crate::{
 
 pub(crate) const FLASH_WINDOW: u32 = 0x0200_0000;
 pub(crate) const ENTRY_OFFSET: u16 = 0x120;
-const NOMINAL_MHZ: u32 = 240;
+pub(crate) const NOMINAL_MHZ: u32 = 240;
 const INSTRUCTIONS_PER_STEP: u32 = 100_000;
 const DESCRIBED_BYTES: usize = 128;
 

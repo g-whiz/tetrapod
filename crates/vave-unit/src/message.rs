@@ -1,11 +1,13 @@
 use core::fmt::{self, Display, Formatter};
 
 use vave_recovery::{
-    KEEP_ALIVE_ANSWER, KEEP_ALIVE_MESSAGE, MESSAGE_BYTES, MESSAGE_HEADER, Reason, Record,
-    STATUS_ANSWER, STATUS_MESSAGE, STATUS_VERSION, TestCommand, interface,
+    KEEP_ALIVE_ANSWER, KEEP_ALIVE_MESSAGE, LoadReport, MESSAGE_BYTES, MESSAGE_HEADER, Reason,
+    Record, STATUS_ANSWER, STATUS_MESSAGE, STATUS_VERSION, TestCommand, interface,
 };
 
 const KEEP_ALIVE_VERSION: u8 = interface::VERSION.to_le_bytes()[0];
+/// The version whose answer ends after the uptime, which older builds send.
+const STATUS_VERSION_WITHOUT_LOAD: u8 = 1;
 const FAILED_START_LIMIT: u8 = Record::FAILED_START_LIMIT.to_le_bytes()[0];
 const HIGHEST_BATTERY_COUNT: u16 = 1023;
 
@@ -39,6 +41,7 @@ pub(crate) const fn test_command_name(command: TestCommand) -> &'static str {
         TestCommand::Panic => "panic",
         TestCommand::FailStartsStopped => "fail-starts-stopped",
         TestCommand::FailStartsWithoutUsb => "fail-starts-without-usb",
+        TestCommand::PlayDemo => "play-demo",
     }
 }
 
@@ -65,12 +68,20 @@ pub(crate) struct Status {
     battery: Option<u16>,
     supply: Option<Supply>,
     uptime_s: u32,
+    load: Option<LoadReport>,
 }
 
 impl Status {
     fn from_body(body: &[u8]) -> Option<Self> {
+        let (values, load) = match body {
+            [STATUS_VERSION_WITHOUT_LOAD, values @ ..] => (values, None),
+            [STATUS_VERSION, rest @ ..] => {
+                let (values, load) = rest.split_last_chunk()?;
+                (values, Some(LoadReport::from_bytes(*load)?))
+            }
+            _ => return None,
+        };
         let &[
-            STATUS_VERSION,
             clock,
             clock_high,
             clock_low,
@@ -80,7 +91,7 @@ impl Status {
             seconds_high,
             seconds_middle,
             seconds_low,
-        ] = body
+        ] = values
         else {
             return None;
         };
@@ -112,6 +123,7 @@ impl Status {
             },
             uptime_s: u32::from(seconds_high) << 14
                 | u32::from(fourteen_bits(seconds_middle, seconds_low)),
+            load,
         })
     }
 }
@@ -163,7 +175,19 @@ impl Display for Status {
             "charge_full = {}",
             flag(|supply| supply.charge_full)
         )?;
-        writeln!(formatter, "uptime_s = {}", self.uptime_s)
+        writeln!(formatter, "uptime_s = {}", self.uptime_s)?;
+        let Some(load) = self.load else {
+            return Ok(());
+        };
+        writeln!(formatter, "block_mean_permille = {}", load.mean_permille)?;
+        writeln!(
+            formatter,
+            "block_slowest_permille = {}",
+            load.slowest_permille
+        )?;
+        writeln!(formatter, "late_blocks = {}", load.late_blocks)?;
+        writeln!(formatter, "pictures_per_s = {}", load.pictures)?;
+        writeln!(formatter, "display = {}", yes_or_no(load.has_display))
     }
 }
 

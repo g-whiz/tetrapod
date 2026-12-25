@@ -304,13 +304,13 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-flash-code check-device-build-record check-device-package check-device-prototype device-drawing-cost check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test check-device-self-test device-size
+check-device: check-emulator-runner test-emulator-runner check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-flash-code check-device-build-record check-device-package check-device-prototype device-drawing-cost check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test check-device-self-test device-size
 
-# Check that the firmware plays a sine of 1,000 Hz at -40 dBFS on both channels, that its emulator build also logs, and that its default build holds no address of the log register
+# Check that the release build starts the display with the whole list of commands, shows its screens and lights, obeys the keys, plays the song no louder than a quarter of full scale, answers status requests, that its emulator build also logs, and that its default build holds no address of the log register
 [group('device')]
-check-device-tone: (device-build "vave-firmware") (device-build "vave-firmware-emulator")
-    @scripts/emulator-runner run -- tone target/device/vave-firmware.bin
-    @scripts/emulator-runner run -- tone-with-log target/device/vave-firmware-emulator.bin
+check-device-sound: (device-build "vave-firmware") (device-build "vave-firmware-emulator")
+    @scripts/emulator-runner run -- sound target/device/vave-firmware.bin
+    @scripts/emulator-runner run -- sound-with-log target/device/vave-firmware-emulator.bin
 
 # Check that the kernels give the same results in the emulator as on the host, bit for bit, and that no portable code in them multiplies or divides 64-bit numbers
 [group('device')]
@@ -323,7 +323,7 @@ check-device-dsp: (device-build "vave-dsp-check")
 check-device-cost-table: (device-build "vave-dsp-check")
     @scripts/emulator-runner run -- cost-table target/device/vave-dsp-check.bin
 
-# Check that the audio output of the test build is silent, that it writes no log, and that it holds no address of the log register
+# Check that the test build does the same with a silent audio output, that it writes no log, and that it holds no address of the log register
 [group('device')]
 check-device-silence: (device-build "vave-firmware-test")
     @scripts/emulator-runner run -- silence target/device/vave-firmware-test.bin

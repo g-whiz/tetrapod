@@ -6,7 +6,7 @@ usage() {
 usage: check-device-package
 
 Packs the release build and the test build, checks both packages, and runs the
-checks of the tone, the silence, the recovery core, the clock switch, and the
+checks of the sound, the silence, the recovery core, the clock switch, and the
 status message on the applications in them. Deletes both packages at the end, so
 that nobody can flash one of them by mistake. The images must be built.
 EOF
@@ -32,7 +32,7 @@ test="${work}/vave-firmware-test/vave-firmware-test.bin"
 check() {
     "${root}/scripts/emulator-runner" run -- "$@"
 }
-check tone "${release}"
+check sound "${release}"
 check silence "${test}"
 check recovery-block "${release}" "${test}" "${images}/vave-recovery-core.bin"
 check recovery "${release}" "${test}"

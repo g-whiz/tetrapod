@@ -182,6 +182,7 @@ const SCENARIOS: &[Scenario] = &[
     }),
     ("record lost over a watchdog reset", |images| {
         let mut unit = images.connected(PATIENT)?;
+        unit.reach_main_loop()?;
         unit.send_command(MASK_AND_STOP);
         unit.expect_watchdog_reset(AFTER_MASKING)?;
         unit.fill_retained_ram(0x6c07_8965);
@@ -195,6 +196,7 @@ const SCENARIOS: &[Scenario] = &[
             failures: RECORD_NOT_WRITTEN,
             ..answer(POWER_ON, 1, NO_REASON)
         })?;
+        unit.reach_main_loop()?;
         unit.send_command(MASK_AND_STOP);
         unit.expect_watchdog_reset(AFTER_MASKING)?;
         unit.expect_download_mode(AT_ONCE, None)?;
@@ -216,6 +218,7 @@ const SCENARIOS: &[Scenario] = &[
         unit.preselect_bridge();
         unit.connect()?;
         unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
+        unit.reach_main_loop()?;
         unit.send_command(MASK_AND_STOP);
         unit.expect_watchdog_reset(AFTER_MASKING)?;
         unit.preselect_bridge();
@@ -227,6 +230,7 @@ const SCENARIOS: &[Scenario] = &[
         let mut unit = images.test(PATIENT);
         unit.bus().bridge.lost_writes = 2 * WRITES_PER_ATTEMPT;
         unit.connect()?;
+        unit.reach_main_loop()?;
         unit.send_command(MASK_AND_STOP);
         fails(unit, AFTER_MASKING)
     }),
@@ -387,6 +391,7 @@ const SCENARIOS: &[Scenario] = &[
         |images| {
             beside_each_program(|program| {
                 let mut unit = images.connected(PATIENT)?;
+                unit.reach_main_loop()?;
                 unit.send_command(MASK_AND_STOP);
                 unit.expect_watchdog_reset(AFTER_MASKING)?;
                 unit.fill_retained_ram(0x6c07_8965);

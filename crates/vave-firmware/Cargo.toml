@@ -10,7 +10,7 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-emulator-log = ["dep:static_cell", "dep:vave-kernels"]
+emulator-log = ["dep:vave-kernels"]
 emulator-prototype = [
     "emulator-log",
     "dep:vave-demo",
@@ -40,10 +40,11 @@ required-features = ["emulator-prototype"]
 
 [dependencies]
 fm1.workspace = true
-static_cell = { workspace = true, optional = true }
+static_cell.workspace = true
+vave-app.workspace = true
 vave-demo = { workspace = true, optional = true }
-vave-dsp.workspace = true
 vave-kernels = { workspace = true, optional = true }
+vave-panel.workspace = true
 vave-recovery.workspace = true
 vave-seq = { workspace = true, optional = true }
 vave-ui = { workspace = true, optional = true }

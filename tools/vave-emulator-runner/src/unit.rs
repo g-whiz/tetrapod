@@ -13,13 +13,16 @@ use crate::{
     bus::{BoardBus, DOWNLOAD_MODE, State, Words},
     clock::ClockRegisters,
     cpu1::{Cpu1, Program},
+    machine::NOMINAL_MHZ,
 };
 
-/// The processor clock of the scenarios. The recovery core takes its time from
-/// the crystal, so a slow processor only shortens the emulation for it. The check
-/// of the clock measures the processor, so [`Unit::new`] gives the image the ticks
+/// The processor clock of the scenarios, at which the image renders its sound in time. The
+/// check of the clock measures the processor, so [`Unit::new`] gives the image the ticks
 /// that match this clock.
-pub(crate) const MHZ: u32 = 24;
+pub(crate) const MHZ: u32 = NOMINAL_MHZ;
+/// The time in milliseconds after which the main loop runs, because the display has been
+/// set up.
+const MAIN_LOOP_START: u64 = 850;
 const INSTRUCTIONS_PER_STEP: u32 = 2_400;
 
 const RECORD_MARKER: u32 = u32::from_le_bytes(*b"VBBR");
@@ -41,7 +44,7 @@ pub(crate) const WATCHDOG_RESET: u8 = 1 << 2;
 const SOFTWARE_RESET: u8 = 1 << 6;
 
 const REC_KEY: u8 = 13;
-const BATTERY_CHANNEL: usize = 3;
+pub(crate) const BATTERY_CHANNEL: usize = 3;
 
 /// How often a bridge that is busy at the start of the image reads busy.
 const PRESELECTED_BUSY_READS: u32 = 500;
@@ -85,6 +88,20 @@ pub(crate) struct StatusAnswer {
     pub(crate) battery: [u8; 2],
     pub(crate) supply: u8,
     pub(crate) seconds: u32,
+    pub(crate) load: Load,
+}
+
+/// How busy the image says that it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Load {
+    /// The mean time to render a block in the last second, in thousandths of its length.
+    pub(crate) mean: u16,
+    /// The longest time since the last answer.
+    pub(crate) slowest: u16,
+    pub(crate) late: u16,
+    /// The pictures in the last second.
+    pub(crate) pictures: u8,
+    pub(crate) has_display: bool,
 }
 
 /// An answer of either kind.
@@ -431,6 +448,11 @@ impl Unit {
         ))
     }
 
+    /// Waits until the image takes messages in its main loop.
+    pub(crate) fn reach_main_loop(&mut self) -> Result<(), String> {
+        self.expect_no_reset(MAIN_LOOP_START)
+    }
+
     pub(crate) fn send(&mut self, message: &[u8]) {
         self.soc().usb.midi_send(message);
     }
@@ -641,39 +663,51 @@ pub(crate) fn read_answer(message: &[u8]) -> Result<Answer, String> {
 
 /// Reads an answer to a status request.
 pub(crate) fn read_status(message: &[u8]) -> Result<StatusAnswer, String> {
-    let [
+    let &[
         0xf0,
         0x7d,
         0x56,
         0x42,
         0x04,
-        1,
+        2,
         origin,
-        clock @ ..,
+        clock_high,
+        clock_low,
         battery_high,
         battery_low,
         supply,
         seconds_high,
         seconds_middle,
         seconds_low,
+        mean_high,
+        mean_low,
+        slowest_high,
+        slowest_low,
+        late_high,
+        late_low,
+        pictures,
+        display @ 0..=1,
         0xf7,
     ] = message
     else {
         return Err(format!(
-            "expected a status of version 1, found {message:02x?}"
+            "expected a status of version 2, found {message:02x?}"
         ));
     };
-    let &[clock_high, clock_low] = clock else {
-        return Err(format!(
-            "expected a status of 16 bytes, found {message:02x?}"
-        ));
-    };
+    let pair = |high: u8, low: u8| u16::from(high) << 7 | u16::from(low);
     let join = |high: u32, low: u8| high << 7 | u32::from(low);
     Ok(StatusAnswer {
-        origin: *origin,
-        clock: u16::from(clock_high) << 7 | u16::from(clock_low),
-        battery: [*battery_high, *battery_low],
-        supply: *supply,
-        seconds: join(join((*seconds_high).into(), *seconds_middle), *seconds_low),
+        origin,
+        clock: pair(clock_high, clock_low),
+        battery: [battery_high, battery_low],
+        supply,
+        seconds: join(join(seconds_high.into(), seconds_middle), seconds_low),
+        load: Load {
+            mean: pair(mean_high, mean_low),
+            slowest: pair(slowest_high, slowest_low),
+            late: pair(late_high, late_low),
+            pictures,
+            has_display: display == 1,
+        },
     })
 }

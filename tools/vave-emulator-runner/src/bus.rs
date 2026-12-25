@@ -12,6 +12,7 @@ use crate::{
     cpu1::{CPU1_CONTROL, CPU1_HOLD, CPU1_RUN, Cpu1, Program, visible_control},
     hold::{ENABLED_FAULTS, FAULTS_ENABLE, HoldWatch},
     host_reads::{ENDPOINT_ACCESS, HostReads},
+    panel::{PanelLog, Transfer},
 };
 
 const COPY_CONTROL: u32 = 0x4_1300;
@@ -124,6 +125,7 @@ pub(crate) struct BoardBus {
     pub(crate) retained_ram: RetainedRam,
     pub(crate) clock: ClockWatch,
     pub(crate) host_reads: HostReads,
+    pub(crate) panel: PanelLog,
     /// No conversion of the ADC finishes.
     pub(crate) adc_is_stuck: bool,
     /// How many writes of the bit that holds the second processor are still lost.
@@ -148,6 +150,7 @@ impl BoardBus {
             soc,
             clock,
             host_reads: HostReads::default(),
+            panel: PanelLog::default(),
             adc_is_stuck: false,
             lost_holds: 0,
             hold: HoldWatch::default(),
@@ -175,6 +178,7 @@ impl BoardBus {
         self.system_reset_cause = SYSTEM_RESET;
         self.bridge.close_transfer(&mut self.soc);
         self.host_reads.disconnect();
+        self.panel = PanelLog::default();
         self.clock.reset(&mut self.soc);
     }
 
@@ -198,6 +202,7 @@ impl BoardBus {
             .clone()
             .or_else(|| self.bridge.forbidden_write())
             .or_else(|| self.clock.misuse())
+            .or_else(|| self.panel.misuse())
     }
 
     fn watchdog_runs(&self) -> bool {
@@ -379,6 +384,26 @@ impl BoardBus {
         self.soc.write32(CORE_RESET, value);
     }
 
+    fn watch_panel(&mut self, address: u32, value: u32) {
+        let soc = &mut self.soc;
+        let Some((is_data, transfer)) =
+            PanelLog::transfer(address, value, |register| soc.read32(register))
+        else {
+            return;
+        };
+        let cycle = soc.periph.cycles;
+        match transfer {
+            Transfer::Byte(byte) if is_data => self.panel.data([byte].into_iter(), cycle),
+            Transfer::Byte(command) => self.panel.command(command, cycle),
+            Transfer::Memory(start, bytes) => {
+                let bytes: Vec<u8> = (start..start + bytes)
+                    .map(|address| soc.read8(address))
+                    .collect();
+                self.panel.data(bytes.into_iter(), cycle);
+            }
+        }
+    }
+
     fn write_copy_unit(&mut self, address: u32, value: u32) {
         if address == COPY_TASK {
             self.copy_task = value;
@@ -456,6 +481,7 @@ impl Bus for BoardBus {
             return;
         }
         self.watch_hold(address, value);
+        self.watch_panel(address, value);
         match address {
             ENDPOINT_ACCESS => self.host_reads.write(&mut self.soc, value),
             COPY_CONTROL | COPY_TASK => self.write_copy_unit(address, value),

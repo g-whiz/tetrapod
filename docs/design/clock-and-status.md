@@ -154,20 +154,27 @@ If the address holds no valid record, the cause is unknown. This does not mean t
 
 ### 4.1. Format
 
-The request is `F0 7D 56 42 03 F7`, and all builds answer it. The answer has 16 bytes, `F0 7D 56 42 04 vv kk mh ml bh bl ss uh um ul F7`. No other message uses the commands `03` and `04`.
+The request is `F0 7D 56 42 03 F7`, and all builds answer it. The answer has 24 bytes, `F0 7D 56 42 04 vv kk mh ml bh bl ss uh um ul ah al gh gl lh ll pp dd F7`. No other message uses the commands `03` and `04`.
 
 | Byte | Content |
 | --- | --- |
-| `vv` | Version of the message, 1 |
+| `vv` | Version of the message, 2. Version 1 has 16 bytes and ends after `ul`. The host tool reads both. |
 | `kk` | 1 if the firmware switched the clock, 2 if it found the V16 state. After any other result the firmware does not run. |
 | `mh`, `ml` | Measured clock in units of 0.1 MHz, high 7 bits first: 7,864,320 divided by the measured ticks, rounded, at most 16,383. The ticks are a whole number, so a clock near 320 MHz shows as 3,202 for 2,456 ticks, 3,201 for 2,457, or 3,199 for 2,458, and never as 3,200 (calculated). |
 | `bh`, `bl` | Last battery count, 0 to 1,023, high 3 bits and then low 7 bits. `7F 7F` means no reading. |
 | `ss` | Bit 0: 5 V present. Bit 1: charger enabled. Bit 2: charge full. Bit 6: the flags were read. If they were not, the byte is 0. |
 | `uh`, `um`, `ul` | Seconds since the main loop started, high 7 bits first, at most 2,097,151 |
+| `ah`, `al` | Mean time to render a block in the last whole second, in thousandths of the time that a block lasts, high 7 bits first, at most 16,383 |
+| `gh`, `gl` | The same for the slowest block since the last answer |
+| `lh`, `ll` | Blocks that came too late since the start, high 7 bits first, at most 16,383 |
+| `pp` | Pictures in the last whole second, at most 127 |
+| `dd` | 1 while the firmware uses the display, 0 after the display did not answer |
+
+The time of a block includes the interrupts that came while it was rendered. A host that wants the slowest block of a song asks once after the start of the song, waits, and asks again. The mean and the pictures are 0 before the first second has passed.
 
 ### 4.2. Source of the Values
 
-`Controls::enable_battery` of `fm1` samples PB1 through the ADC without driving the pin, and `Scan::battery_raw` returns the latest 10-bit count. It returns nothing before the first sample and after a missed one, and 0 is a valid count [BSP-PANEL]. The ADC is not behind P33, so the count does not affect the watchdog. `fm1` takes a sample only while it scans the key matrix. The main loop calls `Controls::scan` every 1 ms, and a sweep has 11 calls. At the end of a sweep, `fm1` starts a sample only if at least 100 ms have passed since the last one [BSP-PANEL]. The first such end comes after ten sweeps, so a new count arrives about every 110 ms (calculated). `fm1` recommends a call every 100 us, but the firmware does not use the keys yet.
+`Controls::enable_battery` of `fm1` samples PB1 through the ADC without driving the pin, and `Scan::battery_raw` returns the latest 10-bit count. It returns nothing before the first sample and after a missed one, and 0 is a valid count [BSP-PANEL]. The ADC is not behind P33, so the count does not affect the watchdog. `fm1` takes a sample only while it scans the key matrix. The service interrupt calls `Controls::scan` every 200 us (Section 5 of `docs/design/instrument.md`), and a sweep has 11 calls. At the end of a sweep, `fm1` starts a sample only if at least 100 ms have passed since the last one [BSP-PANEL]. A new count therefore arrives about every 101 ms (calculated).
 
 `Power::supply_status` of `fm1` reads the flags from P33 registers `0xA1`, `0x1A`, and `0x19`. It writes none of them and drives no pin [BSP-POWER]. A separate charger on the board may work independently of them, so the answer passes them on as raw bits, and no flag proves that the battery charges. The feed of the watchdog uses the same bridge, and `tick` puts it off for 1 ms while a transfer is open (Section 5.3 of `docs/design/recovery-core.md`). The main loop reads the flags every 500 ms, the interval of fm1-base [BASE], and never because of a request. A host that sends many requests therefore cannot keep the bridge busy.
 
@@ -175,7 +182,7 @@ Stock V13 reads another candidate, bit 1 of `0x51004`, and drives GPIO 149 aroun
 
 ### 4.3. Handling
 
-The code goes into `crates/vave-firmware/src/status.rs`, which is on the dependency list because the service interrupt uses its buffer. The main loop finds the request in the queue of received packets, builds the answer from the last values, and puts it into a buffer for one message. While the buffer is full, it drops further requests. The interrupt may send the waiting answer at any moment, so the main loop never changes it. The service interrupt owns the USB device and sends the answer. It sends the answer of the recovery core first and never mixes two messages. It empties the buffer when the USB driver has accepted all six packets. It also empties the buffer when the connection to the host ends or changes, so that a new host does not get an answer that another one asked for. One case is accepted: if the connection changes while the main loop stores an answer, the new host can get that answer. It is whole, but it is old.
+The code goes into `crates/vave-firmware/src/status.rs`, which is on the dependency list because the service interrupt uses its buffer. The main loop finds the request in the queue of received packets, builds the answer from the last values, and puts it into a buffer for one message. While the buffer is full, it drops further requests. The interrupt may send the waiting answer at any moment, so the main loop never changes it. The service interrupt owns the USB device and sends the answer. It sends the answer of the recovery core first and never mixes two messages. It empties the buffer when the USB driver has accepted all eight packets. It also empties the buffer when the connection to the host ends or changes, so that a new host does not get an answer that another one asked for. One case is accepted: if the connection changes while the main loop stores an answer, the new host can get that answer. It is whole, but it is old.
 
 A host that stays connected and does not read its MIDI input can still find up to two old answers later, one in the USB unit and one in the buffer. A host tool therefore reads its input empty before it sends a request.
 
@@ -183,7 +190,7 @@ A host that stays connected and does not read its MIDI input can still find up t
 
 ### 5.1. Emulator Scenarios
 
-The scenarios join those of `just check-device-recovery`. The runner sets the V15 state at power-on and after each reset, unless a scenario says otherwise. It also does so for the tone check and the silence check.
+The scenarios join those of `just check-device-recovery`. The runner sets the V15 state at power-on and after each reset, unless a scenario says otherwise. It also does so for the sound check and the silence check.
 
 | Scenario | Expected result |
 | --- | --- |
@@ -217,7 +224,7 @@ The emulator takes only whole SysEx messages and splits them in one way. Host te
 
 ### 5.2. Allowed Writes
 
-This is the clock and power check of Section 8.1 of `docs/design/device-access.md`. In every run, also of the tone check and the silence check, the bus of the runner judges the writes to `0x10000..0x10020`, `0x11900..0x11A00`, `0x40200`, and P33. The runner fails on a write that is not in this table, on a write of less than a word, and on a write of the switch that is out of order, and a new entry needs a source. Before the switch has ended, it accepts only the writes of the switch and of the recovery core:
+This is the clock and power check of Section 8.1 of `docs/design/device-access.md`. In every run, also of the sound check and the silence check, the bus of the runner judges the writes to `0x10000..0x10020`, `0x11900..0x11A00`, `0x40200`, and P33. The runner fails on a write that is not in this table, on a write of less than a word, and on a write of the switch that is out of order, and a new entry needs a source. Before the switch has ended, it accepts only the writes of the switch and of the recovery core:
 
 | Register | Allowed change | Written by |
 | --- | --- | --- |

@@ -346,6 +346,20 @@ The chip reads MASTER through an ADC on pin PB6, so its position changes the vol
 | Screen bus | Write-only SPI with DMA. A full frame takes about 77 ms at 12 MHz. | [BSP] [EMU] | High |
 | Panel revisions | Newer units need the vendor's full start-up sequence and perhaps a 12 MHz bus | [WIKI-DISP] | Medium |
 
+These pins and registers drive the panel. The Evidence column of this table is always Code, and no row was measured by this project:
+
+| Item | Value | Source | Confidence |
+| --- | --- | --- | --- |
+| Rows of the lights | PA9, PA10, PH6, and PH9. The wiki reports them as seen on hardware. | [BSP-RS] `fm1/src/panel.rs`, [BSP] `boards/fm1/fm1_input.h`, [WIKI-CTRL] | High |
+| Rows of the switches | PA0, PA5 to PA8, and PB7. The wiki reports them as seen on hardware. | The same | High |
+| Pins of the display | PC10 data, PC9 clock, PC8 data or command, PC7 select, on SPI1 | [BSP] `boards/fm1/fm1_lcd_hw.h` | High |
+| Register `0x51020`, `JL_IOMAP->CON1` | Bit 4 selects the pins of SPI1: 0 for those on port A, and 1 for the other group, with PC9 and PC10. The display needs 1. | [JLSDK] `asm/spi.h` and `WL82.h`, [BSP] `boards/fm1/fm1_lcd_hw.h` | High |
+| Start-up of the newer panel | A list of 95 bytes in the encoding of its source, with waits of 150 ms, 100 ms, and 120 ms. felucca-bsp reports that newer units show wrong colours or nothing without it. | [BSP] `boards/fm1/fm1_lcd_init.h`, at c29b169, read on 2026-12-24 | Medium |
+
+The commands `FA`, `FC`, and `FE` of the ST7789V program its permanent memory, and the data sheet asks for an external supply of 7.5 V for it [ST7789V]. No source that was read uses them on an FM-1.
+
+The flash chip of this unit is of the kind that others found in units with the newer panel [WIKI-DISP], so it probably has that panel (inferred). Nobody has tested it.
+
 The backlight pin PA2 also enables the key matrix ([BSP] [WIKI-DISP], Medium), so firmware cannot turn the backlight off and still read the keys (inferred).
 
 ## 7. Connections
@@ -441,6 +455,7 @@ Pages were read on 2026-12-22 unless an entry says otherwise. A date in an entry
 - [AUN] aun issue 538, 2026-12-13, <https://github.com/toyoshim-i/aun/issues/538>.
 - [BASE-BLE] fm1-base, `docs/bt/BLE-HW-FACTS.md`, main, <https://github.com/charlesvestal/fm1-base>.
 - [BSP] felucca-bsp, main at c72d40e, <https://github.com/hugelton/felucca-bsp>.
+- [BSP-RS] fm1-rust at d498a7d, read on 2026-12-24, <https://github.com/fm1-rust/fm1-rust>.
 - [BSP-CPU] felucca-bsp, `docs/CPU.md`, main, <https://raw.githubusercontent.com/hugelton/felucca-bsp/main/docs/CPU.md>.
 - [DOCK] fm1-dock, `probes/hwdsp.c`, undated, <https://raw.githubusercontent.com/joakimeriksson/fm1-dock/main/probes/hwdsp.c>.
 - [DOCK-3] fm1-dock pull request 3, 2026-10-25, <https://github.com/joakimeriksson/fm1-dock/pull/3>.

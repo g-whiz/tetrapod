@@ -175,6 +175,8 @@ Project Status of `AGENTS.md` says which crates exist. The names of crates that 
 | `vave-hal` | Hardware | The interface to fm1-rust, the core mailbox, flash ranges, and the FFT unit |
 | `vave-recovery` | Portable | The decisions of the recovery core, as state machines |
 | `vave-recovery-core` | Hardware | The recovery core, a program linked on its own and embedded in the firmware image |
+| `vave-app` | Portable | The instrument as the firmware runs it: the interface, the sounds, the input, and the load report (`docs/design/instrument.md`) |
+| `vave-panel` | Portable | The commands that set the display up, under the licence of their source (Section 4 of `docs/design/instrument.md`) |
 | `vave-firmware` | Hardware | The binary: start-up, scheduling, screen, controls, and USB. Its package also holds the test binary `vave-dsp-check`, which runs the test kernels as target code, and two binaries for the emulator only: `vave-prototype`, which runs the interface, and `vave-drawing-cost`, which draws its screens for an estimate of their time. |
 | `vave-kernels` | Portable | Test kernels that the host and the target both run, the log contract between the images and the runner, and the portable parts of the benchmark: the full load, the cases, the statistics, and the records |
 | `vave-samples` | Host tool | The program that turns WAV files into compressed samples |

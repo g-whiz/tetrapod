@@ -38,6 +38,9 @@ exceptions = [
         "Apache-2.0",
         "MIT",
     ] },
+    { crate = "vave-panel", allow = [
+        "MPL-2.0",
+    ] },
     { crate = "portable-atomic", allow = [
         "Apache-2.0",
         "MIT",

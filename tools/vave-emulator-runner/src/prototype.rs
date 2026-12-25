@@ -13,14 +13,14 @@ const PIXELS: usize = 240 * 240;
 
 /// The numbers of the controls in the emulator.
 const OCTAVE_UP: u8 = 1;
-const EDIT: u8 = 6;
-const HOME: u8 = 8;
+pub(crate) const EDIT: u8 = 6;
+pub(crate) const HOME: u8 = 8;
 const PLAY: u8 = 12;
 const FIRST_KEY: u8 = 14;
-const CLIP_KEYS: [u8; 3] = [FIRST_KEY, FIRST_KEY + 2, FIRST_KEY + 14];
-const OVERVIEW_KEY: u8 = FIRST_KEY + 1;
-const MIXER_KEY: u8 = FIRST_KEY + 3;
-const SCENE_KEY: u8 = FIRST_KEY + 15;
+pub(crate) const CLIP_KEYS: [u8; 3] = [FIRST_KEY, FIRST_KEY + 2, FIRST_KEY + 14];
+pub(crate) const OVERVIEW_KEY: u8 = FIRST_KEY + 1;
+pub(crate) const MIXER_KEY: u8 = FIRST_KEY + 3;
+pub(crate) const SCENE_KEY: u8 = FIRST_KEY + 15;
 const SELECT: u8 = 0;
 
 /// The loudest sample that counts as silence, of 32,768.
@@ -56,14 +56,25 @@ impl fmt::Display for PrototypeError {
 
 impl Error for PrototypeError {}
 
-struct Script {
-    board: Board,
+/// A board on which a script uses the controls.
+pub(crate) struct Script {
+    pub(crate) board: Board,
     screen: Vec<u16>,
+    /// The log of an image that does everything right.
+    log: &'static [u8],
 }
 
 impl Script {
+    pub(crate) const fn new(board: Board, log: &'static [u8]) -> Self {
+        Self {
+            board,
+            screen: Vec::new(),
+            log,
+        }
+    }
+
     /// Runs for this many milliseconds and returns the loudest sample.
-    fn wait(&mut self, millis: u64) -> Result<u16, PrototypeError> {
+    pub(crate) fn wait(&mut self, millis: u64) -> Result<u16, PrototypeError> {
         let first = self.board.soc().periph.audio.len();
         let end = self.board.soc().periph.ms() + millis;
         while self.board.soc().periph.ms() < end {
@@ -76,7 +87,7 @@ impl Script {
             }
         }
         let soc = self.board.soc();
-        if soc.console != LOG {
+        if !is_log(&soc.console, self.log) {
             return Err(PrototypeError::Log(describe_log(&soc.console)));
         }
         let samples = soc.periph.audio.get(first..).unwrap_or_default();
@@ -84,13 +95,13 @@ impl Script {
         Ok(sizes.max().unwrap_or_default())
     }
 
-    fn key(&mut self, id: u8, down: bool) -> Result<(), PrototypeError> {
+    pub(crate) fn key(&mut self, id: u8, down: bool) -> Result<(), PrototypeError> {
         let key = Action::Key { id, down };
         self.board.bus().soc.periph.apply(&key);
         self.wait(40).map(|_| ())
     }
 
-    fn tap(&mut self, id: u8) -> Result<(), PrototypeError> {
+    pub(crate) fn tap(&mut self, id: u8) -> Result<(), PrototypeError> {
         self.key(id, true)?;
         self.key(id, false)
     }
@@ -105,7 +116,7 @@ impl Script {
     }
 
     /// Checks that `step` has changed at least a tenth of the display.
-    fn expect_new_screen(&mut self, step: &'static str) -> Result<(), PrototypeError> {
+    pub(crate) fn expect_new_screen(&mut self, step: &'static str) -> Result<(), PrototypeError> {
         self.wait(200)?;
         let shown = self.board.soc().lcd.fb.iter().copied();
         let new: Vec<u16> = shown.collect();
@@ -118,6 +129,13 @@ impl Script {
             Err(PrototypeError::SameScreen(step))
         }
     }
+}
+
+/// Returns whether the log holds only `expected`, apart from the zeros that fill its last
+/// word.
+fn is_log(log: &[u8], expected: &[u8]) -> bool {
+    log.strip_prefix(expected)
+        .is_some_and(|rest| rest.iter().all(|byte| *byte == 0))
 }
 
 fn expect(is_right: bool, step: &'static str, level: u16) -> Result<(), PrototypeError> {
@@ -139,10 +157,7 @@ fn expect(is_right: bool, step: &'static str, level: u16) -> Result<(), Prototyp
 ///
 /// Returns [`PrototypeError`] for the first thing that is wrong.
 pub fn check_prototype(image: &[u8]) -> Result<(), PrototypeError> {
-    let mut script = Script {
-        board: power_on(image),
-        screen: Vec::new(),
-    };
+    let mut script = Script::new(power_on(image), LOG);
     let level = script.wait(1_000)?;
     expect(level <= SILENCE, "the start", level)?;
     script.expect_new_screen("the start")?;

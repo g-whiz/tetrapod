@@ -1,23 +1,25 @@
-//! The status message, with which the image tells the host its clock, the
-//! battery count, the supply flags, and how long it has run.
+//! The status message, with which the image tells the host its clock, the battery
+//! count, the supply flags, how long it has run, and how busy it is.
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use fm1::{
-    panel::{Controls, Leds, Play},
     power::{Power, SupplyStatus},
     time::{Timers, cycles},
 };
 use vave_recovery::{
-    MESSAGE_BYTES, MESSAGE_HEADER, STATUS_ANSWER, STATUS_BYTES, STATUS_MESSAGE, STATUS_VERSION,
+    LoadReport, MESSAGE_BYTES, MESSAGE_HEADER, STATUS_ANSWER, STATUS_BYTES, STATUS_MESSAGE,
+    STATUS_VERSION,
 };
 
-use crate::clock::{Clock, TIMED_ADDITIONS};
+use crate::{
+    clock::{Clock, TIMED_ADDITIONS},
+    panel_scan,
+};
 
 /// The answer that waits for the service interrupt.
 pub(crate) static ANSWER: Outbox = Outbox::new();
 
-const SCAN_TICKS: u32 = Timers::CRYSTAL_HZ / 1000;
 const SUPPLY_TICKS: u32 = Timers::CRYSTAL_HZ / 2;
 
 const FOURTEEN_BITS: u32 = (1 << 14) - 1;
@@ -40,10 +42,14 @@ impl Outbox {
         }
     }
 
+    fn is_full(&self) -> bool {
+        self.full.load(Ordering::Acquire)
+    }
+
     /// Stores the answer, or drops it when another one still waits, because the
     /// interrupt may send that one while this runs.
     fn put(&self, answer: [u8; STATUS_BYTES]) {
-        if self.full.load(Ordering::Acquire) {
+        if self.is_full() {
             return;
         }
         let (words, _) = answer.as_chunks::<4>();
@@ -74,28 +80,20 @@ impl Outbox {
 #[derive(Debug)]
 pub(crate) struct Status {
     clock: Clock,
-    controls: Controls,
     power: Option<Power>,
-    battery: Option<u16>,
     supply: Option<SupplyStatus>,
-    last_scan: u32,
     last_supply: u32,
     last_second: u32,
     seconds: u32,
 }
 
 impl Status {
-    pub(crate) fn new(clock: Clock, panel: Play, power: Option<Power>) -> Self {
-        let mut controls = panel.into_controls();
-        controls.enable_battery();
+    pub(crate) fn new(clock: Clock, power: Option<Power>) -> Self {
         let now = cycles();
         Self {
             clock,
-            controls,
             power,
-            battery: None,
             supply: None,
-            last_scan: now,
             last_supply: now.wrapping_sub(SUPPLY_TICKS),
             last_second: now,
             seconds: 0,
@@ -110,12 +108,6 @@ impl Status {
             self.last_second = self.last_second.wrapping_add(Timers::CRYSTAL_HZ);
             self.seconds += 1;
         }
-        if now.wrapping_sub(self.last_scan) >= SCAN_TICKS {
-            self.last_scan = now;
-            if let Some(scan) = self.controls.scan(&Leds::default()) {
-                self.battery = scan.battery_raw();
-            }
-        }
         if now.wrapping_sub(self.last_supply) >= SUPPLY_TICKS {
             self.last_supply = now;
             self.supply = self
@@ -125,22 +117,32 @@ impl Status {
         }
     }
 
-    /// Answers a message of the host when it is a request.
-    pub(crate) fn take(&self, message: [u8; MESSAGE_BYTES]) {
-        if message == STATUS_MESSAGE {
-            ANSWER.put(self.answer());
+    /// Answers a message of the host when it is a request and no other answer waits.
+    pub(crate) fn take(&self, message: [u8; MESSAGE_BYTES], load: impl FnOnce() -> LoadReport) {
+        if message == STATUS_MESSAGE && !ANSWER.is_full() {
+            ANSWER.put(self.answer(load()));
         }
     }
 
-    fn answer(&self) -> [u8; STATUS_BYTES] {
+    fn answer(&self, load: LoadReport) -> [u8; STATUS_BYTES] {
         let [start, manufacturer, v, b] = MESSAGE_HEADER;
         let [_, _, clock_high, clock_low] = seven_bits(self.tenths_of_mhz());
-        let [battery_high, battery_low] = self.battery.map_or(NO_READING, |count| {
+        let [battery_high, battery_low] = panel_scan::battery().map_or(NO_READING, |count| {
             let [_, _, high, low] = seven_bits(count.into());
             [high, low]
         });
         let [_, seconds_high, seconds_middle, seconds_low] =
             seven_bits(self.seconds.min(TWENTY_ONE_BITS));
+        let [
+            mean_high,
+            mean_low,
+            slowest_high,
+            slowest_low,
+            late_high,
+            late_low,
+            pictures,
+            display,
+        ] = load.to_bytes();
         [
             start,
             manufacturer,
@@ -157,6 +159,14 @@ impl Status {
             seconds_high,
             seconds_middle,
             seconds_low,
+            mean_high,
+            mean_low,
+            slowest_high,
+            slowest_low,
+            late_high,
+            late_low,
+            pictures,
+            display,
             0xf7,
         ]
     }

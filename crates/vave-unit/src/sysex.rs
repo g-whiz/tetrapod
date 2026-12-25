@@ -2,7 +2,7 @@ const START: u8 = 0xf0;
 const END: u8 = 0xf7;
 
 /// The length of the longest answer, with its first and last byte.
-const LONGEST: usize = 16;
+const LONGEST: usize = 24;
 
 /// Finds the `SysEx` messages in the bytes that a MIDI device sends.
 ///

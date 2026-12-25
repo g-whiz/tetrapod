@@ -10,12 +10,12 @@ use std::{
 };
 
 use vave_emulator_runner::{
-    BlockCost, Cost, CostFigure, ImageCost, Package, RamTimingCheck, SILENT_FRAMES, Step, StopAt,
-    TONE_FRAMES, check_block, check_prototype, check_ram_reader, check_ram_timing, check_recovery,
-    check_results, check_tone, compare_cost_table, describe_log, emulator_package,
-    holds_log_register, largest_stages, measure_cost, measure_drawing, record, report_ram_timing,
+    BlockCost, Cost, CostFigure, ImageCost, Output, Package, RamTimingCheck, Step, StopAt,
+    check_block, check_instrument, check_prototype, check_ram_reader, check_ram_timing,
+    check_recovery, check_results, compare_cost_table, emulator_package, holds_log_register,
+    largest_stages, measure_cost, measure_drawing, record, report_ram_timing,
 };
-use vave_kernels::{BLOCK_FRAMES, RESULTS_END, TONE_LINE, load::Stage};
+use vave_kernels::{BLOCK_FRAMES, RESULTS_END, load::Stage};
 use vave_ram_timing::{CASES, FIRST_COMMAND, IMAGE_START, RESULT_WORDS, RESULTS_START, Results};
 
 const USAGE: &str = "usage: vave-emulator-runner CHECK IMAGE ...
@@ -27,12 +27,13 @@ const USAGE: &str = "usage: vave-emulator-runner CHECK IMAGE ...
 
 Boots device images, each the raw contents of the application flash, in the
 FM-1 emulator and checks what they do. CHECK is one of:
-  tone IMAGE      both channels play the test tone, the log is empty, and the
-                  image does not hold the address of the log register
-  tone-with-log IMAGE
-                  both channels play the test tone, and the log names it
-  silence IMAGE   both channels play only silence, the log is empty, and the
-                  image does not hold the address of the log register
+  sound IMAGE     the firmware sets the display up, shows its screens, lights
+                  its keys, and plays its song in time and never louder than a
+                  quarter of full scale, the log is empty, and the image does
+                  not hold the address of the log register
+  sound-with-log IMAGE
+                  the same, except that the log names the start
+  silence IMAGE   the same as sound, except that both channels play only silence
   results IMAGE   the kernel results in the log match those of this computer
   cost IMAGE      an estimate of the cycles that each block of the full load and
                   of the modulation takes, without misses of the caches,
@@ -76,6 +77,7 @@ M-Flasher loads the timing program, runs every case, and reads the results.
 Exits 1 when a file fails the check, and 2 when one cannot be read or written.
 ";
 
+const START_LOG: &[u8] = b"vave-firmware: started\n";
 const LIMIT_MS: u64 = 10_000;
 const DRAWING_LIMIT_MS: u64 = 60_000;
 const HOLDS_LOG_REGISTER: &str = "the image holds the address of the log register";
@@ -121,8 +123,8 @@ fn main() -> io::Result<ExitCode> {
         }
     }
     let outcome = match (check.as_str(), images.as_slice()) {
-        ("tone", [image]) => tone_without_log(image),
-        ("tone-with-log", [image]) => tone_with_log(image),
+        ("sound", [image]) => sound(image),
+        ("sound-with-log", [image]) => sound_with_log(image),
         ("silence", [image]) => silence(image),
         ("results", [image]) => results(image),
         ("cost", [image]) => cost(image),
@@ -290,42 +292,28 @@ fn ram_timing_report(program: &[u8], results: &[u8]) -> Result<String, String> {
     }
 }
 
+fn sound(image: &[u8]) -> Result<String, String> {
+    if holds_log_register(image) {
+        return Err(HOLDS_LOG_REGISTER.to_owned());
+    }
+    instrument(image, Output::Audible, b"")
+}
+
+fn sound_with_log(image: &[u8]) -> Result<String, String> {
+    instrument(image, Output::Audible, START_LOG)
+}
+
 fn silence(image: &[u8]) -> Result<String, String> {
     if holds_log_register(image) {
         return Err(HOLDS_LOG_REGISTER.to_owned());
     }
-    let recording = record(image, StopAt::Frames(SILENT_FRAMES + TONE_FRAMES), LIMIT_MS)
-        .map_err(|error| error.to_string())?;
-    if !recording.log().is_empty() {
-        return Err(format!("found a {}", describe_log(recording.log())));
-    }
-    match recording.frames().iter().position(|frame| *frame != [0; 2]) {
-        None => Ok(format!("{} silent frames", recording.frames().len())),
-        Some(frame) => Err(format!("frame {frame} is not silent")),
-    }
+    instrument(image, Output::Silent, b"")
 }
 
-fn tone_without_log(image: &[u8]) -> Result<String, String> {
-    if holds_log_register(image) {
-        return Err(HOLDS_LOG_REGISTER.to_owned());
-    }
-    tone(image, "")
-}
-
-fn tone_with_log(image: &[u8]) -> Result<String, String> {
-    tone(image, &format!("{TONE_LINE}\n"))
-}
-
-fn tone(image: &[u8], expected_log: &str) -> Result<String, String> {
-    let stop = StopAt::Frames(SILENT_FRAMES + TONE_FRAMES);
-    let recording = record(image, stop, LIMIT_MS).map_err(|error| error.to_string())?;
-    let log = describe_log(recording.log());
-    if String::from_utf8_lossy(recording.log()).trim_end_matches('\0') != expected_log {
-        return Err(format!("expected the log {expected_log:?}, found a {log}"));
-    }
-    let [left, right] =
-        check_tone(recording.frames()).map_err(|error| format!("{error}, {log}"))?;
-    Ok(format!("left {left}, right {right}, {log}"))
+fn instrument(image: &[u8], output: Output, log: &'static [u8]) -> Result<String, String> {
+    check_instrument(image, output, log)
+        .map(|report| report.to_string())
+        .map_err(|error| error.to_string())
 }
 
 /// The cycles of a block of 128 frames and those of a thirtieth of a second, at 320 MHz.

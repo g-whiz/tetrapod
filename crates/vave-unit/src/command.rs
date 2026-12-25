@@ -26,8 +26,8 @@ usage: vave-unit COMMAND
 
 Talks to the FM-1 that is connected to this computer over USB MIDI.
 
-  status         ask for the clock, the battery count, and the supply flags,
-                 print the answer, and store it with the time in
+  status         ask for the clock, the battery count, the supply flags, and
+                 how busy the unit is, print the answer, and store it with the time in
                  vave-breaker/status below XDG_STATE_HOME or ~/.local/state
   keep-alive     send the keep-alive message every 60 s until the unit leaves
                  or nobody reads the output any more, and print each answer,
@@ -36,8 +36,8 @@ Talks to the FM-1 that is connected to this computer over USB MIDI.
                  download mode
   test NAME      send a test command to a test build, once it has answered the
                  status request. The names are stop-main-loop, hold-main-loop,
-                 stop-audio, stop-masked, panic, fail-starts-stopped, and
-                 fail-starts-without-usb
+                 stop-audio, stop-masked, panic, fail-starts-stopped,
+                 fail-starts-without-usb, and play-demo
   prove NAME     trigger one recovery function of a test build, and end well only
                  if the unit did what it must do. The names are:
                  watchdog       wait until the count of starts is 0, stop the
