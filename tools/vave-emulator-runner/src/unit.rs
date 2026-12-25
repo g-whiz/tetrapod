@@ -20,6 +20,9 @@ use crate::{
 /// check of the clock measures the processor, so [`Unit::new`] gives the image the ticks
 /// that match this clock.
 pub(crate) const MHZ: u32 = NOMINAL_MHZ;
+/// The clock of the scenarios whose starts all fail before the main loop, which a slow
+/// processor only makes shorter to emulate.
+const SLOW_MHZ: u32 = 24;
 /// The time in milliseconds after which the main loop runs, because the display has been
 /// set up.
 const MAIN_LOOP_START: u64 = 850;
@@ -137,6 +140,12 @@ impl Unit {
     /// watchdog in the mode in which its expiry resets nothing.
     pub(crate) fn new(image: &[u8]) -> Self {
         Self::at(&with_clock_ticks(image, clock_ticks_at(MHZ)), MHZ)
+    }
+
+    /// Switches a unit on like [`new`](Self::new), but at a clock that is too slow for the
+    /// main loop.
+    pub(crate) fn slow(image: &[u8]) -> Self {
+        Self::at(&with_clock_ticks(image, clock_ticks_at(SLOW_MHZ)), SLOW_MHZ)
     }
 
     /// Switches a unit on at a clock of `mhz` with the image as it is.

@@ -505,15 +505,20 @@ fn refuses(
 }
 
 fn refuses_state(images: &Images<'_>, registers: ClockRegisters) -> Result<Unit, String> {
-    refuses(starting_from(images, registers), 0, UNKNOWN_STATE, NO_TICKS)
+    refuses(
+        with_registers(images.failing(), registers),
+        0,
+        UNKNOWN_STATE,
+        NO_TICKS,
+    )
 }
 
 /// Checks the first start alone, because the other scenarios show what follows a
 /// refusal.
 fn refuses_each_changed_bit(images: &Images<'_>, state: ClockRegisters) -> Result<Unit, String> {
-    let mut last = images.test(PATIENT);
+    let mut last = images.failing();
     for registers in state.with_each_named_bit_changed() {
-        last = starting_from(images, registers);
+        last = with_registers(images.failing(), registers);
         last.expect_no_reset(BY_THE_SWITCH)?;
         last.expect_clock_writes(&[], 0)?;
         last.expect_clock_record(UNKNOWN_STATE, NO_TICKS, registers)?;
@@ -522,7 +527,7 @@ fn refuses_each_changed_bit(images: &Images<'_>, state: ClockRegisters) -> Resul
 }
 
 fn refuses_lost_write(images: &Images<'_>, index: u8) -> Result<Unit, String> {
-    let mut unit = images.test(PATIENT);
+    let mut unit = images.failing();
     unit.bus().clock.lost_write = Some(index.into());
     let result = LOST_WRITE + u32::from(index);
     refuses(unit, usize::from(index) + 1, result, NO_TICKS)
@@ -534,7 +539,7 @@ fn refuses_disturbance(
     disturbance: Disturbance,
     result: u32,
 ) -> Result<Unit, String> {
-    let mut unit = images.test(PATIENT);
+    let mut unit = images.failing();
     unit.bus().clock.disturbance = Some((index, disturbance));
     refuses(unit, index + 1, result, NO_TICKS)
 }

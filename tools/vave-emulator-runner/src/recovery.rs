@@ -91,6 +91,11 @@ impl Images<'_> {
         Unit::new(&with_parameters(self.test, parameters))
     }
 
+    /// Returns a unit for a start that must fail before the main loop.
+    pub(crate) fn failing(&self) -> Unit {
+        Unit::slow(&with_parameters(self.test, PATIENT))
+    }
+
     pub(crate) fn connected(&self, parameters: Parameters) -> Result<Unit, String> {
         let mut unit = self.test(parameters);
         unit.connect()?;

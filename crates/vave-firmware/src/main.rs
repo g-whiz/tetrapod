@@ -112,8 +112,8 @@ fn run() -> ! {
     // Nothing in the image uses the memory-copy unit but the driver.
     unsafe { service::start(board.timer2, usb, board.panel, core) };
 
-    let status = Status::new(clock, power);
     let display = panel_setup::start(board.display);
+    let status = Status::new(clock, power);
 
     #[cfg(feature = "emulator-log")]
     emulator_log::write_line("vave-firmware: started");
