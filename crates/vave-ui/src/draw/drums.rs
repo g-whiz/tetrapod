@@ -213,30 +213,35 @@ fn begins(canvas: &mut Canvas<'_>, area: Area) -> bool {
 /// Draws the tone of a hit as a wave that falls in pitch and in loudness.
 fn drum(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
     middle(canvas, WHOLE, look);
+    let (level, long) = (hit.height(3), (1.9 * hit.share(9)).clamp(0.02, 1.0));
+    let height = |along: f32| level * fall((along - 0.02) / long);
+    if begins(canvas, WHOLE) {
+        Plot::new(UPPER, 4, height).fill_both_sides(canvas, look.area());
+    }
     if !begins(canvas, WHOLE) {
         return;
     }
-    let (level, long) = (hit.height(3), (1.9 * hit.share(9)).clamp(0.02, 1.0));
-    let height = |along: f32| level * fall((along - 0.02) / long);
-    Plot::new(UPPER, 4, height).fill_both_sides(canvas, look.area());
     let sweep = hit.value(5) / 17.0;
     let sweep_time = hit.share(6).max(0.01);
-    let (pace, drive) = (0.04 * root(hit.value(4) / 52.0), 8.0 * hit.share(13));
+    let (pace, drive) = (0.08 * root(hit.value(4) / 52.0), 8.0 * hit.share(13));
     let mut turns = 0.0;
     let wave = |along: f32| {
         let octaves = sweep * exp2(-5.8 * along / sweep_time);
-        turns += (pace * exp2(octaves)).min(0.2);
+        turns += (pace * exp2(octaves)).min(0.4);
         let sine = sine_of(turns);
         let driven = sine * (1.0 + drive) / (1.0 + drive * sine.abs());
         0.5 + 0.5 * driven * height(along)
     };
-    Plot::new(WHOLE, 1, wave).stroke(canvas, LINE, look.shades.full);
+    Plot::new(WHOLE, 2, wave).stroke(canvas, LINE, look.shades.full);
 }
 
 const FALLS: Area = Area::new(14, 18, 212, 112);
 
 /// Draws the loudness of a hit as an area, which begins to fall after `hold`.
 fn loudness(canvas: &mut Canvas<'_>, hit: &Hit<'_>, hold: f32, look: &Look) {
+    if !begins(canvas, FALLS) {
+        return;
+    }
     let long = (1.9 * hit.share(9)).clamp(0.02, 1.0);
     let height = |along: f32| 0.86 * fall((along - hold) / long);
     let plot = Plot::new(FALLS, 1, height);
@@ -246,11 +251,11 @@ fn loudness(canvas: &mut Canvas<'_>, hit: &Hit<'_>, hold: f32, look: &Look) {
 
 /// Draws the pitch as a white line above the loudness, and marks the end of the hold.
 fn sweep(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
+    let hold = 0.3 * hit.share(7);
+    loudness(canvas, hit, hold, look);
     if !begins(canvas, FALLS) {
         return;
     }
-    let hold = 0.3 * hit.share(7);
-    loudness(canvas, hit, hold, look);
     let (depth, time) = (0.9 * hit.share(5), hit.share(6).max(0.01));
     let pitch = Plot::new(FALLS, 1, |along| 0.1 + depth * fall(along / time));
     pitch.stroke(canvas, 48, look.back);
@@ -262,17 +267,18 @@ fn sweep(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
 
 /// Draws the pitches of both tones of a snare. The dots at their ends show the balance.
 fn two_tones(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
-    if !begins(canvas, FALLS) {
-        return;
-    }
     loudness(canvas, hit, 0.0, look);
     let (depth, time) = (0.5 * hit.share(5), hit.share(6).max(0.01));
     let second = 0.28 + 0.06 * log2(hit.value(7).max(0.125));
     for low in [0.28, second] {
+        if !begins(canvas, FALLS) {
+            continue;
+        }
         let pitch = Plot::new(FALLS, 1, |along| low + depth * fall(along / time));
         pitch.stroke(canvas, 36, look.back);
         pitch.stroke(canvas, THIN_LINE, theme::TEXT);
     }
+    canvas.begin_part(0);
     let balance = hit.share(8);
     for (low, share) in [(0.28, 1.0 - balance), (second, balance)] {
         #[expect(clippy::cast_possible_truncation, reason = "the share is from 0 to 1")]
@@ -338,9 +344,6 @@ fn metal(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
     /// The width of a wave in pixels.
     const PERIOD: f32 = 13.0;
     middle(canvas, LEFT, look);
-    if !begins(canvas, LEFT) {
-        return;
-    }
     let long = 2.3 * hit.width(9) * f32::from(LEFT.width);
     #[expect(
         clippy::cast_possible_truncation,
@@ -349,7 +352,12 @@ fn metal(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
     let width = long.clamp(4.0, f32::from(LEFT.width)) as i16;
     let height = |along: f32| fall(along * f32::from(width) / long);
     let upper = Area::new(LEFT.x, LEFT.y, width, 54);
-    Plot::new(upper, 2, height).fill_both_sides(canvas, look.area());
+    if begins(canvas, LEFT) {
+        Plot::new(upper, 2, height).fill_both_sides(canvas, look.area());
+    }
+    if !begins(canvas, LEFT) {
+        return;
+    }
     let teeth = 0.75 * hit.share(7);
     let wave = |along: f32| {
         let turns = along * f32::from(width) / PERIOD;
@@ -386,9 +394,6 @@ fn bursts(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
 /// takes away.
 fn spectrum(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
     let area = Area::new(133, 38, 92, 92);
-    if !begins(canvas, area) {
-        return;
-    }
     let peak = 0.66 + hit.value(2) * (0.75 / 64.0);
     let edge = 0.34 + hit.value(4) * (0.9 / 64.0);
     let whole = |along: f32| {
@@ -399,7 +404,12 @@ fn spectrum(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
         let below = exp2((53.15 * (edge - along)).clamp(-20.0, 20.0));
         whole(along) / root(1.0 + below)
     };
-    Plot::new(area, 2, whole).fill(canvas, look.back.mixed(theme::QUIET_TEXT, 72));
+    if begins(canvas, area) {
+        Plot::new(area, 2, whole).fill(canvas, look.back.mixed(theme::QUIET_TEXT, 72));
+    }
+    if !begins(canvas, area) {
+        return;
+    }
     let passes = Plot::new(area, 2, kept);
     passes.fill(canvas, look.area());
     passes.stroke(canvas, LINE, look.shades.full);
@@ -409,15 +419,13 @@ fn spectrum(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
 /// Draws the main part of a sound in front of its tail.
 fn tail(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
     middle(canvas, WHOLE, look);
-    if !begins(canvas, WHOLE) {
-        return;
+    for (level, decay, colour) in [(1, 12, look.area()), (3, 9, look.shades.full)] {
+        if begins(canvas, WHOLE) {
+            let (height, width) = (hit.height(level), hit.width(decay));
+            let plot = Plot::new(UPPER, 2, |along| height * fall(along / width));
+            plot.fill_both_sides(canvas, colour);
+        }
     }
-    let part = |level: u8, decay: u8| {
-        let (height, width) = (hit.height(level), hit.width(decay));
-        Plot::new(UPPER, 2, |along| height * fall(along / width))
-    };
-    part(1, 12).fill_both_sides(canvas, look.area());
-    part(3, 9).fill_both_sides(canvas, look.shades.full);
 }
 
 /// Draws the hit at its place between left and right, and dots for the others. Hits that
