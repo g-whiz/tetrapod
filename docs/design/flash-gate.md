@@ -99,7 +99,7 @@ The rows are those of Section 8.1 of `docs/design/device-access.md`, in the same
 | --- | --- | --- |
 | Two backups | Pi, `flash-unit` hashes both files. `flash-gate` passes the attested values. | `backup N does not match the attestation` |
 | M-Bootloader and REC | Dev, `flash-gate` | `the attestation names no M-Bootloader test` |
-| Emulator tests | Dev, runner: `tone`, `silence`, and `recovery` | `the emulator check NAME failed` |
+| Emulator tests | Dev, runner: `sound`, `silence`, and `recovery` | `the emulator check NAME failed` |
 | Recovery functions | Dev, runner: `recovery` | `the emulator check recovery failed` |
 | Proven recovery core | Dev, `recovery-hashes` and `flash-gate`, not in bootstrap mode | `the core hash is not attested`, `the dependency hash is not attested`, or `no date for FUNCTION` |
 | Covered code | Dev, `check-build-record`, in every mode | `the recovery hashes do not cover the build`, or `the features of the build cannot be read` |
@@ -112,7 +112,7 @@ The rows are those of Section 8.1 of `docs/design/device-access.md`, in the same
 | Flash routine | Dev, `check-flash-code` | `the image holds flash code` |
 | 320 MHz | Dev, runner: `recovery` and `recovery-block`, and `check-clock-code` | `the clock check failed` |
 | Silent test build | Dev, runner: `silence` | `the analogue output is not silent` |
-| Audible build | Dev, runner: `tone`, then `flash-confirm` | `an audible build needs the owner at a terminal` |
+| Audible build | Dev, runner: `sound`, then `flash-confirm` | `an audible build needs the owner at a terminal` |
 | Battery | Pi, `vave-unit status`, or the owner's answer from `flash-confirm` | `the battery count is below 565` or `no battery count from the last 10 minutes`, each with the last count and its age |
 | Conditions of the Raspberry Pi 2 | Pi, `flash-unit` | `undervoltage since the 5 V was switched off`, `undervoltage now`, `the 5 V is still on`, or `not in tmux with a terminal` |
 | REC before a release build | Dev, `flash-gate` | `no date for the REC trigger` |
@@ -121,7 +121,7 @@ The rows are those of Section 8.1 of `docs/design/device-access.md`, in the same
 
 On the Raspberry Pi 2, the errors that programs print go to a file of the attempt. A refusal there shows the last five lines of that file and the directory of the attempt. If the unit is in download mode, it also shows the next step, `just unit-restart`.
 
-Three rows are weaker than the requirement for now. A test build is silent and the firmware has no USB audio, so `tone` runs on the release build of the same commit instead. The firmware saves nothing, so the flash code check and the unchanged flash replace the test with a known pattern until a build has a store. The toolchain archives are checked when they are unpacked, and nothing checks the unpacked compiler, standard library, LLVM tools, Cargo, and packager again.
+Three rows are weaker than the requirement for now. A test build is silent and the firmware has no USB audio, so `sound` runs on the release build of the same commit instead. The firmware saves nothing, so the flash code check and the unchanged flash replace the test with a known pattern until a build has a store. The toolchain archives are checked when they are unpacked, and nothing checks the unpacked compiler, standard library, LLVM tools, Cargo, and packager again.
 
 The age limit of 10 minutes is a choice of this project.
 
@@ -133,7 +133,7 @@ The kernel log of that computer reports the start of an event as `Undervoltage d
 
 ### 5.1. What the Hashes Must Cover
 
-An attestation speaks of two hashes, and the emulator checks run for a limited time. Code that no hash covers and that acts late would therefore pass both. This project tried it on 2026-12-24. Code in `tone.rs`, which is not on the dependency list, erased a sector of the store after 2,000,000,000 blocks of audio. Both hashes stayed the same, and every check of the gate at that time accepted the image.
+An attestation speaks of two hashes, and the emulator checks run for a limited time. Code that no hash covers and that acts late would therefore pass both. This project tried it on 2026-12-24. Code in a file that was not on the dependency list erased a sector of the store after 2,000,000,000 blocks of audio. Both hashes stayed the same, and every check of the gate at that time accepted the image.
 
 Safe Rust cannot reach a register, except through the safe functions of the crates below `fm1`. The gate therefore refuses a build unless its unsafe code and its access to these crates are covered:
 
@@ -367,7 +367,7 @@ Two cases of `unit-restart` are open:
 - After a write, a restore of V15 makes the recipe fail although V15 is then expected.
 - While V15 runs, the recipe refuses with `found 0 units in download mode, expected 1` and does not say that the unit already runs.
 
-In normal mode, keep-alive messages then start in the `tmux` session `vave-keep-alive`. The script waits up to 15 s for the first answer and prints the error if none comes. In bootstrap mode none is sent, because a test build clears the failed-boot counter only after a keep-alive exchange. The first proof then has to start before the keep-alive timer ends, after 300 s.
+In normal mode, keep-alive messages then start in the `tmux` session `vave-keep-alive`. They go on after a restart of the unit, as Section 7.2 describes. The script waits up to 15 s for the first answer and prints the error if none comes. In bootstrap mode none is sent, because a test build clears the failed-boot counter only after a keep-alive exchange. The first proof then has to start before the keep-alive timer ends, after 300 s.
 
 After any other end of the write, the marker stays, and the script prints the steps of Section 5.3 of `docs/design/device-access.md`. It also does so if a signal ends it during the write. It neither restarts the unit nor tries again.
 
@@ -398,6 +398,8 @@ The tool shares the messages, the test commands, and the three record formats wi
 The tool holds the messages of Section 6.2 of `docs/design/device-access.md` that it needs as constants, and no command takes free bytes. It refuses unless exactly one MIDI device is named `vave-breaker` or has `FM-1` in its name. The name is the USB product name in sysfs. A unit with another name than `vave-breaker` gets only the `7D` message, because Section 6.2 of that document allows the others only for builds of this project.
 
 The tool empties its input before each request, because an old answer can wait there, and it waits 2 s for the answer. The input counts as empty after 200 ms without a byte, or after 1 s if bytes keep coming, and sending may take 1 s. These limits are choices of this project.
+
+`vave-unit keep-alive` ends when the unit leaves. A restarted test build then waits for messages again, and would enter download mode after 300 s. `just unit keep-alive` and the `tmux` session therefore wait with `vave-unit wait`, and send messages again once the unit answers. They end when the unit is in download mode, runs other firmware, or stays away for 60 s.
 
 `keep-alive` opens the device only while it uses it, because the kernel lets one program at a time read it. Another command that finds the device in use tries again for 5 s.
 
@@ -488,9 +490,9 @@ A flash write in the same session should work afterwards, because the loader ins
 - `unit-timing` has to run only a program that passed its checks, and never the command `firmware` of M-Flasher. It has to refuse while the unit holds the build of a bootstrap session, and while a failure of a recovery function is stored. After a hang it has to ask for the power switch, and otherwise the unit has to run its firmware again.
 - `flash-confirm` has to refuse with no terminal, inside `tmux`, with piped answers, and with a wrong digit. A pseudo-terminal supplies the good case.
 
-`just check-device-self-test` builds changed copies of the test build with the code of the trial in Section 5.1: in `tone.rs`, after 2,000,000,000 blocks and after 20, and behind a feature that is off in one build and on in the next. Further cases use a macro of a listed file, a macro of `fm1`, a file that a build script wrote, a portable crate, a nightly feature, an outside crate, a build script, and a procedural macro. `check-build-record` has to reject each one, and the two hashes have to stay the same, because the case would otherwise show nothing new. For the first two, `check-flash-code` has to reject the image too. Small programs in assembly show each kind of constant that it finds, and that it accepts the values beside them. `check-crates` runs on a small repository with one crate of each source, and it has to reject every changed, added, and missing file.
+`just check-device-self-test` builds changed copies of the test build with the code of the trial in Section 5.1: in a module that the dependency list does not name, after 2,000,000,000 blocks and after 20, and behind a feature that is off in one build and on in the next. Further cases use a macro of a listed file, a macro of `fm1`, a file that a build script wrote, a portable crate, a nightly feature, an outside crate, a build script, and a procedural macro. `check-build-record` has to reject each one, and the two hashes have to stay the same, because the case would otherwise show nothing new. For the first two, `check-flash-code` has to reject the image too. Small programs in assembly show each kind of constant that it finds, and that it accepts the values beside them. `check-crates` runs on a small repository with one crate of each source, and it has to reject every changed, added, and missing file.
 
-`just check-device` packages both builds, checks both packages, runs the tone, silence, recovery, and clock checks on the applications in them, and deletes the packages. The tests of the runner build packages of their own and change one property at a time, such as the end address, the boot area, or a CRC. The self-test of the device checks damages a real package and compares one with another linked file.
+`just check-device` packages both builds, checks both packages, runs the sound, silence, recovery, and clock checks on the applications in them, and deletes the packages. The tests of the runner build packages of their own and change one property at a time, such as the end address, the boot area, or a CRC. The self-test of the device checks damages a real package and compares one with another linked file.
 
 Host tests of `vave-unit` use a simulated unit and clock. For `prove`, a second simulated unit takes its decisions from the real `Supervisor` of the recovery core, and each step runs at several times around the moment at which the core clears its count. A person who switches this unit off and on four times without REC must not get a proof, after any of the other steps. The tests cover split, old, wrong, and oversized answers, and a unit that disappears. The runner tests the RAM reader with a send function of its own (Section 5 of `docs/design/device-toolchain.md`).
 

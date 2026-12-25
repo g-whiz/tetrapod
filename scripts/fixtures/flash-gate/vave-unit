@@ -52,6 +52,11 @@ case "$1" in
             exit 5
         }
         printf 'time = 1\nanswer = received\n'
+        if [[ -e "${FAKE}/set/restarts" ]]; then
+            rm -- "${FAKE}/set/restarts"
+            [[ -z "$(value after-keep-alive "")" ]] || value after-keep-alive "" >"${FAKE}/unit"
+            exit 7
+        fi
         # It ends with the case.
         while [[ -e "${FAKE}/commands" && "${SECONDS}" -lt 30 ]]; do
             /bin/sleep 0.1

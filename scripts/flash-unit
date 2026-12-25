@@ -13,6 +13,7 @@ usage: flash-unit prepare DIRECTORY
        flash-unit cancel ATTEMPT
        flash-unit power on|off DIRECTORY LOCATION PORT
        flash-unit unit DIRECTORY COMMAND [ARGUMENT]
+       flash-unit keep-alive PROGRAM
        flash-unit hash-backups FILE FILE
        flash-unit proofs DIRECTORY
        flash-unit failures DIRECTORY
@@ -40,6 +41,9 @@ it there and calls it, and nobody calls it by hand.
   power           switch the 5 V of the USB ports, through uhubctl
   unit            run DIRECTORY/vave-unit, but send nothing that restarts the unit
                   during another session or while a write is incomplete
+  keep-alive      send keep-alive messages with the vave-unit PROGRAM, also after a
+                  restart of the unit, until it is in download mode or away for
+                  60 s
   hash-backups    compare two backups and print their SHA-256
   proofs          print the commit and the recovery core of the last bootstrap
                   session, and the date on which each function was proven in it
@@ -596,6 +600,19 @@ record_bootstrap() {
     mv -- "${directory}/bootstrap.part" "${directory}/bootstrap"
 }
 
+# A restart ends the program that sends them, and the build then waits for messages anew.
+send_keep_alive() {
+    local status=0
+    "$1" keep-alive || status=$?
+    while [[ "${status}" -eq 3 || "${status}" -eq 7 ]]; do
+        status=0
+        "$1" wait || status=$?
+        [[ "${status}" -eq 0 ]] || break
+        "$1" keep-alive || status=$?
+    done
+    return "${status}"
+}
+
 start_keep_alive() {
     local output="${attempt}/keep-alive.txt" line tries
     exec 8>&-
@@ -605,7 +622,7 @@ start_keep_alive() {
     fi
     : >"${output}"
     if tmux new-session -d -s vave-keep-alive \
-        "exec flock --nonblock ${directory}/keep-alive-lock ${run}/vave-unit keep-alive >${output} 2>&1" 9>&-; then
+        "exec flock --nonblock ${directory}/keep-alive-lock bash ${run}/flash-unit keep-alive ${run}/vave-unit >${output} 2>&1" 9>&-; then
         for ((tries = 0; tries < keep_alive_limit; tries++)); do
             if grep --quiet '^answer = received$' "${output}"; then
                 say "keep-alive messages are sent in the tmux session vave-keep-alive"
@@ -1169,9 +1186,12 @@ main() {
             elif [[ "$3" == keep-alive ]]; then
                 exec 8>>"${directory}/keep-alive-lock"
                 flock --nonblock 8 || refuse "another program sends keep-alive messages already. If its connection has ended, it ends by itself within 60 s"
+                send_keep_alive "${directory}/vave-unit"
+                return
             fi
             "${directory}/vave-unit" "${@:3}"
             ;;
+        2:keep-alive) send_keep_alive "$2" ;;
         3:hash-backups)
             [[ -f "$2" && -f "$3" && ! "$2" -ef "$3" ]] || refuse "the two backups are not two files"
             cmp --silent -- "$2" "$3" || refuse "the two backups differ"

@@ -209,7 +209,7 @@ case_flash_writes_a_test_build_unattended() {
     contains output "keep-alive messages are sent in the tmux session"
     in_order "check-crates record of vave-firmware,record of vave-firmware-test," \
         "check-build-record record of vave-firmware-test raw vave-firmware-test" "check-package package of vave-firmware-test linked vave-firmware-test" "check-flash-code linked vave-firmware-test" "check-clock-code" "check silence application of vave-firmware-test" \
-        "check tone raw vave-firmware," "check recovery-block raw vave-firmware,application of vave-firmware-test,core," \
+        "check sound raw vave-firmware," "check recovery-block raw vave-firmware,application of vave-firmware-test,core," \
         "check recovery raw vave-firmware,application of vave-firmware-test," "vave-unit status" "tmux new-session" \
         "uhubctl off" "sleep 15" "vave-unit status" "tmux kill-session -t =vave-keep-alive" "vave-unit download-mode" "m-flasher firmware" \
         "tmux pipe-pane" "m-flasher firmware" "sleep 3" "m-flasher restart" "tmux new-session -d -s vave-keep-alive"
@@ -355,6 +355,22 @@ case_flash_says_why_nothing_keeps_the_build_alive() {
     contains output "  vave-unit: the unit did not answer in time"
 }
 
+case_keep_alive_messages_go_on_after_a_restart() {
+    fake restarts once
+    unattended 0 flash-gate flash vave-firmware-test
+    contains output "keep-alive messages are sent in the tmux session"
+    wait_for_count 2 "vave-unit keep-alive"
+    in_order "vave-unit keep-alive" "vave-unit wait" "vave-unit keep-alive"
+}
+
+case_keep_alive_messages_end_with_download_mode() {
+    build_unit_tool
+    fake restarts once
+    fake after-keep-alive download
+    unattended 10 flash-gate unit keep-alive
+    same "$(count 'vave-unit keep-alive')" 1
+}
+
 case_flash_ends_the_keep_alive_messages_for_the_old_build() {
     mkdir -p "${FAKE_DIRECTORY}"
     tmux new-session -d -s vave-keep-alive flock "${FAKE_DIRECTORY}/keep-alive-lock" /bin/sleep 30
@@ -404,7 +420,7 @@ case_bootstrap_refuses_without_a_terminal() {
 case_audible_writes_after_the_owner_confirms() {
     attended 0 @digits yes yes -- flash-gate flash vave-firmware
     contains output "AUDIBLE BUILD"
-    in_order "check silence raw vave-firmware-test" "check tone application of vave-firmware," \
+    in_order "check silence raw vave-firmware-test" "check sound application of vave-firmware," \
         "check recovery application of vave-firmware,raw vave-firmware-test,"
 }
 
@@ -565,6 +581,15 @@ wait_for() {
         /bin/sleep 0.05
     done
     fail "$1 did not appear"
+}
+
+wait_for_count() {
+    local tries
+    for ((tries = 0; tries < 200; tries++)); do
+        [[ "$(count "$2")" -lt "$1" ]] || return 0
+        /bin/sleep 0.05
+    done
+    fail "'$2' did not run $1 times"
 }
 
 in_tmux() {
@@ -1461,7 +1486,7 @@ case_check_unreadable_features() { check_refuses features nothing "the features 
 case_check_clock_code() { check_refuses check-clock-code broken "the clock check failed"; }
 case_check_silence() { check_refuses check-silence "frame 7 is not silent" "the analogue output is not silent"; }
 case_check_silence_otherwise() { check_refuses check-silence "the image reset the chip" "the emulator check silence failed"; }
-case_check_tone() { check_refuses check-tone "the wrong level" "the emulator check tone failed"; }
+case_check_sound() { check_refuses check-sound "the wrong level" "the emulator check sound failed"; }
 case_check_parameters() { check_refuses check-recovery-block "the release build has the parameters [1], expected [2]" "the parameters are not those of this build"; }
 case_check_ticks() { check_refuses check-recovery-block "the release build expects 1 ticks for its clock, and 320 MHz gives 2" "the clock check failed"; }
 case_check_parameters_of_the_scenarios() { check_refuses check-recovery "the images do not hold the parameters of their build" "the parameters are not those of this build"; }
