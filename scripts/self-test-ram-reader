@@ -92,4 +92,11 @@ reject_run "${store}" '' "it jumped to 0x00000000"
 reject_run "${store}" $'r2 = 0x1EEE244\n[r2+0] = r1' "it wrote 4 bytes at 0x01eee244"
 reject_run 'r2 = b[r0+ADDRESS] (u)' $'r1 = 0x01C7F000\nr2 = b[r1+0] (u)' "it read 1 bytes at 0x01c7f000"
 
+reject_run 'r0 = 0' 'r0 = 1' "its start returned 0x1, expected 0"
+reject_run 'r1 = handler' 'r1 = 0x01C7F000' "it installed the handler 0x01c7f000"
+reject_run 'r0 = 0' $'1:\ngoto 1b' "it did not return within"
+# The start sends the first bytes of the window, which are a part that a command may ask for.
+reject_run 'r0 = 0' $'[--sp] = rets\nr2 = [r2+0]\nr0 = 0x01C7F000\nr1 = 4\ncall r2\nr0 = 0\npc = [sp++]' \
+    "it sent data before a command came"
+
 printf 'self-test-ram-reader: passed (%s cases)\n' "${count}"
