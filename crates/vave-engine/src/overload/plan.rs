@@ -198,10 +198,10 @@ fn most(track: &TrackLoad<'_>) -> Estimate {
         }
     }
     let voices = staying.plus(leaving);
-    let (mut count, mut starts, mut sum, mut dearest) = (0, Cycles::ZERO, voices, Cycles::ZERO);
+    let count = count_of(track.new_notes());
+    let (mut starts, mut sum, mut dearest) = (Cycles::ZERO, voices, Cycles::ZERO);
     for note in track.new_notes() {
         let cost = note.cost.running();
-        count += 1;
         numbers |= bit_of(note.number);
         starts = starts.plus(note.cost.of_start());
         dearest = dearest.max(cost);
@@ -239,6 +239,14 @@ fn most(track: &TrackLoad<'_>) -> Estimate {
         cost: track.fixed.plus(starts).plus(sounding_together),
         is_exact,
     }
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a block has at most 16 new notes"
+)]
+const fn count_of(notes: &[NewNote]) -> u8 {
+    notes.len() as u8
 }
 
 /// Returns a bit for the number of a hit. Different hits can have the same one.
@@ -382,7 +390,7 @@ impl Room {
 }
 
 /// Decides about every voice and every note, and returns what is spent.
-fn decide(drafts: &mut [Draft<'_>], budget: Cycles) -> Cycles {
+fn decide<const TRACKS: usize>(drafts: &mut [Draft<'_>; TRACKS], budget: Cycles) -> Cycles {
     let mut spent = Cycles::ZERO;
     for draft in drafts.iter_mut() {
         if let Some((place, note)) = draft.take_note() {
@@ -411,8 +419,8 @@ fn decide(drafts: &mut [Draft<'_>], budget: Cycles) -> Cycles {
 
 /// Keeps the voices that `next` finds in each track, as long as they fit, the most recently
 /// triggered one first.
-fn keep_voices<'a>(
-    drafts: &mut [Draft<'a>],
+fn keep_voices<'a, const TRACKS: usize>(
+    drafts: &mut [Draft<'a>; TRACKS],
     room: &mut Room,
     next: impl for<'b> Fn(&'b mut Draft<'a>) -> Option<&'b mut Option<Placed<'a>>>,
 ) {
