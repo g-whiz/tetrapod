@@ -1,7 +1,7 @@
 use vave_demo::{Frame, Memory, Sound};
 use vave_ui::{
-    Button, Control, Event, Interface, Key, Knob, Lights, Picture, Region, SIZE, Session, Time,
-    canvas::Canvas,
+    Button, Control, Event, Interface, Key, Knob, Lights, Picture, ProjectMemory, Region, SIZE,
+    Session, Time, canvas::Canvas,
 };
 
 /// The number of frames in a block of sound.
@@ -44,7 +44,8 @@ const KNOBS: [Knob; 7] = [
     Knob::Four,
 ];
 
-/// The simulated device with the demo project.
+/// The simulated device with the demo as the first of four projects. They last as long as
+/// the device.
 ///
 /// # Examples
 ///
@@ -61,6 +62,7 @@ const KNOBS: [Knob; 7] = [
 pub struct Device {
     session: Box<Session>,
     interface: Interface,
+    projects: Box<ProjectMemory>,
     sound: Sound,
     frames: u64,
     samples: [[f32; FRAMES]; 2],
@@ -90,9 +92,14 @@ impl Device {
         session.set_breaks(sound.breaks());
         let is_filled = vave_ui::fill_with_demo(&mut session).is_ok();
         debug_assert!(is_filled, "the demo project fits into a song");
+        let mut interface = Interface::new();
+        let mut projects = Box::new(ProjectMemory::new());
+        projects.offer(&mut interface, &mut session);
+        interface.set_asks_to_save(true);
         Self {
             session,
-            interface: Interface::new(),
+            interface,
+            projects,
             sound,
             frames: 0,
             samples: [[0.0; FRAMES]; 2],
@@ -185,6 +192,7 @@ impl Device {
     fn handle(&mut self, event: Event) {
         let now = self.now();
         self.interface.handle(event, &mut self.session, now);
+        self.projects.serve(&mut self.interface, &mut self.session);
     }
 
     fn now(&self) -> Time {

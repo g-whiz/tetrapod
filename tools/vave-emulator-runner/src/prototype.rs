@@ -13,6 +13,7 @@ const PIXELS: usize = 240 * 240;
 
 /// The numbers of the controls in the emulator.
 const OCTAVE_UP: u8 = 1;
+const SEL: u8 = 3;
 const EDIT: u8 = 6;
 const HOME: u8 = 8;
 const PLAY: u8 = 12;
@@ -173,6 +174,26 @@ pub fn check_prototype(image: &[u8]) -> Result<(), PrototypeError> {
         script.tap(HOME)?;
         script.expect_new_screen("HOME")?;
     }
+    script.tap(HOME)?;
+    script.expect_new_screen("HOME on the overview")?;
+    script.turn(SELECT, 1)?;
+    script.tap(EDIT)?;
+    script.expect_new_screen("another project with unsaved changes")?;
+    let level = script.wait(1_000)?;
+    expect(level >= LOUD, "the question about unsaved changes", level)?;
+    script.tap(SEL)?;
+    script.expect_new_screen("the answer to save")?;
+    script.wait(9_000)?;
+    let level = script.wait(500)?;
+    expect(level <= SILENCE, "the empty project", level)?;
+    script.tap(HOME)?;
+    script.turn(SELECT, -1)?;
+    script.tap(EDIT)?;
+    script.expect_new_screen("the first project again")?;
+    script.tap(CLIP_KEYS[0])?;
+    let level = script.wait(1_500)?;
+    expect(level >= LOUD, "a clip of the first project", level)?;
+
     script.tap(PLAY)?;
     script.wait(9_000)?;
     let level = script.wait(500)?;

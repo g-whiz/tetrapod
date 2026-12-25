@@ -15,7 +15,9 @@ use vave_seq::{
     BLOCK_FRAMES, BlockOutput, ClipId, ClipIndex, ClipSettings, ClipStep, ClipSwing, Edit, Note,
     NoteLength, NoteNumber, Pitch, StepCount, StepLength, TrackIndex,
 };
-use vave_ui::{Button, Control, Event, Interface, Key, Knob, Picture, Session, Time};
+use vave_ui::{
+    Button, Control, Event, Interface, Key, Knob, Miniature, Picture, ProjectNumber, Session, Time,
+};
 
 use crate::emulator_log::write_line;
 
@@ -105,6 +107,7 @@ impl Device {
         self.show_chop();
         self.tap(home);
         self.tap(home);
+        self.show_projects();
         if self.fill_clips(1).is_none() {
             write_line("the notes do not fit");
             return;
@@ -120,6 +123,22 @@ impl Device {
             self.measure("screen overview");
             self.show_editors(0);
         }
+    }
+
+    /// Shows the list with the demo in all four places, and the question of an unsaved
+    /// change.
+    fn show_projects(&mut self) {
+        let demo = Some(Miniature::of(self.session.song()));
+        self.interface
+            .offer_projects(&[demo; 4], ProjectNumber::default());
+        self.interface.set_asks_to_save(true);
+        self.turn(Knob::One, -1);
+        self.tap(Control::Button(Button::Home));
+        self.measure("screen projects");
+        self.turn(Knob::Select, 1);
+        self.tap(Control::Button(Button::Edit));
+        self.measure("screen save question");
+        self.interface = Interface::new();
     }
 
     fn show_chop(&mut self) {
