@@ -1197,11 +1197,12 @@ Neither changes the ordinary limits, and `limit_voices` stays for a limit from o
 
 #### Costs
 
-The table is in `overload::costs`, with the origin of each figure, and nowhere else. The recordings, the snares, the cymbals, and the bass drums take the figures of the kernels `kit-*` and of trials with 4 equal hits, which are up to 6% higher than those of Section 4.3.5 at 3. The other hits take the figures of that section, so they can be as much too low. The unit replaces all of them. `just check-device-cost-table` compares the table with the estimates of the kernels, and fails if a figure is more than 2% lower, or more than 10% higher. For the plan itself and the ring-down of a kit, which are small, 80% is allowed. It does not see these figures, because no kernel measures them alone:
+The table is in `overload::costs`, with the origin of each figure, and nowhere else. The recordings, the snares, and the cymbals take the figures of the kernels `kit-*`, which are up to 8% higher than those of Section 4.3.5 at 3. The bass drums and the claps take those of the kernels of their models. The other hits take the figures of that section, raised by 8%. The unit replaces all of them. `just check-device-cost-table` compares the table with the estimates of the kernels, and fails if a figure is more than 2% lower, or more than 10% higher. For the plan itself and the ring-down of a kit, which are small, 80% is allowed. It does not see these figures, because no kernel measures them alone:
 
 - a hit with a tone alone, and one with noise
 - the ring-down of a synthesizer or a sampler, and the later blocks of any ring-down
 - the snare and the cymbal of a usual patch, of which it sees only the sum of 3 snares and a cymbal
+- the difference between a hit that starts and one that sounds, of which it sees only the sum of 4 hits
 - the end of a bass drum, whose ring-down costs more than that of the hits in the kernels
 - the level, the pan, and the settings of a single hit, for which it adds a constant
 
@@ -1240,7 +1241,7 @@ The rules lead to two results that the words of the owner do not name. In some b
 | --- | --- | --- |
 | CPU0, sampler and synthesizer | 68% | 45% |
 | CPU0, two synthesizers | 60% | 33% |
-| CPU1, kit and synthesizer | 29% | 8% |
+| CPU1, kit and synthesizer | 31% | 1% |
 
 These songs are much denser than real ones, so 7 to 11% of their blocks have a cut.
 
@@ -1438,13 +1439,13 @@ The table takes a block of each planned load with division A and pressure 0 in w
 
 | Load | Left on CPU0 | Fewer voices | Left on CPU1 | Fewer voices |
 | --- | --- | --- | --- | --- |
-| `song-busy` with a usual patch | 5 | 0 of 5 | -7 | 1 of 8 |
-| `song-busy` with every parameter moving | -43 | 2 of 5 | -92 | 3 of 8 |
-| `song-breaks` | -48 | 2 of 5 | -175 | 4 of 8 |
-| `song-slowest` | -126 | 5 of 8 | -175 | 4 of 8 |
+| `song-busy` with a usual patch | 5 | 0 of 5 | 15 | 0 of 8 |
+| `song-busy` with every parameter moving | -43 | 2 of 5 | -73 | 2 of 8 |
+| `song-breaks` | -48 | 2 of 5 | -137 | 4 of 8 |
+| `song-slowest` | -126 | 5 of 8 | -137 | 4 of 8 |
 | `song-synthesizers` | -126 | 5 of 8 | -9 | 1 of 8 |
 
-`song-busy` with a usual patch therefore loses a voice on CPU1 when a kit replaces its four dearest hits and four notes start in the same block.
+`song-busy` with a usual patch therefore loses no voice, even in the block in which a kit replaces its four dearest hits and all other voices start.
 
 With 44% of a block for CPU0 in place of 40%, 36 more are left there. On CPU0, `song-busy` with every parameter moving and `song-breaks` then lose 1 voice, and `song-slowest` 4.
 
