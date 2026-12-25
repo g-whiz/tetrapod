@@ -2,10 +2,10 @@ use core::fmt;
 
 use static_cell::{ConstStaticCell, StaticCell};
 use vave_demo::{Memory, Sound};
-use vave_recovery::{APP_ANSWER_CONTENT, LoadReport};
-use vave_ui::{Event, Interface, Picture, Region, Session, Time, canvas::Canvas, fill_with_demo};
+use vave_recovery::LoadReport;
+use vave_ui::{Control, Event, Interface, Picture, Region, Session, Time, canvas::Canvas};
 
-use crate::{CONTROLS, Input, clock::Clock, input::control, load::LoadMeter};
+use crate::{Input, clock::Clock, load::LoadMeter};
 
 /// The number of frames that [`App::render`] fills.
 pub const BLOCK_FRAMES: usize = 256;
@@ -100,12 +100,10 @@ impl App {
     /// Panics if another value has already used `storage`.
     #[must_use]
     pub fn new(storage: &'static Storage, cycles: fn() -> u32) -> Self {
-        let session = storage.session.take();
-        let sound = Sound::new(&storage.sounds);
-        session.set_breaks(sound.breaks());
-        let has_whole_demo = fill_with_demo(session).is_ok();
+        let session = session(&storage.session);
+        let (sound, filled) = Sound::with_demo(&storage.sounds, session);
         Self {
-            has_whole_demo,
+            has_whole_demo: filled.is_ok(),
             session,
             picture: storage.picture.take(),
             interface: storage.interface.init_with(Interface::new),
@@ -124,7 +122,7 @@ impl App {
 
     /// Starts a scene of the demo song, as its key on the first screen does.
     pub fn play_demo(&mut self, now: Time) {
-        if let Some(key) = control(DEMO_SCENE_KEY) {
+        if let Some(key) = Control::from_number(DEMO_SCENE_KEY) {
             for event in [Event::Press(key), Event::Release(key)] {
                 self.interface.handle(event, self.session, now);
             }
@@ -186,17 +184,10 @@ impl App {
         self.load.advance(now);
     }
 
-    /// Returns which lights are on: bit `n % 32` of word `n / 32` for the key or button
-    /// with the number `n`, of which there are [`CONTROLS`].
+    /// Returns which lights are on, in the form of [`Lights::by_number`](vave_ui::Lights::by_number).
     #[must_use]
     pub fn lights(&self, now: Time) -> [u32; 2] {
-        let lights = self.interface.lights(self.session, now);
-        (0..CONTROLS)
-            .filter(|number| control(*number).is_some_and(|control| lights.is_on(control)))
-            .fold([0; 2], |[low, high], number| match number.checked_sub(32) {
-                None => [low | 1 << number, high],
-                Some(bit) => [low, high | 1 << bit],
-            })
+        self.interface.lights(self.session, now).by_number()
     }
 
     /// Draws the next part of the picture when it is due, and passes each region that

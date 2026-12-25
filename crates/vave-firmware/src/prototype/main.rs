@@ -65,9 +65,8 @@ fn run(board: Board) -> ! {
 fn set_up(board: Board) -> Device {
     vector::enable_exceptions();
     let session = SESSION.take();
-    let sound = Sound::new(&MEMORY);
-    session.set_breaks(sound.breaks());
-    if vave_ui::fill_with_demo(session).is_err() {
+    let (sound, filled) = Sound::with_demo(&MEMORY, session);
+    if filled.is_err() {
         emulator_log::write_line("vave-prototype: the demo song does not fit");
     }
     let Ok(display) = board.display.init() else {

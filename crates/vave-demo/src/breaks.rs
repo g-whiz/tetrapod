@@ -30,7 +30,10 @@ const TICK_SAMPLES: u32 = TICK_FRAMES as u32 / 2;
 /// The hits of a break, one row of 32 sixteenths for each, as levels from 1 to 9.
 type Rows = [&'static str; 4];
 
-const PATTERNS: [(Rows, &[Recipe; 4]); COUNT] = [
+/// The hits of a break, and what they play.
+type Pattern = (Rows, &'static [Recipe; 4]);
+
+pub(crate) const PATTERNS: [Pattern; COUNT] = [
     (
         [
             "9.8.......88....9.8.......8.....",
@@ -51,13 +54,12 @@ const PATTERNS: [(Rows, &[Recipe; 4]); COUNT] = [
     ),
 ];
 
-/// Fills `data` with the break `number` and returns it as a recording.
+/// Fills `data` with a break and returns it as a recording.
 pub(crate) fn compute(
-    number: usize,
+    (rows, recipes): &Pattern,
     data: &'static mut Data,
     line: &mut Line,
 ) -> Result<Recording<'static>, RecordingError> {
-    let (rows, recipes) = PATTERNS.get(number).unwrap_or(&PATTERNS[0]);
     let mut seeds = 11..;
     let mut hits = recipes.map(|recipe| Hit::new(recipe, seeds.next().unwrap_or_default()));
     let mut encoder = Encoder::new(data);

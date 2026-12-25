@@ -1,6 +1,8 @@
 //! Integration tests of `vave-ui` through its public interface.
 
 #[cfg(test)]
+mod controls;
+#[cfg(test)]
 mod hits;
 #[cfg(test)]
 mod holds;

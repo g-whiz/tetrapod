@@ -12,7 +12,8 @@
 //! felucca-bsp at commit `c29b169`, with the same bytes in the same order. That file
 //! reports that newer units show wrong colours or nothing without these values.
 //!
-//! The crate uses only `core`, holds no unsafe code, and touches no hardware.
+//! The crate is portable. It uses only `core`, holds no unsafe code, and touches no
+//! hardware. `vave-firmware` sends the steps after the driver of the display has set it up.
 //!
 //! # Features
 //!

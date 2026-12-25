@@ -1,36 +1,6 @@
-use vave_ui::{Button, Control, Event, Key, Knob};
+use vave_ui::{Control, Event, Knob};
 
-const BUTTONS: [Button; 14] = [
-    Button::OctaveDown,
-    Button::OctaveUp,
-    Button::Fx,
-    Button::Sel,
-    Button::Env,
-    Button::Lfo,
-    Button::Edit,
-    Button::Glo,
-    Button::Home,
-    Button::Save,
-    Button::Arp,
-    Button::Seq,
-    Button::Play,
-    Button::Rec,
-];
-const KNOBS: [Knob; 7] = [
-    Knob::Select,
-    Knob::Presets,
-    Knob::Algorithm,
-    Knob::One,
-    Knob::Two,
-    Knob::Three,
-    Knob::Four,
-];
 const HIGHEST_VOLUME: u16 = 1023;
-
-/// The number of keys and buttons. The 27 keys come first, from left to right. The
-/// buttons follow in the order of the panel, from OCT- to REC.
-pub const CONTROLS: u8 = 41;
-const _: () = assert!(CONTROLS as usize == Key::COUNT as usize + BUTTONS.len());
 
 /// What a packet of the panel reports, as its first byte.
 #[expect(
@@ -40,7 +10,8 @@ const _: () = assert!(CONTROLS as usize == Key::COUNT as usize + BUTTONS.len());
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum PacketKind {
-    /// A key or a button goes down. The next byte is its number.
+    /// A key or a button goes down. The next byte is its number
+    /// (see [`Control::from_number`]).
     Press = 0,
     /// A key or a button goes up. The next byte is its number.
     Release = 1,
@@ -82,28 +53,14 @@ impl Input {
         const TURN: u8 = PacketKind::Turn as u8;
         const VOLUME: u8 = PacketKind::Volume as u8;
         Some(match kind {
-            PRESS => Self::Event(Event::Press(control(first)?)),
-            RELEASE => Self::Event(Event::Release(control(first)?)),
-            TURN => {
-                let knob = KNOBS.get(usize::from(first))?;
-                Self::Event(Event::Turn(*knob, second.cast_signed()))
-            }
+            PRESS => Self::Event(Event::Press(Control::from_number(first)?)),
+            RELEASE => Self::Event(Event::Release(Control::from_number(first)?)),
+            TURN => Self::Event(Event::Turn(Knob::from_number(first)?, second.cast_signed())),
             VOLUME => {
                 let position = u16::from_be_bytes([first, second]).min(HIGHEST_VOLUME);
                 Self::Volume(f32::from(position) / f32::from(HIGHEST_VOLUME))
             }
             _ => return None,
         })
-    }
-}
-
-/// Returns the key or button with this number, of which there are [`CONTROLS`].
-pub(crate) fn control(number: u8) -> Option<Control> {
-    match number.checked_sub(Key::COUNT) {
-        None => Key::new(number).map(Control::Key),
-        Some(button) => BUTTONS
-            .get(usize::from(button))
-            .copied()
-            .map(Control::Button),
     }
 }

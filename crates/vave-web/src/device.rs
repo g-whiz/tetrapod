@@ -1,7 +1,6 @@
 use vave_demo::{Frame, Memory, Sound};
 use vave_ui::{
-    Button, Control, Event, Interface, Key, Knob, Lights, Picture, Region, SIZE, Session, Time,
-    canvas::Canvas,
+    Control, Event, Interface, Knob, Picture, Region, SIZE, Session, Time, canvas::Canvas,
 };
 
 /// The number of frames in a block of sound.
@@ -17,32 +16,6 @@ const STEPS: usize = 16;
 const READS: usize = 8;
 /// The shortest time between the starts of two pictures.
 const PICTURE_MILLIS: u32 = 33;
-
-const BUTTONS: [Button; 14] = [
-    Button::OctaveDown,
-    Button::OctaveUp,
-    Button::Fx,
-    Button::Sel,
-    Button::Env,
-    Button::Lfo,
-    Button::Edit,
-    Button::Glo,
-    Button::Home,
-    Button::Save,
-    Button::Arp,
-    Button::Seq,
-    Button::Play,
-    Button::Rec,
-];
-const KNOBS: [Knob; 7] = [
-    Knob::Select,
-    Knob::Presets,
-    Knob::Algorithm,
-    Knob::One,
-    Knob::Two,
-    Knob::Three,
-    Knob::Four,
-];
 
 /// The simulated device with the demo project.
 ///
@@ -86,10 +59,9 @@ impl Device {
     #[must_use]
     pub fn new() -> Self {
         let mut session = Box::new(Session::new());
-        let sound = Sound::new(Box::leak(Box::new(Memory::new())));
-        session.set_breaks(sound.breaks());
-        let is_filled = vave_ui::fill_with_demo(&mut session).is_ok();
-        debug_assert!(is_filled, "the demo project fits into a song");
+        let memory = Box::leak(Box::new(Memory::new()));
+        let (sound, filled) = Sound::with_demo(memory, &mut session);
+        debug_assert!(filled.is_ok(), "the demo project fits into a song");
         Self {
             session,
             interface: Interface::new(),
@@ -108,14 +80,14 @@ impl Device {
     /// Presses a key or a button. The keys have the numbers 0 to 26 from the left, and
     /// the buttons follow them. Another number does nothing.
     pub fn press(&mut self, control: u8) {
-        if let Some(control) = control_of(control) {
+        if let Some(control) = Control::from_number(control) {
             self.handle(Event::Press(control));
         }
     }
 
     /// Releases a key or a button.
     pub fn release(&mut self, control: u8) {
-        if let Some(control) = control_of(control) {
+        if let Some(control) = Control::from_number(control) {
             self.handle(Event::Release(control));
         }
     }
@@ -123,8 +95,8 @@ impl Device {
     /// Turns a knob to the right, or to the left if `detents` is negative. SELECT has
     /// the number 0, PRESETS 1, and ALGORITHM 2, and the knobs 1 to 4 follow.
     pub fn turn(&mut self, knob: u8, detents: i8) {
-        if let Some(knob) = KNOBS.get(usize::from(knob)) {
-            self.handle(Event::Turn(*knob, detents));
+        if let Some(knob) = Knob::from_number(knob) {
+            self.handle(Event::Turn(knob, detents));
         }
     }
 
@@ -172,14 +144,7 @@ impl Device {
     /// holds the controls 0 to 31.
     #[must_use]
     pub fn lights(&self) -> [u32; 2] {
-        let lights = self.interface.lights(&self.session, self.now());
-        let mut words = [0; 2];
-        for number in (0..).take_while(|number| control_of(*number).is_some()) {
-            if is_lit(lights, number) {
-                words[usize::from(number / 32)] |= 1 << (number % 32);
-            }
-        }
-        words
+        self.interface.lights(&self.session, self.now()).by_number()
     }
 
     fn handle(&mut self, event: Event) {
@@ -216,18 +181,6 @@ impl Device {
             self.pictures = self.pictures.wrapping_add(is_new.into());
         }
     }
-}
-
-fn control_of(number: u8) -> Option<Control> {
-    let Some(button) = number.checked_sub(Key::COUNT) else {
-        return Key::new(number).map(Control::Key);
-    };
-    let button = BUTTONS.get(usize::from(button))?;
-    Some(Control::Button(*button))
-}
-
-fn is_lit(lights: Lights, number: u8) -> bool {
-    control_of(number).is_some_and(|control| lights.is_on(control))
 }
 
 #[expect(

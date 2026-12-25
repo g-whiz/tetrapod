@@ -127,3 +127,31 @@ fn a_knob_makes_one_step_until_it_pauses_or_another_one_turns() {
     assert_eq!(chop(&stage), last);
     assert_eq!(stage.interface.screen(), Screen::Chop);
 }
+
+#[test]
+fn an_undo_shows_the_chop_that_it_changes() {
+    let mut stage = Stage::with_demo();
+    stage.turn(Knob::Select, 1);
+    stage.tap(button(Button::Edit));
+    stage.chord(white(2), button(Button::Edit));
+    let chop = |stage: &Stage, number| stage.session.chops().get(number);
+    let before = [2, 7].map(|number| chop(&stage, number));
+    stage.turn(Knob::One, 1);
+    let changed = chop(&stage, 2);
+    assert_ne!(changed, before[0]);
+    for go_back in [undo, redo] {
+        stage.tap(white(7));
+        go_back(&mut stage);
+        let present = chop(&stage, 2);
+        stage.wait(1_000);
+        stage.turn(Knob::One, 1);
+        assert_ne!(
+            chop(&stage, 2),
+            present,
+            "the knob moves the chop on the screen"
+        );
+        assert_eq!(chop(&stage, 7), before[1]);
+        undo(&mut stage);
+        assert_eq!(chop(&stage, 2), present);
+    }
+}

@@ -109,12 +109,18 @@ fn a_changed_chop_sounds_at_its_next_note() {
         send(Event::Press(edit));
         send(Event::Release(edit));
         send(Event::Release(key));
+        send(Event::Press(key));
+        let mut before = vec![[0; 2]; SECOND / 8];
+        sound.render(&mut session, &mut before);
+        let mut send = |event| interface.handle(event, &mut session, time);
+        send(Event::Release(key));
         send(Event::Turn(Knob::One, i8::try_from(start).unwrap()));
         send(Event::Press(key));
         let mut frames = vec![[0; 2]; SECOND / 8];
         sound.render(&mut session, &mut frames);
-        frames
+        (before, frames)
     };
-    assert_eq!(play(0), play(0));
-    assert_ne!(play(0), play(3));
+    let ((before, unchanged), (same, changed)) = (play(0), play(3));
+    assert!(before == same && before.iter().any(|frame| *frame != [0; 2]));
+    assert!(unchanged != changed, "the sampler keeps the old chop");
 }
