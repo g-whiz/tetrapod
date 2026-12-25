@@ -399,7 +399,7 @@ With the free space, samples would have 256 KiB. The proposed split is 176 KiB f
 | Hot Pants, bars 1 and 2 | 4.25 | 21,761 | 34.31 |
 | Funky Drummer, bar 1 | 2.39 | 21,776 | 19.31 |
 
-Bars that follow each other stay one recording. `assets/breaks/breaks.bin` holds the seven recordings one after the other, in the order of the table, and `breaks.tsv` beside it holds their numbers. `just check-breaks` compares the checksum and decodes every block. No other recording is in this repository, and the files that the breaks were cut from are not. The public firmware contains the breaks, with a disclaimer (OD-115).
+Bars that follow each other stay one recording. `assets/breaks/breaks.bin` holds the seven recordings one after the other, in the order of the table, and `breaks.tsv` beside it holds their numbers. `just check-breaks` fails if the directory holds anything other than these two files, their licence note, and `SHA256SUMS`. It also compares the checksums of the first three and decodes every block. No other recording is in this repository, and the files that the breaks were cut from are not. The public firmware contains the breaks, with a disclaimer (OD-115).
 
 A loop has the right length if it equals the time from its first kick to the kick after its end. The next table compares the first cuts, which the owner heard, with that time (measured by this project from the peaks of the kick, to about 1 ms):
 
