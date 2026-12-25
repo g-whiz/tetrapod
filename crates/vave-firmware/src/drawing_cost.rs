@@ -54,6 +54,52 @@ const SYNTHESIZER_PAGES: [&str; 8] = [
     "bass page 7, knobs",
     "bass page 8, knobs",
 ];
+/// The white key of a hit of each kind, and the names of its pages.
+const HITS: [(u8, &[&str]); 6] = [
+    (
+        0,
+        &[
+            "kick page 1, knobs",
+            "kick page 2, knobs",
+            "kick page 3, knobs",
+            "kick page 4, knobs",
+        ],
+    ),
+    (
+        1,
+        &[
+            "snare page 1, knobs",
+            "snare page 2, knobs",
+            "snare page 3, knobs",
+            "snare page 4, knobs",
+        ],
+    ),
+    (
+        2,
+        &[
+            "clap page 1, knobs",
+            "clap page 2, knobs",
+            "clap page 3, knobs",
+        ],
+    ),
+    (4, &["hi-hat page 1, knobs", "hi-hat page 2, knobs"]),
+    (
+        5,
+        &[
+            "cymbal page 1, knobs",
+            "cymbal page 2, knobs",
+            "cymbal page 3, knobs",
+        ],
+    ),
+    (
+        7,
+        &[
+            "cowbell page 1, knobs",
+            "cowbell page 2, knobs",
+            "cowbell page 3, knobs",
+        ],
+    ),
+];
 /// The knobs with their turns on every page of a sound.
 const TURNS: [(Knob, i8); 4] = [
     (Knob::One, 3),
@@ -124,7 +170,10 @@ impl Device {
             self.read_waveforms();
             self.measure(name);
         }
-        self.show_pages(8, &SYNTHESIZER_PAGES);
+        self.show_pages(8, 0, &SYNTHESIZER_PAGES);
+        for (hit, pages) in HITS {
+            self.show_pages(0, hit, pages);
+        }
         self.show_chop();
         self.tap(home);
         self.tap(home);
@@ -164,10 +213,12 @@ impl Device {
         self.interface = Interface::new();
     }
 
-    /// Turns each knob on every page of the sound of the track with this white key.
-    fn show_pages(&mut self, key: u8, names: &[&str]) {
+    /// Turns each knob on every page of a sound. `key` is a white key of its track on the
+    /// overview, and `sound` one on the first screen of the track.
+    fn show_pages(&mut self, key: u8, sound: u8, names: &[&str]) {
         self.open(key);
         self.tap(Control::Button(Button::Seq));
+        self.tap(white(sound));
         self.tap(Control::Button(Button::Edit));
         for page in names {
             name(SCREEN, page);
