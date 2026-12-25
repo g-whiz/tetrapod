@@ -90,7 +90,7 @@ fn limit_voices(&mut self, count: u8, modulation: &mut TrackModulation);
 - `Placement` comes from the choice of the voice (Section 5.1) and is `Started`, `Dropped`, or `Silent`. `Started` names the voice and says whether it was free, sounded, or would have started another note in the same tick. In the last case, that other note is lost. `Placement::has_lost_note` covers both ways to lose a note, and the track counts one dropped note for each (proposal).
 - `TickContext` holds the `TrackModulation`, the recordings, and the tempo in quarter notes per frame. `with_loops` adds the loops of Section 4.3.3, without which a hit of `Metal` is silent. `TickBuffer` is `[f32; TICK_FRAMES]`. `render` writes over both buffers.
 - `render` gets the report as an argument of its own, because only the tick shows whether a recording is missing (proposal). It counts one `Fault::SilentRecording` in the first tick of such a note. The sampler already drops a note without a recording in `note_on`, so it counts this fault only if the recording disappears between `note_on` and the tick. The rejected alternative was a report inside `TickContext`, which would make the context mutable for one counter.
-- `limit_voices` serves the case of overload (Section 10). The track is to call it before the events of the first tick of a block, which comes with step 15. `Kit::end_hit` ends the hit of one voice, in the ring-down, and lowers no limit (Section 4.3.5).
+- `limit_voices` serves the case of overload (Section 10). The track is to call it before the events of the first tick of a block, and does not do so yet (step 15 of Section 15). `Kit::end_hit` ends the hit of one voice, in the ring-down, and lowers no limit (Section 4.3.5).
 - `note_values` of the module `note` turns a `NoteStart` into the `NoteValues` for `vave-mod`, and `pan_gains` gives the two gains of Section 7.4 for the pan of a voice and of its note. `ParameterTable` of the module `context` holds the places of the parameters of a module. All three instruments use them (proposal).
 - `note_on` chooses the voice before the tick is computed. All other parameters of the sound, and the recordings of the kit, are read afterwards in `render`, so a value that a lane sets on the step of the note already applies to it.
 - The choice of the voice itself needs `Voices` of the synthesizer earlier. `TrackModulation::next_choice` gives the value that this list has after the next tick, with the segments that the events of this tick have set (proposal). It works because no modulator moves a list.
@@ -1072,7 +1072,7 @@ A project stores the mixer as one shared module: shared place 0, kind 0, with th
 
 Shared places 1 to 7 stay empty in the first version. A shared module holds at most 12 parameters, so the EQ and the compressor of the master chain (OD-9) become modules in places of their own. `MixerChange` then also gets the place.
 
-- The channel sets the level and the pan of a track and gives the levels of its two sends to the mixer. The gains and the sends move in a straight line over each tick. If neither a lane nor a connection moves the level, a new value of it takes 128 frames instead, and the same holds for the pan (proposal). A turned knob would click in a single tick, and a lane or an LFO already gives a value for each tick. The second table after this list has the clicks.
+- The channel sets the level and the pan of a track and gives the levels of its two sends to the mixer. The gains and the sends move in a straight line over each tick. If neither a lane nor a connection moves the level, a new value of it takes 128 frames instead, and the same holds for the pan and for each send (proposal). A turned knob would click in a single tick, and a lane or an LFO already gives a value for each tick. The second table after this list has the clicks.
 - The sends take the signal after the level, pan, and mute of the channel, so a quieter track also sends less.
 - The return of the reverb has a fixed factor of 0.25. Full-scale noise at the longest decay gave a peak of 3.1 (Section 3.2 of `docs/design/benchmark.md`), which this factor brings below 1 for one track that sends at full level. Several tracks together can exceed 1, and the limiter then lowers the output.
 - The tempo is the difference between the positions of the first and the last tick of a block, divided by the ticks between them. The positions are rounded, so a steady song gives slightly different values. A new value therefore counts only if it differs from the last one by more than 0.001% (proposal). The smallest step of the tempo is 0.003% at 300 BPM, where it is smallest. Each track measures the tempo in the same way. The sequencer changes the tempo only at frame 0 of a block and a jump lies before the first of these positions, so the engine needs no further event. The positions go on while playback is stopped. If they do not move, the last tempo stays.
@@ -1105,8 +1105,11 @@ The channel gives nearly the same clicks for its level. These are the turns of a
 | Pan, 10% of the way | -60.0 dB | -45.7 dB |
 | Pan, from the middle to one side | -37.4 dB | -22.9 dB |
 | Pan, from one side to the other | -35.6 dB | -22.5 dB |
+| Send, 1 dB | -59.1 dB | -44.9 dB |
+| Send, 2 dB | -53.3 dB | -39.0 dB |
+| Send, from 0 dB to nothing | -37.4 dB | -22.9 dB |
 
-The sends keep the line over one tick. A click in them reaches the output only through the delay and the reverb (not measured).
+The clicks of a send are those in the input of the delay or the reverb.
 
 #### 8.2.1. Mute, Solo, and Throws
 
@@ -1214,34 +1217,41 @@ The ceiling limits the level of the signal and not the loudness of the speaker o
 
 ## 9. Changes During Playback
 
-This section describes the goal. Step 15 of Section 15 brings the parts of it that are missing. Until then, these rules hold:
-
-- A change of the instrument to another kind, and each `load`, start the new instrument at once, without a fade. The old sound stops within a tick, which can click.
-- After a `load`, the insert slots crossfade as they do after a single change, and the gains of the channel ramp from where they were.
-- A new instrument plays the notes that start in the same block.
-- A single change that sets the same kind of instrument again keeps the voices.
-
-The firmware owns the `Patch` of each track and passes the changes of a block in `TrackInput`. The engine applies them before the events of the first tick. A block has at most 32 changes per track, which is the constant `PATCH_CHANGES`. A track applies the first 32 of a longer list. The rest is lost, and one refused change counts for all of it (proposal). A caller sends a whole kit, which is about 121 changes, as a `load`.
+The firmware owns the `Patch` of each track. It lends the present one in every block and names the changes since the last block in `TrackInput`. The engine applies them before the events of the first tick. A block has at most 32 changes per track, which is the constant `PATCH_CHANGES`. A track applies the first 32 of a longer list. The rest is lost, and one refused change counts for all of it (proposal). A caller sends a whole kit, which is about 121 changes, as a `load`.
 
 | Change | What is heard |
 | --- | --- |
 | Base value, connection, modulator | The value ramps over one tick |
 | Choice, such as a filter type | The kernel fades or spreads the step itself |
 | Insert | Old and new insert process the same signal, and the output crossfades over one fade length |
-| Instrument | The old instrument fades out, and then the new one starts |
-| Whole patch | All sounding voices end. The rest is as above for each module of another kind, in one block. |
+| Instrument of another kind | As a whole patch |
+| Whole patch | The old instrument fades out with its voices, tails, and ring-downs, over the 256 frames of `FadeOut`. Then the track takes the whole patch, and the new instrument starts. Each insert of another kind crossfades from there, and the gains of the channel move over 128 frames from where they were. |
 
 A slot for a module holds two states: the present module and the one that leaves. The one that leaves is frozen, because its parameters are no longer in the patch.
 
-- While an instrument leaves, only the old one is rendered. The new one accepts notes, and those that wait start together when the fade ends. They are late by at most one fade length (proposal). The rejected alternative was to render both, which would make the most expensive block still more expensive.
 - An insert crossfade costs one more insert for the length of a fade. If an insert changes again during it, the present insert freezes, and the newest choice follows when the crossfade has ended. Choices in between are skipped.
 - A new instrument of the same kind, set by a single change, keeps its voices and ramps to the new values. The sequencer ends the notes of the old instrument (rule 4 in Section 7.2 of `docs/design/sequencer.md`).
 
 A whole patch needs several hundred single changes, and the track would play a mixture of two patches while they arrive. `TrackModulation::load` therefore takes a `Patch` at once, ends all voices, and clears the segments.
 
-- All voices of the engine end at a `load`: a chop as a tail, a hit in the ring-down, and a synthesizer voice in the shortest release or at once. This is also so when the instrument stays the same. A voice that went on would read 0 for each parameter that something moves, from the next tick on.
-- A `load` can end a chop while the tail still holds an older one, because the age of the chop does not matter there. Step 15 of Section 15 decides what happens then: the older tail stops at once, or the chop does.
-- The firmware calls `Sequencer::resend_lanes` for the track, so that the lanes go on (Section 10 of `docs/design/sequencer.md`).
+- No voice goes on after a `load`, also when the instrument stays the same. It would read 0 for each parameter that something moves, from the next tick on.
+- The firmware calls `Sequencer::resend_lanes` for the track, so that the lanes go on (Section 10 of `docs/design/sequencer.md`). It also does so when it changes the kind of the instrument.
+
+These rules hold for the fade of an instrument (proposal):
+
+- The fade begins with the block of the change and takes two blocks. It lies ahead of the inserts, so they ring on.
+- The track keeps the copy of its old patch until the fade is over, because the old instrument still reads it. In the third block, it copies the patch that the firmware lends in that block. A knob that the user turns meanwhile, another load, and another change of the instrument therefore need no queue and do not lengthen the fade. The track ignores the single changes of these blocks, because the lent patch holds them.
+- A change of the kind shows in the lent patch, so the firmware does not have to announce it. The track refuses a single change that names another kind than the lent patch.
+- Up to 4 new notes wait and start together in the first frame after the fade, so they are late by at most 256 frames. Each further note is lost and counted. A waiting note that ends meanwhile starts and ends in the same tick.
+- The segments of the lanes wait too, and move ahead in each tick, so the lanes are at the right place after the fade.
+- A silent instrument needs no fade. The track then takes the patch at once, and plays the notes of the same block. The track looks at the samples of its last tick, so this also holds in a silent part of a sound.
+- A block that is not finite ends the fade, because it is silent.
+
+Quick loads one after another, as when the user tries presets, each cut the sound with a fade. If a load comes in every block, the track plays one block of three.
+
+The rejected alternative was to render both instruments, which would make the most expensive block still more expensive. The memory of a track would also have to hold a second instrument and a second modulation.
+
+The track may read the lent patch in any block. Whoever changes the patch therefore waits until the tracks of a block are finished, or lends a copy. This concerns CPU0, which changes the patches, while CPU1 renders.
 
 The firmware loads the patch of at most one track per block, because preparing the targets makes that tick expensive.
 
@@ -1583,7 +1593,7 @@ These sizes were measured with `size_of` on a target with addresses of 32 bits:
 | `TrackReport`, `Channel` | 64 and 76 |
 | `Mixer`, without the lines of the delay and the reverb | 5,900 |
 
-A track has one instrument at present, so the second instrument of the table is still to come with step 15.
+A track has one instrument, because the old one fades out before the new one starts (Section 9). The second instrument of the table is therefore free.
 
 The largest parts of the kit are the last two ticks of its 4 voices, with 1,024 bytes, and the state of 4 hits, with 312 each. The largest model takes 256 bytes. A hit shares its memory between a model and the parts of a hybrid hit, because it never has both, and the noise shares the memory of the decoder. The kit needs no `ParameterTable`, because its parameters follow each other in the patch.
 
@@ -1677,6 +1687,7 @@ The tests of whole tracks drive the engine with a real `Sequencer`, because only
 - Output block: a block with a NaN or an infinity at any place becomes silent and is counted.
 - Limiter: for random input up to the largest `f32`, with random changes of the mixer and of the tempo, every sample stays within the ceiling. `vave-dsp` tests the kernel with NaN and infinities.
 - Changes: random patches, modules, and mixer changes in every block for 60 s keep the output finite and within the ceiling, and a refused change is counted. `just test-host` runs a short form, and `just test-host-long` the 60 s. After a change to another instrument, no note of the new one is lost, apart from those that Section 5 drops. After a `load` with the same instrument, no voice goes on, and each one that sounded ends.
+- Fade of an instrument: for each pair of instruments with all voices sounding, the two blocks after a load or a change of the kind are the sound that would have gone on, multiplied by the curve of `FadeOut`, and then there is silence. A low synthesizer note stays below the limit of Section 12.1, apart from the harmonics of its saw. Notes that wait give the same bits as notes that start after the fade on a new track. A knob turned in any block of the fade, a second load, and an instrument that changes and returns give the same bits as the final patch loaded at once. The lanes have the values of a track that loads nothing. While a clip plays, loads after every 1 to 17 blocks leave no voice.
 - Overload, which the module `overload` passes: for random loads of two tracks with up to 10 voices and notes, the plan equals the best one that a plain model finds among all choices. The model has its own sums. The plan never exceeds the budget unless the last new note of each track does so alone, every loss is needed, a protected voice goes only if it does not fit beside newer protected ones, and the same input gives the same plan. The real `Voices` of each instrument, which carry out random plans, never cost more than the plan says by the table, with notes in every tick, unison, chokes, and changed limits. The same holds for the real `Kit` with 4 models, alone and mixed, with and without chokes. The kit ends exactly the hits that the plan names, and after each tick it reports the hits that sound, as a record of the test has them.
 - Pressure, which exists too: one spike, a lasting overload, a song that fills each level, one that stays between two thresholds, and one that goes back and forth between two levels. From each level, random songs whose costs the table describes rightly come back to 0, also if their last new notes exceed the budget, and if their blocks take up to 9% more than planned.
 - Overload, with the real parts: the plan keeps the budget while notes start in every tick, `song-busy` with a usual patch ends no voice, and a repeated hit in a kit that fits ends no voice of another track.
@@ -1718,9 +1729,7 @@ The tests of the kit in `vave-engine` cover what Section 4.3.2 states: a soundin
 
 ## 13. Needed Changes in Other Crates
 
-| Crate | Change | Reason |
-| --- | --- | --- |
-| `vave-dsp` | The fade-out of a stereo signal. `FadeOut` covers only a voice of one channel, and `Crossfade` needs two signals. | Sections 5.3, 8.2, and 9 |
+No other crate needs a change at present.
 
 ### 13.1. Note Number of a Start
 
@@ -1762,10 +1771,10 @@ impl Track {
     pub const fn report(&self) -> &TrackReport;
 }
 impl<'a> TrackInput<'a> {
-    pub const fn new(track: TrackIndex, events: &'a BlockOutput, recordings: &'a [Recording<'a>]) -> Self;
+    pub const fn new(track: TrackIndex, events: &'a BlockOutput, patch: &'a Patch, recordings: &'a [Recording<'a>]) -> Self;
     pub const fn with_chops(self, chops: &'a Chops) -> Self;
     pub const fn with_loops(self, loops: Loops<'a>) -> Self;
-    pub const fn with_patch(self, patch: &'a Patch) -> Self;
+    pub const fn with_load(self) -> Self;
     pub const fn with_changes(self, changes: &'a [PatchChange]) -> Self;
     pub const fn with_shown(self, parameters: &'a [ParameterIndex]) -> Self;
 }
@@ -1947,7 +1956,7 @@ Each step is a change of its own that passes `just check`, is reviewed, and is m
 | 12 | Modules `insert` and `slot`, with the crossfade, which exist | 7, 8 |
 | 13 | Modules `audio`, `channel`, and `mixer`, with sends and limiter, which exist | 5, 8 |
 | 14 | Module `track`: the order of a tick, one instrument of each kind, the inserts, the channel, and the counters, which exist | 9 to 12 |
-| 15 | Changes of modules and patches during playback, the calls of `overload`, and what a `load` does while a tail sounds (Section 9) | 14, complete |
+| 15 | Changes of modules and patches during playback (Section 9), which exist, and the calls of `overload`, which do not | 14, complete |
 | 16 | Module `engine`: the four tracks with the mixer, and the tests for any split, which exist | 13, 14 |
 | 17 | `vave-kernels`: the kernels and their digests, which exist, a song that changes modules, and the engine as the full load of the benchmark | 15, 16 |
 | 18 | `vave-dsp`: the kernel `noise`, with the tests of Section 12.3, which exists. It has a late number so that the others stay as they are. | 6 |

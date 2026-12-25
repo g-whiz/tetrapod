@@ -22,8 +22,8 @@
 //! [`channel`] sets the level, the pan, and the sends of a track, and [`mixer`] adds the
 //! tracks. A [`TrackAudio`] goes from the one to the other.
 //!
-//! A change of the instrument, and a whole new patch, end the sound of the old instrument at
-//! once, which can click.
+//! A change of the instrument, and a whole new patch, first fade out the old instrument, as
+//! [`TrackInput`] describes.
 //!
 //! [`overload`] decides which voices end if a core has too much to do. Nothing calls it yet.
 //!
