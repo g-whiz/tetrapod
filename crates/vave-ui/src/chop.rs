@@ -1,6 +1,7 @@
 //! The view of the chop editor, and how its controls move a chop.
 
 use vave_engine::chops::Chop;
+use vave_seq::OTHER_BYTES;
 
 use crate::waves::Part;
 
@@ -163,4 +164,22 @@ fn moved(sample: u32, detents: i8, step: u32) -> u32 {
     } else {
         sample.saturating_add(distance)
     }
+}
+
+/// Returns a chop in the form that the undo keeps: the start, the end, and the
+/// recording.
+pub(crate) fn to_bytes(chop: Chop) -> [u8; OTHER_BYTES] {
+    let words = [chop.start(), chop.end(), chop.recording().into()].map(u32::to_le_bytes);
+    let mut bytes = [0; OTHER_BYTES];
+    for (byte, value) in bytes.iter_mut().zip(words.as_flattened()) {
+        *byte = *value;
+    }
+    bytes
+}
+
+/// Returns the chop that [`to_bytes`] turned into bytes.
+pub(crate) fn from_bytes(bytes: [u8; OTHER_BYTES]) -> Option<Chop> {
+    let mut words = bytes.as_chunks().0.iter().copied().map(u32::from_le_bytes);
+    let (start, end, recording) = (words.next()?, words.next()?, words.next()?);
+    Chop::new(u8::try_from(recording).ok()?, start, end).ok()
 }

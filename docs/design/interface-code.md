@@ -34,7 +34,7 @@ The font Rubik was shown to the owner, who did not object. That is not a decisio
 | Part | Content |
 | --- | --- |
 | `Interface` | The present screen, the held controls, and the notes that wait for a second tap. It takes an `Event` with its time and changes the session. |
-| `Session` | The song and the sequencer of `vave-seq`, a mixer, the peaks of the tracks, the breaks, and the 16 chops |
+| `Session` | The song, its history, and the sequencer of `vave-seq`, a mixer, the peaks of the tracks, the breaks, and the 16 chops |
 | `Shown` | What the display shows, as numbers: the counts of changes, and the parts that move by themselves |
 | `Picture` | Goes through the strips that can differ and passes on only the regions that changed |
 | `canvas` | The crate `vave-canvas` with the two fonts. It holds the only functions that write pixels: rectangle, rounded rectangle, frame, part of a frame, rectangle with a place in sixteenths of a pixel, lines of a waveform, icon, and text |
@@ -48,6 +48,22 @@ On the overview, the key of a clip with notes is lit, and that of an empty clip 
 - A clip that waits for its launch or its end flashes twice as fast. On the display, only a waiting launch flashes.
 - An end always waits for a full bar. `vave-seq` has one launch quantization for launches and ends. The interface leaves it at one bar, so this holds until a finer quantization can be set. Then `vave-seq` needs a command for an end that ignores it.
 
+These controls lead from screen to screen:
+
+| Control | Function |
+| --- | --- |
+| HOME, tapped | Goes one level up: from the editor of a chop to the grid, and from every other screen to the overview. It does nothing on the overview, because the list of projects does not exist. |
+| HOME, held for 350 ms | Leads to the overview |
+| EDIT, when it goes up | Goes one level down, into the clip or chop whose key was held, or else into the selected track or chop. It does nothing where no screen lies below. |
+| EDIT with OCT- or OCT+ | Takes back a step, or does it again. EDIT then opens nothing. |
+| OCT- and OCT+ | Turn the pages of a step editor, and change the octave of a synthesizer on its track |
+
+In a melody, OCT- and OCT+ turn the pages, so PRESETS changes the octave of the keys while no note is held (proposal).
+
+The undo covers notes, the lengths of clips, and chops. It covers neither the mixer nor launches (proposal). A step lasts while any key is down. With every key up, it lasts while one knob turns without a pause of 1 s. A note that a single tap removes after the wait for a second one is a step of its own. An undo in a step editor opens the clip that it changed, and one in the editor of a chop opens that chop. `Session::edit` goes past the undo and empties it, which the demo song needs.
+
+`Interface::handle` applies an undo at once, and does not wait for a quiet block. Section 6.3 of `docs/design/sequencer.md` gives the cycles and proposes a queue, which does not exist.
+
 The interface has no clock. Each call gets the time in milliseconds, so a test can state exactly when a key was pressed. A second tap counts within 250 ms, which one constant sets.
 
 The memory holds one strip and a checksum for each tile of 30 by 8 pixels, and no whole picture. A shape is drawn once for each strip that it touches, so every function computes a pixel from its place on the display and never from the strip. A test compares pictures drawn with different strips. It also compares the checksums of 12 pictures with stored ones, so a change of what a screen shows needs new checksums, and somebody looks at the new picture first.
@@ -60,7 +76,7 @@ The palette takes its dark tones, its track colours, and the ends of its pan sca
 
 ### 3.1. The Sampler
 
-The grid shows the 16 chops, each with its number and its waveform. A white key plays its chop and selects it. Holding the key and pressing EDIT opens the editor of this chop, and EDIT alone goes one level up.
+The grid shows the 16 chops, each with its number and its waveform. A white key plays its chop and selects it. EDIT opens the editor of the selected chop, or of the one whose key is held.
 
 The editor shows the waveform with its start and its end, and above it the whole break with a frame around the visible part. The values are milliseconds from the start of the break, with up to two decimals in a close view. These controls work there:
 

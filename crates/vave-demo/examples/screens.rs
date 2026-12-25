@@ -208,18 +208,18 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.open(white(2)?);
     device.save("chop")?;
     for number in [9, 12] {
-        device.tap(Control::Button(Button::Edit));
+        device.tap(home);
         device.open(white(number)?);
         device.event(Event::Turn(Knob::Presets, 1));
     }
-    device.tap(Control::Button(Button::Edit));
+    device.tap(home);
     device.tap(white(5)?);
     device.save("sampler")?;
     device.open(white(12)?);
     device.event(Event::Turn(Knob::Select, 1));
     device.event(Event::Turn(Knob::One, -7));
     device.save("chop-end")?;
-    device.tap(Control::Button(Button::Edit));
+    device.tap(home);
     device.open(white(2)?);
     device.event(Event::Turn(Knob::Three, 11));
     device.save("chop-close")?;

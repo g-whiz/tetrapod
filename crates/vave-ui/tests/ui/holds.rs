@@ -61,23 +61,6 @@ fn a_longer_note_takes_the_place_of_those_it_covers_when_the_editor_opens_again(
 }
 
 #[test]
-fn a_held_note_changes_again_after_a_look_at_another_screen() {
-    let mut stage = Stage::new();
-    stage.open(2, 0);
-    stage.press(white(0));
-    let home = button(Button::Home);
-    stage.press(home);
-    stage.press(black(1));
-    stage.release(home);
-    stage.turn(Knob::One, -5);
-    assert_eq!(stage.notes(2, 0), [(0, 16, LOWEST, 100)], "the mixer shows");
-    stage.wait(400);
-    stage.release(black(1));
-    stage.turn(Knob::One, -5);
-    assert_eq!(stage.notes(2, 0), [(0, 16, LOWEST, 80)]);
-}
-
-#[test]
 fn a_turn_of_any_knob_keeps_a_held_note() {
     let knobs = [
         Knob::Select,
@@ -120,21 +103,6 @@ fn a_second_tap_with_a_turn_does_not_split() {
 }
 
 #[test]
-fn two_keys_of_one_note_after_a_change_of_the_octave_hold_it_once() {
-    let mut stage = Stage::new();
-    stage.open(2, 0);
-    stage.press(white(7));
-    stage.tap(button(Button::OctaveUp));
-    stage.press(white(0));
-    stage.turn(Knob::One, -5);
-    assert_eq!(stage.notes(2, 0), [(0, 16, LOWEST + 12, 80)]);
-    stage.release(white(0));
-    assert_eq!(stage.notes(2, 0).len(), 1);
-    stage.turn(Knob::Select, 1);
-    assert_eq!(stage.notes(2, 0), [(0, 32, LOWEST + 12, 80)]);
-}
-
-#[test]
 fn the_editor_opens_the_clip_that_a_scene_launched() {
     let mut stage = Stage::with_demo();
     stage.tap(black(7));
@@ -167,31 +135,12 @@ fn a_clip_launched_while_the_overview_is_held_stays_selected() {
 }
 
 #[test]
-fn an_editor_stays_on_its_clip_after_a_look_at_the_overview() {
-    let mut stage = Stage::with_demo();
-    stage.open(0, 0);
-    let home = button(Button::Home);
-    stage.press(home);
-    stage.press(black(0));
-    stage.release(home);
-    stage.tap(white(1));
-    stage.turn(Knob::Select, 2);
-    stage.wait(400);
-    stage.release(black(0));
-    assert_eq!(stage.interface.screen(), Screen::Steps);
-    let before = stage.notes(0, 0).len();
-    stage.tap(button(Button::OctaveUp));
-    stage.tap(white(15));
-    assert_eq!(stage.notes(0, 0).len(), before + 1);
-}
-
-#[test]
 fn edit_ignores_a_clip_key_that_was_pressed_on_another_screen() {
     let mut stage = Stage::with_demo();
     stage.press(white(4));
     stage.tap(black(1));
     stage.tap(button(Button::Edit));
-    assert_eq!(stage.interface.screen(), Screen::Overview);
+    assert_eq!(stage.interface.screen(), Screen::Mixer);
     assert!(stage.session.is_running());
 }
 
@@ -271,15 +220,20 @@ fn a_screen_that_opens_during_a_look_stays() {
 }
 
 #[test]
-fn edit_does_not_leave_a_screen_while_home_is_down() {
+fn edit_and_home_together_do_nothing() {
     let mut stage = Stage::new();
-    stage.tap(button(Button::Edit));
-    stage.chord(button(Button::Home), button(Button::Edit));
+    let (edit, home) = (button(Button::Edit), button(Button::Home));
+    stage.chord(home, edit);
+    assert_eq!(stage.interface.screen(), Screen::Overview);
+    stage.tap(edit);
+    stage.chord(edit, home);
+    assert_eq!(stage.interface.screen(), Screen::Track);
+    stage.chord(home, edit);
     assert_eq!(stage.interface.screen(), Screen::Track);
 }
 
 #[test]
-fn a_look_ends_the_wait_for_a_second_tap() {
+fn home_ends_the_wait_for_a_second_tap() {
     let mut stage = Stage::new();
     stage.open(2, 0);
     stage.press(white(0));
@@ -287,8 +241,7 @@ fn a_look_ends_the_wait_for_a_second_tap() {
     stage.release(white(0));
     stage.tap(white(0));
     assert_eq!(stage.notes(2, 0).len(), 1);
-    stage.press(button(Button::Home));
-    stage.press(black(1));
+    stage.tap(button(Button::Home));
     assert_eq!(stage.notes(2, 0), []);
 }
 
@@ -311,15 +264,11 @@ fn is_kept(on: u8, meanwhile: fn(&mut Stage)) -> bool {
 fn a_short_press_removes_no_note_that_no_longer_shows() {
     for on in [0, 1, 2] {
         assert!(!is_kept(on, |_| {}), "a tap removes a note of track {on}");
-        let ways: [Way; 5] = [
+        let ways: [Way; 4] = [
             ("HOME", |stage| stage.tap(button(Button::Home))),
             ("SEQ", |stage| stage.tap(button(Button::Seq))),
             ("OCT+", |stage| stage.tap(button(Button::OctaveUp))),
             ("OCT-", |stage| stage.tap(button(Button::OctaveDown))),
-            ("a look at the mixer", |stage| {
-                stage.press(button(Button::Home));
-                stage.press(black(1));
-            }),
         ];
         for (name, way) in ways {
             assert!(is_kept(on, way), "track {on}, {name}");
@@ -402,24 +351,6 @@ fn a_button_keeps_a_held_note_whichever_goes_up_first() {
                 assert_eq!(count, 1, "track {on}, {name:?}, key first: {is_key_first}");
             }
         }
-    }
-}
-
-#[test]
-fn home_and_a_screen_key_after_a_short_press_keep_the_note() {
-    for on in [0, 1, 2] {
-        let mut stage = Stage::new();
-        stage.open(on, 0);
-        stage.tap(white(0));
-        stage.wait(1_000);
-        stage.press(white(0));
-        stage.press(button(Button::Home));
-        stage.release(white(0));
-        stage.press(black(1));
-        stage.release(black(1));
-        stage.release(button(Button::Home));
-        stage.wait(1_000);
-        assert_eq!(stage.notes(on, 0).len(), 1, "track {on}");
     }
 }
 

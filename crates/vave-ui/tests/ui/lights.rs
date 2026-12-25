@@ -128,7 +128,7 @@ fn the_step_that_plays_inverts_its_light() {
 fn a_melody_lights_the_notes_at_the_selected_step_and_its_octave() {
     let mut stage = Stage::new();
     stage.open(2, 0);
-    assert_eq!(octave_lights(&stage), (true, false), "a bass starts lower");
+    assert_eq!(octave_lights(&stage), (false, true), "pages follow");
     stage.press(white(0));
     stage.press(black(3));
     stage.turn(Knob::Select, 1);
@@ -137,6 +137,8 @@ fn a_melody_lights_the_notes_at_the_selected_step_and_its_octave() {
     assert_eq!(stage.lit_keys(), (vec![0], vec![3]));
     stage.turn(Knob::Select, 1);
     assert_eq!(stage.lit_keys(), (vec![], vec![]));
+    stage.tap(button(Button::Seq));
+    assert_eq!(octave_lights(&stage), (true, false), "a bass starts lower");
     for _ in 0..2 {
         stage.tap(button(Button::OctaveUp));
     }

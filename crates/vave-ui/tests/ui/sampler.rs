@@ -30,7 +30,7 @@ fn chop(stage: &Stage, number: u8) -> (u32, u32) {
 }
 
 #[test]
-fn edit_opens_the_chop_whose_key_went_down_last_and_then_goes_up_level_by_level() {
+fn edit_opens_the_chop_whose_key_went_down_last() {
     let mut stage = grid();
     stage.press(white(9));
     stage.press(white(4));
@@ -48,7 +48,7 @@ fn edit_opens_the_chop_whose_key_went_down_last_and_then_goes_up_level_by_level(
     stage.release(white(9));
     stage.release(white(4));
     for screen in [Screen::Track, Screen::Overview] {
-        stage.tap(button(Button::Edit));
+        stage.tap(button(Button::Home));
         assert_eq!(stage.interface.screen(), screen);
     }
 }
@@ -174,7 +174,7 @@ fn a_moving_edge_plays_the_chop_again_ten_times_a_second_at_most() {
     assert!(stage.starts_within(150).len() <= 1);
     assert_eq!(stage.starts_within(500), []);
     assert_eq!(stage.sounding(), [(1, 5)]);
-    stage.tap(button(Button::Edit));
+    stage.tap(button(Button::Home));
     stage.play(20);
     assert_eq!(stage.sounding(), [], "nothing hangs outside the editor");
 }

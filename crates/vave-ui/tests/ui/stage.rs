@@ -145,7 +145,7 @@ impl Stage {
 
     /// Opens the step editor of a clip.
     pub(crate) fn open(&mut self, on: u8, place: u8) {
-        if self.interface.screen() != Screen::Overview {
+        while self.interface.screen() != Screen::Overview {
             self.tap(button(Button::Home));
         }
         self.chord(white(4 * on + place), button(Button::Edit));

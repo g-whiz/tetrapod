@@ -2,8 +2,9 @@
 
 use vave_engine::{Recording, chops::Chop};
 use vave_seq::{
-    CLIP_STEPS, CLIPS, ClipId, ClipIndex, ClipStep, Command, Edit, EditError, Launch, Level,
-    NoteNumber, PULSES_PER_QUARTER, Pitch, SceneIndex, Status, TRACKS, TrackIndex, TrackStatus,
+    CLIP_STEPS, CLIPS, Changed, ClipId, ClipIndex, ClipStep, Command, Edit, HistoryError, Launch,
+    Level, NoteNumber, PULSES_PER_QUARTER, Pitch, SceneIndex, Status, TRACKS, TrackIndex,
+    TrackStatus,
 };
 
 use crate::{
@@ -22,6 +23,9 @@ const TAP_MILLIS: u32 = 350;
 /// After a tap on a note that began at an earlier step, a second tap can follow for
 /// this many milliseconds. Only then does the note disappear.
 const DOUBLE_TAP_MILLIS: u32 = 250;
+
+/// After this many milliseconds without a turn, the next one is another step of the undo.
+const PAUSE_MILLIS: u32 = 1_000;
 
 /// While an edge of a chop moves, the chop plays again at most this often, in
 /// milliseconds.
@@ -68,22 +72,6 @@ impl Screen {
             | Self::SecondFree
             | Self::Track
             | Self::Steps => Self::Overview,
-        }
-    }
-
-    /// Returns the screen of what is selected, one level down, if a selection leads there
-    /// without a held key.
-    const fn below(self) -> Option<Self> {
-        match self {
-            Self::Overview => Some(Self::Track),
-            Self::Mixer
-            | Self::Effects
-            | Self::Macros
-            | Self::FirstFree
-            | Self::SecondFree
-            | Self::Track
-            | Self::Steps
-            | Self::Chop => None,
         }
     }
 
@@ -163,7 +151,7 @@ struct Hold {
 struct Peek {
     key: Key,
     since: Time,
-    back: (Screen, TrackIndex, ClipIndex),
+    back: Screen,
 }
 
 /// A note that disappears unless a second tap follows.
@@ -198,6 +186,7 @@ struct Replay {
 /// interface.handle(Event::Turn(Knob::Select, 2), &mut session, time);
 /// let edit = Control::Button(Button::Edit);
 /// interface.handle(Event::Press(edit), &mut session, time);
+/// interface.handle(Event::Release(edit), &mut session, time);
 /// assert_eq!(interface.screen(), Screen::Track);
 /// ```
 #[derive(Clone, Debug)]
@@ -223,10 +212,12 @@ pub struct Interface {
     waves: Waves,
     holds: [Option<Hold>; Key::COUNT as usize],
     tapped: Option<TappedNote>,
-    /// Whether HOME is down and has not done anything yet.
     home: Home,
+    edit: EditButton,
+    /// The knob that turned last with every key up, since when nothing else happened.
+    turned: Option<(Knob, Time)>,
     /// The last edit that the song refused, for a caller that reports it.
-    refusal: Option<EditError>,
+    refusal: Option<HistoryError>,
     /// The number of events, each of which can change what the display shows.
     events: u32,
 }
@@ -234,9 +225,31 @@ pub struct Interface {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Home {
     Up,
-    Down,
-    /// Another control used it, so its release does nothing.
+    /// Since this time, HOME is down and has not done anything yet.
+    Down(Time),
+    /// It has led to the overview, or another control used it, so its release does
+    /// nothing.
     Used,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EditButton {
+    Up,
+    /// The release opens this.
+    Down(Target),
+    /// Another control used it, so its release opens nothing.
+    Used,
+}
+
+/// What EDIT opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    /// The clip whose key was held.
+    Clip(ClipId),
+    /// The chop whose key was held.
+    Chop(u8),
+    /// Whatever the screen selects.
+    Selection,
 }
 
 impl Default for Interface {
@@ -274,6 +287,8 @@ impl Interface {
             holds: [None; Key::COUNT as usize],
             tapped: None,
             home: Home::Up,
+            edit: EditButton::Up,
+            turned: None,
             refusal: None,
             events: 0,
         }
@@ -286,15 +301,22 @@ impl Interface {
     }
 
     /// Returns why the song refused a change since the last call, if it did.
-    pub const fn take_refusal(&mut self) -> Option<EditError> {
+    pub const fn take_refusal(&mut self) -> Option<HistoryError> {
         self.refusal.take()
     }
 
-    /// Lets the taps take effect that wait for a second one.
+    /// Lets the taps take effect that wait for a second one, and HOME when it is held.
     pub fn advance(&mut self, session: &mut Session, now: Time) {
         let is_over = |tapped: &mut TappedNote| now.millis_since(tapped.since) >= DOUBLE_TAP_MILLIS;
-        if let Some(tapped) = self.tapped.take_if(is_over) {
-            self.note(notes::remove(session, tapped.place));
+        if self.tapped.as_mut().is_some_and(is_over) {
+            self.finish_tap(session);
+        }
+        if let Home::Down(since) = self.home
+            && now.millis_since(since) >= TAP_MILLIS
+        {
+            self.home = Home::Used;
+            self.show(Screen::Overview, session);
+            self.events = self.events.wrapping_add(1);
         }
         if self
             .replay
@@ -326,13 +348,25 @@ impl Interface {
     pub fn handle(&mut self, event: Event, session: &mut Session, now: Time) {
         self.advance(session, now);
         self.events = self.events.wrapping_add(1);
+        self.begin_gesture(event, session, now);
         match event {
             Event::Press(Control::Key(key)) => self.press_key(key, session, now),
-            Event::Release(Control::Key(key)) => self.release_key(key, session, now),
-            Event::Press(Control::Button(button)) => self.press_button(button, session),
+            Event::Release(Control::Key(key)) => {
+                self.release_key(key, session, now);
+                if self.is_every_key_up() {
+                    session.end_step();
+                }
+            }
+            Event::Press(Control::Button(button)) => self.press_button(button, session, now),
             Event::Release(Control::Button(Button::Home)) => {
-                if core::mem::replace(&mut self.home, Home::Up) == Home::Down {
-                    self.show(Screen::Overview, session);
+                if let Home::Down(_) = core::mem::replace(&mut self.home, Home::Up) {
+                    self.show(self.screen.above(), session);
+                }
+            }
+            Event::Release(Control::Button(Button::Edit)) => {
+                if let EditButton::Down(target) = core::mem::replace(&mut self.edit, EditButton::Up)
+                {
+                    self.open(target, session);
                 }
             }
             Event::Release(Control::Button(_)) => {}
@@ -437,10 +471,8 @@ impl Interface {
             lights.switch_on(Control::Button(Button::Play));
         }
         let (is_down_lit, is_up_lit) = match (self.screen, Session::kind(self.track)) {
-            (Screen::Steps, TrackKind::Drums | TrackKind::Sampler) => {
-                (self.page > 0, self.page + 1 < PAGES)
-            }
-            (Screen::Steps | Screen::Track, TrackKind::Synthesizer) => {
+            (Screen::Steps, _) => (self.page > 0, self.page + 1 < PAGES),
+            (Screen::Track, TrackKind::Synthesizer) => {
                 let octave = self.octave();
                 (octave < 0, octave > 0)
             }
@@ -524,14 +556,12 @@ impl Interface {
 
     fn press_key(&mut self, key: Key, session: &mut Session, now: Time) {
         let place = key.place();
-        let is_home_down = self.home != Home::Up;
         if let Place::Black(number) = place
-            && (self.screen.is_for_performing() || is_home_down)
+            && self.screen.is_for_performing()
         {
             if let Some(screen) = Screen::PERFORMING.get(usize::from(number)) {
-                self.use_home();
                 self.peek_at(key, *screen, session, now);
-            } else if self.screen.is_for_performing() {
+            } else {
                 let action = self.press_performance_key(number - 6, session);
                 self.hold_key(key, action, now);
             }
@@ -580,11 +610,7 @@ impl Interface {
     fn release_key(&mut self, key: Key, session: &mut Session, now: Time) {
         if let Some(peek) = self.peek.take_if(|peek| peek.key == key) {
             if now.millis_since(peek.since) >= TAP_MILLIS {
-                let clip;
-                (self.screen, self.track, clip) = peek.back;
-                if self.screen == Screen::Steps {
-                    self.remember(ClipId::new(self.track, clip));
-                }
+                self.screen = peek.back;
             }
             return;
         }
@@ -615,7 +641,7 @@ impl Interface {
             notes::remove(session, note.place)
         } else if note.origin == Origin::SecondTap {
             let pitch = Pitch::Note(note.place.number);
-            session.edit(&Edit::Split(note.place.clip, note.selected, pitch))
+            session.change(&Edit::Split(note.place.clip, note.selected, pitch))
         } else {
             self.tapped = Some(TappedNote {
                 place: note.place,
@@ -626,10 +652,11 @@ impl Interface {
         self.note(result);
     }
 
-    fn press_button(&mut self, button: Button, session: &mut Session) {
+    fn press_button(&mut self, button: Button, session: &mut Session, now: Time) {
         self.keep_held_notes();
         match button {
-            Button::Home => self.home = Home::Down,
+            Button::Home if self.edit == EditButton::Up => self.home = Home::Down(now),
+            Button::Home => self.edit = EditButton::Used,
             Button::Edit => self.press_edit(session),
             Button::Seq => {
                 let screen = match self.screen {
@@ -656,6 +683,10 @@ impl Interface {
                     self.start(session);
                 }
             }
+            Button::OctaveDown | Button::OctaveUp if self.edit != EditButton::Up => {
+                self.edit = EditButton::Used;
+                self.go_back(button == Button::OctaveUp, session);
+            }
             Button::OctaveDown => self.press_octave(-1, session),
             Button::OctaveUp => self.press_octave(1, session),
             Button::Fx
@@ -669,10 +700,12 @@ impl Interface {
         }
     }
 
-    /// Opens the editor of the thing that is held, or goes up a level.
+    /// Remembers what the release of EDIT opens, and takes back what the key of a held
+    /// clip did.
     fn press_edit(&mut self, session: &mut Session) {
+        self.edit = EditButton::Used;
         if self.home != Home::Up {
-            self.use_home();
+            self.home = Home::Used;
             return;
         }
         let clip = self.present_holds().find_map(|hold| match hold.action {
@@ -693,24 +726,37 @@ impl Interface {
                 }
                 Undo::Stop => session.command(Command::Stop),
             }
-            self.open_steps(clip, session);
-            return;
-        }
-        if self.screen == Screen::Track
-            && Session::kind(self.track) == TrackKind::Sampler
+            self.edit = EditButton::Down(Target::Clip(clip));
+        } else if self.shows_chops()
             && let Some(number) = self.held_sound()
         {
-            self.select_sound(number);
-            self.open_chop(session);
-            return;
-        }
-        let is_alone = self
+            self.edit = EditButton::Down(Target::Chop(number));
+        } else if self
             .present_holds()
-            .all(|hold| matches!(hold.action, Action::Nothing | Action::Fill));
-        if is_alone {
-            let screen = self.screen;
-            self.show(screen.below().unwrap_or_else(|| screen.above()), session);
+            .all(|hold| matches!(hold.action, Action::Nothing | Action::Fill))
+        {
+            self.edit = EditButton::Down(Target::Selection);
         }
+    }
+
+    /// Goes one level down.
+    fn open(&mut self, target: Target, session: &mut Session) {
+        match target {
+            Target::Clip(clip) => self.open_steps(clip, session),
+            Target::Chop(number) => {
+                self.select_sound(number);
+                self.open_chop(session);
+            }
+            Target::Selection if self.screen == Screen::Overview => {
+                self.show(Screen::Track, session);
+            }
+            Target::Selection if self.shows_chops() => self.open_chop(session),
+            Target::Selection => {}
+        }
+    }
+
+    fn shows_chops(&self) -> bool {
+        self.screen == Screen::Track && Session::kind(self.track) == TrackKind::Sampler
     }
 
     fn press_octave(&mut self, direction: i8, session: &mut Session) {
@@ -722,17 +768,13 @@ impl Interface {
                     self.page = page;
                 }
             }
-            (Screen::Steps | Screen::Track, TrackKind::Synthesizer) => {
-                self.finish_tap(session);
-                let track = usize::from(self.track.number());
-                if let Some(octave) = self.octaves.get_mut(track) {
-                    let moved = (*octave + direction).clamp(-3, 3);
-                    if moved != *octave {
-                        *octave = moved;
-                        self.scroll(12 * direction);
-                    }
+            (Screen::Steps, TrackKind::Synthesizer) => {
+                let page = self.page.checked_add_signed(direction);
+                if page.is_some_and(|page| page < PAGES) {
+                    self.turn_step(PAGE_STEPS.cast_signed() * direction, session);
                 }
             }
+            (Screen::Track, TrackKind::Synthesizer) => self.change_octave(direction),
             (Screen::Track, TrackKind::Drums | TrackKind::Sampler)
             | (
                 Screen::Chop
@@ -744,6 +786,16 @@ impl Interface {
                 | Screen::SecondFree,
                 _,
             ) => {}
+        }
+    }
+
+    fn change_octave(&mut self, octaves: i8) {
+        let track = usize::from(self.track.number());
+        if let Some(octave) = self.octaves.get_mut(track) {
+            let old = *octave;
+            *octave = old.saturating_add(octaves).clamp(-3, 3);
+            let moved = *octave - old;
+            self.scroll(12 * moved);
         }
     }
 
@@ -760,6 +812,9 @@ impl Interface {
                     };
                 } else if self.screen == Screen::Chop {
                     self.change_break(detents, session, now);
+                } else if self.shows_melody() {
+                    self.finish_tap(session);
+                    self.change_octave(detents);
                 }
                 return;
             }
@@ -1061,7 +1116,11 @@ impl Interface {
         if session.chops().get(self.sound()) == Some(chop) {
             return;
         }
-        session.set_chop(self.sound(), chop);
+        let result = session.set_chop(self.sound(), chop);
+        self.note(result);
+        if result.is_err() {
+            return;
+        }
         match &mut self.replay {
             Some(replay) if now.millis_since(replay.since) < REPLAY_MILLIS => replay.is_due = true,
             _ => self.replay_chop(session, now),
@@ -1134,9 +1193,6 @@ impl Interface {
                 step: note.step(),
                 ..here
             };
-            if self.held_notes().any(|held| held == place) {
-                return Action::Sound(self.track);
-            }
             let origin = first_tap.map_or(Origin::Old, |_| Origin::SecondTap);
             (place, origin)
         } else {
@@ -1157,8 +1213,7 @@ impl Interface {
 
     fn peek_at(&mut self, key: Key, screen: Screen, session: &mut Session, now: Time) {
         self.finish_tap(session);
-        let present = (self.screen, self.track, self.clip_of(self.track));
-        let back = self.peek.map_or(present, |peek| peek.back);
+        let back = self.peek.map_or(self.screen, |peek| peek.back);
         self.peek = Some(Peek {
             key,
             since: now,
@@ -1191,18 +1246,68 @@ impl Interface {
     fn finish_tap(&mut self, session: &mut Session) {
         if let Some(tapped) = self.tapped.take() {
             self.note(notes::remove(session, tapped.place));
+            if self.is_every_key_up() {
+                session.end_step();
+            }
         }
     }
 
-    const fn note(&mut self, result: Result<(), EditError>) {
+    const fn note(&mut self, result: Result<(), HistoryError>) {
         if let Err(error) = result {
             self.refusal = Some(error);
         }
     }
 
-    const fn use_home(&mut self) {
-        if matches!(self.home, Home::Down) {
-            self.home = Home::Used;
+    fn is_every_key_up(&self) -> bool {
+        self.holds.iter().all(Option::is_none)
+    }
+
+    /// Ends the last step of the undo if an event begins another one.
+    ///
+    /// A step lasts while any key is down. With every key up, it lasts while the same
+    /// knob turns without a pause.
+    fn begin_gesture(&mut self, event: Event, session: &mut Session, now: Time) {
+        if !self.is_every_key_up() {
+            self.turned = None;
+            return;
+        }
+        let turned = match event {
+            Event::Turn(knob, _) => Some((knob, now)),
+            Event::Press(_) => None,
+            Event::Release(_) => return,
+        };
+        let goes_on = matches!(
+            (self.turned, turned),
+            (Some((old, since)), Some((new, _)))
+                if old == new && now.millis_since(since) < PAUSE_MILLIS
+        );
+        self.turned = turned;
+        if !goes_on {
+            session.end_step();
+        }
+    }
+
+    /// Takes back the last step of the undo, or does the last one again, and shows what
+    /// has changed if it belongs to the present editor.
+    fn go_back(&mut self, is_redo: bool, session: &mut Session) {
+        self.finish_tap(session);
+        self.let_go_of_notes(session);
+        let changed = if is_redo {
+            session.redo()
+        } else {
+            session.undo()
+        };
+        match (changed, self.screen) {
+            (Some(Changed::Clip(clip)), Screen::Steps) if clip != self.clip() => {
+                self.open_steps(clip, session);
+            }
+            (Some(Changed::Other(key)), Screen::Chop) => {
+                if let Ok(number) = u8::try_from(key) {
+                    self.select_sound(number);
+                    self.open_chop(session);
+                }
+            }
+            _ => {}
         }
     }
 

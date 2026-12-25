@@ -104,8 +104,10 @@ fn a_changed_chop_sounds_at_its_next_note() {
         let key = Control::Key(Key::white(0).unwrap());
         send(Event::Turn(Knob::Select, 1));
         send(Event::Press(edit));
+        send(Event::Release(edit));
         send(Event::Press(key));
         send(Event::Press(edit));
+        send(Event::Release(edit));
         send(Event::Release(key));
         send(Event::Turn(Knob::One, i8::try_from(start).unwrap()));
         send(Event::Press(key));

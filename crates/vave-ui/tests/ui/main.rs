@@ -22,3 +22,5 @@ mod shapes;
 mod sounds;
 #[cfg(test)]
 mod stage;
+#[cfg(test)]
+mod undo;
