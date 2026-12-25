@@ -916,6 +916,11 @@ impl Interface {
         self.mixer_row = MixerRow::Level;
         self.sounds = [0; TRACKS];
         self.octaves = OCTAVES;
+        self.peek = None;
+        self.replay = None;
+        self.tapped = None;
+        self.turned = None;
+        self.refusal = None;
     }
 
     fn go_up(&mut self, session: &mut Session) {
