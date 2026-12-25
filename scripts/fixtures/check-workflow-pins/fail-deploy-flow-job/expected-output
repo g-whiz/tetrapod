@@ -1,0 +1,2 @@
+.github/workflows/pages.yml:8: cannot read the line: the job that deploys has to be in block style
+.github/workflows/pages.yml:8: the job that deploys has to name the environment github-pages

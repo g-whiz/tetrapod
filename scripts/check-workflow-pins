@@ -2,6 +2,7 @@
 import os
 import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -73,6 +74,29 @@ FLOW_USES = re.compile(r"(^|[^A-Za-z0-9_-])uses([^A-Za-z0-9_-]|$)")
 FLOW_ALIAS = re.compile(r"[\[{,:?\s]\*")
 FLOW_PERMISSIONS = re.compile(r"(^|[^A-Za-z0-9_-])permissions([^A-Za-z0-9_-]|$)")
 MAPPING_VALUE = re.compile(r":(\s|$)")
+
+
+@dataclass
+class PermissionBlock:
+    """An open permissions: key."""
+
+    column: int
+    number: int
+    scope: str
+    writable: tuple
+    entries: int
+
+    def finding_when_empty(self):
+        return [] if self.entries else [(self.number, f"{self.scope} permissions key has no value")]
+
+
+@dataclass
+class Deploy:
+    """What the workflow that deploys has shown so far."""
+
+    has_trigger: bool = False
+    job_line: int | None = None
+    has_environment: bool = False
 
 
 def unquoted_characters(line):
@@ -266,9 +290,7 @@ def check_text(text, workflow, deploys):
     findings = []
     parents = []
     has_top_level = False
-    has_trigger = False
-    deploy_line = None
-    has_environment = False
+    deploy = Deploy() if deploys else None
     block = None
     for number, column, key, value in logical_lines(text, findings):
         if key == "uses":
@@ -279,32 +301,33 @@ def check_text(text, workflow, deploys):
             continue
         while parents and (parents[-1][0] > column or (key is not None and parents[-1][0] == column)):
             closed = parents.pop()
-            if block is not None and closed[0] == block[0]:
-                findings.extend(empty_permissions(block))
+            if block is not None and closed[0] == block.column:
+                findings.extend(block.finding_when_empty())
                 block = None
         if key is not None:
             parents.append((column, key))
         path = [name for _, name in parents]
         plain = PROPERTIES.sub("", value)
-        if deploys:
-            has_trigger = has_trigger or path == ["on"]
+        if deploy is not None:
+            deploy.has_trigger = deploy.has_trigger or path == ["on"]
             if path == ["jobs", DEPLOY_JOB]:
-                deploy_line = number
+                deploy.job_line = number
             elif path[:2] == ["jobs", DEPLOY_JOB] and names_environment(path) and plain:
-                has_environment = True
+                deploy.has_environment = True
             message = check_deploy(path, key, plain)
             if message:
                 findings.append((number, message))
         scope = permissions_scope(path) if key is not None else None
         if block is not None:
-            block[3] += 1
-            message = check_permission(block[2], key if key is not None else value, unquote(value) if key is not None else "", block[4])
+            block.entries += 1
+            name, level = (value, "") if key is None else (key, unquote(value))
+            message = check_permission(block.scope, name, level, block.writable)
             if message:
                 findings.append((number, message))
         elif scope is not None:
             has_top_level = has_top_level or scope == "top-level"
             writable = DEPLOY_PERMISSIONS if deploys and scope == "job-level" and path[1] == DEPLOY_JOB else ()
-            block = [column, number, scope, 1 if value else 0, writable]
+            block = PermissionBlock(column, number, scope, writable, entries=1 if value else 0)
             if value:
                 findings.extend((number, message) for message in check_permissions_value(scope, value, writable))
         elif path[:1] == ["jobs"] and len(path) <= 2:
@@ -317,19 +340,14 @@ def check_text(text, workflow, deploys):
             if plain.startswith("*"):
                 findings.append((number, "cannot read the line: an alias could hide the pull_request_target event"))
     if block is not None:
-        findings.extend(empty_permissions(block))
+        findings.extend(block.finding_when_empty())
     if workflow and not has_top_level:
         findings.append((1, "workflow has no top-level permissions key"))
-    if deploys and not has_trigger:
+    if deploy is not None and not deploy.has_trigger:
         findings.append((1, "the workflow that deploys has no key on:"))
-    if deploy_line is not None and not has_environment:
-        findings.append((deploy_line, f"the job that deploys has to name the environment {DEPLOY_ENVIRONMENT}"))
+    if deploy is not None and deploy.job_line is not None and not deploy.has_environment:
+        findings.append((deploy.job_line, f"the job that deploys has to name the environment {DEPLOY_ENVIRONMENT}"))
     return findings
-
-
-def empty_permissions(block):
-    _, number, scope, entries, _ = block
-    return [] if entries else [(number, f"{scope} permissions key has no value")]
 
 
 def is_action(path):
