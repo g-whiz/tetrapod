@@ -1,7 +1,9 @@
+use vave_kernels::drawing_log::{DRAWN, END, PART, PICTURE, SCREEN, START, TILE};
+
 use crate::{
     RecordError,
     cost::{Cost, Meter},
-    machine::power_on,
+    machine::{metered_step, power_on},
 };
 
 /// What a step of a picture costs, and how many tiles of 30 x 8 pixels it changed.
@@ -37,18 +39,10 @@ pub fn measure_drawing(image: &[u8], limit_ms: u64) -> Result<Vec<ScreenCost>, R
     let mut read = 0;
     let mut screens: Vec<ScreenCost> = Vec::new();
     let mut part = String::new();
+    let mut names = None;
     loop {
-        let step = board.step(&mut meter);
-        let soc = board.soc();
-        let log = &soc.console;
-        if let Err(reason) = step {
-            let log = log.clone();
-            return Err(RecordError::Fault { reason, log });
-        }
-        if soc.periph.ms() >= limit_ms {
-            let log = log.clone();
-            return Err(RecordError::Timeout { limit_ms, log });
-        }
+        metered_step(&mut board, &mut meter, limit_ms)?;
+        let log = &board.soc().console;
         let new = log.get(read..).unwrap_or_default();
         let Some(length) = new.iter().position(|byte| *byte == b'\n') else {
             continue;
@@ -56,30 +50,33 @@ pub fn measure_drawing(image: &[u8], limit_ms: u64) -> Result<Vec<ScreenCost>, R
         let line = String::from_utf8_lossy(&new[..length]).into_owned();
         read = log.len();
         let cost = meter.take();
-        if line == "end" {
-            return Ok(screens);
-        }
-        if let Some(name) = line.strip_prefix("part ") {
-            name.clone_into(&mut part);
-            continue;
-        }
-        if let Some(name) = line.strip_prefix("screen ") {
-            screens.push(ScreenCost {
-                name: format!("{part}: {name}"),
-                pictures: Vec::new(),
-            });
-            continue;
+        match names.take() {
+            Some(PART) => {
+                part = line;
+                continue;
+            }
+            Some(_) => {
+                screens.push(ScreenCost {
+                    name: format!("{part}: {line}"),
+                    pictures: Vec::new(),
+                });
+                continue;
+            }
+            None => {}
         }
         let pictures = screens.last_mut().map(|screen| &mut screen.pictures);
         match (line.as_str(), pictures) {
-            ("start", Some(_)) => {}
-            ("picture", Some(pictures)) => pictures.push(Vec::new()),
-            ("drawn", Some(pictures)) => {
+            (END, _) => return Ok(screens),
+            (PART, _) => names = Some(PART),
+            (SCREEN, _) => names = Some(SCREEN),
+            (START, Some(_)) => {}
+            (PICTURE, Some(pictures)) => pictures.push(Vec::new()),
+            (DRAWN, Some(pictures)) => {
                 if let Some(steps) = pictures.last_mut() {
                     steps.push(Step { cost, tiles: 0 });
                 }
             }
-            ("tile", Some(pictures)) => {
+            (TILE, Some(pictures)) => {
                 if let Some(step) = pictures.last_mut().and_then(|steps| steps.last_mut()) {
                     step.tiles += 1;
                 }

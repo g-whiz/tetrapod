@@ -11,12 +11,14 @@ mod stop;
 use fm1::{Board, entry};
 use static_cell::ConstStaticCell;
 use vave_demo::{Frame, Memory, Sound};
+use vave_kernels::drawing_log::{DRAWN, END, PART, PICTURE, SCREEN, START, TILE};
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, ClipId, ClipIndex, ClipSettings, ClipStep, ClipSwing, Edit, Note,
     NoteLength, NoteNumber, Pitch, StepCount, StepLength, TrackIndex,
 };
 use vave_ui::{
     Button, Control, Event, Interface, Key, Knob, Miniature, Picture, ProjectNumber, Session, Time,
+    canvas::TILE_WIDTH,
 };
 
 use crate::emulator_log::write_line;
@@ -31,36 +33,26 @@ const BLOCKS_BETWEEN: u32 = 8;
 /// The blocks of two bars at 165 BPM, after which a launched scene plays.
 const BLOCKS_OF_LAUNCH: u32 = 502;
 
-const SCENES: [&str; 4] = [
-    "part scene 1",
-    "part scene 2",
-    "part scene 3",
-    "part scene 4",
-];
+const SCENES: [&str; 4] = ["scene 1", "scene 2", "scene 3", "scene 4"];
 /// The white key of the first clip of each track, and the names of its editor.
 const EDITORS: [(u8, &str, &str); 4] = [
-    (0, "screen drum steps", "screen drum steps, step held"),
-    (4, "screen break steps", "screen break steps, step held"),
-    (8, "screen bass steps", "screen bass steps, note held"),
-    (12, "screen pad steps", "screen pad steps, note held"),
+    (0, "drum steps", "drum steps, step held"),
+    (4, "break steps", "break steps, step held"),
+    (8, "bass steps", "bass steps, note held"),
+    (12, "pad steps", "pad steps, note held"),
 ];
-const INSTRUMENTS: [(u8, &str); 4] = [
-    (0, "screen drums"),
-    (4, "screen chops"),
-    (8, "screen bass"),
-    (12, "screen pads"),
-];
+const INSTRUMENTS: [(u8, &str); 4] = [(0, "drums"), (4, "chops"), (8, "bass"), (12, "pads")];
 
 /// The pages of a synthesizer. The white line of the filter needs its envelope.
 const SYNTHESIZER_PAGES: [&str; 8] = [
-    "screen bass page 1, knobs",
-    "screen bass page 2, knobs",
-    "screen bass page 3, knobs",
-    "screen bass page 4, knobs",
-    "screen bass page 5, knobs",
-    "screen bass page 6, knobs",
-    "screen bass page 7, knobs",
-    "screen bass page 8, knobs",
+    "bass page 1, knobs",
+    "bass page 2, knobs",
+    "bass page 3, knobs",
+    "bass page 4, knobs",
+    "bass page 5, knobs",
+    "bass page 6, knobs",
+    "bass page 7, knobs",
+    "bass page 8, knobs",
 ];
 /// The knobs with their turns on every page of a sound.
 const TURNS: [(Knob, i8); 4] = [
@@ -71,7 +63,7 @@ const TURNS: [(Knob, i8); 4] = [
 ];
 
 static SESSION: ConstStaticCell<Session> = ConstStaticCell::new(Session::new());
-static PICTURE: ConstStaticCell<Picture> = ConstStaticCell::new(Picture::new());
+static DRAWING: ConstStaticCell<Picture> = ConstStaticCell::new(Picture::new());
 static OUTPUT: ConstStaticCell<BlockOutput> = ConstStaticCell::new(BlockOutput::new());
 static MEMORY: Memory = Memory::new();
 static BLOCK: ConstStaticCell<[Frame; FRAMES]> = ConstStaticCell::new([[0; 2]; FRAMES]);
@@ -89,7 +81,7 @@ struct Device {
 fn run(_: Board) -> ! {
     let mut device = Device {
         session: SESSION.take(),
-        picture: PICTURE.take(),
+        picture: DRAWING.take(),
         block: BLOCK.take(),
         output: OUTPUT.take(),
         sound: Sound::new(&MEMORY),
@@ -101,9 +93,18 @@ fn run(_: Board) -> ! {
         write_line("the demo does not fit");
         stop::halt_masked();
     }
+    if device.sound.take_refusal() {
+        write_line("the breaks or a setting are refused");
+        stop::halt_masked();
+    }
     device.show_screens();
-    write_line("end");
+    write_line(END);
     stop::halt_masked()
+}
+
+fn name(marker: &str, name: &str) {
+    write_line(marker);
+    write_line(name);
 }
 
 impl Device {
@@ -113,7 +114,7 @@ impl Device {
             self.tap(home);
             self.tap(black(key));
             self.play(BLOCKS_OF_LAUNCH);
-            write_line(scene);
+            name(PART, scene);
             self.show_performance();
             self.show_editors(key - 6);
         }
@@ -134,15 +135,17 @@ impl Device {
         }
         self.tap(black(6));
         self.play(BLOCKS_OF_LAUNCH);
-        write_line("part full clips");
+        name(PART, "full clips");
         self.show_performance();
         self.show_editors(0);
         self.tap(home);
-        if self.fill_clips(64).is_some() {
-            write_line("part long notes");
-            self.measure("screen overview");
-            self.show_editors(0);
+        if self.fill_clips(64).is_none() {
+            write_line("the long notes do not fit");
+            return;
         }
+        name(PART, "long notes");
+        self.measure("overview");
+        self.show_editors(0);
     }
 
     /// Shows the list with the demo in all four places, and the question of an unsaved
@@ -154,10 +157,10 @@ impl Device {
         self.interface.set_asks_to_save(true);
         self.turn(Knob::One, -1);
         self.tap(Control::Button(Button::Home));
-        self.measure("screen projects");
+        self.measure("projects");
         self.turn(Knob::Select, 1);
         self.tap(Control::Button(Button::Edit));
-        self.measure("screen save question");
+        self.measure("save question");
         self.interface = Interface::new();
     }
 
@@ -166,8 +169,8 @@ impl Device {
         self.open(key);
         self.tap(Control::Button(Button::Seq));
         self.tap(Control::Button(Button::Edit));
-        for name in names {
-            write_line(name);
+        for page in names {
+            name(SCREEN, page);
             self.picture.forget();
             self.measure_picture();
             for (knob, detents) in TURNS {
@@ -185,17 +188,17 @@ impl Device {
         self.tap(Control::Button(Button::Edit));
         self.release(white(2));
         self.read_waveforms();
-        self.measure("screen chop");
+        self.measure("chop");
         self.measure_scrolling();
         self.measure_reading();
     }
 
     fn show_performance(&mut self) {
         self.tap(Control::Button(Button::Home));
-        self.measure("screen overview");
+        self.measure("overview");
         self.measure_idle_events();
         self.tap(black(1));
-        self.measure("screen mixer");
+        self.measure("mixer");
     }
 
     fn show_editors(&mut self, clip: u8) {
@@ -229,7 +232,7 @@ impl Device {
 
     /// Scrolls the waveform before each picture, so that nearly all of it moves.
     fn measure_scrolling(&mut self) {
-        write_line("screen chop, scrolling");
+        name(SCREEN, "chop, scrolling");
         for detents in [0, 3, 3, -4] {
             self.turn(Knob::Four, detents);
             self.read_waveforms();
@@ -239,14 +242,14 @@ impl Device {
 
     /// Reads blocks of samples for a new view of a whole break, one in each step.
     fn measure_reading(&mut self) {
-        write_line("screen reading 505 samples");
+        name(SCREEN, "reading 505 samples");
         self.turn(Knob::Three, -20);
-        write_line("picture");
+        write_line(PICTURE);
         let mut is_reading = true;
         while is_reading {
-            write_line("start");
+            write_line(START);
             is_reading = self.interface.prepare(self.session);
-            write_line("drawn");
+            write_line(DRAWN);
         }
     }
 
@@ -279,8 +282,8 @@ impl Device {
         Some(())
     }
 
-    fn measure(&mut self, name: &str) {
-        write_line(name);
+    fn measure(&mut self, screen: &str) {
+        name(SCREEN, screen);
         self.picture.forget();
         for _ in 0..=LATER_PICTURES {
             self.measure_picture();
@@ -290,7 +293,7 @@ impl Device {
 
     /// Measures pictures that follow an event without an effect, while nothing moves.
     fn measure_idle_events(&mut self) {
-        write_line("screen overview, idle event");
+        name(SCREEN, "overview, idle event");
         for _ in 0..2 {
             self.release(Some(Control::Button(Button::Save)));
             self.measure_picture();
@@ -298,19 +301,19 @@ impl Device {
     }
 
     fn measure_picture(&mut self) {
-        write_line("picture");
+        write_line(PICTURE);
         let now = self.now();
         let mut is_complete = false;
         while !is_complete {
             let mut tiles = 0;
-            write_line("start");
+            write_line(START);
             is_complete = self.picture.draw_next(
                 self.interface.shown(self.session, now),
                 |canvas| self.interface.draw(canvas, self.session, now),
-                |region| tiles += region.width() / 30,
+                |region| tiles += usize::from(region.width()) / TILE_WIDTH,
             );
-            write_line("drawn");
-            (0..tiles).for_each(|_| write_line("tile"));
+            write_line(DRAWN);
+            (0..tiles).for_each(|_| write_line(TILE));
         }
     }
 

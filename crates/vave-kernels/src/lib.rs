@@ -77,6 +77,24 @@ pub const RESULTS_START: [u32; 2] = [u32::from_le_bytes(*b"DSP "), u32::from_le_
 /// The words that follow the results in the log of a device image.
 pub const RESULTS_END: [u32; 2] = [u32::from_le_bytes(*b"DSP "), u32::from_le_bytes(*b"DONE")];
 
+/// The lines that the image which draws the screens of the interface logs for the host.
+pub mod drawing_log {
+    /// The next line names what plays from now on.
+    pub const PART: &str = "part";
+    /// The next line names the screen whose pictures follow.
+    pub const SCREEN: &str = "screen";
+    /// A picture begins.
+    pub const PICTURE: &str = "picture";
+    /// A step of a picture begins.
+    pub const START: &str = "start";
+    /// The step ends.
+    pub const DRAWN: &str = "drawn";
+    /// The step has changed one more tile. The line follows [`DRAWN`].
+    pub const TILE: &str = "tile";
+    /// Everything is drawn.
+    pub const END: &str = "end";
+}
+
 /// A computation whose results must match bit for bit on the device and on
 /// the host.
 #[derive(Clone, Copy, Debug)]

@@ -358,7 +358,7 @@ fn drawing_cost(image: &[u8]) -> Result<String, String> {
         let steps = screen.pictures.iter().flatten();
         let step = steps.map(|step| step.cost.calibrated_cycles()).max();
         let step = step.unwrap_or_default();
-        largest = largest.max(percent(step, CYCLES_PER_BLOCK));
+        largest = largest.max(step);
         lines.push(format!(
             "{:<42} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>9} {:>9}",
             screen.name,
@@ -372,12 +372,15 @@ fn drawing_cost(image: &[u8]) -> Result<String, String> {
             tenths(percent(step, CYCLES_PER_BLOCK)),
         ));
     }
-    let (largest_text, limit) = (tenths(largest), tenths(STEP_LIMIT));
+    let (largest_text, limit) = (
+        tenths(percent(largest, CYCLES_PER_BLOCK)),
+        tenths(STEP_LIMIT),
+    );
     lines.push(format!(
         "the slowest step needs {largest_text} of a block, and the limit is {limit}"
     ));
     let table = lines.join("\n");
-    if largest > STEP_LIMIT {
+    if largest * 1_000 > STEP_LIMIT * CYCLES_PER_BLOCK {
         return Err(table);
     }
     Ok(table)

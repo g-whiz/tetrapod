@@ -5,7 +5,7 @@ use vave_kernels::{BLOCK_FRAMES, Event, Kernel, Memory, RESULTS_START, StoreCall
 use crate::{
     RecordError,
     cost::{Cost, Meter},
-    machine::power_on,
+    machine::{metered_step, power_on},
 };
 
 const WORD: usize = 4;
@@ -260,25 +260,11 @@ pub fn measure_cost(image: &[u8], limit_ms: u64) -> Result<ImageCost, CostError>
     let mut block = Block::default();
     let mut stack = StackRange::START;
     loop {
-        let fault = |reason, log: &[u8]| {
-            CostError::Run(RecordError::Fault {
-                reason,
-                log: log.to_vec(),
-            })
-        };
-        if let Err(reason) = board.step(&mut meter) {
-            return Err(fault(reason, &board.soc().console));
-        }
+        metered_step(&mut board, &mut meter, limit_ms).map_err(CostError::Run)?;
         if let Some(pointer) = board.main_stack_pointer() {
             stack.add(pointer);
         }
         let soc = board.soc();
-        if soc.periph.ms() >= limit_ms {
-            return Err(CostError::Run(RecordError::Timeout {
-                limit_ms,
-                log: soc.console.clone(),
-            }));
-        }
         let (words, _) = soc.console.as_chunks::<WORD>();
         if words.len() == words_seen {
             continue;

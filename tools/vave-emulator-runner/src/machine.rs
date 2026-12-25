@@ -5,6 +5,7 @@ use vave_kernels::LOG_REGISTER;
 use crate::{
     block::{CLOCK_TICKS, CORE_ADDRESSES, clock_ticks, clock_ticks_at, with_clock_ticks},
     board::{Board, Stop},
+    cost::Meter,
 };
 
 pub(crate) const FLASH_WINDOW: u32 = 0x0200_0000;
@@ -130,6 +131,25 @@ pub(crate) fn power_on(image: &[u8]) -> Board {
     } else {
         Board::power_on(image, NOMINAL_MHZ)
     }
+}
+
+/// Executes one instruction and adds its cost to `meter`.
+pub(crate) fn metered_step(
+    board: &mut Board,
+    meter: &mut Meter,
+    limit_ms: u64,
+) -> Result<(), RecordError> {
+    let result = board.step(meter);
+    let soc = board.soc();
+    if let Err(reason) = result {
+        let log = soc.console.clone();
+        return Err(RecordError::Fault { reason, log });
+    }
+    if soc.periph.ms() >= limit_ms {
+        let log = soc.console.clone();
+        return Err(RecordError::Timeout { limit_ms, log });
+    }
+    Ok(())
 }
 
 /// Boots `image`, the raw contents of the application flash, and records it

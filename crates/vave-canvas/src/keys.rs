@@ -71,9 +71,6 @@ pub(crate) fn add_area(
         (first, end)
     };
     let (upper, lower) = near(area.y, area.height, top, HEIGHT);
-    if area.y >= (top + HEIGHT) * scale || area.y + area.height <= top * scale {
-        return;
-    }
     let end = area.x + area.width + scale - 1;
     for tile in tiles(area.x.div_euclid(scale), end.div_euclid(scale)) {
         let start = i16::try_from(tile).unwrap_or(0) * COLUMNS;
