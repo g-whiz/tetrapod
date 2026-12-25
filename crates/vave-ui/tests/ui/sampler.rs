@@ -180,6 +180,19 @@ fn a_moving_edge_plays_the_chop_again_ten_times_a_second_at_most() {
 }
 
 #[test]
+fn a_held_home_ends_the_chop_that_plays_again() {
+    let mut stage = editor(5);
+    stage.play(200);
+    stage.turn(FINE, 1);
+    stage.play(20);
+    assert_eq!(stage.sounding(), [(1, 5)]);
+    stage.press(button(Button::Home));
+    stage.wait(1_000);
+    stage.play(20);
+    assert_eq!(stage.sounding(), [], "nothing hangs outside the editor");
+}
+
+#[test]
 fn a_changed_chop_reads_only_its_own_samples_again() {
     let mut stage = grid();
     let blocks = |stage: &mut Stage| {
