@@ -1,11 +1,16 @@
-use crate::canvas::{Canvas, Pixels, ROWS, WIDTH};
+use vave_canvas::{Keys, TILE_WIDTH, TILES};
+
+use crate::{
+    canvas::{Canvas, Pixels, ROWS, WIDTH},
+    shown::{Shown, Strips},
+};
 
 /// The width and the height of the display in pixels.
 pub const SIZE: u16 = 240;
 
 const STRIPS: usize = WIDTH / ROWS;
-const TILE_WIDTH: usize = 30;
-const TILES: usize = WIDTH / TILE_WIDTH;
+/// The most tiles that are drawn at once, which limits how long a step takes.
+const PART: usize = 4;
 
 /// A rectangle of the display with its new pixels.
 #[derive(Clone, Copy, Debug)]
@@ -43,17 +48,27 @@ impl<'pixels> Region<'pixels> {
     }
 }
 
-/// Draws the display in strips of 8 rows, and finds what changed.
+/// Finds the parts of the display that changed, and draws only these.
 ///
-/// It keeps a checksum of each tile of 30 x 8 pixels instead of the picture. Two
-/// different tiles have the same checksum with a chance of about 1 in 4 billion,
+/// A [`Shown`] tells the strips that can look different. For these, a key for each tile
+/// of 30 x 8 pixels tells whether it does. The key is a checksum of the shapes that touch
+/// the tile. Two different tiles have the same key with a chance of about 1 in 4 billion,
 /// and then the old one stays until it changes again.
 #[derive(Clone, Debug)]
 pub struct Picture {
     pixels: Pixels,
-    bytes: [u8; WIDTH * ROWS * 2],
-    checksums: [[Option<u32>; TILES]; STRIPS],
-    next: usize,
+    bytes: [u8; PART * TILE_WIDTH * ROWS * 2],
+    /// The key of what each tile shows. A tile without one is drawn when its strip is
+    /// looked at again, because its content changed between the search and the drawing.
+    keys: [[Option<u32>; TILES]; STRIPS],
+    /// What the last step drew from.
+    shown: Option<Shown>,
+    /// The strips in which a change is still to be looked for.
+    waiting: Strips,
+    /// The strip and the tile at which the next step goes on.
+    next: (usize, usize),
+    /// The new keys of this strip, if a change was found and is not drawn yet.
+    found: Option<[Option<u32>; TILES]>,
 }
 
 impl Default for Picture {
@@ -63,84 +78,163 @@ impl Default for Picture {
 }
 
 impl Picture {
-    /// The number of strips from the top of the display to the bottom.
-    pub const STRIPS: usize = STRIPS;
-
     /// Creates a picture for a display that shows something unknown.
     #[must_use]
     pub const fn new() -> Self {
         Self {
             pixels: [[0; WIDTH]; ROWS],
-            bytes: [0; WIDTH * ROWS * 2],
-            checksums: [[None; TILES]; STRIPS],
-            next: 0,
+            bytes: [0; PART * TILE_WIDTH * ROWS * 2],
+            keys: [[None; TILES]; STRIPS],
+            shown: None,
+            waiting: Strips::ALL,
+            next: (0, 0),
+            found: None,
         }
     }
 
     /// Sends the whole display again in the next round, for example after a transfer
-    /// to the display failed.
+    /// to the display failed. A caller that opens another [`Session`](crate::Session)
+    /// needs it too, because the changes of each session are counted from 0.
     pub fn forget(&mut self) {
-        self.checksums = [[None; TILES]; STRIPS];
+        self.keys = [[None; TILES]; STRIPS];
+        self.waiting = Strips::ALL;
+        self.found = None;
     }
 
-    /// Lets `draw` fill the next strip, and passes each region that changed to
-    /// `show`. After the last strip, it returns `true` and goes on at the top.
+    /// Goes one step on, from the top of the display to the bottom. Returns `true` when
+    /// nothing more changed below, and the next step starts at the top.
     ///
-    /// The canvas still holds an earlier strip, so `draw` has to clear it first.
+    /// A step either looks for changes in one strip of 8 rows, or it draws one region of
+    /// the changes that were found there and passes it to `show`. When nothing changed
+    /// since the last round, it only compares `shown`.
+    ///
+    /// When another screen opens, the step starts at the top, so the display changes once
+    /// from the top to the bottom.
+    ///
+    /// `shown` stands for what `draw` puts on the canvas, which is everything that the
+    /// display shows, starting with [`Canvas::clear`]. A step calls `draw` at most once.
     pub fn draw_next(
         &mut self,
-        draw: impl FnOnce(&mut Canvas<'_>),
-        mut show: impl FnMut(Region<'_>),
+        shown: Shown,
+        draw: impl Fn(&mut Canvas<'_>),
+        show: impl FnOnce(Region<'_>),
     ) -> bool {
-        let strip = self.next;
-        self.next = (strip + 1) % STRIPS;
-        let coordinate = |pixels: usize| u16::try_from(pixels).unwrap_or(SIZE);
-        let top = coordinate(strip * ROWS);
-        draw(&mut Canvas::new(&mut self.pixels, top.cast_signed()));
+        let old = self.shown.replace(shown);
+        if old.is_some_and(|old| shown.is_other_view(&old)) {
+            self.next = (0, 0);
+            self.found = None;
+        }
+        let changed = old.map_or(Strips::ALL, |old| shown.changed_since(&old));
+        self.waiting.add(changed);
+        match self.found {
+            Some(new) => self.draw_found(new, draw, show),
+            None => self.find_change(draw),
+        }
+    }
 
-        let mut is_changed = [false; TILES];
-        let Some(checksums) = self.checksums.get_mut(strip) else {
+    fn find_change(&mut self, draw: impl Fn(&mut Canvas<'_>)) -> bool {
+        let Some(strip) = self.waiting.next(self.next.0) else {
+            self.next = (0, 0);
             return true;
         };
-        for (tile, (old, is_changed)) in checksums.iter_mut().zip(&mut is_changed).enumerate() {
-            let new = Some(checksum(&self.pixels, tile));
-            *is_changed = *old != new;
-            *old = new;
+        self.next = (strip, 0);
+        self.waiting.remove(strip);
+        let mut new: Keys = [0; TILES];
+        draw(&mut Canvas::keys(&mut new, top_of(strip).cast_signed()));
+        let new = new.map(Some);
+        let old = self.keys.get(strip);
+        let Some(tile) = old.and_then(|old| changed_tile(old, &new, 0)) else {
+            return self.leave_strip();
+        };
+        self.next = (strip, tile);
+        self.found = Some(new);
+        false
+    }
+
+    fn draw_found(
+        &mut self,
+        new: [Option<u32>; TILES],
+        draw: impl Fn(&mut Canvas<'_>),
+        show: impl FnOnce(Region<'_>),
+    ) -> bool {
+        let (strip, start) = self.next;
+        let Some(old) = self.keys.get_mut(strip) else {
+            return self.leave_strip();
+        };
+        let end = (start..TILES.min(start + PART))
+            .find(|tile| old.get(*tile) == new.get(*tile))
+            .unwrap_or_else(|| TILES.min(start + PART));
+        let top = top_of(strip);
+        let columns = coordinate(start * TILE_WIDTH)..coordinate(end * TILE_WIDTH);
+        draw(&mut Canvas::part(
+            &mut self.pixels,
+            top.cast_signed(),
+            (columns.start.cast_signed(), columns.end.cast_signed()),
+        ));
+        show(Region {
+            x: columns.start,
+            y: top,
+            width: columns.end - columns.start,
+            bytes: copy(
+                &self.pixels,
+                start * TILE_WIDTH..end * TILE_WIDTH,
+                &mut self.bytes,
+            ),
+        });
+        let next = changed_tile(old, &new, end);
+        let is_current = !self.waiting.contains(strip);
+        for (old, new) in old.iter_mut().zip(new).take(end).skip(start) {
+            *old = new.filter(|_| is_current);
         }
-        let mut first = 0;
-        for run in is_changed.chunk_by(|left, right| left == right) {
-            if run.first() == Some(&true) {
-                let columns = first * TILE_WIDTH..(first + run.len()) * TILE_WIDTH;
-                show(Region {
-                    x: coordinate(columns.start),
-                    y: top,
-                    width: coordinate(columns.len()),
-                    bytes: copy(&self.pixels, columns, &mut self.bytes),
-                });
-            }
-            first += run.len();
+        if let Some(tile) = next {
+            self.next = (strip, tile);
+            return false;
         }
-        self.next == 0
+        self.leave_strip()
+    }
+
+    const fn leave_strip(&mut self) -> bool {
+        self.found = None;
+        self.next = match self.waiting.next(self.next.0 + 1) {
+            Some(strip) => (strip, 0),
+            None => (0, 0),
+        };
+        self.next.0 == 0
     }
 }
 
-fn checksum(pixels: &Pixels, tile: usize) -> u32 {
-    let columns = tile * TILE_WIDTH..(tile + 1) * TILE_WIDTH;
-    let row_parts = pixels.iter().filter_map(|row| row.get(columns.clone()));
-    row_parts.flatten().fold(0x811c_9dc5, |sum: u32, pixel| {
-        (sum.rotate_left(5) ^ u32::from(*pixel)).wrapping_mul(0x9e37_79b1)
-    })
+fn coordinate(pixels: usize) -> u16 {
+    u16::try_from(pixels).unwrap_or(SIZE)
+}
+
+fn top_of(strip: usize) -> u16 {
+    coordinate(strip * ROWS)
+}
+
+/// Returns the first tile from `first` on whose key is another one.
+fn changed_tile(
+    old: &[Option<u32>; TILES],
+    new: &[Option<u32>; TILES],
+    first: usize,
+) -> Option<usize> {
+    let mut tiles = old.iter().zip(new).enumerate().skip(first);
+    tiles
+        .find(|(_, (old, new))| old != new)
+        .map(|(tile, _)| tile)
 }
 
 fn copy<'bytes>(
     pixels: &Pixels,
     columns: core::ops::Range<usize>,
-    bytes: &'bytes mut [u8; WIDTH * ROWS * 2],
+    bytes: &'bytes mut [u8],
 ) -> &'bytes [u8] {
-    let count = columns.len() * ROWS * 2;
-    let row_parts = pixels.iter().filter_map(|row| row.get(columns.clone()));
-    for (pixel, place) in row_parts.flatten().zip(bytes.as_chunks_mut().0) {
-        *place = pixel.to_be_bytes();
+    let width = columns.len();
+    let (places, _) = bytes.as_chunks_mut::<2>();
+    for (row, places) in pixels.iter().zip(places.chunks_exact_mut(width.max(1))) {
+        let row = row.get(columns.clone()).unwrap_or_default();
+        for (pixel, place) in row.iter().zip(places) {
+            *place = pixel.to_be_bytes();
+        }
     }
-    bytes.get(..count).unwrap_or_default()
+    bytes.get(..width * ROWS * 2).unwrap_or_default()
 }

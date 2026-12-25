@@ -2,15 +2,16 @@
 
 use vave_seq::{
     CLIP_STEPS, CLIPS, ClipId, ClipIndex, ClipStep, Command, Edit, EditError, Launch, Level,
-    NoteNumber, Pitch, SceneIndex, TRACKS, TrackIndex,
+    NoteNumber, PULSES_PER_QUARTER, Pitch, SceneIndex, Status, TRACKS, TrackIndex, TrackStatus,
 };
 
 use crate::{
-    Button, Control, Event, Key, Knob, Lights, MixerRow, Send, Session, Time, TrackKind,
+    Button, Control, Event, Key, Knob, Lights, MixerRow, Send, Session, Shown, Time, TrackKind,
     canvas::Canvas,
     control::Place,
     draw,
     notes::{self, NotePlace, PAGE_STEPS, PAGES, ValuePage},
+    session::NO_SOUND,
 };
 
 /// A press shorter than this many milliseconds is a tap.
@@ -80,8 +81,8 @@ enum Action {
 enum Undo {
     /// The clip was empty, so nothing was launched.
     Nothing,
-    /// The launch waits in place of an earlier one.
-    Cancel(Option<ClipIndex>),
+    /// The first launch waits in place of the second one.
+    Replace(Launch, Launch),
     /// The launch also started playback.
     Stop,
 }
@@ -171,6 +172,8 @@ pub struct Interface {
     home: Home,
     /// The last edit that the song refused, for a caller that reports it.
     refusal: Option<EditError>,
+    /// The number of events, each of which can change what the display shows.
+    events: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,6 +216,7 @@ impl Interface {
             tapped: None,
             home: Home::Up,
             refusal: None,
+            events: 0,
         }
     }
 
@@ -238,6 +242,7 @@ impl Interface {
     /// Applies an event, which happened at `now`.
     pub fn handle(&mut self, event: Event, session: &mut Session, now: Time) {
         self.advance(session, now);
+        self.events = self.events.wrapping_add(1);
         match event {
             Event::Press(Control::Key(key)) => self.press_key(key, session, now),
             Event::Release(Control::Key(key)) => self.release_key(key, session, now),
@@ -255,6 +260,16 @@ impl Interface {
     /// Draws the part of the present screen that lies on the canvas.
     pub fn draw(&self, canvas: &mut Canvas<'_>, session: &Session, now: Time) {
         draw::screen(canvas, self, session, now);
+    }
+
+    /// Returns what stands for the picture that [`draw`](Self::draw) would draw now.
+    #[must_use]
+    pub fn shown(&self, session: &Session, now: Time) -> Shown {
+        Shown::new(self, session, now, [self.events, session.changes()])
+    }
+
+    pub(crate) fn is_down(&self, key: Key) -> bool {
+        self.hold(key).is_some()
     }
 
     pub(crate) const fn track(&self) -> TrackIndex {
@@ -313,8 +328,9 @@ impl Interface {
     #[must_use]
     pub fn lights(&self, session: &Session, now: Time) -> Lights {
         let mut lights = Lights::default();
+        let status = session.status(NO_SOUND);
         for key in Key::all() {
-            if self.is_lit(key, session, now) {
+            if self.is_lit(key, session, &status, now) {
                 lights.switch_on(Control::Key(key));
             }
         }
@@ -351,21 +367,18 @@ impl Interface {
         lights
     }
 
-    fn is_lit(&self, key: Key, session: &Session, now: Time) -> bool {
+    fn is_lit(&self, key: Key, session: &Session, status: &Status, now: Time) -> bool {
         let is_down = self.hold(key).is_some();
         match (key.place(), self.screen) {
             (Place::Black(number), screen) if screen.is_for_performing() => {
                 let screen_of_key = Screen::PERFORMING.get(usize::from(number));
                 screen_of_key.map_or_else(
-                    || is_down || is_scene_lit(number - 6, session, now),
+                    || is_down || is_scene_lit(number - 6, session, status, now),
                     |screen| *screen == self.screen,
                 )
             }
             (Place::White(number), Screen::Overview) => {
-                clip_of_key(number).is_some_and(|clip| match session.waiting(clip.track()) {
-                    Some(waiting) if waiting == clip.clip() => now.is_blink_on(),
-                    _ => plays(session, clip),
-                })
+                clip_of_key(number).is_some_and(|clip| is_clip_lit(clip, session, status, now))
             }
             (Place::White(number), Screen::Mixer) => {
                 let Ok(track) = TrackIndex::new(number / 4) else {
@@ -569,13 +582,9 @@ impl Interface {
         if let Some((clip, undo)) = clip {
             match undo {
                 Undo::Nothing => {}
-                Undo::Cancel(before) => {
-                    if session.waiting(clip.track()) == Some(clip.clip()) {
-                        session.command(Command::CancelLaunch(clip.track()));
-                        if let Some(before) = before {
-                            let launch = Launch::Start(before);
-                            session.command(Command::Launch(clip.track(), launch));
-                        }
+                Undo::Replace(waiting, before) => {
+                    if session.waiting_launch(clip.track()) == waiting {
+                        let_wait(session, clip.track(), before);
                     }
                 }
                 Undo::Stop => session.command(Command::Stop),
@@ -767,18 +776,30 @@ impl Interface {
         }
     }
 
+    /// Launches a clip, or ends the one that plays. A second press takes this back while
+    /// it still waits.
     fn launch(&mut self, clip: ClipId, session: &mut Session) -> Action {
         if !session.has_notes(clip) {
             return Action::Clip(clip, Undo::Nothing);
         }
         self.remember(clip);
-        let before = session.waiting(clip.track());
-        session.command(Command::Launch(clip.track(), Launch::Start(clip.clip())));
-        if session.is_running() {
-            return Action::Clip(clip, Undo::Cancel(before));
+        let track = clip.track();
+        let start = Launch::Start(clip.clip());
+        if !session.is_running() {
+            let_wait(session, track, start);
+            session.command(Command::Start);
+            return Action::Clip(clip, Undo::Stop);
         }
-        session.command(Command::Start);
-        Action::Clip(clip, Undo::Stop)
+        let before = session.waiting_launch(track);
+        let is_playing = session.position(clip).is_some();
+        let next = match before {
+            Launch::Stop if is_playing => Launch::Keep,
+            _ if before == start => Launch::Keep,
+            _ if is_playing => Launch::Stop,
+            _ => start,
+        };
+        let_wait(session, track, next);
+        Action::Clip(clip, Undo::Replace(next, before))
     }
 
     /// Launches the clips of a scene that hold notes. The other tracks play on.
@@ -1050,19 +1071,59 @@ fn clips_of_scene(scene: SceneIndex) -> impl Iterator<Item = ClipId> {
     TrackIndex::all().filter_map(move |track| Some(ClipId::new(track, clip?)))
 }
 
-fn plays(session: &Session, clip: ClipId) -> bool {
-    session.position(clip).is_some()
+/// Lets a launch wait on a track in place of any other one.
+fn let_wait(session: &mut Session, track: TrackIndex, launch: Launch) {
+    session.command(match launch {
+        Launch::Keep => Command::CancelLaunch(track),
+        Launch::Stop | Launch::Start(_) => Command::Launch(track, launch),
+    });
 }
 
-fn is_scene_lit(number: u8, session: &Session, now: Time) -> bool {
+/// Returns whether the flash of what waits on a track is on. It is twice as fast as the
+/// beat, and starts with the launch.
+pub(crate) fn is_wait_on(track: TrackStatus, now: Time) -> bool {
+    const HALF_BEAT: u32 = PULSES_PER_QUARTER as u32 / 2;
+    track.pulses_until_launch().map_or_else(
+        || now.is_blink_on(),
+        |pulses| {
+            let passed = (HALF_BEAT - pulses % HALF_BEAT) % HALF_BEAT;
+            passed < HALF_BEAT / 2
+        },
+    )
+}
+
+/// Returns the light of the key of a clip: dark for an empty one, on for one with notes,
+/// and flashing for one that plays, waits, or is about to end.
+fn is_clip_lit(clip: ClipId, session: &Session, status: &Status, now: Time) -> bool {
+    let track = status.track(clip.track());
+    let position = track
+        .position()
+        .filter(|_| track.clip() == Some(clip.clip()));
+    match (track.waiting(), position) {
+        (Launch::Start(waiting), _) if waiting == clip.clip() => is_wait_on(track, now),
+        (Launch::Stop, Some(_)) => is_wait_on(track, now),
+        (_, Some(position)) => session.is_beat_on(clip, position),
+        (_, None) => session.has_notes(clip),
+    }
+}
+
+fn is_scene_lit(number: u8, session: &Session, status: &Status, now: Time) -> bool {
     let Ok(scene) = SceneIndex::new(number) else {
         return false;
     };
     let clips = || clips_of_scene(scene).filter(|clip| session.has_notes(*clip));
-    if clips().any(|clip| session.waiting(clip.track()) == Some(clip.clip())) {
-        return now.is_blink_on();
+    let waits = |clip: &ClipId| {
+        let launch = status.track(clip.track()).waiting();
+        launch == Launch::Start(clip.clip())
+    };
+    if let Some(clip) = clips().find(waits) {
+        return is_wait_on(status.track(clip.track()), now);
     }
-    clips().next().is_some() && clips().all(|clip| plays(session, clip))
+    clips().next().is_some()
+        && clips().all(|clip| {
+            let track = status.track(clip.track());
+            track.position().is_some() && track.clip() == Some(clip.clip())
+        })
 }
 
 fn press_mixer_key(number: u8, session: &mut Session) -> Action {

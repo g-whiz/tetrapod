@@ -10,10 +10,10 @@ use std::{
 };
 
 use vave_emulator_runner::{
-    BlockCost, Cost, CostFigure, ImageCost, Package, RamTimingCheck, SILENT_FRAMES, StopAt,
+    BlockCost, Cost, CostFigure, ImageCost, Package, RamTimingCheck, SILENT_FRAMES, Step, StopAt,
     TONE_FRAMES, check_block, check_prototype, check_ram_reader, check_ram_timing, check_recovery,
     check_results, check_tone, compare_cost_table, describe_log, emulator_package,
-    holds_log_register, largest_stages, measure_cost, record, report_ram_timing,
+    holds_log_register, largest_stages, measure_cost, measure_drawing, record, report_ram_timing,
 };
 use vave_kernels::{BLOCK_FRAMES, RESULTS_END, TONE_LINE, load::Stage};
 use vave_ram_timing::{CASES, FIRST_COMMAND, IMAGE_START, RESULT_WORDS, RESULTS_START, Results};
@@ -40,6 +40,9 @@ FM-1 emulator and checks what they do. CHECK is one of:
   cost-table IMAGE
                   the costs with which the engine plans a block match the
                   estimates for this image
+  drawing-cost IMAGE
+                  an estimate of the cycles that the drawing of each screen takes,
+                  without misses of the caches
   prototype IMAGE the interface starts, answers keys on every screen that the
                   script opens, plays its song in time, and stops
   recovery RELEASE TEST
@@ -74,6 +77,7 @@ Exits 1 when a file fails the check, and 2 when one cannot be read or written.
 ";
 
 const LIMIT_MS: u64 = 10_000;
+const DRAWING_LIMIT_MS: u64 = 60_000;
 const HOLDS_LOG_REGISTER: &str = "the image holds the address of the log register";
 
 fn main() -> io::Result<ExitCode> {
@@ -123,6 +127,7 @@ fn main() -> io::Result<ExitCode> {
         ("results", [image]) => results(image),
         ("cost", [image]) => cost(image),
         ("cost-table", [image]) => cost_table(image),
+        ("drawing-cost", [image]) => drawing_cost(image),
         ("prototype", [image]) => check_prototype(image)
             .map(|()| "answers its keys and plays in time".to_owned())
             .map_err(|error| error.to_string()),
@@ -321,6 +326,66 @@ fn tone(image: &[u8], expected_log: &str) -> Result<String, String> {
     let [left, right] =
         check_tone(recording.frames()).map_err(|error| format!("{error}, {log}"))?;
     Ok(format!("left {left}, right {right}, {log}"))
+}
+
+/// The cycles of a block of 128 frames and those of a thirtieth of a second, at 320 MHz.
+const CYCLES_PER_BLOCK: u64 = 928_798;
+const CYCLES_PER_PICTURE: u64 = 320_000_000 / 30;
+/// What plays while a step may need more than [`STEP_LIMIT`]: more long notes than anybody
+/// can hear at once, one over the other.
+const UNLIMITED: &str = "long notes";
+/// The most that a step of a picture may need, in thousandths of a block.
+const STEP_LIMIT: u64 = 400;
+
+fn drawing_cost(image: &[u8]) -> Result<String, String> {
+    let screens = measure_drawing(image, DRAWING_LIMIT_MS).map_err(|error| error.to_string())?;
+    let percent = |part: u64, whole: u64| part * 1_000 / whole;
+    let tenths = |value: u64| format!("{}.{} %", value / 10, value % 10);
+    let cycles = |steps: &[Step]| -> u64 {
+        let costs = steps.iter().map(|step| step.cost.calibrated_cycles());
+        costs.sum()
+    };
+    let tiles = |steps: &[Step]| -> usize { steps.iter().map(|step| step.tiles).sum() };
+    let mut lines = vec![format!(
+        "calibrated cycles of a picture, without the transfer to the display and without misses of the caches\n{:<42} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>9} {:>9}",
+        "screen", "full", "of 1/30 s", "tiles", "later", "of 1/30 s", "tiles", "step", "of block"
+    )];
+    let mut largest = 0;
+    for screen in &screens {
+        let Some((full, later)) = screen.pictures.split_first() else {
+            continue;
+        };
+        let slowest = later.iter().map(|steps| cycles(steps)).max();
+        let slowest = slowest.unwrap_or_default();
+        let most_tiles = later.iter().map(|steps| tiles(steps)).max();
+        let steps = screen.pictures.iter().flatten();
+        let step = steps.map(|step| step.cost.calibrated_cycles()).max();
+        let step = step.unwrap_or_default();
+        if !screen.name.starts_with(UNLIMITED) {
+            largest = largest.max(percent(step, CYCLES_PER_BLOCK));
+        }
+        lines.push(format!(
+            "{:<42} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>9} {:>9}",
+            screen.name,
+            cycles(full),
+            tenths(percent(cycles(full), CYCLES_PER_PICTURE)),
+            tiles(full),
+            slowest,
+            tenths(percent(slowest, CYCLES_PER_PICTURE)),
+            most_tiles.unwrap_or_default(),
+            step,
+            tenths(percent(step, CYCLES_PER_BLOCK)),
+        ));
+    }
+    let (largest_text, limit) = (tenths(largest), tenths(STEP_LIMIT));
+    lines.push(format!(
+        "the slowest step needs {largest_text} of a block, and the limit is {limit}, which does not count for {UNLIMITED}"
+    ));
+    let table = lines.join("\n");
+    if largest > STEP_LIMIT {
+        return Err(table);
+    }
+    Ok(table)
 }
 
 fn cost(image: &[u8]) -> Result<String, String> {

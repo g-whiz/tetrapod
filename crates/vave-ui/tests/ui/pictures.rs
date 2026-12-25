@@ -1,7 +1,13 @@
-use vave_ui::canvas::{Area, Canvas, Colour, ROWS};
-use vave_ui::{Button, Knob, Picture};
+use core::cell::Cell;
 
-use crate::stage::{Stage, black, button, track, white};
+use vave_seq::{ClipSettings, ClipSwing, Edit, StepCount, StepLength};
+use vave_ui::canvas::{Area, Canvas, Colour, Pixels, ROWS, SMALL, WIDTH};
+use vave_ui::{Button, Knob, Picture, Screen, Shown};
+
+use crate::stage::{Stage, black, button, clip, track, white};
+
+/// The widest region that a step may send.
+const WIDEST: u16 = 120;
 
 #[test]
 fn a_picture_without_a_change_sends_nothing() {
@@ -81,9 +87,9 @@ const CHECKSUMS: [u32; 9] = [
     0xd3ce_25e6,
     0xfc93_7574,
     0x25fb_eac3,
-    0x0754_70a2,
-    0xf672_94b8,
-    0x53c3_1fd3,
+    0xa054_7e2b,
+    0x7993_4028,
+    0xc5b6_2a29,
 ];
 
 fn checksum(picture: &[[u8; 2]]) -> u32 {
@@ -244,16 +250,310 @@ fn a_change_of_any_channel_or_of_the_order_of_pixels_is_sent() {
         |x| Colour::new(0, 0, if x % 2 == 0 { 16 } else { 8 }),
     ];
     let mut picture = Picture::new();
-    for look in looks {
-        for _ in 0..Picture::STRIPS {
-            let mut sent = 0;
+    for (number, look) in (0..).zip(looks) {
+        let mut sent = 0;
+        let mut is_complete = false;
+        while !is_complete {
             let draw = |canvas: &mut Canvas<'_>| {
                 for x in 0..240 {
                     canvas.fill(Area::new(x, 0, 1, 240), look(x));
                 }
             };
-            picture.draw_next(draw, |region| sent += region.bytes().len());
-            assert_eq!(sent, 240 * ROWS * 2);
+            is_complete = picture.draw_next(Shown::other(number), draw, |region| {
+                sent += region.bytes().len();
+            });
+        }
+        assert_eq!(sent, 240 * 240 * 2);
+    }
+}
+
+/// A shape with random numbers: its kind, its area, its corner, a part, and its colour.
+#[derive(Clone, Copy)]
+struct RandomShape([i16; 8]);
+
+impl RandomShape {
+    fn draw(self, canvas: &mut Canvas<'_>) {
+        let [kind, x, y, width, height, radius, part, colour] = self.0;
+        let area = Area::new(x, y, width, height);
+        let shade = u8::try_from(colour * 60).unwrap();
+        let colour = Colour::new(shade, 255 - shade, 90);
+        match kind {
+            0 => canvas.fill(area, colour),
+            1 => canvas.rounded(area, radius, colour),
+            2 => canvas.frame(area, radius, 2, colour),
+            3 => canvas.frame_part(area, (radius, 2), colour, 2 * part),
+            4 => canvas.fine(
+                Area::new(x * 16 + part, y * 16 + radius, width * 5, height * 5),
+                colour,
+            ),
+            _ => canvas.text(
+                &SMALL,
+                ["1", "R108", "C#2"][usize::from(shade / 100)],
+                (x, y),
+                colour,
+            ),
         }
     }
+}
+
+/// Changes one number of one shape at a time, and compares the display with a new
+/// drawing of all shapes.
+#[test]
+fn every_change_of_any_shape_reaches_the_display() {
+    let mut random = 3_u32;
+    let mut below = |end: i16| {
+        random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        i16::try_from((random >> 8) % u32::from(end.unsigned_abs())).unwrap()
+    };
+    let ends = [6, 260, 260, 120, 120, 14, 210, 5];
+    let offsets = [0, -10, -10, 1, 1, 0, 0, 0];
+    let mut shapes = [RandomShape([0; 8]); 9];
+    let mut picture = Picture::new();
+    let mut display = vec![[0; 2]; 240 * 240];
+    for round in 0..3_000 {
+        let number = usize::from(below(8).unsigned_abs());
+        let shape = &mut shapes[usize::from(below(9).unsigned_abs())].0;
+        if round % 4 == 0 {
+            *shape = core::array::from_fn(|number| below(ends[number]) + offsets[number]);
+        } else if round % 4 < 3 {
+            let lowest = offsets[number];
+            let near = shape[number] + below(3) - 1;
+            shape[number] = near.clamp(lowest, ends[number] + lowest - 1);
+        } else {
+            shape[number] = below(ends[number]) + offsets[number];
+        }
+        let draw = |canvas: &mut Canvas<'_>| {
+            canvas.clear(Colour::new(0, 0, 0));
+            for shape in shapes {
+                shape.draw(canvas);
+            }
+        };
+        let mut is_complete = false;
+        while !is_complete {
+            is_complete = picture.draw_next(Shown::other(round), draw, |region| {
+                let width = usize::from(region.width());
+                let start = usize::from(region.y()) * 240 + usize::from(region.x());
+                for (row, pixels) in region.bytes().as_chunks().0.chunks(width).enumerate() {
+                    display[start + row * 240..][..width].copy_from_slice(pixels);
+                }
+            });
+        }
+        let mut expected = Vec::new();
+        for top in (0..240).step_by(ROWS) {
+            let mut pixels: Pixels = [[0; WIDTH]; ROWS];
+            draw(&mut Canvas::new(&mut pixels, top));
+            expected.extend(pixels.into_iter().flatten().map(u16::to_be_bytes));
+        }
+        assert!(display == expected, "round {round}: a change is missing");
+    }
+}
+
+/// Each of the four clips moves the end of its line, which touches at most three tiles
+/// at a corner.
+#[test]
+fn a_playing_clip_redraws_only_what_moves() {
+    const TILE: usize = 30 * ROWS;
+    let mut stage = Stage::with_demo();
+    stage.tap(white(0));
+    stage.play(2_000);
+    stage.draw();
+    let mut most = 0;
+    for _ in 0..60 {
+        stage.play(33);
+        most = most.max(stage.draw());
+        assert_eq!(stage.draw(), 0);
+    }
+    assert!((1..=4 * 3 * TILE).contains(&most), "overview: {most}");
+}
+
+/// Compares the strips that are named from what a screen shows with a search through all
+/// of them, on every screen and with clips that play, wait, and change. Each step names
+/// the screen that it opens and tells whether something moves there by itself.
+#[test]
+fn no_strip_with_a_change_is_left_out() {
+    type Case = (Screen, bool, fn(&mut Stage));
+    let steps: [Case; 13] = [
+        (Screen::Overview, true, |stage| stage.tap(black(6))),
+        (Screen::Overview, true, |stage| stage.tap(white(1))),
+        (Screen::Overview, true, |stage| stage.tap(white(6))),
+        (Screen::Mixer, true, |stage| stage.tap(black(1))),
+        (Screen::Overview, true, |stage| {
+            stage.tap(button(Button::Home));
+        }),
+        (Screen::Steps, true, |stage| stage.open(0, 1)),
+        (Screen::Steps, true, |stage| {
+            stage.tap(button(Button::OctaveUp));
+        }),
+        (Screen::Steps, true, |stage| stage.open(1, 2)),
+        (Screen::Steps, true, |stage| stage.open(2, 0)),
+        (Screen::Steps, true, |stage| stage.turn(Knob::Select, 16)),
+        (Screen::Steps, true, |stage| stage.press(white(3))),
+        (Screen::Track, false, |stage| {
+            stage.tap(button(Button::Seq));
+        }),
+        (Screen::Track, false, |stage| {
+            stage.tap(button(Button::Play));
+        }),
+    ];
+    let mut stage = Stage::with_demo();
+    let mut searched = Picture::new();
+    let mut number = 0;
+    for (place, (screen, is_moving, step)) in steps.into_iter().enumerate() {
+        step(&mut stage);
+        assert_eq!(stage.interface.screen(), screen, "step {place}");
+        let mut moved = 0;
+        for round in 0..180 {
+            number += 1;
+            for on in 0..4 {
+                let peak = f32::from(u8::try_from((number * 7 + on * 31) % 100).unwrap()) / 100.0;
+                stage
+                    .session
+                    .set_peak(track(u8::try_from(on).unwrap()), peak);
+            }
+            let expected = stage.draw_searched(&mut searched, number);
+            assert_eq!(stage.draw(), expected, "step {place}, round {round}");
+            if round > 0 {
+                moved += usize::from(expected > 0);
+            }
+            stage.play(41);
+        }
+        assert_eq!(moved > 20, is_moving, "step {place} moved {moved} times");
+    }
+}
+
+/// The playhead leaves the page in view and comes back, and the pages above follow it.
+#[test]
+fn the_playhead_leaves_no_trace_when_it_changes_the_page() {
+    for on in 0..4 {
+        let mut stage = Stage::with_demo();
+        stage.tap(black(7));
+        stage.play(3_000);
+        stage.open(on, 1);
+        let settings = ClipSettings::new(
+            StepCount::new(32).unwrap(),
+            StepLength::Sixteenth,
+            ClipSwing::Follows,
+        );
+        let edit = Edit::Settings(clip(on, 1), settings);
+        stage.session.edit(&edit).unwrap();
+        stage.draw();
+        let mut pages = Vec::new();
+        for _ in 0..200 {
+            stage.play(23);
+            stage.draw();
+            assert!(stage.drawn_from(0) == stage.display, "track {on}");
+            let status = stage.session.status(&stage.patches).track(track(on));
+            pages.push(status.position().unwrap().step().number() / 16);
+        }
+        pages.dedup();
+        assert!(pages.len() >= 3, "track {on} plays the pages {pages:?}");
+    }
+}
+
+/// A step draws the shapes at most once, and sends at most a limited part of a strip.
+#[test]
+fn a_step_does_a_limited_amount_of_work() {
+    let mut stage = Stage::with_demo();
+    stage.tap(black(6));
+    stage.play(2_000);
+    let mut picture = Picture::new();
+    let mut round = |stage: &Stage| {
+        let (now, calls) = (stage.time(), Cell::new(0));
+        let mut steps = 0;
+        let mut is_complete = false;
+        while !is_complete {
+            let before = calls.get();
+            is_complete = picture.draw_next(
+                stage.interface.shown(&stage.session, now),
+                |canvas| {
+                    calls.set(calls.get() + 1);
+                    stage.interface.draw(canvas, &stage.session, now);
+                },
+                |region| assert!(region.width() <= WIDEST, "{} pixels", region.width()),
+            );
+            assert!(calls.get() - before <= 1);
+            steps += 1;
+        }
+        (steps, calls.get())
+    };
+    let (steps, calls) = round(&stage);
+    assert_eq!(steps, calls);
+    for _ in 0..3 {
+        assert_eq!(round(&stage), (1, 0), "nothing changed");
+    }
+}
+
+/// The content differs between the search and the drawing, and then it is the old one
+/// again.
+#[test]
+fn a_change_between_two_steps_reaches_the_display() {
+    let mut picture = Picture::new();
+    let mut display = vec![0; 240 * 240 * 2];
+    let mut step = |number: u32, shade: u8| {
+        picture.draw_next(
+            Shown::other(number),
+            |canvas| canvas.clear(Colour::new(shade, 0, 0)),
+            |region| {
+                let width = usize::from(region.width()) * 2;
+                let start = (usize::from(region.y()) * 240 + usize::from(region.x())) * 2;
+                for (row, bytes) in region.bytes().chunks(width).enumerate() {
+                    display[start + row * 480..][..width].copy_from_slice(bytes);
+                }
+            },
+        )
+    };
+    step(1, 0);
+    step(2, 255);
+    while !step(3, 0) {}
+    while !step(3, 0) {}
+    assert!(display.iter().all(|byte| *byte == 0));
+}
+
+/// A tap on a note from an earlier step removes it only when no second tap can follow, which no event
+/// marks.
+#[test]
+fn a_change_without_an_event_reaches_the_display() {
+    let mut stage = Stage::with_demo();
+    stage.open(2, 0);
+    stage.turn(Knob::Select, 3);
+    let before = stage.notes(2, 0).len();
+    stage.tap(white(0));
+    stage.draw();
+    assert_eq!(stage.notes(2, 0).len(), before);
+    stage.wait(250);
+    assert!(stage.draw() > 0);
+    assert_eq!(stage.notes(2, 0).len(), before - 1);
+    assert_eq!(stage.drawn_from(0), stage.display);
+}
+
+#[test]
+fn another_screen_is_drawn_once_from_the_top_to_the_bottom() {
+    let mut stage = Stage::with_demo();
+    stage.draw();
+    let mut picture = Picture::new();
+    let step = |stage: &Stage, picture: &mut Picture| {
+        let now = stage.time();
+        let mut place = None;
+        let is_complete = picture.draw_next(
+            stage.interface.shown(&stage.session, now),
+            |canvas| stage.interface.draw(canvas, &stage.session, now),
+            |region| place = Some((region.y(), region.x())),
+        );
+        (is_complete, place)
+    };
+    for _ in 0..31 {
+        step(&stage, &mut picture);
+    }
+    stage.tap(black(1));
+    let mut places = Vec::new();
+    loop {
+        let (is_complete, place) = step(&stage, &mut picture);
+        places.extend(place);
+        if is_complete {
+            break;
+        }
+    }
+    assert_eq!(places.first(), Some(&(0, 0)));
+    assert!(places.is_sorted());
+    assert!(places.len() <= 60);
 }

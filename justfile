@@ -304,7 +304,7 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-flash-code check-device-build-record check-device-package check-device-prototype check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test check-device-self-test device-size
+check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-flash-code check-device-build-record check-device-package check-device-prototype device-drawing-cost check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test check-device-self-test device-size
 
 # Check that the firmware plays a sine of 1,000 Hz at -40 dBFS on both channels, that its emulator build also logs, and that its default build holds no address of the log register
 [group('device')]
@@ -441,6 +441,11 @@ check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmw
 device-cost: (device-build "vave-dsp-check")
     @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin
 
+# Estimate the cycles that each screen of the interface needs, for a whole picture, for a later one, and for the slowest step, from the instructions that the emulator runs. The four scenes of the demo play, then full clips, and then clips with long notes. Fails when a step needs more than 40 % of a block of audio, except for the long notes
+[group('device')]
+device-drawing-cost: (device-build "vave-drawing-cost")
+    @scripts/emulator-runner run -- drawing-cost target/device/vave-drawing-cost.bin
+
 # The Rust release that builds vave-unit for the Raspberry Pi 2 and the page that simulates the interface. Rustup checks each download against the published SHA-256.
 pinned_toolchain := "1.100.1"
 
@@ -501,7 +506,7 @@ interface-page PORT="8643": interface-page-build
 
 # Report the size of each device image
 [group('device')]
-device-size: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype")
+device-size: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype") (device-build "vave-drawing-cost")
     @scripts/device-size
 
 # Run Clippy, rustdoc, the feature documentation check, and cargo-deny on the emulator runner, which is a workspace of its own

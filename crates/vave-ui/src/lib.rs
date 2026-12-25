@@ -11,7 +11,7 @@
 //! only the [`Region`]s that differ from what the display already shows, so no
 //! memory holds a whole picture.
 //!
-//! The crate is portable. It builds on `vave-seq` and `vave-mod`, uses only
+//! The crate is portable. It builds on `vave-canvas`, `vave-seq`, and `vave-mod`, uses only
 //! `core`, allocates nothing, and holds no unsafe code. Nothing in it is meant for
 //! the audio path except [`Session::next_block`], [`Session::mixer`], and
 //! [`Session::set_peak`].
@@ -33,6 +33,7 @@ mod notes;
 mod picture;
 mod session;
 mod shapes;
+mod shown;
 mod theme;
 
 pub use control::{Button, Control, Event, Key, Knob, Lights, Time};
@@ -41,3 +42,4 @@ pub use interface::{Interface, Screen};
 pub use mixer::{Mixer, MixerRow, Send, Strip};
 pub use picture::{Picture, Region, SIZE};
 pub use session::{Session, TrackKind};
+pub use shown::Shown;

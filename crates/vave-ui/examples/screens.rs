@@ -51,19 +51,26 @@ impl Device {
 
     fn save(&mut self, name: &str) -> io::Result<()> {
         let now = Time::from_millis(self.now);
-        let mut pixels = Vec::with_capacity(SIZE * SIZE * 3);
-        for _ in 0..Picture::STRIPS {
-            self.picture.draw_next(
+        let mut pixels = vec![0; SIZE * SIZE * 3];
+        let mut is_complete = false;
+        while !is_complete {
+            is_complete = self.picture.draw_next(
+                self.interface.shown(&self.session, now),
                 |canvas| self.interface.draw(canvas, &self.session, now),
                 |region| {
-                    for pixel in region.bytes().as_chunks().0 {
+                    let (x, y) = (usize::from(region.x()), usize::from(region.y()));
+                    let width = usize::from(region.width());
+                    let places =
+                        (0..).map(|number| ((y + number / width) * SIZE + x + number % width) * 3);
+                    for (pixel, place) in region.bytes().as_chunks().0.iter().zip(places) {
                         let pixel = u16::from_be_bytes(*pixel);
                         let part = |shift: u16, bits: u16| {
                             let highest = (1 << bits) - 1;
                             let value = (pixel >> shift & highest) * 255 / highest;
                             u8::try_from(value).unwrap_or(u8::MAX)
                         };
-                        pixels.extend([part(11, 5), part(5, 6), part(0, 5)]);
+                        let colour = [part(11, 5), part(5, 6), part(0, 5)];
+                        pixels[place..place + 3].copy_from_slice(&colour);
                     }
                 },
             );

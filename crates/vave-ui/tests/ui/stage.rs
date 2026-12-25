@@ -4,7 +4,9 @@ use vave_seq::{
     TickIndex, TrackIndex,
 };
 use vave_ui::canvas::{Canvas, Pixels, ROWS, WIDTH};
-use vave_ui::{Button, Control, Event, Interface, Key, Knob, Picture, Session, Time};
+use vave_ui::{
+    Button, Control, Event, Interface, Key, Knob, Picture, Screen, Session, Shown, Time,
+};
 
 /// The step, the length in sixteenths of a step, the number, and the level of a note.
 pub(crate) type Seen = (u8, u16, u8, u8);
@@ -108,8 +110,11 @@ impl Stage {
         self.release(held);
     }
 
-    /// Opens the step editor of a clip from the overview.
+    /// Opens the step editor of a clip.
     pub(crate) fn open(&mut self, on: u8, place: u8) {
+        if self.interface.screen() != Screen::Overview {
+            self.tap(button(Button::Home));
+        }
         self.chord(white(4 * on + place), button(Button::Edit));
     }
 
@@ -205,25 +210,55 @@ impl Stage {
         notes
     }
 
-    /// Draws the whole display and returns how many pixels it was sent.
+    /// Finishes the picture that was begun, or draws a whole one, and returns how many
+    /// pixels the display was sent.
     pub(crate) fn draw(&mut self) -> usize {
+        let mut sent = 0;
+        loop {
+            let (is_complete, pixels) = self.draw_step();
+            sent += pixels;
+            if is_complete {
+                return sent;
+            }
+        }
+    }
+
+    /// Goes one step on in the picture. Returns whether it was the last one, and how many
+    /// pixels the display was sent.
+    pub(crate) fn draw_step(&mut self) -> (bool, usize) {
         let now = self.time();
         let mut sent = 0;
-        for _ in 0..Picture::STRIPS {
-            self.picture.draw_next(
+        let shown = self.interface.shown(&self.session, now);
+        let is_complete = self.picture.draw_next(
+            shown,
+            |canvas| self.interface.draw(canvas, &self.session, now),
+            |region| {
+                let width = usize::from(region.width());
+                let (pixels, []) = region.bytes().as_chunks::<2>() else {
+                    panic!("a region ends in the middle of a pixel");
+                };
+                assert_eq!(pixels.len(), width * 8);
+                for (row, pixels) in pixels.chunks(width).enumerate() {
+                    let start = (usize::from(region.y()) + row) * 240 + usize::from(region.x());
+                    self.display[start..start + width].copy_from_slice(pixels);
+                }
+                sent = pixels.len();
+            },
+        );
+        (is_complete, sent)
+    }
+
+    /// Draws a round with a picture that looks for a change in every strip, and returns
+    /// how many pixels it sends. `number` differs from call to call.
+    pub(crate) fn draw_searched(&self, picture: &mut Picture, number: u32) -> usize {
+        let now = self.time();
+        let mut sent = 0;
+        let mut is_complete = false;
+        while !is_complete {
+            is_complete = picture.draw_next(
+                Shown::other(number),
                 |canvas| self.interface.draw(canvas, &self.session, now),
-                |region| {
-                    let width = usize::from(region.width());
-                    let (pixels, []) = region.bytes().as_chunks::<2>() else {
-                        panic!("a region ends in the middle of a pixel");
-                    };
-                    assert_eq!(pixels.len(), width * 8);
-                    for (row, pixels) in pixels.chunks(width).enumerate() {
-                        let start = (usize::from(region.y()) + row) * 240 + usize::from(region.x());
-                        self.display[start..start + width].copy_from_slice(pixels);
-                    }
-                    sent += pixels.len();
-                },
+                |region| sent += usize::from(region.width()) * 8,
             );
         }
         sent

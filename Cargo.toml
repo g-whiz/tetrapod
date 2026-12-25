@@ -33,6 +33,7 @@ fm1 = { git = "https://github.com/fm1-rust/fm1-rust", rev = "d498a7dd2944b346ac7
     "usb-midi-copy",
 ] }
 static_cell = "2.1.1"
+vave-canvas = { path = "crates/vave-canvas", version = "0.1.0" }
 vave-demo = { path = "crates/vave-demo", version = "0.1.0" }
 vave-dsp = { path = "crates/vave-dsp", version = "0.1.0" }
 vave-engine = { path = "crates/vave-engine", version = "0.1.0" }
@@ -49,6 +50,9 @@ opt-level = "s"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
+
+[profile.firmware.package.vave-canvas]
+opt-level = 3
 
 [profile.firmware.package.vave-dsp]
 opt-level = 3

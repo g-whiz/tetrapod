@@ -1,0 +1,269 @@
+//! Draws each screen of the interface while the demo plays, for the emulator only.
+//!
+//! The lines in the log tell the host where each step of a picture begins and ends,
+//! so that it can add up the cycles between them.
+
+#![cfg_attr(target_os = "none", no_std, no_main, feature(asm_experimental_arch))]
+
+mod emulator_log;
+mod stop;
+
+use fm1::{Board, entry};
+use static_cell::ConstStaticCell;
+use vave_demo::{Frame, Memory, Sound};
+use vave_seq::{
+    BLOCK_FRAMES, BlockOutput, ClipId, ClipIndex, ClipSettings, ClipStep, ClipSwing, Edit, Note,
+    NoteLength, NoteNumber, Pitch, StepCount, StepLength, TrackIndex,
+};
+use vave_ui::{Button, Control, Event, Interface, Key, Knob, Picture, Session, Time};
+
+use crate::emulator_log::write_line;
+
+entry!(run);
+
+const FRAMES: usize = 256;
+/// The pictures of a screen after the first one, which shows everything anew.
+const LATER_PICTURES: u32 = 3;
+/// The blocks between two pictures, which last 46 ms.
+const BLOCKS_BETWEEN: u32 = 8;
+/// The blocks of two bars at 165 BPM, after which a launched scene plays.
+const BLOCKS_OF_LAUNCH: u32 = 502;
+
+const SCENES: [&str; 4] = [
+    "part scene 1",
+    "part scene 2",
+    "part scene 3",
+    "part scene 4",
+];
+/// The white key of the first clip of each track, and the names of its editor.
+const EDITORS: [(u8, &str, &str); 4] = [
+    (0, "screen drum steps", "screen drum steps, step held"),
+    (4, "screen break steps", "screen break steps, step held"),
+    (8, "screen bass steps", "screen bass steps, note held"),
+    (12, "screen pad steps", "screen pad steps, note held"),
+];
+const INSTRUMENTS: [(u8, &str); 4] = [
+    (0, "screen drums"),
+    (4, "screen sampler"),
+    (8, "screen bass"),
+    (12, "screen pads"),
+];
+
+static SESSION: ConstStaticCell<Session> = ConstStaticCell::new(Session::new());
+static PICTURE: ConstStaticCell<Picture> = ConstStaticCell::new(Picture::new());
+static OUTPUT: ConstStaticCell<BlockOutput> = ConstStaticCell::new(BlockOutput::new());
+static MEMORY: Memory = Memory::new();
+static BLOCK: ConstStaticCell<[Frame; FRAMES]> = ConstStaticCell::new([[0; 2]; FRAMES]);
+
+struct Device {
+    session: &'static mut Session,
+    picture: &'static mut Picture,
+    block: &'static mut [Frame; FRAMES],
+    output: &'static mut BlockOutput,
+    sound: Sound,
+    interface: Interface,
+    blocks: u32,
+}
+
+fn run(_: Board) -> ! {
+    let mut device = Device {
+        session: SESSION.take(),
+        picture: PICTURE.take(),
+        block: BLOCK.take(),
+        output: OUTPUT.take(),
+        sound: Sound::new(&MEMORY),
+        interface: Interface::new(),
+        blocks: 0,
+    };
+    if vave_ui::fill_with_demo(device.session).is_err() {
+        write_line("the demo does not fit");
+        stop::halt_masked();
+    }
+    device.show_screens();
+    write_line("end");
+    stop::halt_masked()
+}
+
+impl Device {
+    fn show_screens(&mut self) {
+        let home = Control::Button(Button::Home);
+        for (key, scene) in (6..).zip(SCENES) {
+            self.tap(home);
+            self.tap(black(key));
+            self.play(BLOCKS_OF_LAUNCH);
+            write_line(scene);
+            self.show_performance();
+            self.show_editors(key - 6);
+        }
+        for (key, name) in INSTRUMENTS {
+            self.open(key);
+            self.tap(Control::Button(Button::Seq));
+            self.measure(name);
+        }
+        self.tap(home);
+        if self.fill_clips(1).is_none() {
+            write_line("the notes do not fit");
+            return;
+        }
+        self.tap(black(6));
+        self.play(BLOCKS_OF_LAUNCH);
+        write_line("part full clips");
+        self.show_performance();
+        self.show_editors(0);
+        self.tap(home);
+        if self.fill_clips(64).is_some() {
+            write_line("part long notes");
+            self.measure("screen overview");
+            self.show_editors(0);
+        }
+    }
+
+    fn show_performance(&mut self) {
+        self.tap(Control::Button(Button::Home));
+        self.measure("screen overview");
+        self.measure_idle_events();
+        self.tap(black(1));
+        self.measure("screen mixer");
+    }
+
+    fn show_editors(&mut self, clip: u8) {
+        for (key, steps, held) in EDITORS {
+            self.open(key + clip);
+            for _ in 0..self.played_page(key / 4) {
+                if key < 8 {
+                    self.tap(Control::Button(Button::OctaveUp));
+                } else {
+                    let turn = Event::Turn(Knob::Select, 16);
+                    self.interface.handle(turn, self.session, self.now());
+                }
+            }
+            self.measure(steps);
+            self.press(white(0));
+            self.interface
+                .handle(Event::Turn(Knob::One, 1), self.session, self.now());
+            self.measure(held);
+            self.release(white(0));
+        }
+    }
+
+    /// Opens the step editor of the clip with this white key.
+    fn open(&mut self, key: u8) {
+        self.tap(Control::Button(Button::Home));
+        self.press(white(key));
+        self.tap(Control::Button(Button::Edit));
+        self.release(white(key));
+    }
+
+    /// Replaces the song by one with full first clips. All notes start on the first page,
+    /// last `steps` steps, and are in rows that the editors show together.
+    fn fill_clips(&mut self, steps: u8) -> Option<()> {
+        let length = NoteLength::new(240 * u16::from(steps)).ok()?;
+        let steps = StepCount::new(steps.max(16)).ok()?;
+        let settings = ClipSettings::new(steps, StepLength::Sixteenth, ClipSwing::Follows);
+        self.session.edit(&Edit::Reset).ok()?;
+        for (track, lowest) in TrackIndex::all().zip([0, 0, 29, 53]) {
+            let clip = ClipId::new(track, ClipIndex::new(0).ok()?);
+            self.session.edit(&Edit::Settings(clip, settings)).ok()?;
+            for step in 0..16 {
+                for row in 0..8 {
+                    let number = Pitch::Note(NoteNumber::new(lowest + row).ok()?);
+                    let note = Note::new(ClipStep::new(step).ok()?, length, number);
+                    self.session.edit(&Edit::Note(clip, note)).ok()?;
+                }
+            }
+        }
+        Some(())
+    }
+
+    fn measure(&mut self, name: &str) {
+        write_line(name);
+        self.picture.forget();
+        for _ in 0..=LATER_PICTURES {
+            self.measure_picture();
+            self.play(BLOCKS_BETWEEN);
+        }
+    }
+
+    /// Measures pictures that follow an event without an effect, while nothing moves.
+    fn measure_idle_events(&mut self) {
+        write_line("screen overview, idle event");
+        for _ in 0..2 {
+            self.release(Some(Control::Button(Button::Save)));
+            self.measure_picture();
+        }
+    }
+
+    fn measure_picture(&mut self) {
+        write_line("picture");
+        let now = self.now();
+        let mut is_complete = false;
+        while !is_complete {
+            let mut tiles = 0;
+            write_line("start");
+            is_complete = self.picture.draw_next(
+                self.interface.shown(self.session, now),
+                |canvas| self.interface.draw(canvas, self.session, now),
+                |region| tiles += region.width() / 30,
+            );
+            write_line("drawn");
+            (0..tiles).for_each(|_| write_line("tile"));
+        }
+    }
+
+    /// Moves the song on. Only the last block sounds, which is enough for the meters and
+    /// saves the emulator most of its work.
+    fn play(&mut self, blocks: u32) {
+        for _ in 1..blocks {
+            for _ in 0..FRAMES / usize::from(BLOCK_FRAMES) {
+                self.session.next_block(self.sound.patches(), self.output);
+            }
+        }
+        self.sound.render(self.session, self.block);
+        self.blocks += blocks;
+        self.interface.advance(self.session, self.now());
+    }
+
+    /// Returns the page of 16 steps that plays on a track, so that the measured editor
+    /// shows the moving column.
+    fn played_page(&self, track: u8) -> u8 {
+        let track = TrackIndex::all().nth(track.into());
+        let status = self.session.status(self.sound.patches());
+        let position = track.and_then(|track| status.track(track).position());
+        position.map_or(0, |position| position.step().number() / 16)
+    }
+
+    fn now(&self) -> Time {
+        Time::from_millis(self.blocks * 1_000 / 172)
+    }
+
+    fn press(&mut self, control: Option<Control>) {
+        if let Some(control) = control {
+            let now = self.now();
+            self.interface
+                .handle(Event::Press(control), self.session, now);
+        }
+    }
+
+    fn release(&mut self, control: Option<Control>) {
+        if let Some(control) = control {
+            let now = self.now();
+            self.interface
+                .handle(Event::Release(control), self.session, now);
+        }
+    }
+
+    fn tap(&mut self, control: impl Into<Option<Control>>) {
+        let control = control.into();
+        self.press(control);
+        self.play(4);
+        self.release(control);
+    }
+}
+
+fn white(number: u8) -> Option<Control> {
+    Key::white(number).map(Control::Key)
+}
+
+fn black(number: u8) -> Option<Control> {
+    Key::black(number).map(Control::Key)
+}

@@ -3,15 +3,16 @@
 use core::fmt::{self, Write as _};
 
 use vave_mod::Norm;
-use vave_seq::{ClipId, ClipIndex, Condition, Level, Note, NoteNumber, TrackIndex};
+use vave_seq::{ClipId, ClipIndex, ClipPosition, Condition, Level, Note, NoteNumber, TrackIndex};
 
 use crate::{
-    Control, Interface, Key, MixerRow, Screen, Send, Session, Time, TrackKind,
+    Interface, Key, MixerRow, Screen, Send, Session, Time, TrackKind,
     canvas::{Area, Canvas, Colour, Icon, LARGE, SMALL},
     control::Place,
-    interface::MELODY_ROWS,
+    interface::{MELODY_ROWS, is_wait_on},
     mixer::FULL,
     notes::{self, NotePlace, PAGE_STEPS, PAGES, ValuePage},
+    session::NO_SOUND,
     shapes,
     theme::{self, TrackShades},
 };
@@ -43,7 +44,20 @@ const KEY_RADIUS: i16 = 2;
 
 /// The first row of the steps in a step editor.
 const STEPS_TOP: i16 = 25;
+/// The row under the small pages of a step editor.
+pub(crate) const PAGES_END: i16 = 21;
 const MELODY_ROW_HEIGHT: i16 = 13;
+/// The row in the middle of the values below a melody.
+const MELODY_VALUES: i16 = 223;
+/// The width of the frame around a selected note.
+const NOTE_FRAME: i16 = 3;
+/// The width and the height of the card of a track on the overview.
+const CARD_SIZE: i16 = 114;
+/// The width and the height of a clip on the overview.
+const CLIP_SIZE: (i16, i16) = (47, 36);
+/// The row under the meters of the mixer, and their height.
+const METER_BOTTOM: i16 = 137;
+const METER_HEIGHT: i16 = 96;
 
 /// A short text that is made while drawing. Characters without a place are lost.
 #[derive(Clone, Copy, Debug, Default)]
@@ -85,7 +99,7 @@ pub(crate) fn screen(canvas: &mut Canvas<'_>, interface: &Interface, session: &S
         Screen::Effects => placeholder(canvas, Some(&shapes::EFFECTS)),
         Screen::Macros => placeholder(canvas, Some(&shapes::MACROS)),
         Screen::FirstFree | Screen::SecondFree => placeholder(canvas, None),
-        Screen::Track => track(canvas, interface, session, now),
+        Screen::Track => track(canvas, interface),
         Screen::Steps => match Session::kind(interface.track()) {
             TrackKind::Synthesizer => melody(canvas, interface, session),
             kind => hits(canvas, interface, session, kind),
@@ -117,7 +131,7 @@ fn text_before(canvas: &mut Canvas<'_>, text: &str, (x, y): (i16, i16), colour: 
     canvas.text(&SMALL, text, (x - SMALL.width(text), y), colour);
 }
 
-fn placeholder(canvas: &mut Canvas<'_>, icon: Option<&Icon>) {
+fn placeholder(canvas: &mut Canvas<'_>, icon: Option<&'static Icon>) {
     canvas.rounded(Area::new(72, 72, 96, 96), 20, theme::PANEL);
     if let Some(icon) = icon {
         canvas.icon(icon, (96, 96), theme::PLACEHOLDER);
@@ -132,26 +146,29 @@ const fn track_icon(kind: TrackKind) -> &'static Icon {
     }
 }
 
+/// Returns the left column and the upper row of the card of a track on the overview.
+fn card_place(track: TrackIndex) -> (i16, i16) {
+    let number = i16::from(track.number());
+    let place = |number: i16| GAP + number * (CARD_SIZE + GAP);
+    (place(number % 2), place(number / 2))
+}
+
 fn overview(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, now: Time) {
-    const SIZE: i16 = 114;
     for track in TrackIndex::all() {
-        let number = i16::from(track.number());
-        let x = GAP + number % 2 * (SIZE + GAP);
-        let y = GAP + number / 2 * (SIZE + GAP);
-        if !canvas.shows(y - 2, SIZE + 4) {
+        let (x, y) = card_place(track);
+        if !canvas.touches(Area::new(x - 2, y - 2, CARD_SIZE + 4, CARD_SIZE + 4)) {
             continue;
         }
         let colour = theme::track(track).full;
         let is_selected = track == interface.track();
-        let area = Area::new(x, y, SIZE, SIZE);
+        let area = Area::new(x, y, CARD_SIZE, CARD_SIZE);
         card(canvas, area, PANEL_RADIUS, is_selected, theme::PANEL);
         canvas.icon(track_icon(Session::kind(track)), (x + 9, y + 7), colour);
         let level = session.mixer().strip(track).value(MixerRow::Level);
         slider(canvas, (x + 35, y + 14, 70), level, theme::RAISED, colour);
         for clip in ClipIndex::all() {
-            let place = i16::from(clip.number());
-            let area = Area::new(x + 8 + place % 2 * 51, y + 30 + place / 2 * 40, 47, 36);
-            if canvas.shows(area.y, area.height) {
+            let area = clip_area(ClipId::new(track, clip));
+            if canvas.touches(area) {
                 clip_square(canvas, session, ClipId::new(track, clip), area, now);
             }
         }
@@ -173,18 +190,58 @@ fn slider(
     }
 }
 
+/// Returns the place of a clip on the overview.
+pub(crate) fn clip_area(clip: ClipId) -> Area {
+    let (x, y) = card_place(clip.track());
+    let place = i16::from(clip.clip().number());
+    let (x, y) = (x + 8 + place % 2 * 51, y + 30 + place / 2 * 40);
+    Area::new(x, y, CLIP_SIZE.0, CLIP_SIZE.1)
+}
+
+/// Returns how many pixels of the line around a clip are drawn.
+pub(crate) fn line_length(position: ClipPosition) -> i16 {
+    let around = i32::from(2 * (CLIP_SIZE.0 + CLIP_SIZE.1));
+    let (progress, whole) = (position.progress().steps(), Norm::ONE.steps());
+    let length = (i32::from(progress) * around).checked_div(whole.into());
+    i16::try_from(length.unwrap_or_default()).unwrap_or(0)
+}
+
+/// Returns the first and the end of the rows of a clip in which its line differs
+/// between two lengths. The line starts at the top middle and goes clockwise.
+pub(crate) fn line_rows(old: i16, new: i16) -> (i16, i16) {
+    let (width, height) = CLIP_SIZE;
+    let right = width / 2;
+    let row = |length: i16| {
+        if length < right {
+            0
+        } else if length < right + height {
+            length - right
+        } else if length < right + height + width {
+            height
+        } else {
+            (2 * height + right + width - length).max(0)
+        }
+    };
+    if new < old {
+        return (0, height);
+    }
+    let is_past_the_bottom = old < right + height && new >= right + height + width;
+    let (old, new) = (row(old), row(new));
+    let (first, end) = (old.min(new) - CLIP_RADIUS, old.max(new) + CLIP_RADIUS);
+    let end = if is_past_the_bottom { height } else { end };
+    (first.max(0), end.min(height))
+}
+
 fn clip_square(canvas: &mut Canvas<'_>, session: &Session, clip: ClipId, area: Area, now: Time) {
     let shades = theme::track(clip.track());
     let is_waiting = session.waiting(clip.track()) == Some(clip.clip());
     if let Some(position) = session.position(clip) {
-        let progress = position.progress().steps();
-        let whole = (progress.into(), Norm::ONE.steps().into());
         canvas.frame(area, CLIP_RADIUS, 2, shades.rest);
-        canvas.frame_part(area, (CLIP_RADIUS, 2), theme::TEXT, whole);
+        canvas.frame_part(area, (CLIP_RADIUS, 2), theme::TEXT, line_length(position));
         canvas.rounded(area.inset(4), CLIP_RADIUS - 3, shades.full);
         small_notes(canvas, session, clip, area.inset(7), theme::INK);
     } else if session.has_notes(clip) {
-        let back = if is_waiting && now.is_blink_on() {
+        let back = if is_waiting && is_wait_on(session.status(NO_SOUND).track(clip.track()), now) {
             shades.waiting
         } else {
             shades.clip
@@ -249,12 +306,31 @@ fn mixer(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     }
 }
 
+/// Returns how many rows the meter of a track lights.
+pub(crate) fn lit_rows(session: &Session, track: TrackIndex) -> i16 {
+    if session.mixer().is_heard(track) {
+        i16::from(session.peak(track)) * (METER_HEIGHT / 8) / (FULL / 8)
+    } else {
+        0
+    }
+}
+
+/// Returns the first and the end of the rows in which a meter differs between two
+/// numbers of lit rows. The ends of a short bar are less round.
+pub(crate) const fn meter_rows(lowest: i16, highest: i16) -> (i16, i16) {
+    let same = if lowest < 8 { 0 } else { lowest - 3 };
+    (METER_BOTTOM - highest, METER_BOTTOM - same)
+}
+
 /// Draws a channel of the mixer. The controls that the knobs change are yellow.
 fn channel(canvas: &mut Canvas<'_>, session: &Session, track: TrackIndex, selected: MixerRow) {
-    const TOP: i16 = 41;
-    const HEIGHT: i16 = 96;
-    const BOTTOM: i16 = TOP + HEIGHT;
+    const TOP: i16 = METER_BOTTOM - METER_HEIGHT;
+    const HEIGHT: i16 = METER_HEIGHT;
+    const BOTTOM: i16 = METER_BOTTOM;
     let x = GAP + i16::from(track.number()) * COLUMN;
+    if !canvas.touches(Area::new(x, GAP, COLUMN_WIDTH, 232)) {
+        return;
+    }
     let strip = session.mixer().strip(track);
     let is_heard = session.mixer().is_heard(track);
     let shades = theme::track(track);
@@ -291,9 +367,9 @@ fn channel(canvas: &mut Canvas<'_>, session: &Session, track: TrackIndex, select
         theme::BACKGROUND.mixed(handle, 90),
     );
 
-    let lit = i16::from(session.peak(track)) * (HEIGHT / 8) / (FULL / 8);
+    let lit = lit_rows(session, track);
     canvas.rounded(Area::new(x + 39, TOP, 6, HEIGHT), 3, back);
-    if is_heard && lit > 0 {
+    if lit > 0 {
         canvas.rounded(Area::new(x + 39, BOTTOM - lit, 6, lit), 3, colour);
     }
 
@@ -323,12 +399,12 @@ fn channel(canvas: &mut Canvas<'_>, session: &Session, track: TrackIndex, select
 }
 
 /// Draws the sounds of a kit or a sampler, or the keyboard of a synthesizer.
-fn track(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, now: Time) {
+fn track(canvas: &mut Canvas<'_>, interface: &Interface) {
     let kind = Session::kind(interface.track());
     let shades = theme::track(interface.track());
     let sounds = i16::from(kind.sounds());
     if sounds == 0 {
-        keyboard(canvas, interface, session, now, shades);
+        keyboard(canvas, interface, shades);
         return;
     }
     let rows = sounds / 4;
@@ -336,7 +412,7 @@ fn track(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, now:
     for sound in 0..sounds {
         let (x, y) = (GAP + sound % 4 * COLUMN, GAP + sound / 4 * distance);
         let area = Area::new(x, y, COLUMN_WIDTH, distance - GAP);
-        if !canvas.shows(y - 2, distance) {
+        if !canvas.touches(Area::new(x - 2, y - 2, COLUMN, distance)) {
             continue;
         }
         let is_selected = sound == i16::from(interface.sound());
@@ -362,38 +438,34 @@ fn track(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, now:
     }
 }
 
-fn keyboard(
-    canvas: &mut Canvas<'_>,
-    interface: &Interface,
-    session: &Session,
-    now: Time,
-    shades: &TrackShades,
-) {
+fn keyboard(canvas: &mut Canvas<'_>, interface: &Interface, shades: &TrackShades) {
     const TOP: i16 = 70;
     const WIDTH: i16 = 14;
-    let lights = interface.lights(session, now);
     let area = Area::new(GAP, GAP, 232, 232);
     canvas.rounded(area, PANEL_RADIUS, theme::PANEL);
     canvas.icon(&shapes::LARGE_SYNTH_TRACK, (104, 22), shades.full);
     let colour = |key: Key, colour: Colour| {
-        if lights.is_on(Control::Key(key)) {
+        if interface.is_down(key) {
             shades.full
         } else {
             colour
         }
     };
-    for (whites, key) in (0..).zip((0..).map_while(Key::white)) {
-        let area = Area::new(8 + whites * WIDTH, TOP, WIDTH - 1, 110);
-        canvas.rounded(area, 4, colour(key, theme::WHITE_KEY));
-    }
-    for key in (0..).map_while(Key::black) {
-        let before = Key::all().filter(|other| {
-            other.number() < key.number() && matches!(other.place(), Place::White(_))
-        });
-        let before = i16::try_from(before.count()).unwrap_or_default();
-        let area = Area::new(8 + before * WIDTH - 5, TOP - 1, 9, 68);
-        canvas.rounded(area.inset(-1), 4, theme::PANEL);
-        canvas.rounded(area, 3, colour(key, theme::BLACK_KEY));
+    if canvas.shows(TOP - 2, 112) {
+        for (whites, key) in (0..).zip((0..).map_while(Key::white)) {
+            let area = Area::new(8 + whites * WIDTH, TOP, WIDTH - 1, 110);
+            canvas.rounded(area, 4, colour(key, theme::WHITE_KEY));
+        }
+        let mut whites = 0;
+        for key in Key::all() {
+            if matches!(key.place(), Place::White(_)) {
+                whites += 1;
+                continue;
+            }
+            let area = Area::new(8 + whites * WIDTH - 5, TOP - 1, 9, 68);
+            canvas.rounded(area.inset(-1), 4, theme::PANEL);
+            canvas.rounded(area, 3, colour(key, theme::BLACK_KEY));
+        }
     }
     let (lowest, highest) = interface.key_range();
     let (lowest, highest) = (note_name(lowest), note_name(highest));
@@ -411,7 +483,7 @@ fn column(step: u8) -> i16 {
 }
 
 /// Returns the step of a clip that plays now.
-fn played_step(session: &Session, clip: ClipId) -> Option<u8> {
+pub(crate) fn played_step(session: &Session, clip: ClipId) -> Option<u8> {
     let position = session.position(clip)?;
     Some(position.step().number())
 }
@@ -425,7 +497,7 @@ fn pages(
     session: &Session,
     look: impl Fn(Note, NoteNumber) -> (i16, Colour),
 ) {
-    if !canvas.shows(0, 21) {
+    if !canvas.shows(0, PAGES_END) {
         return;
     }
     let clip = interface.clip();
@@ -453,9 +525,14 @@ fn pages(
         let (row, colour) = look(note, number);
         let first = u16::from(note.step().number());
         let end = (first + notes::steps(note)).min(64);
-        for step in first..end {
-            let width = if step + 1 == end { 36 } else { 49 };
-            canvas.fine(Area::new(place(step), 120 + row, width, 20), colour);
+        let mut start = first;
+        while start < end {
+            let page_end = (start / 16 + 1) * 16;
+            let steps = i16::try_from(page_end.min(end) - start).unwrap_or_default();
+            let gap = if page_end < end { 0 } else { 13 };
+            let area = Area::new(place(start), 120 + row, steps * 49 - gap, 20);
+            canvas.fine(area, colour);
+            start = page_end;
         }
     }
     if let Some(step) = played_step(session, clip) {
@@ -482,13 +559,15 @@ fn hits(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, kind:
         });
     }
 
-    let is_shown = |sound: u8| {
-        let mut numbers = session.clip(clip).notes().filter_map(notes::number);
-        kind == TrackKind::Drums
-            || sound == selected
-            || numbers.any(|number| number.number() == sound)
+    let sounds = if kind == TrackKind::Drums {
+        u128::MAX
+    } else {
+        let numbers = session.clip(clip).notes().filter_map(notes::number);
+        numbers.fold(bit(selected), |sounds, number| {
+            sounds | bit(number.number())
+        })
     };
-    let shown = (0..kind.sounds()).filter(|sound| is_shown(*sound));
+    let shown = (0..kind.sounds()).filter(|sound| sounds & bit(*sound) != 0);
     let others = i16::try_from(shown.clone().count()).unwrap_or(i16::MAX) - 1;
     let row_height = 180_i16
         .checked_div(others)
@@ -506,6 +585,10 @@ fn hits(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, kind:
         }
         y += height;
     }
+}
+
+const fn bit(number: u8) -> u128 {
+    1 << (number & 127)
 }
 
 fn hit_row(
@@ -547,11 +630,10 @@ fn hit_row(
         canvas.fill(Area::new(column(step), y, STEP_WIDTH, height), back);
     }
     for note in session.clip(clip).notes() {
-        let number = notes::number(note).map(NoteNumber::number);
-        let step = note.step().number().checked_sub(first);
-        let Some(step) = step.filter(|step| *step < PAGE_STEPS && number == Some(sound)) else {
+        let step = note.step().number().wrapping_sub(first);
+        if step >= PAGE_STEPS || notes::number(note).map(NoteNumber::number) != Some(sound) {
             continue;
-        };
+        }
         let colour = if played == Some(first + step) {
             theme::TEXT
         } else if is_selected {
@@ -605,14 +687,26 @@ fn melody(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
             melody_row(canvas, interface, session, (number, y), is_lit);
         }
     }
-    for is_drawn_selected in [false, true] {
+    let grid_height = i16::from(MELODY_ROWS) * MELODY_ROW_HEIGHT;
+    let shows_notes = canvas.shows(STEPS_TOP - NOTE_FRAME, grid_height + 2 * NOTE_FRAME);
+    let passes: &[bool] = if shows_notes { &[false, true] } else { &[] };
+    for &is_drawn_selected in passes {
         for note in session.clip(clip).notes() {
-            if is_selected(note) == is_drawn_selected {
-                melody_note(canvas, interface, note, is_drawn_selected);
+            let row = notes::number(note).map(|number| top - i16::from(number.number()));
+            let Some(row) = row.filter(|row| (0..i16::from(MELODY_ROWS)).contains(row)) else {
+                continue;
+            };
+            let y = STEPS_TOP + row * MELODY_ROW_HEIGHT;
+            let is_in_view = canvas.shows(y - NOTE_FRAME, MELODY_ROW_HEIGHT + 2 * NOTE_FRAME);
+            if is_in_view && is_selected(note) == is_drawn_selected {
+                melody_note(canvas, interface, (note, y), is_drawn_selected);
             }
         }
     }
 
+    if !canvas.shows(MELODY_VALUES - 8, 16) {
+        return;
+    }
     let held = interface.held_notes().last();
     let held = held.and_then(|held| notes::get(session, held));
     let shown = held.or_else(|| session.clip(clip).notes().find(|note| is_selected(*note)));
@@ -621,10 +715,10 @@ fn melody(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
         canvas.text(
             &SMALL,
             note_name(number).as_str(),
-            (4, 223),
+            (4, MELODY_VALUES),
             theme::SELECTED,
         );
-        values(canvas, interface, note, 223, [36, 87, 141, 186]);
+        values(canvas, interface, note, MELODY_VALUES, [36, 87, 141, 186]);
     }
 }
 
@@ -670,16 +764,17 @@ fn melody_row(
     }
 }
 
-fn melody_note(canvas: &mut Canvas<'_>, interface: &Interface, note: Note, is_selected: bool) {
-    let Some(number) = notes::number(note) else {
-        return;
-    };
-    let row = i16::from(interface.top()) - i16::from(number.number());
+fn melody_note(
+    canvas: &mut Canvas<'_>,
+    interface: &Interface,
+    (note, y): (Note, i16),
+    is_selected: bool,
+) {
     let first = u16::from(interface.page() * PAGE_STEPS);
     let start = u16::from(note.step().number());
     let end = start + notes::steps(note);
     let page_end = first + u16::from(PAGE_STEPS);
-    if !(0..i16::from(MELODY_ROWS)).contains(&row) || end <= first || start >= page_end {
+    if end <= first || start >= page_end {
         return;
     }
     let step = |step: u16| column(u8::try_from(step - first).unwrap_or_default());
@@ -687,11 +782,10 @@ fn melody_note(canvas: &mut Canvas<'_>, interface: &Interface, note: Note, is_se
         step(start.max(first)),
         step(end.min(page_end) - 1) + STEP_WIDTH,
     );
-    let y = STEPS_TOP + row * MELODY_ROW_HEIGHT;
     let area = Area::new(left, y, right - left, MELODY_ROW_HEIGHT - 1);
     let colour = theme::note(note.level(), note.pan());
     if is_selected {
-        canvas.rounded(area.inset(-3), 3, theme::SELECTED);
+        canvas.rounded(area.inset(-NOTE_FRAME), 3, theme::SELECTED);
         canvas.fill(area.inset(-1), theme::INK);
     }
     canvas.fill(area, colour);

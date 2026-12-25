@@ -1,15 +1,15 @@
 use vave_mod::Patch;
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, ClipId, ClipIndex, ClipPosition, ClipView, Command, Edit, EditError,
-    Frames, Launch, Level, LiveNote, NoteNumber, NoteSource, Pitch, Sequencer, Song, Status,
-    TRACKS, TrackIndex,
+    Frames, Launch, Level, LiveNote, NoteNumber, NoteSource, PULSES_PER_QUARTER, Pitch, Sequencer,
+    Song, Status, TRACKS, TrackIndex,
 };
 
 use crate::{Key, Mixer, mixer::FULL};
 
 /// Stands for the sound where it makes no difference, such as for the position in a
 /// clip.
-const NO_SOUND: &[Patch; TRACKS] = &[const { Patch::new() }; TRACKS];
+pub(crate) const NO_SOUND: &[Patch; TRACKS] = &[const { Patch::new() }; TRACKS];
 
 /// What makes the sound of a track.
 #[expect(
@@ -47,6 +47,8 @@ pub struct Session {
     block_start: u32,
     /// The loudest sample of each track in its last blocks, from 0 to 128.
     peaks: [u8; TRACKS],
+    /// The number of changes of the song and of the mixer.
+    changes: u32,
 }
 
 impl Default for Session {
@@ -76,6 +78,7 @@ impl Session {
             mixer: Mixer::START,
             block_start: 0,
             peaks: [0; TRACKS],
+            changes: 0,
         }
     }
 
@@ -145,6 +148,7 @@ impl Session {
     ///
     /// Returns the reason for a refusal, which leaves the song as it was.
     pub fn edit(&mut self, edit: &Edit) -> Result<(), EditError> {
+        self.changes = self.changes.wrapping_add(1);
         self.song.apply(edit)
     }
 
@@ -169,12 +173,41 @@ impl Session {
         }
     }
 
+    /// Returns what waits on a track, which can also be the end of its clip.
+    pub(crate) fn waiting_launch(&self, track: TrackIndex) -> Launch {
+        self.sequencer.waiting(track)
+    }
+
     /// Returns the clip that the next start would play.
     pub(crate) fn chosen(&self, track: TrackIndex) -> Option<ClipIndex> {
-        self.waiting(track).or_else(|| self.sequencer.clip(track))
+        match self.waiting_launch(track) {
+            Launch::Start(clip) => Some(clip),
+            Launch::Stop => None,
+            Launch::Keep => self.sequencer.clip(track),
+        }
+    }
+
+    /// Returns whether the flash of a clip that plays is on, which is the first half of
+    /// each beat.
+    pub(crate) fn is_beat_on(&self, clip: ClipId, position: ClipPosition) -> bool {
+        let length = self.clip(clip).settings().step_length().pulses();
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the part of a step that has passed is shorter than a quarter note"
+        )]
+        let passed = (position.progress().to_f32() * f32::from(length)) as u16;
+        let pulses = u16::from(position.step().number()) * length + passed;
+        pulses % PULSES_PER_QUARTER < PULSES_PER_QUARTER / 2
+    }
+
+    /// Returns a number that changes with each change of the song or of the mixer.
+    pub(crate) const fn changes(&self) -> u32 {
+        self.changes
     }
 
     pub(crate) const fn mixer_mut(&mut self) -> &mut Mixer {
+        self.changes = self.changes.wrapping_add(1);
         &mut self.mixer
     }
 

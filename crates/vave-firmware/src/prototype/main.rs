@@ -27,7 +27,7 @@ use fm1::{
 use static_cell::{ConstStaticCell, StaticCell};
 use vave_demo::{Memory, Sound};
 use vave_ui::{
-    Interface, Picture, Session, Time,
+    Interface, Picture, Session, Shown, Time,
     canvas::{Canvas, Colour, SMALL},
 };
 
@@ -124,7 +124,7 @@ impl Device {
                     self.take_input(now);
                 }
                 if self.picture_is_due() {
-                    self.draw_strip();
+                    self.draw_step();
                 } else {
                     sleep();
                 }
@@ -161,7 +161,7 @@ impl Device {
         service::set_lights(self.interface.lights(self.session, now));
     }
 
-    fn draw_strip(&mut self) {
+    fn draw_step(&mut self) {
         let now = service::now();
         let draw = |canvas: &mut Canvas<'_>| {
             if self.shows_notice {
@@ -172,7 +172,12 @@ impl Device {
         };
         let display = &mut self.display;
         let mut is_lost = false;
-        let is_complete = self.picture.draw_next(draw, |region| {
+        let shown = if self.shows_notice {
+            Shown::other(0)
+        } else {
+            self.interface.shown(self.session, now)
+        };
+        let is_complete = self.picture.draw_next(shown, draw, |region| {
             let (width, height) = (region.width(), Canvas::HEIGHT.unsigned_abs());
             let written =
                 display.write_rect_buffered(region.x(), region.y(), width, height, region.bytes());
