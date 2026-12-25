@@ -118,6 +118,69 @@ static MOVES: [u32; 1024] = {
     moves
 };
 
+/// Where a decoder stands between two codes.
+///
+/// An encoder follows the decoder with it, so that it knows what each code leads to.
+///
+/// # Examples
+///
+/// ```
+/// use vave_dsp::decoder::Place;
+///
+/// let start = Place::new(1_000, 0).ok_or("no such step size")?;
+/// let next = start.follow(0b0111);
+/// assert_eq!((next.sample(), next.step_index()), (1_011, 8));
+/// assert_eq!(start.follow(0b1111).sample(), 989);
+/// # Ok::<(), &str>(())
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    sample: i16,
+    moves: u32,
+}
+
+impl Place {
+    /// Creates the place after a sample, with the index of the step size for the next code.
+    /// Returns `None` for an index above 88.
+    #[must_use]
+    pub const fn new(sample: i16, step_index: u8) -> Option<Self> {
+        if step_index as u32 > LAST_STEP_INDEX {
+            return None;
+        }
+        Some(Self {
+            sample,
+            moves: step_index as u32 * CODE_SIZES,
+        })
+    }
+
+    /// Returns the last sample.
+    #[must_use]
+    pub const fn sample(self) -> i16 {
+        self.sample
+    }
+
+    /// Returns the index of the step size for the next code.
+    #[must_use]
+    #[expect(clippy::cast_possible_truncation, reason = "an index is at most 88")]
+    pub const fn step_index(self) -> u8 {
+        (self.moves / CODE_SIZES) as u8
+    }
+
+    /// Returns the place after the code in the lower 4 bits of `code`.
+    #[must_use]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a sample is limited to 16 bits"
+    )]
+    pub fn follow(self, code: u8) -> Self {
+        let (sample, moves) = follow(self.sample.into(), self.moves, code);
+        Self {
+            sample: sample as i16,
+            moves,
+        }
+    }
+}
+
 /// A voice that plays one recording of compressed samples.
 ///
 /// The decoder stores its place in the recording and never the data, so each call

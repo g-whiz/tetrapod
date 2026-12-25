@@ -1,7 +1,10 @@
-use vave_dsp::decoder::STEP_SIZES;
+use vave_dsp::{
+    decoder::{Place, STEP_SIZES},
+    three_bit,
+};
 
 /// The samples of each block, in both formats.
-pub const BLOCK_SAMPLES: usize = 505;
+pub const BLOCK_SAMPLES: usize = three_bit::BLOCK_SAMPLES;
 
 /// A format of compressed samples.
 #[non_exhaustive]
@@ -17,14 +20,11 @@ pub enum Format {
 
 /// The number of ways to encode a block that the search follows at the same time.
 const PATHS: usize = 32;
-const LAST_STEP: usize = STEP_SIZES.len() - 1;
 
 /// One way to encode a block up to a sample.
 #[derive(Clone, Copy)]
 struct Path {
-    sample: i32,
-    /// The index of the step size.
-    step: usize,
+    place: Place,
     /// The difference between the decoded sample and the wanted one.
     error: f64,
     /// The sum of all squared errors.
@@ -63,16 +63,16 @@ pub fn encode(samples: &[f64], format: Format, shaping: f64) -> Vec<u8> {
     clippy::cast_possible_truncation,
     reason = "the value is limited to 16 bits"
 )]
-fn to_16_bits(sample: f64) -> i32 {
-    (sample * 32_768.0).round().clamp(-32_768.0, 32_767.0) as i32
+fn to_16_bits(sample: f64) -> i16 {
+    (sample * 32_768.0).round().clamp(-32_768.0, 32_767.0) as i16
 }
 
 /// Returns the first step index and the codes of a block that starts with `first`.
-fn search(first: i32, wanted: &[i32], format: Format, shaping: f64) -> (usize, Vec<u8>) {
-    let mut paths: Vec<Path> = (0..=LAST_STEP)
-        .map(|step| Path {
-            sample: first,
-            step,
+fn search(first: i16, wanted: &[i16], format: Format, shaping: f64) -> (u8, Vec<u8>) {
+    let mut paths: Vec<Path> = (0..)
+        .map_while(|step| Place::new(first, step))
+        .map(|place| Path {
+            place,
             error: 0.0,
             cost: 0.0,
         })
@@ -83,8 +83,8 @@ fn search(first: i32, wanted: &[i32], format: Format, shaping: f64) -> (usize, V
             .iter()
             .enumerate()
             .flat_map(|(from, path)| {
-                codes(path, *wanted, format).map(move |code| {
-                    let next = path.follow(code, *wanted, shaping);
+                codes(path.place, (*wanted).into(), format).map(move |code| {
+                    let next = path.follow(code, (*wanted).into(), shaping);
                     (next, Move { from, code })
                 })
             })
@@ -93,8 +93,7 @@ fn search(first: i32, wanted: &[i32], format: Format, shaping: f64) -> (usize, V
         let mut moves = Vec::with_capacity(PATHS);
         paths.clear();
         for (next, taken) in nexts {
-            let place = (next.sample, next.step);
-            if paths.iter().any(|path| (path.sample, path.step) == place) {
+            if paths.iter().any(|path| path.place == next.place) {
                 continue;
             }
             paths.push(next);
@@ -105,28 +104,31 @@ fn search(first: i32, wanted: &[i32], format: Format, shaping: f64) -> (usize, V
         }
         trail.push(moves);
     }
-    let mut place = 0;
+    let mut path = 0;
     let mut codes: Vec<u8> = Vec::with_capacity(trail.len());
     for moves in trail.iter().rev() {
-        let taken = moves[place];
-        place = taken.from;
+        let taken = moves[path];
+        path = taken.from;
         codes.push(taken.code);
     }
     codes.reverse();
-    (place, codes)
+    let step = u8::try_from(path).unwrap_or_default();
+    (step, codes)
 }
 
 /// Returns the codes of 4 bits that are worth a try: the one that leads close to
 /// `wanted`, those beside it, and the smallest step to the other side.
-fn codes(path: &Path, wanted: i32, format: Format) -> impl Iterator<Item = u8> + use<> {
+fn codes(place: Place, wanted: i32, format: Format) -> impl Iterator<Item = u8> + use<> {
     let spacing = match format {
         Format::ThreeBit => 2,
         Format::FourBit => 1,
     };
-    let distance = (wanted - path.sample).abs();
-    let quarters = distance * 4 / i32::from(STEP_SIZES[path.step]);
+    let sample = i32::from(place.sample());
+    let distance = (wanted - sample).abs();
+    let step = STEP_SIZES[usize::from(place.step_index())];
+    let quarters = distance * 4 / i32::from(step);
     let size = u8::try_from(quarters).map_or(7, |size| size.min(7)) / spacing * spacing;
-    let sign = if wanted < path.sample { 8 } else { 0 };
+    let sign = if wanted < sample { 8 } else { 0 };
     let below = size.checked_sub(spacing);
     let above = Some(size + spacing).filter(|size| *size < 8);
     [Some(size), below, above]
@@ -137,41 +139,25 @@ fn codes(path: &Path, wanted: i32, format: Format) -> impl Iterator<Item = u8> +
 }
 
 impl Path {
-    /// Returns the path after a code of 4 bits, as the decoders compute it.
+    /// Returns the path after a code of 4 bits.
     fn follow(&self, code: u8, wanted: i32, shaping: f64) -> Self {
-        let step = i32::from(STEP_SIZES[self.step]);
-        let distance = [(4, step), (2, step >> 1), (1, step >> 2)]
-            .into_iter()
-            .filter(|(bit, _)| code & bit != 0)
-            .fold(step >> 3, |sum, (_, part)| sum + part);
-        let signed = if code & 8 == 0 { distance } else { -distance };
-        let sample = (self.sample + signed).clamp(i16::MIN.into(), i16::MAX.into());
-        let step = match usize::from(code & 7) {
-            0..=3 => self.step.saturating_sub(1),
-            size => (self.step + 2 * (size - 3)).min(LAST_STEP),
-        };
-        let error = f64::from(sample - wanted);
+        let place = self.place.follow(code);
+        let error = f64::from(i32::from(place.sample()) - wanted);
         Self {
-            sample,
-            step,
+            place,
             error,
             cost: self.cost + (error - shaping * self.error).powi(2),
         }
     }
 }
 
-fn pack(first: i32, step: usize, codes: &[u8], format: Format, data: &mut Vec<u8>) {
-    let [low, high, ..] = first.to_le_bytes();
-    let [step, ..] = step.to_le_bytes();
+fn pack(first: i16, step: u8, codes: &[u8], format: Format, data: &mut Vec<u8>) {
+    let [low, high] = first.to_le_bytes();
     data.extend([low, high, step]);
     match format {
         Format::ThreeBit => {
-            for codes in codes.chunks(8) {
-                let codes = codes.iter().rev();
-                let group = codes.fold(0, |group, code| (group << 3) | u32::from(code >> 1));
-                let [low, middle, high, _] = group.to_le_bytes();
-                data.extend([low, middle, high]);
-            }
+            let (groups, _) = codes.as_chunks();
+            data.extend(groups.iter().flat_map(|group| three_bit::pack(*group)));
         }
         Format::FourBit => {
             data.push(0);

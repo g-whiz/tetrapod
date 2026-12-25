@@ -1,7 +1,6 @@
-use vave_dsp::three_bit::{BLOCK_SAMPLES, Samples};
+use vave_dsp::three_bit::{BLOCK_BYTES, BLOCK_SAMPLES, Samples};
 
 const DATA: &[u8] = include_bytes!("../../../../assets/breaks/breaks.bin");
-const BLOCK_BYTES: usize = 192;
 const TABLE: &str = include_str!("../../../../assets/breaks/breaks.tsv");
 
 /// Decodes every block of every break, and checks that its samples are those of a drum

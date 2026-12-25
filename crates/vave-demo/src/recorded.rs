@@ -1,6 +1,6 @@
 //! Finds the recordings in the file with the breaks of the firmware.
 
-use vave_dsp::three_bit::BLOCK_SAMPLES;
+use vave_dsp::three_bit::{BLOCK_BYTES, BLOCK_SAMPLES};
 use vave_engine::{Recording, SampleFormat};
 
 /// The number of recordings in the file.
@@ -9,7 +9,6 @@ pub(crate) const COUNT: usize = 7;
 /// The columns are the bars, the samples, the rate in hertz, and the name of each
 /// recording, in the order of the file.
 const TABLE: &str = include_str!("../../../assets/breaks/breaks.tsv");
-const BLOCK_BYTES: usize = 192;
 
 /// Returns the recordings, or `None` if `data` does not match the table.
 pub(crate) fn read(data: &[u8]) -> Option<[Recording<'_>; COUNT]> {

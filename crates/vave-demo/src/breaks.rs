@@ -1,6 +1,10 @@
 //! Computes the breaks that the sampler plays, so that no recording is needed.
 
-use vave_dsp::{TICK_FRAMES, decoder::STEP_SIZES, three_bit::BLOCK_SAMPLES};
+use vave_dsp::{
+    TICK_FRAMES,
+    decoder::Place,
+    three_bit::{self, BLOCK_BYTES, BLOCK_SAMPLES},
+};
 use vave_engine::{Recording, RecordingError, SampleFormat, TickBuffer};
 
 use crate::drums::{BREAK, BREAK_DRY, Hit, Recipe};
@@ -14,7 +18,6 @@ const SAMPLE_RATE: f32 = 22_050.0;
 const SAMPLES: u32 = 64_145;
 const STEPS: u32 = 32;
 
-const BLOCK_BYTES: usize = 192;
 const BLOCKS: usize = (SAMPLES as usize).div_ceil(BLOCK_SAMPLES);
 /// The data of a break in 3 bits for each sample.
 pub(crate) type Data = [u8; BLOCKS * BLOCK_BYTES];
@@ -30,7 +33,10 @@ const TICK_SAMPLES: u32 = TICK_FRAMES as u32 / 2;
 /// The hits of a break, one row of 32 sixteenths for each, as levels from 1 to 9.
 type Rows = [&'static str; 4];
 
-const PATTERNS: [(Rows, &[Recipe; 4]); COUNT] = [
+/// A break and the sounds of its hits.
+pub(crate) type Pattern = (Rows, &'static [Recipe; 4]);
+
+pub(crate) const PATTERNS: [Pattern; COUNT] = [
     (
         [
             "9.8.......88....9.8.......8.....",
@@ -51,16 +57,15 @@ const PATTERNS: [(Rows, &[Recipe; 4]); COUNT] = [
     ),
 ];
 
-/// Fills `data` with the break `number` and returns it as a recording.
+/// Fills `data` with a break and returns it as a recording.
 pub(crate) fn compute(
-    number: usize,
+    (rows, recipes): Pattern,
     data: &'static mut Data,
     line: &mut Line,
 ) -> Result<Recording<'static>, RecordingError> {
-    let (rows, recipes) = PATTERNS.get(number).unwrap_or(&PATTERNS[0]);
     let mut seeds = 11..;
     let mut hits = recipes.map(|recipe| Hit::new(recipe, seeds.next().unwrap_or_default()));
-    let mut encoder = Encoder::new(data);
+    let mut encoder = Encoder::new(data).ok_or(RecordingError::Samples)?;
     line.fill(0.0);
     let mut step = 0;
     let mut last = 0.0;
@@ -112,21 +117,19 @@ struct Encoder<'a> {
     data: &'a mut Data,
     /// The number of samples so far.
     count: usize,
-    sample: i32,
-    /// The index of the step size.
-    step: usize,
-    group: u32,
+    place: Place,
+    /// The codes that wait until 8 of them fill a group.
+    codes: [u8; 8],
 }
 
 impl<'a> Encoder<'a> {
-    fn new(data: &'a mut Data) -> Self {
-        Self {
+    fn new(data: &'a mut Data) -> Option<Self> {
+        Some(Self {
             data,
             count: 0,
-            sample: 0,
-            step: 0,
-            group: 0,
-        }
+            place: Place::new(0, 0)?,
+            codes: [0; 8],
+        })
     }
 
     /// Adds a sample from -1 to 1. Returns `None` when all blocks are full.
@@ -135,53 +138,32 @@ impl<'a> Encoder<'a> {
         reason = "the sample is limited to 16 bits"
     )]
     fn add(&mut self, sample: f32) -> Option<()> {
-        let wanted = (sample * 32_768.0).clamp(-32_768.0, 32_767.0) as i32;
+        let wanted = (sample * 32_768.0).clamp(-32_768.0, 32_767.0) as i16;
         let (block, place) = (self.count / BLOCK_SAMPLES, self.count % BLOCK_SAMPLES);
-        if block >= BLOCKS {
-            return None;
-        }
-        self.count += 1;
-        let code = if place == 0 { 0 } else { self.code(wanted) };
         let bytes = self.data.as_chunks_mut::<BLOCK_BYTES>().0.get_mut(block)?;
-        if place == 0 {
-            self.sample = wanted;
-            let [low, high, ..] = wanted.to_le_bytes();
-            let step = u8::try_from(self.step).unwrap_or_default();
-            bytes.get_mut(..3)?.copy_from_slice(&[low, high, step]);
+        self.count += 1;
+        let Some(place) = place.checked_sub(1) else {
+            let step = self.place.step_index();
+            self.place = Place::new(wanted, step)?;
+            let [low, high] = wanted.to_le_bytes();
+            *bytes.first_chunk_mut()? = [low, high, step];
             return Some(());
-        }
-        let place = place - 1;
-        self.group |= code << (3 * (place % 8));
+        };
+        let code = closest_code(self.place, wanted);
+        self.place = self.place.follow(code);
+        *self.codes.get_mut(place % 8)? = code;
         if place % 8 == 7 {
-            let [low, middle, high, _] = self.group.to_le_bytes();
-            let bytes = bytes.get_mut(3 + place / 8 * 3..)?.first_chunk_mut()?;
-            *bytes = [low, middle, high];
-            self.group = 0;
+            let group = bytes.get_mut(3 + place / 8 * 3..)?.first_chunk_mut()?;
+            *group = three_bit::pack(self.codes);
         }
         Some(())
     }
+}
 
-    fn code(&mut self, wanted: i32) -> u32 {
-        let step = i32::from(STEP_SIZES.get(self.step).copied().unwrap_or(7));
-        let distance_of = |size: i32| (step >> 3) + (size & 1) * (step >> 1) + (size >> 1) * step;
-        let distance = (wanted - self.sample).abs();
-        let mut sizes = 0..4;
-        let size = sizes
-            .find(|size| 2 * distance < distance_of(*size) + distance_of(*size + 1))
-            .unwrap_or(3);
-        let is_down = wanted < self.sample;
-        let signed = if is_down {
-            -distance_of(size)
-        } else {
-            distance_of(size)
-        };
-        self.sample = (self.sample + signed).clamp(i16::MIN.into(), i16::MAX.into());
-        self.step = match size {
-            2 => self.step + 2,
-            3 => self.step + 6,
-            _ => self.step.saturating_sub(1),
-        }
-        .min(STEP_SIZES.len() - 1);
-        size.cast_unsigned() | u32::from(is_down) << 2
-    }
+/// Returns the code of 4 bits, without its lowest one, that leads closest to a sample.
+fn closest_code(place: Place, wanted: i16) -> u8 {
+    let sign = if wanted < place.sample() { 8 } else { 0 };
+    let codes = [6, 4, 2, 0].map(|size| size | sign);
+    let distance = |code: &u8| place.follow(*code).sample().abs_diff(wanted);
+    codes.into_iter().min_by_key(distance).unwrap_or(sign)
 }
