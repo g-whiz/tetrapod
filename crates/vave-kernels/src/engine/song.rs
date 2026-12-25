@@ -237,7 +237,9 @@ impl State {
 /// Plays `song` from live notes. Before the first of them comes a block that no event
 /// reports, because the first tick of a new patch costs more than any other.
 pub(super) fn run(memory: &mut Memory, song: &Song, share: Share, emit: &mut dyn FnMut(Event)) {
-    let Lent { state, line, delay } = memory.start_song();
+    let Lent {
+        state, line, delay, ..
+    } = memory.start_song();
     let State {
         engine,
         sequencer,
