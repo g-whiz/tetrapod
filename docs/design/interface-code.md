@@ -121,7 +121,7 @@ The table holds estimates with the firmware profile, each for the dearest scene 
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| Overview | 13.13 | 1.57 | 10 | 18.7% | 17.7% | 17.8% |
+| Overview | 13.13 | 1.57 | 10 | 18.6% | 17.7% | 17.8% |
 | Mixer | 4.82 | 0.17 | 4 | 11.4% | 11.4% | not measured |
 | Steps of the drums | 6.87 | 4.71 | 57 | 12.5% | 15.8% | 15.3% |
 | Steps of the break | 8.30 | 4.53 | 57 | 13.7% | 19.5% | 17.2% |
