@@ -4,6 +4,7 @@ use crate::{
     Interface, Screen, Session, Time,
     canvas::{Canvas, ROWS, WIDTH},
     draw,
+    interface::is_wait_on,
     notes::PAGE_STEPS,
     session::NO_SOUND,
 };
@@ -190,7 +191,9 @@ fn shown_track(session: &Session, track: TrackIndex, now: Time) -> ShownTrack {
     let playing = status.clip().zip(status.position());
     ShownTrack {
         playing: playing.map(|(clip, position)| (clip, draw::line_length(position))),
-        waiting: session.waiting(track).map(|clip| (clip, now.is_blink_on())),
+        waiting: session
+            .waiting(track)
+            .map(|clip| (clip, is_wait_on(status, now))),
     }
 }
 

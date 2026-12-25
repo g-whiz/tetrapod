@@ -42,6 +42,12 @@ The font Rubik was shown to the owner, who did not object. That is not a decisio
 
 A key that holds a note changes this note only while the editor that it was pressed in stays open. When an editor opens or moves to another page, the keys that are down only sound until they go up. A short press removes a note only if nothing else happened meanwhile. A turn of a knob, a press of any button, or another screen at the release each keep the note, whichever control goes up first. A black key keeps a held step of drums or a break, too, because it has no function in that editor. In a melody each key is a note of its own, so a short press of two keys removes both notes.
 
+On the overview, the key of a clip with notes is lit, and that of an empty clip is dark. The key of a clip that plays flashes, and pressing it ends the clip at the next bar. While playback runs, a second press before the bar takes a waiting launch or a waiting end back. These points are proposals:
+
+- A playing clip flashes with the beat of its clip.
+- A clip that waits for its launch or its end flashes twice as fast. On the display, only a waiting launch flashes.
+- An end always waits for a full bar. `vave-seq` has one launch quantization for launches and ends. The interface leaves it at one bar, so this holds until a finer quantization can be set. Then `vave-seq` needs a command for an end that ignores it.
+
 The interface has no clock. Each call gets the time in milliseconds, so a test can state exactly when a key was pressed. A second tap counts within 250 ms, which one constant sets.
 
 The memory holds one strip and a checksum for each tile of 30 by 8 pixels, and no whole picture. A shape is drawn once for each strip that it touches, so every function computes a pixel from its place on the display and never from the strip. A test compares pictures drawn with different strips. It also compares the checksums of 12 pictures with stored ones, so a change of what a screen shows needs new checksums, and somebody looks at the new picture first.

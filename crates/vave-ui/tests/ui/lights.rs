@@ -1,27 +1,65 @@
 //! Which controls are lit on each screen.
 
-use vave_ui::{Button, Knob};
+use vave_seq::Edit;
+use vave_ui::{Button, Control, Knob};
 
-use crate::stage::{Stage, black, button, white};
+use crate::stage::{Stage, black, button, clip, white};
 
 fn octave_lights(stage: &Stage) -> (bool, bool) {
     let lit = |name| stage.is_lit(button(name));
     (lit(Button::OctaveDown), lit(Button::OctaveUp))
 }
 
+/// A quarter note at 165 BPM lasts 364 ms.
+const BEAT_MILLIS: u32 = 364;
+
+/// Returns how often the light of a control goes on in four beats.
+fn flashes(stage: &mut Stage, control: Control) -> usize {
+    let mut seen = vec![stage.is_lit(control)];
+    for _ in 0..4 * BEAT_MILLIS / 13 {
+        stage.play(12);
+        seen.push(stage.is_lit(control));
+    }
+    seen.windows(2).filter(|pair| !pair[0] && pair[1]).count()
+}
+
 #[test]
-fn the_overview_lights_what_plays_and_its_own_screen_key() {
-    let mut stage = Stage::with_demo();
+fn the_overview_lights_the_clips_with_notes_and_its_own_screen_key() {
+    let mut stage = Stage::new();
     assert_eq!(stage.lit_keys(), (vec![], vec![0]));
+    vave_ui::fill_with_demo(&mut stage.session).unwrap();
+    let clip = Edit::Clear(clip(1, 2));
+    stage.session.edit(&clip).unwrap();
+    let filled: Vec<u8> = (0..16).filter(|key| *key != 6).collect();
+    assert_eq!(stage.lit_keys(), (filled.clone(), vec![0]));
     assert!(!stage.is_lit(button(Button::Play)));
     stage.tap(black(6));
     stage.play(50);
-    assert_eq!(stage.lit_keys(), (vec![0, 4, 8, 12], vec![0, 6]));
+    assert_eq!(stage.lit_keys(), (filled, vec![0, 6]));
     assert!(stage.is_lit(button(Button::Play)));
     stage.press(black(10));
     assert_eq!(stage.lit_keys().1, [0, 6, 10]);
     stage.release(black(10));
     assert_eq!(octave_lights(&stage), (false, false));
+}
+
+#[test]
+fn a_clip_flashes_with_the_beat_and_twice_as_fast_while_it_waits() {
+    let mut stage = Stage::with_demo();
+    stage.tap(black(6));
+    stage.play(20);
+    assert!((3..=4).contains(&flashes(&mut stage, white(0))));
+    assert_eq!(flashes(&mut stage, white(1)), 0);
+    for key in [1, 4] {
+        let mut stage = Stage::with_demo();
+        stage.tap(black(6));
+        stage.play(20);
+        stage.tap(white(key));
+        assert!(
+            (6..=8).contains(&flashes(&mut stage, white(key))),
+            "key {key}"
+        );
+    }
 }
 
 #[test]
@@ -31,9 +69,9 @@ fn a_waiting_scene_blinks_with_its_clips() {
     stage.play(50);
     stage.tap(black(7));
     let mut seen = Vec::new();
-    for _ in 0..8 {
+    for _ in 0..20 {
         seen.push((stage.is_lit(black(7)), stage.is_lit(white(1))));
-        stage.wait(125);
+        stage.play(40);
     }
     assert!(seen.contains(&(true, true)) && seen.contains(&(false, false)));
     assert!(seen.iter().all(|(scene, clip)| scene == clip));

@@ -5,8 +5,8 @@ use vave_engine::{
 use vave_mod::Patch;
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, ClipId, ClipIndex, ClipPosition, ClipView, Command, Edit, EditError,
-    Frames, Launch, Level, LiveNote, NoteNumber, NoteSource, Pitch, Sequencer, Song, Status,
-    TRACKS, TrackIndex,
+    Frames, Launch, Level, LiveNote, NoteNumber, NoteSource, PULSES_PER_QUARTER, Pitch, Sequencer,
+    Song, Status, TRACKS, TrackIndex,
 };
 
 use crate::{Key, Mixer, mixer::FULL};
@@ -212,9 +212,32 @@ impl Session {
         }
     }
 
+    /// Returns what waits on a track, which can also be the end of its clip.
+    pub(crate) fn waiting_launch(&self, track: TrackIndex) -> Launch {
+        self.sequencer.waiting(track)
+    }
+
     /// Returns the clip that the next start would play.
     pub(crate) fn chosen(&self, track: TrackIndex) -> Option<ClipIndex> {
-        self.waiting(track).or_else(|| self.sequencer.clip(track))
+        match self.waiting_launch(track) {
+            Launch::Start(clip) => Some(clip),
+            Launch::Stop => None,
+            Launch::Keep => self.sequencer.clip(track),
+        }
+    }
+
+    /// Returns whether the flash of a clip that plays is on, which is the first half of
+    /// each beat.
+    pub(crate) fn is_beat_on(&self, clip: ClipId, position: ClipPosition) -> bool {
+        let length = self.clip(clip).settings().step_length().pulses();
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the part of a step that has passed is shorter than a quarter note"
+        )]
+        let passed = (position.progress().to_f32() * f32::from(length)) as u16;
+        let pulses = u16::from(position.step().number()) * length + passed;
+        pulses % PULSES_PER_QUARTER < PULSES_PER_QUARTER / 2
     }
 
     /// Returns a number that changes with each change of the song or of the mixer.
