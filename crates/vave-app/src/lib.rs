@@ -17,6 +17,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod clock;
 mod input;
 mod load;
 

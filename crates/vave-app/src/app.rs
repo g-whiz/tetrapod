@@ -5,7 +5,7 @@ use vave_demo::{Memory, Sound};
 use vave_recovery::{APP_ANSWER_CONTENT, LoadReport};
 use vave_ui::{Event, Interface, Picture, Region, Session, Time, canvas::Canvas, fill_with_demo};
 
-use crate::{CONTROLS, Input, input::control, load::LoadMeter};
+use crate::{CONTROLS, Input, clock::Clock, input::control, load::LoadMeter};
 
 /// The number of frames that [`App::render`] fills.
 pub const BLOCK_FRAMES: usize = 256;
@@ -84,7 +84,7 @@ pub struct App {
     /// The end of the last picture, or nothing while one is being drawn.
     last_picture: Option<Time>,
     load: LoadMeter,
-    cycles: fn() -> u32,
+    clock: Clock,
     has_whole_demo: bool,
 }
 
@@ -112,7 +112,7 @@ impl App {
             sound,
             last_picture: None,
             load: LoadMeter::default(),
-            cycles,
+            clock: Clock::new(cycles),
         }
     }
 
@@ -153,12 +153,12 @@ impl App {
 
     /// Obeys an input.
     pub fn take(&mut self, input: Input, now: Time) {
-        let start = (self.cycles)();
+        let start = self.clock.now();
         match input {
             Input::Event(event) => self.interface.handle(event, self.session, now),
             Input::Volume(volume) => self.sound.set_volume(volume),
         }
-        self.load.add_input((self.cycles)().wrapping_sub(start));
+        self.load.add_input(self.clock.since(start));
     }
 
     /// Obeys a command that the firmware does not know, from 0x40 to 0x5f, and returns
@@ -207,11 +207,11 @@ impl App {
         {
             return false;
         }
-        let start = (self.cycles)();
+        let start = self.clock.now();
         if !self.interface.prepare(self.session) {
             self.draw_step(now, show);
         }
-        self.load.add_drawing((self.cycles)().wrapping_sub(start));
+        self.load.add_drawing(self.clock.since(start));
         true
     }
 
