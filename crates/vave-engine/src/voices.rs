@@ -72,9 +72,9 @@ impl Placement {
 /// They follow each other in the order of the functions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NoteFrames {
-    previous_end: Option<u16>,
-    start: Option<u16>,
-    end: Option<u16>,
+    previous_end: Option<u8>,
+    start: Option<u8>,
+    end: Option<u8>,
 }
 
 impl NoteFrames {
@@ -86,20 +86,20 @@ impl NoteFrames {
 
     /// Returns where the note ends that a new one takes over in this tick.
     #[must_use]
-    pub const fn previous_end(self) -> Option<u16> {
-        self.previous_end
+    pub fn previous_end(self) -> Option<u16> {
+        self.previous_end.map(u16::from)
     }
 
     /// Returns where the note of the voice starts, if it starts in this tick.
     #[must_use]
-    pub const fn start(self) -> Option<u16> {
-        self.start
+    pub fn start(self) -> Option<u16> {
+        self.start.map(u16::from)
     }
 
     /// Returns where the note of the voice ends, if it ends in this tick.
     #[must_use]
-    pub const fn end(self) -> Option<u16> {
-        self.end
+    pub fn end(self) -> Option<u16> {
+        self.end.map(u16::from)
     }
 }
 
@@ -125,13 +125,6 @@ impl Sounding {
     const fn may_be_replaced(&self) -> bool {
         self.has_started() && !self.is_leaving
     }
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Voice {
-    sounding: Option<Sounding>,
-    /// The number of voices on which a note has started since the last one of this voice.
-    order: u8,
 }
 
 /// The voices of an instrument, and the rules by which a note gets one of them.
@@ -170,7 +163,10 @@ struct Voice {
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub struct Voices {
-    states: [Voice; VOICES],
+    states: [Option<Sounding>; VOICES],
+    /// The number of voices on which a note has started since the last one of each voice. The
+    /// numbers lie apart from the states, where the alignment would take 4 bytes for each.
+    orders: [u8; VOICES],
     /// The plan of the present block.
     plan: TrackPlan,
     /// The number of notes of the block that [`skips_next`](Self::skips_next) has counted.
@@ -182,6 +178,15 @@ impl Default for Voices {
         Self::new()
     }
 }
+
+/// [`TICK_FRAMES`] in the type in which the voices keep the places of a tick.
+#[expect(clippy::cast_possible_truncation, reason = "a tick has few frames")]
+const TICK: u8 = TICK_FRAMES as u8;
+
+const _: () = assert!(
+    TICK as u16 == TICK_FRAMES,
+    "each frame of a tick fits its place"
+);
 
 /// The number of frames after its start before which no other chop replaces a chop.
 #[expect(clippy::cast_possible_truncation, reason = "a fade has few frames")]
@@ -196,20 +201,18 @@ impl Voices {
     /// Creates voices that are all free.
     #[must_use]
     pub const fn new() -> Self {
-        let mut voices = [Voice {
-            sounding: None,
-            order: 0,
-        }; VOICES];
+        let mut orders = [0; VOICES];
         let mut place = 0;
         while place < VOICES {
             #[expect(clippy::cast_possible_truncation, reason = "a track has few voices")]
             {
-                voices[place].order = place as u8;
+                orders[place] = place as u8;
             }
             place += 1;
         }
         Self {
-            states: voices,
+            states: [None; VOICES],
+            orders,
             plan: TrackPlan::NOTHING,
             notes: 0,
         }
@@ -229,7 +232,7 @@ impl Voices {
         let Some((voice, state)) = self.all().next() else {
             return Placement::Dropped;
         };
-        if let Some(sounding) = state.sounding {
+        if let Some(sounding) = state {
             let start = sounding.frames.start.unwrap_or(0);
             let age = sounding
                 .age
@@ -397,7 +400,7 @@ impl Voices {
         self.plan = plan;
         self.notes = 0;
         for (index, voice) in VoiceIndex::all().zip(&mut self.states) {
-            if let Some(sounding) = &mut voice.sounding {
+            if let Some(sounding) = voice {
                 sounding.is_given_up = plan.ends(index);
             }
         }
@@ -464,7 +467,7 @@ impl Voices {
     /// The function is safe to call in the audio path.
     pub fn end_voice(&mut self, voice: VoiceIndex) {
         if let Some(voice) = self.states.get_mut(usize::from(voice.number())) {
-            voice.sounding = None;
+            *voice = None;
         }
     }
 
@@ -472,13 +475,9 @@ impl Voices {
     ///
     /// The function is safe to call in the audio path.
     pub fn finish_tick(&mut self) {
-        for sounding in self
-            .states
-            .iter_mut()
-            .filter_map(|voice| voice.sounding.as_mut())
-        {
+        for sounding in self.states.iter_mut().flatten() {
             let start = sounding.frames.start.unwrap_or(0);
-            sounding.age = sounding.age.saturating_add((TICK_FRAMES - start).into());
+            sounding.age = sounding.age.saturating_add((TICK - start).into());
             sounding.frames = NoteFrames::NONE;
         }
     }
@@ -542,7 +541,7 @@ impl Voices {
     ) -> [Option<VoiceLoad>; VOICES] {
         let mut loads = [None; VOICES];
         for ((index, voice), load) in self.all().zip(&mut loads) {
-            *load = voice.sounding.as_ref().map(|sounding| {
+            *load = voice.map(|sounding| {
                 let state = if sounding.is_leaving {
                     VoiceState::Leaving
                 } else {
@@ -566,22 +565,21 @@ impl Voices {
     }
 
     fn get(&self, voice: VoiceIndex) -> Option<&Sounding> {
-        let voice = self.states.get(usize::from(voice.number()))?;
-        voice.sounding.as_ref()
+        self.states.get(usize::from(voice.number()))?.as_ref()
     }
 
     fn sounding_mut(&mut self, voice: VoiceIndex) -> Option<&mut Sounding> {
-        let voice = self.states.get_mut(usize::from(voice.number()))?;
-        voice.sounding.as_mut()
+        self.states.get_mut(usize::from(voice.number()))?.as_mut()
     }
 
-    fn all(&self) -> impl Iterator<Item = (VoiceIndex, &Voice)> {
-        VoiceIndex::all().zip(&self.states)
+    fn all(&self) -> impl Iterator<Item = (VoiceIndex, Option<&Sounding>)> {
+        VoiceIndex::all().zip(self.states.iter().map(Option::as_ref))
     }
 
     fn sounding(&self) -> impl Iterator<Item = (VoiceIndex, u8, &Sounding)> {
         self.all()
-            .filter_map(|(index, voice)| Some((index, voice.order, voice.sounding.as_ref()?)))
+            .zip(&self.orders)
+            .filter_map(|((index, voice), order)| Some((index, *order, voice?)))
     }
 
     /// Returns how many voices sound and are not leaving.
@@ -607,7 +605,7 @@ impl Voices {
             return None;
         }
         let free = if self.sounding().count() < limit {
-            self.all().find(|(_, voice)| voice.sounding.is_none())
+            self.all().find(|(_, voice)| voice.is_none())
         } else {
             None
         };
@@ -662,21 +660,18 @@ impl Voices {
             .map(|(voice, ..)| voice)
     }
 
-    fn start(
-        &mut self,
-        voice: VoiceIndex,
-        note: NoteStart,
-        previous_end: Option<u16>,
-    ) -> Placement {
-        let Some(chosen) = self.states.get_mut(usize::from(voice.number())) else {
+    fn start(&mut self, voice: VoiceIndex, note: NoteStart, previous_end: Option<u8>) -> Placement {
+        let place = usize::from(voice.number());
+        let (Some(chosen), Some(order)) = (self.states.get_mut(place), self.orders.get_mut(place))
+        else {
             return Placement::Dropped;
         };
-        let previous = match chosen.sounding {
+        let previous = match chosen {
             None => Previous::Nothing,
             Some(sounding) if sounding.frames.start.is_some() => Previous::Unstarted,
             Some(_) => Previous::Sounding,
         };
-        chosen.sounding = Some(Sounding {
+        *chosen = Some(Sounding {
             number: note.number(),
             held: Some(note.id()),
             age: 0,
@@ -688,10 +683,10 @@ impl Voices {
             is_leaving: false,
             is_given_up: false,
         });
-        let order = core::mem::replace(&mut chosen.order, 0);
-        for (index, other) in VoiceIndex::all().zip(&mut self.states) {
-            if index != voice && other.order < order {
-                other.order += 1;
+        let order = core::mem::replace(order, 0);
+        for (index, other) in VoiceIndex::all().zip(&mut self.orders) {
+            if index != voice && *other < order {
+                *other += 1;
             }
         }
         Placement::Started { voice, previous }
@@ -703,6 +698,6 @@ pub(crate) fn is_silent(note: NoteStart) -> bool {
 }
 
 /// Returns the place of a frame of a block in its control tick.
-fn offset(frame: Frame) -> u16 {
-    u16::from(frame.number()) % TICK_FRAMES
+fn offset(frame: Frame) -> u8 {
+    frame.number() % TICK
 }
