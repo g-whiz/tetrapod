@@ -42,6 +42,8 @@ const USB_PULL_UP: u32 = 1 << 6;
 
 const AUDIO_CONTROL: u32 = 0x1_2e00;
 const AUDIO_RUN: u32 = 1 << 11;
+const AUDIO_MEMORY: u32 = 0x1_2e1c;
+const AUDIO_HALF_WORDS: u32 = 0x1_2e20;
 
 const WATCHDOG_ENABLE: u8 = 1 << 4;
 /// The register in the power domain that holds what the expiry of the watchdog
@@ -64,6 +66,9 @@ pub(crate) const SYSTEM_RESET: u8 = 1 << 5;
 /// switch of the clock.
 pub(crate) const INTERRUPT_CONFIGURATION: u32 = 0x01ee_f100;
 const EXCEPTION_SETTING: u32 = 0xf << 4;
+
+const DISPLAY_CONTROL: u32 = 0x1_1d00;
+const TRANSFER_DONE: u32 = 1 << 15;
 
 const ADC_CONTROL: u32 = 0x1_3100;
 const ADC_DONE: u32 = 1 << 7;
@@ -128,6 +133,10 @@ pub(crate) struct BoardBus {
     pub(crate) panel: PanelLog,
     /// No conversion of the ADC finishes.
     pub(crate) adc_is_stuck: bool,
+    /// No transfer to the display ends after this many of them.
+    pub(crate) last_display_transfer: Option<u32>,
+    display_transfers: u32,
+    audio_memory: Range<u32>,
     /// How many writes of the bit that holds the second processor are still lost.
     pub(crate) lost_holds: u32,
     hold: HoldWatch,
@@ -152,6 +161,9 @@ impl BoardBus {
             host_reads: HostReads::default(),
             panel: PanelLog::default(),
             adc_is_stuck: false,
+            last_display_transfer: None,
+            display_transfers: 0,
+            audio_memory: 0..0,
             lost_holds: 0,
             hold: HoldWatch::default(),
             bridge: Bridge::default(),
@@ -203,6 +215,29 @@ impl BoardBus {
             .or_else(|| self.bridge.forbidden_write())
             .or_else(|| self.clock.misuse())
             .or_else(|| self.panel.misuse())
+    }
+
+    /// Returns how many bytes and blocks of memory the image has sent to the display.
+    pub(crate) const fn display_transfers(&self) -> u32 {
+        self.display_transfers
+    }
+
+    fn display_is_stuck(&self) -> bool {
+        let last = self.last_display_transfer;
+        last.is_some_and(|last| self.display_transfers > last)
+    }
+
+    /// Returns the largest size of a word in the memory that the audio output plays, or
+    /// played before the last reset. Returns `None` if no output has started yet.
+    pub(crate) fn loudest_word(&mut self) -> Option<u32> {
+        if self.soc.read32(AUDIO_CONTROL) & AUDIO_RUN != 0 {
+            let start = self.soc.read32(AUDIO_MEMORY);
+            let bytes = 2 * 4 * self.soc.read32(AUDIO_HALF_WORDS);
+            self.audio_memory = start..start + bytes;
+        }
+        let addresses = self.audio_memory.clone().step_by(4);
+        let words = addresses.map(|address| self.soc.read32(address));
+        words.map(|word| word.cast_signed().unsigned_abs()).max()
     }
 
     fn watchdog_runs(&self) -> bool {
@@ -391,6 +426,7 @@ impl BoardBus {
         else {
             return;
         };
+        self.display_transfers += 1;
         let cycle = soc.periph.cycles;
         match transfer {
             Transfer::Byte(byte) if is_data => self.panel.data([byte].into_iter(), cycle),
@@ -442,6 +478,7 @@ impl Bus for BoardBus {
         self.clock.note_read(address);
         match address {
             ADC_CONTROL if self.adc_is_stuck => self.soc.read32(address) & !ADC_DONE,
+            DISPLAY_CONTROL if self.display_is_stuck() => self.soc.read32(address) & !TRANSFER_DONE,
             ENDPOINT_ACCESS => self.host_reads.read(&mut self.soc),
             COPY_CONTROL => self.copy_control,
             COPY_TASK => self.copy_task,

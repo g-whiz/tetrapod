@@ -137,6 +137,8 @@ pub(crate) struct Unit {
     /// How many writes the switch of the clock made in each start that a reset
     /// has ended.
     clock_writes: Vec<usize>,
+    /// The time of the last check that the audio output is silent, if it has to be.
+    silent_at: Option<u64>,
 }
 
 impl Unit {
@@ -159,6 +161,7 @@ impl Unit {
             board: Board::power_on(image, mhz),
             mhz: mhz.into(),
             clock_writes: Vec::new(),
+            silent_at: None,
         };
         unit.bus().disable_matrix();
         unit.bus().set_expiry_keeps_running();
@@ -302,8 +305,38 @@ impl Unit {
         self.board.soc().periph.cycles / (self.mhz * 1000)
     }
 
+    /// Lets every further run fail as soon as the memory of the audio output holds anything
+    /// but zeros, also over resets.
+    pub(crate) fn require_silence(mut self) -> Self {
+        self.silent_at = Some(self.ms());
+        self
+    }
+
+    fn check_silence(&mut self) -> Result<(), String> {
+        let now = self.ms();
+        if self.silent_at.is_none_or(|last| last == now) {
+            return Ok(());
+        }
+        self.silent_at = Some(now);
+        match self.bus().loudest_word() {
+            None | Some(0) => Ok(()),
+            Some(word) => Err(format!(
+                "the audio output of a silent build got a word of the size {word} after {now} ms"
+            )),
+        }
+    }
+
+    /// Checks that the audio output has started, without which its silence says nothing.
+    pub(crate) fn expect_audio_output(&mut self) -> Result<(), String> {
+        let word = self.bus().loudest_word();
+        word.map(|_| ())
+            .ok_or_else(|| "the audio output never started".to_owned())
+    }
+
     fn step(&mut self) -> Result<Option<Event>, String> {
-        Ok(match self.board.run(INSTRUCTIONS_PER_STEP)? {
+        let stop = self.board.run(INSTRUCTIONS_PER_STEP)?;
+        self.check_silence()?;
+        Ok(match stop {
             Stop::Budget => None,
             Stop::CoreReset {
                 state,

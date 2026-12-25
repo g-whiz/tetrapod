@@ -32,13 +32,15 @@ fn an_image_without_a_recovery_core_fails_every_scenario() {
         "second processor that cannot be held",
         "clock left at 360 MHz",
         "battery counts",
+        "silence when the demo song ends in a panic",
+        "display that never answers",
     ] {
         assert!(
             failures.iter().any(|(failed, _)| *failed == name),
             "{failures:?}"
         );
     }
-    assert_eq!(failures.len(), 110, "{failures:?}");
+    assert_eq!(failures.len(), 117, "{failures:?}");
 }
 
 #[test]
