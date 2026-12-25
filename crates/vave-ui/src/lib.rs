@@ -49,7 +49,7 @@ pub use demo::fill_with_demo;
 pub use interface::{Interface, Screen};
 pub use mixer::{Mixer, MixerRow, Send, Strip};
 pub use picture::{Picture, Region, SIZE};
-pub use projects::{Miniature, ProjectMemory, ProjectNumber, ProjectRequest};
+pub use projects::{Miniature, ProjectMemory, ProjectNumber, ProjectRequest, RequestOutcome};
 pub use session::{Session, TrackKind};
 pub use shown::Shown;
 pub use sound::{HitKind, KitSound, Sounds, SynthesizerSound};

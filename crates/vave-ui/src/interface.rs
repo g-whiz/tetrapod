@@ -16,7 +16,7 @@ use crate::{
     draw,
     notes::{self, NotePlace, PAGE_STEPS, PAGES, ValuePage},
     pages::{self, CARDS, PAGES_OF_CARD, Page},
-    projects::PROJECTS,
+    projects::{PROJECTS, RequestOutcome},
     session::{NO_SOUND, sound_of_key},
     waves::{Part, Progress, Waves},
 };
@@ -375,9 +375,10 @@ impl Interface {
         self.projects.as_ref()?.request
     }
 
-    /// Ends the present request. A project that was to open after a save that failed does
+    /// Ends the present request. A failed save leaves the project unsaved, and after a
+    /// request that failed the list of projects shows. A project that was to open after a save that failed does
     /// not open. After this, the caller asks for the next request.
-    pub fn finish_project_request(&mut self, session: &mut Session, is_done: bool) {
+    pub fn finish_project_request(&mut self, session: &mut Session, outcome: RequestOutcome) {
         self.events = self.events.wrapping_add(1);
         let Some(projects) = &mut self.projects else {
             return;
@@ -386,8 +387,8 @@ impl Interface {
             return;
         };
         let next = projects.next.take();
-        match request {
-            ProjectRequest::Save(number) if is_done => {
+        match (request, outcome) {
+            (ProjectRequest::Save(number), RequestOutcome::Done) => {
                 projects.present = Miniature::of(session.song());
                 if let Some(stored) = projects.stored.get_mut(number.index()) {
                     *stored = Some(projects.present);
@@ -395,11 +396,11 @@ impl Interface {
                 projects.request = next.map(ProjectRequest::Open);
                 session.set_saved();
             }
-            ProjectRequest::Open(number) if is_done => {
+            (ProjectRequest::Open(number), RequestOutcome::Done) => {
                 projects.open = number;
                 self.look_from_start();
             }
-            ProjectRequest::Save(_) | ProjectRequest::Open(_) => {
+            (ProjectRequest::Save(_) | ProjectRequest::Open(_), RequestOutcome::Failed) => {
                 if self.screen == Screen::SaveQuestion {
                     self.show(Screen::Projects, session);
                 }
@@ -883,7 +884,16 @@ impl Interface {
             Button::Sel => match self.screen {
                 Screen::Projects => self.choose_project(session),
                 Screen::SaveQuestion => self.leave_project(!self.discards(), session),
-                _ => {}
+                Screen::Overview
+                | Screen::Mixer
+                | Screen::Effects
+                | Screen::Macros
+                | Screen::FirstFree
+                | Screen::SecondFree
+                | Screen::Track
+                | Screen::Steps
+                | Screen::Chop
+                | Screen::Sound => {}
             },
             Button::Save if self.screen == Screen::SaveQuestion => {
                 self.leave_project(true, session);
@@ -1642,7 +1652,21 @@ impl Interface {
                 }
             }
             (Some(Changed::Other(key)), Screen::Sound) => self.show_value(key),
-            _ => {}
+            (
+                _,
+                Screen::Overview
+                | Screen::Mixer
+                | Screen::Effects
+                | Screen::Macros
+                | Screen::FirstFree
+                | Screen::SecondFree
+                | Screen::Track
+                | Screen::Steps
+                | Screen::Chop
+                | Screen::Sound
+                | Screen::Projects
+                | Screen::SaveQuestion,
+            ) => {}
         }
         self.look_at_project(session);
     }

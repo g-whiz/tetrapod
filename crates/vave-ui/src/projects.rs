@@ -131,6 +131,19 @@ pub enum ProjectRequest {
     Open(ProjectNumber),
 }
 
+/// How a [`ProjectRequest`] ended.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a request either does all that it asks for or fails"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RequestOutcome {
+    /// The project is saved, or it is in the session.
+    Done,
+    /// The project is not saved, or the session is as it was.
+    Failed,
+}
+
 /// Keeps the projects in RAM, so they are lost when the program ends.
 ///
 /// It stands in for a storage that lasts. That one answers the same requests of an
@@ -199,7 +212,7 @@ impl ProjectMemory {
                 ProjectRequest::Save(number) => self.save(number, session),
                 ProjectRequest::Open(number) => session.open(self.content(number)),
             }
-            interface.finish_project_request(session, true);
+            interface.finish_project_request(session, RequestOutcome::Done);
         }
     }
 

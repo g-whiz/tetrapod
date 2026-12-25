@@ -1,7 +1,9 @@
 //! The list of projects, the question before another one opens, and the memory that keeps
 //! them.
 
-use vave_ui::{Button, Control, Event, Knob, Miniature, ProjectNumber, ProjectRequest, Screen};
+use vave_ui::{
+    Button, Control, Event, Knob, Miniature, ProjectNumber, ProjectRequest, RequestOutcome, Screen,
+};
 
 use crate::stage::{Seen, Stage, black, button, track, white};
 
@@ -311,12 +313,12 @@ fn a_slow_store_gets_one_request_after_the_other_and_nothing_changes_meanwhile()
     assert!(!stage.session.is_running());
     stage
         .interface
-        .finish_project_request(&mut stage.session, true);
+        .finish_project_request(&mut stage.session, RequestOutcome::Done);
     let open = Some(ProjectRequest::Open(place(3)));
     assert_eq!(stage.interface.project_request(), open);
     stage
         .interface
-        .finish_project_request(&mut stage.session, true);
+        .finish_project_request(&mut stage.session, RequestOutcome::Done);
     assert_eq!(stage.interface.project_request(), None);
     assert_eq!(stage.interface.screen(), Screen::Overview);
 }
@@ -328,7 +330,7 @@ fn a_save_that_fails_opens_nothing() {
     stage.tap(sel());
     stage
         .interface
-        .finish_project_request(&mut stage.session, false);
+        .finish_project_request(&mut stage.session, RequestOutcome::Failed);
     assert_eq!(stage.interface.project_request(), None);
     assert_eq!(stage.interface.screen(), Screen::Projects);
     choose(&mut stage, 0);
@@ -445,5 +447,39 @@ fn an_undo_a_redo_and_the_editor_of_a_chop_leave_the_project_unsaved() {
         }
         choose(&mut stage, 1);
         assert_eq!(stage.interface.screen(), Screen::SaveQuestion, "{number}");
+    }
+}
+
+#[test]
+fn a_project_that_cannot_be_opened_leaves_the_present_one() {
+    for saves_first in [false, true] {
+        let mut stage = asked();
+        stage.memory = None;
+        let notes = stage.notes(0, 0);
+        let mut requests = vec![ProjectRequest::Open(place(0))];
+        if saves_first {
+            requests.insert(0, ProjectRequest::Save(place(1)));
+        } else {
+            stage.turn(Knob::Select, 1);
+        }
+        stage.tap(sel());
+        for request in requests {
+            assert_eq!(stage.interface.project_request(), Some(request));
+            let outcome = match request {
+                ProjectRequest::Save(_) => RequestOutcome::Done,
+                ProjectRequest::Open(_) => RequestOutcome::Failed,
+            };
+            let interface = &mut stage.interface;
+            interface.finish_project_request(&mut stage.session, outcome);
+        }
+        assert_eq!(stage.interface.project_request(), None);
+        assert_eq!(stage.interface.screen(), Screen::Projects);
+        assert_eq!(stage.notes(0, 0), notes);
+        stage.press(home());
+        stage.wait(400);
+        stage.release(home());
+        stage.tap(button(Button::Save));
+        let save = ProjectRequest::Save(place(1));
+        assert_eq!(stage.interface.project_request(), Some(save));
     }
 }
