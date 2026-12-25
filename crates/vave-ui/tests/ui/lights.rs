@@ -1,6 +1,6 @@
 //! Which controls are lit on each screen.
 
-use vave_seq::Edit;
+use vave_seq::{ClipSettings, ClipSwing, Edit, StepCount, StepLength};
 use vave_ui::{Button, Control, Knob};
 
 use crate::stage::{Stage, black, button, clip, white};
@@ -157,4 +157,22 @@ fn a_track_lights_the_keys_that_are_down() {
     assert_eq!(stage.lit_keys(), (vec![3], vec![7]));
     stage.release(white(3));
     assert_eq!(stage.lit_keys(), (vec![], vec![7]));
+}
+
+#[test]
+fn a_clip_with_long_steps_flashes_with_the_beat_too() {
+    for (steps, length) in [
+        (8, StepLength::Quarter),
+        (12, StepLength::EighthTriplet),
+        (16, StepLength::Sixteenth),
+    ] {
+        let mut stage = Stage::with_demo();
+        let steps = StepCount::new(steps).unwrap();
+        let settings = ClipSettings::new(steps, length, ClipSwing::Follows);
+        let edit = Edit::Settings(clip(0, 0), settings);
+        stage.session.edit(&edit).unwrap();
+        stage.tap(white(0));
+        stage.play(20);
+        assert_eq!(flashes(&mut stage, white(0)), 4, "{length:?}");
+    }
 }

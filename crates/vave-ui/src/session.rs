@@ -437,15 +437,12 @@ impl Session {
     /// Returns whether the flash of a clip that plays is on, which is the first half of
     /// each beat.
     pub(crate) fn is_beat_on(&self, clip: ClipId, position: ClipPosition) -> bool {
-        let length = self.clip(clip).settings().step_length().pulses();
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "the part of a step that has passed is shorter than a quarter note"
-        )]
-        let passed = (position.progress().to_f32() * f32::from(length)) as u16;
-        let pulses = u16::from(position.step().number()) * length + passed;
-        pulses % PULSES_PER_QUARTER < PULSES_PER_QUARTER / 2
+        let all = u32::from(self.clip(clip).settings().pulses());
+        let (progress, whole) = (position.progress().steps(), Norm::ONE.steps());
+        let pulses = u32::from(progress) * all + u32::from(whole) / 2;
+        let pulses = pulses.checked_div(whole.into()).unwrap_or_default();
+        let beat = u32::from(PULSES_PER_QUARTER);
+        pulses % beat < beat / 2
     }
 
     /// Returns a number that changes with each change of the song or of the mixer.
