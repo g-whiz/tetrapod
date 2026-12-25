@@ -197,6 +197,7 @@ impl Sound {
         Some(Self::with(memory, memory.recorded.init(breaks), false))
     }
 
+    #[inline(never)]
     fn with(
         memory: &'static Memory,
         breaks: &'static [Recording<'static>],

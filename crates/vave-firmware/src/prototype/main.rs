@@ -67,7 +67,7 @@ fn set_up(board: Board) -> Device {
     vector::enable_exceptions();
     let session = SESSION.take();
     let sound = Sound::new(&MEMORY);
-    let interface = INTERFACE.init_with(Interface::new);
+    let interface = interface();
     let projects = PROJECTS.take();
     if sound.set_up(session, interface, projects).is_err() {
         emulator_log::write_line("vave-prototype: the demo song does not fit");
@@ -95,6 +95,11 @@ fn set_up(board: Board) -> Device {
         last_picture: None,
         last_input: Time::from_millis(0),
     }
+}
+
+#[inline(never)]
+fn interface() -> &'static mut Interface {
+    INTERFACE.init_with(Interface::new)
 }
 
 struct Device {

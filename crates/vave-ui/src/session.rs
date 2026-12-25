@@ -240,7 +240,9 @@ impl Session {
         true
     }
 
-    /// Writes the project to `content`.
+    /// Writes the project to `content`. Its temporary values leave the stack before the
+    /// caller goes on.
+    #[inline(never)]
     pub(crate) fn copy_to(&self, content: &mut Content) {
         let status = self.status(NO_SOUND);
         content.song.clone_from(&self.song);
@@ -255,7 +257,8 @@ impl Session {
     }
 
     /// Stops playback and replaces the project, by an empty one if there is no content.
-    /// The breaks stay.
+    /// The breaks stay. Its temporary values leave the stack before the caller goes on.
+    #[inline(never)]
     pub(crate) fn open(&mut self, content: Option<&Content>) {
         self.sequencer.reset();
         self.history.clear();
