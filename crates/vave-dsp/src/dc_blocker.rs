@@ -40,6 +40,12 @@ impl DcBlocker {
     /// The frequency in hertz at which a tone loses 3 dB.
     pub const CUTOFF: f32 = 5.0;
 
+    /// The largest offset that the filter follows from one slice to the next.
+    ///
+    /// It bounds how long a single broken sample is heard. A caller keeps the offsets of its
+    /// signals well below it.
+    pub const LARGEST_OFFSET: f32 = 32.0;
+
     /// Creates a filter that has seen only silence.
     #[must_use]
     pub const fn new() -> Self {
@@ -49,9 +55,10 @@ impl DcBlocker {
     /// Filters one slice of each channel in place.
     ///
     /// Both slices have the same length, and the frames that only one of them has stay as
-    /// they are. After an input that is not finite, or whose offset is above 1,000, the
-    /// rest of the slice can be anything, and the next slice starts with a new estimate.
-    /// The function is safe to call in the audio path.
+    /// they are. After an input that is not finite, or that moves the estimate of the offset
+    /// above [`LARGEST_OFFSET`](Self::LARGEST_OFFSET), the rest of the slice can be anything,
+    /// and the next slice starts with a new estimate. The function is safe to call in the
+    /// audio path.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         let frames = left.len().min(right.len());
         let [mut left_offset, mut right_offset] = self.offsets;
@@ -87,7 +94,7 @@ fn block(offset: &mut f32, sample: &mut f32) {
 /// decay would end in subnormal numbers.
 #[inline]
 fn usable_or_zero(offset: f32) -> f32 {
-    if (1e-20..=1e3).contains(&offset.abs()) {
+    if (1e-20..=DcBlocker::LARGEST_OFFSET).contains(&offset.abs()) {
         offset
     } else {
         0.0

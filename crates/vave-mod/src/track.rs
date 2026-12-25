@@ -64,6 +64,8 @@ pub struct TrackModulation {
     voices: Voices,
     latest: Option<VoiceIndex>,
     latest_note: NoteStart,
+    /// Whether the last tick was the first one of a note.
+    has_new_note: bool,
     position: Cycles,
     clip_start: Cycles,
 }
@@ -118,6 +120,7 @@ impl TrackModulation {
             voices: Voices::IDLE,
             latest: None,
             latest_note: NoteStart::NONE,
+            has_new_note: false,
             position: Cycles::ZERO,
             clip_start: Cycles::ZERO,
         }
@@ -365,6 +368,7 @@ impl TrackModulation {
     /// [`set_position`](Self::set_position) comes first.
     pub fn tick(&mut self, position: SongPosition) {
         self.position = position.0;
+        self.has_new_note = self.moved.notes;
         if !self.is_sorted {
             self.sort_targets();
         }
@@ -422,11 +426,19 @@ impl TrackModulation {
         self.targets.modulation(parameter, &self.sources)
     }
 
-    /// Returns whether a lane or a connection moves a parameter for the whole track, as of
-    /// the last [`tick`](Self::tick).
+    /// Returns whether a lane, a modulator, or a new note has given a parameter its value for
+    /// the whole track in the last [`tick`](Self::tick).
     ///
-    /// A lane counts only while it has a segment. A parameter that nothing moves changes
-    /// only with its base value, so a caller can give such a change more time.
+    /// These sources count:
+    ///
+    /// - A lane while it has a segment, also one that has come after the tick.
+    /// - A modulator whose connection has an amount other than 0, also if it only scales the
+    ///   connection. A new connection counts from the next tick on.
+    /// - The level, the key, or the random value of a note through such a connection, in the
+    ///   first tick of a note.
+    ///
+    /// A macro does not count. Without one of these sources, a new value comes from the user
+    /// or from the end of a lane, so a caller can give it more time.
     ///
     /// # Examples
     ///
@@ -455,7 +467,7 @@ impl TrackModulation {
     #[must_use]
     pub fn is_moved(&self, parameter: ParameterIndex) -> bool {
         let mut lanes = self.patch.lanes().iter().zip(&self.segments);
-        self.targets.is_linked(parameter)
+        self.targets.is_moved(parameter, self.has_new_note)
             || lanes.any(|(lane, segment)| {
                 segment.is_some() && lane.is_some_and(|lane| lane.parameter() == parameter)
             })

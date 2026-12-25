@@ -46,6 +46,16 @@ impl SourceIndex {
         Self(position as u8)
     }
 
+    /// Returns whether this is the output of a modulator.
+    pub(crate) const fn is_slot(self) -> bool {
+        (self.0 as usize) < SLOTS
+    }
+
+    /// Returns whether this is a value of a note, which changes only when one starts.
+    pub(crate) const fn is_note(self) -> bool {
+        NOTE <= self.0 as usize && (self.0 as usize) < ONE
+    }
+
     pub(crate) const fn bit(self) -> u32 {
         1 << (self.0 % 32)
     }
