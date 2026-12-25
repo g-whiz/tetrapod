@@ -408,7 +408,12 @@ impl Interface {
     }
 
     /// Lets the taps take effect that wait for a second one, and HOME when it is held.
+    ///
+    /// Nothing does while a request for a project waits.
     pub fn advance(&mut self, session: &mut Session, now: Time) {
+        if self.project_request().is_some() {
+            return;
+        }
         let is_over = |tapped: &mut TappedNote| now.millis_since(tapped.since) >= DOUBLE_TAP_MILLIS;
         if self.tapped.as_mut().is_some_and(is_over) {
             self.finish_tap(session);
@@ -449,19 +454,17 @@ impl Interface {
     /// Applies an event, which happened at `now`.
     pub fn handle(&mut self, event: Event, session: &mut Session, now: Time) {
         self.advance(session, now);
-        if self.project_request().is_some() && !matches!(event, Event::Release(_)) {
+        if self.project_request().is_some() {
+            if let Event::Release(control) = event {
+                self.release_during_request(control, session, now);
+            }
             return;
         }
         self.events = self.events.wrapping_add(1);
         self.begin_gesture(event, session, now);
         match event {
             Event::Press(Control::Key(key)) => self.press_key(key, session, now),
-            Event::Release(Control::Key(key)) => {
-                self.release_key(key, session, now);
-                if self.is_every_key_up() {
-                    session.end_step();
-                }
-            }
+            Event::Release(Control::Key(key)) => self.release_key(key, session, now),
             Event::Press(Control::Button(button)) => self.press_button(button, session, now),
             Event::Release(Control::Button(Button::Home)) => {
                 if let Home::Down(_) = core::mem::replace(&mut self.home, Home::Up) {
@@ -765,7 +768,26 @@ impl Interface {
         }
     }
 
+    /// Lets a control go up without its function, so that the song stays as it is. The
+    /// request has turned the notes of held keys into mere sounds.
+    fn release_during_request(&mut self, control: Control, session: &mut Session, now: Time) {
+        self.events = self.events.wrapping_add(1);
+        match control {
+            Control::Key(key) => self.release_key(key, session, now),
+            Control::Button(Button::Home) => self.home = Home::Up,
+            Control::Button(Button::Edit) => self.edit = EditButton::Up,
+            Control::Button(_) => {}
+        }
+    }
+
     fn release_key(&mut self, key: Key, session: &mut Session, now: Time) {
+        self.release_hold(key, session, now);
+        if self.is_every_key_up() {
+            session.end_step();
+        }
+    }
+
+    fn release_hold(&mut self, key: Key, session: &mut Session, now: Time) {
         if let Some(peek) = self.peek.take_if(|peek| peek.key == key) {
             if now.millis_since(peek.since) >= TAP_MILLIS {
                 self.screen = peek.back;
@@ -988,6 +1010,7 @@ impl Interface {
 
     /// Stops playback and asks for the selected project.
     fn leave_project(&mut self, saves: bool, session: &mut Session) {
+        self.finish_notes(session);
         let Some(projects) = &mut self.projects else {
             return;
         };
@@ -1004,10 +1027,11 @@ impl Interface {
 
     /// Asks to save the project, which needs a song that is stopped.
     fn save(&mut self, session: &mut Session) {
-        self.finish_tap(session);
-        if let Some(projects) = &mut self.projects
-            && !session.is_running()
-        {
+        if self.projects.is_none() || session.is_running() {
+            return;
+        }
+        self.finish_notes(session);
+        if let Some(projects) = &mut self.projects {
             projects.request = Some(ProjectRequest::Save(projects.open));
         }
     }
@@ -1145,6 +1169,13 @@ impl Interface {
     ///
     /// An editor that opens or moves to another page no longer shows the held notes, so
     /// a turn must not change them.
+    /// Makes every change of a note that waits for a later event, so that the song stays as
+    /// it is from now on.
+    fn finish_notes(&mut self, session: &mut Session) {
+        self.finish_tap(session);
+        self.let_go_of_notes(session);
+    }
+
     fn let_go_of_notes(&mut self, session: &mut Session) {
         let mut result = Ok(());
         for hold in self.holds.iter_mut().flatten() {

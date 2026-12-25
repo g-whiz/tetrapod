@@ -3,7 +3,7 @@
 
 use vave_ui::{Button, Control, Event, Knob, Miniature, ProjectNumber, ProjectRequest, Screen};
 
-use crate::stage::{Stage, black, button, track, white};
+use crate::stage::{Seen, Stage, black, button, track, white};
 
 fn place(number: u8) -> ProjectNumber {
     ProjectNumber::new(number).unwrap()
@@ -343,4 +343,107 @@ fn a_save_that_fails_opens_nothing() {
 fn the_list_has_four_places() {
     assert_eq!(ProjectNumber::all().count(), 4);
     assert_eq!(ProjectNumber::new(4), None);
+}
+
+/// Returns the notes of the highest white key in the last clip of the bass, which the demo
+/// leaves out.
+fn high_notes(stage: &Stage) -> Vec<Seen> {
+    let mut notes = stage.notes(2, 3);
+    notes.retain(|(_, _, number, _)| *number == 55);
+    notes
+}
+
+/// Returns a device in the editor of a melody, whose new note of a held key lasts
+/// into another note with the same number.
+fn with_a_held_note_over_another() -> Stage {
+    let mut stage = Stage::with_projects();
+    stage.memory = None;
+    stage.open(2, 3);
+    stage.turn(Knob::Select, 2);
+    stage.tap(white(15));
+    stage.wait(1_000);
+    stage.turn(Knob::Select, -2);
+    stage.press(white(15));
+    stage.turn(Knob::Select, 2);
+    stage.wait(1_000);
+    stage
+}
+
+#[test]
+fn a_release_changes_nothing_while_the_song_is_being_saved() {
+    let mut stage = with_a_held_note_over_another();
+    stage.press(button(Button::Save));
+    assert_eq!(
+        stage.interface.project_request(),
+        Some(ProjectRequest::Save(place(0)))
+    );
+    let saved = high_notes(&stage);
+    stage.release(white(15));
+    stage.wait(1_000);
+    assert_eq!(high_notes(&stage), saved);
+    assert_eq!(saved.len(), 1, "the note that lasts has replaced the other");
+}
+
+#[test]
+fn a_tap_that_waits_for_a_second_one_ends_before_the_song_is_saved() {
+    let mut stage = Stage::with_projects();
+    stage.memory = None;
+    stage.open(2, 3);
+    stage.tap(white(15));
+    stage.wait(1_000);
+    stage.tap(white(15));
+    stage.press(button(Button::Save));
+    let saved = high_notes(&stage);
+    stage.wait(1_000);
+    assert_eq!((saved, high_notes(&stage)), (vec![], vec![]));
+}
+
+#[test]
+fn a_button_that_goes_up_during_a_request_opens_nothing() {
+    for held in [Button::Home, Button::Edit] {
+        let mut stage = Stage::with_projects();
+        stage.memory = None;
+        stage.tap(home());
+        stage.turn(Knob::Select, 1);
+        stage.press(button(held));
+        stage.press(sel());
+        let request = stage.interface.project_request();
+        assert_eq!(request, Some(ProjectRequest::Open(place(1))));
+        stage.wait(1_000);
+        stage.release(button(held));
+        assert_eq!(stage.interface.project_request(), request);
+        assert_eq!(stage.interface.screen(), Screen::Projects, "{held:?}");
+    }
+}
+
+#[test]
+fn an_undo_a_redo_and_the_editor_of_a_chop_leave_the_project_unsaved() {
+    let changes: [fn(&mut Stage); 3] = [
+        |stage| stage.chord(button(Button::Edit), button(Button::OctaveDown)),
+        |stage| stage.chord(button(Button::Edit), button(Button::OctaveUp)),
+        |stage| {
+            stage.tap(home());
+            stage.turn(Knob::Select, 1);
+            stage.tap(button(Button::Edit));
+            stage.chord(white(2), button(Button::Edit));
+            stage.tap(button(Button::Save));
+            stage.turn(Knob::One, 1);
+        },
+    ];
+    for (number, change) in changes.into_iter().enumerate() {
+        let mut stage = Stage::with_projects();
+        stage.interface.set_asks_to_save(true);
+        stage.open(0, 0);
+        stage.tap(white(1));
+        if number == 1 {
+            stage.chord(button(Button::Edit), button(Button::OctaveDown));
+        }
+        stage.tap(button(Button::Save));
+        change(&mut stage);
+        while stage.interface.screen() != Screen::Projects {
+            stage.tap(home());
+        }
+        choose(&mut stage, 1);
+        assert_eq!(stage.interface.screen(), Screen::SaveQuestion, "{number}");
+    }
 }
