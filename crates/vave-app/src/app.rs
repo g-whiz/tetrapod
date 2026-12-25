@@ -1,6 +1,6 @@
 use core::fmt;
 
-use static_cell::{ConstStaticCell, StaticCell};
+use static_cell::StaticCell;
 use vave_demo::{Memory, Sound};
 use vave_recovery::LoadReport;
 use vave_ui::{Control, Event, Interface, Picture, Region, Session, Time, canvas::Canvas};
@@ -27,8 +27,8 @@ const PICTURE_MILLIS: u32 = 40;
 ///
 /// A program holds it in a static and lends it to one [`App`].
 pub struct Storage {
-    session: ConstStaticCell<Session>,
-    picture: ConstStaticCell<Picture>,
+    session: StaticCell<Session>,
+    picture: StaticCell<Picture>,
     interface: StaticCell<Interface>,
     sounds: Memory,
 }
@@ -44,8 +44,8 @@ impl Storage {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            session: ConstStaticCell::new(Session::new()),
-            picture: ConstStaticCell::new(Picture::new()),
+            session: StaticCell::new(),
+            picture: StaticCell::new(),
             interface: StaticCell::new(),
             sounds: Memory::new(),
         }
@@ -56,6 +56,23 @@ impl Default for Storage {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Copies the start value from a constant, because no stack of the device can hold it.
+#[inline(never)]
+fn session(cell: &'static StaticCell<Session>) -> &'static mut Session {
+    cell.init_with(|| const { Session::new() })
+}
+
+/// Returns before the next part is set up, so that its temporary copy leaves the stack.
+#[inline(never)]
+fn picture(cell: &'static StaticCell<Picture>) -> &'static mut Picture {
+    cell.init_with(Picture::new)
+}
+
+#[inline(never)]
+fn interface(cell: &'static StaticCell<Interface>) -> &'static mut Interface {
+    cell.init_with(Interface::new)
 }
 
 /// The instrument, which starts with its demo song and does not play yet.
@@ -105,8 +122,8 @@ impl App {
         Self {
             has_whole_demo: filled.is_ok(),
             session,
-            picture: storage.picture.take(),
-            interface: storage.interface.init_with(Interface::new),
+            picture: picture(&storage.picture),
+            interface: interface(&storage.interface),
             sound,
             last_picture: None,
             load: LoadMeter::default(),
