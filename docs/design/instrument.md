@@ -35,7 +35,7 @@ The sounds are those of `vave-demo` (Section 4 of `docs/design/interface-code.md
 | `give_way` | Takes a voice away and counts a late block |
 | `take` | Obeys an `Input`, which `Input::from_packet` reads from the packets of the panel |
 | `advance` | Lets the time pass, once a millisecond |
-| `lights` | Tells which lights are on, one bit for each key and button. This looks through the clip for each key, so the firmware asks only after an input and otherwise every 40 ms. |
+| `lights` | Tells which lights are on, one bit for each key and button. The firmware asks every 40 ms (Section 6). |
 | `draw_next` | Prepares the next part of a waveform, or draws the next step of a picture when it is due, and passes on each region that changed. While both are due, they take turns, so a knob that turns all the time does not stop the pictures. The next picture starts 40 ms after the end of the last one. |
 | `note_block`, `take_load` | Collect and return the figures of the load report (Section 4.1 of `docs/design/clock-and-status.md`) |
 | `play_demo` | Starts a scene as its key does, for the test command `17` |
@@ -119,12 +119,14 @@ Each pass does this:
 
 1. It reports the path of the main loop to the recovery core, reads the supply flags when they are due, and takes the messages of the host.
 2. If the audio output has room, it hands over the finished block, reports the path of the audio, and renders the next block.
-3. It obeys the panel once a millisecond, with at most 64 packets each time, and sets the lights after an input or when 40 ms have passed.
+3. It obeys the panel once a millisecond, with at most 64 packets each time. Every 40 ms it also sets the lights.
 4. If the output had no room, it draws one step of a picture. The passes follow each other without a pause, so a block gets as many steps as its time allows.
 
 The path of the audio is reported only when the output has accepted a block, and the path of the main loop only once in a pass. A picture or a song that never ends therefore leads to a watchdog reset.
 
 A late block does not. It is counted, and the pads lose a voice. If the blocks take longer than they last, no picture is drawn, but the keys, the time, and the messages still work.
+
+The lights are not computed more often, because the interface looks through the clip on the screen for each key. In the step editors, one look takes 52,000 to 212,000 cycles with the clips of the demo song, and about 1,010,000 cycles, or 3.1 ms, with a melody of full steps (calibrated estimate of the emulator). In the worst case this is 8% of the time.
 
 The output holds two blocks of 256 frames, about 5.8 ms each.
 

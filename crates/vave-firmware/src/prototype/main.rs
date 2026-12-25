@@ -40,7 +40,7 @@ entry!(run);
 const FRAMES: usize = 256;
 /// The pause after a picture, which leaves the processor idle for most of the time.
 const PICTURE_MILLIS: u32 = 40;
-/// The time after which the lights follow the song without an input.
+/// The time between two looks at the lights.
 const LIGHTS_MILLIS: u32 = 40;
 const NOTICE: [&str; 6] = [
     "vave-breaker",
@@ -158,12 +158,10 @@ impl Device {
 
     fn take_input(&mut self, now: Time) {
         self.interface.advance(self.session, now);
-        let mut has_input = false;
         while let Some(packet) = scanner::INPUTS.pop() {
             let Some(input) = Input::from_packet(packet) else {
                 continue;
             };
-            has_input = true;
             match input {
                 Input::Volume(volume) => self.sound.set_volume(volume),
                 Input::Event(_) if self.shows_notice => self.shows_notice = false,
@@ -171,7 +169,7 @@ impl Device {
                 _ => {}
             }
         }
-        if has_input || now.millis_since(self.last_lights) >= LIGHTS_MILLIS {
+        if now.millis_since(self.last_lights) >= LIGHTS_MILLIS {
             self.last_lights = now;
             scanner::set_lights(self.interface.lights(self.session, now).by_number());
         }

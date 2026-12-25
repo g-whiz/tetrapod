@@ -725,7 +725,7 @@ fn releases_key(images: &Images<'_>) -> Result<Unit, String> {
     let mut unit = images.running()?;
     unit.tap(KEYS_SCREEN)?;
     unit.schedule_key(HELD_KEY, 1, true);
-    unit.expect_no_reset(50)?;
+    unit.expect_no_reset(100)?;
     if !unit.is_lit(HELD_KEY)? {
         return Err("a held key has no light".to_owned());
     }

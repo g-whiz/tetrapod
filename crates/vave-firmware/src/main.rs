@@ -64,7 +64,8 @@ use vave_recovery::{Path, SysExReader, sysex_bytes};
 
 use crate::{service::handle as handle_service, status::Status};
 
-/// The time after which the lights follow the song without an input.
+/// The time between two looks at the lights. Each one searches the clip on the screen for
+/// every key, which takes up to 3 ms with a full clip.
 const LIGHTS_MILLIS: u32 = 40;
 
 static STORAGE: Storage = Storage::new();
@@ -250,18 +251,16 @@ impl Device {
         }
         self.last_advance = now;
         self.app.advance(now);
-        let mut has_input = false;
         // Keys that never rest must not keep the loop from the audio.
         for _ in 0..scanner::INPUT_PACKETS {
             let Some(packet) = scanner::INPUTS.pop() else {
                 break;
             };
             if let Some(input) = Input::from_packet(packet) {
-                has_input = true;
                 self.app.take(input, now);
             }
         }
-        if has_input || now.millis_since(self.last_lights) >= LIGHTS_MILLIS {
+        if now.millis_since(self.last_lights) >= LIGHTS_MILLIS {
             self.last_lights = now;
             scanner::set_lights(self.app.lights(now));
         }
