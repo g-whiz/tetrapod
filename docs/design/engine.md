@@ -1560,9 +1560,9 @@ The limits leave room for what exists. These depths include every function below
 | The function of the kernel `synthesizer` that creates a synthesizer | 1,648 |
 | `Instrument::replace`, which starts a new instrument in its place | 1,700 |
 | `ReverbSend::run` | 1,792 |
-| `Track::render`, with the frame of the kernels `song-*`, into which the compiler puts it | 3,136, through `Instrument::replace`. The path through `Kit::render` takes 3,080. |
+| `Track::render`, with the frame of the kernels `song-*`, into which the compiler puts it | 2,892, through `Instrument::replace`. The path through `Kit::render` takes 2,836. |
 
-The largest frames of the engine in these songs are those of `Instrument::replace` with 1,652 bytes, `Kit::render` with 1,524, and `Track::render` with 1,436. All stay below 2 KiB.
+The largest frames of the engine in these songs are those of `Instrument::replace` with 1,652 bytes, `Kit::render` with 1,524, and `Track::render` with 1,192. All stay below 2 KiB.
 
 `vave-dsp-check` uses up to 4,800 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,164 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
 
