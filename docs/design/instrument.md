@@ -126,7 +126,7 @@ The path of the audio is reported only when the output has accepted a block, and
 
 A late block does not. It is counted, and the pads lose a voice. If the blocks take longer than they last, no picture is drawn, but the keys, the time, and the messages still work.
 
-The lights are not computed more often, because the interface looks through the clip on the screen for each key. In the step editors, one look takes 52,000 to 212,000 cycles with the clips of the demo song, and about 1,010,000 cycles, or 3.1 ms, with a melody of full steps (calibrated estimate of the emulator). In the worst case this is 8% of the time.
+The lights are not computed more often, because the interface looks through the clip on the screen for each key. In the step editors, one look takes 53,000 to 185,000 cycles with the clips of the demo song, and about 1,010,000 cycles, or 3.1 ms, with a melody of full steps (calibrated estimate of the emulator). In the worst case this is 8% of the time.
 
 The output holds two blocks of 256 frames, about 5.8 ms each.
 
