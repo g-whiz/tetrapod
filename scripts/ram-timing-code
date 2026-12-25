@@ -3,8 +3,13 @@ import bisect
 import hashlib
 import re
 import struct
-import subprocess
 import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from pi32v2_code import FLASH_CONTROLLER, LABEL, SPI0, TABLE, Rejection, disassemble, table_targets, tool
 
 USAGE = """usage: ram-timing-code LLVM_BIN FILE.elf FILE.bin FILE.map [EXECUTED]
 
@@ -51,13 +56,9 @@ TABLES = {
 SUSPICIOUS = [(0x10000, 0x60000), (0x01C00000, 0x02400000)]
 # The same for data, where numbers from 0x10000 are common. In the lower half, only the
 # registers of SPI0 and of the flash controller count.
-SUSPICIOUS_DATA = [(0x11C00, 0x11C20), (0x40200, 0x40400), (0x01C00000, 0x02400000)]
+SUSPICIOUS_DATA = [SPI0, FLASH_CONTROLLER, (0x01C00000, 0x02400000)]
 SECTIONS = [".entry", ".results", ".text", ".rodata", ".data"]
 
-LINE = re.compile(r"^\s*([0-9a-f]+):\s+(.*?)\s*$")
-# The name of the target of a jump, and not a comparison.
-LABEL = re.compile(r"\s*<[^<>=\s]+>\s*$")
-TABLE = re.compile(r"tb([bh]) \[r\d+\]")
 JUMP = re.compile(r"\b(?:goto|call) (-?\d+)")
 # After one of these the next instruction does not run, unless a condition before
 # them covers them.
@@ -81,15 +82,6 @@ INPUT = re.compile(r"\s*([0-9a-f]+)\s+[0-9a-f]+\s+([0-9a-f]+)\s+\d+ {9}\S.*:\(.+
 # length, and the curve.
 DESCRIPTION = struct.Struct("<20xHBBBBBB")
 GENERAL = re.compile(r"r(?:\d|1[0-5])(?:_r(?:\d|1[0-5]))?")
-
-
-class Rejection(Exception):
-    pass
-
-
-def tool(directory, name, *arguments):
-    command = [f"{directory}/{name}", *arguments]
-    return subprocess.run(command, check=True, capture_output=True, text=True).stdout
 
 
 def layout(directory, elf):
@@ -208,38 +200,22 @@ class Code:
             if self.end_of(address) is None:
                 raise Rejection(f"it runs code at {address:#x}, outside its code")
             _, end = self.function(address)
-            text = tool(
-                self.directory, "llvm-objdump", "-d", "--no-show-raw-insn",
-                f"--start-address={address}", f"--stop-address={end}", self.elf,
-            )
-            found = [match.groups() for match in map(LINE.match, text.splitlines()) if match]
-            places = [int(place, 16) for place, _ in found] + [end]
-            for (_, instruction), place, after in zip(found, places, places[1:]):
+            for place, instruction, after in disassemble(self.directory, self.elf, address, end, "-d"):
                 self.decoded.setdefault(place, (instruction, after))
             if address not in self.decoded:
                 raise Rejection(f"it has no instruction at {address:#x}")
         return self.decoded[address]
 
     def table(self, start, kind, reached):
-        """Yields the targets of a table of jumps. It ends before the first of its
-        targets, before code that another path reaches, and before a word that leads
-        out of the function. A word too many yields a target too many, which can
-        only reject a good program."""
-        size, place = (1 if kind == "b" else 2), start
-        first, limit = self.function(start)
-        end = limit
-        while place + size <= limit and place not in reached:
-            offset = place - START
-            entry = int.from_bytes(self.image[offset : offset + size], "little")
-            target = start + 2 * entry
-            # A table of bytes may end with a zero that fills up the halfword.
-            if entry:
-                if not first <= target < end:
-                    break
-                limit = min(limit, target)
+        """Yields the targets of a table of jumps, and marks its places."""
+        first, end = self.function(start)
+        for place, size, target in table_targets(self.bytes, start, kind, first, end, reached):
+            if target is not None:
                 yield target
             self.tables.update(range(place, place + size))
-            place += size
+
+    def bytes(self, address, size):
+        return self.image[address - START : address - START + size]
 
     def addresses(self, reached):
         """Yields the targets of the tables of addresses that lie between the

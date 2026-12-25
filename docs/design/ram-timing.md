@@ -123,7 +123,7 @@ The recipe tries to restart the unit after every end of `run-ram`, so a program 
 
 1. `scripts/check-ram-timing` follows every path through the code of the linked file, tables of jumps included, and compares the file with the uploaded bytes. Code that no path reaches is a failure, so no byte escapes the check. It accepts a list of instructions, which leaves out those that change interrupts, the clock, or the state of the core. The script also looks for addresses outside the program, which covers code that no test runs:
    - In the code, it rejects each constant in `0x10000..0x60000` and `0x01C00000..0x02400000` that lies outside the program and is neither a register of Section 5 nor a listed number. Each listed number is one exact value with its origin and the functions that may hold it.
-   - In the data, it rejects each word in `0x11C00..0x11C20` (SPI0), `0x40200..0x40400` (the flash controller), and `0x01C00000..0x02400000` (RAM and mapped flash) that lies outside the program. It does not check the other registers there, because small numbers are common in data.
+   - In the data, it rejects each word in `0x11C00..0x11D00` (SPI0), `0x40200..0x40400` (the flash controller), and `0x01C00000..0x02400000` (RAM and mapped flash) that lies outside the program. It does not check the other registers there, because small numbers are common in data.
    - It counts the words of the data from the start of each section that the linker put there, as the map of the linker shows. A word across two sections, such as the end of a text and the start of the next constant, is therefore no address.
    - Two kinds of tables hold words that look like addresses. The table of the decoder is accepted only with the content whose SHA-256 the script knows. In a table that describes parameters, the script accepts the words with the small fields if every field of every row has a valid value and the rows are numbered in order.
 2. The check `ram-timing` of the emulator runner calls the program as the ROM does and runs every case. It repeats the kernels, and it sends the commands of a load once more after an interruption and with one command too many. The output must stay the same. Any access outside the program, the parameters, the two stacks, and the registers of Section 5 is a failure, and so is a register that is not put back, a changed register that the caller owns, a write outside the program's own data, or a command that takes too long. The runs cover stopped clocks, a timer that is in use, and commands that the program must refuse.
@@ -139,12 +139,12 @@ An address that the code computes from harmless constants, on a path that no emu
 `just unit-timing s` and `just unit-timing 3` each run one level. The unit may run V15 or a build of this project, or be in download mode. The recipe leaves it with its own firmware running. The steps are:
 
 1. Refuse if the worktree has changes. Export the commit to an empty directory, build the program there, and run both checks of Section 7 on it.
-2. Copy the program to the Raspberry Pi 2, and compare its SHA-256 there with the one that passed. Compare M-Flasher with the settings too.
+2. Build and check the RAM reader (Section 10 of `docs/design/flash-gate.md`). Copy it and the program to the Raspberry Pi 2 with the scripts that they need, and compare the SHA-256 of each there with the one here. Compare M-Flasher with the settings too.
 3. Take the lock of the flash tool. Refuse while a flash write is incomplete, while the unit holds the build of a bootstrap session, and while a failure of a recovery function is stored. Switch the 5 V of the USB ports off.
-4. If the unit is in download mode, restart it first. An upload over a timing program of an earlier run, whose handler still answers commands, would hang the unit.
-5. Send the `7D` message, and wait until a unit is in download mode. Refuse if there is more than one, and name `just unit-restart`.
+4. If the unit is in download mode, store its records, and then restart it. An upload over a timing program of an earlier run, whose handler still answers commands, would hang the unit. The recipe therefore notes each run on the Raspberry Pi 2 until the firmware has answered after it. While such a note exists, it leaves the records out.
+5. End the `tmux` session that sends keep-alive messages. Send the `7D` message, and wait until a unit is in download mode. Refuse if there is more than one, and name `just unit-restart`.
 6. Run `m-flasher run-ram` with one `--call` for each command and one `--read` for the results, for at most 120 s.
-7. Restart the unit, and wait until its firmware answers.
+7. Restart the unit, and wait until its firmware answers. If step 5 ended a session with keep-alive messages, start it again.
 8. Copy the results to `target/timing/`, which git ignores, and print the report.
 
 No step writes flash. `flash-unit` has no path from this action to the command `firmware` or `restore` of M-Flasher. V15 may write to its own data when it starts, as after every start.
@@ -199,6 +199,7 @@ The crate has no Cargo features. The library builds for the host and for `pi32v2
 | `found 2 units in download mode, expected 1` | Disconnect the other unit, and start the firmware with `just unit-restart`. |
 | `the timing program gave no results` | The program or the USB connection failed, and the unit runs its firmware again. The attempt directory holds the output of M-Flasher. |
 | `the unit does not answer after the timing program` | Switch the unit off and on. |
+| `nothing sends keep-alive messages any more` | The recipe ended before step 7. Once the unit runs a test build again, start them with `just unit keep-alive`. |
 | `the connection ended` | The run goes on without the connection. Run the recipe again after a few minutes. |
 
 ## 13. References

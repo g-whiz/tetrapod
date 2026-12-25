@@ -4,6 +4,11 @@ import struct
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from pi32v2_code import FLASH_CONTROLLER, SPI0
+
 USAGE = """usage: flash-constants DISASSEMBLY SECTIONS IMAGE.bin
 
 Looks in the output of llvm-objdump for direct constants that reach the flash:
@@ -15,18 +20,19 @@ SECTIONS that with -h. Prints each one and exits 1 when there is one.
 Finds nothing that code computes, not even a register from a base and an offset,
 and no address of the ROM in a register, because no source gives these addresses."""
 
-# The start and the end of each range, and what messages call it.
-REGISTERS = ((0x11C00, 0x11D00, "SPI0"), (0x40200, 0x40400, "the flash controller"))
+# Each range, and what messages call it.
+REGISTERS = ((SPI0, "SPI0"), (FLASH_CONTROLLER, "the flash controller"))
 FUNCTION = re.compile(r"[0-9a-f]+ <(.*)>:")
 NUMBER = re.compile(r"(?<![\w<+-])(0x[0-9A-Fa-f]+|\d+)\b")
-JUMP = re.compile(r"\b(call|goto) (-?\d+) <")
+# llvm-objdump names no symbol after a target below every symbol.
+JUMP = re.compile(r"\b(call|goto) (-?\d+)\b(?: <)?")
 # A section without a type, such as .comment, is not in the image.
 SECTION = re.compile(r"\s*\d+ .*\s([0-9a-f]{8}) ([0-9a-f]{8}) [0-9a-f]{8} \S")
 
 
 def register(value):
     """The name of the range, if value is the address of a register, which has 32 bits."""
-    return next((name for start, end, name in REGISTERS if start <= value < end and value % 4 == 0), None)
+    return next((name for (start, end), name in REGISTERS if start <= value < end and value % 4 == 0), None)
 
 
 def findings(disassembly, sections, image):

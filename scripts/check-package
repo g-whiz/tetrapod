@@ -44,11 +44,11 @@ for fill in 0x00 0xff; do
         || die "${package}: rejected, its application cannot be compared with ${linked}: $(<"${work}/messages")"
     awk '{ print $1 }' "${work}/${fill}.cmp" | LC_ALL=C sort >"${work}/${fill}.differences"
 done
-size() {
-    stat --format=%s "$1"
-}
-if [[ "$(size "${work}/application.bin")" != "$(size "${work}/0x00.bin")" \
-    || -n "$(LC_ALL=C comm -12 "${work}/0x00.differences" "${work}/0xff.differences")" ]]; then
+packed_size="$(stat --format=%s "${work}/application.bin")"
+linked_size="$(stat --format=%s "${work}/0x00.bin")"
+differences="$(LC_ALL=C comm -12 "${work}/0x00.differences" "${work}/0xff.differences")" \
+    || die "${package}: rejected, the differences of its application cannot be listed"
+if [[ "${packed_size}" != "${linked_size}" || -n "${differences}" ]]; then
     die "${package}: rejected, its application differs from ${linked}"
 fi
 mv -- "${work}/application.bin" "${output}"

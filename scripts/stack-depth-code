@@ -3,8 +3,13 @@ import bisect
 import collections
 import re
 import struct
-import subprocess
 import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from pi32v2_code import LABEL, TABLE, Rejection, disassemble, table_targets, tool
 
 USAGE = """usage: stack-depth-code LLVM_BIN FILE.elf
 
@@ -47,9 +52,6 @@ EXCEPTION_ENTRY = "vave_exception_entry"
 # How many instructions before a call or a jump may load its address.
 LOAD_DISTANCE = 8
 
-LINE = re.compile(r"^\s*([0-9a-f]+):\s+(.*?)\s*$")
-# The name of the target of a jump, and not a comparison.
-LABEL = re.compile(r"\s*<[^<>=\s]+>\s*$")
 JUMP = re.compile(r"(if\w* \(.*\) )?(goto|call) (-?\d+|r\d+)")
 BLOCK = re.compile(r"if\w* \(.*\) \{")
 REPEAT = re.compile(r"rep (\d+) \S+ \{")
@@ -57,22 +59,12 @@ PUSH = re.compile(r"\[--sp\] = \{?([^{}]+?)\}?")
 POP = re.compile(r"\{?([^{}]+?)\}? = \[sp\+\+\]")
 MOVE = re.compile(r"sp \+= (-?\d+)")
 SET = re.compile(r"sp = (\d+)")
-TABLE = re.compile(r"tb([bh]) \[r\d+\]")
 # Anything else that changes the stack pointer, or that leaves for a place that the text
 # does not name.
 UNKNOWN = re.compile(r"\bsp\s*[^\s\w=<>!)\]]{0,2}=(?!=)|\bsp\+\+|--sp|\bpc\b|\b(?:callns|swi|trap|goto|call)\b|<unknown>")
 
 
-class Rejection(Exception):
-    pass
-
-
 Depth = collections.namedtuple("Depth", "bytes path returns interrupt")
-
-
-def tool(directory, name, *arguments):
-    command = [f"{directory}/{name}", *arguments]
-    return subprocess.run(command, check=True, capture_output=True, text=True).stdout
 
 
 def registers(text):
@@ -158,15 +150,9 @@ class Image:
         """Returns the text of the instruction and the address after it."""
         if address not in self.decoded:
             section, (_, _, end) = self.section(address), self.function(address)
-            text = tool(
-                self.directory, "llvm-objdump", "--disassemble-all", "--no-show-raw-insn",
-                f"--section={section}", f"--start-address={address}", f"--stop-address={end}", self.elf,
-            )
-            found = [match.groups() for match in map(LINE.match, text.splitlines()) if match]
-            places = [int(place, 16) for place, _ in found] + [end]
-            for (_, instruction), place, after in zip(found, places, places[1:]):
-                code = LABEL.sub("", instruction.removesuffix("#").rstrip())
-                self.decoded.setdefault(place, (code, after))
+            found = disassemble(self.directory, self.elf, address, end, "--disassemble-all", f"--section={section}")
+            for place, instruction, after in found:
+                self.decoded.setdefault(place, (LABEL.sub("", instruction), after))
                 self.before.setdefault(after, place)
             if address not in self.decoded:
                 raise Rejection(f"it has no instruction at {address:#x}")
@@ -195,20 +181,10 @@ class Image:
         return None, None
 
     def offsets(self, start, kind, reached):
-        """Returns the targets of a table of distances. It ends before the first of
-        them, before code that another path reaches, and before an entry that leads out
-        of the function. An entry too many can only reject a good image."""
+        """Returns the targets of a table of distances."""
         _, first, end = self.function(start)
-        size, place, targets = (1 if kind == "b" else 2), start, []
-        while place + size <= min([end, *targets]) and place not in reached:
-            entry = int.from_bytes(self.bytes(place, size), "little")
-            target = start + 2 * entry
-            # A table of bytes may end with a zero that fills up the halfword.
-            if entry:
-                if not first <= target < end:
-                    break
-                targets.append(target)
-            place += size
+        entries = table_targets(self.bytes, start, kind, first, end, reached)
+        targets = [target for _, _, target in entries if target is not None]
         if not targets:
             raise Rejection(f"the table of jumps at {start:#x} is empty")
         return targets

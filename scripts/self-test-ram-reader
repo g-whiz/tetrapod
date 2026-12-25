@@ -60,6 +60,7 @@ store='[r2+0] = r1'
 reject_code 'rts' $'rts\n.space 128' "the limit is 256"
 reject_code '.4byte 0' '.4byte 1' "its last word is not zero"
 reject_code '.globl ram_reader' $'.globl ram_reader\n.4byte 0' "it holds the instruction 'nop'"
+reject_code 'rts' $'rts\n.space 8' "it holds the instruction 'nop'"
 reject_code 'r2 = send_function' 'r2 = send_function + 0x8000' "it holds the address 0x1c3809c"
 reject_code 'r2 = send_function' 'r2 = 0x01C7F000' "it stores to another address"
 reject_code 'r2 = send_function' 'r2 = 0x1EEE244' "it holds the address 0x1eee244"

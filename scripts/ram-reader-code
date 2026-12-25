@@ -1,19 +1,24 @@
 #!/usr/bin/env -S python3 -I
 import re
 import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from pi32v2_code import Rejection, instructions
 
 USAGE = """usage: ram-reader-code BASE SIZE < DISASSEMBLY
 
 Follows every path through the program that reads RAM in download mode, and
 tracks what each register holds. The program has SIZE bytes at BASE, and the
-disassembly leaves out its last word. Prints the first broken rule and exits 1.
+disassembly, with --disassemble-zeroes, leaves out its last word. Prints the first broken rule and exits 1.
 check-ram-reader describes the rules."""
 
 WINDOW = 0x01C7F000
 BLOCK_BYTES = 31
 REGISTER = r"r([0-7])"
 SAVED = range(4, 8)
-LINE = re.compile(r"^\s*([0-9a-f]+):\s+(.*?)\s*$")
 # What the ROM passes, or what is loaded from it. A register that holds
 # anything else is unknown, unless it holds a constant.
 PARAMETERS, SEND, PLACE, COMMAND = "parameters", "send function", "place", "command block"
@@ -38,15 +43,9 @@ FORMS = {
 }
 
 
-class Rejection(Exception):
-    pass
-
-
 def parse(text, end):
-    lines = [match.groups() for match in map(LINE.match, text.splitlines()) if match]
-    addresses = [int(address, 16) for address, _ in lines] + [end]
     code = {}
-    for address, after, (_, instruction) in zip(addresses, addresses[1:], lines):
+    for address, instruction, after in instructions(text, end):
         for form, pattern in FORMS.items():
             match = pattern.fullmatch(instruction)
             if match:

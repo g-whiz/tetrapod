@@ -1,0 +1,68 @@
+"""What the checkers of linked pi32v2 code share: the tools of LLVM, the lines that
+llvm-objdump prints, and the tables of jumps. This is a module and not a checker."""
+
+import re
+import subprocess
+
+# The start and the end of the registers through which code reaches the flash.
+SPI0 = (0x11C00, 0x11D00)
+FLASH_CONTROLLER = (0x40200, 0x40400)
+
+LINE = re.compile(r"^\s*([0-9a-f]+):\s+(.*?)\s*$")
+# What llvm-objdump prints besides the instructions.
+OTHER_LINE = re.compile(r"|.*:\s+file format \S+|Disassembly of section .*:|[0-9a-f]+ <.*>:")
+# The name of the target of a jump, and not a comparison.
+LABEL = re.compile(r"\s*<[^<>=\s]+>\s*$")
+TABLE = re.compile(r"tb([bh]) \[r\d+\]")
+
+
+class Rejection(Exception):
+    pass
+
+
+def tool(directory, name, *arguments):
+    command = [f"{directory}/{name}", *arguments]
+    return subprocess.run(command, check=True, capture_output=True, text=True).stdout
+
+
+def instructions(text, end):
+    """Yields the address, the text, and the address after it of each instruction in the
+    output of llvm-objdump, which ends at an address. The output needs the option
+    --disassemble-zeroes, because one line stands for a run of zeros without it."""
+    found = []
+    for line in text.splitlines():
+        if match := LINE.match(line):
+            found.append((int(match[1], 16), match[2].removesuffix("#").rstrip()))
+        elif not OTHER_LINE.fullmatch(line):
+            raise Rejection(f"its disassembly holds the unknown line {line!r}")
+    ends = [place for place, _ in found[1:]] + [end]
+    for (place, instruction), after in zip(found, ends):
+        yield place, instruction, after
+
+
+def disassemble(directory, elf, start, end, *options):
+    """Yields the instructions of a file between two addresses, as instructions does."""
+    text = tool(
+        directory, "llvm-objdump", *options, "--disassemble-zeroes", "--no-show-raw-insn",
+        f"--start-address={start}", f"--stop-address={end}", elf,
+    )
+    return instructions(text, end)
+
+
+def table_targets(read, start, kind, first, end, reached):
+    """Yields the place and the size of each entry in a table of distances for a tbb or
+    a tbh, and its target, or None for a zero. read returns the bytes at an address. The
+    table ends before the first of its targets, before code that another path reaches,
+    and before an entry that leads out of the function from first to end. An entry too
+    many can only reject a good program."""
+    size, place, limit = (1 if kind == "b" else 2), start, end
+    while place + size <= limit and place not in reached:
+        entry = int.from_bytes(read(place, size), "little")
+        target = start + 2 * entry if entry else None
+        # A table of bytes may end with a zero that fills up the halfword.
+        if entry:
+            if not first <= target < end:
+                break
+            limit = min(limit, target)
+        yield place, size, target
+        place += size
