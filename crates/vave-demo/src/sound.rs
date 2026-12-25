@@ -120,6 +120,16 @@ fn modulation(cell: &'static StaticCell<TrackModulation>) -> &'static mut TrackM
 }
 
 #[inline(never)]
+fn output(cell: &'static StaticCell<BlockOutput>) -> &'static mut BlockOutput {
+    cell.init_with(BlockOutput::new)
+}
+
+#[inline(never)]
+fn sampler(cell: &'static StaticCell<Sampler>, patch: &Patch) -> &'static mut Sampler {
+    cell.init_with(|| Sampler::new(patch))
+}
+
+#[inline(never)]
 fn synthesizer(cell: &'static StaticCell<Synthesizer>, patch: &Patch) -> &'static mut Synthesizer {
     cell.init_with(|| Synthesizer::new(patch))
 }
@@ -232,7 +242,7 @@ impl Sound {
             has_refused: has_refused || !is_set,
             breaks,
             chopped: Chopped {
-                sampler: memory.sampler.init(Sampler::new(chops.patch())),
+                sampler: sampler(&memory.sampler, chops.patch()),
                 modulation: chops,
             },
             melodic: melodic.map(|(modulation, cell, voices)| Melodic {
@@ -243,7 +253,7 @@ impl Sound {
             sounds,
             bus: bus(&memory.bus, memory.lines.take()),
             patches,
-            output: memory.output.init_with(BlockOutput::new),
+            output: output(&memory.output),
             skips_meters: false,
         }
     }

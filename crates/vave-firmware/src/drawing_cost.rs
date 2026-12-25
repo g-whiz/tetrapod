@@ -9,7 +9,7 @@ mod emulator_log;
 mod stop;
 
 use fm1::{Board, entry};
-use static_cell::ConstStaticCell;
+use static_cell::{ConstStaticCell, StaticCell};
 use vave_demo::{Frame, Memory, Sound};
 use vave_kernels::drawing_log::{DRAWN, END, PART, PICTURE, SCREEN, START, TILE};
 use vave_seq::{
@@ -111,6 +111,7 @@ const TURNS: [(Knob, i8); 4] = [
 static SESSION: ConstStaticCell<Session> = ConstStaticCell::new(Session::new());
 static DRAWING: ConstStaticCell<Picture> = ConstStaticCell::new(Picture::new());
 static OUTPUT: ConstStaticCell<BlockOutput> = ConstStaticCell::new(BlockOutput::new());
+static INTERFACE: StaticCell<Interface> = StaticCell::new();
 static MEMORY: Memory = Memory::new();
 static BLOCK: ConstStaticCell<[Frame; FRAMES]> = ConstStaticCell::new([[0; 2]; FRAMES]);
 
@@ -120,7 +121,7 @@ struct Device {
     block: &'static mut [Frame; FRAMES],
     output: &'static mut BlockOutput,
     sound: Sound,
-    interface: Interface,
+    interface: &'static mut Interface,
     blocks: u32,
 }
 
@@ -131,7 +132,7 @@ fn run(_: Board) -> ! {
         block: BLOCK.take(),
         output: OUTPUT.take(),
         sound: Sound::new(&MEMORY),
-        interface: Interface::new(),
+        interface: interface(),
         blocks: 0,
     };
     device.session.set_breaks(device.sound.breaks());
@@ -146,6 +147,16 @@ fn run(_: Board) -> ! {
     device.show_screens();
     write_line(END);
     stop::halt_masked()
+}
+
+#[inline(never)]
+fn interface() -> &'static mut Interface {
+    INTERFACE.init_with(Interface::new)
+}
+
+#[inline(never)]
+fn renew(interface: &mut Interface) {
+    *interface = Interface::new();
 }
 
 fn name(marker: &str, name: &str) {
@@ -211,7 +222,7 @@ impl Device {
         self.turn(Knob::Select, 1);
         self.tap(Control::Button(Button::Edit));
         self.measure("save question");
-        self.interface = Interface::new();
+        renew(self.interface);
     }
 
     /// Moves the frame over the engines of a synthesizer.
