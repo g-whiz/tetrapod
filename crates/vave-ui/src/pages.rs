@@ -1,17 +1,20 @@
 //! The pages of the sounds: which values each one shows, in the order of knobs 1 to 4.
 
-use crate::sound::{ENVELOPE, OPENING};
+use crate::{
+    HitKind,
+    sound::{ENVELOPE, KIT_PITCH, OPENING},
+};
 
 /// The number of cards on the first screen of a synthesizer. Each one has two pages.
 pub(crate) const CARDS: u8 = 4;
 pub(crate) const PAGES_OF_CARD: u8 = 2;
 
-/// The number of a value for each of knobs 1 to 4, or `None` for a knob without a function.
+/// The number of a value for each of knobs 1 to 4, counted from the hit for a drum, or `None` for a knob without a function.
 pub(crate) type Knobs = [Option<u8>; 4];
 
-/// What a page shows above its values.
+/// What a page of a synthesizer shows above its values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Picture {
+pub(crate) enum SynthesizerPicture {
     /// The waves of the two oscillators of a synthesizer.
     Waves,
     /// The sum of both waves.
@@ -23,6 +26,34 @@ pub(crate) enum Picture {
     Output,
     Unison,
     Glide,
+}
+
+/// What a page of a hit shows above its values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HitPicture {
+    /// The tone of a drum with its loudness.
+    Drum,
+    /// The fall of its pitch.
+    Sweep,
+    /// The fall of the pitches of both tones.
+    TwoTones,
+    /// The click of a drum, or its noise.
+    Click,
+    /// A sound of metal, and which part of it passes its filters.
+    Metal,
+    /// The bursts of a clap, and which part of them passes its filters.
+    Bursts,
+    /// The main part of a sound and its tail.
+    Tail,
+    /// The place of a hit among the others.
+    Hits,
+}
+
+/// What a page shows above its values.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Picture {
+    Synthesizer(SynthesizerPicture),
+    Hit(HitPicture),
 }
 
 /// A page of a sound.
@@ -40,11 +71,20 @@ const fn page(picture: Picture, knobs: Knobs) -> Page {
 pub(crate) const MAIN_VALUES: Knobs = [Some(5), Some(8), Some(13), Some(22)];
 
 pub(crate) static SYNTHESIZER: [Page; (CARDS * PAGES_OF_CARD) as usize] = [
-    page(Picture::Waves, [Some(0), Some(1), Some(2), Some(3)]),
-    page(Picture::Mix, [Some(6), Some(4), Some(5), None]),
-    page(Picture::Filter, [Some(7), Some(8), Some(9), Some(OPENING)]),
     page(
-        Picture::FilterEnvelope,
+        Picture::Synthesizer(SynthesizerPicture::Waves),
+        [Some(0), Some(1), Some(2), Some(3)],
+    ),
+    page(
+        Picture::Synthesizer(SynthesizerPicture::Mix),
+        [Some(6), Some(4), Some(5), None],
+    ),
+    page(
+        Picture::Synthesizer(SynthesizerPicture::Filter),
+        [Some(7), Some(8), Some(9), Some(OPENING)],
+    ),
+    page(
+        Picture::Synthesizer(SynthesizerPicture::FilterEnvelope),
         [
             Some(ENVELOPE),
             Some(ENVELOPE + 2),
@@ -52,8 +92,87 @@ pub(crate) static SYNTHESIZER: [Page; (CARDS * PAGES_OF_CARD) as usize] = [
             Some(ENVELOPE + 4),
         ],
     ),
-    page(Picture::Envelope, [Some(10), Some(11), Some(12), Some(13)]),
-    page(Picture::Output, [Some(19), Some(20), Some(15), None]),
-    page(Picture::Unison, [Some(14), Some(21), Some(22), Some(23)]),
-    page(Picture::Glide, [Some(16), Some(17), Some(18), None]),
+    page(
+        Picture::Synthesizer(SynthesizerPicture::Envelope),
+        [Some(10), Some(11), Some(12), Some(13)],
+    ),
+    page(
+        Picture::Synthesizer(SynthesizerPicture::Output),
+        [Some(19), Some(20), Some(15), None],
+    ),
+    page(
+        Picture::Synthesizer(SynthesizerPicture::Unison),
+        [Some(14), Some(21), Some(22), Some(23)],
+    ),
+    page(
+        Picture::Synthesizer(SynthesizerPicture::Glide),
+        [Some(16), Some(17), Some(18), None],
+    ),
 ];
+
+/// The values on the first screen of a drum kit. That of knob 1 belongs to the whole kit,
+/// and the others belong to the selected hit.
+pub(crate) const KIT_VALUES: Knobs = [Some(KIT_PITCH), Some(11), Some(14), Some(10)];
+
+const HITS: Page = page(
+    Picture::Hit(HitPicture::Hits),
+    [Some(0), Some(11), Some(14), Some(10)],
+);
+const METAL: Page = page(
+    Picture::Hit(HitPicture::Metal),
+    [Some(7), Some(9), Some(2), Some(4)],
+);
+const TAIL: Page = page(
+    Picture::Hit(HitPicture::Tail),
+    [None, Some(12), Some(3), Some(1)],
+);
+
+const KICK: [Page; 4] = [
+    page(
+        Picture::Hit(HitPicture::Drum),
+        [Some(4), Some(9), Some(13), Some(3)],
+    ),
+    page(
+        Picture::Hit(HitPicture::Sweep),
+        [Some(5), Some(6), Some(7), None],
+    ),
+    page(
+        Picture::Hit(HitPicture::Click),
+        [Some(2), Some(12), Some(8), Some(1)],
+    ),
+    HITS,
+];
+const SNARE: [Page; 4] = [
+    page(
+        Picture::Hit(HitPicture::Drum),
+        [Some(4), Some(9), Some(13), Some(3)],
+    ),
+    page(
+        Picture::Hit(HitPicture::TwoTones),
+        [Some(5), Some(6), Some(7), Some(8)],
+    ),
+    page(
+        Picture::Hit(HitPicture::Click),
+        [Some(2), Some(12), None, Some(1)],
+    ),
+    HITS,
+];
+const CLAP: [Page; 3] = [
+    page(
+        Picture::Hit(HitPicture::Bursts),
+        [Some(5), Some(9), Some(2), Some(4)],
+    ),
+    TAIL,
+    HITS,
+];
+
+/// Returns the pages of a hit of a kind. Their numbers are those of the first hit.
+pub(crate) const fn of_hit(kind: HitKind) -> &'static [Page] {
+    match kind {
+        HitKind::Kick => &KICK,
+        HitKind::Snare => &SNARE,
+        HitKind::HiHat => &[METAL, HITS],
+        HitKind::Cymbal | HitKind::Cowbell => &[METAL, TAIL, HITS],
+        HitKind::Clap => &CLAP,
+    }
+}

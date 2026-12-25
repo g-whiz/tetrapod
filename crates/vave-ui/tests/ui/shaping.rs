@@ -1,5 +1,7 @@
 //! The screens that shape the sounds of the synthesizers and of the drum kit.
 
+use vave_mod::Patch;
+use vave_seq::{BlockOutput, Event, TickIndex};
 use vave_ui::{Button, Knob, Screen};
 
 use crate::stage::{Stage, button, track, white};
@@ -28,6 +30,38 @@ fn values(stage: &Stage, on: u8) -> Vec<(u8, u16)> {
         .map(|(number, value)| (number, value.steps()))
         .chain([(200, opening)])
         .collect()
+}
+
+/// Returns the numbers of the pitch of the kit, as 1000, and of 100 for each hit and the
+/// number of its value, with all values in their units.
+fn kit_values(stage: &Stage) -> Vec<(u16, f32)> {
+    let kit = stage.session.sounds().kit();
+    let mut values = vec![(1_000, kit.pitch())];
+    for hit in 0..8 {
+        values.extend((0..15).map(|value| {
+            let number = 100 * u16::from(hit) + u16::from(value);
+            (number, kit.value(hit, value))
+        }));
+    }
+    values
+}
+
+/// Turns each knob in both directions and returns the number of the value of the kit that
+/// it changes.
+fn turned_kit_values(stage: &mut Stage) -> [Option<u16>; 4] {
+    KNOBS.map(|knob| {
+        let mut changed = Vec::new();
+        for detents in [1, -2, 1] {
+            let before = kit_values(stage);
+            stage.turn(knob, detents);
+            let after = kit_values(stage);
+            let pairs = before.iter().zip(&after);
+            changed.extend(pairs.filter(|(old, new)| old != new).map(|(old, _)| old.0));
+        }
+        changed.dedup();
+        assert!(changed.len() < 2, "{knob:?} changes {changed:?}");
+        changed.first().copied()
+    })
 }
 
 /// Turns each knob in both directions and returns the number of the value that it changes.
@@ -228,5 +262,206 @@ fn a_turned_knob_redraws_only_the_picture_and_its_value() {
             );
         }
         stage.tap(button(Button::OctaveUp));
+    }
+}
+
+#[test]
+fn the_first_screen_of_the_kit_changes_the_selected_hit_and_the_pitch_of_all() {
+    let mut stage = first_screen(0);
+    for hit in 0..8 {
+        let first = 100 * hit;
+        assert_eq!(
+            turned_kit_values(&mut stage),
+            [
+                Some(1_000),
+                Some(first + 11),
+                Some(first + 14),
+                Some(first + 10)
+            ]
+        );
+        stage.turn(Knob::Select, 1);
+    }
+    stage.press(white(2));
+    assert_eq!(
+        turned_kit_values(&mut stage)[3],
+        Some(210),
+        "a key selects too"
+    );
+    stage.tap(button(Button::Edit));
+    assert_eq!(
+        stage.interface.screen(),
+        Screen::Sound,
+        "also while it is held"
+    );
+    assert_eq!(turned_kit_values(&mut stage)[0], Some(205));
+}
+
+#[test]
+fn the_pages_of_each_kind_of_hit_give_each_knob_its_value() {
+    let last = [None, Some(11), Some(14), Some(10)];
+    let tone = [Some(4), Some(9), Some(13), Some(3)];
+    let metal = [Some(7), Some(9), Some(2), Some(4)];
+    let tail = [None, Some(12), Some(3), Some(1)];
+    let kick = vec![
+        tone,
+        [Some(5), Some(6), Some(7), None],
+        [Some(2), Some(12), Some(8), Some(1)],
+        last,
+    ];
+    let snare = vec![
+        tone,
+        [Some(5), Some(6), Some(7), Some(8)],
+        [Some(2), Some(12), None, Some(1)],
+        last,
+    ];
+    let clap = vec![[Some(5), Some(9), Some(2), Some(4)], tail, last];
+    let kinds = [
+        kick.clone(),
+        snare,
+        clap,
+        vec![metal, last],
+        vec![metal, last],
+        vec![metal, tail, last],
+        kick,
+        vec![metal, tail, last],
+    ];
+    for (hit, pages) in (0_u8..).zip(kinds) {
+        let mut stage = first_screen(0);
+        stage.turn(Knob::Select, hit.cast_signed());
+        stage.tap(button(Button::Edit));
+        let count = pages.len();
+        for (number, page) in (1..).zip(pages) {
+            let page = page.map(|value| Some(100 * u16::from(hit) + value?));
+            assert_eq!(
+                turned_kit_values(&mut stage),
+                page,
+                "hit {hit}, page {number}"
+            );
+            assert_eq!(stage.is_lit(button(Button::OctaveDown)), number > 1);
+            assert_eq!(stage.is_lit(button(Button::OctaveUp)), number < count);
+            stage.tap(button(Button::OctaveUp));
+        }
+    }
+}
+
+#[test]
+fn the_key_of_another_hit_shows_its_page() {
+    let mut stage = first_screen(0);
+    stage.tap(button(Button::Edit));
+    let pages = [
+        (0, 1, 4),
+        (1, 1, 104),
+        (3, 1, 307),
+        (3, 2, 311),
+        (0, 0, 11),
+        (5, 0, 511),
+    ];
+    for (hit, pages_on, first) in pages {
+        stage.tap(white(hit));
+        for _ in 1..pages_on {
+            stage.tap(button(Button::OctaveUp));
+        }
+        let changed = turned_kit_values(&mut stage);
+        assert_eq!(
+            changed.into_iter().flatten().next(),
+            Some(first),
+            "hit {hit}"
+        );
+    }
+    let mut stage = first_screen(0);
+    stage.tap(button(Button::Edit));
+    stage.tap(button(Button::OctaveUp));
+    stage.tap(button(Button::OctaveUp));
+    stage.tap(white(3));
+    assert_eq!(
+        turned_kit_values(&mut stage)[1],
+        Some(311),
+        "a hi-hat has two pages"
+    );
+}
+
+#[test]
+fn the_second_eight_white_keys_play_the_hits_quietly() {
+    let mut stage = first_screen(0);
+    for hit in 0..8 {
+        stage.press(white(hit + 8));
+        assert_eq!(stage.starts_within(10), [(0, hit)]);
+        stage.release(white(hit + 8));
+        assert_eq!(
+            turned_kit_values(&mut stage)[3],
+            Some(100 * u16::from(hit) + 10)
+        );
+    }
+    let level = |key: u8| {
+        let mut stage = first_screen(0);
+        stage.press(white(key));
+        let mut output = Box::new(BlockOutput::new());
+        let mut levels = Vec::new();
+        for _ in 0..4 {
+            stage
+                .session
+                .next_block(&[const { Patch::new() }; 4], &mut output);
+            for tick in TickIndex::all() {
+                levels.extend(
+                    output
+                        .events(track(0), tick)
+                        .filter_map(|event| match event {
+                            Event::NoteStart(start) => Some(start.level().number()),
+                            _ => None,
+                        }),
+                );
+            }
+        }
+        levels
+    };
+    assert_eq!((level(3), level(11)), (vec![128], vec![64]));
+}
+
+#[test]
+fn an_undo_selects_the_hit_whose_value_it_brings_back() {
+    let mut stage = first_screen(0);
+    let start = kit_values(&stage);
+    stage.turn(Knob::Four, -4);
+    stage.turn(Knob::Select, 4);
+    stage.chord(button(Button::Edit), button(Button::OctaveDown));
+    assert_eq!(kit_values(&stage), start);
+    assert_eq!(
+        turned_kit_values(&mut stage)[3],
+        Some(10),
+        "on the first screen"
+    );
+
+    stage.tap(button(Button::Edit));
+    stage.tap(button(Button::OctaveUp));
+    stage.turn(Knob::One, 3);
+    stage.tap(white(3));
+    stage.chord(button(Button::Edit), button(Button::OctaveDown));
+    assert_eq!(turned_kit_values(&mut stage)[0], Some(5), "on a page");
+}
+
+#[test]
+fn a_turned_knob_of_a_hit_redraws_only_the_picture_and_its_value() {
+    for hit in 0..8 {
+        let mut stage = first_screen(0);
+        stage.turn(Knob::Select, hit);
+        stage.draw();
+        stage.turn(Knob::Four, 1);
+        let sent = stage.draw();
+        assert!(
+            sent <= 240 * 240 / 8,
+            "hit {hit}: {sent} on the first screen"
+        );
+        stage.tap(button(Button::Edit));
+        for page in 1..=4 {
+            stage.draw();
+            for knob in KNOBS {
+                stage.turn(knob, 1);
+                let sent = stage.draw();
+                let name = format!("hit {hit}, page {page}, {knob:?}");
+                assert!(sent <= 240 * 240 * 3 / 4, "{name}: {sent}");
+                assert!(stage.drawn_from(0) == stage.display, "{name}");
+            }
+            stage.tap(button(Button::OctaveUp));
+        }
     }
 }

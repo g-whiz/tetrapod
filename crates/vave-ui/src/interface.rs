@@ -15,10 +15,17 @@ use crate::{
     control::Place,
     draw,
     notes::{self, NotePlace, PAGE_STEPS, PAGES, ValuePage},
-    pages::{self, CARDS, PAGES_OF_CARD, Page},
+    pages::{self, CARDS, Knobs, PAGES_OF_CARD, Page},
     projects::{PROJECTS, RequestOutcome},
     session::{NO_SOUND, sound_of_key},
+    sound::{HIT_NUMBERS, HITS, KIT_PITCH, Sounds, place},
     waves::{Part, Progress, Waves},
+};
+
+/// The level of the hits on the second eight white keys, which is a quarter of full power.
+const QUIET_LEVEL: Level = match Level::new(64) {
+    Ok(level) => level,
+    Err(_) => Level::FULL,
 };
 
 /// A press shorter than this many milliseconds is a tap.
@@ -543,12 +550,31 @@ impl Interface {
         self.sound_page
     }
 
-    /// Returns the pages of the sound that the selected track shows.
-    pub(crate) fn sound_pages(&self) -> &'static [Page] {
+    /// Returns the pages of the selected sound.
+    pub(crate) fn sound_pages(&self, session: &Session) -> &'static [Page] {
         match Session::kind(self.track) {
             TrackKind::Synthesizer => &pages::SYNTHESIZER,
-            TrackKind::Drums | TrackKind::Sampler => &[],
+            TrackKind::Drums => pages::of_hit(session.sounds().kit().kind(self.sound())),
+            TrackKind::Sampler => &[],
         }
+    }
+
+    /// Returns the numbers of the values that knobs 1 to 4 change on a screen of a sound.
+    pub(crate) fn sound_knobs(&self, session: &Session) -> Option<Knobs> {
+        let kind = Session::kind(self.track);
+        let knobs = match (self.screen == Screen::Sound, kind) {
+            (true, _) => {
+                let page = self.sound_pages(session).get(usize::from(self.sound_page));
+                page?.knobs
+            }
+            (false, TrackKind::Synthesizer) => pages::MAIN_VALUES,
+            (false, TrackKind::Drums) => pages::KIT_VALUES,
+            (false, TrackKind::Sampler) => return None,
+        };
+        if kind == TrackKind::Drums {
+            return Some(knobs.map(|number| Some(place(self.sound(), number?))));
+        }
+        Some(knobs)
     }
 
     pub(crate) const fn step(&self) -> ClipStep {
@@ -624,7 +650,7 @@ impl Interface {
             (Screen::Steps, _) => (self.page > 0, self.page + 1 < PAGES),
             (Screen::Sound, _) => {
                 let next = usize::from(self.sound_page) + 1;
-                (self.sound_page > 0, next < self.sound_pages().len())
+                (self.sound_page > 0, next < self.sound_pages(session).len())
             }
             (Screen::Track, TrackKind::Synthesizer) => {
                 let octave = self.octave();
@@ -933,7 +959,7 @@ impl Interface {
             && let Some(number) = self.held_sound()
         {
             self.edit = EditButton::Down(Target::Chop(number));
-        } else if self.shows_cards()
+        } else if self.shows_sound()
             || self
                 .present_holds()
                 .all(|hold| matches!(hold.action, Action::Nothing | Action::Fill))
@@ -954,8 +980,11 @@ impl Interface {
                 self.show(Screen::Track, session);
             }
             Target::Selection if self.shows_chops() => self.open_chop(session),
-            Target::Selection if self.shows_cards() => {
-                self.sound_page = PAGES_OF_CARD * self.sound();
+            Target::Selection if self.shows_sound() => {
+                self.sound_page = match Session::kind(self.track) {
+                    TrackKind::Synthesizer => PAGES_OF_CARD * self.sound(),
+                    TrackKind::Drums | TrackKind::Sampler => 0,
+                };
                 self.show(Screen::Sound, session);
             }
             Target::Selection if self.screen == Screen::Projects => self.choose_project(session),
@@ -1049,8 +1078,9 @@ impl Interface {
         self.screen == Screen::Track && Session::kind(self.track) == TrackKind::Sampler
     }
 
-    fn shows_cards(&self) -> bool {
-        self.screen == Screen::Track && Session::kind(self.track) == TrackKind::Synthesizer
+    /// Returns whether the first screen of a sound shows, whose pages EDIT opens.
+    fn shows_sound(&self) -> bool {
+        self.screen == Screen::Track && Session::kind(self.track) != TrackKind::Sampler
     }
 
     fn press_octave(&mut self, direction: i8, session: &mut Session) {
@@ -1069,7 +1099,7 @@ impl Interface {
                 }
             }
             (Screen::Track, TrackKind::Synthesizer) => self.change_octave(direction),
-            (Screen::Sound, _) => self.turn_page(direction),
+            (Screen::Sound, _) => self.turn_page(direction, session),
             (Screen::Track, TrackKind::Drums | TrackKind::Sampler)
             | (
                 Screen::Chop
@@ -1087,23 +1117,27 @@ impl Interface {
     }
 
     /// Shows another page of the sound, and selects the card that it belongs to.
-    fn turn_page(&mut self, direction: i8) {
+    fn turn_page(&mut self, direction: i8, session: &Session) {
         let page = self.sound_page.saturating_add_signed(direction);
-        if usize::from(page) < self.sound_pages().len() {
-            self.sound_page = page;
+        if usize::from(page) < self.sound_pages(session).len() {
+            self.show_page(page);
+        }
+    }
+
+    fn show_page(&mut self, page: u8) {
+        self.sound_page = page;
+        if Session::kind(self.track) == TrackKind::Synthesizer {
             self.select_sound(page / PAGES_OF_CARD);
         }
     }
 
     /// Changes the value of the sound that a knob has on the present screen.
     fn turn_sound(&mut self, knob: usize, detents: i8, session: &mut Session) {
-        let knobs = if self.screen == Screen::Sound {
-            let page = self.sound_pages().get(usize::from(self.sound_page));
-            page.map(|page| page.knobs)
-        } else {
-            self.shows_cards().then_some(pages::MAIN_VALUES)
+        let knobs = self.sound_knobs(session);
+        let Some(Some(number)) = knobs.and_then(|knobs| knobs.get(knob).copied()) else {
+            return;
         };
-        if let Some(Some(number)) = knobs.and_then(|knobs| knobs.get(knob).copied()) {
+        if Sounds::can_turn(self.track, number) {
             let result = session.turn_sound(self.track, number, detents);
             self.note(result);
         }
@@ -1233,7 +1267,10 @@ impl Interface {
             (Screen::Track, TrackKind::Synthesizer) => {
                 self.select_sound(moved(self.sound(), detents, CARDS.into()));
             }
-            (Screen::Track, TrackKind::Drums | TrackKind::Sampler)
+            (Screen::Track, TrackKind::Drums) => {
+                self.select_sound(moved(self.sound(), detents, HITS.into()));
+            }
+            (Screen::Track, TrackKind::Sampler)
             | (
                 Screen::Effects
                 | Screen::Macros
@@ -1348,19 +1385,46 @@ impl Interface {
     }
 
     fn press_instrument_key(&mut self, key: Key, session: &mut Session) -> Action {
+        let mut level = Level::FULL;
         let number = match (Session::kind(self.track), key.place()) {
             (TrackKind::Synthesizer, _) => self.number_of(key),
-            (kind, Place::White(sound)) if sound < kind.sounds() => {
+            (TrackKind::Drums, Place::White(number)) => {
+                if number >= HITS {
+                    level = QUIET_LEVEL;
+                }
+                self.select_hit(number % HITS, session);
+                NoteNumber::new(number % HITS).ok()
+            }
+            (TrackKind::Sampler, Place::White(sound)) => {
                 self.select_sound(sound);
                 NoteNumber::new(sound).ok()
             }
-            (TrackKind::Drums | TrackKind::Sampler, Place::White(_) | Place::Black(_)) => None,
+            (TrackKind::Drums | TrackKind::Sampler, Place::Black(_)) => None,
         };
         let Some(number) = number else {
             return Action::Nothing;
         };
-        session.play(self.track, key, number, Level::FULL);
+        session.play(self.track, key, number, level);
         Action::Sound(self.track)
+    }
+
+    /// Selects a hit. Its page shows in place of the one of the hit before, and the last page
+    /// follows the last page.
+    fn select_hit(&mut self, hit: u8, session: &Session) {
+        let count = |interface: &Self| {
+            let pages = interface.sound_pages(session).len();
+            u8::try_from(pages).unwrap_or(u8::MAX)
+        };
+        let was_last = self.sound_page + 1 == count(self);
+        self.select_sound(hit);
+        let last = count(self).saturating_sub(1);
+        if self.screen == Screen::Sound {
+            self.sound_page = if was_last {
+                last
+            } else {
+                self.sound_page.min(last)
+            };
+        }
     }
 
     /// Plays a chop and shows it in the editor.
@@ -1650,7 +1714,9 @@ impl Interface {
                     self.open_chop(session);
                 }
             }
-            (Some(Changed::Other(key)), Screen::Sound) => self.show_value(key),
+            (Some(Changed::Other(key)), Screen::Track | Screen::Sound) => {
+                self.show_value(key, session);
+            }
             (
                 _,
                 Screen::Overview
@@ -1670,17 +1736,26 @@ impl Interface {
         self.look_at_project(session);
     }
 
-    /// Turns to the page with the value that a key of the undo names, if the screen shows
-    /// the pages of its sound.
-    fn show_value(&mut self, key: u16) {
+    /// Shows the value that a key of the undo names, if the screen shows the values of its
+    /// sound.
+    fn show_value(&mut self, key: u16, session: &Session) {
         let value = sound_of_key(key).filter(|(track, _)| *track == self.track);
-        let Some((_, number)) = value.filter(|_| self.screen == Screen::Sound) else {
+        let Some((_, number)) = value else {
             return;
         };
-        let mut pages = (0..).zip(self.sound_pages());
+        let is_kit = Session::kind(self.track) == TrackKind::Drums;
+        if is_kit && number != KIT_PITCH {
+            self.select_hit(number / HIT_NUMBERS, session);
+        }
+        let knobs = self.sound_knobs(session);
+        if self.screen != Screen::Sound || knobs.is_some_and(|knobs| knobs.contains(&Some(number)))
+        {
+            return;
+        }
+        let number = if is_kit { number % HIT_NUMBERS } else { number };
+        let mut pages = (0..).zip(self.sound_pages(session));
         if let Some((page, _)) = pages.find(|(_, page)| page.knobs.contains(&Some(number))) {
-            self.sound_page = page;
-            self.select_sound(page / PAGES_OF_CARD);
+            self.show_page(page);
         }
     }
 

@@ -8,6 +8,10 @@ const POINTS: usize = 214;
 /// one curve.
 pub(super) const CURVE_CYCLES: u32 = 80_000;
 
+/// Half of the width of a line, in sixteenths of a pixel.
+pub(super) const LINE: i16 = 20;
+pub(super) const THIN_LINE: i16 = 12;
+
 /// A curve in an area of the display, with a row for each column.
 pub(super) struct Plot {
     area: Area,
@@ -70,6 +74,14 @@ impl Plot {
         let rows = self.columns().iter().skip(1);
         canvas.lines(self.area.x, rows.map(|row| (*row, bottom)), colour);
     }
+
+    /// Fills what lies between the curve and its reflection at the lower edge.
+    pub(super) fn fill_both_sides(&self, canvas: &mut Canvas<'_>, colour: Colour) {
+        let middle = (self.area.y + self.area.height) * 16;
+        let rows = self.columns().iter().skip(1);
+        let lines = rows.map(|row| (*row, 2 * middle - row));
+        canvas.lines(self.area.x, lines, colour);
+    }
 }
 
 /// Returns how far a value that falls has still to go, from 1 to 0, after a part of its way
@@ -101,4 +113,14 @@ pub(super) fn root(number: f32) -> f32 {
 )]
 pub(super) fn fraction(number: f32) -> f32 {
     number - (number as u32) as f32
+}
+
+/// Returns the sine of a number of turns, which is not negative.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a part of a turn is below 1"
+)]
+pub(super) fn sine_of(turns: f32) -> f32 {
+    vave_dsp::sine((fraction(turns) * 4_294_967_296.0) as u32)
 }

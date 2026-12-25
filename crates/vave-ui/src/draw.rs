@@ -1,5 +1,6 @@
 //! What each screen shows.
 
+mod drums;
 mod plot;
 mod sound;
 mod value;
@@ -550,15 +551,13 @@ fn channel(canvas: &mut Canvas<'_>, session: &Session, track: TrackIndex, select
 /// Draws the sounds of a kit or a sampler, or the cards of a synthesizer.
 fn track(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     let kind = Session::kind(interface.track());
-    let shades = theme::track(interface.track());
-    let sounds = kind.sounds();
-    if sounds == 0 {
-        sound::synthesizer(canvas, interface, session);
-        return;
+    match kind {
+        TrackKind::Synthesizer => return sound::synthesizer(canvas, interface, session),
+        TrackKind::Drums => return drums::kit(canvas, interface, session),
+        TrackKind::Sampler => {}
     }
-    let rows = sounds / 4;
-    let distance = 236 / i16::from(rows);
-    for sound in 0..sounds {
+    let distance = 59;
+    for sound in 0..kind.sounds() {
         let (column, row) = (i16::from(sound % 4), i16::from(sound / 4));
         let (x, y) = (GAP + column * COLUMN, GAP + row * distance);
         let area = Area::new(x, y, COLUMN_WIDTH, distance - GAP);
@@ -574,13 +573,8 @@ fn track(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
         card(canvas, area, CARD_RADIUS, is_selected, back);
         let number = Label::new(format_args!("{}", sound + 1));
         let number = number.as_str();
-        if kind == TrackKind::Sampler {
-            text_before(canvas, number, (x + 49, y + 11), text);
-            chop_cell(canvas, interface, session, sound, (x + 5, y + 35));
-        } else if let Some((_, large)) = KIT_ICONS.get(usize::from(sound)) {
-            text_before(canvas, number, (x + 47, y + 13), text);
-            canvas.icon(large, (x + 10, y + 40), shades.full);
-        }
+        text_before(canvas, number, (x + 49, y + 11), text);
+        chop_cell(canvas, interface, session, sound, (x + 5, y + 35));
     }
 }
 

@@ -175,6 +175,7 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.event(Event::Release(white(7)?));
     device.tap(Control::Button(Button::Seq));
     device.save("track-drums")?;
+    show_kit(&mut device)?;
 
     device.tap(home);
     device.open(white(5)?);
@@ -226,6 +227,35 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.event(Event::Turn(Knob::Three, 11));
     device.save("chop-close")?;
     show_projects(&mut device, &mut projects)
+}
+
+/// Shows the kit, and each page of one hit of each kind.
+fn show_kit(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    let edit = Control::Button(Button::Edit);
+    let home = Control::Button(Button::Home);
+    let hits = [
+        ("kick", 0, 4),
+        ("snare", 1, 4),
+        ("clap", 2, 3),
+        ("hat", 3, 2),
+        ("cymbal", 5, 3),
+        ("bell", 7, 3),
+    ];
+    for (name, hit, pages) in hits {
+        let key = Key::white(hit).map(Control::Key).ok_or("no such key")?;
+        device.tap(key);
+        if hit == 3 {
+            device.event(Event::Turn(Knob::Two, 20));
+            device.save("track-drums-hat")?;
+        }
+        device.tap(edit);
+        for page in 1..=pages {
+            device.save(&format!("sound-{name}-{page}"))?;
+            device.tap(Control::Button(Button::OctaveUp));
+        }
+        device.tap(home);
+    }
+    Ok(())
 }
 
 fn show_synthesizer(device: &mut Device) -> io::Result<()> {

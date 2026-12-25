@@ -90,7 +90,17 @@ fn open_page(stage: &mut Stage, page: u8) {
     }
 }
 
-const VIEWS: [View; 27] = [
+/// Selects a hit of the drum kit, and opens one of its pages.
+fn open_hit(stage: &mut Stage, hit: i8, page: u8) {
+    stage.tap(button(Button::Edit));
+    stage.turn(Knob::Select, hit);
+    stage.tap(button(Button::Edit));
+    for _ in 1..page {
+        stage.tap(button(Button::OctaveUp));
+    }
+}
+
+const VIEWS: [View; 38] = [
     ("overview", |stage| {
         stage.tap(black(6));
         stage.play(2_000);
@@ -137,6 +147,33 @@ const VIEWS: [View; 27] = [
         stage.turn(Knob::Two, 1);
         stage.turn(Knob::Three, 1);
     }),
+    ("tone of a kick", |stage| open_hit(stage, 0, 1)),
+    ("driven tone of a tom", |stage| {
+        open_hit(stage, 6, 1);
+        stage.turn(Knob::Three, 30);
+    }),
+    ("sweep of a kick", |stage| {
+        open_hit(stage, 0, 2);
+        stage.turn(Knob::Three, 60);
+    }),
+    ("click of a kick", |stage| open_hit(stage, 0, 3)),
+    ("place of a kick", |stage| open_hit(stage, 0, 4)),
+    ("tones of a snare", |stage| {
+        open_hit(stage, 1, 2);
+        stage.turn(Knob::Four, 15);
+    }),
+    ("closed hi-hat", |stage| open_hit(stage, 3, 1)),
+    ("place of an open hi-hat", |stage| {
+        open_hit(stage, 4, 2);
+        stage.turn(Knob::Two, -20);
+    }),
+    ("cowbell", |stage| {
+        open_hit(stage, 7, 1);
+        stage.turn(Knob::One, 40);
+        stage.turn(Knob::Four, 20);
+    }),
+    ("clap", |stage| open_hit(stage, 2, 1)),
+    ("tail of a cymbal", |stage| open_hit(stage, 5, 2)),
     ("drum steps", |stage| {
         stage.open(0, 0);
         stage.press(white(0));
@@ -195,11 +232,11 @@ const VIEWS: [View; 27] = [
 /// The checksums of the pictures in the next test, in the order of [`VIEWS`]. A change
 /// of what a screen shows changes them. Look at the new picture before a new checksum
 /// goes in here.
-const CHECKSUMS: [u32; 27] = [
+const CHECKSUMS: [u32; 38] = [
     0x2920_897a,
     0x2543_5b6a,
     0x3593_45a3,
-    0xd3ce_25e6,
+    0x4156_1cb8,
     0xc9e6_3315,
     0x6428_e514,
     0xa0c0_d3cf,
@@ -213,6 +250,17 @@ const CHECKSUMS: [u32; 27] = [
     0x54a1_49fe,
     0x3ba8_32fe,
     0x0c03_edfb,
+    0xc8cf_346d,
+    0x6c4c_dd95,
+    0x4d74_a02c,
+    0x6f02_da31,
+    0x53ba_f250,
+    0x85e0_9f90,
+    0x8f2b_3618,
+    0x185f_66cf,
+    0x9192_3fac,
+    0x0f08_91cb,
+    0x274b_08de,
     0x25fb_eac3,
     0xa054_7e2b,
     0x7993_4028,

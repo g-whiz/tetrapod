@@ -17,7 +17,7 @@ const SYNTHESIZER_VALUES: usize = PARAMETERS + ENVELOPE_PARAMETERS + 1;
 /// The number of hits in a kit.
 pub(crate) const HITS: u8 = 8;
 /// The distance between the numbers of two hits.
-const HIT_NUMBERS: u8 = 16;
+pub(crate) const HIT_NUMBERS: u8 = 16;
 /// The number of the pitch that all hits share.
 pub(crate) const KIT_PITCH: u8 = 15;
 const KIT_VALUES: usize = HITS as usize * HIT_NUMBERS as usize;
@@ -210,7 +210,7 @@ impl KitSound {
         self.0.get(usize::from(number)).copied().unwrap_or_default()
     }
 
-    fn descriptor(&self, number: u8) -> Option<Descriptor> {
+    pub(crate) fn descriptor(&self, number: u8) -> Option<Descriptor> {
         if number == KIT_PITCH {
             return KIT.parameters().last().copied();
         }
@@ -256,9 +256,13 @@ impl KitSound {
     ]);
 }
 
-/// Returns the number of a value of a hit in the whole kit.
+/// Returns the number of a value of a hit in the whole kit. All hits share the pitch.
 pub(crate) const fn place(hit: u8, number: u8) -> u8 {
-    hit * HIT_NUMBERS + number
+    if number == KIT_PITCH {
+        KIT_PITCH
+    } else {
+        hit * HIT_NUMBERS + number
+    }
 }
 
 /// The sounds that the screens shape: those of the drum kit and of the two synthesizers.
@@ -316,6 +320,12 @@ impl Sounds {
             }
         };
         Some(core::mem::replace(old, value))
+    }
+
+    /// Returns whether a knob changes a value. No screen lists what a hit can play yet, and
+    /// the sounds that a turn would lead to are missing.
+    pub(crate) fn can_turn(track: TrackIndex, number: u8) -> bool {
+        Session::kind(track) == TrackKind::Synthesizer || !number.is_multiple_of(HIT_NUMBERS)
     }
 
     pub(crate) fn descriptor(&self, track: TrackIndex, number: u8) -> Option<Descriptor> {

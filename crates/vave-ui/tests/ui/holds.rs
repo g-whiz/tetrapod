@@ -145,12 +145,12 @@ fn edit_ignores_a_clip_key_that_was_pressed_on_another_screen() {
 }
 
 #[test]
-fn edit_with_a_held_sound_stays_on_the_track() {
+fn edit_with_a_held_hit_opens_its_page_and_launches_no_clip() {
     let mut stage = Stage::new();
     stage.tap(button(Button::Edit));
     stage.press(white(2));
     stage.tap(button(Button::Edit));
-    assert_eq!(stage.interface.screen(), Screen::Track);
+    assert_eq!(stage.interface.screen(), Screen::Sound);
     let status = stage.session.status(&stage.patches);
     assert_eq!(status.track(track(0)).clip(), None);
 }

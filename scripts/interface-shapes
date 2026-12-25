@@ -517,6 +517,66 @@ def draw_glide_when(paper):
     paper.line((10, 6), (23, 6))
 
 
+def draw_choke(paper):
+    for x in (7, 17):
+        paper.ring(x, 12, 5.5, 5.5)
+
+
+def draw_tone(paper):
+    paper.line((2, 20), (7, 18), (12, 4), (17, 18), (22, 20))
+    paper.line((12, 11), (12, 20))
+
+
+def draw_low_cut(paper):
+    paper.line((2, 21), (9, 8), (22, 8))
+    paper.stroke([(9, 2), (9, 22)], 0.75 * paper.width)
+
+
+def draw_spacing(paper):
+    for x, y in ((3, 3), (9, 7), (15, 11), (21, 15)):
+        paper.line((x, y), (x, 21))
+
+
+def draw_sweep(paper):
+    paper.line((3, 3), (5, 12), (10, 18), (21, 20))
+    paper.line((17, 16), (21, 20), (17, 23.5))
+
+
+def draw_hold(paper):
+    paper.quiet_line((16, 5), (22, 20))
+    paper.line((3, 21), (3, 5), (16, 5))
+
+
+def draw_bite(paper):
+    paper.line((1, 14), (5, 3), (8, 14), (12, 3), (15, 14), (19, 3), (22, 14))
+    paper.line((1, 21), (22, 21))
+
+
+def draw_noise(paper):
+    for x, y, radius in (
+        (4, 5, 1.7),
+        (12, 3.5, 1.3),
+        (20, 6, 1.9),
+        (7.5, 12, 1.9),
+        (16, 12.5, 1.5),
+        (3.5, 19, 1.4),
+        (12, 20.5, 1.9),
+        (20.5, 19, 1.6),
+    ):
+        paper.dot(x, y, radius)
+
+
+def draw_fall(paper):
+    paper.fill([(1, 21), *wave(lambda number: 21 - 18 * math.exp(-number / 13)), (23, 21)])
+
+
+def draw_drive(paper):
+    def height(number):
+        return 12 - max(-7, min(7, 15 * math.sin(number / 88 * 4 * math.pi)))
+
+    paper.line(*wave(height, 89, 0.25))
+
+
 def draw_disk(paper):
     paper.fill([(2, 2), (18, 2), (22, 6), (22, 22), (2, 22)])
     paper.box(6.5, 2, 10, 6.8, 0, 0)
@@ -565,6 +625,7 @@ ICONS = [
     ("REPEATS", draw_repeats, 14, 1.6),
     ("CONDITION", draw_condition, 14, 1.6),
     ("FINE_OFFSET", draw_fine, 14, 1.6),
+    ("SMALL_CHOKE", draw_choke, 14, 1.6),
     ("SAW", draw_saw, 34, 3),
     ("PULSE", draw_pulse, 34, 3),
     *(
@@ -592,6 +653,16 @@ ICONS = [
             ("TIME", draw_time),
             ("GLIDE", draw_glide),
             ("GLIDE_WHEN", draw_glide_when),
+            ("CHOKE", draw_choke),
+            ("TONE", draw_tone),
+            ("LOW_CUT", draw_low_cut),
+            ("SPACING", draw_spacing),
+            ("SWEEP", draw_sweep),
+            ("HOLD", draw_hold),
+            ("BITE", draw_bite),
+            ("NOISE", draw_noise),
+            ("FALL", draw_fall),
+            ("DRIVE", draw_drive),
         )
     ),
     ("PLAY", draw_play, 24, 2),
