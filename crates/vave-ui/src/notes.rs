@@ -302,13 +302,13 @@ pub(crate) fn turned(note: Note, page: ValuePage, knob: u8, detents: i8) -> Note
             note.with_repeats(Repeats::new(count, repeats.level()).unwrap_or(repeats))
         }
         (ValuePage::Rhythm, 2) => {
-            let conditions = (0..).zip(CONDITIONS);
+            let conditions = (1..).zip(CONDITIONS);
             let present = conditions
                 .clone()
                 .find(|(_, condition)| *condition == note.condition());
-            let place = present.map_or(0, |(place, _)| place) + detents;
-            let last = (0..).zip(CONDITIONS).last().map_or(0, |(place, _)| place);
-            let place = place.clamp(0, last);
+            let place = present.map_or(1, |(place, _)| place) + detents;
+            let last = (1..).zip(CONDITIONS).last().map_or(1, |(place, _)| place);
+            let place = place.clamp(1, last);
             let next = conditions.clone().find(|(number, _)| *number == place);
             next.map_or(note, |(_, condition)| note.with_condition(condition))
         }
