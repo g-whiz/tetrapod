@@ -16,6 +16,7 @@ use crate::clicks::{SAMPLE_RATE, WINDOW, click, to_f64};
 const TICK: usize = TICK_FRAMES as usize;
 const LEVEL: u8 = 4;
 const PAN: u8 = 5;
+const SENDS: [u8; 2] = [6, 7];
 
 fn modulation() -> TrackModulation {
     let mut modulation = TrackModulation::new();
@@ -210,17 +211,83 @@ fn a_connection_to_the_level_does_not_shorten_a_turn_of_the_pan() {
     assert_lines(&right, &points);
 }
 
-/// Returns the loudest click of a change at frame 1024 of the measure, on either side.
+/// Plays blocks of ones as [`gains`] does, and returns the gains with which the left side
+/// reaches the delay and the reverb.
+fn send_gains(
+    ticks: usize,
+    modulation: &mut TrackModulation,
+    mut change: impl FnMut(usize, &mut TrackModulation),
+) -> [Vec<f32>; 2] {
+    let mut channel = Channel::new(modulation.patch());
+    let mut mixer = Mixer::new();
+    let (sum, ..) = mixer.split();
+    let mut gains = [Vec::new(), Vec::new()];
+    for block in 0..ticks.div_ceil(4) {
+        let mut audio = TrackAudio::SILENT;
+        for ((_, mut audio), tick) in audio.ticks_mut().zip(4 * block..) {
+            change(tick, modulation);
+            modulation.tick(SongPosition::START);
+            audio.channels().into_iter().for_each(|side| side.fill(1.0));
+            channel.process(modulation, &mut audio);
+        }
+        let silent = &TrackAudio::SILENT;
+        sum.run([&audio, silent, silent, silent], &Performance::NONE);
+        gains[0].extend(sum.delay().left());
+        gains[1].extend(sum.reverb().left());
+    }
+    gains
+}
+
+#[test]
+fn a_turned_send_moves_over_a_block_and_a_modulated_one_in_a_tick() {
+    let source = Source::Macro(MacroIndex::new(0).unwrap());
+    for (place, number) in SENDS.into_iter().enumerate() {
+        for is_modulated in [false, true] {
+            let mut modulation = modulation();
+            set_base(&mut modulation, LEVEL, Norm::ONE);
+            if is_modulated {
+                let send = modulation
+                    .patch()
+                    .parameter(Place::Channel, number)
+                    .unwrap();
+                let connection = Connection::new(source, send, Amount::new(1).unwrap());
+                let index = ConnectionIndex::new(0).unwrap();
+                let change = PatchChange::Connection(index, Some(connection));
+                modulation.apply(&change).unwrap();
+            }
+            let gains = send_gains(8, &mut modulation, |tick, modulation| {
+                if tick == 2 {
+                    set_base(modulation, number, Norm::ONE);
+                }
+            });
+            let end = if is_modulated { 96 } else { 192 };
+            assert_lines(
+                &gains[place],
+                &[(0, 0.0), (64, 0.0), (end, 1.0), (256, 1.0)],
+            );
+            assert!(gains[1 - place].iter().all(|gain| *gain == 0.0));
+        }
+    }
+}
+
+/// Returns the loudest click of a change at frame 1024 of the measure, on either side of the
+/// channel, or in either effect if a send changes.
 fn click_of(number: u8, from: Norm, to: Norm) -> f64 {
     let mut loudest = f64::NEG_INFINITY;
     let gains = |is_changed: bool| {
         let mut modulation = modulation();
         set_base(&mut modulation, number, from);
-        gains(WINDOW / TICK, &mut modulation, |tick, modulation| {
+        let change = |tick, modulation: &mut TrackModulation| {
             if is_changed && tick == WINDOW / TICK / 2 {
                 set_base(modulation, number, to);
             }
-        })
+        };
+        if SENDS.contains(&number) {
+            set_base(&mut modulation, LEVEL, Norm::ONE);
+            send_gains(WINDOW / TICK, &mut modulation, change)
+        } else {
+            gains(WINDOW / TICK, &mut modulation, change)
+        }
     };
     let (still, changed) = (gains(false), gains(true));
     for hertz in [40.0, 55.0] {
@@ -235,7 +302,11 @@ fn click_of(number: u8, from: Norm, to: Norm) -> f64 {
                     .map(|(gain, tone)| f64::from(*gain) * tone)
                     .collect()
             };
-            for (still, changed) in still.iter().zip(&changed) {
+            let sounding = still
+                .iter()
+                .zip(&changed)
+                .filter(|(still, _)| still[0] != 0.0);
+            for (still, changed) in sounding {
                 loudest = loudest.max(click(&play(still), &play(changed)));
             }
         }
@@ -244,7 +315,7 @@ fn click_of(number: u8, from: Norm, to: Norm) -> f64 {
 }
 
 #[test]
-fn a_turned_level_and_pan_click_no_more_than_this() {
+fn a_turned_level_pan_and_send_click_no_more_than_this() {
     let decibels = |steps: u16| Norm::new((u32::from(steps) * 32_768 / 60).try_into().unwrap());
     let level = |steps| decibels(steps).unwrap();
     let pan = |percent: u32| Norm::new((percent * 32_768 / 200).try_into().unwrap()).unwrap();
@@ -257,6 +328,9 @@ fn a_turned_level_and_pan_click_no_more_than_this() {
         ("pan by 10%", PAN, pan(100), pan(110), -59.9),
         ("pan to the right", PAN, pan(100), pan(200), -37.3),
         ("pan across", PAN, pan(0), pan(200), -35.5),
+        ("delay up by 1 dB", SENDS[0], level(50), level(51), -59.0),
+        ("reverb down by 2 dB", SENDS[1], level(60), level(58), -53.2),
+        ("reverb to nothing", SENDS[1], level(60), level(0), -37.3),
     ] {
         let click = click_of(number, from, to);
         assert!(click < limit, "{name}: {click:.1} dB");
