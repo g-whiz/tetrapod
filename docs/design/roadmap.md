@@ -43,7 +43,7 @@ The owner judges the interface on the unit and not on the published page (OD-133
 
 This firmware needs a new bootstrap session (Section 5.2 of `docs/design/device-access.md`). The owner has to approve the session and be present. A build with sound is an audible build, so the owner has to approve each one in the current session and be present (SAFE-20 in Section 4 of the same document).
 
-The page still has to show filled chops in the sampler (OD-134), and it may use the real recordings for them (OD-137). Section 1 of `docs/design/interface.md` says what has to change before that.
+The sampler of the page shows filled chops (OD-134) and plays the real recordings (OD-137). Section 5.3 of `docs/design/interface-code.md` lists what has to be true before this page is published.
 
 The recovery core, the switch to 320 MHz, and the build gate are built after M2 and tested in the emulator before M4 flashes anything. The clock switch is a separate change that follows the recovery core. The flash allow-list stays empty until the firmware saves something. Sections 8 and 9 of `docs/design/device-access.md` state the requirements, `docs/design/recovery-core.md` specifies the recovery core, `docs/design/clock-and-status.md` the clock switch, and `docs/design/flash-gate.md` the build gate.
 

@@ -3,8 +3,8 @@
 //! [`Sound`] plays the four tracks of a [`Session`](vave_ui::Session): a bass and
 //! pads with the synthesizer of `vave-engine`, chops with its sampler, and drums that a
 //! sine and a noise stand in for. The breaks of the sampler are computed from such drums
-//! when the sounds are created. A mixer with a delay and a reverb adds them. Every sound is
-//! computed, so the crate holds no samples.
+//! when the sounds are created, unless the caller lends the recordings of the firmware. A
+//! mixer with a delay and a reverb adds them. The crate holds no samples.
 //!
 //! The crate is portable. It uses only `core`, allocates nothing, and holds no
 //! unsafe code. [`Memory`] holds everything that is too large for a stack.
@@ -19,6 +19,7 @@
 mod breaks;
 mod bus;
 mod drums;
+mod recorded;
 mod sound;
 
 pub use sound::{Frame, Memory, Sound};

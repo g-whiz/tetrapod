@@ -1,7 +1,8 @@
 //! One [`Device`] for JavaScript.
 //!
-//! JavaScript calls [`start`] first and reads the results from the memory of the
-//! module. An address stays valid until the next [`start`]. Before it, the functions
+//! JavaScript writes the file with the breaks to the address that [`breaks`] returns, and
+//! calls [`start`]. It reads the results from the memory of the
+//! module. An address stays valid until the next [`start`]. Before it, the other functions
 //! do nothing and return 0 or the null address.
 
 #![expect(
@@ -9,23 +10,36 @@
     reason = "JavaScript finds a function only by a name that the compiler keeps"
 )]
 
-use core::ptr;
+use core::{mem, ptr};
 use std::sync::{Mutex, PoisonError};
 
 use crate::Device;
 
 static DEVICE: Mutex<Option<Device>> = Mutex::new(None);
+static BREAKS: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
 fn with<Output>(fallback: Output, call: impl FnOnce(&mut Device) -> Output) -> Output {
     let mut device = DEVICE.lock().unwrap_or_else(PoisonError::into_inner);
     device.as_mut().map_or(fallback, call)
 }
 
-/// Creates the device, in place of an earlier one.
+/// Returns the address of `length` bytes for the file with the breaks. It is valid until
+/// the next call of this function or of [`start`].
 #[unsafe(no_mangle)]
-pub extern "C" fn start() {
+pub extern "C" fn breaks(length: usize) -> *mut u8 {
+    let mut breaks = BREAKS.lock().unwrap_or_else(PoisonError::into_inner);
+    *breaks = vec![0; length];
+    breaks.as_mut_ptr()
+}
+
+/// Creates the device with the bytes from [`breaks`], in place of an earlier one. Returns
+/// `false` and creates none if they are not the breaks of the firmware.
+#[unsafe(no_mangle)]
+pub extern "C" fn start() -> bool {
+    let data = mem::take(&mut *BREAKS.lock().unwrap_or_else(PoisonError::into_inner));
     let mut device = DEVICE.lock().unwrap_or_else(PoisonError::into_inner);
-    *device = Some(Device::new());
+    *device = Device::with_breaks(data);
+    device.is_some()
 }
 
 /// Calls [`Device::press`].

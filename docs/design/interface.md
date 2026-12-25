@@ -16,7 +16,7 @@ The planning of the screens and controls (OD-48) records its results here. OD an
 
 Section 3 describes what the owner decided. Section 4 holds wishes and ideas of the owner, which are not decisions. Section 5 holds proposals of the project, which the owner has not confirmed. A clickable prototype for trying out the flow between the screens runs in the web emulator fm1-emu, as the owner suggested (Section 4 of `docs/design/interface-code.md`). Its image is only for the emulator, and nobody flashes it.
 
-The owner tried the published page of the interface on a phone, but judges the interface on the unit (OD-133). Section 3 of `docs/design/roadmap.md` proposes when the firmware for that is built. The sampler of the page has to show filled chops (OD-134), and the page may hold the real recordings of the breaks (OD-137). The conditions in Section 5.3 of `docs/design/interface-code.md` allow no recordings and nothing made from them, so they have to change before such a page is published.
+The owner tried the published page of the interface on a phone, but judges the interface on the unit (OD-133). Section 3 of `docs/design/roadmap.md` proposes when the firmware for that is built. The sampler of the page has to show filled chops (OD-134), and the page may hold the real recordings of the breaks (OD-137). The conditions in Section 5.3 of `docs/design/interface-code.md` say what such a page has to hold before it is published.
 
 Section 6 of `docs/research/hardware.md` lists the keys, buttons, knobs, and screen of the FM-1. Three of its facts shape this design: the unit has no back button, the knobs cannot be pressed, and sending a full frame to the screen takes about 77 ms.
 

@@ -99,11 +99,14 @@ pub(crate) fn track(track: TrackIndex) -> &'static TrackShades {
 
 /// Returns the shade of a track's colour that stands for one of its recordings.
 pub(crate) fn recording(shades: &TrackShades, number: u8) -> Colour {
-    match number % 4 {
+    match number % 7 {
         0 => shades.full,
         1 => shades.full.mixed(TEXT, 130),
         2 => shades.full.mixed(PANEL, 110),
-        _ => shades.full.mixed(TEXT, 60),
+        3 => shades.full.mixed(TEXT, 60),
+        4 => shades.full.mixed(PANEL, 150),
+        5 => shades.full.mixed(TEXT, 190),
+        _ => shades.full.mixed(PANEL, 60),
     }
 }
 

@@ -1,7 +1,7 @@
 use core::{fmt, mem};
 
 use static_cell::{ConstStaticCell, StaticCell};
-use vave_dsp::TICK_FRAMES;
+use vave_dsp::{SAMPLE_RATE, TICK_FRAMES};
 use vave_engine::{
     Recording, SAMPLER, SYNTHESIZER, TrackReport, context::TickContext, sampler::Sampler,
     synthesizer::Synthesizer,
@@ -16,6 +16,7 @@ use crate::{
     breaks,
     bus::{Bus, Lines},
     drums::{Hit, KIT, Recipe},
+    recorded,
 };
 
 /// A sample of 24 bits for the left and the right channel.
@@ -28,14 +29,15 @@ const HATS: (usize, usize) = (3, 4);
 /// Settings of the synthesizer, as numbers of parameters with their values.
 type Settings = [(u8, Norm); 11];
 
+/// Stretches the bars of a break to the tempo of the song by their speed.
+const FOLLOWS_TEMPO: [(u8, Norm); 1] = [(0, Norm::for_choice(1, 2))];
+
 type Module = (Place, &'static ModuleDescriptor);
 /// The modules of a synthesizer track.
 const MELODIC: [Module; 2] = [
     (Place::NoteEffects, &MELODIC_EFFECTS),
     (Place::Instrument, &SYNTHESIZER),
 ];
-
-type Breaks = [Recording<'static>; breaks::COUNT];
 
 const fn settings(
     second: (u8, u16),
@@ -86,7 +88,8 @@ pub struct Memory {
     first_break: ConstStaticCell<breaks::Data>,
     second_break: ConstStaticCell<breaks::Data>,
     room: ConstStaticCell<breaks::Line>,
-    breaks: StaticCell<Breaks>,
+    computed: StaticCell<[Recording<'static>; breaks::COUNT]>,
+    recorded: StaticCell<[Recording<'static>; recorded::COUNT]>,
     sampler: StaticCell<Sampler>,
     synthesizers: [StaticCell<Synthesizer>; 2],
     bus: StaticCell<Bus>,
@@ -130,7 +133,8 @@ impl Memory {
             first_break: ConstStaticCell::new(breaks::EMPTY),
             second_break: ConstStaticCell::new(breaks::EMPTY),
             room: ConstStaticCell::new([0.0; _]),
-            breaks: StaticCell::new(),
+            computed: StaticCell::new(),
+            recorded: StaticCell::new(),
             sampler: StaticCell::new(),
             synthesizers: [const { StaticCell::new() }; 2],
             bus: StaticCell::new(),
@@ -189,7 +193,7 @@ pub struct Sound {
     patches: &'static mut [Patch; TRACKS],
     output: &'static mut BlockOutput,
     kit: &'static mut [Hit; KIT.len()],
-    breaks: Option<&'static Breaks>,
+    breaks: &'static [Recording<'static>],
     chopped: Chopped,
     melodic: [Melodic; 2],
     bus: &'static mut Bus,
@@ -206,6 +210,28 @@ impl Sound {
     /// Panics if another value has already used `memory`.
     #[must_use]
     pub fn new(memory: &'static Memory) -> Self {
+        let breaks = compute_breaks(memory);
+        Self::with(memory, breaks.unwrap_or_default(), breaks.is_none())
+    }
+
+    /// Creates the sounds of the demo project with the breaks of the firmware in place of
+    /// computed ones. `data` is the content of their file, which this crate does not hold.
+    /// Returns `None` if it is another one.
+    ///
+    /// # Panics
+    ///
+    /// Panics if another value has already used `memory`.
+    #[must_use]
+    pub fn with_breaks(memory: &'static Memory, data: &'static [u8]) -> Option<Self> {
+        let breaks = recorded::read(data)?;
+        Some(Self::with(memory, memory.recorded.init(breaks), false))
+    }
+
+    fn with(
+        memory: &'static Memory,
+        breaks: &'static [Recording<'static>],
+        has_refused: bool,
+    ) -> Self {
         let Tables {
             patches,
             output,
@@ -217,12 +243,16 @@ impl Sound {
         let [bass_cell, pad_cell] = &memory.synthesizers;
         let is_bass_set = set_up(bass, bass_patch, &MELODIC, &BASS);
         let are_pads_set = set_up(pads, pad_patch, &MELODIC, &PADS);
-        let are_chops_set = set_up(chops, chop_patch, &[(Place::Instrument, &SAMPLER)], &[]);
-        let breaks = compute_breaks(memory);
+        let are_chops_set = set_up(
+            chops,
+            chop_patch,
+            &[(Place::Instrument, &SAMPLER)],
+            &FOLLOWS_TEMPO,
+        );
         let melodic = [(bass, bass_cell, 1), (pads, pad_cell, 4)];
         Self {
             kit: hits(&memory.kit, KIT),
-            has_refused: !(is_bass_set && are_pads_set && are_chops_set && breaks.is_some()),
+            has_refused: has_refused || !(is_bass_set && are_pads_set && are_chops_set),
             breaks,
             chopped: Chopped {
                 sampler: memory.sampler.init(Sampler::new(chops.patch())),
@@ -242,8 +272,8 @@ impl Sound {
 
     /// Returns the breaks for [`Session::set_breaks`](vave_ui::Session::set_breaks).
     #[must_use]
-    pub fn breaks(&self) -> &'static [Recording<'static>] {
-        self.breaks.map_or(&[], |breaks| breaks)
+    pub const fn breaks(&self) -> &'static [Recording<'static>] {
+        self.breaks
     }
 
     /// Returns whether an instrument has refused a setting since the last call.
@@ -281,8 +311,10 @@ impl Sound {
             if self.chopped.sampler.chops_mut() != session.chops() {
                 self.chopped.sampler.chops_mut().clone_from(session.chops());
             }
+            let tempo = session.status(self.patches).tempo().hundredths();
+            let tempo = f32::from(tempo) / (100.0 * 60.0 * SAMPLE_RATE);
             for (tick, frames) in TickIndex::all().zip(block.as_chunks_mut::<TICK>().0) {
-                self.render_tick(tick);
+                self.render_tick(tick, tempo);
                 let [left, right] = self.bus.finish();
                 for ((frame, left), right) in frames.iter_mut().zip(left).zip(right) {
                     *frame = [to_sample(left), to_sample(right)];
@@ -295,7 +327,7 @@ impl Sound {
         }
     }
 
-    fn render_tick(&mut self, tick: TickIndex) {
+    fn render_tick(&mut self, tick: TickIndex, tempo: f32) {
         for (number, track) in TrackIndex::all().enumerate() {
             let (mut left, mut right) = ([0.0; TICK], [0.0; TICK]);
             let events = self.output.events(track, tick);
@@ -309,10 +341,10 @@ impl Sound {
                     }
                 }
                 1 => {
-                    let breaks = self.breaks.map_or(&[][..], |breaks| breaks);
+                    let breaks = self.breaks;
                     self.has_refused |= !self.chopped.take(events, breaks);
                     self.chopped.modulation.tick(self.output.position(tick));
-                    self.chopped.render(breaks, &mut left, &mut right);
+                    self.chopped.render(breaks, tempo, &mut left, &mut right);
                 }
                 _ => {
                     if let Some(melodic) = self.melodic.get_mut(number - 2) {
@@ -382,11 +414,11 @@ fn follow(modulation: &mut TrackModulation, event: Event) -> bool {
 }
 
 #[inline(never)]
-fn compute_breaks(memory: &'static Memory) -> Option<&'static Breaks> {
+fn compute_breaks(memory: &'static Memory) -> Option<&'static [Recording<'static>]> {
     let line = memory.room.take();
     let first = breaks::compute(0, memory.first_break.take(), line).ok()?;
     let second = breaks::compute(1, memory.second_break.take(), line).ok()?;
-    Some(memory.breaks.init([first, second]))
+    Some(memory.computed.init([first, second]))
 }
 
 impl Chopped {
@@ -408,10 +440,11 @@ impl Chopped {
     fn render(
         &mut self,
         breaks: &[Recording<'_>],
+        quarter_notes_per_frame: f32,
         left: &mut [f32; TICK],
         right: &mut [f32; TICK],
     ) {
-        let context = TickContext::new(self.modulation, breaks, 0.0);
+        let context = TickContext::new(self.modulation, breaks, quarter_notes_per_frame);
         let mut report = TrackReport::new();
         self.sampler.render(&context, &mut report, left, right);
         self.sampler.finish_tick(self.modulation);

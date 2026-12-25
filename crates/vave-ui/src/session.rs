@@ -127,6 +127,36 @@ impl Session {
         }
     }
 
+    /// Puts one bar of the breaks on each of the first 11 places, the quarters of the first
+    /// bar on the next 4, and its first half on the last one. Returns `false` and changes
+    /// nothing if the breaks have another number of bars.
+    pub(crate) fn place_bars(&mut self) -> bool {
+        const BARS: usize = 11;
+        let part = |recording: u8, samples: u32, (first, end, count): (u32, u32, u32)| {
+            Chop::new(recording, samples / count * first, samples / count * end)
+        };
+        let breaks = self.breaks;
+        let bars = (0..).zip(breaks).flat_map(|(recording, of)| {
+            let count = u32::from(of.bars());
+            (0..count).map(move |bar| part(recording, of.samples(), (bar, bar + 1, count)))
+        });
+        let Some(first) = breaks.first().filter(|_| bars.clone().count() == BARS) else {
+            return false;
+        };
+        let quarters = 4 * u32::from(first.bars());
+        let parts = [(0, 1), (1, 2), (2, 3), (3, 4), (0, 2)];
+        let parts = parts.map(|(start, end)| part(0, first.samples(), (start, end, quarters)));
+        let mut chops = Chops::new();
+        for (number, chop) in (0..).zip(bars.chain(parts)) {
+            let set = chop.and_then(|chop| chops.set(number, Some(chop)));
+            debug_assert!(set.is_ok(), "a quarter of a bar is long enough");
+        }
+        self.chops = chops;
+        self.history.clear();
+        self.changes = self.changes.wrapping_add(1);
+        true
+    }
+
     pub(crate) const fn breaks(&self) -> &'static [Recording<'static>] {
         self.breaks
     }

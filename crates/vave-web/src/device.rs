@@ -80,13 +80,27 @@ impl Default for Device {
 }
 
 impl Device {
-    /// Creates a stopped device with the demo project.
+    /// Creates a stopped device with the demo project, whose breaks are computed.
     ///
     /// Its sounds keep their memory until the program ends.
     #[must_use]
     pub fn new() -> Self {
+        Self::with_sound(Sound::new(Box::leak(Box::new(Memory::new()))))
+    }
+
+    /// Creates a stopped device with the demo project and the breaks of the firmware.
+    ///
+    /// `data` is the content of the file with the breaks, which this crate does not hold.
+    /// Returns `None` if it is another one. The device keeps its memory until the program
+    /// ends.
+    #[must_use]
+    pub fn with_breaks(data: Vec<u8>) -> Option<Self> {
+        let memory = Box::leak(Box::new(Memory::new()));
+        Sound::with_breaks(memory, data.leak()).map(Self::with_sound)
+    }
+
+    fn with_sound(sound: Sound) -> Self {
         let mut session = Box::new(Session::new());
-        let sound = Sound::new(Box::leak(Box::new(Memory::new())));
         session.set_breaks(sound.breaks());
         let is_filled = vave_ui::fill_with_demo(&mut session).is_ok();
         debug_assert!(is_filled, "the demo project fits into a song");

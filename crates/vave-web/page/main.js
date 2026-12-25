@@ -303,6 +303,12 @@ function showStart() {
   startButton.disabled = false;
 }
 
+async function load(name) {
+  const response = await fetch(name);
+  if (!response.ok) throw new Error(`the server answers ${response.status}`);
+  return response.arrayBuffer();
+}
+
 async function start() {
   startButton.disabled = true;
   startButton.classList.add("fetching");
@@ -312,16 +318,16 @@ async function start() {
   try {
     context = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: "interactive" });
     if (!context.audioWorklet) throw new Error("this browser has no audio worklet");
-    const [response] = await Promise.all([
-      fetch(`vave_web.wasm${revision}`),
+    const [module, breaks] = await Promise.all([
+      load(`vave_web.wasm${revision}`),
+      load(`breaks.bin${revision}`),
       context.audioWorklet.addModule(`worklet.js${revision}`),
       context.resume(),
     ]);
-    if (!response.ok) throw new Error(`the server answers ${response.status}`);
     const node = new AudioWorkletNode(context, "interface", {
       numberOfInputs: 0,
       outputChannelCount: [2],
-      processorOptions: { bytes: await response.arrayBuffer(), volume },
+      processorOptions: { bytes: module, breaks, volume },
     });
     node.onprocessorerror = () => fail("it stopped with an error. Reload the page.");
     node.connect(context.destination);

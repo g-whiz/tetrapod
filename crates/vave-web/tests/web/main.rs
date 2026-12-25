@@ -87,11 +87,28 @@ fn numbers_without_a_control_do_nothing() {
 }
 
 #[test]
-fn the_exports_do_nothing_before_the_start() {
+fn the_exports_do_nothing_without_a_device() {
     assert!(exports::render().is_null());
     assert!(exports::pixels().is_null());
     exports::press(0);
-    exports::start();
-    assert!(!exports::render().is_null());
     assert_eq!(exports::lights(2), 0);
+    exports::breaks(5);
+    assert!(!exports::start(), "five bytes are not the breaks");
+    assert!(exports::render().is_null());
+}
+
+/// The first bars of the break track are the breaks of the firmware, also in the pictures.
+#[test]
+fn a_device_plays_the_breaks_of_the_firmware() {
+    let breaks = include_bytes!("../../../../assets/breaks/breaks.bin");
+    let mut device = Device::with_breaks(breaks.to_vec()).expect("the file is the right one");
+    let mut computed = Device::new();
+    for device in [&mut device, &mut computed] {
+        tap(device, 4);
+    }
+    assert!(run(&mut device, 1_000) > 0.05);
+    run(&mut computed, 1_000);
+    assert_ne!(device.pixels(), computed.pixels());
+    assert!(Device::with_breaks(breaks[192..].to_vec()).is_none());
+    assert!(Device::with_breaks([breaks, &[0; 192][..]].concat()).is_none());
 }

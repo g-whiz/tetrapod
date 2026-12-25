@@ -4,11 +4,13 @@ const PIXEL_BYTES = 240 * 240 * 4;
 const REPORT_BLOCKS = 100;
 
 class Interface extends AudioWorkletProcessor {
-  constructor({ processorOptions: { bytes, volume } }) {
+  constructor({ processorOptions: { bytes, breaks, volume } }) {
     super();
     const module = new WebAssembly.Module(bytes);
     this.device = new WebAssembly.Instance(module, {}).exports;
-    this.device.start();
+    const place = this.device.breaks(breaks.byteLength);
+    new Uint8Array(this.device.memory.buffer).set(new Uint8Array(breaks), place);
+    if (!this.device.start()) throw new Error("the breaks do not match the simulation");
     this.device.set_volume(volume);
     this.blocks = 0;
     this.pictures = 0;

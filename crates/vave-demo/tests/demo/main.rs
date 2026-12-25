@@ -118,3 +118,40 @@ fn a_changed_chop_sounds_at_its_next_note() {
     assert_eq!(play(0), play(0));
     assert_ne!(play(0), play(3));
 }
+
+#[test]
+fn the_breaks_of_the_firmware_fill_the_chops_and_follow_the_tempo() {
+    let data = include_bytes!("../../../../assets/breaks/breaks.bin");
+    let mut sound = Sound::with_breaks(Box::leak(Box::new(Memory::new())), data).unwrap();
+    let mut session = Box::new(Session::new());
+    session.set_breaks(sound.breaks());
+    fill_with_demo(&mut session).unwrap();
+    let chop = |number| session.chops().get(number).unwrap();
+    let places = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 15].map(|number| {
+        let chop = chop(number);
+        (chop.recording(), chop.start(), chop.end())
+    });
+    let bar = 113_625 / 3;
+    assert_eq!(
+        places[..3],
+        [(0, 0, bar), (0, bar, 2 * bar), (0, 2 * bar, 3 * bar)]
+    );
+    let recordings = places[3..11].iter().map(|(recording, ..)| *recording);
+    assert!(recordings.eq([1, 2, 3, 3, 4, 5, 5, 6]));
+    let quarter = 113_625 / 12;
+    assert_eq!(places[11], (0, 0, quarter));
+    assert_eq!(places[12], (0, 3 * quarter, 4 * quarter));
+    assert_eq!(places[13], (0, 0, 2 * quarter));
+
+    let launch = Launch::Start(ClipIndex::new(0).unwrap());
+    session.command(Command::Launch(TrackIndex::new(1).unwrap(), launch));
+    session.command(Command::Start);
+    let mut frames = vec![[0; 2]; 6 * SECOND];
+    sound.render(&mut session, &mut frames);
+    assert!(!sound.take_refusal());
+    let gap = frames[SECOND / 10..].chunks(SECOND / 5).map(peak).min();
+    assert!(
+        gap.unwrap() > 1 << 14,
+        "a bar ends before its next one: {gap:?}"
+    );
+}

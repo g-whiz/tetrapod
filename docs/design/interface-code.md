@@ -149,7 +149,9 @@ Most of the gain in `vave-canvas` comes from the soft edges in `Canvas::rounded`
 
 One core renders the sound and draws. The main loop hands over a finished block of 256 frames, renders the next one, and uses the time that is left for one strip after another. An interrupt scans the panel every 200 us, half as often as the board support crate recommends, because the emulator has to emulate each scan. When a block comes late, the image writes a line to the log and takes one voice from the pads.
 
-The crate `vave-demo` makes the sounds. The bass and the pads use the synthesizer of `vave-engine`. The drums are placeholders of a sine and noise. Two breaks of 2 bars are computed from such hits at the start, with an echo for the room, and coded with 3 bits for each sample. The sampler of `vave-engine` plays them. The repository and the image therefore hold no recording. The breaks take 49 KB of RAM.
+The crate `vave-demo` makes the sounds. The bass and the pads use the synthesizer of `vave-engine`. The drums are placeholders of a sine and noise. Two breaks of 2 bars are computed from such hits at the start, with an echo for the room, and coded with 3 bits for each sample. The sampler of `vave-engine` plays them, and the image holds no recording. `Sound::with_breaks` takes the breaks of the firmware instead, which the page of Section 5.2 does. The computed breaks take 49 KB of RAM.
+
+With 11 bars of breaks, `fill_with_demo` puts one bar on each of the first 11 chops, the quarters of the first bar on the next 4, and its first half on the last one (proposal). The sampler follows the tempo of the song. The cuts are even divisions, and the owner makes the final ones by hand (OD-91).
 
 The image is for the emulator only. It has no recovery core, starts no watchdog, and does not switch the clock. These things keep it away from the unit:
 
@@ -183,6 +185,7 @@ The emulator was the first plan for this page. It can start the plain image with
 | File | Purpose |
 | --- | --- |
 | `vave_web.wasm` | The interface and the sounds |
+| `breaks.bin` | The breaks of the firmware from `assets/breaks/`, which the module does not contain. A module that gets another file does not start. |
 | `worklet.js` | Runs the module in the audio thread, which paces it, and sends pictures and lights to the page |
 | `main.js` | The controls, the display, and the comparison of the rendered sound with the clock |
 | `load.js` | Says so when `main.js` does not load or cannot run |
@@ -215,7 +218,7 @@ The repository on GitHub needs these two settings, which only a person with acce
 
 These conditions hold for every page that is published:
 
-- It holds no recordings, and nothing that is made from them, such as pictures of waveforms.
+- Of recordings, it holds only `assets/breaks/breaks.bin`, unchanged and as a file of its own (OD-137 in Section 3 of `docs/design/architecture.md`). It holds nothing else that is made from a recording, such as a picture of a waveform. The page and `licences.txt` give the credit and the disclaimer of the licence note in `assets/breaks/`.
 - It holds no code of the manufacturer and no package that a person could install on a device.
 - `licences.txt` names every part that is the work of others, with its licence.
 - It names no person, computer, or directory.
@@ -241,7 +244,7 @@ These points came up in the review of the first version. They are recorded here 
 
 The threat is a flash write of this image by mistake, because a unit without the recovery functions may not come back. Section 4 lists what prevents it. An agent that acts against the rules of `docs/design/device-access.md` is out of scope. `vave-ui` holds no unsafe code and has no build script. Its events come from the panel and not from outside the device.
 
-Samples stay out of the repository, and this image has none. An image with samples may not be uploaded either.
+This image has no recordings. The repository holds only those in `assets/breaks/`, and the public firmware contains them (OD-115). A release or an uploaded image still needs the owner's go-ahead.
 
 ## 9. Operational Considerations
 
