@@ -45,9 +45,14 @@ const CUTOFF: u8 = 8;
 
 /// Everything that a [`Sound`] keeps outside of the stack.
 ///
-/// A program holds it in a static and lends it to one [`Sound`].
+/// A program holds it in a static and lends it to one [`Sound`]. All of its bytes are zero at
+/// first, so an image does not store them.
 pub struct Memory {
-    tables: ConstStaticCell<Tables>,
+    patches: StaticCell<[Patch; TRACKS]>,
+    output: StaticCell<BlockOutput>,
+    chops: StaticCell<TrackModulation>,
+    modulations: [StaticCell<TrackModulation>; 2],
+    lines: ConstStaticCell<Lines>,
     kit: StaticCell<[Hit; KIT.len()]>,
     first_break: ConstStaticCell<breaks::Data>,
     second_break: ConstStaticCell<breaks::Data>,
@@ -57,15 +62,6 @@ pub struct Memory {
     sampler: StaticCell<Sampler>,
     synthesizers: [StaticCell<Synthesizer>; 2],
     bus: StaticCell<Bus>,
-}
-
-#[derive(Debug)]
-struct Tables {
-    patches: [Patch; TRACKS],
-    output: BlockOutput,
-    modulations: [TrackModulation; 2],
-    chops: TrackModulation,
-    lines: Lines,
 }
 
 impl fmt::Debug for Memory {
@@ -86,13 +82,11 @@ impl Memory {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            tables: ConstStaticCell::new(Tables {
-                patches: [const { Patch::new() }; TRACKS],
-                output: BlockOutput::new(),
-                modulations: [const { TrackModulation::new() }; 2],
-                chops: TrackModulation::new(),
-                lines: Lines::new(),
-            }),
+            patches: StaticCell::new(),
+            output: StaticCell::new(),
+            chops: StaticCell::new(),
+            modulations: [const { StaticCell::new() }; 2],
+            lines: ConstStaticCell::new(Lines::new()),
             kit: StaticCell::new(),
             first_break: ConstStaticCell::new(breaks::EMPTY),
             second_break: ConstStaticCell::new(breaks::EMPTY),
@@ -113,6 +107,16 @@ fn hits<const COUNT: usize>(
 ) -> &'static mut [Hit; COUNT] {
     let mut seeds = 1..;
     cell.init_with(|| recipes.map(|recipe| Hit::new(recipe, seeds.next().unwrap_or_default())))
+}
+
+#[inline(never)]
+fn patches(cell: &'static StaticCell<[Patch; TRACKS]>) -> &'static mut [Patch; TRACKS] {
+    cell.init_with(|| [const { Patch::new() }; TRACKS])
+}
+
+#[inline(never)]
+fn modulation(cell: &'static StaticCell<TrackModulation>) -> &'static mut TrackModulation {
+    cell.init_with(TrackModulation::new)
 }
 
 #[inline(never)]
@@ -198,13 +202,9 @@ impl Sound {
         breaks: &'static [Recording<'static>],
         has_refused: bool,
     ) -> Self {
-        let Tables {
-            patches,
-            output,
-            modulations,
-            chops,
-            lines,
-        } = memory.tables.take();
+        let patches = patches(&memory.patches);
+        let chops = modulation(&memory.chops);
+        let [bass, pads] = memory.modulations.each_ref().map(modulation);
         let [_, chop_patch, melodic_patches @ ..] = patches;
         let mut is_set = true;
         is_set &= set_up(
@@ -214,8 +214,8 @@ impl Sound {
             &FOLLOWS_TEMPO,
         );
         let sounds = Sounds::new();
-        for ((modulation, patch), track) in modulations
-            .iter_mut()
+        for ((modulation, patch), track) in [&mut *bass, &mut *pads]
+            .into_iter()
             .zip(melodic_patches)
             .zip(TrackIndex::all().skip(2))
         {
@@ -224,7 +224,6 @@ impl Sound {
                 is_set &= shape(modulation, patch, sound);
             }
         }
-        let [bass, pads] = modulations;
         let [bass_cell, pad_cell] = &memory.synthesizers;
         let melodic = [(bass, bass_cell, 1), (pads, pad_cell, 4)];
         Self {
@@ -241,9 +240,9 @@ impl Sound {
                 voices,
             }),
             sounds,
-            bus: bus(&memory.bus, lines),
+            bus: bus(&memory.bus, memory.lines.take()),
             patches,
-            output,
+            output: memory.output.init_with(BlockOutput::new),
             skips_meters: false,
         }
     }
