@@ -243,6 +243,7 @@ impl Device {
             }
             self.tap(Control::Button(Button::OctaveUp));
         }
+        self.tap(Control::Button(Button::Home));
     }
 
     fn show_chop(&mut self) {
