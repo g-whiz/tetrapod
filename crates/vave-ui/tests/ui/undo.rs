@@ -2,7 +2,7 @@
 
 use vave_ui::{Button, Knob, Screen};
 
-use crate::stage::{Stage, button, white};
+use crate::stage::{Stage, black, button, white};
 
 const LOWEST: u8 = 29;
 
@@ -126,4 +126,43 @@ fn a_knob_makes_one_step_until_it_pauses_or_another_one_turns() {
     }
     assert_eq!(chop(&stage), last);
     assert_eq!(stage.interface.screen(), Screen::Chop);
+}
+
+#[test]
+fn an_undo_lets_go_of_a_note_whose_key_is_still_down() {
+    let mut stage = Stage::new();
+    stage.open(0, 0);
+    stage.tap(white(3));
+    stage.wait(1_000);
+    let before = stage.notes(0, 0);
+    stage.press(white(3));
+    stage.turn(Knob::One, -5);
+    assert_ne!(stage.notes(0, 0), before);
+    undo(&mut stage);
+    assert_eq!(stage.notes(0, 0), before);
+    stage.turn(Knob::One, -5);
+    assert_eq!(stage.notes(0, 0), before);
+}
+
+#[test]
+fn a_note_beyond_the_end_is_refused_with_the_length_that_it_needs() {
+    let mut stage = Stage::new();
+    stage.tap(button(Button::Edit));
+    stage.press(black(4));
+    for (clip, count) in [(0, 128), (1, 127)] {
+        stage.open(0, clip);
+        stage.turn(Knob::Select, -7);
+        for note in 0..count {
+            if note > 0 && note % 16 == 0 {
+                stage.turn(Knob::Select, 1);
+            }
+            stage.tap(white(note % 16));
+        }
+        assert_eq!(stage.notes(0, clip).len(), usize::from(count));
+    }
+    let before = stage.notes(0, 1);
+    stage.tap(button(Button::OctaveUp));
+    stage.tap(white(0));
+    assert!(stage.interface.take_refusal().is_some());
+    assert_eq!(stage.notes(0, 1), before, "no note lies behind the end");
 }

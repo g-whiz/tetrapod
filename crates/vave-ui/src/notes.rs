@@ -141,17 +141,33 @@ pub(crate) fn remove(session: &mut Session, place: NotePlace) -> Result<(), Hist
 /// Changes a note, and lets the clip end with the last page that its notes need.
 ///
 /// A clip that was longer than its notes needed keeps its length, unless they need
-/// more.
+/// more. A note that needs more is refused with the length. A clip also keeps its length
+/// if the undo has no room for a shorter one.
 fn edit(session: &mut Session, clip: ClipId, edit: &Edit) -> Result<(), HistoryError> {
     let before = needed_steps(session, clip);
-    session.change(edit)?;
-    let after = needed_steps(session, clip);
     let old = session.clip(clip).settings();
     let steps = old.steps().number();
-    if after > steps || (before == steps && after < steps) {
-        let steps = StepCount::new(after).unwrap_or(old.steps());
-        let settings = ClipSettings::new(steps, old.step_length(), old.swing());
-        session.change(&Edit::Settings(clip, settings))?;
+    let with_steps = |steps: u8| {
+        let steps = StepCount::new(steps).unwrap_or(old.steps());
+        Edit::Settings(
+            clip,
+            ClipSettings::new(steps, old.step_length(), old.swing()),
+        )
+    };
+    if let Edit::Note(_, note) = edit
+        && steps_up_to(end(*note)) > steps
+    {
+        session.change(&with_steps(steps_up_to(end(*note))))?;
+        let result = session.change(edit);
+        if result.is_err() {
+            return session.change(&with_steps(steps)).and(result);
+        }
+    } else {
+        session.change(edit)?;
+    }
+    let after = needed_steps(session, clip);
+    if before == steps && after < steps {
+        return session.change(&with_steps(after)).or(Ok(()));
     }
     Ok(())
 }
@@ -160,7 +176,12 @@ fn edit(session: &mut Session, clip: ClipId, edit: &Edit) -> Result<(), HistoryE
 /// note, and at least one page.
 fn needed_steps(session: &Session, clip: ClipId) -> u8 {
     let last = session.clip(clip).notes().map(end).max();
-    let last = last.unwrap_or(1).saturating_sub(1);
+    steps_up_to(last.unwrap_or_default())
+}
+
+/// Returns the number of steps in the pages up to a time in pulses, and at least one page.
+fn steps_up_to(end: u16) -> u8 {
+    let last = end.saturating_sub(1);
     let pages = (last / (STEP_PULSES * u16::from(PAGE_STEPS)) + 1).min(PAGES.into());
     u8::try_from(pages).unwrap_or(PAGES) * PAGE_STEPS
 }
