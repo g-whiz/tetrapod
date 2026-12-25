@@ -23,7 +23,10 @@ case "${command}" in
                 ;;
             delayed)
                 (
-                    /bin/sleep 3
+                    for ((tries = 0; tries < 1200; tries++)); do
+                        ! compgen -G "${FAKE_DIRECTORY}/runs/*/write/result" >/dev/null || break
+                        /bin/sleep 0.05
+                    done
                     exec bash -c "${command}"
                 ) </dev/null >/dev/null 2>&1 &
                 exit 255
@@ -61,9 +64,20 @@ case "${command}" in
                 exit 0
                 ;;
             dropped) exit 255 ;;
-            other-program) printf 'x' >>"${FAKE_DIRECTORY}/ram-timing-s.bin" ;;
+            other-*) printf 'x' >>"${FAKE_DIRECTORY}/$(value ssh-timing good | cut -c 7-)" ;;
         esac
         ;;
+    *" restart "* | *" identity "*)
+        case "$(value ssh-restart good)" in
+            loses-the-output)
+                bash -c "${command}" 2>&1 | : || true
+                exit 255
+                ;;
+            other-*) printf 'x' >>"${FAKE_DIRECTORY}/$(value ssh-restart good | cut -c 7-)" ;;
+        esac
+        ;;
+    *" power "*) [[ "$(value ssh-power good)" == good ]] || exit 255 ;;
+    *" forget "*) [[ "$(value ssh-forget good)" == good ]] || exit 255 ;;
     *" failures "*) [[ "$(value ssh-failures good)" == good ]] || exit 255 ;;
     *hash-backups*)
         if [[ "$(value ssh-hash good)" != good ]]; then

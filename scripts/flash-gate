@@ -59,6 +59,7 @@ wrong_usage() {
 }
 
 action="${1:-}"
+image=""
 case "$#:${action}" in
     1:-h | 1:--help)
         usage
@@ -83,7 +84,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
 # shellcheck source=scripts/flash-common.bash
 source "${scripts}/flash-common.bash"
 
-if [[ "${image:-}" == vave-firmware-test ]]; then
+if [[ "${image}" == vave-firmware-test ]]; then
     kind="test"
 else
     kind=audible
@@ -122,8 +123,7 @@ emulate() {
 # Every program and every file of this run comes from the export, except the crates and
 # the toolchain, which all worktrees share.
 prepare_export() {
-    check_worktree
-    (use_toolchain) || refuse "the pinned toolchain cannot be used"
+    (use_packager) || refuse "the pinned toolchain cannot be used"
     mkdir -p -- "${root}/target/flash"
     work="$(mktemp -d "${root}/target/flash/XXXXXX")"
     # No package stays behind that someone could flash without the checks.
@@ -211,13 +211,18 @@ check_image() {
     emulate recovery "${built}/vave-firmware.bin" "${built}/vave-firmware-test.bin"
 }
 
-unit_program=target/armv7-unknown-linux-musleabihf/release/vave-unit
 unit_tool="${root}/${unit_program}"
+
+build_ram_reader() {
+    "${scripts}/ram-reader-build" || refuse "the build of the RAM reader failed"
+    run_check "${scripts}/check-ram-reader" "${built}/ram-reader.bin" || refuse "the check of the RAM reader failed"
+    emulate ram-reader "${built}/ram-reader.bin"
+}
 
 # Collects what runs on the recovery computer and in the RAM of the unit.
 collect_programs() {
     just --justfile "${work}/source/justfile" unit-build || refuse "the build of vave-unit failed"
-    "${scripts}/ram-reader-build" || refuse "the build of the RAM reader failed"
+    build_ram_reader
     install -m 0755 -- "${work}/source/${unit_program}" "${work}/vave-unit"
     cp -- "${built}/ram-reader.bin" "${scripts}/flash-unit" "${work}/"
     # The commands unit and restart take them from the worktree, also after a write that
@@ -225,8 +230,6 @@ collect_programs() {
     install -D -m 0755 -- "${work}/vave-unit" "${unit_tool}"
     install -D -m 0644 -- "${work}/ram-reader.bin" "${root}/target/device/ram-reader.bin"
     flash_unit="${work}/flash-unit"
-    run_check "${scripts}/check-ram-reader" "${work}/ram-reader.bin" || refuse "the check of the RAM reader failed"
-    emulate ram-reader "${work}/ram-reader.bin"
 }
 
 # Whoever changes the worktree during the checks probably does not mean this commit.
@@ -289,6 +292,10 @@ check_attempt() {
         || refuse "the recovery computer named no directory for the run"
 }
 
+expected_names=(commit kind mode battery owner core_hash dependency_hash features product_id package_sha256 written_end
+    flash_chip m_bootloader_version backup_1 backup_1_sha256 backup_2 backup_2_sha256 backup_directory
+    m_flasher m_flasher_sha256 uhubctl_location uhubctl_port)
+
 write_expected() {
     printf '%s = %s\n' \
         commit "${commit}" kind "${kind}" mode "${mode}" battery "$1" owner "${owner}" \
@@ -315,6 +322,10 @@ outcome_unknown() {
     exit 3
 }
 
+end_while_waiting() {
+    outcome_unknown "flash-gate was ended"
+}
+
 show_result() {
     printf '%s\n' "$1"
     [[ "$1" == "done: "* ]] || exit 1
@@ -336,7 +347,7 @@ settle() {
 start_and_wait() {
     local command="$1" run="${attempt%/*}" session answer start
     session="vave-flash-${run##*/}-${attempt##*/}"
-    trap 'outcome_unknown "flash-gate was ended"' INT TERM HUP
+    trap end_while_waiting INT TERM HUP
     step "starting the write on the recovery computer in the tmux session ${session}"
     remote tmux new-session -d -s "${session}" bash "${run}/flash-unit" "${command}" "${attempt}" \
         || step "the start is not confirmed, asking for the result"
@@ -390,33 +401,16 @@ flash() {
     start_and_wait write
 }
 
-# Another session may run the copy of an earlier call, so the new one replaces
-# the name and not the file. Two calls may copy at the same time.
-copy_program() {
-    local copy name="${1##*/}"
-    [[ -f "$1" ]] || refuse "${name} is not built, run: just unit-build ram-reader-build"
-    copy="$(remote "mkdir -p ${directory} && mktemp ${directory}/${name}.XXXXXX")" \
-        || refuse "the recovery computer cannot make a file for ${name}"
-    [[ "${copy%.*}" == "${directory}/${name}" && "${copy##*.}" =~ ^[A-Za-z0-9]{6}$ ]] \
-        || refuse "the recovery computer named no file for ${name}"
-    if ! { scp -q "${ssh_options[@]}" -- "$1" "${settings[host]}:${copy}" \
-        && remote "chmod 700 ${copy} && mv ${copy} ${directory}/${name}"; }; then
-        remote rm -f "${copy}" || true
-        refuse "${name} could not be copied to the recovery computer"
-    fi
-}
-
 unit_command() {
     read_settings
-    directory="${settings[host_directory]}"
     copy_program "${unit_tool}"
-    remote_unit unit "${directory}" "$@"
+    remote_unit unit "${settings[host_directory]}" "$@"
 }
 
 # Runs a command of flash-unit that needs M-Flasher and restarts the unit. A proof
 # uses the programs of the bootstrap session, so no other commit can give one.
 flasher_command() {
-    local status=0 runner=remote_unit
+    local status=0 runner=remote_unit directory
     local -a command
     read_settings
     directory="${settings[host_directory]}"
@@ -430,19 +424,18 @@ flasher_command() {
     else
         copy_program "${unit_tool}"
         copy_program "${root}/target/device/ram-reader.bin"
+        command+=("${copied[vave-unit]}" "${copied[ram-reader.bin]}")
     fi
     "${runner}" "${command[@]}" || status=$?
-    if [[ "${status}" -eq 255 ]]; then
-        printf 'failed: %s\n' "the connection ended, but what runs on the recovery computer goes on alone, and its result counts. Repeat the same command in a few minutes" >&2
-        exit 1
-    fi
+    [[ "${status}" -ne 255 ]] \
+        || fail "the connection ended, but what runs on the recovery computer goes on alone, and its result counts. Repeat the same command in a few minutes"
     return "${status}"
 }
 
 # Runs a program that writes no flash, so it needs neither the attestation nor the
 # owner. It must come from a commit and pass its checks in this run.
 timing() {
-    local level="$1" status=0 name="ram-timing-$1" sum output file results
+    local level="$1" status=0 name="ram-timing-$1" directory output file results
     local -a arguments
     read_settings
     directory="${settings[host_directory]}"
@@ -454,35 +447,41 @@ timing() {
     read -r -a arguments <<<"$("${scripts}/emulator-runner" run -- ram-timing-arguments)"
     [[ "${arguments[*]}" =~ ^--addr\ 0x01C31000(\ --call\ FC[89][0-9A-F])+\ --read\ 0x01C31100:[0-9]+$ ]] \
         || refuse "the arguments for the timing program have another form"
+    build_ram_reader
     check_commit
-    sum="$(sha256sum <"${built}/${name}.bin")"
-    sum="${sum%% *}"
-    step "commit ${commit}, timing program ${sum}"
 
-    copy_program "${unit_tool}"
     copy_program "${built}/${name}.bin"
+    step "commit ${commit}, timing program ${copied[${name}.bin]}"
+    copy_program "${unit_tool}"
+    copy_program "${built}/ram-reader.bin"
+    copy_program "${flash_unit}"
     output="$(remote_unit timing "${directory}" "${settings[host_m_flasher]}" "${settings[m_flasher_sha256]}" \
-        "${settings[uhubctl_location]}" "${settings[uhubctl_port]}" "${level}" "${sum}" "${arguments[@]}")" || status=$?
+        "${settings[uhubctl_location]}" "${settings[uhubctl_port]}" "${level}" "${copied[${name}.bin]}" \
+        "${copied[vave-unit]}" "${copied[ram-reader.bin]}" "${copied[flash-unit]}" "${arguments[@]}")" || status=$?
     [[ -z "${output}" ]] || printf '%s\n' "${output}"
-    if [[ "${status}" -eq 255 ]]; then
-        printf 'failed: %s\n' "the connection ended, but the run goes on alone and restarts the unit. Repeat the same command in a few minutes" >&2
-    fi
+    [[ "${status}" -ne 255 ]] \
+        || fail "the connection ended, but the run goes on alone and restarts the unit. Repeat the same command in a few minutes"
     [[ "${status}" -eq 0 ]] || exit 1
     file="$(sed -n 's/^results = //p' <<<"${output}")"
     [[ "${file}" == "${directory}"/runs/timing-* && "${file}" =~ ^[A-Za-z0-9._/@-]+$ ]] \
         || refuse "the recovery computer named no results"
     results="${root}/target/timing/${commit:0:12}-${level}-$(date +%Y%m%d-%H%M%S).bin"
     mkdir -p -- "$(dirname "${results}")"
-    remote cat "${file}" >"${results}" || refuse "the results could not be copied from the recovery computer"
+    if ! remote cat "${file}" >"${results}.part"; then
+        rm -- "${results}.part"
+        refuse "the results could not be copied from the recovery computer"
+    fi
+    mv -- "${results}.part" "${results}"
     cp -- "${built}/${name}.bin" "${results%.bin}.program"
     step "the results are in ${results}"
-    "${scripts}/emulator-runner" run -- ram-timing-report "${built}/${name}.bin" "${results}" || exit 1
+    "${scripts}/emulator-runner" run -- ram-timing-report "${built}/${name}.bin" "${results}" \
+        || fail "the report of the results could not be made"
 }
 
 # The package has passed the checks of the run that wrote it, and flash-unit
 # compares its hash again. The permission may have ended since then.
 repeat() {
-    local name value answer boot
+    local answer boot
     local -A earlier
     read_owner_files
     answer="$(remote_unit prepare-repeat "${settings[host_directory]}")" || refuse "the recovery computer refused the run"
@@ -491,10 +490,7 @@ repeat() {
     work="$(mktemp -d)"
     trap 'rm -rf -- "${work:?}"' EXIT
     remote cat "${attempt%/*}/write/expected" >"${work}/expected" || refuse "the earlier run cannot be read"
-    while IFS=' ' read -r name _ value; do
-        [[ -n "${name}" ]] || refuse "the earlier run cannot be read"
-        earlier[${name}]="${value}"
-    done <"${work}/expected"
+    read_fields "${work}/expected" "the list of the earlier run" "the value of the earlier run" earlier "${expected_names[@]}"
     commit="${earlier[commit]:-}" kind="${earlier[kind]:-}" mode="${earlier[mode]:-}"
     written_end="${earlier[written_end]:-}" package_sha256="${earlier[package_sha256]:-}"
     core_hash="${earlier[core_hash]:-}" dependency_hash="${earlier[dependency_hash]:-}" features="${earlier[features]:-}"
@@ -538,8 +534,12 @@ case "${action}" in
     repeat) repeat ;;
     power)
         read_settings
+        status=0
         remote_unit power "$2" "${settings[host_directory]}" "${settings[uhubctl_location]}" "${settings[uhubctl_port]}" \
-            || refuse "the 5 V was not switched $2"
+            || status=$?
+        [[ "${status}" -ne 255 ]] \
+            || fail "the connection failed or ended, so nobody knows whether the 5 V is on or off. Repeat the same command"
+        [[ "${status}" -eq 0 ]] || refuse "the 5 V was not switched $2"
         ;;
     unit) unit_command "${@:2}" ;;
     restart | prove) flasher_command "$@" ;;

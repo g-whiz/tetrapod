@@ -48,5 +48,9 @@ code="${answer}"
 [[ "${code}" =~ ^[0-9a-f]{8}$ && $'\n'"${stored}"$'\n' == *$'\n'"code = ${code}"$'\n'* ]] \
     || refuse "this is not the code of a stored failure"
 ask_yes "I know that the recovery function did not really fail."
-remote_unit forget "${settings[host_directory]}" "${code}" || refuse "the recovery computer did not clear the failure"
+status=0
+remote_unit forget "${settings[host_directory]}" "${code}" || status=$?
+[[ "${status}" -ne 255 ]] \
+    || fail "the connection failed or ended, so nobody knows whether the failure is cleared. Run the same command again, and it shows what is still stored"
+[[ "${status}" -eq 0 ]] || refuse "the recovery computer did not clear the failure"
 printf 'flash-forget-failure: cleared the failure %s. The next step is: just flash-bootstrap\n' "${code}"

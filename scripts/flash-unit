@@ -18,14 +18,16 @@ usage: flash-unit prepare DIRECTORY
        flash-unit proofs DIRECTORY
        flash-unit failures DIRECTORY
        flash-unit forget DIRECTORY CODE
-       flash-unit identity DIRECTORY M_FLASHER SHA256 LOCATION PORT
-       flash-unit restart DIRECTORY M_FLASHER SHA256 LOCATION PORT
+       flash-unit identity DIRECTORY M_FLASHER SHA256 LOCATION PORT PROGRAMS
+       flash-unit restart DIRECTORY M_FLASHER SHA256 LOCATION PORT PROGRAMS
        flash-unit session DIRECTORY
        flash-unit prove DIRECTORY M_FLASHER SHA256 LOCATION PORT NAME
-       flash-unit timing DIRECTORY M_FLASHER SHA256 LOCATION PORT LEVEL PROGRAM_SHA256 ARGUMENT ...
+       flash-unit timing DIRECTORY M_FLASHER SHA256 LOCATION PORT LEVEL PROGRAM_SHA256 PROGRAMS FLASH_UNIT_SHA256 ARGUMENT ...
 
 Runs on the recovery computer, which the unit is connected to. flash-gate copies
-it there and calls it, and nobody calls it by hand.
+it there and calls it, and nobody calls it by hand. PROGRAMS stands for the
+SHA-256 of vave-unit and that of ram-reader.bin, which flash-gate or flash-attest has
+copied into DIRECTORY.
 
   prepare         make the directory of a new run and print that of its attempt
   prepare-repeat  the same for the one repetition of an incomplete write, and
@@ -53,7 +55,8 @@ it there and calls it, and nobody calls it by hand.
                   the note that the build is on the unit in a bootstrap session.
                   Only flash-forget-failure calls it, for the owner.
   identity        print the flash chip and the bootloader as M-Flasher names them,
-                  for the unit in download mode or for the last one that was
+                  for the unit in download mode or for the last one that was.
+                  Stores the records of the unit first.
   restart         restart the unit from download mode, print its records first,
                   and wait until it answers
   session         check the programs of the bootstrap session whose build is on the
@@ -69,7 +72,8 @@ it there and calls it, and nobody calls it by hand.
   timing          run DIRECTORY/ram-timing-LEVEL.bin in the RAM of the unit, with
                   the arguments of M-Flasher that load and command it, print
                   results = and the file of its results, and leave the unit with
-                  its own firmware running. Writes no flash.
+                  its own firmware running, and with keep-alive messages if they
+                  were sent before. Writes no flash.
 
 DIRECTORY holds:
 
@@ -79,6 +83,7 @@ DIRECTORY holds:
   proof-NAME       the result for a proven function
   failed-*         the function that failed, for each failed recovery core
   normal-starts    a line for each time that REC was not held in this session
+  timing-program   exists while a timing program can be in the RAM of the unit
   info.txt         what M-Flasher printed about the unit
   lock             lets one session use the unit
   keep-alive-lock  lets one program send keep-alive messages
@@ -101,12 +106,14 @@ normal_start_limit=3
 firmware_limit=60
 flasher_limit=30
 timing_limit_s=120
+# Far longer than the upload of the RAM reader and one read take.
+records_limit_s=60
 session_programs=(flash-unit vave-unit ram-reader.bin)
 
 say() {
     # The terminal can be gone, and the message must reach the file even then.
     printf 'flash-unit: %s\n' "$*" 2>/dev/null || true
-    if [[ -n "${messages:-}" ]]; then
+    if [[ -n "${messages}" ]]; then
         printf '%s\n' "$*" >>"${messages}"
     fi
 }
@@ -126,27 +133,27 @@ show_end() {
 # Says after a refusal or a failure what helps the next one who acts.
 explain() {
     local file
-    [[ -n "${messages:-}" && ! -e "${result:-}" ]] || return 0
+    [[ -n "${messages}" && ! -e "${result}" ]] || return 0
     for file in "${attempt}/errors.txt" "${logs[@]}"; do
         show_end "${file}"
     done
     say "the files of this attempt are in ${attempt}"
-    if [[ -n "${in_download_mode:-}" ]]; then
+    if [[ -n "${in_download_mode}" ]]; then
         say "the unit is in download mode. To start the firmware that it holds: just unit-restart"
     fi
 }
 
 # Stores the result where poll finds it, whole or not at all.
 finish() {
-    if [[ -n "${result:-}" && ! -e "${result}" ]]; then
-        [[ -z "${power_is_off:-}" ]] || say "${power_message}"
+    if [[ -n "${result}" && ! -e "${result}" ]]; then
+        [[ -z "${power_is_off}" ]] || say "${power_message}"
         { printf '%s\n' "$1" && cat -- "${messages}"; } >"${result}.part"
         mv -- "${result}.part" "${result}"
     fi
 }
 
 refuse() {
-    [[ -z "${pending:-}" ]] || end_session "$*"
+    [[ -z "${pending}" ]] || end_session "$*"
     printf 'refused: %s\n' "$*" >&2
     explain
     finish "refused: $*"
@@ -381,9 +388,10 @@ check_battery() {
 }
 
 # The records tell why a build ended in download mode. The flash loader of
-# M-Flasher and a restart may destroy them.
+# M-Flasher and a restart may destroy them. A unit that stops answering must not hold
+# the lock for ever.
 read_records() {
-    if "${m_flasher}" run-ram "${run}/ram-reader.bin" --addr 0x01C30000 --read 0x01C7F000:268 \
+    if timeout "${records_limit_s}" "${m_flasher}" run-ram "${run}/ram-reader.bin" --addr 0x01C30000 --read 0x01C7F000:268 \
         -o "${attempt}/records-$1.bin" </dev/null >"${attempt}/records-$1.log" 2>&1 \
         && unit_tool records "${attempt}/records-$1.bin" >"${attempt}/records-$1.txt"; then
         say "records of the unit:"
@@ -609,9 +617,7 @@ send_keep_alive() {
     "$1" keep-alive || status=$?
     while [[ "${status}" -eq 3 || "${status}" -eq 7 ]]; do
         if ((restarts == keep_alive_restarts)); then
-            printf 'failed: the unit left USB again after %s restarts, so no more keep-alive messages are sent, and a test build enters download mode 300 s after its next start\n' \
-                "${restarts}" >&2
-            return 1
+            fail "the unit left USB again after ${restarts} restarts, so no more keep-alive messages are sent, and a test build enters download mode 300 s after its next start"
         fi
         restarts=$((restarts + 1))
         status=0
@@ -626,10 +632,6 @@ send_keep_alive() {
 start_keep_alive() {
     local output="${attempt}/keep-alive.txt" line tries
     exec 8>&-
-    if [[ "${expected[mode]}" == bootstrap ]]; then
-        say "no keep-alive messages are sent, so the unit enters download mode 300 s after its start"
-        return
-    fi
     : >"${output}"
     if tmux new-session -d -s vave-keep-alive \
         "exec flock --nonblock ${directory}/keep-alive-lock bash ${run}/flash-unit keep-alive ${run}/vave-unit >${output} 2>&1" 9>&-; then
@@ -655,7 +657,7 @@ write() {
     [[ ! -e "${attempt}/result" ]] || refuse "this attempt has already ended"
     result="${attempt}/result"
     exec 7>>"${attempt}/errors.txt"
-    trap 'if [[ -n "${writing:-}" ]]; then
+    trap 'if [[ -n "${writing}" ]]; then
         say "M-Flasher may still be writing."
         print_failure_steps
     fi
@@ -729,10 +731,12 @@ write() {
     check_not_cancelled
     : >"${attempt}/started"
     sync -- "${attempt}/started" "${attempt}"
+    # Set before the marker exists, so that every end from here on prints the steps for an
+    # incomplete write.
+    writing=yes
     write_marker
     # The build of a bootstrap session is no longer the one on the unit.
     rm -f -- "${directory}/bootstrap"
-    writing=yes
     in_download_mode=""
 
     "${m_flasher}" firmware "${package}" --backup-dir "${expected[backup_directory]}" --yes </dev/null || status=$?
@@ -769,12 +773,16 @@ write() {
         unknown) say "WARNING: the kernel log does not show whether undervoltage occurred during the write" ;;
         *) say "WARNING: undervoltage during the write" ;;
     esac
+    # The write decides which build the unit holds, also when the restart fails. The proofs
+    # need a build that runs.
+    [[ "${expected[mode]}" != bootstrap ]] || record_bootstrap
     restart_unit "the write is verified, but "
     say "the unit answers"
     if [[ "${expected[mode]}" == bootstrap ]]; then
-        record_bootstrap
+        say "no keep-alive messages are sent, so the unit enters download mode 300 s after its start"
+    else
+        start_keep_alive
     fi
-    start_keep_alive
     finish "done: the package is written and the unit answers"
 }
 
@@ -810,6 +818,8 @@ cancel() {
 # Any program that reads the unit through M-Flasher runs its loader, so it needs
 # the 5 V off like every session.
 identity() {
+    # The caller reads the values from the standard output, and a person the messages.
+    exec 6>&1 >&2
     take_lock
     if read_marker; then
         refuse "a write is incomplete, so M-Flasher does not read the unit"
@@ -817,16 +827,39 @@ identity() {
     count_usb_units
     if [[ "${units}" -gt 0 ]]; then
         matches "${m_flasher}" "$1" || refuse "M-Flasher is not the build that the settings name"
+        make_attempt identity
+        take_programs vave-unit "$2" ram-reader.bin "$3"
         await_flasher
         check_one_unit
         switch_power off || refuse "the 5 V is still on"
-        printf 'flash-unit: %s\n' "${power_message}" >&2
+        say "${power_message}"
+        read_records before
         "${m_flasher}" info </dev/null >"${directory}/info.part" || refuse "M-Flasher cannot read the unit"
         mv -- "${directory}/info.part" "${directory}/info.txt"
     fi
     [[ -s "${directory}/info.txt" ]] \
         || refuse "M-Flasher has not read the unit yet. Switch it off, hold REC, switch it on, and try again"
-    sed -n 's/^Flash chip /flash_chip = /p; s/^  bootloader  /m_bootloader_version = /p' "${directory}/info.txt"
+    sed -n 's/^Flash chip /flash_chip = /p; s/^  bootloader  /m_bootloader_version = /p' "${directory}/info.txt" >&6
+}
+
+make_attempt() {
+    mkdir -p -- "${directory}/runs"
+    attempt="$(mktemp -d "${directory}/runs/$1-XXXXXX")"
+    messages="${attempt}/messages"
+    exec 7>>"${attempt}/errors.txt"
+}
+
+# Copies programs from DIRECTORY into the attempt, and lets run point there. Another call
+# can replace them in DIRECTORY at any time, also by those of another commit. The
+# arguments are pairs of a name and its SHA-256.
+take_programs() {
+    while [[ $# -gt 0 ]]; do
+        cp -- "${directory}/$1" "${attempt}/$1"
+        matches "${attempt}/$1" "$2" \
+            || refuse "another command has replaced $1 on the recovery computer, so repeat this one"
+        shift 2
+    done
+    run="${attempt}"
 }
 
 # Prepares a command that restarts the unit. $1 names it, and $2 is the SHA-256 of
@@ -837,25 +870,27 @@ begin_attempt() {
         refuse "a write is incomplete, so nothing may restart the unit"
     fi
     matches "${m_flasher}" "$2" || refuse "M-Flasher is not the build that the settings name"
-    mkdir -p -- "${directory}/runs"
-    attempt="$(mktemp -d "${directory}/runs/$1-XXXXXX")"
-    messages="${attempt}/messages"
-    exec 7>>"${attempt}/errors.txt"
+    make_attempt "$1"
 }
 
 keep_power_off() {
     switch_power off || refuse "the 5 V is still on"
-    trap 'say "${power_message}"' EXIT
+    trap 'say "${power_message}"
+    [[ -z "${keep_alive_ended}" ]] || say "nothing sends keep-alive messages any more, so a test build enters download mode 300 s after its last start"' EXIT
 }
 
 restart() {
     begin_attempt restart "$1"
+    take_programs vave-unit "$2" ram-reader.bin "$3"
     count_usb_units
     if [[ "${units}" -eq 0 ]] && unit_tool status >/dev/null 2>&7; then
         say "The unit is already running"
         return
     fi
     keep_power_off
+    # The restart goes on when the connection to this computer ends, so that the unit does
+    # not stay in download mode.
+    trap '' PIPE
     await_flasher
     check_one_unit
     read_records before
@@ -888,7 +923,7 @@ start_firmware() {
 }
 
 timing() {
-    local level="$1" sum="$2" program status=0
+    local level="$1" sum="$2" program status=0 sender=no
     begin_attempt "timing-${level}" "$3"
     [[ ! -e "${directory}/bootstrap" ]] \
         || refuse "the unit holds the build of a bootstrap session, and a restart would disturb its proofs. The timing program can run after the next flash write"
@@ -897,14 +932,25 @@ timing() {
     program="${attempt}/ram-timing.bin"
     cp -- "${directory}/ram-timing-${level}.bin" "${program}"
     matches "${program}" "${sum}" || refuse "the timing program is not the one that passed its check"
+    take_programs vave-unit "$4" ram-reader.bin "$5" flash-unit "$6"
     keep_power_off
     # The run goes on when the connection to this computer ends, so that the unit
     # does not stay in download mode.
     trap '' PIPE
     # An upload over a timing program that still answers commands would hang the
     # unit, so each run starts from a fresh download mode.
+    count_usb_units
+    if [[ "${units}" -eq 1 && -e "${directory}/timing-program" ]]; then
+        say "the records of the unit are not read, because an earlier timing program may still answer"
+    elif [[ "${units}" -eq 1 ]]; then
+        await_flasher
+        read_records before
+    fi
     start_firmware || refuse "the unit does not answer, so nothing was sent to it"
+    rm -f -- "${directory}/timing-program"
+    ! tmux has-session -t =vave-keep-alive 2>/dev/null 9>&- || sender=yes
     stop_keep_alive
+    [[ "${sender}" == no ]] || keep_alive_ended=yes
     enter_download_mode
     [[ "${units}" -lt 2 ]] || in_download_mode=yes
     await_flasher
@@ -912,14 +958,20 @@ timing() {
     in_download_mode=""
     say "the timing program runs in the RAM of the unit"
     logs=("${attempt}/timing.txt")
-    timeout "${timing_limit_s}" "${m_flasher}" run-ram "${program}" "${@:4}" -o "${attempt}/results.bin" \
+    : >"${directory}/timing-program"
+    timeout "${timing_limit_s}" "${m_flasher}" run-ram "${program}" "${@:7}" -o "${attempt}/results.bin" \
         </dev/null >"${attempt}/timing.txt" 2>&1 || status=$?
     if ! start_firmware; then
         say "The timing program wrote no flash, so the firmware of the unit is unchanged."
         say "A person switches the unit off and on with its power switch, without holding a button. It then starts as usual."
         fail "the unit does not answer after the timing program, which ended with status ${status}"
     fi
+    rm -- "${directory}/timing-program"
     say "the unit runs its own firmware again"
+    if [[ "${sender}" == yes ]]; then
+        keep_alive_ended=""
+        start_keep_alive
+    fi
     [[ "${status}" -eq 0 && -s "${attempt}/results.bin" ]] || fail "the timing program gave no results, with status ${status}"
     printf 'results = %s\n' "${attempt}/results.bin"
 }
@@ -1120,6 +1172,8 @@ power() {
 main() {
     export LC_ALL=C
     umask 077
+    # The environment can hold variables with these names.
+    attempt="" result="" messages="" pending="" writing="" in_download_mode="" power_is_off="" keep_alive_ended=""
     logs=()
     # The errors of other programs. An attempt sends them to a file.
     exec 7>&2
@@ -1161,13 +1215,13 @@ main() {
             set_attempt "$2"
             cancel
             ;;
-        6:identity)
+        8:identity)
             directory="$2" m_flasher="$3" location="$5" port="$6"
-            identity "$4"
+            identity "$4" "$7" "$8"
             ;;
-        6:restart)
-            directory="$2" run="$2" m_flasher="$3" location="$5" port="$6"
-            restart "$4"
+        8:restart)
+            directory="$2" m_flasher="$3" location="$5" port="$6"
+            restart "$4" "$7" "$8"
             ;;
         2:session)
             directory="$2"
@@ -1179,7 +1233,7 @@ main() {
             prove "$7" "$4"
             ;;
         [1-9][0-9]:timing | 1[0-9][0-9]:timing)
-            directory="$2" run="$2" m_flasher="$3" location="$5" port="$6"
+            directory="$2" m_flasher="$3" location="$5" port="$6"
             timing "$7" "$8" "$4" "${@:9}"
             ;;
         5:power)

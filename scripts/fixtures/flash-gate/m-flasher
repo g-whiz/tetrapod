@@ -60,6 +60,7 @@ case "$1" in
             [[ "$(value timing good)" == good ]]
             exit
         fi
+        [[ "$(value run-ram good)" != hangs ]] || exec /bin/sleep 60
         [[ "$(value run-ram good)" == good ]] || exit 1
         if [[ "$(value sg-access good)" != good ]] && ! grep --quiet --line-regexp 'sleep 1' "${FAKE}/commands"; then
             printf 'Refused: cannot open /dev/sg0\n' >&2

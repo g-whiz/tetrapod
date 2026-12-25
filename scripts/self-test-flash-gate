@@ -5,9 +5,10 @@ usage() {
     cat <<'USAGE'
 usage: self-test-flash-gate [CASE ...]
 
-Runs flash-gate, flash-confirm, flash-unit, and flash-attest in a throwaway
-repository with fake programs in place of ssh, tmux, M-Flasher, and everything
-else that reaches the unit or the recovery computer. Each function of this file
+Runs flash-gate, flash-confirm, flash-unit, flash-attest, and
+flash-forget-failure in a throwaway repository with fake programs in place of
+ssh, tmux, M-Flasher, and everything else that reaches the unit or the recovery
+computer. Each function of this file
 whose name starts with case_ is one case. With no arguments, runs every case,
 and then checks that each place at which the scripts refuse or fail was reached
 in one. Exits 1 when a case fails.
@@ -36,7 +37,7 @@ git config --global init.defaultBranch main
 
 # The scripts under test are the real ones. The programs that build and check an
 # image are fakes of the same name.
-# In the copies, each call of refuse, fail, and wrong_plan logs its line.
+# In the copies, each call of a function that ends a script with a message logs its line.
 make_repository() {
     mkdir -p "${work}/repository/scripts" "${work}/repository/tools/vave-emulator-runner"
     cd "${work}/repository"
@@ -44,7 +45,7 @@ make_repository() {
     cp -- "${scripts}"/{flash-gate,flash-confirm,flash-unit,flash-attest,flash-forget-failure,flash-common.bash,device-toolchain.bash,device-pins.bash} scripts/
     # The expansions belong to the copies.
     # shellcheck disable=SC2016
-    sed -i -E '/^(refuse|fail|wrong_plan)\(\) \{$/ s/$/ printf "%s:%s\\n" "$(basename "${BASH_SOURCE[1]:-flash-unit}")" "${BASH_LINENO[0]}" >>"${FAKE}\/sites";/' \
+    sed -i -E '/^(refuse|fail|wrong_plan|end_session|outcome_unknown)\(\) \{$/ s/$/ printf "%s:%s\\n" "$(basename "${BASH_SOURCE[1]:-flash-unit}")" "${BASH_LINENO[0]}" >>"${FAKE}\/sites";/' \
         scripts/flash-*
     cp -- "${fixtures}"/scripts/* scripts/
     cp -- "${scripts}/../Cargo.lock" .
@@ -122,7 +123,7 @@ forget() {
 setup() {
     cp -R -- "${work}/repository" repository
     # shellcheck disable=SC2016
-    bash -c 'source "$1" && mkdir -p -- "${toolchain}" "${cargo_home}" && touch -- "${ready}"' \
+    bash -c 'source "$1" && mkdir -p -- "${packager}" "${cargo_home}" && touch -- "${ready}"' \
         bash repository/scripts/device-toolchain.bash
     mkdir -p fake/set unit/work config/vave-breaker state
     export FAKE="${PWD}/fake" FAKE_DIRECTORY="${PWD}/unit/work"
@@ -168,6 +169,11 @@ attended() {
         answers+=("$1")
         shift
     done
+    # The recipe builds both programs first.
+    if [[ "$2" == flash-attest && -z "${not_built:-}" ]]; then
+        build_unit_tool
+        build_ram_reader
+    fi
     "${fixtures}/with-terminal" "${answers[@]}" -- "repository/scripts/$2" "${@:3}" </dev/null >output 2>&1 || status=$?
     cat output
     same "${status}" "${expected}"
@@ -253,9 +259,12 @@ case_flash_does_not_start_twice() {
 }
 
 case_start_that_arrives_after_the_refusal_writes_nothing() {
+    local messages
     fake ssh-start delayed
     refuses "flash-gate ended this attempt before the write"
-    /bin/sleep 5
+    messages="$(compgen -G "${FAKE_DIRECTORY}/runs/*/write")/messages"
+    wait_for "${messages}"
+    wait_for_end_of "$(compgen -G "${FAKE}/tmux/vave-flash-*")/pid"
     in_order "ssh bash" "cancel" "tmux new-session -d -s vave-flash"
     nothing_written
 }
@@ -407,11 +416,35 @@ case_bootstrap_writes_after_the_owner_confirms() {
     fake status-exit 8
     attended 0 @digits yes yes yes -- flash-gate bootstrap
     contains output "test build with a silent analogue output"
+    shows_the_written_package
     contains output "no keep-alive messages are sent"
     same "$(count --yes)" 1
     same "$(count 'tmux new-session -d -s vave-keep-alive')" 0
     contains "${FAKE_DIRECTORY}/bootstrap" "commit = $(git -C repository rev-parse HEAD)"
     contains "${FAKE_DIRECTORY}/bootstrap" "features = recovery-test"
+}
+
+# What the owner confirms is what the recovery computer got.
+shows_the_written_package() {
+    contains output "  commit   $(git -C repository rev-parse HEAD)"
+    contains output "  writes   0x04000..0x10000"
+    contains output "  SHA-256  $(hash_of "$(compgen -G "${FAKE_DIRECTORY}/runs/*/package.fwsc")")"
+}
+
+case_bootstrap_holds_a_verified_build_that_does_not_start() {
+    prove
+    printf 'running\n' >fake/unit
+    fake after-restart download
+    attended 1 @digits yes yes -- flash-gate bootstrap
+    contains output "failed: the write is verified, but the firmware did not start and the unit is in download mode"
+    contains "${FAKE_DIRECTORY}/bootstrap" "commit = $(git -C repository rev-parse HEAD)"
+    same "$(find "${FAKE_DIRECTORY}" -name 'proof-*')" ""
+    attest_refuses "watchdog is not proven since the last bootstrap session" "${attest_answers[@]}" yes
+    printf 'download\n' >fake/unit
+    rm fake/restarted
+    fake after-restart running
+    unattended 0 flash-gate restart
+    unattended 0 flash-gate prove watchdog
 }
 
 case_bootstrap_shows_and_records_a_new_feature() {
@@ -431,6 +464,7 @@ case_bootstrap_refuses_without_a_terminal() {
 case_audible_writes_after_the_owner_confirms() {
     attended 0 @digits yes yes -- flash-gate flash vave-firmware
     contains output "AUDIBLE BUILD"
+    shows_the_written_package
     in_order "check silence raw vave-firmware-test" "check sound application of vave-firmware," \
         "check recovery application of vave-firmware,raw vave-firmware-test,"
 }
@@ -594,9 +628,18 @@ wait_for() {
     fail "$1 did not appear"
 }
 
+wait_for_end_of() {
+    local tries
+    for ((tries = 0; tries < 1200; tries++)); do
+        [[ -e "$1" ]] || return 0
+        /bin/sleep 0.05
+    done
+    fail "$1 did not disappear"
+}
+
 wait_for_count() {
     local tries
-    for ((tries = 0; tries < 200; tries++)); do
+    for ((tries = 0; tries < 1200; tries++)); do
         [[ "$(count "$2")" -lt "$1" ]] || return 0
         /bin/sleep 0.05
     done
@@ -926,6 +969,16 @@ case_marker_reaches_the_disk_before_the_write() {
     in_order "m-flasher firmware" "sync started" "sync write-marker.part" "sync work" "--yes"
 }
 
+case_marker_that_does_not_reach_the_disk() {
+    write_run "${FAKE_DIRECTORY}/runs/one"
+    fake sync-fails-for work
+    in_tmux "${FAKE_DIRECTORY}/runs/one/write"
+    contains result "failed: flash-unit ended early"
+    contains result "Leave the unit switched on and connected. Do not restart it."
+    [[ -e "${marker}" ]] || fail "there is no write marker"
+    same "$(count --yes)" 0
+}
+
 write_is_blocked() {
     local writes
     writes="$(count --yes)"
@@ -963,7 +1016,7 @@ case_cancel_waits_for_the_lock() {
     exec 7>>"${FAKE_DIRECTORY}/lock"
     flock 7
     bash repository/scripts/flash-unit cancel "${run}/write" >output 2>&1 7>&- &
-    /bin/sleep 1
+    wait_for "${run}/write/cancelled"
     printf 'done: the package is written and the unit answers\n' >"${run}/write/result"
     exec 7>&-
     wait "$!"
@@ -1137,8 +1190,10 @@ case_repeat_of_an_unreadable_run() {
     contains output "refused: the earlier run cannot be read"
     fake ssh-cat good
     printf '\n' >>"$(sed -n 's/^run = //p' "${marker}")/write/expected"
-    repeat_refuses "the earlier run cannot be read"
-    sed -i '/^$/d' "$(sed -n 's/^run = //p' "${marker}")/write/expected"
+    repeat_refuses "line 23 of the list of the earlier run does not have the form name = value"
+    sed -i 's/^$/note = one/' "$(sed -n 's/^run = //p' "${marker}")/write/expected"
+    repeat_refuses "the value of the earlier run note is unknown"
+    sed -i '/^note /d' "$(sed -n 's/^run = //p' "${marker}")/write/expected"
     sed -i 's/^features = .*/features = Other/' "$(sed -n 's/^run = //p' "${marker}")/write/expected"
     repeat_refuses "the earlier run cannot be read"
     printf 'kind = other\n' >"$(sed -n 's/^run = //p' "${marker}")/write/expected"
@@ -1433,6 +1488,13 @@ case_toolchain_that_is_not_installed() {
     contains output "is not installed, run: just toolchain-install"
 }
 
+case_packager_that_is_not_installed() {
+    rm -r repository/.toolchain/*/packager-*
+    refuses_before_contact "the pinned toolchain cannot be used"
+    contains output "the packager is not installed, run: just toolchain-install"
+    builds_only_from_the_commit 0
+}
+
 case_toolchain_with_settings_for_cargo() {
     local name
     for name in config config.toml; do
@@ -1630,6 +1692,28 @@ case_power_that_does_not_switch() {
     contains output "refused: uhubctl did not switch the 5 V off"
 }
 
+case_power_without_an_answer() {
+    fake ssh-power dropped
+    unattended 1 flash-gate power off
+    contains output "failed: the connection failed or ended, so nobody knows whether the 5 V is on or off. Repeat the same command"
+    lacks output "refused: "
+}
+
+case_inherited_variables_change_nothing() {
+    local name
+    printf 'touch executed\n' >other-program
+    for name in attempt result messages pending writing in_download_mode power_is_off keep_alive_ended image; do
+        export "${name}=${PWD}/inherited"
+    done
+    flash_unit="${PWD}/other-program" unattended 0 flash-gate power off
+    unattended 0 flash-gate flash vave-firmware-test
+    fake power stuck
+    unattended 1 flash-gate power on
+    contains output "refused: uhubctl did not switch the 5 V on"
+    lacks output "session ends"
+    [[ -z "$(find . -name executed -o -name 'inherited*')" ]] || fail "an inherited variable was used"
+}
+
 # What M-Flasher printed about the unit in an earlier session.
 unit_was_read() {
     [[ "$(<fake/unit)" != running || -n "${not_read:-}" ]] || printf 'download\n' >fake/unit
@@ -1678,6 +1762,36 @@ case_attest_writes_the_first_part() {
     rm -f attestation
     attended 0 "${attest_answers[@]}" no yes -- flash-attest
     cmp expected attestation
+}
+
+case_attest_removes_only_its_own_files() {
+    unit_was_read
+    mkdir kept
+    work="${PWD}/kept" part="${PWD}/kept" temporary="${PWD}/kept" proven_commit=another \
+        attended 0 no yes yes -- flash-attest
+    [[ -d kept ]] || fail "a directory of the environment is gone"
+    lacks output "another"
+}
+
+case_attest_stores_the_records_before_m_flasher_reads_the_unit() {
+    printf 'download\n' >fake/unit
+    attended 0 no yes yes -- flash-attest
+    in_order "uhubctl off" "m-flasher run-ram" "m-flasher info"
+    contains output "boot_record = valid"
+    contains "$(compgen -G "${FAKE_DIRECTORY}/runs/identity-*/records-before.txt")" "boot_reason = 2"
+    fake run-ram fails
+    attended 0 no yes yes -- flash-attest
+    contains output "the records of the unit could not be read"
+}
+
+case_attest_needs_the_programs() {
+    not_built=yes attest_refuses "vave-unit is not built, run: just unit-build ram-reader-build"
+}
+
+case_attest_needs_the_programs_that_it_copied() {
+    fake ssh-restart other-ram-reader.bin
+    attest_refuses "another command has replaced ram-reader.bin on the recovery computer, so repeat this one"
+    same "$(count 'm-flasher info')" 0
 }
 
 case_attest_replaces_only_with_a_second_yes() {
@@ -1764,6 +1878,41 @@ case_restart_starts_the_unit() {
     contains output "The unit is already running"
     same "$(count 'm-flasher restart')" 0
     same "$(<fake/power)" on
+}
+
+case_restart_goes_on_without_the_connection() {
+    build_unit_tool
+    build_ram_reader
+    printf 'download\n' >fake/unit
+    fake ssh-restart loses-the-output
+    unattended 1 flash-gate restart
+    contains output "failed: the connection ended, but what runs on the recovery computer goes on alone"
+    same "$(<fake/unit)" running
+}
+
+case_restart_goes_on_when_the_records_take_too_long() {
+    build_unit_tool
+    build_ram_reader
+    printf 'download\n' >fake/unit
+    fake run-ram hangs
+    fake time-limit 1
+    unattended 0 flash-gate restart
+    contains output "the records of the unit could not be read"
+    contains output "the unit answers"
+}
+
+case_restart_needs_the_programs_that_it_copied() {
+    local program
+    build_unit_tool
+    build_ram_reader
+    printf 'download\n' >fake/unit
+    for program in vave-unit ram-reader.bin; do
+        fake ssh-restart "other-${program}"
+        unattended 1 flash-gate restart
+        contains output "refused: another command has replaced ${program} on the recovery computer, so repeat this one"
+    done
+    same "$(count 'm-flasher run-ram')" 0
+    same "$(count 'm-flasher restart')" 0
 }
 
 case_restart_finds_no_unit() {
@@ -1883,7 +2032,35 @@ case_timing_runs_and_reports() {
     same "$(count 'm-flasher restart')" 1
     same "$(<fake/unit)" stock
     nothing_programmed
+    same "$(count 'tmux new-session')" 0
     unattended 0 flash-gate timing 3
+}
+
+keep_alive_messages_are_sent() {
+    mkdir -p "${FAKE_DIRECTORY}"
+    tmux new-session -d -s vave-keep-alive flock "${FAKE_DIRECTORY}/keep-alive-lock" /bin/sleep 30
+    : >fake/commands
+}
+
+case_timing_sends_the_keep_alive_messages_again() {
+    timing_is_ready
+    keep_alive_messages_are_sent
+    unattended 0 flash-gate timing s
+    contains output "keep-alive messages are sent in the tmux session"
+    in_order "tmux kill-session -t =vave-keep-alive" "m-flasher run-ram" "tmux new-session -d -s vave-keep-alive" "vave-unit keep-alive"
+    lacks output "nothing sends keep-alive messages any more"
+    fake timing resets
+    : >fake/commands
+    timing_fails "failed: the timing program gave no results, with status 1"
+    same "$(count 'tmux new-session -d -s vave-keep-alive')" 1
+}
+
+case_timing_that_hangs_says_that_the_keep_alive_messages_ended() {
+    timing_is_ready
+    keep_alive_messages_are_sent
+    fake timing hangs
+    timing_fails "failed: the unit does not answer after the timing program"
+    contains output "nothing sends keep-alive messages any more, so a test build enters download mode 300 s after its last start"
 }
 
 nothing_programmed() {
@@ -1896,7 +2073,24 @@ case_timing_starts_from_a_fresh_download_mode() {
     timing_is_ready
     printf 'download\n' >fake/unit
     unattended 0 flash-gate timing s
-    in_order "m-flasher restart" "vave-unit download-mode" "m-flasher run-ram" "m-flasher restart"
+    in_order "ram-reader.bin --addr" "m-flasher restart" "vave-unit download-mode" "ram-timing.bin --addr" "m-flasher restart"
+    contains output "boot_record = valid"
+}
+
+# An upload over a timing program that still answers would hang the unit.
+case_timing_uploads_nothing_after_a_run_that_did_not_end() {
+    timing_is_ready
+    fake timing hangs
+    timing_fails "failed: the unit does not answer after the timing program"
+    fake timing good
+    rm -f fake/restarted
+    printf 'download\n' >fake/unit
+    unattended 0 flash-gate timing s
+    contains output "the records of the unit are not read, because an earlier timing program may still answer"
+    same "$(count 'ram-reader.bin --addr')" 0
+    printf 'download\n' >fake/unit
+    unattended 0 flash-gate timing s
+    same "$(count 'ram-reader.bin --addr')" 1
 }
 
 case_timing_waits_until_m_flasher_finds_the_unit() {
@@ -1954,13 +2148,24 @@ case_timing_needs_every_check() {
     fake check-ram-timing-run ""
     fake timing-arguments "--addr 0x01C31000 --call FB00 --read 0x01C31100:992"
     timing_fails "refused: the arguments for the timing program have another form"
+    rm fake/set/timing-arguments
+    fake ram-reader-build broken
+    timing_fails "refused: the build of the RAM reader failed"
+    fake ram-reader-build good
+    fake check-ram-reader broken
+    timing_fails "refused: the check of the RAM reader failed"
     nothing_ran
 }
 
 case_timing_needs_the_program_that_passed() {
+    local program
     timing_is_ready
-    fake ssh-timing other-program
+    fake ssh-timing other-ram-timing-s.bin
     timing_fails "refused: the timing program is not the one that passed its check"
+    for program in vave-unit ram-reader.bin flash-unit; do
+        fake ssh-timing "other-${program}"
+        timing_fails "refused: another command has replaced ${program} on the recovery computer, so repeat this one"
+    done
     nothing_ran
 }
 
@@ -2027,6 +2232,13 @@ case_timing_without_results_here() {
     fake ssh-timing good
     fake ssh-cat broken
     timing_fails "refused: the results could not be copied from the recovery computer"
+    same "$(find repository/target/timing -type f)" ""
+}
+
+case_timing_with_results_that_cannot_be_read() {
+    timing_is_ready
+    fake check-ram-timing-report "the results are cut off"
+    timing_fails "failed: the report of the results could not be made"
 }
 
 case_attest_needs_yes_or_no() { attest_refuses "the answer is neither yes nor no" "${attest_answers[@]}" maybe; }
@@ -2063,7 +2275,16 @@ case_attest_needs_every_proof() {
 case_attest_needs_whole_proofs() {
     prove
     sed -i '/^date /d' "${FAKE_DIRECTORY}/proof-rec"
-    attest_refuses "the results of the bootstrap session are damaged" "${attest_answers[@]}" yes
+    attest_refuses "the result rec_button is empty" "${attest_answers[@]}" yes
+    prove
+    sed -i '/^core_hash /d' "${FAKE_DIRECTORY}"/proof-*
+    attest_refuses "the results of the bootstrap session name no core_hash" "${attest_answers[@]}" yes
+    prove
+    sed -i 's/^commit = ./commit = x/' "${FAKE_DIRECTORY}"/proof-*
+    attest_refuses "the results of the bootstrap session name no commit" "${attest_answers[@]}" yes
+    prove
+    sed -i 's/^date = .*/date = tomorrow/' "${FAKE_DIRECTORY}/proof-watchdog"
+    attest_refuses "the attested value watchdog has the wrong form" "${attest_answers[@]}" yes
 }
 
 case_attest_needs_proofs_of_one_build() {
@@ -2145,6 +2366,13 @@ case_prove_stores_a_failed_function() {
     ends_the_session usb-recovery "it did not leave"
     rm "${FAKE_DIRECTORY}/bootstrap"
     attest_refuses "usb-recovery has failed on the unit with this recovery core" "${attest_answers[@]}" yes
+}
+
+case_prove_stores_a_failure_without_a_message() {
+    prove_is_ready
+    fake prove-exit 11
+    fake prove-message none
+    ends_the_session usb-recovery "the unit did not do what it must do"
 }
 
 case_prove_stores_a_watchdog_that_ends_in_download_mode() {
@@ -2490,6 +2718,14 @@ case_forget_changes_nothing_during_a_check() {
     forget_refuses "another session uses the unit" "${code}" yes
     contains output "refused: the recovery computer did not clear the failure"
     exec 9>&-
+}
+
+case_forget_without_an_answer() {
+    has_failed
+    fake ssh-forget dropped
+    attended 1 "${code}" yes -- flash-forget-failure
+    contains output "failed: the connection failed or ended, so nobody knows whether the failure is cleared"
+    lacks output "refused: "
 }
 
 case_forget_needs_a_code_that_exists() {
