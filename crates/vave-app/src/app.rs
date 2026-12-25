@@ -98,6 +98,8 @@ pub struct App {
     sound: Sound,
     /// The end of the last picture, or nothing while one is being drawn.
     last_picture: Option<Time>,
+    /// Whether the last step prepared a waveform.
+    has_prepared: bool,
     load: LoadMeter,
     clock: Clock,
     has_whole_demo: bool,
@@ -124,6 +126,7 @@ impl App {
             interface: interface(&storage.interface),
             sound,
             last_picture: None,
+            has_prepared: false,
             load: LoadMeter::default(),
             clock: Clock::new(cycles),
         }
@@ -187,16 +190,23 @@ impl App {
         self.interface.lights(self.session, now).by_number()
     }
 
-    /// Draws the next part of the picture when it is due, and passes each region that
-    /// changed to `show`. Returns whether it has done any work.
+    /// Prepares the next part of a waveform, or draws the next part of the picture when it
+    /// is due, and passes each region that changed to `show`. Returns whether it has done
+    /// any work.
+    ///
+    /// While a picture is due, both take turns, so that waveforms that change all the time
+    /// cannot keep the display from changing.
     pub fn draw_next(&mut self, now: Time, show: impl FnMut(Region<'_>)) -> bool {
-        if let Some(last) = self.last_picture
-            && now.millis_since(last) < PICTURE_MILLIS
-        {
-            return false;
-        }
+        let is_due = self
+            .last_picture
+            .is_none_or(|last| now.millis_since(last) >= PICTURE_MILLIS);
         let start = self.clock.now();
-        if !self.interface.prepare(self.session) {
+        let may_prepare = !(is_due && self.has_prepared);
+        self.has_prepared = may_prepare && self.interface.prepare(self.session);
+        if !self.has_prepared {
+            if !is_due {
+                return false;
+            }
             self.draw_step(now, show);
         }
         self.load.add_drawing(self.clock.since(start));

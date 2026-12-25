@@ -1,4 +1,4 @@
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::cell::Cell;
 
 use vave_app::{App, BLOCK_FRAMES, Block, Input, PacketKind, Storage, Time};
 
@@ -6,10 +6,15 @@ const PLAY: u8 = 39;
 /// The ticks of the 24 MHz crystal that a block lasts.
 const BLOCK_TICKS: u32 = 139_264;
 
-/// A clock that advances by 7 ticks each time it is read.
+thread_local! {
+    static TICKS: Cell<u32> = const { Cell::new(0) };
+    /// The ticks that pass between two reads of the clock.
+    static PACE: Cell<u32> = const { Cell::new(7) };
+}
+
 fn ticks() -> u32 {
-    static TICKS: AtomicU32 = AtomicU32::new(0);
-    TICKS.fetch_add(7, Ordering::Relaxed)
+    TICKS.set(TICKS.get().wrapping_add(PACE.get()));
+    TICKS.get()
 }
 
 fn new_app() -> App {
@@ -70,6 +75,36 @@ fn a_picture_is_drawn_once_in_40_ms_and_only_where_it_changed() {
 }
 
 #[test]
+fn a_knob_that_turns_all_the_time_does_not_stop_the_pictures() {
+    const SELECT: u8 = 0;
+    const PRESETS: u8 = 1;
+    const EDIT: u8 = 33;
+    let mut app = new_app();
+    let send = |app: &mut App, kind: PacketKind, number: u8, detents: u8, now: Time| {
+        let input = Input::from_packet([kind as u8, number, detents, 0]).unwrap();
+        app.take(input, now);
+    };
+    let start = Time::from_millis(0);
+    send(&mut app, PacketKind::Turn, SELECT, 1, start);
+    tap(&mut app, EDIT, start);
+    send(&mut app, PacketKind::Press, 0, 0, start);
+    tap(&mut app, EDIT, start);
+    send(&mut app, PacketKind::Release, 0, 0, start);
+    draw(&mut app, start);
+    let mut regions = 0;
+    for (turn, detents) in (0..20).zip([1, 0xff].into_iter().cycle()) {
+        for step in 0..100 {
+            let now = Time::from_millis(100 + 100 * turn + step);
+            if step == 0 {
+                send(&mut app, PacketKind::Turn, PRESETS, detents, now);
+            }
+            app.draw_next(now, |_| regions += 1);
+        }
+    }
+    assert!(regions > 100, "{regions} regions in 20 turns");
+}
+
+#[test]
 fn the_light_of_play_follows_the_song() {
     let mut app = new_app();
     let is_on = |app: &App| app.lights(Time::from_millis(0))[1] & 1 << (PLAY - 32) != 0;
@@ -87,7 +122,8 @@ fn the_load_is_reported_by_the_second() {
     app.note_block(BLOCK_TICKS / 4);
     app.give_way();
     app.advance(Time::from_millis(999));
-    assert_eq!(app.take_load().mean_permille, 0);
+    let report = app.take_load();
+    assert_eq!((report.mean_permille, report.slowest_permille), (0, 500));
     app.note_block(BLOCK_TICKS / 4);
     draw(&mut app, Time::from_millis(999));
     app.advance(Time::from_millis(1_000));
@@ -105,24 +141,38 @@ fn the_load_is_reported_by_the_second() {
 }
 
 #[test]
-fn the_parts_of_the_main_loop_are_timed() {
+fn the_longest_input_and_the_longest_step_of_a_picture_are_reported() {
     let mut app = new_app();
     assert_eq!(app.take_load().values, [0; 4]);
-    tap(&mut app, PLAY, Time::from_millis(0));
-    let [input, drawing, ..] = app.take_load().values;
-    assert!(input >= 7 && drawing == 0);
+    for pace in [100, 7] {
+        PACE.set(pace);
+        app.take(Input::Volume(0.5), Time::from_millis(0));
+    }
+    assert_eq!(app.take_load().values, [100, 0, 0, 0]);
+    PACE.set(200);
+    app.draw_next(Time::from_millis(0), |_| {});
+    PACE.set(7);
     draw(&mut app, Time::from_millis(0));
-    let [input, drawing, ..] = app.take_load().values;
-    assert!(input == 0 && drawing >= 7);
+    assert_eq!(app.take_load().values, [0, 200, 0, 0]);
+    assert_eq!(app.take_load().values, [0; 4]);
 }
 
 #[test]
-fn a_command_returns_the_number_of_blocks() {
-    let mut app = new_app();
-    for _ in 0..130 {
-        app.note_block(1);
-    }
-    let content = app.take_message(0x40).expect("the command has an answer");
-    assert_eq!(content[..6], [0x40, 0, 0, 1, 2, 0]);
-    assert_eq!(app.take_message(0x41), None);
+fn a_late_block_takes_a_voice_from_the_pads() {
+    let song = |late: usize| {
+        let mut app = new_app();
+        app.play_demo(Time::from_millis(1));
+        for _ in 0..late {
+            app.give_way();
+        }
+        let mut blocks = vec![[[0; 2]; BLOCK_FRAMES]; 400];
+        for block in &mut blocks {
+            app.render(block);
+        }
+        blocks
+    };
+    let (whole, thinner) = (song(0), song(3));
+    assert!(thinner.iter().flatten().any(|frame| *frame != [0; 2]));
+    let is_same = whole == thinner;
+    assert!(!is_same);
 }
