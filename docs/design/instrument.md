@@ -12,7 +12,7 @@ The firmware images `vave-firmware` and `vave-firmware-test` run the interface a
 
 ## 1. Introduction
 
-The owner decided on 2026-12-25 that a unit with an audible build can be unplugged and played. Everything else in this document is a proposal.
+The owner decided that a unit with an audible build can be unplugged and played (OD-136). Everything else in this document is a proposal.
 
 The sounds are those of `vave-demo` (Section 4 of `docs/design/interface-code.md`), and not yet the tracks of `vave-engine`. The song is lost when the unit is switched off, because nothing stores it.
 
@@ -41,7 +41,7 @@ The sounds are those of `vave-demo` (Section 4 of `docs/design/interface-code.md
 | `play_demo` | Starts a scene as its key does, for the test command `17` |
 | `take_message` | Obeys a command from `40` to `5F` and returns the 18 bytes of its answer, only in the test build (Section 3.1) |
 
-The crate exists so that most changes stay out of the dependency hash. The hash covers `main.rs`, but no safe crate of the workspace except `vave-recovery` and `vave-panel`. `main.rs` names only `vave-app`, so other sounds and screens need no new bootstrap session.
+The crate exists so that most changes stay out of the dependency hash. The hash covers `main.rs`, but no safe crate of the workspace except `vave-recovery`, `vave-panel`, and the file `limit.rs` of `vave-app`. `main.rs` names only `vave-app`, so other sounds and screens need no new bootstrap session.
 
 `App::new` computes the two breaks that stand in for the recordings of the sampler. This takes longer than a block, so the firmware creates the `App` before it starts the audio output.
 
@@ -69,6 +69,8 @@ The driver of `fm1` resets the display and sends six commands. It leaves the sup
 The table starts with another reset, so the display is reset twice. `init` waits for 370 ms and the table for another 370 ms. The display is therefore ready about 740 ms after the service interrupt (calculated), and then the breaks are computed. The main loop answers its first message 1,140 ms after a reset in the emulator at 240 MHz (measured in the emulator). The chip needs more cycles for the same instructions, and its time is not measured. The recovery core gives a start 5 s.
 
 The commands `FA`, `FC`, and `FE` program the permanent memory of the controller [ST7789V]. The table holds none of them, and `Steps` ends before one. The data sheet asks for an external supply of 7.5 V for the programming, which no source shows on the FM-1.
+
+The table sends `A6 A1` with the command `D0`, which sets the supplies of the panel. The second byte selects 6.8 V, -4.8 V, and 2.3 V [ST7789V]. The first one is `A4` in most published lists, and the data sheets of the ST7789V, ST7789VW, and ST7789V2 print it as fixed bits without a meaning. That of the ST7789P3 has a field there for the start-up current of the charge pump, with `4` for normal and `7` for high power, and does not list `6` [ST7789P3]. The drivers of TuyaOpen for the ST7789 also send `A6 A1` [TUYA]. No source that was found says what `A6` does or whether it is safe (question 5 in Section 9). The firmware keeps the published value, because felucca-bsp gives it for the newer panel, which this unit probably has (Section 6 of `docs/research/hardware.md`).
 
 `fm1` switches the display on after the first region that it has sent, and not after the first whole picture. The rest of the display can show old contents for the time of the first picture.
 
@@ -104,7 +106,7 @@ Each pass does this:
 
 1. It reports the path of the main loop to the recovery core, reads the supply flags when they are due, and takes the messages of the host.
 2. If the audio output has room, it hands over the finished block, reports the path of the audio, and renders the next block.
-3. It obeys the panel once a millisecond.
+3. It obeys the panel once a millisecond, with at most 64 packets each time.
 4. If the output had no room, it draws one step of a picture. The passes follow each other without a pause, so a block gets as many steps as its time allows.
 
 The path of the audio is reported only when the output has accepted a block, and the path of the main loop only once in a pass. A picture or a song that never ends therefore leads to a watchdog reset. A late block does not. It is counted, and the pads lose a voice. If the blocks take longer than they last, no picture is drawn, but the keys, the time, and the messages still work.
@@ -116,7 +118,7 @@ The last stage of a block depends on the build:
 | Build | Last stage |
 | --- | --- |
 | Test build | Replaces every sample with 0, after the work to render it. The load report therefore shows the real load. |
-| Audible build | Limits each sample to full scale and divides it by 4, so no sample is louder than -12 dB relative to full scale |
+| Audible build | `limit` of `vave-app` limits each sample to full scale and divides it by 4, so no sample is louder than -12 dB relative to full scale |
 
 ## 7. Without a Cable
 
@@ -127,13 +129,14 @@ A release build plays with no host. These parts could stop it:
 | No host at the start, or none any more | The service interrupt goes on polling, and a poll without a host counts as progress. The keep-alive timer is off in a release build. The failed-boot counter is cleared 30 s after the start. |
 | The cable is pulled or put in during a song | The song goes on. The interrupt only drops an answer that waits. |
 | A low battery | The firmware does nothing. It shows no warning, and it does not switch off. Whether the unit has a protection of its own is an open question. |
+| The build misbehaves, but its main loop, its audio path, and its USB poll go on | The watchdog does not act, and without the keep-alive timer nothing else ends such a build by itself. The `7D` message over USB and REC at power-on still lead to download mode. The failed-boot counter helps only if the build also resets within 30 s, three times in a row. |
 | Starts that end within 30 s | After three of them in a row, the next start enters download mode, if RAM has kept the boot record. A battery that fails under load can cause this. Switching the unit off for a few seconds does not, because the RAM then lost its records on this unit (question 9 in Section 11 of `docs/research/hardware.md`). Whether a shorter time without power keeps them is not known. |
 
 The test build enters download mode after 300 s without a keep-alive message, so it cannot be unplugged and played.
 
 ## 8. Checks
 
-Host tests cover `vave-app` and `vave-panel`. One of them compares the start-up with a second copy of the published list.
+Host tests cover `vave-app`, with samples above full scale for its limit, and `vave-panel`. One of them compares the start-up with a second copy of the published list.
 
 `just check-device-sound` and `just check-device-silence` run a script on an image in the emulator. They check this:
 
@@ -141,7 +144,7 @@ Host tests cover `vave-app` and `vave-panel`. One of them compares the start-up 
 - No command `FA`, `FC`, or `FE` ever goes out. The runner checks this in every scenario.
 - The light of a clip is on, and the light of EDIT is off.
 - The keys start the song and open screens.
-- No sample is louder than a quarter of full scale. In the test build every sample is 0.
+- No sample is louder than a quarter of full scale, also with MASTER and the levels of all tracks at their ends. The loudest one must then be above an eighth, so that a missing division shows. In the test build every sample is 0.
 - No block is late in the time of the emulator, and the status message shows pictures.
 
 The tests of the runner plant a fault in each byte of the start-up, in its waits, and in its length, and send each forbidden command. `just check-device-self-test` changes the table in a whole image. The scenarios of `just check-device-recovery` cover Section 7.
@@ -154,10 +157,11 @@ The emulator does not show the picture as a real panel does, the colours of the 
 2. How long must the unit be off until RAM loses the boot record?
 3. How long do a block and a step take on the unit? The load report of the test build answers it.
 4. Should the firmware show the battery count, and warn at a low one?
+5. What does the first byte `A6` of the command `D0` do, and does this panel need it?
 
 ## 10. Security Considerations
 
-The threat is a faulty build, and physical access is out of scope. `panel_setup.rs` contains unsafe code for the three registers of Section 4.2, and both it and `scanner.rs` are on the dependency list. `vave-app` and `vave-panel` hold no unsafe code. The packets of the panel come from the interrupt, and `from_packet` refuses every number that names no control.
+The threat is a faulty build, and physical access is out of scope. `panel_setup.rs` contains unsafe code for the three registers of Section 4.2, and it, `scanner.rs`, and the limit of the audible build in `crates/vave-app/src/limit.rs` are on the dependency list. `vave-app` and `vave-panel` hold no unsafe code. The packets of the panel come from the interrupt, and `from_packet` refuses every number that names no control.
 
 `vave-panel` has the licence MPL-2.0 of its source (Section 2 of `docs/research/prior-art.md`). It is a crate of its own so that this licence covers no other file.
 
@@ -176,4 +180,6 @@ All files were read on 2026-12-24 and 2026-12-25.
 - [BSP-INIT], [BSP-SPI] felucca-bsp at c29b169, `boards/fm1/fm1_lcd_init.h`, and `boards/fm1/fm1_lcd.h` with `boards/fm1/fm1_lcd_hw.h`, <https://github.com/hugelton/felucca-bsp>.
 - [BSP-PANEL] fm1-rust at d498a7d, `fm1/src/panel/controls.rs`, <https://github.com/fm1-rust/fm1-rust>.
 - [HAL-GPIO], [HAL-SPI] fm1-rust at d498a7d, `fm1/src/gpio.rs`, and `wl82-hal/src/spi.rs`.
-- [ST7789V] Sitronix, "ST7789V", data sheet.
+- [ST7789V] Sitronix, "ST7789V", data sheet, version 1.6, Section 9.2.21, September 2017, <https://www.crystalfontz.com/controllers/uploaded/ST7789V_SPEC_V1.6.pdf>.
+- [ST7789P3] Sitronix, "ST7789P3", data sheet, version 0.1, Section 9.2.21, March 2022, <https://files.waveshare.com/wiki/common/ST7789P3.pdf>.
+- [TUYA] TuyaOpen at 606fd12, `src/components/peripherals/display/tdd_display/src/spi/tdd_disp_spi_st7789.c`, <https://github.com/tuya/TuyaOpen>.

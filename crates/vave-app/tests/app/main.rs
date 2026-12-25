@@ -4,3 +4,5 @@
 mod app;
 #[cfg(test)]
 mod input;
+#[cfg(test)]
+mod limit;

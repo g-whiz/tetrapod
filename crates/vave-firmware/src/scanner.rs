@@ -19,10 +19,12 @@ const RELEASE: u8 = 1;
 const TURN: u8 = 2;
 const VOLUME: u8 = 3;
 
+pub(crate) const INPUT_PACKETS: usize = 64;
+
 /// What the user does, as a kind and up to two bytes. The number of a key is its place in
 /// the keyboard, that of a button is 27 and its place in [`Button::ALL`], and that of a
 /// knob is its place in [`Encoder::ALL`].
-pub(crate) static INPUTS: PacketQueue<64> = PacketQueue::new();
+pub(crate) static INPUTS: PacketQueue<INPUT_PACKETS> = PacketQueue::new();
 /// The lights that are on, with one bit for each key and button in the order of their
 /// numbers.
 static LIGHTS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];

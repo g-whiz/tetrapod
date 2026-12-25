@@ -14,6 +14,12 @@ const STATUS: [u8; 6] = [0xf0, 0x7d, 0x56, 0x42, 0x03, 0xf7];
 const LOUD: u16 = 700;
 /// A quarter of full scale, which no sample may exceed.
 const HIGHEST: u16 = 8_192;
+/// Half of the highest sample. The loudest part of the script exceeds it, so an image that
+/// halves its samples in place of quartering them exceeds the highest one.
+const LOUDEST_PART: u16 = HIGHEST / 2 + 1;
+/// The numbers of knobs 1 to 4 in the emulator, which set the levels of the tracks.
+const LEVEL_KNOBS: [u8; 4] = [3, 4, 5, 6];
+const MASTER_AT_END: u16 = 1_023;
 /// The loudest sample that counts as silence, of 32,768.
 const SILENCE: u16 = 2;
 
@@ -149,6 +155,20 @@ pub fn check_instrument(
         return Err(InstrumentError::Status(format!(
             "expected the battery count {EMPTY_BATTERY}, found {late_status:?}"
         )));
+    }
+
+    script.board.bus().soc.periph.adc_value[MASTER_CHANNEL] = MASTER_AT_END;
+    for knob in LEVEL_KNOBS {
+        script.turn(knob, 127)?;
+    }
+    let level = script.wait(6_000)?;
+    match output {
+        Output::Audible => expect(
+            (LOUDEST_PART..=HIGHEST).contains(&level),
+            "the song with every level at its end",
+            level,
+        )?,
+        Output::Silent => expect_silence(level)?,
     }
 
     script.board.bus().soc.periph.adc_value[MASTER_CHANNEL] = 0;

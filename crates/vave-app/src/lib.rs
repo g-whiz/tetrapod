@@ -7,7 +7,7 @@
 //! so a later version may change everything behind this interface.
 //!
 //! The crate is portable. It uses only `core`, allocates nothing, and holds no unsafe
-//! code. Only [`App::render`] and [`App::give_way`] are meant for the audio path.
+//! code. Only [`App::render`], [`App::give_way`], and [`limit`] are meant for the audio path.
 //!
 //! # Features
 //!
@@ -19,9 +19,11 @@
 mod app;
 mod clock;
 mod input;
+mod limit;
 mod load;
 
 pub use app::{App, BLOCK_FRAMES, Block, REGION_HEIGHT, Storage};
 pub use input::{CONTROLS, Input, PacketKind};
+pub use limit::limit;
 pub use vave_recovery::LoadReport;
 pub use vave_ui::{Region, Time};

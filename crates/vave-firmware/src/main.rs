@@ -252,7 +252,11 @@ impl Device {
         }
         self.last_advance = now;
         self.app.advance(now);
-        while let Some(packet) = scanner::INPUTS.pop() {
+        // Keys that never rest must not keep the loop from the audio.
+        for _ in 0..scanner::INPUT_PACKETS {
+            let Some(packet) = scanner::INPUTS.pop() else {
+                break;
+            };
             if let Some(input) = Input::from_packet(packet) {
                 self.app.take(input, now);
             }
@@ -298,10 +302,7 @@ fn finish(block: &mut Block) {
 /// Limits every sample to a quarter of full scale, whatever the instrument renders.
 #[cfg(not(feature = "recovery-test"))]
 fn finish(block: &mut Block) {
-    const FULL_SCALE: i32 = 1 << 23;
-    for sample in block.iter_mut().flatten() {
-        *sample = (*sample).clamp(-FULL_SCALE, FULL_SCALE) / 4;
-    }
+    vave_app::limit(block);
 }
 
 fn report(error: StartError) {

@@ -41,7 +41,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 - bootstrap session: A session with the owner present that proves a version of the recovery core on the unit (Section 5.2).
 - test build: A build for development, with the keep-alive timer on and a silent analogue output (Section 9).
 - audible build: Any build whose analogue output is not silenced. It is never a test build. A release build is an audible build.
-- release build: A build for normal use, which runs with no host. The keep-alive timer of every audible build is off, because the owner decided on 2026-12-25 that the unit can be unplugged and played with one.
+- release build: A build for normal use, which runs with no host. The keep-alive timer of every audible build is off, because the unit can be unplugged and played with one (OD-136). Section 7 of `docs/design/instrument.md` says what is left when such a build misbehaves.
 - attestation: The owner's record, kept outside the repository, of what has been proven on the unit (Section 8.2). It is not an approval.
 
 ## 4. Safety Rules
@@ -482,6 +482,7 @@ Some code that the core depends on stays outside it, such as the USB driver. The
 
 - The USB driver and the interrupt that polls it. If the driver comes from fm1-rust, the list names the files that pin its version.
 - The code that starts the core, and the code that reports progress to it.
+- The code that limits the audio output of an audible build.
 - The code of the status message, because the interrupt that polls USB uses its answer buffer.
 - The code that sets the CPU clock (Section 9.3).
 - The linker scripts that place the core and the parameters.

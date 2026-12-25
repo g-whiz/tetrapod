@@ -106,7 +106,7 @@ impl Script {
         self.key(id, false)
     }
 
-    fn turn(&mut self, enc: u8, clicks: i32) -> Result<(), PrototypeError> {
+    pub(crate) fn turn(&mut self, enc: u8, clicks: i32) -> Result<(), PrototypeError> {
         self.board
             .bus()
             .soc
