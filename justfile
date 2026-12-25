@@ -441,7 +441,7 @@ check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmw
 device-cost: (device-build "vave-dsp-check")
     @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin
 
-# Estimate the cycles that each screen of the interface needs, for a whole picture, for a later one, and for the slowest step, from the instructions that the emulator runs. The four scenes of the demo play, then full clips, and then clips with long notes. Fails when a step needs more than 40 % of a block of audio, except for the long notes
+# Estimate the cycles that each screen of the interface needs, for a whole picture, for a later one, and for the slowest step, from the instructions that the emulator runs. The four scenes of the demo play, then full clips, and then clips with long notes. Fails when a step needs more than 20 % of a block of audio
 [group('device')]
 device-drawing-cost: (device-build "vave-drawing-cost")
     @scripts/emulator-runner run -- drawing-cost target/device/vave-drawing-cost.bin

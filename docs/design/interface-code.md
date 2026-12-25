@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-24 |
+| Date | 2026-12-25 |
 | Applies to | The crates `vave-canvas`, `vave-ui`, `vave-demo`, and `vave-web`, the image `vave-prototype`, and the two pages |
 
 ## Abstract
@@ -12,7 +12,7 @@ The crate `vave-ui` turns presses and turns of the controls into changes of a so
 
 ## 1. Introduction
 
-The screens and what each control does are planned on the branch `feature/interface-design`. This document covers only the code. Everything here is a proposal, except these points, which the owner decided on 2026-12-24:
+`docs/design/interface.md` plans the screens and what each control does. This document covers only the code. Everything here is a proposal, except these points, which the owner decided on 2026-12-24:
 
 - The interface can be tried in the emulator.
 - The palette.
@@ -45,7 +45,7 @@ A key that holds a note changes this note only while the editor that it was pres
 On the overview, the key of a clip with notes is lit, and that of an empty clip is dark. The key of a clip that plays flashes, and pressing it ends the clip at the next bar. While playback runs, a second press before the bar takes a waiting launch or a waiting end back. These points are proposals:
 
 - A playing clip flashes with the beat of its clip.
-- A clip that waits for its launch or its end flashes twice as fast. On the display, only a waiting launch flashes.
+- A clip that waits for its launch or its end flashes twice as fast, and the display shows it with the same flash.
 - An end always waits for a full bar. `vave-seq` has one launch quantization for launches and ends. The interface leaves it at one bar, so this holds until a finer quantization can be set. Then `vave-seq` needs a command for an end that ignores it.
 
 These controls lead from screen to screen:
@@ -104,33 +104,36 @@ A step either looks for the changes in one strip or draws at most 4 tiles of the
 2. For each of these strips, one step goes through the shapes without drawing, which gives a checksum for each tile.
 3. The next steps draw the tiles with a new checksum and pass them on.
 
+A strip with many shapes takes several steps in stage 2, and a region in stage 3. A step begins no further shape after an estimated 80,000 cycles, and the next one goes on from there. The estimates are rough constants for each kind of shape and for each note (`Canvas::limited`), so a step may need more than twice as much. The clips are walked in parts of 16 notes, and a later step leaves out the parts that are done. If the content changes meanwhile, the strip or the region begins anew. A region is passed on only when it is complete.
+
 If the content changes between the stages 2 and 3, the checksum no longer fits the drawn tile. The tile then loses it and is drawn again in the next round.
 
-Every event and every change of the song or the mixer names all strips, even an event that changes nothing on the display. On the overview of the demo, such an event costs one step for each of the 30 strips, 2.5 to 2.7 million cycles in all, and sends nothing. Only what moves by itself names fewer. The tests compare this with a search through all strips, on every screen, and a test with random events compares the display with a full drawing. A caller that puts another `Session` in the place of the old one has to call `Picture::forget`, because the counts of changes of two sessions can be equal.
+Every event and every change of the song or the mixer names all strips, even an event that changes nothing on the display. On the overview of the demo, such an event costs 48 to 57 steps for the 30 strips, 2.9 to 3.6 million cycles in all, and sends nothing. Only what moves by itself names fewer. The tests compare this with a search through all strips, on every screen, and a test with random events compares the display with a full drawing. A caller that puts another `Session` in the place of the old one has to call `Picture::forget`, because the counts of changes of two sessions can be equal.
 
 When another screen opens, the drawing starts again at the top. The old screen stays below until the drawing arrives there, so the change is a wipe from the top to the bottom, and no region appears half drawn.
 
-`just device-drawing-cost` estimates the cycles that each screen needs. The image `vave-drawing-cost` opens the overview, the mixer, and the step editors for each of the four scenes of the demo while it plays. It opens the same screens for full clips, which are clips with 128 notes on one page. Each screen is drawn four times, 46 ms apart, and the step editors show the page that plays. The runner counts the instructions with the calibrated costs of `just device-cost`, so the figures leave out the misses of the caches and the transfer to the display.
+`just device-drawing-cost` estimates the cycles that each screen needs. The image `vave-drawing-cost` opens the overview, the mixer, and the step editors for each of the four scenes of the demo while it plays. It opens the same screens for full clips, which are clips with 128 notes on one page, and for long notes, which are 128 notes that last four pages and lie over each other. Each screen is drawn four times, 46 ms apart, and the step editors show the page that plays. The runner counts the instructions with the calibrated costs of `just device-cost`, so the figures leave out the misses of the caches and the transfer to the display.
 
-CPU0 has about 928,800 cycles in a block of 128 frames (calculated for 320 MHz). The interface may use 40% of them, which is a proposal. The recipe fails if a step of the demo or of full clips needs more, and `just check-device` runs it.
+CPU0 has about 928,800 cycles in a block of 128 frames (calculated for 320 MHz). A step may need 20% of them, which is a proposal, because the audio needs most of a block. The recipe fails if any step needs more, and `just check-device` runs it.
 
-The table holds estimates with the firmware profile, each for the dearest scene of the demo. A later picture is the dearest of the three after the first one. The last column is the slowest step with full clips:
+The table holds estimates with the firmware profile, each for the dearest scene of the demo. A later picture is the dearest of the three after the first one. The last two columns are the slowest step with full clips and with long notes:
 
-| Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips |
-| --- | --- | --- | --- | --- | --- |
-| Overview | 9.86 | 1.23 | 10 | 25.0% | 36.7% |
-| Mixer | 5.31 | 0.21 | 5 | 16.4% | 16.4% |
-| Steps of the drums | 6.29 | 4.32 | 57 | 18.8% | 33.8% |
-| Steps of the break | 7.58 | 4.12 | 57 | 17.8% | 38.6% |
-| Steps of the bass | 5.40 | 2.40 | 52 | 12.2% | 36.6% |
-| Steps of the pads | 5.06 | 2.34 | 49 | 12.8% | 36.6% |
-| Tracks | 4.12 to 5.57 | 0.002 | 0 | 14.9 to 22.4% | not measured |
+| Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| Overview | 13.13 | 1.57 | 10 | 18.6% | 19.0% | 18.0% |
+| Mixer | 4.82 | 0.17 | 4 | 11.4% | 11.4% | not measured |
+| Steps of the drums | 6.87 | 4.71 | 57 | 12.5% | 15.7% | 15.3% |
+| Steps of the break | 8.30 | 4.53 | 57 | 13.7% | 19.2% | 17.2% |
+| Steps of the bass | 5.66 | 2.43 | 52 | 10.7% | 15.6% | 15.6% |
+| Steps of the pads | 5.28 | 2.44 | 49 | 11.2% | 15.6% | 15.6% |
+| Tracks | 4.22 to 5.68 | 0.002 | 0 | 9.7 to 15.3% | not measured | not measured |
+| Editor of a chop | 5.77 | 4.94, while it scrolls | 151 | 12.8% | not measured | not measured |
 
-One case breaks the limit. If all 128 notes of a clip last four pages and lie over each other, a step of the editor needs up to 97.0% of a block, because the row of pages at the top draws every note over its full length. The recipe prints this case as "long notes" and does not count it. No more than 16 notes of a track sound at once, so a song hardly needs such a clip. With full clips, a later picture costs up to 12.6 million cycles, which is more than a thirtieth of a second.
+Before a strip could take several steps, the slowest step needed 25.4% of a block in the demo, 40.3% with full clips, and 97.1% with long notes. The price is work that is done twice: the whole overview of the demo needs about a quarter more cycles than before. With long notes, a picture costs up to 27 million cycles, so it appears late, and the audio does not wait for it.
 
-A change of the screen therefore takes 32 to 77 ms of drawing, if the steps fill 40% of each block. The transfer of a whole picture takes about 77 ms (Section 6 of `docs/research/hardware.md`). With DMA, both run at the same time, so a change takes about 80 to 90 ms. A whole picture has 90 steps, so it takes about 260 ms if the firmware does only one step in each block (calculated). No unit has run this.
+A change of the screen has 90 to 149 steps in the demo. It takes 260 to 430 ms if the firmware does one step in each block, and half of that with two (calculated). The transfer of a whole picture takes about 77 ms (Section 6 of `docs/research/hardware.md`), and with DMA it runs at the same time. No unit has run this.
 
-In a step editor, the lit column of the playhead moves by one step, which changes up to 57 tiles. That is 18 ms of transfer and 1.7 to 4.3 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
+In a step editor, the lit column of the playhead moves by one step, which changes up to 57 tiles. That is 18 ms of transfer and up to 4.7 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
 
 The firmware builds `vave-canvas` at `opt-level = 3` and `vave-ui` at `"s"`. The image `vave-drawing-cost` showed what this costs in the first scene, before a step either looked for changes or drew them:
 
@@ -187,7 +190,7 @@ The emulator was the first plan for this page. It can start the plain image with
 | `rubik.ttf` | The font of the page |
 | `licences.txt`, `gpl-3.0.txt` | The licences of the parts and of the page |
 
-- After each block of 128 frames, the module does 9 steps of a picture, so no block waits for a whole picture.
+- After each block of 128 frames, the module does 16 steps of a picture, so no block waits for a whole picture.
 - A control is down as long as a finger, a key of the computer, or the latch holds it. Hold latches the next control that is tapped, and a click with Shift does the same. A tap releases it.
 - The button Start is disabled and says that the page loads until `main.js` can handle it, and again while the module loads after a press. If `main.js` does not load, the page says so.
 - When the sound runs at less than 97 % of its speed for two seconds, the page says so with the measured share.

@@ -247,14 +247,6 @@ impl Session {
         self.clip(clip).notes().next().is_some()
     }
 
-    /// Returns the clip that waits for its launch.
-    pub(crate) fn waiting(&self, track: TrackIndex) -> Option<ClipIndex> {
-        match self.sequencer.waiting(track) {
-            Launch::Start(clip) => Some(clip),
-            Launch::Keep | Launch::Stop => None,
-        }
-    }
-
     /// Returns what waits on a track, which can also be the end of its clip.
     pub(crate) fn waiting_launch(&self, track: TrackIndex) -> Launch {
         self.sequencer.waiting(track)
