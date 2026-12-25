@@ -32,6 +32,7 @@ Section 2 of `docs/design/architecture.md` defines block, control tick, track, i
 - model entry: An entry of the parameter `Sample` that selects a drum model with the constants of one machine.
 - recording: Compressed samples in flash, for a break or a drum hit.
 - chop: A part of a recording that a note of the sampler plays (Section 4.2).
+- sampler engine: One way in which the sampler turns a chop into sound (Section 4.2.7). The word engine alone means the crate `vave-engine`, and a synthesizer engine is a kind of synthesis (Section 4.6).
 - tail: A replaced chop while it fades out. It has no `VoiceIndex` and reads no parameters.
 - ring-down: The signal in which the hits of a drum kit end (Section 5.6).
 - takeover: A new note that continues in a sounding voice, without a tail.
@@ -278,18 +279,105 @@ The last row is the worst case for a grid of all chops, and real chops are far s
 
 #### 4.2.6. Planned Time-Stretch
 
-The parameter `Speed` is to get a third choice, an Akai-style time-stretch (OD-141). It has no design and no code yet. Section 6 of `docs/design/roadmap.md` proposes its place in the order.
+The parameter `Speed` is to get a third choice, an Akai-style time-stretch (OD-141). Its design is incomplete. Section 6 of `docs/design/roadmap.md` proposes its place in the order.
 
-The stretch mostly reads a break in two places at once. An agent estimates that this needs little more computing power, but nobody has measured it. The design has to settle these points:
+The stretch plays a break in short pieces, called cycles. The owner heard examples of it and liked the sound (OD-143). An agent then told the owner that the project would use the details below, and the owner has not objected. They are proposals:
 
-- How long the pieces are (the cycle length), and whether the user sets this length.
-- Whether a modulator can move the cycle length.
-- How one piece crossfades into the next.
-- How a chop with its start and end behaves, because nothing from the end on may be heard (Section 4.2.3).
+- A cycle lasts 35 ms by default. The user sets this length from 15 to 80 ms, and modulators can move it. The sampler reads the value at the start of each cycle.
+- One cycle fades into the next with a linear crossfade of 128 frames, which has no control of its own.
+- Each chop starts a new cycle.
+
+The examples had cycles of 672, 1,536, and 3,520 frames, which are about 15, 35, and 80 ms at 44.1 kHz (calculated). They computed the start of each cycle from the output time, so rounding errors did not add up. Their cycles ran through the whole loop without a restart at the chops, so the owner has not heard the third proposal.
+
+During a crossfade, the stretch reads the break in two places, and a decoder passes up to 504 samples to reach its place (Section 4.2.1). Section 4.2.7 gives the estimated cost and the limits on the speed and the number of reads.
+
+The design still has to settle these points:
+
+- How a stretched chop ends, because nothing from its end on may be heard (Section 4.2.3).
 - What the smallest and the largest stretch are.
 - Whether `Pitch` stays independent of the tempo.
-- What the stretch costs, with the second decoder and with the samples that a decoder has to pass when it jumps to another place (Section 4.2.1).
-- What the second decoder means for the 2 voices of the sampler (OD-10). A chop and the tail of a replaced one already use one decoder each, so two stretched chops could need four.
+- What the stretch costs on the unit.
+
+#### 4.2.7. Planned Sampler Engines
+
+The owner wants four sampler engines and the features below, on the condition that everything fits (OD-144). By the estimate below, all of them fit beside the busy song if some chops get a lower speed limit. Nothing has run on the unit. Section 6 of `docs/design/roadmap.md` proposes the order.
+
+| Sampler engine | What it does |
+| --- | --- |
+| Classic | Plays a chop as the sampler does now, with the choices `Keep pitch` and `Follow tempo` of `Speed` |
+| Stretch | Plays a chop with the time-stretch of Section 4.2.6 |
+| Freeze | Holds one place of the break as a grainy, sustained sound. A knob or a modulator moves the place. |
+| Cycle | Repeats a tiny piece of the break so fast that it becomes a tone that can be played |
+
+These features come with them:
+
+- Reverse, for each chop.
+- Loop, for each chop: off, forwards, or back and forth.
+- Crunch, which lowers the sample rate without smoothing.
+- A start that modulators and automation can move. The first version does not automate the chops (Section 4.2.2).
+- Pitch, level, and pan for each chop.
+- A keys mode, which plays one chop across the keyboard, with one voice at first.
+
+A trial on 2026-12-25 ran code for the four engines and the six features in the emulator. That code is not merged. The rules that follow from it are proposals:
+
+- A chop reads at most 2 samples for each output frame if it plays with Stretch or Freeze, in reverse, or in a loop. For the breaks at about 21.8 kHz, this is still about two octaves above the original pitch (calculated). A chop with Classic and neither reverse nor a loop keeps the limit of 4. Cycle has no limit of 2.
+- A sounding chop has at most two reads, and two only during a crossfade. A replaced chop fades out and starts no new cycle, jump, or turn. A new chop starts with one read, and its first cycle lasts at least 640 frames. There are therefore never more than three reads at once.
+
+The two tables below give the slowest block of the sampler track, and what is then left on CPU0 beside the busy song, in thousands of cycles. The sampler track is estimated with the calibrated value (Section 5.5 of `docs/design/benchmark.md`). Cache misses are not included.
+
+"Left on CPU0" is calculated as 371 - 1.03 x (287.0 + sampler track - 75.9) - 14:
+
+- 371 is the limit of CPU0, and 14 is the work of the other core.
+- 287.0 is the busy song on CPU0 with the trial code. Without that code it takes 279.1 (both estimated), so part of the difference from the figure in Section 5.6 of `docs/design/benchmark.md` is the dearer reader of the trial.
+- 75.9 is the sampler track with Classic.
+
+The formula assumes that the slowest moments coincide, and that the sampler patch of the song costs about the same as the one of the trial.
+
+The first table is for a usual patch. The movable start and the values for each chop were not timed alone.
+
+| Sampler engine or feature | Sampler track | Left on CPU0 |
+| --- | --- | --- |
+| Classic | 75.9 | 61 |
+| Stretch | 89.3 | 48 |
+| Freeze | 90.3 | 47 |
+| Cycle | 88.9 | 48 |
+| Reverse | 83.4 | 54 |
+| Loop | 75.7 | 61 |
+| Crunch | 78.0 | 59 |
+| Keys mode | 77.4 | 60 |
+
+The dearest combinations show why the limit of 2 is needed:
+
+| Combination | Samples for each frame | Sampler track | Left on CPU0 |
+| --- | --- | --- | --- |
+| Stretch, reverse, loop back and forth, Crunch, and keys mode | 2 | 129.1 | 6 |
+| The same, at the highest pitch | Above 2 | 142.3 | -7 |
+| Loop, reverse, and Crunch | 2 | 112.2 | 24 |
+| The same | 4 | 148.3 | -13 |
+
+The trial code did not have the limit of 2. The figures at 2 come from kernels that run at that speed. The hardest case of Cycle in the trial, with everything moving, Crunch, and the keys mode, took 118.9 (estimated) and leaves 17 (calculated). Cycle at the highest pitch was not tried.
+
+If the unit has less room than the 6 that the first combination leaves, the limit can fall to 1, or the sampler can refuse reverse together with Stretch. In the slowest song nothing extra fits, and the present sampler does not fit there either.
+
+The estimate of the emulator counts too little in a few cases. In these kernels, the trial found none of the affected operands or multiplications that read memory, and at most 2 interrupt returns. A correction should therefore leave the figures as they are (inferred). The cost of ordinary wide multiplications was not checked.
+
+The trial also gave these sizes:
+
+- The sampler takes 2,284 bytes of RAM. The drum kit is larger (Section 11), and each track has room for the largest instrument, so the RAM reserve does not shrink.
+- Only Cycle needs decoded pieces of a recording, 2 of 514 bytes each. Reverse decodes short segments with the same reader as the other modes, so it needs no buffer for a whole block of the format.
+- The code grows by 6.3 KiB.
+- The sampler has 13 parameters in place of 6.
+
+In the trial, one sampler engine applies to the whole track, because the parameters belong to the track. Direction, loop, pitch, level, and pan belong to each chop and need new fields in the stored chop (Section 5.4 of `docs/design/project-format.md`).
+
+These points are open:
+
+- Whether each chop can have a sampler engine of its own. An agent told the owner that it would prefer this if it fits.
+- Whether the sampler engines are choices of `Speed` or a parameter of their own. OD-141 makes the stretch a third choice of `Speed`, while OD-144 lists it as a sampler engine.
+- How the keys mode works with melodic note effects, which the sampler does not support (OD-33), and with note numbers above 15, which it drops at present (Section 4.2.2). The trial took note 60 as the original pitch.
+- Whether the owner likes the sounds of Freeze, Cycle, Crunch, reverse, and loop, which they have not judged yet.
+
+The owner named the sampler plugin Amigo as a reference. It has reverse, loops, slice modes, chromatic modes, an adjustable sample rate, and an Akai-style stretch [AMIGO] [AMIGO-CDM].
 
 ### 4.3. Drum Kit
 
@@ -1999,6 +2087,8 @@ The crate has no Cargo features and supports the host and the device. Section 10
 
 ## 19. References
 
+- [AMIGO] Potenza DSP, product page of Amigo, read on 2026-12-25, <https://potenzadsp.com/plugins/amigo/>.
+- [AMIGO-CDM] CDM, article on Amigo, March 2024, read on 2026-12-25, <https://cdm.link/2024/03/amigo-sampler-amiga-plugin/>.
 - [IMA] IMA, "Recommended Practices for Enhancing Digital Audio Compatibility in Multimedia Systems", 1992-10-21, <http://www.cs.columbia.edu/~hgs/audio/dvi/IMA_ADPCM.pdf>.
 - [LCG-WIKI] Wikipedia, "Linear congruential generator", read on 2026-12-23, <https://en.wikipedia.org/wiki/Linear_congruential_generator>. It gives the conditions after Hull and Dobell, "Random Number Generators", SIAM Review 4(3), 1962, whose text was not read.
 - [MURMUR] Appleby, `src/MurmurHash3.cpp` of SMHasher, function `fmix32`, read on 2026-12-23, <https://github.com/aappleby/smhasher>.
