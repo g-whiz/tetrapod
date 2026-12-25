@@ -88,7 +88,7 @@ The other device recipes run Cargo offline. The one exception to working offline
 | Profile | `opt-level = "s"`, fat LTO, one codegen unit, `panic = "abort"` | Flash is limited, and these are the settings that the trial measured |
 | Profile of `vave-dsp`, `vave-engine`, and `vave-mod` | `opt-level = 3` | The sound engine does not fit into the time of a block at `"s"` (Section 5.5 of `docs/design/benchmark.md`) |
 | Warnings | Denied, including those of the linker | A linker message can hide a broken image |
-| Settings from outside | Environment variables that start with `CARGO` or `RUST`, and Cargo configuration files outside `.toolchain/cargo/`, have no effect | They would change an image, and the repository would not show it |
+| Settings from outside | Environment variables that start with `CARGO` or `RUST`, and Cargo configuration files outside `.toolchain/cargo/`, have no effect. A configuration file in that directory stops the build. | They would change an image, and the repository would not show it |
 | `core` | Built from source for the target `pi32v2-none` of fm1-rust | The verifier then also checks `core` |
 
 The compiler also has a built-in target, `pi32v2-unknown-none`, with a prebuilt `core`. It built faster and passed the same tests in the trial. It was rejected for now because the project's verifier flag does not check that `core`, and fm1-rust does not use this route.
@@ -106,6 +106,8 @@ The verifier itself crashes now and then while it builds `core` (Section 2.2 of 
 | `vave-firmware-emulator` | The firmware with `emulator-log` |
 | `vave-dsp-check` | The binary `vave-dsp-check` with `emulator-log` |
 | `vave-prototype` | The binary `vave-prototype` with `emulator-prototype`, for the emulator only (`docs/design/interface-code.md`) |
+
+The recipe also writes `target/device/IMAGE.record`, which lists the crates, the features, and the files with unsafe code of the image. For that, the compiler checks the code a second time after the build (Section 5.1 of `docs/design/flash-gate.md`).
 
 The recipe links the program `vave-recovery-core` first and writes it to `target/device/vave-recovery-core.bin`. The build of the firmware embeds these bytes.
 
@@ -151,7 +153,7 @@ The tone image writes no marker, because it plays for as long as it runs. The ti
 
 The images have one stack for the main code and one for the interrupts directly below it (Section 7.1 of `docs/design/architecture.md`). They replace the two stacks of 8 KiB that the linker script of `fm1` sets [BSP-LD]. If the main code needs more than its stack, the next interrupt overwrites the variables of the function that runs. This gives wrong results without a fault, and only if an interrupt comes at the wrong moment, so an unrelated change to the code can hide or show it. A comparison of results is therefore no reliable test for it.
 
-The linker script of `fm1` gives an image at most 585,440 bytes, or 884,448 bytes of the application area if the image sets the symbol `__fm1_assets_xip_end` [BSP-LD]. Only `vave-dsp-check` sets it. It holds every kernel, needs more than the first limit since the sound engine is built at `opt-level = 3`, and never leaves the emulator. Its file has 702,968 bytes with the kernels of the whole engine. The firmware images keep the first limit.
+The linker script of `fm1` gives an image at most 585,440 bytes, or 884,448 bytes of the application area if the image sets the symbol `__fm1_assets_xip_end` [BSP-LD]. Only `vave-dsp-check` sets it. It holds every kernel, needs more than the first limit since the sound engine is built at `opt-level = 3`, and never leaves the emulator. Its file has 780,660 bytes with the kernels of the whole engine. The firmware images keep the first limit.
 
 The runner accepts an image that keeps the stack pointers it found at power-on, or one whose stacks lie where `crates/vave-firmware/stacks.ld` puts them. It rejects every other place, because it cannot tell which bytes to check there. It checks the stacks in two ways:
 
@@ -185,7 +187,7 @@ Two alternatives were rejected:
 - The released `fm1-emu` program needs 15 to 18 s for each emulated second, prints only the first 20 log lines, and refuses a package without a boot area.
 - The simulator of pi32v2-isa needs 72 s for the DSP results that the library computes in 0.04 s. It remains useful as an occasional second opinion.
 
-`just device-cost` uses `vave-dsp-check` for an estimate. The runner steps through the image one instruction at a time, decodes each instruction with the table of pi32v2-isa in `fm1-isa`, and adds its cost and its waits. The words between the stages of a block show to which stage an instruction belongs. The output gives the stages of the slowest block of each kernel. The column `largest` holds the largest calibrated cost of each stage in any block, and their sum, because a stage can cost more in another block than in the slowest one. For both decoders of `vave-dsp`, it also gives the cost of each frame at two speeds, less that of the kernel `empty`. Section 5.5 of `docs/design/benchmark.md` holds the results. The estimate is not a check, so `just check-device` leaves it out.
+`just device-cost` uses `vave-dsp-check` for an estimate. The runner steps through the image one instruction at a time, decodes each instruction with the table of pi32v2-isa in `fm1-isa`, and adds its cost and its waits. The words between the stages of a block show to which stage an instruction belongs. The output gives the stages of the slowest block of each kernel. The column `largest` holds the largest calibrated cost of each stage in any block, and their sum, because a stage can cost more in another block than in the slowest one. For both decoders of `vave-dsp`, it also gives the cost of each frame at two speeds, less that of the kernel `empty`. For each function of the project store, it gives the slowest call, the sum of all calls, and the stack below the caller. Section 5.5 of `docs/design/benchmark.md` holds the results. The estimate is not a check, so `just check-device` leaves it out.
 
 The log goes through the debug-message register at `0x1EEE244`, which the emulator turns into text [EMU-SOC]. On the chip this register reports the cause of a fault [BSP-IRQ]. The code that writes it is therefore compiled only with the Cargo feature `emulator-log`, which is off by default. The images `vave-firmware-emulator`, `vave-dsp-check`, and `vave-prototype` turn it on, and `vave-firmware` does not. Logging over USB MIDI also worked in the trial and is the route for a real unit, but it needs an emulated USB connection.
 
@@ -234,6 +236,7 @@ The host and the target run the same kernels with the same inputs, and every res
 | Track of `vave-mod` | All modulators, curves, note values, and macros, with connections, lanes, and a jump in the song, over 300 control ticks |
 | Song of `vave-seq` | 3,000 random edits, 1,600 calls of the history that edit, end steps, undo, and redo, tuned notes, and 400 blocks of the clock and of every lane, with swing and changes of tempo. Then 200 random splits of notes, and the events and the status of 600 blocks with random clips, scenes, commands, launches that are taken back, and live notes, of 96 blocks with a full song, and of 2 x 48 blocks in which the swing, the tempo, and the lanes change. |
 | Project of `vave-project` | A project with full lists that is encoded, loaded, and encoded again, 20 copies with a wrong bit, and 80 with a wrong byte and corrected checksums |
+| Project store of `vave-project` | A usual project and the largest one, each saved, checked, and loaded with a flash in RAM. Saves, deletions, and loads with a failing flash and damaged copies. |
 | `tan` and `log2` of `vave-dsp` | Division, conversions through the bits of an `f32`, and special values |
 | Empty kernel | The noise and the silence that every component gets as input |
 | Each component of the sound engine | Blocks at full scale, of subnormal numbers, and of silence. The reverb runs for 100 blocks and gives one digest for each, because its moving diffusers reach the output late. Section 3.4 of `docs/design/benchmark.md` says how one joins. |
@@ -291,7 +294,7 @@ The device toolchain runs third-party code on development computers and in CI. T
 
 - The compiler, the LLVM fork, fm1-rust, and the emulator are young projects with few maintainers. Nobody here has audited them.
 - A committed hash proves only that a download is unchanged since it was pinned. It does not prove that the release was honest or correct at that time.
-- The hashes are checked when an archive is unpacked. Nothing checks the unpacked toolchain in `.toolchain/` again after that.
+- The hashes are checked when an archive is unpacked. Nothing checks the unpacked compiler, standard library, LLVM tools, Cargo, and packager in `.toolchain/` again after that. The flash gate compares the files of the crates with the pinned ones (Section 5.1 of `docs/design/flash-gate.md`).
 - Build scripts and procedural macros run with the rights of the user. This project has read the build scripts of `fm1`, `fm1-audio`, `fm1-assets`, `wl82-hal`, `wl82-pac`, `rticx-pi32v2`, `fm1-core`, and `fm1-emu`, and the shell scripts of fm1-rust. Apart from one CI script of fm1-rust that downloads felucca-bsp, which this project does not run, they run only the pinned compiler tools, Cargo, and git. The build scripts of third-party crates and of `compiler_builtins`, and the dependencies of the packager, were not read.
 - The build has no sandbox. A malicious build script can read what the user can read.
 - The checkout of `fm1-sid` contains a third-party `.fwsc` package (Section 1). No tool stops M-Flasher from installing it. Section 6.1 of `docs/design/device-access.md` requires the owner's approval for any third-party package.

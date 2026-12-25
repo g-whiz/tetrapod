@@ -25,6 +25,8 @@ mod model;
 #[cfg(test)]
 mod notes;
 #[cfg(test)]
+mod overload;
+#[cfg(test)]
 mod random;
 #[cfg(test)]
 mod recordings;
