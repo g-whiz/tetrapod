@@ -121,7 +121,9 @@ impl Shown {
             | Screen::FirstFree
             | Screen::SecondFree
             | Screen::Track
-            | Screen::Chop => Moving::Nothing,
+            | Screen::Chop
+            | Screen::Projects
+            | Screen::SaveQuestion => Moving::Nothing,
         };
         let screen = interface.screen();
         let is_editor = screen == Screen::Steps;

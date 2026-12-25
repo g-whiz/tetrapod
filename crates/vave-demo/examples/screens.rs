@@ -9,7 +9,9 @@ use std::{
 use vave_demo::{Memory, Sound};
 use vave_mod::Patch;
 use vave_seq::{BlockOutput, TRACKS, TrackIndex};
-use vave_ui::{Button, Control, Event, Interface, Key, Knob, Picture, Session, Time};
+use vave_ui::{
+    Button, Control, Event, Interface, Key, Knob, Picture, ProjectMemory, Session, Time,
+};
 
 const SIZE: usize = 240;
 
@@ -223,5 +225,34 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.open(white(2)?);
     device.event(Event::Turn(Knob::Three, 11));
     device.save("chop-close")?;
+    show_projects(&mut device)
+}
+
+fn show_projects(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    let white = |number| Key::white(number).map(Control::Key).ok_or("no such key");
+    let home = Control::Button(Button::Home);
+    let mut projects = ProjectMemory::new();
+    projects.offer(&mut device.interface, &mut device.session);
+    device.interface.set_asks_to_save(true);
+    let confirm = Control::Button(Button::Sel);
+    for _ in 0..3 {
+        device.tap(home);
+    }
+    device.event(Event::Turn(Knob::Select, 1));
+    device.save("projects-one")?;
+    device.tap(confirm);
+    projects.serve(&mut device.interface, &mut device.session);
+    device.open(white(4)?);
+    for number in [0, 3, 6, 10, 12] {
+        device.tap(white(number)?);
+    }
+    device.tap(home);
+    device.tap(home);
+    device.event(Event::Turn(Knob::Select, 1));
+    device.save("projects-two")?;
+    device.tap(confirm);
+    device.save("save-question")?;
+    device.event(Event::Turn(Knob::Select, 1));
+    device.save("save-question-red")?;
     Ok(())
 }

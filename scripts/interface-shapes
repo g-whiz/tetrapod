@@ -395,6 +395,20 @@ def draw_macros(paper):
     paper.dot(12, 12, 1.7)
 
 
+def draw_disk(paper):
+    paper.fill([(2, 2), (18, 2), (22, 6), (22, 22), (2, 22)])
+    paper.box(6.5, 2, 10, 6.8, 0, 0)
+    paper.box(12.6, 3.2, 2, 4.2, 0)
+    paper.box(5.5, 12, 13, 8, 0, 0)
+    for y in (13.9, 16.9):
+        paper.box(7.5, y, 9, 1.2, 0)
+
+
+def draw_forbidden(paper):
+    paper.ring(12, 12, 10.7, 10.7)
+    paper.line((4.5, 4.5), (19.5, 19.5))
+
+
 # The name, and the drawings in the small and in the large size.
 HITS = [
     ("KICK", draw_kick, draw_large_kick),
@@ -432,6 +446,8 @@ ICONS = [
     ("PLAY", draw_play, 24, 2),
     ("EFFECTS", draw_effects, 48, 3),
     ("MACROS", draw_macros, 48, 3.4),
+    ("DISK", draw_disk, 60, 1),
+    ("FORBIDDEN", draw_forbidden, 92, 7),
 ]
 
 FONT_DOC = """///

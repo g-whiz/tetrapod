@@ -32,6 +32,11 @@ pub(crate) const QUIET_RAISED: Colour = OTHER_STEP;
 /// The icon of a screen that has no function yet.
 pub(crate) const PLACEHOLDER: Colour = QUIET_TEXT;
 
+/// The button that saves the open project before another one opens.
+pub(crate) const SAVE: Colour = Colour::new(48, 164, 108);
+/// The button that opens another project without saving.
+pub(crate) const DISCARD: Colour = Colour::new(229, 72, 77);
+
 /// The white keys at the edge of a melody.
 pub(crate) const WHITE_KEY: Colour = TEXT;
 /// The white keys that the keyboard does not reach.
