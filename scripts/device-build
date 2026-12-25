@@ -7,7 +7,7 @@ usage: device-build IMAGE
 
 Builds one device image with the pinned toolchain and writes it to
 target/device/IMAGE.elf and, as the raw contents of the application flash, to
-target/device/IMAGE.bin. The last five are for the emulator only:
+target/device/IMAGE.bin. The last four are for the emulator only:
   vave-firmware           the firmware with its default features
   vave-firmware-test      the firmware as a test build, with silent audio and
                           commands that make it fail
@@ -17,8 +17,6 @@ target/device/IMAGE.bin. The last five are for the emulator only:
                           core
   vave-drawing-cost       the screens of the interface, with a mark in the log
                           for each strip that is drawn
-  vave-store-check        the project store on a simulated flash, once its crate
-                          exists
 The recovery core is linked first, and its bytes go into every image of
 vave-firmware. For the first two images, also writes target/device/IMAGE.record,
 which says which crates and features the image holds and which files bring unsafe code
@@ -45,10 +43,6 @@ case "${1:-}" in
         ;;
     vave-drawing-cost)
         selection=(--bin vave-drawing-cost --features emulator-prototype)
-        ;;
-    vave-store-check)
-        package=vave-store-check
-        selection=(--bin vave-store-check --features emulator-log)
         ;;
     *)
         usage >&2
