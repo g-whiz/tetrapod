@@ -9,9 +9,10 @@ use crate::{
     Interface, Key, MixerRow, Screen, Send, Session, Time, TrackKind,
     canvas::{Area, Canvas, Colour, Icon, LARGE, SMALL},
     control::Place,
-    interface::MELODY_ROWS,
+    interface::{MELODY_ROWS, is_wait_on},
     mixer::FULL,
     notes::{self, NotePlace, PAGE_STEPS, PAGES, ValuePage},
+    session::NO_SOUND,
     shapes,
     theme::{self, TrackShades},
 };
@@ -240,7 +241,7 @@ fn clip_square(canvas: &mut Canvas<'_>, session: &Session, clip: ClipId, area: A
         canvas.rounded(area.inset(4), CLIP_RADIUS - 3, shades.full);
         small_notes(canvas, session, clip, area.inset(7), theme::INK);
     } else if session.has_notes(clip) {
-        let back = if is_waiting && now.is_blink_on() {
+        let back = if is_waiting && is_wait_on(session.status(NO_SOUND).track(clip.track()), now) {
             shades.waiting
         } else {
             shades.clip
