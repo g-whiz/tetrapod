@@ -25,6 +25,8 @@
 //! A change of the instrument, and a whole new patch, end the sound of the old instrument at
 //! once, which can click.
 //!
+//! [`overload`] decides which voices end if a core has too much to do. Nothing calls it yet.
+//!
 //! The crate is portable. It builds on `vave-dsp`, `vave-mod`, and `vave-seq`, uses only
 //! `core`, allocates nothing, and holds no unsafe code. It is meant for the firmware.
 //!
@@ -45,6 +47,7 @@ mod insert;
 pub mod kit;
 pub mod mixer;
 pub mod note;
+pub mod overload;
 mod recording;
 mod report;
 pub mod sampler;
