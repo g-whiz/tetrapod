@@ -12,7 +12,7 @@ use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 /// use vave_recovery::PacketQueue;
 ///
 /// let queue: PacketQueue<4> = PacketQueue::new();
-/// queue.push([0x0f, 0xf8, 0, 0]);
+/// assert!(queue.push([0x0f, 0xf8, 0, 0]));
 /// assert_eq!(queue.pop(), Some([0x0f, 0xf8, 0, 0]));
 /// assert_eq!(queue.pop(), None);
 /// ```
@@ -38,16 +38,19 @@ impl<const CAPACITY: usize> PacketQueue<CAPACITY> {
         }
     }
 
-    /// Appends `packet`, or drops it when the queue is full.
-    pub fn push(&self, packet: [u8; 4]) {
+    /// Appends `packet`, or drops it when the queue is full. Returns whether there was room.
+    pub fn push(&self, packet: [u8; 4]) -> bool {
         let pushed = self.pushed.load(Ordering::Relaxed);
         let waiting = pushed.wrapping_sub(self.popped.load(Ordering::Acquire));
-        if waiting < CAPACITY
-            && let Some(slot) = self.slots.get(pushed % CAPACITY)
-        {
-            slot.store(u32::from_le_bytes(packet), Ordering::Relaxed);
-            self.pushed.store(pushed.wrapping_add(1), Ordering::Release);
+        if waiting >= CAPACITY {
+            return false;
         }
+        let Some(slot) = self.slots.get(pushed % CAPACITY) else {
+            return false;
+        };
+        slot.store(u32::from_le_bytes(packet), Ordering::Relaxed);
+        self.pushed.store(pushed.wrapping_add(1), Ordering::Release);
+        true
     }
 
     /// Removes the oldest packet.
