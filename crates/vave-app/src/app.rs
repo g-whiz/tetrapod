@@ -18,8 +18,6 @@ pub type Block = [[i32; 2]; BLOCK_FRAMES];
 
 /// The number of the key that starts the scene.
 const DEMO_SCENE_KEY: u8 = 15;
-/// The command that asks for the number of blocks.
-const COUNT_BLOCKS: u8 = 0x40;
 /// The pause after a picture.
 const PICTURE_MILLIS: u32 = 40;
 
@@ -174,24 +172,6 @@ impl App {
             Input::Volume(volume) => self.sound.set_volume(volume),
         }
         self.load.add_input(self.clock.since(start));
-    }
-
-    /// Obeys a command that the firmware does not know, from 0x40 to 0x5f, and returns
-    /// the content of an answer. Only the low 7 bits of each byte reach the host, and the
-    /// answer is lost while another one waits.
-    ///
-    /// The command 0x40 returns itself and the blocks since the start, in 4 bytes of 7 bits
-    /// with the highest first. Nothing obeys the others yet.
-    pub fn take_message(&mut self, command: u8) -> Option<[u8; APP_ANSWER_CONTENT]> {
-        (command == COUNT_BLOCKS).then(|| {
-            let mut content = [0; APP_ANSWER_CONTENT];
-            let blocks = self.load.blocks();
-            let count = [21, 14, 7, 0].map(|shift| (blocks >> shift).to_le_bytes()[0] & 0x7f);
-            for (place, byte) in content.iter_mut().zip([command].into_iter().chain(count)) {
-                *place = byte;
-            }
-            content
-        })
     }
 
     /// Lets the time pass for what the interface does by itself. The caller calls it

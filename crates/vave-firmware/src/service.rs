@@ -1,20 +1,18 @@
 //! The service interrupt, which scans the panel 5,000 times a second, and polls USB and
 //! calls the recovery core at every fifth time.
 
-use core::cell::UnsafeCell;
-
 use fm1::{
     panel::Play,
     time::{Alarm, Timer2, Timers},
     usb_midi::{EventPacket, Identity, MidiDevice, PacketBuffer, SysExPackets, UsbPort},
 };
-use vave_recovery::{ANSWER_BYTES, Connection, PacketQueue, Path, sysex_bytes};
+use vave_recovery::{ANSWER_BYTES, Connection, PacketQueue, Path, STATUS_BYTES, sysex_bytes};
 
 use crate::{
     recovery::{self, Core},
     scanner::Scanner,
-    status::{self, LONGEST_ANSWER},
-    vector,
+    status,
+    vector::{self, HandlerCell},
 };
 
 // Half the rate that the driver of the panel recommends, because each scan takes time
@@ -43,18 +41,7 @@ struct Service {
     core: Core,
 }
 
-struct Shared(UnsafeCell<Option<Service>>);
-
-#[expect(
-    unsafe_code,
-    reason = "an interrupt handler reaches its data only through a static"
-)]
-// SAFETY: `start` fills the cell before it enables the interrupt, and from then
-// on only the handler uses it. Both run on CPU0, and the handler does not
-// interrupt itself.
-unsafe impl Sync for Shared {}
-
-static SERVICE: Shared = Shared(UnsafeCell::new(None));
+static SERVICE: HandlerCell<Service> = HandlerCell::new();
 
 /// Attaches the USB device and starts the service interrupt, which owns the panel.
 ///
@@ -81,8 +68,8 @@ pub(crate) unsafe fn start(timer: Timer2, usb: Option<UsbPort>, panel: Play, cor
         connection: Connection::new(),
         core,
     };
-    // SAFETY: The interrupt is still off, so nothing else uses the cell.
-    unsafe { *SERVICE.0.get() = Some(service) };
+    // SAFETY: The caller promises that the interrupt is still off.
+    unsafe { SERVICE.fill(service) };
     vector::enable_service();
 }
 
@@ -123,9 +110,8 @@ impl Service {
             if send::<{ ANSWER_BYTES.div_ceil(3) }>(usb, &answer) {
                 self.core.answer_sent();
             }
-        } else if let Some((answer, length)) = status::ANSWER.peek()
-            && let Some(answer) = answer.get(..length)
-            && send::<{ LONGEST_ANSWER.div_ceil(3) }>(usb, answer)
+        } else if let Some(answer) = status::ANSWER.peek()
+            && send::<{ STATUS_BYTES.div_ceil(3) }>(usb, &answer)
         {
             status::ANSWER.clear();
         }
@@ -147,9 +133,6 @@ fn send<const PACKETS: usize>(usb: &mut MidiDevice, message: &[u8]) -> bool {
     reason = "an interrupt handler reaches its data only through a static"
 )]
 pub(crate) extern "C" fn handle() {
-    // SAFETY: `start` filled the cell before it enabled the interrupt, only this
-    // handler uses it now, and a handler does not interrupt itself.
-    if let Some(service) = unsafe { &mut *SERVICE.0.get() } {
-        service.run();
-    }
+    // SAFETY: This is the handler, and `run` does not use the cell.
+    unsafe { SERVICE.with(Service::run) };
 }

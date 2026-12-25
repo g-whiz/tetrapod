@@ -1,6 +1,7 @@
-use core::ops::RangeInclusive;
-
-use crate::sysex::{MESSAGE_BYTES, MESSAGE_HEADER};
+use crate::{
+    LoadReport,
+    sysex::{MESSAGE_BYTES, MESSAGE_HEADER, join, join_pair, split},
+};
 
 /// Asks any FM-1 to enter download mode.
 pub const DOWNLOAD_MESSAGE: [u8; MESSAGE_BYTES] = [0xf0, 0x22, 0x24, 0x35, 0x7d, 0xf7];
@@ -24,44 +25,151 @@ pub const STATUS_VERSION: u8 = 2;
 /// The length of the answer to [`STATUS_MESSAGE`].
 pub const STATUS_BYTES: usize = 44;
 
-/// The commands whose meaning the instrument chooses. Only a test build passes them on.
-pub const APP_COMMANDS: RangeInclusive<u8> = 0x40..=0x5f;
+const NO_BATTERY: [u8; 2] = [0x7f; 2];
+const LAST_BATTERY_COUNT: u16 = 1023;
+const EXTERNAL_POWER: u8 = 1;
+const CHARGER_ENABLED: u8 = 1 << 1;
+const CHARGE_FULL: u8 = 1 << 2;
+const TEST_BUILD: u8 = 1 << 5;
+const SUPPLY_READ: u8 = 1 << 6;
 
-/// The command in the answer to one of the [`APP_COMMANDS`].
-pub const APP_ANSWER: u8 = 0x05;
-
-/// The number of bytes that the instrument chooses in such an answer.
-pub const APP_ANSWER_CONTENT: usize = 18;
-
-/// The length of such an answer.
-pub const APP_ANSWER_BYTES: usize = 24;
-
-/// Returns the command of a message whose meaning the instrument chooses.
-///
-/// # Examples
-///
-/// ```
-/// use vave_recovery::{STATUS_MESSAGE, app_command};
-///
-/// assert_eq!(app_command([0xf0, 0x7d, 0x56, 0x42, 0x40, 0xf7]), Some(0x40));
-/// assert_eq!(app_command(STATUS_MESSAGE), None);
-/// ```
-#[must_use]
-pub fn app_command(message: [u8; MESSAGE_BYTES]) -> Option<u8> {
-    let [.., command, _] = message;
-    (message == own_message(command) && APP_COMMANDS.contains(&command)).then_some(command)
+/// The supply flags of the chip.
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "the firmware fills every field, and the message has no others"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SupplyFlags {
+    /// The external supply of 5 V is present.
+    pub external_power: bool,
+    /// The charger is enabled.
+    pub charger_enabled: bool,
+    /// The charger reports a full battery.
+    pub charge_full: bool,
 }
 
-/// Returns the answer to one of the [`APP_COMMANDS`]. Only the low 7 bits of each byte of
-/// `content` go into it, so it always is one whole message.
+/// What the firmware tells about its clock, its supply, and itself in the answer to a
+/// status request.
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "the firmware fills every field, and another set needs another version"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StatusReport {
+    /// Whether the firmware switched the clock. It found the clock switched otherwise.
+    pub has_switched_clock: bool,
+    /// The measured clock in units of 0.1 MHz.
+    pub clock_tenths_of_mhz: u16,
+    /// The last battery count, if there is a reading.
+    pub battery: Option<u16>,
+    /// The supply flags, if they could be read.
+    pub supply: Option<SupplyFlags>,
+    /// Whether the firmware obeys the [`TestCommand`]s.
+    pub is_test_build: bool,
+    /// The seconds since the main loop started.
+    pub uptime_s: u32,
+}
+
+impl StatusReport {
+    /// The length of the report in a message.
+    pub const BYTES: usize = 9;
+
+    /// The largest uptime that a message holds. It stays there after about 24 days.
+    pub const MAX_UPTIME_S: u32 = (1 << 21) - 1;
+
+    /// Returns the report in bytes of 7 bits, with the higher ones first. A number that
+    /// is too large becomes the largest one that fits.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_recovery::StatusReport;
+    ///
+    /// let report = StatusReport {
+    ///     has_switched_clock: true,
+    ///     clock_tenths_of_mhz: 3201,
+    ///     battery: Some(612),
+    ///     supply: None,
+    ///     is_test_build: false,
+    ///     uptime_s: 200,
+    /// };
+    /// assert_eq!(report.to_bytes(), [1, 25, 1, 4, 100, 0, 0, 1, 72]);
+    /// assert_eq!(StatusReport::from_bytes(report.to_bytes()), Some(report));
+    /// ```
+    #[must_use]
+    pub fn to_bytes(self) -> [u8; Self::BYTES] {
+        let [clock_high, clock_low] = split(self.clock_tenths_of_mhz.into());
+        let [battery_high, battery_low] = self.battery.map_or(NO_BATTERY, |count| {
+            split(count.min(LAST_BATTERY_COUNT).into())
+        });
+        let flag = |is_set: bool, bit: u8| if is_set { bit } else { 0 };
+        let supply = self.supply.map_or(0, |supply| {
+            SUPPLY_READ
+                | flag(supply.external_power, EXTERNAL_POWER)
+                | flag(supply.charger_enabled, CHARGER_ENABLED)
+                | flag(supply.charge_full, CHARGE_FULL)
+        });
+        let [uptime_high, uptime_middle, uptime_low] = split(self.uptime_s);
+        [
+            if self.has_switched_clock { 1 } else { 2 },
+            clock_high,
+            clock_low,
+            battery_high,
+            battery_low,
+            supply | flag(self.is_test_build, TEST_BUILD),
+            uptime_high,
+            uptime_middle,
+            uptime_low,
+        ]
+    }
+
+    /// Returns the report that [`to_bytes`](Self::to_bytes) gave, or nothing for bytes
+    /// that it never gives.
+    #[must_use]
+    pub fn from_bytes(bytes: [u8; Self::BYTES]) -> Option<Self> {
+        let [
+            clock,
+            clock_high,
+            clock_low,
+            battery_high,
+            battery_low,
+            flags,
+            uptime_high,
+            uptime_middle,
+            uptime_low,
+        ] = bytes;
+        let battery = [battery_high, battery_low];
+        let is_set = |bit: u8| flags & bit != 0;
+        let report = Self {
+            has_switched_clock: clock == 1,
+            clock_tenths_of_mhz: join_pair([clock_high, clock_low]),
+            battery: (battery != NO_BATTERY).then(|| join_pair(battery)),
+            supply: is_set(SUPPLY_READ).then(|| SupplyFlags {
+                external_power: is_set(EXTERNAL_POWER),
+                charger_enabled: is_set(CHARGER_ENABLED),
+                charge_full: is_set(CHARGE_FULL),
+            }),
+            is_test_build: is_set(TEST_BUILD),
+            uptime_s: join([0, uptime_high, uptime_middle, uptime_low]),
+        };
+        (report.to_bytes() == bytes).then_some(report)
+    }
+}
+
+/// Returns the answer to [`STATUS_MESSAGE`], which holds both reports after its version.
 #[must_use]
-pub fn app_answer(content: [u8; APP_ANSWER_CONTENT]) -> [u8; APP_ANSWER_BYTES] {
-    const { assert!(APP_ANSWER_BYTES == MESSAGE_HEADER.len() + 1 + APP_ANSWER_CONTENT + 1) };
-    let mut answer = [0xf7; APP_ANSWER_BYTES];
+pub fn status_answer(report: StatusReport, load: LoadReport) -> [u8; STATUS_BYTES] {
+    const {
+        assert!(
+            STATUS_BYTES == MESSAGE_HEADER.len() + 2 + StatusReport::BYTES + LoadReport::BYTES + 1
+        );
+    };
+    let mut answer = [0xf7; STATUS_BYTES];
     let bytes = MESSAGE_HEADER
         .into_iter()
-        .chain([APP_ANSWER])
-        .chain(content.map(|byte| byte & 0x7f));
+        .chain([STATUS_ANSWER, STATUS_VERSION])
+        .chain(report.to_bytes())
+        .chain(load.to_bytes());
     for (place, byte) in answer.iter_mut().zip(bytes) {
         *place = byte;
     }

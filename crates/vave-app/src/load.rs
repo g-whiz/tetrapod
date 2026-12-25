@@ -28,10 +28,6 @@ impl LoadMeter {
         self.report.slowest_permille = self.report.slowest_permille.max(permille);
     }
 
-    pub(crate) const fn blocks(&self) -> u32 {
-        self.report.blocks
-    }
-
     pub(crate) const fn add_late_block(&mut self) {
         self.report.late_blocks = self.report.late_blocks.saturating_add(1);
     }

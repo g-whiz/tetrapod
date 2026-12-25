@@ -60,7 +60,7 @@ fn fail_starts(failure: StartFailure) {
     if boot_count() == Some(0) {
         store(FailingStarts {
             failure,
-            left: FailingStarts::MOST,
+            left: FailingStarts::MAX_STARTS,
         });
         stop::halt_masked();
     }

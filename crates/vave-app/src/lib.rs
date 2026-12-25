@@ -23,7 +23,7 @@ mod limit;
 mod load;
 
 pub use app::{App, BLOCK_FRAMES, Block, REGION_HEIGHT, Storage};
-pub use input::{CONTROLS, Input, PacketKind};
+pub use input::{Input, PacketKind};
 pub use limit::limit;
 pub use vave_recovery::LoadReport;
 pub use vave_ui::{Region, Time};
