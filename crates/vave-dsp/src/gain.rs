@@ -80,15 +80,7 @@ impl StereoGain {
     /// The lengths follow the same rule as in [`render`](Self::render). The function
     /// is safe to call in the audio path.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
-        let frames = left.len().min(right.len());
-        let moving = self.0.moving_frames(frames);
-        let (moving_left, left) = left[..frames].split_at_mut(moving);
-        let (moving_right, right) = right[..frames].split_at_mut(moving);
-        let mut line = self.0.line();
-        multiply(moving_left, moving_right, || line.advance());
-        self.0.skip(frames);
-        let gains = self.0.values();
-        multiply(left, right, || gains);
+        process(&mut self.0, left, right);
     }
 
     /// Writes what [`add`](Self::add) would give on two silent channels, which saves the time
@@ -207,6 +199,38 @@ impl FadeOut {
             self.points += 1;
             self.gains.set_target(self.from.map(|gain| factor * gain));
             add(&mut self.gains, input, left, right);
+        }
+    }
+
+    /// Multiplies the next [`TICK_FRAMES`] frames of both channels by the falling gains.
+    ///
+    /// It fades a stereo sound, and starts from `StereoGain::new(1.0, 1.0)` for one that has
+    /// its level already. After the end of the fade, both channels are silent. The function
+    /// is safe to call in the audio path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_dsp::{FadeOut, StereoGain, TICK_FRAMES};
+    ///
+    /// let mut fade = StereoGain::new(1.0, 1.0).fade_out();
+    /// let (mut left, mut right) = ([0.0; 32], [0.0; 32]);
+    /// for _ in 0..FadeOut::FRAMES / usize::from(TICK_FRAMES) {
+    ///     (left, right) = ([0.5; 32], [-0.5; 32]);
+    ///     fade.process(&mut left, &mut right);
+    /// }
+    /// assert_eq!((left[31], right[31]), (0.0, 0.0));
+    /// ```
+    pub fn process(&mut self, left: &mut [f32; TICK], right: &mut [f32; TICK]) {
+        const POINT: usize = POINT_FRAMES as usize;
+        let (lefts, _) = left.as_chunks_mut::<POINT>();
+        let (rights, _) = right.as_chunks_mut::<POINT>();
+        for (left, right) in lefts.iter_mut().zip(rights) {
+            let factor = FADE_SHAPE.get(self.points).copied();
+            self.points += usize::from(factor.is_some());
+            let factor = factor.unwrap_or(0.0);
+            self.gains.set_target(self.from.map(|gain| factor * gain));
+            process(&mut self.gains, left, right);
         }
     }
 
@@ -354,6 +378,19 @@ fn add<const FRAMES: u16>(
     run(gains, input, left, right, |output, sample| {
         *output += sample;
     });
+}
+
+#[inline]
+fn process<const FRAMES: u16>(gains: &mut Ramps<2, FRAMES>, left: &mut [f32], right: &mut [f32]) {
+    let frames = left.len().min(right.len());
+    let moving = gains.moving_frames(frames);
+    let (moving_left, left) = left[..frames].split_at_mut(moving);
+    let (moving_right, right) = right[..frames].split_at_mut(moving);
+    let mut line = gains.line();
+    multiply(moving_left, moving_right, || line.advance());
+    gains.skip(frames);
+    let gains = gains.values();
+    multiply(left, right, || gains);
 }
 
 #[inline]

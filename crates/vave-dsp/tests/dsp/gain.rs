@@ -136,6 +136,24 @@ fn a_fade_starts_at_the_present_gain_and_falls_to_zero() {
     assert_eq!((left, right), ([3.0; TICK], [4.0; TICK]));
 }
 
+#[test]
+fn a_fade_in_place_gives_what_the_added_one_gives_and_then_silence() {
+    let mut frames = (1..).map(|frame: u16| (0.7 * f32::from(frame)).sin());
+    for (left_gain, right_gain) in [(1.0, 1.0), (0.25, 2.0)] {
+        let mut added = StereoGain::new(left_gain, right_gain).fade_out();
+        let mut in_place = added;
+        for tick in 0..2 * FadeOut::FRAMES / TICK {
+            let input = core::array::from_fn(|_| frames.next().unwrap());
+            let (mut left, mut right) = ([0.0; TICK], [0.0; TICK]);
+            added.add(&input, &mut left, &mut right);
+            let (mut lefts, mut rights) = (input, input);
+            in_place.process(&mut lefts, &mut rights);
+            assert_eq!((lefts, rights), (left, right), "tick {tick}");
+            assert_eq!(in_place.is_over(), added.is_over());
+        }
+    }
+}
+
 /// Returns the power from 500 Hz to 2 kHz of a full-scale sine of 55 Hz that ends at
 /// its peak with a fade, relative to that of the sine.
 #[expect(clippy::cast_possible_truncation, reason = "a signal holds f32")]
