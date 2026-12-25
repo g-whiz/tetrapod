@@ -6,7 +6,7 @@ mod value;
 
 use core::fmt::{self, Write as _};
 
-use vave_engine::waveform::Column;
+use vave_engine::{chops::Chop, waveform::Column};
 use vave_mod::Norm;
 use vave_seq::{
     ClipId, ClipIndex, ClipPosition, Condition, Launch, Level, Note, NoteNumber, TrackIndex,
@@ -626,12 +626,8 @@ fn chop_cell(
 /// Draws the editor of a chop: the whole recording in small, the part in view, and the
 /// start and the end in milliseconds.
 fn chop(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
-    const LEFT: i16 = 8;
-    const WHOLE: Area = Area::new(GAP, 4, 232, 24);
-    const PANEL: Area = Area::new(GAP, 32, 232, 172);
-    const MIDDLE: i16 = PANEL.y + PANEL.height / 2;
-    canvas.rounded(WHOLE, CLIP_RADIUS, theme::PANEL);
-    canvas.rounded(PANEL, CARD_RADIUS, theme::PANEL);
+    canvas.rounded(CHOP_WHOLE, CLIP_RADIUS, theme::PANEL);
+    canvas.rounded(CHOP_PANEL, CARD_RADIUS, theme::PANEL);
     let Some(chop) = session.chops().get(interface.sound()) else {
         return;
     };
@@ -639,47 +635,85 @@ fn chop(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     let Some(recording) = recording else {
         return;
     };
-    let shades = theme::track(interface.track());
-    let colour = theme::recording(shades, chop.recording());
-    let waves = interface.waves();
     let wanted = interface.chop_view(chop.recording());
     let is_same = |part: &Part| part.recording == chop.recording();
-    let (columns, part) = waves.view();
-    let part = part.filter(is_same);
-    let (columns, view) = part.map_or((&[][..], wanted), |part| (columns, part));
-
-    let all = Part {
-        start: 0,
-        end: recording.samples(),
-        ..wanted
-    };
-    let (whole, part) = waves.whole();
-    let whole = part.filter(is_same).map_or(&[][..], |_| whole);
-    if canvas.shows(WHOLE.y - 2, WHOLE.height + 4) {
-        let place = (WHOLE.y + WHOLE.height / 2, 9);
-        let (start, end) = (all.column(chop.start()), all.column(chop.end()));
-        canvas.lines(LEFT, wave_lines(whole, place), theme::QUIET_TEXT);
-        let inside = whole.get(usize::from(start)..usize::from(end));
-        let lines = wave_lines(inside.unwrap_or_default(), place);
-        canvas.lines(LEFT + start.cast_signed(), lines, colour);
-        let (first, end) = (all.column(view.start), all.column(view.end));
-        let width = (end.saturating_sub(first)).cast_signed().max(6);
-        let area = Area::new(
-            LEFT + first.cast_signed() - 2,
-            WHOLE.y,
-            width + 4,
-            WHOLE.height,
-        );
-        canvas.frame(area, SMALL_RADIUS, 2, theme::TEXT);
-    }
-
-    if canvas.shows(PANEL.y, PANEL.height) {
-        let (start, end) = (view.column(chop.start()), view.column(chop.end()));
-        let columns_of = |range: core::ops::Range<u16>| {
-            let range = usize::from(range.start)..usize::from(range.end);
-            wave_lines(columns.get(range).unwrap_or_default(), (MIDDLE, 76))
+    let (columns, part) = interface.waves().view();
+    let view = part.filter(is_same).unwrap_or(wanted);
+    if canvas.shows(CHOP_WHOLE.y - 2, CHOP_WHOLE.height + 4) {
+        let all = Part {
+            start: 0,
+            end: recording.samples(),
+            ..wanted
         };
-        let x = |column: u16| LEFT + column.cast_signed();
+        whole_recording(canvas, interface, chop, all, view);
+    }
+    if canvas.shows(CHOP_PANEL.y, CHOP_PANEL.height) {
+        let columns = part.filter(is_same).map_or(&[][..], |_| columns);
+        part_in_view(canvas, interface, chop, columns, view);
+    }
+    for edge in Edge::BOTH {
+        let text = milliseconds(edge.of(chop), recording.sample_rate(), wanted);
+        let width = SMALL.width(text.as_str()) + 16;
+        let x = match edge {
+            Edge::Start => GAP,
+            Edge::End => 236 - width,
+        };
+        let (back, front) = if edge == interface.edge() {
+            (theme::SELECTED, theme::INK)
+        } else {
+            (theme::RAISED, theme::TEXT)
+        };
+        canvas.rounded(Area::new(x, 210, width, 26), CLIP_RADIUS + 1, back);
+        canvas.text(&SMALL, text.as_str(), (x + 8, 223), front);
+    }
+}
+
+/// The whole recording and the part in view in the editor of a chop, and the first column
+/// of both waveforms.
+const CHOP_WHOLE: Area = Area::new(GAP, 4, 232, 24);
+const CHOP_PANEL: Area = Area::new(GAP, 32, 232, 172);
+const CHOP_LEFT: i16 = 8;
+
+/// Draws the recording `all` with the chop in colour and a frame around `view`.
+fn whole_recording(
+    canvas: &mut Canvas<'_>,
+    interface: &Interface,
+    chop: Chop,
+    all: Part,
+    view: Part,
+) {
+    let colour = theme::recording(theme::track(interface.track()), chop.recording());
+    let (whole, part) = interface.waves().whole();
+    let is_shown = part.is_some_and(|part| part.recording == chop.recording());
+    let whole = if is_shown { whole } else { &[] };
+    let place = (CHOP_WHOLE.y + CHOP_WHOLE.height / 2, 9);
+    canvas.lines(CHOP_LEFT, wave_lines(whole, place), theme::QUIET_TEXT);
+    let (start, end) = (all.column(chop.start()), all.column(chop.end()));
+    let inside = whole.get(usize::from(start)..usize::from(end));
+    let lines = wave_lines(inside.unwrap_or_default(), place);
+    canvas.lines(CHOP_LEFT + start.cast_signed(), lines, colour);
+
+    let (first, end) = (all.column(view.start), all.column(view.end));
+    let width = end.saturating_sub(first).cast_signed().max(6);
+    let x = CHOP_LEFT + first.cast_signed() - 2;
+    let area = Area::new(x, CHOP_WHOLE.y, width + 4, CHOP_WHOLE.height);
+    canvas.frame(area, SMALL_RADIUS, 2, theme::TEXT);
+}
+
+/// Draws the waveform of `view` with the chop on its own background, and the edges.
+fn part_in_view(
+    canvas: &mut Canvas<'_>,
+    interface: &Interface,
+    chop: Chop,
+    columns: &[Column],
+    view: Part,
+) {
+    const PANEL: Area = CHOP_PANEL;
+    let shades = theme::track(interface.track());
+    let colour = theme::recording(shades, chop.recording());
+    let (start, end) = (view.column(chop.start()), view.column(chop.end()));
+    let x = |column: u16| CHOP_LEFT + column.cast_signed();
+    if start < end {
         let (left, right) = (x(start), x(end));
         let (mut filled, mut rounded) = ((left, right), (left, right));
         if start == 0 {
@@ -696,33 +730,25 @@ fn chop(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
             canvas.rounded(area(rounded), CARD_RADIUS, shades.clip);
         }
         canvas.fill(area(filled), shades.clip);
-        canvas.lines(LEFT, columns_of(0..start), theme::OUTSIDE);
-        canvas.lines(x(start), columns_of(start..end), colour);
-        canvas.lines(x(end), columns_of(end..COLUMNS), theme::OUTSIDE);
-        for is_drawn_selected in [false, true] {
-            for (edge, sample) in [(Edge::Start, chop.start()), (Edge::End, chop.end())] {
-                let is_selected = edge == interface.edge();
-                if is_selected == is_drawn_selected && (view.start..=view.end).contains(&sample) {
-                    marker(canvas, edge, x(view.column(sample)), PANEL, is_selected);
-                }
+    }
+    for (range, colour) in [
+        (0..start, theme::OUTSIDE),
+        (start..end, colour),
+        (end..COLUMNS, theme::OUTSIDE),
+    ] {
+        let first = x(range.start);
+        let range = usize::from(range.start)..usize::from(range.end);
+        let columns = columns.get(range).unwrap_or_default();
+        let middle = PANEL.y + PANEL.height / 2;
+        canvas.lines(first, wave_lines(columns, (middle, 76)), colour);
+    }
+    for is_drawn_selected in [false, true] {
+        for edge in Edge::BOTH {
+            let (sample, is_selected) = (edge.of(chop), edge == interface.edge());
+            if is_selected == is_drawn_selected && (view.start..=view.end).contains(&sample) {
+                marker(canvas, edge, x(view.column(sample)), PANEL, is_selected);
             }
         }
-    }
-
-    for (edge, sample) in [(Edge::Start, chop.start()), (Edge::End, chop.end())] {
-        let text = milliseconds(sample, recording.sample_rate(), wanted);
-        let width = SMALL.width(text.as_str()) + 16;
-        let x = match edge {
-            Edge::Start => GAP,
-            Edge::End => 236 - width,
-        };
-        let (back, front) = if edge == interface.edge() {
-            (theme::SELECTED, theme::INK)
-        } else {
-            (theme::RAISED, theme::TEXT)
-        };
-        canvas.rounded(Area::new(x, 210, width, 26), CLIP_RADIUS + 1, back);
-        canvas.text(&SMALL, text.as_str(), (x + 8, 223), front);
     }
 }
 

@@ -214,3 +214,69 @@ fn the_editor_of_a_chop_that_is_not_set_changes_nothing() {
     stage.draw();
     assert_eq!(stage.session.chops().get(2), None);
 }
+
+/// Returns the rows of the display that show the part in view of a chop.
+fn panel(stage: &Stage) -> Vec<[u8; 2]> {
+    stage.drawn_from(0)[32 * 240..204 * 240].to_vec()
+}
+
+#[test]
+fn a_fine_step_moves_the_edge_on_the_display_at_every_zoom() {
+    let mut stage = editor(5);
+    stage.turn(Knob::Select, 1);
+    for zoom in 0..40 {
+        stage.turn(ZOOM, 1);
+        let before = panel(&stage);
+        stage.turn(FINE, -1);
+        assert!(panel(&stage) != before, "after {zoom} detents of zoom");
+    }
+}
+
+#[test]
+fn scrolling_moves_the_view_and_shows_nothing_of_a_chop_outside_it() {
+    let mut stage = editor(5);
+    stage.turn(ZOOM, 9);
+    stage.read_waveforms();
+    stage.turn(SCROLL, 2);
+    stage.read_waveforms();
+    let inside = stage.drawn_from(0)[40 * 240 + 120];
+    let first_inside = |stage: &mut Stage| {
+        stage.read_waveforms();
+        let picture = stage.drawn_from(0);
+        picture[40 * 240..41 * 240]
+            .iter()
+            .position(|pixel| *pixel == inside)
+    };
+    stage.turn(SCROLL, -6);
+    let before = first_inside(&mut stage).unwrap();
+    stage.turn(SCROLL, 2);
+    let after = first_inside(&mut stage).unwrap();
+    assert!(
+        after < before,
+        "the chop moves to the left: {before} {after}"
+    );
+    for detents in [-100, 100] {
+        for _ in 0..20 {
+            stage.turn(SCROLL, detents);
+        }
+        stage.read_waveforms();
+        let picture = panel(&stage);
+        let place = picture.iter().position(|pixel| *pixel == inside);
+        assert_eq!(place, None, "after {detents} detents");
+    }
+}
+
+#[test]
+fn an_undo_shows_the_chop_that_it_changes() {
+    let mut stage = editor(2);
+    let start = chop(&stage, 2);
+    stage.turn(START, 1);
+    stage.tap(white(5));
+    stage.wait(1_000);
+    let other = chop(&stage, 5);
+    stage.chord(button(Button::Edit), button(Button::OctaveDown));
+    assert_eq!(chop(&stage, 2), start);
+    stage.turn(START, 1);
+    assert_ne!(chop(&stage, 2), start);
+    assert_eq!(chop(&stage, 5), other);
+}
