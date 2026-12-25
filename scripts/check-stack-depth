@@ -14,7 +14,8 @@ Exits 1 when a file breaks one of these rules:
     interrupt counts once, because interrupts of different priorities can nest.
   - No function can call itself, and each one leaves the stack as it found it.
   - Every call or jump leads to a place that the check can find. Calls through an
-    address in a register are allowed only where stack-depth-code lists them.
+    address in a register are allowed only where stack-depth-code lists them, and only
+    if the image holds the listed number of functions that they can lead to.
   - The image holds vave_exception_entry, the entry for exceptions, and it uses no
     stack.
 

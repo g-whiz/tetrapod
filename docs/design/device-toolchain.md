@@ -170,9 +170,9 @@ A frame that skips the last 1,024 bytes without a write to them is therefore cer
 - A function can call itself, or does not leave the stack as it found it.
 - A call or a jump leads to an address in a register that the check cannot find, and `scripts/stack-depth-code` does not list the call.
 
-The labels of the interface use the formatting code of `core`, which calls functions through their addresses. The check lists the functions of `core` that do this. For each of their calls it takes the deepest formatter or writer whose address is anywhere in the image. In the same way, it lists the one function of `vave-app` that calls the clock through its address.
+The labels of the interface use the formatting code of `core`, which calls functions through their addresses. The check lists the functions of `core` that do this. For each of their calls it takes the deepest formatter or writer whose address is anywhere in the image. In the same way, it lists the one function of `vave-app` that calls the clock through its address. The list also holds the number of functions that each call can lead to, which the check prints. It rejects an image with another number, because a pattern can miss a function whose name has changed.
 
-The largest sums are 9,668 bytes for the main stack in the test build and 740 bytes for that of the interrupts in both builds (calculated by the check). The largest one of the main stack comes from the start, which computes the breaks. The main loop with the interface and the sounds takes at most 5,644 bytes. `just check-device-sound` and `just check-device-silence` print what the emulator measured. `vave-dsp-check` is not part of this check.
+The largest sums are 9,676 bytes for the main stack in the test build and 740 bytes for that of the interrupts in both builds (calculated by the check). The largest one of the main stack comes from the start, which computes the breaks. The main loop with the interface and the sounds takes at most 5,644 bytes. `just check-device-sound` and `just check-device-silence` print what the emulator measured. `vave-dsp-check` is not part of this check.
 
 The USB driver of `fm1` needs two parts of the chip that the emulator leaves out (Section 4 of `docs/research/rust-toolchain.md`). The runner puts them on the emulated bus, with the behaviour that the driver expects [BSP-COPY]:
 

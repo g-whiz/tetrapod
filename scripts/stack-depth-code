@@ -29,15 +29,17 @@ CORE_CALLS = {
 WRITER = r"<.+ as core::fmt::Write>::write_(str|char)"
 # The calls through an address in a register that vave-app makes to read the clock, and
 # that the formatting code of the standard library makes. Each may lead to every function of that name whose address the image
-# holds. A writer's write_fmt is not among them, because that code never calls it.
+# holds. A writer's write_fmt is not among them, because that code never calls it. The
+# number says how many such functions there are. Another number means that the pattern
+# misses one after a change of a name, or that the image has a new one to look at.
 HELD_CALLS = {
-    "<vave_app::clock::Clock>::now": r"fm1::time::cycles",
-    "core::fmt::write": rf"{WRITER}|<.+ as core::fmt::\w+>::fmt",
-    "<core::fmt::Formatter>::pad_integral": WRITER,
-    "<core::fmt::Formatter>::pad_integral::write_prefix": WRITER,
-    "<core::fmt::Formatter>::padding": WRITER,
-    "<core::fmt::PostPadding>::write": WRITER,
-    "<&str as core::fmt::Display>::fmt": WRITER,
+    "<vave_app::clock::Clock>::now": (r"fm1::time::cycles", 1),
+    "core::fmt::write": (rf"{WRITER}|<.+ as core::fmt::\w+>::fmt", 8),
+    "<core::fmt::Formatter>::pad_integral": (WRITER, 2),
+    "<core::fmt::Formatter>::pad_integral::write_prefix": (WRITER, 2),
+    "<core::fmt::Formatter>::padding": (WRITER, 2),
+    "<core::fmt::PostPadding>::write": (WRITER, 2),
+    "<&str as core::fmt::Display>::fmt": (WRITER, 2),
 }
 # The entry for exceptions. It never returns, so its instructions do not show that an
 # interrupt leads to it. The stack pointer may be the fault that it handles.
@@ -233,7 +235,8 @@ class Walk:
         self.known = {}
         self.active = []
         self.core_calls = {}
-        self.held_calls = {name: image.held(pattern) for name, pattern in HELD_CALLS.items()}
+        names = set(image.names.values())
+        self.held_calls = {name: image.held(pattern) for name, (pattern, _) in HELD_CALLS.items() if name in names}
 
     def register_call(self, address, register):
         """Returns the functions that a call through an address in a register can lead to."""
@@ -248,6 +251,15 @@ class Walk:
             raise Rejection(f"{name} calls an address in a register at {address:#x}, and the list has no such call")
         self.core_calls[address] = (name, callee)
         return self.image.core[callee]
+
+    def check_held(self):
+        """Returns how many functions each listed call through an address can lead to."""
+        for name, found in self.held_calls.items():
+            _, expected = HELD_CALLS[name]
+            if len(found) != expected:
+                held = ", ".join(self.image.names[address] for address in found) or "none"
+                raise Rejection(f"{name} can call {len(found)} functions through an address, and the list says {expected}: {held}")
+        return ", ".join(f"{name} {len(found)}" for name, found in self.held_calls.items())
 
     def check_list(self):
         found = collections.Counter(self.core_calls.values())
@@ -370,6 +382,7 @@ def check(directory, elf):
     image = Image(directory, elf)
     walk = Walk(image)
     depths = {start: walk.from_start(start) for start in image.starts}
+    held = walk.check_held()
     walk.check_list()
     symbols = image.symbols
     main = walk.from_start(symbols["__fm1_image_entry"])
@@ -397,7 +410,7 @@ def check(directory, elf):
                 f"it can use {used} of the {size} bytes of the {name}, and {RESERVE} must stay unused:\n{path}"
             )
         lines.append(f"at most {used} of the {size} bytes of the {name}")
-    return ", ".join(lines)
+    return ", ".join(lines) + f"\n  functions that a call through an address can lead to: {held}"
 
 
 def main(arguments):

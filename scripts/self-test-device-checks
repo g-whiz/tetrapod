@@ -297,6 +297,27 @@ assemble_calls "${work}/formatter.elf" <<'EOF'
 table:
     .long "<Loop as core::fmt::Display>::fmt"
 EOF
+# Its formatting code can reach only one formatter, and the list knows eight.
+assemble_calls "${work}/one-formatter.elf" <<'EOF'
+    [--sp] = rets
+    call 1f
+    pc = [sp++]
+    .globl "core::fmt::write"
+    .type "core::fmt::write",@function
+"core::fmt::write":
+1:
+    [--sp] = rets
+    call r4
+    pc = [sp++]
+    .globl "<Plain as core::fmt::Display>::fmt"
+    .type "<Plain as core::fmt::Display>::fmt",@function
+"<Plain as core::fmt::Display>::fmt":
+    rts
+    .globl table
+    .type table,@object
+table:
+    .long "<Plain as core::fmt::Display>::fmt"
+EOF
 assemble_calls "${work}/register-stack.elf" <<'EOF'
     sp = r4
     rts
@@ -414,6 +435,7 @@ expect_depth_failure "other jumps to an address in a register" register-jump.elf
 expect_depth_failure "other holds the instruction 'sp = r4'" register-stack.elf
 expect_depth_failure "can call itself" recursion.elf
 expect_depth_failure "core::fmt::write at" formatter.elf
+expect_depth_failure "core::fmt::write can call 1 functions through an address, and the list says 8: <Plain as" one-formatter.elf
 expect_depth_failure "other leaves with the wrong stack" left-over.elf
 expect_depth_failure "with two depths of the stack" loop.elf
 expect_depth_failure "of the 2048 bytes of the main stack, and 1024 must stay unused" small-main.elf
