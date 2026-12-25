@@ -53,7 +53,10 @@ case "$1" in
         }
         printf 'time = 1\nanswer = received\n'
         if [[ -e "${FAKE}/set/restarts" ]]; then
-            rm -- "${FAKE}/set/restarts"
+            restarts="$(value restarts once)"
+            if [[ "${restarts}" == once ]]; then
+                rm -- "${FAKE}/set/restarts"
+            fi
             [[ -z "$(value after-keep-alive "")" ]] || value after-keep-alive "" >"${FAKE}/unit"
             exit 7
         fi

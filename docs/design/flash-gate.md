@@ -392,6 +392,7 @@ The tool shares the messages, the test commands, and the three record formats wi
 | `wait` | Waits up to 60 s for an answer to the status request or for download mode |
 | `test NAME` | Sends one test command, after the unit has answered the status request |
 | `prove NAME` | Triggers one recovery function and checks what the unit does (Section 7.2) |
+| `count-blocks` | Asks a test build for the number of audio blocks since its start, with the command `40` of `vave-app`, and prints it |
 | `download-mode` | Sends the `7D` message |
 | `records FILE` | Decodes the output of the RAM reader |
 
@@ -399,7 +400,7 @@ The tool holds the messages of Section 6.2 of `docs/design/device-access.md` tha
 
 The tool empties its input before each request, because an old answer can wait there, and it waits 2 s for the answer. The input counts as empty after 200 ms without a byte, or after 1 s if bytes keep coming, and sending may take 1 s. These limits are choices of this project.
 
-`vave-unit keep-alive` ends when the unit leaves. A restarted test build then waits for messages again, and would enter download mode after 300 s. `just unit keep-alive` and the `tmux` session therefore wait with `vave-unit wait`, and send messages again once the unit answers. They end when the unit is in download mode, runs other firmware, or stays away for 60 s.
+`vave-unit keep-alive` ends when the unit leaves. A restarted test build then waits for messages again, and would enter download mode after 300 s. `just unit keep-alive` and the `tmux` session therefore wait with `vave-unit wait`, and send messages again once the unit answers. They end when the unit is in download mode, runs other firmware, or stays away for 60 s. They also go over only 3 restarts, because a build that crashes after more than 30 s would otherwise restart for ever and nobody would notice. After each restart, the first answer names the cause of the reset. When the unit leaves once more, they end with an error, and a test build enters download mode 300 s after its next start. Restarts on purpose count too.
 
 `keep-alive` opens the device only while it uses it, because the kernel lets one program at a time read it. Another command that finds the device in use tries again for 5 s.
 
@@ -417,6 +418,7 @@ Each line of the output has the form `name = value`, and errors go to the standa
 | `keep-alive` | One block for each message, with an empty line after it: `time`, `answer` (`received`, `none`, `damaged`, `busy`, or `unchanged` if nothing differs from the block before), and after `received` also `reset_cause`, `system_reset_cause`, `boot_count`, `boot_reason`, and `boot_record_written`. The causes and the reason have a second line whose name ends in `_text`. |
 | `wait` | `state` (`running` or `download-mode`), and after `running` also the lines of `status` |
 | `prove NAME` | `moment = before` and the lines of a keep-alive answer, `sent`, `waiting`, or `action`, the times `answered_after_ms`, `left_after_ms`, or `arrived_after_ms`, and at the end `state = download-mode`, or for `watchdog` `moment = after` and the lines of the new answer |
+| `count-blocks` | `time` and `blocks` |
 | `test NAME`, `download-mode` | `sent`, with the name of the test or `download-mode` |
 | `records FILE` | `boot_record`, `clock_record`, and `test_record` (`valid` or `unknown`), each followed by its content if it is valid |
 

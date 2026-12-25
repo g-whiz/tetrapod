@@ -95,6 +95,7 @@ log_delay_s=3
 copy_limit=50
 download_mode_limit=200
 keep_alive_limit=150
+keep_alive_restarts=3
 normal_start_limit=3
 # In halves of a second.
 firmware_limit=60
@@ -601,13 +602,22 @@ record_bootstrap() {
 }
 
 # A restart ends the program that sends them, and the build then waits for messages anew.
+# A build that keeps crashing gets no more of them after a few restarts, so that it enters
+# download mode.
 send_keep_alive() {
-    local status=0
+    local status=0 restarts=0
     "$1" keep-alive || status=$?
     while [[ "${status}" -eq 3 || "${status}" -eq 7 ]]; do
+        if ((restarts == keep_alive_restarts)); then
+            printf 'failed: the unit left USB again after %s restarts, so no more keep-alive messages are sent, and a test build enters download mode 300 s after its next start\n' \
+                "${restarts}" >&2
+            return 1
+        fi
+        restarts=$((restarts + 1))
         status=0
         "$1" wait || status=$?
         [[ "${status}" -eq 0 ]] || break
+        say "restart ${restarts} of at most ${keep_alive_restarts}, and the next answer names the cause of the reset"
         "$1" keep-alive || status=$?
     done
     return "${status}"
