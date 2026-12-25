@@ -4,8 +4,9 @@ use crate::canvas::{Area, Canvas, Colour};
 
 /// The widest plot in columns, with one more on each side.
 const POINTS: usize = 214;
-/// The estimated cycles for the columns of a curve beside those of the canvas.
-pub(super) const CURVE_CYCLES: u32 = 60_000;
+/// What a curve takes of the cycles of a step. It is all of them, so that a step computes
+/// one curve.
+pub(super) const CURVE_CYCLES: u32 = 80_000;
 
 /// A curve in an area of the display, with a row for each column.
 pub(super) struct Plot {
