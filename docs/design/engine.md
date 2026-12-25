@@ -47,7 +47,7 @@ Section 2 of `docs/design/architecture.md` defines block, control tick, track, i
 | `Track`, 4 times | `TrackModulation`, instrument, inserts, channel, and its output block | Nothing |
 | `Sum` | The gains with which each track goes to the master and to the sends, with mute, solo, and throws | The output of all tracks |
 | `DelaySend`, `ReverbSend` | A kernel, its return level, and its block | The sum |
-| `Master` | Master level and safety limiter | The sum and both sends |
+| `Master` | Master level, the filter that removes an offset, and safety limiter | The sum and both sends |
 
 `Mixer` holds the last three rows. The crate uses `vave-dsp`, `vave-mod`, and `vave-seq`, because `BlockOutput` and its events belong to `vave-seq`. The rejected alternative was an event type of the engine, which the firmware would have to fill by copying every event.
 
@@ -1126,6 +1126,8 @@ The kernel `mixer` plays 8 blocks of noise on four tracks. Level, pan, and sends
 
 The hand-made stages belong to `vave-kernels`, which stays at `"s"`.
 
+The table is older than the filter of Section 8.2.4 and the lines of the channel over 128 frames. At 3, the filter adds 2,600 to `Master`, and the lines add 3,600 to the four channels.
+
 With the real stages, the slowest block of the full load therefore costs at most about 57,000 cycles more at `"s"` and 48,000 more at 3 (calculated from the table, and not from a load with these stages). That is the worst case of the kernel, in which all gains, the decay, and all levels move, and it adds up stages that need the most in different blocks. `Sum` uses a shorter loop for each bus whose gains rest, adds without a product while no track is muted, and clears a bus to which no track goes.
 
 These changes saved cycles without a change of any bit of the output. The figures are for the slowest block of an earlier version of the kernel, in which no mute moved, so they are lower than those of the first table:
@@ -1490,8 +1492,8 @@ The table of costs is never lower than the kernels `song-*`, which play the real
 
 | Kernel | By the table, CPU0 | By the kernel, CPU0 | By the table, CPU1 | By the kernel, CPU1 |
 | --- | --- | --- | --- | --- |
-| `song-busy` | 335 | 279 | 656 | 573 |
-| `song-slowest` | 466 | 456 | 803 | 708 |
+| `song-busy` | 335 | 280 | 656 | 576 |
+| `song-slowest` | 466 | 458 | 803 | 713 |
 
 Two entries explain most of the difference on CPU1. `INSERTS_AND_CHANNEL` comes from the hand-made inserts, among them an EQ. `MIXER` includes the EQ and the compressor of the master chain, which the engine does not have yet. The plan can therefore end voices in blocks that would fit by the kernels.
 
@@ -1549,14 +1551,14 @@ These sizes were measured with `size_of` on a target with addresses of 32 bits:
 
 | Type | Bytes |
 | --- | --- |
-| `Engine` | 45,860 |
-| `Track` | 9,992, of the 15,360 that the limits allow without the reserved rows |
+| `Engine` | 46,012 |
+| `Track` | 10,028, of the 15,360 that the limits allow without the reserved rows |
 | `TrackModulation` | 5,732 |
 | `Kit`, `Synthesizer`, `Sampler` | 2,600, 1,532, and 556 |
 | `InsertSlot` | 164 |
 | `TrackAudio` | 1,056 |
-| `TrackReport`, `Channel` | 64 and 40 |
-| `Mixer`, without the lines of the delay and the reverb | 5,892 |
+| `TrackReport`, `Channel` | 64 and 76 |
+| `Mixer`, without the lines of the delay and the reverb | 5,900 |
 
 A track has one instrument at present, so the second instrument of the table is still to come with step 15.
 

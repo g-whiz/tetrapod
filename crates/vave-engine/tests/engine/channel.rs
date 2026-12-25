@@ -151,14 +151,17 @@ fn a_level_that_changes_on_the_way_goes_on_from_where_it_is() {
 #[test]
 fn a_lane_reaches_its_level_in_each_tick_and_a_resting_lane_does_not_shorten_a_turn() {
     let mut modulation = modulation();
-    let level = modulation.patch().parameter(Place::Channel, LEVEL).unwrap();
-    let lane = LaneIndex::new(0).unwrap();
-    let change = PatchChange::Lane(lane, Some(Lane::new(level)));
-    modulation.apply(&change).unwrap();
+    let [lane, other] = [0, 1].map(|lane| LaneIndex::new(lane).unwrap());
+    for (lane, number) in [(lane, LEVEL), (other, PAN)] {
+        let parameter = modulation.patch().parameter(Place::Channel, number);
+        let change = PatchChange::Lane(lane, Some(Lane::new(parameter.unwrap())));
+        modulation.apply(&change).unwrap();
+    }
     set_base(&mut modulation, LEVEL, Norm::ONE);
     let gains = gains(8, &mut modulation, |tick, modulation| {
         let hold = |value| Some(Segment::new(value, value, Interpolation::Hold, 0, 0));
         match tick {
+            0 => modulation.set_segment(other, hold(Norm::HALF)),
             1 => modulation.set_segment(lane, hold(Norm::ZERO)),
             2 => modulation.set_segment(lane, hold(Norm::ONE)),
             3 => modulation.set_segment(lane, None),
@@ -189,13 +192,22 @@ fn a_connection_to_the_level_does_not_shorten_a_turn_of_the_pan() {
         modulation.apply(&change).unwrap();
     }
     set_base(&mut modulation, LEVEL, Norm::ONE);
+    set_base(&mut modulation, PAN, Norm::ZERO);
     let [left, right] = gains(8, &mut modulation, |tick, modulation| match tick {
         1 => set_base(modulation, PAN, Norm::ONE),
         6 => set_base(modulation, 0, Norm::ONE),
         _ => {}
     });
     assert_lines(&left, &[(0, 1.0), (32, 1.0), (160, 0.0), (256, 0.0)]);
-    assert_lines(&right, &[(0, 1.0), (192, 1.0), (224, 0.0), (256, 0.0)]);
+    let points = [
+        (0, 0.0),
+        (32, 0.0),
+        (160, 1.0),
+        (192, 1.0),
+        (224, 0.0),
+        (256, 0.0),
+    ];
+    assert_lines(&right, &points);
 }
 
 /// Returns the loudest click of a change at frame 1024 of the measure, on either side.
