@@ -180,7 +180,7 @@ fn wrong(kernels: &[KernelCycles]) -> Vec<String> {
 fn a_table_that_equals_the_estimates_is_right() {
     let kernels = exact();
     assert_eq!(wrong(&kernels), <[String; 0]>::default());
-    assert!(compare_cost_table(&kernels).unwrap().len() > 40);
+    assert_eq!(compare_cost_table(&kernels).unwrap().len(), 47);
 }
 
 #[test]
@@ -202,6 +202,9 @@ fn each_part_that_costs_more_than_the_table_says_is_too_low() {
     for (name, stage) in [
         ("synthesizer-plain", Stage::Synthesizer),
         ("sampler-plain", Stage::Sampler),
+        ("sampler", Stage::Sampler),
+        ("synthesizer", Stage::Synthesizer),
+        ("kit-recordings", Stage::Drums),
         ("kit-models", Stage::Drums),
         ("kit-plain", Stage::Modulation),
         ("hit-kick-moving", Stage::Drums),

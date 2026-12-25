@@ -136,6 +136,8 @@ pub(crate) struct Board {
     bus: BoardBus,
     ticked: bool,
     steps_singly: bool,
+    /// The address of the last single step.
+    stepped: Option<u32>,
     found: StackPointers,
     flash: Vec<u8>,
 }
@@ -165,6 +167,7 @@ impl Board {
             bus: BoardBus::new(soc),
             ticked: false,
             steps_singly: false,
+            stepped: None,
         }
     }
 
@@ -208,6 +211,7 @@ impl Board {
             bus,
             ticked,
             steps_singly,
+            stepped,
             found,
             ..
         } = self;
@@ -247,6 +251,7 @@ impl Board {
             };
             *ticked = due;
             if ran == 0 {
+                *stepped = Some(cpu.pc);
                 cpu.step(bus).map_err(|error| fault(error, cpu.pc, bus))?;
                 ran = 1;
             }
@@ -302,24 +307,28 @@ impl Board {
     }
 
     /// Runs one instruction, checks the stack pointer, and adds the cost of the
-    /// instruction to `meter`.
+    /// instruction to `meter`. An interrupt that comes first makes it the one at the start
+    /// of the handler.
     ///
     /// # Errors
     ///
     /// Returns a description as [`run`](Self::run) does, or for a reset.
     pub(crate) fn step(&mut self, meter: &mut Meter) -> Result<(), String> {
-        let address = self.cpu.pc;
+        self.stepped = None;
         self.steps_singly = true;
         let stop = self.advance(1);
         self.steps_singly = false;
-        match stop? {
-            Stop::Budget => meter.add(address, self.cpu.pc, || {
+        match (stop?, self.stepped) {
+            (Stop::Budget, None) => Ok(()),
+            (Stop::Budget, Some(address)) => meter.add(address, self.cpu.pc, || {
                 (0..3).fold(0, |window, place| {
                     let half = self.bus.read16(address + 2 * place);
                     window | u64::from(half) << (16 * place)
                 })
             }),
-            Stop::CoreReset { .. } | Stop::ResetDue => Err("the image reset the chip".to_owned()),
+            (Stop::CoreReset { .. } | Stop::ResetDue, _) => {
+                Err("the image reset the chip".to_owned())
+            }
         }
     }
 

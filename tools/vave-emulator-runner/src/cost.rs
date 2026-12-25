@@ -1,6 +1,9 @@
 //! An estimate of the processor cycles that an image needs.
 
-use core::iter::zip;
+use core::{
+    hash::{BuildHasherDefault, Hasher},
+    iter::zip,
+};
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 use fm1_isa::pi32v2_table::{Kind, decode};
@@ -38,6 +41,8 @@ classes! {
     Simple = [10, 10, 10],
     /// Marked to run at the same time as the load or store that follows.
     Parallel = [0, 10, 0],
+    /// What a marked instruction costs besides, if neither follows.
+    Unpaired = [10, 0, 10],
     LongConstant = [15, 16, 15],
     Load = [19, 20, 20],
     LoadPair = [38, 40, 40],
@@ -84,7 +89,7 @@ struct Instruction {
     results: Vec<usize>,
     delays: Delays,
     /// Whether a load or a store that follows runs at the same time.
-    is_paired_float: bool,
+    is_paired: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -98,12 +103,23 @@ enum InstructionKind {
     Pop,
 }
 
+impl InstructionKind {
+    const fn accesses_memory(self) -> bool {
+        matches!(
+            self,
+            Self::Plain(Class::Load | Class::LoadPair | Class::Store | Class::StorePair)
+                | Self::Push
+                | Self::Pop
+        )
+    }
+}
+
 impl Instruction {
     /// Decodes the instruction at the start of `window`.
     fn decode(window: u64) -> Option<Self> {
         let form = decode(window)?;
         let name = form.entry.name.trim_start_matches("pi:");
-        let (kind, delays) = classify(name);
+        let (kind, delays) = classify(name, form.entry.group)?;
         let mut instruction = Self {
             length: form.entry.len.into(),
             kind,
@@ -112,11 +128,14 @@ impl Instruction {
             addresses: Vec::new(),
             results: Vec::new(),
             delays,
-            is_paired_float: name.strip_suffix(".p").is_some()
+            is_paired: name.strip_suffix(".p").is_some()
                 && matches!(
                     kind,
                     InstructionKind::Plain(
-                        Class::Float | Class::FloatOther | Class::FloatMultiplyAdd
+                        Class::Parallel
+                            | Class::Float
+                            | Class::FloatOther
+                            | Class::FloatMultiplyAdd
                     )
                 ),
         };
@@ -127,10 +146,14 @@ impl Instruction {
         let assignment = assignment(syntax);
         for field in form.fields {
             let raw = field.raw(window);
-            let first = usize::try_from(field.value(window)).unwrap_or(0);
+            let number = usize::try_from(field.value(window)).unwrap_or(0);
             let registers = match field.kind {
-                Kind::Gpr | Kind::GprLo | Kind::GprHi => first..first + 1,
-                Kind::Pair => first..first + 2,
+                Kind::Gpr | Kind::GprLo | Kind::GprHi => vec![number],
+                Kind::Pair => vec![number, number + 1],
+                Kind::PairRegs => {
+                    let pair = number >> 2 << 1;
+                    vec![pair + (number >> 1 & 1), pair + (number & 1)]
+                }
                 Kind::Rmask | Kind::Srmask => {
                     instruction.stacked += u64::from(raw.count_ones());
                     continue;
@@ -139,7 +162,13 @@ impl Instruction {
                     instruction.stacked += u64::from(raw.max(3) - raw.min(4) + 1);
                     continue;
                 }
-                _ => continue,
+                Kind::Bit
+                | Kind::Invbit
+                | Kind::Modimm
+                | Kind::Enum
+                | Kind::Uimm
+                | Kind::Simm
+                | Kind::Sr => continue,
             };
             let mark = format!("{{{}}}", char::from(field.name));
             let Some(place) = syntax.find(&mark) else {
@@ -180,23 +209,24 @@ fn assignment(syntax: &str) -> Option<(usize, bool)> {
     None
 }
 
-fn classify(name: &str) -> (InstructionKind, Delays) {
+/// Returns `None` for an instruction whose cost no source gives.
+fn classify(name: &str, group: &str) -> Option<(InstructionKind, Delays)> {
     let Some(name) = name.strip_suffix(".p") else {
-        return classify_alone(name);
+        return classify_alone(name, group);
     };
-    match classify_alone(name) {
+    match classify_alone(name, group)? {
         (InstructionKind::Plain(Class::Simple), delays) => {
-            (InstructionKind::Plain(Class::Parallel), delays)
+            Some((InstructionKind::Plain(Class::Parallel), delays))
         }
-        other => other,
+        other => Some(other),
     }
 }
 
-fn classify_alone(name: &str) -> (InstructionKind, Delays) {
+fn classify_alone(name: &str, group: &str) -> Option<(InstructionKind, Delays)> {
     use InstructionKind::{Branch, Call, Goto, Plain, Pop, Push, Return};
     let head = name.split('.').next().unwrap_or(name);
     let is_pair = name.starts_with("ld.d") || name.starts_with("st.d");
-    match head {
+    let class = match head {
         "ld" if is_pair => (Plain(Class::LoadPair), [1, 3]),
         "ld" => (Plain(Class::Load), [1, 3]),
         "st" if is_pair => (Plain(Class::StorePair), [0, 0]),
@@ -208,23 +238,34 @@ fn classify_alone(name: &str) -> (InstructionKind, Delays) {
         "ftoi" | "ftou" | "itof" | "utof" | "ftof" | "fmin" | "fmax" => {
             (Plain(Class::FloatOther), [0, 0])
         }
+        "mul" | "madd" | "msub" if name.contains(".mem") => return None,
         "mul" | "madd" | "msub" if name.ends_with("prr") => (Plain(Class::WideMultiply), [0, 0]),
         "mul" | "madd" | "msub" => (Plain(Class::Multiply), [1, 3]),
         "div" => (Plain(Class::Divide), [0, 0]),
         "smax" | "smin" | "umax" | "umin" | "abs" | "sat16" => (Plain(Class::Simple), [1, 2]),
         "call" | "callns" => (Call, [0, 0]),
         "goto" | "tbb" | "tbh" => (Goto, [0, 0]),
-        "rts" => (Return, [0, 0]),
+        "rts" | "rti" | "rte" | "rtx" => (Return, [0, 0]),
         "push" | "stm" => (Push, [0, 0]),
         "pop" | "ldm" => (Pop, [0, 0]),
         "li" if name.contains("u32") => (Plain(Class::LongConstant), [0, 2]),
-        "dbnz" | "bc" => (Branch, [0, 0]),
-        "bic" | "bkpt" | "btbclr" => (Plain(Class::Simple), [0, 2]),
-        _ if head.starts_with("if") => (Plain(Class::Predicate), [0, 0]),
-        _ if head.starts_with('b') => (Branch, [0, 0]),
-        _ => (Plain(Class::Simple), [0, 2]),
-    }
+        "dbnz" => (Branch, [0, 0]),
+        _ if group == "branches" && head.starts_with("if") => (Plain(Class::Predicate), [0, 0]),
+        _ if group == "branches" && head.starts_with('b') => (Branch, [0, 0]),
+        _ if SIMPLE.contains(&head) => (Plain(Class::Simple), [0, 2]),
+        _ => return None,
+    };
+    Some(class)
 }
+
+/// The names of what the sources call integer arithmetic, moves, and shifts, and of the
+/// control instructions that an image runs outside its audio code.
+const SIMPLE: [&str; 46] = [
+    "add", "addc", "sub", "subc", "rsub", "mov", "cc", "not", "and", "or", "xor", "bic", "xchg",
+    "li", "lsl", "lsr", "asr", "ror", "cycc", "shiftr", "shl3", "cls", "clz", "ext", "sextra",
+    "uextra", "insert", "popcnt", "rev8", "rev16", "revs", "sgn", "negs", "cmp", "fcmp", "nop",
+    "csync", "ssync", "cli", "sti", "idle", "rep", "btbclr", "lockset", "lockclr", "testset",
+];
 
 /// The work between two moments of a run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -392,9 +433,30 @@ pub struct Meter {
     cost: Cost,
     published: Timeline,
     calibrated: Timeline,
-    decoded: HashMap<u32, Instruction>,
+    decoded: HashMap<u32, Instruction, BuildHasherDefault<AddressHasher>>,
     paired: Option<Class>,
     code_lines: HashSet<u32>,
+    last_line: Option<u32>,
+}
+
+/// Spreads the addresses of the instructions of one image, which an attacker does not choose.
+#[derive(Debug, Default)]
+struct AddressHasher(u64);
+
+impl Hasher for AddressHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.write_u32((*byte).into());
+        }
+    }
+
+    fn write_u32(&mut self, number: u32) {
+        self.0 = (self.0 ^ u64::from(number)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
 }
 
 impl Meter {
@@ -405,7 +467,8 @@ impl Meter {
     ///
     /// # Errors
     ///
-    /// Returns a description of an instruction that the table does not hold.
+    /// Returns a description of an instruction that the table does not hold, or whose cost
+    /// no source gives.
     pub fn add(
         &mut self,
         address: u32,
@@ -416,12 +479,15 @@ impl Meter {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => entry.insert(
                 Instruction::decode(read())
-                    .ok_or_else(|| format!("no known instruction at {address:#010x}"))?,
+                    .ok_or_else(|| format!("no instruction of known cost at {address:#010x}"))?,
             ),
         };
         let end = address + instruction.length;
-        self.code_lines
-            .extend(address / CACHE_LINE..=(end - 1) / CACHE_LINE);
+        let last_line = (end - 1) / CACHE_LINE;
+        if self.last_line != Some(address / CACHE_LINE) || last_line != address / CACHE_LINE {
+            self.code_lines.extend(address / CACHE_LINE..=last_line);
+            self.last_line = Some(last_line);
+        }
         let jumps = next != end;
         self.cost.waits += self.published.wait(instruction);
         self.cost.calibrated_waits += self.calibrated.wait(instruction);
@@ -433,7 +499,13 @@ impl Meter {
                 *sum += cost;
             }
         };
-        let paired = self.paired.take();
+        let paired = match self.paired.take() {
+            Some(Class::Parallel) if !instruction.kind.accesses_memory() => {
+                charge(Class::Unpaired, 1);
+                None
+            }
+            other => other.filter(|class| *class != Class::Parallel),
+        };
         match instruction.kind {
             InstructionKind::Plain(class) => {
                 charge(class, 1);
@@ -442,7 +514,7 @@ impl Meter {
                         *sum -= shared;
                     }
                 }
-                self.paired = instruction.is_paired_float.then_some(class);
+                self.paired = instruction.is_paired.then_some(class);
             }
             InstructionKind::Branch if !jumps => charge(Class::NotTaken, 1),
             InstructionKind::Branch if next <= address => charge(Class::TakenBackward, 1),
@@ -462,7 +534,13 @@ impl Meter {
         self.published.finish(taken[LOW], instruction, delays);
         let calibrated_delays = match instruction.kind {
             InstructionKind::Plain(Class::Load | Class::LoadPair) => [0, delays[1]],
-            _ => delays,
+            InstructionKind::Plain(_)
+            | InstructionKind::Branch
+            | InstructionKind::Goto
+            | InstructionKind::Call
+            | InstructionKind::Return
+            | InstructionKind::Push
+            | InstructionKind::Pop => delays,
         };
         self.calibrated
             .finish(taken[CALIBRATED], instruction, calibrated_delays);
@@ -489,5 +567,6 @@ impl Meter {
     /// Starts the count of the cache lines again.
     pub fn forget_code_lines(&mut self) {
         self.code_lines.clear();
+        self.last_line = None;
     }
 }
