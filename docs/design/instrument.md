@@ -54,7 +54,7 @@ The driver of `fm1` resets the display and sends six commands. It leaves the sup
 
 `panel_setup.rs` therefore sends the start-up of felucca-bsp after `DisplayPort::init` and before the first picture. The table is `START_UP` in `crates/vave-panel`. It has the same bytes, order, and waits as `FM1_LCD_INIT` in `boards/fm1/fm1_lcd_init.h` at c29b169. The list goes out whether or not the display would work without it.
 
-The table starts with another reset, so the display is reset twice. `init` waits for 370 ms and the table for another 370 ms. The main loop therefore starts about 740 ms after the service interrupt (calculated), within the 5 s that the recovery core gives a start.
+The table starts with another reset, so the display is reset twice. `init` waits for 370 ms and the table for another 370 ms. The display is therefore ready about 740 ms after the service interrupt (calculated), and then the breaks are computed. The main loop answers its first message 1,140 ms after a reset in the emulator at 240 MHz (measured in the emulator). The chip needs more cycles for the same instructions, and its time is not measured. The recovery core gives a start 5 s.
 
 The commands `FA`, `FC`, and `FE` program the permanent memory of the controller [ST7789V]. The table holds none of them, and `Steps` ends before one. The data sheet asks for an external supply of 7.5 V for the programming, which no source shows on the FM-1.
 
