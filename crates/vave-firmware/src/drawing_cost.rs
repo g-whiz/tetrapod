@@ -51,6 +51,25 @@ const INSTRUMENTS: [(u8, &str); 4] = [
     (12, "screen pads"),
 ];
 
+/// The pages of a synthesizer. The white line of the filter needs its envelope.
+const SYNTHESIZER_PAGES: [&str; 8] = [
+    "screen bass page 1, knobs",
+    "screen bass page 2, knobs",
+    "screen bass page 3, knobs",
+    "screen bass page 4, knobs",
+    "screen bass page 5, knobs",
+    "screen bass page 6, knobs",
+    "screen bass page 7, knobs",
+    "screen bass page 8, knobs",
+];
+/// The knobs with their turns on every page of a sound.
+const TURNS: [(Knob, i8); 4] = [
+    (Knob::One, 3),
+    (Knob::Two, 9),
+    (Knob::Three, -5),
+    (Knob::Four, 12),
+];
+
 static SESSION: ConstStaticCell<Session> = ConstStaticCell::new(Session::new());
 static PICTURE: ConstStaticCell<Picture> = ConstStaticCell::new(Picture::new());
 static OUTPUT: ConstStaticCell<BlockOutput> = ConstStaticCell::new(BlockOutput::new());
@@ -104,6 +123,7 @@ impl Device {
             self.read_waveforms();
             self.measure(name);
         }
+        self.show_pages(8, &SYNTHESIZER_PAGES);
         self.show_chop();
         self.tap(home);
         self.tap(home);
@@ -139,6 +159,23 @@ impl Device {
         self.tap(Control::Button(Button::Edit));
         self.measure("screen save question");
         self.interface = Interface::new();
+    }
+
+    /// Turns each knob on every page of the sound of the track with this white key.
+    fn show_pages(&mut self, key: u8, names: &[&str]) {
+        self.open(key);
+        self.tap(Control::Button(Button::Seq));
+        self.tap(Control::Button(Button::Edit));
+        for name in names {
+            write_line(name);
+            self.picture.forget();
+            self.measure_picture();
+            for (knob, detents) in TURNS {
+                self.turn(knob, detents);
+                self.measure_picture();
+            }
+            self.tap(Control::Button(Button::OctaveUp));
+        }
     }
 
     fn show_chop(&mut self) {
