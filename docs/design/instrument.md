@@ -41,7 +41,7 @@ The sounds are those of `vave-demo` (Section 4 of `docs/design/interface-code.md
 | `play_demo` | Starts a scene as its key does, for the test command `17` |
 | `take_message` | Obeys a command from `40` to `5F` and returns the 18 bytes of its answer, only in the test build (Section 3.1) |
 
-The crate exists so that most changes stay out of the dependency hash. The hash covers `main.rs`, but no safe crate of the workspace except `vave-recovery`, `vave-panel`, and the file `limit.rs` of `vave-app`. `main.rs` names only `vave-app`, so other sounds and screens need no new bootstrap session.
+The crate exists so that most changes stay out of the dependency hash. The hash covers `main.rs`, but no safe crate of the workspace except `vave-recovery`, `vave-panel`, and the files `limit.rs` and `lib.rs` of `vave-app`. `lib.rs` is covered because it decides which function the firmware calls as `limit`. `main.rs` names only `vave-app`, so other sounds and screens need no new bootstrap session, as long as `lib.rs` stays the same.
 
 `App::new` computes the two breaks that stand in for the recordings of the sampler. This takes longer than a block, so the firmware creates the `App` before it starts the audio output.
 
@@ -161,7 +161,7 @@ The emulator does not show the picture as a real panel does, the colours of the 
 
 ## 10. Security Considerations
 
-The threat is a faulty build, and physical access is out of scope. `panel_setup.rs` contains unsafe code for the three registers of Section 4.2, and it, `scanner.rs`, and the limit of the audible build in `crates/vave-app/src/limit.rs` are on the dependency list. `vave-app` and `vave-panel` hold no unsafe code. The packets of the panel come from the interrupt, and `from_packet` refuses every number that names no control.
+The threat is a faulty build, and physical access is out of scope. `panel_setup.rs` contains unsafe code for the three registers of Section 4.2, and it, `scanner.rs`, and the limit of the audible build in `crates/vave-app/src/limit.rs` with its export in `lib.rs` are on the dependency list. `vave-app` and `vave-panel` hold no unsafe code. The packets of the panel come from the interrupt, and `from_packet` refuses every number that names no control.
 
 `vave-panel` has the licence MPL-2.0 of its source (Section 2 of `docs/research/prior-art.md`). It is a crate of its own so that this licence covers no other file.
 
