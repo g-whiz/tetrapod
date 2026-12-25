@@ -87,7 +87,7 @@ The other device recipes run Cargo offline. The one exception to working offline
 | Profile | Fat LTO, one codegen unit, `panic = "abort"` | The settings that the trial measured |
 | Level of outside crates, `vave-firmware`, `vave-kernels`, `vave-project`, `vave-ram-timing`, `vave-recovery`, `vave-recovery-core`, `vave-seq`, and `vave-ui` | `opt-level = "s"` | Flash is limited |
 | Level of every other crate, also of one that does not exist yet | `opt-level = 3` | A new crate then needs no entry in the profile, which the dependency hash covers. The sound engine does not fit into the time of a block at `"s"` (Section 5.5 of `docs/design/benchmark.md`) |
-| Level of `vave-canvas` | `opt-level = 3`, as above | At `"s"`, the slowest step of a picture needed 49.7% of a block instead of 39.6% (Section 3.1 of `docs/design/interface-code.md`) |
+| Level of `vave-canvas` | `opt-level = 3`, as above | At `"s"`, the slowest step of a picture needed 49.7% of a block instead of 39.6% (Section 3.2 of `docs/design/interface-code.md`) |
 | Warnings | Denied, including those of the linker | A linker message can hide a broken image |
 | Settings from outside | Environment variables that start with `CARGO` or `RUST`, and Cargo configuration files outside `.toolchain/cargo/`, have no effect. A configuration file in that directory stops the build. | They would change an image, and the repository would not show it |
 | `core` | Built from source for the target `pi32v2-none` of fm1-rust | The verifier then also checks `core` |
@@ -190,7 +190,7 @@ Two alternatives were rejected:
 
 `just device-cost` uses `vave-dsp-check` for an estimate. The runner steps through the image one instruction at a time, decodes each instruction with the table of pi32v2-isa in `fm1-isa`, and adds its cost and its waits. The words between the stages of a block show to which stage an instruction belongs. The output gives the stages of the slowest block of each kernel. The column `largest` holds the largest calibrated cost of each stage in any block, and their sum, because a stage can cost more in another block than in the slowest one. For both decoders of `vave-dsp`, it also gives the cost of each frame at two speeds, less that of the kernel `empty`. For each function of the project store, it gives the slowest call, the sum of all calls, and the stack below the caller. Section 5.5 of `docs/design/benchmark.md` holds the results. The estimate is not a check, so `just check-device` leaves it out.
 
-`just device-drawing-cost` uses `vave-drawing-cost` in the same way for the time that the screens need (Section 3.1 of `docs/design/interface-code.md`). The image marks in its log where each piece of a picture begins and ends.
+`just device-drawing-cost` uses `vave-drawing-cost` in the same way for the time that the screens need (Section 3.2 of `docs/design/interface-code.md`). The image marks in its log where each piece of a picture begins and ends.
 
 The log goes through the debug-message register at `0x1EEE244`, which the emulator turns into text [EMU-SOC]. On the chip this register reports the cause of a fault [BSP-IRQ]. The code that writes it is therefore compiled only with the Cargo feature `emulator-log`, which is off by default. The images `vave-firmware-emulator`, `vave-dsp-check`, `vave-prototype`, and `vave-drawing-cost` turn it on, and `vave-firmware` does not. Logging over USB MIDI also worked in the trial and is the route for a real unit, but it needs an emulated USB connection.
 

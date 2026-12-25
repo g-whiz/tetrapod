@@ -1,8 +1,9 @@
 //! The simple sounds with which the interface is tried out.
 //!
 //! [`Sound`] plays the four tracks of a [`Session`](vave_ui::Session): a bass and
-//! pads with the synthesizer of `vave-engine`, and drums and breaks that a sine and
-//! a noise stand in for. A mixer with a delay and a reverb adds them. Every sound is
+//! pads with the synthesizer of `vave-engine`, chops with its sampler, and drums that a
+//! sine and a noise stand in for. The breaks of the sampler are computed from such drums
+//! when the sounds are created. A mixer with a delay and a reverb adds them. Every sound is
 //! computed, so the crate holds no samples.
 //!
 //! The crate is portable. It uses only `core`, allocates nothing, and holds no
@@ -15,6 +16,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod breaks;
 mod bus;
 mod drums;
 mod sound;

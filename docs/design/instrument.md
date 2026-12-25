@@ -36,11 +36,13 @@ The sounds are those of `vave-demo` (Section 4 of `docs/design/interface-code.md
 | `take` | Obeys an `Input`, which `Input::from_packet` reads from the packets of the panel |
 | `advance` | Lets the time pass, once a millisecond |
 | `lights` | Tells which lights are on, one bit for each key and button |
-| `draw_next` | Draws the next step of a picture when it is due, and passes on each region that changed. The next picture starts 40 ms after the end of the last one. |
+| `draw_next` | Prepares the next part of a waveform, or draws the next step of a picture when it is due, and passes on each region that changed. The next picture starts 40 ms after the end of the last one. |
 | `note_block`, `take_load` | Collect and return the figures of the load report (Section 4.1 of `docs/design/clock-and-status.md`) |
 | `play_demo` | Starts a scene as its key does, for the test command `17` |
 
 The crate exists so that most changes stay out of the dependency hash. The hash covers `main.rs`, but no safe crate of the workspace except `vave-recovery` and `vave-panel`. `main.rs` names only `vave-app`, so other sounds and screens need no new bootstrap session.
+
+`App::new` computes the two breaks that stand in for the recordings of the sampler. This takes longer than a block, so the firmware creates the `App` before it starts the audio output.
 
 The memory of an `App` lies in a `Storage`, which the firmware keeps in a static. The main stack of 16 KiB could not hold it.
 

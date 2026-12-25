@@ -15,8 +15,12 @@ mod performing;
 #[cfg(test)]
 mod pictures;
 #[cfg(test)]
+mod sampler;
+#[cfg(test)]
 mod shapes;
 #[cfg(test)]
 mod sounds;
 #[cfg(test)]
 mod stage;
+#[cfg(test)]
+mod undo;

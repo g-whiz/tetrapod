@@ -461,6 +461,28 @@ impl<'pixels> Canvas<'pixels> {
         }
     }
 
+    /// Draws vertical lines side by side, each one pixel wide, from the column `x` on.
+    ///
+    /// Each line has an upper and a lower end in sixteenths of a pixel. Pixels at the ends
+    /// are covered partly.
+    pub fn lines(&mut self, x: i16, lines: impl Iterator<Item = (i16, i16)>, colour: Colour) {
+        let strip = (self.top * 16, (self.top + Self::HEIGHT) * 16);
+        for (x, (upper, lower)) in (x..).zip(lines) {
+            let (upper, lower) = (upper.max(strip.0), lower.min(strip.1));
+            if upper >= lower || x < self.columns.0 || x >= self.columns.1 {
+                continue;
+            }
+            if let Target::Keys(keys) = &mut self.target {
+                keys::add_line(keys, x, (upper, lower), colour);
+                continue;
+            }
+            for y in upper.div_euclid(16)..=(lower - 1).div_euclid(16) {
+                let covered = lower.min(y * 16 + 16) - upper.max(y * 16);
+                self.blend(x, y, colour, covered.unsigned_abs() * (SOLID / 16));
+            }
+        }
+    }
+
     /// Draws an icon.
     pub fn icon(&mut self, icon: &'static Icon, (x, y): (i16, i16), colour: Colour) {
         let (x, y) = (x + icon.x, y + icon.y);

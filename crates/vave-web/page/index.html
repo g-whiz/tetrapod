@@ -53,9 +53,10 @@
         <tbody>
           <tr><th scope="row">MASTER</th><td>Sets the volume</td></tr>
           <tr><th scope="row">PLAY</th><td>Starts and stops. It starts the clips you chose last, or the first scene if you chose none. In a step editor, it also launches the clip that is open there</td></tr>
-          <tr><th scope="row">HOME</th><td>Goes to the overview</td></tr>
+          <tr><th scope="row">HOME</th><td>Goes up one screen. Hold it to go straight to the overview</td></tr>
           <tr><th scope="row">SEQ</th><td>Opens the step editor of the selected track. In the step editor, opens the instrument</td></tr>
-          <tr><th scope="row">EDIT</th><td>On the overview, opens the instrument of the selected track, or the clip whose key you hold. On other screens, goes back to the overview</td></tr>
+          <tr><th scope="row">EDIT</th><td>Opens what you selected or whose key you hold: on the overview, the instrument of the selected track or a clip, and with the slices of the break open, a slice</td></tr>
+          <tr><th scope="row">EDIT with OCT- or OCT+</th><td>Takes back the last change of a note or a slice, or makes it again</td></tr>
         </tbody>
       </table>
       <h2>Overview and Mixer</h2>
@@ -75,8 +76,18 @@
       <table>
         <tbody>
           <tr><th scope="row">Drums</th><td>White keys 1 to 8 play the drums</td></tr>
-          <tr><th scope="row">Break</th><td>White keys 1 to 16 play the slices</td></tr>
+          <tr><th scope="row">Break</th><td>White keys 1 to 16 play the slices. EDIT opens the slice that you played last</td></tr>
           <tr><th scope="row">Bass and pads</th><td>All keys play notes. OCT- and OCT+ move them by an octave</td></tr>
+        </tbody>
+      </table>
+      <h2>Slice Editor</h2>
+      <table>
+        <tbody>
+          <tr><th scope="row">SELECT</th><td>Selects the start or the end of the slice, which turns yellow</td></tr>
+          <tr><th scope="row">Knobs 1 and 2</th><td>Move the selected edge in large or small steps</td></tr>
+          <tr><th scope="row">Knobs 3 and 4</th><td>Zoom and scroll the waveform</td></tr>
+          <tr><th scope="row">PRESETS</th><td>Takes the slice from another break</td></tr>
+          <tr><th scope="row">White keys</th><td>Play a slice and show it in the editor</td></tr>
         </tbody>
       </table>
       <h2>Step Editor: Drums and Break</h2>
@@ -92,6 +103,8 @@
         <tbody>
           <tr><th scope="row">All keys</th><td>Enter notes at the selected step. Tap a note to remove it. Double-tap a note that began earlier to split it</td></tr>
           <tr><th scope="row">SELECT</th><td>Moves to another step. While you hold notes, stretches them</td></tr>
+          <tr><th scope="row">OCT- and OCT+</th><td>Move by 16 steps</td></tr>
+          <tr><th scope="row">PRESETS</th><td>Moves the keys by an octave while you hold no note</td></tr>
           <tr><th scope="row">ALGORITHM</th><td>Scrolls the piano roll up and down</td></tr>
         </tbody>
       </table>
@@ -120,7 +133,7 @@
       <p>When a button or a link has the focus, Space and Enter press it instead.</p>
       <h2>Limits of the Simulation</h2>
       <p>This is not firmware, and nothing here can be installed on a device. The display may differ from the finished firmware.</p>
-      <p>FX, SEL, ENV, LFO, GLO, SAVE, ARP, REC, and the editors for sounds have no function yet.</p>
+      <p>FX, SEL, ENV, LFO, GLO, SAVE, ARP, and REC have no function yet, and drums, bass, and pads have no editors for their sounds.</p>
       <p>Your browser computes every sound, without recordings. The page sends nothing anywhere, and it forgets your changes when you close it.</p>
       <footer>
         <a href="https://github.com/g-whiz/tetrapod/tree/@REVISION@">Source code of this version</a>

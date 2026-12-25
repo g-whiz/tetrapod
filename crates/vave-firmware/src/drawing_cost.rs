@@ -44,7 +44,7 @@ const EDITORS: [(u8, &str, &str); 4] = [
 ];
 const INSTRUMENTS: [(u8, &str); 4] = [
     (0, "screen drums"),
-    (4, "screen sampler"),
+    (4, "screen chops"),
     (8, "screen bass"),
     (12, "screen pads"),
 ];
@@ -75,6 +75,7 @@ fn run(_: Board) -> ! {
         interface: Interface::new(),
         blocks: 0,
     };
+    device.session.set_breaks(device.sound.breaks());
     if vave_ui::fill_with_demo(device.session).is_err() {
         write_line("the demo does not fit");
         stop::halt_masked();
@@ -98,8 +99,10 @@ impl Device {
         for (key, name) in INSTRUMENTS {
             self.open(key);
             self.tap(Control::Button(Button::Seq));
+            self.read_waveforms();
             self.measure(name);
         }
+        self.show_chop();
         self.tap(home);
         if self.fill_clips(1).is_none() {
             write_line("the notes do not fit");
@@ -116,6 +119,18 @@ impl Device {
             self.measure("screen overview");
             self.show_editors(0);
         }
+    }
+
+    fn show_chop(&mut self) {
+        self.open(4);
+        self.tap(Control::Button(Button::Seq));
+        self.press(white(2));
+        self.tap(Control::Button(Button::Edit));
+        self.release(white(2));
+        self.read_waveforms();
+        self.measure("screen chop");
+        self.measure_scrolling();
+        self.measure_reading();
     }
 
     fn show_performance(&mut self) {
@@ -143,6 +158,38 @@ impl Device {
                 .handle(Event::Turn(Knob::One, 1), self.session, self.now());
             self.measure(held);
             self.release(white(0));
+        }
+    }
+
+    fn turn(&mut self, knob: Knob, detents: i8) {
+        let event = Event::Turn(knob, detents);
+        self.interface.handle(event, self.session, self.now());
+    }
+
+    fn read_waveforms(&mut self) {
+        while self.interface.prepare(self.session) {}
+    }
+
+    /// Scrolls the waveform before each picture, so that nearly all of it moves.
+    fn measure_scrolling(&mut self) {
+        write_line("screen chop, scrolling");
+        for detents in [0, 3, 3, -4] {
+            self.turn(Knob::Four, detents);
+            self.read_waveforms();
+            self.measure_picture();
+        }
+    }
+
+    /// Reads blocks of samples for a new view of a whole break, one in each step.
+    fn measure_reading(&mut self) {
+        write_line("screen reading 505 samples");
+        self.turn(Knob::Three, -20);
+        write_line("picture");
+        let mut is_reading = true;
+        while is_reading {
+            write_line("start");
+            is_reading = self.interface.prepare(self.session);
+            write_line("drawn");
         }
     }
 

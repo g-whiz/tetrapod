@@ -1,11 +1,15 @@
+use vave_engine::{
+    Recording,
+    chops::{Chop, ChopLength, Chops},
+};
 use vave_mod::Patch;
 use vave_seq::{
-    BLOCK_FRAMES, BlockOutput, ClipId, ClipIndex, ClipPosition, ClipView, Command, Edit, EditError,
-    Frames, Launch, Level, LiveNote, NoteNumber, NoteSource, PULSES_PER_QUARTER, Pitch, Sequencer,
-    Song, Status, TRACKS, TrackIndex,
+    BLOCK_FRAMES, BlockOutput, Changed, ClipId, ClipIndex, ClipPosition, ClipView, Command, Edit,
+    EditError, Frames, History, HistoryError, Launch, Level, LiveNote, NoteNumber, NoteSource,
+    OTHER_BYTES, Other, PULSES_PER_QUARTER, Pitch, Sequencer, Song, Status, TRACKS, TrackIndex,
 };
 
-use crate::{Key, Mixer, mixer::FULL};
+use crate::{Key, Mixer, chop, mixer::FULL};
 
 /// Stands for the sound where it makes no difference, such as for the position in a
 /// clip.
@@ -42,8 +46,12 @@ impl TrackKind {
 #[derive(Clone, Debug)]
 pub struct Session {
     song: Song,
+    history: History,
     sequencer: Sequencer,
     mixer: Mixer,
+    /// The recordings of the device, which belong to every project.
+    breaks: &'static [Recording<'static>],
+    chops: Chops,
     block_start: u32,
     /// The loudest sample of each track in its last blocks, from 0 to 128.
     peaks: [u8; TRACKS],
@@ -74,8 +82,11 @@ impl Session {
     pub const fn new() -> Self {
         Self {
             song: Song::new(),
+            history: History::new(),
             sequencer: Sequencer::new(),
             mixer: Mixer::START,
+            breaks: &[],
+            chops: Chops::new(),
             block_start: 0,
             peaks: [0; TRACKS],
             changes: 0,
@@ -93,6 +104,77 @@ impl Session {
     #[must_use]
     pub const fn mixer(&self) -> &Mixer {
         &self.mixer
+    }
+
+    /// Returns the chops of the sampler, whose recordings are places in the breaks.
+    #[must_use]
+    pub const fn chops(&self) -> &Chops {
+        &self.chops
+    }
+
+    /// Sets the recordings from which the sampler can play chops, and cuts the first one
+    /// into eighths.
+    ///
+    /// The caller does this once for each session, before the first picture.
+    pub fn set_breaks(&mut self, breaks: &'static [Recording<'static>]) {
+        self.breaks = breaks;
+        self.history.clear();
+        self.changes = self.changes.wrapping_add(1);
+        self.chops = Chops::new();
+        if let Some(first) = breaks.first() {
+            let divided = self.chops.divide(0, first, ChopLength::Eighth);
+            debug_assert!(divided.is_ok(), "a break has eighths that are long enough");
+        }
+    }
+
+    pub(crate) const fn breaks(&self) -> &'static [Recording<'static>] {
+        self.breaks
+    }
+
+    pub(crate) fn set_chop(&mut self, number: u8, chop: Chop) -> Result<(), HistoryError> {
+        if let Some(old) = self.chops.get(number) {
+            let old = Other::new(number.into(), chop::to_bytes(old));
+            self.history.record(&self.song, old)?;
+        }
+        self.changes = self.changes.wrapping_add(1);
+        let set = self.chops.set(number, Some(chop));
+        debug_assert!(set.is_ok(), "the interface shows only chops that exist");
+        Ok(())
+    }
+
+    /// Changes the song as a part of the present step of the undo.
+    pub(crate) fn change(&mut self, edit: &Edit) -> Result<(), HistoryError> {
+        self.changes = self.changes.wrapping_add(1);
+        self.history.apply(&mut self.song, edit)
+    }
+
+    /// Lets the next change begin another step of the undo.
+    pub(crate) fn end_step(&mut self) {
+        self.history.end_step(&self.song);
+    }
+
+    /// Takes back the last step. Returns what it changed, or `None` if there is none.
+    pub(crate) fn undo(&mut self) -> Option<Changed> {
+        self.changes = self.changes.wrapping_add(1);
+        let Self {
+            history,
+            song,
+            chops,
+            ..
+        } = self;
+        history.undo(song, |other| exchange_chop(chops, other))
+    }
+
+    /// Does the last step again that was taken back.
+    pub(crate) fn redo(&mut self) -> Option<Changed> {
+        self.changes = self.changes.wrapping_add(1);
+        let Self {
+            history,
+            song,
+            chops,
+            ..
+        } = self;
+        history.redo(song, |other| exchange_chop(chops, other))
     }
 
     /// Reports the loudest sample of a track in a block, of which 1.0 is full
@@ -142,7 +224,7 @@ impl Session {
         self.sequencer.command(command);
     }
 
-    /// Changes the song.
+    /// Changes the song without a way back, which empties the undo.
     ///
     /// # Errors
     ///
@@ -234,4 +316,13 @@ impl Session {
             self.sequencer.release_all(track);
         }
     }
+}
+
+/// Puts back what the undo kept of a chop, and returns what it replaces.
+fn exchange_chop(chops: &mut Chops, other: Other) -> [u8; OTHER_BYTES] {
+    let number = u8::try_from(other.key()).unwrap_or(u8::MAX);
+    let present = chops.get(number).map_or(other.value(), chop::to_bytes);
+    let set = chops.set(number, chop::from_bytes(other.value()));
+    debug_assert!(set.is_ok(), "the undo keeps only chops that existed");
+    present
 }

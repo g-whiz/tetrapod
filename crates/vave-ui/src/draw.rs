@@ -2,12 +2,14 @@
 
 use core::fmt::{self, Write as _};
 
+use vave_engine::waveform::Column;
 use vave_mod::Norm;
 use vave_seq::{ClipId, ClipIndex, ClipPosition, Condition, Level, Note, NoteNumber, TrackIndex};
 
 use crate::{
     Interface, Key, MixerRow, Screen, Send, Session, Time, TrackKind,
-    canvas::{Area, Canvas, Colour, Icon, LARGE, SMALL},
+    canvas::{Area, Canvas, Colour, Icon, SMALL},
+    chop::Edge,
     control::Place,
     interface::{MELODY_ROWS, is_wait_on},
     mixer::FULL,
@@ -15,6 +17,7 @@ use crate::{
     session::NO_SOUND,
     shapes,
     theme::{self, TrackShades},
+    waves::{COLUMNS, Part},
 };
 
 const KIT_ICONS: [(&Icon, &Icon); 8] = [
@@ -99,7 +102,8 @@ pub(crate) fn screen(canvas: &mut Canvas<'_>, interface: &Interface, session: &S
         Screen::Effects => placeholder(canvas, Some(&shapes::EFFECTS)),
         Screen::Macros => placeholder(canvas, Some(&shapes::MACROS)),
         Screen::FirstFree | Screen::SecondFree => placeholder(canvas, None),
-        Screen::Track => track(canvas, interface),
+        Screen::Track => track(canvas, interface, session),
+        Screen::Chop => chop(canvas, interface, session),
         Screen::Steps => match Session::kind(interface.track()) {
             TrackKind::Synthesizer => melody(canvas, interface, session),
             kind => hits(canvas, interface, session, kind),
@@ -399,23 +403,24 @@ fn channel(canvas: &mut Canvas<'_>, session: &Session, track: TrackIndex, select
 }
 
 /// Draws the sounds of a kit or a sampler, or the keyboard of a synthesizer.
-fn track(canvas: &mut Canvas<'_>, interface: &Interface) {
+fn track(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     let kind = Session::kind(interface.track());
     let shades = theme::track(interface.track());
-    let sounds = i16::from(kind.sounds());
+    let sounds = kind.sounds();
     if sounds == 0 {
         keyboard(canvas, interface, shades);
         return;
     }
     let rows = sounds / 4;
-    let distance = 236 / rows;
+    let distance = 236 / i16::from(rows);
     for sound in 0..sounds {
-        let (x, y) = (GAP + sound % 4 * COLUMN, GAP + sound / 4 * distance);
+        let (column, row) = (i16::from(sound % 4), i16::from(sound / 4));
+        let (x, y) = (GAP + column * COLUMN, GAP + row * distance);
         let area = Area::new(x, y, COLUMN_WIDTH, distance - GAP);
         if !canvas.touches(Area::new(x - 2, y - 2, COLUMN, distance)) {
             continue;
         }
-        let is_selected = sound == i16::from(interface.sound());
+        let is_selected = sound == interface.sound();
         let (back, text) = if is_selected {
             (theme::RAISED, theme::SELECTED)
         } else {
@@ -424,17 +429,194 @@ fn track(canvas: &mut Canvas<'_>, interface: &Interface) {
         card(canvas, area, CARD_RADIUS, is_selected, back);
         let number = Label::new(format_args!("{}", sound + 1));
         let number = number.as_str();
-        let icons = usize::try_from(sound)
-            .ok()
-            .and_then(|sound| KIT_ICONS.get(sound))
-            .filter(|_| kind == TrackKind::Drums);
-        if let Some((_, large)) = icons {
+        if kind == TrackKind::Sampler {
+            text_before(canvas, number, (x + 49, y + 11), text);
+            chop_cell(canvas, interface, session, sound, (x + 5, y + 35));
+        } else if let Some((_, large)) = KIT_ICONS.get(usize::from(sound)) {
             text_before(canvas, number, (x + 47, y + 13), text);
             canvas.icon(large, (x + 10, y + 40), shades.full);
-        } else {
-            let left = x + (COLUMN_WIDTH - LARGE.width(number)) / 2;
-            canvas.text(&LARGE, number, (left, y + area.height / 2), text);
         }
+    }
+}
+
+/// Returns the upper and the lower end of the lines of a waveform, in sixteenths of a
+/// pixel. The loudest sample is `height` pixels away from the row `middle`. Each line
+/// reaches the one before it, so that a close view has no gaps.
+fn wave_lines(
+    columns: &[Column],
+    (middle, height): (i16, i16),
+) -> impl Iterator<Item = (i16, i16)> {
+    let mut before = None;
+    columns.iter().map(move |column| {
+        let Some((lowest, highest)) = column.range() else {
+            return (0, 0);
+        };
+        let (last_lowest, last_highest) = before
+            .replace((lowest, highest))
+            .unwrap_or((lowest, highest));
+        let place = |sample: i8| middle * 16 - i16::from(sample) * height / 8;
+        let (highest, lowest) = (highest.max(last_lowest), lowest.min(last_highest));
+        (place(highest) - 8, place(lowest) + 8)
+    })
+}
+
+fn chop_cell(
+    canvas: &mut Canvas<'_>,
+    interface: &Interface,
+    session: &Session,
+    number: u8,
+    (x, middle): (i16, i16),
+) {
+    const HEIGHT: i16 = 16;
+    let Some(chop) = session.chops().get(number) else {
+        return;
+    };
+    if canvas.shows(middle - HEIGHT - 1, 2 * HEIGHT + 2) {
+        let colour = theme::recording(theme::track(interface.track()), chop.recording());
+        let lines = wave_lines(interface.waves().cell(number), (middle, HEIGHT));
+        canvas.lines(x, lines, colour);
+    }
+}
+
+/// Draws the editor of a chop: the whole recording in small, the part in view, and the
+/// start and the end in milliseconds.
+fn chop(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
+    const LEFT: i16 = 8;
+    const WHOLE: Area = Area::new(GAP, 4, 232, 24);
+    const PANEL: Area = Area::new(GAP, 32, 232, 172);
+    const MIDDLE: i16 = PANEL.y + PANEL.height / 2;
+    canvas.rounded(WHOLE, CLIP_RADIUS, theme::PANEL);
+    canvas.rounded(PANEL, CARD_RADIUS, theme::PANEL);
+    let Some(chop) = session.chops().get(interface.sound()) else {
+        return;
+    };
+    let recording = session.breaks().get(usize::from(chop.recording()));
+    let Some(recording) = recording else {
+        return;
+    };
+    let shades = theme::track(interface.track());
+    let colour = theme::recording(shades, chop.recording());
+    let waves = interface.waves();
+    let wanted = interface.chop_view(chop.recording());
+    let is_same = |part: &Part| part.recording == chop.recording();
+    let (columns, part) = waves.view();
+    let part = part.filter(is_same);
+    let (columns, view) = part.map_or((&[][..], wanted), |part| (columns, part));
+
+    let all = Part {
+        start: 0,
+        end: recording.samples(),
+        ..wanted
+    };
+    let (whole, part) = waves.whole();
+    let whole = part.filter(is_same).map_or(&[][..], |_| whole);
+    if canvas.shows(WHOLE.y - 2, WHOLE.height + 4) {
+        let place = (WHOLE.y + WHOLE.height / 2, 9);
+        let (start, end) = (all.column(chop.start()), all.column(chop.end()));
+        canvas.lines(LEFT, wave_lines(whole, place), theme::QUIET_TEXT);
+        let inside = whole.get(usize::from(start)..usize::from(end));
+        let lines = wave_lines(inside.unwrap_or_default(), place);
+        canvas.lines(LEFT + start.cast_signed(), lines, colour);
+        let (first, end) = (all.column(view.start), all.column(view.end));
+        let width = (end.saturating_sub(first)).cast_signed().max(6);
+        let area = Area::new(
+            LEFT + first.cast_signed() - 2,
+            WHOLE.y,
+            width + 4,
+            WHOLE.height,
+        );
+        canvas.frame(area, SMALL_RADIUS, 2, theme::TEXT);
+    }
+
+    if canvas.shows(PANEL.y, PANEL.height) {
+        let (start, end) = (view.column(chop.start()), view.column(chop.end()));
+        let columns_of = |range: core::ops::Range<u16>| {
+            let range = usize::from(range.start)..usize::from(range.end);
+            wave_lines(columns.get(range).unwrap_or_default(), (MIDDLE, 76))
+        };
+        let x = |column: u16| LEFT + column.cast_signed();
+        let (left, right) = (x(start), x(end));
+        let (mut filled, mut rounded) = ((left, right), (left, right));
+        if start == 0 {
+            (filled.0, rounded.0) = (PANEL.x + CARD_RADIUS, PANEL.x);
+        }
+        if end == COLUMNS {
+            let edge = PANEL.x + PANEL.width;
+            (filled.1, rounded.1) = (edge - CARD_RADIUS, edge);
+        }
+        let area = |(left, right): (i16, i16)| {
+            Area::new(left, PANEL.y, (right - left).max(0), PANEL.height)
+        };
+        if filled != rounded {
+            canvas.rounded(area(rounded), CARD_RADIUS, shades.clip);
+        }
+        canvas.fill(area(filled), shades.clip);
+        canvas.lines(LEFT, columns_of(0..start), theme::OUTSIDE);
+        canvas.lines(x(start), columns_of(start..end), colour);
+        canvas.lines(x(end), columns_of(end..COLUMNS), theme::OUTSIDE);
+        for is_drawn_selected in [false, true] {
+            for (edge, sample) in [(Edge::Start, chop.start()), (Edge::End, chop.end())] {
+                let is_selected = edge == interface.edge();
+                if is_selected == is_drawn_selected && (view.start..=view.end).contains(&sample) {
+                    marker(canvas, edge, x(view.column(sample)), PANEL, is_selected);
+                }
+            }
+        }
+    }
+
+    for (edge, sample) in [(Edge::Start, chop.start()), (Edge::End, chop.end())] {
+        let text = milliseconds(sample, recording.sample_rate(), wanted);
+        let width = SMALL.width(text.as_str()) + 16;
+        let x = match edge {
+            Edge::Start => GAP,
+            Edge::End => 236 - width,
+        };
+        let (back, front) = if edge == interface.edge() {
+            (theme::SELECTED, theme::INK)
+        } else {
+            (theme::RAISED, theme::TEXT)
+        };
+        canvas.rounded(Area::new(x, 210, width, 26), CLIP_RADIUS + 1, back);
+        canvas.text(&SMALL, text.as_str(), (x + 8, 223), front);
+    }
+}
+
+/// Draws the line at the start or the end of a chop, with a handle that points inwards.
+fn marker(canvas: &mut Canvas<'_>, edge: Edge, x: i16, panel: Area, is_selected: bool) {
+    let colour = if is_selected {
+        theme::SELECTED
+    } else {
+        theme::TEXT
+    };
+    let (line, handle) = match edge {
+        Edge::Start => (x - 1, x - 1),
+        Edge::End => (x - 1, x - 11),
+    };
+    canvas.fill(Area::new(line, panel.y, 2, panel.height), colour);
+    canvas.rounded(Area::new(handle, panel.y, 12, 14), 4, colour);
+}
+
+/// Writes the time of a sample. It has decimals once a column of the view lasts less than
+/// a millisecond.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "a sample is positive and fits into the 24 bits of a float"
+)]
+fn milliseconds(sample: u32, sample_rate: f32, view: Part) -> Label {
+    let milliseconds = |samples: u32| samples as f32 * 1_000.0 / sample_rate;
+    let time = milliseconds(sample);
+    let column = milliseconds(view.end - view.start) / f32::from(COLUMNS);
+    let rounded = |scale: f32| (time * scale + 0.5) as u32;
+    if column >= 1.0 {
+        Label::new(format_args!("{}", rounded(1.0)))
+    } else if column >= 0.1 {
+        let tenths = rounded(10.0);
+        Label::new(format_args!("{}.{}", tenths / 10, tenths % 10))
+    } else {
+        let hundredths = rounded(100.0);
+        Label::new(format_args!("{}.{:02}", hundredths / 100, hundredths % 100))
     }
 }
 

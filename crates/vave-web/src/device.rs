@@ -13,6 +13,8 @@ const SAMPLE_RATE: u64 = 44_100;
 /// The number of steps of a picture that follow each block. A step looks at one strip
 /// of the display or draws half of one.
 const STEPS: usize = 9;
+/// The number of times that the waveforms read samples after each block.
+const READS: usize = 8;
 /// The shortest time between the starts of two pictures.
 const PICTURE_MILLIS: u32 = 33;
 
@@ -84,12 +86,14 @@ impl Device {
     #[must_use]
     pub fn new() -> Self {
         let mut session = Box::new(Session::new());
+        let sound = Sound::new(Box::leak(Box::new(Memory::new())));
+        session.set_breaks(sound.breaks());
         let is_filled = vave_ui::fill_with_demo(&mut session).is_ok();
         debug_assert!(is_filled, "the demo project fits into a song");
         Self {
             session,
             interface: Interface::new(),
-            sound: Sound::new(Box::leak(Box::new(Memory::new()))),
+            sound,
             frames: 0,
             samples: [[0.0; FRAMES]; 2],
             picture: Picture::new(),
@@ -141,6 +145,9 @@ impl Device {
         self.frames += FRAMES as u64;
         let now = self.now();
         self.interface.advance(&mut self.session, now);
+        for _ in 0..READS {
+            self.interface.prepare(&self.session);
+        }
         for _ in 0..STEPS {
             self.draw_step(now);
         }

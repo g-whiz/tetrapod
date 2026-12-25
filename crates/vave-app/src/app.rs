@@ -86,7 +86,8 @@ pub struct App {
 }
 
 impl App {
-    /// Creates the instrument with its demo song.
+    /// Creates the instrument with its demo song. It computes the breaks of the sampler,
+    /// which takes longer than a block of audio, so the caller creates it first.
     ///
     /// # Panics
     ///
@@ -94,13 +95,15 @@ impl App {
     #[must_use]
     pub fn new(storage: &'static Storage) -> Self {
         let session = storage.session.take();
+        let sound = Sound::new(&storage.sounds);
+        session.set_breaks(sound.breaks());
         let has_whole_demo = fill_with_demo(session).is_ok();
         Self {
             has_whole_demo,
             session,
             picture: storage.picture.take(),
             interface: storage.interface.init_with(Interface::new),
-            sound: Sound::new(&storage.sounds),
+            sound,
             last_picture: None,
             load: LoadMeter::default(),
         }
@@ -170,12 +173,15 @@ impl App {
     }
 
     /// Draws the next part of the picture when it is due, and passes each region that
-    /// changed to `show`. Returns whether it has drawn anything.
+    /// changed to `show`. Returns whether it has done any work.
     pub fn draw_next(&mut self, now: Time, show: impl FnMut(Region<'_>)) -> bool {
         if let Some(last) = self.last_picture
             && now.millis_since(last) < PICTURE_MILLIS
         {
             return false;
+        }
+        if self.interface.prepare(self.session) {
+            return true;
         }
         let shown = self.interface.shown(self.session, now);
         let draw = |canvas: &mut Canvas<'_>| {

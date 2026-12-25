@@ -65,6 +65,8 @@ fn run(board: Board) -> ! {
 fn set_up(board: Board) -> Device {
     vector::enable_exceptions();
     let session = SESSION.take();
+    let sound = Sound::new(&MEMORY);
+    session.set_breaks(sound.breaks());
     if vave_ui::fill_with_demo(session).is_err() {
         emulator_log::write_line("vave-prototype: the demo song does not fit");
     }
@@ -80,7 +82,7 @@ fn set_up(board: Board) -> Device {
     emulator_log::write_line("vave-prototype: started");
     Device {
         session,
-        sound: Sound::new(&MEMORY),
+        sound,
         interface: INTERFACE.init_with(Interface::new),
         picture: PICTURE.take(),
         block: BLOCK.take(),
@@ -122,6 +124,9 @@ impl Device {
                 if self.last_input != now {
                     self.last_input = now;
                     self.take_input(now);
+                }
+                if self.interface.prepare(self.session) {
+                    continue;
                 }
                 if self.picture_is_due() {
                     self.draw_step();

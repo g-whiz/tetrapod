@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use vave_demo::{Memory, Sound};
 use vave_mod::Patch;
 use vave_seq::{BlockOutput, TRACKS, TrackIndex};
 use vave_ui::{Button, Control, Event, Interface, Key, Knob, Picture, Session, Time};
@@ -52,6 +53,7 @@ impl Device {
     fn save(&mut self, name: &str) -> io::Result<()> {
         let now = Time::from_millis(self.now);
         let mut pixels = vec![0; SIZE * SIZE * 3];
+        while self.interface.prepare(&self.session) {}
         let mut is_complete = false;
         while !is_complete {
             is_complete = self.picture.draw_next(
@@ -133,6 +135,8 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
         now: 1_000,
         directory: directory.into(),
     };
+    let sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    device.session.set_breaks(sound.breaks());
     vave_ui::fill_with_demo(&mut device.session)?;
     let white = |number| Key::white(number).map(Control::Key).ok_or("no such key");
     let black = |number| Key::black(number).map(Control::Key).ok_or("no such key");
@@ -197,5 +201,27 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
         device.event(Event::Turn(Knob::Select, 1));
     }
     device.save("chops-all")?;
+
+    device.tap(home);
+    device.tap(Control::Button(Button::Edit));
+    device.tap(white(5)?);
+    device.open(white(2)?);
+    device.save("chop")?;
+    for number in [9, 12] {
+        device.tap(home);
+        device.open(white(number)?);
+        device.event(Event::Turn(Knob::Presets, 1));
+    }
+    device.tap(home);
+    device.tap(white(5)?);
+    device.save("sampler")?;
+    device.open(white(12)?);
+    device.event(Event::Turn(Knob::Select, 1));
+    device.event(Event::Turn(Knob::One, -7));
+    device.save("chop-end")?;
+    device.tap(home);
+    device.open(white(2)?);
+    device.event(Event::Turn(Knob::Three, 11));
+    device.save("chop-close")?;
     Ok(())
 }

@@ -1,8 +1,8 @@
 //! Finds and changes the notes of a clip for the step editors.
 
 use vave_seq::{
-    Balance, Chance, ClipId, ClipSettings, ClipStep, Condition, Edit, EditError, FineOffset, Level,
-    Note, NoteLength, NoteNumber, PassCycle, Pitch, Repeats, StepCount,
+    Balance, Chance, ClipId, ClipSettings, ClipStep, Condition, Edit, FineOffset, HistoryError,
+    Level, Note, NoteLength, NoteNumber, PassCycle, Pitch, Repeats, StepCount,
 };
 
 use crate::Session;
@@ -115,7 +115,7 @@ pub(crate) fn sounding(session: &Session, place: NotePlace) -> Option<Note> {
 }
 
 /// Adds a note that lasts for a step.
-pub(crate) fn add(session: &mut Session, place: NotePlace) -> Result<(), EditError> {
+pub(crate) fn add(session: &mut Session, place: NotePlace) -> Result<(), HistoryError> {
     let Ok(length) = NoteLength::new(STEP_PULSES) else {
         return Ok(());
     };
@@ -125,11 +125,11 @@ pub(crate) fn add(session: &mut Session, place: NotePlace) -> Result<(), EditErr
 }
 
 /// Adds a note, or replaces the one at its place.
-pub(crate) fn put(session: &mut Session, clip: ClipId, note: Note) -> Result<(), EditError> {
+pub(crate) fn put(session: &mut Session, clip: ClipId, note: Note) -> Result<(), HistoryError> {
     edit(session, clip, &Edit::Note(clip, note))
 }
 
-pub(crate) fn remove(session: &mut Session, place: NotePlace) -> Result<(), EditError> {
+pub(crate) fn remove(session: &mut Session, place: NotePlace) -> Result<(), HistoryError> {
     let pitch = Pitch::Note(place.number);
     edit(
         session,
@@ -142,16 +142,16 @@ pub(crate) fn remove(session: &mut Session, place: NotePlace) -> Result<(), Edit
 ///
 /// A clip that was longer than its notes needed keeps its length, unless they need
 /// more.
-fn edit(session: &mut Session, clip: ClipId, edit: &Edit) -> Result<(), EditError> {
+fn edit(session: &mut Session, clip: ClipId, edit: &Edit) -> Result<(), HistoryError> {
     let before = needed_steps(session, clip);
-    session.edit(edit)?;
+    session.change(edit)?;
     let after = needed_steps(session, clip);
     let old = session.clip(clip).settings();
     let steps = old.steps().number();
     if after > steps || (before == steps && after < steps) {
         let steps = StepCount::new(after).unwrap_or(old.steps());
         let settings = ClipSettings::new(steps, old.step_length(), old.swing());
-        session.edit(&Edit::Settings(clip, settings))?;
+        session.change(&Edit::Settings(clip, settings))?;
     }
     Ok(())
 }
@@ -171,7 +171,7 @@ pub(crate) fn stretch(
     session: &mut Session,
     place: NotePlace,
     steps: i16,
-) -> Result<(), EditError> {
+) -> Result<(), HistoryError> {
     let Some(note) = get(session, place) else {
         return Ok(());
     };
@@ -186,7 +186,7 @@ pub(crate) fn stretch(
 
 /// Removes the notes of the same number that start while the note at a place
 /// sounds.
-pub(crate) fn remove_covered(session: &mut Session, place: NotePlace) -> Result<(), EditError> {
+pub(crate) fn remove_covered(session: &mut Session, place: NotePlace) -> Result<(), HistoryError> {
     let Some(note) = get(session, place) else {
         return Ok(());
     };

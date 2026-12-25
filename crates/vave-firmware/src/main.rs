@@ -118,11 +118,18 @@ fn run() -> ! {
     #[cfg(feature = "emulator-log")]
     emulator_log::write_line("vave-firmware: started");
 
+    let app = create_app();
     match board.audio.into_stream_with_frames() {
-        Ok(stream) => Device::new(stream, status, display).run(),
+        Ok(stream) => Device::new(app, stream, status, display).run(),
         Err(error) => report(error),
     }
     stop::halt()
+}
+
+/// Returns before the main loop starts, so that its temporary values leave the stack.
+#[inline(never)]
+fn create_app() -> App {
+    App::new(&STORAGE)
 }
 
 /// What the main loop uses.
@@ -139,11 +146,14 @@ struct Device {
 }
 
 impl Device {
-    /// Returns before the main loop starts, so that its temporary values leave the stack.
-    #[inline(never)]
-    fn new(stream: Stream<BLOCK_FRAMES>, status: Status, display: Option<Display>) -> Self {
+    fn new(
+        app: App,
+        stream: Stream<BLOCK_FRAMES>,
+        status: Status,
+        display: Option<Display>,
+    ) -> Self {
         Self {
-            app: App::new(&STORAGE),
+            app,
             block: BLOCK.take(),
             stream,
             status,
