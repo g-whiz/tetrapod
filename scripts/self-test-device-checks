@@ -359,7 +359,7 @@ expect_rejection recovery-block "${work}/marker-${release##*/}" "${work}/marker-
 expect_rejection recovery-block "${work}/clock-${release##*/}" "${test}" "${core}" "the release build expects 2185 ticks"
 expect_rejection recovery-block "${release}" "${work}/clock-${test##*/}" "${core}" "the test build expects 2185 ticks"
 expect_rejection recovery "${work}/clock-${release##*/}" "${test}" "do not check for a clock of 320 MHz"
-expect_rejection sound "${work}/clock-${release##*/}" "the image reset the chip"
+expect_rejection sound "${work}/clock-${release##*/}" "the display got nothing"
 
 expect_package_failure() {
     expect_failure "$1" "${root}/scripts/check-package" "${work}/$2" "$3" "${work}/$2.application"
