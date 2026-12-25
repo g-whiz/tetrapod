@@ -293,8 +293,7 @@ impl Sound {
             if self.sounds != *session.sounds() {
                 self.follow_sounds(session.sounds());
             }
-            let tempo = session.status(self.patches).tempo().hundredths();
-            let tempo = f32::from(tempo) / (100.0 * 60.0 * SAMPLE_RATE);
+            let tempo = f32::from(session.tempo().hundredths()) / (100.0 * 60.0 * SAMPLE_RATE);
             for (tick, frames) in TickIndex::all().zip(block.as_chunks_mut::<TICK>().0) {
                 self.render_tick(tick, tempo);
                 let [left, right] = self.bus.finish();

@@ -123,12 +123,8 @@ impl Settings {
     /// [`Sequencer`](vave_seq::Sequencer).
     #[must_use]
     pub const fn new() -> Self {
-        const TEMPO: Tempo = match Tempo::new(12_000) {
-            Ok(tempo) => tempo,
-            Err(_) => Tempo::MIN,
-        };
         Self {
-            tempo: TEMPO,
+            tempo: Tempo::DEFAULT,
             swing_grid: SwingGrid::Sixteenth,
             swing_share: 50,
             key: Key::C,

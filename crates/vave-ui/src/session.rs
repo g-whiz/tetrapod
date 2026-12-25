@@ -16,12 +16,6 @@ use crate::{Key, Mixer, Sounds, Strip, chop, mixer::FULL, sound};
 /// clip.
 pub(crate) const NO_SOUND: &[Patch; TRACKS] = &[const { Patch::new() }; TRACKS];
 
-/// The tempo of an empty project, 120 BPM.
-const TEMPO: Tempo = match Tempo::new(12_000) {
-    Ok(tempo) => tempo,
-    Err(_) => Tempo::MIN,
-};
-
 /// What makes the sound of a track.
 #[expect(
     clippy::exhaustive_enums,
@@ -57,9 +51,24 @@ pub(crate) struct Content {
     mixer: Mixer,
     chops: Chops,
     sounds: Sounds,
+    playback: Playback,
+}
+
+/// How a project plays.
+#[derive(Clone, Copy, Debug)]
+struct Playback {
     tempo: Tempo,
     swing: Swing,
     quantization: LaunchQuantization,
+}
+
+impl Playback {
+    /// The settings of a new sequencer.
+    const START: Self = Self {
+        tempo: Tempo::DEFAULT,
+        swing: Swing::STRAIGHT,
+        quantization: LaunchQuantization::Bar,
+    };
 }
 
 impl Content {
@@ -70,9 +79,7 @@ impl Content {
             mixer: Mixer::START,
             chops: Chops::new(),
             sounds: Sounds::new(),
-            tempo: TEMPO,
-            swing: Swing::STRAIGHT,
-            quantization: LaunchQuantization::Bar,
+            playback: Playback::START,
         }
     }
 }
@@ -146,13 +153,15 @@ impl Session {
         &self.mixer
     }
 
-    /// Returns the chops of the sampler, whose recordings are places in the breaks.
+    /// Returns the chops of the sampler, whose recordings are places in the breaks. The
+    /// function is safe to call in the audio path.
     #[must_use]
     pub const fn chops(&self) -> &Chops {
         &self.chops
     }
 
-    /// Returns the sounds that the screens shape.
+    /// Returns the sounds that the screens shape. The function is safe to call in the audio
+    /// path.
     #[must_use]
     pub const fn sounds(&self) -> &Sounds {
         &self.sounds
@@ -238,9 +247,11 @@ impl Session {
         content.mixer = self.mixer.without_throws();
         content.chops.clone_from(&self.chops);
         content.sounds.clone_from(&self.sounds);
-        content.tempo = status.tempo();
-        content.swing = status.swing();
-        content.quantization = status.quantization();
+        content.playback = Playback {
+            tempo: status.tempo(),
+            swing: status.swing(),
+            quantization: status.quantization(),
+        };
     }
 
     /// Stops playback and replaces the project, by an empty one if there is no content.
@@ -248,16 +259,12 @@ impl Session {
     pub(crate) fn open(&mut self, content: Option<&Content>) {
         self.sequencer.reset();
         self.history.clear();
-        let settings = if let Some(content) = content {
+        let playback = if let Some(content) = content {
             self.song.clone_from(&content.song);
             self.mixer = content.mixer;
             self.chops.clone_from(&content.chops);
             self.sounds.clone_from(&content.sounds);
-            [
-                Command::Tempo(content.tempo),
-                Command::Swing(content.swing),
-                Command::Quantization(content.quantization),
-            ]
+            content.playback
         } else {
             let reset = self.song.apply(&Edit::Reset);
             debug_assert!(reset.is_ok(), "a song can always be emptied");
@@ -266,13 +273,13 @@ impl Session {
             if !self.place_bars() {
                 self.cut_first_break();
             }
-            [
-                Command::Tempo(TEMPO),
-                Command::Swing(Swing::STRAIGHT),
-                Command::Quantization(LaunchQuantization::Bar),
-            ]
+            Playback::START
         };
-        for setting in settings {
+        for setting in [
+            Command::Tempo(playback.tempo),
+            Command::Swing(playback.swing),
+            Command::Quantization(playback.quantization),
+        ] {
             self.sequencer.command(setting);
         }
         self.changes = self.changes.wrapping_add(1);
@@ -372,6 +379,12 @@ impl Session {
     #[must_use]
     pub const fn is_running(&self) -> bool {
         self.sequencer.is_running()
+    }
+
+    /// Returns the tempo of the song. The function is safe to call in the audio path.
+    #[must_use]
+    pub const fn tempo(&self) -> Tempo {
+        self.sequencer.tempo()
     }
 
     /// Returns what plays and what waits. `patches` holds the sound of each track, as

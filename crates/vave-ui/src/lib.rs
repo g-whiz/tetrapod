@@ -16,8 +16,8 @@
 //!
 //! The crate is portable. It builds on `vave-canvas`, `vave-dsp`, `vave-engine`, `vave-mod`,
 //! and `vave-seq`, uses only `core`, allocates nothing, and holds no unsafe code. Nothing in
-//! it is meant for the audio path except [`Session::next_block`], [`Session::mixer`],
-//! [`Session::sounds`], and [`Session::set_peak`].
+//! it is meant for the audio path except [`Session::next_block`], [`Session::tempo`],
+//! [`Session::mixer`], [`Session::chops`], [`Session::sounds`], and [`Session::set_peak`].
 //!
 //! # Features
 //!
