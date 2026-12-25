@@ -63,6 +63,25 @@ fn an_answer_with_the_length_of_another_version_is_damaged() {
 }
 
 #[test]
+fn count_blocks_prints_the_number_and_refuses_another_answer() {
+    let mut answer = [0; 24];
+    answer[..11].copy_from_slice(&[0xf0, 0x7d, 0x56, 0x42, 0x05, 0x40, 0, 1, 0, 2, 0]);
+    answer[23] = 0xf7;
+    let fake = answering(vec![answer.to_vec()]);
+    let (result, output) = fake.run(&["count-blocks"]);
+    result.expect("the unit answers");
+    assert_eq!(output, format!("time = {START_TIME}\nblocks = 16386\n"));
+    assert_eq!(fake.sent(), [[0xf0, 0x7d, 0x56, 0x42, 0x40, 0xf7]]);
+    for (place, byte) in [(5, 0x41), (22, 1)] {
+        let mut other = answer;
+        other[place] = byte;
+        let fake = answering(vec![other.to_vec()]);
+        assert_eq!(fake.fail(&["count-blocks"]), 6, "{place}");
+    }
+    assert_eq!(answering(vec![]).fail(&["count-blocks"]), 5);
+}
+
+#[test]
 fn unknown_values_of_the_status_are_named_unknown() {
     let mut answer = STATUS;
     answer[6] = 2;

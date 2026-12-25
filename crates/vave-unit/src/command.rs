@@ -11,7 +11,7 @@ use vave_recovery::{DOWNLOAD_MESSAGE, TestCommand};
 use crate::{
     Computer, Error,
     connection::{Connection, Firmware},
-    message::{KeepAlive, Status, test_command, test_command_name},
+    message::{Blocks, KeepAlive, Status, test_command, test_command_name},
     prove::{Proof, prove},
     records::{DUMP_BYTES, Records},
 };
@@ -38,6 +38,9 @@ Talks to the FM-1 that is connected to this computer over USB MIDI.
                  status request. The names are stop-main-loop, hold-main-loop,
                  stop-audio, stop-masked, panic, fail-starts-stopped,
                  fail-starts-without-usb, and play-demo
+  count-blocks   ask a test build for the number of audio blocks since its start,
+                 with the command 40 of the instrument. A release build does not
+                 answer
   prove NAME     trigger one recovery function of a test build, and end well only
                  if the unit did what it must do. The names are:
                  watchdog       wait until the count of starts is 0, stop the
@@ -132,6 +135,13 @@ pub fn run<C: Computer>(
         ("test", [name]) => {
             let command = name.to_str().and_then(test_command).ok_or(Error::Usage)?;
             test(command, computer, output)?;
+        }
+        ("count-blocks", []) => {
+            let answer: Blocks = Connection::open(computer, Firmware::Own)?.ask()?;
+            print(
+                output,
+                format_args!("time = {}\n{answer}", computer.unix_time()),
+            )?;
         }
         ("prove", [name]) => {
             let proof = name

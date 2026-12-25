@@ -4,13 +4,14 @@ use crate::fake::Fake;
 
 #[test]
 fn wrong_arguments_send_nothing() {
-    let cases: [&[&str]; 13] = [
+    let cases: [&[&str]; 14] = [
         &[],
         &["send"],
         &["send", "f0222435 7ff7"],
         &["status", "extra"],
         &["keep-alive", "extra"],
         &["wait", "10"],
+        &["count-blocks", "41"],
         &["test"],
         &["test", "10"],
         &["test", "panic", "panic"],

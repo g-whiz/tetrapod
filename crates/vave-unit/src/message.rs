@@ -1,8 +1,9 @@
 use core::fmt::{self, Display, Formatter};
 
 use vave_recovery::{
-    KEEP_ALIVE_ANSWER, KEEP_ALIVE_MESSAGE, LoadReport, MESSAGE_BYTES, MESSAGE_HEADER, Reason,
-    Record, STATUS_ANSWER, STATUS_MESSAGE, STATUS_VERSION, TestCommand, interface,
+    APP_ANSWER, APP_ANSWER_CONTENT, KEEP_ALIVE_ANSWER, KEEP_ALIVE_MESSAGE, LoadReport,
+    MESSAGE_BYTES, MESSAGE_HEADER, Reason, Record, STATUS_ANSWER, STATUS_MESSAGE, STATUS_VERSION,
+    TestCommand, interface,
 };
 
 const KEEP_ALIVE_VERSION: u8 = interface::VERSION.to_le_bytes()[0];
@@ -191,6 +192,56 @@ impl Display for Status {
         writeln!(formatter, "blocks = {}", load.blocks)?;
         let [first, second, third, fourth] = load.values;
         writeln!(formatter, "values = {first} {second} {third} {fourth}")
+    }
+}
+
+/// The answer to the command that asks for the number of blocks, which only a test build
+/// obeys.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Blocks(u32);
+
+impl Blocks {
+    const COMMAND: u8 = 0x40;
+
+    fn from_body(body: &[u8]) -> Option<Self> {
+        let content: &[u8; APP_ANSWER_CONTENT] = body.try_into().ok()?;
+        let [
+            Self::COMMAND,
+            count @ ..,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ] = content
+        else {
+            return None;
+        };
+        let _: &[u8; 4] = count;
+        let count = count.iter();
+        Some(Self(count.fold(0, |sum, &byte| sum << 7 | u32::from(byte))))
+    }
+}
+
+impl Answer for Blocks {
+    const REQUEST: [u8; MESSAGE_BYTES] = [0xf0, 0x7d, 0x56, 0x42, Self::COMMAND, 0xf7];
+
+    fn read(message: &[u8]) -> Option<Result<Self, Damaged>> {
+        Some(Self::from_body(body(message, APP_ANSWER)?).ok_or(Damaged))
+    }
+}
+
+impl Display for Blocks {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        writeln!(formatter, "blocks = {}", self.0)
     }
 }
 
