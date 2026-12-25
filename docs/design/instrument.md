@@ -82,7 +82,7 @@ TIMER2 is the only periodic interrupt. It comes every 200 us and reads one colum
 
 `fm1` recommends 10,000 scans a second. The firmware makes 5,000, because each one waits 10 us for the selected column to settle [BSP-PANEL]. A sweep over all columns takes 2.2 ms.
 
-`panel_scan.rs` puts each press, release, and turn into a queue of 64 packets, and drops new packets when it is full. It also stores the battery count, which `fm1` reads during the scan, and it counts the milliseconds of TIMER4. The main loop stores the lights as two words, which the interrupt shows. PLAY is green when it is on and red when it is off.
+`scanner.rs` puts each press, release, and turn into a queue of 64 packets, and drops new packets when it is full. It also stores the battery count, which `fm1` reads during the scan, and it counts the milliseconds of TIMER4. The main loop stores the lights as two words, which the interrupt shows. PLAY is green when it is on and red when it is off.
 
 The packets hold only numbers, in the order of the controls in `fm1`. `vave-app` gives them their meaning, so a changed meaning does not change the dependency hash.
 
@@ -144,7 +144,7 @@ The emulator does not show the picture as a real panel does, the colours of the 
 
 ## 10. Security Considerations
 
-The threat is a faulty build, and physical access is out of scope. `panel_setup.rs` contains unsafe code for the three registers of Section 4.2, and both it and `panel_scan.rs` are on the dependency list. `vave-app` and `vave-panel` hold no unsafe code. The packets of the panel come from the interrupt, and `from_packet` refuses every number that names no control.
+The threat is a faulty build, and physical access is out of scope. `panel_setup.rs` contains unsafe code for the three registers of Section 4.2, and both it and `scanner.rs` are on the dependency list. `vave-app` and `vave-panel` hold no unsafe code. The packets of the panel come from the interrupt, and `from_packet` refuses every number that names no control.
 
 `vave-panel` has the licence MPL-2.0 of its source (Section 2 of `docs/research/prior-art.md`). It is a crate of its own so that this licence covers no other file.
 

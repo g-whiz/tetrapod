@@ -42,9 +42,9 @@
 mod clock;
 #[cfg(feature = "emulator-log")]
 mod emulator_log;
-mod panel_scan;
 mod panel_setup;
 mod recovery;
+mod scanner;
 mod service;
 mod status;
 mod stop;
@@ -240,12 +240,12 @@ impl Device {
         }
         self.last_advance = now;
         self.app.advance(now);
-        while let Some(packet) = panel_scan::INPUTS.pop() {
+        while let Some(packet) = scanner::INPUTS.pop() {
             if let Some(input) = Input::from_packet(packet) {
                 self.app.take(input, now);
             }
         }
-        panel_scan::set_lights(self.app.lights(now));
+        scanner::set_lights(self.app.lights(now));
     }
 
     /// Draws the next part of the picture, or waits for the end of the last one. The
@@ -273,7 +273,7 @@ impl Device {
 }
 
 fn now() -> Time {
-    Time::from_millis(panel_scan::millis())
+    Time::from_millis(scanner::millis())
 }
 
 /// Replaces the finished block with silence, after the work to render it.

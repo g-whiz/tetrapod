@@ -11,8 +11,8 @@ use fm1::{
 use vave_recovery::{ANSWER_BYTES, Connection, PacketQueue, Path, STATUS_BYTES, sysex_bytes};
 
 use crate::{
-    panel_scan::Scanner,
     recovery::{self, Core},
+    scanner::Scanner,
     status, vector,
 };
 

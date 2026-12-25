@@ -21,7 +21,7 @@ crates/vave-recovery-core/layout.ld
 crates/vave-recovery-core/block.ld
 crates/vave-firmware/src/main.rs
 crates/vave-firmware/src/clock.rs
-crates/vave-firmware/src/panel_scan.rs
+crates/vave-firmware/src/scanner.rs
 crates/vave-firmware/src/panel_setup.rs
 crates/vave-firmware/src/recovery.rs
 crates/vave-firmware/src/service.rs

@@ -14,7 +14,7 @@ use vave_recovery::{
 
 use crate::{
     clock::{Clock, TIMED_ADDITIONS},
-    panel_scan,
+    scanner,
 };
 
 /// The answer that waits for the service interrupt.
@@ -127,7 +127,7 @@ impl Status {
     fn answer(&self, load: LoadReport) -> [u8; STATUS_BYTES] {
         let [start, manufacturer, v, b] = MESSAGE_HEADER;
         let [_, _, clock_high, clock_low] = seven_bits(self.tenths_of_mhz());
-        let [battery_high, battery_low] = panel_scan::battery().map_or(NO_READING, |count| {
+        let [battery_high, battery_low] = scanner::battery().map_or(NO_READING, |count| {
             let [_, _, high, low] = seven_bits(count.into());
             [high, low]
         });
