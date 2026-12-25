@@ -229,7 +229,6 @@ mod tests {
             let mut stream = START_UP.to_vec();
             stream[place] ^= 0x40;
             let log = start(&stream, 1_000).log;
-            // A wait of another length is only too short or too long.
             let is_longer_wait = stream[place] > START_UP[place]
                 && place >= 2
                 && START_UP[place - 2..place] == [0, 1];
