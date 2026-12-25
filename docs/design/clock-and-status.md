@@ -8,7 +8,7 @@
 
 ## Abstract
 
-The V15 bootloader starts the firmware at 360 MHz. M-Bootloader 3.1, which the unit has, does the same according to its source code. The firmware may run only at 320 MHz. This document specifies how the firmware switches the clock at start-up, how it checks the result, and what it does when the check fails. It also specifies a status message that tells a host the clock, the battery count, the supply flags, and the uptime.
+The V15 bootloader starts the firmware at 360 MHz. M-Bootloader 3.1, which the unit has, does the same according to its source code. The firmware may run only at 320 MHz. This document specifies how the firmware switches the clock at start-up, how it checks the result, and what it does when the check fails. It also specifies a status message that tells a host the clock, the battery count, the supply flags, the uptime, whether the build is a test build, and how busy the firmware is.
 
 ## 1. Introduction
 
@@ -154,7 +154,7 @@ If the address holds no valid record, the cause is unknown. This does not mean t
 
 ### 4.1. Format
 
-The request is `F0 7D 56 42 03 F7`, and all builds answer it. The answer has 44 bytes, `F0 7D 56 42 04 vv kk mh ml bh bl ss uh um ul ah al gh gl lh ll pp dd`, then `nn` and four times `xx` with 4 bytes each, then `F7`. It fits into one USB transfer of 64 bytes. No other message uses the commands `03` and `04`.
+The request is `F0 7D 56 42 03 F7`, and all builds answer it. The answer has 44 bytes, `F0 7D 56 42 04 vv kk mh ml bh bl ss uh um ul ah al gh gl lh ll pp dd`, then `nn` with 4 bytes, four values `xx` with 4 bytes each, and `F7`. It fits into one USB transfer of 64 bytes. No other message uses the commands `03` and `04`.
 
 | Byte | Content |
 | --- | --- |
@@ -166,11 +166,11 @@ The request is `F0 7D 56 42 03 F7`, and all builds answer it. The answer has 44 
 | `uh`, `um`, `ul` | Seconds since the main loop started, high 7 bits first, at most 2,097,151 |
 | `ah`, `al` | Mean time to render a block in the last whole second, in thousandths of the time that a block lasts, high 7 bits first, at most 16,383 |
 | `gh`, `gl` | The same for the slowest block since the last answer |
-| `lh`, `ll` | Blocks that came too late since the start, each once, however late it was, high 7 bits first, at most 16,383 |
+| `lh`, `ll` | Blocks that came too late since the start, high 7 bits first, at most 16,383. A block counts once, however late it was. |
 | `pp` | Pictures in the last whole second, at most 127 |
 | `dd` | 1 while the firmware uses the display, 0 after the display did not answer |
 | `nn` | Blocks since the start, high 7 bits first, at most 268,435,455 |
-| `xx` | Four values that `vave-app` chooses, in the same format (Section 3 of `docs/design/instrument.md`) |
+| `xx` | Four values that `vave-app` chooses, in the same format as `nn` (Section 3.1 of `docs/design/instrument.md`) |
 
 The time of a block includes the interrupts that came while it was rendered. A host that wants the slowest block of a song asks once after the start of the song, waits, and asks again. The mean and the pictures are 0 before the first second has passed.
 
@@ -184,7 +184,7 @@ Stock V13 reads another candidate, bit 1 of `0x51004`, and drives GPIO 149 aroun
 
 ### 4.3. Handling
 
-The code goes into `crates/vave-firmware/src/status.rs`, which is on the dependency list because the service interrupt uses its buffer. The main loop finds the request in the queue of received packets, builds the answer from the last values, and puts it into a buffer for one message. While the buffer is full, it drops further requests. The interrupt may send the waiting answer at any moment, so the main loop never changes it. The service interrupt owns the USB device and sends the answer. It sends the answer of the recovery core first and never mixes two messages. It empties the buffer when the USB driver has accepted all packets, 15 for a status. The answers to the commands of `vave-app` go through the same buffer (Section 3.1 of `docs/design/instrument.md`). It also empties the buffer when the connection to the host ends or changes, so that a new host does not get an answer that another one asked for. One case is accepted: if the connection changes while the main loop stores an answer, the new host can get that answer. It is whole, but it is old.
+The code goes into `crates/vave-firmware/src/status.rs`, which is on the dependency list because the service interrupt uses its buffer. The main loop finds the request in the queue of received packets, builds the answer from the last values, and puts it into a buffer for one message. While the buffer is full, it drops further requests. The interrupt may send the waiting answer at any moment, so the main loop never changes it. The service interrupt owns the USB device and sends the answer. It sends the answer of the recovery core first and never mixes two messages. It empties the buffer when the USB driver has accepted all packets, 15 for a status. It also empties the buffer when the connection to the host ends or changes, so that a new host does not get an answer that another one asked for. One case is accepted: if the connection changes while the main loop stores an answer, the new host can get that answer. It is whole, but it is old.
 
 A host that stays connected and does not read its MIDI input can still find up to two old answers later, one in the USB unit and one in the buffer. A host tool therefore reads its input empty before it sends a request.
 

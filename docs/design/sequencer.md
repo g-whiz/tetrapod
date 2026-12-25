@@ -328,12 +328,13 @@ A new module does this only if a lane depends on it, which means that a clip los
 
 `Song` counts its changes, and the history compares the count. If a change went past the history, it empties itself. This covers a load, which begins with `Edit::Reset`, and any mistake of the firmware. An edit without an effect and a changed value in a patch do not count. `Song` also counts the modules that each track loses or replaces, and after one, the history looks through its entries for a lane. A program that puts another `Project` in the place of the old one calls `clear`. Saving keeps the history.
 
-Edits outside the sequencer are the values and modules of a `Patch`, the chops, and the mixer:
+Edits outside the sequencer are the values and modules of a `Patch`, the chops, and the mixer. The user expects the undo to take back the last change, whatever it was. This document therefore proposes one history in the order of time, and not one for each screen.
 
-- The user expects the undo to take back the last change, whatever it was. This document therefore proposes one history in the order of time, and not one for each screen.
-- For this, `History::record` takes a key of 16 bits and an old value of 12 bytes that the crate cannot read. Undo and redo hand them back to the caller, which exchanges them with the present value. `vave-ui` keeps the chops of the sampler in this way.
-- The proposal for the first version covers clips, scenes, tunings, the seed, and chops. If the last change was a knob of a filter, the undo then takes back an older change of a clip. The screen has to say what was undone.
-- Values of a patch come next. The channel of a track is part of its patch, so this includes the mixer. The firmware also has to send the old value to CPU1. Modules need more than 12 bytes and an answer for their lanes.
+For this, `History::record` takes a key of 16 bits and an old value of 12 bytes that the crate cannot read. Undo and redo hand them back to the caller, which exchanges them with the present value. `vave-ui` keeps the chops of the sampler in this way.
+
+The proposal for the first version covers clips, scenes, tunings, the seed, and chops. If the last change was a knob of a filter, the undo then takes back an older change of a clip. The screen has to say what was undone.
+
+Values of a patch come next. The channel of a track is part of its patch, so this includes the mixer. The firmware also has to send the old value to CPU1. Modules need more than 12 bytes and an answer for their lanes.
 
 ## 7. Note Effects
 
@@ -484,7 +485,7 @@ The stack frame of `status` has 248 bytes. The deepest path of a split takes 690
 
 The owner answers the other questions. Questions 2 and 3 concern the undo of Section 6.3. The crate leaves the rules for a gesture and the controls to the interface. If the first undo has to include the knobs of the sound, `record` takes their values, but the code that finds and sends them is still missing:
 
-2. Is it acceptable that the first undo covers only clips, scenes, tunings, and the seed, or does it have to include the knobs of the sound from the start?
+2. Is it acceptable that the first undo covers only clips, scenes, tunings, the seed, and chops, or does it have to include the knobs of the sound from the start?
 3. Is one gesture one step, as Section 6.3 describes it, with a pause of 1 s between two turns of the same knob?
 4. Answered by OD-116, which also gives the controls for undo and redo.
 5. If a chord has more notes than a synthesizer track with several voices can play, which notes are lost? The crate loses the higher ones (Section 3.5), and Section 3 of `docs/design/architecture.md` proposes the rule of OD-117 instead. For a sound with one voice, OD-117 has decided this. The crate plays the lowest note there, so it has to change, and for the last note played it needs the order in which the notes were added, which no project stores. A drum kit loses the hits with the lower numbers. Is that right?
