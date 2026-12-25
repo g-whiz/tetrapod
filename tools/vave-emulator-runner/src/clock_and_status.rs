@@ -404,6 +404,21 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
     ("charge full flag", |images| {
         shows_supply(images, 0x19, 1, 1 << 2)
     }),
+    ("kind of the build in the status", |images| {
+        let mut unit = images.running()?;
+        let test = unit.status()?.is_test_build;
+        let mut unit = images.release(PATIENT);
+        unit.connect()?;
+        unit.reach_main_loop()?;
+        let release = unit.status()?.is_test_build;
+        if test && !release {
+            Ok(unit)
+        } else {
+            Err(format!(
+                "the test build answers {test} and the release build {release}"
+            ))
+        }
+    }),
     ("ADC that never finishes", |images| {
         let mut unit = images.test(PATIENT);
         unit.bus().adc_is_stuck = true;
@@ -466,51 +481,25 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
             ))
         }
     }),
-    ("commands of the instrument", |images| {
-        let mut unit = images.running()?;
-        unit.send(&[0xf0, 0x7d, 0x56, 0x42, 0x40, 0xf7]);
-        unit.expect_no_reset(20)?;
-        let messages = unit.take_messages();
-        let [message] = messages.as_slice() else {
-            return Err(format!("expected one answer, found {messages:02x?}"));
-        };
-        if message.len() != 24
-            || !message.starts_with(&[0xf0, 0x7d, 0x56, 0x42, 0x05, 0x40])
-            || !message.ends_with(&[0, 0xf7])
-        {
-            return Err(format!("unexpected answer {message:02x?}"));
-        }
-        unit.status()?;
-        Ok(unit)
-    }),
     (
-        "commands of the instrument in the release build",
+        "flood of status requests without a keep-alive message",
         |images| {
-            let mut unit = images.release(PATIENT);
-            unit.connect()?;
+            let mut unit = images.connected(Parameters {
+                keep_alive_s: 12,
+                ..PATIENT
+            })?;
             unit.reach_main_loop()?;
-            unit.send(&[0xf0, 0x7d, 0x56, 0x42, 0x40, 0xf7]);
-            unit.expect_no_reset(20)?;
-            unit.expect_silent_host_side()?;
+            for _ in 0..8_000 {
+                for _ in 0..8 {
+                    unit.send_status_request();
+                }
+                unit.expect_no_reset(1)?;
+                unit.take_messages();
+            }
+            unit.expect_download_mode(1_500..=3_500, Some(KEEP_ALIVE))?;
             Ok(unit)
         },
     ),
-    ("flood of commands without a keep-alive message", |images| {
-        let mut unit = images.connected(Parameters {
-            keep_alive_s: 12,
-            ..PATIENT
-        })?;
-        unit.reach_main_loop()?;
-        for _ in 0..8_000 {
-            for _ in 0..8 {
-                unit.send(&[0xf0, 0x7d, 0x56, 0x42, 0x40, 0xf7]);
-            }
-            unit.expect_no_reset(1)?;
-            unit.take_messages();
-        }
-        unit.expect_download_mode(1_500..=3_500, Some(KEEP_ALIVE))?;
-        Ok(unit)
-    }),
     ("status after more than two minutes", |images| {
         let mut unit = images.release(PATIENT);
         unit.connect()?;

@@ -3,7 +3,7 @@ use std::io::{self, ErrorKind, Write};
 
 use vave_unit::run;
 
-use crate::fake::{ALIVE, Fake, KEEP_ALIVE, START_TIME, World};
+use crate::fake::{ALIVE, Fake, KEEP_ALIVE, START_TIME, STATUS, STATUS_REQUEST, World};
 
 const ALIVE_TEXT: &str = "\
 answer = received
@@ -21,6 +21,9 @@ boot_record_written = yes
 fn answering(answers: Vec<Option<[u8; 12]>>) -> Fake {
     let mut answers = answers.into_iter();
     Fake::new("vave-breaker", move |world: &mut World, message| {
+        if message == STATUS_REQUEST {
+            return;
+        }
         assert_eq!(message, KEEP_ALIVE);
         match answers.next() {
             Some(Some(answer)) => world.answer_after(3, &answer),
@@ -36,6 +39,60 @@ fn times(output: &str) -> Vec<u64> {
         .filter_map(|line| line.strip_prefix("time = "))
         .map(|time| time.parse::<u64>().expect("a time is a number") - START_TIME)
         .collect()
+}
+
+fn keep_alive_times(fake: &Fake) -> Vec<Duration> {
+    let world = fake.world();
+    let messages = world.sent.iter();
+    messages
+        .filter(|(_, message)| message == &KEEP_ALIVE)
+        .map(|(time, _)| *time)
+        .collect()
+}
+
+/// Creates a unit that tells these uptimes in turn and then leaves.
+fn with_uptimes(uptimes: Vec<u32>) -> Fake {
+    let mut uptimes = uptimes.into_iter();
+    Fake::new("vave-breaker", move |world: &mut World, message| {
+        if message == KEEP_ALIVE {
+            return world.answer_after(3, &ALIVE);
+        }
+        let Some(uptime) = uptimes.next() else {
+            return world.names.clear();
+        };
+        let mut status = STATUS;
+        for (byte, shift) in status[12..15].iter_mut().zip([14, 7, 0]) {
+            *byte = u8::try_from(uptime >> shift & 0x7f).unwrap();
+        }
+        world.answer_after(3, &status);
+    })
+}
+
+#[test]
+fn keep_alive_ends_when_the_unit_has_started_again_between_two_messages() {
+    for uptimes in [vec![100, 160, 18], vec![20, 38], vec![20, 21]] {
+        let count = uptimes.len();
+        let fake = with_uptimes(uptimes);
+        let (result, _) = fake.run(&["keep-alive"]);
+        let error = result.expect_err("the unit started again");
+        assert_eq!(error.exit_code(), 7);
+        assert_eq!(error.to_string(), "the unit started again");
+        assert_eq!(keep_alive_times(&fake).len(), count);
+    }
+}
+
+#[test]
+fn keep_alive_goes_on_while_the_uptime_grows() {
+    for uptimes in [vec![1, 61, 120, 181], vec![2_097_100, 2_097_151, 2_097_151]] {
+        let count = uptimes.len();
+        let fake = with_uptimes(uptimes);
+        let (result, _) = fake.run(&["keep-alive"]);
+        assert_eq!(
+            result.expect_err("the unit leaves").to_string(),
+            "the unit disappeared: no such device"
+        );
+        assert_eq!(keep_alive_times(&fake).len(), count + 1);
+    }
 }
 
 #[test]
@@ -54,7 +111,7 @@ fn keep_alive_repeats_the_message_and_prints_the_content_only_when_it_changes() 
     assert_eq!(answers[2], unchanged(180));
     assert_eq!(times(&output), [0, 60, 120, 180, 240]);
 
-    let sent: Vec<_> = fake.world().sent.iter().map(|(time, _)| *time).collect();
+    let sent: Vec<_> = keep_alive_times(&fake);
     assert_eq!(sent.len(), 5);
     for pair in sent.windows(2) {
         assert_eq!(pair[1], pair[0] + Duration::from_secs(60));
@@ -111,7 +168,7 @@ fn keep_alive_sends_nothing_more_after_its_output_has_closed() {
     let mut output = Closing(3);
     let error = run(&["keep-alive".into()], &fake, &mut output).expect_err("the output closes");
     assert_eq!(error.exit_code(), 1);
-    assert_eq!(fake.sent().len(), 1);
+    assert_eq!(keep_alive_times(&fake).len(), 1);
 }
 
 #[test]

@@ -7,7 +7,7 @@
 //! and carries out what comes back. [`Supervisor`] makes the decisions while the
 //! firmware runs, [`StartDecision`] the one at a start, and [`RecHold`] reads the
 //! key. The module [`interface`] holds what the recovery core and the firmware
-//! that embeds it must agree on. The messages, [`LoadReport`], [`ClockRecord`],
+//! that embeds it must agree on. The messages, [`StatusReport`], [`LoadReport`], [`ClockRecord`],
 //! and [`FailingStarts`] are what the firmware and a host must agree on.
 //!
 //! ```
@@ -47,9 +47,8 @@ pub use connection::Connection;
 pub use failing_starts::{FailingStarts, StartFailure};
 pub use load_report::LoadReport;
 pub use message::{
-    APP_ANSWER, APP_ANSWER_BYTES, APP_ANSWER_CONTENT, APP_COMMANDS, DOWNLOAD_MESSAGE,
-    KEEP_ALIVE_ANSWER, KEEP_ALIVE_MESSAGE, STATUS_ANSWER, STATUS_BYTES, STATUS_MESSAGE,
-    STATUS_VERSION, TestCommand, app_answer, app_command,
+    DOWNLOAD_MESSAGE, KEEP_ALIVE_ANSWER, KEEP_ALIVE_MESSAGE, STATUS_ANSWER, STATUS_BYTES,
+    STATUS_MESSAGE, STATUS_VERSION, StatusReport, SupplyFlags, TestCommand, status_answer,
 };
 pub use packet_queue::PacketQueue;
 pub use parameters::Parameters;

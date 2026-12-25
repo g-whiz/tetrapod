@@ -1,4 +1,4 @@
-use crate::{CASES, Case, MOST_SAMPLES, RESULT_WORDS, STAGE_WORDS, StageTimes, Work};
+use crate::{CASES, Case, MAX_SAMPLES, RESULT_WORDS, STAGE_WORDS, StageTimes, Work};
 
 /// The number of words before the first measurement.
 pub const HEADER_WORDS: usize = 8;
@@ -6,8 +6,15 @@ pub const HEADER_WORDS: usize = 8;
 /// The number of words of a [`Measurement`].
 pub const CASE_WORDS: usize = 12;
 
-const MAGIC: u32 = u32::from_le_bytes(*b"VBRT");
+const MARKER: u32 = u32::from_le_bytes(*b"VBRT");
 const VERSION: u32 = 2;
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the assertion below shows that the number has 32 bits"
+)]
+const CASE_COUNT: u32 = CASES.len() as u32;
+const _: () = assert!(CASE_COUNT as usize == CASES.len());
 
 /// The number of cases that are a load.
 pub const LOADS: usize = Case::number_among_loads(CASES.len());
@@ -29,11 +36,10 @@ impl Header {
     /// Returns the words of the header.
     #[must_use]
     pub fn words(self) -> [u32; HEADER_WORDS] {
-        let cases = u32::try_from(CASES.len()).unwrap_or(u32::MAX);
         [
-            MAGIC,
+            MARKER,
             VERSION,
-            cases,
+            CASE_COUNT,
             self.timer_control,
             self.counter_control,
             0,
@@ -79,7 +85,7 @@ impl Spread {
     }
 }
 
-/// Sorts at most [`MOST_SAMPLES`] samples. The sort of the standard library would add
+/// Sorts at most [`MAX_SAMPLES`] samples. The sort of the standard library would add
 /// code for long slices, which never runs.
 fn sort(samples: &mut [u32]) {
     for end in 2..=samples.len() {
@@ -158,7 +164,7 @@ impl Measurement {
             sum,
         };
         usize::try_from(samples)
-            .is_ok_and(|samples| samples <= MOST_SAMPLES)
+            .is_ok_and(|samples| samples <= MAX_SAMPLES)
             .then_some(Self {
                 samples,
                 cycles: spread(c0, c1, c2, c3),

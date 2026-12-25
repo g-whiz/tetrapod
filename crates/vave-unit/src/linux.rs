@@ -6,7 +6,7 @@ use std::{
     io::{self, ErrorKind},
     os::unix::fs::OpenOptionsExt as _,
     path::{Path, PathBuf},
-    thread,
+    process, thread,
     time::{Instant, SystemTime},
 };
 
@@ -117,10 +117,11 @@ impl Computer for LinuxComputer {
             .open(device.path())
     }
 
-    fn unix_time(&self) -> u64 {
+    fn unix_time(&self) -> io::Result<u64> {
         SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |time| time.as_secs())
+            .map(|time| time.as_secs())
+            .map_err(io::Error::other)
     }
 
     fn elapsed(&self) -> Duration {
@@ -140,9 +141,10 @@ impl Computer for LinuxComputer {
         };
         let directory = state.join("vave-breaker");
         fs::create_dir_all(&directory)?;
-        let part = directory.join("status.part");
-        fs::write(&part, text)?;
-        fs::rename(part, directory.join("status"))
+        let part = directory.join(format!("status.{}.part", process::id()));
+        fs::write(&part, text)
+            .and_then(|()| fs::rename(&part, directory.join("status")))
+            .inspect_err(|_| drop(fs::remove_file(&part)))
     }
 }
 

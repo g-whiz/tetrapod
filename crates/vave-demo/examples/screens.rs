@@ -135,9 +135,8 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
         now: 1_000,
         directory: directory.into(),
     };
-    let sound = Sound::new(Box::leak(Box::new(Memory::new())));
-    device.session.set_breaks(sound.breaks());
-    vave_ui::fill_with_demo(&mut device.session)?;
+    let (_, filled) = Sound::with_demo(Box::leak(Box::new(Memory::new())), &mut device.session);
+    filled?;
     let white = |number| Key::white(number).map(Control::Key).ok_or("no such key");
     let black = |number| Key::black(number).map(Control::Key).ok_or("no such key");
     let home = Control::Button(Button::Home);

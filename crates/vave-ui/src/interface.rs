@@ -316,6 +316,7 @@ impl Interface {
         {
             self.home = Home::Used;
             self.show(Screen::Overview, session);
+            self.end_replay(session);
             self.events = self.events.wrapping_add(1);
         }
         if self

@@ -25,6 +25,16 @@ pub enum Reason {
 }
 
 impl Reason {
+    /// Every reason.
+    pub const ALL: [Self; 6] = [
+        Self::Message,
+        Self::FailedStarts,
+        Self::KeepAlive,
+        Self::RecKey,
+        Self::LostRecord,
+        Self::Watchdog,
+    ];
+
     /// Returns the number that stands for the reason in the boot record and in
     /// the answer message.
     #[must_use]
@@ -37,6 +47,14 @@ impl Reason {
             Self::LostRecord => 5,
             Self::Watchdog => 6,
         }
+    }
+
+    /// Returns the reason that a number stands for, if there is one.
+    #[must_use]
+    pub fn from_number(number: u32) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|reason| reason.number() == number)
     }
 }
 
@@ -113,13 +131,13 @@ impl Record {
         (count <= Self::FAILED_START_LIMIT && record.to_words() == words).then_some(record)
     }
 
-    /// Returns the words of the record, the last of which covers the others.
+    /// Returns the words of the record, the last of which is the checksum of the others.
     #[must_use]
     pub fn to_words(self) -> [u32; Self::WORDS] {
         let body = [MARKER, LAYOUT_VERSION, self.count, self.reason];
-        let check = body.into_iter().fold(CHECK_SEED, cover);
+        let checksum = body.into_iter().fold(CHECKSUM_SEED, update_checksum);
         let [marker, version, count, reason] = body;
-        [marker, version, count, reason, check]
+        [marker, version, count, reason, checksum]
     }
 
     /// Returns the number of starts since the counter was cleared.
@@ -153,16 +171,16 @@ impl Record {
     }
 }
 
-/// What the word that covers a record is before its first word.
-pub(crate) const CHECK_SEED: u32 = 0x5aa5_c33c;
+/// The checksum of a record before its first word.
+pub(crate) const CHECKSUM_SEED: u32 = 0x5aa5_c33c;
 
-/// Adds a word of a record to the word that covers it.
+/// Adds a word of a record to its checksum.
 #[expect(
     clippy::inline_always,
     reason = "the firmware calls it from RAM while the clock of the flash changes"
 )]
 #[inline(always)]
-pub(crate) const fn cover(check: u32, word: u32) -> u32 {
-    let product = (check ^ word).wrapping_mul(0x9e37_79b1);
+pub(crate) const fn update_checksum(checksum: u32, word: u32) -> u32 {
+    let product = (checksum ^ word).wrapping_mul(0x9e37_79b1);
     product ^ (product >> 15)
 }

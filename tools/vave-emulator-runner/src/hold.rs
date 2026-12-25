@@ -3,7 +3,10 @@
 use fm1_core::Bus as _;
 use fm1_soc::Soc;
 
-use crate::cpu1::{CPU1_HOLD, CPU1_RUN, visible_control};
+use crate::{
+    bus::ACCESS_TOGGLE,
+    cpu1::{CPU1_HOLD, CPU1_RUN, visible_control},
+};
 
 const FAULTS_CLEAR: u32 = 0x01ee_e248;
 pub(crate) const FAULTS_ENABLE: u32 = 0x01ee_e340;
@@ -68,11 +71,17 @@ impl HoldWatch {
                 self.step = Step::RunCleared;
                 old & !CPU1_RUN
             }
-            _ => {
+            Step::None | Step::Begun => {
                 return Err(
                     "the image wrote to the control of the second processor before it masked the bus faults"
                         .to_owned(),
                 );
+            }
+            Step::FaultsCleared | Step::FaultsRestored | Step::Done => {
+                return Err(format!(
+                    "the image wrote to the control of the second processor after {:?}",
+                    self.step
+                ));
             }
         };
         self.written_at = soc.periph.cycles;
@@ -85,10 +94,14 @@ impl HoldWatch {
         }
     }
 
-    /// Judges a write of the access key, before it arrives.
-    pub(crate) fn toggle_access(&mut self, access_is_open: bool) -> Result<(), String> {
+    /// Judges a write of the access key, before it arrives. Only [`ACCESS_TOGGLE`] opens or
+    /// closes the access.
+    pub(crate) fn toggle_access(&mut self, access_is_open: bool, key: u32) -> Result<(), String> {
         match self.step {
             Step::None | Step::Begun | Step::Done => Ok(()),
+            step if key != ACCESS_TOGGLE => Err(format!(
+                "the image wrote the wrong key {key:#x} for the access to the debug registers, after {step:?}"
+            )),
             Step::FaultsRestored if access_is_open => {
                 self.step = Step::Done;
                 Ok(())
@@ -158,6 +171,48 @@ impl HoldWatch {
             step => Err(format!(
                 "the hold of the second processor ended after {step:?}"
             )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ACCESS_TOGGLE, HoldWatch, Step};
+
+    const fn after(step: Step) -> HoldWatch {
+        HoldWatch {
+            step,
+            was_open: false,
+            enabled: 0,
+            written_at: 0,
+        }
+    }
+
+    #[test]
+    fn the_right_key_closes_the_access_at_the_end_of_the_hold() {
+        let mut watch = after(Step::FaultsRestored);
+        assert_eq!(watch.toggle_access(true, ACCESS_TOGGLE), Ok(()));
+        assert_eq!(watch.expect_end(), Ok(()));
+    }
+
+    #[test]
+    fn another_key_leaves_the_access_open_and_is_an_error() {
+        let mut watch = after(Step::FaultsRestored);
+        let error = watch.toggle_access(true, ACCESS_TOGGLE ^ 1).unwrap_err();
+        assert!(error.contains("the wrong key 0xe6"), "{error}");
+        assert!(watch.expect_end().is_err());
+    }
+
+    #[test]
+    fn the_access_stays_as_it_is_while_the_hold_goes_on() {
+        for step in [
+            Step::Masked,
+            Step::HoldSet,
+            Step::RunCleared,
+            Step::FaultsCleared,
+        ] {
+            assert!(after(step).toggle_access(true, ACCESS_TOGGLE).is_err());
+            assert!(after(step).expect_end().is_err());
         }
     }
 }

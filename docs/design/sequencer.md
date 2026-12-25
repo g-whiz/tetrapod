@@ -333,7 +333,7 @@ Edits outside the sequencer are the values and modules of a `Patch`, the chops, 
 - The user expects the undo to take back the last change, whatever it was. This document therefore proposes one history in the order of time, and not one for each screen.
 - For this, `History::record` takes a key of 16 bits and an old value of 12 bytes that the crate cannot read. Undo and redo hand them back to the caller, which exchanges them with the present value. `vave-ui` keeps the chops of the sampler in this way.
 - The proposal for the first version covers clips, scenes, tunings, the seed, and chops. If the last change was a knob of a filter, the undo then takes back an older change of a clip. The screen has to say what was undone.
-- Values of a patch come next. The channel of a track is part of its patch, so this includes the mixer. The firmware also has to send the old value to CPU1. Chops come after that. Modules need more than 12 bytes and an answer for their lanes.
+- Values of a patch come next. The channel of a track is part of its patch, so this includes the mixer. The firmware also has to send the old value to CPU1. Modules need more than 12 bytes and an answer for their lanes.
 
 ## 7. Note Effects
 

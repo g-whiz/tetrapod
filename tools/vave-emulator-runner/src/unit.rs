@@ -14,7 +14,7 @@ use crate::{
     clock::ClockRegisters,
     cpu1::{Cpu1, Program},
     machine::NOMINAL_MHZ,
-    prototype::PLAY,
+    prototype::{Heard, PLAY},
 };
 
 /// The processor clock of the scenarios, at which the image renders its sound in time. The
@@ -53,8 +53,11 @@ pub(crate) const BATTERY_CHANNEL: usize = 3;
 /// How often a bridge that is busy at the start of the image reads busy.
 const PRESELECTED_BUSY_READS: u32 = 500;
 
+/// The bit of a status that names a test build, beside the supply flags.
+const TEST_BUILD: u8 = 1 << 5;
+
 const KEEP_ALIVE: [u8; 6] = [0xf0, 0x7d, 0x56, 0x42, 0x01, 0xf7];
-const STATUS: [u8; 6] = [0xf0, 0x7d, 0x56, 0x42, 0x03, 0xf7];
+pub(crate) const STATUS: [u8; 6] = [0xf0, 0x7d, 0x56, 0x42, 0x03, 0xf7];
 const DOWNLOAD: [u8; 6] = [0xf0, 0x22, 0x24, 0x35, 0x7d, 0xf7];
 
 /// The words of a boot record, computed apart from the code of the firmware.
@@ -91,6 +94,7 @@ pub(crate) struct StatusAnswer {
     /// The two bytes of the battery count.
     pub(crate) battery: [u8; 2],
     pub(crate) supply: u8,
+    pub(crate) is_test_build: bool,
     pub(crate) seconds: u32,
     pub(crate) load: Load,
 }
@@ -211,12 +215,27 @@ impl Unit {
 
     /// Presses PLAY for 50 ms.
     pub(crate) fn tap_play(&mut self) -> Result<(), String> {
-        for (ms, down) in [(1, true), (51, false)] {
-            let cycle = (self.ms() + ms) * self.mhz * 1000;
-            let action = Action::Key { id: PLAY, down };
-            self.soc().periph.schedule(cycle, action);
-        }
+        self.tap(PLAY)
+    }
+
+    /// Presses a key or a button for 50 ms.
+    pub(crate) fn tap(&mut self, id: u8) -> Result<(), String> {
+        self.schedule_key(id, 1, true);
+        self.schedule_key(id, 51, false);
         self.expect_no_reset(100)
+    }
+
+    /// Moves a key or a button in `ms` milliseconds.
+    pub(crate) fn schedule_key(&mut self, id: u8, ms: u64, down: bool) {
+        let cycle = (self.ms() + ms) * self.mhz * 1000;
+        self.soc().periph.schedule(cycle, Action::Key { id, down });
+    }
+
+    /// Returns whether the light of a key was on in the next 100 ms.
+    pub(crate) fn is_lit(&mut self, id: u8) -> Result<bool, String> {
+        self.soc().periph.led_take();
+        self.expect_no_reset(100)?;
+        Ok(self.soc().periph.led_take()[usize::from(id)] > 0.0)
     }
 
     fn schedule_rec(&mut self, ms: u64, down: bool) {
@@ -323,6 +342,19 @@ impl Unit {
             Some(word) => Err(format!(
                 "the audio output of a silent build got a word of the size {word} after {now} ms"
             )),
+        }
+    }
+
+    /// Checks that the unit has played a sample of at least this size.
+    pub(crate) fn expect_sound(&self, level: u16) -> Result<(), String> {
+        let samples = &self.board.soc().periph.audio;
+        let loudest = Heard::of(samples).loudest();
+        if loudest >= level {
+            Ok(())
+        } else {
+            Err(format!(
+                "expected a sample of at least {level} in the song, and the loudest one is {loudest}"
+            ))
         }
     }
 
@@ -772,7 +804,8 @@ pub(crate) fn read_status(message: &[u8]) -> Result<StatusAnswer, String> {
         origin,
         clock: pair(clock_high, clock_low),
         battery: [battery_high, battery_low],
-        supply,
+        supply: supply & !TEST_BUILD,
+        is_test_build: supply & TEST_BUILD != 0,
         seconds: join(join(seconds_high.into(), seconds_middle), seconds_low),
         load: Load {
             mean: pair(mean_high, mean_low),

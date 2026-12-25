@@ -5,7 +5,7 @@ use vave_recovery::MESSAGE_BYTES;
 
 use crate::{
     Computer, Error, MidiDevice,
-    message::{Answer, Damaged},
+    message::{Answer, Damaged, Status},
     sysex::MessageReader,
 };
 
@@ -58,6 +58,17 @@ impl<'computer, C: Computer> Connection<'computer, C> {
                 }
                 Err(error) => return Err(Error::computer("open the MIDI device")(error)),
             }
+        }
+    }
+
+    /// Opens the unit, and refuses any firmware that does not say that it is a test build.
+    pub(crate) fn open_test_build(computer: &'computer C) -> Result<Self, Error> {
+        let mut connection = Self::open(computer, Firmware::Own)?;
+        let status: Status = connection.ask()?;
+        if status.is_test_build() {
+            Ok(connection)
+        } else {
+            Err(Error::NoTestBuild)
         }
     }
 

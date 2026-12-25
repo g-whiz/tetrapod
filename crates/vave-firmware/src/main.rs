@@ -61,10 +61,12 @@ use fm1::{
 use static_cell::ConstStaticCell;
 use vave_app::{App, BLOCK_FRAMES, Block, Input, LoadReport, REGION_HEIGHT, Storage, Time};
 use vave_recovery::{Path, SysExReader, sysex_bytes};
-#[cfg(feature = "recovery-test")]
-use vave_recovery::{app_answer, app_command};
 
-use crate::status::Status;
+use crate::{service::handle as handle_service, status::Status};
+
+/// The time between two looks at the lights. Each one searches the clip on the screen for
+/// every key, which takes up to 3 ms with a full clip.
+const LIGHTS_MILLIS: u32 = 40;
 
 static STORAGE: Storage = Storage::new();
 static BLOCK: ConstStaticCell<Block> = ConstStaticCell::new([[0; 2]; BLOCK_FRAMES]);
@@ -143,6 +145,7 @@ struct Device {
     display: Option<Display>,
     reader: SysExReader,
     last_advance: Time,
+    last_lights: Time,
     #[cfg(feature = "recovery-test")]
     commands: test_commands::TestCommands,
 }
@@ -162,6 +165,7 @@ impl Device {
             display,
             reader: SysExReader::new(),
             last_advance: now(),
+            last_lights: now(),
             #[cfg(feature = "recovery-test")]
             commands: test_commands::TestCommands::new(),
         }
@@ -204,11 +208,6 @@ impl Device {
                     self.commands.take(message);
                     if self.commands.take_demo() {
                         self.app.play_demo(now());
-                    }
-                    if let Some(content) =
-                        app_command(message).and_then(|command| self.app.take_message(command))
-                    {
-                        status::ANSWER.put(app_answer(content));
                     }
                 }
             }
@@ -261,7 +260,10 @@ impl Device {
                 self.app.take(input, now);
             }
         }
-        scanner::set_lights(self.app.lights(now));
+        if now.millis_since(self.last_lights) >= LIGHTS_MILLIS {
+            self.last_lights = now;
+            scanner::set_lights(self.app.lights(now));
+        }
     }
 
     /// Draws the next part of the picture, or waits for the end of the last one. The

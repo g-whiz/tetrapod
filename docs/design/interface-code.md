@@ -25,7 +25,8 @@ The font Rubik was shown to the owner, who did not object. That is not a decisio
 ## 2. Terminology
 
 - session: The song, the sequencer, and the mixer, which the interface changes.
-- strip: Eight rows of the display, the part that is drawn at once.
+- strip: Eight rows of the display, which hold 8 tiles.
+- step: The part of a picture that is drawn at once, at most 4 tiles.
 - coverage: How much of a pixel a shape covers.
 - page: The files that a browser loads. Section 5 tells the two pages apart.
 
@@ -131,9 +132,9 @@ The table holds estimates with the firmware profile, each for the dearest scene 
 
 Before a strip could take several steps, the slowest step needed 25.4% of a block in the demo, 40.3% with full clips, and 97.1% with long notes. The price is work that is done twice: the whole overview of the demo needs about a quarter more cycles than before. With long notes, a picture costs up to 27 million cycles, so it appears late, and the audio does not wait for it.
 
-A change of the screen has 90 to 149 steps in the demo. It takes 260 to 430 ms if the firmware does one step in each block, and half of that with two (calculated). The transfer of a whole picture takes about 77 ms (Section 6 of `docs/research/hardware.md`), and with DMA it runs at the same time. No unit has run this.
+A change of the screen has 90 to 149 steps in the demo. It takes 260 to 430 ms if the firmware does one step in each block, and half of that with two (calculated). The transfer of a whole picture takes at least 86 ms (Section 4.2 of `docs/design/instrument.md`), and with DMA it runs at the same time. No unit has run this.
 
-In a step editor, the lit column of the playhead moves by one step, which changes up to 57 tiles. That is 18 ms of transfer and up to 4.7 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
+In a step editor, the lit column of the playhead moves by one step, which changes up to 57 tiles. That is about 20 ms of transfer and up to 4.7 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
 
 The firmware builds `vave-canvas` at `opt-level = 3` and `vave-ui` at `"s"`. The image `vave-drawing-cost` showed what this costs in the first scene, before a step either looked for changes or drew them:
 
@@ -147,17 +148,19 @@ Most of the gain in `vave-canvas` comes from the soft edges in `Canvas::rounded`
 
 ## 4. The Image `vave-prototype`
 
-One core renders the sound and draws. The main loop hands over a finished block of 256 frames, renders the next one, and uses the time that is left for one strip after another. An interrupt scans the panel every 200 us, half as often as the board support crate recommends, because the emulator has to emulate each scan. When a block comes late, the image writes a line to the log and takes one voice from the pads.
+One core renders the sound and draws. The main loop hands over a finished block of 256 frames, renders the next one, and uses the time that is left for one strip after another. An interrupt scans the panel every 200 us with the same source file as the firmware (Section 5 of `docs/design/instrument.md`). The lights and the losses of a full queue are therefore the same too. When a block comes late, the image writes a line to the log and takes one voice from the pads.
 
 The crate `vave-demo` makes the sounds. The bass and the pads use the synthesizer of `vave-engine`. The drums are placeholders of a sine and noise. Two breaks of 2 bars are computed from such hits at the start, with an echo for the room, and coded with 3 bits for each sample. The sampler of `vave-engine` plays them. The repository and the image therefore hold no recording. The breaks take 49 KB of RAM.
 
 The image is for the emulator only. It has no recovery core, starts no watchdog, and does not switch the clock. These things keep it away from the unit:
 
-- Its first screen says that it must never be flashed.
+- Its first screen says that it must never be flashed, and stays until a key or a knob is used.
 - `device-package`, `flash-check`, and `flash` accept only `vave-firmware` and `vave-firmware-test`.
 - The check of a package rejects an application that holds the address of the log register, whatever name the file and the package have (Section 4.3 of `docs/design/flash-gate.md`). This image writes its log there.
 - Its package names the product `EMULATOR`. M-Flasher installs only a package that names the connected model (Section 4.1 of `docs/design/flash-gate.md`).
 - The CRCs of the package's list and of its `flash.bin` are wrong, and its application is scrambled with another key than that of the chip. The emulator checks neither CRC and reads the key from the package.
+
+`just check-device-prototype` plays a script on the image: it starts clips and the whole song, and expects sound in both channels, no gap as long as a block in the song, and a new screen after the keys that open one. A clip of drums and the song must reach 3,000 of 32,768, a new screen must differ in more than a tenth of its pixels, and at most 8 of 32,768 counts as silence. These limits are choices of this project. The script takes more than 30 s of emulated time. It does not judge how the image sounds or looks.
 
 Nobody has tried to install the package, so the last two points are not shown to stop an installer. They also do not stop anyone who installs the plain image with another tool.
 
@@ -245,7 +248,7 @@ Samples stay out of the repository, and this image has none. An image with sampl
 
 ## 9. Operational Considerations
 
-- `vave-canvas` and `vave-ui` have no Cargo features. `vave-canvas` uses only `core`. `vave-ui` uses it, `vave-mod`, and `vave-seq`. Both run on the host and on the target.
+- `vave-canvas` and `vave-ui` have no Cargo features. `vave-canvas` uses only `core`. `vave-ui` uses it, `vave-engine`, `vave-mod`, and `vave-seq`. Both run on the host and on the target.
 - `vave-firmware` has the feature `emulator-prototype`, which is off by default and builds the binaries `vave-prototype` and `vave-drawing-cost`.
 - `vave-demo` and `vave-web` have no Cargo features. `vave-web` uses the standard library and runs in a browser and on the host.
 - A full song refuses a new note. The interface keeps the song as it is, and a flag tells the caller.

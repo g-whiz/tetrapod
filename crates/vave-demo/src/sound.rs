@@ -8,9 +8,10 @@ use vave_engine::{
 };
 use vave_mod::{ModuleDescriptor, Norm, Patch, PatchChange, Place, TrackModulation};
 use vave_seq::{
-    BLOCK_FRAMES, BlockOutput, Event, MELODIC_EFFECTS, NoteStart, TRACKS, TickIndex, TrackIndex,
+    BLOCK_FRAMES, BlockOutput, EditError, Event, MELODIC_EFFECTS, NoteStart, TRACKS, TickIndex,
+    TrackIndex,
 };
-use vave_ui::Session;
+use vave_ui::{Session, fill_with_demo};
 
 use crate::{
     breaks,
@@ -81,7 +82,12 @@ const PADS: Settings = settings(
 ///
 /// A program holds it in a static and lends it to one [`Sound`].
 pub struct Memory {
-    tables: ConstStaticCell<Tables>,
+    patches: StaticCell<[Patch; TRACKS]>,
+    output: StaticCell<BlockOutput>,
+    bass: StaticCell<TrackModulation>,
+    pads: StaticCell<TrackModulation>,
+    chops: StaticCell<TrackModulation>,
+    lines: ConstStaticCell<Lines>,
     kit: StaticCell<[Hit; KIT.len()]>,
     first_break: ConstStaticCell<breaks::Data>,
     second_break: ConstStaticCell<breaks::Data>,
@@ -90,15 +96,6 @@ pub struct Memory {
     sampler: StaticCell<Sampler>,
     synthesizers: [StaticCell<Synthesizer>; 2],
     bus: StaticCell<Bus>,
-}
-
-#[derive(Debug)]
-struct Tables {
-    patches: [Patch; TRACKS],
-    output: BlockOutput,
-    modulations: [TrackModulation; 2],
-    chops: TrackModulation,
-    lines: Lines,
 }
 
 impl fmt::Debug for Memory {
@@ -119,13 +116,12 @@ impl Memory {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            tables: ConstStaticCell::new(Tables {
-                patches: [const { Patch::new() }; TRACKS],
-                output: BlockOutput::new(),
-                modulations: [const { TrackModulation::new() }; 2],
-                chops: TrackModulation::new(),
-                lines: Lines::new(),
-            }),
+            patches: StaticCell::new(),
+            output: StaticCell::new(),
+            bass: StaticCell::new(),
+            pads: StaticCell::new(),
+            chops: StaticCell::new(),
+            lines: ConstStaticCell::new(Lines::new()),
             kit: StaticCell::new(),
             first_break: ConstStaticCell::new(breaks::EMPTY),
             second_break: ConstStaticCell::new(breaks::EMPTY),
@@ -145,6 +141,21 @@ fn hits<const COUNT: usize>(
 ) -> &'static mut [Hit; COUNT] {
     let mut seeds = 1..;
     cell.init_with(|| recipes.map(|recipe| Hit::new(recipe, seeds.next().unwrap_or_default())))
+}
+
+#[inline(never)]
+fn patches(cell: &'static StaticCell<[Patch; TRACKS]>) -> &'static mut [Patch; TRACKS] {
+    cell.init_with(|| [const { Patch::new() }; TRACKS])
+}
+
+#[inline(never)]
+fn output(cell: &'static StaticCell<BlockOutput>) -> &'static mut BlockOutput {
+    cell.init_with(BlockOutput::new)
+}
+
+#[inline(never)]
+fn modulation(cell: &'static StaticCell<TrackModulation>) -> &'static mut TrackModulation {
+    cell.init_with(TrackModulation::new)
 }
 
 #[inline(never)]
@@ -206,13 +217,10 @@ impl Sound {
     /// Panics if another value has already used `memory`.
     #[must_use]
     pub fn new(memory: &'static Memory) -> Self {
-        let Tables {
-            patches,
-            output,
-            modulations: [bass, pads],
-            chops,
-            lines,
-        } = memory.tables.take();
+        let patches = patches(&memory.patches);
+        let bass = modulation(&memory.bass);
+        let pads = modulation(&memory.pads);
+        let chops = modulation(&memory.chops);
         let [_, chop_patch, bass_patch, pad_patch] = patches;
         let [bass_cell, pad_cell] = &memory.synthesizers;
         let is_bass_set = set_up(bass, bass_patch, &MELODIC, &BASS);
@@ -233,11 +241,27 @@ impl Sound {
                 modulation,
                 voices,
             }),
-            bus: bus(&memory.bus, lines),
+            bus: bus(&memory.bus, memory.lines.take()),
             patches,
-            output,
+            output: output(&memory.output),
             skips_meters: false,
         }
+    }
+
+    /// Creates the sounds, and gives `session` their breaks and the demo song. The song is not
+    /// whole if the second value is an error.
+    ///
+    /// # Panics
+    ///
+    /// Panics if another value has already used `memory`.
+    pub fn with_demo(
+        memory: &'static Memory,
+        session: &mut Session,
+    ) -> (Self, Result<(), EditError>) {
+        let sound = Self::new(memory);
+        session.set_breaks(sound.breaks());
+        let filled = fill_with_demo(session);
+        (sound, filled)
     }
 
     /// Returns the breaks for [`Session::set_breaks`](vave_ui::Session::set_breaks).
@@ -384,8 +408,9 @@ fn follow(modulation: &mut TrackModulation, event: Event) -> bool {
 #[inline(never)]
 fn compute_breaks(memory: &'static Memory) -> Option<&'static Breaks> {
     let line = memory.room.take();
-    let first = breaks::compute(0, memory.first_break.take(), line).ok()?;
-    let second = breaks::compute(1, memory.second_break.take(), line).ok()?;
+    let [first, second] = &breaks::PATTERNS;
+    let first = breaks::compute(first, memory.first_break.take(), line).ok()?;
+    let second = breaks::compute(second, memory.second_break.take(), line).ok()?;
     Some(memory.breaks.init([first, second]))
 }
 

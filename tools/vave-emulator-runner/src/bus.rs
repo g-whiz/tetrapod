@@ -79,7 +79,7 @@ const PORT_A_DIRECTION: u32 = 0x5_0008;
 const MATRIX_ENABLE: u32 = 1 << 2;
 
 const ACCESS_KEY: u32 = 0x01ee_e240;
-const ACCESS_TOGGLE: u32 = 0xe7;
+pub(crate) const ACCESS_TOGGLE: u32 = 0xe7;
 const LOCKED_REGISTERS: Range<u32> = 0x01ee_e248..0x01ee_e400;
 const WRITE_LIMIT: u32 = 0x01ee_e348;
 const TOP_LIMIT: u32 = 1 << 2;
@@ -305,7 +305,7 @@ impl BoardBus {
     /// Notes a write that belongs to a hold of the second processor.
     fn watch_hold(&mut self, address: u32, value: u32) {
         let judged = match address {
-            ACCESS_KEY => self.hold.toggle_access(self.access_is_open),
+            ACCESS_KEY => self.hold.toggle_access(self.access_is_open, value),
             CPU1_CONTROL if value & CPU1_RUN == 0 => self.hold.write_control(&mut self.soc, value),
             _ => self
                 .hold

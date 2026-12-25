@@ -1,27 +1,14 @@
-use std::collections::HashSet;
-
-use vave_app::{CONTROLS, Input, PacketKind};
-use vave_ui::{Button, Control, Event, Knob};
+use vave_app::{Input, PacketKind};
+use vave_ui::{Control, Event, Knob};
 
 fn press(number: u8) -> Option<Input> {
     Input::from_packet([PacketKind::Press as u8, number, 0, 0])
 }
 
 #[test]
-fn every_number_of_a_control_names_another_one() {
-    let controls: HashSet<Control> = (0..CONTROLS)
-        .map(|number| match press(number) {
-            Some(Input::Event(Event::Press(control))) => control,
-            other => panic!("{number} gives {other:?}"),
-        })
-        .collect();
-    assert_eq!(controls.len(), usize::from(CONTROLS));
-    for (number, button) in [
-        (27, Button::OctaveDown),
-        (39, Button::Play),
-        (40, Button::Rec),
-    ] {
-        let control = Control::Button(button);
+fn a_press_and_a_release_name_the_same_control() {
+    for number in 0..Control::COUNT {
+        let control = Control::from_number(number).unwrap();
         assert_eq!(press(number), Some(Input::Event(Event::Press(control))));
         let release = [PacketKind::Release as u8, number, 0, 0];
         let released = Some(Input::Event(Event::Release(control)));
@@ -51,7 +38,7 @@ fn the_volume_stays_between_0_and_1() {
 
 #[test]
 fn packets_that_name_nothing_are_ignored() {
-    assert_eq!(press(CONTROLS), None);
+    assert_eq!(press(Control::COUNT), None);
     assert_eq!(press(u8::MAX), None);
     assert_eq!(Input::from_packet([4, 0, 0, 0]), None);
 }

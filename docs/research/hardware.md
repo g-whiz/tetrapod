@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-24 |
+| Date | 2026-12-25 |
 | Applies to | The M-VAVE FM-1, for the design of the firmware and of the hardware crates |
 
 ## Abstract
@@ -353,7 +353,7 @@ These pins and registers drive the panel. The Evidence column of this table is a
 
 | Item | Value | Source | Confidence |
 | --- | --- | --- | --- |
-| Rows of the lights | PA9, PA10, PH6, and PH9. The wiki reports them as seen on hardware. | [BSP-RS] `fm1/src/panel.rs`, [BSP] `boards/fm1/fm1_input.h`, [WIKI-CTRL] | High |
+| Rows of the lights | PA9, PA10, PH6, and PH9. The wiki reports them as seen on hardware. | [RUST-BSP] `fm1/src/panel.rs`, [BSP] `boards/fm1/fm1_input.h`, [WIKI-CTRL] | High |
 | Rows of the switches | PA0, PA5 to PA8, and PB7. The wiki reports them as seen on hardware. | The same | High |
 | Pins of the display | PC10 data, PC9 clock, PC8 data or command, PC7 select, on SPI1 | [BSP] `boards/fm1/fm1_lcd_hw.h` | High |
 | Register `0x51020`, `JL_IOMAP->CON1` | Bit 4 selects the pins of SPI1: 0 for those on port A, and 1 for the other group, with PC9 and PC10. The display needs 1. | [JLSDK] `asm/spi.h` and `WL82.h`, [BSP] `boards/fm1/fm1_lcd_hw.h` | High |
@@ -458,7 +458,6 @@ Pages were read on 2026-12-22 unless an entry says otherwise. A date in an entry
 - [AUN] aun issue 538, 2026-12-13, <https://github.com/toyoshim-i/aun/issues/538>.
 - [BASE-BLE] fm1-base, `docs/bt/BLE-HW-FACTS.md`, main, <https://github.com/charlesvestal/fm1-base>.
 - [BSP] felucca-bsp, main at c72d40e, <https://github.com/hugelton/felucca-bsp>.
-- [BSP-RS] fm1-rust at d498a7d, read on 2026-12-24, <https://github.com/fm1-rust/fm1-rust>.
 - [BSP-CPU] felucca-bsp, `docs/CPU.md`, main, <https://raw.githubusercontent.com/hugelton/felucca-bsp/main/docs/CPU.md>.
 - [DOCK] fm1-dock, `probes/hwdsp.c`, undated, <https://raw.githubusercontent.com/joakimeriksson/fm1-dock/main/probes/hwdsp.c>.
 - [DOCK-3] fm1-dock pull request 3, 2026-10-25, <https://github.com/joakimeriksson/fm1-dock/pull/3>.
@@ -493,6 +492,7 @@ Pages were read on 2026-12-22 unless an entry says otherwise. A date in an entry
 - [MBOOT] M-Bootloader specification, 2026-12-21, <https://raw.githubusercontent.com/jvitkauskas/m-bootloader/main/docs/SPEC.md>.
 - [OPEN] M-VAVE, FM1 Open SDK, main, <https://github.com/m-vave/fm1_open>.
 - [RUST-BSP] fm1-rust, `fm1/README.md`, main at d498a7d, <https://github.com/fm1-rust/fm1-rust>.
+- [ST7789V] Sitronix, "ST7789V", data sheet, version 1.6, September 2017, read on 2026-12-24, <https://www.crystalfontz.com/controllers/uploaded/ST7789V_SPEC_V1.6.pdf>.
 - [RUST-DMA] fm1-rust, USB DMA notes, main, <https://raw.githubusercontent.com/fm1-rust/fm1-rust/main/docs/usb-dma/README.md>.
 - [SKIFF] Skiff releases, note for 2.7.1, 2026-11, <https://github.com/illuminus5/skiff/releases>.
 - [TONA] fm1-tona, `hwdsp.rs`, 2026-12-21, <https://raw.githubusercontent.com/domenukk/fm1-tona/main/crates/tona-core/src/hwdsp.rs>.

@@ -6,12 +6,12 @@ use std::{
     path::Path,
 };
 
-use vave_recovery::{DOWNLOAD_MESSAGE, TestCommand};
+use vave_recovery::{DOWNLOAD_MESSAGE, StatusReport, TestCommand};
 
 use crate::{
     Computer, Error,
     connection::{Connection, Firmware},
-    message::{Blocks, KeepAlive, Status, test_command, test_command_name},
+    message::{KeepAlive, Status, test_command, test_command_name},
     prove::{Proof, prove},
     records::{DUMP_BYTES, Records},
 };
@@ -30,17 +30,15 @@ Talks to the FM-1 that is connected to this computer over USB MIDI.
                  how busy the unit is, print the answer, and store it with the time in
                  vave-breaker/status below XDG_STATE_HOME or ~/.local/state
   keep-alive     send the keep-alive message every 60 s until the unit leaves
-                 or nobody reads the output any more, and print each answer,
-                 with its content if that has changed
+                 or has started again, which its uptime shows, or until nobody
+                 reads the output any more. Print each answer, with its content
+                 if that has changed
   wait           wait up to 60 s until the unit answers or comes back in
                  download mode
-  test NAME      send a test command to a test build, once it has answered the
-                 status request. The names are stop-main-loop, hold-main-loop,
+  test NAME      send a test command to a test build, once its status says that it is
+                 one. The names are stop-main-loop, hold-main-loop,
                  stop-audio, stop-masked, panic, fail-starts-stopped,
                  fail-starts-without-usb, and play-demo
-  count-blocks   ask a test build for the number of audio blocks since its start,
-                 with the command 40 of the instrument. A release build does not
-                 answer
   prove NAME     trigger one recovery function of a test build, and end well only
                  if the unit did what it must do. The names are:
                  watchdog       wait until the count of starts is 0, stop the
@@ -55,7 +53,8 @@ Talks to the FM-1 that is connected to this computer over USB MIDI.
                                 300 s
                  rec            wait until a person has switched the unit off and
                                 on again with REC held, and it is in download mode.
-                                Needs a count of 0, like the first two
+                                Needs a count of 0, like the first two, and a
+                                boot reason of 0, 1, or 3
   download-mode  send the message that asks for download mode
   records FILE   decode the 268 bytes of RAM from 0x01C7F000 in FILE
 
@@ -69,8 +68,9 @@ Exit status:
   4   found more than one unit
   5   the unit did not answer in time
   6   the answer of the unit is damaged
-  7   the unit disappeared during the command
-  8   the unit runs other firmware than vave-breaker
+  7   the unit disappeared during the command, or started again during keep-alive
+  8   the unit runs other firmware than vave-breaker, or for test and prove, no
+      test build that says so in its status
   9   another program uses the unit
   10  the unit is in download mode, for wait and prove
   11  prove did not see what the unit must do. Except for 13, every other
@@ -136,13 +136,6 @@ pub fn run<C: Computer>(
             let command = name.to_str().and_then(test_command).ok_or(Error::Usage)?;
             test(command, computer, output)?;
         }
-        ("count-blocks", []) => {
-            let answer: Blocks = Connection::open(computer, Firmware::Own)?.ask()?;
-            print(
-                output,
-                format_args!("time = {}\n{answer}", computer.unix_time()),
-            )?;
-        }
         ("prove", [name]) => {
             let proof = name
                 .to_str()
@@ -162,7 +155,7 @@ pub fn run<C: Computer>(
 
 fn status<C: Computer>(computer: &C, output: &mut dyn Write) -> Result<(), Error> {
     let answer: Status = Connection::open(computer, Firmware::Own)?.ask()?;
-    let text = format!("time = {}\n{answer}", computer.unix_time());
+    let text = format!("time = {}\n{answer}", time(computer)?);
     print(output, &text)?;
     computer
         .store_status(&text)
@@ -174,13 +167,17 @@ fn test<C: Computer>(
     computer: &C,
     output: &mut dyn Write,
 ) -> Result<(), Error> {
-    let mut connection = Connection::open(computer, Firmware::Own)?;
-    let _: Status = connection.ask()?;
-    connection.send(command.message())?;
+    Connection::open_test_build(computer)?.send(command.message())?;
     print(
         output,
         format_args!("sent = {}\n", test_command_name(command)),
     )
+}
+
+fn time<C: Computer>(computer: &C) -> Result<u64, Error> {
+    computer
+        .unix_time()
+        .map_err(Error::computer("read the time"))
 }
 
 /// Sends the message until that is no longer possible, and returns why. The
@@ -189,16 +186,23 @@ fn test<C: Computer>(
 /// that of an ended SSH session, shows only when something is written to it.
 fn keep_alive<C: Computer>(computer: &C, output: &mut dyn Write) -> Error {
     let mut last = None;
+    let mut restarts = RestartCheck::default();
     loop {
         let start = computer.elapsed();
-        let time = format!("time = {}\n", computer.unix_time());
+        let time = match time(computer) {
+            Ok(time) => format!("time = {time}\n"),
+            Err(error) => return error,
+        };
         if last.is_some()
             && let Err(error) = print(output, &time)
         {
             return error;
         }
-        let answer = Connection::open(computer, Firmware::Own)
-            .and_then(|mut connection| connection.ask::<KeepAlive>());
+        let answer = Connection::open(computer, Firmware::Own).and_then(|mut connection| {
+            let answer = connection.ask::<KeepAlive>()?;
+            restarts.check(&mut connection, computer.elapsed())?;
+            Ok(answer)
+        });
         let state = match answer {
             Ok(answer) => format!("answer = received\n{answer}"),
             Err(Error::NoAnswer) if last.is_some() => "answer = none\n".to_owned(),
@@ -217,6 +221,43 @@ fn keep_alive<C: Computer>(computer: &C, output: &mut dyn Write) -> Error {
         last = Some(state);
         let used = computer.elapsed().saturating_sub(start);
         computer.sleep(KEEP_ALIVE_INTERVAL.saturating_sub(used));
+    }
+}
+
+/// Notices from the uptime that the unit started again between two exchanges.
+#[derive(Default)]
+struct RestartCheck {
+    /// The last uptime that the unit told, and when.
+    last: Option<(Duration, Duration)>,
+}
+
+impl RestartCheck {
+    /// The uptime has whole seconds, and an answer takes time.
+    const TOLERANCE: Duration = Duration::from_secs(5);
+
+    /// Asks for the uptime. A unit that does not tell it passes, because the keep-alive
+    /// message has been answered.
+    fn check<C: Computer>(
+        &mut self,
+        connection: &mut Connection<'_, C>,
+        now: Duration,
+    ) -> Result<(), Error> {
+        let status = match connection.ask::<Status>() {
+            Ok(status) => status,
+            Err(Error::NoAnswer | Error::DamagedAnswer) => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let uptime = Duration::from_secs(status.uptime_s().into());
+        let expected = self.last.map(|(uptime, time)| {
+            let expected = uptime + now.saturating_sub(time);
+            expected.min(Duration::from_secs(StatusReport::MAX_UPTIME_S.into()))
+        });
+        self.last = Some((uptime, now));
+        if expected.is_some_and(|expected| uptime + Self::TOLERANCE < expected) {
+            Err(Error::Restarted)
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -242,7 +283,7 @@ fn wait<C: Computer>(computer: &C, output: &mut dyn Write) -> Result<Outcome, Er
             .and_then(|mut connection| connection.ask::<Status>());
         match answer {
             Ok(answer) => {
-                let time = computer.unix_time();
+                let time = time(computer)?;
                 print(
                     output,
                     format_args!("state = running\ntime = {time}\n{answer}"),

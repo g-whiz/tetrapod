@@ -2,7 +2,7 @@ use core::time::Duration;
 
 use vave_unit::{Computer as _, Outcome};
 
-use crate::fake::{Fake, STATUS_TEXT};
+use crate::fake::{Fake, STATUS_TEXT, Task};
 
 const IN_DOWNLOAD_MODE: &str = "state = download-mode\n";
 
@@ -68,6 +68,16 @@ fn wait_gives_a_unit_that_never_leaves_download_mode_the_whole_time() {
     assert_eq!(result.ok(), Some(Outcome::DownloadMode));
     assert_eq!(output, IN_DOWNLOAD_MODE);
     assert!(fake.elapsed() >= Duration::from_secs(60));
+}
+
+#[test]
+fn wait_ends_when_the_devices_cannot_be_listed() {
+    let fake = Fake::healthy();
+    fake.world().names.clear();
+    fake.world()
+        .after(5000, |world| world.failing.push(Task::ListDevices));
+    assert_eq!(fake.fail(&["wait"]), 1);
+    assert!(fake.elapsed() < Duration::from_secs(6));
 }
 
 #[test]

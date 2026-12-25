@@ -4,7 +4,7 @@ use std::io::ErrorKind;
 use vave_unit::Outcome;
 
 use crate::fake::{
-    Fake, LOAD_TEXT, START_TIME, STATUS, STATUS_REQUEST, STATUS_TEXT, STATUS_WITH_LOAD, World,
+    Fake, LOAD_TEXT, START_TIME, STATUS, STATUS_REQUEST, STATUS_TEXT, STATUS_WITH_LOAD, Task, World,
 };
 
 const DOWNLOAD_MODE: [u8; 6] = [0xf0, 0x22, 0x24, 0x35, 0x7d, 0xf7];
@@ -60,25 +60,6 @@ fn an_answer_with_the_length_of_another_version_is_damaged() {
         let fake = answering(vec![answer.to_vec()]);
         assert_eq!(fake.fail(&["status"]), 6, "{answer:?}");
     }
-}
-
-#[test]
-fn count_blocks_prints_the_number_and_refuses_another_answer() {
-    let mut answer = [0; 24];
-    answer[..11].copy_from_slice(&[0xf0, 0x7d, 0x56, 0x42, 0x05, 0x40, 0, 1, 0, 2, 0]);
-    answer[23] = 0xf7;
-    let fake = answering(vec![answer.to_vec()]);
-    let (result, output) = fake.run(&["count-blocks"]);
-    result.expect("the unit answers");
-    assert_eq!(output, format!("time = {START_TIME}\nblocks = 16386\n"));
-    assert_eq!(fake.sent(), [[0xf0, 0x7d, 0x56, 0x42, 0x40, 0xf7]]);
-    for (place, byte) in [(5, 0x41), (22, 1)] {
-        let mut other = answer;
-        other[place] = byte;
-        let fake = answering(vec![other.to_vec()]);
-        assert_eq!(fake.fail(&["count-blocks"]), 6, "{place}");
-    }
-    assert_eq!(answering(vec![]).fail(&["count-blocks"]), 5);
 }
 
 #[test]
@@ -294,7 +275,7 @@ fn a_message_goes_out_whole_when_the_device_takes_it_in_pieces() {
 #[test]
 fn a_status_that_cannot_be_stored_is_still_printed() {
     let fake = Fake::healthy();
-    fake.world().storage_fails = true;
+    fake.world().failing.push(Task::Store);
     let (result, output) = fake.run(&["status"]);
     assert_eq!(result.expect_err("the store is full").exit_code(), 1);
     assert!(output.ends_with(STATUS_TEXT));
@@ -313,7 +294,7 @@ fn each_test_command_follows_an_answered_status_request() {
         ("play-demo", 0x17),
     ];
     for (name, number) in commands {
-        let fake = Fake::healthy();
+        let fake = Fake::test_build();
         let (result, output) = fake.run(&["test", name]);
         result.expect("the command is sent");
         assert_eq!(output, format!("sent = {name}\n"));
@@ -322,6 +303,31 @@ fn each_test_command_follows_an_answered_status_request() {
             [STATUS_REQUEST, [0xf0, 0x7d, 0x56, 0x42, number, 0xf7]]
         );
     }
+}
+
+#[test]
+fn only_a_test_build_gets_the_messages_for_test_builds() {
+    for command in [
+        &["test", "panic"][..],
+        &["prove", "watchdog"],
+        &["prove", "rec"],
+    ] {
+        for status in [&STATUS[..], &STATUS_WITH_LOAD] {
+            let fake = answering(vec![status.to_vec()]);
+            assert_eq!(fake.fail(command), 8, "{command:?}");
+            assert_eq!(fake.sent(), [STATUS_REQUEST]);
+        }
+    }
+}
+
+#[test]
+fn a_clock_before_1970_is_no_time() {
+    let fake = Fake::healthy();
+    fake.world().failing.push(Task::TellTime);
+    for command in ["status", "wait", "keep-alive"] {
+        assert_eq!(fake.fail(&[command]), 1, "{command}");
+    }
+    assert_eq!(fake.world().stored, [""; 0]);
 }
 
 #[test]

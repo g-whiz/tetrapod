@@ -1,4 +1,4 @@
-use crate::record::{CHECK_SEED, cover};
+use crate::record::{CHECKSUM_SEED, update_checksum};
 
 const MARKER: u32 = u32::from_le_bytes(*b"VBCK");
 const LAYOUT_VERSION: u32 = 1;
@@ -138,7 +138,7 @@ impl ClockRecord {
         (record.to_words() == words).then_some(record)
     }
 
-    /// Returns the words of the record, the last of which covers the others.
+    /// Returns the words of the record, the last of which is the checksum of the others.
     #[must_use]
     pub fn to_words(self) -> [u32; Self::WORDS] {
         let mut words = [0; Self::WORDS];
@@ -161,11 +161,11 @@ impl ClockRecord {
     #[inline(always)]
     pub fn for_each_word(&self, mut write: impl FnMut(u32)) {
         let head = [MARKER, LAYOUT_VERSION, self.result, self.ticks];
-        let mut check = CHECK_SEED;
+        let mut checksum = CHECKSUM_SEED;
         for &word in head.iter().chain(&self.registers) {
-            check = cover(check, word);
+            checksum = update_checksum(checksum, word);
             write(word);
         }
-        write(check);
+        write(checksum);
     }
 }

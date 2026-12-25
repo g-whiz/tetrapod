@@ -1,5 +1,4 @@
-const SEVEN_BITS: u16 = 0x7f;
-const TWENTY_EIGHT_BITS: u32 = (1 << 28) - 1;
+use crate::sysex::{join, join_pair, split};
 
 /// How busy the main loop of the firmware is, as the answer to a status request
 /// tells it.
@@ -52,9 +51,9 @@ impl LoadReport {
     /// ```
     #[must_use]
     pub fn to_bytes(self) -> [u8; Self::BYTES] {
-        let [mean_high, mean_low] = split(self.mean_permille);
-        let [slowest_high, slowest_low] = split(self.slowest_permille);
-        let [late_high, late_low] = split(self.late_blocks);
+        let [mean_high, mean_low] = split(self.mean_permille.into());
+        let [slowest_high, slowest_low] = split(self.slowest_permille.into());
+        let [late_high, late_low] = split(self.late_blocks.into());
         let mut bytes = [0; Self::BYTES];
         let head = [
             mean_high,
@@ -68,7 +67,7 @@ impl LoadReport {
         ];
         let [first, second, third, fourth] = self.values;
         let numbers = [self.blocks, first, second, third, fourth];
-        let rest = numbers.into_iter().flat_map(split_long);
+        let rest = numbers.into_iter().flat_map(split::<4>);
         for (place, byte) in bytes.iter_mut().zip(head.into_iter().chain(rest)) {
             *place = byte;
         }
@@ -100,31 +99,14 @@ impl LoadReport {
         let &[blocks, first, second, third, fourth] = numbers else {
             return None;
         };
-        let join = |high: u8, low: u8| u16::from(high) << 7 | u16::from(low);
         Some(Self {
-            mean_permille: join(mean_high, mean_low),
-            slowest_permille: join(slowest_high, slowest_low),
-            late_blocks: join(late_high, late_low),
+            mean_permille: join_pair([mean_high, mean_low]),
+            slowest_permille: join_pair([slowest_high, slowest_low]),
+            late_blocks: join_pair([late_high, late_low]),
             pictures,
             has_display: display == 1,
-            blocks: join_long(blocks),
-            values: [first, second, third, fourth].map(join_long),
+            blocks: join(blocks),
+            values: [first, second, third, fourth].map(join),
         })
     }
-}
-
-fn split_long(number: u32) -> [u8; 4] {
-    let number = number.min(TWENTY_EIGHT_BITS);
-    [21, 14, 7, 0].map(|shift| (number >> shift).to_le_bytes()[0] & 0x7f)
-}
-
-fn join_long(bytes: [u8; 4]) -> u32 {
-    bytes
-        .into_iter()
-        .fold(0, |number, byte| number << 7 | u32::from(byte))
-}
-
-fn split(number: u16) -> [u8; 2] {
-    let number = number.min(SEVEN_BITS << 7 | SEVEN_BITS);
-    [number >> 7, number & SEVEN_BITS].map(|part| part.to_le_bytes()[0])
 }

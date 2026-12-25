@@ -5,15 +5,6 @@ use crate::random::Random;
 const POWER_ON: u8 = 1;
 const WATCHDOG: u8 = 1 << 2;
 
-const REASONS: [Reason; 6] = [
-    Reason::Message,
-    Reason::FailedStarts,
-    Reason::KeepAlive,
-    Reason::RecKey,
-    Reason::LostRecord,
-    Reason::Watchdog,
-];
-
 fn started(record: Record) -> Record {
     match StartDecision::new(Some(record), WATCHDOG) {
         StartDecision::Run(next) => next,
@@ -24,7 +15,7 @@ fn started(record: Record) -> Record {
 fn every_record() -> impl Iterator<Item = Record> {
     let fresh = [Record::default()].into_iter();
     fresh
-        .chain(REASONS.map(Record::entering_download_mode))
+        .chain(Reason::ALL.map(Record::entering_download_mode))
         .flat_map(|record| {
             let one = started(record);
             let two = started(one);
@@ -48,7 +39,7 @@ fn the_fourth_start_after_three_failures_enters_download_mode() {
 
 #[test]
 fn a_start_after_download_mode_runs_and_still_tells_the_reason() {
-    for reason in REASONS {
+    for reason in Reason::ALL {
         let next = started(Record::entering_download_mode(reason));
         assert_eq!((next.count(), next.reason()), (1, reason.number()));
         assert_eq!(next.cleared().reason(), reason.number());
@@ -109,4 +100,14 @@ fn random_and_uniform_memory_holds_no_record() {
     for word in [0, u32::MAX, 0xaaaa_aaaa, 0x5555_5555] {
         assert_eq!(Record::from_words([word; 5]), None);
     }
+}
+
+#[test]
+fn every_reason_has_a_number_of_its_own() {
+    for (number, reason) in (1..).zip(Reason::ALL) {
+        assert_eq!(reason.number(), number);
+        assert_eq!(Reason::from_number(number), Some(reason));
+    }
+    assert_eq!(Reason::from_number(0), None);
+    assert_eq!(Reason::from_number(7), None);
 }

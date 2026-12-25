@@ -66,20 +66,21 @@ struct Device {
 }
 
 fn run(_: Board) -> ! {
-    let mut device = Device {
-        session: SESSION.take(),
-        picture: PICTURE.take(),
-        block: BLOCK.take(),
-        output: OUTPUT.take(),
-        sound: Sound::new(&MEMORY),
-        interface: Interface::new(),
-        blocks: 0,
-    };
-    device.session.set_breaks(device.sound.breaks());
-    if vave_ui::fill_with_demo(device.session).is_err() {
+    let session = SESSION.take();
+    let (sound, filled) = Sound::with_demo(&MEMORY, session);
+    if filled.is_err() {
         write_line("the demo does not fit");
         stop::halt_masked();
     }
+    let mut device = Device {
+        session,
+        picture: PICTURE.take(),
+        block: BLOCK.take(),
+        output: OUTPUT.take(),
+        sound,
+        interface: Interface::new(),
+        blocks: 0,
+    };
     device.show_screens();
     write_line("end");
     stop::halt_masked()

@@ -8,8 +8,8 @@
 //! the switch of the clock, and the status message. [`check_ram_reader`] judges
 //! the program that reads RAM in download mode, without booting an image.
 //! [`check_ram_timing`] does the same for the timing program, and
+//! [`report_ram_timing`] sets the results of that program against the estimate.
 //! [`check_prototype`] plays a script on the interface of the image for the emulator.
-//! [`report_ram_timing`] sets its results against the estimate.
 //! [`Package`] unpacks the application from a package for M-Flasher.
 //! [`emulator_package`] writes a package that only the emulator opens.
 //! [`measure_cost`] estimates the cycles of the kernels, by stage for those that render a
@@ -38,6 +38,7 @@ mod clock_and_status;
 mod cost;
 mod cost_table;
 mod cpu1;
+mod download_mode;
 mod drawing;
 mod emulator_package;
 mod hold;

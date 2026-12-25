@@ -39,6 +39,7 @@ pub(crate) const APPLICATION_OFFSET: usize = 0x120;
 const ENTRY_ADDRESS: u32 = 0x0200_0120;
 
 /// The reason why a package was rejected.
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PackageError {
     reason: String,

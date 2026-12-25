@@ -40,7 +40,11 @@ pub trait Computer {
     fn open(&self, device: &MidiDevice) -> io::Result<Self::Port>;
 
     /// Returns the seconds since the start of 1970 in UTC.
-    fn unix_time(&self) -> u64;
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the clock of the computer shows a time before 1970.
+    fn unix_time(&self) -> io::Result<u64>;
 
     /// Returns the time since a fixed moment, which never goes back.
     fn elapsed(&self) -> Duration;
