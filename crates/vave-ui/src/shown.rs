@@ -1,4 +1,4 @@
-use vave_seq::{ClipId, ClipIndex, Launch, TRACKS, TrackIndex};
+use vave_seq::{ClipId, ClipIndex, Launch, TRACKS, TrackIndex, TrackStatus};
 
 use crate::{
     Interface, Screen, Session, Time,
@@ -109,7 +109,8 @@ impl Shown {
     ) -> Self {
         let moving = match interface.screen() {
             Screen::Overview => {
-                Moving::Tracks(each_track(|track| shown_track(session, track, now)))
+                let status = session.status(NO_SOUND);
+                Moving::Tracks(each_track(|track| shown_track(status.track(track), now)))
             }
             Screen::Mixer => Moving::Meters(each_track(|track| draw::lit_rows(session, track))),
             Screen::Steps => Moving::Played(
@@ -180,7 +181,9 @@ impl Shown {
                 }
                 strips.add(Strips::of_rows(0, draw::PAGES_END));
             }
-            _ => return Strips::ALL,
+            (Moving::Nothing | Moving::Tracks(_) | Moving::Meters(_) | Moving::Played(..), _) => {
+                return Strips::ALL;
+            }
         }
         strips
     }
@@ -194,8 +197,7 @@ fn each_track<T: Copy + Default>(value: impl Fn(TrackIndex) -> T) -> [T; TRACKS]
     values
 }
 
-fn shown_track(session: &Session, track: TrackIndex, now: Time) -> ShownTrack {
-    let status = session.status(NO_SOUND).track(track);
+fn shown_track(status: TrackStatus, now: Time) -> ShownTrack {
     let playing = status.clip().zip(status.position());
     ShownTrack {
         playing: playing.map(|(clip, position)| (clip, draw::line_length(position))),

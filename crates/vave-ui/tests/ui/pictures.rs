@@ -220,7 +220,7 @@ const CHECKSUMS: [u32; 27] = [
     0xa24f_fecc,
     0xa137_96af,
     0x2a81_6ade,
-    0x3ddc_e4ab,
+    0xab3d_341c,
     0x1bfc_acbc,
     0x3d19_0e10,
 ];

@@ -1,22 +1,29 @@
-use vave_seq::{ClipId, ClipIndex, Pitch, Song, TrackIndex};
+use vave_seq::{ClipId, ClipIndex, Song, TrackIndex};
 
-use crate::{Interface, Session, notes, session::Content};
+use crate::{
+    Interface, Session,
+    notes::{self, NumberRange},
+    session::Content,
+};
 
 /// The number of projects that a device keeps.
-pub(crate) const PROJECTS: usize = 4;
+pub(crate) const PROJECTS: usize = PLACES as usize;
+const PLACES: u8 = 4;
 /// The numbers of columns and rows in the picture of a clip.
 pub(crate) const PICTURE_COLUMNS: u8 = 16;
-const PICTURE_ROWS: usize = 8;
+const PICTURE_ROWS: u8 = 8;
 
 /// One of the four places for a project, counted from 0.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ProjectNumber(u8);
 
 impl ProjectNumber {
+    const LAST: Self = Self(PLACES - 1);
+
     /// Returns the place with this number.
     #[must_use]
     pub const fn new(number: u8) -> Option<Self> {
-        if (number as usize) < PROJECTS {
+        if number < PLACES {
             Some(Self(number))
         } else {
             None
@@ -40,17 +47,17 @@ impl ProjectNumber {
 
     pub(crate) fn moved(self, detents: i8) -> Self {
         let number = self.0.saturating_add_signed(detents);
-        Self::new(number).unwrap_or(Self(3))
+        Self::new(number).unwrap_or(Self::LAST)
     }
 }
 
 /// What the list of projects shows of a song: the notes of its 16 clips in small.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Miniature([[u16; PICTURE_ROWS]; 16]);
+pub struct Miniature([[u16; PICTURE_ROWS as usize]; 16]);
 
 impl Miniature {
     /// The picture of a song without notes.
-    pub const EMPTY: Self = Self([[0; PICTURE_ROWS]; 16]);
+    pub const EMPTY: Self = Self([[0; PICTURE_ROWS as usize]; 16]);
 
     /// Creates the picture of a song. It goes through every note, so it is not for the
     /// audio path.
@@ -65,7 +72,7 @@ impl Miniature {
 
     /// Returns each clip with its rows from the top, of which the highest bit is the
     /// first column. A clip without notes has empty rows.
-    pub(crate) fn clips(&self) -> impl Iterator<Item = (ClipId, &[u16; PICTURE_ROWS])> {
+    pub(crate) fn clips(&self) -> impl Iterator<Item = (ClipId, &[u16; PICTURE_ROWS as usize])> {
         clips().zip(&self.0)
     }
 }
@@ -74,41 +81,24 @@ fn clips() -> impl Iterator<Item = ClipId> {
     TrackIndex::all().flat_map(|track| ClipIndex::all().map(move |clip| ClipId::new(track, clip)))
 }
 
-fn draw_clip(song: &Song, clip: ClipId, rows: &mut [u16; PICTURE_ROWS]) {
+fn draw_clip(song: &Song, clip: ClipId, rows: &mut [u16; PICTURE_ROWS as usize]) {
     let clip_view = song.clip(clip);
-    let numbers = || clip_view.notes().filter_map(notes::number);
-    let sounds = Session::kind(clip.track()).sounds();
-    let (first, last) = if sounds == 0 {
-        numbers().fold((127, 0), |(first, last), number| {
-            (number.number().min(first), number.number().max(last))
-        })
-    } else {
-        (0, sounds - 1)
-    };
+    let numbers = NumberRange::of(Session::kind(clip.track()), clip_view.notes());
+    let count = numbers.rows(PICTURE_ROWS).max(PICTURE_ROWS);
     let pulses = u32::from(clip_view.settings().pulses());
     for note in clip_view.notes() {
-        let Pitch::Note(number) = note.pitch() else {
+        let Some(number) = notes::number(note) else {
             continue;
         };
-        let place = usize::from(number.number().clamp(first, last) - first);
-        let count = usize::from(last - first) + 1;
-        let row = if count <= PICTURE_ROWS {
-            place + (PICTURE_ROWS - count) / 2
-        } else {
-            place * (PICTURE_ROWS - 1) / (count - 1)
-        };
-        let row = if sounds == 0 {
-            PICTURE_ROWS - 1 - row
-        } else {
-            row
-        };
+        let row = u16::from(numbers.row(number, count)) * u16::from(PICTURE_ROWS - 1);
+        let row = row / u16::from(count - 1);
         let columns = u32::from(PICTURE_COLUMNS);
         let column = |pulse: u16| (u32::from(pulse) * columns).checked_div(pulses);
         let last_pulse = notes::end(note).saturating_sub(1);
         if let (Some(first), Some(last), Some(row)) = (
             column(notes::start(note)),
             column(last_pulse),
-            rows.get_mut(row),
+            rows.get_mut(usize::from(row)),
         ) {
             for column in first..=last.max(first).min(columns - 1) {
                 *row |= 0x8000 >> column;

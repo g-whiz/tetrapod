@@ -5,7 +5,7 @@ use vave_seq::{
     Level, Note, NoteLength, NoteNumber, PassCycle, Pitch, Repeats, StepCount,
 };
 
-use crate::Session;
+use crate::{Session, TrackKind};
 
 /// The length of a step, which is a sixteenth note, in pulses.
 pub(crate) const STEP_PULSES: u16 = 240;
@@ -89,6 +89,58 @@ pub(crate) const fn number(note: Note) -> Option<NoteNumber> {
     match note.pitch() {
         Pitch::Note(number) => Some(number),
         Pitch::Degree(_) => None,
+    }
+}
+
+/// The numbers of the notes that the small picture of a clip spans: all sounds of a drum kit
+/// or a sampler, or those from the lowest to the highest note of a melody.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NumberRange {
+    lowest: u8,
+    highest: u8,
+    /// Whether the highest number is at the top.
+    is_melody: bool,
+}
+
+impl NumberRange {
+    pub(crate) fn of(kind: TrackKind, notes: impl Iterator<Item = Note>) -> Self {
+        if let Some(highest) = kind.sounds().checked_sub(1) {
+            return Self {
+                lowest: 0,
+                highest,
+                is_melody: false,
+            };
+        }
+        let numbers = notes.filter_map(number).map(NoteNumber::number);
+        let (lowest, highest) = numbers.fold((127, 0), |(lowest, highest), number| {
+            (number.min(lowest), number.max(highest))
+        });
+        Self {
+            lowest: lowest.min(highest),
+            highest,
+            is_melody: true,
+        }
+    }
+
+    /// Returns the number of rows of the picture. A melody has at least `least`.
+    pub(crate) fn rows(self, least: u8) -> u8 {
+        let count = self.highest - self.lowest + 1;
+        if self.is_melody {
+            count.max(least)
+        } else {
+            count
+        }
+    }
+
+    /// Returns the row of a number from the top, if the range lies in the middle of `rows`.
+    pub(crate) fn row(self, number: NoteNumber, rows: u8) -> u8 {
+        let number = number.number().clamp(self.lowest, self.highest);
+        let row = if self.is_melody {
+            self.highest - number
+        } else {
+            number - self.lowest
+        };
+        row + rows.saturating_sub(self.highest - self.lowest + 1) / 2
     }
 }
 

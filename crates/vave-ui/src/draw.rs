@@ -10,6 +10,7 @@ use vave_engine::waveform::Column;
 use vave_mod::Norm;
 use vave_seq::{
     ClipId, ClipIndex, ClipPosition, Condition, Launch, Level, Note, NoteNumber, TrackIndex,
+    TrackStatus,
 };
 
 use crate::{
@@ -18,7 +19,7 @@ use crate::{
     chop::Edge,
     interface::{MELODY_ROWS, is_wait_on},
     mixer::FULL,
-    notes::{self, NotePlace, PAGE_STEPS, PAGES, ValuePage},
+    notes::{self, NotePlace, NumberRange, PAGE_STEPS, PAGES, ValuePage},
     projects::PICTURE_COLUMNS,
     session::NO_SOUND,
     shapes, theme,
@@ -167,6 +168,7 @@ fn card_place(number: u8) -> (i16, i16) {
 }
 
 fn overview(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, now: Time) {
+    let status = session.status(NO_SOUND);
     for track in TrackIndex::all() {
         let (x, y) = card_place(track.number());
         if !canvas.touches(Area::new(x - 2, y - 2, CARD_SIZE + 4, CARD_SIZE + 4)) {
@@ -183,7 +185,7 @@ fn overview(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, n
             let area = clip_area(ClipId::new(track, clip));
             let clip = ClipId::new(track, clip);
             if canvas.touches(area) {
-                clip_square(canvas, session, clip, area, now);
+                clip_square(canvas, session, clip, status.track(track), now);
             }
         }
     }
@@ -331,11 +333,18 @@ pub(crate) fn line_rows(old: i16, new: i16) -> (i16, i16) {
     (first.max(0), end.min(height))
 }
 
-fn clip_square(canvas: &mut Canvas<'_>, session: &Session, clip: ClipId, area: Area, now: Time) {
+fn clip_square(
+    canvas: &mut Canvas<'_>,
+    session: &Session,
+    clip: ClipId,
+    status: TrackStatus,
+    now: Time,
+) {
+    let area = clip_area(clip);
     let shades = theme::track(clip.track());
-    let status = session.status(NO_SOUND).track(clip.track());
     let is_waiting = status.waiting() == Launch::Start(clip.clip());
-    if let Some(position) = session.position(clip) {
+    let playing = status.clip() == Some(clip.clip());
+    if let Some(position) = status.position().filter(|_| playing) {
         let ends = status.waiting() == Launch::Stop && is_wait_on(status, now);
         let inside = if ends { shades.waiting } else { shades.full };
         canvas.frame(area, CLIP_RADIUS, 2, shades.rest);
@@ -408,25 +417,11 @@ fn small_notes(
     let view = session.clip(clip);
     let (width, height) = (area.width * 16, area.height * 16);
     let find_rows = || {
-        let sounds = i16::from(Session::kind(clip.track()).sounds());
-        let (top, rows) = if sounds == 0 {
-            let numbers = view.notes().filter_map(notes::number);
-            let (lowest, highest) = numbers.fold((127, 0), |(lowest, highest), number| {
-                let number = i16::from(number.number());
-                (number.min(lowest), number.max(highest))
-            });
-            let rows = (highest - lowest + 1).max(9);
-            (highest + (rows - (highest - lowest + 1)) / 2, rows)
-        } else {
-            (0, sounds)
-        };
-        let thickness = (height / rows - 12).clamp(26, 44);
-        (
-            top,
-            rows,
-            thickness,
-            (height - thickness) / (rows - 1).max(1),
-        )
+        let numbers = NumberRange::of(Session::kind(clip.track()), view.notes());
+        let rows = numbers.rows(9);
+        let thickness = (height / i16::from(rows) - 12).clamp(26, 44);
+        let distance = (height - thickness) / (i16::from(rows) - 1).max(1);
+        (numbers, rows, thickness, distance)
     };
     let mut rows_of_clip = None;
     let pulses = i32::from(view.settings().pulses());
@@ -438,12 +433,12 @@ fn small_notes(
         let Some(number) = notes::number(note) else {
             return;
         };
-        let (top, rows, thickness, distance) = *rows_of_clip.get_or_insert_with(|| {
+        let (numbers, rows, thickness, distance) = *rows_of_clip.get_or_insert_with(|| {
             canvas.spend(walk(session, clip));
             find_rows()
         });
-        let row = (top - i16::from(number.number())).abs().min(rows - 1);
-        let y = area.y * 16 + row * distance;
+        let row = numbers.row(number, rows);
+        let y = area.y * 16 + i16::from(row) * distance;
         if !canvas.shows(y / 16, thickness / 16 + 2) {
             return;
         }
@@ -874,9 +869,13 @@ fn hits(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, kind:
         );
     }
 
+    if canvas.is_full() || !canvas.shows(STEPS_TOP - 2, 240 - STEPS_TOP) {
+        return;
+    }
     let sounds = if kind == TrackKind::Drums {
         u128::MAX
     } else {
+        canvas.spend(walk(session, clip));
         let numbers = session.clip(clip).notes().filter_map(notes::number);
         numbers.fold(bit(selected), |sounds, number| {
             sounds | bit(number.number())
