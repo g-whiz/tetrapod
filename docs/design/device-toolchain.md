@@ -76,7 +76,7 @@ The other device recipes stop unless both the toolchain and the ready file exist
 
 Nothing outside `.toolchain/` changes. The recipes pass the paths of the compiler and the linker to each command. The alternative, `rustup toolchain link`, was rejected because it changes the global Rust installation.
 
-The other device recipes run Cargo offline. The one exception to working offline is `cargo-deny`, which `check-emulator-runner` runs and which fetches the advisory database.
+The other device recipes run Cargo offline. There are two exceptions to working offline. `check-emulator-runner` runs `cargo-deny`, which fetches the advisory database. `emulator-page-build` and `unit-build` use the pinned Rust release of the host. They fetch it and missing crates, and `emulator-page-build` also fetches the emulator.
 
 ### 3.3. Compiler Settings
 
@@ -109,7 +109,7 @@ The verifier itself crashes now and then while it builds `core` (Section 2.2 of 
 | `vave-prototype` | The binary `vave-prototype` with `emulator-prototype`, for the emulator only (`docs/design/interface-code.md`) |
 | `vave-drawing-cost` | The binary `vave-drawing-cost` with `emulator-prototype`, which draws each screen of the interface for `just device-drawing-cost`, for the emulator only |
 
-The recipe also writes `target/device/IMAGE.record`, which lists the crates, the features, and the files with unsafe code of the image. For that, the compiler checks the code a second time after the build (Section 5.1 of `docs/design/flash-gate.md`).
+For `vave-firmware` and `vave-firmware-test`, the recipe also writes `target/device/IMAGE.record`, which lists the crates, the features, and the files with unsafe code of the image. For that, the compiler checks the code a second time after the build (Section 5.1 of `docs/design/flash-gate.md`).
 
 The recipe links the program `vave-recovery-core` first and writes it to `target/device/vave-recovery-core.bin`. The build of the firmware embeds these bytes.
 

@@ -20,9 +20,9 @@ target/device/IMAGE.bin. The last five are for the emulator only:
   vave-store-check        the project store on a simulated flash, once its crate
                           exists
 The recovery core is linked first, and its bytes go into every image of
-vave-firmware. Also writes target/device/IMAGE.record, which says which crates
-and features the image holds and which files bring unsafe code or nightly features
-into it.
+vave-firmware. For the first two images, also writes target/device/IMAGE.record,
+which says which crates and features the image holds and which files bring unsafe code
+or nightly features into it.
 EOF
 }
 
@@ -57,29 +57,9 @@ case "${1:-}" in
 esac
 image="$1"
 
-# Variables of Cargo and the compiler, such as CARGO_PROFILE_FIRMWARE_OPT_LEVEL,
-# would change the images without a trace in the repository.
-mapfile -t variables < <(compgen -e | grep -E '^(CARGO|RUST)' || true)
-unset "${variables[@]}"
-
 # shellcheck source=scripts/device-toolchain.bash
 source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
-use_toolchain
-
-export RUSTC="${toolchain}/rust/bin/rustc" RUSTC_BOOTSTRAP=1
-
-cargo="${toolchain}/cargo/bin/cargo"
-metadata="$("${cargo}" metadata --quiet --locked --format-version 1 --manifest-path "${root}/Cargo.toml")"
-fm1="$(python3 -I -c '
-import json, os, sys
-print(*(os.path.dirname(package["manifest_path"]) for package in json.load(sys.stdin)["packages"] if package["name"] == "fm1"))
-' <<<"${metadata}")"
-
-# Cargo reads configuration files from the current directory and all above it.
-cd /
-export PI32V2_BIN="${toolchain}/llvm/bin"
-export CARGO_TARGET_PI32V2_NONE_LINKER="${fm1}/scripts/pi32v2-ld.sh"
-export CARGO_TARGET_PI32V2_NONE_RUSTFLAGS="-Dwarnings -Dlinker-messages -Cllvm-args=-verify-machineinstrs"
+use_device_cargo
 
 output="${root}/target/device"
 mkdir -p "${output}"
@@ -91,9 +71,7 @@ flock 9
 built="${output}/cargo/pi32v2-none/firmware"
 record="${output}/${image}.record.part"
 run_cargo() {
-    "${cargo}" "$1" --locked --message-format=json --manifest-path "${root}/Cargo.toml" "${@:3}" \
-        --profile firmware --target-dir "${output}/$2" --target "${fm1}/targets/pi32v2-none.json" \
-        -Zjson-target-spec -Zbuild-std=core,compiler_builtins -Zbuild-std-features=compiler-builtins-mem |
+    "${cargo}" "$1" "${device_options[@]}" --message-format=json --target-dir "${output}/$2" "${@:3}" |
         "${scripts}/build-record" "${root}" "${toolchain}" "${record}"
 }
 build() {
@@ -125,10 +103,17 @@ fi
 # The core hash covers the recovery core, so the record leaves it out.
 rm -f -- "${record}"
 build --package "${package}" "${selection[@]}"
-list_unsafe_code --package "${package}" "${selection[@]}"
+# Nothing checks the record of an image for the emulator.
+if [[ "${image}" == vave-firmware || "${image}" == vave-firmware-test ]]; then
+    list_unsafe_code --package "${package}" "${selection[@]}"
+    recorded=yes
+else
+    rm -f -- "${record}" "${output}/${image}.record"
+    recorded=no
+fi
 cp -- "${built}/${selection[1]}" "${output}/${image}.elf.part"
 extract "${output}/${image}.elf.part" "${output}/${image}.bin.part"
 # A check that reads an image meanwhile sees the old one or the new one.
-mv -- "${record}" "${output}/${image}.record"
+[[ "${recorded}" == no ]] || mv -- "${record}" "${output}/${image}.record"
 mv -- "${output}/${image}.elf.part" "${output}/${image}.elf"
 mv -- "${output}/${image}.bin.part" "${output}/${image}.bin"

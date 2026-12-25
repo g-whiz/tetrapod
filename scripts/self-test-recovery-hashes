@@ -70,10 +70,10 @@ expect() {
     cases+=("$!")
 }
 
-expect changed scripts/device-build 's/-verify-machineinstrs/-verify-machineinstrs=0/'
+expect changed scripts/device-toolchain.bash 's/-verify-machineinstrs/-verify-machineinstrs=0/'
 expect changed scripts/device-pins.bash '2i\# another pin'
 expect changed scripts/recovery-build-inputs '2i\# another selection'
-for script in build-record check-build-record expand-crate check-crates; do
+for script in device-build build-record check-build-record expand-crate check-crates; do
     expect changed "scripts/${script}" '2i\# another check'
 done
 expect changed crates/vave-firmware/build.rs '2i\// another script'
