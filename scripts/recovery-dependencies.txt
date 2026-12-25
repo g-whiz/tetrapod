@@ -29,6 +29,7 @@ crates/vave-firmware/src/status.rs
 crates/vave-firmware/src/vector.rs
 crates/vave-firmware/src/stop.rs
 crates/vave-firmware/src/test_commands.rs
+crates/vave-app/src/lib.rs
 crates/vave-app/src/limit.rs
 crates/vave-panel/src/lib.rs
 crates/vave-recovery/src/lib.rs
