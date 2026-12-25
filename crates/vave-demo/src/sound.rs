@@ -265,7 +265,7 @@ impl Sound {
     ///
     /// ```
     /// use vave_demo::{Memory, Sound};
-    /// use vave_ui::{Interface, KitSound, ProjectMemory, Session};
+    /// use vave_ui::{Interface, ProjectMemory, Session};
     ///
     /// static MEMORY: Memory = Memory::new();
     /// let (sound, mut session) = (Sound::new(&MEMORY), Session::new());

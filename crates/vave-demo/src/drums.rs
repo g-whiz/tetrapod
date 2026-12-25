@@ -105,7 +105,7 @@ impl Hit {
     }
 
     /// Changes the sound from the next hit on, as the values of the kit differ from those at
-    /// the start.
+    /// the start. The noise of a clap follows its tail, and that of metal its only decay.
     pub(crate) fn shape(&mut self, number: u8, sound: &KitSound) {
         let recipe = KIT.get(usize::from(number)).copied();
         let recipe = recipe.unwrap_or(self.recipe);
@@ -120,7 +120,6 @@ impl Hit {
             value - start
         };
         let pitch = sound.pitch();
-        // The noise of a clap falls with its tail, and that of metal with its only decay.
         let (noise, noise_time) = match sound.kind(number) {
             HitKind::HiHat | HitKind::Cymbal => (factor(3), factor(9)),
             HitKind::Kick | HitKind::Snare | HitKind::Clap | HitKind::Cowbell => {
