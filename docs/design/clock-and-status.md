@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-24 |
+| Date | 2026-12-25 |
 | Applies to | The clock switch and the status message in `vave-firmware`, and their emulator tests |
 
 ## Abstract
@@ -162,7 +162,7 @@ The request is `F0 7D 56 42 03 F7`, and all builds answer it. The answer has 44 
 | `kk` | 1 if the firmware switched the clock, 2 if it found the V16 state. After any other result the firmware does not run. |
 | `mh`, `ml` | Measured clock in units of 0.1 MHz, high 7 bits first: 7,864,320 divided by the measured ticks, rounded, at most 16,383. The ticks are a whole number, so a clock near 320 MHz shows as 3,202 for 2,456 ticks, 3,201 for 2,457, or 3,199 for 2,458, and never as 3,200 (calculated). |
 | `bh`, `bl` | Last battery count, 0 to 1,023, high 3 bits and then low 7 bits. `7F 7F` means no reading. |
-| `ss` | Bit 0: 5 V present. Bit 1: charger enabled. Bit 2: charge full. Bit 6: the flags were read. If they were not, the byte is 0. |
+| `ss` | Bit 0: 5 V present. Bit 1: charger enabled. Bit 2: charge full. Bit 5: this is a test build, which obeys the test commands. Bit 6: the flags of bits 0 to 2 were read. If they were not, all four are 0. |
 | `uh`, `um`, `ul` | Seconds since the main loop started, high 7 bits first, at most 2,097,151 |
 | `ah`, `al` | Mean time to render a block in the last whole second, in thousandths of the time that a block lasts, high 7 bits first, at most 16,383 |
 | `gh`, `gl` | The same for the slowest block since the last answer |
@@ -216,12 +216,12 @@ The scenarios join those of `just check-device-recovery`. The runner sets the V1
 | Test command `13` behind 20 status requests | Watchdog reset, so no packet was lost |
 | Demo song at 60 MHz, where a block takes about 1.75 times as long as it lasts | No reset. The mean stays above the length of a block, at least half of the blocks count as late, and PLAY still reaches the instrument and lowers the load. |
 | The same with command `10`, command `12`, or the `7D` message | Watchdog reset at the normal time, or download mode with reason 1 |
-| Command `40` in the test build and in the release build | One whole answer, and none |
-| 8 commands `40` each millisecond and no keep-alive message for `keep_alive_s` | Download mode with reason 3 at the normal time |
+| Status request to the test build and to the release build | Bit 5 of `ss` set, and clear |
+| 8 status requests each millisecond and no keep-alive message for `keep_alive_s` | Download mode with reason 3 at the normal time |
 | Status requests every 100 ms and no keep-alive message for `keep_alive_s` | Download mode with reason 3 at the normal time, because a status request does not restart that timer |
 | Status 200 s after the start | The seconds, across a wrap of TIMER4 |
 | Battery counts 0, 127, 128, 564, 565, and 1,023, and each supply flag alone | The count and the flag |
-| ADC that never finishes, from the start or later, and a bridge that is busy for 1 s | `7F 7F` until the ADC works again, and `ss` 0 |
+| ADC that never finishes, from the start or later, and a bridge that is busy for 1 s | `7F 7F` until the ADC works again, and only bit 5 of `ss` |
 | Messages that differ from the request in one byte or in length | No answer |
 
 From the first write of the switch to the `csync` after the last one, the runner executes one instruction at a time. It fails if the program counter is outside RAM, if interrupts are enabled, or if the image reads flash. It also fails if no `csync` runs between two writes, or if less than 20 us pass after a write to `0x1000C`. `check-device-clock-code` checks the linked images. It fails if the function of the switch is not in RAM, or if it calls another one, jumps to another one, or jumps to an address in a register. It also fails if the two timing loops do not start at a multiple of 32 bytes, or if they hold anything but 16 and 48 additions.

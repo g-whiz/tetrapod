@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-24 |
+| Date | 2026-12-25 |
 | Applies to | The pinned compiler, the emulator checks, and the crates that they build |
 
 ## Abstract
@@ -150,7 +150,7 @@ The runner uses `fm1-soc`, the library of fm1-emu, with its just-in-time (JIT) c
 | The emulated CPU faults | Failure |
 | Less than 1 KiB of a stack is still unused | Failure |
 
-The time limit does not apply to the sound check, the silence check, and the recovery scenarios, which have limits of their own.
+The time limit does not apply to the sound check, the silence check, the check of `vave-prototype`, and the recovery scenarios, which have limits of their own.
 
 The images have one stack for the main code and one for the interrupts directly below it (Section 7.1 of `docs/design/architecture.md`). They replace the two stacks of 8 KiB that the linker script of `fm1` sets [BSP-LD]. If the main code needs more than its stack, the next interrupt overwrites the variables of the function that runs. This gives wrong results without a fault, and only if an interrupt comes at the wrong moment, so an unrelated change to the code can hide or show it. A comparison of results is therefore no reliable test for it.
 
@@ -159,9 +159,9 @@ The linker script of `fm1` gives an image at most 585,440 bytes, or 884,448 byte
 The runner accepts an image that keeps the stack pointers it found at power-on, or one whose stacks lie where `crates/vave-firmware/stacks.ld` puts them. It rejects every other place, because it cannot tell which bytes to check there. It checks the stacks in two ways:
 
 - It fills both stacks with a pattern before an image starts. An image that has changed any of the last 1,024 bytes of a stack is rejected. The runner looks at these bytes each time it stops the image, which includes the moment before each reset.
-- It compares the stack pointer with the same limit. In `just device-cost`, which runs `vave-dsp-check` one instruction at a time, it does this after every instruction. In all other runs it does this only when the emulator returns from the machine code that it compiled.
+- It compares the stack pointer with the same limit. In `just device-cost` and `just check-device-cost-table`, which run `vave-dsp-check` one instruction at a time, it does this after every instruction. In all other runs it does this only when the emulator returns from the machine code that it compiled.
 
-A frame that skips the last 1,024 bytes without a write to them is therefore certain to be found only by `just device-cost`, which `just check-device` does not run. The other runs may miss it. `vave-dsp-check` uses at most 4,800 bytes of the main stack (measured in the emulator). A function that builds a large value on its way into a static holds one or more copies on the stack, so it must not call the code that renders.
+A frame that skips the last 1,024 bytes without a write to them is therefore certain to be found only in `vave-dsp-check`, by `just check-device-cost-table`. The other runs may miss it. `vave-dsp-check` uses at most 4,800 bytes of the main stack (measured in the emulator). A function that builds a large value on its way into a static holds one or more copies on the stack, so it must not call the code that renders.
 
 `just check-device-stack-depth` looks at the release build and the test build without running them. It follows every path through the code and through the recovery core in it, and adds up the frames of all functions that can be active at the same time. It fails in these cases:
 
@@ -172,7 +172,7 @@ A frame that skips the last 1,024 bytes without a write to them is therefore cer
 
 The labels of the interface use the formatting code of `core`, which calls functions through their addresses. The check lists the functions of `core` that do this. For each of their calls it takes the deepest formatter or writer whose address is anywhere in the image. In the same way, it lists the one function of `vave-app` that calls the clock through its address. The list also holds the number of functions that each call can lead to, which the check prints. It rejects an image with another number, because a pattern can miss a function whose name has changed.
 
-The largest sums are 9,676 bytes for the main stack in the test build and 740 bytes for that of the interrupts in both builds (calculated by the check). The largest one of the main stack comes from the start, which computes the breaks. The main loop with the interface and the sounds takes at most 5,644 bytes. `just check-device-sound` and `just check-device-silence` print what the emulator measured. `vave-dsp-check` is not part of this check.
+The largest sums are 9,852 bytes for the main stack in the test build and 752 bytes for that of the interrupts in both builds (calculated by the check). The largest one of the main stack comes from the start, which sets up the working memory of `vave-demo`. The main loop with the interface and the sounds takes at most 5,720 bytes. `just check-device-sound` and `just check-device-silence` print what the emulator measured. `vave-dsp-check` is not part of this check.
 
 The USB driver of `fm1` needs two parts of the chip that the emulator leaves out (Section 4 of `docs/research/rust-toolchain.md`). The runner puts them on the emulated bus, with the behaviour that the driver expects [BSP-COPY]:
 
@@ -190,7 +190,7 @@ Two alternatives were rejected:
 - The released `fm1-emu` program needs 15 to 18 s for each emulated second, prints only the first 20 log lines, and refuses a package without a boot area.
 - The simulator of pi32v2-isa needs 72 s for the DSP results that the library computes in 0.04 s. It remains useful as an occasional second opinion.
 
-`just device-cost` uses `vave-dsp-check` for an estimate. The runner steps through the image one instruction at a time, decodes each instruction with the table of pi32v2-isa in `fm1-isa`, and adds its cost and its waits. The words between the stages of a block show to which stage an instruction belongs. The output gives the stages of the slowest block of each kernel. The column `largest` holds the largest calibrated cost of each stage in any block, and their sum, because a stage can cost more in another block than in the slowest one. For both decoders of `vave-dsp`, it also gives the cost of each frame at two speeds, less that of the kernel `empty`. For each function of the project store, it gives the slowest call, the sum of all calls, and the stack below the caller. Section 5.5 of `docs/design/benchmark.md` holds the results. The estimate is not a check, so `just check-device` leaves it out.
+`just device-cost` uses `vave-dsp-check` for an estimate. The runner steps through the image one instruction at a time, decodes each instruction with the table of pi32v2-isa in `fm1-isa`, and adds its cost and its waits. It charges each instruction by the address at which the processor stood before it, and it refuses an image that runs an instruction whose cost it does not know. The words between the stages of a block show to which stage an instruction belongs. The output gives the stages of the slowest block of each kernel. The column `largest` holds the largest calibrated cost of each stage in any block, and their sum, because a stage can cost more in another block than in the slowest one. For both decoders of `vave-dsp`, it also gives the cost of each frame at two speeds, less that of the kernel `empty`. For each function of the project store, it gives the slowest call, the sum of all calls, and the stack below the caller. Section 5.5 of `docs/design/benchmark.md` holds the results. The recipe prints figures and judges nothing. `just check-device-cost-table`, which is part of `just check-device`, makes the same run and fails if a cost in the table of the engine lies more than 2% below its estimate or too far above it.
 
 `just device-drawing-cost` uses `vave-drawing-cost` in the same way for the time that the screens need (Section 3.2 of `docs/design/interface-code.md`). The image marks in its log where each piece of a picture begins and ends.
 

@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-24 |
+| Date | 2026-12-25 |
 | Applies to | The programs that package a build, check it, write it to the unit, and talk to the unit |
 
 ## Abstract
@@ -388,11 +388,10 @@ The tool shares the messages, the test commands, and the three record formats wi
 | Command | Effect |
 | --- | --- |
 | `status` | Sends the status request, and prints and stores the answer with the time |
-| `keep-alive` | Sends the keep-alive message every 60 s and prints each answer, until the unit leaves or nobody reads the output |
+| `keep-alive` | Sends the keep-alive message every 60 s and prints each answer, until the unit leaves or has started again, or nobody reads the output |
 | `wait` | Waits up to 60 s for an answer to the status request or for download mode |
-| `test NAME` | Sends one test command, after the unit has answered the status request |
+| `test NAME` | Sends one test command, once the status of the unit has named a test build |
 | `prove NAME` | Triggers one recovery function and checks what the unit does (Section 7.2) |
-| `count-blocks` | Asks a test build for the number of audio blocks since its start, with the command `40` of `vave-app`, and prints it |
 | `download-mode` | Sends the `7D` message |
 | `records FILE` | Decodes the output of the RAM reader |
 
@@ -400,7 +399,9 @@ The tool holds the messages of Section 6.2 of `docs/design/device-access.md` tha
 
 The tool empties its input before each request, because an old answer can wait there, and it waits 2 s for the answer. The input counts as empty after 200 ms without a byte, or after 1 s if bytes keep coming, and sending may take 1 s. These limits are choices of this project.
 
-`vave-unit keep-alive` ends when the unit leaves. A restarted test build then waits for messages again, and would enter download mode after 300 s. `just unit keep-alive` and the `tmux` session therefore wait with `vave-unit wait`, and send messages again once the unit answers. They end when the unit is in download mode, runs other firmware, or stays away for 60 s. They also go over only 3 restarts, because a build that crashes after more than 30 s would otherwise restart for ever and nobody would notice. After each restart, the first answer names the cause of the reset. When the unit leaves once more, they end with an error, and a test build enters download mode 300 s after its next start. Restarts on purpose count too.
+`vave-unit keep-alive` ends when the unit leaves. After each answer it also asks for the status. If the uptime is more than 5 s shorter than the time since the last answer allows, the unit started again between two messages, and the program ends with status 7. A unit that does not answer the status request is taken as running.
+
+A restarted test build then waits for messages again, and would enter download mode after 300 s. `just unit keep-alive` and the `tmux` session therefore wait with `vave-unit wait`, and send messages again once the unit answers. They end when the unit is in download mode, runs other firmware, or stays away for 60 s. They also go over only 3 restarts, because a build that crashes after more than 30 s would otherwise restart for ever and nobody would notice. After each restart, the first answer names the cause of the reset. When the unit leaves once more, they end with an error, and a test build enters download mode 300 s after its next start. Restarts on purpose count too.
 
 `keep-alive` opens the device only while it uses it, because the kernel lets one program at a time read it. Another command that finds the device in use tries again for 5 s.
 
@@ -414,11 +415,10 @@ Each line of the output has the form `name = value`, and errors go to the standa
 
 | Command | Lines |
 | --- | --- |
-| `status` | `time`, `clock` (`switched` or `found-switched`), `clock_mhz`, `battery` (0 to 1,023), `external_power`, `charger_enabled`, `charge_full` (`yes` or `no`), and `uptime_s` |
+| `status` | `time`, `clock` (`switched` or `found-switched`), `clock_mhz`, `battery` (0 to 1,023), `external_power`, `charger_enabled`, `charge_full`, `test_build` (`yes` or `no`), and `uptime_s` |
 | `keep-alive` | One block for each message, with an empty line after it: `time`, `answer` (`received`, `none`, `damaged`, `busy`, or `unchanged` if nothing differs from the block before), and after `received` also `reset_cause`, `system_reset_cause`, `boot_count`, `boot_reason`, and `boot_record_written`. The causes and the reason have a second line whose name ends in `_text`. |
 | `wait` | `state` (`running` or `download-mode`), and after `running` also the lines of `status` |
 | `prove NAME` | `moment = before` and the lines of a keep-alive answer, `sent`, `waiting`, or `action`, the times `answered_after_ms`, `left_after_ms`, or `arrived_after_ms`, and at the end `state = download-mode`, or for `watchdog` `moment = after` and the lines of the new answer |
-| `count-blocks` | `time` and `blocks` |
 | `test NAME`, `download-mode` | `sent`, with the name of the test or `download-mode` |
 | `records FILE` | `boot_record`, `clock_record`, and `test_record` (`valid` or `unknown`), each followed by its content if it is valid |
 
@@ -435,8 +435,8 @@ Each line of the output has the form `name = value`, and errors go to the standa
 | 4 | More than one unit found |
 | 5 | No answer in time |
 | 6 | An answer with impossible content |
-| 7 | The unit disappeared during the command |
-| 8 | The unit does not run firmware of this project |
+| 7 | The unit disappeared during the command, or started again during `keep-alive` |
+| 8 | The unit does not run firmware of this project, or for `test` and `prove`, no build whose status names a test build |
 | 9 | Another program uses the unit |
 | 10 | The unit is in download mode, for `wait` and `prove` |
 | 11 | `prove` did not see what the unit must do. This includes a count that does not return to 0 before the trigger. Every other error of `prove`, except 13, means that it had not triggered the function. |

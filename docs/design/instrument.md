@@ -35,28 +35,28 @@ The sounds are those of `vave-demo` (Section 4 of `docs/design/interface-code.md
 | `give_way` | Takes a voice away and counts a late block |
 | `take` | Obeys an `Input`, which `Input::from_packet` reads from the packets of the panel |
 | `advance` | Lets the time pass, once a millisecond |
-| `lights` | Tells which lights are on, one bit for each key and button |
-| `draw_next` | Prepares the next part of a waveform, or draws the next step of a picture when it is due, and passes on each region that changed. The next picture starts 40 ms after the end of the last one. |
+| `lights` | Tells which lights are on, one bit for each key and button. This looks through the clip for each key, so the firmware asks only after an input and otherwise every 40 ms. |
+| `draw_next` | Prepares the next part of a waveform, or draws the next step of a picture when it is due, and passes on each region that changed. While both are due, they take turns, so a knob that turns all the time does not stop the pictures. The next picture starts 40 ms after the end of the last one. |
 | `note_block`, `take_load` | Collect and return the figures of the load report (Section 4.1 of `docs/design/clock-and-status.md`) |
 | `play_demo` | Starts a scene as its key does, for the test command `17` |
-| `take_message` | Obeys a command from `40` to `5F` and returns the 18 bytes of its answer, only in the test build (Section 3.1) |
 
-The crate exists so that most changes stay out of the dependency hash. The hash covers `main.rs`, but no safe crate of the workspace except `vave-recovery`, `vave-panel`, and the file `limit.rs` of `vave-app`. `main.rs` names only `vave-app`, so other sounds and screens need no new bootstrap session.
+The crate exists so that most changes stay out of the dependency hash. The hash covers `main.rs`, but no safe crate of the workspace except `vave-recovery`, `vave-panel`, and the files `lib.rs` and `limit.rs` of `vave-app`. `lib.rs` decides which function the firmware calls as `limit`. `main.rs` names only `vave-app`, so other sounds and screens need no new bootstrap session.
 
 `App::new` computes the two breaks that stand in for the recordings of the sampler. This takes longer than a block, so the firmware creates the `App` before it starts the audio output.
 
 The memory of an `App` lies in a `Storage`, which the firmware keeps in a static. The main stack of 16 KiB could not hold it.
 
+The parts of a `Storage` have no value at the start, so they take no space in the flash image. `App::new` sets them up one after another, each in a function of its own, so that no two temporary copies are on the stack at once. The start value of the song is a constant of 17,172 bytes in flash, because it is too large for the stack.
+
 ### 3.1. Other Contents
 
 A later version of the crate can measure a whole song instead of running the interface, without a new bootstrap session. The hashed files leave these choices to it (proposal):
 
-- Memory: `vave-app` defines the type `Storage` and may hold statics of its own. All statics of the image together have 476 KiB. One static that is not all zero counts as a whole for the part from `0x01C40000` on, which has 220 KiB, so large buffers of zeros go into statics of their own.
+- Memory: `vave-app` defines the type `Storage`. All statics of the image together have 476 KiB. A static whose start value is not all zero is stored in the image as a whole, zeros included, and counts for the part from `0x01C40000` on, which has 220 KiB. Large values therefore start uninitialized in a `StaticCell` and are set up at run time.
 - Time: `App::new` takes a function that returns the ticks of the 24 MHz crystal. The interface uses it for its first two values: the longest input and the longest step of a picture since the last answer, with the transfer to the display. The other two are 0.
 - Values: the status message carries the blocks since the start and four numbers of 28 bits that `vave-app` chooses.
-- Commands: the test build passes `F0 7D 56 42 cc F7` with `cc` from `40` to `5F` to `take_message`, and answers `F0 7D 56 42 05`, 18 bytes, and `F7`. It cuts each byte to 7 bits, so no content can end the message or start another one. An answer is dropped while another one waits, and the host asks again. The release build ignores these commands. At present, `40` returns itself and the blocks since the start in 4 bytes, and the others have no answer.
 
-The recovery core reads every message itself in the service interrupt, before the main loop sees it. These commands do not restart its keep-alive timer. The main loop takes at most 64 packets in a pass, so a host that never stops sending does not keep it from the audio.
+The recovery core reads every message itself in the service interrupt, before the main loop sees it. The main loop takes at most 64 packets in a pass, so a host that never stops sending does not keep it from the audio.
 
 ## 4. The Display
 
@@ -66,29 +66,40 @@ The driver of `fm1` resets the display and sends six commands. It leaves the sup
 
 `panel_setup.rs` therefore sends the start-up of felucca-bsp after `DisplayPort::init` and before the first picture. The table is `START_UP` in `crates/vave-panel`. It has the same bytes, order, and waits as `FM1_LCD_INIT` in `boards/fm1/fm1_lcd_init.h` at c29b169. The list goes out whether or not the display would work without it.
 
-The table starts with another reset, so the display is reset twice. `init` waits for 370 ms and the table for another 370 ms. The display is therefore ready about 740 ms after the service interrupt (calculated), and then the breaks are computed. The main loop answers its first message 1,140 ms after a reset in the emulator at 240 MHz (measured in the emulator). The chip needs more cycles for the same instructions, and its time is not measured. The recovery core gives a start 5 s.
+The table starts with another reset, so the display is reset twice. `init` waits for 370 ms and the table for another 370 ms. The display is therefore ready about 740 ms after the service interrupt (calculated), and then the breaks are computed.
+
+The main loop answers its first message 1,140 ms after a reset in the emulator at 240 MHz (measured in the emulator). The chip needs more cycles for the same instructions, and its time is not measured. The recovery core gives a start 5 s.
 
 The commands `FA`, `FC`, and `FE` program the permanent memory of the controller [ST7789V]. The table holds none of them, and `Steps` ends before one. The data sheet asks for an external supply of 7.5 V for the programming, which no source shows on the FM-1.
 
-The table sends `A6 A1` with the command `D0`, which sets the supplies of the panel. The second byte selects 6.8 V, -4.8 V, and 2.3 V [ST7789V]. The first one is `A4` in most published lists, and the data sheets of the ST7789V, ST7789VW, and ST7789V2 print it as fixed bits without a meaning. That of the ST7789P3 has a field there for the start-up current of the charge pump, with `4` for normal and `7` for high power, and does not list `6` [ST7789P3]. The drivers of TuyaOpen for the ST7789 also send `A6 A1` [TUYA]. No source that was found says what `A6` does or whether it is safe (question 5 in Section 9). The firmware keeps the published value, because felucca-bsp gives it for the newer panel, which this unit probably has (Section 6 of `docs/research/hardware.md`).
+The table sends `A6 A1` with the command `D0`, which sets the supplies of the panel. The firmware keeps this published value, because felucca-bsp gives it for the newer panel, which this unit probably has (Section 6 of `docs/research/hardware.md`). No source that was found says what `A6` does or whether it is safe (question 5 in Section 9).
+
+| Source | What it says |
+| --- | --- |
+| [ST7789V] | `A1` selects 6.8 V, -4.8 V, and 2.3 V |
+| Data sheets of the ST7789V, ST7789VW, and ST7789V2 | The first byte is `A4`, as in most published lists, with fixed bits that have no stated meaning |
+| [ST7789P3] | The first byte has a field for the start-up current of the charge pump, with `4` for normal and `7` for high power. `6` is not listed. |
+| [TUYA] | The drivers of TuyaOpen for the ST7789 also send `A6 A1` |
 
 `fm1` switches the display on after the first region that it has sent, and not after the first whole picture. The rest of the display can show old contents for the time of the first picture.
 
 ### 4.2. Registers
 
-`panel_setup.rs` sends each byte through SPI1 and waits for its end. It writes these registers, which `DisplayPort::init` has set up:
+`panel_setup.rs` sends each byte through SPI1 and waits for its end. It writes the first, second, and last of these registers, which `DisplayPort::init` has set up. The driver of `fm1` writes the other two for a transfer from RAM, and the runner reads them there:
 
 | Register | Change | Source |
 | --- | --- | --- |
 | `0x11D00` | Bit 14 acknowledges the end of a transfer. Clearing bit 0 switches SPI1 off after a timeout. | [BSP-SPI], [HAL-SPI] |
 | `0x11D08` | The byte to send | [BSP-SPI], [HAL-SPI] |
+| `0x11D0C` | The address of a transfer from RAM | [HAL-SPI] |
+| `0x11D10` | The number of bytes, whose write starts the transfer | [HAL-SPI] |
 | `0x50080` | Bit 7 selects the display, and bit 8 tells data from commands | [BSP-SPI], [HAL-GPIO] |
 
 The clock stays at the value of `fm1`, the peripheral clock divided by 5. At 320 MHz this is about 10.7 MHz, so a whole picture needs at least 86 ms (calculated).
 
 ### 4.3. Failures
 
-A byte that takes longer than 50 ms ends the start-up, and the driver of `fm1` has the same limit for a transfer. The firmware then runs without the display until the next reset. The keys and the sound still work, and the status message says that the display is lost.
+A byte that takes longer than 50 ms ends the start-up, and the driver of `fm1` has the same limit for a transfer. The firmware then runs without the display until the next reset. Nothing else runs in the main loop during that wait, so a display that stops during a song makes one block late, and the song has a gap of at most about 40 ms (calculated). The keys and the sound still work, and the status message says that the display is lost.
 
 ## 5. The Service Interrupt
 
@@ -96,7 +107,9 @@ TIMER2 is the only periodic interrupt. It comes every 200 us and reads one colum
 
 `fm1` recommends 10,000 scans a second. The firmware makes 5,000, because each one waits 10 us for the selected column to settle [BSP-PANEL]. A sweep over all columns takes 2.2 ms.
 
-`scanner.rs` puts each press, release, and turn into a queue of 64 packets, and drops new packets when it is full. It also stores the battery count, which `fm1` reads during the scan, and it counts the milliseconds of TIMER4. The main loop stores the lights as two words, which the interrupt shows. PLAY is green when it is on and red when it is off.
+`scanner.rs` puts each press, release, and turn into a queue of 64 packets. When the queue is full, a new press or turn is lost. A lost release would leave a key held for good, so a release waits for room, and so does the last position of MASTER. No press goes into the queue while a release waits, because it could overtake that release.
+
+The scanner also stores the battery count, which `fm1` reads during the scan, and it counts the milliseconds of TIMER4. The main loop stores the lights as two words, which the interrupt shows. PLAY is green when it is on and red when it is off.
 
 The packets hold only numbers, in the order of the controls in `fm1`. `vave-app` gives them their meaning, so a changed meaning does not change the dependency hash.
 
@@ -106,10 +119,12 @@ Each pass does this:
 
 1. It reports the path of the main loop to the recovery core, reads the supply flags when they are due, and takes the messages of the host.
 2. If the audio output has room, it hands over the finished block, reports the path of the audio, and renders the next block.
-3. It obeys the panel once a millisecond, with at most 64 packets each time.
+3. It obeys the panel once a millisecond, with at most 64 packets each time, and sets the lights after an input or when 40 ms have passed.
 4. If the output had no room, it draws one step of a picture. The passes follow each other without a pause, so a block gets as many steps as its time allows.
 
-The path of the audio is reported only when the output has accepted a block, and the path of the main loop only once in a pass. A picture or a song that never ends therefore leads to a watchdog reset. A late block does not. It is counted, and the pads lose a voice. If the blocks take longer than they last, no picture is drawn, but the keys, the time, and the messages still work.
+The path of the audio is reported only when the output has accepted a block, and the path of the main loop only once in a pass. A picture or a song that never ends therefore leads to a watchdog reset.
+
+A late block does not. It is counted, and the pads lose a voice. If the blocks take longer than they last, no picture is drawn, but the keys, the time, and the messages still work.
 
 The output holds two blocks of 256 frames, about 5.8 ms each.
 
@@ -145,9 +160,11 @@ Host tests cover `vave-app`, with samples above full scale for its limit, and `v
 - The light of a clip is on, and the light of EDIT is off.
 - The keys start the song and open screens.
 - No sample is louder than a quarter of full scale, also with MASTER and the levels of all tracks at their ends. The loudest one must then be above an eighth, so that a missing division shows. In the test build every sample is 0.
+- The song goes on when the cable is put in or pulled, and when the battery is empty.
+- Both channels play, and the song has no gap as long as a block.
 - No block is late in the time of the emulator, and the status message shows pictures.
 
-The tests of the runner plant a fault in each byte of the start-up, in its waits, and in its length, and send each forbidden command. `just check-device-self-test` changes the table in a whole image. The scenarios of `just check-device-recovery` cover Section 7.
+The tests of the runner plant a fault in each byte of the start-up, in its waits, and in its length, and send each forbidden command. `just check-device-self-test` changes the table in a whole image. The scenarios of `just check-device-recovery` cover the rest of Section 7. They also let the display fail at the start and during a song. The song must go on, with one late block at most, which only the failure during the song may cause. They also let go of a key while the queue of the panel is full.
 
 The emulator does not show the picture as a real panel does, the colours of the lights, or the speed of the chip.
 

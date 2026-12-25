@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-24 |
+| Date | 2026-12-25 |
 | Applies to | The crates `vave-recovery` and `vave-recovery-core`, their glue in `vave-firmware`, and their emulator tests |
 
 ## Abstract
@@ -25,7 +25,7 @@ Section 3 of `docs/design/device-access.md` defines download mode, test build, r
 - block: The finished bytes of `vave-recovery-core`, embedded in the firmware image.
 - glue: The code in `vave-firmware` that calls the core.
 - parameters: Three values outside the block that the core reads (Section 3.3).
-- service interrupt: The 1 kHz timer interrupt that polls USB and calls the core (Section 5.2).
+- service interrupt: The TIMER2 interrupt that comes every 200 us, scans the panel, and once a millisecond polls USB and calls the core (Section 5.2).
 - boot record: The words in retained RAM that hold the failed-boot counter (Section 6).
 - failed start: A start after which the counter was not cleared before the next start.
 - P33: The power domain of the chip, reached through a serial bridge. It holds the watchdog, the reset cause, and the reset bit `PR_PWR`.
@@ -250,7 +250,6 @@ The main loop reads the commands from the queue of Section 5.2, and the core doe
 | `15` | Make the next three starts fail by stopping |
 | `16` | Make the next three starts fail by running without a USB device |
 | `17` | Play the demo song, which breaks nothing |
-| `40` to `5F` | Whatever `vave-app` does with them (Section 3.1 of `docs/design/instrument.md`) |
 
 Commands `15` and `16` need state that survives a reset. The test code owns a second small record at `0x01C7F100..0x01C7F10C`, clear of the boot record and of the clock record (Section 3.6 of `docs/design/clock-and-status.md`), with its own marker and check word. On either command it sets the number of starts to fail to 3, masks interrupts, and stops. At each start the test code runs directly after the clock switch, before `Board::from_reset()`. If the number is above 0, it lowers the number and fails the start in the chosen way.
 

@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-22 |
+| Date | 2026-12-25 |
 | Applies to | Existing FM-1 firmware, and audio code that this project could reuse |
 
 ## Abstract
@@ -135,7 +135,7 @@ An absence means that the search did not find it. The search budget ran out part
 
 ## 9. References
 
-The tables link each project directly. One other page is cited:
+The tables link each project directly. Two other pages are cited:
 
-- [MPL] Mozilla Public License, version 2.0, <https://www.mozilla.org/en-US/MPL/2.0/>.
+- [MPL] Mozilla Public License, version 2.0, read 2026-12-24, <https://www.mozilla.org/en-US/MPL/2.0/>.
 - [FSF] Free Software Foundation, list of licences, read 2026-12-22, <https://www.gnu.org/licenses/license-list.html>.
