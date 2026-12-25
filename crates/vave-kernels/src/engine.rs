@@ -275,14 +275,15 @@ fn run(memory: &mut Memory, kind: &SetUp, notes: u8, emit: &mut dyn FnMut(Event)
     }
 }
 
-/// Makes the synthesizer in a function of its own, so that its copy on the stack is gone
-/// before a block is rendered.
+/// Makes the synthesizer in its place, because a copy would take more than 2 KiB of the stack.
 #[inline(never)]
 fn create<'a>(
     synthesizer: &'a mut Option<Synthesizer>,
     modulation: &TrackModulation,
 ) -> &'a mut Synthesizer {
-    synthesizer.insert(Synthesizer::new(modulation.patch()))
+    let synthesizer = synthesizer.get_or_insert(Synthesizer::EMPTY);
+    synthesizer.follow(modulation.patch());
+    synthesizer
 }
 
 #[inline(never)]

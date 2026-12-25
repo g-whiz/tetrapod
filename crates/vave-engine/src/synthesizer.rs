@@ -28,6 +28,10 @@ type Table = ParameterTable<{ table_size(&SYNTHESIZER) }>;
 /// tick, and finishes it, in this order. All functions but [`new`](Self::new) are safe to
 /// call in the audio path.
 ///
+/// A synthesizer takes more than 2 KiB. A caller with a small stack assigns
+/// [`EMPTY`](Self::EMPTY) to the place of the synthesizer and then calls
+/// [`follow`](Self::follow), because [`new`](Self::new) returns a copy on the stack.
+///
 /// # Examples
 ///
 /// ```
@@ -105,7 +109,12 @@ const _: () = assert!(
 );
 
 impl Synthesizer {
-    const EMPTY: Self = Self {
+    /// A synthesizer without a sounding voice, which knows no parameter until it
+    /// [follows](Self::follow) a patch.
+    ///
+    /// In an optimized build, a constant that holds this one, for example in the variant of
+    /// an enum, reaches its place without a copy on the stack.
+    pub const EMPTY: Self = Self {
         table: Table::EMPTY,
         voices: Voices::new(),
         slots: [const { Slot::EMPTY }; SYNTHESIZER_VOICES],
@@ -122,8 +131,39 @@ impl Synthesizer {
     #[must_use]
     pub fn new(patch: &Patch) -> Self {
         let mut synthesizer = Self::EMPTY;
-        synthesizer.table = Table::new(patch, Place::Instrument);
+        synthesizer.follow(patch);
         synthesizer
+    }
+
+    /// Finds the parameters in `patch`, which holds [`SYNTHESIZER`] as its instrument.
+    ///
+    /// The caller uses the function before the first note. A parameter that the patch does
+    /// not declare counts as 0.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_engine::{SYNTHESIZER, synthesizer::Synthesizer};
+    /// use vave_mod::{PatchChange, Place, TrackModulation};
+    ///
+    /// enum Instrument {
+    ///     Empty,
+    ///     Synthesizer(Synthesizer),
+    /// }
+    ///
+    /// const NEW: Instrument = Instrument::Synthesizer(Synthesizer::EMPTY);
+    ///
+    /// let mut modulation = TrackModulation::new();
+    /// modulation.apply(&PatchChange::Module(Place::Instrument, Some(&SYNTHESIZER)))?;
+    /// let mut instrument = Instrument::Empty;
+    /// instrument = NEW;
+    /// if let Instrument::Synthesizer(synthesizer) = &mut instrument {
+    ///     synthesizer.follow(modulation.patch());
+    /// }
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    pub fn follow(&mut self, patch: &Patch) {
+        self.table = Table::new(patch, Place::Instrument);
     }
 
     /// Starts a note in the next tick that is rendered.

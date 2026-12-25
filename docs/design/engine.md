@@ -94,7 +94,7 @@ fn limit_voices(&mut self, count: u8, modulation: &mut TrackModulation);
 - The choice of the voice itself needs `Voices` of the synthesizer earlier. `TrackModulation::next_choice` gives the value that this list has after the next tick, with the segments that the events of this tick have set (proposal). It works because no modulator moves a list.
 - A note at level 0 starts nothing, replaces nothing, and is `Silent`. It does not count as dropped, because the pattern asks for silence (proposal). The note of a chop that is not set is `Silent` too. Otherwise the counter of faults would fill up while a user sets the first chops.
 - `note_on` of a note that is dropped or silent leaves the sounding notes alone. A repeat of the same number is different, because the sequencer ends the sounding note of that number first, in the same frame. The old note therefore gets its release, also if the repeat has level 0 or comes too early to start.
-- `Sampler` and `Synthesizer` have the constructor `new(patch: &Patch)`, which finds the places of their parameters in the patch and starts without a sounding voice. The patch holds the module of the instrument, and a parameter that it does not declare counts as 0 (proposal). `Kit::new` is `const` and takes no patch, because the parameters of the kit follow each other in the patch, and `render` finds the first one in each tick. `Track::new` stays `const`, because its slots start as `Empty`.
+- `Sampler` and `Synthesizer` have the constructor `new(patch: &Patch)`, which finds the places of their parameters in the patch and starts without a sounding voice. The patch holds the module of the instrument, and a parameter that it does not declare counts as 0 (proposal). `Synthesizer::EMPTY` and `Synthesizer::follow` do the same in two steps, for a synthesizer that is made in its place (Section 11). `Kit::new` is `const` and takes no patch, because the parameters of the kit follow each other in the patch, and `render` finds the first one in each tick. `Track::new` stays `const`, because its slots start as `Empty`.
 - `table_size` calculates the size of a `ParameterTable` from the descriptor of the module, at compile time. A number can be larger than the number of parameters: the kit has 121 parameters and needs 127 places.
 - `Voices::note_off` also returns a voice that is leaving, because its note can end while it fades out. The instrument does not give such a voice its normal release.
 
@@ -484,7 +484,7 @@ The slowest block of the kernel is the one in which 4 new notes take over all vo
 
 The kernel `synthesizer-plain` plays the same chords with a usual patch, in which an envelope for each voice opens the filter and an LFO moves the width of the pulse. Its slowest block takes 32,792 cycles for the modulation and 97,793 for the synthesizer. The frequency of an oscillator and the coefficient of a filter are calculated only when the pitch or the cutoff has changed. This saves about 1,800 cycles in that block, and costs about 150 where everything moves. Reading the parameters that no voice modulates only once for all voices was rejected. It saved less than 50 cycles there and cost 2,400 in the slowest block of the kernel `synthesizer`.
 
-By the call graph of the image, the kernels use at most 1,920 bytes of stack. The largest frames are 1,600 bytes in the function that creates the synthesizer and 1,224 in the one that renders a block.
+By the call graph of the image, the kernels use at most 1,884 bytes of stack. The largest frame is that of the function that renders a block, with 1,220 bytes.
 
 #### Unison
 
@@ -1487,7 +1487,7 @@ The check of the output block keeps a faulty track out of the delay and the reve
 
 ## 11. Memory
 
-`Engine::new` and `Track::new` are `const`, so the engine lives in a static, and all modules start as `Empty`. An instrument may take 2,816 bytes, which is more than the largest frame that Section 11.1 allows, so a kit never lies on the stack as a whole. An empty kit is a constant. The function that changes the instrument copies it from flash into its place in the static, and no function takes or returns a kit by value. The kit then creates its voices one by one in their places as notes start.
+`Engine::new` and `Track::new` are `const`, so the engine lives in a static, and all modules start as `Empty`. An instrument may take 2,816 bytes, which is more than the largest frame that Section 11.1 allows, so a kit never lies on the stack as a whole. An empty kit is a constant. The function that changes the instrument copies it from flash into its place in the static, and no function takes or returns a kit by value. The kit then creates its voices one by one in their places as notes start. A synthesizer takes the same way: the function assigns a constant with `Synthesizer::EMPTY`, and `Synthesizer::follow` then finds the parameters in the patch.
 
 The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/architecture.md`). They are proposals, and the crate checks them with `size_of` at compile time:
 
@@ -1534,9 +1534,9 @@ The limits leave room for what exists. These depths include every function below
 | `TrackModulation::tick` | 592 |
 | `Synthesizer::render`, with the frame of the kernel `synthesizer`, into which the compiler puts it | 1,588 |
 | `Kit::render`, the deepest that renders, with the frame of the kernels `kit-*`, into which the compiler puts it | 2,000 |
-| The function of the kernel `synthesizer` that creates a synthesizer | 2,592 |
+| The function of the kernel `synthesizer` that makes a synthesizer in its place | 112 |
 
-The last function has a frame of 2,544 bytes, which is above the limit of 2 KiB, because `Synthesizer::new` returns the synthesizer by value. A track therefore has to build it in its place, as Section 11 says for a kit. No function of `Synthesizer` does this yet.
+`Synthesizer::new` returns the synthesizer by value, and a function that stores the result has a frame of 2,544 bytes, which is above the limit of 2 KiB. Only tests on the host use it. In a trial with an enum of all instruments, as a track has it, the function that assigns the constants of the kit and the synthesizer had a frame of 68 bytes. `Sampler::new` also returns by value, and its result gave a frame of 872 bytes there, which keeps the limit. Rust does not promise that a constant reaches its place without a copy, so a new compiler can change these figures.
 
 `vave-dsp-check` uses up to 4,800 bytes (Section 5 of `docs/design/device-toolchain.md`). Its function `FullLoad::start_with` has a frame of 4,164 bytes, because it builds tracks and effects on the stack. The engine would exceed both limits if it started its modules that way.
 
