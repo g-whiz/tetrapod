@@ -48,7 +48,7 @@ const FAIL_STARTS: u8 = 0x15;
 const START_WITHOUT_USB: u8 = 0x16;
 const PLAY_DEMO: u8 = 0x17;
 
-/// A clock at which each block of the demo song comes too late.
+/// A clock at which a block of the demo song takes longer than it lasts.
 const OVERLOAD_MHZ: u32 = 60;
 
 /// Limits that no scenario waits for.
@@ -168,17 +168,20 @@ const SCENARIOS: &[Scenario] = &[
     ("stopped audio reports", |images| {
         fails_after(images, STOP_AUDIO_REPORTS, AFTER_STOPPING)
     }),
-    ("stopped audio reports while each block is late", |images| {
-        let mut unit = images.overloaded()?;
-        unit.send_command(STOP_AUDIO_REPORTS);
-        fails(unit, AFTER_STOPPING)
-    }),
-    ("stopped main loop while each block is late", |images| {
+    (
+        "stopped audio reports while blocks come too late",
+        |images| {
+            let mut unit = images.overloaded()?;
+            unit.send_command(STOP_AUDIO_REPORTS);
+            fails(unit, AFTER_STOPPING)
+        },
+    ),
+    ("stopped main loop while blocks come too late", |images| {
         let mut unit = images.overloaded()?;
         unit.send_command(STOP_MAIN_LOOP);
         fails(unit, AFTER_STOPPING)
     }),
-    ("download message while each block is late", |images| {
+    ("download message while blocks come too late", |images| {
         let mut unit = images.overloaded()?;
         unit.send_download();
         enters_download_mode(unit, MESSAGE)

@@ -108,6 +108,8 @@ pub(crate) struct Load {
     pub(crate) has_display: bool,
     /// The blocks since the start.
     pub(crate) blocks: u32,
+    /// The ticks of the longest input since the last answer, or 0 without any input.
+    pub(crate) input: u32,
 }
 
 /// An answer of either kind.
@@ -713,6 +715,10 @@ pub(crate) fn read_status(message: &[u8]) -> Result<StatusAnswer, String> {
         blocks_high,
         blocks_middle,
         blocks_low,
+        input_highest,
+        input_high,
+        input_middle,
+        input_low,
         ref values @ ..,
         0xf7,
     ] = message
@@ -721,8 +727,11 @@ pub(crate) fn read_status(message: &[u8]) -> Result<StatusAnswer, String> {
             "expected a status of version 2, found {message:02x?}"
         ));
     };
-    if values.len() != 16 {
-        return Err(format!("the status has {} bytes of values", values.len()));
+    if values.len() != 12 {
+        return Err(format!(
+            "the status has {} bytes after the first value",
+            values.len()
+        ));
     }
     let pair = |high: u8, low: u8| u16::from(high) << 7 | u16::from(low);
     let join = |high: u32, low: u8| high << 7 | u32::from(low);
@@ -741,6 +750,10 @@ pub(crate) fn read_status(message: &[u8]) -> Result<StatusAnswer, String> {
             blocks: join(
                 join(join(blocks_highest.into(), blocks_high), blocks_middle),
                 blocks_low,
+            ),
+            input: join(
+                join(join(input_highest.into(), input_high), input_middle),
+                input_low,
             ),
         },
     })

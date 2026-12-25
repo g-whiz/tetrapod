@@ -105,9 +105,9 @@ Each pass does this:
 1. It reports the path of the main loop to the recovery core, reads the supply flags when they are due, and takes the messages of the host.
 2. If the audio output has room, it hands over the finished block, reports the path of the audio, and renders the next block.
 3. It obeys the panel once a millisecond.
-4. If the output had no room, it draws at most one step of a picture.
+4. If the output had no room, it draws one step of a picture. The passes follow each other without a pause, so a block gets as many steps as its time allows.
 
-The path of the audio is reported only when the output has accepted a block, and the path of the main loop only once in a pass. A picture or a song that never ends therefore leads to a watchdog reset. A late block does not. It is counted, and the pads lose a voice. If every block is late, no picture is drawn, but the keys, the time, and the messages still work.
+The path of the audio is reported only when the output has accepted a block, and the path of the main loop only once in a pass. A picture or a song that never ends therefore leads to a watchdog reset. A late block does not. It is counted, and the pads lose a voice. If the blocks take longer than they last, no picture is drawn, but the keys, the time, and the messages still work.
 
 The output holds two blocks of 256 frames, about 5.8 ms each.
 

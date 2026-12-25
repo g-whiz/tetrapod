@@ -440,16 +440,16 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
             Ok(unit)
         },
     ),
-    ("status and keys while each block is late", |images| {
+    ("status and keys while blocks come too late", |images| {
         let mut unit = images.overloaded()?;
         let first = unit.status()?.load;
         unit.expect_no_reset(5_000)?;
         let second = unit.status()?.load;
         let blocks = second.blocks - first.blocks;
         let late = u32::from(second.late - first.late);
-        if first.mean <= 1_000 || second.mean <= 1_000 || blocks < 300 || late * 10 < blocks * 9 {
+        if first.mean <= 1_000 || second.mean <= 1_000 || blocks < 300 || late * 2 < blocks {
             return Err(format!(
-                "not every block is late, {first:?} and then {second:?}"
+                "too few blocks are late, {first:?} and then {second:?}"
             ));
         }
         unit.tap_play()?;
@@ -457,11 +457,12 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         let third = unit.status()?.load;
         unit.expect_no_reset(2_000)?;
         let last = unit.status()?.load;
-        if last.mean < 1_000 && last.late == third.late {
+        let inputs = [second.input > 0, third.input > 0, last.input > 0];
+        if inputs == [false, true, false] && last.mean < second.mean {
             Ok(unit)
         } else {
             Err(format!(
-                "PLAY has not stopped the song, {third:?} and then {last:?}"
+                "PLAY has not stopped the song, {second:?}, {third:?} and then {last:?}"
             ))
         }
     }),

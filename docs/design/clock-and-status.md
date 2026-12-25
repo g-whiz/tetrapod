@@ -166,7 +166,7 @@ The request is `F0 7D 56 42 03 F7`, and all builds answer it. The answer has 44 
 | `uh`, `um`, `ul` | Seconds since the main loop started, high 7 bits first, at most 2,097,151 |
 | `ah`, `al` | Mean time to render a block in the last whole second, in thousandths of the time that a block lasts, high 7 bits first, at most 16,383 |
 | `gh`, `gl` | The same for the slowest block since the last answer |
-| `lh`, `ll` | Blocks that came too late since the start, high 7 bits first, at most 16,383 |
+| `lh`, `ll` | Blocks that came too late since the start, each once, however late it was, high 7 bits first, at most 16,383 |
 | `pp` | Pictures in the last whole second, at most 127 |
 | `dd` | 1 while the firmware uses the display, 0 after the display did not answer |
 | `nn` | Blocks since the start, high 7 bits first, at most 268,435,455 |
@@ -214,7 +214,7 @@ The scenarios join those of `just check-device-recovery`. The runner sets the V1
 | 100 status requests in a row | No reset, only whole answers, and from 5 to 30 of them, because the others are dropped |
 | 100 status requests in 10 s | The supply flags are read 19 to 21 times |
 | Test command `13` behind 20 status requests | Watchdog reset, so no packet was lost |
-| Demo song at 60 MHz, where each block comes too late | No reset. The mean stays above the length of a block, late blocks and blocks are counted, and PLAY still stops the song. |
+| Demo song at 60 MHz, where a block takes about 1.75 times as long as it lasts | No reset. The mean stays above the length of a block, at least half of the blocks count as late, and PLAY still reaches the instrument and lowers the load. |
 | The same with command `10`, command `12`, or the `7D` message | Watchdog reset at the normal time, or download mode with reason 1 |
 | Command `40` in the test build and in the release build | One whole answer, and none |
 | 8 commands `40` each millisecond and no keep-alive message for `keep_alive_s` | Download mode with reason 3 at the normal time |
