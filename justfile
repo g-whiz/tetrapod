@@ -9,7 +9,7 @@ default:
 
 # Run every check: prose, shell, the self-tests of the checkers, spelling, TOML formatting, workflows, references to project documents, the tables of the interface, the Rust checks that no target affects, and the Rust checks on the host
 [group('checks')]
-check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test publish-page-self-test flash-gate-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-breaks check-breaks-self-test check-interface-shapes check-rust check-host
+check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test interface-page-self-test publish-page-self-test flash-gate-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-breaks check-breaks-self-test check-interface-shapes check-rust check-host
 
 # Check the prose of Markdown files and of Rust documentation comments in the given files, or in every Markdown and Rust file when none are given
 [group('checks')]
@@ -297,7 +297,7 @@ coverage:
 toolchain-install:
     @scripts/toolchain-install
 
-# Build one device image for the emulator into target/device: vave-firmware, vave-firmware-test, vave-firmware-emulator, or vave-dsp-check
+# Build one device image into target/device: vave-firmware, vave-firmware-test, vave-firmware-emulator, vave-dsp-check, vave-prototype, or vave-drawing-cost
 [group('device')]
 device-build IMAGE:
     @scripts/device-build "$@"
@@ -452,17 +452,7 @@ pinned_toolchain := "1.100.1"
 # Build vave-unit, the program that talks to the unit, as a static binary for the Raspberry Pi 2 into target/armv7-unknown-linux-musleabihf/release/vave-unit. Installs the pinned Rust release for it when that is missing
 [group('device')]
 unit-build:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    target=armv7-unknown-linux-musleabihf
-    # Variables such as CARGO_TARGET_DIR would put the program elsewhere, and the old one would stay here.
-    mapfile -t variables < <(compgen -e | grep -E '^(CARGO|RUST)' | grep -vxE 'CARGO_HOME|RUSTUP_HOME|CARGO_BUILD_JOBS' || true)
-    unset "${variables[@]}"
-    if ! rustup target list --installed --toolchain "{{ pinned_toolchain }}" 2>/dev/null | grep -qx "${target}"; then
-        rustup toolchain install "{{ pinned_toolchain }}" --profile minimal --no-self-update --target "${target}"
-    fi
-    export CARGO_BUILD_WARNINGS=deny CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=rust-lld
-    cargo "+{{ pinned_toolchain }}" build --locked --release --package vave-unit --target "${target}" --target-dir target
+    @scripts/unit-build "{{ pinned_toolchain }}"
 
 # Draw each screen of the interface on the host into DIRECTORY, one PNG file each
 [group('host')]
@@ -490,7 +480,7 @@ check-breaks:
 check-breaks-self-test:
     @scripts/self-test-breaks-files
 
-# Check that crates/vave-ui/src/shapes.rs holds what interface-shapes draws
+# Check that crates/vave-ui/src/shapes.rs holds what interface-shapes draws. The first run downloads Pillow into target/interface-shapes
 [group('checks')]
 check-interface-shapes:
     @scripts/interface-shapes check
@@ -514,6 +504,11 @@ interface-page-publish:
 [group('host')]
 publish-page-self-test:
     @scripts/self-test-publish-page
+
+# Check with stand-ins for Cargo and rustup that the page is built for publishing only from a commit on origin/main, and that a page with a wrong file fails
+[group('host')]
+interface-page-self-test:
+    @scripts/self-test-interface-page
 
 # Show the page that simulates the interface: build it, and serve it on 127.0.0.1 only, at the given port, until Ctrl+C
 [group('host')]
@@ -560,7 +555,7 @@ flash-repeat:
 
 # Write the attestation, which only the owner may do, at a terminal. The recovery core and the dates that it names come from the results of unit-prove
 [group('unit')]
-flash-attest:
+flash-attest: unit-build ram-reader-build
     @scripts/flash-attest
 
 # Clear a stored failure of a recovery function, which only the owner may do, at a terminal. It also deletes every proof of that build, so the bootstrap session starts again
@@ -583,7 +578,7 @@ unit +COMMAND:
 unit-restart: unit-build ram-reader-build
     @scripts/flash-gate restart
 
-# Trigger one recovery function of the build of a bootstrap session, with the programs that flash-bootstrap has copied to the recovery computer, check what the unit did, store the result for flash-attest, and restart the unit. NAME is watchdog, which comes first, failed-starts, usb-recovery, keep-alive, which takes 300 s, or rec, which needs a person at the unit. A function that fails ends the session
+# Trigger one recovery function in a bootstrap session and store the result for flash-attest: watchdog, failed-starts, usb-recovery, keep-alive, or rec
 [group('unit')]
 unit-prove NAME:
     @scripts/flash-gate prove "$1"

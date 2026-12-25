@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'USAGE'
+usage: self-test-interface-page
+
+Runs scripts/interface-page in a throwaway repository with programs in place of
+Cargo, rustc, and rustup, and fails unless it builds the page for publishing only from
+a commit on origin/main without changes, and rejects each page with a wrong file.
+Builds nothing and reaches no network.
+USAGE
+}
+
+case "$#:${1:-}" in
+    0:) ;;
+    1:-h | 1:--help)
+        usage
+        exit 0
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
+
+scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf -- "${work}"' EXIT
+while IFS= read -r variable; do
+    unset "${variable}"
+done < <(compgen -e GIT_ || true)
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+
+mkdir "${work}/bin"
+# The variable DURING_BUILD holds what happens while Cargo runs.
+cat >"${work}/bin/cargo" <<'CARGO'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ -z "${RUSTC_WRAPPER:-}" && "$1 $2" == "+1.2.3 build" ]]
+output="${*: -1}/wasm32-unknown-unknown/release"
+mkdir -p "${output}"
+printf 'the interface\n' >"${output}/vave_web.wasm"
+cd "${output%/target/web/*}"
+eval "${DURING_BUILD}"
+CARGO
+printf '#!/usr/bin/env bash\nprintf "/sysroot\\n"\n' >"${work}/bin/rustc"
+printf '#!/usr/bin/env bash\nprintf "wasm32-unknown-unknown\\n"\n' >"${work}/bin/rustup"
+chmod +x "${work}"/bin/*
+
+repository="${work}/repository"
+page="${repository}/crates/vave-web/page"
+mkdir -p "${repository}/scripts" "${page}" "${repository}/assets/rubik"
+cp -- "${scripts}"/{interface-page,pinned-rust.bash} "${repository}/scripts/"
+cp -- "${scripts}"/../crates/vave-web/page/* "${page}/"
+printf 'licence\n' >"${repository}/LICENSE"
+printf 'font\n' >"${repository}/assets/rubik/Rubik.ttf"
+printf 'target\n' >"${repository}/.gitignore"
+git init --quiet --initial-branch=main "${repository}"
+cd "${repository}"
+commit() {
+    git add .
+    git -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty --message "$1"
+}
+commit first
+first="$(git rev-parse HEAD)"
+
+cases=0
+# expect NAME MODE STATUS MESSAGE [CHANGE [DURING_BUILD]] runs the commands CHANGE before
+# the build, and puts the repository back afterwards.
+expect() {
+    local name="$1" status=0
+    git update-ref refs/remotes/origin/main "${first}"
+    eval "${5:-}"
+    env PATH="${work}/bin:${PATH}" RUSTC_WRAPPER=other DURING_BUILD="${6:-}" \
+        scripts/interface-page "$2" 1.2.3 >"${work}/output" 2>&1 || status=$?
+    if [[ "${status}" != "$3" || "$(<"${work}/output")" != *"$4"* ]]; then
+        printf 'self-test-interface-page: %s: exit %s, expected %s with "%s"\n' "${name}" "${status}" "$3" "$4" >&2
+        cat -- "${work}/output" >&2
+        exit 1
+    fi
+    git update-index --refresh >/dev/null 2>&1 || rm -f .git/index
+    git reset --quiet --hard "${first}"
+    git clean --quiet --force -d
+    cases=$((cases + 1))
+}
+
+expect "a commit on origin/main" publishable 0 "interface-page: wrote ${repository}/target/interface-page for ${first}"
+grep --quiet --fixed-strings "/tree/${first}\"" target/interface-page/index.html
+expect "an untracked file" publishable 1 "there are files that ${first} does not hold" "touch new"
+expect "a changed file" publishable 1 "there are files that ${first} does not hold" "printf 'x' >>LICENSE"
+expect "a commit that is not on GitHub" publishable 1 "is not on origin/main" "commit second"
+expect "no origin/main" publishable 1 "is not on origin/main" "git update-ref -d refs/remotes/origin/main"
+expect "an index that git cannot read" publishable 1 "git cannot read the worktree" "printf 'broken' >.git/index"
+expect "a build for this computer" build 0 "so do not publish this build" "touch new"
+expect "an unreadable index in a build for this computer" build 1 "git cannot read the worktree" "printf 'broken' >.git/index"
+expect "another commit during the build" publishable 1 "another commit was checked out during the build" "" "git -c user.name=Test -c user.email=test@example.com commit --quiet --allow-empty --message other"
+expect "a change during the build" publishable 1 "there are files that ${first} does not hold" "" "touch new"
+expect "another file in the page" build 1 "the page holds other files than expected" "touch crates/vave-web/page/other.js"
+expect "a missing file in the page" build 1 "the page holds other files than expected" "rm crates/vave-web/page/main.js"
+expect "a page without its commit" build 1 "index.html does not link the source of its commit" \
+    "sed -i 's/@REVISION@/main/' crates/vave-web/page/index.html"
+expect "a page that names the repository" build 1 "a file names something of this computer" \
+    "printf '%s\n' '${repository}' >>crates/vave-web/page/main.js"
+printf 'interface-page self-test passed: %s cases\n' "${cases}"

@@ -40,8 +40,9 @@ fail() {
 # The page links the source of its commit, so nothing else may pass for it.
 revision="$(git -C "${root}" rev-parse HEAD)"
 check_source() {
-    local complaint=""
-    if [[ -n "$(git -C "${root}" status --porcelain --untracked-files=all)" ]]; then
+    local complaint="" changes
+    changes="$(git -C "${root}" status --porcelain --untracked-files=all)" || fail "git cannot read the worktree"
+    if [[ -n "${changes}" ]]; then
         complaint="there are files that ${revision} does not hold"
     elif [[ "${mode}" == publishable ]] && ! git -C "${root}" merge-base --is-ancestor "${revision}" refs/remotes/origin/main; then
         complaint="${revision} is not on origin/main"
@@ -52,12 +53,9 @@ check_source() {
 }
 check_source
 
-# Variables such as RUSTC_WRAPPER would change the build without a trace in the repository.
-mapfile -t variables < <(compgen -e | grep -E '^(CARGO|RUST)' | grep -vxE 'CARGO_HOME|RUSTUP_HOME|CARGO_BUILD_JOBS' || true)
-unset "${variables[@]}"
-if ! rustup target list --installed --toolchain "${toolchain}" 2>/dev/null | grep -qx "${target}"; then
-    rustup toolchain install "${toolchain}" --profile minimal --no-self-update --target "${target}"
-fi
+# shellcheck source=scripts/pinned-rust.bash
+source "${root}/scripts/pinned-rust.bash"
+use_pinned_rust "${toolchain}" "${target}"
 sysroot="$(rustc "+${toolchain}" --print sysroot)"
 
 # The messages of a panic name source files. Without these prefixes, they would
@@ -91,10 +89,11 @@ sed -i "s/@REVISION@/${revision}/g" "${page}/index.html"
 expected=(gpl-3.0.txt index.html licences.txt load.js main.js rubik.ttf style.css vave_web.wasm worklet.js)
 files="$(cd "${page}" && LC_ALL=C find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort)"
 [[ "${files}" == "$(printf '%s\n' "${expected[@]}")" ]] || fail "the page holds other files than expected: ${files//$'\n'/ }"
-! grep --quiet '@REVISION@' "${page}/index.html" || fail "index.html does not name its version"
+grep --quiet --fixed-strings "/tree/${revision}\"" "${page}/index.html" || fail "index.html does not link the source of its commit"
 for private in "${root}" "${HOME}" "${sysroot}" "${CARGO_HOME:-${HOME}/.cargo}" "$(uname -n)" "/$(id -un)/"; do
-    if found="$(grep --recursive --files-with-matches --text --fixed-strings -- "${private}" "${page}")"; then
-        fail "a file names something of this computer: ${found//$'\n'/ }"
-    fi
+    status=0
+    found="$(grep --recursive --files-with-matches --text --fixed-strings -- "${private}" "${page}")" || status=$?
+    [[ "${status}" -ne 0 ]] || fail "a file names something of this computer: ${found//$'\n'/ }"
+    [[ "${status}" -eq 1 ]] || fail "the page cannot be searched for names of this computer"
 done
 printf 'interface-page: wrote %s for %s\n' "${page}" "${revision}"

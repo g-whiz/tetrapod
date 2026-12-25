@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOT'
+usage: unit-build TOOLCHAIN
+
+Builds vave-unit, the program that talks to the unit, as a static binary for the
+recovery computer with this release of Rust, which it installs with the target of
+that computer when it is missing. Writes it to
+target/armv7-unknown-linux-musleabihf/release/vave-unit.
+EOT
+}
+
+case "$#:${1:-}" in
+    1:-h | 1:--help)
+        usage
+        exit 0
+        ;;
+    1:*) toolchain="$1" ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+target=armv7-unknown-linux-musleabihf
+# shellcheck source=scripts/pinned-rust.bash
+source "${root}/scripts/pinned-rust.bash"
+use_pinned_rust "${toolchain}" "${target}"
+cd "${root}"
+CARGO_BUILD_WARNINGS=deny CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=rust-lld \
+    cargo "+${toolchain}" build --locked --release --package vave-unit --target "${target}" --target-dir target

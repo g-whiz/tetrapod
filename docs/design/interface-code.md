@@ -199,7 +199,7 @@ The emulator was the first plan for this page. It can start the plain image with
 - On a telephone on its side, the display takes the full height, and the controls stand beside it.
 - A policy in `index.html` lets the browser load scripts, fonts, and data only from the page's own address. The page stores nothing.
 - `scripts/interface-page` fails if the page holds another file than those of the table, or if a file names a directory, the host, or the user of the computer that built it.
-- The page links the commit from which it was built. `just interface-page-publishable` builds it only from a clean commit on `origin/main`.
+- The page links the commit from which it was built, and the script fails if that link is missing. `just interface-page-publishable` builds it only from a clean commit on `origin/main`. `just interface-page-self-test` checks this and the rule above with stand-ins for Cargo and `rustup`.
 - The build uses one pinned release of Rust, so its output and the licences of the parts stay the same.
 
 ### 5.3. Publishing
@@ -211,7 +211,7 @@ The repository on GitHub needs these two settings, which only a person with acce
 - Pages is on, and its source is GitHub Actions.
 - The environment `github-pages` exists, and its deployment branches are limited to the branch `main`.
 
-`just interface-page-publish` reads both settings and starts nothing if one of them is different or cannot be read. When the run appears, the recipe compares its commit with the `main` that it checked, and cancels the run if they differ. `just publish-page-self-test` checks this with a stand-in for `gh`.
+`just interface-page-publish` reads both settings and starts nothing if one of them is different or cannot be read. When the run appears, the recipe compares its commit with the `main` that it checked, and cancels the run if they differ. If no run appears within a minute, or if its commit cannot be read, the recipe fails and says that a person has to look at the runs on GitHub. `just publish-page-self-test` checks this with a stand-in for `gh`.
 
 These conditions hold for every page that is published:
 

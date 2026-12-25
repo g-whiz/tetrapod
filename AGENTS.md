@@ -186,10 +186,11 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | A shell script or a recipe | `just check-shell` |
 | A workflow | `just check-workflows`, `just check-workflow-pins` |
 | The scripts of the flash gate | `just flash-gate-self-test`, `just check-shell` |
+| `scripts/interface-page` or `scripts/pinned-rust.bash` | `just interface-page-self-test`, `just check-shell` |
 | `scripts/publish-page` | `just publish-page-self-test`, `just check-shell` |
 | A checker | Its recipe that ends in `-self-test` |
 
-`just check` and `just check-device` need network access for the advisory database. CI also runs `check-host-features`, `check-host-msrv`, `unit-build`, `test-host-long`, `coverage`, and `check-device`, which `just check` leaves out. Neither runs `test-host-store-search`.
+`just check` and `just check-device` need network access for the advisory database, and the first run of `just check` for Pillow. CI also runs `check-host-features`, `check-host-msrv`, `unit-build`, `test-host-long`, `coverage`, `interface-page-build`, and `check-device`, which `just check` leaves out. Neither runs `test-host-store-search`.
 
 ## References
 
