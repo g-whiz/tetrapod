@@ -7,7 +7,9 @@ use vave_seq::{
     TickIndex, TrackIndex,
 };
 use vave_ui::canvas::{Canvas, Pixels, ROWS, WIDTH};
-use vave_ui::{Button, Control, Event, Interface, Key, Knob, Picture, Session, Shown, Time};
+use vave_ui::{
+    Button, Control, Event, Interface, Key, Knob, Picture, Screen, Session, Shown, Time,
+};
 
 /// The step, the length in sixteenths of a step, the number, and the level of a note.
 pub(crate) type Seen = (u8, u16, u8, u8);
@@ -63,7 +65,7 @@ pub(crate) struct Stage {
     pub(crate) now: u32,
     picture: Picture,
     pub(crate) display: Vec<[u8; 2]>,
-    patches: [Patch; TRACKS],
+    pub(crate) patches: [Patch; TRACKS],
     /// The track and the number of each start of a note.
     pub(crate) starts: Vec<(u8, u8)>,
     /// The notes that started and did not end.
@@ -141,8 +143,11 @@ impl Stage {
         self.release(held);
     }
 
-    /// Opens the step editor of a clip from the overview.
+    /// Opens the step editor of a clip.
     pub(crate) fn open(&mut self, on: u8, place: u8) {
+        if self.interface.screen() != Screen::Overview {
+            self.tap(button(Button::Home));
+        }
         self.chord(white(4 * on + place), button(Button::Edit));
     }
 

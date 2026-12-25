@@ -55,6 +55,37 @@ pub enum Screen {
 }
 
 impl Screen {
+    /// Returns the screen one level up. The overview is the highest one.
+    const fn above(self) -> Self {
+        match self {
+            Self::Chop => Self::Track,
+            Self::Overview
+            | Self::Mixer
+            | Self::Effects
+            | Self::Macros
+            | Self::FirstFree
+            | Self::SecondFree
+            | Self::Track
+            | Self::Steps => Self::Overview,
+        }
+    }
+
+    /// Returns the screen of what is selected, one level down, if a selection leads there
+    /// without a held key.
+    const fn below(self) -> Option<Self> {
+        match self {
+            Self::Overview => Some(Self::Track),
+            Self::Mixer
+            | Self::Effects
+            | Self::Macros
+            | Self::FirstFree
+            | Self::SecondFree
+            | Self::Track
+            | Self::Steps
+            | Self::Chop => None,
+        }
+    }
+
     /// The screens for performing, in the order of their black keys.
     const PERFORMING: [Self; 6] = [
         Self::Overview,
@@ -682,17 +713,8 @@ impl Interface {
             .present_holds()
             .all(|hold| matches!(hold.action, Action::Nothing | Action::Fill));
         if is_alone {
-            let screen = match self.screen {
-                Screen::Overview | Screen::Chop => Screen::Track,
-                Screen::Mixer
-                | Screen::Effects
-                | Screen::Macros
-                | Screen::FirstFree
-                | Screen::SecondFree
-                | Screen::Track
-                | Screen::Steps => Screen::Overview,
-            };
-            self.show(screen, session);
+            let screen = self.screen;
+            self.show(screen.below().unwrap_or_else(|| screen.above()), session);
         }
     }
 

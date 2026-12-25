@@ -58,6 +58,8 @@ impl<'pixels> Region<'pixels> {
 pub struct Picture {
     pixels: Pixels,
     bytes: [u8; PART * TILE_WIDTH * ROWS * 2],
+    /// The key of what each tile shows. A tile without one is drawn when its strip is
+    /// looked at again, because its content changed between the search and the drawing.
     keys: [[Option<u32>; TILES]; STRIPS],
     /// What the last step drew from.
     shown: Option<Shown>,
@@ -65,6 +67,8 @@ pub struct Picture {
     waiting: Strips,
     /// The strip and the tile at which the next step goes on.
     next: (usize, usize),
+    /// The new keys of this strip, if a change was found and is not drawn yet.
+    found: Option<[Option<u32>; TILES]>,
 }
 
 impl Default for Picture {
@@ -84,6 +88,7 @@ impl Picture {
             shown: None,
             waiting: Strips::ALL,
             next: (0, 0),
+            found: None,
         }
     }
 
@@ -93,21 +98,21 @@ impl Picture {
     pub fn forget(&mut self) {
         self.keys = [[None; TILES]; STRIPS];
         self.waiting = Strips::ALL;
+        self.found = None;
     }
 
     /// Goes one step on, from the top of the display to the bottom. Returns `true` when
     /// nothing more changed below, and the next step starts at the top.
     ///
-    /// A step looks for a change in one strip of 8 rows. If it finds one, it draws a
-    /// region of at most half the width of the display and passes it to `show`. When
-    /// nothing changed since the last round, it only compares `shown`.
+    /// A step either looks for changes in one strip of 8 rows, or it draws one region of
+    /// the changes that were found there and passes it to `show`. When nothing changed
+    /// since the last round, it only compares `shown`.
     ///
     /// When another screen opens, the step starts at the top, so the display changes once
     /// from the top to the bottom.
     ///
     /// `shown` stands for what `draw` puts on the canvas, which is everything that the
-    /// display shows, starting with [`Canvas::clear`]. A step calls `draw` once to find
-    /// the change and once to draw it, so `draw` does the same both times.
+    /// display shows, starting with [`Canvas::clear`]. A step calls `draw` at most once.
     pub fn draw_next(
         &mut self,
         shown: Shown,
@@ -117,35 +122,49 @@ impl Picture {
         let old = self.shown.replace(shown);
         if old.is_some_and(|old| shown.is_other_view(&old)) {
             self.next = (0, 0);
+            self.found = None;
         }
         let changed = old.map_or(Strips::ALL, |old| shown.changed_since(&old));
         self.waiting.add(changed);
-        if self.next.1 == 0 {
-            let Some(strip) = self.waiting.next(self.next.0) else {
-                self.next = (0, 0);
-                return true;
-            };
-            self.next = (strip, 0);
-            self.waiting.remove(strip);
+        match self.found {
+            Some(new) => self.draw_found(new, draw, show),
+            None => self.find_change(draw),
         }
+    }
 
-        let (strip, first) = self.next;
-        let coordinate = |pixels: usize| u16::try_from(pixels).unwrap_or(SIZE);
-        let top = coordinate(strip * ROWS);
+    fn find_change(&mut self, draw: impl Fn(&mut Canvas<'_>)) -> bool {
+        let Some(strip) = self.waiting.next(self.next.0) else {
+            self.next = (0, 0);
+            return true;
+        };
+        self.next = (strip, 0);
+        self.waiting.remove(strip);
         let mut new: Keys = [0; TILES];
-        draw(&mut Canvas::keys(&mut new, top.cast_signed()));
+        draw(&mut Canvas::keys(&mut new, top_of(strip).cast_signed()));
         let new = new.map(Some);
+        let old = self.keys.get(strip);
+        let Some(tile) = old.and_then(|old| changed_tile(old, &new, 0)) else {
+            return self.leave_strip();
+        };
+        self.next = (strip, tile);
+        self.found = Some(new);
+        false
+    }
+
+    fn draw_found(
+        &mut self,
+        new: [Option<u32>; TILES],
+        draw: impl Fn(&mut Canvas<'_>),
+        show: impl FnOnce(Region<'_>),
+    ) -> bool {
+        let (strip, start) = self.next;
         let Some(old) = self.keys.get_mut(strip) else {
             return self.leave_strip();
         };
-        let has_changed = |old: &[Option<u32>; TILES], tile: usize| old.get(tile) != new.get(tile);
-        let Some(start) = (first..TILES).find(|tile| has_changed(old, *tile)) else {
-            return self.leave_strip();
-        };
-        let end = TILES.min(start + PART);
-        let end = (start..end)
-            .find(|tile| !has_changed(old, *tile))
-            .unwrap_or(end);
+        let end = (start..TILES.min(start + PART))
+            .find(|tile| old.get(*tile) == new.get(*tile))
+            .unwrap_or_else(|| TILES.min(start + PART));
+        let top = top_of(strip);
         let columns = coordinate(start * TILE_WIDTH)..coordinate(end * TILE_WIDTH);
         draw(&mut Canvas::part(
             &mut self.pixels,
@@ -162,23 +181,46 @@ impl Picture {
                 &mut self.bytes,
             ),
         });
+        let next = changed_tile(old, &new, end);
+        let is_current = !self.waiting.contains(strip);
         for (old, new) in old.iter_mut().zip(new).take(end).skip(start) {
-            *old = new;
+            *old = new.filter(|_| is_current);
         }
-        if (end..TILES).any(|tile| has_changed(old, tile)) {
-            self.next = (strip, end);
+        if let Some(tile) = next {
+            self.next = (strip, tile);
             return false;
         }
         self.leave_strip()
     }
 
     const fn leave_strip(&mut self) -> bool {
+        self.found = None;
         self.next = match self.waiting.next(self.next.0 + 1) {
             Some(strip) => (strip, 0),
             None => (0, 0),
         };
         self.next.0 == 0
     }
+}
+
+fn coordinate(pixels: usize) -> u16 {
+    u16::try_from(pixels).unwrap_or(SIZE)
+}
+
+fn top_of(strip: usize) -> u16 {
+    coordinate(strip * ROWS)
+}
+
+/// Returns the first tile from `first` on whose key is another one.
+fn changed_tile(
+    old: &[Option<u32>; TILES],
+    new: &[Option<u32>; TILES],
+    first: usize,
+) -> Option<usize> {
+    let mut tiles = old.iter().zip(new).enumerate().skip(first);
+    tiles
+        .find(|(_, (old, new))| old != new)
+        .map(|(tile, _)| tile)
 }
 
 fn copy<'bytes>(

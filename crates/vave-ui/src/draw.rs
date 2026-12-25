@@ -49,6 +49,10 @@ const STEPS_TOP: i16 = 25;
 /// The row under the small pages of a step editor.
 pub(crate) const PAGES_END: i16 = 21;
 const MELODY_ROW_HEIGHT: i16 = 13;
+/// The row in the middle of the values below a melody.
+const MELODY_VALUES: i16 = 223;
+/// The width of the frame around a selected note.
+const NOTE_FRAME: i16 = 3;
 /// The width and the height of the card of a track on the overview.
 const CARD_SIZE: i16 = 114;
 /// The width and the height of a clip on the overview.
@@ -864,14 +868,26 @@ fn melody(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
             melody_row(canvas, interface, session, (number, y), is_lit);
         }
     }
-    for is_drawn_selected in [false, true] {
+    let grid_height = i16::from(MELODY_ROWS) * MELODY_ROW_HEIGHT;
+    let shows_notes = canvas.shows(STEPS_TOP - NOTE_FRAME, grid_height + 2 * NOTE_FRAME);
+    let passes: &[bool] = if shows_notes { &[false, true] } else { &[] };
+    for &is_drawn_selected in passes {
         for note in session.clip(clip).notes() {
-            if is_selected(note) == is_drawn_selected {
-                melody_note(canvas, interface, note, is_drawn_selected);
+            let row = notes::number(note).map(|number| top - i16::from(number.number()));
+            let Some(row) = row.filter(|row| (0..i16::from(MELODY_ROWS)).contains(row)) else {
+                continue;
+            };
+            let y = STEPS_TOP + row * MELODY_ROW_HEIGHT;
+            let is_in_view = canvas.shows(y - NOTE_FRAME, MELODY_ROW_HEIGHT + 2 * NOTE_FRAME);
+            if is_in_view && is_selected(note) == is_drawn_selected {
+                melody_note(canvas, interface, (note, y), is_drawn_selected);
             }
         }
     }
 
+    if !canvas.shows(MELODY_VALUES - 8, 16) {
+        return;
+    }
     let held = interface.held_notes().last();
     let held = held.and_then(|held| notes::get(session, held));
     let shown = held.or_else(|| session.clip(clip).notes().find(|note| is_selected(*note)));
@@ -880,10 +896,10 @@ fn melody(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
         canvas.text(
             &SMALL,
             note_name(number).as_str(),
-            (4, 223),
+            (4, MELODY_VALUES),
             theme::SELECTED,
         );
-        values(canvas, interface, note, 223, [36, 87, 141, 186]);
+        values(canvas, interface, note, MELODY_VALUES, [36, 87, 141, 186]);
     }
 }
 
@@ -929,16 +945,17 @@ fn melody_row(
     }
 }
 
-fn melody_note(canvas: &mut Canvas<'_>, interface: &Interface, note: Note, is_selected: bool) {
-    let Some(number) = notes::number(note) else {
-        return;
-    };
-    let row = i16::from(interface.top()) - i16::from(number.number());
+fn melody_note(
+    canvas: &mut Canvas<'_>,
+    interface: &Interface,
+    (note, y): (Note, i16),
+    is_selected: bool,
+) {
     let first = u16::from(interface.page() * PAGE_STEPS);
     let start = u16::from(note.step().number());
     let end = start + notes::steps(note);
     let page_end = first + u16::from(PAGE_STEPS);
-    if !(0..i16::from(MELODY_ROWS)).contains(&row) || end <= first || start >= page_end {
+    if end <= first || start >= page_end {
         return;
     }
     let step = |step: u16| column(u8::try_from(step - first).unwrap_or_default());
@@ -946,11 +963,10 @@ fn melody_note(canvas: &mut Canvas<'_>, interface: &Interface, note: Note, is_se
         step(start.max(first)),
         step(end.min(page_end) - 1) + STEP_WIDTH,
     );
-    let y = STEPS_TOP + row * MELODY_ROW_HEIGHT;
     let area = Area::new(left, y, right - left, MELODY_ROW_HEIGHT - 1);
     let colour = theme::note(note.level(), note.pan());
     if is_selected {
-        canvas.rounded(area.inset(-3), 3, theme::SELECTED);
+        canvas.rounded(area.inset(-NOTE_FRAME), 3, theme::SELECTED);
         canvas.fill(area.inset(-1), theme::INK);
     }
     canvas.fill(area, colour);

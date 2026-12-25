@@ -5,6 +5,7 @@ use crate::{
     canvas::{Canvas, ROWS, WIDTH},
     draw,
     notes::PAGE_STEPS,
+    session::NO_SOUND,
 };
 
 const STRIPS: usize = WIDTH / ROWS;
@@ -30,6 +31,10 @@ impl Strips {
 
     pub(crate) const fn remove(&mut self, strip: usize) {
         self.0 &= !(1 << strip);
+    }
+
+    pub(crate) const fn contains(self, strip: usize) -> bool {
+        self.0 >> strip & 1 == 1
     }
 
     /// Returns the first strip from `first` on.
@@ -181,7 +186,7 @@ fn each_track<T: Copy + Default>(value: impl Fn(TrackIndex) -> T) -> [T; TRACKS]
 }
 
 fn shown_track(session: &Session, track: TrackIndex, now: Time) -> ShownTrack {
-    let status = session.status().track(track);
+    let status = session.status(NO_SOUND).track(track);
     let playing = status.clip().zip(status.position());
     ShownTrack {
         playing: playing.map(|(clip, position)| (clip, draw::line_length(position))),

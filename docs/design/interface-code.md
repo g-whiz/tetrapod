@@ -76,38 +76,41 @@ While an edge moves, the interface plays the chop again, at most every 100 ms an
 
 ### 3.2. The Time to Draw
 
-A step draws at most 4 tiles of one strip. It finds them in three stages:
+A step either looks for the changes in one strip or draws at most 4 tiles of them. The drawing goes through three stages:
 
 1. `Shown` is compared with that of the last step. If it is the same, the step ends. Otherwise it names the strips that can differ.
-2. For each of these strips, the shapes are gone through without drawing, which gives a checksum for each tile.
-3. The tiles with a new checksum are drawn and passed on.
+2. For each of these strips, one step goes through the shapes without drawing, which gives a checksum for each tile.
+3. The next steps draw the tiles with a new checksum and pass them on.
 
-Every event and every change of the song or the mixer names all strips. Only what moves by itself names fewer. The tests compare this with a search through all strips, on every screen, and a test with random events compares the display with a full drawing. A caller that puts another `Session` in the place of the old one has to call `Picture::forget`, because the counts of changes of two sessions can be equal.
+If the content changes between the stages 2 and 3, the checksum no longer fits the drawn tile. The tile then loses it and is drawn again in the next round.
+
+Every event and every change of the song or the mixer names all strips, even an event that changes nothing on the display. On the overview of the demo, such an event costs one step for each of the 30 strips, 2.5 to 2.7 million cycles in all, and sends nothing. Only what moves by itself names fewer. The tests compare this with a search through all strips, on every screen, and a test with random events compares the display with a full drawing. A caller that puts another `Session` in the place of the old one has to call `Picture::forget`, because the counts of changes of two sessions can be equal.
 
 When another screen opens, the drawing starts again at the top. The old screen stays below until the drawing arrives there, so the change is a wipe from the top to the bottom, and no region appears half drawn.
 
-`just device-drawing-cost` estimates the cycles that each screen needs. The image `vave-drawing-cost` opens the screens while the demo plays, and draws each one four times, 46 ms apart. The step editors show the page that plays. The runner counts the instructions with the calibrated costs of `just device-cost`, so the figures leave out the misses of the caches and the transfer to the display.
+`just device-drawing-cost` estimates the cycles that each screen needs. The image `vave-drawing-cost` opens the overview, the mixer, and the step editors for each of the four scenes of the demo while it plays. It opens the same screens for full clips, which are clips with 128 notes on one page. Each screen is drawn four times, 46 ms apart, and the step editors show the page that plays. The runner counts the instructions with the calibrated costs of `just device-cost`, so the figures leave out the misses of the caches and the transfer to the display.
 
-CPU0 has about 928,800 cycles in a block of 128 frames (calculated for 320 MHz). The interface may use 40% of them, which is a proposal. The table holds estimates with the firmware profile. A later picture is the dearest of the three after the first one:
+CPU0 has about 928,800 cycles in a block of 128 frames (calculated for 320 MHz). The interface may use 40% of them, which is a proposal. The recipe fails if a step of the demo or of full clips needs more, and `just check-device` runs it.
 
-| Screen | Whole picture, million cycles | Later picture, million cycles | Tiles of a later picture | Slowest step, part of a block |
-| --- | --- | --- | --- | --- |
-| Overview | 10.94 | 1.33 | 6 | 39.5% |
-| Mixer | 5.87 | 0.42 | 8 | 18.9% |
-| Steps of the drums | 6.18 | 2.54 | 57 | 17.8% |
-| Steps of the break | 5.56 | 2.31 | 57 | 15.7% |
-| Steps of the bass | 8.42 | 3.43 | 49 | 22.0% |
-| Steps of the pads | 7.33 | 2.73 | 49 | 26.4% |
-| Grid of the chops | 6.21 | 0.002 | 0 | 19.8% |
-| Editor of a chop | 6.30 | 0.002 | 0 | 19.0% |
-| Editor of a chop, while the waveform scrolls | 6.30 | 5.62 | 151 | 20.5% |
-| Drums, bass, and pads | 4.39 to 6.42 | 0.002 | 0 | 16.2 to 27.6% |
+The table holds estimates with the firmware profile, each for the dearest scene of the demo. A later picture is the dearest of the three after the first one. The last column is the slowest step with full clips:
 
-A change of the screen therefore takes 35 to 86 ms of drawing, if the steps fill 40% of each block. The transfer of a whole picture takes about 77 ms (Section 6 of `docs/research/hardware.md`). With DMA, both run at the same time, so a change takes about 80 to 90 ms. It takes about 170 ms if the firmware draws only one step in each block (calculated). No unit has run this.
+| Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips |
+| --- | --- | --- | --- | --- | --- |
+| Overview | 9.86 | 1.23 | 10 | 25.0% | 36.7% |
+| Mixer | 5.31 | 0.21 | 5 | 16.4% | 16.4% |
+| Steps of the drums | 6.29 | 4.32 | 57 | 18.8% | 33.8% |
+| Steps of the break | 7.58 | 4.12 | 57 | 17.8% | 38.6% |
+| Steps of the bass | 5.40 | 2.40 | 52 | 12.2% | 36.6% |
+| Steps of the pads | 5.06 | 2.34 | 49 | 12.8% | 36.6% |
+| Tracks | 4.12 to 5.57 | 0.002 | 0 | 14.9 to 22.4% | not measured |
 
-In a step editor, the lit column of the playhead moves by one step, which changes up to 57 tiles. That is 18 ms of transfer and 2.3 to 3.5 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
+One case breaks the limit. If all 128 notes of a clip last four pages and lie over each other, a step of the editor needs up to 97.0% of a block, because the row of pages at the top draws every note over its full length. The recipe prints this case as "long notes" and does not count it. No more than 16 notes of a track sound at once, so a song hardly needs such a clip. With full clips, a later picture costs up to 12.6 million cycles, which is more than a thirtieth of a second.
 
-The firmware builds `vave-canvas` at `opt-level = 3` and `vave-ui` at `"s"`. The image `vave-drawing-cost` showed what this costs, before it held the sampler and the breaks:
+A change of the screen therefore takes 32 to 77 ms of drawing, if the steps fill 40% of each block. The transfer of a whole picture takes about 77 ms (Section 6 of `docs/research/hardware.md`). With DMA, both run at the same time, so a change takes about 80 to 90 ms. A whole picture has 90 steps, so it takes about 260 ms if the firmware does only one step in each block (calculated). No unit has run this.
+
+In a step editor, the lit column of the playhead moves by one step, which changes up to 57 tiles. That is 18 ms of transfer and 1.7 to 4.3 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
+
+The firmware builds `vave-canvas` at `opt-level = 3` and `vave-ui` at `"s"`. The image `vave-drawing-cost` showed what this costs in the first scene, before a step either looked for changes or drew them:
 
 | Level 3 for | Size, bytes | Whole overview, million cycles | Slowest step, part of a block |
 | --- | --- | --- | --- |
@@ -162,7 +165,7 @@ The emulator was the first plan for this page. It can start the plain image with
 | `rubik.ttf` | The font of the page |
 | `licences.txt`, `gpl-3.0.txt` | The licences of the parts and of the page |
 
-- After each block of 128 frames, the module draws 3 strips, so no block waits for a whole picture.
+- After each block of 128 frames, the module does 9 steps of a picture, so no block waits for a whole picture.
 - A control is down as long as a finger, a key of the computer, or the latch holds it. Hold latches the next control that is tapped, and a click with Shift does the same. A tap releases it.
 - The button Start is disabled and says that the page loads until `main.js` can handle it, and again while the module loads after a press. If `main.js` does not load, the page says so.
 - When the sound runs at less than 97 % of its speed for two seconds, the page says so with the measured share.

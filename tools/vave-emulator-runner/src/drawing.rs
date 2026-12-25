@@ -8,7 +8,7 @@ use crate::{
 #[derive(Clone, Copy, Debug, Default)]
 #[non_exhaustive]
 pub struct Step {
-    /// The cost of finding a change in a strip and of drawing it.
+    /// The cost of finding the changes in a strip, or of drawing a region of them.
     pub cost: Cost,
     /// The number of tiles that go to the display.
     pub tiles: usize,
@@ -18,7 +18,7 @@ pub struct Step {
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct ScreenCost {
-    /// The name of the screen.
+    /// What plays, and the name of the screen.
     pub name: String,
     /// The steps of each picture.
     pub pictures: Vec<Vec<Step>>,
@@ -36,6 +36,7 @@ pub fn measure_drawing(image: &[u8], limit_ms: u64) -> Result<Vec<ScreenCost>, R
     let mut meter = Meter::default();
     let mut read = 0;
     let mut screens: Vec<ScreenCost> = Vec::new();
+    let mut part = String::new();
     loop {
         let step = board.step(&mut meter);
         let soc = board.soc();
@@ -58,9 +59,13 @@ pub fn measure_drawing(image: &[u8], limit_ms: u64) -> Result<Vec<ScreenCost>, R
         if line == "end" {
             return Ok(screens);
         }
+        if let Some(name) = line.strip_prefix("part ") {
+            name.clone_into(&mut part);
+            continue;
+        }
         if let Some(name) = line.strip_prefix("screen ") {
             screens.push(ScreenCost {
-                name: name.to_owned(),
+                name: format!("{part}: {name}"),
                 pictures: Vec::new(),
             });
             continue;

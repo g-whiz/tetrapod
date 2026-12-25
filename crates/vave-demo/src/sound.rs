@@ -251,6 +251,12 @@ impl Sound {
         mem::replace(&mut self.has_refused, false)
     }
 
+    /// Returns the sound of each track.
+    #[must_use]
+    pub const fn patches(&self) -> &[Patch; TRACKS] {
+        self.patches
+    }
+
     /// Sets the volume of both channels, from 0 to 1.
     pub fn set_volume(&mut self, volume: f32) {
         self.bus.set_volume(volume);
