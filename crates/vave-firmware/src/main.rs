@@ -144,6 +144,7 @@ struct Device {
     display: Option<Display>,
     reader: SysExReader,
     last_advance: Time,
+    last_lights: Time,
     #[cfg(feature = "recovery-test")]
     commands: test_commands::TestCommands,
 }
@@ -163,6 +164,7 @@ impl Device {
             display,
             reader: SysExReader::new(),
             last_advance: now(),
+            last_lights: now(),
             #[cfg(feature = "recovery-test")]
             commands: test_commands::TestCommands::new(),
         }
@@ -248,16 +250,21 @@ impl Device {
         }
         self.last_advance = now;
         self.app.advance(now);
+        let mut has_input = false;
         // Keys that never rest must not keep the loop from the audio.
         for _ in 0..scanner::INPUT_PACKETS {
             let Some(packet) = scanner::INPUTS.pop() else {
                 break;
             };
             if let Some(input) = Input::from_packet(packet) {
+                has_input = true;
                 self.app.take(input, now);
             }
         }
-        scanner::set_lights(self.app.lights(now));
+        if has_input || now.millis_since(self.last_lights) >= LIGHTS_MILLIS {
+            self.last_lights = now;
+            scanner::set_lights(self.app.lights(now));
+        }
     }
 
     /// Draws the next part of the picture, or waits for the end of the last one. The
