@@ -28,7 +28,7 @@ const BLOCKS: u32 = 16;
 const VOICE: Cycles = Cycles::new(30_000);
 
 /// Room for the ring-down and for the plan itself, which is less than a voice.
-const ENDS: Cycles = Cycles::new(20_000);
+const ENDS: Cycles = Cycles::new(25_000);
 
 /// Plays a chord of which a plan ends one voice, and then two at once while the first one
 /// still rings down.
