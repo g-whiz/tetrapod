@@ -444,7 +444,7 @@ impl Interface {
             .map(|chop| self.chop_view.part(chop.recording()));
         let progress = self.waves.prepare(session, part);
         if progress == Some(Progress::Finished)
-            && matches!(self.screen, Screen::Track | Screen::Chop)
+            && (self.shows_chops() || self.screen == Screen::Chop)
         {
             self.events = self.events.wrapping_add(1);
         }

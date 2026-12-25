@@ -195,6 +195,8 @@ fn a_changed_chop_reads_only_its_own_samples_again() {
     stage.chord(white(5), button(Button::Edit));
     blocks(&mut stage);
     stage.turn(FINE, 1);
+    assert_eq!(blocks(&mut stage), 0, "the editor shows the same samples");
+    stage.tap(button(Button::Home));
     let count = blocks(&mut stage);
     assert!((1..whole / 8).contains(&count), "{count} of {whole} blocks");
 }
