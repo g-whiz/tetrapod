@@ -135,6 +135,22 @@ fn the_status_goes_below_the_first_absolute_directory() {
 }
 
 #[test]
+fn another_process_that_still_writes_does_not_change_the_stored_status() {
+    let root = root("shared-store");
+    let directory = root.join("state/vave-breaker");
+    fs::create_dir_all(&directory).expect("the test directory is writable");
+    let mut other = fs::File::create(directory.join("status.part")).expect("the file is new");
+    LinuxComputer::below(&root)
+        .store_status("time = 1\n")
+        .expect("the directory is writable");
+    other
+        .write_all(b"something else")
+        .expect("the file is open");
+    let stored = fs::read_to_string(directory.join("status"));
+    assert_eq!(stored.expect("the status is stored"), "time = 1\n");
+}
+
+#[test]
 fn a_stored_status_replaces_the_one_before() {
     let root = root("store");
     let computer = LinuxComputer::below(&root);

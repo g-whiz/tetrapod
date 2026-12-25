@@ -31,17 +31,21 @@ pub enum Error {
     DamagedAnswer,
     /// The unit left USB while the command used it.
     Disappeared(io::Error),
+    /// The unit started again between two keep-alive messages.
+    Restarted,
     /// The unit has this name, and not the one of the vave-breaker firmware.
     OtherFirmware(String),
+    /// The unit runs a build of vave-breaker that does not say that it obeys test commands.
+    NoTestBuild,
     /// Another program uses the MIDI device.
     Busy,
     /// The unit did not do what a recovery function must do.
     NotProven(String),
     /// Nobody triggered the recovery function that needs a person.
     NotTriggered,
-    /// The unit started its firmware normally, although REC was to be held.
+    /// The unit started its firmware normally, although the key REC was to be held.
     NormalStart,
-    /// The boot record holds this reason already, and starts without REC could
+    /// The boot record holds this reason already, and starts without the key REC could
     /// store it again.
     AmbiguousReason(u8),
 }
@@ -61,8 +65,8 @@ impl Error {
             Self::SeveralUnits(_) => 4,
             Self::NoAnswer => 5,
             Self::DamagedAnswer => 6,
-            Self::Disappeared(_) => 7,
-            Self::OtherFirmware(_) => 8,
+            Self::Disappeared(_) | Self::Restarted => 7,
+            Self::OtherFirmware(_) | Self::NoTestBuild => 8,
             Self::Busy => 9,
             Self::InDownloadMode => 10,
             Self::NotProven(_) => 11,
@@ -85,17 +89,18 @@ impl Display for Error {
             Self::NoAnswer => formatter.write_str("the unit did not answer"),
             Self::DamagedAnswer => formatter.write_str("the answer of the unit is damaged"),
             Self::Disappeared(_) => formatter.write_str("the unit disappeared"),
+            Self::Restarted => formatter.write_str("the unit started again"),
             Self::OtherFirmware(name) => {
                 write!(formatter, "the unit runs other firmware, named {name:?}")
             }
+            Self::NoTestBuild => formatter.write_str("the unit runs no test build"),
             Self::Busy => formatter.write_str("another program uses the unit"),
             Self::NotProven(reason) => write!(formatter, "the unit gave no proof, {reason}"),
             Self::NotTriggered => formatter.write_str("nobody switched the unit off in time"),
             Self::NormalStart => formatter.write_str("the unit started normally, without REC"),
-            Self::AmbiguousReason(reason) => write!(
-                formatter,
-                "the boot record holds reason {reason}, which starts without REC could give too, so prove usb-recovery or keep-alive first"
-            ),
+            Self::AmbiguousReason(reason) => {
+                write!(formatter, "the boot record already holds reason {reason}")
+            }
         }?;
         match self {
             Self::Computer { source, .. } | Self::Disappeared(source) => {
@@ -108,7 +113,9 @@ impl Display for Error {
             | Self::InDownloadMode
             | Self::NoAnswer
             | Self::DamagedAnswer
+            | Self::Restarted
             | Self::OtherFirmware(_)
+            | Self::NoTestBuild
             | Self::Busy
             | Self::NotProven(_)
             | Self::NotTriggered
@@ -129,7 +136,9 @@ impl error::Error for Error {
             | Self::InDownloadMode
             | Self::NoAnswer
             | Self::DamagedAnswer
+            | Self::Restarted
             | Self::OtherFirmware(_)
+            | Self::NoTestBuild
             | Self::Busy
             | Self::NotProven(_)
             | Self::NotTriggered
