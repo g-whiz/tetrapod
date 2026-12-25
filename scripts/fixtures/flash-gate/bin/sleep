@@ -2,9 +2,6 @@
 set -euo pipefail
 # shellcheck source=scripts/fixtures/flash-gate/fake.bash
 source "${FAKE_LIBRARY}"
-if [[ "$1" == 4 ]]; then
-    exec /bin/sleep "$(value uptime-pause 4)"
-fi
 if [[ "$1" == 15 && "$(value power moves)" == "comes back" ]]; then
     printf 'on\n' >"${FAKE}/power"
 fi

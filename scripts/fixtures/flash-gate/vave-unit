@@ -4,6 +4,14 @@ set -euo pipefail
 source "${FAKE_LIBRARY}"
 record "vave-unit $*"
 unit="$(<"${FAKE}/unit")"
+
+# The build of the first session does not say in its status that it is a test build.
+refuse_other_builds() {
+    [[ "$(value test-build yes)" == no ]] || return 0
+    printf 'vave-unit: the unit runs no test build\n' >&2
+    exit 8
+}
+
 case "$1" in
     status)
         failure="$(value status-exit 0)"
@@ -12,8 +20,6 @@ case "$1" in
         [[ "${unit}" == running ]] || exit 3
         status="$(printf 'time = %s\nclock_mhz = 320.0\nbattery = %s' "$(($(date +%s) - $(value status-age 0)))" "$(value battery 700)")"
         printf '%s\n' "${status}"
-        read -r now _ </proc/uptime
-        printf 'uptime_s = %s\n' "$((${now%.*} % $(value crashes-every 1000000000)))"
         ;;
     download-mode)
         [[ "$(value download-mode good)" == good ]] || exit 3
@@ -40,6 +46,7 @@ case "$1" in
         ;;
     prove)
         [[ "${unit}" == running ]] || exit 3
+        refuse_other_builds
         [[ "$2" == watchdog ]] || value after-prove download >"${FAKE}/unit"
         [[ "$2" != watchdog ]] || value after-watchdog running >"${FAKE}/unit"
         printf 'moment = before\nboot_reason = %s\n' "$(value reason-before 1)"
@@ -59,6 +66,7 @@ case "$1" in
             if [[ "${restarts}" == once ]]; then
                 rm -- "${FAKE}/set/restarts"
             fi
+            [[ "$(value restart-status 7)" -ne 7 ]] || printf 'vave-unit: the unit started again\n' >&2
             [[ -z "$(value after-keep-alive "")" ]] || value after-keep-alive "" >"${FAKE}/unit"
             exit "$(value restart-status 7)"
         fi
@@ -67,6 +75,10 @@ case "$1" in
             /bin/sleep 0.1
         done
         ;;
-    test) ;;
+    test)
+        [[ "${unit}" == running ]] || exit 3
+        refuse_other_builds
+        printf 'sent = %s\n' "$2"
+        ;;
     *) exit 2 ;;
 esac

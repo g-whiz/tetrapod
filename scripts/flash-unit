@@ -101,11 +101,6 @@ copy_limit=50
 download_mode_limit=200
 keep_alive_limit=150
 keep_alive_restarts=3
-# The seconds of one pause between two looks at the uptime, and their number. A pause that
-# is left over holds the lock of the keep-alive program, so one is shorter than the wait for
-# that lock.
-uptime_pause_s=4
-uptime_pauses=5
 normal_start_limit=3
 # In halves of a second.
 firmware_limit=60
@@ -614,57 +609,12 @@ record_bootstrap() {
     mv -- "${directory}/bootstrap.part" "${directory}/bootstrap"
 }
 
-# In hundredths of a second since the start of this computer. The clock of the day can jump.
-monotonic_time() {
-    local time _
-    read -r time _ </proc/uptime
-    printf '%s\n' "$((10#${time/./}))"
-}
-
-# Ends the program $2, which sends the keep-alive messages, with SIGUSR1 when the unit has
-# started again. A build that crashes and is back before the next message answers it as if
-# nothing had happened.
-watch_uptime() {
-    local latest="" before after uptime pause
-    while true; do
-        for ((pause = 0; pause < uptime_pauses; pause++)); do
-            sleep "${uptime_pause_s}"
-            kill -0 "$2" 2>/dev/null || return 0
-        done
-        before="$(monotonic_time)"
-        uptime="$("$1" status 2>/dev/null </dev/null | sed -n 's/^uptime_s = \([0-9]\{1,7\}\)$/\1/p')" || continue
-        after="$(monotonic_time)"
-        [[ -n "${uptime}" ]] || continue
-        # The uptime is in whole seconds, so the start lies between these two times.
-        if [[ -n "${latest}" ]] && ((before - (10#${uptime} + 1) * 100 > latest)); then
-            kill -USR1 "$2" 2>/dev/null || true
-            return 0
-        fi
-        latest=$((after - 10#${uptime} * 100))
-    done
-}
-
-# Sends the messages until the unit leaves or has started again, and returns the status of
-# the program that sends them, or 138 for a start that only the uptime showed.
-send_until_restart() {
-    local status=0 sender watcher
-    "$1" keep-alive &
-    sender=$!
-    watch_uptime "$1" "${sender}" >/dev/null 2>&1 &
-    watcher=$!
-    # Bash would report the signal.
-    wait "${sender}" 2>/dev/null || status=$?
-    kill "${watcher}" 2>/dev/null || true
-    wait "${watcher}" 2>/dev/null || true
-    return "${status}"
-}
-
 # After a restart, the build waits for messages anew. A build that keeps crashing gets no
 # more of them after a few restarts, so that it enters download mode.
 send_keep_alive() {
     local status=0 restarts=0
-    send_until_restart "$1" || status=$?
-    while [[ "${status}" -eq 3 || "${status}" -eq 7 || "${status}" -eq 138 ]]; do
+    "$1" keep-alive || status=$?
+    while [[ "${status}" -eq 3 || "${status}" -eq 7 ]]; do
         if ((restarts == keep_alive_restarts)); then
             fail "the unit left USB or started again after ${restarts} restarts, so no more keep-alive messages are sent, and a test build enters download mode 300 s after its next start"
         fi
@@ -673,7 +623,7 @@ send_keep_alive() {
         "$1" wait || status=$?
         [[ "${status}" -eq 0 ]] || break
         say "restart ${restarts} of at most ${keep_alive_restarts}, and the next answer names the cause of the reset"
-        send_until_restart "$1" || status=$?
+        "$1" keep-alive || status=$?
     done
     return "${status}"
 }
