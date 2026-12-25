@@ -171,6 +171,7 @@ impl Device {
             self.measure(name);
         }
         self.show_pages(8, 0, &SYNTHESIZER_PAGES);
+        self.show_engines();
         for (hit, pages) in HITS {
             self.show_pages(0, hit, pages);
         }
@@ -211,6 +212,18 @@ impl Device {
         self.tap(Control::Button(Button::Edit));
         self.measure("save question");
         self.interface = Interface::new();
+    }
+
+    /// Moves the frame over the engines of a synthesizer.
+    fn show_engines(&mut self) {
+        self.open(8);
+        self.tap(Control::Button(Button::Seq));
+        name(SCREEN, "engines");
+        for _ in 0..4 {
+            self.turn(Knob::Algorithm, 1);
+            self.measure_picture();
+        }
+        self.tap(Control::Button(Button::Home));
     }
 
     /// Turns each knob on every page of a sound. `key` is a white key of its track on the
