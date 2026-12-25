@@ -138,7 +138,7 @@ fn the_planned_loads_lose_this_many_voices() {
             "busy",
             [moving_chop, synthesizer()],
             [kit(), synthesizer()],
-            [2, 2, 1],
+            [2, 3, 1],
         ),
         (
             "breaks",

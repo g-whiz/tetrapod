@@ -211,10 +211,10 @@ pub const QUICK_SUM: Cycles = Cycles::thousands(2);
 
 /// A plan that leaves something out, for a core without new notes, from the kernel
 /// `voice-plan`.
-pub const DECISION: Cycles = Cycles::new(8500);
+pub const DECISION: Cycles = Cycles::new(8700);
 
 /// What each new note on the core adds to such a plan.
-pub const DECISION_NOTE: Cycles = Cycles::new(500);
+pub const DECISION_NOTE: Cycles = Cycles::new(600);
 
 /// What a plan needs to add up a track exactly, beside [`DECISION_NOTE`] for each of its new
 /// notes. It does so only if the quick sum exceeds the budget and is too high.
