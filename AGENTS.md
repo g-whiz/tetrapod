@@ -45,7 +45,7 @@ There is one FM-1, called the unit, and no spare. An agent MUST read `docs/desig
 13. Hardware and audio facts have sources. A register, a timing, or a limit comes from a cited source or from a measurement by this project, and the two are told apart. An agent that finds no source records an open question and does not guess.
 14. Code and configuration name no file under `docs/`, no section, and no rule identifier. Code states the reason itself. `check-doc-references` checks this.
 15. The repository is public. The agent MUST NOT commit what Section 6 of `docs/writing-documentation.md` lists, such as hostnames, device identifiers, flash dumps, vendor binaries, or recordings other than those in `assets/breaks/`, because a push cannot be taken back.
-16. Licences are checked before reuse. The firmware is GPL-3.0-or-later. Section 2 of `docs/research/prior-art.md` says which code may be reused. Code of GPL-3.0-only firmware is studied and never copied.
+16. Licences are checked before reuse. The firmware is GPL-3.0-or-later, except the breaks in `assets/breaks/`, which are not under the licence of this project. Section 2 of `docs/research/prior-art.md` says which code may be reused. Code of GPL-3.0-only firmware is studied and never copied.
 
 ## Project Status
 
