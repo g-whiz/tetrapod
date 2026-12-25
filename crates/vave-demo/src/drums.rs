@@ -5,6 +5,7 @@ use vave_dsp::{
 };
 use vave_engine::{TickBuffer, note::pan_gains};
 use vave_seq::NoteStart;
+use vave_ui::{HitKind, KitSound, Sounds};
 
 /// How a hit sounds. Each time is that in which a level falls by 60 dB.
 #[derive(Clone, Copy, Debug)]
@@ -78,6 +79,8 @@ pub(crate) struct Hit {
     transposition: f32,
     levels: [f32; 2],
     gains: [f32; 2],
+    /// The gain and the place between left and right that the kit adds to each hit.
+    output: (f32, f32),
 }
 
 /// Returns the factor of a level after a control tick, if it falls by 60 dB in
@@ -97,7 +100,47 @@ impl Hit {
             transposition: 1.0,
             levels: [0.0; 2],
             gains: [0.0; 2],
+            output: (1.0, 0.0),
         }
+    }
+
+    /// Changes the sound from the next hit on, as the values of the kit differ from those at
+    /// the start.
+    pub(crate) fn shape(&mut self, number: u8, sound: &KitSound) {
+        let recipe = KIT.get(usize::from(number)).copied();
+        let recipe = recipe.unwrap_or(self.recipe);
+        let start = Sounds::new();
+        let value = |value: u8| (sound.value(number, value), start.kit().value(number, value));
+        let factor = |place: u8| match value(place) {
+            (value, start) if start > 0.0 => value / start,
+            _ => 1.0,
+        };
+        let moved = |place: u8| {
+            let (value, start) = value(place);
+            value - start
+        };
+        let pitch = sound.pitch();
+        // The noise of a clap falls with its tail, and that of metal with its only decay.
+        let (noise, noise_time) = match sound.kind(number) {
+            HitKind::HiHat | HitKind::Cymbal => (factor(3), factor(9)),
+            HitKind::Kick | HitKind::Snare | HitKind::Clap | HitKind::Cowbell => {
+                (factor(1), factor(12))
+            }
+        };
+        self.recipe = Recipe {
+            pitch: recipe.pitch * factor(4) * exp2(pitch / 12.0),
+            fall: recipe.fall * factor(5),
+            fall_time: recipe.fall_time * factor(6),
+            tone: recipe.tone * factor(3),
+            tone_time: recipe.tone_time * factor(9),
+            noise: recipe.noise * noise,
+            noise_time: recipe.noise_time * noise_time,
+            brightness: recipe.brightness + moved(2) + pitch,
+        };
+        let brightness = self.recipe.brightness.clamp(-32.0, 32.0);
+        self.noise
+            .set(Brightness::new(brightness).unwrap_or(Brightness::MAX));
+        self.output = (factor(10), sound.value(number, 11));
     }
 
     pub(crate) fn start(&mut self, note: NoteStart) {
@@ -106,7 +149,9 @@ impl Hit {
         self.fall = self.recipe.fall;
         self.transposition = exp2(f32::from(note.engine_value().number()) / 64.0);
         self.levels = [self.recipe.tone, self.recipe.noise];
-        self.gains = pan_gains(0.0, note.pan().into()).map(|gain| gain * level * level);
+        let (gain, pan) = self.output;
+        let level = gain * level * level;
+        self.gains = pan_gains(pan, note.pan().into()).map(|gain| gain * level);
     }
 
     /// Starts the hit in the middle with a level from 0 to 1.

@@ -14,7 +14,7 @@ use vave_seq::{
     BLOCK_FRAMES, BlockOutput, EditError, Event, MELODIC_EFFECTS, NoteStart, TRACKS, TickIndex,
     TrackIndex,
 };
-use vave_ui::{Interface, ProjectMemory, Session, Sounds, SynthesizerSound};
+use vave_ui::{Interface, KitSound, ProjectMemory, Session, Sounds, SynthesizerSound};
 
 use crate::{
     breaks,
@@ -27,8 +27,6 @@ use crate::{
 pub type Frame = [i32; 2];
 
 const TICK: usize = TICK_FRAMES as usize;
-/// The numbers of a closed and an open hi-hat in the kit.
-const HATS: (usize, usize) = (3, 4);
 
 /// Stretches the bars of a break to the tempo of the song by their speed.
 const FOLLOWS_TEMPO: [(u8, Norm); 1] = [(0, Norm::for_choice(1, 2))];
@@ -267,7 +265,7 @@ impl Sound {
     ///
     /// ```
     /// use vave_demo::{Memory, Sound};
-    /// use vave_ui::{Interface, ProjectMemory, Session};
+    /// use vave_ui::{Interface, KitSound, ProjectMemory, Session};
     ///
     /// static MEMORY: Memory = Memory::new();
     /// let (sound, mut session) = (Sound::new(&MEMORY), Session::new());
@@ -351,6 +349,11 @@ impl Sound {
                 self.has_refused |= !shape(melodic.modulation, patch, sound);
             }
         }
+        if self.sounds.kit() != sounds.kit() {
+            for (number, hit) in (0..).zip(&mut *self.kit) {
+                hit.shape(number, sounds.kit());
+            }
+        }
         self.sounds.clone_from(sounds);
     }
 
@@ -361,7 +364,7 @@ impl Sound {
             match number {
                 0 => {
                     for note in starts(events) {
-                        start_hit(self.kit, usize::from(note.number().number()), note);
+                        start_hit(self.kit, self.sounds.kit(), note);
                     }
                     for hit in &mut *self.kit {
                         hit.add(&mut left, &mut right);
@@ -457,15 +460,16 @@ fn starts(events: impl Iterator<Item = Event>) -> impl Iterator<Item = NoteStart
     })
 }
 
-fn start_hit(hits: &mut [Hit], number: usize, note: NoteStart) {
-    let (closed, open) = HATS;
-    if number == closed
-        && let Some(open) = hits.get_mut(open)
-    {
-        open.choke();
-    }
-    if let Some(hit) = hits.get_mut(number) {
-        hit.start(note);
+/// Starts a hit, and ends the others in its choke group.
+fn start_hit(hits: &mut [Hit], kit: &KitSound, note: NoteStart) {
+    let number = note.number().number();
+    let group = kit.choke_group(number);
+    for (other, hit) in (0..).zip(hits) {
+        if other == number {
+            hit.start(note);
+        } else if group.is_some() && kit.choke_group(other) == group {
+            hit.choke();
+        }
     }
 }
 

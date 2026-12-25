@@ -275,3 +275,73 @@ fn every_value_on_the_pages_of_a_synthesizer_is_heard() {
         assert_eq!(is_same, is_free, "page {page}, {knob:?}");
     }
 }
+
+/// Every value on the pages of a hit, by its knob, that the simple drums of the demo have no
+/// part for.
+const MISSING: [(u8, u8, Knob); 18] = [
+    (0, 1, Knob::Three),
+    (0, 2, Knob::Three),
+    (0, 3, Knob::Three),
+    (1, 1, Knob::Three),
+    (1, 2, Knob::Three),
+    (1, 2, Knob::Four),
+    (2, 1, Knob::One),
+    (2, 1, Knob::Two),
+    (2, 1, Knob::Four),
+    (2, 2, Knob::Three),
+    (3, 1, Knob::One),
+    (3, 1, Knob::Four),
+    (5, 1, Knob::One),
+    (5, 1, Knob::Four),
+    (5, 2, Knob::Two),
+    (5, 2, Knob::Four),
+    (7, 1, Knob::One),
+    (7, 1, Knob::Four),
+];
+
+#[test]
+fn the_values_of_a_hit_are_heard_as_far_as_the_demo_has_them() {
+    let play = |hit: u8, page: u8, knob: Knob, detents: i8| {
+        play_keys(0, &[hit], SECOND / 16, |send| {
+            send(Event::Turn(Knob::Select, hit.cast_signed()));
+            tap(send, Button::Edit);
+            for _ in 1..page {
+                tap(send, Button::OctaveUp);
+            }
+            send(Event::Turn(knob, detents));
+        })
+    };
+    let count = |hit: u8| match hit {
+        0 | 1 => 4,
+        3 => 2,
+        _ => 3,
+    };
+    for hit in [0, 1, 2, 3, 5, 7] {
+        for (page, knob) in (1..=count(hit)).flat_map(|page| KNOBS.map(|knob| (page, knob))) {
+            let is_free = match (hit, page, knob) {
+                (0, 2, Knob::Four) | (1, 3, Knob::Three) | (2 | 5 | 7, 2, Knob::One) => true,
+                (_, page, Knob::One | Knob::Three) => page == count(hit),
+                _ => false,
+            };
+            let is_same = play(hit, page, knob, -9) == play(hit, page, knob, 0);
+            let is_missing = MISSING.contains(&(hit, page, knob));
+            assert_eq!(
+                is_same,
+                is_free || is_missing,
+                "hit {hit}, page {page}, {knob:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_choke_group_ends_its_other_hits() {
+    let play = |detents: i8| {
+        play_keys(0, &[4, 0], 0, |send| {
+            send(Event::Turn(Knob::Three, detents));
+        })
+    };
+    let [apart, together] = [0, 1].map(play);
+    assert_eq!(apart[..SECOND / 16], together[..SECOND / 16]);
+    assert_ne!(apart, together, "the kick ends the open hi-hat");
+}
