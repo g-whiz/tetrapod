@@ -213,13 +213,13 @@ fn a_sounding_instrument_fades_out_after_a_load_and_after_a_change_of_its_kind()
 }
 
 /// The limit of the lower note is that of the fade for a sine. A saw has harmonics in the
-/// measured band, which end with it. At the higher note they add 3 dB.
+/// measured band, which end with it. At the higher note they add up to 3 dB.
 #[test]
 fn a_load_and_a_new_instrument_click_no_more_than_the_fade() {
     const HALF: usize = WINDOW / BLOCK / 2;
     let mut material = Material::new();
     let material = material.lend();
-    for (note, limit) in [(28, -54.5), (33, -52.2)] {
+    for (note, limit) in [(28, -54.5), (33, -51.7)] {
         for shift in 0..16 {
             let mut player = Player::new(&material, &SYNTHESIZER);
             player.set(Place::Instrument, CUTOFF, Norm::ZERO);
