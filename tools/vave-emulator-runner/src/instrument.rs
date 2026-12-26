@@ -1,4 +1,4 @@
-use core::{error::Error, fmt};
+use core::{error::Error, fmt, iter::zip, ops::RangeInclusive};
 
 use crate::{
     machine::{NOMINAL_MHZ, power_on},
@@ -21,6 +21,22 @@ const LEVEL_KNOBS: [u8; 4] = [3, 4, 5, 6];
 const MASTER_AT_END: u16 = 1_023;
 /// The loudest sample that counts as silence, of 32,768.
 const SILENCE: u16 = 2;
+
+/// The buttons whose light a test build lets pulse, and blink slowly.
+const PULSING: u8 = 2;
+const BLINKING: u8 = 3;
+/// The buttons whose light a test build dims, and which part of the sweeps shows each one.
+const STEADY_LIGHTS: [(u8, f32); 3] = [(4, 1.0 / 7.0), (5, 1.0 / 4.0), (7, 2.0 / 7.0)];
+/// The length of a look at the lights in milliseconds, which is about 20 sweeps.
+const LOOK: u64 = 44;
+/// The looks in two pulses of 2,048 ms.
+const LOOKS: usize = 93;
+/// The dark looks in two slow blinks, which are dark for 800 ms together.
+const DARK_LOOKS: RangeInclusive<usize> = 14..=19;
+/// The most looks during which the blinking light changes.
+const CHANGING_LOOKS: usize = 5;
+/// The difference in brightness that a look may show, because it cuts off some sweeps.
+const LOOK_ERROR: f32 = 0.08;
 
 /// A count far below that of a battery that others call low, 557 to 565.
 const EMPTY_BATTERY: u16 = 500;
@@ -121,6 +137,11 @@ pub fn check_instrument(
         .map_err(InstrumentError::Display)?;
     script.expect_new_screen("the start")?;
     expect_lights(&mut script, 0, "a clip before the start")?;
+    let lights = look_at_lights(&mut script)?;
+    match output {
+        Output::Audible => expect_no_test_lights(&lights)?,
+        Output::Silent => expect_test_lights(&lights)?,
+    }
 
     script.tap(SCENE_KEY)?;
     expect_song(&mut script, output, "the song without a cable")?;
@@ -238,6 +259,58 @@ fn expect_lights(
     } else {
         Err(InstrumentError::Light(name))
     }
+}
+
+/// Returns the brightness of every light at one time after another, as a part of that of a
+/// light that is on all the time.
+fn look_at_lights(script: &mut Script) -> Result<Vec<[f32; 41]>, InstrumentError> {
+    let mut looks = Vec::new();
+    script.board.bus().soc.periph.led_take();
+    for _ in 0..LOOKS {
+        script.wait(LOOK)?;
+        let lit = script.board.bus().soc.periph.led_take();
+        let full = lit[usize::from(CLIP_KEYS[0])];
+        looks.push(lit.map(|light| light / full));
+    }
+    Ok(looks)
+}
+
+fn expect_no_test_lights(looks: &[[f32; 41]]) -> Result<(), InstrumentError> {
+    let mut buttons = [PULSING, BLINKING]
+        .into_iter()
+        .chain(STEADY_LIGHTS.map(|(button, _)| button));
+    if buttons.all(|button| looks.iter().all(|look| look[usize::from(button)] == 0.0)) {
+        Ok(())
+    } else {
+        Err(InstrumentError::Light("a light of the test build"))
+    }
+}
+
+/// Checks that the test build shows two whole pulses, a slow blink, and the steady lights.
+fn expect_test_lights(looks: &[[f32; 41]]) -> Result<(), InstrumentError> {
+    let light = |button: u8| looks.iter().map(move |look| look[usize::from(button)]);
+    let is_near = |found: f32, wanted: f32| (found - wanted).abs() <= LOOK_ERROR;
+
+    let darkest = light(PULSING).fold(f32::INFINITY, f32::min);
+    let brightest = light(PULSING).fold(0.0, f32::max);
+    let halves: Vec<bool> = light(PULSING).map(|light| light > 0.6).collect();
+    let changes = zip(&halves, halves.iter().skip(1)).filter(|(a, b)| a != b);
+    if !is_near(darkest, 0.25) || !is_near(brightest, 1.0) || changes.count() != 4 {
+        return Err(InstrumentError::Light("the pulse"));
+    }
+
+    let dark = light(BLINKING).filter(|light| *light == 0.0).count();
+    let lit = light(BLINKING).filter(|light| is_near(*light, 1.0)).count();
+    if !DARK_LOOKS.contains(&dark) || dark + lit + CHANGING_LOOKS < looks.len() {
+        return Err(InstrumentError::Light("the blink"));
+    }
+
+    for (button, part) in STEADY_LIGHTS {
+        if !light(button).all(|light| is_near(light, part)) {
+            return Err(InstrumentError::Light("a steady dim light"));
+        }
+    }
+    Ok(())
 }
 
 fn ask(script: &mut Script) -> Result<StatusAnswer, InstrumentError> {
