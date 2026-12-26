@@ -9,7 +9,7 @@ default:
 
 # Run every check: prose, shell, the self-tests of the checkers, spelling, TOML formatting, workflows, references to project documents, the tables of the interface, the Rust checks that no target affects, and the Rust checks on the host
 [group('checks')]
-check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test publish-page-self-test flash-gate-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-breaks check-breaks-self-test check-interface-shapes check-rust check-host
+check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test publish-page-self-test page-files-self-test flash-gate-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-breaks check-breaks-self-test check-interface-shapes check-rust check-host
 
 # Check the prose of Markdown files and of Rust documentation comments in the given files, or in every Markdown and Rust file when none are given
 [group('checks')]
@@ -505,15 +505,28 @@ interface-page-build:
 interface-page-publishable:
     @scripts/interface-page publishable "{{ pinned_toolchain }}"
 
-# Publish the page that simulates the interface from main on GitHub Pages, where everyone can see it: check the settings of Pages, start its workflow, cancel it if it is for another commit, and wait for the end. A new kind of content on the page needs the owner's approval first
+# Build both pages for publishing into target/pages, the simulation at its root and the emulator in emulator/, under the conditions of interface-page-publishable. It needs the toolchain that toolchain-install installs
+[group('device')]
+pages-publishable: interface-page-publishable
+    @scripts/emulator-page publishable "{{ pinned_toolchain }}"
+    @rm -rf target/pages
+    @cp -R target/interface-page target/pages
+    @cp -R target/emulator-page target/pages/emulator
+
+# Publish both pages from main on GitHub Pages, where everyone can see them: check the settings of Pages, start its workflow, cancel it if it is for another commit, and wait for the end. A new kind of content on a page needs the owner's approval first
 [group('host')]
 interface-page-publish:
     @scripts/publish-page
 
-# Check with a stand-in for gh that the page is published only with the right settings and from the right commit
+# Check with a stand-in for gh that the pages are published only with the right settings and from the right commit, and that no page is built for publishing from another source than a commit of main
 [group('host')]
 publish-page-self-test:
     @scripts/self-test-publish-page
+
+# Check that a page with a missing or another file, or with a file that names something of this computer, is rejected
+[group('host')]
+page-files-self-test:
+    @scripts/self-test-page-files
 
 # Show the page that simulates the interface: build it, and serve it on 127.0.0.1 only, at the given port, until Ctrl+C
 [group('host')]

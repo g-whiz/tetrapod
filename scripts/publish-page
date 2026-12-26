@@ -5,8 +5,8 @@ usage() {
     cat <<'USAGE'
 usage: publish-page
 
-Starts the workflow that publishes the page of the interface from main on GitHub
-Pages, where everyone can see it, and waits until it has ended. Starts nothing
+Starts the workflow that publishes the pages of the simulation and the emulator
+from main on GitHub Pages, where everyone can see them, and waits until it has ended. Starts nothing
 and exits 1 if main here is not main on GitHub, if Pages does not take its files
 from GitHub Actions, if the environment github-pages is missing or lets another
 branch than main deploy, or if it cannot read these settings. Cancels the

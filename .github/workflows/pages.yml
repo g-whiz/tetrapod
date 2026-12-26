@@ -1,4 +1,4 @@
-name: Publish the page of the interface
+name: Publish the pages of the interface
 
 on: workflow_dispatch
 
@@ -15,10 +15,10 @@ defaults:
 
 jobs:
   build:
-    name: Build the page
+    name: Build the pages
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       # The build asks whether its commit is on origin/main, which needs the history.
       - name: Check out the repository
@@ -31,16 +31,24 @@ jobs:
         with:
           tool: just
           fallback: none
-      - name: Build the page and check its files
-        run: just interface-page-publishable
-      - name: Upload the page
+      # Only the archives are cached, because toolchain-install checks them against the pins before it unpacks them.
+      - name: Cache the archives of the device toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .toolchain/downloads
+          key: device-toolchain-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/device-pins.bash') }}
+      - name: Install the device toolchain
+        run: just toolchain-install
+      - name: Build the pages and check their files
+        run: just pages-publishable
+      - name: Upload the pages
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
-          path: target/interface-page
+          path: target/pages
 
   # This job may publish, so it checks out nothing and runs no code of the repository.
   deploy:
-    name: Publish the page
+    name: Publish the pages
     needs: build
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -52,6 +60,6 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Publish the page
+      - name: Publish the pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
