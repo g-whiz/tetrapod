@@ -318,7 +318,7 @@ fn a_kit_reports_what_each_sound_costs() {
         (CLOSED_HAT, VoiceKind::Hat),
         (OPEN_HAT, VoiceKind::Hat),
         (CYMBAL, VoiceKind::Cymbal),
-        (COWBELL, VoiceKind::Cymbal),
+        (COWBELL, VoiceKind::Cowbell),
         (LAST, VoiceKind::Clap),
     ] {
         let mut memory = memory();

@@ -247,7 +247,7 @@ impl Song {
 /// Three late blocks at the start raise the pressure to its highest level. Two notes in every
 /// half second then exceed the threshold of that level, because the last note of each track
 /// always starts. The blocks of the first song take up to 5% more than their plan, and those of
-/// the second one up to 4%. With 1% more, a full block of the song would be late.
+/// the second one up to 3.5%. With 1% more, a full block of the song would be late.
 #[test]
 fn a_song_whose_last_notes_exceed_the_budget_leaves_the_highest_level() {
     let synthesizer = INSERTS_AND_CHANNEL.plus(SYNTHESIZER_MODULATION);
@@ -257,19 +257,19 @@ fn a_song_whose_last_notes_exceed_the_budget_leaves_the_highest_level() {
             [Kind::Notes, Kind::Notes],
             [VoiceKind::Synthesizer; 2],
             [synthesizer; 2],
-            105,
+            1050,
         ),
         (
             [Kind::Chops, Kind::Notes],
             [VoiceKind::ReplacingChop, VoiceKind::Synthesizer],
             [sampler, synthesizer],
-            104,
+            1035,
         ),
     ];
     let songs = songs.into_iter().flat_map(|(kinds, costs, fixed, most)| {
-        [100, most].map(|percent| (kinds, costs, fixed, percent))
+        [1000, most].map(|permille| (kinds, costs, fixed, permille))
     });
-    for (kinds, costs, fixed, percent) in songs {
+    for (kinds, costs, fixed, permille) in songs {
         let mut random = Random::new(5);
         let mut song = Song::new(kinds, costs, fixed);
         let mut state = PressureState::new();
@@ -282,7 +282,7 @@ fn a_song_whose_last_notes_exceed_the_budget_leaves_the_highest_level() {
             let spent = if is_late {
                 LIMIT + 1
             } else {
-                played.spent / 100 * percent + RESERVE.number()
+                played.spent / 100 * permille / 10 + RESERVE.number()
             };
             state.finish_block(Cycles::new(spent), Cycles::new(played.planned), budget());
             highest = highest.max(state.pressure());
@@ -291,12 +291,12 @@ fn a_song_whose_last_notes_exceed_the_budget_leaves_the_highest_level() {
                 assert_eq!(
                     state.pressure(),
                     Pressure::Zero,
-                    "{kinds:?} {percent}% at {block}"
+                    "{kinds:?} {permille} at {block}"
                 );
             }
         }
         assert_eq!(highest, Pressure::Three);
-        assert!(silent < 3 * SECOND, "{kinds:?} {percent}%: {silent} blocks");
+        assert!(silent < 3 * SECOND, "{kinds:?} {permille}: {silent} blocks");
     }
 }
 

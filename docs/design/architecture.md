@@ -197,7 +197,11 @@ About the first set of these cuts, the owner said on 2026-12-24: "loops are smoo
 
 For OD-93, the owner compared a first set of sounds from the FM tone and noise with recordings of both machines. On 2026-12-24 they said: "some of the 808 sounds are quite off. consider: could we use several different synthesis engines for different drum hits (e.g. kicks vs snares vs cymbals)? is there compute budget for more accurate emulation of the 808 and 909?" They added that otherwise fewer recordings and better 808 and 909 drums may be the better choice.
 
-About the recordings they said on the same day: "cymbal samples for the 909 sounds good. linndrum takes priority after 808 and 909." After hearing the models beside the originals, they said: "The new 808 and 909s sound very good". This accepts the use of separate models. The owner was also asked whether the 808 clap, closed hi-hat, and cymbal should be recordings, and named no exception. That all three are therefore synthesized is an agent's reading and not a decision. Sections 4.3.1 to 4.3.4 of `docs/design/engine.md` propose the design.
+About the recordings they said on the same day: "cymbal samples for the 909 sounds good. linndrum takes priority after 808 and 909." After hearing the models beside the originals, they said: "The new 808 and 909s sound very good". This accepts the use of separate models. The owner was also asked whether the 808 clap, closed hi-hat, and cymbal should be recordings, and named no exception. That the clap and the closed hi-hat are therefore synthesized is an agent's reading and not a decision. The owner decided on the cymbal later, as the next paragraph says.
+
+The owner then compared the 808 cymbal with the recording again and said: "The tail is what really sounds different". On 2026-12-24 they heard four versions beside the recording and chose version a, a corrected synthesis: "A sounds pretty close. Just needs to be louder on the attack". The others were the model of that time, a synthesized attack with a looped recording, and a recording that was cut short. Version a then got a louder attack. The owner heard it beside the recording on the same day and accepted it: "808 cymbal is bang-on. nice". Section 4.3.1 of `docs/design/engine.md` describes the chosen version.
+
+Sections 4.3.1 to 4.3.4 of `docs/design/engine.md` propose the design.
 
 For OD-94, the owner compared three ways to end a stolen synthesizer voice on 2026-12-24, in blind files. In each file, one take ends the voices in the ring-down of OD-62, one with a hard cut, and one with a fade over 256 frames, which lets the old voice go on under the new note:
 
@@ -364,10 +368,10 @@ The design uses the lower figure of 464 KiB. This split is a proposal for the be
 | Audio, USB, and screen buffers | 40 |
 | Code that runs from RAM | 64 |
 | Stacks and system | 32 |
-| Loops of the metal oscillators for both drum kits (Section 4.3.3 of `docs/design/engine.md`) | 8 |
-| Reserve | 9 |
+| Loops of the metal oscillators for both drum kits (Section 4.3.3 of `docs/design/engine.md`) | 15 |
+| Reserve | 2 |
 
-The second project takes 15,188 bytes (calculated, Section 7.9 of `docs/design/project-format.md`), and its own row is a proposal. It does not fit into the free part of the 48 KiB of the open project, so the row takes its 15 KiB from the reserve, which would otherwise be 24 KiB.
+The second project takes 15,188 bytes (calculated, Section 7.9 of `docs/design/project-format.md`), and its own row is a proposal. It does not fit into the free part of the 48 KiB of the open project, so the row takes its 15 KiB from the reserve, which would otherwise be 17 KiB. With the loops for the cymbal, only 2 KiB of reserve are left.
 
 Of the 48 KiB for the open project, 34,672 bytes have a use so far, with 4,160 bytes for the history of the undo (Section 4 of `docs/design/sequencer.md`).
 

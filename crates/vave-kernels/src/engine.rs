@@ -67,8 +67,8 @@ pub(crate) const KERNELS: &[Kernel] = &[
     ),
     Kernel::from_state("inserts", inserts::run, (160, 0xbf58_dbe8_a779_c323)),
     Kernel::from_state("waveform", waveform::run, (33, 0x512c_b617_817f_5d56)),
-    Kernel::from_state("kit-models", kit::run_models, (82, 0xf58e_b00e_91f2_af52)),
-    Kernel::from_state("kit-plain", kit::run_plain, (82, 0xd890_33ef_b290_11b6)),
+    Kernel::from_state("kit-models", kit::run_models, (82, 0x1b8c_1f4c_b654_9ac7)),
+    Kernel::from_state("kit-plain", kit::run_plain, (82, 0x8824_0b8f_99cf_54cd)),
     Kernel::from_state(
         "kit-recordings",
         kit::run_recordings,
@@ -89,7 +89,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_state(
         "song-slowest",
         |memory, emit| song::run(memory, &song::SLOWEST, Share::Both, emit),
-        (80, 0xd794_4859_b2c9_5d5f),
+        (80, 0xbcbf_dd48_38cb_905a),
     ),
     Kernel::from_state(
         "song-slowest-cpu0",
@@ -99,12 +99,12 @@ pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_state(
         "song-slowest-cpu1",
         |memory, emit| song::run(memory, &song::SLOWEST, Share::Cpu1, emit),
-        (64, 0x6d7c_57de_2f95_90ff),
+        (64, 0x06e2_d586_f38a_3c1a),
     ),
     Kernel::from_state(
         "song-busy",
         |memory, emit| song::run(memory, &song::BUSY, Share::Both, emit),
-        (80, 0x8c42_13eb_996f_89d5),
+        (80, 0xc69b_ee4b_432d_c4bc),
     ),
     Kernel::from_state(
         "song-busy-cpu0",
@@ -114,17 +114,17 @@ pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_state(
         "song-busy-cpu1",
         |memory, emit| song::run(memory, &song::BUSY, Share::Cpu1, emit),
-        (64, 0xf0dd_8865_f81a_d061),
+        (64, 0x6a58_62d0_6cb2_85f4),
     ),
     Kernel::from_state(
         "song-load",
         |memory, emit| song::run(memory, &song::LOAD, Share::Both, emit),
-        (80, 0x9b2c_33d2_9b3d_f5c4),
+        (80, 0xb451_8fda_4f45_1a1b),
     ),
     Kernel::from_state(
         "song-drums",
         |memory, emit| song::run(memory, &song::DRUMS, Share::Both, emit),
-        (80, 0x22e8_e8b9_a5e0_f152),
+        (80, 0x3065_f87f_c8e3_801e),
     ),
     Kernel::from_state(
         "song-drums-cpu0",
@@ -134,7 +134,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_state(
         "song-drums-cpu1",
         |memory, emit| song::run(memory, &song::DRUMS, Share::Cpu1, emit),
-        (64, 0xd475_9b10_e27b_10d2),
+        (64, 0x7418_c249_bd7e_be7e),
     ),
 ];
 

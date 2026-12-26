@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOT'
+usage: check-frame-sizes FILE.elf ...
+
+Checks that no function of the sound engine has a stack frame above 2,048 bytes,
+because its largest functions call each other on one stack. Prints the largest frame,
+and exits 1 when a larger one exists or when a function moves the stack in a way that
+the check does not know.
+
+It looks at the functions of vave-dsp, vave-mod, vave-seq, and vave-engine that the
+image holds under their own names, and follows every path through each one. A frame is
+the most that the function itself takes from the stack on one of them. A function that
+ends with a jump into another one also gets the frame of that one, if it is larger.
+What the compiler puts into a function of another crate counts there, and the check
+does not look at it.
+EOT
+}
+
+case "${1:-}" in
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    "")
+        usage >&2
+        exit 2
+        ;;
+esac
+
+# shellcheck source=scripts/device-toolchain.bash
+source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
+use_toolchain
+
+for file in "$@"; do
+    summary="$("${scripts}/stack-depth-code" --frames "${toolchain}/llvm/bin" "${file}")" \
+        || die "${file}: rejected, ${summary:-the check itself failed}"
+    printf '%s: %s\n' "${file}" "${summary}"
+done

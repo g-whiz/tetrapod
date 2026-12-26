@@ -90,8 +90,10 @@ pub enum VoiceKind {
     Snare,
     /// A drum hit with the model of a hi-hat.
     Hat,
-    /// A drum hit with the model of a cymbal or a cowbell.
+    /// A drum hit with the model of a cymbal.
     Cymbal,
+    /// A drum hit with the model of a cowbell.
+    Cowbell,
     /// A drum hit with the model of a clap.
     Clap,
     /// A snare in whose patch only the brightness and the decay move.
@@ -102,7 +104,7 @@ pub enum VoiceKind {
 
 impl VoiceKind {
     /// Every kind.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Synthesizer,
         Self::PlainSynthesizer,
         Self::Chop,
@@ -116,6 +118,7 @@ impl VoiceKind {
         Self::Snare,
         Self::Hat,
         Self::Cymbal,
+        Self::Cowbell,
         Self::Clap,
         Self::PlainSnare,
         Self::PlainCymbal,
@@ -128,19 +131,21 @@ impl VoiceKind {
     /// | Synthesizers | A quarter of the kernels `synthesizer` and `synthesizer-plain`, with a quarter of what 4 new notes add to the modulation |
     /// | Chops | The kernel `sampler`, whose chops play at the largest speed and start inside a block of the format, the same with whole tails in the kernel `sampler-tail`, and the kernel `sampler-plain` |
     /// | Other hits without a metal model | A quarter of a trial of 4 equal hits, each with 8 settings that move |
+    /// | Snares after their first block | The kernel `hit-snare-moving` with what a snare takes in a kit beside its model |
     /// | Snares and cymbals of a usual patch | The same, less a quarter of what the kernel `kit-plain` takes less than `kit-models` |
-    /// | Bass drums | The start from that trial, and the later blocks from the kernel `hit-kick-moving` with what a snare takes in a kit beside its model |
+    /// | Bass drums | The kernel `hit-kick-moving` with what a snare takes in a kit beside its model |
     /// | Cymbals | The kernel `kit-models`, less [`KIT`] and 3 snares |
-    /// | Hats | A trial of one hit, with what a cymbal of the kernel `kit-models` takes more than one in the same trial |
+    /// | Hats and cowbells | A trial of one hit, with what a hi-hat takes more beside a cymbal in the same trial |
     ///
     /// The hits do not include [`KIT`]. A single hit costs up to 5 thousand cycles less than
     /// the table says, because the kit then has no silence to write. A second hit with a metal
-    /// model costs less too, because the oscillators run once.
+    /// model costs less too, because the oscillators run once. They run twice if a cymbal
+    /// sounds beside a hi-hat or a cowbell, which the table covers.
     #[must_use]
     pub const fn cost(self) -> VoiceCost {
         match self {
-            Self::Synthesizer => VoiceCost::thousands(32, 28),
-            Self::PlainSynthesizer => VoiceCost::thousands(28, 23),
+            Self::Synthesizer => VoiceCost::thousands(33, 28),
+            Self::PlainSynthesizer => VoiceCost::thousands(28, 24),
             Self::Chop => VoiceCost::thousands(48, 36),
             Self::ReplacingChop => VoiceCost::thousands(76, 36),
             Self::PlainChop => VoiceCost::thousands(57, 26),
@@ -148,13 +153,14 @@ impl VoiceKind {
             Self::Recording => VoiceCost::thousands(38, 38),
             Self::LargeRecording => VoiceCost::thousands(36, 36),
             Self::Noise => VoiceCost::thousands(39, 39),
-            Self::Kick => VoiceCost::thousands(29, 28),
-            Self::Snare => VoiceCost::thousands(33, 31),
-            Self::Hat => VoiceCost::thousands(33, 32),
-            Self::Cymbal => VoiceCost::thousands(42, 42),
-            Self::Clap => VoiceCost::thousands(26, 25),
+            Self::Kick => VoiceCost::thousands(30, 28),
+            Self::Snare => VoiceCost::thousands(33, 32),
+            Self::Hat => VoiceCost::thousands(36, 34),
+            Self::Cymbal => VoiceCost::thousands(57, 57),
+            Self::Cowbell => VoiceCost::thousands(47, 46),
+            Self::Clap => VoiceCost::thousands(27, 26),
             Self::PlainSnare => VoiceCost::thousands(31, 29),
-            Self::PlainCymbal => VoiceCost::thousands(41, 40),
+            Self::PlainCymbal => VoiceCost::thousands(53, 51),
         }
     }
 }
@@ -202,10 +208,10 @@ pub const PLAIN_SYNTHESIZER_MODULATION: Cycles = Cycles::thousands(21);
 
 /// The modulation of a break track in the block in which a chop starts, from the kernel
 /// `sampler`. The first block of a new patch takes about 19 thousand cycles more.
-pub const SAMPLER_MODULATION: Cycles = Cycles::thousands(31);
+pub const SAMPLER_MODULATION: Cycles = Cycles::thousands(32);
 
 /// The same with the patch of the kernel `sampler-plain`.
-pub const PLAIN_SAMPLER_MODULATION: Cycles = Cycles::thousands(21);
+pub const PLAIN_SAMPLER_MODULATION: Cycles = Cycles::thousands(22);
 
 /// The modulation of a drum track with the start of 4 hits, from the kernel
 /// `load-track-drums`.
@@ -220,7 +226,7 @@ pub const QUICK_SUM: Cycles = Cycles::thousands(2);
 
 /// A plan that leaves something out, for a core without new notes, from the kernel
 /// `voice-plan`.
-pub const DECISION: Cycles = Cycles::new(8700);
+pub const DECISION: Cycles = Cycles::new(8900);
 
 /// What each new note on the core adds to such a plan.
 pub const DECISION_NOTE: Cycles = Cycles::new(600);
