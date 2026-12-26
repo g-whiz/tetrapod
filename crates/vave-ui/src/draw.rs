@@ -607,18 +607,18 @@ fn waveform(
     let mut before = None;
     let lines = columns.iter().map(move |column| {
         let Some((lowest, highest)) = column.range() else {
-            return [(0, 0)];
+            return (0, 0);
         };
         let (last_lowest, last_highest) = before
             .replace((lowest, highest))
             .unwrap_or((lowest, highest));
         let place = |sample: i8| middle * 16 - i16::from(sample) * height / 8;
         let (highest, lowest) = (highest.max(last_lowest), lowest.min(last_highest));
-        [(place(highest) - 8, place(lowest) + 8)]
+        (place(highest) - 8, place(lowest) + 8)
     });
     let width = i16::try_from(columns.len()).unwrap_or(240);
     let area = Area::new(x, middle - height - 1, width, 2 * height + 2);
-    canvas.lines(area, [colour], lines);
+    canvas.lines(area, lines, colour);
 }
 
 fn chop_cell(

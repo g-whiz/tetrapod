@@ -1,7 +1,7 @@
 use core::ops::Range;
 
 use crate::{
-    curves::{self, Curves, POINTS, Rows},
+    curves::{self, Curves, Layer, POINTS, Rows},
     keys::{self, Keys, Shape, TILE_WIDTH, TILES},
 };
 
@@ -341,8 +341,7 @@ impl<'pixels> Canvas<'pixels> {
         self
     }
 
-    /// Begins a part with a curve in an area, whose lines reach up to `reach`. Returns its
-    /// rows if any of it is still to be drawn.
+    /// Draws a curve in an area as a part of its own, with its layers above each other.
     ///
     /// `compute` takes this many cycles. It has to give the rows for the whole area, because
     /// other strips use them too. Curves with the same area follow each other directly, or a
@@ -350,10 +349,10 @@ impl<'pixels> Canvas<'pixels> {
     pub fn curve(
         &mut self,
         area: Area,
-        reach: Area,
+        layers: &[Layer],
         cycles: u32,
         compute: impl FnOnce(&mut Rows),
-    ) -> Option<Rows> {
+    ) {
         /// The estimated cycles to take a curve that is known.
         const KNOWN: u32 = 1_000;
         let number = match self.curve {
@@ -362,24 +361,83 @@ impl<'pixels> Canvas<'pixels> {
         };
         let name = (area, number);
         self.curve = Some(name);
-        if !self.touches(reach) {
-            return None;
+        let whole = (area.y * 16, (area.y + area.height) * 16);
+        if !layers
+            .iter()
+            .any(|layer| self.touches(layer.reach(area, whole)))
+        {
+            return;
         }
         let known = self
             .curves
             .as_ref()
             .and_then(|curves| curves.get(name).copied());
         if !self.begin_part(if known.is_some() { KNOWN } else { cycles }) {
-            return None;
+            return;
         }
-        Some(known.unwrap_or_else(|| {
+        let rows = known.unwrap_or_else(|| {
             let mut rows = [0; POINTS];
             compute(&mut rows);
             if let Some(curves) = &mut self.curves {
                 curves.keep(name, &rows);
             }
             rows
-        }))
+        });
+        self.layers(area, &rows, layers);
+    }
+
+    fn layers(&mut self, area: Area, rows: &Rows, layers: &[Layer]) {
+        /// The estimated cycles of a column that is only counted, and of one that is drawn.
+        const COLUMN: (u32, u32) = (30, 120);
+        /// The estimated cycles of a layer for a row, and for each of its pixels.
+        const FILLED: Effort = (100, 8);
+        const LINE: Effort = (100, 2);
+        let columns = self.columns_of(area.x..area.x + area.width);
+        let first = usize::from((columns.start - area.x).unsigned_abs());
+        let near = rows.get(first..).unwrap_or_default();
+        let near = near.get(..columns.len() + 2).unwrap_or(near);
+        let ends = near
+            .iter()
+            .fold((i16::MAX, i16::MIN), |(highest, lowest), row| {
+                (highest.min(*row), lowest.max(*row))
+            });
+        let drawn = Area::new(
+            columns.start,
+            area.y,
+            columns.end - columns.start,
+            area.height,
+        );
+        if near.len() < 3 {
+            return;
+        }
+        for layer in layers {
+            let effort = match layer {
+                Layer::Below(_) | Layer::BothSides(_) => FILLED,
+                Layer::Line(..) => LINE,
+            };
+            if !self.takes(layer.reach(drawn, ends), effort) {
+                continue;
+            }
+            let bottom = (area.y + area.height) * 16;
+            let top = self.top;
+            let lines = near.array_windows();
+            let lines = lines.map(|near| in_strip(layer.ends(*near, bottom), top));
+            self.draw_lines(columns.start, lines, layer.colour());
+            let cycles = match self.target {
+                Target::Keys(_) => COLUMN.0,
+                Target::Pixels(_) => COLUMN.1,
+            };
+            self.spend(cycles * u32::from(drawn.width.unsigned_abs()));
+        }
+    }
+
+    /// Draws vertical lines side by side from the column `x` on, whose ends are in sixteenths
+    /// of a pixel below the top of the strip.
+    fn draw_lines(&mut self, x: i16, lines: impl Iterator<Item = (i16, i16)>, colour: Colour) {
+        match &mut self.target {
+            Target::Keys(keys) => keys::add_lines(keys, x, lines, colour),
+            Target::Pixels(pixels) => draw_lines(pixels, x, lines, colour),
+        }
     }
 
     /// Begins a part of the content, which takes this many cycles beside its shapes.
@@ -706,38 +764,18 @@ impl<'pixels> Canvas<'pixels> {
     /// Draws vertical lines side by side, each one pixel wide, from the left edge of `area`
     /// on. Lines or parts of them outside its rows may be left out.
     ///
-    /// Each column has a line for each colour, and later ones cover the earlier ones. A line
-    /// has an upper and a lower end in sixteenths of a pixel. Pixels at the ends are covered
-    /// partly.
-    pub fn lines<const LAYERS: usize>(
-        &mut self,
-        area: Area,
-        colours: [Colour; LAYERS],
-        lines: impl Iterator<Item = [(i16, i16); LAYERS]>,
-    ) {
+    /// Each line has an upper and a lower end in sixteenths of a pixel. Pixels at the ends
+    /// are covered partly.
+    pub fn lines(&mut self, area: Area, lines: impl Iterator<Item = (i16, i16)>, colour: Colour) {
         if !self.takes(area, SINGLE) {
             return;
         }
-        let strip = (self.top * 16, (self.top + Self::HEIGHT) * 16);
-        for (x, lines) in (area.x..self.columns.1).zip(lines) {
-            if x < self.columns.0 {
-                continue;
-            }
-            for ((upper, lower), colour) in lines.into_iter().zip(colours) {
-                let (upper, lower) = (upper.max(strip.0), lower.min(strip.1));
-                if upper >= lower {
-                    continue;
-                }
-                if let Target::Keys(keys) = &mut self.target {
-                    keys::add_line(keys, x, (upper - strip.0, lower - strip.0), colour);
-                    continue;
-                }
-                for y in upper.div_euclid(16)..=(lower - 1).div_euclid(16) {
-                    let covered = lower.min(y * 16 + 16) - upper.max(y * 16);
-                    self.blend(x, y, colour, covered.unsigned_abs() * (SOLID / 16));
-                }
-            }
-        }
+        let first = area.x.max(self.columns.0);
+        let skipped = usize::from((first - area.x).unsigned_abs());
+        let count = usize::try_from(self.columns.1 - first).unwrap_or_default();
+        let top = self.top;
+        let lines = lines.skip(skipped).take(count);
+        self.draw_lines(first, lines.map(|ends| in_strip(ends, top)), colour);
     }
 
     /// Draws an icon.
@@ -842,6 +880,72 @@ impl<'pixels> Canvas<'pixels> {
                 let below = Colour::from_pixel(*pixel);
                 below.mixed(colour, weight).to_pixel()
             };
+        }
+    }
+}
+
+/// Returns the ends of a vertical line below the top of a strip, from 0 to 128, or twice 0 if
+/// the line does not touch it. All ends are in sixteenths of a pixel.
+fn in_strip((upper, lower): (i16, i16), top: i16) -> (i16, i16) {
+    let (upper, lower) = (upper - top * 16, lower - top * 16);
+    let (upper, lower) = (upper.max(0), lower.min(Canvas::HEIGHT * 16));
+    if upper < lower {
+        (upper, lower)
+    } else {
+        (0, 0)
+    }
+}
+
+/// Draws vertical lines side by side from the column `x` on, which lies on the display. The
+/// ends are in sixteenths of a pixel below the top of the strip, from 0 to 128. Neighbours with
+/// the same ends are drawn together.
+fn draw_lines(
+    pixels: &mut Pixels,
+    x: i16,
+    lines: impl Iterator<Item = (i16, i16)>,
+    colour: Colour,
+) {
+    let first = usize::from(x.unsigned_abs());
+    let (mut start, mut end, mut last) = (first, first, (0, 0));
+    for ends in lines {
+        if ends != last {
+            draw_bar(pixels, start..end, last, colour);
+            (start, last) = (end, ends);
+        }
+        end += 1;
+    }
+    draw_bar(pixels, start..end, last, colour);
+}
+
+/// Draws a bar between an upper and a lower end in sixteenths of a pixel.
+fn draw_bar(
+    pixels: &mut Pixels,
+    columns: Range<usize>,
+    (upper, lower): (i16, i16),
+    colour: Colour,
+) {
+    if upper >= lower {
+        return;
+    }
+    let full = colour.to_pixel();
+    let place = |row: i16| usize::from(row.unsigned_abs());
+    let rows = place(upper / 16)..place((lower + 15) / 16);
+    let tops = (upper / 16 * 16..).step_by(16);
+    for (row, top) in pixels
+        .get_mut(rows)
+        .unwrap_or_default()
+        .iter_mut()
+        .zip(tops)
+    {
+        let covered = lower.min(top + 16) - upper.max(top);
+        let row = row.get_mut(columns.clone()).unwrap_or_default();
+        if covered == 16 {
+            row.fill(full);
+            continue;
+        }
+        let weight = covered.unsigned_abs() * (SOLID / 16);
+        for pixel in row {
+            *pixel = Colour::from_pixel(*pixel).mixed(colour, weight).to_pixel();
         }
     }
 }

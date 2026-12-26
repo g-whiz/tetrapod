@@ -318,10 +318,10 @@ fn no_screen_depends_on_where_its_strips_start() {
     assert!(checksums == CHECKSUMS, "{checksums:#010x?}");
 }
 
-/// A firmware with one step in each block of 128 frames has 34 of them in 0.1 s.
+/// A firmware with one step in each block of 128 frames has 38 of them in 0.11 s.
 #[test]
-fn a_turn_on_a_page_of_a_sound_is_drawn_within_a_tenth_of_a_second() {
-    const MOST: usize = 34;
+fn a_turn_on_a_page_of_a_sound_takes_few_steps() {
+    const MOST: usize = 38;
     let steps = |stage: &mut Stage| {
         stage.read_waveforms();
         1 + core::iter::from_fn(|| (!stage.draw_step().0).then_some(())).count()

@@ -214,8 +214,8 @@ impl Picture {
             return self.leave_strip();
         };
         let end = (start..TILES.min(start + PART))
-            .find(|tile| old.get(*tile) == new.get(*tile))
-            .unwrap_or_else(|| TILES.min(start + PART));
+            .rfind(|tile| old.get(*tile) != new.get(*tile))
+            .map_or(start + 1, |last| last + 1);
         let top = top_of(strip);
         let columns = coordinate(start * TILE_WIDTH)..coordinate(end * TILE_WIDTH);
         let mut canvas = Canvas::part(

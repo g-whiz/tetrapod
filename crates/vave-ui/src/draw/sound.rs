@@ -5,12 +5,12 @@ use vave_mod::Norm;
 
 use super::{
     CARD_RADIUS, CARD_SIZE, COLUMN, COLUMN_WIDTH, GAP, PANEL_RADIUS, card, card_place, drums,
-    plot::{LINE, Layer, THIN_LINE, curve, fall, fraction, root},
+    plot::{LINE, THIN_LINE, curve, fall, fraction, root},
     text_around, text_before, value,
 };
 use crate::{
     Interface, Session, TrackKind,
-    canvas::{Area, Canvas, Colour, Icon, LARGE, SMALL},
+    canvas::{Area, Canvas, Colour, Icon, LARGE, Layer, SMALL},
     pages::{CARDS, MAIN_VALUES, Picture, SynthesizerPicture},
     shapes,
     sound::{
@@ -170,7 +170,7 @@ fn synthesizer_picture(
                 let area = Area::new(panel.x + 11, 37, 92, 72);
                 canvas.fill(Area::new(area.x, 73, area.width, 1), look.guide());
                 let (is_pulse, width) = oscillator(sound, number);
-                curve(canvas, area, 1, look.line(), |place| {
+                curve(canvas, area, 1, &look.line(), |place| {
                     0.5 + 0.5 * wave(is_pulse, width, place * 1.999)
                 });
             }
@@ -224,7 +224,7 @@ fn mix(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, area: Area, periods: f
     let [(first, first_width), (second, second_width)] = [0, 2].map(|n| oscillator(sound, n));
     let part = sound.stored(5).to_f32();
     let ratio = exp2(sound.value(4) / 12.0);
-    curve(canvas, area, 1, look.line(), |place| {
+    curve(canvas, area, 1, &look.line(), |place| {
         let place = place * periods;
         let first = wave(first, first_width, place);
         let second = wave(second, second_width, place * ratio);
@@ -275,7 +275,7 @@ impl Response {
 
 fn filter(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, area: Area, look: &Look) {
     let response = Response::new(sound, 0.0);
-    curve(canvas, area, 3, look.filled(), |place| response.at(place));
+    curve(canvas, area, 3, &look.filled(), |place| response.at(place));
     canvas.begin_part(0);
     let place = point(area, response.cutoff, response.at(response.cutoff));
     dot(canvas, place, look.back);
@@ -299,7 +299,7 @@ fn filter_with_envelope(
     }
     let (rest, moved) = (Response::new(sound, 0.0), Response::new(sound, amount));
     let line = [Layer::Line(THIN_LINE, theme::TEXT)];
-    curve(canvas, area, 3, line, |place| moved.at(place));
+    curve(canvas, area, 3, &line, |place| moved.at(place));
     canvas.begin_part(0);
     let (from, y) = point(area, rest.cutoff, rest.at(rest.cutoff));
     let (to, _) = point(area, moved.cutoff, 0.0);
@@ -316,13 +316,13 @@ fn arrow(canvas: &mut Canvas<'_>, (from, to, y): (i16, i16, i16), look: &Look) {
     }
     let line = Area::new(left + 9, y - 1, right - left - 18, 2);
     canvas.fill(line, theme::TEXT);
-    let head = |width: i16| [(y * 16 - 10 * width, y * 16 + 10 * width)];
+    let head = |width: i16| (y * 16 - 10 * width, y * 16 + 10 * width);
     let place = |x: i16| Area::new(x, y - HEAD, HEAD, 2 * HEAD);
     if to > from {
         let lines = (1..=HEAD).rev().map(head);
-        canvas.lines(place(to - 2 - HEAD), [theme::TEXT], lines);
+        canvas.lines(place(to - 2 - HEAD), lines, theme::TEXT);
     } else {
-        canvas.lines(place(to + 2), [theme::TEXT], (1..=HEAD).map(head));
+        canvas.lines(place(to + 2), (1..=HEAD).map(head), theme::TEXT);
     }
     let middle = i16::midpoint(left, right);
     canvas.fill(Area::new(middle - 10, y - 6, 20, 12), look.back);
@@ -380,7 +380,7 @@ impl Corners {
 
 fn envelope(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, first: u8, area: Area, look: &Look) {
     let corners = Corners::new(sound, first);
-    curve(canvas, area, 2, look.filled(), |place| corners.at(place));
+    curve(canvas, area, 2, &look.filled(), |place| corners.at(place));
 }
 
 /// Marks the four places of an envelope that the knobs move.
@@ -430,7 +430,7 @@ fn voices(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, area: Area, look: &
                 0.5 - 0.36 * place
             }
         };
-        curve(canvas, area, 4, look.line(), height);
+        curve(canvas, area, 4, &look.line(), height);
         canvas.begin_part(0);
         let end = point(area, 1.0, height(1.0));
         disc(canvas, end, 4, look.shades.full);
@@ -467,7 +467,7 @@ fn glide(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, look: &Look) {
     let (is_settling, only_connected) = (sound.is_on(17), sound.is_on(18));
     let time = 0.6 * sound.stored(16).to_f32();
     let line = Area::new(16, 22, 208, 72);
-    curve(canvas, line, 1, look.line(), |place| {
+    curve(canvas, line, 1, &look.line(), |place| {
         let part = (place - START) / time.max(0.001);
         let rest = match (place < START, is_settling) {
             (true, _) => 1.0,

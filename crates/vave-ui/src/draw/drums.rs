@@ -6,13 +6,13 @@ use vave_dsp::{exp2, log2};
 
 use super::{
     CARD_RADIUS, COLUMN, COLUMN_WIDTH, GAP, KIT_ICONS, Label, PANEL_RADIUS, card,
-    plot::{LINE, Layer, THIN_LINE, curve, fall, fraction, root, sine_of},
+    plot::{LINE, THIN_LINE, curve, fall, fraction, root, sine_of},
     sound::{self, LEFT_PANEL, Look, PANEL, RIGHT_PANEL, disc, dot, point, stage, stage_place},
     text_around, text_before, value,
 };
 use crate::{
     HitIndex, HitKind, Interface, KitSound, Session,
-    canvas::{Area, Canvas, Icon},
+    canvas::{Area, Canvas, Icon, Layer},
     pages::HitPicture,
     shapes,
     sound::{KIT_PITCH, place},
@@ -218,7 +218,7 @@ fn drum(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
     middle(canvas, WHOLE, look);
     let (level, long) = (hit.height(3), (1.9 * hit.share(9)).clamp(0.02, 1.0));
     let height = |along: f32| level * fall((along - 0.02) / long);
-    curve(canvas, UPPER, 4, [Layer::BothSides(look.area())], height);
+    curve(canvas, UPPER, 4, &[Layer::BothSides(look.area())], height);
     let sweep = hit.value(5) / 17.0;
     let sweep_time = hit.share(6).max(0.01);
     let (pace, drive) = (0.08 * root(hit.value(4) / 52.0), 8.0 * hit.share(13));
@@ -231,7 +231,7 @@ fn drum(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
         0.5 + 0.5 * driven * height(along)
     };
     let line = Layer::Line(LINE, look.shades.full);
-    curve(canvas, WHOLE, 2, [line], wave);
+    curve(canvas, WHOLE, 2, &[line], wave);
 }
 
 const FALLS: Area = Area::new(14, 18, 212, 112);
@@ -241,7 +241,7 @@ fn loudness(canvas: &mut Canvas<'_>, hit: &Hit<'_>, hold: f32, look: &Look) {
     let long = (1.9 * hit.share(9)).clamp(0.02, 1.0);
     let line = Layer::Line(THIN_LINE, look.back.mixed(look.shades.full, 192));
     let layers = [Layer::Below(look.area()), line];
-    curve(canvas, FALLS, 2, layers, |along| {
+    curve(canvas, FALLS, 2, &layers, |along| {
         0.86 * fall((along - hold) / long)
     });
 }
@@ -252,7 +252,7 @@ fn sweep(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
     loudness(canvas, hit, hold, look);
     let (depth, time) = (0.9 * hit.share(5), hit.share(6).max(0.01));
     let layers = [Layer::Line(48, look.back), Layer::Line(LINE, theme::TEXT)];
-    curve(canvas, FALLS, 2, layers, |along| {
+    curve(canvas, FALLS, 2, &layers, |along| {
         0.1 + depth * fall(along / time)
     });
     canvas.begin_part(0);
@@ -271,7 +271,7 @@ fn two_tones(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
             Layer::Line(36, look.back),
             Layer::Line(THIN_LINE, theme::TEXT),
         ];
-        curve(canvas, FALLS, 2, layers, |along| {
+        curve(canvas, FALLS, 2, &layers, |along| {
             low + depth * fall(along / time)
         });
     }
@@ -316,7 +316,13 @@ fn click(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
         let is_gap = fraction(place) * distance >= (distance - 1.8).max(1.0);
         if is_gap || along >= 1.0 { 0.0 } else { height }
     };
-    curve(canvas, UPPER, 1, [Layer::BothSides(look.shades.full)], bars);
+    curve(
+        canvas,
+        UPPER,
+        1,
+        &[Layer::BothSides(look.shades.full)],
+        bars,
+    );
 }
 
 /// Returns the height of a bar of noise from 0.35 to 1.
@@ -341,7 +347,7 @@ fn metal(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
     let width = long.clamp(4.0, f32::from(LEFT.width)) as i16;
     let height = |along: f32| fall(along * f32::from(width) / long);
     let upper = Area::new(LEFT.x, LEFT.y, width, 54);
-    curve(canvas, upper, 2, [Layer::BothSides(look.area())], height);
+    curve(canvas, upper, 2, &[Layer::BothSides(look.area())], height);
     let teeth = 0.75 * hit.share(7);
     let wave = |along: f32| {
         let turns = along * f32::from(width) / PERIOD;
@@ -350,7 +356,7 @@ fn metal(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
         0.5 + 0.5 * height(along) * wave
     };
     let whole = Area::new(LEFT.x, LEFT.y, width, LEFT.height);
-    curve(canvas, whole, 1, [Layer::Line(16, look.shades.full)], wave);
+    curve(canvas, whole, 1, &[Layer::Line(16, look.shades.full)], wave);
 }
 
 /// Draws the bursts of a clap, of which the last one is the longest.
@@ -371,7 +377,7 @@ fn bursts(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
         canvas,
         upper,
         1,
-        [Layer::BothSides(look.shades.full)],
+        &[Layer::BothSides(look.shades.full)],
         height,
     );
 }
@@ -391,8 +397,8 @@ fn spectrum(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
         whole(along) / root(1.0 + below)
     };
     let grey = Layer::Below(look.back.mixed(theme::QUIET_TEXT, 72));
-    curve(canvas, area, 2, [grey], whole);
-    curve(canvas, area, 2, look.filled(), kept);
+    curve(canvas, area, 2, &[grey], whole);
+    curve(canvas, area, 2, &look.filled(), kept);
     canvas.begin_part(0);
     dot(canvas, point(area, edge, kept(edge)), look.back);
 }
@@ -402,7 +408,7 @@ fn tail(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
     middle(canvas, WHOLE, look);
     for (level, decay, colour) in [(1, 12, look.area()), (3, 9, look.shades.full)] {
         let (height, width) = (hit.height(level), hit.width(decay));
-        curve(canvas, UPPER, 2, [Layer::BothSides(colour)], |along| {
+        curve(canvas, UPPER, 2, &[Layer::BothSides(colour)], |along| {
             height * fall(along / width)
         });
     }

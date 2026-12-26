@@ -85,14 +85,34 @@ pub(crate) fn add_area(
     }
 }
 
-/// Adds a vertical line, which is one pixel wide, to the key of its tile. `ends` are the
-/// upper and the lower end in sixteenths of a pixel below the top of the strip, from 0 to 128.
-pub(crate) fn add_line(keys: &mut Keys, x: i16, ends: (i16, i16), colour: Colour) {
-    let words = [
-        colour.bits() << 8 | Shape::Line as u32,
-        pair(x, ends.0 << 8 | ends.1),
-    ];
-    add(keys, usize::from(x.unsigned_abs()) / TILE_WIDTH, words);
+/// Adds vertical lines side by side from the column `x` on to the keys of their tiles. The
+/// ends are in sixteenths of a pixel below the top of the strip, from 0 to 128, and equal for
+/// a column without a line.
+///
+/// Only the columns at which the ends change count, so an even area takes one word pair for
+/// each tile.
+pub(crate) fn add_lines(
+    keys: &mut Keys,
+    x: i16,
+    lines: impl Iterator<Item = (i16, i16)>,
+    colour: Colour,
+) {
+    const NONE: (i16, i16) = (0, 0);
+    let kind = colour.bits() << 8 | Shape::Line as u32;
+    let first = usize::from(x.unsigned_abs());
+    let (mut tile, mut column) = (first / TILE_WIDTH, first % TILE_WIDTH);
+    let mut last = NONE;
+    for (place, ends) in (x..).zip(lines.chain([NONE])) {
+        if ends != last {
+            let ends = pair(place, ends.0 << 8 | ends.1);
+            add(keys, tile, [kind, ends]);
+        }
+        last = ends;
+        column += 1;
+        if column == TILE_WIDTH {
+            (tile, column, last) = (tile + 1, 0, NONE);
+        }
+    }
 }
 
 /// Adds a picture to the keys of the tiles that it touches. Its data stays the same as

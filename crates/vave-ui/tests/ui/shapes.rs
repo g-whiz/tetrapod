@@ -1,6 +1,8 @@
-use std::cell::Cell;
+use core::cell::Cell;
 
-use vave_ui::canvas::{Area, Canvas, Colour, Curves, LARGE, POINTS, Pixels, ROWS, SMALL, WIDTH};
+use vave_ui::canvas::{
+    Area, Canvas, Colour, Curves, LARGE, Layer, POINTS, Pixels, ROWS, SMALL, WIDTH,
+};
 
 const BACK: Colour = Colour::new(0, 0, 0);
 const FRONT: Colour = Colour::new(255, 255, 255);
@@ -21,11 +23,21 @@ fn drawn(first: i16, draw: impl Fn(&mut Canvas<'_>)) -> Vec<[u16; WIDTH]> {
 }
 
 fn all_shapes(canvas: &mut Canvas<'_>) {
-    let near = (0..60).map(|x| [(x * 9, 700 + x * 23), (x * 9, 300)]);
-    canvas.lines(Area::new(120, 0, 60, 129), [FRONT, BACK], near);
-    let short = (0..9).map(|x| [(300 - x, 300 + x)]);
-    canvas.lines(Area::new(-3, 18, 9, 2), [FRONT], short);
-    canvas.lines(Area::new(236, 5, 9, 1), [FRONT], (0..9).map(|_| [(90, 80)]));
+    let layers = [
+        Layer::Below(BACK),
+        Layer::BothSides(FRONT),
+        Layer::Line(20, BACK),
+    ];
+    canvas.curve(Area::new(120, 3, 60, 30), &layers, 0, |rows| {
+        for (row, height) in rows.iter_mut().zip((0..240).rev().step_by(4)) {
+            *row = 48 + height * 2;
+        }
+    });
+    let near = (0..60).map(|x| (x * 9, 700 + x * 23));
+    canvas.lines(Area::new(120, 0, 60, 129), near, FRONT);
+    let short = (0..9).map(|x| (300 - x, 300 + x));
+    canvas.lines(Area::new(-3, 18, 9, 2), short, FRONT);
+    canvas.lines(Area::new(236, 5, 9, 1), (0..9).map(|_| (90, 80)), FRONT);
     canvas.rounded(Area::new(3, 5, 41, 37), 9, FRONT);
     canvas.rounded(Area::new(50, 11, 7, 30), 20, FRONT);
     canvas.rounded(Area::new(-6, -4, 20, 20), 8, FRONT);
@@ -116,23 +128,30 @@ fn a_part_of_a_frame_colours_only_the_corners_that_it_has_reached() {
 fn a_curve_is_computed_once_until_it_is_forgotten() {
     let (area, computed) = (Area::new(10, 0, 50, 64), Cell::new(0));
     let mut curves = Curves::new();
-    let rows = |curves: &mut Curves, top: i16| {
+    let draw = |curves: &mut Curves, top: i16| {
         let mut pixels: Pixels = [[0; WIDTH]; ROWS];
         let mut canvas = Canvas::new(&mut pixels, top).with_curves(curves);
-        [3, 4].map(|row| {
-            let rows = canvas.curve(area, area, 100, |rows| {
+        for (row, colour) in [(12, FRONT), (36, BACK)] {
+            canvas.curve(area, &[Layer::Below(colour)], 100, |rows| {
                 computed.set(computed.get() + 1);
-                *rows = [row; POINTS];
+                *rows = [row * 16; POINTS];
             });
-            rows.map(|rows| rows[POINTS - 1])
-        })
+        }
+        pixels.map(|row| row[59])
     };
-    for top in (0..64).step_by(ROWS) {
-        assert_eq!(rows(&mut curves, top), [Some(3), Some(4)]);
-    }
-    assert_eq!(rows(&mut curves, 64), [None, None], "it lies above");
-    assert_eq!(computed.get(), 2);
+    let mut computed_after = |top| {
+        let column = draw(&mut curves, top);
+        (column, computed.get())
+    };
+    assert_eq!(computed_after(0), ([0; ROWS], 2));
+    let white = u16::MAX;
+    assert_eq!(computed_after(16), ([white; ROWS], 2));
+    assert_eq!(
+        computed_after(32),
+        ([white, white, white, white, 0, 0, 0, 0], 2)
+    );
+    assert_eq!(computed_after(64), ([0; ROWS], 2), "it lies above");
     curves.forget();
-    assert_eq!(rows(&mut curves, 0), [Some(3), Some(4)]);
+    draw(&mut curves, 16);
     assert_eq!(computed.get(), 4);
 }

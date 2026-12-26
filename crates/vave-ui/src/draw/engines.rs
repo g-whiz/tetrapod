@@ -2,12 +2,12 @@
 
 use super::{
     CARD_SIZE, PANEL_RADIUS, card, card_place,
-    plot::{Layer, THIN_LINE, curve, fraction, sine_of},
+    plot::{THIN_LINE, curve, fraction, sine_of},
     sound::{QUIET_SHARE, disc},
 };
 use crate::{
     Interface,
-    canvas::{Area, Canvas, Colour},
+    canvas::{Area, Canvas, Colour, Layer},
     interface::{ENGINE_IN_USE, ENGINES},
     theme,
 };
@@ -47,8 +47,10 @@ pub(super) fn draw(canvas: &mut Canvas<'_>, interface: &Interface) {
         let inside = Area::new(x + 13, y + 33, 88, 62);
         let line = [Layer::Line(LINE, front)];
         match engine {
-            0 => curve(canvas, inside, 1, line, |place| fraction(0.5 + 2.0 * place)),
-            1 => curve(canvas, inside, 1, line, |place| {
+            0 => curve(canvas, inside, 1, &line, |place| {
+                fraction(0.5 + 2.0 * place)
+            }),
+            1 => curve(canvas, inside, 1, &line, |place| {
                 let turns = 4.5 * place + 0.414 * sine_of(place);
                 0.5 + 0.48 * sine_of(turns)
             }),
@@ -67,7 +69,7 @@ fn wavetable(canvas: &mut Canvas<'_>, area: Area, front: Colour, back: Colour) {
     {
         let wave = Area::new(area.x + 26 - 8 * row, area.y - 6 + 13 * row, 60, 26);
         let line = Layer::Line(LINE - 4, back.mixed(front, share));
-        curve(canvas, wave, 1, [Layer::Below(back), line], |place| {
+        curve(canvas, wave, 1, &[Layer::Below(back), line], |place| {
             let sine = sine_of(place);
             let square = (4.0 * sine).clamp(-1.0, 1.0);
             f32::midpoint(1.0, sine + squareness * (square - sine))
@@ -81,11 +83,11 @@ fn string(canvas: &mut Canvas<'_>, area: Area, (front, white): (Colour, Colour),
     let quiet = back.mixed(front, 128);
     for side in [0.5, -0.5] {
         let line = [Layer::Line(THIN_LINE + 4, quiet)];
-        curve(canvas, swing, 2, line, |place| {
+        curve(canvas, swing, 2, &line, |place| {
             0.5 + side * sine_of(0.5 * place)
         });
     }
-    curve(canvas, swing, 2, [Layer::Line(LINE, front)], |place| {
+    curve(canvas, swing, 2, &[Layer::Line(LINE, front)], |place| {
         0.5 + 0.25 * sine_of(place)
     });
     canvas.begin_part(0);
