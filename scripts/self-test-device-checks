@@ -74,12 +74,16 @@ replace() {
         printf 'self-test-device-checks: %s holds no "%s"\n' "${3##*/}" "$1" >&2
         exit 1
     fi
+    if [[ "$(stat --format=%s -- "$3")" != "$(stat --format=%s -- "$4")" ]]; then
+        printf 'self-test-device-checks: "%s" and its replacement differ in length\n' "$1" >&2
+        exit 1
+    fi
 }
 
 head -c 1000 "${release}" >"${work}/truncated.bin"
 # Asks the ROM for something else, and leaves out the wait after the hold of the second
 # processor: `r0 = 10` before the call of the wait becomes `r0 = 0`.
-replace '\x40\x2a\xbf\xea\x95\xff' '\x40\x20\xbf\xea\x95\xff' "${test}" "${work}/no-wait.bin"
+replace '\x40[\x2a]\xbf\xea\x95\xff' '\x40\x20\xbf\xea\x95\xff' "${test}" "${work}/no-wait.bin"
 replace usb_update_mode usb_update_modf "${work}/no-wait.bin" "${work}/text.bin"
 for image in "${release}" "${test}" "${core}"; do
     replace VBRC VBRX "${image}" "${work}/marker-${image##*/}"
@@ -131,6 +135,7 @@ replace_function() {
     cp -- "${images}/$1.bin" "$4"
     dd if="$4.code" of="$4" bs=1 seek="$((16#${address} - 0x02000120))" conv=notrunc status=none
 }
+replace_function vave-prototype 4draw6screen "rts" "${work}/blind.bin"
 replace_function vave-prototype 9Interface6handle "rts" "${work}/deaf.bin"
 replace_function vave-prototype 5Sound6render "rts" "${work}/mute.bin"
 replace_function vave-prototype 9Interface6handle $'r0 = 0x10000\n[r0+0] |= 0x10\n1:\ngoto 1b' "${work}/reset.bin"
@@ -459,7 +464,8 @@ fi
 expect_package_failure "does not name the FM-1" prototype.fwsc "${images}/vave-prototype.elf"
 expect_rejection recovery-block "${images}/vave-prototype.bin" "${test}" "${core}" "the recovery core in the release build differs"
 expect_rejection prototype "${images}/vave-firmware-emulator.bin" "expected only the line of the start"
-expect_rejection prototype "${work}/deaf.bin" "the screen stays the same after: a key on the first screen"
+expect_rejection prototype "${work}/blind.bin" "the screen stays the same after: a key on the first screen"
+expect_rejection prototype "${work}/deaf.bin" "the loudest sample is 0 in: a clip of drums"
 expect_rejection prototype "${work}/mute.bin" "the loudest sample is 0 in: a clip of drums"
 expect_rejection prototype "${work}/reset.bin" "the processor faulted: the image reset the chip"
 expect_rejection prototype "${work}/fault.bin" "the processor faulted: "
