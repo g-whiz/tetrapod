@@ -7,7 +7,8 @@ usage: self-test-publish-page
 
 Runs scripts/publish-page in a throwaway repository with a program in place of
 gh, and fails unless it starts the workflow only with the right settings, and
-cancels a run for another commit. Nothing reaches GitHub.
+cancels a run for another commit. Also fails unless a page is built for
+publishing only from a clean commit on main of GitHub. Nothing reaches GitHub.
 USAGE
 }
 
@@ -23,7 +24,8 @@ case "$#:${1:-}" in
         ;;
 esac
 
-script="$(realpath "$(dirname "${BASH_SOURCE[0]}")")/publish-page"
+scripts="$(realpath "$(dirname "${BASH_SOURCE[0]}")")"
+script="${scripts}/publish-page"
 work="$(mktemp -d)"
 trap 'rm -rf -- "${work}"' EXIT
 mkdir "${work}/bin"
@@ -118,4 +120,29 @@ expect "no network" 1 "" "error connecting to" GH_ERROR="error connecting to api
 expect "no login" 1 "" "gh auth login" GH_ERROR="To get started with GitHub CLI, please run: gh auth login"
 commit second
 expect "main here is not on GitHub" 1 "" "but on GitHub it is"
+
+# expect_source NAME MODE STATUS MESSAGE: checks the source of a page in the clone.
+expect_source() {
+    local status=0 output
+    output="$(
+        # shellcheck source=scripts/page-common.bash
+        source "${scripts}/page-common.bash"
+        root="${work}/clone"
+        check_source "$2" 2>&1
+    )" || status=$?
+    if [[ "${status}" != "$3" || "${output}" != *"$4"* || (-z "$4" && -n "${output}") ]]; then
+        printf 'self-test-publish-page: %s: exit %s with "%s", expected %s with "%s"\n' \
+            "$1" "${status}" "${output}" "$3" "$4" >&2
+        exit 1
+    fi
+    cases=$((cases + 1))
+}
+expect_source "a commit that is not on GitHub" publishable 1 "is not on origin/main"
+expect_source "the same commit for this computer" build 0 ""
+git push --quiet origin main
+expect_source "a commit of main on GitHub" publishable 0 ""
+touch untracked
+expect_source "an untracked file" publishable 1 "there are files that"
+expect_source "an untracked file for this computer" build 0 "do not publish this build"
+rm untracked
 printf 'publish-page self-test passed: %s cases\n' "${cases}"

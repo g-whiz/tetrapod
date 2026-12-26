@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'USAGE'
+usage: self-test-page-files
+
+Checks small directories in place of a page, and fails unless the check of the
+files rejects a missing file, another file, and a file that names something of
+this computer or no version.
+USAGE
+}
+
+case "$#:${1:-}" in
+    0:) ;;
+    1:-h | 1:--help)
+        usage
+        exit 0
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
+
+scripts="$(realpath "$(dirname "${BASH_SOURCE[0]}")")"
+work="$(mktemp -d)"
+trap 'rm -rf -- "${work}"' EXIT
+
+cases=0
+# expect NAME MESSAGE COMMAND [ARGUMENT ...]: runs the command in a good page, and expects
+# that the check then fails with MESSAGE, or passes when MESSAGE is empty.
+expect() {
+    local name="$1" message="$2" status=0 wanted=0 output
+    shift 2
+    rm -rf -- "${work:?}/page"
+    mkdir -- "${work}/page"
+    printf 'text\n' >"${work}/page/index.html"
+    printf '\0asm\1\0\0\0' >"${work}/page/code.wasm"
+    (cd "${work}/page" && "$@")
+    output="$(
+        # shellcheck source=scripts/page-common.bash
+        source "${scripts}/page-common.bash"
+        # shellcheck disable=SC2034 # The check reads it.
+        sysroot=/tmp/example-sysroot
+        CARGO_HOME=/tmp/example-cargo HOME=/tmp/example-home
+        check_page_files "${work}/page" index.html code.wasm 2>&1
+    )" || status=$?
+    [[ -z "${message}" ]] || wanted=1
+    if [[ "${status}" != "${wanted}" || "${output}" != *"${message}"* ]]; then
+        printf 'self-test-page-files: %s: exit %s with "%s", expected %s with "%s"\n' \
+            "${name}" "${status}" "${output}" "${wanted}" "${message}" >&2
+        exit 1
+    fi
+    cases=$((cases + 1))
+}
+name_in() {
+    printf 'before\0%s\0after' "$2" >>"$1"
+}
+
+expect "a good page" "" true
+expect "a missing file" "other files than expected: code.wasm f" rm code.wasm
+expect "a package" "other files than expected: image.fwsc f" touch image.fwsc
+expect "a hidden file" "other files than expected: .hidden f" touch .hidden
+expect "a directory" "other files than expected: shots d" mkdir shots
+expect "a link in place of a file" "other files than expected: code.wasm f code.wasm l" ln -sf index.html code.wasm
+expect "a file without its version" "does not name its version" name_in index.html @REVISION@
+expect "the project in the module" "names something of this computer" name_in code.wasm "$(dirname "${scripts}")/crates"
+expect "the home directory" "names something of this computer" name_in index.html /tmp/example-home
+expect "the compiler" "names something of this computer" name_in code.wasm /tmp/example-sysroot/lib
+expect "the crates" "names something of this computer" name_in code.wasm /tmp/example-cargo/registry
+expect "the host" "names something of this computer" name_in code.wasm "$(uname -n)"
+expect "the user" "names something of this computer" name_in code.wasm "/media/$(id -un)/disk"
+printf 'page-files self-test passed: %s cases\n' "${cases}"
