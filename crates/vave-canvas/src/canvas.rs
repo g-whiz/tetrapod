@@ -825,8 +825,7 @@ impl<'pixels> Canvas<'pixels> {
     }
 
     /// Returns the part of these columns that is drawn.
-    #[must_use]
-    pub fn columns_of(&self, columns: Range<i16>) -> Range<i16> {
+    fn columns_of(&self, columns: Range<i16>) -> Range<i16> {
         let first = columns.start.max(self.columns.0);
         first..columns.end.min(self.columns.1).max(first)
     }

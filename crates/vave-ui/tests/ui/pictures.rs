@@ -4,7 +4,7 @@ use vave_seq::{
     ClipSettings, ClipStep, ClipSwing, Edit, Note, NoteLength, NoteNumber, Pitch, StepCount,
     StepLength,
 };
-use vave_ui::canvas::{Area, Canvas, Colour, Pixels, ROWS, SMALL, WIDTH};
+use vave_ui::canvas::{Area, Canvas, Colour, Layer, Pixels, ROWS, SMALL, WIDTH};
 use vave_ui::{Button, Knob, Picture, Screen, Shown};
 
 use crate::stage::{Stage, black, button, clip, track, white};
@@ -478,6 +478,26 @@ impl RandomShape {
                 Area::new(x * 16 + part, y * 16 + radius, width * 5, height * 5),
                 colour,
             ),
+            5..=8 => {
+                let row = |column: i16| {
+                    let way = (column - part).max(0) * radius;
+                    y * 16 + way.min(height * 16)
+                };
+                let layer = match kind {
+                    5 => {
+                        let lines = (0..width).map(|column| (row(column), (y + height) * 16));
+                        return canvas.lines(area, lines, colour);
+                    }
+                    6 => Layer::Below(colour),
+                    7 => Layer::BothSides(colour),
+                    _ => Layer::Line(20, colour),
+                };
+                canvas.curve(area, &[layer], 100, |rows| {
+                    for (row_of, column) in rows.iter_mut().zip(-1..) {
+                        *row_of = row(column);
+                    }
+                });
+            }
             _ => canvas.text(
                 &SMALL,
                 ["1", "R108", "C#2"][usize::from(shade / 100)],
@@ -497,7 +517,7 @@ fn every_change_of_any_shape_reaches_the_display() {
         random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         i16::try_from((random >> 8) % u32::from(end.unsigned_abs())).unwrap()
     };
-    let ends = [6, 260, 260, 120, 120, 14, 210, 5];
+    let ends = [10, 260, 260, 120, 120, 14, 210, 5];
     let offsets = [0, -10, -10, 1, 1, 0, 0, 0];
     let mut shapes = [RandomShape([0; 8]); 9];
     let mut picture = Picture::new();
