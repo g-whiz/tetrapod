@@ -143,13 +143,13 @@ pub fn check_instrument(
     script.expect_new_screen("the start")?;
     expect_lights(&mut script, 0, "a clip before the start")?;
     let lights = look_at_lights(&mut script)?;
+
+    script.tap(SCENE_KEY)?;
+    expect_song(&mut script, output, "the song without a cable")?;
     match output {
         Output::Audible => expect_no_test_lights(&lights)?,
         Output::Silent => expect_test_lights(&lights)?,
     }
-
-    script.tap(SCENE_KEY)?;
-    expect_song(&mut script, output, "the song without a cable")?;
     script.board.bus().soc.usb_plug();
     expect_song(&mut script, output, "the song with a cable")?;
     for screen_key in [MIXER_KEY, OVERVIEW_KEY] {
