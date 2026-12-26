@@ -174,6 +174,9 @@ fn card_place(number: u8) -> (i16, i16) {
 }
 
 fn overview(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, now: Time) {
+    /// The estimated cycles to ask what plays.
+    const STATUS_CYCLES: u32 = 8_000;
+    canvas.spend(STATUS_CYCLES);
     let status = session.status(NO_SOUND);
     for track in TrackIndex::all() {
         let (x, y) = card_place(track.number());
