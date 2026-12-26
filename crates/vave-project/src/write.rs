@@ -1,6 +1,6 @@
 use vave_engine::chops::Chops;
 use vave_mod::{
-    ConnectionIndex, Curve, Descriptor, LANES, LaneIndex, ModulatorKind, ModuleDescriptor, Norm,
+    ConnectionIndex, Descriptor, LANES, LaneIndex, ModulatorKind, ModuleDescriptor, Norm,
     ParameterIndex, Patch, Place,
 };
 use vave_seq::{
@@ -11,7 +11,7 @@ use vave_seq::{
 use crate::{
     Project, SharedModule,
     code::{self, Section},
-    counts::{CLIP_RECORD, LANE_RECORD, SECTION_HEADER, VALUE},
+    counts::{BODY_BYTES, CLIP_RECORD, LANE_RECORD, SECTION_HEADER, VALUE},
     value::{self, NO_VALUE},
 };
 
@@ -214,8 +214,14 @@ pub(crate) fn is_body(project: &Project, body: &[u8]) -> bool {
     comparison.0.is_some_and(<[u8]>::is_empty)
 }
 
-/// Returns the length of the body of a project.
-pub(crate) fn length(project: &Project) -> usize {
+/// Returns the length of the body of a project, or `None` if a flash place is too small for
+/// it.
+pub(crate) fn stored_length(project: &Project) -> Option<u16> {
+    let length = u16::try_from(length(project)).ok()?;
+    (usize::from(length) <= BODY_BYTES).then_some(length)
+}
+
+fn length(project: &Project) -> usize {
     let sections = (0..=u8::MAX).filter_map(Section::from_code);
     let lengths = sections.map(|section| section_length(project, section));
     let stored = lengths.filter(|length| *length > 0);
@@ -291,22 +297,34 @@ fn shared_module(sink: &mut dyn Sink, place: u8, shared: &SharedModule) {
     if let Some(module) = shared.module() {
         sink.put(&[place, module.kind().number()]);
         values(sink, module, &|number| {
-            Some((shared.curve(number)?, shared.value(number)?))
+            Some((shared.descriptor(number)?, shared.value(number)?))
         });
     }
 }
 
 /// Writes a value for each number up to the highest one of the module.
+///
+/// A parameter that joined the module later and has its default is written like one that
+/// the module does not have, so an older firmware that does not know it accepts the
+/// project.
 fn values(
     sink: &mut dyn Sink,
     module: &ModuleDescriptor,
-    value: &dyn Fn(u8) -> Option<(Curve, Norm)>,
+    value: &dyn Fn(u8) -> Option<(&'static Descriptor, Norm)>,
 ) {
     let numbers = module.parameters().iter().map(Descriptor::number);
     let count = numbers.max().map_or(0, |number| number.saturating_add(1));
     sink.put(&[count]);
     for number in 0..count {
-        let stored = value(number).map_or(NO_VALUE, |(curve, value)| value::stored(curve, value));
+        let stored = value(number).map_or(NO_VALUE, |(descriptor, value)| {
+            let stored = |value| value::stored(descriptor.curve(), value);
+            let is_default = stored(value) == stored(descriptor.default_value());
+            if descriptor.is_later() && is_default {
+                NO_VALUE
+            } else {
+                stored(value)
+            }
+        });
         sink.put(&stored.to_le_bytes());
     }
 }
@@ -343,8 +361,7 @@ fn scenes(sink: &mut dyn Sink, song: &Song) {
 fn patch_values(sink: &mut dyn Sink, patch: &Patch, place: Place, module: &ModuleDescriptor) {
     values(sink, module, &|number| {
         let parameter = patch.parameter(place, number)?;
-        let curve = patch.descriptor(parameter)?.curve();
-        Some((curve, patch.base(parameter)))
+        Some((patch.descriptor(parameter)?, patch.base(parameter)))
     });
 }
 
@@ -392,14 +409,11 @@ fn connections(sink: &mut dyn Sink, patch: &Patch) {
 /// Returns the place and the number of a parameter. A parameter that no module
 /// declares gets a place that a load refuses.
 fn address(patch: &Patch, parameter: ParameterIndex) -> [u8; 2] {
-    let slots = code::slots().map(Place::Slot);
-    let place = code::module_places()
-        .chain(slots)
-        .find(|place| place.contains(parameter));
-    match (place, patch.descriptor(parameter)) {
-        (Some(place), Some(descriptor)) => [code::place_code(place), descriptor.number()],
-        _ => [u8::MAX; 2],
-    }
+    patch
+        .descriptor(parameter)
+        .map_or([u8::MAX; 2], |descriptor| {
+            [code::place_code(Place::of(parameter)), descriptor.number()]
+        })
 }
 
 fn chops(sink: &mut dyn Sink, chops: &Chops) {

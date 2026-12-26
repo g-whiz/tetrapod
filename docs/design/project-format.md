@@ -54,7 +54,7 @@ The type `Project` holds everything that a save writes and a load fills:
 
 The chops lie beside the `Patch`, because they are no parameters (Section 4.2.2 of `docs/design/engine.md`). Every track has room for them, although only a sampler plays them, so that the type needs no rule about instruments. Each choice of an instrument for a track empties its chops, as it removes the lanes of the old one. This is so even if the same sampler is chosen again.
 
-`Settings` is needed because `Song` does not hold these values. `Sequencer` takes them as commands, and its status returns the tempo and the launch quantization, but the key and mode only as they apply to a track. After a load, the firmware calls `Sequencer::reset` and then sends the settings as commands.
+`Settings` is needed because `Song` does not hold these values. `Sequencer` takes them as commands, and its status returns the tempo and the launch quantization, but the key and mode only as they apply to a track. After a load, the firmware calls `Sequencer::reset` and then sends the commands of `Settings::commands`, so that no caller can leave one out.
 
 `Patch` describes one track and has no place for a send effect or the master chain. `SharedModule` therefore holds a `ModuleDescriptor` and 12 values. It moves to `vave-engine` if that crate needs the same type.
 
@@ -86,6 +86,7 @@ A project whose recording is missing still loads (proposal). This crate does not
 | Other note effects (OD-25, OD-26, OD-33) | New parameter numbers in the note effects of the track, or a new kind for drums and breaks |
 | Adjustable glide curve (OD-47), sidechain source (OD-9, OD-44) | New parameter numbers |
 | Akai-style time-stretch (OD-141) and the other sampler engines and features (OD-144) | New parameter numbers for the values of the track. Whether the sampler engine is a new entry at the end of the list of `Speed` or a new parameter is open. None of them needs a new format version (Section 8). |
+| Settings of a recording (Section 6.4 of `docs/design/sequencer.md`) | Open. Fields of the settings while version 1 is not fixed, or a new section later (Section 8) |
 | Direction, loop, pitch, level, and pan of each chop (OD-144), and its shot mode with the fade-out (OD-153) | Fields that the record of a chop should reserve (proposal, Section 5.4) |
 | FM, wavetable, and physical modelling (OD-13, OD-57), other inserts and filters (OD-7, OD-8) | New kinds in the catalogue |
 | Envelope follower (OD-44) and other modulators | A new `ModulatorKind` with its number |
@@ -120,9 +121,9 @@ These rules keep the identifiers that projects store stable. They bind from the 
 3. A list keeps its entries in their order. New ones join at the end.
 4. A parameter that takes a lane or a connection goes on to do so. A load would otherwise refuse the projects that have one.
 5. An instrument keeps its chops, and at least as many tracks.
-6. A parameter that joins later has a default that leaves the sound of older projects as it was, and that default never changes. The defaults of the parameters that a module had at first may change, because a save stores every value.
+6. A parameter that joins later has a default that leaves the sound of older projects as it was, and that default never changes. The defaults of the parameters that a module had at first may change, because a save always stores their values.
 
-The file `tests/project/files/v1/identifiers.txt` records these rules as facts, one in each line, with the names of the parameters and entries. A test fails if a recorded line is no longer true. A second test fails if a new fact is missing in the file, so an addition only adds lines. It then writes the complete new file to `target/tmp/identifiers.txt`, and its message names the path. The modulators of `vave-mod` are in the file too, because a project stores their numbers in the same way. A new name for the same parameter also changes a line, and the reviewer decides that it is only a name. For rule 6, the file lists for each module the numbers of the parameters that it had at first, such as `0-6, 8-11` for `MIXER`, and it records the default of every other one. A parameter that fills a gap therefore counts as a later one. The first version has none. Whether a default leaves older projects as they were is up to the reviewer.
+The file `tests/project/files/v1/identifiers.txt` records these rules as facts, one in each line, with the names of the parameters and entries. A test fails if a recorded line is no longer true. A second test fails if a new fact is missing in the file, so an addition only adds lines. It then writes the complete new file to `target/tmp/identifiers.txt`, and its message names the path. The modulators of `vave-mod` are in the file too, because a project stores their numbers in the same way. A new name for the same parameter also changes a line, and the reviewer decides that it is only a name. For rule 6, the file lists for each module the numbers of the parameters that it had at first, such as `0-6, 8-11` for `MIXER`, and it records the default of every other one. A parameter that fills a gap therefore counts as a later one. The first version has none. A third test fails if a later parameter lacks the mark `Descriptor::added_later`, or if one of the first ones has it. Whether a default leaves older projects as they were is up to the reviewer.
 
 A new format version gets a file of its own. Until version 1 is fixed, a change may replace the file.
 
@@ -170,7 +171,7 @@ If later counts exceed 15,872 bytes, these are the options, in the order in whic
 3. A larger store at the cost of samples or code. Five flash places of 5 sectors take 100 KiB. This changes the allow-list in Section 9.2 of `docs/design/device-access.md`, so the owner decides.
 4. Fewer projects. Four flash places of 5 sectors take 80 KiB and hold 3 projects.
 
-In RAM, `Project` takes about 14.7 KiB on the device: 10,256 bytes for `Song`, 4 x 944 for the `Patch` and 4 x 192 for the chops of each track, and about 260 for the rest. Saving and loading also need one `Patch` for checks. The buffers on the stack are in Section 9.
+In RAM, `Project` takes about 14.8 KiB on the device: 10,384 bytes for `Song`, 4 x 944 for the `Patch` and 4 x 192 for the chops of each track, and about 260 for the rest. Saving and loading also need one `Patch` for checks. The buffers on the stack are in Section 9.
 
 No buffer holds a whole project. Of the room that Section 4 of `docs/design/sequencer.md` leaves free in the 56 KiB for both projects, saving and loading therefore take only the 944 bytes of that `Patch`.
 
@@ -287,9 +288,9 @@ Each record starts with its number, and the numbers in a section are strictly as
 - A clip that is missing has 16 steps of a sixteenth note and is empty, as after `Edit::Clear`.
 - A tuning in equal temperament and a scene that changes nothing are empty items.
 - In the step bits of a lane, bit s modulo 8 of byte s / 8 stands for step s. Notes and values after the last step of a clip are stored too, because the `Song` keeps them.
-- The first byte of a note holds two values. Bits 0 to 5 are the step, and bits 6 and 7 say how the level of the repeats goes on: 0 stays, 1 falls, 2 rises. The last byte is the number of repeats less 1, from 0 to 7, so its bits 3 to 7 are 0. No swing is stored (OD-120).
+- The first byte of a note holds two values. Bits 0 to 5 are the step, and bits 6 and 7 say how the level of the repeats goes on: 0 stays, 1 falls, 2 rises. The last byte is the number of repeats less 1, from 0 to 7, so its bits 3 to 7 are 0. No swing is stored (OD-120), and neither are the 2 bits for each note that say whether a swing, an undo, or a redo has just moved it (Section 4.1 of `docs/design/sequencer.md`). They matter only while the clip plays, and a load clears them.
 - The pitch byte holds a note or a scale degree, and the next byte of the note the fine offset, as PROP-13 asks.
-- The count n of a module is its highest parameter number plus 1. The value at place i belongs to parameter number i. A number that the module does not have holds `0xFFFF`, which no value uses.
+- The count n of a module is its highest parameter number plus 1. The value at place i belongs to parameter number i. A number that the module does not have holds `0xFFFF`, which no value uses. So does a parameter that joined the module later (rule 6 in Section 3.4) and has the stored form of its default. An older firmware therefore accepts the module as long as nobody uses the parameter (Section 8).
 - The order of the notes in a clip has no meaning in `Song`, so sorting them loses nothing.
 
 The record of a chop should grow from 8 to 16 bytes, for the settings of each chop that Sections 4.2.7 and 4.2.8 of `docs/design/engine.md` plan (proposal). Section 8 says why this should happen before version 1 is fixed. These fields follow the end of the chop:
@@ -363,7 +364,7 @@ The alternative of decoding straight into the open project needs no scratch memo
 
 A parameter that the project does not name takes its default. Every loop is bounded by the length of the body, which is at most 15,872 bytes, or by a count of `vave-seq` or `vave-mod`. No function allocates, recurses, or panics.
 
-`LoadError` holds a fault, the section, and the offset in the body, so the screen and a test can name the place. These are the faults:
+`LoadError` holds a fault and its position, which is the section and the offset in the body, so the screen and a test can name them. A fault outside every section has no position, such as a header of a section that is cut off. These are the faults:
 
 | Fault | Meaning |
 | --- | --- |
@@ -432,7 +433,7 @@ Two project slots can have a kept copy at the same time. The error then stands f
 
 After that, `Save::step` does one step per call:
 
-1. Program the header page of the place with zeros, and in the same call erase sector 0, which holds the old header and its confirmation.
+1. Program the header page of the place with zeros, and in the same call erase sector 0, which holds the old header and its confirmation. Read both pages back.
 2. Erase the other sectors that the new copy needs, in ascending order.
 3. Program the pages of the body, in ascending order from byte 512.
 4. Read the body back from flash. Compare its CRC with that of the first check, and run the check of Section 6 on it again. This takes several calls. If the check refuses the body, compare the CRC once more: with another CRC, the flash has changed, and the save ends with `Verify` and not with `Refused`. Here and in step 8, `NoGoodPlace` takes the place of `Verify` if every free place has now failed.
@@ -457,13 +458,13 @@ This works only if the project stays the same during the save. `Save` therefore 
 
 The check in step 4 also ensures that a project that cannot be loaded never replaces one that can. Since the first steps have checked the same bytes, `Refused` in step 4 points to a fault of the crate, because a body that the flash has changed ends the save with `Verify` or `NoGoodPlace`.
 
-The sequence number is 1 more than the highest one in any valid header of the project slot and in the notes of Section 7.5, or 1 if there is none. A header counts even when its copy is damaged or unconfirmed, so an old copy that reads correctly again cannot win. At `0xFFFFFFFF`, a save returns `SequenceExhausted`. Only a crafted header gets there, and deleting the project resets the counter, unless an old copy could not be erased. Then its number counts until the next start.
+The sequence number is 1 more than the highest one of the project slot in the notes of Section 7.5, which hold every header that the store has read or written since the start and not erased, or 1 if there is none. A header counts even when its copy is damaged or unconfirmed, so an old copy that reads correctly again cannot win. At `0xFFFFFFFF`, a save returns `SequenceExhausted`. Only a crafted header gets there, and deleting the project resets the counter, unless an old copy could not be erased. Then its number counts until the next start.
 
 These rules protect the copies against weak bits:
 
 - A sector is always erased before it is programmed, even when it reads as blank.
 - Before every erase of sector 0, the store programs the header page of the place with zeros. An erase that is cut or fails can then not leave the old copy valid at some starts and invalid at others. The erase follows even if the zeros report an error, and in the same call of `step`. If a save could be dropped in between, zeros that do not hold would leave a weak header, and a single power cut before that could then lose a project.
-- After an erase of sector 0 that reports an error, the store programs the header page and the confirmation page of that place with zeros, one per call, and reads them back. The place counts as failed even if the zeros succeed. A save that fails in step 1 ends only after the zeros. If both the first zeros and these fail, the old copy may still come back.
+- After an erase of sector 0 that reports an error, or that leaves the header page or the confirmation page not blank, the store programs the header page and the confirmation page of that place with zeros, one per call, and reads them back. The place counts as failed even if the zeros succeed. A save that fails in step 1 ends only after the zeros. If both the first zeros and these fail, the old copy may still come back.
 - Apart from these zeros, a page is programmed at most once after an erase.
 - The old copy is not erased after a save. It stays until another save needs its place, and until then it can replace a new copy that turns out to be damaged.
 - Older copies of a project slot are erased before newer ones, except in failed places. Otherwise a newer copy with a weak confirmation could lose to a copy that is older than the one it replaced.
@@ -570,7 +571,7 @@ The rejected alternative was to load an unconfirmed copy and also keep the old o
 
 `Store::scan` reads the 5 headers, their confirmations, and the CRC of each body with a valid header, and determines the state of each place. It writes nothing, so a power cut during the start changes nothing either. An unfinished copy needs no action at the start, because the next write cleans the store or uses its place.
 
-`Store::rescan` does the same and keeps what the store has remembered since the start: failed places, old copies that an erase has not removed, whether the cleaning has run, and the place that the last write completed. `Store::save` and `Store::delete` call it, and the firmware calls it before it shows the list again.
+`Store::rescan` does the same and keeps what the store has remembered since the start: failed places, the headers that it has read or written in each place and that no erase has removed, whether the cleaning has run, and the place that the last write completed. `Store::save` and `Store::delete` call it, and the firmware calls it before it shows the list again.
 
 `Store::slot` reports each project slot as empty, ready, or damaged, and for the last two also the name. Two flags add what the store can know from the headers:
 
@@ -586,6 +587,17 @@ A copy can also read as damaged because an interrupted erase of another place di
 The rejected alternative was a repair that erases all free places to end such a disturbance. If the header of a copy is disturbed, its place looks free, so the repair could erase the only good version.
 
 The cleaning has the same limit: it cannot tell a disturbed header from an unfinished copy. It reads all places again after each erase, which helps only if the disturbance ends in time. A copy whose confirmation is disturbed also loses its protection while an older confirmed copy exists. This design accepts both, because the vendor note calls the effect very improbable.
+
+A copy whose header cannot be read for a time does not come back over a completed save or deletion of its project slot:
+
+- **Header read or written since the start.** The store keeps the project slot and the sequence number of that header (Section 7.5), so the new copy gets a higher number. The unreadable copy stays in flash, and its place counts as free.
+- **Header unreadable since the start.** The store cannot know the number. The cleaning erases the place before the first save or deletion chooses its number.
+
+One case remains. If a header is unreadable since the start, and its place takes neither an erase nor zeros, the older copy can come back over a save that ended with `Done`. The alternative is to refuse every save as long as such a place exists. It was rejected because one bad place would then stop all saves.
+
+The rule costs no erase. It also costs no RAM, because the store already had an entry for each place, for the copies that a failed erase leaves. The rejected alternative was to erase each place whose header becomes unreadable. It costs an erase, and it could destroy the only good version of another project during a passing fault.
+
+The rule protects a project only from saves and deletions of its own slot. A save of another project can still take the place of a copy whose header cannot be read, as the cleaning can. The project then opens in its older version, if there is one.
 
 A load does not fall back to an older copy when the check of Section 6 refuses the current one. Its CRC is right, so a power cut is not the cause, and the user should see the reason.
 
@@ -612,7 +624,7 @@ An erase that fails does not end the deletion, because the zeros of Section 7.2 
 - If it held an older copy of the same project, the deletion stops before it erases the newest one. Otherwise the older version could take its place, now or at a later start. The project is still there in its newest version, and its place stays in use.
 - In all other cases, the deletion erases the newest copy too. The place becomes free, unless it is a bad place itself, so the other projects can be saved again.
 
-The store remembers for each place the project slot and the sequence number of a copy that an erase has not removed, because a copy whose header reads as invalid after a failed erase can still come back. The note stays until an erase of the place succeeds or zeros in it can be read back. Every deletion until the next start uses it, also after one that was dropped, so a second attempt stops with `NotErased` before it erases the newest version, too. A failed erase by a save leaves the same note.
+The store has a note for each place, with the project slot and the sequence number of the last header that it has read or written there. A copy whose header reads as invalid can still come back, for example after a failed erase. The note stays until an erase of the place succeeds, with both pages read back as blank, or zeros in it can be read back. Every deletion until the next start uses it, also after one that was dropped, so a second attempt stops with `NotErased` before it erases the newest version, too. A failed erase by a save leaves the same note.
 
 If a place that has not failed becomes free, for example after the deletion of another project, the next attempt writes a mark there and ends with `Done`. The mark is newer than the old copy, because its number is above all that the store can read or has a note about. The same is true for a new save in the slot.
 
@@ -668,7 +680,7 @@ Both data sheets give a page of 256 bytes. Their times are typical and maximum v
 
 The erase time used here is above both typical values, below the maximum of the P25Q80H, and above that of the UC25HQ80. The page time lies within the range of both chips. With the largest values of the table, 20 and 3 ms, the largest project takes 257 ms without the cleaning, and the longest call 23 ms (calculated). Question 5 in Section 12 asks whether the data sheets fit the chips of the FM-1.
 
-Encoding, checking, and calculating the CRCs take additional time, an estimated 0.10 s for the largest project (Section 9). The encoder and both checks go on from step to step (Section 7.2), so the longest call computes for an estimated 4.6 ms, or about 7.5 ms after a write that failed (Section 9). Reading the states of all places takes 3.8 ms when each place holds the largest project. A test on the unit measures the whole save and its longest step in M5.
+Encoding, checking, and calculating the CRCs take additional time, an estimated 0.10 s for the largest project (Section 9). The encoder and both checks go on from step to step (Section 7.2), so the longest call computes for an estimated 4.6 ms (Section 9). Reading the states of all places takes 3.8 ms when each place holds the largest project. A test on the unit measures the whole save and its longest step in M5.
 
 ### 7.8. List of Projects
 
@@ -729,7 +741,7 @@ The format version is 1. It rises by one when existing bytes get another meaning
 | Another new code of Section 5.5, such as a mode, or an entry at the end of a list | The same | `Range` |
 | A neutral value that is no longer the only one | The same | `LaterFeature` |
 
-A project that uses none of the additions still opens in the older firmware.
+A project that uses none of the additions still opens in the older firmware, also after a newer one has saved it. For a new parameter number, this follows from the mark `Descriptor::added_later`. Without the mark, a save would store the default, and the older firmware would refuse the number. A lane or a connection of the parameter uses it, whatever its value is.
 
 - The crate reads every version from 1 up to its own and writes only its own. A reader of a changed section gets the version and fills the present types directly. A chain of conversions from version to version would need a buffer for a whole project.
 - A load never writes. An old project is written in the new version at the next save, and the copy in the old version stays until a save needs its place.
@@ -764,6 +776,9 @@ impl Project {
     pub const fn chops_mut(&mut self, track: TrackIndex) -> &mut Chops;
     pub const fn settings_mut(&mut self) -> &mut Settings;
     pub const fn shared_mut(&mut self) -> &mut [SharedModule; SHARED_PLACES];
+}
+impl Settings {
+    pub const fn commands(self) -> [Command; 3];
 }
 impl ProjectName {
     pub const fn new(name: &str) -> Result<Self, NameError>;
@@ -836,27 +851,27 @@ Saving and loading run on the main stack, which Section 7.1 of `docs/design/arch
 
 The check before a save runs the encoder inside the decoder, so both of their buffers are on the stack at once, 2,048 bytes. In step 4, the decoder reads from flash and needs only its own. The encoder sorts the notes with a heap. The sort of `core` calls itself, so its need for stack would depend on the notes.
 
-The kernels `store-usual` and `store-largest` save, check, and load a project of `CATALOGUE` with a `Store` whose flash is in RAM. `just device-cost` ran them in the emulator on 2026-12-24, with the firmware profile. It gave these figures, of which the cycles are the calibrated estimate (Section 5.5 of `docs/design/benchmark.md`):
+The kernels `store-usual` and `store-largest` save, check, and load a project of `CATALOGUE` with a `Store` whose flash is in RAM. `just device-cost` ran them in the emulator on 2026-12-25, with the firmware profile. It gave these figures, of which the cycles are the calibrated estimate (Section 5.5 of `docs/design/benchmark.md`):
 
 | Function | Stack in bytes | Usual project, in cycles | Largest project, in cycles |
 | --- | --- | --- | --- |
-| `Store::scan` | 856 | 339,039 | 1,208,030 |
-| `Store::save`, before a write | 2,504 | 543,002 | 1,920,086 |
-| `Store::save`, which returns `AlreadySaved` | 2,504 | 1,759,377 | 6,992,457 |
-| `Save::step`, the longest call | 3,808 | 433,196 | 1,472,861 |
-| `Save::step`, all calls | 3,808 | 7,099,933 | 29,099,038 |
-| `Store::check` | 1,484 | 657,287 | 2,283,783 |
-| `Store::load`, with its check | 1,720 | 1,554,794 | 5,954,081 |
+| `Store::scan` | 856 | 337,986 | 1,206,507 |
+| `Store::save`, before a write | 2,496 | 547,384 | 1,906,203 |
+| `Store::save`, which returns `AlreadySaved` | 2,496 | 1,769,199 | 6,921,407 |
+| `Save::step`, the longest call | 3,804 | 445,108 | 1,470,772 |
+| `Save::step`, all calls | 3,804 | 7,237,284 | 29,049,886 |
+| `Store::check` | 1,492 | 709,429 | 2,386,841 |
+| `Store::load`, with its check | 2,184 | 1,659,965 | 6,167,253 |
 | `Store::delete` | 2,000 | | |
-| `Delete::step` | 2,380 | | |
+| `Delete::step` | 2,372 | | |
 
-- The largest project had 12,655 bytes when this was measured, 18 more than `Catalogue::new` calculates now (Section 4). The usual one is the typical project of Section 4 with a synthesizer in place of the drum kit, and its body took 3,208 bytes then, 10 more than now. With the kit, one record grows by 206 bytes. The other 4 places hold copies of the same size, so every reading of the states takes as long as it can.
-- At 320 MHz, a load takes 4.9 ms for the usual project and 18.6 ms for the largest one (calculated). A whole save takes 24 and 97 ms, and its longest step 1.4 and 4.6 ms, without the time of the flash.
-- After a write that failed, a step reads the states of all places twice. With the usual project, the longest such step of a save takes 2.0 ms, and that of a deletion 2.4 ms (estimated from `store-faults`). When each place holds the largest project, two readings take about 7.5 ms (calculated), which is then the longest step.
-- The longest call for the largest project is the `Store::save` that returns `AlreadySaved`, with 21.9 ms. It writes nothing and compares the whole project with flash.
+- The largest project has the size that `Catalogue::new` calculates (Section 4). The usual one is the typical project of Section 4 with a synthesizer in place of the drum kit, and its body takes 3,198 bytes. With the kit, one record grows by 206 bytes. The other 4 places hold copies of the same size, so every reading of the states takes as long as it can.
+- At 320 MHz, a load takes 5.2 ms for the usual project and 19.3 ms for the largest one (calculated). A whole save takes 24 and 97 ms, and its longest step 1.4 and 4.6 ms, without the time of the flash.
+- No step reads the states of all places more than once, also after a write that failed. With the usual project, the longest step of a save with faults takes 1.4 ms, and that of a deletion 1.7 ms (estimated from `store-faults`). When each place holds the largest project, one reading takes 3.8 ms.
+- The longest call for the largest project is the `Store::save` that returns `AlreadySaved`, with 21.6 ms. It writes nothing and compares the whole project with flash.
 - The cycles leave out the misses of the caches, for code and for the bytes in flash, so the unit is slower.
-- The stack counts from the caller down, with everything that the function calls, and is the largest value of three kernels. The third one, `store-faults`, runs saves, deletions, checks, and loads while erases or programs fail, a page gets a wrong bit, copies are damaged, or the flash changes during a load. None of these paths goes deeper than the others, except that a failed deletion needs the 2,380 bytes of the table.
-- The stack stays within the 6,308 bytes that Section 11.1 of `docs/design/engine.md` leaves for the screen, the controls, and saving. No function of this crate has a frame above 2 KiB. The largest ones are the encoder with 1,652 bytes and the decoder with 864 (measured in the linked image).
+- The stack counts from the caller down, with everything that the function calls, and is the largest value of three kernels. The third one, `store-faults`, runs saves, deletions, checks, and loads while erases or programs fail, a page gets a wrong bit, copies are damaged, or the flash changes during a load. None of these paths goes deeper than the others, except that a failed deletion needs the 2,372 bytes of the table.
+- The stack stays within the 6,308 bytes that Section 11.1 of `docs/design/engine.md` leaves for the screen, the controls, and saving. No function of this crate has a frame above 2 KiB. The largest ones are the encoder with 1,644 bytes and the decoder with 868, without the registers that they save (measured in the linked image).
 
 Once the firmware saves projects, `just check-device-stack-depth` also covers the paths that the kernels do not reach (Section 5 of `docs/design/device-toolchain.md`). That check stops at calls through a pointer until they are listed, and the encoder and the decoder have such calls.
 
@@ -885,7 +900,8 @@ Most tests use a catalogue of their own with small and full modules, and a simul
 - Identifiers: the two tests of Section 3.4 compare `CATALOGUE` with the recorded file. Further tests change each kind of identifier in a small module and show that a recorded line breaks, and that an addition breaks none.
 - Playback: a project with the modules of `CATALOGUE` plays from its first scene, once as it is and once after a save and a load. Every sample after the inserts and every value of the tracks and the mixer has the same bits. The cases are each parameter of the sampler track and of a synthesizer track at each of its ends, all parameters at one end, and random values. The project has all inserts, modulators, connections, lanes, chops, and chords whose notes were not added in the order of a save.
 - Codes: each code of Section 5.5 and each byte of a note is compared with a literal number, because the writer and the reader share their tables, and a round trip does not notice two codes that change places. The names in the lists of `MELODIC_EFFECTS` and of the modulators are pinned in their order as well.
-- Damaged input: for each example file, every possible truncation, every changed bit, and 100,000 random changes of several bytes, each once with the old CRC and once with a corrected one. No case panics. Each load goes over an open project. It gives an error and leaves that project unchanged, or it gives a valid project that equals the one of a load into an empty project and survives another round trip.
+- Truncated input: each possible length of the body of each example file. A body loads if it ends with a section, and any other one gives `Truncated`, or `MissingSection` if it is empty.
+- Damaged input: for each example file, every changed bit, and 100,000 random changes of several bytes, each once with the old CRC and once with a corrected one. No case panics. Each load goes over an open project. It gives an error and leaves that project unchanged, or it gives a valid project that equals the one of a load into an empty project and survives another round trip.
 - Structure: random sequences of sections and records with correct lengths and random content reach each fault of Section 6 at least once. Each fault also has a named case.
 - Limits: a project with one note, page, connection, or drum track too many is refused, and one at the limit is accepted.
 - Power cuts: a save and a delete are cut before, during, and after every step. The simulated flash leaves a random part of the bits of an interrupted erase or program unchanged. After a new scan, the project is the old or the new one, all others are unchanged, and the next save succeeds. The test covers 0, 1, and 4 stored projects.
@@ -898,7 +914,8 @@ Most tests use a catalogue of their own with small and full modules, and a simul
 - Names: 0 and 12 characters and each allowed character survive a save. A name with 13 characters, a character outside `0x20` to `0x7E`, a space at an end, or a byte after its end is refused, also in a header with a correct CRC.
 - List: each state of Section 7.8 comes from a named content of the flash. For random content, `check` and `load` give the same result.
 - Work of the encoder: a part of the body is encoded from the piece in which the last part starts, or from its own when the parts do not overlap, and never from an earlier one.
-- Changes: documentation tests with `compile_fail` show that an edit and a look at the store during a save do not compile. A second save without a change writes nothing, the first one after a scan always writes, and a new name alone is a change.
+- Ended writes: after each kind of end, more calls of `step` return the same result and leave the flash as it is.
+- Changes: documentation tests with `compile_fail` show that an edit and a look at the store during a save do not compile. A second save without a change writes nothing, also when a write of another project has ended without room or without a number in between. The first save after a scan always writes, and a new name alone is a change.
 - Versions: a header with version 2 and a correct CRC gives `NewerVersion`, and saves of the other projects never use its place.
 - Lists: a choice keeps its entry when the list gets longer.
 
@@ -926,33 +943,34 @@ These properties hold in every state:
 
 - Each project slot shows the last version that was reported as saved, or a later one whose save did not end. It shows no project only if it held none, or if a deletion has begun.
 - A save or a deletion fails only in a run with a fault, and `DamagedCopy` appears only with damage, or with a bad place and an interruption together.
+- With damage, the damaged project slot may show anything until its next save or deletion that ends with `Done`, and from then on the first property holds for it too.
 - With damage, no other project than the damaged one changes. The newest confirmed copy of the damaged one, if its body is damaged, stays as it is until a save or a deletion of the same slot, or one with `replace`.
 - A save or a deletion after `Done` that repeats the last one writes nothing, unless the deletion had to erase.
 
-The test normalizes the sequence numbers and the order of the project slots, so that the number of states is finite. A project slot that the store has a note about keeps its place in the order, and the sequence numbers in the notes stay as they are. With 1 or 2 project slots, the other numbers keep their order and their distances up to 3. With 3 or 4, those up to the highest number in a header without weak bits keep only their order. This is an approximation, because an interrupted erase can weaken that header later, and the distance to the next lower number then decides which copy is newer. The test fails if it reaches a limit on the states before it has visited all.
+The test normalizes the sequence numbers and the order of the project slots, so that the number of states is finite. The notes of the store follow the copies. With 1 or 2 project slots, the numbers keep their order and their distances up to 3. With 3 or 4, those up to the highest number in a header without weak bits keep only their order. This is an approximation, because an interrupted erase can weaken that header later, and the distance to the next lower number then decides which copy is newer. The test fails if it reaches a limit on the states before it has visited all.
 
 | Search | States | Recipe |
 | --- | --- | --- |
 | 1 project slot, with each fault, and 2 without a fault | 4,000 to 29,000 each | `just test-host` |
-| 2 project slots, with each fault, and with a bad place and an interruption together | 123,015 to 1,852,480 each | `just test-host-long` |
+| 2 project slots, with each fault, and with a bad place and an interruption together | 123,015 to 1,797,778 each | `just test-host-long` |
 | 3 and 4 project slots, the same | The next table | `just test-host-store-search` |
 
 The searches with 4 project slots begin with a stored project in each, so one place is free. The others begin with empty slots.
 
-The searches of the first two rows run in CI, so they cover the present `Save` and `Delete`. The large ones do not run in CI. They ran on 2026-12-24 with the present `Save` and `Delete`, and they have to run again after each change of these two. These are the results:
+The searches of the first two rows run in CI, so they cover the present `Save` and `Delete`. The large ones do not run in CI, and they have to run again after each change to the order of the writes or to what the store remembers. They ran on 2026-12-25 with the present store. These are the results:
 
 | Project slots | Fault | States | Result |
 | --- | --- | --- | --- |
 | 3 | An interruption | 1,679,699 | All visited, every property holds |
-| 3 | Damage | 3,041,859 | The same |
+| 3 | Damage | 3,221,602 | The same |
 | 3 | A bad place | 550,991 | The same |
-| 3 | A bad place and an interruption together | 9,484,237 | The same |
+| 3 | A bad place and an interruption together | 9,304,835 | The same |
 | 4 | An interruption | 2,350,835 | The same |
-| 4 | Damage | 1,262,160 | The same |
+| 4 | Damage | 1,323,330 | The same |
 | 4 | A bad place | 186,925 | The same |
-| 4 | A bad place and an interruption together | 8,145,083 | All that sequences of up to 8 operations reach, every property holds |
+| 4 | A bad place and an interruption together | 8,086,337 | All that sequences of up to 8 operations reach, every property holds |
 
-An operation is a save, a deletion, a start, or a fault that hits between them. The last search did not reach its end, so longer sequences with 4 project slots are not covered. The test stops at the same limit. Every search allows at most one bad place, so only the named tests below cover two.
+An operation is a save, a deletion, a start, or a fault that hits between them. The last search did not reach its end, so longer sequences with 4 project slots are not covered. The test stops at the same limit. Every search allows at most one bad place, so only the named tests below cover two. The damage in a search hits only headers that the store has read, so a header that it has written and not read yet is covered by a named test, too.
 
 These sequences are also named tests. A, B, and the numbers stand for projects and flash places:
 
@@ -960,24 +978,26 @@ These sequences are also named tests. A, B, and the numbers stand for projects a
 | --- | --- | --- |
 | `old_version_stays_away` | Save A at 0, B at 1, A at 2, and A at 3 with a cut in step 7. Start with a valid confirmation, and save B. Start with an invalid confirmation. | B goes to place 4 and not to 2, and A opens as the version of place 2 |
 | `deleted_project_stays_away` | The same, with a deletion of A in place of its second save | B goes to place 4, and A is empty |
-| `equal_numbers` | Save A. Cut the next save of A in step 7, and start with an invalid confirmation. Cut a further save of A in the zeros of step 1, and start with that header invalid. Save A or delete it. Start, with every weak bit that is left reading as before the zeros. | The cleaning has erased the old header before the new number is chosen, and A is the last saved version or deleted |
-| `weak_header_then_delete` | Cut the first save of A in step 5, so that the header reads as invalid. Delete A, and start with the header valid. | `Store::delete` does not return `None`, and A stays empty |
-| `exhausted_numbers` | With `0xFFFFFFFF` as the highest number and unconfirmed or weak copies in the free places, delete A. In a second case, each erase or program in turn reports an error. | A is empty and stays empty at each later start, also after the errors, because of the zeros |
-| `bad_only_free_place` | With 4 projects, every erase in the free place fails. Save A, delete B, and save A again. | `NoGoodPlace`, then B is deleted by erasing without an attempt to write a mark, then A is saved |
-| `bad_place_with_old_copy` | Save A at 0, B, C, and D at 1 to 3, and A at 4. From then on, each erase of place 0 fails. Delete A, and start with any reading of place 0. In a second case, a later program of the zeros reports an error. | A is deleted and stays empty. In the second case, the deletion ends with `NotErased` and not with `Done`. |
-| `dead_place_with_old_copy` | The same copies. From then on, every erase and program in place 0 fails and changes nothing. Delete A. | `NotErased`, and A opens in its newest version, also after a start |
-| `weak_old_copy_and_more_deletions` | The same as `weak_old_copy` without the start. Delete A several times, then drop a deletion, and delete A again. Delete B, and then A. | `NotErased` each time, and A opens in its newest version. After the deletion of B, A gets a mark in the place of B and stays empty. |
+| `a_new_copy_never_shares_its_number_with_a_weak_one` | Save A. Cut the next save of A in step 7, and start with an invalid confirmation. Cut a further save of A in the zeros of step 1, and start with that header invalid. Save A or delete it. Start, with every weak bit that is left reading as before the zeros. | The cleaning has erased the old header before the new number is chosen, and A is the last saved version or deleted |
+| `an_unreadable_header_does_not_come_back_after_a_save` | In one session, save A at 0 and 1, and C at 0 and 2. The header at 1 cannot be read. Save A, which goes to place 0, or delete it. Start with the header at 1 valid. In a second case, a start comes before the last write. | A opens as the version that was saved last, or is empty |
+| `a_dropped_copy_in_a_dead_place_does_not_share_its_number` | Save A at 0. Drop the next save of A at 1 after step 7. Then the header at 1 cannot be read, and every erase and program there fails. Save A twice, and start with the header at 1 valid. | `Flash`, then `Done`, and A opens as the version that was saved last |
+| `a_deletion_covers_a_copy_with_a_weak_header` | Cut the first save of A in step 5, so that the header reads as invalid. Delete A, and start with the header valid. | `Store::delete` does not return `None`, and A stays empty |
+| `a_deletion_works_when_the_numbers_are_exhausted` | With `0xFFFFFFFF` as the highest number and unconfirmed or weak copies in the free places, delete A. In a second case, each erase or program in turn reports an error. | A is empty and stays empty at each later start, also after the errors, because of the zeros |
+| `a_deletion_makes_room_when_the_only_free_place_is_bad` | With 4 projects, every erase in the free place fails. Save A, delete B, and save A again. | `NoGoodPlace`, then B is deleted by erasing without an attempt to write a mark, then A is saved |
+| `a_deletion_makes_an_old_copy_in_a_bad_place_invalid` | Save A at 0, B, C, and D at 1 to 3, and A at 4. From then on, each erase of place 0 fails. Delete A, and start with any reading of place 0. In a second case, a later program of the zeros reports an error. | A is deleted and stays empty. In the second case, the deletion ends with `NotErased` and not with `Done`. |
+| `a_deletion_keeps_the_newest_copy_over_an_old_one_in_a_dead_place` | The same copies. From then on, every erase and program in place 0 fails and changes nothing. Delete A. | `NotErased`, and A opens in its newest version, also after a start |
+| `more_deletions_keep_the_newest_copy_over_a_weak_old_one` | The same as `a_deletion_keeps_the_newest_copy_over_a_weak_old_one` without the start. Delete A several times, then drop a deletion, and delete A again. Delete B, and then A. | `NotErased` each time, and A opens in its newest version. After the deletion of B, A gets a mark in the place of B and stays empty. |
 | `failed_erase_of_the_newest_copy_is_repeated` | With 4 projects, every write in the free place and in that of A fails. Delete A. Then the place of A works again. Delete A. | `NotErased`, and A stays. Then `NotErased` for the free place, and A is empty. |
 | `unreadable_newest_copy_loses_to_a_later_write` | Save A at 0, B, C, and D at 1 to 3, A at 4, and B at 0. Erases at 1 and 4 fail and leave weak bits, and no zeros reach them. Delete A, and then C. Then delete A again or save it. Start with the copy at 4 valid. | `NotErased` for the first two deletions. A is then deleted, or opens as the version that was saved last. |
 | `unreadable_unconfirmed_copy_loses_to_a_later_save` | Save B at 0, A at 1, C and D at 2 and 3, and B at 4. A save of A at 0 fails in step 7 and leaves weak bits. From then on, erases at 0 fail and leave weak bits, and programs there fail. Save D, delete C, and save A. Start with the copy at 0 valid. | `NoGoodPlace`, `NotErased`, and `Done` with the number 3 at place 2. A opens as the version that was saved last. |
-| `weak_old_copy`, `old_copy_under_ignored_programs` | The same copies. In place 0, each erase fails and leaves weak bits, and no zeros reach the place. In the second test, the programs report a success. Delete A, and start with the copy at 0 valid. | `NotErased`, and A opens in its newest version |
-| `drop_after_zeros_that_do_not_hold` | Save A at 0. Cut the next save of A at 1 in step 7, and start with an invalid confirmation. Zeros over the header at 1 now hold only until the next start. Save A again, and drop the save after each number of steps in turn. Start with every weak bit at 1 as before the zeros, and save B. Start with the header or the confirmation at 1 invalid, if it is still weak. | A always opens in one of its versions |
-| `drop_after_failed_erase` | Save A at 0. Cut the next save of A at 1 in step 7, and start with an invalid confirmation. From then on, every erase of place 1 fails. Save A again, and drop the save right after the failed erase. Start, and save B. | A opens as the version of place 0 |
-| `header_that_becomes_valid_during_a_cleaning` | The header of B at 4 cannot be read at first. Save A, and let that header read as valid after each of the first writes of the cleaning in turn. | B is kept |
-| `damaged_newer_copy` | With 4 projects, the newest copy of A reads as damaged, and A shows its older version. Save B without and with `replace`. Repeat it with a deletion of B. | First `DamagedCopy` for the copy of A, which stays unchanged, also with a `replace` for a copy of A that has another sequence number or another body, then `Done` |
+| `a_deletion_keeps_the_newest_copy_over_a_weak_old_one`, `a_deletion_notices_that_zeros_over_an_old_copy_are_ignored` | The same copies. In place 0, each erase fails and leaves weak bits, and no zeros reach the place. In the second test, the programs report a success. Delete A, and start with the copy at 0 valid. | `NotErased`, and A opens in its newest version |
+| `a_drop_after_zeros_that_do_not_hold_keeps_a_version` | Save A at 0. Cut the next save of A at 1 in step 7, and start with an invalid confirmation. Zeros over the header at 1 now hold only until the next start. Save A again, and drop the save after each number of steps in turn. Start with every weak bit at 1 as before the zeros, and save B. Start with the header or the confirmation at 1 invalid, if it is still weak. | A always opens in one of its versions |
+| `a_drop_after_a_failed_erase_keeps_the_saved_version` | Save A at 0. Cut the next save of A at 1 in step 7, and start with an invalid confirmation. From then on, every erase of place 1 fails. Save A again, and drop the save right after the failed erase. Start, and save B. | A opens as the version of place 0 |
+| `a_header_that_becomes_valid_during_a_cleaning_is_kept` | The header of B at 4 cannot be read at first. Save A, and let that header read as valid after each of the first writes of the cleaning in turn. | B is kept |
+| `a_damaged_newer_copy_is_replaced_only_with_permission` | With 4 projects, the newest copy of A reads as damaged, and A shows its older version. Save B without and with `replace`. Repeat it with a deletion of B. | First `DamagedCopy` for the copy of A, which stays unchanged, also with a `replace` for a copy of A that has another sequence number or another body, then `Done` |
 | `cleaning_is_repeated` | Drop a save after the first erase of its cleaning, and save again | The second save cleans every free place without a valid header |
 
-Two sequences have two interruptions and show the gap of Section 7.3. Their tests record the present result, so that a change of the protocol that closes the gap is noticed:
+Two sequences have two interruptions and show the gap of Section 7.3. The third one has no interruption and shows the gap of Section 7.4. Their tests record the present result, so that a change of the protocol that closes a gap is noticed:
 
 | Test | Sequence | Result |
 | --- | --- | --- |
@@ -1014,7 +1034,7 @@ Technical questions:
     - Read the confirmation page, the rest of the sector, and the neighbouring sectors as well. Nothing there may have changed.
     - Cut the power during the zeros, at different moments, and read the same areas again. Only the header page may differ.
 
-Later question for the owner:
+Later questions for the owner:
 
 11. Does the design of Section 7.9 for switching projects during playback (OD-118) suit the owner? The second project takes 15,188 bytes of RAM. Also, an old project with changes blocks the next switch until playback stops. The alternative is a short pause for each load.
 

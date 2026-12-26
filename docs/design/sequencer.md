@@ -253,7 +253,7 @@ The firmware decides what the 27 keys, 14 buttons, and 7 encoders do. The crate 
 
 - The status belongs to one moment, the start of the next block, and holds what the last block used. If the user edits a clip after that block, the status follows with the next one, so its step can lie after the new end of the clip until then.
 - For each track, it names the clip that plays, or that the next start would play if no launch waits, and what a waiting launch will do. While the song plays, it also gives the position in the clip and the pulses until the launch.
-- A stopped song has no position, because the next start begins at step 0, and no time until the launch, because the launch waits for that start. After the start, both appear with the first block.
+- A stopped song has no position, because the next start begins at step 0, and no time until the launch, because the launch waits for that start. After a start, the position appears with the first block. Until then, a waiting launch has 0 pulses left.
 - The position is the step and the part of the clip that has passed, from 0 to just below 1. It leaves out the micro-timing of the notes, so it moves evenly.
 - A change of the step length or of the number of steps during playback moves the position to the new grid at once. Until the next step plays, the position can go back or show a step that did not play.
 - The use of each pool comes from `Song`, which the screen reads anyway.
@@ -296,7 +296,7 @@ Three ways to go back were compared. The RAM is calculated. The cycles come from
 
 | | Old values in a ring | Copy of the affected clip | Copy of the song |
 | --- | --- | --- | --- |
-| RAM for one step | 16 bytes for each changed note or value | 372 bytes for a clip with 16 notes and 2 lanes of 8 values, 2,676 for the largest | 10,256 bytes, and 14,032 with the patches |
+| RAM for one step | 16 bytes for each changed note or value | 372 bytes for a clip with 16 notes and 2 lanes of 8 values, 2,676 for the largest | 10,384 bytes, and 14,160 with the patches |
 | Steps in 4 KiB | 256 with one change each | 11 of the smaller clips, 1 of the largest | None |
 | Time to record | 23,000 cycles for a note in a full clip while the step is short | About 7,000 cycles at the start of a step (estimate) | 25,700 cycles at the start of a step |
 | Time to go back | 4,800 cycles for one note, and 227,000 for the fullest clip | About 7,000 cycles (estimate) | 25,700 cycles |
@@ -337,23 +337,27 @@ These are the slowest calls, measured as in Section 12. The stack is that of the
 
 | Call | Instructions | Cycles | Share of a block | Stack in bytes |
 | --- | --- | --- | --- | --- |
-| `apply`, for one note while the step holds 255 entries | 26,100 | 64,100 | 7% | 2,280 |
-| `apply`, to clear the fullest clip as the first change of a step | 48,200 | 149,000 | 16% | 2,280 |
-| The same while the step holds 23 entries | 77,900 | 244,000 | 26% | 2,280 |
-| `apply`, to split a note in a clip that has 126 notes afterwards, while the step holds 254 entries | 81,000 | 223,000 | 24% | 2,280 |
-| The same with 256 entries, which is refused and put back | 83,000 | 228,000 | 25% | 2,280 |
-| `apply`, to swing 128 notes on 64 steps, of which most get another step | 126,800 | 349,000 | 38% | 2,280 |
-| `undo` of a step with 256 notes in full clips | 32,200 | 83,100 | 9% | 730 |
-| `undo` of a step that has not ended, with 256 entries of which all but one are back at their old values | 76,600 | 189,000 | 20% | 730 |
-| `undo` of the cleared clip and 23 other notes | 86,500 | 234,000 | 25% | 730 |
-| `redo` of the same step | 92,100 | 248,000 | 27% | 720 |
-| `undo` of a step that removed 48 notes and all lanes of two clips, with every page of the pool | 99,300 | 264,000 | 28% | 730 |
-| `redo` of the same step | 106,500 | 273,000 | 29% | 720 |
-| `end_step` with 256 entries that are all back at their old values | 110,300 | 325,000 | 35% | 230 |
+| `apply`, for one note while the step holds 255 entries | 25,800 | 64,700 | 7% | 2,270 |
+| `apply`, to clear the fullest clip as the first change of a step | 44,400 | 134,000 | 14% | 2,270 |
+| The same while the step holds 23 entries | 45,200 | 136,000 | 15% | 2,270 |
+| The same while the step also holds the 128 notes of the clip | 73,700 | 230,000 | 25% | 2,270 |
+| `apply`, to split a note in a clip that has 126 notes afterwards, while the step holds 254 entries | 73,200 | 210,000 | 23% | 2,270 |
+| The same with 256 entries, which is refused and put back | 75,400 | 215,000 | 23% | 2,270 |
+| `apply`, to swing 128 notes on 64 steps, of which most get another step, as the first change of a step | 99,900 | 254,000 | 27% | 2,270 |
+| The same while the step holds these notes and 128 others | 126,600 | 329,000 | 35% | 2,270 |
+| `undo` of a step with 256 notes in full clips | 85,300 | 222,000 | 24% | 730 |
+| `undo` of a step that has not ended, with 256 entries of which all but one are back at their old values | 101,900 | 257,000 | 28% | 730 |
+| `undo` of the cleared clip and 23 other notes | 110,700 | 292,000 | 31% | 730 |
+| `redo` of the same step | 90,900 | 250,000 | 27% | 720 |
+| `undo` of a step that removed 48 notes and all lanes of two clips, with every page of the pool | 108,900 | 291,000 | 31% | 730 |
+| `redo` of the same step | 94,200 | 248,000 | 27% | 720 |
+| `end_step` with 256 entries that are all back at their old values | 101,400 | 297,000 | 32% | 240 |
+
+These rows were counted on 2026-12-26. The undo or the redo of a swing takes up to 115,000 cycles.
+
+Before `apply` clears a clip, removes a lane, or swings, it counts the entries that the step does not hold yet. It leaves this out while the largest part of that kind still fits, which is 233 entries for a clip, 13 for a lane, and 128 for a swing.
 
 `end_step` stops at the first entry that has changed, so it takes this long only if the whole step has cancelled itself out.
-
-These rows were measured before the song kept 2 bits for each note, which show whether a swing or an undo has moved it (Section 4.1). With these bits, a swing of 128 notes takes 287,000 cycles in place of 277,000, and its undo or redo takes 104,000 in place of 58,000. A swing therefore needs up to about 39% of a block, and an undo or a redo needs about 360 cycles more for each note, or 10% of a block for 256 notes (calculated).
 
 An undo or a redo is one call, and the song changes as a whole between two blocks. It is not spread over several blocks, because the player would then play half a step.
 
@@ -361,7 +365,7 @@ An undo or a redo is one call, and the song changes as a whole between two block
 
 - Expensive calls are an undo, a redo, `end_step`, and the edits that clear a clip, remove a lane, split a note, or swing a clip. All others are cheap, also `store_recorded` (Section 6.4).
 - All calls for the song wait in one queue and run in the order of the gestures. Later edits, undos, and redos wait behind an expensive call, and none overtakes it.
-- Before each `next_block`, the interface runs calls from the queue until it has run one expensive or four cheap ones. At most, that is three cheap calls and one expensive one, or 60% of a block. While a take records, one call of `store_recorded` comes first, which takes at most 16% more (Section 6.4). M5 also has to measure how much a quiet block leaves free.
+- Before each `next_block`, the interface runs calls from the queue until it has run one expensive or four cheap ones. At most, that is three cheap calls and one expensive one, or 56% of a block. While a take records, one call of `store_recorded` comes first, which takes at most 16% more (Section 6.4). M5 also has to measure how much a quiet block leaves free.
 - An expensive call waits for a quiet block. That is one for which the firmware passes no launch, start, stop, or change of the tempo, and at most 8 live notes. The interface knows this before the block, because it passes all of these itself.
 - The wait ends 8 blocks, or 23 ms, after the call entered the queue. From then on, it runs as soon as it is the first one. In the worst block, both together then need more than a whole block, which only the lead of CPU0 over the output can cover. M5 has to show how long that lead is.
 
@@ -496,8 +500,8 @@ These are the costs of a take. They were measured as in Section 12:
 | `next_block`, in its slowest block, with 32 live notes and no take | 267,300 | 650,000 | 70% | 1,256 |
 | `next_block`, in the same blocks, with a take that records 8 of the 32 live notes | 282,200 | 684,000 | 74% | 1,256 |
 | `store_recorded`, for one note in a full clip | 11,900 | 36,500 | 4% | 2,360 |
-| The same while its step has 128 to 256 entries | 29,900 | 76,400 | 8% | 2,360 |
-| The same after the step has filled all 256 entries | 58,600 | 147,000 | 16% | 2,360 |
+| The same while its step has 128 to 256 entries | 30,200 | 77,200 | 8% | 2,360 |
+| The same after the step has filled all 256 entries | 59,200 | 148,000 | 16% | 2,360 |
 
 A recorded note therefore costs about 4,300 cycles when it starts (calculated from the two blocks). A track can start at most 16 notes in a block. If a take records 16 of the live notes, all on one track, the slowest block needs 645,000 cycles, which is less than with 8.
 
@@ -665,12 +669,12 @@ The most expensive block known needs 684,000 cycles, or 74%, which is below the 
 
 The note effects take a large part of this work, because the notes of several steps can start in one block, and each of them has to know the key and the tuning at its step. A track therefore computes them once for each step and block. Before it did, the most expensive block took 1,198,000 cycles, which is more than a block has. The nearest note of a mode comes from a table for the same reason. While each fixed note outside the mode searched it, such a song needed at least 730,000 cycles. A limit on the notes in a block, with the rest in the next one, is not needed.
 
-`status` and the edits run outside `next_block`. They were counted in the same way on 2026-12-25, and the split on 2026-12-24, and the cycles use the calibrated costs of `just device-cost`, so they are estimates too:
+`status` and the edits run outside `next_block`. They were counted in the same way, `status` on 2026-12-25 and the split on 2026-12-26, and the cycles use the calibrated costs of `just device-cost`, so they are estimates too:
 
 | Call | Largest number of instructions | Cycles | Share of a block |
 | --- | --- | --- | --- |
 | `status`, with 4 clips | 1,809 | 4,263 | 0.5% |
-| `Edit::Split`, in a clip that has 126 notes afterwards | 33,200 | 93,700 | 10% |
+| `Edit::Split`, in a clip that has 126 notes afterwards | 28,400 | 86,800 | 9% |
 
 The stack frame of `status` has 256 bytes. The deepest path of a split without the history takes 1,100 bytes, and the frame of `next_block` has 724 (read from the code of the same image).
 

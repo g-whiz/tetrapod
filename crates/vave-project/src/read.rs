@@ -25,8 +25,7 @@ pub(crate) trait Target {
     fn start_track(&mut self, track: TrackIndex);
     /// Returns the patch of the track that began last.
     fn patch(&mut self) -> &mut Patch;
-    /// Sets a chop of the track that began last.
-    fn set_chop(&mut self, number: u8, chop: Chop);
+    fn set_chop(&mut self, track: TrackIndex, number: u8, chop: Chop);
     /// Applies an edit, and returns whether the song took it.
     fn edit(&mut self, edit: &Edit) -> bool;
 }
@@ -48,7 +47,7 @@ impl Target for Check<'_> {
         self.0
     }
 
-    fn set_chop(&mut self, _: u8, _: Chop) {}
+    fn set_chop(&mut self, _: TrackIndex, _: u8, _: Chop) {}
 
     fn edit(&mut self, _: &Edit) -> bool {
         true
@@ -73,7 +72,10 @@ impl Target for Transfer<'_> {
     }
 
     fn set_shared(&mut self, place: SharedPlace, module: SharedModule) {
-        self.project.set_shared(place, module);
+        let places = self.project.shared_mut();
+        if let Some(entry) = places.get_mut(usize::from(place.number())) {
+            *entry = module;
+        }
     }
 
     fn start_track(&mut self, track: TrackIndex) {
@@ -84,8 +86,9 @@ impl Target for Transfer<'_> {
         self.project.patch_mut(self.track)
     }
 
-    fn set_chop(&mut self, number: u8, chop: Chop) {
-        self.project.set_chop(self.track, number, chop);
+    fn set_chop(&mut self, track: TrackIndex, number: u8, chop: Chop) {
+        let chops = self.project.chops_mut(track);
+        let _is_set = chops.set(number, Some(chop)).is_ok();
     }
 
     fn edit(&mut self, edit: &Edit) -> bool {
@@ -134,7 +137,8 @@ struct Position {
     offset: u16,
     /// The offset of the field that was read last.
     field: u16,
-    section: u8,
+    /// The code of the section, or `None` between two sections.
+    section: Option<u8>,
 }
 
 /// The items that the clips have taken so far.
@@ -189,7 +193,7 @@ impl Reading {
                 end: length,
                 offset: 0,
                 field: 0,
-                section: 0,
+                section: None,
             },
             last: None,
             track: None,
@@ -269,7 +273,10 @@ impl Input<'_> {
 
     /// Reports a fault in the field that was read last.
     const fn error(&self, fault: LoadFault) -> LoadError {
-        LoadError::at(fault, self.position.section, self.position.field)
+        match self.position.section {
+            Some(section) => LoadError::at(fault, section, self.position.field),
+            None => LoadError::new(fault),
+        }
     }
 
     fn take<const N: usize>(&mut self) -> Result<[u8; N], LoadError> {
@@ -336,23 +343,17 @@ impl Input<'_> {
         Ok(value)
     }
 
-    /// Reads the values of a module and hands each one on with its number.
+    /// Reads the value of a parameter, or returns `None` if the project leaves it out.
     ///
-    /// `curve` finds the curve of a number that the module has.
-    fn values(
-        &mut self,
-        curve: &dyn Fn(u8) -> Option<Curve>,
-        set: &mut dyn FnMut(u8, Norm),
-    ) -> Result<(), LoadError> {
-        for number in 0..self.byte()? {
-            let stored = self.half_word()?;
-            if stored != NO_VALUE {
-                let curve = curve(number);
-                let curve = curve.ok_or_else(|| self.error(LoadFault::UnknownParameter))?;
-                set(number, self.in_range(value::read(curve, stored))?);
-            }
+    /// `descriptor` is `None` for a number that the module does not have.
+    fn value(&mut self, descriptor: Option<&Descriptor>) -> Result<Option<Norm>, LoadError> {
+        let stored = self.half_word()?;
+        if stored == NO_VALUE {
+            return Ok(None);
         }
-        Ok(())
+        let descriptor = descriptor.ok_or_else(|| self.error(LoadFault::UnknownParameter))?;
+        let value = value::read(descriptor.curve(), stored);
+        self.in_range(value).map(Some)
     }
 
     fn amount(&mut self) -> Result<Amount, LoadError> {
@@ -384,6 +385,7 @@ impl Input<'_> {
             return Err(self.error(LoadFault::TrailingBytes));
         }
         self.position.end = self.position.length;
+        self.position.section = None;
         Ok(())
     }
 }
@@ -417,7 +419,7 @@ impl Reader<'_> {
 
     fn section(&mut self) -> Result<(), LoadError> {
         let [code, reserved, low, high] = self.input.take::<SECTION_HEADER>()?;
-        self.input.position.section = code;
+        self.input.position.section = Some(code);
         let section = Section::from_code(code);
         let section = section.ok_or_else(|| self.input.error(LoadFault::UnknownSection))?;
         let last = self.state.last;
@@ -485,11 +487,12 @@ impl Reader<'_> {
             let kind = ModuleKind::new(input.byte()?);
             let module = self.catalogue.shared(place, kind);
             let module = module.and_then(|module| SharedModule::new(module).ok());
-            let empty = module.ok_or_else(|| input.error(LoadFault::UnknownModule))?;
-            let mut module = empty;
-            input.values(&|number| empty.curve(number), &mut |number, value| {
-                let _is_set = module.set(number, value).is_ok();
-            })?;
+            let mut module = module.ok_or_else(|| input.error(LoadFault::UnknownModule))?;
+            for number in 0..input.byte()? {
+                if let Some(value) = input.value(module.descriptor(number))? {
+                    let _is_set = module.set(number, value).is_ok();
+                }
+            }
             self.target.set_shared(place, module);
         }
         Ok(())
@@ -566,20 +569,14 @@ impl Reader<'_> {
     /// Reads the values of the module that the patch has in a place.
     fn patch_values(&mut self, place: Place) -> Result<(), LoadError> {
         for number in 0..self.input.byte()? {
-            let stored = self.input.half_word()?;
-            if stored == NO_VALUE {
-                continue;
-            }
             let patch = self.target.patch();
             let parameter = patch.parameter(place, number);
-            let curve = parameter.and_then(|parameter| patch.descriptor(parameter));
-            let curve = curve.map(Descriptor::curve);
-            let (Some(parameter), Some(curve)) = (parameter, curve) else {
-                return Err(self.input.error(LoadFault::UnknownParameter));
-            };
-            let value = self.input.in_range(value::read(curve, stored))?;
-            let base = PatchChange::Base(parameter, value);
-            self.change(&base, LoadFault::UnknownParameter)?;
+            let descriptor = parameter.and_then(|parameter| patch.descriptor(parameter));
+            let value = self.input.value(descriptor)?;
+            if let (Some(parameter), Some(value)) = (parameter, value) {
+                let base = PatchChange::Base(parameter, value);
+                self.change(&base, LoadFault::UnknownParameter)?;
+            }
         }
         Ok(())
     }
@@ -748,7 +745,7 @@ impl Reader<'_> {
                 input.code(|recording| (recording < Chop::MAX_RECORDINGS).then_some(recording))?;
             let (start, end) = (input.three_bytes()?, input.three_bytes()?);
             let chop = input.in_range(Chop::new(recording, start, end).ok())?;
-            self.target.set_chop(number, chop);
+            self.target.set_chop(track, number, chop);
         }
         Ok(())
     }

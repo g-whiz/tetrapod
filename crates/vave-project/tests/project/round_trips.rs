@@ -3,7 +3,7 @@ use std::panic::{catch_unwind, resume_unwind};
 
 use vave_mod::PatchChange;
 use vave_project::Project;
-use vave_seq::{Edit, RepeatLevel, Repeats};
+use vave_seq::{Edit, RepeatLevel, Repeats, Swing, SwingGrid};
 
 use crate::{
     compare::assert_same,
@@ -61,6 +61,33 @@ fn micro_timing_and_repeats_survive_a_round_trip() {
         edit(&mut project, Edit::Note(clip(1, 2), note));
     }
     round_trip(&project);
+}
+
+#[test]
+fn a_swing_stores_only_the_notes_that_it_leaves() {
+    let mut swung = Project::new();
+    for number in 0..16 {
+        let repeats = Repeats::new(2, RepeatLevel::Falls).unwrap();
+        let note = note(number, 60 + number).with_repeats(repeats);
+        edit(&mut swung, Edit::Note(clip(1, 2), note));
+    }
+    let before = stored(&swung);
+    for amount in [60, 71] {
+        let change = Edit::Swing {
+            clip: clip(1, 2),
+            grid: SwingGrid::Sixteenth,
+            amount: Swing::new(amount).unwrap(),
+        };
+        edit(&mut swung, change);
+    }
+    let mut written = Project::new();
+    for note in swung.song().clip(clip(1, 2)).notes() {
+        edit(&mut written, Edit::Note(clip(1, 2), note));
+    }
+    assert_ne!(stored(&swung), before);
+    assert_eq!(stored(&swung), stored(&written));
+    assert_eq!(body_of(&stored(&swung)).len(), body_of(&before).len());
+    round_trip(&swung);
 }
 
 #[test]
