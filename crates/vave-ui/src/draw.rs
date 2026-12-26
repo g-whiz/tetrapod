@@ -411,8 +411,7 @@ const FRAMED_NOTE_CYCLES: u32 = 1_500;
 
 /// Returns the estimated cycles to go once through the notes of a clip.
 fn walk(session: &Session, clip: ClipId) -> u32 {
-    let (_, most) = session.clip(clip).notes().size_hint();
-    u32::try_from(most.unwrap_or_default()).map_or(u32::MAX, |notes| notes * NOTE_CYCLES)
+    u32::from(session.clip(clip).note_count()) * NOTE_CYCLES
 }
 
 /// Draws the notes of a clip in parts, so that a step that goes on with a picture leaves

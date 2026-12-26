@@ -640,6 +640,12 @@ impl<'a> ClipView<'a> {
         self.song.changes
     }
 
+    /// Returns the number of [`notes`](Self::notes), without going through them.
+    #[must_use]
+    pub const fn note_count(self) -> u8 {
+        self.clip.note_count
+    }
+
     /// Returns the notes in no particular order, also those after the last step.
     pub fn notes(self) -> impl Iterator<Item = Note> + use<'a> {
         self.note_groups().flatten().copied()
