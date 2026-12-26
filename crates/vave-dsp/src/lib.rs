@@ -6,7 +6,7 @@
 //! [`StereoGain`] does so with the level and the pan of a voice.
 //! [`sine`] turns a phase into a sine, [`tan`] an angle into its tangent,
 //! [`log2`] a level into octaves, [`exp2`] octaves into a ratio, and
-//! [`decibels_to_gain`] decibels into a factor.
+//! [`decibels_to_gain`] decibels into a factor. [`square_root`] returns a square root.
 //!
 //! Each public module covers one component of the sound engine. Its parameters
 //! are types that refuse a value out of range, so a component never has to check
@@ -54,6 +54,7 @@ mod ramp;
 pub mod reverb;
 mod ring_down;
 mod sine;
+mod square_root;
 mod switch;
 mod tan;
 pub mod three_bit;
@@ -67,6 +68,7 @@ pub use parameter::{Frequency, RangeError};
 pub use ramp::Ramp;
 pub use ring_down::RingDown;
 pub use sine::{SteadySine, sine};
+pub use square_root::square_root;
 pub use switch::Switch;
 pub use tan::tan;
 

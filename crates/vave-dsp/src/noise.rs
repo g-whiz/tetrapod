@@ -7,7 +7,7 @@ use crate::{
     filter::{Cutoff, Filter, Output, Resonance},
     parameter::parameter,
     ramp::Ramps,
-    tan,
+    square_root, tan,
 };
 
 parameter! {
@@ -137,27 +137,6 @@ fn gain(angle: f32) -> f32 {
     const WORD: f32 = 1.0 / 2_147_483_648.0;
     let loss = 1.0 + RESONANCE * (angle + 1.0 / angle);
     WORD * LEVEL * ROOT_OF_3 * square_root(loss)
-}
-
-/// Returns the square root of `x`, a normal number above 0.
-///
-/// Half the exponent gives a first value that is off by at most 6.1%. Two steps of the
-/// method of Newton bring the error below `0.000_002`, at less cost than a logarithm. The
-/// function is safe to call in the audio path.
-///
-/// # Examples
-///
-/// ```
-/// use vave_dsp::noise::square_root;
-///
-/// assert!((square_root(9.0) - 3.0).abs() < 0.000_006);
-/// ```
-#[must_use]
-pub fn square_root(x: f32) -> f32 {
-    const HALF_OF_ONE: u32 = 1.0_f32.to_bits() / 2;
-    let first = f32::from_bits(x.to_bits() / 2 + HALF_OF_ONE);
-    let twice_the_second = first + x / first;
-    0.25 * twice_the_second + x / twice_the_second
 }
 
 /// A linear congruential generator, which visits all 2 to the power of 32 words before

@@ -1,4 +1,4 @@
-use vave_dsp::{exp2, noise::square_root};
+use vave_dsp::{exp2, square_root};
 
 use crate::canvas::{Area, Canvas, Layer, POINTS, Rows};
 
