@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-25 |
+| Date | 2026-12-26 |
 | Applies to | The crates `vave-canvas`, `vave-ui`, `vave-demo`, and `vave-web`, the image `vave-prototype`, and the two pages |
 
 ## Abstract
@@ -42,7 +42,7 @@ The font Rubik was shown to the owner, who did not object. That is not a decisio
 | `Picture` | Goes through the strips that can differ and passes on only the regions that changed |
 | `canvas` | The crate `vave-canvas` with the two fonts. It holds the only functions that write pixels: rectangle, rounded rectangle, frame, part of a frame, rectangle with a place in sixteenths of a pixel, lines of a waveform, icon, and text |
 | `ProjectMemory` | Keeps four projects in RAM and does what the interface asks for (Section 3.3) |
-| `Lights` | Which controls are lit |
+| `Lights` | Which controls are lit now |
 
 A key that holds a note changes this note only while the editor that it was pressed in stays open. When an editor opens or moves to another page, the keys that are down only sound until they go up. A short press removes a note only if nothing else happened meanwhile. A turn of a knob, a press of any button, or another screen at the release each keep the note, whichever control goes up first. A black key keeps a held step of drums or a break, too, because it has no function in that editor. In a melody each key is a note of its own, so a short press of two keys removes both notes.
 
@@ -56,15 +56,34 @@ These controls lead from screen to screen:
 
 | Control | Function |
 | --- | --- |
-| HOME, tapped | Goes one level up: from the editor of a chop, the pages of a sound, and the choice of an engine to the first screen of the track, from the question about unsaved changes to the list of projects, and from every other screen to the overview. On the overview, it opens the list if the caller has offered one (Section 3.3). It does nothing on the list. |
+| HOME, tapped | Goes one level up: from the editor of a chop, the pages of a sound, and the choice of an engine to the first screen of the track, from the question about unsaved changes to the list of projects, and from every other screen to the overview. On the overview, it opens the list if the caller has offered one (Section 3.3). A tap does nothing on the list. |
 | HOME, held for 350 ms | Leads to the overview |
 | EDIT, when it goes up | Goes one level down, into the clip or chop whose key was held, or else into the selected track, card, hit, chop, or project. It does nothing where no screen lies below. |
 | EDIT with OCT- or OCT+ | Undoes a step, or redoes it. EDIT then opens nothing. |
+| SEQ | Opens the step editor of the selected clip, also from the overview, because the screen for the scenes does not exist yet. In a step editor, it leads to the first screen of the track. |
+| ENV | Opens the page of the selected sound with the decay of its loudness: page 5 of a synthesizer, and the first page of a hit. It works on the same screens as SEQ, and does nothing for a chop. On its own page, it leads to the first screen of the track. |
 | OCT- and OCT+ | Turn the pages of a step editor and of a sound, and change the octave of a synthesizer on its first screen |
 | ALGORITHM | Opens the choice of an engine from the first screen of a synthesizer, and moves the frame there. In a melody, it scrolls. |
 | SEL | Takes the engine in the frame if it exists, and leads back to the first screen. Section 3.3 gives its functions for the projects. It does nothing on the other screens. |
 
 Section 5.11 of `docs/design/interface.md` describes the first screens of the drum kit and of a synthesizer, the pages of their sounds, and the choice of an engine.
+
+The function `Interface::light` decides for each of the 14 buttons whether a short press does anything and what its light shows. `press_button` asks it first, so the light and the function cannot disagree. A test compares both on every screen and after random events. The lights follow the meanings that the owner decided on (Section 3 of `docs/design/interface.md`):
+
+| Light | Time | Buttons |
+| --- | --- | --- |
+| Solid | - | Each button that works here, and PLAY/STOP while the song is stopped |
+| Slow pulse | On for 1.6 s of every 2 s | SEQ in a step editor, and ENV on the page that it opens |
+| Flash with the beat | On for the first half of each beat | PLAY/STOP while the song plays |
+| Fast flash | Twice as fast as the beat, or on for 125 ms of every 250 ms while the song is stopped | SAVE and HOME on the question about unsaved changes |
+
+The times are proposals. These rules complete the table:
+
+- A function that needs a hold does not light the button. HOME is therefore dark on the list, although holding it leads to the overview, and EDIT is dark in the editors, although it gives the undo.
+- While EDIT is held, OCT- is lit if there is a step to undo, and OCT+ if there is one to redo. HOME is dark then, and so is EDIT while HOME is held. Pressing both only takes the function from the one that went down first.
+- A press of a dark button still counts as another control for a held note, which then stays.
+- FX, LFO, GLO, ARP, and REC are dark, because their screens and functions do not exist.
+- All 14 are dark while a request for a project waits.
 
 In a melody, OCT- and OCT+ turn the pages, so PRESETS changes the octave of the keys while no note is held (proposal).
 
@@ -189,8 +208,8 @@ If the open project has unsaved changes, the interface asks for a save before th
 These points are proposals:
 
 - SELECT moves only between the two buttons, and the green one is selected first. The third choice, to cancel, has no icon. HOME makes it and leads to the list.
-- On the question, SEL is lit, and SAVE and HOME flash. PLAY/STOP works, and the other buttons do nothing.
-- SAVE saves the open project on every other screen, but only while the song is stopped (OD-18). While it plays, SAVE does nothing.
+- On the question, SEL, SAVE, HOME, and PLAY/STOP work, and the other buttons do nothing.
+- SAVE saves the open project on every other screen, but only if it has unsaved changes and the song is stopped (OD-18). Otherwise SAVE is dark and does nothing.
 - The green and the red are `green9` and `red9` of the palette of Radix [RADIX]. This red is close to the colour of track 1, which question 13 in Section 6 of `docs/design/interface.md` leaves to the owner.
 - A change of a note, a chop, a value of a sound, or a value of the mixer, including mute and solo, makes a project unsaved. So does an undo, even one that leads back to what was saved. A launch and a throw do not.
 

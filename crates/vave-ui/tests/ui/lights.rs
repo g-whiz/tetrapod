@@ -32,7 +32,7 @@ fn the_overview_lights_the_clips_with_notes_and_its_own_screen_key() {
     stage.session.edit(&clip).unwrap();
     let filled: Vec<u8> = (0..16).filter(|key| *key != 6).collect();
     assert_eq!(stage.lit_keys(), (filled.clone(), vec![0]));
-    assert!(!stage.is_lit(button(Button::Play)));
+    assert!(stage.is_lit(button(Button::Play)));
     stage.tap(black(6));
     stage.play(50);
     assert_eq!(stage.lit_keys(), (filled, vec![0, 6]));
@@ -125,7 +125,7 @@ fn the_step_that_plays_inverts_its_light() {
 }
 
 #[test]
-fn a_melody_lights_the_notes_at_the_selected_step_and_its_octave() {
+fn a_melody_lights_the_notes_at_the_selected_step() {
     let mut stage = Stage::new();
     stage.open(2, 0);
     assert_eq!(octave_lights(&stage), (false, true), "pages follow");
@@ -138,13 +138,14 @@ fn a_melody_lights_the_notes_at_the_selected_step_and_its_octave() {
     stage.turn(Knob::Select, 1);
     assert_eq!(stage.lit_keys(), (vec![], vec![]));
     stage.tap(button(Button::Seq));
-    assert_eq!(octave_lights(&stage), (true, false), "a bass starts lower");
-    for _ in 0..2 {
+    assert_eq!(octave_lights(&stage), (true, true));
+    stage.tap(button(Button::OctaveDown));
+    assert_eq!(octave_lights(&stage), (false, true), "the lowest octave");
+    for _ in 0..6 {
+        assert!(stage.is_lit(button(Button::OctaveUp)));
         stage.tap(button(Button::OctaveUp));
     }
-    assert_eq!(octave_lights(&stage), (false, false));
-    stage.tap(button(Button::OctaveUp));
-    assert_eq!(octave_lights(&stage), (false, true));
+    assert_eq!(octave_lights(&stage), (true, false), "the highest octave");
 }
 
 #[test]

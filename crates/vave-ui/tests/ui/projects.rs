@@ -243,15 +243,15 @@ fn no_other_button_leaves_the_question() {
 fn the_question_lights_sel_and_flashes_save_and_home() {
     let mut stage = asked();
     let mut seen = Vec::new();
-    for _ in 0..4 {
+    for _ in 0..8 {
         let lights = stage.interface.lights(&stage.session, stage.time());
         assert!(lights.is_on(sel()));
         let is_on = lights.is_on(button(Button::Save));
         assert_eq!(is_on, lights.is_on(home()));
         seen.push(is_on);
-        stage.wait(250);
+        stage.play(45);
     }
-    assert_eq!(seen.iter().filter(|is_on| **is_on).count(), 2);
+    assert!(seen.contains(&true) && seen.contains(&false));
 }
 
 #[test]
@@ -362,6 +362,7 @@ fn a_failed_request_shows_a_sign_for_a_second_on_every_screen() {
     for (name, open, ask) in ways {
         let mut stage = Stage::with_projects();
         stage.memory = None;
+        stage.turn(Knob::One, -1);
         open(&mut stage);
         ask(&mut stage);
         assert!(stage.interface.project_request().is_some(), "{name}");
@@ -387,6 +388,7 @@ fn a_failed_request_shows_a_sign_for_a_second_on_every_screen() {
 #[test]
 fn a_save_that_succeeds_takes_the_sign_away() {
     let mut stage = Stage::with_projects();
+    stage.turn(Knob::One, -1);
     let before = stage.drawn_from(0);
     stage.memory = None;
     for outcome in [RequestOutcome::Failed, RequestOutcome::Done] {
@@ -556,6 +558,7 @@ fn a_project_that_cannot_be_opened_leaves_the_present_one() {
         stage.press(home());
         stage.wait(400);
         stage.release(home());
+        stage.turn(Knob::One, -1);
         stage.tap(button(Button::Save));
         let save = ProjectRequest::Save(place(1));
         assert_eq!(stage.interface.project_request(), Some(save));

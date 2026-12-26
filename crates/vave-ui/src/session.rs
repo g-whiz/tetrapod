@@ -329,6 +329,15 @@ impl Session {
         self.history.end_step(&self.song);
     }
 
+    /// Returns whether an undo, or a redo, has a step to go to.
+    pub(crate) fn can_go_back(&self, is_redo: bool) -> bool {
+        if is_redo {
+            self.history.can_redo(&self.song)
+        } else {
+            self.history.can_undo(&self.song)
+        }
+    }
+
     /// Takes back the last step. Returns what it changed, or `None` if there is none.
     pub(crate) fn undo(&mut self) -> Option<Changed> {
         self.changes = self.changes.wrapping_add(1);
@@ -460,6 +469,15 @@ impl Session {
         let pulses = pulses.checked_div(whole.into()).unwrap_or_default();
         let beat = u32::from(PULSES_PER_QUARTER);
         pulses % beat < beat / 2
+    }
+
+    /// Returns the pulses since the last beat, or `None` while the song is stopped.
+    pub(crate) const fn beat(&self) -> Option<u16> {
+        if self.is_running() {
+            Some(self.sequencer.time().pulse())
+        } else {
+            None
+        }
     }
 
     /// Returns a number that changes with each change of the song or of the mixer.

@@ -36,6 +36,18 @@ fn is_lit(device: &Device, control: u8) -> bool {
     device.lights()[usize::from(control / 32)] >> (control % 32) & 1 == 1
 }
 
+/// Returns whether the light of PLAY changes within a second, as it does while the song
+/// plays.
+fn flashes(device: &mut Device) -> bool {
+    let mut seen = [false; 2];
+    for _ in 0..50 {
+        run(device, 20);
+        seen[usize::from(is_lit(device, PLAY))] = true;
+    }
+    assert!(seen[1], "PLAY always works");
+    seen[0]
+}
+
 #[test]
 fn a_new_device_is_silent_and_shows_its_first_picture() {
     let mut device = device();
@@ -52,9 +64,9 @@ fn a_clip_key_plays_and_play_stops() {
     let mut device = device();
     tap(&mut device, 0);
     assert!(run(&mut device, 1_000) > 0.05);
-    assert!(is_lit(&device, PLAY));
+    assert!(flashes(&mut device));
     tap(&mut device, PLAY);
-    assert!(!is_lit(&device, PLAY));
+    assert!(!flashes(&mut device));
 }
 
 #[test]
@@ -97,9 +109,9 @@ fn another_project_opens_after_the_question_and_the_first_one_comes_back() {
         tap(device, SEL);
     };
     choose(&mut device, 1);
-    assert!(is_lit(&device, SEL) && is_lit(&device, PLAY));
+    assert!(is_lit(&device, SEL) && flashes(&mut device));
     tap(&mut device, SEL);
-    assert!(!is_lit(&device, SEL) && !is_lit(&device, PLAY));
+    assert!(!is_lit(&device, SEL) && !flashes(&mut device));
     assert!(!is_lit(&device, 0), "the clips are empty");
     choose(&mut device, -1);
     assert!(is_lit(&device, 0));

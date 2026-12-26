@@ -1,3 +1,5 @@
+use vave_seq::PULSES_PER_QUARTER;
+
 /// A key of the keyboard, from F3 on the left to G5 on the right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Key(u8);
@@ -101,6 +103,29 @@ pub enum Button {
     Rec,
 }
 
+impl Button {
+    /// Returns every button, in the order of their variants.
+    pub fn all() -> impl Iterator<Item = Self> {
+        [
+            Self::OctaveDown,
+            Self::OctaveUp,
+            Self::Fx,
+            Self::Sel,
+            Self::Env,
+            Self::Lfo,
+            Self::Edit,
+            Self::Glo,
+            Self::Home,
+            Self::Save,
+            Self::Arp,
+            Self::Seq,
+            Self::Play,
+            Self::Rec,
+        ]
+        .into_iter()
+    }
+}
+
 /// An endless knob of the device.
 #[expect(
     clippy::exhaustive_enums,
@@ -172,6 +197,51 @@ impl Time {
     /// Returns whether something that blinks is on now.
     pub(crate) const fn is_blink_on(self) -> bool {
         (self.0 / 250).is_multiple_of(2)
+    }
+}
+
+/// What the light of a button tells. A short press of a button without a light does
+/// nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Light {
+    /// The button does nothing here.
+    Off,
+    /// The button works here.
+    Solid,
+    /// The screen of the button is open.
+    Pulse,
+    /// The song plays, and the light follows its beat.
+    Beat,
+    /// The button waits for the user.
+    Fast,
+}
+
+impl Light {
+    /// The time from one pulse to the next, and the part of it in which the light is on, in
+    /// milliseconds.
+    const PULSE_MILLIS: u32 = 2_000;
+    const PULSE_ON_MILLIS: u32 = 1_600;
+    /// The same for the fast flash while the song is stopped. This is twice as fast as a
+    /// beat at 120 BPM.
+    const FAST_MILLIS: u32 = 250;
+    const FAST_ON_MILLIS: u32 = 125;
+
+    pub(crate) const fn solid_if(works: bool) -> Self {
+        if works { Self::Solid } else { Self::Off }
+    }
+
+    /// Returns whether the light is on now. `beat` holds the pulses since the last beat while
+    /// the song plays, and the fast flash is then twice as fast as the beat.
+    pub(crate) const fn is_on(self, beat: Option<u16>, now: Time) -> bool {
+        const HALF_BEAT: u16 = PULSES_PER_QUARTER / 2;
+        match (self, beat) {
+            (Self::Off, _) => false,
+            (Self::Solid, _) | (Self::Beat, None) => true,
+            (Self::Pulse, _) => now.0 % Self::PULSE_MILLIS < Self::PULSE_ON_MILLIS,
+            (Self::Beat, Some(pulses)) => pulses < HALF_BEAT,
+            (Self::Fast, Some(pulses)) => pulses % HALF_BEAT < HALF_BEAT / 2,
+            (Self::Fast, None) => now.0 % Self::FAST_MILLIS < Self::FAST_ON_MILLIS,
+        }
     }
 }
 

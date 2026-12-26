@@ -73,6 +73,8 @@ pub(crate) struct Stage {
     sounding: Vec<(NoteId, (u8, u8))>,
     /// What serves the requests for projects, if anything does.
     pub(crate) memory: Option<Box<ProjectMemory>>,
+    /// The controls that are down, from the oldest one.
+    pub(crate) held: Vec<Control>,
 }
 
 impl Stage {
@@ -93,6 +95,23 @@ impl Stage {
             starts: Vec::new(),
             sounding: Vec::new(),
             memory: None,
+            held: Vec::new(),
+        }
+    }
+
+    /// Returns a device in the same state, which goes its own way from now on.
+    pub(crate) fn fork(&self) -> Self {
+        Self {
+            interface: self.interface.clone(),
+            session: self.session.clone(),
+            now: self.now,
+            picture: Picture::new(),
+            display: self.display.clone(),
+            patches: self.patches.clone(),
+            starts: self.starts.clone(),
+            sounding: self.sounding.clone(),
+            memory: self.memory.clone(),
+            held: self.held.clone(),
         }
     }
 
@@ -120,6 +139,11 @@ impl Stage {
     }
 
     pub(crate) fn event(&mut self, event: Event) {
+        match event {
+            Event::Press(control) => self.held.push(control),
+            Event::Release(control) => self.held.retain(|held| *held != control),
+            Event::Turn(..) => {}
+        }
         let now = self.time();
         self.interface.handle(event, &mut self.session, now);
         if let Some(memory) = &mut self.memory {
@@ -169,12 +193,22 @@ impl Stage {
 
     /// Plays blocks for at least this many milliseconds.
     pub(crate) fn play(&mut self, millis: u32) {
+        self.play_blocks(millis);
+        self.wait(millis);
+    }
+
+    /// Plays as [`play`](Self::play) does, but nothing that waits for a time happens.
+    pub(crate) fn play_without_advance(&mut self, millis: u32) {
+        self.play_blocks(millis);
+        self.now += millis;
+    }
+
+    fn play_blocks(&mut self, millis: u32) {
         let mut output = BlockOutput::new();
         for _ in 0..(millis * 44_100 / 1_000).div_ceil(BLOCK_FRAMES.into()) {
             self.session.next_block(&self.patches, &mut output);
             self.keep_events(&output);
         }
-        self.wait(millis);
     }
 
     fn keep_events(&mut self, output: &BlockOutput) {

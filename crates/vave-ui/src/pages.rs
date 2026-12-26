@@ -11,6 +11,10 @@ use crate::{
 pub(crate) const CARDS: u8 = 4;
 pub(crate) const PAGES_OF_CARD: u8 = 2;
 
+/// The number of the decay of the loudness in a synthesizer, and in a hit.
+pub(crate) const DECAY: u8 = 11;
+pub(crate) const HIT_DECAY: u8 = 9;
+
 /// The number of a value for each of knobs 1 to 4, counted from the hit for a drum, or `None` for a knob without a function.
 pub(crate) type Knobs = [Option<u8>; 4];
 

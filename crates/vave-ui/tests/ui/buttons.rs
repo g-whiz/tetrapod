@@ -1,0 +1,426 @@
+//! What a short press of each button does on each screen, and what its light says about it.
+
+use vave_seq::{ClipSettings, ClipSwing, Edit, StepCount, StepLength};
+use vave_ui::{Button, Control, Event, Knob, RequestOutcome, Screen};
+
+use crate::stage::{Stage, black, button, clip, white};
+
+const KNOBS: [Knob; 7] = [
+    Knob::Select,
+    Knob::Presets,
+    Knob::Algorithm,
+    Knob::One,
+    Knob::Two,
+    Knob::Three,
+    Knob::Four,
+];
+
+/// Returns the lights that are on at any time while nobody touches a control.
+fn lights_over_time(stage: &Stage) -> [u32; 2] {
+    let mut stage = stage.fork();
+    let mut seen = [0; 2];
+    for _ in 0..24 {
+        let lights = stage.interface.lights(&stage.session, stage.time());
+        for (seen, word) in seen.iter_mut().zip(lights.to_words()) {
+            *seen |= word;
+        }
+        if stage.session.is_running() {
+            stage.play_without_advance(35);
+        } else {
+            stage.now += 85;
+        }
+    }
+    seen
+}
+
+/// Returns the screen, the lights, the project, and what plays, now and after a while.
+/// Leaves out the picture, which takes long to draw.
+fn state(stage: &Stage) -> Vec<String> {
+    let mut seen = Vec::new();
+    if stage.interface.screen() == Screen::Track {
+        let mut stage = stage.fork();
+        stage.release(white(15));
+        stage.press(white(15));
+        seen.push(format!("{:?}", stage.starts_within(10)));
+    }
+    let mut stage = stage.fork();
+    for millis in [0, 400] {
+        stage.wait(millis);
+        let session = &stage.session;
+        let clips = (0..4).flat_map(|on| (0..4).map(move |place| (on, place)));
+        let notes: Vec<_> = clips
+            .map(|(on, place)| stage.raw_notes(on, place))
+            .collect();
+        seen.push(format!(
+            "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {notes:?}",
+            stage.interface.screen(),
+            stage.interface.lights(session, stage.time()),
+            session.status(&stage.patches),
+            stage.interface.project_request(),
+            session.mixer(),
+            session.chops(),
+            session.sounds(),
+        ));
+    }
+    seen
+}
+
+/// Checks for each button that its light is on exactly if a short press changes anything.
+///
+/// Leaves out EDIT while HOME is down, whose press takes the function from HOME.
+fn check_buttons(stage: &Stage, name: &str) {
+    let [_, lit] = lights_over_time(stage);
+    let mut untouched = stage.fork();
+    untouched.wait(50);
+    let before = state(&untouched);
+    let picture = untouched.drawn_from(0);
+    for (number, control) in Button::all().map(button).enumerate() {
+        let is_with_home =
+            control == button(Button::Edit) && stage.held.contains(&button(Button::Home));
+        if stage.held.contains(&control) {
+            continue;
+        }
+        let is_lit = lit >> number & 1 == 1;
+        let screen = stage.interface.screen();
+        if is_with_home {
+            assert!(!is_lit, "{control:?} on {screen:?}, {name}");
+            continue;
+        }
+        let mut pressed = stage.fork();
+        pressed.tap(control);
+        let changes = state(&pressed) != before || pressed.drawn_from(0) != picture;
+        assert_eq!(is_lit, changes, "{control:?} on {screen:?}, {name}");
+    }
+}
+
+/// Returns a device with four projects that asks before it opens another one.
+fn device() -> Stage {
+    let mut stage = Stage::with_projects();
+    stage.interface.set_asks_to_save(true);
+    stage
+}
+
+/// Returns a device with the first screen of a track.
+fn on_track(on: i8) -> Stage {
+    let mut stage = device();
+    stage.turn(Knob::Select, on);
+    stage.tap(button(Button::Edit));
+    stage
+}
+
+/// Opens the question about unsaved changes.
+fn ask(stage: &mut Stage) {
+    stage.turn(Knob::One, -1);
+    stage.tap(button(Button::Home));
+    stage.turn(Knob::Select, 1);
+    stage.tap(button(Button::Sel));
+    assert_eq!(stage.interface.screen(), Screen::SaveQuestion);
+}
+
+fn screens() -> Vec<Stage> {
+    let mut stages: Vec<Stage> = (0..6)
+        .map(|key| {
+            let mut stage = device();
+            stage.tap(black(key));
+            stage
+        })
+        .collect();
+    stages.extend((0..4).map(on_track));
+    for on in 0..4 {
+        let mut stage = device();
+        stage.open(on, 0);
+        stages.push(stage);
+    }
+    for on in 0..4 {
+        let mut stage = on_track(on);
+        stage.tap(button(Button::Edit));
+        for _ in 0..8 {
+            stages.push(stage.fork());
+            if !stage.is_lit(button(Button::OctaveUp)) {
+                break;
+            }
+            stage.tap(button(Button::OctaveUp));
+        }
+    }
+    let mut engines = on_track(2);
+    engines.turn(Knob::Algorithm, 1);
+    stages.push(engines.fork());
+    engines.turn(Knob::Algorithm, 1);
+    stages.push(engines);
+    let mut list = device();
+    list.tap(button(Button::Home));
+    stages.push(list.fork());
+    list.turn(Knob::Select, 1);
+    stages.push(list);
+    let mut question = device();
+    ask(&mut question);
+    stages.push(question);
+    stages
+}
+
+#[test]
+fn a_button_is_lit_exactly_where_a_short_press_does_something() {
+    type Way = (&'static str, fn(&mut Stage));
+    let ways: [Way; 6] = [
+        ("new", |_| {}),
+        ("playing", |stage| {
+            stage.tap(button(Button::Play));
+            stage.play(30);
+        }),
+        ("unsaved", |stage| {
+            stage.session.edit(&Edit::Clear(clip(1, 3))).unwrap();
+        }),
+        ("a key is down", |stage| stage.press(white(1))),
+        ("EDIT is down", |stage| stage.press(button(Button::Edit))),
+        ("HOME is down", |stage| stage.press(button(Button::Home))),
+    ];
+    let screens = screens();
+    let mut seen: Vec<Screen> = screens
+        .iter()
+        .map(|stage| stage.interface.screen())
+        .collect();
+    seen.dedup();
+    assert_eq!(seen.len(), 13 + 1, "the sampler has its editor of a chop");
+    for (name, way) in ways {
+        for stage in &screens {
+            let mut stage = stage.fork();
+            way(&mut stage);
+            check_buttons(&stage, name);
+        }
+    }
+}
+
+/// Returns the next number of a fixed sequence, below `count`.
+fn next(word: &mut u32, count: u32) -> u32 {
+    *word = word.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+    (*word >> 16) % count
+}
+
+/// A HOME that is down has led to the overview before a check, because otherwise it could do
+/// so in the middle of a press.
+#[test]
+fn a_button_keeps_its_promise_after_any_events() {
+    for seed in 0..8 {
+        let word = &mut (seed * 77_777 + 5);
+        let mut stage = device();
+        for event in 0..150 {
+            let small = |word: &mut u32, count| u8::try_from(next(word, count)).unwrap();
+            let control = match next(word, 5) {
+                0 | 1 => white(small(word, 16)),
+                2 => black(small(word, 11)),
+                _ => {
+                    let number = usize::from(small(word, 14));
+                    button(Button::all().nth(number).unwrap())
+                }
+            };
+            match next(word, 10) {
+                0..=2 => {
+                    let knob = KNOBS[usize::from(small(word, 7))];
+                    let detents = i8::try_from(next(word, 7)).unwrap() - 3;
+                    stage.turn(knob, detents);
+                }
+                3 | 4 if !stage.held.contains(&control) => stage.press(control),
+                5 | 6 => {
+                    if let Some(held) = stage.held.first().copied() {
+                        stage.release(held);
+                    }
+                }
+                _ if stage.held.contains(&control) => stage.release(control),
+                _ => stage.tap(control),
+            }
+            stage.play(next(word, 60));
+            if event % 6 == 5 {
+                if stage.held.contains(&button(Button::Home)) {
+                    stage.wait(400);
+                }
+                check_buttons(&stage, &format!("seed {seed}, event {event}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn nothing_is_lit_while_a_project_is_saved() {
+    let mut stage = device();
+    stage.memory = None;
+    stage.turn(Knob::One, -1);
+    stage.tap(button(Button::Save));
+    assert!(stage.interface.project_request().is_some());
+    assert_eq!(lights_over_time(&stage)[1], 0);
+    check_buttons(&stage, "a slow store");
+    stage
+        .interface
+        .finish_project_request(&mut stage.session, RequestOutcome::Failed);
+    assert!(stage.is_lit(button(Button::Save)), "it is still not saved");
+}
+
+#[test]
+fn save_is_lit_with_unsaved_changes_while_the_song_is_stopped() {
+    let save = button(Button::Save);
+    let mut stage = device();
+    assert!(!stage.is_lit(save));
+    stage.turn(Knob::One, -1);
+    assert!(stage.is_lit(save));
+    stage.tap(button(Button::Play));
+    assert!(!stage.is_lit(save), "a press does nothing during playback");
+    stage.tap(button(Button::Play));
+    stage.tap(save);
+    assert!(!stage.is_lit(save));
+}
+
+#[test]
+fn a_device_without_projects_lights_neither_home_nor_save() {
+    let mut stage = Stage::with_demo();
+    assert!(!stage.is_lit(button(Button::Home)));
+    assert!(!stage.is_lit(button(Button::Save)));
+    stage.tap(button(Button::Edit));
+    assert!(stage.is_lit(button(Button::Home)));
+}
+
+#[test]
+fn a_hold_works_without_a_light() {
+    let mut stage = device();
+    stage.tap(button(Button::Home));
+    assert_eq!(stage.interface.screen(), Screen::Projects);
+    assert!(!stage.is_lit(button(Button::Home)));
+    stage.press(button(Button::Home));
+    stage.wait(400);
+    stage.release(button(Button::Home));
+    assert_eq!(stage.interface.screen(), Screen::Overview);
+
+    stage.open(0, 0);
+    let before = stage.notes(0, 0);
+    stage.tap(white(1));
+    assert_ne!(stage.notes(0, 0), before);
+    assert!(!stage.is_lit(button(Button::Edit)));
+    stage.press(button(Button::Edit));
+    assert!(stage.is_lit(button(Button::OctaveDown)));
+    assert!(!stage.is_lit(button(Button::OctaveUp)));
+    stage.tap(button(Button::OctaveDown));
+    assert_eq!(stage.notes(0, 0), before);
+    assert!(stage.is_lit(button(Button::OctaveUp)), "a step to redo");
+}
+
+/// Returns how often a light goes on within `millis`, and the part of the time in which it
+/// is on, in percent.
+fn rhythm(stage: &mut Stage, control: Control, millis: u32) -> (usize, u32) {
+    let steps = millis / 5;
+    let mut seen = vec![stage.is_lit(control)];
+    for _ in 0..steps {
+        if stage.session.is_running() {
+            stage.play_without_advance(5);
+        } else {
+            stage.now += 5;
+        }
+        seen.push(stage.is_lit(control));
+    }
+    let on = seen.iter().filter(|is_on| **is_on).count();
+    let starts = seen.windows(2).filter(|pair| !pair[0] && pair[1]).count();
+    (starts, u32::try_from(on).unwrap() * 100 / steps)
+}
+
+#[test]
+fn the_flashes_differ_in_their_pace() {
+    let mut stage = device();
+    stage.now = 0;
+    ask(&mut stage);
+    assert_eq!(rhythm(&mut stage, button(Button::Sel), 4_000), (0, 100));
+    assert_eq!(rhythm(&mut stage, button(Button::Play), 4_000), (0, 100));
+    for name in [Button::Save, Button::Home] {
+        let (starts, on) = rhythm(&mut stage, button(name), 4_000);
+        assert_eq!(starts, 16, "{name:?}");
+        assert!((45..=55).contains(&on), "{name:?}: {on} %");
+    }
+
+    stage.tap(button(Button::Play));
+    stage.play(20);
+    let beat = rhythm(&mut stage, button(Button::Play), 4_000);
+    let fast = rhythm(&mut stage, button(Button::Save), 4_000);
+    assert!((10..=17).contains(&beat.0), "{beat:?}");
+    assert!((40..=60).contains(&beat.1), "{beat:?}");
+    assert!(fast.0.abs_diff(2 * beat.0) <= 2, "{fast:?} and {beat:?}");
+
+    stage.tap(button(Button::Home));
+    stage.tap(button(Button::Seq));
+    let (starts, on) = rhythm(&mut stage, button(Button::Seq), 8_000);
+    assert!((3..=5).contains(&starts), "{starts} pulses");
+    assert!((75..=85).contains(&on), "{on} %");
+}
+
+#[test]
+fn play_flashes_with_the_beat_of_a_clip_and_also_in_an_empty_song() {
+    let mut stage = Stage::with_demo();
+    let steps = StepCount::new(16).unwrap();
+    let settings = ClipSettings::new(steps, StepLength::Sixteenth, ClipSwing::Follows);
+    let edit = Edit::Settings(clip(0, 0), settings);
+    stage.session.edit(&edit).unwrap();
+    stage.tap(white(0));
+    stage.play(20);
+    for _ in 0..200 {
+        let play = stage.is_lit(button(Button::Play));
+        assert_eq!(play, stage.is_lit(white(0)));
+        stage.play(12);
+    }
+    let mut stage = Stage::new();
+    stage.tap(button(Button::Play));
+    stage.play(20);
+    let (starts, _) = rhythm(&mut stage, button(Button::Play), 4_000);
+    assert!((7..=9).contains(&starts), "{starts} beats");
+}
+
+#[test]
+fn env_opens_the_page_with_the_decay_and_leads_back_to_the_track() {
+    let env = button(Button::Env);
+    for (on, page) in [(0, 0), (2, 4), (3, 4)] {
+        let mut stage = on_track(on);
+        stage.tap(button(Button::Edit));
+        for _ in 0..page {
+            stage.tap(button(Button::OctaveUp));
+        }
+        let by_edit = stage.drawn_from(0);
+        stage.tap(button(Button::Home));
+        for way in [Button::Env, Button::Seq, Button::Home] {
+            if way != Button::Env {
+                stage.tap(button(way));
+            }
+            stage.tap(env);
+            assert_eq!(stage.interface.screen(), Screen::Sound, "{on}, {way:?}");
+            assert!(stage.drawn_from(0) == by_edit, "track {on}, after {way:?}");
+            let (starts, _) = rhythm(&mut stage, env, 4_000);
+            assert_eq!(starts, 2, "its page is open");
+            stage.tap(button(Button::OctaveUp));
+            let (starts, _) = rhythm(&mut stage, env, 4_000);
+            assert_eq!(starts, 0, "another page is open");
+            stage.tap(env);
+            assert!(stage.drawn_from(0) == by_edit, "ENV leads back to its page");
+            stage.tap(env);
+            assert_eq!(stage.interface.screen(), Screen::Track);
+        }
+    }
+}
+
+#[test]
+fn env_opens_the_page_of_a_held_hit() {
+    let mut stage = on_track(0);
+    stage.press(white(4));
+    stage.tap(button(Button::Env));
+    stage.release(white(4));
+    let by_env = stage.drawn_from(0);
+    let mut stage = on_track(0);
+    stage.press(white(4));
+    stage.tap(button(Button::Edit));
+    stage.release(white(4));
+    assert_eq!(stage.interface.screen(), Screen::Sound);
+    assert!(stage.drawn_from(0) == by_env, "EDIT opens the same page");
+}
+
+#[test]
+fn env_is_dark_for_a_chop() {
+    let mut stage = on_track(1);
+    assert!(!stage.is_lit(button(Button::Env)));
+    stage.tap(button(Button::Edit));
+    assert_eq!(stage.interface.screen(), Screen::Chop);
+    assert!(!stage.is_lit(button(Button::Env)));
+    stage.event(Event::Press(button(Button::Env)));
+    assert_eq!(stage.interface.screen(), Screen::Chop);
+}

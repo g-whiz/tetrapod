@@ -310,27 +310,10 @@ fn a_knob_scrolls_a_melody_back_to_the_held_note() {
     assert!(roll(&stage) != away, "the knob shows the note again");
 }
 
-const BUTTONS: [Button; 14] = [
-    Button::OctaveDown,
-    Button::OctaveUp,
-    Button::Fx,
-    Button::Sel,
-    Button::Env,
-    Button::Lfo,
-    Button::Edit,
-    Button::Glo,
-    Button::Home,
-    Button::Save,
-    Button::Arp,
-    Button::Seq,
-    Button::Play,
-    Button::Rec,
-];
-
 #[test]
 fn a_button_keeps_a_held_note_whichever_goes_up_first() {
     for on in [0, 1, 2] {
-        for name in BUTTONS {
+        for name in Button::all() {
             for is_key_first in [true, false] {
                 let mut stage = Stage::new();
                 stage.open(on, 0);
