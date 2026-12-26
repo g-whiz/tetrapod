@@ -37,16 +37,19 @@ clean_up() {
 }
 trap clean_up EXIT
 
-# Runs a command that must reject its files for the given reason.
+# Runs a command that must reject its files for the given reason, or for each one if there
+# is one in each line.
 reject() {
-    local reason="$1" status=0 output
+    local reason reasons="$1" status=0 output
     shift
     output="$("$@" 2>&1)" || status=$?
-    if [[ ${status} -ne 1 || "${output}" != *"rejected, "*"${reason}"* ]]; then
-        printf 'self-test-device-checks: %s exited %s, expected a rejection with "%s":\n%s\n' \
-            "$*" "${status}" "${reason}" "${output}" >&2
-        exit 1
-    fi
+    while IFS= read -r reason; do
+        if [[ ${status} -ne 1 || "${output}" != *"rejected, "*"${reason}"* ]]; then
+            printf 'self-test-device-checks: %s exited %s, expected a rejection with "%s":\n%s\n' \
+                "$*" "${status}" "${reason}" "${output}" >&2
+            exit 1
+        fi
+    done <<<"${reasons}"
 }
 
 # The cases run at the same time, and the end of the script waits for each one.
@@ -74,7 +77,10 @@ replace() {
 }
 
 head -c 1000 "${release}" >"${work}/truncated.bin"
-replace usb_update_mode usb_update_modf "${test}" "${work}/text.bin"
+# Asks the ROM for something else, and leaves out the wait after the hold of the second
+# processor: `r0 = 10` before the call of the wait becomes `r0 = 0`.
+replace '\x40\x2a\xbf\xea\x95\xff' '\x40\x20\xbf\xea\x95\xff' "${test}" "${work}/no-wait.bin"
+replace usb_update_mode usb_update_modf "${work}/no-wait.bin" "${work}/text.bin"
 for image in "${release}" "${test}" "${core}"; do
     replace VBRC VBRX "${image}" "${work}/marker-${image##*/}"
 done
@@ -109,6 +115,32 @@ use_toolchain
 assemble() {
     "${toolchain}/llvm/bin/clang" --target=pi32v2 -c -x assembler -o "$1" -
 }
+
+# Writes the instructions $3 over the start of the function whose symbol ends in $2, in a
+# copy $4 of the image $1. An image starts at 0x02000120.
+replace_function() {
+    local address
+    address="$("${toolchain}/llvm/bin/llvm-nm" "${images}/$1.elf" | awk -v name="$2" \
+        '$2 ~ /^[tT]$/ && $3 !~ /^[.]/ && substr($3, length($3) - length(name) + 1) == name { print $1 }')"
+    if [[ ! "${address}" =~ ^[0-9a-f]{8}$ ]]; then
+        printf 'self-test-device-checks: %s has not one function %s\n' "$1" "$2" >&2
+        exit 1
+    fi
+    assemble "$4.o" <<<"$3"
+    "${toolchain}/llvm/bin/llvm-objcopy" --output-target=binary "$4.o" "$4.code"
+    cp -- "${images}/$1.bin" "$4"
+    dd if="$4.code" of="$4" bs=1 seek="$((16#${address} - 0x02000120))" conv=notrunc status=none
+}
+replace_function vave-prototype 9Interface6handle "rts" "${work}/deaf.bin"
+replace_function vave-prototype 5Sound6render "rts" "${work}/mute.bin"
+replace_function vave-prototype 9Interface6handle $'r0 = 0x10000\n[r0+0] |= 0x10\n1:\ngoto 1b' "${work}/reset.bin"
+replace_function vave-prototype 9Interface6handle $'r0 = 0\ngoto r0' "${work}/fault.bin"
+# The same work with 5,000 more passes of a loop in each call, so that the kernels still
+# give their results.
+replace_function vave-dsp-check 3mem6memset \
+    $'r3 = r0\nif (r2 == 0) goto 2f\n1:\nb[r3+0] = r1\nr3 = r3 + 1\nif (--r2 != 0) goto 1b\n2:\nr3 = 5000\n3:\nif (--r3 != 0) goto 3b\nrts' \
+    "${work}/slow.bin"
+
 assemble "${work}/symbol.elf" <<'EOF'
     .globl fm1_storage_ram_transfer
 fm1_storage_ram_transfer:
@@ -390,7 +422,8 @@ expect_rejection sound "${work}/short-wait.bin" "too early"
 expect_rejection sound "${work}/programming.bin" "expected the command 0xe7"
 
 expect_rejection recovery "${test}" "${release}" "the parameters of their build"
-expect_rejection recovery "${release}" "${work}/text.bin" "the ROM would read"
+expect_rejection recovery "${release}" "${work}/text.bin" \
+    $'the ROM would read\nthe image did not wait for the hold to take effect'
 expect_rejection recovery "${release}" "${work}/reset-stack.bin" \
     "keep-alive messages in time: the stack of the interrupts has fewer than 1024 bytes left"
 expect_rejection recovery-block "${release}" "${work}/text.bin" "${core}" "in the test build differs"
@@ -426,6 +459,11 @@ fi
 expect_package_failure "does not name the FM-1" prototype.fwsc "${images}/vave-prototype.elf"
 expect_rejection recovery-block "${images}/vave-prototype.bin" "${test}" "${core}" "the recovery core in the release build differs"
 expect_rejection prototype "${images}/vave-firmware-emulator.bin" "expected only the line of the start"
+expect_rejection prototype "${work}/deaf.bin" "the screen stays the same after: a key on the first screen"
+expect_rejection prototype "${work}/mute.bin" "the loudest sample is 0 in: a clip of drums"
+expect_rejection prototype "${work}/reset.bin" "the processor faulted: the image reset the chip"
+expect_rejection prototype "${work}/fault.bin" "the processor faulted: "
+expect_rejection cost-table "${work}/slow.bin" "too low"
 mkdir "${work}/bin"
 printf '#!/usr/bin/env bash\nexit 2\n' >"${work}/bin/cmp"
 chmod +x "${work}/bin/cmp"
