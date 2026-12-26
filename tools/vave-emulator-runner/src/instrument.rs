@@ -31,8 +31,13 @@ const STEADY_LIGHTS: [(u8, f32); 3] = [(4, 1.0 / 7.0), (5, 1.0 / 4.0), (7, 2.0 /
 const LOOK: u64 = 44;
 /// The looks in two pulses of 2,048 ms.
 const LOOKS: usize = 93;
-/// The dark looks in two slow blinks, which are dark for 800 ms together.
-const DARK_LOOKS: RangeInclusive<usize> = 14..=19;
+/// How often a light crosses the middle in two pulses, one more or less if the looks begin
+/// close to it.
+const CROSSINGS: RangeInclusive<usize> = 3..=5;
+/// The looks in two slow blinks of 2,000 ms.
+const BLINK_LOOKS: usize = 91;
+/// The dark looks among them, which are dark for 800 ms together.
+const DARK_LOOKS: RangeInclusive<usize> = 14..=18;
 /// The most looks during which the blinking light changes.
 const CHANGING_LOOKS: usize = 5;
 /// The difference in brightness that a look may show, because it cuts off some sweeps.
@@ -295,13 +300,20 @@ fn expect_test_lights(looks: &[[f32; 41]]) -> Result<(), InstrumentError> {
     let brightest = light(PULSING).fold(0.0, f32::max);
     let halves: Vec<bool> = light(PULSING).map(|light| light > 0.6).collect();
     let changes = zip(&halves, halves.iter().skip(1)).filter(|(a, b)| a != b);
-    if !is_near(darkest, 0.25) || !is_near(brightest, 1.0) || changes.count() != 4 {
+    if !is_near(darkest, 0.25) || !is_near(brightest, 1.0) || !CROSSINGS.contains(&changes.count())
+    {
         return Err(InstrumentError::Light("the pulse"));
     }
 
-    let dark = light(BLINKING).filter(|light| *light == 0.0).count();
-    let lit = light(BLINKING).filter(|light| is_near(*light, 1.0)).count();
-    if !DARK_LOOKS.contains(&dark) || dark + lit + CHANGING_LOOKS < looks.len() {
+    let dark = light(BLINKING)
+        .take(BLINK_LOOKS)
+        .filter(|light| *light == 0.0)
+        .count();
+    let lit = light(BLINKING)
+        .take(BLINK_LOOKS)
+        .filter(|light| is_near(*light, 1.0))
+        .count();
+    if !DARK_LOOKS.contains(&dark) || dark + lit + CHANGING_LOOKS < BLINK_LOOKS {
         return Err(InstrumentError::Light("the blink"));
     }
 
