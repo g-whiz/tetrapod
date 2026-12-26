@@ -191,7 +191,7 @@ This calculation uses the records of Section 5.4 of `docs/design/project-format.
 | With the look (4) and the 4 macros (3 + 4 x 2) | | 801 | 819 | 595 |
 | Also with note effects of the largest size (3 + 36 x 2) | | 876 | 894 | 670 |
 
-The largest preset of each instrument therefore fits in 1 KiB. The present inserts have at most 4 values, and the present step modulator, which has the largest record, has 5 beside its steps. Real presets are therefore smaller.
+The largest preset of each instrument therefore fits in 1 KiB. The present inserts have at most 11 values, those of the EQ, and the present step modulator, which has the largest record, has 5 beside its steps. Real presets are therefore smaller.
 
 Two limits apply:
 

@@ -8,10 +8,10 @@ use crate::{
     project, sequencer,
 };
 
-/// Declares the states that share their memory, one line for each. Every type has a
-/// constant function `new`.
+/// Declares the states that share one place of [`States`], one line for each. Every type has
+/// a constant function `new`.
 macro_rules! states {
-    ($($name:ident($state:ty),)+) => {
+    ($place:ident: $any:ident as $all:ident { $($name:ident($state:ty),)+ }) => {
         /// One of the states. A parameter stands for the type of each, so that the lint on
         /// the sizes of variants, whose result would change with each new state, is silent.
         ///
@@ -19,21 +19,22 @@ macro_rules! states {
         /// no flash in an image.
         #[derive(Clone, Debug)]
         #[repr(u8)]
-        enum AnyState<$($name),+> {
+        enum $any<$($name),+> {
             Empty,
             $($name($name),)+
         }
 
-        type State = AnyState<$($state),+>;
+        type $all = $any<$($state),+>;
 
         $(impl Shared for $state {
-            fn replace(state: &mut State) {
-                const NEW: State = State::$name(<$state>::new());
-                *state = NEW;
+            fn replace(states: &mut States) {
+                const NEW: $all = $all::$name(<$state>::new());
+                states.clear();
+                states.$place = NEW;
             }
 
-            fn find(state: &mut State) -> Option<&mut Self> {
-                if let State::$name(state) = state {
+            fn find(states: &mut States) -> Option<&mut Self> {
+                if let $all::$name(state) = &mut states.$place {
                     Some(state)
                 } else {
                     None
@@ -44,15 +45,47 @@ macro_rules! states {
 }
 
 states! {
-    Load(FullLoad),
-    Track(TrackModulation),
-    Sequencer(sequencer::State),
-    Project(project::State),
-    Store(project::StoreState),
-    Instruments(engine::State),
-    Kit(kit::State),
-    Inserts(engine::InsertState),
-    Mixer(engine::mixer::State),
+    large: AnyLarge as Large {
+        Load(FullLoad),
+        Sequencer(sequencer::State),
+        Project(project::State),
+        Instruments(engine::State),
+        Mixer(engine::mixer::State),
+    }
+}
+
+states! {
+    small: AnySmall as Small {
+        Track(TrackModulation),
+        Store(project::StoreState),
+        Kit(kit::State),
+        Inserts(engine::InsertState),
+    }
+}
+
+/// The places of the states, of which at most one holds a state.
+///
+/// An image holds a constant for each state, and every one of them is as large as the
+/// largest state in its place. States that are much smaller therefore have a place of their
+/// own.
+#[derive(Clone, Debug)]
+struct States {
+    large: Large,
+    small: Small,
+}
+
+impl States {
+    const fn new() -> Self {
+        Self {
+            large: Large::Empty,
+            small: Small::Empty,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.large = Large::Empty;
+        self.small = Small::Empty;
+    }
 }
 
 /// A state of a kernel that shares its memory with the others.
@@ -61,10 +94,10 @@ trait Shared: Sized + 'static {
     ///
     /// The new state is a constant that the compiler copies into its place, because it
     /// would take more than the stack of the device.
-    fn replace(state: &mut State);
+    fn replace(states: &mut States);
 
     /// Returns the state if the memory holds one of this type.
-    fn find(state: &mut State) -> Option<&mut Self>;
+    fn find(states: &mut States) -> Option<&mut Self>;
 }
 
 /// The flash places of a store that keeps its projects in RAM.
@@ -96,21 +129,19 @@ enum SongPlace {
 
 /// The memory that a caller lends to the kernels.
 ///
-/// Only one kernel runs at a time, so the states of all kernels share one place, which
-/// is as large as the largest of them. Each start of a kernel replaces the whole state
+/// Only one kernel runs at a time, so the states of the kernels share their places, which
+/// are as large as the largest state in each. Each start of a kernel replaces the whole state
 /// and empties the lines and the places of the store.
 ///
-/// The places are no part of a state. Each state has a constant as large as the largest
-/// one, so they would take their size in flash once for each kernel.
-///
-/// The state of a song has a place of its own. An image holds a constant for each of the
-/// others, and every one of them is as large as the largest state in their place.
+/// The places of the store are no part of a state, because the constant of each state would
+/// then hold them. The state of a song is the largest one and has a place of its own for the
+/// same reason.
 ///
 /// A device image keeps the memory in a static, because its stack is far smaller and
 /// lies above that of the interrupts.
 #[derive(Clone, Debug)]
 pub struct Memory {
-    state: State,
+    states: States,
     song: SongPlace,
     line: [i16; LINE_SAMPLES],
     delay: [i16; DELAY_SAMPLES],
@@ -126,7 +157,7 @@ impl Memory {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            state: State::Empty,
+            states: States::new(),
             song: SongPlace::Empty,
             line: [0; LINE_SAMPLES],
             delay: [0; DELAY_SAMPLES],
@@ -149,7 +180,7 @@ impl Memory {
         reason = "only the table of this module says which types share the memory"
     )]
     pub(crate) fn start<S: Shared>(&mut self) -> Lent<'_, S> {
-        S::replace(&mut self.state);
+        S::replace(&mut self.states);
         self.song = SongPlace::Empty;
         clear(&mut self.line);
         clear(&mut self.delay);
@@ -160,7 +191,7 @@ impl Memory {
             clippy::unreachable,
             reason = "the table gives each type one variant, which the line above stored"
         )]
-        let Some(state) = S::find(&mut self.state) else {
+        let Some(state) = S::find(&mut self.states) else {
             unreachable!("the state is not the one that was stored");
         };
         Lent {
@@ -178,7 +209,7 @@ impl Memory {
             reason = "moving a copy out of a static would take more than the stack"
         )]
         const NEW: SongPlace = SongPlace::Song(song::State::new());
-        self.state = State::Empty;
+        self.states.clear();
         self.song = NEW;
         clear(&mut self.line);
         clear(&mut self.delay);

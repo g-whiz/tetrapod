@@ -1,7 +1,7 @@
 use vave_emulator_runner::{CostFigure, CostTableError, KernelCycles, compare_cost_table};
 use vave_engine::overload::{
     Cycles,
-    costs::{self, VoiceKind},
+    costs::{self, InsertKind, VoiceKind},
 };
 use vave_kernels::load::Stage;
 
@@ -10,6 +10,9 @@ const VOICES: u64 = 4;
 /// What a hit takes beside its model.
 const HIT_WITHOUT_MODEL: u64 = 10_000;
 const OSCILLATORS: u64 = 8000;
+
+/// What the slots of a track take without an insert.
+const EMPTY_SLOTS: u64 = 2500;
 
 fn number(cycles: Cycles) -> u64 {
     cycles.number().into()
@@ -79,6 +82,22 @@ fn endings(name: &'static str, stage: Stage, blocks: &[u64]) -> KernelCycles {
     }
 }
 
+/// Returns the kernels that run one insert, and the one without an insert.
+fn inserts() -> [KernelCycles; 8] {
+    let slots = |name, cycles| one_block(name, &[(Stage::Distortion, EMPTY_SLOTS + cycles)]);
+    let insert = |name, kind: InsertKind| slots(name, number(kind.cost()));
+    [
+        slots("insert-none", 0),
+        insert("insert-filter", InsertKind::Filter),
+        insert("insert-distortion", InsertKind::Distortion),
+        insert("insert-eq-at-rest", InsertKind::EqAtRest),
+        insert("insert-eq", InsertKind::Eq),
+        insert("insert-compressor", InsertKind::Compressor),
+        insert("insert-gate", InsertKind::Gate),
+        insert("insert-ring-modulator", InsertKind::RingModulator),
+    ]
+}
+
 /// Returns the costs of an image that the table describes exactly.
 fn exact() -> Vec<KernelCycles> {
     use VoiceKind::{
@@ -112,9 +131,8 @@ fn exact() -> Vec<KernelCycles> {
     of_voices[3] = 3 * voice + later;
     of_voices[4] = voice + two_ends;
     of_voices[5] = voice + later;
-    let part = number(costs::INSERTS_AND_CHANNEL) / 4;
     let of_mixer = number(costs::MIXER) / 5;
-    vec![
+    let mut kernels = vec![
         synthesizer("synthesizer", Synthesizer, costs::SYNTHESIZER_MODULATION),
         synthesizer(
             "synthesizer-plain",
@@ -148,19 +166,11 @@ fn exact() -> Vec<KernelCycles> {
         one_block(
             "mixer",
             &[
-                (Stage::Channel, 4 * part),
+                (Stage::Channel, 4 * (number(costs::CHANNEL) - EMPTY_SLOTS)),
                 (Stage::Mix, of_mixer),
                 (Stage::Delay, of_mixer),
                 (Stage::Reverb, of_mixer),
                 (Stage::Limiter, of_mixer),
-            ],
-        ),
-        one_block(
-            "load-track-synthesizer",
-            &[
-                (Stage::Distortion, part),
-                (Stage::Compressor, part),
-                (Stage::Eq, part),
             ],
         ),
         one_block(
@@ -179,7 +189,9 @@ fn exact() -> Vec<KernelCycles> {
                 .map(|cycles| vec![(Stage::Modulation, cycles)])
                 .collect(),
         },
-    ]
+    ];
+    kernels.extend(inserts());
+    kernels
 }
 
 fn find<'a>(kernels: &'a mut [KernelCycles], name: &str) -> &'a mut KernelCycles {
@@ -234,7 +246,8 @@ fn each_part_that_costs_more_than_the_table_says_is_too_low() {
         ("kit-plain", Stage::Modulation),
         ("hit-kick-moving", Stage::Drums),
         ("hit-hat-moving", Stage::Drums),
-        ("load-track-synthesizer", Stage::Eq),
+        ("insert-eq", Stage::Distortion),
+        ("insert-gate", Stage::Distortion),
         ("mixer", Stage::Reverb),
         ("voice-plan-quiet", Stage::Modulation),
     ] {

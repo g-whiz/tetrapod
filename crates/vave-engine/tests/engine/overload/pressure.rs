@@ -1,12 +1,15 @@
 use vave_engine::overload::{
     Budget, Cycles, Pressure, PressureState, TrackPlan,
     costs::{
-        INSERTS_AND_CHANNEL, SAMPLER_MODULATION, SYNTHESIZER_MODULATION, VoiceCost, VoiceKind,
+        CHANNEL, InsertKind, SAMPLER_MODULATION, SYNTHESIZER_MODULATION, VoiceCost, VoiceKind,
     },
     plan,
 };
 
-use super::instrument::{Instrument, Kind, Start};
+use super::{
+    cycles,
+    instrument::{Instrument, Kind, Start},
+};
 use crate::random::Random;
 
 const LIMIT: u32 = 371_000;
@@ -248,10 +251,14 @@ impl Song {
 /// half second then exceed the threshold of that level, because the last note of each track
 /// always starts. The blocks of the first song take up to 5% more than their plan, and those of
 /// the second one up to 3.5%. With 1% more, a full block of the song would be late.
+///
+/// Each track has an equalizer that moves and a filter. With cheaper inserts, the second song
+/// fills the budget so exactly that 6% more make it late without any pressure.
 #[test]
 fn a_song_whose_last_notes_exceed_the_budget_leaves_the_highest_level() {
-    let synthesizer = INSERTS_AND_CHANNEL.plus(SYNTHESIZER_MODULATION);
-    let sampler = INSERTS_AND_CHANNEL.plus(SAMPLER_MODULATION);
+    let channel = cycles([CHANNEL, InsertKind::Eq.cost(), InsertKind::Filter.cost()]);
+    let synthesizer = channel.plus(SYNTHESIZER_MODULATION);
+    let sampler = channel.plus(SAMPLER_MODULATION);
     let songs = [
         (
             [Kind::Notes, Kind::Notes],
