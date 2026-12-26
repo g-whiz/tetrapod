@@ -3,11 +3,13 @@ set -euo pipefail
 
 usage() {
     cat <<'USAGE'
-usage: publish-page
+usage: publish-page COMMIT
 
 Starts the workflow that publishes the pages of the simulation and the emulator
-from main on GitHub Pages, where everyone can see them, and waits until it has ended. Starts nothing
-and exits 1 if main here is not main on GitHub, if Pages does not take its files
+from main on GitHub Pages, where everyone can see them, and waits until it has
+ended. COMMIT is the full hash of the commit that was reviewed for publishing.
+The workflow builds only this one. Starts nothing and exits 1 if main here is
+another commit, if it is not main on GitHub, if Pages does not take its files
 from GitHub Actions, if the environment github-pages is missing or lets another
 branch than main deploy, or if it cannot read these settings. Cancels the
 run and exits 1 if it is for another commit. Also exits 1 if the workflow fails.
@@ -16,11 +18,11 @@ USAGE
 }
 
 case "$#:${1:-}" in
-    0:) ;;
     1:-h | 1:--help)
         usage
         exit 0
         ;;
+    1:?*) ;;
     *)
         usage >&2
         exit 2
@@ -47,9 +49,11 @@ newest_run() {
         --json databaseId --jq '.[0].databaseId // 0'
 }
 
+reviewed="$1"
 local_main="$(git rev-parse --verify refs/heads/main)"
 remote_main="$(git ls-remote --exit-code origin refs/heads/main | cut -f 1)"
 [[ "${local_main}" == "${remote_main}" ]] || fail "main here is ${local_main}, but on GitHub it is ${remote_main}"
+[[ "${local_main}" == "${reviewed}" ]] || fail "main is ${local_main}, but the reviewed commit is ${reviewed}"
 
 source="$(setting pages .build_type)"
 [[ "${source}" == workflow ]] ||
@@ -63,7 +67,7 @@ branches="$(setting "${environment}/deployment-branch-policies" '[.branch_polici
     fail "the environment github-pages has to let only the branch main deploy, and it lets: ${branches:-nothing}"
 
 before="$(newest_run)"
-gh workflow run "${workflow}" --ref main
+gh workflow run "${workflow}" --ref main --field "commit=${reviewed}"
 run="${before}"
 # GitHub lists a new run only after some seconds, and the command does not name it.
 for _ in {1..30}; do

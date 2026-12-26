@@ -513,17 +513,17 @@ pages-publishable: interface-page-publishable
     @cp -R target/interface-page target/pages
     @cp -R target/emulator-page target/pages/emulator
 
-# Publish both pages from main on GitHub Pages, where everyone can see them: check the settings of Pages, start its workflow, cancel it if it is for another commit, and wait for the end. A new kind of content on a page needs the owner's approval first
+# Publish both pages from main on GitHub Pages, where everyone can see them, if main is still the given commit, which was reviewed for publishing: check the settings of Pages, start its workflow, cancel it if it is for another commit, and wait for the end. A new kind of content on a page needs the owner's approval first
 [group('host')]
-interface-page-publish:
-    @scripts/publish-page
+interface-page-publish COMMIT:
+    @scripts/publish-page "$1"
 
 # Check with a stand-in for gh that the pages are published only with the right settings and from the right commit, and that no page is built for publishing from another source than a commit of main
 [group('host')]
 publish-page-self-test:
     @scripts/self-test-publish-page
 
-# Check that a page with a missing or another file, or with a file that names something of this computer, is rejected
+# Check that a page with a missing or another file, with a file that names something of this computer, or with a crate that its licences do not name, is rejected
 [group('host')]
 page-files-self-test:
     @scripts/self-test-page-files

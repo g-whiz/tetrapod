@@ -1,6 +1,12 @@
 name: Publish the pages of the interface
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: The commit of main that was reviewed for publishing, with all 40 characters
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -20,6 +26,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      # A press on the button in GitHub takes the newest main, which may not have been reviewed.
+      - name: Check that this is the reviewed commit
+        env:
+          REVIEWED: ${{ inputs.commit }}
+        run: |
+          if [[ "${REVIEWED}" != "${GITHUB_SHA}" ]]; then
+            printf 'This run is for %s, and the reviewed commit is another one\n' "${GITHUB_SHA}" >&2
+            exit 1
+          fi
       # The build asks whether its commit is on origin/main, which needs the history.
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

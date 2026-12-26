@@ -52,7 +52,7 @@ case "$1 $2" in
     "api repos/{owner}/{repo}/environments/github-pages/deployment-branch-policies") printf '%s\n' "${BRANCHES}" ;;
     "run list") if [[ -e "${GH_LOG}" ]]; then printf '2\n'; else printf '1\n'; fi ;;
     "run view") printf '%s\n' "${RUN_COMMIT}" ;;
-    "workflow run") printf 'start\n' >>"${GH_LOG}" ;;
+    "workflow run") printf 'start %s\n' "${*:3}" >>"${GH_LOG}" ;;
     "run cancel")
         printf 'cancel %s\n' "$3" >>"${GH_LOG}"
         exit "${CANCEL_STATUS}"
@@ -80,6 +80,9 @@ git remote add origin "${work}/github"
 git push --quiet origin main
 main="$(git rev-parse HEAD)"
 
+reviewed="${main}"
+start="start pages.yml --ref main --field commit=${main}"
+
 cases=0
 # expect NAME STATUS LOG MESSAGE [VARIABLE=VALUE ...]
 expect() {
@@ -88,7 +91,7 @@ expect() {
     rm -f -- "${work}/log"
     env PATH="${work}/bin:${PATH}" GH_LOG="${work}/log" PAGES=workflow POLICY=true \
         BRANCHES="branch main" RUN_COMMIT="${main}" WATCH_STATUS=0 CANCEL_STATUS=0 GH_ERROR="" "$@" \
-        "${script}" >"${work}/output" 2>&1 || status=$?
+        "${script}" "${reviewed}" >"${work}/output" 2>&1 || status=$?
     [[ ! -e "${work}/log" ]] || log="$(paste -s -d ' ' "${work}/log")"
     if [[ "${status}" != "${wanted_status}" || "${log}" != "${wanted_log}" ]]; then
         printf 'self-test-publish-page: %s: exit %s with "%s", expected %s with "%s"\n' \
@@ -104,11 +107,11 @@ expect() {
     cases=$((cases + 1))
 }
 
-expect "right settings" 0 "start watch 2" ""
-expect "a failed run" 1 "start watch 2" "" WATCH_STATUS=1
-expect "a run for another commit" 1 "start cancel 2" "so it is cancelled now" RUN_COMMIT=0123456789
-expect "a run that cannot be cancelled" 1 "start cancel 2" "so it is cancelled now" RUN_COMMIT=0123456789 CANCEL_STATUS=1
-expect "the advice for it" 1 "start cancel 2" "stop it on GitHub" RUN_COMMIT=0123456789 CANCEL_STATUS=1
+expect "right settings" 0 "${start} watch 2" ""
+expect "a failed run" 1 "${start} watch 2" "" WATCH_STATUS=1
+expect "a run for another commit" 1 "${start} cancel 2" "so it is cancelled now" RUN_COMMIT=0123456789
+expect "a run that cannot be cancelled" 1 "${start} cancel 2" "so it is cancelled now" RUN_COMMIT=0123456789 CANCEL_STATUS=1
+expect "the advice for it" 1 "${start} cancel 2" "stop it on GitHub" RUN_COMMIT=0123456789 CANCEL_STATUS=1
 expect "Pages is off" 1 "" "Pages is off" PAGES=
 expect "Pages takes a branch" 1 "" "does not take its files" PAGES=legacy
 expect "no environment" 1 "" "is missing" POLICY=
@@ -118,7 +121,14 @@ expect "another branch" 1 "" "feature/*" BRANCHES="branch main, branch feature/*
 expect "a tag called main" 1 "" "it lets: tag main" BRANCHES="tag main"
 expect "no network" 1 "" "error connecting to" GH_ERROR="error connecting to api.github.com"
 expect "no login" 1 "" "gh auth login" GH_ERROR="To get started with GitHub CLI, please run: gh auth login"
+reviewed=0123456789
+expect "another commit was reviewed" 1 "" "the reviewed commit is 0123456789"
+reviewed="${main:0:12}"
+expect "a short hash" 1 "" "the reviewed commit is ${reviewed}"
+reviewed=""
+expect "no reviewed commit" 2 "" "usage: publish-page COMMIT"
 commit second
+reviewed="$(git rev-parse HEAD)"
 expect "main here is not on GitHub" 1 "" "but on GitHub it is"
 
 # expect_source NAME MODE STATUS MESSAGE: checks the source of a page in the clone.

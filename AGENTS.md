@@ -39,7 +39,7 @@ There is one FM-1, called the unit, and no spare. An agent MUST read `docs/desig
 11. Files change only in a git worktree under `.worktrees/`, on a branch named `feature/<short-description>`. Publishing follows these limits:
     - Without asking, an agent may commit, push a branch, open a draft pull request, squash-merge locally with `just merge BRANCH`, and push `main` after that merge.
     - The owner's go-ahead in the current session is needed to open a pull request that is ready for review, mark a draft ready, post a comment or a review, resolve a thread, and create a release or a tag.
-    - `just interface-page-publish` publishes the pages of the simulation and of the emulator, and everyone can see them. The owner approved publishing the simulation on 2026-12-24, and the emulator with the image `vave-prototype` on 2026-12-26. Before each deploy, the conditions in Section 5.3 of `docs/design/interface-code.md` MUST be true. A new kind of content on a page needs the owner's approval again.
+    - `just interface-page-publish COMMIT` publishes the pages of the simulation and of the emulator, and everyone can see them. COMMIT is the commit of `main` that was reviewed for publishing. The owner approved publishing the simulation on 2026-12-24, and the emulator with the image `vave-prototype` on 2026-12-26. Before each deploy, the conditions in Section 5.3 of `docs/design/interface-code.md` MUST be true. A new kind of content on a page needs the owner's approval again.
     - Nobody force-pushes `main`.
 12. Documents, API documentation, commit messages, and recipe help use Canadian English and ASCII punctuation.
 13. Hardware and audio facts have sources. A register, a timing, or a limit comes from a cited source or from a measurement by this project, and the two are told apart. An agent that finds no source records an open question and does not guess.
@@ -97,7 +97,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | `Cargo.toml`, `Cargo.lock` | The workspace, with the shared package fields and lint tables |
 | `crates/vave-<name>/` | One crate each. Integration tests, where a crate has them, are in `tests/<name>/main.rs`. |
 | `tools/vave-emulator-runner/` | The host tool that checks device images in the emulator. It is a workspace of its own, with its own `Cargo.lock` and `deny.toml`. |
-| `tools/emulator-page/` | The page of the emulator, its licences, and the patches for the audio thread and the front panel of fm1-emu |
+| `tools/emulator-page/` | The page of the emulator, its licences, and the patches for the audio thread, the front panel, and the decoder of fm1-emu |
 | `tools/ram-reader/` | The RAM reader, a program in assembly that M-Flasher uploads to RAM with `run-ram` |
 | `assets/breaks/` | The breaks as compressed samples, their table, their licence note, and the checksums of all three. They are not under the licence of this project. |
 | `assets/rubik/` | The font Rubik with its licence, for the icons and characters of the interface and for its page |

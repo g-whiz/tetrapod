@@ -25,7 +25,8 @@ top-level permissions: key, and a permission of the workflow or of a job
 other than read or none, such as write-all or contents: write. One job may
 have more: the job deploy of .github/workflows/pages.yml may have
 pages: write and id-token: write, which a deploy to GitHub Pages needs. In
-return, that workflow starts only with on: workflow_dispatch, and its job deploy
+return, that workflow starts only with workflow_dispatch under on:, which may
+have inputs, and its job deploy
 names the environment github-pages and has only steps that use
 actions/deploy-pages. A file
 named action.yml or action.yaml outside .github/workflows/ is read as a
@@ -234,7 +235,7 @@ def names_environment(path):
 
 def check_deploy(path, key, value):
     """Returns why a line of the workflow that deploys lets something else start or run."""
-    if path == ["on"] and unquote(value) != DEPLOY_TRIGGER:
+    if (path == ["on"] and value and unquote(value) != DEPLOY_TRIGGER) or (len(path) == 2 and path[0] == "on" and key != DEPLOY_TRIGGER):
         return f"the workflow that deploys may start only with on: {DEPLOY_TRIGGER}"
     if path[:2] != ["jobs", DEPLOY_JOB]:
         return None
