@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-25 |
+| Date | 2026-12-26 |
 | Applies to | The firmware as a whole: its features, crates, data flow, and resource budgets |
 
 ## Abstract
@@ -42,7 +42,7 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 
 ## 3. Owner Decisions
 
-The owner made these decisions on 2026-12-22, unless this paragraph gives another date. OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-32, and OD-43 date from 2026-12-23. OD-66 to OD-83, OD-90 to OD-95, OD-104 to OD-119, and the present forms of OD-6, OD-18, OD-48, OD-59, and OD-60 date from 2026-12-24. OD-130 to OD-144 and the present form of OD-11 date from 2026-12-25.
+The owner made these decisions on 2026-12-22, unless this paragraph gives another date. OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-32, and OD-43 date from 2026-12-23. OD-66 to OD-83, OD-90 to OD-99, OD-104 to OD-119, OD-121 to OD-123, and the present forms of OD-6, OD-18, OD-48, OD-59, and OD-60 date from 2026-12-24. OD-130 to OD-144 and the present forms of OD-11 and OD-120 date from 2026-12-25.
 
 | Decision | Subject | Content |
 | --- | --- | --- |
@@ -135,6 +135,10 @@ The owner made these decisions on 2026-12-22, unless this paragraph gives anothe
 | OD-93 | Drum models | The drum kit has separate models for the drums of the Roland TR-808 and TR-909, beside the tone of OD-12 and the noise of OD-63. The owner accepted their sound: "The new 808 and 909s sound very good". The hi-hats and cymbals of the 909 stay recordings, and the LinnDrum is next in priority. The paragraphs after this table quote the owner. |
 | OD-94 | Voices under overload | A direction and not a decision on details: "If we're running into computing power constraints under extreme conditions, rather than ordinary conditions, consider the idea of using a voice stealing scheme where the least recently triggered voice is just cancelled and swapped out for anyone." Section 10.1 of `docs/design/engine.md` proposes the details. |
 | OD-95 | Last voice of a track | Under overload, the last voice that still sounds on a track goes last: "Yes, last on the track." Section 10.1 of `docs/design/engine.md` proposes what this means for chords, held notes, and releases. |
+| OD-96 | Undo of live recording | One undo takes back everything since REC was pressed: "The whole recording". An agent had recommended one round of the loop. |
+| OD-97 | Live recording into a clip that has notes | The old notes stay, and the new ones join them: "Keep and add" |
+| OD-98 | Timing of recorded notes | Notes play back "Exactly as played". A setting moves them to the nearest step instead. |
+| OD-99 | Live recording from the stop | "One bar of clicks" comes before the song |
 | OD-104 | Preview of the modulators | While LFO is held on the overview, the 16 squares of the clips show the four modulators of each track instead, "in a way that's not overly cluttered but is informative". "When released after a hold, nothing happens." |
 | OD-105 | Direct way to a modulator | On the overview, holding LFO and pressing a white key opens the modulator of that key. The 16 white keys stand for the 16 modulators, four for each track. |
 | OD-106 | Selecting a modulator | Tapping LFO on the overview keeps the view of OD-104 open, with a yellow outline on one of the 16 modulators. SELECT moves the outline through all 16, and SEL or EDIT opens the modulator. |
@@ -151,6 +155,10 @@ The owner made these decisions on 2026-12-22, unless this paragraph gives anothe
 | OD-117 | A chord on a sound with one voice | "Last played, tiebreak highest, no setting". The last note played wins, and among notes that start together the highest. |
 | OD-118 | Switching projects without stopping the music | The memory for a second project is reserved now, and the feature is built later. The owner chose this from the answers that an agent offered. |
 | OD-119 | Instruments of the empty project | Drum kit, sampler, synthesizer, and synthesizer, on tracks 1 to 4 |
+| OD-120 | Swing | An operation on a clip that moves its notes, for a grid size that the user selects. No note, clip, or project stores a swing, and playback does not know it: "swinging a clip is an operation that modifies the note positions on the clip and it's not a per note value". It "is at the clip level and in general like you would select the sort of grid size that you are swinging at", and "you would simply swing all of the notes in the clip". The interface for it is open: "that is not something we need to think about right away". Section 3.2 of `docs/design/sequencer.md` proposes the details. |
+| OD-121 | Chance of a note that repeats | It decides once for all repeats: "chance should skip the note (and thus the whole roll)". |
+| OD-122 | Level of repeats that fall or rise | Quieter than the 18 dB below the loudest repeat that the owner heard: "not bad. definitely could go a bit quieter". An agent chose 24 dB. The steps between are equal in decibels, which the owner chose by ear on 2026-12-25: "The first two rolls sound better." |
+| OD-123 | Gap between the repeats of a note | "no gap. gaps either come from an arpegiator's gate param, or from adsr settings" |
 | OD-130 | Light of a playing clip | The light of its white key flashes: "When a clip is played [...] that clips key should have its light flash to indicate that it's playing." |
 | OD-131 | Stopping a clip with its key | "when a clip is playing if I press that clip's white key again, it should stop at the start of the next bar." |
 | OD-132 | Light of a clip that does not play | "clips that are not playing but are populated [...] should show with a solid lit white key." |
@@ -189,7 +197,11 @@ About the first set of these cuts, the owner said on 2026-12-24: "loops are smoo
 
 For OD-93, the owner compared a first set of sounds from the FM tone and noise with recordings of both machines. On 2026-12-24 they said: "some of the 808 sounds are quite off. consider: could we use several different synthesis engines for different drum hits (e.g. kicks vs snares vs cymbals)? is there compute budget for more accurate emulation of the 808 and 909?" They added that otherwise fewer recordings and better 808 and 909 drums may be the better choice.
 
-About the recordings they said on the same day: "cymbal samples for the 909 sounds good. linndrum takes priority after 808 and 909." After hearing the models beside the originals, they said: "The new 808 and 909s sound very good". This accepts the use of separate models. The owner was also asked whether the 808 clap, closed hi-hat, and cymbal should be recordings, and named no exception. That all three are therefore synthesized is an agent's reading and not a decision. Sections 4.3.1 to 4.3.4 of `docs/design/engine.md` propose the design.
+About the recordings they said on the same day: "cymbal samples for the 909 sounds good. linndrum takes priority after 808 and 909." After hearing the models beside the originals, they said: "The new 808 and 909s sound very good". This accepts the use of separate models. The owner was also asked whether the 808 clap, closed hi-hat, and cymbal should be recordings, and named no exception. That the clap and the closed hi-hat are therefore synthesized is an agent's reading and not a decision. The owner decided on the cymbal later, as the next paragraph says.
+
+The owner then compared the 808 cymbal with the recording again and said: "The tail is what really sounds different". On 2026-12-24 they heard four versions beside the recording and chose version a, a corrected synthesis: "A sounds pretty close. Just needs to be louder on the attack". The others were the model of that time, a synthesized attack with a looped recording, and a recording that was cut short. Version a then got a louder attack. The owner heard it beside the recording on the same day and accepted it: "808 cymbal is bang-on. nice". Section 4.3.1 of `docs/design/engine.md` describes the chosen version.
+
+Sections 4.3.1 to 4.3.4 of `docs/design/engine.md` propose the design.
 
 For OD-94, the owner compared three ways to end a stolen synthesizer voice on 2026-12-24, in blind files. In each file, one take ends the voices in the ring-down of OD-62, one with a hard cut, and one with a fade over 256 frames, which lets the old voice go on under the new note:
 
@@ -356,12 +368,12 @@ The design uses the lower figure of 464 KiB. This split is a proposal for the be
 | Audio, USB, and screen buffers | 40 |
 | Code that runs from RAM | 64 |
 | Stacks and system | 32 |
-| Loops of the metal oscillators for both drum kits (Section 4.3.3 of `docs/design/engine.md`) | 8 |
-| Reserve | 9 |
+| Loops of the metal oscillators for both drum kits (Section 4.3.3 of `docs/design/engine.md`) | 15 |
+| Reserve | 2 |
 
-The second project takes 15,060 bytes (calculated, Section 7.9 of `docs/design/project-format.md`), and its own row is a proposal. That section counts it in the free part of the 48 KiB of the open project instead. If it goes there, the 15 KiB of the row return to the reserve.
+The second project takes 15,188 bytes (calculated, Section 7.9 of `docs/design/project-format.md`), and its own row is a proposal. It does not fit into the free part of the 48 KiB of the open project, so the row takes its 15 KiB from the reserve, which would otherwise be 17 KiB. With the loops for the cymbal, only 2 KiB of reserve are left.
 
-Of the 48 KiB for the open project, 30,556 bytes have a use so far, with 4,156 bytes for the history of the undo (Section 4 of `docs/design/sequencer.md`).
+Of the 48 KiB for the open project, 34,672 bytes have a use so far, with 4,160 bytes for the history of the undo (Section 4 of `docs/design/sequencer.md`).
 
 The main code has a stack of 16 KiB, and the interrupts have one of 4 KiB directly below it. `crates/vave-firmware/stacks.ld` sets both sizes and fails the build if the static data reaches the stacks. The kernels already fill three quarters of a stack of 8 KiB, and rendering on CPU0 (PROP-4) comes on top of the main loop. The interrupts use little, because none of them renders (Section 6.1). `just check-device-stack-depth` reports the use of both stacks (Section 5 of `docs/design/device-toolchain.md`). CPU1 needs a stack of its own, which has to fit into the other 12 KiB of the row.
 

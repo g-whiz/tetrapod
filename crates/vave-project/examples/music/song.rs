@@ -6,9 +6,9 @@ use vave_mod::{
 };
 use vave_project::{Project, ProjectName, SharedModule};
 use vave_seq::{
-    Balance, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, ClipSwing, Command, Condition,
-    Edit, Key, LaneSettings, Launch, Level, Mode, Note, NoteLength, NoteNumber, PhantomStep, Pitch,
-    SceneIndex, StepCount, StepLength, SwingGrid, Tempo, TrackIndex,
+    Balance, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, Command, Condition, Edit, Key,
+    LaneSettings, Launch, Level, Mode, Note, NoteLength, NoteNumber, PhantomStep, Pitch,
+    SceneIndex, StepCount, StepLength, Swing, SwingGrid, Tempo, TrackIndex,
 };
 
 use crate::sound::{self, Result, Sound, gain};
@@ -125,8 +125,7 @@ pub(crate) fn project() -> Result<Project> {
     let settings = project.settings_mut();
     *settings = settings
         .with_tempo(Tempo::new(TEMPO)?)
-        .with_mode(Key::new(9)?, Mode::NaturalMinor)
-        .with_swing(SwingGrid::Sixteenth, 55)?;
+        .with_mode(Key::new(9)?, Mode::NaturalMinor);
     make_drums(&mut project)?;
     make_bass(&mut project)?;
     make_pads(&mut project)?;
@@ -137,6 +136,7 @@ pub(crate) fn project() -> Result<Project> {
     write_bass(&mut project)?;
     write_pads(&mut project)?;
     write_plucks(&mut project)?;
+    swing(&mut project)?;
     for (scene, clips) in (0..).zip(SCENES) {
         for (track, clip) in TrackIndex::all().zip(clips) {
             let launch = match clip {
@@ -147,6 +147,22 @@ pub(crate) fn project() -> Result<Project> {
         }
     }
     Ok(project)
+}
+
+/// Swings the sixteenths of all clips that have them.
+fn swing(project: &mut Project) -> Result<()> {
+    let grid = SwingGrid::Sixteenth;
+    let amount = Swing::new(55)?;
+    for track in TrackIndex::all() {
+        for clip in ClipIndex::all() {
+            let clip = ClipId::new(track, clip);
+            let settings = project.song().clip(clip).settings();
+            if grid.fits(settings.step_length()) {
+                project.edit_song(&Edit::Swing { clip, grid, amount })?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn insert(number: u8) -> Result<Place> {
@@ -370,7 +386,7 @@ impl<'a> Clip<'a> {
         length: StepLength,
     ) -> Result<Self> {
         let id = ClipId::new(TrackIndex::new(track)?, ClipIndex::new(clip)?);
-        let settings = ClipSettings::new(StepCount::new(steps)?, length, ClipSwing::Follows);
+        let settings = ClipSettings::new(StepCount::new(steps)?, length);
         project.edit_song(&Edit::Settings(id, settings))?;
         Ok(Self { project, id })
     }

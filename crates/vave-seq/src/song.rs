@@ -5,24 +5,43 @@ use vave_mod::{LaneIndex, Modulator, Norm, Patch, PatchChange, PatchError, Place
 use crate::{
     CLIP_NOTES, CLIPS, ClipIndex, ClipSettings, ClipStep, Key, LANE_PAGES, LaneSettings, Launch,
     Mode, NOTE_CHUNKS, NOTES_PER_CHUNK, Note, NoteLength, Pitch, SCENES, STEP_NOTES,
-    STEPS_PER_PAGE, Scene, SceneIndex, TRACKS, TrackIndex, Tuning, USER_TUNINGS, UserTuningIndex,
+    STEPS_PER_PAGE, Scene, SceneIndex, Swing, SwingGrid, TRACKS, TrackIndex, Tuning, USER_TUNINGS,
+    UserTuningIndex,
+    bits::Bits,
     clip::{Clip, Lane, Page},
     pool::{Pool, PoolIndex},
 };
 
+mod ages;
 mod location;
+mod swung;
 
-pub(crate) use location::{Entry, Exchanged, Location, NoteCounts, Room, Touched};
+use ages::Ages;
+pub(crate) use location::{Content, Entry, Exchanged, Location, NoteCounts, Room, Touched};
 pub use location::{OTHER_BYTES, Other};
+pub(crate) use swung::SwungNotes;
 
-type Chunk = [Note; NOTES_PER_CHUNK];
+/// Notes that lie together in the pool.
+#[derive(Clone, Copy, Debug)]
+struct Chunk {
+    notes: [Note; NOTES_PER_CHUNK],
+    ages: Ages,
+}
+
+impl Chunk {
+    const EMPTY: Self = Self {
+        notes: [Note::UNUSED; NOTES_PER_CHUNK],
+        ages: Ages::ALL_SETTLED,
+    };
+}
+
 type Chunks = Pool<Chunk, NOTE_CHUNKS>;
 type Pages = Pool<Page, LANE_PAGES>;
 
 const _: () = {
-    assert!(size_of::<[Chunk; NOTE_CHUNKS]>() + size_of::<[Page; LANE_PAGES]>() == 8_192);
+    assert!(size_of::<[Chunk; NOTE_CHUNKS]>() + size_of::<[Page; LANE_PAGES]>() == 8_192 + 128);
     assert!(size_of::<[[Clip; CLIPS]; TRACKS]>() == 1_856);
-    assert!(size_of::<Song>().next_multiple_of(8) == 8_192 + 1_856 + 160 + 48);
+    assert!(size_of::<Song>().next_multiple_of(8) == 8_192 + 128 + 1_856 + 160 + 48);
     assert!(CLIP_NOTES <= u8::MAX as usize);
 };
 
@@ -68,6 +87,25 @@ pub enum Edit {
     Clear(ClipId),
     /// Adds a note, or replaces the one with the same step and pitch.
     Note(ClipId, Note),
+    /// Moves the notes of a clip so that they swing.
+    ///
+    /// The grid divides the clip from its start into pairs of intervals. The first one
+    /// of each pair becomes as long as `amount` says, and the second one shorter. Every
+    /// note between them moves along with its end, so the notes keep their order, and
+    /// one that was played by hand stays as far from the others as before in proportion.
+    /// A pair that the end of the clip cuts stays as it is.
+    ///
+    /// The clip does not remember its swing. Another one moves the notes from the places
+    /// that they have then, and only an undo leads back. A note that moves by more than
+    /// half a step gets another step.
+    Swing {
+        /// The clip, of which the notes after the last step move too.
+        clip: ClipId,
+        /// The distance between the times that move apart.
+        grid: SwingGrid,
+        /// How far they move.
+        amount: Swing,
+    },
     /// Removes the note with this step and pitch, if there is one.
     RemoveNote(ClipId, ClipStep, Pitch),
     /// Ends the note with this pitch that sounds on the step there, and begins a
@@ -110,6 +148,10 @@ pub enum EditError {
     LanePoolFull,
     /// The clip has no such lane.
     NoLane,
+    /// The grid of the swing does not consist of whole steps of the clip.
+    UnfitGrid,
+    /// Two notes with the same pitch would get the same step.
+    PlaceTaken,
     /// Another lane of the clip moves the parameter.
     AlreadyAutomated,
     /// No module of the track has the parameter. Only a caller that knows the sound
@@ -126,6 +168,8 @@ impl core::fmt::Display for EditError {
             Self::NotePoolFull => "no room for notes in the song",
             Self::LanePoolFull => "no room for automation in the song",
             Self::NoLane => "no such lane",
+            Self::UnfitGrid => "swing grid does not fit the steps",
+            Self::PlaceTaken => "two equal notes on one step",
             Self::AlreadyAutomated => "parameter already has a lane",
             Self::NoParameter => "no such parameter",
         })
@@ -190,7 +234,7 @@ impl Song {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            chunks: Pool::new([Note::UNUSED; NOTES_PER_CHUNK]),
+            chunks: Pool::new(Chunk::EMPTY),
             pages: Pool::new(Page::EMPTY),
             clips: [[Clip::EMPTY; CLIPS]; TRACKS],
             tunings: [Tuning::EQUAL; USER_TUNINGS],
@@ -234,6 +278,7 @@ impl Song {
                 .is_some_and(|clip| replace(&mut clip.settings, settings)),
             Edit::Clear(clip) => self.clear(clip),
             Edit::Note(clip, note) => self.set_note(clip, note)?,
+            Edit::Swing { clip, grid, amount } => self.swing(clip, grid, amount)?,
             Edit::RemoveNote(clip, step, pitch) => self.remove_note(clip, step, pitch),
             Edit::Split(clip, step, pitch) => self.split_note(clip, step, pitch)?,
             Edit::Lane(clip, lane, settings) => self.set_lane(clip, lane, settings)?,
@@ -448,11 +493,12 @@ impl Song {
         if place.is_multiple_of(NOTES_PER_CHUNK)
             && let Some(entry) = clip.chunks.get_mut(place / NOTES_PER_CHUNK)
         {
-            let chunk = self.chunks.take([Note::UNUSED; NOTES_PER_CHUNK]);
+            let chunk = self.chunks.take(Chunk::EMPTY);
             *entry = Some(chunk.ok_or(EditError::NotePoolFull)?);
         }
         if let Some(entry) = note_mut(&mut self.chunks, clip, place) {
             *entry = note;
+            set_age(&mut self.chunks, clip, place, Ages::SETTLED);
             clip.note_count += 1;
         }
         Ok(true)
@@ -468,14 +514,20 @@ impl Song {
         let Some(last_note) = note_mut(&mut self.chunks, clip, last).copied() else {
             return false;
         };
-        let removed = (0..=last).find_map(|place| {
-            note_mut(&mut self.chunks, clip, place)
+        let last_chunk = chunk_mut(&mut self.chunks, clip, last);
+        let last_age = last_chunk.map_or(Ages::SETTLED, |chunk| {
+            chunk.ages.age(last % NOTES_PER_CHUNK)
+        });
+        let removed = (0..=last).find(|place| {
+            note_mut(&mut self.chunks, clip, *place)
                 .filter(|note| note.step() == step && note.pitch() == pitch)
                 .map(|note| *note = last_note)
+                .is_some()
         });
-        if removed.is_none() {
+        let Some(removed) = removed else {
             return false;
-        }
+        };
+        set_age(&mut self.chunks, clip, removed, last_age);
         clip.note_count -= 1;
         if last.is_multiple_of(NOTES_PER_CHUNK)
             && let Some(chunk) = clip
@@ -577,15 +629,36 @@ fn revise(revisions: &mut [u16; CLIPS]) {
     }
 }
 
-fn clip_mut(clips: &mut [[Clip; CLIPS]; TRACKS], id: ClipId) -> Option<&mut Clip> {
+fn clip_mut<T>(clips: &mut [[T; CLIPS]; TRACKS], id: ClipId) -> Option<&mut T> {
     clips
         .get_mut(id.track.position())?
         .get_mut(id.clip.position())
 }
 
-fn note_mut<'a>(chunks: &'a mut Chunks, clip: &Clip, place: usize) -> Option<&'a mut Note> {
+fn chunk_mut<'a>(chunks: &'a mut Chunks, clip: &Clip, place: usize) -> Option<&'a mut Chunk> {
     let chunk = (*clip.chunks.get(place / NOTES_PER_CHUNK)?)?;
-    chunks.get_mut(chunk)?.get_mut(place % NOTES_PER_CHUNK)
+    chunks.get_mut(chunk)
+}
+
+fn note_mut<'a>(chunks: &'a mut Chunks, clip: &Clip, place: usize) -> Option<&'a mut Note> {
+    let chunk = chunk_mut(chunks, clip, place)?;
+    chunk.notes.get_mut(place % NOTES_PER_CHUNK)
+}
+
+fn set_age(chunks: &mut Chunks, clip: &Clip, place: usize, age: u8) {
+    if let Some(chunk) = chunk_mut(chunks, clip, place) {
+        chunk.ages.set(place % NOTES_PER_CHUNK, age);
+    }
+}
+
+/// Makes the notes of a clip older, before an edit brings some of them to other steps.
+fn count_move(chunks: &mut Chunks, clip: &mut Clip) {
+    clip.moves = clip.moves.wrapping_add(1);
+    for chunk in clip.chunks.iter().flatten() {
+        if let Some(chunk) = chunks.get_mut(*chunk) {
+            chunk.ages.increase();
+        }
+    }
 }
 
 fn release_page(pages: &mut Pages, page: Option<PoolIndex>) {
@@ -615,16 +688,53 @@ impl<'a> ClipView<'a> {
         self.revision
     }
 
+    /// Returns a number that is another one after a change of a clip.
+    pub(crate) const fn changes(self) -> u32 {
+        self.song.changes
+    }
+
     /// Returns the notes in no particular order, also those after the last step.
     pub fn notes(self) -> impl Iterator<Item = Note> + use<'a> {
-        self.clip
-            .chunks
-            .iter()
-            .flatten()
+        self.note_groups().flatten().copied()
+    }
+
+    /// Returns the same notes in the groups in which they lie in memory, which a loop
+    /// reads with fewer instructions.
+    pub(crate) fn note_groups(self) -> impl Iterator<Item = &'a [Note]> + use<'a> {
+        let mut rest = usize::from(self.clip.note_count);
+        let chunks = self.clip.chunks.iter().flatten();
+        chunks
             .filter_map(|chunk| self.song.chunks.get(*chunk))
-            .flatten()
-            .copied()
-            .take(usize::from(self.clip.note_count))
+            .map(move |chunk| {
+                let count = rest.min(NOTES_PER_CHUNK);
+                rest -= count;
+                chunk.notes.get(..count).unwrap_or(&[])
+            })
+    }
+
+    /// Returns how often edits have brought notes of the clip to other steps.
+    pub(crate) const fn moves(self) -> u8 {
+        self.clip.moves
+    }
+
+    /// Returns the pitches of the notes on `step` that an edit has brought there from
+    /// another step since [`moves`](Self::moves) returned `moves`, which finds those of
+    /// the last three such edits.
+    pub(crate) fn arrivals(self, step: ClipStep, moves: u8) -> Bits {
+        let mut pitches = Bits::NONE;
+        let since = self.clip.moves.wrapping_sub(moves);
+        if since == 0 {
+            return pitches;
+        }
+        let chunks = self.clip.chunks.iter().flatten();
+        let chunks = chunks.filter_map(|chunk| self.song.chunks.get(*chunk));
+        let ages = chunks.flat_map(|chunk| (0..NOTES_PER_CHUNK).map(|place| chunk.ages.age(place)));
+        for (note, age) in self.notes().zip(ages) {
+            if note.step() == step && age < since.min(Ages::SETTLED) {
+                pitches.insert(note.pitch().to_byte());
+            }
+        }
+        pitches
     }
 
     /// Returns the note with this pitch that sounds on a step.

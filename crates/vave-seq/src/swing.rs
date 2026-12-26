@@ -1,124 +1,122 @@
-use crate::{PULSES_PER_QUARTER, RangeError, SongTime, number::divided_up};
+use crate::{ClipSettings, RangeError, StepLength};
 
-/// The interval of a swing, of which every second one starts late.
-#[expect(
-    clippy::exhaustive_enums,
-    reason = "projects store the interval, so a new one changes their format"
-)]
+/// The distance between the times that a swing moves apart.
+#[expect(clippy::exhaustive_enums, reason = "a screen has to name each of them")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SwingGrid {
+    /// A quarter note.
+    Quarter,
     /// An eighth note.
     Eighth,
     /// A sixteenth note.
     Sixteenth,
+    /// A thirty-second note.
+    ThirtySecond,
 }
 
 impl SwingGrid {
+    /// Returns whether a grid interval consists of whole steps, so that a clip with this
+    /// step length can swing at it.
+    #[must_use]
+    pub const fn fits(self, step_length: StepLength) -> bool {
+        self.pulses().is_multiple_of(step_length.pulses())
+    }
+
     const fn pulses(self) -> u16 {
         match self {
-            Self::Eighth => PULSES_PER_QUARTER / 2,
-            Self::Sixteenth => PULSES_PER_QUARTER / 4,
+            Self::Quarter => StepLength::Quarter.pulses(),
+            Self::Eighth => StepLength::Eighth.pulses(),
+            Self::Sixteenth => StepLength::Sixteenth.pulses(),
+            Self::ThirtySecond => StepLength::ThirtySecond.pulses(),
         }
     }
 }
 
-/// Moves the times of a clip so that every second interval starts late.
-///
-/// Two intervals make a pair, and pairs count from the start of the song. The
-/// first interval of a pair takes a larger share of it, and the times inside
-/// both are stretched evenly, so no two times change their order.
+/// How far a swing moves notes: the share of a pair of grid intervals, in percent, that
+/// its first half takes afterwards.
 ///
 /// # Examples
 ///
 /// ```
-/// use vave_seq::{SongTime, Swing, SwingGrid};
+/// use vave_seq::Swing;
 ///
-/// let swing = Swing::new(SwingGrid::Sixteenth, 75)?;
-/// let second_sixteenth = SongTime::new(3, 240)?;
-/// assert_eq!(swing.apply(second_sixteenth), SongTime::new(3, 360)?);
-/// assert_eq!(swing.remove(SongTime::new(3, 360)?), second_sixteenth);
+/// assert_eq!(Swing::new(66)?.share(), 66);
+/// assert!(Swing::new(80).is_err());
 /// # Ok::<(), vave_seq::RangeError>(())
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Swing {
-    grid: SwingGrid,
-    delay: u16,
-}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Swing(u8);
 
 impl Swing {
-    /// Times that stay as they are.
-    pub const STRAIGHT: Self = Self {
-        grid: SwingGrid::Sixteenth,
-        delay: 0,
-    };
+    const LEAST: u8 = 50;
+    const MOST: u8 = 75;
 
-    /// Creates a swing whose first intervals take `share` percent of each pair.
-    ///
-    /// The middle of a pair moves to the nearest pulse. A share of 50 changes
-    /// nothing.
+    /// Creates a swing from the share of the first half in percent.
     ///
     /// # Errors
     ///
     /// Returns [`RangeError`] when `share` lies outside 50 to 75.
-    pub const fn new(grid: SwingGrid, share: u8) -> Result<Self, RangeError> {
-        if share < 50 || share > 75 {
-            return Err(RangeError);
+    pub const fn new(share: u8) -> Result<Self, RangeError> {
+        match share {
+            Self::LEAST..=Self::MOST => Ok(Self(share)),
+            _ => Err(RangeError),
         }
-        let delay = (grid.pulses() * (2 * share as u16 - 100) + 50) / 100;
-        Ok(Self { grid, delay })
     }
 
-    /// Returns the interval.
-    #[must_use]
-    pub const fn grid(self) -> SwingGrid {
-        self.grid
-    }
-
-    /// Returns the share of the first intervals in percent, from 50 to 75.
+    /// Returns the share of the first half in percent.
     #[must_use]
     pub const fn share(self) -> u8 {
-        let grid = self.grid.pulses();
-        50 + ((self.delay * 100 + grid) / (2 * grid)).to_le_bytes()[0]
+        self.0
     }
 
-    /// Returns the time at which something at `time` in a clip happens.
-    ///
-    /// The function is safe to call in the audio path.
-    #[must_use]
-    pub const fn apply(self, time: SongTime) -> SongTime {
-        let (start, x) = self.pair(time);
-        let (grid, delay) = (self.grid.pulses() as u32, self.delay as u32);
-        start.plus(if x < grid {
-            x * (grid + delay) / grid
+    /// Returns the pulses by which something `distance` pulses away from the nearest
+    /// border of a pair comes later.
+    fn delay(self, distance: i32) -> i32 {
+        (distance * i32::from(self.0 - Self::LEAST) + 25) / 50
+    }
+}
+
+/// Moves times of a clip by a swing.
+///
+/// The first half of each pair of grid intervals becomes longer and the second half
+/// shorter, so the times in it keep their order and never leave the pair.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Stretch {
+    swing: Swing,
+    pair: i32,
+    /// The pulses of the clip.
+    clip: i32,
+    /// The pulses after which the times start again.
+    ring: i32,
+}
+
+impl Stretch {
+    /// Creates the movement of the times up to `ring`, which is the length of the clip
+    /// or of all steps that it can have.
+    pub(crate) fn new(grid: SwingGrid, swing: Swing, clip: ClipSettings, ring: i32) -> Self {
+        Self {
+            swing,
+            pair: 2 * i32::from(grid.pulses()),
+            clip: clip.pulses().into(),
+            ring,
+        }
+    }
+
+    pub(crate) fn clip(&self) -> i32 {
+        self.clip
+    }
+
+    /// Returns the pulses by which something at `time` comes later. A pair that the end
+    /// of the clip or of the ring cuts stays as it is.
+    pub(crate) fn delay(&self, time: i32) -> i32 {
+        let time = time.checked_rem_euclid(self.ring).unwrap_or_default();
+        let place = time.checked_rem(self.pair).unwrap_or_default();
+        let end = time - place + self.pair;
+        let is_whole = end <= self.clip || (end - self.pair >= self.clip && end <= self.ring);
+        if is_whole {
+            self.swing.delay(place.min(self.pair - place))
         } else {
-            grid + delay + (x - grid) * (grid - delay) / grid
-        })
-    }
-
-    /// Returns the earliest time that [`apply`](Self::apply) moves to `time` or
-    /// a later one.
-    ///
-    /// The function is safe to call in the audio path.
-    #[must_use]
-    pub const fn remove(self, time: SongTime) -> SongTime {
-        let (start, y) = self.pair(time);
-        let (grid, delay) = (self.grid.pulses() as u32, self.delay as u32);
-        let middle = grid + delay;
-        start.plus(if y < middle {
-            divided_up(y * grid, middle)
-        } else {
-            grid + divided_up((y - middle) * grid, grid - delay)
-        })
-    }
-
-    /// Returns the latest time that [`apply`](Self::apply) moves to `time` or an
-    /// earlier one.
-    pub(crate) const fn latest_until(self, time: SongTime) -> SongTime {
-        self.remove(time.plus(1)).minus(1)
-    }
-
-    const fn pair(self, time: SongTime) -> (SongTime, u32) {
-        let x = time.pulse() as u32 % (2 * self.grid.pulses() as u32);
-        (time.minus(x), x)
+            0
+        }
     }
 }

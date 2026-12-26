@@ -1,8 +1,8 @@
 use vave_mod::Norm;
 
 use crate::{
-    ClipIndex, ClipStep, Key, Launch, LaunchQuantization, Mode, NoteNumber, Pitch, SceneIndex,
-    Swing, TRACKS, Tempo, TrackIndex, effects::Scale,
+    ClipIndex, ClipStep, Key, Launch, LaunchQuantization, Mode, NoteNumber, Pitch, RecordSettings,
+    RecordStatus, SceneIndex, TRACKS, Tempo, TrackIndex, effects::Scale,
 };
 
 const _: () = assert!(size_of::<Status>() == 124);
@@ -19,13 +19,14 @@ pub struct Status {
     /// The scene whose key and mode wait.
     pub(crate) waiting_mode: Option<SceneIndex>,
     pub(crate) tempo: Tempo,
-    pub(crate) swing: Swing,
     pub(crate) quantization: LaunchQuantization,
+    pub(crate) recording: RecordStatus,
+    pub(crate) record_settings: RecordSettings,
     pub(crate) is_running: bool,
 }
 
 impl Status {
-    /// Returns whether the song plays.
+    /// Returns whether the song plays, or a count-in before it.
     #[must_use]
     pub const fn is_running(&self) -> bool {
         self.is_running
@@ -37,16 +38,22 @@ impl Status {
         self.tempo
     }
 
-    /// Returns the swing of the project.
-    #[must_use]
-    pub const fn swing(&self) -> Swing {
-        self.swing
-    }
-
     /// Returns the time for which the next launch would wait.
     #[must_use]
     pub const fn quantization(&self) -> LaunchQuantization {
         self.quantization
+    }
+
+    /// Returns what the notes of the user do to the clips.
+    #[must_use]
+    pub const fn recording(&self) -> RecordStatus {
+        self.recording
+    }
+
+    /// Returns how the next notes are recorded.
+    #[must_use]
+    pub const fn record_settings(&self) -> RecordSettings {
+        self.record_settings
     }
 
     /// Returns whether a scene plays, which means that at least one track still
@@ -172,10 +179,10 @@ impl TrackStatus {
 
 /// A place in a clip that plays.
 ///
-/// It leaves out the swing, so a step begins exactly when its notes play, also
-/// when they are late. A change of the swing, of the step length, or of the number
-/// of steps gives the clip another grid at once. Until the next step plays, the
-/// place can then go back or name a step that did not play.
+/// It leaves out the micro-timing of the notes, so all steps have the same length. A
+/// change of the step length or of the number of steps gives the clip another grid at
+/// once. Until the next step plays, the place can then go back or name a step that did
+/// not play.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClipPosition {
     pub(crate) step: ClipStep,

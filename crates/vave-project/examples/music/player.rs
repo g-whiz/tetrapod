@@ -58,7 +58,6 @@ pub(crate) fn play(
     let settings = project.settings();
     for command in [
         Command::Tempo(settings.tempo()),
-        Command::Swing(settings.swing()),
         Command::Mode(settings.key(), settings.mode()),
         Command::Quantization(settings.quantization()),
     ] {

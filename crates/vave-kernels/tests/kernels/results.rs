@@ -140,7 +140,7 @@ fn a_stored_project_loads_and_gives_the_same_copy() {
 #[test]
 fn a_store_saves_and_loads_the_usual_and_the_largest_project() {
     let largest = u32::try_from(CATALOGUE.largest_body()).unwrap();
-    for (name, body) in [("store-usual", 3208), ("store-largest", largest)] {
+    for (name, body) in [("store-usual", 3198), ("store-largest", largest)] {
         let mut results = Vec::new();
         let mut calls = Vec::new();
         kernel(name).trace(&mut Memory::new(), &mut |event| match event {
