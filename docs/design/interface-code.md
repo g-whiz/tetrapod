@@ -108,17 +108,19 @@ While an edge moves, the interface plays the chop again, at most every 100 ms an
 
 ### 3.2. The Time to Draw
 
-A step either looks for the changes in one strip or draws at most 4 tiles of them. The drawing goes through three stages:
+A step looks for the changes in one strip after the other, and draws at most one region of up to 4 tiles. The drawing goes through three stages:
 
 1. `Shown` is compared with that of the last step. If it is the same, the step ends. Otherwise it names the strips that can differ.
-2. For each of these strips, one step goes through the shapes without drawing, which gives a checksum for each tile.
-3. The next steps draw the tiles with a new checksum and pass them on.
+2. For each of these strips, a step goes through the shapes without drawing, which gives a checksum for each tile.
+3. The tiles with a new checksum are drawn and passed on. A region reaches from the first of them to the last one within 4 tiles.
 
-A strip with many shapes takes several steps in stage 2, and a region in stage 3. A step begins no further shape after an estimated 80,000 cycles, and the next one goes on from there. The estimates are rough constants for each kind of shape and for each note (`Canvas::limited`), so a step may need more than twice as much. A selected note in a melody also counts its frame. The clips are walked in parts of 16 notes, and a later step leaves out the parts that are done. If the content changes meanwhile, the strip or the region begins anew. A region is passed on only when it is complete.
+A step goes on with the next strip while 40,000 of its estimated cycles are left. It ends when it finds a second region.
+
+A strip with many shapes takes several steps in stage 2, and a region in stage 3. A step begins no further shape after an estimated 80,000 cycles, and the next one goes on from there. The estimates are rough constants for each kind of shape and for each note (`Canvas::limited`), so a step may need more than twice as much. A selected note in a melody also counts its frame. The clips are walked in parts of 16 notes, and a later step leaves out the parts that are done. The steps share the last four curves (`Canvas::curve`), so a curve is computed once for all its strips and layers. Each change of what the interface shows drops them. If the content changes meanwhile, the strip or the region begins anew. A region is passed on only when it is complete.
 
 If the content changes between the stages 2 and 3, the checksum no longer fits the drawn tile. The tile then loses it and is drawn again in the next round.
 
-Every event and every change of the song or the mixer names all strips, even an event that changes nothing on the display. On the overview of the demo, such an event costs 48 to 57 steps for the 30 strips, 2.2 to 2.3 million cycles in all, and sends nothing. Only what moves by itself names fewer. The tests compare this with a search through all strips, on every screen, and a test with random events compares the display with a full drawing. A caller that puts another `Session` in the place of the old one has to call `Picture::forget`, because the counts of changes of two sessions can be equal.
+Every event and every change of the song or the mixer names all strips, even an event that changes nothing on the display. On the overview of the demo, such an event costs 36 steps for the 30 strips, 2.2 to 2.4 million cycles in all, and sends nothing. Only what moves by itself names fewer. The tests compare this with a search through all strips, on every screen, and a test with random events compares the display with a full drawing. A caller that puts another `Session` in the place of the old one has to call `Picture::forget`, because the counts of changes of two sessions can be equal.
 
 When another screen opens, the drawing starts again at the top. The old screen stays below until the drawing arrives there, so the change is a wipe from the top to the bottom, and no region appears half drawn.
 
@@ -137,32 +139,34 @@ The table holds estimates with the firmware profile, each for the dearest scene 
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| Overview | 9.71 | 1.12 | 10 | 14.6% | 13.6% | 14.7% |
-| Mixer | 4.78 | 0.17 | 4 | 11.3% | 11.3% | not measured |
-| Steps of the drums | 6.81 | 4.70 | 57 | 12.4% | 16.0% | 15.3% |
-| Steps of the break | 8.57 | 4.80 | 57 | 13.6% | 16.2% | 16.2% |
-| Steps of the bass | 5.60 | 2.42 | 52 | 10.6% | 15.5% | 18.3% |
-| Steps of the pads | 5.21 | 2.43 | 49 | 11.1% | 15.5% | 18.3% |
-| Grid of the sampler | 5.93 | 0.002 | 0 | 13.2% | not measured | not measured |
-| Editor of a chop | 6.07 | 5.18, while it scrolls | 151 | 18.7%, while it scrolls | not measured | not measured |
-| Projects, with four full demos | 9.20 | 0.002 | 0 | 16.6% | not measured | not measured |
-| Question about unsaved changes | 3.28 | 0.002 | 0 | 11.3% | not measured | not measured |
+| Overview | 10.16 | 1.28 | 14 | 17.5% | 14.6% | 18.9% |
+| Mixer | 4.74 | 0.16 | 4 | 11.4% | 11.4% | not measured |
+| Steps of the drums | 6.86 | 4.77 | 57 | 15.0% | 17.8% | 15.3% |
+| Steps of the break | 10.18 | 5.34 | 57 | 12.9% | 17.1% | 16.2% |
+| Steps of the bass | 5.63 | 2.36 | 52 | 10.8% | 14.7% | 18.4% |
+| Steps of the pads | 5.23 | 2.38 | 49 | 11.2% | 14.7% | 18.4% |
+| Grid of the sampler | 6.36 | 0.002 | 0 | 16.8% | not measured | not measured |
+| Editor of a chop | 5.88 | 4.84, while it scrolls | 156 | 18.1%, while it scrolls | not measured | not measured |
+| Projects, with four full demos | 10.52 | 0.002 | 0 | 16.2% | not measured | not measured |
+| Question about unsaved changes | 3.28 | 0.002 | 0 | 11.2% | not measured | not measured |
 
-For the screens of the sounds, this table gives only the slowest step:
+For the screens of the sounds, this table also gives the most steps of a later picture, which follows a turn of one knob:
 
-| Screen | Slowest step, part of a block | Dearest case |
-| --- | --- | --- |
-| First screen of a synthesizer | 11.7 to 13.2% | - |
-| Pages of a synthesizer | 9.5 to 18.1% | Page 3, the filter |
-| Choice of an engine | 11.5% | - |
-| First screen of the drum kit | 10.3% | - |
-| Pages of a hit | 9.4 to 18.9% | Page 2 of the kick, its sweep |
+| Screen | Whole picture, million cycles | Later picture, million cycles | Steps of a later picture | Slowest step, part of a block |
+| --- | --- | --- | --- | --- |
+| First screen of a synthesizer | 4.53 to 5.65 | 0.002 | 1 | 11.5 to 11.6% |
+| Pages of a synthesizer | 3.59 to 4.56 | 0.98 to 2.67 | 21 to 37 | 9.9 to 15.8% |
+| Choice of an engine | 5.53 | 4.05 | 68 | 10.8% |
+| First screen of the drum kit | 5.52 | 0.002 | 1 | 12.4% |
+| Pages of a hit | 4.05 to 5.65 | 1.08 to 2.16 | 21 to 28 | 11.1 to 17.7% |
 
-If each strip took a single step, the slowest one would need 25.4% of a block in the demo, 40.3% with full clips, and 97.1% with long notes. The price of several steps is work that is done twice: the whole overview of the demo needs about a quarter more cycles. With long notes, a picture costs up to 39 million cycles, so it appears late, and the audio does not wait for it.
+With one step in each block, a turn of a knob on a page shows within 0.11 s, and a turn in the choice of an engine within 0.20 s (calculated). The slowest turn is the one that switches the unison of a synthesizer, because it changes the whole page. A test limits the steps of a turn on the pages to 38.
 
-A change of the screen has 90 to 149 steps in the demo. It takes 260 to 430 ms if the firmware does one step in each block, and half of that with two (calculated). The transfer of a whole picture takes about 77 ms (Section 6 of `docs/research/hardware.md`), and with DMA it runs at the same time. No unit has run this.
+If each strip took a single step, the slowest one would need 25.4% of a block in the demo, 40.3% with full clips, and 97.1% with long notes. The price of several steps is work that is done twice: the whole overview of the demo needs about 30% more cycles. With long notes, a picture costs up to 39 million cycles, so it appears late, and the audio does not wait for it.
 
-In a step editor, the lit column of the playhead moves by one step, which changes up to 57 tiles. That is 18 ms of transfer and up to 4.8 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
+A change of the screen has about 60 to 150 steps in the demo. It takes 170 to 440 ms if the firmware does one step in each block, and half of that with two (calculated). The transfer of a whole picture takes about 77 ms (Section 6 of `docs/research/hardware.md`), and with DMA it runs at the same time. No unit has run this.
+
+In a step editor, the lit column of the playhead moves by one step, which changes up to 57 tiles. That is 18 ms of transfer and up to 5.3 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
 
 The firmware builds `vave-canvas` at `opt-level = 3` and `vave-ui` at `"s"`. The next table compares the levels in the first scene. For this comparison, one step both looked for the changes in a strip and drew them, so its slowest steps are longer than those of the tables above:
 

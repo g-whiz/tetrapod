@@ -466,6 +466,8 @@ The first screen shows four cards, each with a picture and its main value. SELEC
 | Envelope | Release | Attack, decay, sustain, and release | Level, pan, and retrigger |
 | Voices | Detune | Number of voices, unison, detune, and spread | Time and shape of the glide, and whether only connected notes glide |
 
+The value `Connected` of the glide shows as `Legato`, because the word is too wide for its card. The engine keeps its name, which stored projects contain.
+
 #### 5.11.2. Choice of an Engine
 
 ALGORITHM changes the engine of a synthesizer (Section 5.4):
