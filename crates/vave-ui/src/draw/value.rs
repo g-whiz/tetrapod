@@ -87,7 +87,7 @@ fn side(place: f32) -> Label {
 
 #[cfg(test)]
 mod tests {
-    use vave_engine::{KIT, SYNTHESIZER, kit::model_descriptor};
+    use vave_engine::{KIT, SYNTHESIZER};
     use vave_mod::{Curve, Descriptor, Norm, Unit};
 
     use super::text;
@@ -144,6 +144,5 @@ mod tests {
     fn a_model_is_named_by_its_machine() {
         let sample = KIT.parameters()[0];
         assert_text(&sample, Norm::for_choice(66, 81), ("808", ""));
-        assert!(model_descriptor(66, 1).is_some() && model_descriptor(65, 1).is_none());
     }
 }

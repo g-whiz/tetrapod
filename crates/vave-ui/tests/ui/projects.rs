@@ -386,6 +386,24 @@ fn a_failed_request_shows_a_sign_for_a_second_on_every_screen() {
 }
 
 #[test]
+fn the_sign_goes_while_the_next_request_waits() {
+    let mut stage = Stage::with_projects();
+    stage.turn(Knob::One, -1);
+    let before = stage.drawn_from(0);
+    stage.memory = None;
+    stage.tap(button(Button::Save));
+    stage
+        .interface
+        .finish_project_request(&mut stage.session, RequestOutcome::Failed);
+    stage.press(button(Button::Save));
+    stage.wait(0);
+    assert!(difference(&stage, &before) > 6_000);
+    stage.wait(1_000);
+    assert!(stage.interface.project_request().is_some());
+    assert_eq!(difference(&stage, &before), 0);
+}
+
+#[test]
 fn a_save_that_succeeds_takes_the_sign_away() {
     let mut stage = Stage::with_projects();
     stage.turn(Knob::One, -1);
