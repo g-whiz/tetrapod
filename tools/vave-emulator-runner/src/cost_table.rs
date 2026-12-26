@@ -5,7 +5,7 @@ use core::{
 
 use vave_engine::overload::{
     Cycles,
-    costs::{self, VoiceKind},
+    costs::{self, InsertKind, VoiceKind},
 };
 use vave_kernels::load::Stage;
 
@@ -21,8 +21,9 @@ const NOTES: [u32; 4] = [0, 1, 4, 16];
 const KIT_BLOCKS: core::ops::Range<usize> = 4..8;
 
 /// What the level, the pan, and the settings of a hit take beside its model: a quarter of the
-/// difference between the hits of the kernel `kit-models` and the kernels of their models.
-const HIT_WITHOUT_MODEL: u64 = 9500;
+/// difference between the hits of the kernel `kit-models` and the kernels of their models,
+/// both where they start and later.
+const HIT_WITHOUT_MODEL: u64 = 10_000;
 
 /// How far the table may lie above an estimate, in percent.
 const MARGIN: u64 = 10;
@@ -150,17 +151,21 @@ impl Display for CostFigure {
 
 /// Compares the costs with which the engine plans a block with those that kernels take.
 ///
-/// The figures for a drum hit with a tone alone or with noise, and for the ring-down of a
-/// synthesizer or a sampler, have no kernel, so nothing compares them.
+/// The figures for a drum hit with a tone alone or with noise have no kernel, so nothing
+/// compares them. A sampler uses the figures for the ring-down of a synthesizer. The chop of
+/// its kernel has no low part, so its end costs less, and the comparison leaves it out.
 ///
 /// # Errors
 ///
 /// Returns a [`CostTableError`] if a kernel or a stage is missing.
 pub fn compare_cost_table(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> {
     let mut figures = instruments(kernels)?;
+    figures.push(tail(kernels)?);
+    figures.extend(ring_downs(kernels)?);
     figures.extend(kits(kernels)?);
     figures.extend(single_hits(kernels)?);
-    figures.extend(effects(kernels)?);
+    figures.extend(inserts(kernels)?);
+    figures.push(mixer(kernels)?);
     figures.extend(plans(kernels)?);
     Ok(figures)
 }
@@ -206,6 +211,17 @@ impl KernelCycles {
             .map(|(_, cycles)| *cycles)
             .max()
             .ok_or(CostTableError::Stage(self.name, stage))
+    }
+
+    /// Returns what a stage takes in one block, in which it can come more than once.
+    fn of_block(&self, stage: Stage, place: usize) -> Result<u64, CostTableError> {
+        let stages = self.blocks.get(place).into_iter().flatten();
+        let costs = stages.filter(|(known, _)| *known == stage);
+        let costs: Vec<u64> = costs.map(|(_, cycles)| *cycles).collect();
+        if costs.is_empty() {
+            return Err(CostTableError::Stage(self.name, stage));
+        }
+        Ok(costs.iter().sum())
     }
 
     fn total(&self, place: usize) -> u64 {
@@ -266,24 +282,30 @@ fn instruments(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableErr
             figure(format!("{name}, modulation"), modulation, of_running),
         ]);
     }
-    for (name, kind, modulation) in [
+    for (name, name_of_replaced, kind, modulation) in [
         (
             "sampler",
+            "sampler-tail",
             VoiceKind::ReplacingChop,
             costs::SAMPLER_MODULATION,
         ),
         (
+            "sampler-plain",
             "sampler-plain",
             VoiceKind::PlainChop,
             costs::PLAIN_SAMPLER_MODULATION,
         ),
     ] {
         let kernel = find(kernels, name)?;
-        let start = kernel.largest(Stage::Sampler, is_replacing)?;
+        let start = find(kernels, name_of_replaced)?.largest(Stage::Sampler, is_replacing)?;
         let later = kernel.largest(Stage::Sampler, is_after_tail)?;
         let of_modulation = kernel.largest(Stage::Modulation, is_replacing)?;
         figures.extend([
-            figure(format!("{name}, replaced"), kind.cost().start(), start),
+            figure(
+                format!("{name_of_replaced}, replaced"),
+                kind.cost().start(),
+                start,
+            ),
             figure(format!("{name}, later"), kind.cost().running(), later),
             figure(format!("{name}, modulation"), modulation, of_modulation),
         ]);
@@ -292,6 +314,33 @@ fn instruments(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableErr
     let chop = VoiceKind::Chop.cost();
     figures.push(figure("sampler, start", chop.start(), first));
     Ok(figures)
+}
+
+/// Compares what the tail of a replaced chop adds to the chop after it. In the second block of
+/// that chop, the tail sounds in all ticks, and in the third one in none.
+fn tail(kernels: &[KernelCycles]) -> Result<CostFigure, CostTableError> {
+    let kernel = find(kernels, "sampler-tail")?;
+    let block = |after| kernel.of_block(Stage::Sampler, BLOCKS_PER_NOTE + after);
+    let estimate = block(1)?.saturating_sub(block(2)?);
+    Ok(figure("sampler-tail", costs::TAIL, estimate))
+}
+
+/// Compares what the end of voices costs by the differences between blocks, because the other
+/// voices sound on. The kernel ends one voice, and then two others while that one rings down.
+fn ring_downs(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> {
+    let kernel = find(kernels, "synthesizer-endings")?;
+    let block = |place| kernel.of_block(Stage::Synthesizer, place);
+    let later = block(5)?.saturating_sub(block(15)?);
+    let first = block(2)?.saturating_sub(block(3)?) + later;
+    let two = block(4)?.saturating_sub(block(5)?);
+    let table_of_two = costs::RING_DOWN_FIRST
+        .minus(costs::RING_DOWN_LATER)
+        .plus(costs::RING_DOWN_FURTHER);
+    Ok(vec![
+        figure("ring-down, end of a voice", costs::RING_DOWN_FIRST, first),
+        small_figure("ring-down, two further ends", table_of_two, two),
+        small_figure("ring-down, later block", costs::RING_DOWN_LATER, later),
+    ])
 }
 
 fn kits(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> {
@@ -344,42 +393,62 @@ fn kits(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> {
 }
 
 fn single_hits(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> {
-    let slowest = |name| find(kernels, name)?.largest(Stage::Drums, any);
-    let oscillators = slowest("hit-oscillators")?;
+    let oscillators = find(kernels, "hit-oscillators")?.largest(Stage::Drums, any)?;
     let models = [
         ("hit-kick-moving", VoiceKind::Kick, 0),
         ("hit-snare-moving", VoiceKind::Snare, 0),
         ("hit-hat-moving", VoiceKind::Hat, oscillators),
         ("hit-cymbal-moving", VoiceKind::Cymbal, oscillators),
+        ("hit-cowbell-moving", VoiceKind::Cowbell, oscillators),
         ("hit-clap-moving", VoiceKind::Clap, 0),
     ];
-    let figures = models.into_iter().map(|(name, kind, shared)| {
-        let estimate = slowest(name)? + shared + HIT_WITHOUT_MODEL;
-        Ok(figure(name, kind.cost().running(), estimate))
-    });
-    figures.collect()
+    let mut figures = Vec::new();
+    for (name, kind, shared) in models {
+        let kernel = find(kernels, name)?;
+        let beside = shared + HIT_WITHOUT_MODEL;
+        let start = kernel.largest(Stage::Drums, |place| !is_running(place))? + beside;
+        let later = kernel.largest(Stage::Drums, is_running)? + beside;
+        figures.extend([
+            figure(format!("{name}, start"), kind.cost().start(), start),
+            figure(format!("{name}, later"), kind.cost().running(), later),
+        ]);
+    }
+    Ok(figures)
 }
 
-fn effects(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> {
-    let mixer = find(kernels, "mixer")?;
-    let track = find(kernels, "load-track-synthesizer")?;
-    let load = find(kernels, "load")?;
+/// Compares the inserts without what three empty slots take, which belongs to the channel.
+fn inserts(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> {
+    let slots = |name| find(kernels, name)?.largest(Stage::Distortion, any);
+    let empty = slots("insert-none")?;
     let tracks = 4;
-    let mut inserts = mixer.largest(Stage::Channel, any)? / tracks;
-    for stage in [Stage::Distortion, Stage::Compressor, Stage::Eq] {
-        inserts += track.largest(stage, any)?;
+    let channel = find(kernels, "mixer")?.largest(Stage::Channel, any)? / tracks;
+    let mut figures = vec![figure("channel", costs::CHANNEL, channel + empty)];
+    for (name, kind) in [
+        ("insert-filter", InsertKind::Filter),
+        ("insert-distortion", InsertKind::Distortion),
+        ("insert-eq-at-rest", InsertKind::EqAtRest),
+        ("insert-eq", InsertKind::Eq),
+        ("insert-compressor", InsertKind::Compressor),
+        ("insert-gate", InsertKind::Gate),
+        ("insert-ring-modulator", InsertKind::RingModulator),
+    ] {
+        let estimate = slots(name)?.saturating_sub(empty);
+        figures.push(figure(name, kind.cost(), estimate));
     }
-    let mut of_mixer = 0;
+    Ok(figures)
+}
+
+fn mixer(kernels: &[KernelCycles]) -> Result<CostFigure, CostTableError> {
+    let mixer = find(kernels, "mixer")?;
+    let load = find(kernels, "load")?;
+    let mut estimate = 0;
     for stage in [Stage::Mix, Stage::Delay, Stage::Reverb, Stage::Limiter] {
-        of_mixer += mixer.largest(stage, any)?;
+        estimate += mixer.largest(stage, any)?;
     }
     for stage in [Stage::MasterEq, Stage::MasterCompressor] {
-        of_mixer += load.largest(stage, any)?;
+        estimate += load.largest(stage, any)?;
     }
-    Ok(vec![
-        figure("inserts and channel", costs::INSERTS_AND_CHANNEL, inserts),
-        figure("mixer", costs::MIXER, of_mixer),
-    ])
+    Ok(figure("mixer", costs::MIXER, estimate))
 }
 
 /// Compares the plans, whose real cost lies well below the table for some instruments.

@@ -1,6 +1,6 @@
 //! Which controls are lit on each screen.
 
-use vave_seq::{ClipSettings, ClipSwing, Edit, StepCount, StepLength};
+use vave_seq::{ClipSettings, Edit, StepCount, StepLength};
 use vave_ui::{Button, Control, Knob};
 
 use crate::stage::{Stage, black, button, clip, white};
@@ -169,7 +169,7 @@ fn a_clip_with_long_steps_flashes_with_the_beat_too() {
     ] {
         let mut stage = Stage::with_demo();
         let steps = StepCount::new(steps).unwrap();
-        let settings = ClipSettings::new(steps, length, ClipSwing::Follows);
+        let settings = ClipSettings::new(steps, length);
         let edit = Edit::Settings(clip(0, 0), settings);
         stage.session.edit(&edit).unwrap();
         stage.tap(white(0));

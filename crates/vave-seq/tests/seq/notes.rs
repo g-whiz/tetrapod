@@ -50,7 +50,7 @@ fn a_note_has_the_values_that_it_was_given() {
 }
 
 #[test]
-fn each_value_has_its_own_byte() {
+fn each_value_has_its_own_place() {
     let pitch = Pitch::Note(NoteNumber::new(61).unwrap());
     let length = NoteLength::new(0x0203).unwrap();
     let note = Note::new(ClipStep::new(7).unwrap(), length, pitch)
@@ -61,9 +61,9 @@ fn each_value_has_its_own_byte() {
         .with_engine_value(Balance::new(9).unwrap())
         .with_chance(Chance::new(10).unwrap())
         .with_condition(Condition::Cycle(PassCycle::new(2, 3).unwrap()))
-        .with_repeats(Repeats::new(4, RepeatLevel::Stays).unwrap());
-    let repeats = 4;
-    let bytes = [7, 3, 2, 61, 0xfb, 0xfa, 99, 0xf8, 9, 10, 0x21, repeats];
+        .with_repeats(Repeats::new(4, RepeatLevel::Falls).unwrap());
+    let step = 1 << 6 | 7;
+    let bytes = [step, 3, 2, 61, 0xfb, 0xfa, 99, 0xf8, 9, 10, 0x21, 3];
     assert_eq!(note.to_bytes(), bytes);
     assert_eq!(Note::from_bytes(bytes), Ok(note));
 }
@@ -84,13 +84,17 @@ fn conditions_and_repeats_have_fixed_bytes() {
         assert_eq!(plain().with_condition(condition).to_bytes()[10], byte);
     }
     let levels = [
-        (0x01, RepeatLevel::Stays),
-        (0x11, RepeatLevel::Falls),
-        (0x21, RepeatLevel::Rises),
+        (0, RepeatLevel::Stays),
+        (0x40, RepeatLevel::Falls),
+        (0x80, RepeatLevel::Rises),
     ];
     for (byte, level) in levels {
         let repeats = Repeats::new(1, level).unwrap();
-        assert_eq!(plain().with_repeats(repeats).to_bytes()[11], byte);
+        assert_eq!(plain().with_repeats(repeats).to_bytes()[0], byte | 5);
+    }
+    for count in 1..=8 {
+        let repeats = Repeats::new(count, RepeatLevel::Stays).unwrap();
+        assert_eq!(plain().with_repeats(repeats).to_bytes()[11], count - 1);
     }
 }
 
@@ -98,7 +102,7 @@ fn conditions_and_repeats_have_fixed_bytes() {
 fn the_stored_form_has_12_bytes_in_a_fixed_order() {
     assert_eq!(
         plain().to_bytes(),
-        [5, 240, 0, 60, 0, 0, 128, 0, 0, 100, 0, 1]
+        [5, 240, 0, 60, 0, 0, 128, 0, 0, 100, 0, 0]
     );
 }
 
@@ -120,7 +124,7 @@ fn every_pitch_has_a_byte_of_its_own() {
 
 #[test]
 fn every_byte_of_a_stored_note_is_checked() {
-    let accepted = [64, 255, 240, 256, 201, 256, 129, 129, 129, 100, 40, 24];
+    let accepted = [192, 255, 240, 256, 201, 256, 129, 129, 129, 100, 40, 8];
     for (position, expected) in accepted.into_iter().enumerate() {
         let count = (0..=u8::MAX)
             .filter(|byte| {

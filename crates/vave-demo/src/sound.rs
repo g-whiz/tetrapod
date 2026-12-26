@@ -131,7 +131,9 @@ fn sampler(cell: &'static StaticCell<Sampler>, patch: &Patch) -> &'static mut Sa
 
 #[inline(never)]
 fn synthesizer(cell: &'static StaticCell<Synthesizer>, patch: &Patch) -> &'static mut Synthesizer {
-    cell.init_with(|| Synthesizer::new(patch))
+    let synthesizer = cell.init_with(|| Synthesizer::EMPTY);
+    synthesizer.follow(patch);
+    synthesizer
 }
 
 #[inline(never)]

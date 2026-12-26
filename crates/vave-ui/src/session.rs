@@ -7,7 +7,7 @@ use vave_seq::{
     BLOCK_FRAMES, BlockOutput, Changed, ClipId, ClipIndex, ClipPosition, ClipView, Command, Edit,
     EditError, Frames, History, HistoryError, Launch, LaunchQuantization, Level, LiveNote,
     NoteNumber, NoteSource, OTHER_BYTES, Other, PULSES_PER_QUARTER, Pitch, Sequencer, Song, Status,
-    Swing, TRACKS, Tempo, TrackIndex,
+    TRACKS, Tempo, TrackIndex,
 };
 
 use crate::{Key, Mixer, Sounds, Strip, chop, mixer::FULL, sound};
@@ -58,7 +58,6 @@ pub(crate) struct Content {
 #[derive(Clone, Copy, Debug)]
 struct Playback {
     tempo: Tempo,
-    swing: Swing,
     quantization: LaunchQuantization,
 }
 
@@ -66,7 +65,6 @@ impl Playback {
     /// The settings of a new sequencer.
     const START: Self = Self {
         tempo: Tempo::DEFAULT,
-        swing: Swing::STRAIGHT,
         quantization: LaunchQuantization::Bar,
     };
 }
@@ -252,7 +250,6 @@ impl Session {
         content.sounds.clone_from(&self.sounds);
         content.playback = Playback {
             tempo: status.tempo(),
-            swing: status.swing(),
             quantization: status.quantization(),
         };
     }
@@ -281,7 +278,6 @@ impl Session {
         };
         for setting in [
             Command::Tempo(playback.tempo),
-            Command::Swing(playback.swing),
             Command::Quantization(playback.quantization),
         ] {
             self.sequencer.command(setting);

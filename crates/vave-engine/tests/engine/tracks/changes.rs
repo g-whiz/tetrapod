@@ -77,7 +77,7 @@ fn a_loaded_level_is_reached_from_the_one_before() {
     let (rising, steady) = (play(Norm::ZERO), play(Norm::ONE));
     assert!(steady[1..].iter().any(|sample| sample.abs() > 0.01));
     for (frame, (rising, steady)) in (1_u8..).zip(rising.iter().zip(&steady)) {
-        let gain = (f32::from(frame) / 32.0).min(1.0);
+        let gain = f32::from(frame) / 128.0;
         assert!((rising - gain * steady).abs() < 1e-6, "frame {frame}");
     }
 }
@@ -93,9 +93,11 @@ fn a_change_is_heard_in_its_block() {
     render(&mut stage, &mut track, 20);
     stage.set(0, Place::Channel, LEVEL, Norm::ZERO);
     let sound = render(&mut stage, &mut track, 1);
-    let later = sound.iter().flat_map(|channel| &channel[32..]);
-    assert!(sound[0][0] != 0.0, "the level moves over a tick");
-    assert!(later.into_iter().all(|sample| *sample == 0.0));
+    let has_sound = |samples: &[f32]| samples.iter().any(|sample| *sample != 0.0);
+    assert!(sound[0][0] != 0.0, "the level moves over the block");
+    assert!(has_sound(&sound[0][96..127]), "it moves in the last tick");
+    assert!(sound.iter().all(|channel| channel[127] == 0.0));
+    assert!(is_silent(&render(&mut stage, &mut track, 1)));
 }
 
 #[test]
@@ -278,4 +280,36 @@ fn the_sound_goes_through_every_insert_in_the_order_of_the_slots() {
     }
     assert_eq!(play([None, filter, None]), sounds[1]);
     assert_eq!(play([None, None, filter]), sounds[1]);
+}
+
+/// The first distortion is silent and the second one is not.
+#[test]
+fn a_new_insert_of_the_same_kind_fades_in_and_a_new_level_does_not() {
+    let mut material = Material::new();
+    let material = material.lend();
+    let place = Place::Insert(InsertIndex::all().next().unwrap());
+    let module = PatchChange::Module(place, Some(&DISTORTION));
+    let play = |level_before: Norm, is_new: bool| {
+        let mut stage = Stage::new(&material);
+        stage.equip(0, &SYNTHESIZER);
+        stage.change(0, module);
+        stage.set(0, place, 2, level_before);
+        stage.press(0, 0, 0, (80, 128));
+        let mut track = Track::new();
+        render(&mut stage, &mut track, 20);
+        if is_new {
+            stage.change(0, module);
+        }
+        stage.set(0, place, 2, Norm::ONE);
+        render(&mut stage, &mut track, 3)[0].clone()
+    };
+    let energy = |sound: &[f32]| sound.iter().map(|sample| sample * sample).sum::<f32>();
+    for is_new in [true, false] {
+        let (changed, steady) = (play(Norm::ZERO, is_new), play(Norm::ONE, is_new));
+        let [early, late] = [32..64, 2 * BLOCK..3 * BLOCK]
+            .map(|frames| energy(&changed[frames.clone()]) / energy(&steady[frames]));
+        println!("new {is_new}: {early} and {late}");
+        assert_eq!(early < 0.1, is_new, "{early}");
+        assert!((late - 1.0).abs() < 1e-3, "{late}");
+    }
 }

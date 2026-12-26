@@ -1,14 +1,15 @@
 use vave_mod::Patch;
 
 use crate::{
-    BLOCK_FRAMES, BlockOutput, ClipIndex, Clock, Frame, Frames, InboxFull, Key, Launch, LiveNote,
-    Mode, NoteSource, Scene, SceneIndex, Song, SongTime, Swing, TRACKS, Tempo, TickIndex,
-    TrackIndex,
+    BLOCK_FRAMES, BlockOutput, Click, ClipId, ClipIndex, Clock, Frame, Frames, InboxFull, Key,
+    Launch, LiveNote, Mode, Note, NoteSource, PULSES_PER_QUARTER, Scene, SceneIndex, Song,
+    SongTime, TRACKS, Tempo, TickIndex, TrackIndex,
     live::{Action, Inbox},
     output::TrackOutput,
     playing::Fill,
+    recording::{RecordSettings, RecordStatus, Recorded, Recorder},
     status::{Status, TrackStatus},
-    track::{Context, LaneRefresh, Pulse, Track, Waiting},
+    track::{Context, LaneRefresh, Pulse, Shared, Track, Waiting, WaitingMode},
 };
 
 /// The multiple of a time in the song for which a launch waits.
@@ -34,7 +35,7 @@ pub enum LaunchQuantization {
 
 impl LaunchQuantization {
     const fn pulses(self) -> u32 {
-        const QUARTER: u32 = crate::PULSES_PER_QUARTER as u32;
+        const QUARTER: u32 = PULSES_PER_QUARTER as u32;
         match self {
             Self::Off => 1,
             Self::Sixteenth => QUARTER / 4,
@@ -46,19 +47,30 @@ impl LaunchQuantization {
     }
 }
 
+/// What the song does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Transport {
+    Stopped,
+    /// The clicks before the song play, at times before its start.
+    CountIn,
+    Playing,
+}
+
 /// A command of the user, which takes effect at the start of the next block.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     /// Plays the song from its beginning, together with every waiting launch.
+    ///
+    /// If the song does not play yet and a track records, a bar of clicks comes before
+    /// it, unless the [`RecordSettings`] leave it out.
     Start,
     /// Stops playback and ends the notes of the clips. Notes that the user holds
-    /// go on until a second stop.
+    /// go on until a second stop. During a count-in, the song does not begin, and the
+    /// take is over without a note.
     Stop,
     /// Sets the tempo.
     Tempo(Tempo),
-    /// Sets the swing.
-    Swing(Swing),
     /// Sets the key and the mode of the project, until a scene sets others.
     Mode(Key, Mode),
     /// Presses the fill switch.
@@ -75,6 +87,18 @@ pub enum Command {
     /// had replaced does not come back. The key and the mode of a scene still
     /// wait.
     CancelLaunch(TrackIndex),
+    /// Records the notes that the user plays on a track into the clip that it plays.
+    ///
+    /// Nothing is recorded while the song is stopped or the track plays no clip.
+    /// The command begins a new take, also while another one runs, and ends the notes
+    /// of the earlier one that the user still holds. A take is one step of the undo.
+    Record(TrackIndex),
+    /// Ends the recording. The notes that the user still holds are recorded until
+    /// their release. During a count-in, it does the same as [`Stop`](Self::Stop).
+    EndRecording,
+    /// Sets how notes are recorded, also for the take that runs. A sequencer begins
+    /// with [`RecordSettings::DEFAULT`].
+    RecordSettings(RecordSettings),
     /// Launches what a scene holds for every track, and its key and mode. The
     /// index only names the scene in the [`Status`].
     Scene(SceneIndex, Scene),
@@ -96,8 +120,9 @@ pub enum Command {
 /// [`new`](Self::new) allocates nothing, has a bounded cost, and is safe to call
 /// in the audio path.
 ///
-/// The sequencer plays each note of a clip on its step and once. It does not read
-/// the micro-timing and the repeats of a note.
+/// A note of a clip plays up to half a step before or after its step, by its
+/// micro-timing. Each of its repeats is a note of its own in the output. The
+/// repeats end with the note, for example when the same number starts again.
 ///
 /// # Examples
 ///
@@ -136,15 +161,15 @@ pub struct Sequencer {
     time: SongTime,
     /// The first frame of the next block.
     block_start: Frames,
-    swing: Swing,
     mode: (Key, Mode),
     waiting_mode: Option<WaitingMode>,
     quantization: LaunchQuantization,
     fill: Fill,
     live_count: u32,
+    recorder: Recorder,
     sent_seed: Option<u32>,
     refresh: LaneRefresh,
-    is_running: bool,
+    transport: Transport,
     has_jumped: bool,
     /// Whether the last block already reached the pulse at the start of the next
     /// one.
@@ -158,8 +183,8 @@ impl Default for Sequencer {
 }
 
 impl Sequencer {
-    /// Creates a sequencer that is stopped, at 120 BPM and without swing, in the
-    /// chromatic mode of C, with launches that wait for the next bar.
+    /// Creates a sequencer that is stopped, at 120 BPM, in the chromatic mode of C,
+    /// with launches that wait for the next bar.
     ///
     /// A constant or a static holds the result without the temporary copies that
     /// a call at run time puts on the stack.
@@ -171,15 +196,15 @@ impl Sequencer {
             clock: Clock::new(Tempo::DEFAULT),
             time: SongTime::START,
             block_start: Frames::new(0),
-            swing: Swing::STRAIGHT,
             mode: (Key::C, Mode::Chromatic),
             waiting_mode: None,
             quantization: LaunchQuantization::Bar,
             fill: Fill::Released,
             live_count: 0,
+            recorder: Recorder::new(),
             sent_seed: None,
             refresh: LaneRefresh::NONE,
-            is_running: false,
+            transport: Transport::Stopped,
             has_jumped: false,
             has_played_pulse: false,
         }
@@ -196,7 +221,6 @@ impl Sequencer {
                     self.refresh.has_new_tempo = true;
                 }
             }
-            Command::Swing(swing) => self.swing = swing,
             Command::Mode(key, mode) => self.mode = (key, mode),
             Command::PressFill => self.fill = Fill::Held,
             Command::ReleaseFill => self.fill = Fill::Released,
@@ -207,6 +231,10 @@ impl Sequencer {
                     track.waiting = None;
                 }
             }
+            Command::Record(track) => self.recorder.begin(track, self.next_pulse()),
+            Command::EndRecording if self.transport == Transport::CountIn => self.stop(),
+            Command::EndRecording => self.recorder.end(),
+            Command::RecordSettings(settings) => self.recorder.set_settings(settings),
             Command::Scene(index, scene) => {
                 for track in TrackIndex::all() {
                     self.launch(track, scene.launch(track), Some(index));
@@ -269,6 +297,8 @@ impl Sequencer {
     /// Later messages and later steps of a clip start notes again.
     pub fn release_all(&mut self, track: TrackIndex) {
         self.inbox.remove_starts(track);
+        let now = self.next_pulse();
+        self.recorder.release(now, |on, _| on == track);
         if let Some(track) = self.tracks.get_mut(track.position()) {
             track.notes.release_all();
         }
@@ -290,11 +320,12 @@ impl Sequencer {
     /// Stops playback, ends every note, forgets which clips play and wait, and
     /// goes to the start of the song.
     ///
-    /// The caller does this after it has loaded a song. The tempo, the swing, the
-    /// key, the mode, and the launch quantization stay.
+    /// The caller does this after it has loaded a song. The tempo, the key, the mode,
+    /// the launch quantization, and the [`RecordSettings`] stay.
     pub fn reset(&mut self) {
         TrackIndex::all().for_each(|track| self.release_all(track));
         self.inbox.clear();
+        self.recorder.clear();
         for track in &mut self.tracks {
             track.playing = None;
             track.waiting = None;
@@ -302,7 +333,7 @@ impl Sequencer {
         }
         self.waiting_mode = None;
         self.fill = Fill::Released;
-        self.is_running = false;
+        self.transport = Transport::Stopped;
         self.refresh.is_cleared = true;
         self.jump_to_start();
     }
@@ -319,25 +350,33 @@ impl Sequencer {
             output.set_seed(song.seed());
         }
         let block = self.clock.next_block();
-        if core::mem::take(&mut self.has_jumped) {
+        let has_jumped = core::mem::take(&mut self.has_jumped);
+        if has_jumped {
             output.set_jump(block.position(self.time));
-            if self.is_running {
-                self.tracks.iter_mut().for_each(Track::restart);
+        }
+        let is_beginning = match self.transport {
+            Transport::Stopped => false,
+            Transport::CountIn => {
+                let last_pulse = self.time.plus(block.last_pulse());
+                last_pulse.pulses_since(SongTime::START) >= 0
             }
+            Transport::Playing => has_jumped,
+        };
+        if is_beginning {
+            self.transport = Transport::Playing;
+            self.tracks.iter_mut().for_each(Track::restart);
         }
 
         let mut playback = Playback {
-            context: Context {
+            shared: Shared {
                 song,
-                patch: &patches[0],
-                track: TrackIndex::FIRST,
                 block,
                 start: self.time,
-                swing: self.swing,
                 mode: self.mode,
+                waiting_mode: self.waiting_mode,
                 fill: self.fill,
                 refresh: core::mem::replace(&mut self.refresh, LaneRefresh::NONE),
-                is_running: self.is_running,
+                transport: self.transport,
             },
             patches,
             output,
@@ -353,11 +392,11 @@ impl Sequencer {
                 track.move_lanes(&context, (tick, time), first_pulse, output);
             }
             while let Some(frame) = block.frame(pulse).filter(|frame| frame.tick() == tick) {
-                self.play_messages(&mut playback, frame.number());
+                self.play_messages(&mut playback, pulse, frame.number());
                 self.play_pulse(&mut playback, pulse, frame);
                 pulse += 1;
             }
-            self.play_messages(&mut playback, tick.end());
+            self.play_messages(&mut playback, pulse, tick.end());
         }
         for (track, output) in self.tracks.iter_mut().zip(output.tracks_mut()) {
             track.notes.finish_block(output);
@@ -413,11 +452,10 @@ impl Sequencer {
     #[must_use]
     pub fn status(&self, patches: &[Patch; TRACKS]) -> Status {
         let mut tracks = [TrackStatus::EMPTY; TRACKS];
+        let is_playing = self.transport == Transport::Playing && !self.has_jumped;
         for ((status, track), patch) in tracks.iter_mut().zip(&self.tracks).zip(patches) {
-            let playing = track
-                .playing
-                .filter(|_| self.is_running && !self.has_jumped);
-            let waiting = track.waiting.filter(|_| self.is_running);
+            let playing = track.playing.filter(|_| is_playing);
+            let waiting = track.waiting.filter(|_| self.is_running());
             *status = TrackStatus {
                 clip: track.playing.map(|playing| playing.clip),
                 position: playing.map(|playing| playing.position(self.time)),
@@ -433,16 +471,36 @@ impl Sequencer {
             tracks,
             waiting_mode: self.waiting_mode.map(|waiting| waiting.scene),
             tempo: self.clock.tempo(),
-            swing: self.swing,
             quantization: self.quantization,
-            is_running: self.is_running,
+            recording: self.record_status(),
+            record_settings: self.recorder.settings(),
+            is_running: self.is_running(),
         }
     }
 
-    /// Returns whether the song plays.
+    fn record_status(&self) -> RecordStatus {
+        let Some(on) = self.recorder.target() else {
+            return RecordStatus::Off;
+        };
+        let has_clip = self.track(on).is_some_and(|track| track.playing.is_some());
+        match self.transport {
+            Transport::CountIn => RecordStatus::CountIn(on, self.beats_until_start()),
+            Transport::Playing if has_clip && !self.has_jumped => RecordStatus::Recording(on),
+            Transport::Playing | Transport::Stopped => RecordStatus::Waiting(on),
+        }
+    }
+
+    /// Returns the number of beats of the count-in that are not over.
+    fn beats_until_start(&self) -> u8 {
+        let pulses = SongTime::START.pulses_since(self.time).max(1);
+        let beats = pulses.cast_unsigned().div_ceil(PULSES_PER_QUARTER.into());
+        u8::try_from(beats).unwrap_or(u8::MAX)
+    }
+
+    /// Returns whether the song plays, or a count-in before it.
     #[must_use]
     pub const fn is_running(&self) -> bool {
-        self.is_running
+        !matches!(self.transport, Transport::Stopped)
     }
 
     /// Returns the time at the start of the next block, which goes on while the song is
@@ -465,8 +523,8 @@ impl Sequencer {
         self.track(track).map_or(Launch::Keep, Track::launch)
     }
 
-    /// Returns how many notes of a track did not start, because too many others
-    /// started in the same block.
+    /// Returns how many notes and repeats of a track did not start, because too many
+    /// others started in the same block.
     #[must_use]
     pub fn refused_starts(&self, track: TrackIndex) -> u32 {
         self.track(track).map_or(0, |track| track.notes.refused())
@@ -479,11 +537,58 @@ impl Sequencer {
         self.track(track).map_or(0, |track| track.notes.stolen())
     }
 
+    /// Returns how many recorded notes are missing in the clips, because a clip, a
+    /// step, or the pool was full, or too many notes waited for
+    /// [`History::store_recorded`](crate::History::store_recorded).
+    #[must_use]
+    pub const fn lost_notes(&self) -> u32 {
+        self.recorder.lost()
+    }
+
+    /// Takes the next recorded note whose place in its clip has passed, or whose clip
+    /// does not play.
+    pub(crate) fn take_recorded(&mut self) -> Option<Recorded> {
+        let now = self.next_pulse();
+        let (tracks, transport) = (&self.tracks, self.transport);
+        self.recorder.take(|recording| {
+            let track = tracks.get(recording.clip.track().position());
+            !recording.is_early
+                || match transport {
+                    Transport::Stopped => true,
+                    Transport::CountIn => false,
+                    Transport::Playing => {
+                        track.is_none_or(|track| track.has_passed(recording, now))
+                    }
+                }
+        })
+    }
+
+    /// Forgets the recorded notes that the song does not have yet. Returns the number of
+    /// the take and the clip of the last one, or `None` if there is none.
+    pub(crate) fn drop_recorded(&mut self) -> Option<(u16, ClipId)> {
+        self.recorder.drop_notes(|_| true)
+    }
+
+    pub(crate) const fn count_lost_note(&mut self) {
+        self.recorder.count_lost();
+    }
+
+    /// Lets the track forget the note whose place a recorded one has taken.
+    pub(crate) fn forget_note(&mut self, clip: ClipId, note: Note) {
+        if let Some(track) = self.tracks.get_mut(clip.track().position()) {
+            track.forget_note(clip.clip(), note);
+        }
+    }
+
     fn track(&self, track: TrackIndex) -> Option<&Track> {
         self.tracks.get(track.position())
     }
 
     fn start(&mut self) {
+        self.finish_recorded();
+        let has_count_in = self.transport != Transport::Playing
+            && self.recorder.target().is_some()
+            && self.recorder.settings().has_count_in();
         for track in &mut self.tracks {
             track.notes.release_sequenced();
             track.notes.forget_chord();
@@ -494,20 +599,35 @@ impl Sequencer {
         if let Some(waiting) = &mut self.waiting_mode {
             waiting.time = SongTime::START;
         }
-        self.is_running = true;
         self.jump_to_start();
+        self.transport = Transport::Playing;
+        if has_count_in {
+            self.transport = Transport::CountIn;
+            self.time = SongTime::START.minus(LaunchQuantization::Bar.pulses());
+        }
     }
 
     fn stop(&mut self) {
-        if self.is_running {
+        self.finish_recorded();
+        self.recorder.end();
+        if self.is_running() {
             for track in &mut self.tracks {
                 track.notes.release_sequenced();
             }
-            self.is_running = false;
+            self.transport = Transport::Stopped;
             self.refresh.is_cleared = true;
         } else {
             TrackIndex::all().for_each(|track| self.release_all(track));
         }
+    }
+
+    /// Ends the recorded notes that the user holds. Those from a count-in are gone,
+    /// because the clip has not begun.
+    fn finish_recorded(&mut self) {
+        if self.transport == Transport::CountIn {
+            self.recorder.drop_early();
+        }
+        self.recorder.finish(self.next_pulse());
     }
 
     const fn jump_to_start(&mut self) {
@@ -530,18 +650,23 @@ impl Sequencer {
         }
     }
 
-    /// Returns the next time for a launch at which no pulse has played yet.
-    fn launch_time(&self) -> SongTime {
-        let now = self.time.plus(self.has_played_pulse.into());
-        let quantization = self.quantization.pulses();
-        match now.offset_in(SongTime::START, quantization) {
-            0 => now,
-            passed => now.plus(quantization - passed),
-        }
+    /// Returns the first pulse that has not played.
+    const fn next_pulse(&self) -> SongTime {
+        self.time.plus(if self.has_played_pulse { 1 } else { 0 })
     }
 
-    /// Plays the messages that lie before the frame `end` of the block.
-    fn play_messages(&mut self, playback: &mut Playback<'_>, end: u8) {
+    /// Returns the next time for a launch at which no pulse has played yet.
+    fn launch_time(&self) -> SongTime {
+        if self.transport == Transport::CountIn {
+            return SongTime::START;
+        }
+        let now = self.next_pulse();
+        now.next_multiple(SongTime::START, self.quantization.pulses())
+    }
+
+    /// Plays the messages that lie before the frame `end` of the block. `pulse` is the
+    /// number of the next pulse to play.
+    fn play_messages(&mut self, playback: &mut Playback<'_>, pulse: u32, end: u8) {
         while let Some(message) = self.inbox.get(playback.message) {
             let frame = message.arrival.since(self.block_start);
             let frame = Frame::nearest(frame.saturating_add(BLOCK_FRAMES.into()));
@@ -566,6 +691,10 @@ impl Sequencer {
                 }
             }
             drop(tracks);
+            if self.recorder.has_held_notes() {
+                let now = playback.shared.time_before(pulse);
+                self.recorder.release(now, |_, held| held == source);
+            }
             let Action::Start(on, note) = message.action else {
                 continue;
             };
@@ -574,7 +703,19 @@ impl Sequencer {
             let mut tracks = playback.tracks(&mut self.tracks);
             if let Some((track, context, output)) = tracks.nth(on.position()) {
                 track.notes.advance_to(frame, output);
-                track.play_live(&context, note, (frame, count), output);
+                let recorder = (&mut self.recorder, pulse);
+                track.play_live(&context, note, (frame, count), recorder, output);
+            }
+        }
+    }
+
+    /// Returns whether each beat has a click.
+    fn has_clicks(&self) -> bool {
+        match self.transport {
+            Transport::Stopped => false,
+            Transport::CountIn => true,
+            Transport::Playing => {
+                self.recorder.target().is_some() && self.recorder.settings().has_metronome()
             }
         }
     }
@@ -582,16 +723,20 @@ impl Sequencer {
     fn play_pulse(&mut self, playback: &mut Playback<'_>, pulse: u32, frame: Frame) {
         playback.frame = frame;
         let pulse = Pulse {
-            time: playback.context.start.plus(pulse),
-            count: playback.context.block.first_pulse().wrapping_add(pulse),
+            time: playback.shared.start.plus(pulse),
+            count: playback.shared.block.first_pulse().wrapping_add(pulse),
             frame,
         };
         let new_mode = self.waiting_mode.take_if(|waiting| {
-            playback.context.is_running && pulse.time.pulses_since(waiting.time) >= 0
+            playback.shared.plays_clips() && pulse.time.pulses_since(waiting.time) >= 0
         });
         if let Some(waiting) = new_mode {
             self.mode = waiting.mode;
-            playback.context.mode = self.mode;
+            playback.shared.mode = self.mode;
+        }
+        if pulse.time.pulse() == 0 && self.has_clicks() {
+            let is_accented = pulse.time.quarter().is_multiple_of(4);
+            playback.output.set_click(Click::new(frame, is_accented));
         }
         for (track, context, output) in playback.tracks(&mut self.tracks) {
             track.play_pulse(&context, pulse, output);
@@ -599,18 +744,9 @@ impl Sequencer {
     }
 }
 
-/// The key and the mode of a scene that wait for their time.
-#[derive(Clone, Copy, Debug)]
-struct WaitingMode {
-    time: SongTime,
-    mode: (Key, Mode),
-    scene: SceneIndex,
-}
-
 /// The progress of [`Sequencer::next_block`].
 struct Playback<'a> {
-    /// What the tracks read, with the number and the patch of the first one.
-    context: Context<'a>,
+    shared: Shared<'a>,
     patches: &'a [Patch; TRACKS],
     output: &'a mut BlockOutput,
     /// The number of messages that this block has taken from the inbox.
@@ -619,13 +755,13 @@ struct Playback<'a> {
     frame: Frame,
 }
 
-impl<'a> Playback<'a> {
+impl Playback<'_> {
     /// Returns every track with what it reads and writes.
     fn tracks<'b>(
         &'b mut self,
         tracks: &'b mut [Track; TRACKS],
-    ) -> impl Iterator<Item = (&'b mut Track, Context<'a>, &'b mut TrackOutput)> {
-        let context = self.context;
+    ) -> impl Iterator<Item = (&'b mut Track, Context<'b>, &'b mut TrackOutput)> {
+        let shared = &self.shared;
         let places = TrackIndex::all().zip(self.patches);
         tracks
             .iter_mut()
@@ -633,9 +769,9 @@ impl<'a> Playback<'a> {
             .zip(self.output.tracks_mut())
             .map(move |((state, (track, patch)), output)| {
                 let context = Context {
+                    shared,
                     patch,
                     track,
-                    ..context
                 };
                 (state, context, output)
             })

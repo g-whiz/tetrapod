@@ -1,8 +1,7 @@
 use core::cell::Cell;
 
 use vave_seq::{
-    ClipSettings, ClipStep, ClipSwing, Edit, Note, NoteLength, NoteNumber, Pitch, StepCount,
-    StepLength,
+    ClipSettings, ClipStep, Edit, Note, NoteLength, NoteNumber, Pitch, StepCount, StepLength,
 };
 use vave_ui::canvas::{Area, Canvas, Colour, Layer, Pixels, ROWS, SMALL, WIDTH};
 use vave_ui::{Button, Knob, Picture, Screen, Shown};
@@ -665,11 +664,7 @@ fn the_playhead_leaves_no_trace_when_it_changes_the_page() {
         stage.tap(black(7));
         stage.play(3_000);
         stage.open(on, 1);
-        let settings = ClipSettings::new(
-            StepCount::new(32).unwrap(),
-            StepLength::Sixteenth,
-            ClipSwing::Follows,
-        );
+        let settings = ClipSettings::new(StepCount::new(32).unwrap(), StepLength::Sixteenth);
         let edit = Edit::Settings(clip(on, 1), settings);
         stage.session.edit(&edit).unwrap();
         stage.draw();

@@ -83,6 +83,36 @@ impl ClipStart {
     }
 }
 
+/// A click of the count-in or of the metronome, which helps the user to play in time.
+///
+/// It belongs to no track and to no project. The engine adds it to what the user hears,
+/// and an export leaves it out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Click {
+    frame: Frame,
+    is_accented: bool,
+}
+
+impl Click {
+    /// Creates a click.
+    #[must_use]
+    pub const fn new(frame: Frame, is_accented: bool) -> Self {
+        Self { frame, is_accented }
+    }
+
+    /// Returns the frame.
+    #[must_use]
+    pub const fn frame(self) -> Frame {
+        self.frame
+    }
+
+    /// Returns whether the click lies on the first beat of a bar.
+    #[must_use]
+    pub const fn is_accented(self) -> bool {
+        self.is_accented
+    }
+}
+
 /// A new movement of an automation lane, or the end of its movement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LaneSegment {

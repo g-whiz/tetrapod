@@ -1,6 +1,6 @@
 //! What a short press of each button does on each screen, and what its light says about it.
 
-use vave_seq::{ClipSettings, ClipSwing, Edit, StepCount, StepLength};
+use vave_seq::{ClipSettings, Edit, StepCount, StepLength};
 use vave_ui::{Button, Control, Event, Knob, RequestOutcome, Screen};
 
 use crate::stage::{Stage, black, button, clip, white};
@@ -376,7 +376,7 @@ fn the_flashes_differ_in_their_pace() {
 fn play_flashes_with_the_beat_of_a_clip_and_also_in_an_empty_song() {
     let mut stage = Stage::with_demo();
     let steps = StepCount::new(16).unwrap();
-    let settings = ClipSettings::new(steps, StepLength::Sixteenth, ClipSwing::Follows);
+    let settings = ClipSettings::new(steps, StepLength::Sixteenth);
     let edit = Edit::Settings(clip(0, 0), settings);
     stage.session.edit(&edit).unwrap();
     stage.tap(white(0));

@@ -201,10 +201,7 @@ fn edit(session: &mut Session, clip: ClipId, edit: &Edit) -> Result<(), HistoryE
     let steps = old.steps().number();
     let with_steps = |steps: u8| {
         let steps = StepCount::new(steps).unwrap_or(old.steps());
-        Edit::Settings(
-            clip,
-            ClipSettings::new(steps, old.step_length(), old.swing()),
-        )
+        Edit::Settings(clip, ClipSettings::new(steps, old.step_length()))
     };
     if let Edit::Note(_, note) = edit
         && steps_up_to(end(*note)) > steps

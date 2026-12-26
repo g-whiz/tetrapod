@@ -7,10 +7,10 @@ use vave_mod::{
     Place, Scope, SlotIndex,
 };
 use vave_seq::{
-    CLIP_NOTES, Changed, ClipId, ClipIndex, ClipSettings, ClipStep, ClipSwing, Edit, EditError,
-    History, HistoryError, Key, LaneSettings, Launch, Level, MELODIC_EFFECTS, Mode, Note,
-    NoteLength, NoteNumber, Other, PhantomStep, Pitch, SceneIndex, Song, StepCount, StepLength,
-    TrackIndex, Tuning, TuningOffset, UserTuningIndex,
+    CLIP_NOTES, Changed, ClipId, ClipIndex, ClipSettings, ClipStep, Edit, EditError, History,
+    HistoryError, Key, LaneSettings, Launch, Level, MELODIC_EFFECTS, Mode, Note, NoteLength,
+    NoteNumber, Other, PhantomStep, Pitch, SceneIndex, Song, StepCount, StepLength, Swing,
+    SwingGrid, TrackIndex, Tuning, TuningOffset, UserTuningIndex,
 };
 
 use crate::{
@@ -141,6 +141,7 @@ impl Model {
                 let (_, notes, lanes) = clip_content(&self.song, clip);
                 notes.len() + 13 * lanes.iter().flatten().count() + 1
             }
+            Edit::Swing { clip, .. } => clip_content(&self.song, clip).1.len() + 1,
             Edit::Lane(_, _, None) => 13,
             _ => 2,
         };
@@ -235,7 +236,10 @@ impl Model {
             self.largest = 0;
             return false;
         }
-        let step = self.done.pop().expect("the history invents a step");
+        let step = self
+            .done
+            .pop()
+            .expect("the history undoes only recorded steps");
         assert_eq!(self.snapshot(), step.before);
         self.undone.push(step);
         true
@@ -313,10 +317,15 @@ fn random_edit(random: &mut Random) -> Edit {
     let scene = SceneIndex::new(random.byte_below(4)).unwrap();
     match random.below(64) {
         0 => Edit::Clear(clip),
-        1..4 => {
+        1 => Edit::Swing {
+            clip,
+            grid: random.item(&[SwingGrid::Eighth, SwingGrid::Sixteenth]),
+            amount: Swing::new(50 + random.byte_below(26)).unwrap(),
+        },
+        2..4 => {
             let steps = StepCount::new(1 + random.byte_below(64)).unwrap();
             let length = random.item(&[StepLength::Eighth, StepLength::Sixteenth]);
-            Edit::Settings(clip, ClipSettings::new(steps, length, ClipSwing::Follows))
+            Edit::Settings(clip, ClipSettings::new(steps, length))
         }
         4 => Edit::Lane(clip, lane, None),
         5..12 => Edit::Lane(
@@ -396,6 +405,8 @@ fn random_steps_are_undone_and_redone_exactly() {
         EditError::NoLane,
         EditError::NoNote,
         EditError::AlreadyAutomated,
+        EditError::UnfitGrid,
+        EditError::PlaceTaken,
     ] {
         assert!(refused.contains(&error), "{error:?}");
     }
@@ -486,11 +497,7 @@ fn random_launch(number: u32) -> Launch {
 #[test]
 fn the_fullest_clip_is_cleared_and_comes_back_in_one_step() {
     let mut model = Model::new(full_song());
-    let settings = ClipSettings::new(
-        StepCount::new(64).unwrap(),
-        StepLength::Eighth,
-        ClipSwing::Follows,
-    );
+    let settings = ClipSettings::new(StepCount::new(64).unwrap(), StepLength::Eighth);
     model.apply(&Edit::Settings(id(0, 0), settings)).unwrap();
     model.end_step();
     model.apply(&Edit::Clear(id(0, 0))).unwrap();
@@ -519,13 +526,17 @@ fn louder(place: u8, level: u8) -> Note {
     note(place % 64, 100, place / 64).with_level(Level::new(level).unwrap())
 }
 
+fn swing(clip: ClipId, share: u8) -> Edit {
+    Edit::Swing {
+        clip,
+        grid: SwingGrid::Sixteenth,
+        amount: Swing::new(share).unwrap(),
+    }
+}
+
 #[test]
 fn a_full_step_refuses_another_change_and_comes_back_whole() {
-    let settings = ClipSettings::new(
-        StepCount::new(7).unwrap(),
-        StepLength::Eighth,
-        ClipSwing::Follows,
-    );
+    let settings = ClipSettings::new(StepCount::new(7).unwrap(), StepLength::Eighth);
     let first = louder(0, 1);
     let split = Edit::Split(id(2, 0), step(1), first.pitch());
     let edits = [
@@ -536,6 +547,7 @@ fn a_full_step_refuses_another_change_and_comes_back_whole() {
         Edit::Settings(id(0, 0), settings),
         Edit::Clear(id(2, 0)),
         Edit::Clear(id(0, 0)),
+        swing(id(2, 0), 60),
         Edit::Lane(id(0, 0), lane(3), None),
         Edit::Lane(id(0, 0), lane(3), Some(lane_settings(50))),
         Edit::Value(id(0, 0), lane(3), step(5), None),
@@ -645,11 +657,7 @@ fn clearing_a_track_is_one_step_up_to_256_values() {
 
 #[test]
 fn the_fullest_clip_fits_beside_23_entries_and_no_more() {
-    let settings = ClipSettings::new(
-        StepCount::new(64).unwrap(),
-        StepLength::Eighth,
-        ClipSwing::Follows,
-    );
+    let settings = ClipSettings::new(StepCount::new(64).unwrap(), StepLength::Eighth);
     for (others, held) in [(23, 0), (24, 0), (0, 23), (23, 100), (24, 100)] {
         let mut song = full_song();
         song.apply(&Edit::Settings(id(0, 0), settings)).unwrap();
@@ -673,6 +681,54 @@ fn the_fullest_clip_fits_beside_23_entries_and_no_more() {
         assert!(history.undo(&mut song, Other::value).is_some());
         assert_eq!(Snapshot::new(&song), before);
     }
+}
+
+#[test]
+fn a_full_lane_and_a_swing_of_all_notes_fit_up_to_256_entries() {
+    let clip = id(0, 0);
+    let edits = [
+        (Edit::Lane(clip, lane(3), None), 13),
+        (swing(clip, 60), 128),
+    ];
+    for (edit, size) in edits {
+        for others in [ENTRIES - size, ENTRIES - size + 1] {
+            let (mut song, mut history) = (full_song(), History::new());
+            for number in 0..u8::try_from(others).unwrap() {
+                let edit = Edit::Note(id(2 + number / 128, 0), louder(number % 128, 9));
+                history.apply(&mut song, &edit).unwrap();
+            }
+            let changed = Snapshot::new(&song);
+            let result = history.apply(&mut song, &edit);
+            if others + size <= ENTRIES {
+                assert_eq!(result, Ok(()), "{edit:?}");
+                assert_eq!(
+                    history.apply(&mut song, &Edit::Seed(5)),
+                    Err(HistoryError::StepTooLarge)
+                );
+            } else {
+                assert_eq!(result, Err(HistoryError::StepTooLarge), "{edit:?}");
+                assert_eq!(Snapshot::new(&song), changed);
+            }
+            assert!(history.undo(&mut song, Other::value).is_some());
+            assert_eq!(Snapshot::new(&song), Snapshot::new(&full_song()));
+        }
+    }
+}
+
+#[test]
+fn a_refusal_gives_its_reason_as_text() {
+    let texts = [
+        HistoryError::StepTooLarge,
+        HistoryError::Edit(EditError::NoLane),
+        HistoryError::Edit(EditError::NoParameter),
+    ]
+    .map(|error| error.to_string());
+    let expected = [
+        "too many changes for one undo",
+        "no such lane",
+        "no such parameter",
+    ];
+    assert_eq!(texts, expected);
 }
 
 #[test]
@@ -848,10 +904,7 @@ fn a_direct_edit_counts_only_if_it_changes_something() {
         Edit::Value(clip, lane(0), step(2), Some(value(8))),
         Edit::Value(clip, lane(0), step(9), Some(value(8))),
         Edit::Value(clip, lane(0), step(2), None),
-        Edit::Settings(
-            clip,
-            ClipSettings::new(steps, StepLength::Sixteenth, ClipSwing::Follows),
-        ),
+        Edit::Settings(clip, ClipSettings::new(steps, StepLength::Sixteenth)),
         Edit::Launch(scene, track(2), Launch::Stop),
         Edit::SceneMode(scene, Some((Key::C, Mode::Dorian))),
         Edit::Tuning(UserTuningIndex::new(2).unwrap(), Tuning::new(offsets)),
@@ -884,6 +937,20 @@ fn a_direct_edit_counts_only_if_it_changes_something() {
 }
 
 #[test]
+fn a_direct_swing_counts_only_if_it_moves_a_note() {
+    let clip = id(0, 0);
+    for (on_step, share, is_counted) in [(1, 60, true), (1, 50, false), (0, 60, false)] {
+        let (mut song, mut history) = (Song::new(), History::new());
+        song.apply(&Edit::Note(clip, note(on_step, 480, 1)))
+            .unwrap();
+        history.apply(&mut song, &Edit::Seed(1)).unwrap();
+        song.apply(&swing(clip, share)).unwrap();
+        let undone = history.undo(&mut song, Other::value);
+        assert_eq!(undone.is_none(), is_counted, "{on_step} {share}");
+    }
+}
+
+#[test]
 fn a_direct_clear_counts_only_if_the_clip_has_content() {
     let clip = id(0, 0);
     let steps = StepCount::new(5).unwrap();
@@ -893,7 +960,7 @@ fn a_direct_clear_counts_only_if_the_clip_has_content() {
         Some(Edit::Lane(clip, lane(0), Some(lane_settings(3)))),
         Some(Edit::Settings(
             clip,
-            ClipSettings::new(steps, StepLength::Sixteenth, ClipSwing::Follows),
+            ClipSettings::new(steps, StepLength::Sixteenth),
         )),
     ];
     for content in contents {
@@ -1064,7 +1131,7 @@ fn notes_come_back_from_the_last_to_the_first_into_a_pool_that_is_almost_full() 
 fn a_playing_lane_follows_an_undo_of_its_settings_and_of_the_clip() {
     let clip = id(0, 0);
     let steps = StepCount::new(12).unwrap();
-    let shorter = ClipSettings::new(steps, StepLength::Sixteenth, ClipSwing::Follows);
+    let shorter = ClipSettings::new(steps, StepLength::Sixteenth);
     let edits = |settings: LaneSettings| {
         let held = LaneSettings::new(
             settings.parameter(),
@@ -1202,6 +1269,7 @@ fn an_undo_during_playback_sounds_as_if_the_old_song_had_come_back() {
             assert_eq!(played, second.block());
         }
     };
+    let mut undone = 0;
     for _ in 0..600 {
         history.clear();
         for stage in [&mut first, &mut second] {
@@ -1218,13 +1286,15 @@ fn an_undo_during_playback_sounds_as_if_the_old_song_had_come_back() {
         play(&mut first, &mut second, 1 + random.below(40));
         let new = second.song.clone();
         if history.undo(&mut first.song, Other::value).is_none() {
+            assert_eq!(Snapshot::new(&first.song), Snapshot::new(&old));
             continue;
         }
+        undone += 1;
         second.song = old;
         play(&mut first, &mut second, 1 + random.below(40));
         history.redo(&mut first.song, Other::value).unwrap();
         second.song = new;
         play(&mut first, &mut second, 1 + random.below(40));
     }
-    assert!(starts > 500, "{starts}");
+    assert!(starts > 500 && undone > 400, "{starts} {undone}");
 }

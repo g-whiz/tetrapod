@@ -1,14 +1,11 @@
-use vave_engine::chops::{Chop, Chops};
-use vave_mod::{Curve, Descriptor, ModuleDescriptor, Norm, Patch, PatchChange, PatchError, Place};
+use vave_engine::chops::Chops;
+use vave_mod::{Descriptor, ModuleDescriptor, Norm, Patch, PatchChange, PatchError, Place};
 use vave_seq::{
-    Changed, Edit, EditError, History, HistoryError, Key, LaunchQuantization, Mode, OTHER_BYTES,
-    Other, Song, Swing, SwingGrid, TRACKS, Tempo, TrackIndex,
+    Changed, Command, Edit, EditError, History, HistoryError, Key, LaunchQuantization, Mode,
+    OTHER_BYTES, Other, Sequencer, Song, TRACKS, Tempo, TrackIndex,
 };
 
-use crate::{
-    RangeError, SharedPlace,
-    counts::{NAME_BYTES, SHARED_PARAMETERS, SHARED_PLACES},
-};
+use crate::counts::{NAME_BYTES, SHARED_PARAMETERS, SHARED_PLACES};
 
 /// The reason why a text is not a name.
 #[non_exhaustive]
@@ -105,8 +102,6 @@ impl ProjectName {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     tempo: Tempo,
-    swing_grid: SwingGrid,
-    swing_share: u8,
     key: Key,
     mode: Mode,
     quantization: LaunchQuantization,
@@ -125,8 +120,6 @@ impl Settings {
     pub const fn new() -> Self {
         Self {
             tempo: Tempo::DEFAULT,
-            swing_grid: SwingGrid::Sixteenth,
-            swing_share: 50,
             key: Key::C,
             mode: Mode::Chromatic,
             quantization: LaunchQuantization::Bar,
@@ -137,23 +130,6 @@ impl Settings {
     #[must_use]
     pub const fn with_tempo(self, tempo: Tempo) -> Self {
         Self { tempo, ..self }
-    }
-
-    /// Sets the swing from its interval and the share of the first interval of a
-    /// pair in percent.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RangeError`] when `share` lies outside 50 to 75.
-    pub const fn with_swing(self, grid: SwingGrid, share: u8) -> Result<Self, RangeError> {
-        if Swing::new(grid, share).is_err() {
-            return Err(RangeError);
-        }
-        Ok(Self {
-            swing_grid: grid,
-            swing_share: share,
-            ..self
-        })
     }
 
     /// Sets the key and the mode.
@@ -177,27 +153,6 @@ impl Settings {
         self.tempo
     }
 
-    /// Returns the swing for the sequencer.
-    #[must_use]
-    pub const fn swing(self) -> Swing {
-        match Swing::new(self.swing_grid, self.swing_share) {
-            Ok(swing) => swing,
-            Err(_) => Swing::STRAIGHT,
-        }
-    }
-
-    /// Returns the interval of the swing.
-    #[must_use]
-    pub const fn swing_grid(self) -> SwingGrid {
-        self.swing_grid
-    }
-
-    /// Returns the share of the first interval of a pair, from 50 to 75 percent.
-    #[must_use]
-    pub const fn swing_share(self) -> u8 {
-        self.swing_share
-    }
-
     /// Returns the key.
     #[must_use]
     pub const fn key(self) -> Key {
@@ -214,6 +169,34 @@ impl Settings {
     #[must_use]
     pub const fn quantization(self) -> LaunchQuantization {
         self.quantization
+    }
+
+    /// Returns the commands that give every setting to a sequencer.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_project::Project;
+    /// use vave_seq::Sequencer;
+    ///
+    /// let (project, mut sequencer) = (Project::new(), Sequencer::new());
+    /// for command in project.settings().commands() {
+    ///     sequencer.command(command);
+    /// }
+    /// ```
+    #[must_use]
+    pub const fn commands(self) -> [Command; 3] {
+        let Self {
+            tempo,
+            key,
+            mode,
+            quantization,
+        } = self;
+        [
+            Command::Tempo(tempo),
+            Command::Mode(key, mode),
+            Command::Quantization(quantization),
+        ]
     }
 }
 
@@ -318,12 +301,9 @@ impl SharedModule {
         Ok(())
     }
 
-    /// Returns the curve of the parameter with this number.
-    pub(crate) fn curve(&self, number: u8) -> Option<Curve> {
-        let parameters = self.module?.parameters();
-        parameters
-            .get(self.position(number)?)
-            .map(Descriptor::curve)
+    /// Returns the description of the parameter with this number.
+    pub(crate) fn descriptor(&self, number: u8) -> Option<&'static Descriptor> {
+        self.module?.parameters().get(self.position(number)?)
     }
 
     fn position(&self, number: u8) -> Option<usize> {
@@ -480,6 +460,21 @@ impl Project {
         history.apply(&mut self.song, edit)
     }
 
+    /// Stores the next note that `sequencer` has recorded, as [`History::store_recorded`]
+    /// describes it.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the song has no room for the note, which is then lost.
+    #[must_use = "a refused note is lost, and only the result gives the reason"]
+    pub fn store_recorded(
+        &mut self,
+        history: &mut History,
+        sequencer: &mut Sequencer,
+    ) -> Option<Result<(), HistoryError>> {
+        history.store_recorded(&mut self.song, sequencer)
+    }
+
     /// Takes back the last step of `history`, as [`History::undo`] describes it.
     pub fn undo(
         &mut self,
@@ -487,6 +482,17 @@ impl Project {
         exchange: impl FnMut(Other) -> [u8; OTHER_BYTES],
     ) -> Option<Changed> {
         history.undo(&mut self.song, exchange)
+    }
+
+    /// Takes back the last step of `history` together with the recorded notes that the
+    /// project does not have yet, as [`History::undo_recorded`] describes it.
+    pub fn undo_recorded(
+        &mut self,
+        history: &mut History,
+        sequencer: &mut Sequencer,
+        exchange: impl FnMut(Other) -> [u8; OTHER_BYTES],
+    ) -> Option<Changed> {
+        history.undo_recorded(&mut self.song, sequencer, exchange)
     }
 
     /// Does the step of `history` again that was undone last, as [`History::redo`]
@@ -568,17 +574,6 @@ impl Project {
 
     pub(crate) const fn patch_mut(&mut self, track: u8) -> &mut Patch {
         of_track(&mut self.patches, track)
-    }
-
-    pub(crate) fn set_chop(&mut self, track: u8, number: u8, chop: Chop) {
-        let chops = of_track(&mut self.chops, track);
-        let _is_set = chops.set(number, Some(chop)).is_ok();
-    }
-
-    pub(crate) fn set_shared(&mut self, place: SharedPlace, module: SharedModule) {
-        if let Some(entry) = self.shared.get_mut(usize::from(place.number())) {
-            *entry = module;
-        }
     }
 
     /// Gives every patch the seed that follows from that of the project.

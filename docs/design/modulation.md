@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-23 |
+| Date | 2026-12-25 |
 | Applies to | The portable crate `vave-mod`: parameters, modulators, connections, and automation curves |
 
 ## Abstract
@@ -44,6 +44,8 @@ Kinds and numbers are never reused. Projects store normalized values, so a new r
 Each module kind has one constant table of descriptors in flash (Section 8), so a parameter costs RAM only for its values. A name has at most 12 ASCII characters. The table of a channel starts with the macros. The scope of a modulator's parameters is that of its slot.
 
 The field `access` is `Modulated` by default. It is `AutomatedOnly` for macros and for choices such as a filter type, which a modulator would switch many times per second, and `Fixed` for settings that rebuild state.
+
+A parameter that joins a module after projects with the module exist gets the mark `added_later`. A save then leaves its default out, so an older firmware still opens the project (Section 8 of `docs/design/project-format.md`).
 
 | Curve of the normalized value x | Value | Use |
 | --- | --- | --- |
@@ -237,7 +239,7 @@ The estimate says that the load does not fit. If a measurement on the unit confi
 
 A lane has one interpolation (PROP-10), and a step may have no value. Between keyframe a and the next keyframe b, t runs from 0 to 1. Hold gives a, Linear gives a + (b - a) t, and Smooth gives a + (b - a) t^2 (3 - 2t), which never leaves the range between a and b. `Choices` allow only Hold.
 
-A keyframe lies at the time at which its step plays, with swing, so a held value changes together with the note. `vave-seq` sends a segment in the tick that contains its first keyframe, before the events of that tick. The phase of the segment belongs to the end of the tick, so that tick already gives the new value, and a note that starts in it hears it.
+A keyframe lies at the start of its step, so a held value changes together with a note without micro-timing. `vave-seq` sends a segment in the tick that contains its first keyframe, before the events of that tick. The phase of the segment belongs to the end of the tick, so that tick already gives the new value, and a note that starts in it hears it.
 
 Each lane has one phantom step at the end of the clip (OD-41), which is never played. The user chooses what it does. In a clip of L steps, p is the last keyframe and q the first:
 
@@ -251,13 +253,13 @@ With Hold and an own value, the lane jumps at the end of the clip. The tick that
 
 The steps before q in the first pass play as in every other pass, so all passes sound the same. A lane with one keyframe is constant, unless the phantom step has an own value.
 
-`vave-seq` builds the segments, because swing and tempo move the times of its keyframes. It uses `Segment::new`, which takes any two values and any phase, and so expresses all three phantom steps. The function `Segment::in_clip` covers only Wrap in a clip whose steps have equal lengths.
+`vave-seq` builds the segments, because the tempo moves the times of its keyframes. It uses `Segment::new`, which takes any two values and any phase, and so expresses all three phantom steps. The function `Segment::in_clip` covers only Wrap in a clip whose steps have equal lengths.
 
 A segment knows the tempo only as its increment. After a change of tempo, `vave-seq` therefore sends each active segment again, with the same two keyframes, the phase at the end of the tick, and the new increment. The value then goes on without a step and reaches the second keyframe on time.
 
 A `Linear` segment may instead start again from the present value, but a `Smooth` one would change its shape.
 
-At a change of clip, the new lanes start at their own position. A parameter without a lane in the new clip returns to its base value, as all do when playback stops, and the ramp of one tick is the only transition. An edit of the base value under a lane is stored and heard when the lane ends.
+At a change of clip, the new lanes start at their own position. A parameter without a lane in the new clip returns to its base value, as all do when playback stops. The ramp of one tick is the only transition, except for the level and the pan of the channel, which take 128 frames (Section 8.2 of `docs/design/engine.md`). An edit of the base value under a lane is stored and heard when the lane ends.
 
 ## 8. Interfaces
 

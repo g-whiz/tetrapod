@@ -1,4 +1,5 @@
 mod compressor;
+mod dc_blocker;
 mod decoder;
 mod delay;
 mod distortion;
@@ -6,11 +7,13 @@ mod envelope;
 mod eq;
 mod filter;
 mod fm;
+mod gate;
 mod limiter;
 mod noise;
 mod oscillator;
 mod reverb;
 mod ring_down;
+mod ring_modulator;
 mod three_bit;
 
 use crate::{GENERAL, Kernel, engine, load};
@@ -25,6 +28,8 @@ pub(crate) const GROUPS: &[&[Kernel]] = &[
     distortion::KERNELS,
     compressor::KERNELS,
     eq::KERNELS,
+    gate::KERNELS,
+    ring_modulator::KERNELS,
     delay::KERNELS,
     reverb::KERNELS,
     decoder::KERNELS,
@@ -32,6 +37,7 @@ pub(crate) const GROUPS: &[&[Kernel]] = &[
     noise::KERNELS,
     ring_down::KERNELS,
     envelope::KERNELS,
+    dc_blocker::KERNELS,
     limiter::KERNELS,
     engine::KERNELS,
     three_bit::KERNELS,

@@ -35,7 +35,7 @@ impl Tempo {
     /// The fastest tempo, 300 BPM.
     pub const MAX: Self = Self(30_000);
 
-    /// The tempo of a new sequencer, 120 BPM.
+    /// The tempo of a new [`Sequencer`](crate::Sequencer), 120 BPM.
     pub const DEFAULT: Self = Self(12_000);
 
     /// Creates a tempo from hundredths of a quarter note per minute.
@@ -105,6 +105,7 @@ impl SongTime {
 
     /// Returns the time `pulses` later.
     #[must_use]
+    #[inline]
     pub const fn plus(self, pulses: u32) -> Self {
         let pulse = self.pulse as u32 + pulses % PULSES;
         Self {
@@ -116,6 +117,7 @@ impl SongTime {
     /// Returns the time `pulses` earlier, which may lie before the start of the
     /// song.
     #[must_use]
+    #[inline]
     pub const fn minus(self, pulses: u32) -> Self {
         let before = Self {
             quarter: self.quarter.wrapping_sub(pulses / PULSES + 1),
@@ -124,11 +126,21 @@ impl SongTime {
         before.plus(PULSES - pulses % PULSES)
     }
 
+    /// Returns the time `pulses` later, or earlier for a negative number.
+    pub(crate) const fn moved(self, pulses: i32) -> Self {
+        if pulses < 0 {
+            self.minus(pulses.unsigned_abs())
+        } else {
+            self.plus(pulses.unsigned_abs())
+        }
+    }
+
     /// Returns the pulses from `earlier` to this time.
     ///
     /// The result is negative when `earlier` is the later one. It is the nearest
     /// `i32` when the times are more than 2,236,962 quarter notes apart.
     #[must_use]
+    #[inline]
     pub const fn pulses_since(self, earlier: Self) -> i32 {
         let quarters = self.quarters_since(earlier);
         if quarters > MAX_QUARTERS {
@@ -138,6 +150,15 @@ impl SongTime {
             return i32::MIN;
         }
         (quarters * PULSES.cast_signed()).saturating_add(self.pulse as i32 - earlier.pulse as i32)
+    }
+
+    /// Returns the later one of two times.
+    pub(crate) const fn later(self, other: Self) -> Self {
+        if self.pulses_since(other) < 0 {
+            other
+        } else {
+            self
+        }
     }
 
     /// Returns the pulses from `origin` to this time modulo `length`, which is
@@ -162,6 +183,15 @@ impl SongTime {
             distance
         };
         (quarters * PULSES + pulses) % length
+    }
+
+    /// Returns the first time from this one on that lies a multiple of `length`, which
+    /// is from 1 to 65,536, after `origin`. For a length of 0, it is this time.
+    pub(crate) const fn next_multiple(self, origin: Self, length: u32) -> Self {
+        match self.offset_in(origin, length) {
+            0 => self,
+            passed => self.plus(length - passed),
+        }
     }
 
     /// Returns how many times `length`, which is from 1 to 65,536, has passed
@@ -365,6 +395,7 @@ impl TickTime {
         clippy::cast_precision_loss,
         reason = "the part of a segment that has passed needs 24 bits"
     )]
+    #[inline]
     pub(crate) const fn pulses_since(self, start: SongTime) -> f32 {
         self.end.pulses_since(start) as f32 + self.remainder as f32 / UNITS_PER_PULSE as f32
     }

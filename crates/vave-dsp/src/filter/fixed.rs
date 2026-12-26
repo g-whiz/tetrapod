@@ -36,8 +36,6 @@ pub type HighPass = FixedFilter<true>;
 #[derive(Clone, Debug)]
 pub struct FixedFilter<const HIGH: bool> {
     shape: Ramps<2, TICK_FRAMES>,
-    /// The parameters from which the targets of `shape` come.
-    parameters: (Cutoff, Resonance),
     /// The shape to which `section` belongs.
     current: [f32; 2],
     section: Section<HIGH>,
@@ -50,10 +48,16 @@ impl<const HIGH: bool> FixedFilter<HIGH> {
         let current = shape(cutoff, resonance);
         Self {
             shape: Ramps::new(current),
-            parameters: (cutoff, resonance),
             current,
             section: Section::new(current, [0.0; 2]),
         }
+    }
+
+    /// Moves to the state in which the filter rests while the input stays at `level`.
+    ///
+    /// A signal that starts at this level then gives no step at its first sample.
+    pub(crate) fn settle(&mut self, level: f32) {
+        self.section = Section::new(self.current, [0.0, level]);
     }
 
     /// Changes the parameters and keeps the sound that is in the filter.
@@ -61,10 +65,7 @@ impl<const HIGH: bool> FixedFilter<HIGH> {
     /// They move in a straight line over the next [`TICK_FRAMES`] frames. The function is
     /// safe to call in the audio path.
     pub fn set(&mut self, cutoff: Cutoff, resonance: Resonance) {
-        if (cutoff, resonance) != self.parameters {
-            self.shape.set_target(shape(cutoff, resonance));
-            self.parameters = (cutoff, resonance);
-        }
+        self.shape.set_target(shape(cutoff, resonance));
     }
 
     /// Filters `samples` in place, which have to be finite.

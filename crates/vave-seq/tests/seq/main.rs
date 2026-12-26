@@ -11,6 +11,8 @@ mod clips;
 #[cfg(test)]
 mod clock;
 #[cfg(test)]
+mod count_ins;
+#[cfg(test)]
 mod effects;
 #[cfg(test)]
 mod glides;
@@ -19,9 +21,13 @@ mod history;
 #[cfg(test)]
 mod live;
 #[cfg(test)]
+mod moved_notes;
+#[cfg(test)]
 mod notes;
 #[cfg(test)]
 mod random;
+#[cfg(test)]
+mod recordings;
 #[cfg(test)]
 mod sequences;
 #[cfg(test)]
@@ -35,10 +41,10 @@ mod stage;
 #[cfg(test)]
 mod status;
 #[cfg(test)]
-mod swing_changes;
-#[cfg(test)]
 mod swings;
 #[cfg(test)]
 mod times;
+#[cfg(test)]
+mod timing;
 #[cfg(test)]
 mod tunings;

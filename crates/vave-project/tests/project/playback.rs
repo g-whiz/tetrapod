@@ -1,7 +1,7 @@
 use vave_engine::{
-    CHANNEL, DISTORTION, FILTER, MIXER, Recording, SAMPLER, SYNTHESIZER, SampleFormat, TrackReport,
-    chops::Chop, context::TickContext, sampler::Sampler, slot::InsertSlot,
-    synthesizer::Synthesizer,
+    CHANNEL, COMPRESSOR, DISTORTION, EQ, FILTER, GATE, MIXER, RING_MODULATOR, Recording, SAMPLER,
+    SYNTHESIZER, SampleFormat, TrackReport, chops::Chop, context::TickContext, sampler::Sampler,
+    slot::InsertSlot, synthesizer::Synthesizer,
 };
 use vave_mod::{
     Connection, ConnectionIndex, InsertIndex, Interpolation, LaneIndex, Modulator, ModulatorKind,
@@ -10,9 +10,9 @@ use vave_mod::{
 };
 use vave_project::{CATALOGUE, Project, Settings, SharedModule, StoredCopy};
 use vave_seq::{
-    Balance, BlockOutput, ClipIndex, ClipSettings, ClipSwing, Command, Edit, Event, Key,
-    LaneSettings, Launch, Level, MELODIC_EFFECTS, Mode, Note, NoteLength, NoteNumber, PhantomStep,
-    Pitch, SceneIndex, Sequencer, StepCount, StepLength, SwingGrid, Tempo, TickIndex, TrackIndex,
+    Balance, BlockOutput, ClipIndex, ClipSettings, Command, Edit, Event, Key, LaneSettings, Launch,
+    Level, MELODIC_EFFECTS, Mode, Note, NoteLength, NoteNumber, PhantomStep, Pitch, SceneIndex,
+    Sequencer, StepCount, StepLength, Tempo, TickIndex, TrackIndex,
 };
 
 use crate::{
@@ -145,14 +145,8 @@ fn play(project: &Project, blocks: usize, heard: &[u8]) -> Sound {
     let mut sequencer = Sequencer::new();
     let first = SceneIndex::new(0).unwrap();
     let scene = *project.song().scene(first);
-    for command in [
-        Command::Tempo(settings.tempo()),
-        Command::Swing(settings.swing()),
-        Command::Mode(settings.key(), settings.mode()),
-        Command::Quantization(settings.quantization()),
-        Command::Scene(first, scene),
-        Command::Start,
-    ] {
+    let start = [Command::Scene(first, scene), Command::Start];
+    for command in settings.commands().into_iter().chain(start) {
         sequencer.command(command);
     }
     let mut tracks: Vec<_> = TrackIndex::all()
@@ -215,14 +209,17 @@ fn assert_plays_the_same(project: &Project, blocks: usize, heard: &[u8], case: &
     before
 }
 
-/// A sampler and three synthesizers with both inserts, all modulators, connections, and
+/// The inserts of each track in the second and in the last place. The first place holds a
+/// filter.
+const SECOND_INSERTS: [&ModuleDescriptor; 4] = [&DISTORTION, &EQ, &COMPRESSOR, &RING_MODULATOR];
+const LAST_INSERTS: [&ModuleDescriptor; 4] = [&FILTER, &FILTER, &FILTER, &GATE];
+
+/// A sampler and three synthesizers with all inserts, all modulators, connections, and
 /// lanes. The notes of a chord are not in the order in which a save stores them.
 fn project() -> Project {
     let mut project = Project::new();
     *project.settings_mut() = Settings::new()
         .with_tempo(Tempo::new(17_250).unwrap())
-        .with_swing(SwingGrid::Sixteenth, 58)
-        .unwrap()
         .with_mode(Key::new(2).unwrap(), Mode::Dorian);
     edit(&mut project, Edit::Seed(0x5eed));
     project.shared_mut()[0] = SharedModule::new(&MIXER).unwrap();
@@ -237,8 +234,8 @@ fn project() -> Project {
     }
     for on in 0..4 {
         add_module(&mut project, on, insert(0), &FILTER);
-        add_module(&mut project, on, insert(1), &DISTORTION);
-        add_module(&mut project, on, insert(2), &FILTER);
+        add_module(&mut project, on, insert(1), SECOND_INSERTS[usize::from(on)]);
+        add_module(&mut project, on, insert(2), LAST_INSERTS[usize::from(on)]);
         add_module(&mut project, on, Place::Channel, &CHANNEL);
         connect(&mut project, on);
         fill_clip(&mut project, on);
@@ -288,15 +285,16 @@ fn parameter(project: &Project, on: u8, place: Place, number: u8) -> ParameterIn
     patch.parameter(place, number).unwrap()
 }
 
+/// Fills the first clip of a track.
+///
+/// The notes of the sampler are never late, because its filter becomes a high-pass at the
+/// second step and lets only the start of a sound through that begins there.
 fn fill_clip(project: &mut Project, on: u8) {
     let id = clip(on, 0);
-    let settings = ClipSettings::new(
-        StepCount::new(16).unwrap(),
-        StepLength::ThirtySecond,
-        ClipSwing::Follows,
-    );
+    let settings = ClipSettings::new(StepCount::new(16).unwrap(), StepLength::ThirtySecond);
     edit(project, Edit::Settings(id, settings));
     for number in 0..16 {
+        let timing = if on == 0 || number % 2 == 0 { 0 } else { 40 };
         for (key, pan) in [(0, -40), (7, 0), (4, 40)] {
             let pitch = if on == 0 {
                 number
@@ -306,7 +304,8 @@ fn fill_clip(project: &mut Project, on: u8) {
             let pitch = Pitch::Note(NoteNumber::new(pitch).unwrap());
             let note = Note::new(step(number), NoteLength::new(400).unwrap(), pitch)
                 .with_level(Level::new(100 + key).unwrap())
-                .with_pan(Balance::new(pan).unwrap());
+                .with_pan(Balance::new(pan).unwrap())
+                .with_micro_timing(timing);
             edit(project, Edit::Note(id, note));
             if on == 0 {
                 break;

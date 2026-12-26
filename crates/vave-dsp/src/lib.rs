@@ -33,17 +33,20 @@
 #![forbid(unsafe_code)]
 
 pub mod compressor;
+pub mod dc_blocker;
 mod decibels;
 pub mod decoder;
 pub mod delay;
 pub mod distortion;
 pub mod drums;
+mod dynamics;
 pub mod envelope;
 pub mod eq;
 mod exp2;
 pub mod filter;
 pub mod fm;
 mod gain;
+pub mod gate;
 mod half_rate;
 pub mod limiter;
 mod log2;
@@ -53,6 +56,7 @@ mod parameter;
 mod ramp;
 pub mod reverb;
 mod ring_down;
+pub mod ring_modulator;
 mod sine;
 mod square_root;
 mod switch;

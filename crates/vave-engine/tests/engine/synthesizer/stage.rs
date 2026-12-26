@@ -1,8 +1,11 @@
-use vave_engine::{SYNTHESIZER, TrackReport, context::TickContext, synthesizer::Synthesizer};
+use vave_engine::{
+    SYNTHESIZER, TrackReport, context::TickContext, synthesizer::Synthesizer, voices::Placement,
+};
 use vave_mod::{Norm, Patch, PatchChange, Place, TICK_FRAMES, TrackModulation};
 use vave_seq::{
-    BLOCK_FRAMES, Balance, BlockOutput, Event, Frames, Level, LiveNote, MELODIC_EFFECTS,
-    NoteNumber, NoteSource, Pitch, Sequencer, Song, TRACKS, TickIndex, TrackIndex,
+    BLOCK_FRAMES, Balance, BlockOutput, ClipId, ClipIndex, Command, Edit, Event, Frames, Launch,
+    Level, LiveNote, MELODIC_EFFECTS, Note, NoteNumber, NoteSource, Pitch, Sequencer, Song, TRACKS,
+    TickIndex, TrackIndex,
 };
 
 use crate::clicks::SAMPLE_RATE;
@@ -95,6 +98,7 @@ pub(super) struct Stage {
     pub(super) synthesizer: Synthesizer,
     pub(super) audio: [Vec<f32>; 2],
     pub(super) dropped: usize,
+    pub(super) placements: Vec<Placement>,
     patches: [Patch; TRACKS],
     song: Song,
     sequencer: Sequencer,
@@ -112,6 +116,7 @@ impl Stage {
             synthesizer: Synthesizer::new(&Patch::new()),
             audio: [Vec::new(), Vec::new()],
             dropped: 0,
+            placements: Vec::new(),
             patches: [const { Patch::new() }; TRACKS],
             song: Song::new(),
             sequencer: Sequencer::new(),
@@ -152,6 +157,16 @@ impl Stage {
         self.apply(PatchChange::Base(parameter, value));
     }
 
+    /// Lets the next block start the song with a clip that holds `note`.
+    pub(super) fn start_clip_with(&mut self, note: Note) {
+        let (track, clip) = (TrackIndex::new(0).unwrap(), ClipIndex::new(0).unwrap());
+        let edit = Edit::Note(ClipId::new(track, clip), note);
+        self.song.apply(&edit).unwrap();
+        self.sequencer
+            .command(Command::Launch(track, Launch::Start(clip)));
+        self.sequencer.command(Command::Start);
+    }
+
     pub(super) fn press(&mut self, presses: &[Press]) {
         self.presses.extend(presses);
     }
@@ -189,6 +204,7 @@ impl Stage {
                         let start = start.with_pan(self.note_pan);
                         let placement = self.synthesizer.note_on(start, &mut self.modulation);
                         self.dropped += usize::from(placement.has_lost_note());
+                        self.placements.push(placement);
                     }
                     Event::NoteEnd(end) => self.synthesizer.note_off(end, &mut self.modulation),
                     Event::Patch(change) => self.modulation.apply(&change).unwrap(),

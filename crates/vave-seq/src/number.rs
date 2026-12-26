@@ -119,12 +119,26 @@ position!(
     TickIndex
 );
 
+const _: () = assert!(ClipStep::BITS as usize + 1 == CLIP_STEPS);
+
 impl TrackIndex {
     pub(crate) const FIRST: Self = Self(0);
 }
 
-impl ClipStep {
+impl ClipIndex {
     pub(crate) const FIRST: Self = Self(0);
+}
+
+impl ClipStep {
+    /// The bits of a byte that can hold every step.
+    pub(crate) const BITS: u8 = 0x3f;
+
+    pub(crate) const FIRST: Self = Self(0);
+
+    /// Returns the step in the lower bits of a byte.
+    pub(crate) const fn from_bits(byte: u8) -> Self {
+        Self(byte & Self::BITS)
+    }
 }
 
 const _: () = assert!(counts::BLOCK_FRAMES <= 256, "a frame is a u8");
@@ -164,6 +178,7 @@ pub struct StepCount(u8);
 
 impl StepCount {
     pub(crate) const BAR_OF_SIXTEENTHS: Self = Self(16);
+    pub(crate) const MAX: Self = Self(ClipStep::BITS + 1);
 
     /// Creates a number of steps.
     ///
