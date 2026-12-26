@@ -1,14 +1,11 @@
-use vave_engine::chops::{Chop, Chops};
-use vave_mod::{Curve, Descriptor, ModuleDescriptor, Norm, Patch, PatchChange, PatchError, Place};
+use vave_engine::chops::Chops;
+use vave_mod::{Descriptor, ModuleDescriptor, Norm, Patch, PatchChange, PatchError, Place};
 use vave_seq::{
-    Changed, Edit, EditError, History, HistoryError, Key, LaunchQuantization, Mode, OTHER_BYTES,
-    Other, Sequencer, Song, TRACKS, Tempo, TrackIndex,
+    Changed, Command, Edit, EditError, History, HistoryError, Key, LaunchQuantization, Mode,
+    OTHER_BYTES, Other, Sequencer, Song, TRACKS, Tempo, TrackIndex,
 };
 
-use crate::{
-    SharedPlace,
-    counts::{NAME_BYTES, SHARED_PARAMETERS, SHARED_PLACES},
-};
+use crate::counts::{NAME_BYTES, SHARED_PARAMETERS, SHARED_PLACES};
 
 /// The reason why a text is not a name.
 #[non_exhaustive]
@@ -121,12 +118,8 @@ impl Settings {
     /// [`Sequencer`](vave_seq::Sequencer).
     #[must_use]
     pub const fn new() -> Self {
-        const TEMPO: Tempo = match Tempo::new(12_000) {
-            Ok(tempo) => tempo,
-            Err(_) => Tempo::MIN,
-        };
         Self {
-            tempo: TEMPO,
+            tempo: Tempo::DEFAULT,
             key: Key::C,
             mode: Mode::Chromatic,
             quantization: LaunchQuantization::Bar,
@@ -176,6 +169,34 @@ impl Settings {
     #[must_use]
     pub const fn quantization(self) -> LaunchQuantization {
         self.quantization
+    }
+
+    /// Returns the commands that give every setting to a sequencer.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_project::Project;
+    /// use vave_seq::Sequencer;
+    ///
+    /// let (project, mut sequencer) = (Project::new(), Sequencer::new());
+    /// for command in project.settings().commands() {
+    ///     sequencer.command(command);
+    /// }
+    /// ```
+    #[must_use]
+    pub const fn commands(self) -> [Command; 3] {
+        let Self {
+            tempo,
+            key,
+            mode,
+            quantization,
+        } = self;
+        [
+            Command::Tempo(tempo),
+            Command::Mode(key, mode),
+            Command::Quantization(quantization),
+        ]
     }
 }
 
@@ -280,12 +301,9 @@ impl SharedModule {
         Ok(())
     }
 
-    /// Returns the curve of the parameter with this number.
-    pub(crate) fn curve(&self, number: u8) -> Option<Curve> {
-        let parameters = self.module?.parameters();
-        parameters
-            .get(self.position(number)?)
-            .map(Descriptor::curve)
+    /// Returns the description of the parameter with this number.
+    pub(crate) fn descriptor(&self, number: u8) -> Option<&'static Descriptor> {
+        self.module?.parameters().get(self.position(number)?)
     }
 
     fn position(&self, number: u8) -> Option<usize> {
@@ -556,17 +574,6 @@ impl Project {
 
     pub(crate) const fn patch_mut(&mut self, track: u8) -> &mut Patch {
         of_track(&mut self.patches, track)
-    }
-
-    pub(crate) fn set_chop(&mut self, track: u8, number: u8, chop: Chop) {
-        let chops = of_track(&mut self.chops, track);
-        let _is_set = chops.set(number, Some(chop)).is_ok();
-    }
-
-    pub(crate) fn set_shared(&mut self, place: SharedPlace, module: SharedModule) {
-        if let Some(entry) = self.shared.get_mut(usize::from(place.number())) {
-            *entry = module;
-        }
     }
 
     /// Gives every patch the seed that follows from that of the project.
