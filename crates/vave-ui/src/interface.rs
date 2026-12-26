@@ -314,6 +314,19 @@ enum Target {
     Selection,
 }
 
+/// Where an octave button leads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OctaveMove {
+    /// Shows this page of a clip of drums or of the sampler.
+    StepPage(u8),
+    /// Moves the selected step of a melody by a number of steps.
+    Steps(i8),
+    /// Moves the keys by an octave.
+    Octave,
+    /// Shows this page of a sound.
+    SoundPage(u8),
+}
+
 impl Default for Interface {
     fn default() -> Self {
         Self::new()
@@ -1207,25 +1220,28 @@ impl Interface {
         self.screen == Screen::Track && Session::kind(self.track) != TrackKind::Sampler
     }
 
-    /// Returns whether an octave button leads to another page or octave.
-    fn has_octave(&self, direction: i8, session: &Session) -> bool {
-        let is_page = |page: u8, count: usize| {
-            let page = page.checked_add_signed(direction);
-            page.is_some_and(|page| usize::from(page) < count)
+    /// Returns where an octave button leads, or `None` if it does nothing here.
+    fn octave_move(&self, direction: i8, session: &Session) -> Option<OctaveMove> {
+        let page_beside = |page: u8, count: usize| {
+            let page = page.checked_add_signed(direction)?;
+            (usize::from(page) < count).then_some(page)
         };
         match (self.screen, Session::kind(self.track)) {
             (Screen::Steps, TrackKind::Drums | TrackKind::Sampler) => {
-                is_page(self.page, PAGES.into())
+                page_beside(self.page, PAGES.into()).map(OctaveMove::StepPage)
             }
             (Screen::Steps, TrackKind::Synthesizer) => {
-                is_page(self.page, PAGES.into())
-                    && self.step_after(steps_of_page(direction)) != self.step
+                let steps = steps_of_page(direction);
+                page_beside(self.page, PAGES.into())
+                    .filter(|_| self.step_after(steps) != self.step)
+                    .map(|_| OctaveMove::Steps(steps))
             }
             (Screen::Track, TrackKind::Synthesizer) => {
-                (self.octave() + direction).abs() <= FURTHEST_OCTAVE
+                ((self.octave() + direction).abs() <= FURTHEST_OCTAVE).then_some(OctaveMove::Octave)
             }
             (Screen::Sound, _) => {
-                is_page(self.sound_page(session), self.sound_pages(session).len())
+                let count = self.sound_pages(session).len();
+                page_beside(self.sound_page(session), count).map(OctaveMove::SoundPage)
             }
             (Screen::Track, TrackKind::Drums | TrackKind::Sampler)
             | (
@@ -1240,38 +1256,20 @@ impl Interface {
                 | Screen::FirstFree
                 | Screen::SecondFree,
                 _,
-            ) => false,
+            ) => None,
         }
     }
 
-    /// Goes to the next page or octave, which [`has_octave`](Self::has_octave) has found.
     fn press_octave(&mut self, direction: i8, session: &mut Session) {
-        match (self.screen, Session::kind(self.track)) {
-            (Screen::Steps, TrackKind::Drums | TrackKind::Sampler) => {
+        match self.octave_move(direction, session) {
+            None => {}
+            Some(OctaveMove::StepPage(page)) => {
                 self.let_go_of_notes(session);
-                self.page = self.page.saturating_add_signed(direction);
+                self.page = page;
             }
-            (Screen::Steps, TrackKind::Synthesizer) => {
-                self.turn_step(steps_of_page(direction), session);
-            }
-            (Screen::Track, TrackKind::Synthesizer) => self.change_octave(direction),
-            (Screen::Sound, _) => {
-                self.show_page(self.sound_page(session).saturating_add_signed(direction));
-            }
-            (Screen::Track, TrackKind::Drums | TrackKind::Sampler)
-            | (
-                Screen::Chop
-                | Screen::Engines
-                | Screen::Projects
-                | Screen::SaveQuestion
-                | Screen::Overview
-                | Screen::Mixer
-                | Screen::Effects
-                | Screen::Macros
-                | Screen::FirstFree
-                | Screen::SecondFree,
-                _,
-            ) => {}
+            Some(OctaveMove::Steps(steps)) => self.turn_step(steps, session),
+            Some(OctaveMove::Octave) => self.change_octave(direction),
+            Some(OctaveMove::SoundPage(page)) => self.show_page(page),
         }
     }
 
