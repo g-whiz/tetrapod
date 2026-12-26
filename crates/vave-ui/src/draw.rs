@@ -274,29 +274,38 @@ fn runs(row: u16) -> impl Iterator<Item = (i16, i16)> {
 }
 
 fn save_question(canvas: &mut Canvas<'_>, discards: bool) {
-    const SIDE: i16 = 108;
-    for (x, is_selected, colour) in [(8, !discards, theme::SAVE), (124, discards, theme::DISCARD)] {
-        card(
-            canvas,
-            Area::new(x, 66, SIDE, SIDE),
-            PANEL_RADIUS,
-            is_selected,
-            colour,
-        );
-        canvas.icon(&shapes::DISK, (x + 24, 90), theme::INK);
-    }
-    canvas.icon(&shapes::FORBIDDEN, (124 + 8, 74), theme::TEXT);
+    let save = answer(8);
+    card(canvas, save, PANEL_RADIUS, !discards, theme::SAVE);
+    disk(canvas, save);
+    let discard = answer(124);
+    card(canvas, discard, PANEL_RADIUS, discards, theme::DISCARD);
+    crossed_disk(canvas, discard);
+}
+
+/// Returns the area of a button of the question whose left edge is in this column.
+const fn answer(x: i16) -> Area {
+    Area::new(x, 66, 108, 108)
+}
+
+fn disk(canvas: &mut Canvas<'_>, button: Area) {
+    let place = (button.x + 24, button.y + 24);
+    canvas.icon(&shapes::DISK, place, theme::INK);
+}
+
+fn crossed_disk(canvas: &mut Canvas<'_>, button: Area) {
+    disk(canvas, button);
+    let place = (button.x + 8, button.y + 8);
+    canvas.icon(&shapes::FORBIDDEN, place, theme::TEXT);
 }
 
 /// Draws the red button of the question over a screen, as the sign that a project was not
 /// saved or not opened.
 fn failure(canvas: &mut Canvas<'_>) {
-    let area = Area::new(66, 66, 108, 108);
+    let area = answer(66);
     canvas.begin_part(0);
     canvas.rounded(area.inset(-4), PANEL_RADIUS + 4, theme::BACKGROUND);
     canvas.rounded(area, PANEL_RADIUS, theme::DISCARD);
-    canvas.icon(&shapes::DISK, (area.x + 24, 90), theme::INK);
-    canvas.icon(&shapes::FORBIDDEN, (area.x + 8, 74), theme::TEXT);
+    crossed_disk(canvas, area);
 }
 
 /// Draws a value as the filled part of a horizontal line.
