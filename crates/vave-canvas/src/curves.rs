@@ -2,8 +2,9 @@ use crate::{Area, Colour};
 
 /// The columns of the widest curve, with one more on each side.
 pub const POINTS: usize = 214;
-/// The number of curves that are kept. A page of a sound has at most four.
-const KEPT: usize = 4;
+/// The number of curves that are kept. A new one replaces the oldest, so with more than this
+/// many curves side by side each strip would compute all of them again.
+const KEPT: usize = 7;
 
 /// The rows of a curve in sixteenths of a pixel, from the column before its area to the one
 /// after it.
@@ -101,6 +102,27 @@ impl Curves {
             *kept = Some(name);
             *place = *rows;
             self.next = (self.next + 1) % KEPT;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Curves, KEPT, Name, POINTS};
+    use crate::Area;
+
+    #[test]
+    fn a_new_curve_replaces_the_oldest_one() {
+        let name = |number: i16| -> Name { (Area::new(number, 0, 10, 10), 0) };
+        let kept = i16::try_from(KEPT).unwrap();
+        let mut curves = Curves::new();
+        for number in 0..3 * kept {
+            curves.keep(name(number), &[number; POINTS]);
+            for old in 0..=number {
+                let rows = curves.get(name(old)).map(|rows| rows[POINTS - 1]);
+                let expected = (old + kept > number).then_some(old);
+                assert_eq!(rows, expected, "curve {old} after {number}");
+            }
         }
     }
 }

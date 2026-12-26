@@ -22,10 +22,12 @@ pub(super) fn curve(
     layers: &[Layer],
     height: impl FnMut(f32) -> f32,
 ) {
-    let columns = usize::from(area.width.unsigned_abs()).clamp(1, POINTS - 2);
+    let columns = usize::from(area.width.unsigned_abs()).min(POINTS - 2);
     let places = u32::try_from(columns / step).unwrap_or_default();
     let cycles = JOIN_CYCLES + PLACE_CYCLES * places;
     canvas.curve(area, layers, cycles, |rows| {
+        #[cfg(test)]
+        tests::COMPUTED.set(tests::COMPUTED.get() + 1);
         compute(rows, area, (columns, step), height);
     });
 }
@@ -109,4 +111,56 @@ pub(super) fn fraction(number: f32) -> f32 {
 )]
 pub(super) fn sine_of(turns: f32) -> f32 {
     vave_dsp::sine((fraction(turns) * 4_294_967_296.0) as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use core::cell::Cell;
+
+    use crate::{
+        Button, Control, Event, Interface, Knob, Picture, Screen, Session, Time, fill_with_demo,
+    };
+
+    std::thread_local! {
+        /// The number of curves that this thread has computed.
+        pub(super) static COMPUTED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// Returns how many curves a whole picture computes.
+    fn computed(interface: &Interface, session: &Session) -> usize {
+        let now = Time::from_millis(0);
+        let mut picture = Picture::new();
+        COMPUTED.set(0);
+        let mut is_complete = false;
+        while !is_complete {
+            is_complete = picture.draw_next(
+                interface.shown(session, now),
+                |canvas| interface.draw(canvas, session, now),
+                |_| {},
+            );
+        }
+        COMPUTED.get()
+    }
+
+    #[test]
+    fn a_whole_picture_computes_each_curve_once() {
+        let now = Time::from_millis(0);
+        let mut session = Session::new();
+        fill_with_demo(&mut session).unwrap();
+        let mut interface = Interface::new();
+        let mut handle = |event| interface.handle(event, &mut session, now);
+        handle(Event::Turn(Knob::Select, 3));
+        handle(Event::Press(Control::Button(Button::Edit)));
+        handle(Event::Release(Control::Button(Button::Edit)));
+        assert_eq!(interface.screen(), Screen::Track);
+        let cards = 1 + 1 + 1 + 4;
+        assert_eq!(computed(&interface, &session), cards, "the pads");
+
+        interface.handle(Event::Turn(Knob::Algorithm, 1), &mut session, now);
+        assert_eq!(interface.screen(), Screen::Engines);
+        let engines = 1 + 1 + 4 + 3;
+        assert_eq!(computed(&interface, &session), engines, "the engines");
+    }
 }
