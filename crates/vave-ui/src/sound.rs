@@ -31,6 +31,8 @@ pub struct HitIndex(u8);
 
 impl HitIndex {
     /// Returns the hit with this number, or `None` if the kit has none.
+    ///
+    /// The function is safe to call in the audio path.
     #[must_use]
     pub const fn new(number: u8) -> Option<Self> {
         if number < HITS {
@@ -41,6 +43,8 @@ impl HitIndex {
     }
 
     /// Returns every hit, from the first to the last.
+    ///
+    /// The function is safe to call in the audio path.
     pub fn all() -> impl Iterator<Item = Self> + Clone {
         (0..HITS).map(Self)
     }
@@ -52,9 +56,9 @@ impl HitIndex {
     }
 
     /// Returns the hit that a value of the kit belongs to, and the number of the value in it.
-    pub(crate) fn of_value(number: u8) -> (Self, u8) {
-        let hit = Self(number / HIT_NUMBERS % HITS);
-        (hit, number % HIT_NUMBERS)
+    pub(crate) fn of_value(number: u8) -> Option<(Self, u8)> {
+        let hit = Self::new(number / HIT_NUMBERS)?;
+        Some((hit, number % HIT_NUMBERS))
     }
 }
 
@@ -294,7 +298,7 @@ impl KitSound {
         if number == KIT_PITCH {
             return KIT.parameters().last().copied();
         }
-        let (hit, of_hit) = HitIndex::of_value(number);
+        let (hit, of_hit) = HitIndex::of_value(number)?;
         model_descriptor(self.sample(hit), of_hit).or_else(|| {
             let place =
                 usize::from(hit.number()) * usize::from(HIT_NUMBERS - 1) + usize::from(of_hit);

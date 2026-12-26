@@ -18,7 +18,7 @@ use crate::{
     pages::{self, CARDS, Knobs, PAGES_OF_CARD, Page},
     projects::{PROJECTS, RequestOutcome},
     session::{NO_SOUND, UndoKey},
-    sound::{HIT_NUMBERS, HITS, HitIndex, KIT_PITCH, Sounds, place},
+    sound::{HITS, HitIndex, KIT_PITCH, Sounds, place},
     waves::{Part, Progress, Waves},
 };
 
@@ -777,7 +777,8 @@ impl Interface {
             Button::OctaveDown | Button::OctaveUp => {
                 let is_up = button == Button::OctaveUp;
                 Light::solid_if(if self.edit == EditButton::Up {
-                    self.has_octave(if is_up { 1 } else { -1 }, session)
+                    self.octave_move(if is_up { 1 } else { -1 }, session)
+                        .is_some()
                 } else {
                     self.can_go_back(is_up, session)
                 })
@@ -1103,8 +1104,13 @@ impl Interface {
             TrackKind::Drums => pages::HIT_DECAY,
             TrackKind::Sampler => return None,
         };
+        self.page_of(decay, session)
+    }
+
+    /// Returns the page of the selected sound whose knobs change a value of this sound.
+    fn page_of(&self, number: u8, session: &Session) -> Option<u8> {
         let mut pages = (0..).zip(self.sound_pages(session));
-        let page = pages.find(|(_, page)| page.knobs.contains(&Some(decay)));
+        let page = pages.find(|(_, page)| page.knobs.contains(&Some(number)));
         page.map(|(page, _)| page)
     }
 
@@ -1891,18 +1897,19 @@ impl Interface {
 
     /// Shows a value of the sound of the present track.
     fn show_value(&mut self, number: u8, session: &Session) {
-        let is_kit = Session::kind(self.track) == TrackKind::Drums;
-        if is_kit && number != KIT_PITCH {
-            self.select_sound(number / HIT_NUMBERS);
+        let of_hit = (Session::kind(self.track) == TrackKind::Drums && number != KIT_PITCH)
+            .then(|| HitIndex::of_value(number))
+            .flatten();
+        if let Some((hit, _)) = of_hit {
+            self.select_sound(hit.number());
         }
         let knobs = self.sound_knobs(session);
         if self.screen != Screen::Sound || knobs.is_some_and(|knobs| knobs.contains(&Some(number)))
         {
             return;
         }
-        let number = if is_kit { number % HIT_NUMBERS } else { number };
-        let mut pages = (0..).zip(self.sound_pages(session));
-        if let Some((page, _)) = pages.find(|(_, page)| page.knobs.contains(&Some(number))) {
+        let number = of_hit.map_or(number, |(_, number)| number);
+        if let Some(page) = self.page_of(number, session) {
             self.show_page(page);
         }
     }

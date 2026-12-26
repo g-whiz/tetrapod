@@ -108,7 +108,7 @@ fn sample(session: &Session, hit: HitIndex) -> (Label, &'static str) {
 /// Returns the icon of a value of the kit.
 pub(super) fn icon(kit: &KitSound, number: u8) -> Option<&'static Icon> {
     use HitKind::{Clap, Kick, Snare};
-    let (hit, number) = HitIndex::of_value(number);
+    let (hit, number) = HitIndex::of_value(number)?;
     let kind = kit.kind(hit);
     Some(match number {
         0 => KIT_ICONS.get(usize::from(hit.number()))?.0,
