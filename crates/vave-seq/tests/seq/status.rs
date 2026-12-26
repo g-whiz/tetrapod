@@ -4,8 +4,8 @@ use vave_mod::{Interpolation, LaneIndex, PatchChange, Place};
 use vave_seq::{
     ClipId, ClipPosition, ClipSettings, ClipStep, ClipSwing, Command, Degree, Edit, Key,
     LaneSettings, Launch, LaunchQuantization, Level, LiveNote, Mode, NoteNumber, NoteSource,
-    PhantomStep, Pitch, SceneIndex, Sequencer, StepCount, StepLength, Swing, SwingGrid, Tempo,
-    TrackStatus,
+    PhantomStep, Pitch, SceneIndex, Sequencer, SongTime, StepCount, StepLength, Swing, SwingGrid,
+    Tempo, TrackStatus,
 };
 
 use crate::{
@@ -411,4 +411,21 @@ fn a_track_without_melodic_effects_shows_the_chromatic_mode_of_c() {
         (5, Mode::Blues)
     );
     assert_eq!((plain.key(), plain.mode()), (Key::C, Mode::Chromatic));
+}
+
+#[test]
+fn the_time_begins_with_each_start_and_goes_on_after_a_stop() {
+    let mut stage = Stage::new();
+    let pulses = |stage: &Stage| stage.sequencer.time().pulses_since(SongTime::START);
+    for _ in 0..2 {
+        stage.sequencer.command(Command::Start);
+        assert_eq!(pulses(&stage), 0);
+        stage.blocks(200);
+        let passed = pulses_at(200 * 128, Tempo::DEFAULT);
+        assert_eq!(pulses(&stage), i32::try_from(passed).unwrap());
+    }
+    stage.sequencer.command(Command::Stop);
+    let before = pulses(&stage);
+    stage.blocks(200);
+    assert!(pulses(&stage) > before);
 }

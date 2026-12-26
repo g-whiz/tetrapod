@@ -219,10 +219,12 @@ impl Model {
 
     fn undo(&mut self) -> bool {
         self.close();
+        let can_undo = self.history.can_undo(&self.song);
         let others = &mut self.others;
         let changed = self
             .history
             .undo(&mut self.song, |other| exchange(others, other));
+        assert_eq!(changed.is_some(), can_undo);
         if changed.is_none() {
             assert!(
                 self.done.is_empty() || self.largest > ENTRIES,
@@ -240,10 +242,12 @@ impl Model {
     }
 
     fn redo(&mut self) -> bool {
+        let can_redo = self.history.can_redo(&self.song);
         let others = &mut self.others;
         let changed = self
             .history
             .redo(&mut self.song, |other| exchange(others, other));
+        assert_eq!(changed.is_some(), can_redo);
         let step = self.undone.pop();
         assert_eq!(changed.is_some(), step.is_some());
         let Some(step) = step else {
@@ -431,6 +435,10 @@ fn a_step_that_cancels_itself_out_is_not_a_step() {
     model.end_step();
     assert!(model.undo());
     assert_eq!(model.song.clip(id(0, 0)).notes().count(), 0);
+    model.apply(&Edit::Seed(5)).unwrap();
+    assert!(model.history.can_undo(&model.song));
+    model.apply(&Edit::Seed(0)).unwrap();
+    assert!(!model.history.can_undo(&model.song), "an open step");
 }
 
 #[test]
@@ -688,6 +696,7 @@ fn an_undo_passes_an_open_step_that_has_cancelled_itself_out() {
     }
     assert_eq!(Snapshot::new(&song), after);
     assert!(history.undo(&mut song, Other::value).is_some());
+    assert!(!history.can_undo(&song) && history.can_redo(&song));
     assert_eq!(Snapshot::new(&song), before);
     assert!(history.redo(&mut song, Other::value).is_some());
     assert_eq!(Snapshot::new(&song), after);
@@ -763,6 +772,8 @@ fn a_change_without_the_history_empties_it() {
             }
             change(&mut song, &mut history, &mut patch.clone());
             let before = Snapshot::new(&song);
+            assert_eq!(history.can_redo(&song), *is_kept && ends, "{case}");
+            assert_eq!(history.can_undo(&song), *is_kept, "{case}");
             if begins_with_redo {
                 let redo = history.redo(&mut song, Other::value);
                 assert_eq!(redo.is_some(), *is_kept && ends, "{case}");

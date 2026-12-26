@@ -445,6 +445,13 @@ impl Sequencer {
         self.is_running
     }
 
+    /// Returns the time at the start of the next block, which goes on while the song is
+    /// stopped. The function is safe to call in the audio path.
+    #[must_use]
+    pub const fn time(&self) -> SongTime {
+        self.time
+    }
+
     /// Returns the clip that a track plays, or that the next start would play if no
     /// launch waits.
     #[must_use]
