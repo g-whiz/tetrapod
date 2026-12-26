@@ -1,8 +1,9 @@
 //! What EDIT with an octave button takes back and does again.
 
+use vave_seq::HistoryError;
 use vave_ui::{Button, Knob, Screen};
 
-use crate::stage::{Stage, black, button, white};
+use crate::stage::{Stage, black, button, clip, white};
 
 const LOWEST: u8 = 29;
 
@@ -163,6 +164,11 @@ fn a_note_beyond_the_end_is_refused_with_the_length_that_it_needs() {
     let before = stage.notes(0, 1);
     stage.tap(button(Button::OctaveUp));
     stage.tap(white(0));
-    assert!(stage.interface.take_refusal().is_some());
+    assert_eq!(
+        stage.interface.take_refusal(),
+        Some(HistoryError::StepTooLarge)
+    );
+    let settings = stage.session.song().clip(clip(0, 1)).settings();
+    assert_eq!(settings.steps().number(), 16);
     assert_eq!(stage.notes(0, 1), before, "no note lies behind the end");
 }

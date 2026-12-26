@@ -1,7 +1,7 @@
 use vave_canvas::{Keys, TILE_WIDTH, TILES};
 
 use crate::{
-    canvas::{Canvas, Pixels, ROWS, WIDTH},
+    canvas::{Canvas, Curves, Pixels, ROWS, WIDTH},
     shown::{Shown, Strips},
 };
 
@@ -14,6 +14,10 @@ const PART: usize = 4;
 /// The estimated cycles after which a step begins no further shape. The shapes that it only
 /// counts come on top.
 const CYCLES: u32 = 80_000;
+/// The estimated cycles to go once through a content beside its shapes.
+const PASS_CYCLES: u32 = 10_000;
+/// The estimated cycles that have to be left before a step goes through the content again.
+const ENOUGH_CYCLES: u32 = 40_000;
 
 /// A rectangle of the display with its new pixels.
 #[derive(Clone, Copy, Debug)]
@@ -60,6 +64,8 @@ impl<'pixels> Region<'pixels> {
 #[derive(Clone, Debug)]
 pub struct Picture {
     pixels: Pixels,
+    /// The curves of what the last step drew from.
+    curves: Curves,
     bytes: [u8; PART * TILE_WIDTH * ROWS * 2],
     /// The key of what each tile shows. A tile without one is drawn when its strip is
     /// looked at again, because its content changed between the search and the drawing.
@@ -91,6 +97,7 @@ impl Picture {
     pub const fn new() -> Self {
         Self {
             pixels: [[0; WIDTH]; ROWS],
+            curves: Curves::new(),
             bytes: [0; PART * TILE_WIDTH * ROWS * 2],
             keys: [[None; TILES]; STRIPS],
             shown: None,
@@ -108,6 +115,7 @@ impl Picture {
     pub fn forget(&mut self) {
         self.keys = [[None; TILES]; STRIPS];
         self.waiting = Strips::ALL;
+        self.curves.forget();
         self.found = None;
         self.shape = 0;
     }
@@ -115,16 +123,16 @@ impl Picture {
     /// Goes one step on, from the top of the display to the bottom. Returns `true` when
     /// nothing more changed below, and the next step starts at the top.
     ///
-    /// A step either looks for changes in one strip of 8 rows, or it draws one region of
-    /// the changes that were found there and passes it to `show`. When nothing changed
-    /// since the last round, it only compares `shown`. A strip or a region with many shapes
-    /// takes several steps, and begins anew when its content changes meanwhile.
+    /// A step looks for changes in one strip of 8 rows after the other, and draws one region
+    /// of those that it finds, which it passes to `show`. When nothing changed since the last
+    /// round, it only compares `shown`. A strip or a region with many shapes takes several
+    /// steps, and begins anew when its content changes meanwhile.
     ///
     /// When another screen opens, the step starts at the top, so the display changes once
     /// from the top to the bottom.
     ///
     /// `shown` stands for what `draw` puts on the canvas, which is everything that the
-    /// display shows, starting with [`Canvas::clear`]. A step calls `draw` at most once.
+    /// display shows, starting with [`Canvas::clear`]. A step can call `draw` several times.
     pub fn draw_next(
         &mut self,
         shown: Shown,
@@ -139,16 +147,31 @@ impl Picture {
         }
         let changed = old.map_or(Strips::ALL, |old| shown.changed_since(&old));
         self.waiting.add(changed);
+        if old != Some(shown) {
+            self.curves.forget();
+        }
         if changed.contains(self.next.0) {
             self.shape = 0;
         }
-        match self.found {
-            Some(new) => self.draw_found(new, draw, show),
-            None => self.find_change(draw),
+        let mut cycles = CYCLES;
+        let mut show = Some(show);
+        loop {
+            let is_complete = match self.found {
+                Some(new) => {
+                    let Some(show) = show.take() else {
+                        return false;
+                    };
+                    self.draw_found(new, &draw, show, &mut cycles)
+                }
+                None => self.find_change(&draw, &mut cycles),
+            };
+            if is_complete || self.shape > 0 || cycles < ENOUGH_CYCLES {
+                return is_complete;
+            }
         }
     }
 
-    fn find_change(&mut self, draw: impl Fn(&mut Canvas<'_>)) -> bool {
+    fn find_change(&mut self, draw: &impl Fn(&mut Canvas<'_>), cycles: &mut u32) -> bool {
         if self.shape == 0 {
             let Some(strip) = self.waiting.next(self.next.0) else {
                 self.next = (0, 0);
@@ -160,8 +183,11 @@ impl Picture {
         }
         let strip = self.next.0;
         let canvas = Canvas::keys(&mut self.searched, top_of(strip).cast_signed());
-        let mut canvas = canvas.limited(self.shape, CYCLES);
+        let mut canvas = canvas
+            .limited(self.shape, *cycles)
+            .with_curves(&mut self.curves);
         draw(&mut canvas);
+        *cycles = canvas.cycles_left().saturating_sub(PASS_CYCLES);
         self.shape = canvas.rest().unwrap_or(0);
         if self.shape > 0 {
             return false;
@@ -179,8 +205,9 @@ impl Picture {
     fn draw_found(
         &mut self,
         new: [Option<u32>; TILES],
-        draw: impl Fn(&mut Canvas<'_>),
+        draw: &impl Fn(&mut Canvas<'_>),
         show: impl FnOnce(Region<'_>),
+        cycles: &mut u32,
     ) -> bool {
         let (strip, start) = self.next;
         let Some(old) = self.keys.get_mut(strip) else {
@@ -196,8 +223,10 @@ impl Picture {
             top.cast_signed(),
             (columns.start.cast_signed(), columns.end.cast_signed()),
         )
-        .limited(self.shape, CYCLES);
+        .limited(self.shape, *cycles)
+        .with_curves(&mut self.curves);
         draw(&mut canvas);
+        *cycles = canvas.cycles_left().saturating_sub(PASS_CYCLES);
         self.shape = canvas.rest().unwrap_or(0);
         if self.shape > 0 {
             return false;

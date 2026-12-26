@@ -2,7 +2,8 @@
 //! them.
 
 use vave_ui::{
-    Button, Control, Event, Knob, Miniature, ProjectNumber, ProjectRequest, RequestOutcome, Screen,
+    Button, Control, Event, Knob, Miniature, ProjectMemory, ProjectNumber, ProjectRequest,
+    RequestOutcome, Screen,
 };
 
 use crate::stage::{Seen, Stage, black, button, track, white};
@@ -341,6 +342,75 @@ fn a_save_that_fails_opens_nothing() {
     );
 }
 
+/// Returns how much of the display differs from another picture.
+fn difference(stage: &Stage, other: &[[u8; 2]]) -> usize {
+    let present = stage.drawn_from(0);
+    let pairs = present.iter().zip(other);
+    pairs.filter(|(new, old)| new != old).count()
+}
+
+#[test]
+fn a_failed_request_shows_a_sign_for_a_second_on_every_screen() {
+    type Do = fn(&mut Stage);
+    let save: Do = |stage| stage.tap(button(Button::Save));
+    let ways: [(&str, Do, Do); 4] = [
+        ("overview", |_| {}, save),
+        ("mixer", |stage| stage.tap(black(1)), save),
+        ("steps", |stage| stage.open(0, 0), save),
+        ("list", |stage| stage.tap(home()), |stage| choose(stage, 1)),
+    ];
+    for (name, open, ask) in ways {
+        let mut stage = Stage::with_projects();
+        stage.memory = None;
+        open(&mut stage);
+        ask(&mut stage);
+        assert!(stage.interface.project_request().is_some(), "{name}");
+        let before = stage.drawn_from(0);
+        stage.draw();
+        stage
+            .interface
+            .finish_project_request(&mut stage.session, RequestOutcome::Failed);
+        for millis in [0, 900] {
+            stage.wait(millis);
+            stage.draw();
+            assert!(stage.drawn_from(0) == stage.display, "{name}");
+            let changed = difference(&stage, &before);
+            assert!(changed > 6_000, "{name}, {millis} ms: {changed} pixels");
+        }
+        stage.wait(100);
+        stage.draw();
+        assert!(stage.drawn_from(0) == stage.display, "{name}");
+        assert_eq!(difference(&stage, &before), 0, "{name}");
+    }
+}
+
+#[test]
+fn a_save_that_succeeds_takes_the_sign_away() {
+    let mut stage = Stage::with_projects();
+    let before = stage.drawn_from(0);
+    stage.memory = None;
+    for outcome in [RequestOutcome::Failed, RequestOutcome::Done] {
+        stage.tap(button(Button::Save));
+        stage
+            .interface
+            .finish_project_request(&mut stage.session, outcome);
+    }
+    assert_eq!(difference(&stage, &before), 0);
+}
+
+#[test]
+fn a_device_can_ask_before_its_projects_are_offered() {
+    let mut stage = Stage::with_demo();
+    stage.interface.set_asks_to_save(true);
+    let mut memory = Box::new(ProjectMemory::new());
+    memory.offer(&mut stage.interface, &mut stage.session);
+    stage.memory = Some(memory);
+    add_note(&mut stage);
+    stage.tap(home());
+    choose(&mut stage, 1);
+    assert_eq!(stage.interface.screen(), Screen::SaveQuestion);
+}
+
 #[test]
 fn the_list_has_four_places() {
     assert_eq!(ProjectNumber::all().count(), 4);
@@ -420,7 +490,7 @@ fn a_button_that_goes_up_during_a_request_opens_nothing() {
 
 #[test]
 fn an_undo_a_redo_and_the_editor_of_a_chop_leave_the_project_unsaved() {
-    let changes: [fn(&mut Stage); 3] = [
+    let changes: [fn(&mut Stage); 4] = [
         |stage| stage.chord(button(Button::Edit), button(Button::OctaveDown)),
         |stage| stage.chord(button(Button::Edit), button(Button::OctaveUp)),
         |stage| {
@@ -430,6 +500,14 @@ fn an_undo_a_redo_and_the_editor_of_a_chop_leave_the_project_unsaved() {
             stage.chord(white(2), button(Button::Edit));
             stage.tap(button(Button::Save));
             stage.turn(Knob::One, 1);
+        },
+        |stage| {
+            stage.tap(home());
+            stage.turn(Knob::Select, 2);
+            stage.tap(button(Button::Edit));
+            stage.turn(Knob::Two, 3);
+            stage.tap(button(Button::Save));
+            stage.chord(button(Button::Edit), button(Button::OctaveDown));
         },
     ];
     for (number, change) in changes.into_iter().enumerate() {

@@ -19,7 +19,9 @@
 #![forbid(unsafe_code)]
 
 mod canvas;
+mod curves;
 mod keys;
 
 pub use canvas::{Area, Canvas, Colour, Font, Glyph, Icon, Pixels, ROWS, WIDTH};
+pub use curves::{Curves, POINTS, Rows};
 pub use keys::{Keys, TILE_WIDTH, TILES};

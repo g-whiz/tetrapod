@@ -2,7 +2,9 @@
 
 use crate::{
     HitKind,
-    sound::{ENVELOPE, KIT_PITCH, OPENING},
+    sound::{
+        ENVELOPE, ENVELOPE_AMOUNT, ENVELOPE_DECAY, ENVELOPE_RELEASE, ENVELOPE_SUSTAIN, KIT_PITCH,
+    },
 };
 
 /// The number of cards on the first screen of a synthesizer. Each one has two pages.
@@ -81,15 +83,15 @@ pub(crate) static SYNTHESIZER: [Page; (CARDS * PAGES_OF_CARD) as usize] = [
     ),
     page(
         Picture::Synthesizer(SynthesizerPicture::Filter),
-        [Some(7), Some(8), Some(9), Some(OPENING)],
+        [Some(7), Some(8), Some(9), Some(ENVELOPE_AMOUNT)],
     ),
     page(
         Picture::Synthesizer(SynthesizerPicture::FilterEnvelope),
         [
             Some(ENVELOPE),
-            Some(ENVELOPE + 2),
-            Some(ENVELOPE + 3),
-            Some(ENVELOPE + 4),
+            Some(ENVELOPE_DECAY),
+            Some(ENVELOPE_SUSTAIN),
+            Some(ENVELOPE_RELEASE),
         ],
     ),
     page(

@@ -121,6 +121,9 @@ pub(crate) fn screen(canvas: &mut Canvas<'_>, interface: &Interface, session: &S
             kind => hits(canvas, interface, session, kind),
         },
     }
+    if interface.shows_failure() {
+        failure(canvas);
+    }
 }
 
 /// Draws a panel. A selected one has a line around it, with a gap in between.
@@ -277,6 +280,17 @@ fn save_question(canvas: &mut Canvas<'_>, discards: bool) {
         canvas.icon(&shapes::DISK, (x + 24, 90), theme::INK);
     }
     canvas.icon(&shapes::FORBIDDEN, (124 + 8, 74), theme::TEXT);
+}
+
+/// Draws the red button of the question over a screen, as the sign that a project was not
+/// saved or not opened.
+fn failure(canvas: &mut Canvas<'_>) {
+    let area = Area::new(66, 66, 108, 108);
+    canvas.begin_part(0);
+    canvas.rounded(area.inset(-4), PANEL_RADIUS + 4, theme::BACKGROUND);
+    canvas.rounded(area, PANEL_RADIUS, theme::DISCARD);
+    canvas.icon(&shapes::DISK, (area.x + 24, 90), theme::INK);
+    canvas.icon(&shapes::FORBIDDEN, (area.x + 8, 74), theme::TEXT);
 }
 
 /// Draws a value as the filled part of a horizontal line.
@@ -583,22 +597,28 @@ fn track(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
 /// Returns the upper and the lower end of the lines of a waveform, in sixteenths of a
 /// pixel. The loudest sample is `height` pixels away from the row `middle`. Each line
 /// reaches the one before it, so that a close view has no gaps.
-fn wave_lines(
+fn waveform(
+    canvas: &mut Canvas<'_>,
+    x: i16,
     columns: &[Column],
     (middle, height): (i16, i16),
-) -> impl Iterator<Item = (i16, i16)> {
+    colour: Colour,
+) {
     let mut before = None;
-    columns.iter().map(move |column| {
+    let lines = columns.iter().map(move |column| {
         let Some((lowest, highest)) = column.range() else {
-            return (0, 0);
+            return [(0, 0)];
         };
         let (last_lowest, last_highest) = before
             .replace((lowest, highest))
             .unwrap_or((lowest, highest));
         let place = |sample: i8| middle * 16 - i16::from(sample) * height / 8;
         let (highest, lowest) = (highest.max(last_lowest), lowest.min(last_highest));
-        (place(highest) - 8, place(lowest) + 8)
-    })
+        [(place(highest) - 8, place(lowest) + 8)]
+    });
+    let width = i16::try_from(columns.len()).unwrap_or(240);
+    let area = Area::new(x, middle - height - 1, width, 2 * height + 2);
+    canvas.lines(area, [colour], lines);
 }
 
 fn chop_cell(
@@ -614,8 +634,8 @@ fn chop_cell(
     };
     if canvas.shows(middle - HEIGHT - 1, 2 * HEIGHT + 2) {
         let colour = theme::recording(theme::track(interface.track()), chop.recording());
-        let lines = wave_lines(interface.waves().cell(number), (middle, HEIGHT));
-        canvas.lines(x, lines, colour);
+        let columns = interface.waves().cell(number);
+        waveform(canvas, x, columns, (middle, HEIGHT), colour);
     }
 }
 
@@ -683,11 +703,11 @@ fn whole_recording(
     let is_shown = part.is_some_and(|part| part.recording == chop.recording());
     let whole = if is_shown { whole } else { &[] };
     let place = (CHOP_WHOLE.y + CHOP_WHOLE.height / 2, 9);
-    canvas.lines(CHOP_LEFT, wave_lines(whole, place), theme::QUIET_TEXT);
+    waveform(canvas, CHOP_LEFT, whole, place, theme::QUIET_TEXT);
     let (start, end) = (all.column(chop.start()), all.column(chop.end()));
     let inside = whole.get(usize::from(start)..usize::from(end));
-    let lines = wave_lines(inside.unwrap_or_default(), place);
-    canvas.lines(CHOP_LEFT + start.cast_signed(), lines, colour);
+    let first = CHOP_LEFT + start.cast_signed();
+    waveform(canvas, first, inside.unwrap_or_default(), place, colour);
 
     let (first, end) = (all.column(view.start), all.column(view.end));
     let width = end.saturating_sub(first).cast_signed().max(6);
@@ -736,7 +756,7 @@ fn part_in_view(
         let range = usize::from(range.start)..usize::from(range.end);
         let columns = columns.get(range).unwrap_or_default();
         let middle = PANEL.y + PANEL.height / 2;
-        canvas.lines(first, wave_lines(columns, (middle, 76)), colour);
+        waveform(canvas, first, columns, (middle, 76), colour);
     }
     for is_drawn_selected in [false, true] {
         for edge in Edge::BOTH {

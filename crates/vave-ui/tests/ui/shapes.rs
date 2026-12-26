@@ -1,4 +1,6 @@
-use vave_ui::canvas::{Area, Canvas, Colour, LARGE, Pixels, ROWS, SMALL, WIDTH};
+use std::cell::Cell;
+
+use vave_ui::canvas::{Area, Canvas, Colour, Curves, LARGE, POINTS, Pixels, ROWS, SMALL, WIDTH};
 
 const BACK: Colour = Colour::new(0, 0, 0);
 const FRONT: Colour = Colour::new(255, 255, 255);
@@ -19,9 +21,11 @@ fn drawn(first: i16, draw: impl Fn(&mut Canvas<'_>)) -> Vec<[u16; WIDTH]> {
 }
 
 fn all_shapes(canvas: &mut Canvas<'_>) {
-    canvas.lines(120, (0..60).map(|x| (x * 9, 700 + x * 23)), FRONT);
-    canvas.lines(-3, (0..9).map(|x| (300 - x, 300 + x)), FRONT);
-    canvas.lines(236, (0..9).map(|_| (90, 80)), FRONT);
+    let near = (0..60).map(|x| [(x * 9, 700 + x * 23), (x * 9, 300)]);
+    canvas.lines(Area::new(120, 0, 60, 129), [FRONT, BACK], near);
+    let short = (0..9).map(|x| [(300 - x, 300 + x)]);
+    canvas.lines(Area::new(-3, 18, 9, 2), [FRONT], short);
+    canvas.lines(Area::new(236, 5, 9, 1), [FRONT], (0..9).map(|_| [(90, 80)]));
     canvas.rounded(Area::new(3, 5, 41, 37), 9, FRONT);
     canvas.rounded(Area::new(50, 11, 7, 30), 20, FRONT);
     canvas.rounded(Area::new(-6, -4, 20, 20), 8, FRONT);
@@ -106,4 +110,29 @@ fn a_part_of_a_frame_colours_only_the_corners_that_it_has_reached() {
         });
         assert_eq!(is_reached, reached, "{part} of 80");
     }
+}
+
+#[test]
+fn a_curve_is_computed_once_until_it_is_forgotten() {
+    let (area, computed) = (Area::new(10, 0, 50, 64), Cell::new(0));
+    let mut curves = Curves::new();
+    let rows = |curves: &mut Curves, top: i16| {
+        let mut pixels: Pixels = [[0; WIDTH]; ROWS];
+        let mut canvas = Canvas::new(&mut pixels, top).with_curves(curves);
+        [3, 4].map(|row| {
+            let rows = canvas.curve(area, area, 100, |rows| {
+                computed.set(computed.get() + 1);
+                *rows = [row; POINTS];
+            });
+            rows.map(|rows| rows[POINTS - 1])
+        })
+    };
+    for top in (0..64).step_by(ROWS) {
+        assert_eq!(rows(&mut curves, top), [Some(3), Some(4)]);
+    }
+    assert_eq!(rows(&mut curves, 64), [None, None], "it lies above");
+    assert_eq!(computed.get(), 2);
+    curves.forget();
+    assert_eq!(rows(&mut curves, 0), [Some(3), Some(4)]);
+    assert_eq!(computed.get(), 4);
 }

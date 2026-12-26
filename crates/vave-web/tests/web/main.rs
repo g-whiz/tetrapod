@@ -8,6 +8,8 @@ const PLAY: u8 = 27 + 12;
 const EDIT: u8 = 27 + 6;
 const HOME: u8 = 27 + 8;
 const SEL: u8 = 27 + 3;
+/// The fifth white key, which launches the first clip of the second track.
+const FIRST_BREAK: u8 = 7;
 
 const BREAKS: &[u8] = include_bytes!("../../../../assets/breaks/breaks.bin");
 
@@ -138,9 +140,17 @@ fn the_exports_need_the_breaks_of_the_file() {
 
 #[test]
 fn the_break_track_plays_the_breaks_of_the_file() {
-    let mut device = device();
-    tap(&mut device, 4);
-    assert!(run(&mut device, 1_000) > 0.05);
+    let play = |mut device: Device| -> Vec<f32> {
+        tap(&mut device, FIRST_BREAK);
+        let parts = (0..200).flat_map(|_| device.render().as_flattened().to_vec());
+        parts.collect()
+    };
+    let samples = play(device());
+    assert!(samples.iter().any(|sample| sample.abs() > 0.05));
+    let mut others = BREAKS.to_vec();
+    others[..100 * 192].as_chunks_mut::<192>().0.reverse();
+    let others = Device::with_breaks(others).map(play);
+    assert!(others.is_some_and(|others| samples != others));
 }
 
 #[test]

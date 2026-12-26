@@ -1,6 +1,9 @@
 use core::ops::Range;
 
-use crate::keys::{self, Keys, Shape, TILE_WIDTH, TILES};
+use crate::{
+    curves::{self, Curves, POINTS, Rows},
+    keys::{self, Keys, Shape, TILE_WIDTH, TILES},
+};
 
 /// The width of the display in pixels.
 pub const WIDTH: usize = 240;
@@ -271,6 +274,9 @@ pub struct Canvas<'pixels> {
     /// The first column that is drawn, and the one after the last.
     columns: (i16, i16),
     limit: Limit,
+    curves: Option<&'pixels mut Curves>,
+    /// The last curve that the content asked for.
+    curve: Option<curves::Name>,
 }
 
 impl<'pixels> Canvas<'pixels> {
@@ -292,6 +298,8 @@ impl<'pixels> Canvas<'pixels> {
             top,
             columns,
             limit: Limit::NONE,
+            curves: None,
+            curve: None,
         }
     }
 
@@ -303,6 +311,8 @@ impl<'pixels> Canvas<'pixels> {
             top,
             columns: (0, 240),
             limit: Limit::NONE,
+            curves: None,
+            curve: None,
         }
     }
 
@@ -323,9 +333,61 @@ impl<'pixels> Canvas<'pixels> {
         self
     }
 
+    /// Takes the curves that the content has in common with an earlier canvas from `curves`,
+    /// and adds the others to them.
+    #[must_use]
+    pub const fn with_curves(mut self, curves: &'pixels mut Curves) -> Self {
+        self.curves = Some(curves);
+        self
+    }
+
+    /// Begins a part with a curve in an area, whose lines reach up to `reach`. Returns its
+    /// rows if any of it is still to be drawn.
+    ///
+    /// `compute` takes this many cycles. It has to give the rows for the whole area, because
+    /// other strips use them too. Curves with the same area follow each other directly, or a
+    /// later one would get the rows of the first.
+    pub fn curve(
+        &mut self,
+        area: Area,
+        reach: Area,
+        cycles: u32,
+        compute: impl FnOnce(&mut Rows),
+    ) -> Option<Rows> {
+        /// The estimated cycles to take a curve that is known.
+        const KNOWN: u32 = 1_000;
+        let number = match self.curve {
+            Some((last, number)) if last == area => number.wrapping_add(1),
+            _ => 0,
+        };
+        let name = (area, number);
+        self.curve = Some(name);
+        if !self.touches(reach) {
+            return None;
+        }
+        let known = self
+            .curves
+            .as_ref()
+            .and_then(|curves| curves.get(name).copied());
+        if !self.begin_part(if known.is_some() { KNOWN } else { cycles }) {
+            return None;
+        }
+        Some(known.unwrap_or_else(|| {
+            let mut rows = [0; POINTS];
+            compute(&mut rows);
+            if let Some(curves) = &mut self.curves {
+                curves.keep(name, &rows);
+            }
+            rows
+        }))
+    }
+
     /// Begins a part of the content, which takes this many cycles beside its shapes.
     /// Returns whether any shape before the next part is still to be drawn. Otherwise the
     /// caller can leave out the work for the part, as long as no other part begins in it.
+    ///
+    /// The part is left for later if it would take all cycles that are left. So the first
+    /// shape of a part that begins is always drawn, and the work for it is not lost.
     pub const fn begin_part(&mut self, cycles: u32) -> bool {
         let limit = &mut self.limit;
         if limit.is_full {
@@ -336,7 +398,7 @@ impl<'pixels> Canvas<'pixels> {
             return false;
         }
         limit.has_progress |= limit.next > limit.first;
-        limit.is_full = limit.cycles == 0 && limit.has_progress;
+        limit.is_full = limit.cycles <= cycles && limit.has_progress;
         limit.cycles = limit.cycles.saturating_sub(cycles);
         !limit.is_full
     }
@@ -357,6 +419,12 @@ impl<'pixels> Canvas<'pixels> {
     #[must_use]
     pub const fn is_full(&self) -> bool {
         self.limit.is_full
+    }
+
+    /// Returns the estimated cycles that are left.
+    #[must_use]
+    pub const fn cycles_left(&self) -> u32 {
+        self.limit.cycles
     }
 
     /// Takes estimated cycles off for work beside the shapes. The next shape may then be
@@ -635,27 +703,39 @@ impl<'pixels> Canvas<'pixels> {
         }
     }
 
-    /// Draws vertical lines side by side, each one pixel wide, from the column `x` on.
+    /// Draws vertical lines side by side, each one pixel wide, from the left edge of `area`
+    /// on. Lines or parts of them outside its rows may be left out.
     ///
-    /// Each line has an upper and a lower end in sixteenths of a pixel. Pixels at the ends
-    /// are covered partly.
-    pub fn lines(&mut self, x: i16, lines: impl Iterator<Item = (i16, i16)>, colour: Colour) {
-        if !self.takes(Area::new(0, self.top, 240, Self::HEIGHT), SINGLE) {
+    /// Each column has a line for each colour, and later ones cover the earlier ones. A line
+    /// has an upper and a lower end in sixteenths of a pixel. Pixels at the ends are covered
+    /// partly.
+    pub fn lines<const LAYERS: usize>(
+        &mut self,
+        area: Area,
+        colours: [Colour; LAYERS],
+        lines: impl Iterator<Item = [(i16, i16); LAYERS]>,
+    ) {
+        if !self.takes(area, SINGLE) {
             return;
         }
         let strip = (self.top * 16, (self.top + Self::HEIGHT) * 16);
-        for (x, (upper, lower)) in (x..).zip(lines) {
-            let (upper, lower) = (upper.max(strip.0), lower.min(strip.1));
-            if upper >= lower || x < self.columns.0 || x >= self.columns.1 {
+        for (x, lines) in (area.x..self.columns.1).zip(lines) {
+            if x < self.columns.0 {
                 continue;
             }
-            if let Target::Keys(keys) = &mut self.target {
-                keys::add_line(keys, x, (upper, lower), colour);
-                continue;
-            }
-            for y in upper.div_euclid(16)..=(lower - 1).div_euclid(16) {
-                let covered = lower.min(y * 16 + 16) - upper.max(y * 16);
-                self.blend(x, y, colour, covered.unsigned_abs() * (SOLID / 16));
+            for ((upper, lower), colour) in lines.into_iter().zip(colours) {
+                let (upper, lower) = (upper.max(strip.0), lower.min(strip.1));
+                if upper >= lower {
+                    continue;
+                }
+                if let Target::Keys(keys) = &mut self.target {
+                    keys::add_line(keys, x, (upper - strip.0, lower - strip.0), colour);
+                    continue;
+                }
+                for y in upper.div_euclid(16)..=(lower - 1).div_euclid(16) {
+                    let covered = lower.min(y * 16 + 16) - upper.max(y * 16);
+                    self.blend(x, y, colour, covered.unsigned_abs() * (SOLID / 16));
+                }
             }
         }
     }
@@ -704,7 +784,8 @@ impl<'pixels> Canvas<'pixels> {
     }
 
     /// Returns the part of these columns that is drawn.
-    fn columns_of(&self, columns: Range<i16>) -> Range<i16> {
+    #[must_use]
+    pub fn columns_of(&self, columns: Range<i16>) -> Range<i16> {
         let first = columns.start.max(self.columns.0);
         first..columns.end.min(self.columns.1).max(first)
     }

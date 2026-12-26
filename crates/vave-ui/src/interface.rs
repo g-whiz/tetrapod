@@ -17,8 +17,8 @@ use crate::{
     notes::{self, NotePlace, PAGE_STEPS, PAGES, ValuePage},
     pages::{self, CARDS, Knobs, PAGES_OF_CARD, Page},
     projects::{PROJECTS, RequestOutcome},
-    session::{NO_SOUND, sound_of_key},
-    sound::{HIT_NUMBERS, HITS, KIT_PITCH, Sounds, place},
+    session::{NO_SOUND, UndoKey},
+    sound::{HIT_NUMBERS, HITS, HitIndex, KIT_PITCH, Sounds, place},
     waves::{Part, Progress, Waves},
 };
 
@@ -26,7 +26,8 @@ use crate::{
 pub(crate) const ENGINES: u8 = 4;
 pub(crate) const ENGINE_IN_USE: u8 = 0;
 
-/// The level of the hits on the second eight white keys, which is a quarter of full power.
+/// The level of the hits on the second eight white keys. Their gain is a quarter of the full
+/// one, which is 12 dB less.
 const QUIET_LEVEL: Level = match Level::new(64) {
     Ok(level) => level,
     Err(_) => Level::FULL,
@@ -40,6 +41,9 @@ const DOUBLE_TAP_MILLIS: u32 = 250;
 
 /// After this many milliseconds without a turn, the next one is another step of the undo.
 const PAUSE_MILLIS: u32 = 1_000;
+
+/// How long the sign of a failed request for a project shows, in milliseconds.
+const FAILURE_MILLIS: u32 = 1_000;
 
 /// While an edge of a chop moves, the chop plays again at most this often, in
 /// milliseconds.
@@ -210,6 +214,13 @@ struct Projects {
     next: Option<ProjectNumber>,
 }
 
+/// The sign that a request for a project failed.
+#[derive(Clone, Copy, Debug)]
+struct Failure {
+    /// The first time after the failure that the interface learned of.
+    since: Option<Time>,
+}
+
 /// The present screen, and what the user selected and holds.
 ///
 /// The caller passes every event with its time to [`handle`](Self::handle), and
@@ -241,7 +252,8 @@ pub struct Interface {
     sounds: [u8; TRACKS],
     octaves: [i8; TRACKS],
     page: u8,
-    /// The page in view on the screen of a sound.
+    /// The page that was chosen on the screen of a sound. A hit with fewer pages shows its
+    /// last one instead.
     sound_page: u8,
     /// The engine with the frame in the choice of an engine.
     engine: u8,
@@ -263,6 +275,7 @@ pub struct Interface {
     /// The last edit that the song refused, for a caller that reports it.
     refusal: Option<HistoryError>,
     projects: Option<Projects>,
+    failure: Option<Failure>,
     /// Whether the interface asks before it opens another project over unsaved changes.
     asks_to_save: bool,
     /// The number of events, each of which can change what the display shows.
@@ -340,6 +353,7 @@ impl Interface {
             turned: None,
             refusal: None,
             projects: None,
+            failure: None,
             asks_to_save: false,
             events: 0,
         }
@@ -390,9 +404,11 @@ impl Interface {
         self.projects.as_ref()?.request
     }
 
-    /// Ends the present request. A failed save leaves the project unsaved, and after a
-    /// request that failed the list of projects shows. A project that was to open after a save that failed does
-    /// not open. After this, the caller asks for the next request.
+    /// Ends the present request. After this, the caller asks for the next one.
+    ///
+    /// After a failure, a red sign shows for a second over the present screen, and the list
+    /// of projects shows in place of the question. A failed save leaves the project unsaved,
+    /// and a project that was to open after it does not open.
     pub fn finish_project_request(&mut self, session: &mut Session, outcome: RequestOutcome) {
         self.events = self.events.wrapping_add(1);
         let Some(projects) = &mut self.projects else {
@@ -402,6 +418,10 @@ impl Interface {
             return;
         };
         let next = projects.next.take();
+        self.failure = match outcome {
+            RequestOutcome::Done => None,
+            RequestOutcome::Failed => Some(Failure { since: None }),
+        };
         match (request, outcome) {
             (ProjectRequest::Save(number), RequestOutcome::Done) => {
                 projects.present = Miniature::of(session.song());
@@ -425,8 +445,15 @@ impl Interface {
 
     /// Lets the taps take effect that wait for a second one, and HOME when it is held.
     ///
-    /// Nothing does while a request for a project waits.
+    /// Nothing does while a request for a project waits. Also takes the sign of a failed
+    /// request away after a second.
     pub fn advance(&mut self, session: &mut Session, now: Time) {
+        if let Some(failure) = &mut self.failure
+            && now.millis_since(*failure.since.get_or_insert(now)) >= FAILURE_MILLIS
+        {
+            self.failure = None;
+            self.events = self.events.wrapping_add(1);
+        }
         if self.project_request().is_some() {
             return;
         }
@@ -539,6 +566,11 @@ impl Interface {
             .is_some_and(|projects| projects.discards)
     }
 
+    /// Returns whether the sign of a failed request shows.
+    pub(crate) const fn shows_failure(&self) -> bool {
+        self.failure.is_some()
+    }
+
     pub(crate) const fn track(&self) -> TrackIndex {
         self.track
     }
@@ -559,15 +591,22 @@ impl Interface {
         self.engine
     }
 
-    pub(crate) const fn sound_page(&self) -> u8 {
-        self.sound_page
+    /// Returns the page in view on the screen of a sound.
+    pub(crate) fn sound_page(&self, session: &Session) -> u8 {
+        let last = self.sound_pages(session).len().saturating_sub(1);
+        u8::try_from(last).map_or(self.sound_page, |last| self.sound_page.min(last))
+    }
+
+    /// Returns the selected hit of the drum kit.
+    pub(crate) fn hit(&self) -> HitIndex {
+        HitIndex::new(self.sound()).unwrap_or_default()
     }
 
     /// Returns the pages of the selected sound.
     pub(crate) fn sound_pages(&self, session: &Session) -> &'static [Page] {
         match Session::kind(self.track) {
             TrackKind::Synthesizer => &pages::SYNTHESIZER,
-            TrackKind::Drums => pages::of_hit(session.sounds().kit().kind(self.sound())),
+            TrackKind::Drums => pages::of_hit(session.sounds().kit().kind(self.hit())),
             TrackKind::Sampler => &[],
         }
     }
@@ -577,7 +616,9 @@ impl Interface {
         let kind = Session::kind(self.track);
         let knobs = match (self.screen == Screen::Sound, kind) {
             (true, _) => {
-                let page = self.sound_pages(session).get(usize::from(self.sound_page));
+                let page = self
+                    .sound_pages(session)
+                    .get(usize::from(self.sound_page(session)));
                 page?.knobs
             }
             (false, TrackKind::Synthesizer) => pages::MAIN_VALUES,
@@ -585,7 +626,7 @@ impl Interface {
             (false, TrackKind::Sampler) => return None,
         };
         if kind == TrackKind::Drums {
-            return Some(knobs.map(|number| Some(place(self.sound(), number?))));
+            return Some(knobs.map(|number| Some(place(self.hit(), number?))));
         }
         Some(knobs)
     }
@@ -665,8 +706,9 @@ impl Interface {
         let (is_down_lit, is_up_lit) = match (self.screen, Session::kind(self.track)) {
             (Screen::Steps, _) => (self.page > 0, self.page + 1 < PAGES),
             (Screen::Sound, _) => {
-                let next = usize::from(self.sound_page) + 1;
-                (self.sound_page > 0, next < self.sound_pages(session).len())
+                let page = self.sound_page(session);
+                let next = usize::from(page) + 1;
+                (page > 0, next < self.sound_pages(session).len())
             }
             (Screen::Track, TrackKind::Synthesizer) => {
                 let octave = self.octave();
@@ -1143,7 +1185,7 @@ impl Interface {
 
     /// Shows another page of the sound, and selects the card that it belongs to.
     fn turn_page(&mut self, direction: i8, session: &Session) {
-        let page = self.sound_page.saturating_add_signed(direction);
+        let page = self.sound_page(session).saturating_add_signed(direction);
         if usize::from(page) < self.sound_pages(session).len() {
             self.show_page(page);
         }
@@ -1241,10 +1283,6 @@ impl Interface {
         }
     }
 
-    /// Ends the hold of every note, whose key then only sounds until it goes up.
-    ///
-    /// An editor that opens or moves to another page no longer shows the held notes, so
-    /// a turn must not change them.
     /// Makes every change of a note that waits for a later event, so that the song stays as
     /// it is from now on.
     fn finish_notes(&mut self, session: &mut Session) {
@@ -1252,6 +1290,10 @@ impl Interface {
         self.let_go_of_notes(session);
     }
 
+    /// Ends the hold of every note, whose key then only sounds until it goes up.
+    ///
+    /// An editor that opens or moves to another page no longer shows the held notes, so
+    /// a turn must not change them.
     fn let_go_of_notes(&mut self, session: &mut Session) {
         let mut result = Ok(());
         for hold in self.holds.iter_mut().flatten() {
@@ -1426,7 +1468,7 @@ impl Interface {
                 if number >= HITS {
                     level = QUIET_LEVEL;
                 }
-                self.select_hit(number % HITS, session);
+                self.select_sound(number % HITS);
                 NoteNumber::new(number % HITS).ok()
             }
             (TrackKind::Sampler, Place::White(sound)) => {
@@ -1440,25 +1482,6 @@ impl Interface {
         };
         session.play(self.track, key, number, level);
         Action::Sound(self.track)
-    }
-
-    /// Selects a hit. Its page shows in place of the one of the hit before, and the last page
-    /// follows the last page.
-    fn select_hit(&mut self, hit: u8, session: &Session) {
-        let count = |interface: &Self| {
-            let pages = interface.sound_pages(session).len();
-            u8::try_from(pages).unwrap_or(u8::MAX)
-        };
-        let was_last = self.sound_page + 1 == count(self);
-        self.select_sound(hit);
-        let last = count(self).saturating_sub(1);
-        if self.screen == Screen::Sound {
-            self.sound_page = if was_last {
-                last
-            } else {
-                self.sound_page.min(last)
-            };
-        }
     }
 
     /// Plays a chop and shows it in the editor.
@@ -1743,13 +1766,17 @@ impl Interface {
                 self.open_steps(clip, session);
             }
             (Some(Changed::Other(key)), Screen::Chop) => {
-                if let Ok(number) = u8::try_from(key) {
+                if let Some(UndoKey::Chop(number)) = UndoKey::from_number(key) {
                     self.select_sound(number);
                     self.open_chop(session);
                 }
             }
             (Some(Changed::Other(key)), Screen::Track | Screen::Sound) => {
-                self.show_value(key, session);
+                if let Some(UndoKey::Sound(track, number)) = UndoKey::from_number(key)
+                    && track == self.track
+                {
+                    self.show_value(number, session);
+                }
             }
             (
                 _,
@@ -1771,16 +1798,11 @@ impl Interface {
         self.look_at_project(session);
     }
 
-    /// Shows the value that a key of the undo names, if the screen shows the values of its
-    /// sound.
-    fn show_value(&mut self, key: u16, session: &Session) {
-        let value = sound_of_key(key).filter(|(track, _)| *track == self.track);
-        let Some((_, number)) = value else {
-            return;
-        };
+    /// Shows a value of the sound of the present track.
+    fn show_value(&mut self, number: u8, session: &Session) {
         let is_kit = Session::kind(self.track) == TrackKind::Drums;
         if is_kit && number != KIT_PITCH {
-            self.select_hit(number / HIT_NUMBERS, session);
+            self.select_sound(number / HIT_NUMBERS);
         }
         let knobs = self.sound_knobs(session);
         if self.screen != Screen::Sound || knobs.is_some_and(|knobs| knobs.contains(&Some(number)))

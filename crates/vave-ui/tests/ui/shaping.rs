@@ -2,7 +2,7 @@
 
 use vave_mod::Patch;
 use vave_seq::{BlockOutput, Event, TickIndex};
-use vave_ui::{Button, Knob, Screen};
+use vave_ui::{Button, HitIndex, Knob, Screen};
 
 use crate::stage::{Stage, black, button, track, white};
 
@@ -17,18 +17,18 @@ fn first_screen(on: i8) -> Stage {
 }
 
 /// Returns the values of a synthesizer: its parameters from 0, those of the filter envelope
-/// from 100, and how far this envelope opens the filter as 200.
+/// from 100, and the amount of this envelope as 200.
 fn values(stage: &Stage, on: u8) -> Vec<(u8, u16)> {
     let sound = stage.session.sounds().synthesizer(track(on)).unwrap();
     let parameters = sound.parameters();
     let envelope = sound
         .envelope()
         .map(|(number, value)| (100 + number, value));
-    let opening = sound.opening().steps().cast_unsigned();
+    let amount = sound.envelope_amount().steps().cast_unsigned();
     parameters
         .chain(envelope)
         .map(|(number, value)| (number, value.steps()))
-        .chain([(200, opening)])
+        .chain([(200, amount)])
         .collect()
 }
 
@@ -37,9 +37,9 @@ fn values(stage: &Stage, on: u8) -> Vec<(u8, u16)> {
 fn kit_values(stage: &Stage) -> Vec<(u16, f32)> {
     let kit = stage.session.sounds().kit();
     let mut values = vec![(1_000, kit.pitch())];
-    for hit in 0..8 {
+    for hit in HitIndex::all() {
         values.extend((0..15).map(|value| {
-            let number = 100 * u16::from(hit) + u16::from(value);
+            let number = 100 * u16::from(hit.number()) + u16::from(value);
             (number, kit.value(hit, value))
         }));
     }
@@ -353,8 +353,8 @@ fn the_key_of_another_hit_shows_its_page() {
         (1, 1, 104),
         (3, 1, 307),
         (3, 2, 311),
-        (0, 0, 11),
-        (5, 0, 511),
+        (0, 0, 5),
+        (5, 0, 512),
     ];
     for (hit, pages_on, first) in pages {
         stage.tap(white(hit));
@@ -378,6 +378,66 @@ fn the_key_of_another_hit_shows_its_page() {
         Some(311),
         "a hi-hat has two pages"
     );
+}
+
+/// The clap has three pages, and the kick and the tom have four.
+#[test]
+fn a_hit_with_fewer_pages_does_not_change_the_page_of_the_next_one() {
+    for (page, first) in [(3, [2, 211, 602]), (4, [11, 211, 611])] {
+        let mut stage = first_screen(0);
+        stage.tap(button(Button::Edit));
+        for _ in 1..page {
+            stage.tap(button(Button::OctaveUp));
+        }
+        for (hit, first) in [0, 2, 6].into_iter().zip(first) {
+            stage.tap(white(hit));
+            let changed = turned_kit_values(&mut stage);
+            assert_eq!(
+                changed.into_iter().flatten().next(),
+                Some(first),
+                "hit {hit} after page {page}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_page_turns_from_the_one_in_view() {
+    let mut stage = first_screen(0);
+    stage.tap(button(Button::Edit));
+    for _ in 1..4 {
+        stage.tap(button(Button::OctaveUp));
+    }
+    stage.tap(white(2));
+    stage.tap(button(Button::OctaveDown));
+    assert_eq!(turned_kit_values(&mut stage)[1], Some(212));
+}
+
+#[test]
+fn an_undo_of_the_pitch_or_of_another_track_keeps_the_selected_hit() {
+    let mut stage = first_screen(0);
+    stage.turn(Knob::Select, 4);
+    stage.turn(Knob::One, 3);
+    stage.chord(button(Button::Edit), button(Button::OctaveDown));
+    assert_eq!(turned_kit_values(&mut stage)[3], Some(410));
+
+    let mut stage = first_screen(2);
+    let start = values(&stage, 2);
+    stage.turn(Knob::Two, 3);
+    stage.tap(button(Button::Home));
+    stage.turn(Knob::Select, -2);
+    stage.tap(button(Button::Edit));
+    stage.turn(Knob::Select, 4);
+    stage.chord(button(Button::Edit), button(Button::OctaveDown));
+    assert_eq!(values(&stage, 2), start);
+    assert_eq!(turned_kit_values(&mut stage)[3], Some(410));
+}
+
+#[test]
+fn a_kit_has_eight_hits() {
+    assert_eq!(HitIndex::all().count(), 8);
+    assert_eq!(HitIndex::new(7).map(HitIndex::number), Some(7));
+    assert_eq!(HitIndex::new(8), None);
 }
 
 #[test]

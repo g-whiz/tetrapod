@@ -6,16 +6,16 @@ use vave_dsp::{exp2, log2};
 
 use super::{
     CARD_RADIUS, COLUMN, COLUMN_WIDTH, GAP, KIT_ICONS, Label, PANEL_RADIUS, card,
-    plot::{CURVE_CYCLES, LINE, Plot, THIN_LINE, fall, fraction, root, sine_of},
+    plot::{LINE, Layer, THIN_LINE, curve, fall, fraction, root, sine_of},
     sound::{self, LEFT_PANEL, Look, PANEL, RIGHT_PANEL, disc, dot, point, stage, stage_place},
     text_around, text_before, value,
 };
 use crate::{
-    HitKind, Interface, KitSound, Session,
+    HitIndex, HitKind, Interface, KitSound, Session,
     canvas::{Area, Canvas, Icon},
-    pages::{HitPicture, KIT_VALUES},
+    pages::HitPicture,
     shapes,
-    sound::{HIT_NUMBERS, HITS, place},
+    sound::{KIT_PITCH, place},
     theme,
 };
 
@@ -29,26 +29,33 @@ const VALUES_HEIGHT: i16 = 52;
 /// Draws the hits of the kit, and below them the pitch of all and three values of the
 /// selected one.
 pub(super) fn kit(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
+    hit_cards(canvas, interface, session);
+    if canvas.shows(VALUES_TOP, VALUES_HEIGHT) {
+        kit_values(canvas, interface, session);
+    }
+}
+
+fn hit_cards(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     let kit = session.sounds().kit();
-    let track = interface.track();
-    let colour = theme::track(track).full;
-    for hit in 0..HITS {
-        let x = GAP + i16::from(hit % 4) * COLUMN;
-        let y = GAP + i16::from(hit / 4) * HIT_DISTANCE;
+    let colour = theme::track(interface.track()).full;
+    let selected = interface.hit();
+    for hit in HitIndex::all() {
+        let place = i16::from(hit.number());
+        let (x, y) = (GAP + place % 4 * COLUMN, GAP + place / 4 * HIT_DISTANCE);
         let area = Area::new(x, y, COLUMN_WIDTH, HIT_HEIGHT);
         if !canvas.touches(area.inset(-2)) {
             continue;
         }
-        let is_selected = hit == interface.sound();
+        let is_selected = hit == selected;
         let (back, text) = if is_selected {
             (theme::RAISED, theme::SELECTED)
         } else {
             (theme::PANEL, theme::QUIET_TEXT)
         };
         card(canvas, area, CARD_RADIUS, is_selected, back);
-        let number = Label::new(format_args!("{}", hit + 1));
+        let number = Label::new(format_args!("{}", hit.number() + 1));
         text_before(canvas, number.as_str(), (x + 47, y + 13), text);
-        if let Some((_, large)) = KIT_ICONS.get(usize::from(hit)) {
+        if let Some((_, large)) = KIT_ICONS.get(usize::from(hit.number())) {
             canvas.icon(large, (x + 10, y + 24), colour);
         }
         if kit.choke_group(hit).is_some() {
@@ -57,25 +64,25 @@ pub(super) fn kit(canvas: &mut Canvas<'_>, interface: &Interface, session: &Sess
         let (name, _) = sample(session, hit);
         text_around(canvas, name.as_str(), (x + 27, y + 71), theme::TEXT);
     }
-    if !canvas.shows(VALUES_TOP, VALUES_HEIGHT) {
-        return;
-    }
+}
+
+fn kit_values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
+    let track = interface.track();
+    let colour = theme::track(track).full;
     let area = |x: i16, width: i16| Area::new(x, VALUES_TOP, width, VALUES_HEIGHT);
     canvas.rounded(area(GAP, COLUMN_WIDTH), CARD_RADIUS, theme::PANEL);
     canvas.rounded(area(GAP + COLUMN, 173), CARD_RADIUS, theme::RAISED);
-    let icons: [&'static Icon; 4] = [
-        &shapes::PITCH,
-        &shapes::SOUND_PAN,
-        &shapes::CHOKE,
-        &shapes::SOUND_LEVEL,
-    ];
-    for (column, (icon, number)) in (0..).zip(icons.into_iter().zip(KIT_VALUES)) {
+    let numbers = interface.sound_knobs(session).unwrap_or_default();
+    for (column, number) in (0..).zip(numbers) {
         let x = GAP + column * COLUMN;
-        canvas.icon(icon, (x + 16, VALUES_TOP + 3), colour);
-        let number = place(interface.sound(), number.unwrap_or_default());
-        let sounds = session.sounds();
-        if let Some(descriptor) = sounds.descriptor(track, number) {
-            let (label, unit) = value::text(&descriptor, sounds.stored(track, number));
+        let Some(number) = number else {
+            continue;
+        };
+        if let Some(icon) = icon(session.sounds().kit(), number) {
+            canvas.icon(icon, (x + 16, VALUES_TOP + 3), colour);
+        }
+        if let Some((descriptor, stored)) = session.sounds().get(track, number) {
+            let (label, unit) = value::text(&descriptor, stored);
             let gap = if unit.is_empty() { "" } else { " " };
             let text = Label::new(format_args!("{}{gap}{unit}", label.as_str()));
             text_around(
@@ -89,22 +96,22 @@ pub(super) fn kit(canvas: &mut Canvas<'_>, interface: &Interface, session: &Sess
 }
 
 /// Returns the name of what a hit plays.
-fn sample(session: &Session, hit: u8) -> (Label, &'static str) {
+fn sample(session: &Session, hit: HitIndex) -> (Label, &'static str) {
+    let kit = session.sounds().kit();
     let number = place(hit, 0);
-    let value = session.sounds().kit().stored(number);
-    let descriptor = session.sounds().kit().descriptor(number);
-    descriptor.map_or((Label::new(format_args!("")), ""), |descriptor| {
-        value::text(&descriptor, value)
+    let descriptor = kit.descriptor(number);
+    descriptor.map_or((Label::default(), ""), |descriptor| {
+        value::text(&descriptor, kit.stored(number))
     })
 }
 
 /// Returns the icon of a value of the kit.
 pub(super) fn icon(kit: &KitSound, number: u8) -> Option<&'static Icon> {
     use HitKind::{Clap, Kick, Snare};
-    let (hit, number) = (number / HIT_NUMBERS, number % HIT_NUMBERS);
+    let (hit, number) = HitIndex::of_value(number);
     let kind = kit.kind(hit);
     Some(match number {
-        0 => KIT_ICONS.get(usize::from(hit))?.0,
+        0 => KIT_ICONS.get(usize::from(hit.number()))?.0,
         1 | 3 | 10 => &shapes::SOUND_LEVEL,
         2 => &shapes::TONE,
         4 if matches!(kind, Kick | Snare) => &shapes::PITCH,
@@ -121,6 +128,7 @@ pub(super) fn icon(kit: &KitSound, number: u8) -> Option<&'static Icon> {
         11 => &shapes::SOUND_PAN,
         13 => &shapes::DRIVE,
         14 => &shapes::CHOKE,
+        KIT_PITCH => &shapes::PITCH,
         _ => return None,
     })
 }
@@ -129,7 +137,7 @@ pub(super) fn icon(kit: &KitSound, number: u8) -> Option<&'static Icon> {
 pub(super) fn picture(
     canvas: &mut Canvas<'_>,
     session: &Session,
-    hit: u8,
+    hit: HitIndex,
     picture: HitPicture,
     look: &Look,
 ) {
@@ -171,7 +179,7 @@ pub(super) fn picture(
 /// A hit whose sound a picture shows.
 struct Hit<'a> {
     kit: &'a KitSound,
-    number: u8,
+    number: HitIndex,
 }
 
 impl Hit<'_> {
@@ -205,22 +213,12 @@ fn middle(canvas: &mut Canvas<'_>, area: Area, look: &Look) {
     canvas.fill(Area::new(area.x, 77, area.width, 1), look.guide());
 }
 
-/// Returns whether a curve in an area has to be computed.
-fn begins(canvas: &mut Canvas<'_>, area: Area) -> bool {
-    canvas.touches(area.inset(-6)) && canvas.begin_part(CURVE_CYCLES)
-}
-
 /// Draws the tone of a hit as a wave that falls in pitch and in loudness.
 fn drum(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
     middle(canvas, WHOLE, look);
     let (level, long) = (hit.height(3), (1.9 * hit.share(9)).clamp(0.02, 1.0));
     let height = |along: f32| level * fall((along - 0.02) / long);
-    if begins(canvas, WHOLE) {
-        Plot::new(UPPER, 4, height).fill_both_sides(canvas, look.area());
-    }
-    if !begins(canvas, WHOLE) {
-        return;
-    }
+    curve(canvas, UPPER, 4, [Layer::BothSides(look.area())], height);
     let sweep = hit.value(5) / 17.0;
     let sweep_time = hit.share(6).max(0.01);
     let (pace, drive) = (0.08 * root(hit.value(4) / 52.0), 8.0 * hit.share(13));
@@ -232,34 +230,32 @@ fn drum(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
         let driven = sine * (1.0 + drive) / (1.0 + drive * sine.abs());
         0.5 + 0.5 * driven * height(along)
     };
-    Plot::new(WHOLE, 2, wave).stroke(canvas, LINE, look.shades.full);
+    let line = Layer::Line(LINE, look.shades.full);
+    curve(canvas, WHOLE, 2, [line], wave);
 }
 
 const FALLS: Area = Area::new(14, 18, 212, 112);
 
 /// Draws the loudness of a hit as an area, which begins to fall after `hold`.
 fn loudness(canvas: &mut Canvas<'_>, hit: &Hit<'_>, hold: f32, look: &Look) {
-    if !begins(canvas, FALLS) {
-        return;
-    }
     let long = (1.9 * hit.share(9)).clamp(0.02, 1.0);
-    let height = |along: f32| 0.86 * fall((along - hold) / long);
-    let plot = Plot::new(FALLS, 1, height);
-    plot.fill(canvas, look.area());
-    plot.stroke(canvas, THIN_LINE, look.back.mixed(look.shades.full, 192));
+    let line = Layer::Line(THIN_LINE, look.back.mixed(look.shades.full, 192));
+    let layers = [Layer::Below(look.area()), line];
+    curve(canvas, FALLS, 2, layers, |along| {
+        0.86 * fall((along - hold) / long)
+    });
 }
 
 /// Draws the pitch as a white line above the loudness, and marks the end of the hold.
 fn sweep(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
     let hold = 0.3 * hit.share(7);
     loudness(canvas, hit, hold, look);
-    if !begins(canvas, FALLS) {
-        return;
-    }
     let (depth, time) = (0.9 * hit.share(5), hit.share(6).max(0.01));
-    let pitch = Plot::new(FALLS, 1, |along| 0.1 + depth * fall(along / time));
-    pitch.stroke(canvas, 48, look.back);
-    pitch.stroke(canvas, LINE, theme::TEXT);
+    let layers = [Layer::Line(48, look.back), Layer::Line(LINE, theme::TEXT)];
+    curve(canvas, FALLS, 2, layers, |along| {
+        0.1 + depth * fall(along / time)
+    });
+    canvas.begin_part(0);
     let (x, y) = point(FALLS, hold, 0.86);
     canvas.rounded(Area::new(x - 1, y - 6, 2, 12), 1, theme::TEXT);
     dot(canvas, point(FALLS, time, 0.1), look.back);
@@ -271,12 +267,13 @@ fn two_tones(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
     let (depth, time) = (0.5 * hit.share(5), hit.share(6).max(0.01));
     let second = 0.28 + 0.06 * log2(hit.value(7).max(0.125));
     for low in [0.28, second] {
-        if !begins(canvas, FALLS) {
-            continue;
-        }
-        let pitch = Plot::new(FALLS, 1, |along| low + depth * fall(along / time));
-        pitch.stroke(canvas, 36, look.back);
-        pitch.stroke(canvas, THIN_LINE, theme::TEXT);
+        let layers = [
+            Layer::Line(36, look.back),
+            Layer::Line(THIN_LINE, theme::TEXT),
+        ];
+        curve(canvas, FALLS, 2, layers, |along| {
+            low + depth * fall(along / time)
+        });
     }
     canvas.begin_part(0);
     let balance = hit.share(8);
@@ -293,9 +290,6 @@ fn two_tones(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
 /// brighter and rougher when it holds more noise.
 fn click(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
     middle(canvas, WHOLE, look);
-    if !begins(canvas, WHOLE) {
-        return;
-    }
     let level = hit.height(1);
     let long = root(hit.share(12)).max(0.03);
     let distance = 5.3 * exp2(hit.value(2) * (-1.0 / 24.0));
@@ -305,29 +299,24 @@ fn click(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
         1.0
     };
     let mut bar = u32::MAX;
-    let mut height = 0;
+    let mut height = 0.0;
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "a picture has fewer than 212 bars, and a height is at most 54 pixels"
+        reason = "a picture has fewer than 212 bars"
     )]
-    let lines = (0_i16..WHOLE.width).map(|column| {
-        let place = f32::from(column) / distance;
-        let along = f32::from(column) / f32::from(WHOLE.width) / long;
+    let bars = |along: f32| {
+        let place = along * f32::from(WHOLE.width) / distance;
+        let along = along / long;
         if place as u32 != bar {
             bar = place as u32;
             let rough = if bar == 0 { 1.0 } else { rough(bar) };
-            let share = level * fall(along) * (1.0 - noise + noise * rough);
-            height = (share * 54.0 * 16.0) as i16;
+            height = (level * fall(along) * (1.0 - noise + noise * rough)).max(1.0 / 54.0);
         }
         let is_gap = fraction(place) * distance >= (distance - 1.8).max(1.0);
-        if is_gap || along >= 1.0 {
-            (0, 0)
-        } else {
-            (77 * 16 - height.max(16), 77 * 16 + height.max(16))
-        }
-    });
-    canvas.lines(WHOLE.x, lines, look.shades.full);
+        if is_gap || along >= 1.0 { 0.0 } else { height }
+    };
+    curve(canvas, UPPER, 1, [Layer::BothSides(look.shades.full)], bars);
 }
 
 /// Returns the height of a bar of noise from 0.35 to 1.
@@ -352,12 +341,7 @@ fn metal(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
     let width = long.clamp(4.0, f32::from(LEFT.width)) as i16;
     let height = |along: f32| fall(along * f32::from(width) / long);
     let upper = Area::new(LEFT.x, LEFT.y, width, 54);
-    if begins(canvas, LEFT) {
-        Plot::new(upper, 2, height).fill_both_sides(canvas, look.area());
-    }
-    if !begins(canvas, LEFT) {
-        return;
-    }
+    curve(canvas, upper, 2, [Layer::BothSides(look.area())], height);
     let teeth = 0.75 * hit.share(7);
     let wave = |along: f32| {
         let turns = along * f32::from(width) / PERIOD;
@@ -366,15 +350,12 @@ fn metal(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
         0.5 + 0.5 * height(along) * wave
     };
     let whole = Area::new(LEFT.x, LEFT.y, width, LEFT.height);
-    Plot::new(whole, 1, wave).stroke(canvas, 16, look.shades.full);
+    curve(canvas, whole, 1, [Layer::Line(16, look.shades.full)], wave);
 }
 
 /// Draws the bursts of a clap, of which the last one is the longest.
 fn bursts(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
     middle(canvas, LEFT, look);
-    if !begins(canvas, LEFT) {
-        return;
-    }
     let distance = 0.05 + 0.24 * hit.share(5);
     let long = 0.05 + 0.9 * hit.share(9);
     let height = |along: f32| {
@@ -386,8 +367,13 @@ fn bursts(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
         }
     };
     let upper = Area::new(LEFT.x, LEFT.y, LEFT.width, 54);
-    let plot = Plot::new(upper, 1, height);
-    plot.fill_both_sides(canvas, look.shades.full);
+    curve(
+        canvas,
+        upper,
+        1,
+        [Layer::BothSides(look.shades.full)],
+        height,
+    );
 }
 
 /// Draws which part of the sound passes its filters. The grey area is what the low cut
@@ -404,15 +390,10 @@ fn spectrum(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
         let below = exp2((53.15 * (edge - along)).clamp(-20.0, 20.0));
         whole(along) / root(1.0 + below)
     };
-    if begins(canvas, area) {
-        Plot::new(area, 2, whole).fill(canvas, look.back.mixed(theme::QUIET_TEXT, 72));
-    }
-    if !begins(canvas, area) {
-        return;
-    }
-    let passes = Plot::new(area, 2, kept);
-    passes.fill(canvas, look.area());
-    passes.stroke(canvas, LINE, look.shades.full);
+    let grey = Layer::Below(look.back.mixed(theme::QUIET_TEXT, 72));
+    curve(canvas, area, 2, [grey], whole);
+    curve(canvas, area, 2, look.filled(), kept);
+    canvas.begin_part(0);
     dot(canvas, point(area, edge, kept(edge)), look.back);
 }
 
@@ -420,11 +401,10 @@ fn spectrum(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
 fn tail(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
     middle(canvas, WHOLE, look);
     for (level, decay, colour) in [(1, 12, look.area()), (3, 9, look.shades.full)] {
-        if begins(canvas, WHOLE) {
-            let (height, width) = (hit.height(level), hit.width(decay));
-            let plot = Plot::new(UPPER, 2, |along| height * fall(along / width));
-            plot.fill_both_sides(canvas, colour);
-        }
+        let (height, width) = (hit.height(level), hit.width(decay));
+        curve(canvas, UPPER, 2, [Layer::BothSides(colour)], |along| {
+            height * fall(along / width)
+        });
     }
 }
 
@@ -432,11 +412,11 @@ fn tail(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
 /// stop it stand in the corner.
 fn hits(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
     stage(canvas, look);
-    let at = |number: u8| {
+    let at = |number: HitIndex| {
         let stored = |value: u8| hit.kit.stored(place(number, value));
         stage_place(stored(11), stored(10))
     };
-    for other in (0..HITS).filter(|other| *other != hit.number) {
+    for other in HitIndex::all().filter(|other| *other != hit.number) {
         disc(
             canvas,
             at(other),
@@ -445,24 +425,24 @@ fn hits(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
         );
     }
     if let Some(group) = hit.kit.choke_group(hit.number) {
-        let is_member = |other: &u8| hit.kit.choke_group(*other) == Some(group);
+        let is_member = |other: &HitIndex| hit.kit.choke_group(*other) == Some(group);
         let mut x = 18;
-        let count = (0..HITS).filter(is_member).count();
+        let count = HitIndex::all().filter(is_member).count();
         let width = 6 + 26 * i16::try_from(count).unwrap_or_default();
         canvas.rounded(Area::new(12, 12, width, 28), 9, theme::RAISED);
-        for member in (0..HITS).filter(is_member) {
+        for member in HitIndex::all().filter(is_member) {
             let colour = if member == hit.number {
                 theme::TEXT
             } else {
                 theme::QUIET_TEXT
             };
-            if let Some((icon, _)) = KIT_ICONS.get(usize::from(member)) {
+            if let Some((icon, _)) = KIT_ICONS.get(usize::from(member.number())) {
                 canvas.icon(icon, (x, 16), colour);
             }
             x += 26;
         }
     }
-    if let Some((_, large)) = KIT_ICONS.get(usize::from(hit.number)) {
+    if let Some((_, large)) = KIT_ICONS.get(usize::from(hit.number.number())) {
         sound::tile(canvas, at(hit.number), (large, 17), look);
     }
 }

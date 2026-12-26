@@ -1027,7 +1027,7 @@ pub(crate) static RESONANCE: Icon = Icon::new(
     ],
 );
 
-pub(crate) static OPENING: Icon = Icon::new(
+pub(crate) static ENVELOPE_AMOUNT: Icon = Icon::new(
     0,
     0,
     23,

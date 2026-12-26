@@ -8,7 +8,10 @@
 use vave_demo::{Frame, Memory, Sound};
 use vave_dsp::{decoder::Speed, three_bit::Decoder};
 use vave_engine::Recording;
-use vave_seq::{ClipIndex, Command, Launch, TrackIndex};
+use vave_seq::{
+    ClipId, ClipIndex, ClipStep, Command, Edit, Launch, Note, NoteLength, NoteNumber, Pitch,
+    TrackIndex,
+};
 use vave_ui::{
     Button, Control, Event, Interface, Key, Knob, ProjectMemory, Session, Time, fill_with_demo,
 };
@@ -49,6 +52,24 @@ fn each_track_of_the_demo_project_sounds() {
 fn all_tracks_together_stay_inside_24_bits() {
     let peak = peak(&play(1.0, 0..4));
     assert!((1 << 20..1 << 23).contains(&peak), "the peak is {peak}");
+}
+
+#[test]
+fn a_note_without_a_hit_in_the_kit_is_silent() {
+    let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    let mut session = Box::new(Session::new());
+    let clip = ClipId::new(TrackIndex::new(0).unwrap(), ClipIndex::new(0).unwrap());
+    for (step, number) in [(0, 8), (1, 16), (2, 127)] {
+        let pitch = Pitch::Note(NoteNumber::new(number).unwrap());
+        let length = NoteLength::new(240).unwrap();
+        let note = Note::new(ClipStep::new(step).unwrap(), length, pitch);
+        session.edit(&Edit::Note(clip, note)).unwrap();
+    }
+    session.command(Command::Launch(clip.track(), Launch::Start(clip.clip())));
+    session.command(Command::Start);
+    let mut frames = vec![[0; 2]; SECOND];
+    sound.render(&mut session, &mut frames);
+    assert_eq!(peak(&frames), 0);
 }
 
 #[test]
@@ -274,6 +295,36 @@ fn every_value_on_the_pages_of_a_synthesizer_is_heard() {
         };
         assert_eq!(is_same, is_free, "page {page}, {knob:?}");
     }
+}
+
+#[test]
+fn an_envelope_that_is_turned_back_to_zero_no_longer_moves_the_filter() {
+    let play = |detents: i8| {
+        let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
+        let mut session = Box::new(Session::new());
+        let mut interface = Interface::new();
+        let time = Time::from_millis(0);
+        let mut send = |event| interface.handle(event, &mut session, time);
+        send(Event::Turn(Knob::Select, 2));
+        tap(&mut send, Button::Edit);
+        tap(&mut send, Button::Edit);
+        tap(&mut send, Button::OctaveUp);
+        tap(&mut send, Button::OctaveUp);
+        let key = Control::Key(Key::white(0).unwrap());
+        [detents, -detents].map(|detents| {
+            interface.handle(Event::Turn(Knob::Four, detents), &mut session, time);
+            interface.handle(Event::Press(key), &mut session, time);
+            let mut frames = vec![[0; 2]; SECOND / 4];
+            sound.render(&mut session, &mut frames);
+            interface.handle(Event::Release(key), &mut session, time);
+            sound.render(&mut session, &mut vec![[0; 2]; 4 * SECOND]);
+            assert!(!sound.take_refusal());
+            frames
+        })
+    };
+    let ([first, still], [moved, back]) = (play(0), play(20));
+    assert_ne!(first, moved);
+    assert_eq!(still, back);
 }
 
 /// Every value on the pages of a hit, by its knob, that the simple drums of the demo have no

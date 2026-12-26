@@ -174,16 +174,17 @@ impl Session {
         number: u8,
         detents: i8,
     ) -> Result<(), HistoryError> {
-        let Some(parameter) = self.sounds.descriptor(track, number) else {
+        let Some((parameter, old)) = self.sounds.get(track, number) else {
             return Ok(());
         };
-        let old = self.sounds.stored(track, number);
         let new = sound::turned(&parameter, old, detents);
         if new == old {
             return Ok(());
         }
-        self.history
-            .record(&self.song, sound_entry(track, number, old))?;
+        self.history.record(
+            &self.song,
+            UndoKey::Sound(track, number).entry(to_bytes(old)),
+        )?;
         self.sounds.replace(track, number, new);
         self.is_unsaved = true;
         self.changes = self.changes.wrapping_add(1);
@@ -305,7 +306,7 @@ impl Session {
 
     pub(crate) fn set_chop(&mut self, number: u8, chop: Chop) -> Result<(), HistoryError> {
         if let Some(old) = self.chops.get(number) {
-            let old = Other::new(number.into(), chop::to_bytes(old));
+            let old = UndoKey::Chop(number).entry(chop::to_bytes(old));
             self.history.record(&self.song, old)?;
         }
         self.is_unsaved = true;
@@ -501,13 +502,30 @@ impl Session {
     }
 }
 
-/// The keys of the undo below this one belong to chops.
-const SOUND_KEYS: u16 = 256;
+/// What a key of the undo names beside the song.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UndoKey {
+    Chop(u8),
+    /// The value with this number in the sound of a track.
+    Sound(TrackIndex, u8),
+}
 
-/// Returns what the undo keeps of a value of a sound.
-fn sound_entry(track: TrackIndex, number: u8, value: Norm) -> Other {
-    let key = SOUND_KEYS * (u16::from(track.number()) + 1) + u16::from(number);
-    Other::new(key, to_bytes(value))
+impl UndoKey {
+    fn entry(self, value: [u8; OTHER_BYTES]) -> Other {
+        let key = match self {
+            Self::Chop(number) => [0, number],
+            Self::Sound(track, number) => [track.number() + 1, number],
+        };
+        Other::new(u16::from_be_bytes(key), value)
+    }
+
+    pub(crate) fn from_number(key: u16) -> Option<Self> {
+        let [track, number] = key.to_be_bytes();
+        Some(match track.checked_sub(1) {
+            None => Self::Chop(number),
+            Some(track) => Self::Sound(TrackIndex::new(track).ok()?, number),
+        })
+    }
 }
 
 fn to_bytes(value: Norm) -> [u8; OTHER_BYTES] {
@@ -516,30 +534,21 @@ fn to_bytes(value: Norm) -> [u8; OTHER_BYTES] {
     bytes
 }
 
-/// Returns the track and the number of the value that a key of the undo names, or `None` if
-/// it names a chop.
-pub(crate) fn sound_of_key(key: u16) -> Option<(TrackIndex, u8)> {
-    let [number, place] = key.to_le_bytes();
-    Some((TrackIndex::new(place.checked_sub(1)?).ok()?, number))
-}
-
 /// Puts back what the undo kept, and returns what it replaces.
 fn exchange(chops: &mut Chops, sounds: &mut Sounds, other: Other) -> [u8; OTHER_BYTES] {
-    let Some((track, number)) = sound_of_key(other.key()) else {
-        return exchange_chop(chops, other);
+    let old = match UndoKey::from_number(other.key()) {
+        Some(UndoKey::Chop(number)) => {
+            let present = chops.get(number).map(chop::to_bytes);
+            let set = chops.set(number, chop::from_bytes(other.value()));
+            present.filter(|_| set.is_ok())
+        }
+        Some(UndoKey::Sound(track, number)) => {
+            let [low, high, ..] = other.value();
+            let value = Norm::saturating(u16::from_le_bytes([low, high]));
+            sounds.replace(track, number, value).map(to_bytes)
+        }
+        None => None,
     };
-    let [low, high, ..] = other.value();
-    let value = Norm::saturating(u16::from_le_bytes([low, high]));
-    let old = sounds.replace(track, number, value);
-    debug_assert!(old.is_some(), "the undo keeps only values that existed");
-    old.map_or(other.value(), to_bytes)
-}
-
-/// Puts back what the undo kept of a chop, and returns what it replaces.
-fn exchange_chop(chops: &mut Chops, other: Other) -> [u8; OTHER_BYTES] {
-    let number = u8::try_from(other.key()).unwrap_or(u8::MAX);
-    let present = chops.get(number).map_or(other.value(), chop::to_bytes);
-    let set = chops.set(number, chop::from_bytes(other.value()));
-    debug_assert!(set.is_ok(), "the undo keeps only chops that existed");
-    present
+    debug_assert!(old.is_some(), "the undo keeps only what existed");
+    old.unwrap_or(other.value())
 }

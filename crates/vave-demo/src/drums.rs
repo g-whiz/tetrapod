@@ -5,7 +5,10 @@ use vave_dsp::{
 };
 use vave_engine::{TickBuffer, note::pan_gains};
 use vave_seq::NoteStart;
-use vave_ui::{HitKind, KitSound, Sounds};
+use vave_ui::{HitIndex, HitKind, KitSound, Sounds};
+
+/// The sounds that the values of the kit are compared with.
+static START: Sounds = Sounds::new();
 
 /// How a hit sounds. Each time is that in which a level falls by 60 dB.
 #[derive(Clone, Copy, Debug)]
@@ -104,13 +107,11 @@ impl Hit {
         }
     }
 
-    /// Changes the sound from the next hit on, as the values of the kit differ from those at
-    /// the start. The noise of a clap follows its tail, and that of metal its only decay.
-    pub(crate) fn shape(&mut self, number: u8, sound: &KitSound) {
-        let recipe = KIT.get(usize::from(number)).copied();
-        let recipe = recipe.unwrap_or(self.recipe);
-        let start = Sounds::new();
-        let value = |value: u8| (sound.value(number, value), start.kit().value(number, value));
+    /// Changes the sound from the next hit on. It differs from `recipe` as the values of the
+    /// kit differ from those at the start. The noise of a clap follows its tail, and that of
+    /// metal its only decay.
+    pub(crate) fn shape(&mut self, recipe: &Recipe, number: HitIndex, sound: &KitSound) {
+        let value = |value: u8| (sound.value(number, value), START.kit().value(number, value));
         let factor = |place: u8| match value(place) {
             (value, start) if start > 0.0 => value / start,
             _ => 1.0,

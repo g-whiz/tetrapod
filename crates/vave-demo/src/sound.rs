@@ -14,7 +14,7 @@ use vave_seq::{
     BLOCK_FRAMES, BlockOutput, EditError, Event, MELODIC_EFFECTS, NoteStart, TRACKS, TickIndex,
     TrackIndex,
 };
-use vave_ui::{Interface, KitSound, ProjectMemory, Session, Sounds, SynthesizerSound};
+use vave_ui::{HitIndex, Interface, KitSound, ProjectMemory, Session, Sounds, SynthesizerSound};
 
 use crate::{
     breaks,
@@ -360,8 +360,10 @@ impl Sound {
             }
         }
         if self.sounds.kit() != sounds.kit() {
-            for (number, hit) in (0..).zip(&mut *self.kit) {
-                hit.shape(number, sounds.kit());
+            for ((number, recipe), hit) in HitIndex::all().zip(&KIT).zip(&mut *self.kit) {
+                if !sounds.kit().is_same_hit(self.sounds.kit(), number) {
+                    hit.shape(recipe, number, sounds.kit());
+                }
             }
         }
         self.sounds.clone_from(sounds);
@@ -435,16 +437,16 @@ fn shape(modulation: &mut TrackModulation, patch: &mut Patch, sound: &Synthesize
         is_accepted &= modulation.apply(&change).is_ok() && patch.apply(&change).is_ok();
         modulation.patch().parameter(Place::Instrument, CUTOFF)
     };
-    let opening = sound.opening();
+    let amount = sound.envelope_amount();
     let envelope = Modulator::new(ModulatorKind::Envelope, Scope::Voice);
     let cutoff = apply(PatchChange::Slot(
         slot,
-        (opening != Amount::ZERO).then_some(envelope),
+        (amount != Amount::ZERO).then_some(envelope),
     ));
-    let to_cutoff = cutoff.map(|cutoff| Connection::new(Source::Slot(slot), cutoff, opening));
+    let to_cutoff = cutoff.map(|cutoff| Connection::new(Source::Slot(slot), cutoff, amount));
     apply(PatchChange::Connection(
         connection,
-        to_cutoff.filter(|_| opening != Amount::ZERO),
+        to_cutoff.filter(|_| amount != Amount::ZERO),
     ));
     let mut set = |place: Place, number: u8, value: Norm| {
         if let Some(parameter) = patch.parameter(place, number)
@@ -470,11 +472,13 @@ fn starts(events: impl Iterator<Item = Event>) -> impl Iterator<Item = NoteStart
     })
 }
 
-/// Starts a hit, and ends the others in its choke group.
+/// Starts a hit, and ends the others in its choke group. A note without a hit is silent.
 fn start_hit(hits: &mut [Hit], kit: &KitSound, note: NoteStart) {
-    let number = note.number().number();
+    let Some(number) = HitIndex::new(note.number().number()) else {
+        return;
+    };
     let group = kit.choke_group(number);
-    for (other, hit) in (0..).zip(hits) {
+    for (other, hit) in HitIndex::all().zip(hits) {
         if other == number {
             hit.start(note);
         } else if group.is_some() && kit.choke_group(other) == group {

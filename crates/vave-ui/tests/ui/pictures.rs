@@ -248,31 +248,31 @@ const CHECKSUMS: [u32; 40] = [
     0x2543_5b6a,
     0x3593_45a3,
     0x4156_1cb8,
-    0xc9e6_3315,
+    0x26a1_b5f2,
     0x6428_e514,
     0xa0c0_d3cf,
-    0xe0ad_6bb7,
-    0xab89_fd20,
+    0x42bd_7c3b,
+    0xb3a1_4b05,
     0x3404_bb2b,
     0xcbfd_b257,
     0x8de0_fcc0,
     0x5828_f173,
-    0xa260_4231,
-    0x54a1_49fe,
-    0x3ba8_32fe,
+    0x4bbb_c795,
+    0x87d2_2ed7,
+    0x6428_eea6,
     0x0c03_edfb,
-    0x9fb2_2943,
-    0x8194_a93f,
-    0x10ee_575d,
-    0xf5ea_1603,
-    0x4d74_a02c,
-    0x6f02_da31,
+    0x16c0_702d,
+    0x154b_06ec,
+    0x240d_ed0c,
+    0x2801_e1ee,
+    0xdcd1_3482,
+    0xfdda_9d1f,
     0x53ba_f250,
-    0x85e0_9f90,
-    0x8f2b_3618,
+    0xff1c_d3c0,
+    0x46fc_ae30,
     0x185f_66cf,
-    0x9192_3fac,
-    0x0f08_91cb,
+    0x16ee_2b2c,
+    0xb3b7_ac9f,
     0x274b_08de,
     0x25fb_eac3,
     0xa054_7e2b,
@@ -316,6 +316,41 @@ fn no_screen_depends_on_where_its_strips_start() {
     }
     let checksums: Vec<u32> = pictures.iter().map(|picture| checksum(picture)).collect();
     assert!(checksums == CHECKSUMS, "{checksums:#010x?}");
+}
+
+/// A firmware with one step in each block of 128 frames has 34 of them in 0.1 s.
+#[test]
+fn a_turn_on_a_page_of_a_sound_is_drawn_within_a_tenth_of_a_second() {
+    const MOST: usize = 34;
+    let steps = |stage: &mut Stage| {
+        stage.read_waveforms();
+        1 + core::iter::from_fn(|| (!stage.draw_step().0).then_some(())).count()
+    };
+    let synthesizer = (1..9).map(|page| (None, page));
+    let hits = (0..8).flat_map(|hit| (1..5).map(move |page| (Some(hit), page)));
+    let mut slow = Vec::new();
+    for (hit, page) in synthesizer.chain(hits) {
+        let mut stage = Stage::with_demo();
+        match hit {
+            Some(hit) => open_hit(&mut stage, hit, page),
+            None => open_page(&mut stage, page),
+        }
+        let opened = steps(&mut stage);
+        let turns = [
+            (Knob::One, 3),
+            (Knob::Two, 9),
+            (Knob::Three, -5),
+            (Knob::Four, 12),
+        ];
+        let turns = turns.map(|(knob, detents)| {
+            stage.turn(knob, detents);
+            steps(&mut stage)
+        });
+        if turns.into_iter().any(|steps| steps > MOST) {
+            slow.push((hit, page, opened, turns));
+        }
+    }
+    assert!(slow.is_empty(), "{slow:?}");
 }
 
 #[test]
@@ -631,7 +666,8 @@ fn the_playhead_leaves_no_trace_when_it_changes_the_page() {
     }
 }
 
-/// A step draws the shapes at most once, and sends at most a limited part of a strip.
+/// The shapes that a step only counts take time too, so it goes through them a few times at
+/// most. It sends at most one limited part of a strip.
 #[test]
 fn a_step_does_a_limited_amount_of_work() {
     let mut stage = Stage::with_demo();
@@ -644,21 +680,26 @@ fn a_step_does_a_limited_amount_of_work() {
         let mut is_complete = false;
         while !is_complete {
             let before = calls.get();
+            let mut regions = 0;
             is_complete = picture.draw_next(
                 stage.interface.shown(&stage.session, now),
                 |canvas| {
                     calls.set(calls.get() + 1);
                     stage.interface.draw(canvas, &stage.session, now);
                 },
-                |region| assert!(region.width() <= WIDEST, "{} pixels", region.width()),
+                |region| {
+                    regions += 1;
+                    assert!(region.width() <= WIDEST, "{} pixels", region.width());
+                },
             );
-            assert!(calls.get() - before <= 1);
+            assert!(calls.get() - before <= 5, "{} calls", calls.get() - before);
+            assert!(regions <= 1, "{regions} regions");
             steps += 1;
         }
         (steps, calls.get())
     };
     let (steps, calls) = round(&stage);
-    assert_eq!(steps, calls);
+    assert!(steps < calls, "{steps} steps and {calls} calls");
     for _ in 0..3 {
         assert_eq!(round(&stage), (1, 0), "nothing changed");
     }

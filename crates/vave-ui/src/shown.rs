@@ -138,7 +138,7 @@ impl Shown {
                 || matches!(screen, Screen::Track | Screen::Chop | Screen::Engines))
             .then(|| interface.track()),
             page: if is_sound {
-                Some((interface.clip().clip(), interface.sound_page()))
+                Some((interface.clip().clip(), interface.sound_page(session)))
             } else {
                 is_editor.then(|| (interface.clip().clip(), interface.page()))
             },

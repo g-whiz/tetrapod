@@ -40,7 +40,7 @@ pub(crate) fn tiles(first: i16, end: i16) -> core::ops::Range<usize> {
 ///
 /// Each step maps different keys to different keys, and different words too. So a
 /// change of a single word always changes the key.
-fn add(keys: &mut Keys, tile: usize, words: [u32; 4]) {
+fn add<const WORDS: usize>(keys: &mut Keys, tile: usize, words: [u32; WORDS]) {
     if let Some(key) = keys.get_mut(tile) {
         *key = words.into_iter().fold(*key, |sum, word| {
             (sum.rotate_left(5) ^ word).wrapping_mul(0x9e37_79b1)
@@ -85,18 +85,14 @@ pub(crate) fn add_area(
     }
 }
 
-/// Adds a vertical line, which is one pixel wide, to the key of its tile. `rows` are the
-/// upper and the lower end in sixteenths of a pixel, cut at the edges of the strip.
-pub(crate) fn add_line(keys: &mut Keys, x: i16, rows: (i16, i16), colour: Colour) {
+/// Adds a vertical line, which is one pixel wide, to the key of its tile. `ends` are the
+/// upper and the lower end in sixteenths of a pixel below the top of the strip, from 0 to 128.
+pub(crate) fn add_line(keys: &mut Keys, x: i16, ends: (i16, i16), colour: Colour) {
     let words = [
         colour.bits() << 8 | Shape::Line as u32,
-        x.cast_unsigned().into(),
-        pair(rows.0, rows.1),
-        0,
+        pair(x, ends.0 << 8 | ends.1),
     ];
-    for tile in tiles(x, x + 1) {
-        add(keys, tile, words);
-    }
+    add(keys, usize::from(x.unsigned_abs()) / TILE_WIDTH, words);
 }
 
 /// Adds a picture to the keys of the tiles that it touches. Its data stays the same as

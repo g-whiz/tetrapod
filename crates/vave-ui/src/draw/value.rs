@@ -84,3 +84,66 @@ fn side(place: f32) -> Label {
         left => Label::new(format_args!("L{}", left.unsigned_abs())),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use vave_engine::{KIT, SYNTHESIZER, kit::model_descriptor};
+    use vave_mod::{Curve, Descriptor, Norm, Unit};
+
+    use super::text;
+
+    fn assert_text(parameter: &Descriptor, value: Norm, expected: (&str, &str)) {
+        let (label, unit) = text(parameter, value);
+        let name = parameter.name();
+        assert_eq!((label.as_str(), unit), expected, "{name} at {value:?}");
+    }
+
+    #[test]
+    fn the_text_of_a_value_has_the_unit_and_the_digits_that_fit_it() {
+        let cases = [
+            (8, 0, ("20", "Hz")),
+            (8, 18_553, ("999", "Hz")),
+            (8, 18_560, ("1", "kHz")),
+            (8, 19_000, ("1.1", "kHz")),
+            (8, 32_768, ("20", "kHz")),
+            (10, 0, ("0", "ms")),
+            (10, 10_357, ("999", "ms")),
+            (10, 10_362, ("1", "s")),
+            (10, 32_768, ("10", "s")),
+            (19, 0, ("Off", "")),
+            (19, 32_768, ("0", "dB")),
+            (4, 0, ("-24", "st")),
+            (4, 16_384, ("0", "st")),
+            (4, 32_768, ("+24", "st")),
+            (12, 16_384, ("50", "%")),
+            (20, 0, ("L100", "")),
+            (20, 16_384, ("C", "")),
+            (20, 24_576, ("R50", "")),
+            (22, 32_768, ("100", "ct")),
+            (21, 32_768, ("On", "")),
+        ];
+        for (number, value, expected) in cases {
+            let parameter = SYNTHESIZER.parameters()[number];
+            assert_text(&parameter, Norm::saturating(value), expected);
+        }
+    }
+
+    #[test]
+    fn a_level_has_a_decimal_unless_it_has_two_digits_before_it() {
+        let level = Curve::Decibels {
+            min: -40.0,
+            max: 0.0,
+        };
+        let level = Descriptor::new(0, "Level", Unit::Decibels, level, Norm::ONE);
+        for (value, expected) in [(28_672, "-5"), (30_720, "-2.5"), (22_118, "-13")] {
+            assert_text(&level, Norm::saturating(value), (expected, "dB"));
+        }
+    }
+
+    #[test]
+    fn a_model_is_named_by_its_machine() {
+        let sample = KIT.parameters()[0];
+        assert_text(&sample, Norm::for_choice(66, 81), ("808", ""));
+        assert!(model_descriptor(66, 1).is_some() && model_descriptor(65, 1).is_none());
+    }
+}

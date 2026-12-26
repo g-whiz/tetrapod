@@ -452,7 +452,7 @@ def draw_resonance(paper):
     paper.line(*wave(lambda number: 20 - 17 * math.exp(-(((number - 22) / 6.5) ** 2))))
 
 
-def draw_opening(paper):
+def draw_envelope_amount(paper):
     paper.line((2, 21), (6, 9), (11, 16), (16, 16), (20, 21))
     paper.line((20, 14), (20, 2))
     paper.line((16.5, 5.5), (20, 2), (23.5, 5.5))
@@ -638,7 +638,7 @@ ICONS = [
             ("FILTER", draw_filter),
             ("CUTOFF", draw_cutoff),
             ("RESONANCE", draw_resonance),
-            ("OPENING", draw_opening),
+            ("ENVELOPE_AMOUNT", draw_envelope_amount),
             ("ATTACK", draw_attack),
             ("DECAY", draw_decay),
             ("SUSTAIN", draw_sustain),
