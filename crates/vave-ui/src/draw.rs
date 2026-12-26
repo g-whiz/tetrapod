@@ -231,6 +231,8 @@ fn projects(canvas: &mut Canvas<'_>, interface: &Interface) {
 fn small_clips(canvas: &mut Canvas<'_>, miniature: &Miniature, (x, y): (i16, i16)) {
     const ROW: i16 = 28;
     const NOTE: i16 = 22;
+    /// The estimated cycles to find the notes of a clip.
+    const CLIP_CYCLES: u32 = 2_000;
     for (clip, rows) in miniature.clips() {
         let column = i16::from(clip.clip().number());
         let row = i16::from(clip.track().number());
@@ -238,6 +240,7 @@ fn small_clips(canvas: &mut Canvas<'_>, miniature: &Miniature, (x, y): (i16, i16
         if !canvas.touches(area) {
             continue;
         }
+        canvas.spend(CLIP_CYCLES);
         let shades = theme::track(clip.track());
         let is_empty = rows.iter().all(|row| *row == 0);
         let back = if is_empty {

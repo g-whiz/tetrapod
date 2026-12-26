@@ -493,7 +493,7 @@ impl<'pixels> Canvas<'pixels> {
 
     /// Counts a shape that touches the canvas. Returns whether it is drawn now.
     fn takes(&mut self, area: Area, effort: Effort) -> bool {
-        const FIXED: u32 = 600;
+        const FIXED: u32 = 900;
         const KEY_COLUMN: u32 = 5;
         if self.limit.is_full || !self.touches(area) {
             return false;
@@ -767,6 +767,8 @@ impl<'pixels> Canvas<'pixels> {
     /// Each line has an upper and a lower end in sixteenths of a pixel. Pixels at the ends
     /// are covered partly.
     pub fn lines(&mut self, area: Area, lines: impl Iterator<Item = (i16, i16)>, colour: Colour) {
+        /// The estimated cycles to compute the ends of a line.
+        const COLUMN: u32 = 60;
         if !self.takes(area, SINGLE) {
             return;
         }
@@ -776,6 +778,7 @@ impl<'pixels> Canvas<'pixels> {
         let top = self.top;
         let lines = lines.skip(skipped).take(count);
         self.draw_lines(first, lines.map(|ends| in_strip(ends, top)), colour);
+        self.spend(COLUMN * u32::from(area.width.unsigned_abs()));
     }
 
     /// Draws an icon.

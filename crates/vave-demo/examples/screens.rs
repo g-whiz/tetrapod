@@ -10,7 +10,8 @@ use vave_demo::{Memory, Sound};
 use vave_mod::Patch;
 use vave_seq::{BlockOutput, TRACKS, TrackIndex};
 use vave_ui::{
-    Button, Control, Event, Interface, Key, Knob, Picture, ProjectMemory, Session, Time,
+    Button, Control, Event, Interface, Key, Knob, Picture, ProjectMemory, RequestOutcome, Session,
+    Time,
 };
 
 const SIZE: usize = 240;
@@ -321,5 +322,13 @@ fn show_projects(
     device.save("save-question")?;
     device.event(Event::Turn(Knob::Select, 1));
     device.save("save-question-red")?;
+    device.tap(home);
+    for button in [Button::Play, Button::Save] {
+        device.tap(Control::Button(button));
+    }
+    device
+        .interface
+        .finish_project_request(&mut device.session, RequestOutcome::Failed);
+    device.save("failed-save")?;
     Ok(())
 }
