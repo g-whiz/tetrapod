@@ -43,62 +43,25 @@ const EDITORS: [(u8, &str, &str); 4] = [
 ];
 const INSTRUMENTS: [(u8, &str); 4] = [(0, "drums"), (4, "chops"), (8, "bass"), (12, "pads")];
 
-/// The pages of a synthesizer. The white line of the filter needs its envelope.
-const SYNTHESIZER_PAGES: [&str; 8] = [
-    "bass page 1, knobs",
-    "bass page 2, knobs",
-    "bass page 3, knobs",
-    "bass page 4, knobs",
-    "bass page 5, knobs",
-    "bass page 6, knobs",
-    "bass page 7, knobs",
-    "bass page 8, knobs",
+/// The names of the pages of a sound, of which the longest list has as many.
+const PAGES: [&str; 8] = [
+    "page 1, knobs",
+    "page 2, knobs",
+    "page 3, knobs",
+    "page 4, knobs",
+    "page 5, knobs",
+    "page 6, knobs",
+    "page 7, knobs",
+    "page 8, knobs",
 ];
-/// The white key of a hit of each kind, and the names of its pages.
-const HITS: [(u8, &[&str]); 6] = [
-    (
-        0,
-        &[
-            "kick page 1, knobs",
-            "kick page 2, knobs",
-            "kick page 3, knobs",
-            "kick page 4, knobs",
-        ],
-    ),
-    (
-        1,
-        &[
-            "snare page 1, knobs",
-            "snare page 2, knobs",
-            "snare page 3, knobs",
-            "snare page 4, knobs",
-        ],
-    ),
-    (
-        2,
-        &[
-            "clap page 1, knobs",
-            "clap page 2, knobs",
-            "clap page 3, knobs",
-        ],
-    ),
-    (4, &["hi-hat page 1, knobs", "hi-hat page 2, knobs"]),
-    (
-        5,
-        &[
-            "cymbal page 1, knobs",
-            "cymbal page 2, knobs",
-            "cymbal page 3, knobs",
-        ],
-    ),
-    (
-        7,
-        &[
-            "cowbell page 1, knobs",
-            "cowbell page 2, knobs",
-            "cowbell page 3, knobs",
-        ],
-    ),
+/// The white key of a hit of each kind.
+const HITS: [(u8, &str); 6] = [
+    (0, "kick"),
+    (1, "snare"),
+    (2, "clap"),
+    (4, "hi-hat"),
+    (5, "cymbal"),
+    (7, "cowbell"),
 ];
 /// The knobs with their turns on every page of a sound.
 const TURNS: [(Knob, i8); 4] = [
@@ -181,11 +144,14 @@ impl Device {
             self.read_waveforms();
             self.measure(name);
         }
-        self.show_pages(8, 0, &SYNTHESIZER_PAGES);
+        name(PART, "bass");
+        self.show_pages(8, 0);
         self.show_engines();
-        for (hit, pages) in HITS {
-            self.show_pages(0, hit, pages);
+        for (hit, sound) in HITS {
+            name(PART, sound);
+            self.show_pages(0, hit);
         }
+        name(PART, "demo");
         self.show_chop();
         self.tap(home);
         self.tap(home);
@@ -238,13 +204,15 @@ impl Device {
     }
 
     /// Turns each knob on every page of a sound. `key` is a white key of its track on the
-    /// overview, and `sound` one on the first screen of the track.
-    fn show_pages(&mut self, key: u8, sound: u8, names: &[&str]) {
+    /// overview, and `sound` one on the first screen of the track. The button for the next page
+    /// is dark on the last one.
+    fn show_pages(&mut self, key: u8, sound: u8) {
         self.open(key);
         self.tap(Control::Button(Button::Seq));
         self.tap(white(sound));
         self.tap(Control::Button(Button::Edit));
-        for page in names {
+        let next = Control::Button(Button::OctaveUp);
+        for page in PAGES {
             name(SCREEN, page);
             self.picture.forget();
             self.measure_picture();
@@ -252,7 +220,11 @@ impl Device {
                 self.turn(knob, detents);
                 self.measure_picture();
             }
-            self.tap(Control::Button(Button::OctaveUp));
+            let lights = self.interface.lights(self.session, self.now());
+            if !lights.is_on(next) {
+                break;
+            }
+            self.tap(next);
         }
         self.tap(Control::Button(Button::Home));
     }

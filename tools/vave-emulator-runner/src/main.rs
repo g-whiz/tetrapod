@@ -344,8 +344,17 @@ fn drawing_cost(image: &[u8]) -> Result<String, String> {
     };
     let tiles = |steps: &[Step]| -> usize { steps.iter().map(|step| step.tiles).sum() };
     let mut lines = vec![format!(
-        "calibrated cycles of a picture, without the transfer to the display and without misses of the caches\n{:<42} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>9} {:>9}",
-        "screen", "full", "of 1/30 s", "tiles", "later", "of 1/30 s", "tiles", "step", "of block"
+        "calibrated cycles of a picture, without the transfer to the display and without misses of the caches\n{:<42} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>6} {:>9} {:>9}",
+        "screen",
+        "full",
+        "of 1/30 s",
+        "tiles",
+        "later",
+        "of 1/30 s",
+        "tiles",
+        "steps",
+        "step",
+        "of block"
     )];
     let mut largest = 0;
     for screen in &screens {
@@ -355,12 +364,13 @@ fn drawing_cost(image: &[u8]) -> Result<String, String> {
         let slowest = later.iter().map(|steps| cycles(steps)).max();
         let slowest = slowest.unwrap_or_default();
         let most_tiles = later.iter().map(|steps| tiles(steps)).max();
+        let most_steps = later.iter().map(Vec::len).max();
         let steps = screen.pictures.iter().flatten();
         let step = steps.map(|step| step.cost.calibrated_cycles()).max();
         let step = step.unwrap_or_default();
         largest = largest.max(step);
         lines.push(format!(
-            "{:<42} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>9} {:>9}",
+            "{:<42} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>6} {:>9} {:>9}",
             screen.name,
             cycles(full),
             tenths(percent(cycles(full), CYCLES_PER_PICTURE)),
@@ -368,6 +378,7 @@ fn drawing_cost(image: &[u8]) -> Result<String, String> {
             slowest,
             tenths(percent(slowest, CYCLES_PER_PICTURE)),
             most_tiles.unwrap_or_default(),
+            most_steps.unwrap_or_default(),
             step,
             tenths(percent(step, CYCLES_PER_BLOCK)),
         ));
