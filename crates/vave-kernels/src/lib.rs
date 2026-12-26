@@ -157,17 +157,17 @@ const GENERAL: &[Kernel] = &[
     Kernel::new("tan", filters::tan_sweep, (1005, 0x18f0_1c44_7574_0434)),
     Kernel::new("log2", filters::log2_sweep, (1005, 0x838c_3938_1dfa_9786)),
     Kernel::from_state("modulation", modulation::run, (435, 0x540c_5222_d844_f3c6)),
-    Kernel::from_state("sequencer", sequencer::run, (1279, 0xae18_ec96_311b_3193)),
-    Kernel::from_state("project", project::run, (107, 0x582e_775a_a6e3_d0eb)),
+    Kernel::from_state("sequencer", sequencer::run, (1615, 0xaf61_bcb3_99c2_89aa)),
+    Kernel::from_state("project", project::run, (107, 0xe519_4f46_6b70_0c0f)),
     Kernel::from_state(
         "store-usual",
         project::run_usual,
-        (56, 0xbd32_6b25_b27f_a6bf),
+        (56, 0x7401_7e01_d4a4_b36a),
     ),
     Kernel::from_state(
         "store-largest",
         project::run_largest,
-        (122, 0xe02c_7485_e281_cf69),
+        (122, 0xfa80_6e58_f2e2_17a5),
     ),
     Kernel::from_state(
         "store-faults",
@@ -244,9 +244,10 @@ impl Kernel {
     /// - `modulation`: A track of `vave-mod` with every modulator, curve, and
     ///   value of a note, connections, lanes, and a jump in the song.
     /// - `sequencer`: A song of `vave-seq` after random edits, its tuned notes,
-    ///   the clock, and its lanes with swing and changes of tempo. Then a
+    ///   the clock, and its lanes with changes of tempo. Then a
     ///   `Sequencer` plays random clips, commands, and live notes, a song that is
-    ///   full, and two whose lanes change in each block.
+    ///   full, two whose lanes change in each block, one whose notes repeat on almost
+    ///   every pulse, and six in which the notes of two steps meet.
     /// - `project`: A project of `vave-project` that is saved, loaded, and saved
     ///   again, and copies of it with a wrong byte.
     /// - `store-usual`, `store-largest`: A project that a `Store` saves to a flash in

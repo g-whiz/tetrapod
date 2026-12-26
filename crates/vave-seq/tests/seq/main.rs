@@ -19,6 +19,8 @@ mod history;
 #[cfg(test)]
 mod live;
 #[cfg(test)]
+mod moved_notes;
+#[cfg(test)]
 mod notes;
 #[cfg(test)]
 mod random;
@@ -35,10 +37,10 @@ mod stage;
 #[cfg(test)]
 mod status;
 #[cfg(test)]
-mod swing_changes;
-#[cfg(test)]
 mod swings;
 #[cfg(test)]
 mod times;
+#[cfg(test)]
+mod timing;
 #[cfg(test)]
 mod tunings;

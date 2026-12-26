@@ -4,8 +4,8 @@ use vave_mod::{
     ParameterIndex, Patch, Place,
 };
 use vave_seq::{
-    CLIP_NOTES, CLIP_STEPS, CLIPS, ClipId, ClipIndex, ClipStep, ClipSwing, ClipView, LaneView,
-    Launch, Note, PhantomStep, SceneIndex, Song, StepLength, TrackIndex, Tuning, UserTuningIndex,
+    CLIP_NOTES, CLIP_STEPS, CLIPS, ClipId, ClipIndex, ClipStep, ClipView, LaneView, Launch, Note,
+    PhantomStep, SceneIndex, Song, StepLength, TrackIndex, Tuning, UserTuningIndex,
 };
 
 use crate::{
@@ -279,8 +279,6 @@ fn settings(sink: &mut dyn Sink, project: &Project) {
     let settings = project.settings();
     sink.put(&settings.tempo().hundredths().to_le_bytes());
     sink.put(&[
-        code::swing_grid_code(settings.swing_grid()),
-        settings.swing_share(),
         settings.key().semitones(),
         code::mode_code(settings.mode()),
         code::quantization_code(settings.quantization()),
@@ -420,7 +418,6 @@ fn is_stored(clip: ClipView<'_>) -> bool {
     let settings = clip.settings();
     settings.steps().number() != code::NEW_CLIP_STEPS
         || settings.step_length() != StepLength::Sixteenth
-        || settings.swing() != ClipSwing::Follows
         || clip.notes().next().is_some()
         || lanes(clip).next().is_some()
 }
@@ -445,7 +442,6 @@ fn clip_and_notes(sink: &mut dyn Sink, index: ClipIndex, clip: ClipView<'_>) {
         index.number(),
         settings.steps().number(),
         code::step_length_code(settings.step_length()),
-        code::clip_swing_code(settings.swing()),
         u8::try_from(count).unwrap_or(u8::MAX),
         u8::try_from(lanes).unwrap_or(u8::MAX),
     ]);

@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-25 |
+| Date | 2026-12-26 |
 | Applies to | The firmware as a whole: its features, crates, data flow, and resource budgets |
 
 ## Abstract
@@ -42,7 +42,7 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 
 ## 3. Owner Decisions
 
-The owner made these decisions on 2026-12-22, unless this paragraph gives another date. OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-32, and OD-43 date from 2026-12-23. OD-66 to OD-83, OD-90 to OD-95, OD-104 to OD-119, and the present forms of OD-6, OD-18, OD-48, OD-59, and OD-60 date from 2026-12-24. OD-130 to OD-144 and the present form of OD-11 date from 2026-12-25.
+The owner made these decisions on 2026-12-22, unless this paragraph gives another date. OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-32, and OD-43 date from 2026-12-23. OD-66 to OD-83, OD-90 to OD-95, OD-104 to OD-119, OD-121 to OD-123, and the present forms of OD-6, OD-18, OD-48, OD-59, and OD-60 date from 2026-12-24. OD-130 to OD-144 and the present forms of OD-11 and OD-120 date from 2026-12-25.
 
 | Decision | Subject | Content |
 | --- | --- | --- |
@@ -151,6 +151,10 @@ The owner made these decisions on 2026-12-22, unless this paragraph gives anothe
 | OD-117 | A chord on a sound with one voice | "Last played, tiebreak highest, no setting". The last note played wins, and among notes that start together the highest. |
 | OD-118 | Switching projects without stopping the music | The memory for a second project is reserved now, and the feature is built later. The owner chose this from the answers that an agent offered. |
 | OD-119 | Instruments of the empty project | Drum kit, sampler, synthesizer, and synthesizer, on tracks 1 to 4 |
+| OD-120 | Swing | An operation on a clip that moves its notes, for a grid size that the user selects. No note, clip, or project stores a swing, and playback does not know it: "swinging a clip is an operation that modifies the note positions on the clip and it's not a per note value". It "is at the clip level and in general like you would select the sort of grid size that you are swinging at", and "you would simply swing all of the notes in the clip". The interface for it is open: "that is not something we need to think about right away". Section 3.2 of `docs/design/sequencer.md` proposes the details. |
+| OD-121 | Chance of a note that repeats | It decides once for all repeats: "chance should skip the note (and thus the whole roll)". |
+| OD-122 | Level of repeats that fall or rise | Quieter than the 18 dB below the loudest repeat that the owner heard: "not bad. definitely could go a bit quieter". An agent chose 24 dB. The steps between are equal in decibels, which the owner chose by ear on 2026-12-25: "The first two rolls sound better." |
+| OD-123 | Gap between the repeats of a note | "no gap. gaps either come from an arpegiator's gate param, or from adsr settings" |
 | OD-130 | Light of a playing clip | The light of its white key flashes: "When a clip is played [...] that clips key should have its light flash to indicate that it's playing." |
 | OD-131 | Stopping a clip with its key | "when a clip is playing if I press that clip's white key again, it should stop at the start of the next bar." |
 | OD-132 | Light of a clip that does not play | "clips that are not playing but are populated [...] should show with a solid lit white key." |
@@ -359,9 +363,9 @@ The design uses the lower figure of 464 KiB. This split is a proposal for the be
 | Loops of the metal oscillators for both drum kits (Section 4.3.3 of `docs/design/engine.md`) | 8 |
 | Reserve | 9 |
 
-The second project takes 15,060 bytes (calculated, Section 7.9 of `docs/design/project-format.md`), and its own row is a proposal. That section counts it in the free part of the 48 KiB of the open project instead. If it goes there, the 15 KiB of the row return to the reserve.
+The second project takes 15,188 bytes (calculated, Section 7.9 of `docs/design/project-format.md`), and its own row is a proposal. It does not fit into the free part of the 48 KiB of the open project, so the row takes its 15 KiB from the reserve, which would otherwise be 24 KiB.
 
-Of the 48 KiB for the open project, 30,556 bytes have a use so far, with 4,156 bytes for the history of the undo (Section 4 of `docs/design/sequencer.md`).
+Of the 48 KiB for the open project, 33,116 bytes have a use so far, with 4,156 bytes for the history of the undo (Section 4 of `docs/design/sequencer.md`).
 
 The main code has a stack of 16 KiB, and the interrupts have one of 4 KiB directly below it. `crates/vave-firmware/stacks.ld` sets both sizes and fails the build if the static data reaches the stacks. The kernels already fill three quarters of a stack of 8 KiB, and rendering on CPU0 (PROP-4) comes on top of the main loop. The interrupts use little, because none of them renders (Section 6.1). `just check-device-stack-depth` reports the use of both stacks (Section 5 of `docs/design/device-toolchain.md`). CPU1 needs a stack of its own, which has to fit into the other 12 KiB of the row.
 

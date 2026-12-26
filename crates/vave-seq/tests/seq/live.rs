@@ -243,9 +243,12 @@ fn a_second_stop_silences_every_track_for_good() {
 }
 
 #[test]
-fn identifiers_that_wrap_around_skip_a_held_note() {
+fn identifiers_that_wrap_around_skip_the_held_notes() {
     let mut stage = Stage::new();
-    stage.press(0, KEY, 127, 0).unwrap();
+    for index in 0..3 {
+        let source = NoteSource::Key(index);
+        stage.press(0, source, 125 + index, 0).unwrap();
+    }
     stage.block();
     for index in 0..70_000_u32 / 8 {
         for number in 0..8 {
@@ -256,5 +259,5 @@ fn identifiers_that_wrap_around_skip_a_held_note() {
         }
         stage.block();
     }
-    assert_eq!(stage.sounding_count(), 1);
+    assert_eq!(stage.sounding_count(), 3);
 }

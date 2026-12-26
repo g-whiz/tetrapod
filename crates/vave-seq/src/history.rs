@@ -1,10 +1,10 @@
 use core::ops::Range;
 
-use vave_mod::LaneIndex;
-
 use crate::{
-    ClipId, Edit, EditError, OTHER_BYTES, Other, SceneIndex, Song, TRACKS, UserTuningIndex,
-    song::{Entry, Exchanged, Location, NoteCounts, Room, Touched},
+    ClipId, Edit, EditError, OTHER_BYTES, Other, SceneIndex, Song, Swing, SwingGrid, TRACKS,
+    UserTuningIndex,
+    bits::Bits,
+    song::{Content, Entry, Exchanged, Location, NoteCounts, Room, SwungNotes, Touched},
 };
 
 /// The number of entries. A position in the ring is a byte, which wraps around.
@@ -175,13 +175,14 @@ impl History {
                 song.apply(edit)?;
                 self.keep_or_restore(song, replaced)
             }
-            Touched::Cells(clip, lane) => {
-                let is_fitting = self.keep_content(song, clip, lane);
+            Touched::Cells(clip, content) => {
+                let is_fitting = self.keep_content(song, clip, content);
                 if is_fitting {
                     song.apply(edit)?;
                 }
                 is_fitting
             }
+            Touched::Swung(clip, grid, amount) => self.swing(song, (clip, grid, amount))?,
             Touched::Everything => {
                 song.apply(edit)?;
                 self.clear();
@@ -359,20 +360,36 @@ impl History {
         true
     }
 
-    /// Adds what an edit removes from a clip, which is all or what belongs to a lane.
+    /// Swings a clip after adding the notes that move. If the step has no room for them,
+    /// does nothing and returns `false`.
+    fn swing(
+        &mut self,
+        song: &mut Song,
+        (clip, grid, amount): (ClipId, SwingGrid, Swing),
+    ) -> Result<bool, HistoryError> {
+        let mut swung = SwungNotes::UNUSED;
+        song.find_swung((clip, grid, amount), &mut swung)?;
+        let is_fitting = self.keep_content(song, clip, Content::Moved(&swung));
+        if is_fitting {
+            song.move_all(clip, &swung);
+        }
+        Ok(is_fitting)
+    }
+
+    /// Adds the part of a clip that an edit can change.
     /// If the step has no room for it, adds nothing and returns `false`.
-    fn keep_content(&mut self, song: &Song, clip: ClipId, lane: Option<LaneIndex>) -> bool {
+    fn keep_content(&mut self, song: &Song, clip: ClipId, content: Content<'_>) -> bool {
         let kept = self.kept_cells(clip);
         if self.open > 0 {
             let mut missing = 0;
-            song.visit_content(clip, lane, |cell, _| {
+            song.visit_content(clip, content, |cell, _| {
                 missing += u16::from(!kept.contains(cell.byte()));
             });
             if self.open + missing > ENTRIES {
                 return false;
             }
         }
-        song.visit_content(clip, lane, |cell, entry| {
+        song.visit_content(clip, content, |cell, entry| {
             if !kept.contains(cell.byte()) {
                 self.push(entry);
             }
@@ -495,39 +512,4 @@ fn exchange_entries(song: &mut Song, entries: &mut [Entry], oldest: u8, step: Ra
 /// song counts as changed.
 fn is_changed(song: &Song, entry: &Entry) -> bool {
     song.entry(entry.place()).as_ref() != Some(entry)
-}
-
-/// A set of bytes.
-#[derive(Clone, Copy, Debug)]
-struct Bits([u32; 8]);
-
-impl Bits {
-    const NONE: Self = Self([0; 8]);
-
-    /// Returns the numbers in ascending order.
-    fn iter(self) -> impl Iterator<Item = usize> {
-        (0..256).step_by(32).zip(self.0).flat_map(|(first, word)| {
-            let next = |rest: &u32| Some(rest & rest.wrapping_sub(1));
-            core::iter::successors(Some(word), next)
-                .take_while(|rest| *rest != 0)
-                .filter_map(move |rest| Some(first + usize::try_from(rest.trailing_zeros()).ok()?))
-        })
-    }
-
-    fn contains(self, number: u8) -> bool {
-        let word = self.0.get(usize::from(number / 32));
-        word.is_some_and(|word| word & (1 << (number % 32)) != 0)
-    }
-
-    fn insert(&mut self, number: u8) {
-        if let Some(word) = self.0.get_mut(usize::from(number / 32)) {
-            *word |= 1 << (number % 32);
-        }
-    }
-
-    fn remove(&mut self, number: u8) {
-        if let Some(word) = self.0.get_mut(usize::from(number / 32)) {
-            *word &= !(1 << (number % 32));
-        }
-    }
 }

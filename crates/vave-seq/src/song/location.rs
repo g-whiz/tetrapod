@@ -2,11 +2,11 @@
 
 use vave_mod::{LANES, LaneIndex};
 
-use super::{LaneView, Song, clip_mut, release_page};
+use super::{Ages, Chunk, LaneView, Song, SwungNotes, clip_mut, count_move, release_page};
 use crate::{
     CLIP_NOTES, CLIPS, ClipId, ClipSettings, ClipStep, Edit, Key, LaneSettings, Launch, Mode,
-    NOTES_PER_CHUNK, Note, PAGES_PER_LANE, Pitch, SceneIndex, TRACKS, TrackIndex, TuningOffset,
-    UserTuningIndex,
+    NOTES_PER_CHUNK, Note, PAGES_PER_LANE, Pitch, SceneIndex, Swing, SwingGrid, TRACKS, TrackIndex,
+    TuningOffset, UserTuningIndex,
     clip::{Clip, Lane, PARTS_PER_PAGE, Page, PagePart},
 };
 
@@ -167,11 +167,23 @@ impl Entry {
 pub(crate) enum Touched {
     /// At most two places.
     Few([Option<Location>; 2]),
-    /// The cells of a clip that belong to a lane, or all of them. No limit of the
-    /// song refuses the edit.
-    Cells(ClipId, Option<LaneIndex>),
+    /// Some of the cells of a clip. No limit of the song refuses the edit.
+    Cells(ClipId, Content<'static>),
+    /// The notes of a clip that a swing moves.
+    Swung(ClipId, SwingGrid, Swing),
     /// The whole song.
     Everything,
+}
+
+/// The part of a clip that an edit can change.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Content<'a> {
+    /// All that the clip has.
+    All,
+    /// The notes that get another place or length.
+    Moved(&'a SwungNotes),
+    /// A lane with its values.
+    Lane(LaneIndex),
 }
 
 /// Whether an exchange may take a chunk or a page.
@@ -198,7 +210,8 @@ enum NoteBefore {
     Absent,
 }
 
-/// How many notes each clip gets and loses while entries are exchanged.
+/// How many notes each clip gets and loses while entries are exchanged, and whether one
+/// of its notes has moved to another step.
 ///
 /// The counts of the clips stay as they were until all entries of a stage are
 /// done, because the entries come in no particular order.
@@ -206,6 +219,7 @@ enum NoteBefore {
 pub(crate) struct NoteCounts {
     added: [[u8; CLIPS]; TRACKS],
     removed: [[u8; CLIPS]; TRACKS],
+    has_moved: [[bool; CLIPS]; TRACKS],
 }
 
 impl Song {
@@ -226,8 +240,9 @@ impl Song {
         let one = |place| Touched::Few([place, None]);
         match *edit {
             Edit::Reset => Touched::Everything,
-            Edit::Clear(clip) => Touched::Cells(clip, None),
-            Edit::Lane(clip, lane, None) => Touched::Cells(clip, Some(lane)),
+            Edit::Clear(clip) => Touched::Cells(clip, Content::All),
+            Edit::Lane(clip, lane, None) => Touched::Cells(clip, Content::Lane(lane)),
+            Edit::Swing { clip, grid, amount } => Touched::Swung(clip, grid, amount),
             Edit::Settings(clip, _) => one(cell(clip, Some(Cell::SETTINGS))),
             Edit::Lane(clip, lane, Some(_)) => one(cell(clip, Cell::lane_settings(lane))),
             Edit::Value(clip, lane, step, _) => one(cell(clip, Cell::value(lane, step))),
@@ -297,25 +312,33 @@ impl Song {
     }
 
     /// Calls `visit` with everything in a clip that a cleared one does not have, or
-    /// only with what belongs to a lane.
+    /// only with a part of it.
     pub(crate) fn visit_content(
         &self,
         id: ClipId,
-        lane: Option<LaneIndex>,
+        content: Content<'_>,
         mut visit: impl FnMut(Cell, Entry),
     ) {
         let view = self.clip(id);
-        if lane.is_none() {
-            for (place, note) in view.notes().enumerate() {
-                if let Some(cell) = Cell::note(place) {
-                    visit(cell, Entry::Note(id, cell, note));
-                }
-            }
-            if view.settings() != Clip::EMPTY.settings {
-                visit(Cell::SETTINGS, Entry::Settings(id, view.settings()));
+        for (place, note) in view.notes().enumerate() {
+            let is_visited = match content {
+                Content::All => true,
+                Content::Moved(swung) => swung.moved(place, note) != note,
+                Content::Lane(_) => false,
+            };
+            if is_visited && let Some(cell) = Cell::note(place) {
+                visit(cell, Entry::Note(id, cell, note));
             }
         }
-        for index in LaneIndex::all().filter(|index| lane.is_none_or(|lane| lane == *index)) {
+        if matches!(content, Content::All) && view.settings() != Clip::EMPTY.settings {
+            visit(Cell::SETTINGS, Entry::Settings(id, view.settings()));
+        }
+        let is_visited = |index: &LaneIndex| match content {
+            Content::All => true,
+            Content::Moved(_) => false,
+            Content::Lane(lane) => lane == *index,
+        };
+        for index in LaneIndex::all().filter(is_visited) {
             let Some(lane) = view.clip.lane(index) else {
                 continue;
             };
@@ -357,7 +380,7 @@ impl Song {
             }
             Entry::Note(id, cell, note) => {
                 let (id, cell) = (*id, *cell);
-                match self.exchange_note(id, cell, note, room) {
+                match self.exchange_note((id, cell), note, room, counts) {
                     Some(NoteBefore::Present) => Exchanged::Done,
                     Some(NoteBefore::Absent) => {
                         count(&mut counts.added, id);
@@ -437,22 +460,40 @@ impl Song {
 
     /// Exchanges a note with the one in its place, or returns `None` when its
     /// chunk is missing.
+    ///
+    /// A swing keeps the place and the pitch of a note, so if only the step differs, the
+    /// exchange moves the note.
     fn exchange_note(
         &mut self,
-        id: ClipId,
-        cell: Cell,
+        (id, cell): (ClipId, Cell),
         note: &mut Note,
         room: Room,
+        counts: &mut NoteCounts,
     ) -> Option<NoteBefore> {
+        let present = self.note_in(id, cell);
+        let same_pitch = present.filter(|present| present.pitch() == note.pitch());
+        let is_moved = same_pitch.is_some_and(|present| present.step() != note.step());
         let place = cell.number();
         let clip = clip_mut(&mut self.clips, id)?;
         let chunk = clip.chunks.get_mut(place / NOTES_PER_CHUNK)?;
         if chunk.is_none() && room == Room::Take {
-            *chunk = self.chunks.take([Note::UNUSED; NOTES_PER_CHUNK]);
+            *chunk = self.chunks.take(Chunk::EMPTY);
         }
-        let notes = self.chunks.get_mut((*chunk)?)?;
-        core::mem::swap(notes.get_mut(place % NOTES_PER_CHUNK)?, note);
-        Some(if place < usize::from(clip.note_count) {
+        let chunk = (*chunk)?;
+        if is_moved && let Some(has_moved) = clip_mut(&mut counts.has_moved, id) {
+            if !*has_moved {
+                count_move(&mut self.chunks, clip);
+            }
+            *has_moved = true;
+        }
+        let chunk = self.chunks.get_mut(chunk)?;
+        core::mem::swap(chunk.notes.get_mut(place % NOTES_PER_CHUNK)?, note);
+        if is_moved {
+            chunk.ages.set(place % NOTES_PER_CHUNK, 0);
+        } else if same_pitch.is_none() {
+            chunk.ages.set(place % NOTES_PER_CHUNK, Ages::SETTLED);
+        }
+        Some(if present.is_some() {
             NoteBefore::Present
         } else {
             NoteBefore::Absent
@@ -571,7 +612,7 @@ impl Song {
         }
         let chunk = (*clip.chunks.get(place / NOTES_PER_CHUNK)?)?;
         let chunk = self.chunks.get(chunk)?;
-        chunk.get(place % NOTES_PER_CHUNK).copied()
+        chunk.notes.get(place % NOTES_PER_CHUNK).copied()
     }
 
     fn page(&self, id: ClipId, cell: Cell) -> Option<&Page> {
@@ -594,10 +635,7 @@ impl Song {
 }
 
 fn count(counts: &mut [[u8; CLIPS]; TRACKS], id: ClipId) {
-    if let Some(count) = counts
-        .get_mut(id.track().position())
-        .and_then(|clips| clips.get_mut(id.clip().position()))
-    {
+    if let Some(count) = clip_mut(counts, id) {
         *count += 1;
     }
 }

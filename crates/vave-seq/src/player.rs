@@ -2,13 +2,12 @@ use vave_mod::Patch;
 
 use crate::{
     BLOCK_FRAMES, BlockOutput, ClipIndex, Clock, Frame, Frames, InboxFull, Key, Launch, LiveNote,
-    Mode, NoteSource, Scene, SceneIndex, Song, SongTime, Swing, TRACKS, Tempo, TickIndex,
-    TrackIndex,
+    Mode, NoteSource, Scene, SceneIndex, Song, SongTime, TRACKS, Tempo, TickIndex, TrackIndex,
     live::{Action, Inbox},
     output::TrackOutput,
     playing::Fill,
     status::{Status, TrackStatus},
-    track::{Context, LaneRefresh, Pulse, Track, Waiting},
+    track::{Context, LaneRefresh, Pulse, Shared, Track, Waiting, WaitingMode},
 };
 
 /// The multiple of a time in the song for which a launch waits.
@@ -57,8 +56,6 @@ pub enum Command {
     Stop,
     /// Sets the tempo.
     Tempo(Tempo),
-    /// Sets the swing.
-    Swing(Swing),
     /// Sets the key and the mode of the project, until a scene sets others.
     Mode(Key, Mode),
     /// Presses the fill switch.
@@ -96,8 +93,9 @@ pub enum Command {
 /// [`new`](Self::new) allocates nothing, has a bounded cost, and is safe to call
 /// in the audio path.
 ///
-/// The sequencer plays each note of a clip on its step and once. It does not read
-/// the micro-timing and the repeats of a note.
+/// A note of a clip plays up to half a step before or after its step, by its
+/// micro-timing. Each of its repeats is a note of its own in the output. The
+/// repeats end with the note, for example when the same number starts again.
 ///
 /// # Examples
 ///
@@ -136,7 +134,6 @@ pub struct Sequencer {
     time: SongTime,
     /// The first frame of the next block.
     block_start: Frames,
-    swing: Swing,
     mode: (Key, Mode),
     waiting_mode: Option<WaitingMode>,
     quantization: LaunchQuantization,
@@ -158,8 +155,8 @@ impl Default for Sequencer {
 }
 
 impl Sequencer {
-    /// Creates a sequencer that is stopped, at 120 BPM and without swing, in the
-    /// chromatic mode of C, with launches that wait for the next bar.
+    /// Creates a sequencer that is stopped, at 120 BPM, in the chromatic mode of C,
+    /// with launches that wait for the next bar.
     ///
     /// A constant or a static holds the result without the temporary copies that
     /// a call at run time puts on the stack.
@@ -171,7 +168,6 @@ impl Sequencer {
             clock: Clock::new(Tempo::DEFAULT),
             time: SongTime::START,
             block_start: Frames::new(0),
-            swing: Swing::STRAIGHT,
             mode: (Key::C, Mode::Chromatic),
             waiting_mode: None,
             quantization: LaunchQuantization::Bar,
@@ -196,7 +192,6 @@ impl Sequencer {
                     self.refresh.has_new_tempo = true;
                 }
             }
-            Command::Swing(swing) => self.swing = swing,
             Command::Mode(key, mode) => self.mode = (key, mode),
             Command::PressFill => self.fill = Fill::Held,
             Command::ReleaseFill => self.fill = Fill::Released,
@@ -290,8 +285,7 @@ impl Sequencer {
     /// Stops playback, ends every note, forgets which clips play and wait, and
     /// goes to the start of the song.
     ///
-    /// The caller does this after it has loaded a song. The tempo, the swing, the
-    /// key, the mode, and the launch quantization stay.
+    /// The caller does this after it has loaded a song. The tempo, the key, the mode, and the launch quantization stay.
     pub fn reset(&mut self) {
         TrackIndex::all().for_each(|track| self.release_all(track));
         self.inbox.clear();
@@ -327,14 +321,12 @@ impl Sequencer {
         }
 
         let mut playback = Playback {
-            context: Context {
+            shared: Shared {
                 song,
-                patch: &patches[0],
-                track: TrackIndex::FIRST,
                 block,
                 start: self.time,
-                swing: self.swing,
                 mode: self.mode,
+                waiting_mode: self.waiting_mode,
                 fill: self.fill,
                 refresh: core::mem::replace(&mut self.refresh, LaneRefresh::NONE),
                 is_running: self.is_running,
@@ -426,7 +418,6 @@ impl Sequencer {
             tracks,
             waiting_mode: self.waiting_mode.map(|waiting| waiting.scene),
             tempo: self.clock.tempo(),
-            swing: self.swing,
             quantization: self.quantization,
             is_running: self.is_running,
         }
@@ -451,8 +442,8 @@ impl Sequencer {
         self.track(track).map_or(Launch::Keep, Track::launch)
     }
 
-    /// Returns how many notes of a track did not start, because too many others
-    /// started in the same block.
+    /// Returns how many notes and repeats of a track did not start, because too many
+    /// others started in the same block.
     #[must_use]
     pub fn refused_starts(&self, track: TrackIndex) -> u32 {
         self.track(track).map_or(0, |track| track.notes.refused())
@@ -519,11 +510,7 @@ impl Sequencer {
     /// Returns the next time for a launch at which no pulse has played yet.
     fn launch_time(&self) -> SongTime {
         let now = self.time.plus(self.has_played_pulse.into());
-        let quantization = self.quantization.pulses();
-        match now.offset_in(SongTime::START, quantization) {
-            0 => now,
-            passed => now.plus(quantization - passed),
-        }
+        now.next_multiple(SongTime::START, self.quantization.pulses())
     }
 
     /// Plays the messages that lie before the frame `end` of the block.
@@ -568,16 +555,16 @@ impl Sequencer {
     fn play_pulse(&mut self, playback: &mut Playback<'_>, pulse: u32, frame: Frame) {
         playback.frame = frame;
         let pulse = Pulse {
-            time: playback.context.start.plus(pulse),
-            count: playback.context.block.first_pulse().wrapping_add(pulse),
+            time: playback.shared.start.plus(pulse),
+            count: playback.shared.block.first_pulse().wrapping_add(pulse),
             frame,
         };
         let new_mode = self.waiting_mode.take_if(|waiting| {
-            playback.context.is_running && pulse.time.pulses_since(waiting.time) >= 0
+            playback.shared.is_running && pulse.time.pulses_since(waiting.time) >= 0
         });
         if let Some(waiting) = new_mode {
             self.mode = waiting.mode;
-            playback.context.mode = self.mode;
+            playback.shared.mode = self.mode;
         }
         for (track, context, output) in playback.tracks(&mut self.tracks) {
             track.play_pulse(&context, pulse, output);
@@ -585,18 +572,9 @@ impl Sequencer {
     }
 }
 
-/// The key and the mode of a scene that wait for their time.
-#[derive(Clone, Copy, Debug)]
-struct WaitingMode {
-    time: SongTime,
-    mode: (Key, Mode),
-    scene: SceneIndex,
-}
-
 /// The progress of [`Sequencer::next_block`].
 struct Playback<'a> {
-    /// What the tracks read, with the number and the patch of the first one.
-    context: Context<'a>,
+    shared: Shared<'a>,
     patches: &'a [Patch; TRACKS],
     output: &'a mut BlockOutput,
     /// The number of messages that this block has taken from the inbox.
@@ -605,13 +583,13 @@ struct Playback<'a> {
     frame: Frame,
 }
 
-impl<'a> Playback<'a> {
+impl Playback<'_> {
     /// Returns every track with what it reads and writes.
     fn tracks<'b>(
         &'b mut self,
         tracks: &'b mut [Track; TRACKS],
-    ) -> impl Iterator<Item = (&'b mut Track, Context<'a>, &'b mut TrackOutput)> {
-        let context = self.context;
+    ) -> impl Iterator<Item = (&'b mut Track, Context<'b>, &'b mut TrackOutput)> {
+        let shared = &self.shared;
         let places = TrackIndex::all().zip(self.patches);
         tracks
             .iter_mut()
@@ -619,9 +597,9 @@ impl<'a> Playback<'a> {
             .zip(self.output.tracks_mut())
             .map(move |((state, (track, patch)), output)| {
                 let context = Context {
+                    shared,
                     patch,
                     track,
-                    ..context
                 };
                 (state, context, output)
             })

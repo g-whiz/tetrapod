@@ -4,11 +4,10 @@
 //! A [`Clock`] counts musical time in pulses, of which a quarter note has
 //! [`PULSES_PER_QUARTER`], and tells on which frame of a block each pulse falls.
 //! A [`Song`] holds the clips, the scenes, the tunings that the user edited, and
-//! the seed of all random values, and accepts only an [`Edit`] that fits. A
-//! [`Swing`] delays every second step, and [`LaneView::span`] finds the part of
-//! an automation lane that sounds now, as a segment for `vave-mod`. A [`History`]
-//! takes edits back and does them again. A
-//! [`Tuning`] turns a note into a [`TunedPitch`].
+//! the seed of all random values, and accepts only an [`Edit`] that fits. One of
+//! them moves the notes of a clip by a [`Swing`]. [`LaneView::span`] finds the part of an
+//! automation lane that sounds now, as a segment for `vave-mod`. A [`History`] takes
+//! edits back and does them again. A [`Tuning`] turns a note into a [`TunedPitch`].
 //!
 //! A [`Sequencer`] plays the clips and the notes of the user. For each block, it
 //! fills a [`BlockOutput`], whose [`events`](BlockOutput::events) an engine
@@ -26,6 +25,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod bits;
 mod clip;
 mod counts;
 mod effects;
@@ -40,6 +40,8 @@ mod output;
 mod player;
 mod playing;
 mod pool;
+mod reading;
+mod repeats;
 mod scene;
 mod song;
 mod sounding;
@@ -50,7 +52,7 @@ mod time;
 mod track;
 mod tuning;
 
-pub use clip::{ClipSettings, ClipSwing, LaneSettings, PhantomStep, StepLength};
+pub use clip::{ClipSettings, LaneSettings, PhantomStep, StepLength};
 pub use counts::{
     BLOCK_FRAMES, CLIP_CHUNKS, CLIP_NOTES, CLIP_STEPS, CLIPS, GLIDE_NOTES, LANE_PAGES,
     LANE_SEGMENTS, MIDI_CHANNELS, NOTE_CHUNKS, NOTE_ENDS, NOTE_MESSAGES, NOTE_STARTS,

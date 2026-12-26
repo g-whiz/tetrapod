@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-25 |
+| Date | 2026-12-26 |
 | Applies to | The portable crate `vave-engine`, of which every step in Section 15 exists except 15 and a part of 17: tracks, instruments, voices, inserts, sends, mixer, and safety limiter |
 
 ## Abstract
@@ -257,7 +257,7 @@ A break at 22.05 kHz with its original pitch has a speed of 0.5, so its shortest
 
 The first tick of a new patch costs more modulation than any later one, but the block with a replaced chop is the slowest one. There, a chop replaces another one at the largest speed, whose tail lasts for the whole block, and its first sample lies 504 samples into a block of the format, which the decoder has to pass first. In the kernel `sampler`, the replaced chop ends within that block, so its sampler takes only 62,006. In the next block, the tail costs 27,444 beside the new chop. All 32 connections are used, and all parameters that a modulator can move change in each tick. The hand-made track plays 4 bits, and its decoder is cheaper for each frame. Its sampler takes about 20,000 cycles less than the replaced chop of the kernel, and the figures of the full load do not include this difference. The fastest block of the kernel `sampler` takes 62,066 cycles for both parts.
 
-By the call graph of the image, the kernels use at most 2,060 bytes of stack, through the sequencer. The function that renders a block has a frame of 976 bytes.
+By the call graph of the image, the kernels use at most 1,860 bytes of stack, through the tail of a replaced chop. The function that renders a block has a frame of 976 bytes.
 
 #### 4.2.5. Waveforms
 
@@ -611,7 +611,7 @@ The slowest block of the kernel is the one in which 4 new notes take over all vo
 
 The kernel `synthesizer-plain` plays the same chords with a usual patch, in which an envelope for each voice opens the filter and an LFO moves the width of the pulse. Its slowest block takes 34,551 cycles for the modulation and 97,440 for the synthesizer. The frequency of an oscillator and the coefficient of a filter are calculated only when the pitch or the cutoff has changed. This saves about 1,800 cycles in that block, and costs about 150 where everything moves. Reading the parameters that no voice modulates only once for all voices was rejected. It saved less than 50 cycles there and cost 2,400 in the slowest block of the kernel `synthesizer`.
 
-By the call graph of the image, the kernels use at most 1,944 bytes of stack, through the sequencer. The function that renders a block has a frame of 920 bytes.
+By the call graph of the image, the kernels use at most 1,732 bytes of stack, through the filter of a voice. The function that renders a block has a frame of 920 bytes.
 
 #### Unison
 
@@ -793,7 +793,7 @@ With it, a takeover by a quieter note gives at most -45.0 dB, the value of the s
 
 A voice that started in the same tick cannot be taken over, and a note that finds no other voice is dropped. A voice then stores at most three frames per tick: the end of the old note, the start of the new one, and its end.
 
-`Retrigger` decides whether the amplitude envelope starts again. When it is off, a note whose glide says `PreviousNote::Connected` keeps the envelope going in a takeover (legato). The modulators of `vave-mod` restart with every note in both cases.
+`Retrigger` decides whether the amplitude envelope starts again. When it is off, a note whose glide says `PreviousNote::Connected` keeps the envelope going in a takeover (legato). A repeat of a sequenced note ends the repeat before it on the frame on which it starts, and it has no glide, so it starts the envelope again in both cases. The decay to a lower sustain level can therefore make a gap between repeats (OD-123). The modulators of `vave-mod` restart with every note in both cases.
 
 ### 5.5. Glide
 

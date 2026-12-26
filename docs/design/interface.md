@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-25 |
+| Date | 2026-12-26 |
 | Applies to | The screens of the firmware, and what the keys, buttons, and knobs do on them |
 
 ## Abstract
@@ -299,7 +299,7 @@ The buttons do the same on every screen, except LFO, SEL, OCT-, and OCT+. Tappin
 | LFO | Tapping it opens the view of the 16 modulators, from the overview (OD-106) or from inside a track (Section 5.10.2). Holding it shows this view on the overview (OD-104), and assigns a modulator on a screen with parameters (OD-108). |
 | FX | Inserts and sends of the track (Section 5.10.1) |
 | ARP | Note effects of the track |
-| GLO | Tempo, swing, and settings. The mixer has its screen key instead. |
+| GLO | Tempo and settings. The mixer has its screen key instead. |
 | SAVE | Saves the project |
 | SEL | Confirms, also in the picker (OD-140). In the view of the 16 modulators, it opens the selected one (OD-106). |
 | OCT-, OCT+ | Turn the pages on every screen that has pages (OD-112), which are 16 steps each in a step editor (OD-75). On the other screens, they change the octave. While EDIT is held, they undo and redo (OD-116). |
@@ -590,6 +590,7 @@ The owner answers these questions, unless one names another way.
 34. Does the owner agree with the functions of knobs 1 to 4 on the first screen of a drum track (Section 5.11.3)?
 35. Does the owner agree with the pages of the synthesizer and of the hits, apart from the decided first page of a hi-hat (Sections 5.11.1 and 5.11.4)?
 36. Does the user have to confirm a new `Sample` on the last page of a hit? Otherwise, each entry that the knob passes on the way sets the values of the hit to defaults (Section 4.3.2 of `docs/design/engine.md`), and the user loses the old settings.
+37. How does the user swing the notes of a clip (OD-120)? They choose a grid size and an amount, and all notes of the clip move at once (Section 3.2 of `docs/design/sequencer.md`). The form of the screen and its place are open, and the owner wants to think about them later.
 
 ## 7. Security Considerations
 
