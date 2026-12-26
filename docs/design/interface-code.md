@@ -80,7 +80,8 @@ The function `Interface::light` decides for each of the 14 buttons whether a sho
 The times are proposals. These rules complete the table:
 
 - A function that needs a hold does not light the button. HOME is therefore dark on the list, although holding it leads to the overview, and EDIT is dark in the editors, although it gives the undo.
-- While EDIT is held, OCT- is lit if there is a step to undo, and OCT+ if there is one to redo. HOME is dark then, and so is EDIT while HOME is held. Pressing both only takes the function from the one that went down first.
+- While EDIT is held, OCT- is lit if there is a step to undo, and OCT+ if there is one to redo. HOME is dark then, and so is EDIT while HOME is held.
+- A press of any other button uses up a held HOME or EDIT, also if the pressed button is dark. The held button then does nothing when it goes up, and HOME no longer leads to the overview. A light stands only for what a short press of its own button does, so it does not show this. OCT- and OCT+ still undo and redo while EDIT stays down.
 - A press of a dark button still counts as another control for a held note, which then stays.
 - FX, LFO, GLO, ARP, and REC are dark, because their screens and functions do not exist.
 - All 14 are dark while a request for a project waits.

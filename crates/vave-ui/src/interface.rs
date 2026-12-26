@@ -954,21 +954,25 @@ impl Interface {
 
     /// Does what the light of a button promises.
     ///
-    /// Any press also counts as a use of a held control: a held note stays, and EDIT and
-    /// HOME do nothing when they go up. HOME and EDIT go down where they are dark, too,
-    /// because holding them has a function of its own.
+    /// Any press also uses up what is held: a held note stays, and a held HOME or EDIT does
+    /// nothing when it goes up. HOME and EDIT go down where they are dark, too, because
+    /// holding them has a function of its own.
     fn press_button(&mut self, button: Button, session: &mut Session, now: Time) {
         self.keep_held_notes();
         let is_with_edit = self.edit != EditButton::Up;
-        let is_octave = matches!(button, Button::OctaveDown | Button::OctaveUp);
-        if is_with_edit && (is_octave || button == Button::Home) {
+        if is_with_edit {
             self.edit = EditButton::Used;
-        } else if button == Button::Home {
-            self.home = Home::Down(now);
-        } else if button == Button::Edit && self.home != Home::Up {
+        }
+        let is_with_home = self.home != Home::Up;
+        if is_with_home {
             self.home = Home::Used;
-        } else if button == Button::Edit && self.screen != Screen::SaveQuestion {
-            self.press_edit(session);
+        }
+        match button {
+            Button::Home if !is_with_edit => self.home = Home::Down(now),
+            Button::Edit if !is_with_home && self.screen != Screen::SaveQuestion => {
+                self.press_edit(session);
+            }
+            _ => {}
         }
         let light = self.light(button, session);
         if light == Light::Off {

@@ -33,8 +33,18 @@ fn lights_over_time(stage: &Stage) -> [u32; 2] {
     seen
 }
 
-/// Returns the screen, the lights, the project, and what plays, now and after a while.
-/// Leaves out the picture, which takes long to draw.
+/// Returns the lights now and after a while.
+fn lights(stage: &Stage) -> [[u32; 2]; 2] {
+    let mut stage = stage.fork();
+    [0, 400].map(|millis| {
+        stage.wait(millis);
+        let lights = stage.interface.lights(&stage.session, stage.time());
+        lights.to_words()
+    })
+}
+
+/// Returns the screen, the project, and what plays, now and after a while. Leaves out the
+/// picture, which takes long to draw.
 fn state(stage: &Stage) -> Vec<String> {
     let mut seen = Vec::new();
     if stage.interface.screen() == Screen::Track {
@@ -52,9 +62,8 @@ fn state(stage: &Stage) -> Vec<String> {
             .map(|(on, place)| stage.raw_notes(on, place))
             .collect();
         seen.push(format!(
-            "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {notes:?}",
+            "{:?} {:?} {:?} {:?} {:?} {:?} {notes:?}",
             stage.interface.screen(),
-            stage.interface.lights(session, stage.time()),
             session.status(&stage.patches),
             stage.interface.project_request(),
             session.mixer(),
@@ -67,28 +76,28 @@ fn state(stage: &Stage) -> Vec<String> {
 
 /// Checks for each button that its light is on exactly if a short press changes anything.
 ///
-/// Leaves out EDIT while HOME is down, whose press takes the function from HOME.
+/// Every press uses up a held HOME, so the comparison is with a press of FX in that case,
+/// which has no function of its own.
 fn check_buttons(stage: &Stage, name: &str) {
     let [_, lit] = lights_over_time(stage);
     let mut untouched = stage.fork();
-    untouched.wait(50);
-    let before = state(&untouched);
+    if stage.held.contains(&button(Button::Home)) {
+        untouched.tap(button(Button::Fx));
+    } else {
+        untouched.wait(50);
+    }
+    let before = (state(&untouched), lights(&untouched));
     let picture = untouched.drawn_from(0);
     for (number, control) in Button::all().map(button).enumerate() {
-        let is_with_home =
-            control == button(Button::Edit) && stage.held.contains(&button(Button::Home));
         if stage.held.contains(&control) {
             continue;
         }
         let is_lit = lit >> number & 1 == 1;
         let screen = stage.interface.screen();
-        if is_with_home {
-            assert!(!is_lit, "{control:?} on {screen:?}, {name}");
-            continue;
-        }
         let mut pressed = stage.fork();
         pressed.tap(control);
-        let changes = state(&pressed) != before || pressed.drawn_from(0) != picture;
+        let is_same = (state(&pressed), lights(&pressed)) == before;
+        let changes = !is_same || pressed.drawn_from(0) != picture;
         assert_eq!(is_lit, changes, "{control:?} on {screen:?}, {name}");
     }
 }
@@ -175,17 +184,38 @@ fn a_button_is_lit_exactly_where_a_short_press_does_something() {
         ("HOME is down", |stage| stage.press(button(Button::Home))),
     ];
     let screens = screens();
-    let mut seen: Vec<Screen> = screens
-        .iter()
-        .map(|stage| stage.interface.screen())
-        .collect();
-    seen.dedup();
-    assert_eq!(seen.len(), 13 + 1, "the sampler has its editor of a chop");
+    let mut seen: Vec<Screen> = Vec::new();
+    for stage in &screens {
+        let screen = stage.interface.screen();
+        if !seen.contains(&screen) {
+            seen.push(screen);
+        }
+    }
+    assert_eq!(seen.len(), 13, "{seen:?}");
     for (name, way) in ways {
         for stage in &screens {
             let mut stage = stage.fork();
             way(&mut stage);
             check_buttons(&stage, name);
+        }
+    }
+}
+
+#[test]
+fn a_held_home_or_edit_does_nothing_after_another_button() {
+    for stage in screens() {
+        for held in [Button::Home, Button::Edit] {
+            for other in Button::all().filter(|other| *other != held) {
+                let mut stage = stage.fork();
+                let screen = stage.interface.screen();
+                stage.press(button(held));
+                stage.tap(button(other));
+                let mut released = stage.fork();
+                released.release(button(held));
+                let name = format!("{held:?} with {other:?} on {screen:?}");
+                assert_eq!(state(&released), state(&stage), "{name}");
+                assert!(released.drawn_from(0) == stage.drawn_from(0), "{name}");
+            }
         }
     }
 }
@@ -196,8 +226,6 @@ fn next(word: &mut u32, count: u32) -> u32 {
     (*word >> 16) % count
 }
 
-/// A HOME that is down has led to the overview before a check, because otherwise it could do
-/// so in the middle of a press.
 #[test]
 fn a_button_keeps_its_promise_after_any_events() {
     for seed in 0..8 {
@@ -230,9 +258,6 @@ fn a_button_keeps_its_promise_after_any_events() {
             }
             stage.play(next(word, 60));
             if event % 6 == 5 {
-                if stage.held.contains(&button(Button::Home)) {
-                    stage.wait(400);
-                }
                 check_buttons(&stage, &format!("seed {seed}, event {event}"));
             }
         }
