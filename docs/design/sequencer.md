@@ -460,7 +460,7 @@ A start from the stop begins with the count-in if a track is to record (OD-99):
 - Launches and the key and mode of a scene that arrive during the count-in take effect at 0, whatever the launch quantization is.
 - The keys sound during the count-in. Those in the last half step before 0 are recorded on the first step.
 - REC again cancels the count-in, and so does a stop. The song then stays stopped, recording is off, and no note of the count-in is kept. The launches that waited still wait for the next start. PLAY during a count-in is a stop for the interface, because `Status::is_running` is true, but the command `Start` begins the count-in again.
-- `RecordStatus::CountIn` gives the beats until the song begins, from 4 to 1, for the screen and the light of REC.
+- `RecordStatus::CountIn` gives the beats until the song begins, from 4 to 1, for the screen.
 - The song has a count-in only from the stop. If it already plays, `Record` and `Start` have none.
 
 The click is not a note of a track. `BlockOutput::click` returns its frame and whether it is the first beat of a bar, at most once in a block. A click therefore never enters a clip, and no mute, insert, or send of a track reaches it. The metronome uses the same click on each beat of the song while a track is to record, also before it plays a clip.
@@ -488,8 +488,10 @@ The button REC needs these parts of the interface (proposal):
 | Press REC or PLAY during the count-in | Cancels it. |
 | Hold REC | Shows the record quantization, the count-in, and the metronome on three of the four knobs. The release then neither begins nor ends a take. |
 | Undo | Calls `undo_recorded` in place of `undo`, also when nothing is recorded. |
-| Light of REC | Off for `RecordStatus::Off`, blinking for `Waiting`, blinking on each beat for `CountIn`, and on for `Recording`. `Status::recording` gives the value and the track. |
+| Light of REC | Solid for `RecordStatus::Off` where a take can begin, and otherwise dark. It flashes fast for `Waiting` and `CountIn`, and with the beat for `Recording`. `Status::recording` gives the value and the track. |
 | Screen | The notes appear as they are stored. If `lost_notes` rises, a message gives the reason of the refusal. |
+
+The light of REC follows the meanings of OD-158 (Section 3.20 of `docs/design/interface.md`). Flashing with the beat during a recording is decided. The fast flash during the count-in is the project's reading, because the take then waits for the next bar. PLAY/STOP flashes with the beat at the same time, which tells the count-in from the wait before it.
 
 Because a short press and a hold differ, REC acts when it is released. A key that is pressed before that is not recorded, so the user lets go of REC first and then plays.
 
