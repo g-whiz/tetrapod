@@ -18,22 +18,6 @@ const READS: usize = 8;
 /// The shortest time between the starts of two pictures.
 const PICTURE_MILLIS: u32 = 33;
 
-const BUTTONS: [Button; 14] = [
-    Button::OctaveDown,
-    Button::OctaveUp,
-    Button::Fx,
-    Button::Sel,
-    Button::Env,
-    Button::Lfo,
-    Button::Edit,
-    Button::Glo,
-    Button::Home,
-    Button::Save,
-    Button::Arp,
-    Button::Seq,
-    Button::Play,
-    Button::Rec,
-];
 const KNOBS: [Knob; 7] = [
     Knob::Select,
     Knob::Presets,
@@ -229,8 +213,8 @@ fn control_of(number: u8) -> Option<Control> {
     let Some(button) = number.checked_sub(Key::COUNT) else {
         return Key::new(number).map(Control::Key);
     };
-    let button = BUTTONS.get(usize::from(button))?;
-    Some(Control::Button(*button))
+    let button = Button::all().nth(usize::from(button))?;
+    Some(Control::Button(button))
 }
 
 fn is_lit(lights: Lights, number: u8) -> bool {
