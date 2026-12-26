@@ -56,7 +56,15 @@ if [[ ! -d "${emulator}" ]]; then
 fi
 git -C "${emulator}" reset --quiet --hard "${commit}"
 git -C "${emulator}" clean --quiet --force -d -x
-git -C "${emulator}" apply -- "${parts}"/{panel,worklet}.patch
+git -C "${emulator}" apply -- "${parts}"/{decoder,panel,worklet}.patch
+# The decoder of fm1-emu breaks ties with lists of observed instructions, and part of them come
+# from the firmware of the manufacturer, which the page may not hold. decoder.patch adds the
+# rule that replaces them.
+classes="${emulator}/crates/fm1-isa/src/generated_isa.rs"
+sed -i '/^        samples: &\[$/,/^        \],$/c\        samples: \&[],' "${classes}"
+entries="$(grep --count '^    IsaEntry {$' "${classes}")"
+[[ "${entries}" -gt 0 && "${entries}" == "$(grep --count '^        samples: &\[\],$' "${classes}")" ]] ||
+    fail "the decoder still holds lists of observed instructions"
 
 # The flags of web/build.sh there. The emulator compiles hot code of the image and adds it
 # to the table of functions.
@@ -83,6 +91,7 @@ chmod 0644 -- "${page}"/*
 sed -i "s/@REVISION@/${revision}/g" "${page}/index.html"
 
 check_page_files "${page}" fm1_web.wasm gpl-3.0.txt index.html licences.txt main.js style.css vave-emulator-only.bin worklet.js
+check_page_crates "${page}"
 
 crates+=$'\n'"$(python3 -I -c '
 import json, sys

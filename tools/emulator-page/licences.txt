@@ -8,15 +8,20 @@ The page contains work of others under these licences:
 
 1. fm1-emu 0.6.1, commit c782d1ea02d02b65b957e5b54378220f407d2886: the file fm1_web.wasm,
    the file worklet.js, and parts of main.js. This project changed the panel in
-   fm1_web.wasm, and worklet.js. MIT License.
+   fm1_web.wasm, took the lists of observed instructions out of its decoder, and changed
+   worklet.js. MIT License.
    https://github.com/joakimeriksson/fm1-emu
    It contains the Rust crates fm1-core, fm1-isa, fm1-soc, and fm1-web, which are its own.
+   fm1-isa holds the table of the instructions of pi32v2-isa, by Julius Vitkauskas, which
+   is under CC0 1.0. https://github.com/jvitkauskas/pi32v2-isa
 2. fm1-rust, commit d498a7dd2944b346ac76291cbf7ca35b8c6ce7a4: the Rust crates fm1,
    wl82-hal, and wl82-pac in the image. MIT License.
    Parts of fm1 are under the Mozilla Public License 2.0. They come from felucca-bsp and
    fm1-base, by Leo Kuroshita (Huegelton Instruments), Kerem Kilic (Ellic Studio), Henri
    David, and Charles Vestal. The section License of fm1/README.md in the source names them.
-   Their source code is at this address, unchanged:
+   The start of the program, the clock, the display, and the panel in fm1 come from code by
+   Julius Vitkauskas under the licence MIT-0, copyright 2026 Julius Vitkauskas.
+   The source code of these parts is at this address, unchanged:
    https://github.com/fm1-rust/fm1-rust/tree/d498a7dd2944b346ac76291cbf7ca35b8c6ce7a4
 3. Rubik 2.300, the characters on the display. SIL Open Font License 1.1.
    Copyright 2015 The Rubik Project Authors (https://github.com/googlefonts/rubik)
@@ -34,6 +39,11 @@ The page contains work of others under these licences:
    https://github.com/rust-lang/rust
 8. The Rust crate dlmalloc 0.2.14, which is part of that library, in fm1_web.wasm. MIT License.
    https://github.com/alexcrichton/dlmalloc-rs
+9. The Rust crate hashbrown 0.17.1, which is part of that library, in fm1_web.wasm. MIT License.
+   https://github.com/rust-lang/hashbrown
+10. libm, the mathematical functions in compiler_builtins, in fm1_web.wasm. MIT License. It
+   holds code of musl libc and of Sun Microsystems. The section on libm below names the
+   authors. https://github.com/rust-lang/compiler-builtins
 
 The texts of these licences follow.
 
@@ -868,6 +878,117 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+================================================================================
+MIT License: hashbrown
+================================================================================
+
+Copyright (c) 2016 Amanieu d'Antras
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+================================================================================
+MIT License: libm
+================================================================================
+
+rust-lang/libm as a whole is available for use under the MIT license:
+
+------------------------------------------------------------------------------
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+------------------------------------------------------------------------------
+
+This Rust library contains the following copyrights:
+
+    Copyright (c) 2018 Jorge Aparicio
+
+Portions of this software are derived from third-party works licensed under
+terms compatible with the above MIT license:
+
+* musl libc https://www.musl-libc.org/. This library contains the following
+  copyright:
+
+      Copyright © 2005-2020 Rich Felker, et al.
+
+* The CORE-MATH project https://core-math.gitlabpages.inria.fr/. CORE-MATH
+  routines are available under the MIT license on a per-file basis.
+
+The musl libc COPYRIGHT file also includes the following notice relevant to
+math portions of the library:
+
+------------------------------------------------------------------------------
+Much of the math library code (src/math/* and src/complex/*) is
+Copyright © 1993,2004 Sun Microsystems or
+Copyright © 2003-2011 David Schultz or
+Copyright © 2003-2009 Steven G. Kargl or
+Copyright © 2003-2009 Bruce D. Evans or
+Copyright © 2008 Stephen L. Moshier or
+Copyright © 2017-2018 Arm Limited
+and labelled as such in comments in the individual source files. All
+have been licensed under extremely permissive terms.
+------------------------------------------------------------------------------
+
+Copyright notices are retained in src/* files where relevant.
+
+Files of this library with the functions of the page also hold these notices:
+
+====================================================
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunPro, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+====================================================
+
+====================================================
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunSoft, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+====================================================
+
+Conversion to float by Ian Lance Taylor, Cygnus Support, ian@cygnus.com.
+Optimized by Bruce D. Evans.
 
 ================================================================================
 Apache License 2.0: Tokyo Night, and the code of the LLVM project

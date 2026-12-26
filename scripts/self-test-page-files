@@ -7,7 +7,7 @@ usage: self-test-page-files
 
 Checks small directories in place of a page, and fails unless the check of the
 files rejects a missing file, another file, and a file that names something of
-this computer or no version.
+this computer, no version, or a crate that licences.txt does not name.
 USAGE
 }
 
@@ -37,6 +37,7 @@ expect() {
     mkdir -- "${work}/page"
     printf 'text\n' >"${work}/page/index.html"
     printf '\0asm\1\0\0\0' >"${work}/page/code.wasm"
+    printf 'The Rust crates one-crate 1.2.3 and other 0.4.5.\n' >"${work}/page/licences.txt"
     (cd "${work}/page" && "$@")
     output="$(
         # shellcheck source=scripts/page-common.bash
@@ -44,7 +45,8 @@ expect() {
         # shellcheck disable=SC2034 # The check reads it.
         sysroot=/tmp/example-sysroot
         CARGO_HOME=/tmp/example-cargo HOME=/tmp/example-home
-        check_page_files "${work}/page" index.html code.wasm 2>&1
+        check_page_files "${work}/page" index.html code.wasm licences.txt 2>&1
+        check_page_crates "${work}/page" 2>&1
     )" || status=$?
     [[ -z "${message}" ]] || wanted=1
     if [[ "${status}" != "${wanted}" || "${output}" != *"${message}"* ]]; then
@@ -70,5 +72,11 @@ expect "the home directory" "names something of this computer" name_in index.htm
 expect "the compiler" "names something of this computer" name_in code.wasm /tmp/example-sysroot/lib
 expect "the crates" "names something of this computer" name_in code.wasm /tmp/example-cargo/registry
 expect "the host" "names something of this computer" name_in code.wasm "$(uname -n)"
+expect "a crate that is named" "" name_in code.wasm /cargo/registry/src/index.crates.io-1949cf8c6b5b557f/one-crate-1.2.3/src/lib.rs
+expect "a crate that is not named" "does not name third 0.17.1" name_in code.wasm /cargo/registry/src/index.crates.io-1949cf8c6b5b557f/third-0.17.1/src/raw.rs
+expect "a crate of the standard library" "does not name third 0.2.14" name_in code.wasm cargo/registry/25cdd57fae9f0462/third-0.2.14/src/lib.rs
+expect "another version" "does not name other 0.4.6" name_in code.wasm /cargo/registry/25cdd57fae9f0462/other-0.4.6/src/lib.rs
+expect "the end of another name" "does not name crate 1.2.3" name_in code.wasm /cargo/registry/25cdd57fae9f0462/crate-1.2.3/src/lib.rs
+expect "a crate after one that is named" "does not name third 0.17.1" name_in code.wasm cargo/registry/a/other-0.4.5/src/lib.rs/cargo/registry/a/third-0.17.1/src/lib.rs
 expect "the user" "names something of this computer" name_in code.wasm "/media/$(id -un)/disk"
 printf 'page-files self-test passed: %s cases\n' "${cases}"

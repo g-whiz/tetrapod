@@ -1,0 +1,16 @@
+diff --git a/crates/fm1-isa/src/lib.rs b/crates/fm1-isa/src/lib.rs
+--- a/crates/fm1-isa/src/lib.rs
++++ b/crates/fm1-isa/src/lib.rs
+@@ -231,6 +231,12 @@ fn covers(e: &IsaEntry, win: u64) -> bool {
+         // 517 are taken to do the same, not measured: the record has undecoded words that trap
+         // and one that writes a register, so one of these may yet turn out to do more.
+         "r_mov_i_l2" => win & 0xe0c0 == 0x2040 || win & 0xfff8 == 0x14c0,
++        // A push or a pop of one register. The field n names the registers from r3 down to rn for
++        // n < 4, and from rn down to r4 for the others (`Rlist4` in the pi32v2-isa table), so it
++        // is one register only for 3 and 4. The classes of more registers take the other words.
++        "sp_mov_r_1_l2" | "r_1_mov_sp_l2" | "sp_mov_rets_r_1" | "rets_r_1_mov_sp" | "pc_r_1_mov_sp" => {
++            matches!(win & 0xf, 3 | 4)
++        }
+         _ => true,
+     }
+ }

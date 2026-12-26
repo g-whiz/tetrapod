@@ -74,6 +74,14 @@ These points do not stop a person who makes a package of the plain image with an
 
 `just emulator-page` builds a page with this image and serves it on 127.0.0.1. The page's own files are in `tools/emulator-page/`. The page uses the emulator, the drawing of the front panel, and the audio thread of fm1-emu, from the commit that the emulator runner pins. The commit identifies all its files. `worklet.patch` lets the audio thread start the plain image, so the page needs no package. `panel.patch` removes the name of another firmware from the drawing of the front panel.
 
+The decoder of fm1-emu has 2916 classes of instructions, and a list of observed instructions in each. When an instruction fits several classes, the one whose list holds it wins. Some lists come from disassemblies of the firmware of the manufacturer, so `scripts/emulator-page` empties them all. `decoder.patch` replaces them with one rule: the classes that push or pop one register take only the register fields 3 and 4. The fields name the registers from r3 down or from r4 up, and only these two name a single one (`fm1-isa/src/pi32v2_table.rs` in fm1-emu). Only the emulator of this page is changed. The emulator that checks the device images stays as it is.
+
+These comparisons with the unchanged emulator were made on 2026-12-26:
+
+- At each of the 164,504 even offsets of the image, both decode the same class. Without the rule, 160 offsets differ. All 65,536 instructions of one 16-bit word decode the same too.
+- A script of 970 inputs with all keys, buttons, and knobs ran for 120 s of the emulated time at 160 MHz and at 200 MHz while scenes played. Every 8 blocks of 128 frames, it took digests of the registers of both cores, the memory, the log, the counts of instructions and cycles, the picture, and the lights. It also took one of the whole sound. All were equal.
+- Of the 123,174 instructions in the lists, 341 decode to another class of the same length. The image holds none of them. Each ran with four sets of registers in both emulators, and the registers, the flags, and the memory were equal.
+
 The page of fm1-emu itself is not used. It asks another server for firmware, loads its 3D view from another server, and lists the firmware of others. It also keeps the first image that it ran in the browser, so a visitor would not get a newer one.
 
 | File | Purpose |
@@ -87,7 +95,7 @@ The page of fm1-emu itself is not used. It asks another server for firmware, loa
 
 - The page says that the image is only for the emulator and must never be flashed.
 - A policy in `index.html` lets the browser load scripts and data only from the page's own address. The page stores nothing and opens no file of the visitor.
-- `scripts/emulator-page` checks the files as `scripts/interface-page` does (Section 5.2). It also fails if `licences.txt` does not name a crate of the emulator or of the image.
+- `scripts/emulator-page` checks the files as `scripts/interface-page` does (Section 5.2). It also fails if `licences.txt` does not name a crate of the emulator or of the image, or if the decoder still holds a list.
 - Both WebAssembly modules are built with the same pinned release of Rust.
 
 A control is held by a click with Shift and released by another click or by Esc. On the computer's keyboard, a key is held as long as it is pressed. The keys F3 to B3, F#5, and G5, the four knobs, and MASTER have no key on the keyboard, so they need the mouse or touch.
@@ -131,20 +139,20 @@ The emulator was the first plan for this page. It can start the plain image with
 - The page prevents zooming with two fingers on the controls. After a zoom in the text, two fingers anywhere zoom out again.
 - On a telephone on its side, the display takes the full height, and the controls stand beside it.
 - A policy in `index.html` lets the browser load scripts, fonts, and data only from the page's own address. The page stores nothing.
-- `scripts/interface-page` fails if the page holds another file than those of the table, or if a file names a directory, the host, or the user of the computer that built it.
+- `scripts/interface-page` fails if the page holds another file than those of the table, or if a file names a directory, the host, or the user of the computer that built it. It also fails if the WebAssembly names the directory of a crate and `licences.txt` does not name this crate with its version. This finds crates of the standard library too, but only those that leave such a name.
 - The page links the commit from which it was built. `just interface-page-publishable` builds it only from a clean commit on `origin/main`.
 - The build uses one pinned release of Rust, so its output and the licences of the parts stay the same.
 
 ### 5.3. Publishing
 
-The workflow `.github/workflows/pages.yml` publishes both pages on GitHub Pages, where everyone can see them. The simulation is at the root of the site, and the emulator is in `emulator/`. Each page links to the other, and these links work only on the site. The workflow starts only by hand and only on `main`. Its first job builds the pages with `just pages-publishable` and uploads the files. Its second job may publish, so it checks out nothing and runs no code of the repository. `just check-workflow-pins` accepts the permissions `pages: write` and `id-token: write` in this job and nowhere else. In return, it requires that the workflow starts only by hand, that this job names the environment `github-pages`, and that every step of it uses `actions/deploy-pages`.
+The workflow `.github/workflows/pages.yml` publishes both pages on GitHub Pages, where everyone can see them. The simulation is at the root of the site, and the emulator is in `emulator/`. Each page links to the other, and these links work only on the site. The workflow starts only by hand and only on `main`. It needs the full hash of the commit that was reviewed for publishing, and its first job fails if the run is for another commit. This job then builds the pages with `just pages-publishable` and uploads the files. Its second job may publish, so it checks out nothing and runs no code of the repository. `just check-workflow-pins` accepts the permissions `pages: write` and `id-token: write` in this job and nowhere else. In return, it requires that the workflow starts only by hand, that this job names the environment `github-pages`, and that every step of it uses `actions/deploy-pages`.
 
 The repository on GitHub needs these two settings, which only a person with access to its settings changes:
 
 - Pages is on, and its source is GitHub Actions.
 - The environment `github-pages` exists, and its deployment branches are limited to the branch `main`.
 
-`just interface-page-publish` reads both settings and starts nothing if one of them is different or cannot be read. When the run appears, the recipe compares its commit with the `main` that it checked, and cancels the run if they differ. `just publish-page-self-test` checks this with a stand-in for `gh`, and `just page-files-self-test` tests the check of the files.
+`just interface-page-publish COMMIT` takes the reviewed commit and passes it to the workflow. It starts nothing if `main` is another commit. It reads both settings, and also starts nothing if one of them is different or cannot be read. When the run appears, the recipe compares its commit with the `main` that it checked, and cancels the run if they differ. `just publish-page-self-test` checks this with a stand-in for `gh`, and `just page-files-self-test` tests the check of the files.
 
 These conditions hold for every page that is published:
 

@@ -45,6 +45,22 @@ use_page_toolchain() {
     )
 }
 
+# check_page_crates PAGE: fails unless licences.txt names each crate, with its version, whose
+# directory in the registry of Cargo a WebAssembly file of the page names. The standard library
+# holds such crates too, and no lock file of a page lists them.
+check_page_crates() {
+    local page="$1" crates crate
+    crates="$(LC_ALL=C find "${page}" -name '*.wasm' -exec \
+        grep --no-filename --only-matching --text --perl-regexp \
+        'cargo/registry/(?:[\w.-]+/)*?\K[\w-]+-\d+\.\d+\.\d+[\w.+-]*(?=/)' {} + | LC_ALL=C sort -u || true)"
+    while IFS= read -r crate; do
+        [[ "${crate}" =~ ^(.+)-([0-9]+\.[0-9]+\.[0-9]+.*)$ ]] || continue
+        crate="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+        grep --quiet --perl-regexp -- "(?<![\\w-])\\Q${crate}\\E(?![\\w+-]|\\.\\w)" "${page}/licences.txt" ||
+            fail "licences.txt does not name ${crate}, which is in the page"
+    done <<<"${crates}"
+}
+
 # check_page_files PAGE FILE ...: fails unless the directory holds exactly these files, each
 # a regular one, and none names a directory of this computer, its host, or its user.
 check_page_files() {
