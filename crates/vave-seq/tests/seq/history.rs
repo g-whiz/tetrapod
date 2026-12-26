@@ -234,7 +234,10 @@ impl Model {
             self.largest = 0;
             return false;
         }
-        let step = self.done.pop().expect("the history invents a step");
+        let step = self
+            .done
+            .pop()
+            .expect("the history undoes only recorded steps");
         assert_eq!(self.snapshot(), step.before);
         self.undone.push(step);
         true
@@ -670,6 +673,54 @@ fn the_fullest_clip_fits_beside_23_entries_and_no_more() {
         assert!(history.undo(&mut song, Other::value).is_some());
         assert_eq!(Snapshot::new(&song), before);
     }
+}
+
+#[test]
+fn a_full_lane_and_a_swing_of_all_notes_fit_up_to_256_entries() {
+    let clip = id(0, 0);
+    let edits = [
+        (Edit::Lane(clip, lane(3), None), 13),
+        (swing(clip, 60), 128),
+    ];
+    for (edit, size) in edits {
+        for others in [ENTRIES - size, ENTRIES - size + 1] {
+            let (mut song, mut history) = (full_song(), History::new());
+            for number in 0..u8::try_from(others).unwrap() {
+                let edit = Edit::Note(id(2 + number / 128, 0), louder(number % 128, 9));
+                history.apply(&mut song, &edit).unwrap();
+            }
+            let changed = Snapshot::new(&song);
+            let result = history.apply(&mut song, &edit);
+            if others + size <= ENTRIES {
+                assert_eq!(result, Ok(()), "{edit:?}");
+                assert_eq!(
+                    history.apply(&mut song, &Edit::Seed(5)),
+                    Err(HistoryError::StepTooLarge)
+                );
+            } else {
+                assert_eq!(result, Err(HistoryError::StepTooLarge), "{edit:?}");
+                assert_eq!(Snapshot::new(&song), changed);
+            }
+            assert!(history.undo(&mut song, Other::value).is_some());
+            assert_eq!(Snapshot::new(&song), Snapshot::new(&full_song()));
+        }
+    }
+}
+
+#[test]
+fn a_refusal_gives_its_reason_as_text() {
+    let texts = [
+        HistoryError::StepTooLarge,
+        HistoryError::Edit(EditError::NoLane),
+        HistoryError::Edit(EditError::NoParameter),
+    ]
+    .map(|error| error.to_string());
+    let expected = [
+        "too many changes for one undo",
+        "no such lane",
+        "no such parameter",
+    ];
+    assert_eq!(texts, expected);
 }
 
 #[test]
@@ -1207,6 +1258,7 @@ fn an_undo_during_playback_sounds_as_if_the_old_song_had_come_back() {
             assert_eq!(played, second.block());
         }
     };
+    let mut undone = 0;
     for _ in 0..600 {
         history.clear();
         for stage in [&mut first, &mut second] {
@@ -1223,13 +1275,15 @@ fn an_undo_during_playback_sounds_as_if_the_old_song_had_come_back() {
         play(&mut first, &mut second, 1 + random.below(40));
         let new = second.song.clone();
         if history.undo(&mut first.song, Other::value).is_none() {
+            assert_eq!(Snapshot::new(&first.song), Snapshot::new(&old));
             continue;
         }
+        undone += 1;
         second.song = old;
         play(&mut first, &mut second, 1 + random.below(40));
         history.redo(&mut first.song, Other::value).unwrap();
         second.song = new;
         play(&mut first, &mut second, 1 + random.below(40));
     }
-    assert!(starts > 500, "{starts}");
+    assert!(starts > 500 && undone > 400, "{starts} {undone}");
 }

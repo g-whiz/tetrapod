@@ -400,7 +400,7 @@ The fade-out is a share of the length of the chop (proposal). If the speed, the 
 
 The waveform on the screen shrinks with the fade-out (OD-154). Its heights follow the same curve as the sound, so that the picture matches the sound (proposal).
 
-Section 5.4 of `docs/design/project-format.md` proposes how a project stores both settings. How the user reaches them is question 40 in Section 6 of `docs/design/interface.md`.
+Section 5.4 of `docs/design/project-format.md` proposes how a project stores both settings. ENV opens them (OD-157), and question 40 in Section 6 of `docs/design/interface.md` asks what their page looks like.
 
 These points are open:
 
