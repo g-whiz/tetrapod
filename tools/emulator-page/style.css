@@ -60,10 +60,12 @@ h2 {
   -webkit-touch-callout: none;
 }
 
+/* The middle of the display in the drawing of the panel, which is 1280 by 820 pixels. */
 #start {
   position: absolute;
-  inset: 0;
-  margin: auto;
+  left: calc(100% * 610 / 1280);
+  top: calc(100% * 282 / 820);
+  transform: translate(-50%, -50%);
   width: 9em;
   height: 3em;
   border: 0;

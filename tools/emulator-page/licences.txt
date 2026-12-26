@@ -7,7 +7,8 @@ the source code of exactly this version, and gpl-3.0.txt beside this file holds 
 The page contains work of others under these licences:
 
 1. fm1-emu 0.6.1, commit c782d1ea02d02b65b957e5b54378220f407d2886: the file fm1_web.wasm,
-   the file worklet.js, which this project changed, and parts of main.js. MIT License.
+   the file worklet.js, and parts of main.js. This project changed the panel in
+   fm1_web.wasm, and worklet.js. MIT License.
    https://github.com/joakimeriksson/fm1-emu
    It contains the Rust crates fm1-core, fm1-isa, fm1-soc, and fm1-web, which are its own.
 2. fm1-rust, commit d498a7dd2944b346ac76291cbf7ca35b8c6ce7a4: the Rust crates fm1,

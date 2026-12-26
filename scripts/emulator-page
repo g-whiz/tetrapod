@@ -56,7 +56,7 @@ if [[ ! -d "${emulator}" ]]; then
 fi
 git -C "${emulator}" reset --quiet --hard "${commit}"
 git -C "${emulator}" clean --quiet --force -d -x
-git -C "${emulator}" apply -- "${parts}/worklet.patch"
+git -C "${emulator}" apply -- "${parts}"/{panel,worklet}.patch
 
 # The flags of web/build.sh there. The emulator compiles hot code of the image and adds it
 # to the table of functions.
