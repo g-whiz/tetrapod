@@ -66,7 +66,8 @@ h2 {
   left: calc(100% * 610 / 1280);
   top: calc(100% * 282 / 820);
   transform: translate(-50%, -50%);
-  width: 9em;
+  width: min(9em, 30%);
+  padding: 0;
   height: 3em;
   border: 0;
   border-radius: 1.5em;
