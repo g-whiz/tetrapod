@@ -205,7 +205,7 @@ fn wrong(kernels: &[KernelCycles]) -> Vec<String> {
 fn a_table_that_equals_the_estimates_is_right() {
     let kernels = exact();
     assert_eq!(wrong(&kernels), <[String; 0]>::default());
-    assert_eq!(compare_cost_table(&kernels).unwrap().len(), 47);
+    assert_eq!(compare_cost_table(&kernels).unwrap().len(), 51);
 }
 
 #[test]
