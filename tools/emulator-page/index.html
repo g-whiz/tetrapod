@@ -14,7 +14,7 @@
   <body>
     <main>
       <h1>Tetrapod in the emulator</h1>
-      <p class="danger"><strong>The image on this page is only for the emulator. Never flash it onto a device.</strong> It lacks the functions that make a device start again after a fault.</p>
+      <p class="danger"><strong>The firmware image on this page is only for the emulator. Never flash it onto a device.</strong> It lacks the recovery functions, so a device that runs it may not start again after a fault.</p>
       <p>The emulator needs a fast computer. <a href="../">The simulation of the interface</a> also runs on phones.</p>
       <div id="device">
         <canvas id="panel" width="1280" height="820" role="img" aria-label="The front of the emulated device, with its display, knobs, buttons, and keys"></canvas>
@@ -30,14 +30,15 @@
         <p id="status" role="status">If the emulator does not load, reload the page.</p>
       </div>
       <h2>First Steps</h2>
-      <p>Press Start, and then PLAY to leave the first screen. On the overview, the seventh black key from the left launches the first scene, and PLAY stops it. The page of the simulation describes all screens and controls.</p>
+      <p>Press Start, then press PLAY to leave the first screen. On the overview, the seventh black key from the left launches the first scene. PLAY stops it. The page of the simulation describes all screens and controls.</p>
       <h2>Mouse and Touch</h2>
       <ul>
         <li>Press a key or a button, or drag across the keys.</li>
         <li>Drag a knob up or down, or turn the wheel of the mouse over it. MASTER is the volume.</li>
-        <li>A click with Shift holds a key or a button. Another click on it or Escape releases it.</li>
+        <li>To hold a key or a button, click it with Shift. To release it, click it again or press Escape.</li>
       </ul>
       <h2>Computer Keyboard</h2>
+      <p>These keys differ from the keys on the page of the simulation.</p>
       <table>
         <tbody>
           <tr><th scope="row">White keys from C4 to F5</th><td>A S D F G H J K L ; '</td></tr>
@@ -47,11 +48,12 @@
           <tr><th scope="row">FX, SEL, ENV, LFO, EDIT, GLO</th><td>1 to 6</td></tr>
           <tr><th scope="row">HOME, SAVE, ARP, SEQ</th><td>7, 8, 9, and 0</td></tr>
           <tr><th scope="row">SELECT</th><td>Left and right arrow</td></tr>
-          <tr><th scope="row">PRESETS and ALGORITHM</th><td>Down and up arrow, and comma and period</td></tr>
+          <tr><th scope="row">PRESETS</th><td>Down and up arrow</td></tr>
+          <tr><th scope="row">ALGORITHM</th><td>Comma and period</td></tr>
         </tbody>
       </table>
       <h2>About This Page</h2>
-      <p>The page runs a test image of Tetrapod in <a href="https://github.com/joakimeriksson/fm1-emu">fm1-emu</a>, an emulator of the FM-1 by Joakim Eriksson. This project is independent of the manufacturer of the FM-1. The page sends nothing anywhere, and it forgets your changes when you close it.</p>
+      <p>The page runs a test image of the firmware Tetrapod in <a href="https://github.com/joakimeriksson/fm1-emu">fm1-emu</a>, an emulator of the FM-1 by Joakim Eriksson. This project is independent of the manufacturer of the FM-1. The page sends nothing anywhere, and it forgets your changes when you close it.</p>
       <footer>
         <a href="https://github.com/g-whiz/tetrapod/tree/@REVISION@">Source code of this version</a>
         <a href="licences.txt">Licences</a>

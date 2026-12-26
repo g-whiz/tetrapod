@@ -20,7 +20,7 @@ The crate `vave-ui` turns presses and turns of the controls into changes of a so
 - The icons of the drums.
 - The page of the simulation is published.
 
-On 2026-12-26 the owner decided that the page of the emulator is published too, and said: "You can make both public on gh pages. Exposing the firmware image is totally fine".
+On 2026-12-26 the owner also decided that the page of the emulator is published: "You can make both public on gh pages. Exposing the firmware image is totally fine".
 
 The font Rubik was shown to the owner, who did not object. That is not a decision.
 
@@ -64,15 +64,15 @@ The image is for the emulator only. It has no recovery core, starts no watchdog,
 - Its first screen says that it must never be flashed.
 - `device-package`, `flash-check`, and `flash` accept only `vave-firmware` and `vave-firmware-test`.
 - The check of a package rejects an application that holds the address of the log register, whatever name the file and the package have (Section 4.3 of `docs/design/flash-gate.md`). This image writes its log there.
-- The pages offer no package of it. The page of the emulator holds the plain image, and the check of a package rejects that file because it does not name the FM-1. M-Flasher 0.13.0 takes it neither as a package, because its header has a wrong CRC, nor as a full backup, because it is too short, nor as a bootloader.
+- The pages offer no package of it. The page of the emulator holds the plain image, and the check of a package rejects that file because it does not name the FM-1. M-Flasher 0.13.0 does not accept it as a package, because its header has a wrong CRC, or as a full backup, because it is too short. It does not accept it as a bootloader either.
 
-These points do not stop a person who makes a package of the plain image with another tool. `check-device-self-test` packs the image as only an emulator reads it, to show that the check rejects such a package too.
+These points do not stop a person who makes a package of the plain image with another tool. `check-device-self-test` packs the image in a form that only an emulator reads, to show that the check rejects such a package too.
 
 ## 5. The Pages
 
 ### 5.1. The Page of the Emulator
 
-`just emulator-page` builds a page with this image and serves it on 127.0.0.1. The files of the page are in `tools/emulator-page/`. The page uses the emulator, the drawing of the front panel, and the audio thread of fm1-emu, from the commit that the emulator runner pins. The commit identifies all its files. `worklet.patch` lets the audio thread start the plain image, so the page needs no package.
+`just emulator-page` builds a page with this image and serves it on 127.0.0.1. The page's own files are in `tools/emulator-page/`. The page uses the emulator, the drawing of the front panel, and the audio thread of fm1-emu, from the commit that the emulator runner pins. The commit identifies all its files. `worklet.patch` lets the audio thread start the plain image, so the page needs no package. `panel.patch` removes the name of another firmware from the drawing of the front panel.
 
 The page of fm1-emu itself is not used. It asks another server for firmware, loads its 3D view from another server, and lists the firmware of others. It also keeps the first image that it ran in the browser, so a visitor would not get a newer one.
 
@@ -80,7 +80,7 @@ The page of fm1-emu itself is not used. It asks another server for firmware, loa
 | --- | --- |
 | `fm1_web.wasm` | The emulator and the drawing of the front panel |
 | `worklet.js` | Runs the emulator in the audio thread, which paces it |
-| `main.js` | The controls, the display, and the load of the emulator |
+| `main.js` | The controls, the display, and the measured load of the emulator |
 | `vave-emulator-only.bin` | The plain image `vave-prototype` |
 | `index.html`, `style.css` | The page |
 | `licences.txt`, `gpl-3.0.txt` | The licences of the parts and of the page |
@@ -90,9 +90,9 @@ The page of fm1-emu itself is not used. It asks another server for firmware, loa
 - `scripts/emulator-page` checks the files as `scripts/interface-page` does (Section 5.2). It also fails if `licences.txt` does not name a crate of the emulator or of the image.
 - Both WebAssembly modules are built with the same pinned release of Rust.
 
-A control is held by a click with Shift and released by another click or by Esc. On the computer's keyboard, a key is held as long as it is pressed. The keys F3 to B3 and the four knobs have no key on the keyboard, so they need the mouse.
+A control is held by a click with Shift and released by another click or by Esc. On the computer's keyboard, a key is held as long as it is pressed. The keys F3 to B3, F#5, and G5, the four knobs, and MASTER have no key on the keyboard, so they need the mouse or touch.
 
-The page starts at 160 MHz and also offers 200 MHz. This table compares both with 120 MHz while a scene plays. The columns for the image come from the emulated processor and are the same on every computer. The last column is the measured processor time as a share of one core of a desktop computer (Core i7-12650H, Node, load average 20 to 40 on 16 threads).
+The page starts at 160 MHz and also offers 200 MHz. This table compares both with 120 MHz while a scene plays. The columns for the image come from the emulated processor and are the same on every computer. The last column is the measured processor time as a share of one core of a desktop computer (Core i7-12650H, Node, 16 threads), on which other programs ran too. Its two values at 160 and 200 MHz come from two runs of 8 s each, at a load average of about 20. Two earlier runs at a load average of 34 to 39 needed 145 % and 157 % at 160 MHz, and 201 % and 176 % at 200 MHz. The value at 120 MHz comes from one run.
 
 | Clock | Cycles that the image uses | Pictures per second | Late blocks of sound | Emulator |
 | --- | --- | --- | --- | --- |
@@ -100,7 +100,7 @@ The page starts at 160 MHz and also offers 200 MHz. This table compares both wit
 | 160 MHz | 91 % | 29 | 0 | 75 % and 105 % |
 | 200 MHz | 80 % | 32 | 0 | 121 % and 123 % |
 
-At 120 MHz, the image has no time left and draws half as many pictures. At 200 MHz, it draws a few more than at 160 MHz, but the emulator needs more of the computer.
+At 120 MHz, the image has almost no time left and draws about half as many pictures as at 160 MHz. At 200 MHz, it draws a few more than at 160 MHz, but the emulator needs more of the computer.
 
 ### 5.2. The Page of the Simulation
 
@@ -137,14 +137,14 @@ The emulator was the first plan for this page. It can start the plain image with
 
 ### 5.3. Publishing
 
-The workflow `.github/workflows/pages.yml` publishes both pages on GitHub Pages, where everyone can see them. The simulation is at the root of the site, and the emulator is in `emulator/`. Each page links the other, and these links work only on the site. The workflow starts only by hand and only on `main`. Its first job builds the pages with `just pages-publishable` and uploads the files. Its second job may publish, so it checks out nothing and runs no code of the repository. `just check-workflow-pins` accepts the permissions `pages: write` and `id-token: write` in this job and nowhere else. In return, it requires that the workflow starts only by hand, that this job names the environment `github-pages`, and that every step of it uses `actions/deploy-pages`.
+The workflow `.github/workflows/pages.yml` publishes both pages on GitHub Pages, where everyone can see them. The simulation is at the root of the site, and the emulator is in `emulator/`. Each page links to the other, and these links work only on the site. The workflow starts only by hand and only on `main`. Its first job builds the pages with `just pages-publishable` and uploads the files. Its second job may publish, so it checks out nothing and runs no code of the repository. `just check-workflow-pins` accepts the permissions `pages: write` and `id-token: write` in this job and nowhere else. In return, it requires that the workflow starts only by hand, that this job names the environment `github-pages`, and that every step of it uses `actions/deploy-pages`.
 
 The repository on GitHub needs these two settings, which only a person with access to its settings changes:
 
 - Pages is on, and its source is GitHub Actions.
 - The environment `github-pages` exists, and its deployment branches are limited to the branch `main`.
 
-`just interface-page-publish` reads both settings and starts nothing if one of them is different or cannot be read. When the run appears, the recipe compares its commit with the `main` that it checked, and cancels the run if they differ. `just publish-page-self-test` checks this with a stand-in for `gh`, and `just page-files-self-test` checks the check of the files.
+`just interface-page-publish` reads both settings and starts nothing if one of them is different or cannot be read. When the run appears, the recipe compares its commit with the `main` that it checked, and cancels the run if they differ. `just publish-page-self-test` checks this with a stand-in for `gh`, and `just page-files-self-test` tests the check of the files.
 
 These conditions hold for every page that is published:
 
@@ -182,7 +182,7 @@ Samples stay out of the repository, and this image has none. An image with sampl
 - `vave-firmware` has the feature `emulator-prototype`, which is off by default and builds the binary `vave-prototype`.
 - `vave-demo` and `vave-web` have no Cargo features. `vave-web` uses the standard library and runs in a browser and on the host.
 - A full song refuses a new note. The interface keeps the song as it is, and a flag tells the caller.
-- If the browser cannot emulate the image in real time, the sound breaks up, and the page says so. Another clock can be chosen in the page. At 120 MHz the image itself is too slow, and at 160 MHz it is not (Section 5.1).
+- If the browser cannot emulate the image in real time, the sound breaks up, and the page says so. At 160 MHz the emulator needs less of the computer than at 200 MHz, and the page offers both. At 120 MHz the image itself has almost no time left (Section 5.1).
 
 ## 10. References
 
