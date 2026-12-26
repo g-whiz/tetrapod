@@ -29,6 +29,8 @@ mod identifiers;
 #[cfg(test)]
 mod interruptions;
 #[cfg(test)]
+mod later_parameters;
+#[cfg(test)]
 mod limits;
 #[cfg(test)]
 mod modules;
@@ -46,6 +48,10 @@ mod raw;
 mod round_trips;
 #[cfg(test)]
 mod sequences;
+#[cfg(test)]
+mod settings;
+#[cfg(test)]
+mod shared_modules;
 #[cfg(test)]
 mod stores;
 #[cfg(test)]

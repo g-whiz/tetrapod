@@ -296,7 +296,7 @@ Three ways to go back were compared. The RAM is calculated. The cycles come from
 
 | | Old values in a ring | Copy of the affected clip | Copy of the song |
 | --- | --- | --- | --- |
-| RAM for one step | 16 bytes for each changed note or value | 372 bytes for a clip with 16 notes and 2 lanes of 8 values, 2,676 for the largest | 10,256 bytes, and 14,032 with the patches |
+| RAM for one step | 16 bytes for each changed note or value | 372 bytes for a clip with 16 notes and 2 lanes of 8 values, 2,676 for the largest | 10,384 bytes, and 14,160 with the patches |
 | Steps in 4 KiB | 256 with one change each | 11 of the smaller clips, 1 of the largest | None |
 | Time to record | 23,000 cycles for a note in a full clip while the step is short | About 7,000 cycles at the start of a step (estimate) | 25,700 cycles at the start of a step |
 | Time to go back | 4,800 cycles for one note, and 227,000 for the fullest clip | About 7,000 cycles (estimate) | 25,700 cycles |
