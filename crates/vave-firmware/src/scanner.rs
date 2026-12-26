@@ -7,7 +7,7 @@ use fm1::{
     panel::{Button, Controls, Encoder, Event, Leds, PianoKey, Play, PlayLedState, Switch},
     time::{Timers, cycles},
 };
-use vave_app::PacketKind;
+use vave_app::{Dimmer, PacketKind, PanelLights, pulse_brightness};
 use vave_recovery::PacketQueue;
 
 const TICKS_PER_MS: u32 = Timers::CRYSTAL_HZ / 1000;
@@ -24,6 +24,8 @@ pub(crate) static INPUTS: PacketQueue<INPUT_PACKETS> = PacketQueue::new();
 /// The lights that are on, with one bit for each key and button in the order of their
 /// numbers.
 static LIGHTS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+/// The lights that pulse, in the same order.
+static PULSING_LIGHTS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 static MILLIS: AtomicU32 = AtomicU32::new(0);
 static BATTERY: AtomicU32 = AtomicU32::new(NO_COUNT);
 
@@ -37,20 +39,42 @@ pub(crate) fn battery() -> Option<u16> {
     u16::try_from(BATTERY.load(Ordering::Relaxed)).ok()
 }
 
-/// Switches the lights on whose bits are set, and the others off.
-pub(crate) fn set_lights(words: [u32; 2]) {
-    for (light, word) in LIGHTS.iter().zip(words) {
-        light.store(word, Ordering::Relaxed);
+/// Shows these lights from the next sweep on, and switches the others off.
+pub(crate) fn set_lights(lights: PanelLights) {
+    for (statics, words) in [(&LIGHTS, lights.on), (&PULSING_LIGHTS, lights.pulsing)] {
+        for (light, word) in statics.iter().zip(words) {
+            light.store(word, Ordering::Relaxed);
+        }
     }
 }
+
+fn load(words: &[AtomicU32; 2]) -> [u32; 2] {
+    words.each_ref().map(|word| word.load(Ordering::Relaxed))
+}
+
+/// Buttons whose light stays at one brightness, to find the dimmest one without flicker.
+/// The first one is dimmer than any pulse and repeats as slowly as the slowest pattern.
+#[cfg(feature = "recovery-test")]
+const STEADY_LIGHTS: [(Button, u16); 3] = [
+    (Button::Env, Dimmer::FULL / 7),
+    (Button::Lfo, Dimmer::FULL / 4),
+    (Button::Glo, Dimmer::FULL / 7 * 2),
+];
 
 /// Reads the panel one column at a time.
 #[derive(Debug)]
 pub(crate) struct Scanner {
     controls: Controls,
-    leds: Leds,
-    /// What `leds` shows, or nothing at the start.
-    lights: Option<[u32; 2]>,
+    /// What a sweep shows while the pulsing lights are dark, and while they are lit.
+    leds: [Leds; 2],
+    /// What takes the place of `leds` at the end of the sweep.
+    next_leds: Option<[Leds; 2]>,
+    /// The newest lights that were turned into `Leds`, or nothing at the start.
+    lights: Option<PanelLights>,
+    dimmer: Dimmer,
+    is_pulse_lit: bool,
+    #[cfg(feature = "recovery-test")]
+    steady_dimmers: [Dimmer; STEADY_LIGHTS.len()],
     last_millisecond: u32,
     /// The keys and buttons whose release waits for room in the queue, one bit each.
     releases: u64,
@@ -64,8 +88,13 @@ impl Scanner {
         controls.enable_battery();
         Self {
             controls,
-            leds: Leds::default(),
+            leds: [Leds::default(); 2],
+            next_leds: None,
             lights: None,
+            dimmer: Dimmer::default(),
+            is_pulse_lit: false,
+            #[cfg(feature = "recovery-test")]
+            steady_dimmers: [Dimmer::default(); STEADY_LIGHTS.len()],
             last_millisecond: cycles(),
             releases: 0,
             volume: None,
@@ -86,15 +115,18 @@ impl Scanner {
             // processor that has crashed can hold it for good.
             MILLIS.store(millis().wrapping_add(1), Ordering::Relaxed);
         }
-        if let Some(scan) = self.controls.scan(&self.leds) {
+        let leds = &self.leds[usize::from(self.is_pulse_lit)];
+        if let Some(scan) = self.controls.scan(leds) {
             let count = scan.battery_raw().map_or(NO_COUNT, u32::from);
             BATTERY.store(count, Ordering::Relaxed);
             for event in scan.events() {
                 self.report(event);
             }
+            self.start_sweep();
+        } else {
+            self.prepare_leds();
         }
         self.send_waiting();
-        self.show_lights();
     }
 
     /// Puts an event into the queue. A press or a turn that finds it full is lost. A lost
@@ -144,26 +176,63 @@ impl Scanner {
         }
     }
 
-    fn show_lights(&mut self) {
-        let words = LIGHTS.each_ref().map(|word| word.load(Ordering::Relaxed));
-        if self.lights == Some(words) {
-            return;
-        }
-        self.lights = Some(words);
-        let [low, high] = words.map(u64::from);
-        let lights = low | high << 32;
-        let is_on = |number: u8| lights >> number & 1 != 0;
-        for key in PianoKey::all() {
-            self.leds.set(key, is_on(key.index()));
-        }
-        for (number, button) in (PianoKey::COUNT..).zip(Button::ALL) {
-            match (button, is_on(number)) {
-                (Button::Play, true) => self.leds.set_play(PlayLedState::Green),
-                (Button::Play, false) => self.leds.set_play(PlayLedState::Red),
-                (_, is_on) => self.leds.set(button, is_on),
-            }
+    /// Turns new lights into `Leds`. This is left out at the end of a sweep, whose scan
+    /// takes longest.
+    fn prepare_leds(&mut self) {
+        let lights = PanelLights {
+            on: load(&LIGHTS),
+            pulsing: load(&PULSING_LIGHTS),
+        };
+        if self.lights != Some(lights) {
+            self.lights = Some(lights);
+            self.next_leds = Some(leds(lights));
         }
     }
+
+    /// Decides what the next sweep shows. Within a sweep nothing changes, so every column
+    /// gets the same number of lit sweeps.
+    fn start_sweep(&mut self) {
+        if let Some(leds) = self.next_leds.take() {
+            self.leds = leds;
+        }
+        self.is_pulse_lit = self.dimmer.is_lit(pulse_brightness(millis()));
+        #[cfg(feature = "recovery-test")]
+        for (dimmer, (button, brightness)) in self.steady_dimmers.iter_mut().zip(STEADY_LIGHTS) {
+            self.leds[usize::from(self.is_pulse_lit)].set(button, dimmer.is_lit(brightness));
+        }
+    }
+}
+
+/// Returns what a sweep shows while the pulsing lights are dark, and while they are lit.
+fn leds(lights: PanelLights) -> [Leds; 2] {
+    let [on, pulsing] = [lights.on, lights.pulsing].map(|words| {
+        let [low, high] = words.map(u64::from);
+        low | high << 32
+    });
+    let is_set = |lights: u64, number: u8| lights >> number & 1 != 0;
+    let mut dark = Leds::default();
+    for (number, switch) in switches().filter(|(number, _)| !is_set(pulsing, *number)) {
+        show(&mut dark, switch, is_set(on, number));
+    }
+    let mut lit = dark;
+    for (_, switch) in switches().filter(|(number, _)| is_set(pulsing, *number)) {
+        show(&mut lit, switch, true);
+    }
+    [dark, lit]
+}
+
+fn show(leds: &mut Leds, switch: Switch, is_on: bool) {
+    match (switch, is_on) {
+        (Switch::Button(Button::Play), true) => leds.set_play(PlayLedState::Green),
+        (Switch::Button(Button::Play), false) => leds.set_play(PlayLedState::Red),
+        _ => leds.set(switch, is_on),
+    }
+}
+
+/// Returns every key and button with its number.
+fn switches() -> impl Iterator<Item = (u8, Switch)> {
+    let buttons = Button::ALL.into_iter().map(Switch::Button);
+    (0..).zip(PianoKey::all().map(Switch::Piano).chain(buttons))
 }
 
 fn number(switch: Switch) -> Option<u8> {

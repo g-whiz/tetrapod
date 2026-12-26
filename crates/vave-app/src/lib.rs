@@ -2,12 +2,13 @@
 //!
 //! The firmware owns the hardware and calls an [`App`] from its main loop. It passes on
 //! each [`Input`] of the panel, asks for the next block of audio, sends each [`Region`]
-//! of a picture to the display, and switches the lights that [`App::lights`] names. The
+//! of a picture to the display, and shows the lights that [`App::lights`] names. The
 //! crate knows nothing of the recovery core, except the format of its [`LoadReport`],
 //! so a later version may change everything behind this interface.
 //!
 //! The crate is portable. It uses only `core`, allocates nothing, and holds no unsafe
 //! code. Only [`App::render`], [`App::give_way`], and [`limit`] are meant for the audio path.
+//! [`Dimmer`] and [`pulse_brightness`] are meant for the interrupt that scans the panel.
 //!
 //! # Features
 //!
@@ -19,11 +20,13 @@
 mod app;
 mod clock;
 mod input;
+mod lights;
 mod limit;
 mod load;
 
 pub use app::{App, BLOCK_FRAMES, Block, REGION_HEIGHT, Storage};
 pub use input::{Input, PacketKind};
+pub use lights::{Dimmer, PanelLights, pulse_brightness};
 pub use limit::limit;
 pub use vave_recovery::LoadReport;
 pub use vave_ui::{Region, Time};

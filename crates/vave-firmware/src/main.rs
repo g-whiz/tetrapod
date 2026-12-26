@@ -35,7 +35,8 @@
 //!   Turns on `emulator-log`. Off by default.
 //! - `recovery-test`: Makes a test build. It takes messages that make the image
 //!   fail on purpose, gives the recovery core the limits of a test build, and
-//!   replaces every sample of the audio output with silence. Off by default.
+//!   replaces every sample of the audio output with silence. It also lights five
+//!   buttons, to compare a pulse, a blink, and steady dim lights. Off by default.
 
 #![cfg_attr(target_os = "none", no_std, no_main, feature(asm_experimental_arch))]
 
@@ -50,6 +51,8 @@ mod status;
 mod stop;
 #[cfg(feature = "recovery-test")]
 mod test_commands;
+#[cfg(feature = "recovery-test")]
+mod test_lights;
 mod vector;
 
 use fm1::{
@@ -262,7 +265,10 @@ impl Device {
         }
         if now.millis_since(self.last_lights) >= LIGHTS_MILLIS {
             self.last_lights = now;
-            scanner::set_lights(self.app.lights(now));
+            let lights = self.app.lights(now);
+            #[cfg(feature = "recovery-test")]
+            let lights = test_lights::add_to(lights, now);
+            scanner::set_lights(lights);
         }
     }
 

@@ -236,7 +236,7 @@ Until the glue installs its entry, the vector of the bootloader applies. On anot
 
 ## 10. Test Commands
 
-The Cargo feature `recovery-test` is on in test builds and off in release builds. It selects the parameters of a test build, replaces each finished block of audio with zeros, as Section 9.4 of `docs/design/device-access.md` requires, and adds the test commands to the glue.
+The Cargo feature `recovery-test` is on in test builds and off in release builds. It selects the parameters of a test build, replaces each finished block of audio with zeros, as Section 9.4 of `docs/design/device-access.md` requires, adds the test commands to the glue, and lights five buttons for a comparison (Section 5.1 of `docs/design/instrument.md`).
 
 The main loop reads the commands from the queue of Section 5.2, and the core does not know them. They have the form `F0 7D 56 42 cc F7`:
 

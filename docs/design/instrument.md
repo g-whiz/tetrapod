@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-25 |
+| Date | 2026-12-26 |
 | Applies to | The crates `vave-app` and `vave-panel`, and the display, the panel, and the main loop of `vave-firmware` |
 
 ## Abstract
@@ -35,12 +35,12 @@ The sounds are those of `vave-demo` (Section 4 of `docs/design/interface-code.md
 | `give_way` | Takes a voice away and counts a late block |
 | `take` | Obeys an `Input`, which `Input::from_packet` reads from the packets of the panel |
 | `advance` | Lets the time pass, once a millisecond |
-| `lights` | Tells which lights are on, one bit for each key and button |
+| `lights` | Tells which lights are on and which ones pulse, one bit for each key and button. The interface lets none pulse yet. |
 | `draw_next` | Prepares the next part of a waveform, or draws the next step of a picture when it is due, and passes on each region that changed. The next picture is due 40 ms after the end of the last one. When both are due, they take turns, so a knob that turns all the time does not stop the pictures. |
 | `note_block`, `take_load` | Collect and return the figures of the load report (Section 4.1 of `docs/design/clock-and-status.md`) |
 | `play_demo` | Starts a scene as its key does, for the test command `17` |
 
-The crate exists so that most changes stay out of the dependency hash. The hash covers `main.rs`, but no safe crate of the workspace except `vave-recovery`, `vave-panel`, and the files `lib.rs` and `limit.rs` of `vave-app`. `lib.rs` is covered because it decides which function the firmware calls as `limit`. Of the crates with sounds and screens, `main.rs` names only `vave-app`, so other sounds and screens need no new bootstrap session, as long as `lib.rs` stays the same.
+The crate exists so that most changes stay out of the dependency hash. The hash covers `main.rs`, but no safe crate of the workspace except `vave-recovery`, `vave-panel`, and the files `lib.rs`, `lights.rs`, and `limit.rs` of `vave-app`. The service interrupt uses `lights.rs` (Section 5.1). `lib.rs` is covered because it decides which functions the firmware calls. The interface can let a light pulse without a new bootstrap session, because `App::lights` is not covered. Of the crates with sounds and screens, `main.rs` names only `vave-app`, so other sounds and screens need no new bootstrap session, as long as `lib.rs` stays the same.
 
 `App::new` computes the two breaks that stand in for the recordings of the sampler. This takes longer than a block, so the firmware creates the `App` before it starts the audio output.
 
@@ -109,9 +109,49 @@ TIMER2 is the only periodic interrupt. It comes every 200 us and reads one colum
 
 `scanner.rs` puts each press, release, and turn into a queue of 64 packets. No release is lost, because a lost one would leave a key held for good. When the queue is full, a release waits for room, and so does the last position of MASTER, but a new press or turn is lost. A press is also lost while a release waits, because it could overtake that release.
 
-The scanner also stores the battery count, which `fm1` reads during the scan, and it counts the milliseconds of TIMER4. The main loop stores the lights as two words, which the interrupt shows. PLAY is green when it is on and red when it is off.
+The scanner also stores the battery count, which `fm1` reads during the scan, and it counts the milliseconds of TIMER4. The main loop stores two words for the lights that are on and two for those that pulse. PLAY is green when it is on and red when it is off. When it pulses, it changes between green and dark.
 
 The packets hold only numbers, in the order of the controls in `fm1`. `vave-app` gives them their meaning, so a changed meaning does not change the dependency hash.
+
+### 5.1. Brightness of the Lights
+
+The panel lights the LEDs of one column at a time, so a light that is on gets at most 1/11 of the time. The interrupt makes a light dimmer by leaving it dark in some sweeps. It changes what it shows only between two sweeps, so every column gets the same share. The scan rate and the reading of the keys stay the same.
+
+`lights.rs` of `vave-app` holds the brightness of a pulse and spreads the lit sweeps. A pulse lasts 2,048 ms and moves between 1/4 and full brightness. It follows a raised cosine of the lightness L* of the CIE, so it looks even to the eye. The brightness changes at most every 32 ms.
+
+A sweep takes 2.2 ms, so 455 sweeps fit into a second. A pattern of n sweeps then repeats 455 / n times a second (calculated):
+
+| Brightness | The pattern repeats at |
+| --- | --- |
+| 1/4, the lowest one of a pulse | 114 Hz |
+| Fractions with the denominators 5, 6, and 7 | 91, 76, and 65 Hz |
+
+A pulse uses only the 15 fractions from 1/4 to 1 whose denominator is at most 7, so no part of a steady pattern is slower than 65 Hz. Its largest steps are from 6/7 to 1, which is 5.8 of the 100 units of L*, and from 1/3 to 2/5, which is 5.1 (calculated).
+
+The alternative was a pattern of 4 sweeps with 1 to 4 lit ones, and a mixture of neighbouring patterns for the levels between them. It has finer steps, but the mixture adds slow changes. At a level of 21/64 it changes the brightness by 41% of its mean, up and down, at 36 Hz, and at 19/64 by 30% at 21 Hz (calculated). The eye sees changes at these rates.
+
+The test build shows lights for a comparison on five buttons that the interface leaves dark:
+
+| Button | Light |
+| --- | --- |
+| FX | Pulses |
+| SEL | Blinks slowly, on for 1.6 s of every 2 s |
+| ENV | Steady at 1/7, which is dimmer than any pulse and repeats at 65 Hz |
+| LFO | Steady at 1/4, 114 Hz |
+| GLO | Steady at 2/7, 65 Hz |
+
+The interrupt keeps two finished states of the LEDs, one with the pulsing lights dark and one with them lit, and picks one of them for each sweep. It builds both again only when the main loop has changed the lights, and never in the scan that ends a sweep, because that scan takes longest.
+
+These are the cycles of one scan of the release build, by the calibrated value of Section 5.5 of `docs/design/benchmark.md`, without the wait of 10 us and without misses of the caches. They were counted in the emulator on 2026-12-26 over 3,300 scans, half of them during the demo song:
+
+| Scan | Without dimming | With it |
+| --- | --- | --- |
+| Mean of all | 5,011 | 5,118 |
+| Usual one | 3,915 | 4,035 |
+| End of a sweep, with the poll of USB, longest | 13,676 | 13,630 |
+| Usual one that also builds new states, longest | 7,652 | 11,597 |
+
+The test build, with its five lights, takes 5,181 cycles in the mean. The dimming therefore costs about 0.17% of a core at 320 MHz, and 0.26% in the test build (calculated).
 
 ## 6. The Main Loop
 
@@ -153,13 +193,14 @@ The test build enters download mode after 300 s without a keep-alive message, so
 
 ## 8. Checks
 
-Host tests cover `vave-app`, with samples above full scale for its limit, and `vave-panel`. One of them compares the start-up with a second copy of the published list.
+Host tests cover `vave-app`, with samples above full scale for its limit and every brightness of a pulse, and `vave-panel`. One of them compares the start-up with a second copy of the published list.
 
 `just check-device-sound` and `just check-device-silence` run a script on an image in the emulator. They check this:
 
 - The display gets the six commands of the driver, the whole start-up with its waits, and then a picture. Nothing else comes between them.
 - No command `FA`, `FC`, or `FE` ever goes out. The runner checks this in every scenario.
 - The light of a clip is on, and the light of EDIT is off.
+- In the test build, the light of FX pulses twice in 4.1 s, that of SEL blinks, and those of ENV, LFO, and GLO have their steady brightness. In the release build, all five are dark.
 - The keys start the song and open screens.
 - No sample is louder than a quarter of full scale, also with MASTER and the levels of all tracks at their ends. The loudest one must then be above an eighth, so that a missing division shows. In the test build every sample is 0.
 - The song goes on when the cable is put in or pulled, and when the battery is empty.
@@ -177,10 +218,11 @@ The emulator does not show the picture as a real panel does, the colours of the 
 3. How long do a block and a step take on the unit? The load report of the test build answers it.
 4. Should the firmware show the battery count, and warn at a low one?
 5. What does the first byte `A6` of the command `D0` do, and does this panel need it?
+6. Does the pulse look soft on the unit, and which of the steady lights of the test build flicker (Section 5.1)?
 
 ## 10. Security Considerations
 
-The threat is a faulty build, and physical access is out of scope. `panel_setup.rs` contains unsafe code for the three registers of Section 4.2, and it, `scanner.rs`, and the limit of the audible build in `crates/vave-app/src/limit.rs` with its export in `lib.rs` are on the dependency list. `vave-app` and `vave-panel` hold no unsafe code. The packets of the panel come from the interrupt, and `from_packet` refuses every number that names no control.
+The threat is a faulty build, and physical access is out of scope. `panel_setup.rs` contains unsafe code for the three registers of Section 4.2, and it, `scanner.rs`, `lights.rs` of `vave-app`, and the limit of the audible build in `crates/vave-app/src/limit.rs` with its export in `lib.rs` are on the dependency list. `vave-app` and `vave-panel` hold no unsafe code. The packets of the panel come from the interrupt, and `from_packet` refuses every number that names no control.
 
 `vave-panel` has the licence MPL-2.0 of its source (Section 2 of `docs/research/prior-art.md`). It is a crate of its own so that this licence covers no other file.
 

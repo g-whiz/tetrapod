@@ -25,7 +25,7 @@ use fm1::{
     entry,
 };
 use static_cell::{ConstStaticCell, StaticCell};
-use vave_app::Input;
+use vave_app::{Input, PanelLights};
 use vave_demo::{Memory, Sound};
 use vave_ui::{
     Interface, Picture, Session, Shown, Time,
@@ -171,7 +171,10 @@ impl Device {
         }
         if now.millis_since(self.last_lights) >= LIGHTS_MILLIS {
             self.last_lights = now;
-            scanner::set_lights(self.interface.lights(self.session, now).by_number());
+            scanner::set_lights(PanelLights {
+                on: self.interface.lights(self.session, now).by_number(),
+                pulsing: [0; 2],
+            });
         }
     }
 

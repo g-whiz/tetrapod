@@ -107,7 +107,7 @@ fn a_knob_that_turns_all_the_time_does_not_stop_the_pictures() {
 #[test]
 fn the_light_of_play_follows_the_song() {
     let mut app = new_app();
-    let is_on = |app: &App| app.lights(Time::from_millis(0))[1] & 1 << (PLAY - 32) != 0;
+    let is_on = |app: &App| app.lights(Time::from_millis(0)).on[1] & 1 << (PLAY - 32) != 0;
     assert!(!is_on(&app));
     tap(&mut app, PLAY, Time::from_millis(0));
     loudest(&mut app, 4);

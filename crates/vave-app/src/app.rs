@@ -5,7 +5,7 @@ use vave_demo::{Memory, Sound};
 use vave_recovery::LoadReport;
 use vave_ui::{Control, Event, Interface, Picture, Region, Session, Time, canvas::Canvas};
 
-use crate::{Input, clock::Clock, load::LoadMeter};
+use crate::{Input, PanelLights, clock::Clock, load::LoadMeter};
 
 /// The number of frames that [`App::render`] fills.
 pub const BLOCK_FRAMES: usize = 256;
@@ -184,10 +184,13 @@ impl App {
         self.load.advance(now);
     }
 
-    /// Returns which lights are on, in the form of [`Lights::by_number`](vave_ui::Lights::by_number).
+    /// Returns the lights of the panel. No light of the interface pulses yet.
     #[must_use]
-    pub fn lights(&self, now: Time) -> [u32; 2] {
-        self.interface.lights(self.session, now).by_number()
+    pub fn lights(&self, now: Time) -> PanelLights {
+        PanelLights {
+            on: self.interface.lights(self.session, now).by_number(),
+            pulsing: [0; 2],
+        }
     }
 
     /// Prepares the next part of a waveform, or draws the next part of the picture when it

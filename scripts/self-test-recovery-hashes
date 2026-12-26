@@ -91,6 +91,7 @@ expect changed crates/vave-firmware/Cargo.toml 's/^recovery-test = \[\]/recovery
 expect same Cargo.toml 's/^todo = "warn"/todo = "deny"/'
 expect same Cargo.toml 's/^vave-dsp = .*/&\nunused = "1"/'
 expect changed crates/vave-app/src/lib.rs 's/^pub use limit::limit;/pub use app::limit;/'
+expect changed crates/vave-app/src/lights.rs '2i\// another pulse'
 expect same crates/vave-app/src/app.rs '2i\// another instrument'
 expect same crates/vave-dsp/Cargo.toml 's/^description = .*/description = "Another."/'
 

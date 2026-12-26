@@ -5,4 +5,6 @@ mod app;
 #[cfg(test)]
 mod input;
 #[cfg(test)]
+mod lights;
+#[cfg(test)]
 mod limit;

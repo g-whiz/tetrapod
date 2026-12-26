@@ -482,6 +482,7 @@ Some code that the core depends on stays outside it, such as the USB driver. The
 - The USB driver and the interrupt that polls it. If the driver comes from fm1-rust, the list names the files that pin its version.
 - The code that starts the core, and the code that reports progress to it.
 - The code that limits the audio output of an audible build.
+- The code that dims the lights of the panel, because the same interrupt uses it.
 - The code of the status message, because the interrupt that polls USB uses its answer buffer.
 - The code that sets the CPU clock (Section 9.3).
 - The linker scripts that place the core and the parameters.
