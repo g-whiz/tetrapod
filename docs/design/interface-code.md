@@ -84,6 +84,7 @@ The times are proposals. These rules complete the table:
 - A press of a dark button still counts as another control for a held note, which then stays.
 - FX, LFO, GLO, ARP, and REC are dark, because their screens and functions do not exist.
 - All 14 are dark while a request for a project waits.
+- The image `vave-prototype` switches both LEDs of PLAY/STOP together, because the emulator shows only one of them. `just check-device-prototype` checks which buttons are lit on the overview.
 
 In a melody, OCT- and OCT+ turn the pages, so PRESETS changes the octave of the keys while no note is held (proposal).
 

@@ -193,10 +193,11 @@ impl Service {
         for (button, control) in BUTTONS {
             let is_on = lights.is_on(Control::Button(control));
             if button == panel::Button::Play {
+                // The emulator shows only the warm LED of the two.
                 self.leds.set_play(if is_on {
-                    PlayLedState::Green
+                    PlayLedState::Both
                 } else {
-                    PlayLedState::Red
+                    PlayLedState::Off
                 });
             } else {
                 self.leds.set(button, is_on);

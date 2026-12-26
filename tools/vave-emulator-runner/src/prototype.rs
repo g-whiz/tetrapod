@@ -14,15 +14,23 @@ const PIXELS: usize = 240 * 240;
 /// The numbers of the controls in the emulator.
 const OCTAVE_UP: u8 = 1;
 const SEL: u8 = 3;
+const ENV: u8 = 4;
 const EDIT: u8 = 6;
 const HOME: u8 = 8;
+const SEQ: u8 = 11;
 const PLAY: u8 = 12;
+/// The buttons that work on the overview of a song that is stopped and saved.
+const LIT_BUTTONS: [u8; 5] = [ENV, EDIT, HOME, SEQ, PLAY];
 const FIRST_KEY: u8 = 14;
 const CLIP_KEYS: [u8; 3] = [FIRST_KEY, FIRST_KEY + 2, FIRST_KEY + 14];
 const OVERVIEW_KEY: u8 = FIRST_KEY + 1;
 const MIXER_KEY: u8 = FIRST_KEY + 3;
 const SCENE_KEY: u8 = FIRST_KEY + 15;
 const SELECT: u8 = 0;
+
+/// The matrix lights each of its 11 columns in turn, so a lit LED is on for about 9 % of the
+/// time, and this part of it tells a lit one from a dark one.
+const LIT: f32 = 0.03;
 
 /// The loudest sample that counts as silence, of 32,768.
 const SILENCE: u16 = 8;
@@ -40,6 +48,8 @@ pub enum PrototypeError {
     Log(String),
     /// The display did not change after a control was used.
     SameScreen(&'static str),
+    /// Other buttons are lit on the overview than those that work there.
+    Lights(Vec<u8>),
     /// The loudest sample of a part of the script was not what it should be.
     Level(&'static str, u16),
 }
@@ -50,6 +60,7 @@ impl fmt::Display for PrototypeError {
             Self::Fault(reason) => write!(f, "the processor faulted: {reason}"),
             Self::Log(log) => write!(f, "expected only the line of the start, {log}"),
             Self::SameScreen(step) => write!(f, "the screen stays the same after: {step}"),
+            Self::Lights(lit) => write!(f, "the lit buttons on the overview are {lit:?}"),
             Self::Level(step, level) => write!(f, "the loudest sample is {level} in: {step}"),
         }
     }
@@ -94,6 +105,23 @@ impl Script {
     fn tap(&mut self, id: u8) -> Result<(), PrototypeError> {
         self.key(id, true)?;
         self.key(id, false)
+    }
+
+    /// Checks which of the 14 buttons are lit on the overview.
+    fn expect_lights(&mut self) -> Result<(), PrototypeError> {
+        self.board.bus().soc.periph.led_take();
+        self.wait(100)?;
+        let shares = self.board.bus().soc.periph.led_take();
+        let buttons = (0..FIRST_KEY).zip(shares);
+        let lit: Vec<u8> = buttons
+            .filter(|(_, share)| *share > LIT)
+            .map(|(button, _)| button)
+            .collect();
+        if lit == LIT_BUTTONS {
+            Ok(())
+        } else {
+            Err(PrototypeError::Lights(lit))
+        }
     }
 
     fn turn(&mut self, enc: u8, clicks: i32) -> Result<(), PrototypeError> {
@@ -149,6 +177,7 @@ pub fn check_prototype(image: &[u8]) -> Result<(), PrototypeError> {
     script.expect_new_screen("the start")?;
     script.tap(PLAY)?;
     script.expect_new_screen("a key on the first screen")?;
+    script.expect_lights()?;
 
     script.tap(CLIP_KEYS[0])?;
     let level = script.wait(1_500)?;
