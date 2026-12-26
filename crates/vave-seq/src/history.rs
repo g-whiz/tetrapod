@@ -313,8 +313,8 @@ impl History {
 
     fn add(&mut self, song: &mut Song, edit: &Edit) -> Result<(), HistoryError> {
         let is_fitting = match song.touched(edit) {
-            Touched::Few(places) => {
-                let replaced = places.map(|place| song.entry(place?));
+            Touched::Few(locations) => {
+                let replaced = locations.map(|location| song.entry(location?));
                 song.apply(edit)?;
                 self.keep_or_restore(song, replaced)
             }
@@ -357,7 +357,7 @@ impl History {
             self.close_step(song);
         }
         let entry = Entry::Other(previous);
-        if self.holds([Some(entry.place())]) == [false] {
+        if self.holds([Some(entry.location())]) == [false] {
             if self.open == ENTRIES {
                 return Err(HistoryError::StepTooLarge);
             }
@@ -478,13 +478,13 @@ impl History {
         self.entries.get(usize::from(self.position(offset)))
     }
 
-    /// Returns for each place whether the present step has an entry for it.
-    fn holds<const N: usize>(&self, places: [Option<Location>; N]) -> [bool; N] {
+    /// Returns for each location whether the present step has an entry for it.
+    fn holds<const N: usize>(&self, locations: [Option<Location>; N]) -> [bool; N] {
         let mut held = [false; N];
         for offset in self.present_step() {
-            let present = self.entry(offset).map(Entry::place);
-            for (held, place) in held.iter_mut().zip(&places) {
-                *held |= place.is_some() && present == *place;
+            let present = self.entry(offset).map(Entry::location);
+            for (held, location) in held.iter_mut().zip(&locations) {
+                *held |= location.is_some() && present == *location;
             }
         }
         held
@@ -493,7 +493,7 @@ impl History {
     /// Adds what an edit has replaced to the present step. If the step has no room for
     /// it, puts it back into the song and returns `false`.
     fn keep_or_restore(&mut self, song: &mut Song, replaced: [Option<Entry>; 2]) -> bool {
-        let held = self.holds(replaced.map(|entry| Some(entry?.place())));
+        let held = self.holds(replaced.map(|entry| Some(entry?.location())));
         let mut new = replaced;
         for (entry, is_held) in new.iter_mut().zip(held) {
             entry.take_if(|entry| is_held || !is_changed(song, entry));
@@ -535,7 +535,8 @@ impl History {
     /// If the step has no room for it, adds nothing and returns `false`.
     fn keep_content(&mut self, song: &Song, clip: ClipId, content: Content<'_>) -> bool {
         let kept = self.kept_cells(clip);
-        if self.open > 0 {
+        let most = usize::from(self.open) + content.most_cells();
+        if most > usize::from(ENTRIES) {
             let mut missing = 0;
             song.visit_content(clip, content, |cell, _| {
                 missing += u16::from(!kept.contains(cell.byte()));
@@ -556,7 +557,7 @@ impl History {
     fn kept_cells(&self, clip: ClipId) -> Bits {
         let mut cells = Bits::NONE;
         for offset in self.present_step() {
-            if let Some(Location::Cell(id, cell)) = self.entry(offset).map(Entry::place)
+            if let Some(Location::Cell(id, cell)) = self.entry(offset).map(Entry::location)
                 && id == clip
             {
                 cells.insert(cell.byte());
@@ -595,7 +596,7 @@ impl History {
         step: Range<u16>,
         mut exchange: impl FnMut(Other) -> [u8; OTHER_BYTES],
     ) -> (Option<Changed>, bool) {
-        let first = self.entry(step.start).map(Entry::place);
+        let first = self.entry(step.start).map(Entry::location);
         let mut has_changed = exchange_entries(song, &mut self.entries, self.oldest, step.clone());
         self.song_changes = song.changes();
         for offset in step {
@@ -605,7 +606,7 @@ impl History {
                 has_changed = true;
             }
         }
-        let changed = first.map(|place| match place {
+        let changed = first.map(|location| match location {
             Location::Cell(clip, _) => Changed::Clip(clip),
             Location::Launch(scene, _) | Location::SceneMode(scene) => Changed::Scene(scene),
             Location::LowerTuning(index) | Location::UpperTuning(index) => Changed::Tuning(index),
@@ -666,5 +667,5 @@ fn exchange_entries(song: &mut Song, entries: &mut [Entry], oldest: u8, step: Ra
 /// Returns whether the song holds something else than an entry. A value outside the
 /// song counts as changed.
 fn is_changed(song: &Song, entry: &Entry) -> bool {
-    song.entry(entry.place()).as_ref() != Some(entry)
+    song.entry(entry.location()).as_ref() != Some(entry)
 }

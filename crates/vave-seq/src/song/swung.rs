@@ -1,9 +1,9 @@
 //! The places that the notes of a clip get by a swing.
 
-use super::{Song, clip_mut, count_move, note_mut, replace, set_age};
+use super::{Song, chunk_mut, clip_mut, count_move};
 use crate::{
-    CLIP_NOTES, CLIP_STEPS, ClipId, ClipSettings, ClipStep, EditError, Note, NoteLength, Pitch,
-    STEP_NOTES, StepCount, StepLength, Swing, SwingGrid,
+    CLIP_NOTES, CLIP_STEPS, ClipId, ClipSettings, ClipStep, EditError, NOTES_PER_CHUNK, Note,
+    NoteLength, Pitch, STEP_NOTES, StepCount, StepLength, Swing, SwingGrid,
     reading::{micro_timing_pulses, nearest_micro_timing},
     swing::Stretch,
 };
@@ -208,14 +208,16 @@ impl Song {
         count_move(&mut self.chunks, clip);
         let mut has_changed = false;
         for index in 0..usize::from(clip.note_count) {
-            if let Some(entry) = note_mut(&mut self.chunks, clip, index) {
-                let note = swung.moved(index, *entry);
-                let has_new_step = note.step() != entry.step();
-                has_changed |= replace(entry, note);
-                if has_new_step {
-                    set_age(&mut self.chunks, clip, index, 0);
-                }
-            }
+            let Some(chunk) = chunk_mut(&mut self.chunks, clip, index) else {
+                continue;
+            };
+            let Some(present) = chunk.notes.get(index % NOTES_PER_CHUNK).copied() else {
+                continue;
+            };
+            let mut note = swung.moved(index, present);
+            let age = (note.step() != present.step()).then_some(0);
+            has_changed |= note != present;
+            chunk.exchange(index, &mut note, age);
         }
         has_changed
     }

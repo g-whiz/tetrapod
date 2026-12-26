@@ -2,11 +2,14 @@
 
 use vave_mod::{LANES, LaneIndex};
 
-use super::{Ages, Chunk, LaneView, Song, SwungNotes, clip_mut, count_move, release_page};
+use super::{
+    Ages, LaneView, Song, SwungNotes, clip_mut, count_move, release_empty_page,
+    release_unused_chunk, take_chunk, take_page,
+};
 use crate::{
     CLIP_NOTES, CLIPS, ClipId, ClipSettings, ClipStep, Edit, Key, LaneSettings, Launch, Mode,
-    NOTES_PER_CHUNK, Note, PAGES_PER_LANE, Pitch, SceneIndex, Swing, SwingGrid, TRACKS, TrackIndex,
-    TuningOffset, UserTuningIndex,
+    NOTES_PER_CHUNK, Note, OCTAVE, PAGES_PER_LANE, Pitch, SceneIndex, Swing, SwingGrid, TRACKS,
+    TrackIndex, TuningOffset, UserTuningIndex,
     clip::{Clip, Lane, PARTS_PER_PAGE, Page, PagePart},
 };
 
@@ -16,9 +19,9 @@ const FIRST_LANE: usize = FIRST_PART + LANES * LANE_PARTS;
 const SETTINGS: usize = FIRST_LANE + LANES;
 
 /// The number of cells of a clip.
-pub(crate) const CLIP_CELLS: usize = SETTINGS + 1;
+const CLIP_CELLS: usize = SETTINGS + 1;
 
-const HALF_TUNING: usize = 6;
+const HALF_TUNING: usize = OCTAVE / 2;
 
 const _: () = {
     assert!(CLIP_CELLS == 233);
@@ -128,7 +131,7 @@ impl Other {
     }
 }
 
-/// The content of a place at another time.
+/// The content of a [`Location`] at another time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Entry {
     NoNote(ClipId, Cell),
@@ -145,7 +148,7 @@ pub(crate) enum Entry {
 }
 
 impl Entry {
-    pub(crate) const fn place(&self) -> Location {
+    pub(crate) const fn location(&self) -> Location {
         match *self {
             Self::NoNote(clip, cell)
             | Self::Note(clip, cell, _)
@@ -165,7 +168,7 @@ impl Entry {
 /// What an edit can change.
 #[derive(Debug)]
 pub(crate) enum Touched {
-    /// At most two places.
+    /// At most two locations.
     Few([Option<Location>; 2]),
     /// Some of the cells of a clip. No limit of the song refuses the edit.
     Cells(ClipId, Content<'static>),
@@ -186,6 +189,17 @@ pub(crate) enum Content<'a> {
     Lane(LaneIndex),
 }
 
+impl Content<'_> {
+    /// Returns the largest number of cells that this part of a clip can have.
+    pub(crate) const fn most_cells(self) -> usize {
+        match self {
+            Self::All => CLIP_CELLS,
+            Self::Moved(_) => CLIP_NOTES,
+            Self::Lane(_) => 1 + LANE_PARTS,
+        }
+    }
+}
+
 /// Whether an exchange may take a chunk or a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Room {
@@ -197,7 +211,7 @@ pub(crate) enum Room {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Exchanged {
     Done,
-    /// The place is empty now, so its chunk or page may be unused.
+    /// The location is empty now, so its chunk or page may be unused.
     Emptied,
     /// Nothing, because the entry needs a chunk or a page.
     NeedsRoom,
@@ -237,7 +251,7 @@ impl Song {
 
     pub(crate) fn touched(&self, edit: &Edit) -> Touched {
         let cell = |clip, cell: Option<Cell>| cell.map(|cell| Location::Cell(clip, cell));
-        let one = |place| Touched::Few([place, None]);
+        let one = |location| Touched::Few([location, None]);
         match *edit {
             Edit::Reset => Touched::Everything,
             Edit::Clear(clip) => Touched::Cells(clip, Content::All),
@@ -272,9 +286,9 @@ impl Song {
         }
     }
 
-    /// Returns the present content of a place, or `None` outside the song.
-    pub(crate) fn entry(&self, place: Location) -> Option<Entry> {
-        Some(match place {
+    /// Returns the present content of a location, or `None` outside the song.
+    pub(crate) fn entry(&self, location: Location) -> Option<Entry> {
+        Some(match location {
             Location::Cell(id, cell) => {
                 let clip = self.clip(id);
                 if cell.number() < FIRST_PART {
@@ -407,53 +421,35 @@ impl Song {
 
     /// Exchanges an entry that takes and leaves no room.
     fn exchange_item(&mut self, entry: &mut Entry) {
-        let Some(present) = self.entry(entry.place()) else {
+        let Some(present) = self.entry(entry.location()) else {
             return;
         };
         match core::mem::replace(entry, present) {
             Entry::Lane(id, cell, settings) => {
-                self.put_lane(id, cell, settings);
+                if let Some(lane) = cell.lane() {
+                    self.write_lane(id, lane, settings);
+                }
                 self.revise(id);
             }
             Entry::Settings(id, settings) => {
-                if let Some(clip) = clip_mut(&mut self.clips, id) {
-                    clip.settings = settings;
-                }
+                self.write_settings(id, settings);
                 self.revise(id);
             }
             Entry::Launch(scene, track, launch) => {
-                if let Some(entry) = self
-                    .scenes
-                    .get_mut(scene.position())
-                    .and_then(|scene| scene.launches.get_mut(track.position()))
-                {
-                    *entry = launch;
-                }
+                self.write_launch(scene, track, launch);
             }
             Entry::SceneMode(scene, mode) => {
-                if let Some(scene) = self.scenes.get_mut(scene.position()) {
-                    scene.mode = mode;
-                }
+                self.write_scene_mode(scene, mode);
             }
             Entry::LowerTuning(index, offsets) => {
-                if let Some(half) = self
-                    .tunings
-                    .get_mut(index.position())
-                    .and_then(|tuning| tuning.offsets_mut().first_chunk_mut())
-                {
-                    *half = offsets;
-                }
+                self.write_offsets(index, 0, offsets);
             }
             Entry::UpperTuning(index, offsets) => {
-                if let Some(half) = self
-                    .tunings
-                    .get_mut(index.position())
-                    .and_then(|tuning| tuning.offsets_mut().last_chunk_mut())
-                {
-                    *half = offsets;
-                }
+                self.write_offsets(index, HALF_TUNING, offsets);
             }
-            Entry::Seed(seed) => self.seed = seed,
+            Entry::Seed(seed) => {
+                self.write_seed(seed);
+            }
             Entry::NoNote(..) | Entry::Note(..) | Entry::Values(..) | Entry::Other(_) => {}
         }
     }
@@ -475,24 +471,24 @@ impl Song {
         let is_moved = same_pitch.is_some_and(|present| present.step() != note.step());
         let place = cell.number();
         let clip = clip_mut(&mut self.clips, id)?;
-        let chunk = clip.chunks.get_mut(place / NOTES_PER_CHUNK)?;
-        if chunk.is_none() && room == Room::Take {
-            *chunk = self.chunks.take(Chunk::EMPTY);
-        }
-        let chunk = (*chunk)?;
+        let chunk = match room {
+            Room::Take => take_chunk(&mut self.chunks, clip, place),
+            Room::Leave => *clip.chunks.get(place / NOTES_PER_CHUNK)?,
+        }?;
         if is_moved && let Some(has_moved) = clip_mut(&mut counts.has_moved, id) {
             if !*has_moved {
                 count_move(&mut self.chunks, clip);
             }
             *has_moved = true;
         }
-        let chunk = self.chunks.get_mut(chunk)?;
-        core::mem::swap(chunk.notes.get_mut(place % NOTES_PER_CHUNK)?, note);
-        if is_moved {
-            chunk.ages.set(place % NOTES_PER_CHUNK, 0);
+        let age = if is_moved {
+            Some(0)
         } else if same_pitch.is_none() {
-            chunk.ages.set(place % NOTES_PER_CHUNK, Ages::SETTLED);
-        }
+            Some(Ages::SETTLED)
+        } else {
+            None
+        };
+        self.chunks.get_mut(chunk)?.exchange(place, note, age);
         Some(if present.is_some() {
             NoteBefore::Present
         } else {
@@ -507,24 +503,19 @@ impl Song {
         values: &mut PagePart,
         room: Room,
     ) -> Exchanged {
-        let (page, part) = cell.part();
-        let entry = clip_mut(&mut self.clips, id)
-            .and_then(|clip| clip.lane_mut(cell.lane()?)?.as_mut())
-            .and_then(|lane| lane.pages.get_mut(page));
-        let mut index = entry.as_ref().and_then(|entry| **entry);
-        if index.is_none() {
-            if *values == PagePart::EMPTY {
-                return Exchanged::Done;
-            }
-            if let Some(entry) = entry
-                && room == Room::Take
-            {
-                index = self.pages.take(Page::EMPTY);
-                *entry = index;
-            }
-        }
+        let (number, part) = cell.part();
+        let lane =
+            clip_mut(&mut self.clips, id).and_then(|clip| clip.lane_mut(cell.lane()?)?.as_mut());
+        let index = lane.and_then(|lane| match room {
+            Room::Take if *values != PagePart::EMPTY => take_page(&mut self.pages, lane, number),
+            Room::Take | Room::Leave => *lane.pages.get(number)?,
+        });
         let Some(page) = index.and_then(|index| self.pages.get_mut(index)) else {
-            return Exchanged::NeedsRoom;
+            return if *values == PagePart::EMPTY {
+                Exchanged::Done
+            } else {
+                Exchanged::NeedsRoom
+            };
         };
         let is_empty = page.exchange_part(part, values);
         self.revise(id);
@@ -547,30 +538,23 @@ impl Song {
         self.count_change();
     }
 
-    /// Releases the chunk or the page of a place if it holds nothing any more.
+    /// Releases the chunk or the page of an entry if it holds nothing any more.
     pub(crate) fn release_unused(&mut self, entry: &Entry) {
         match *entry {
             Entry::NoNote(id, cell) | Entry::Note(id, cell, _) => {
-                let Some(clip) = clip_mut(&mut self.clips, id) else {
-                    return;
-                };
-                let chunk = cell.number() / NOTES_PER_CHUNK;
-                if chunk * NOTES_PER_CHUNK >= usize::from(clip.note_count)
-                    && let Some(chunk) = clip.chunks.get_mut(chunk).and_then(Option::take)
-                {
-                    self.chunks.release(chunk);
+                if let Some(clip) = clip_mut(&mut self.clips, id) {
+                    release_unused_chunk(&mut self.chunks, clip, cell.number());
                 }
             }
-            Entry::Values(id, cell, _) if self.page(id, cell).is_some_and(Page::is_empty) => {
-                let (page, _) = cell.part();
-                let page = cell
-                    .lane()
-                    .and_then(|lane| clip_mut(&mut self.clips, id)?.lane_mut(lane)?.as_mut())
-                    .and_then(|lane| lane.pages.get_mut(page)?.take());
-                release_page(&mut self.pages, page);
+            Entry::Values(id, cell, _) => {
+                let (number, _) = cell.part();
+                let lane = clip_mut(&mut self.clips, id)
+                    .and_then(|clip| clip.lane_mut(cell.lane()?)?.as_mut());
+                if let Some(lane) = lane {
+                    release_empty_page(&mut self.pages, lane, number);
+                }
             }
-            Entry::Values(..)
-            | Entry::Lane(..)
+            Entry::Lane(..)
             | Entry::Settings(..)
             | Entry::Launch(..)
             | Entry::SceneMode(..)
@@ -583,16 +567,6 @@ impl Song {
 
     pub(super) const fn count_change(&mut self) {
         self.changes = self.changes.wrapping_add(1);
-    }
-
-    fn revise(&mut self, id: ClipId) {
-        if let Some(revision) = self
-            .revisions
-            .get_mut(id.track().position())
-            .and_then(|clips| clips.get_mut(id.clip().position()))
-        {
-            *revision = revision.wrapping_add(1);
-        }
     }
 
     fn note_count(&self, id: ClipId) -> usize {
@@ -619,18 +593,6 @@ impl Song {
         let (page, _) = cell.part();
         let lane = self.clip(id).clip.lane(cell.lane()?)?;
         self.pages.get((*lane.pages.get(page)?)?)
-    }
-
-    /// Sets the settings of a lane, which keeps its pages, or removes a lane whose
-    /// pages are released.
-    fn put_lane(&mut self, id: ClipId, cell: Cell, settings: Option<LaneSettings>) {
-        if let Some(entry) = cell
-            .lane()
-            .and_then(|lane| clip_mut(&mut self.clips, id)?.lane_mut(lane))
-        {
-            let pages = entry.map_or_default(|lane| lane.pages);
-            *entry = settings.map(|settings| Lane { settings, pages });
-        }
     }
 }
 

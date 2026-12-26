@@ -422,6 +422,33 @@ fn lanes_go_out_again_only_once_and_only_on_their_track() {
 }
 
 #[test]
+fn a_removed_lane_does_not_go_out_again_before_a_launch_in_the_block() {
+    let mut stage = Stage::new();
+    let [rate, division] = lfo(&mut stage);
+    add_lane(&mut stage, 0, 0, rate, &[(0, 20_000)]);
+    add_lane(&mut stage, 0, 1, division, &[(0, 20_000)]);
+    add_lane(&mut stage, 1, 3, rate, &[(0, 30_000)]);
+    let tempo = Command::Tempo(Tempo::new(13_700).unwrap());
+    let sixteenth = Command::Quantization(LaunchQuantization::Sixteenth);
+    stage.sequencer.command(tempo);
+    stage.sequencer.command(sixteenth);
+    stage.play(1);
+    stage.blocks(10);
+    stage.launch(0, 1);
+    stage.blocks(27);
+    let clip = ClipId::new(track(0), clip(0));
+    stage.edit(Edit::Lane(clip, lane(0), None));
+    stage.sequencer.resend_lanes(track(0));
+    let [played, ..] = stage.block();
+    let segments = played.segments.iter();
+    let moved: Vec<_> = segments
+        .filter(|segment| segment.segment().is_some())
+        .map(|segment| (segment.tick().number(), segment.lane()))
+        .collect();
+    assert_eq!(moved, [(0, lane(1)), (2, lane(3))]);
+}
+
+#[test]
 fn a_reset_ends_the_automation_whatever_command_follows() {
     let scene = *Stage::new().song.scene(SceneIndex::new(0).unwrap());
     let commands = [
