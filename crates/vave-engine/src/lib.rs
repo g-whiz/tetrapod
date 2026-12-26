@@ -6,11 +6,12 @@
 //! several cores.
 //!
 //! The other items are the parts of a track and what these share. [`SAMPLER`],
-//! [`KIT`], and [`SYNTHESIZER`] describe the parameters of the instruments, [`FILTER`]
-//! and [`DISTORTION`] those of the insert effects, and [`CHANNEL`] and [`MIXER`] those of
-//! the mixer. [`voices`] finds a voice for each note and lets a replaced chop of a
-//! sampler fade out. [`note`] holds the values and the pan of a note, and [`context`] what an
-//! instrument or an insert reads in a tick. A [`Recording`] is a checked sample of a break
+//! [`KIT`], and [`SYNTHESIZER`] describe the parameters of the instruments, [`FILTER`],
+//! [`DISTORTION`], [`EQ`], [`COMPRESSOR`], [`GATE`], and [`RING_MODULATOR`] those of the
+//! insert effects, and [`CHANNEL`] and [`MIXER`] those of the mixer. [`voices`] finds a
+//! voice for each note and lets a replaced chop of a sampler fade out. [`note`] holds the
+//! values and the pan of a note, and [`context`] what an instrument or an insert reads in a
+//! tick. A [`Recording`] is a checked sample of a break
 //! or a drum. A [`TrackReport`] counts what went wrong in the audio path, which returns no
 //! errors.
 //!
@@ -68,7 +69,10 @@ pub(crate) use counts::{INSERT_SLOT_BYTES, INSTRUMENT_BYTES};
 pub use engine::Engine;
 pub use recording::{Recording, RecordingError, SampleFormat};
 pub use report::{Fault, TrackReport};
-pub use tables::{CHANNEL, DISTORTION, FILTER, KIT, MIXER, SAMPLER, SYNTHESIZER};
+pub use tables::{
+    CHANNEL, COMPRESSOR, DISTORTION, EQ, FILTER, GATE, KIT, MIXER, RING_MODULATOR, SAMPLER,
+    SYNTHESIZER,
+};
 pub use track::{Track, TrackInput};
 
 /// The samples of one channel for a control tick.

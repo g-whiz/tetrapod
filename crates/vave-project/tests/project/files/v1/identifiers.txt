@@ -141,6 +141,99 @@ insert, module 2, parameter 1 Drive: takes a connection
 insert, module 2, parameter 2 Level: Track Decibels { min: -60.0, max: 0.0 }
 insert, module 2, parameter 2 Level: takes a lane
 insert, module 2, parameter 2 Level: takes a connection
+insert, module 3
+insert, module 3: first parameters 0-10
+insert, module 3, parameter 0 On: Track Choices
+insert, module 3, parameter 0 On: entry 0 On
+insert, module 3, parameter 0 On: entry 1 Off
+insert, module 3, parameter 0 On: takes a lane
+insert, module 3, parameter 1 Low freq: Track Exponential { min: 40.0, octaves: 8.643856 }
+insert, module 3, parameter 1 Low freq: takes a lane
+insert, module 3, parameter 1 Low freq: takes a connection
+insert, module 3, parameter 2 Low gain: Track Linear { min: -18.0, max: 18.0 }
+insert, module 3, parameter 2 Low gain: takes a lane
+insert, module 3, parameter 2 Low gain: takes a connection
+insert, module 3, parameter 3 Mid 1 freq: Track Exponential { min: 40.0, octaves: 8.643856 }
+insert, module 3, parameter 3 Mid 1 freq: takes a lane
+insert, module 3, parameter 3 Mid 1 freq: takes a connection
+insert, module 3, parameter 4 Mid 1 gain: Track Linear { min: -18.0, max: 18.0 }
+insert, module 3, parameter 4 Mid 1 gain: takes a lane
+insert, module 3, parameter 4 Mid 1 gain: takes a connection
+insert, module 3, parameter 5 Mid 1 Q: Track Exponential { min: 0.25, octaves: 4.0 }
+insert, module 3, parameter 5 Mid 1 Q: takes a lane
+insert, module 3, parameter 5 Mid 1 Q: takes a connection
+insert, module 3, parameter 6 Mid 2 freq: Track Exponential { min: 40.0, octaves: 8.643856 }
+insert, module 3, parameter 6 Mid 2 freq: takes a lane
+insert, module 3, parameter 6 Mid 2 freq: takes a connection
+insert, module 3, parameter 7 Mid 2 gain: Track Linear { min: -18.0, max: 18.0 }
+insert, module 3, parameter 7 Mid 2 gain: takes a lane
+insert, module 3, parameter 7 Mid 2 gain: takes a connection
+insert, module 3, parameter 8 Mid 2 Q: Track Exponential { min: 0.25, octaves: 4.0 }
+insert, module 3, parameter 8 Mid 2 Q: takes a lane
+insert, module 3, parameter 8 Mid 2 Q: takes a connection
+insert, module 3, parameter 9 High freq: Track Exponential { min: 40.0, octaves: 8.643856 }
+insert, module 3, parameter 9 High freq: takes a lane
+insert, module 3, parameter 9 High freq: takes a connection
+insert, module 3, parameter 10 High gain: Track Linear { min: -18.0, max: 18.0 }
+insert, module 3, parameter 10 High gain: takes a lane
+insert, module 3, parameter 10 High gain: takes a connection
+insert, module 4
+insert, module 4: first parameters 0-6
+insert, module 4, parameter 0 On: Track Choices
+insert, module 4, parameter 0 On: entry 0 On
+insert, module 4, parameter 0 On: entry 1 Off
+insert, module 4, parameter 0 On: takes a lane
+insert, module 4, parameter 1 Threshold: Track Linear { min: -60.0, max: 0.0 }
+insert, module 4, parameter 1 Threshold: takes a lane
+insert, module 4, parameter 1 Threshold: takes a connection
+insert, module 4, parameter 2 Ratio: Track Exponential { min: 1.0, octaves: 4.321928 }
+insert, module 4, parameter 2 Ratio: takes a lane
+insert, module 4, parameter 2 Ratio: takes a connection
+insert, module 4, parameter 3 Knee: Track Linear { min: 0.0, max: 24.0 }
+insert, module 4, parameter 3 Knee: takes a lane
+insert, module 4, parameter 3 Knee: takes a connection
+insert, module 4, parameter 4 Attack: Track Exponential { min: 0.001, octaves: 7.643856 }
+insert, module 4, parameter 4 Attack: takes a lane
+insert, module 4, parameter 4 Attack: takes a connection
+insert, module 4, parameter 5 Release: Track Exponential { min: 0.01, octaves: 7.643856 }
+insert, module 4, parameter 5 Release: takes a lane
+insert, module 4, parameter 5 Release: takes a connection
+insert, module 4, parameter 6 Makeup: Track Linear { min: 0.0, max: 24.0 }
+insert, module 4, parameter 6 Makeup: takes a lane
+insert, module 4, parameter 6 Makeup: takes a connection
+insert, module 5
+insert, module 5: first parameters 0-5
+insert, module 5, parameter 0 On: Track Choices
+insert, module 5, parameter 0 On: entry 0 On
+insert, module 5, parameter 0 On: entry 1 Off
+insert, module 5, parameter 0 On: takes a lane
+insert, module 5, parameter 1 Threshold: Track Linear { min: -80.0, max: 0.0 }
+insert, module 5, parameter 1 Threshold: takes a lane
+insert, module 5, parameter 1 Threshold: takes a connection
+insert, module 5, parameter 2 Floor: Track Decibels { min: -60.0, max: 0.0 }
+insert, module 5, parameter 2 Floor: takes a lane
+insert, module 5, parameter 2 Floor: takes a connection
+insert, module 5, parameter 3 Attack: Track Exponential { min: 0.001, octaves: 7.643856 }
+insert, module 5, parameter 3 Attack: takes a lane
+insert, module 5, parameter 3 Attack: takes a connection
+insert, module 5, parameter 4 Hold: Track Square { max: 0.5 }
+insert, module 5, parameter 4 Hold: takes a lane
+insert, module 5, parameter 4 Hold: takes a connection
+insert, module 5, parameter 5 Release: Track Exponential { min: 0.01, octaves: 7.643856 }
+insert, module 5, parameter 5 Release: takes a lane
+insert, module 5, parameter 5 Release: takes a connection
+insert, module 6
+insert, module 6: first parameters 0-2
+insert, module 6, parameter 0 On: Track Choices
+insert, module 6, parameter 0 On: entry 0 On
+insert, module 6, parameter 0 On: entry 1 Off
+insert, module 6, parameter 0 On: takes a lane
+insert, module 6, parameter 1 Frequency: Track Exponential { min: 4.0, octaves: 11.0 }
+insert, module 6, parameter 1 Frequency: takes a lane
+insert, module 6, parameter 1 Frequency: takes a connection
+insert, module 6, parameter 2 Mix: Track Linear { min: 0.0, max: 1.0 }
+insert, module 6, parameter 2 Mix: takes a lane
+insert, module 6, parameter 2 Mix: takes a connection
 note effects, module 0
 note effects, module 0: first parameters 0-3
 note effects, module 0, parameter 0 Key: Track Choices

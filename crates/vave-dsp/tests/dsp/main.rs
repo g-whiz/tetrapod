@@ -31,6 +31,8 @@ mod fm;
 #[cfg(test)]
 mod gain;
 #[cfg(test)]
+mod gate;
+#[cfg(test)]
 mod limiter;
 #[cfg(test)]
 mod log2;
@@ -46,6 +48,8 @@ mod ramp;
 mod reverb;
 #[cfg(test)]
 mod ring_down;
+#[cfg(test)]
+mod ring_modulator;
 #[cfg(test)]
 mod sine;
 #[cfg(test)]
