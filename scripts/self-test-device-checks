@@ -390,6 +390,9 @@ if "${root}/scripts/device-package" vave-prototype "${work}" 2>/dev/null; then
 fi
 "${root}/scripts/emulator-runner" run -- emulator-package "${images}/vave-prototype.bin" "${work}/prototype.fwsc"
 expect_package_failure "does not name the FM-1" prototype.fwsc "${images}/vave-prototype.elf"
+# Everyone can download the plain image from the page of the emulator.
+cp -- "${images}/vave-prototype.bin" "${work}/prototype.bin"
+expect_package_failure "does not name the FM-1" prototype.bin "${images}/vave-prototype.elf"
 expect_rejection recovery-block "${images}/vave-prototype.bin" "${test}" "${core}" ""
 expect_rejection prototype "${images}/vave-firmware-emulator.bin" "expected only the line of the start"
 mkdir "${work}/bin"

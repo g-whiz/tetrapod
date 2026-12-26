@@ -419,15 +419,15 @@ check-device-package: (device-build "vave-firmware") (device-build "vave-firmwar
 check-device-prototype: (device-build "vave-prototype")
     @scripts/emulator-runner run -- prototype target/device/vave-prototype.bin
 
-# Build the interface for the emulator, and the page of the emulator from its pinned commit, into target/prototype/page. The image and its package are for the emulator only and are never flashed. The first run downloads the emulator and the WebAssembly target of the Rust toolchain
+# Build the interface for the emulator, and the page of the emulator from its pinned commit, into target/emulator-page, and check its files. The image is for the emulator only and is never flashed. The first run downloads the emulator, and the pinned Rust release with its WebAssembly target when that is missing
 [group('device')]
-emulator-page-build: (device-build "vave-prototype")
-    @scripts/emulator-page build
+emulator-page-build:
+    @scripts/emulator-page build "{{ pinned_toolchain }}"
 
 # Show the interface in the browser: build the page, and serve it on 127.0.0.1 only, at the given port, until Ctrl+C
 [group('device')]
 emulator-page PORT="8642": emulator-page-build
-    @scripts/emulator-page serve "$1"
+    @scripts/serve-page target/emulator-page "$1"
 
 # Print what the dependency hash of the recovery core covers, so that two versions can be compared
 [group('device')]
@@ -446,7 +446,7 @@ check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmw
 device-cost: (device-build "vave-dsp-check")
     @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin
 
-# The Rust release that builds vave-unit for the Raspberry Pi 2 and the page that simulates the interface. Rustup checks each download against the published SHA-256.
+# The Rust release that builds vave-unit for the Raspberry Pi 2 and the WebAssembly of both pages. Rustup checks each download against the published SHA-256.
 pinned_toolchain := "1.100.1"
 
 # Build vave-unit, the program that talks to the unit, as a static binary for the Raspberry Pi 2 into target/armv7-unknown-linux-musleabihf/release/vave-unit. Installs the pinned Rust release for it when that is missing

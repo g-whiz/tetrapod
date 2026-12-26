@@ -1,0 +1,32 @@
+diff --git a/web/worklet.js b/web/worklet.js
+index 493e77e..a1a86d0 100644
+--- a/web/worklet.js
++++ b/web/worklet.js
+@@ -118,6 +118,4 @@ class Fm1 extends AudioWorkletProcessor {
+     const ahead = x.fm1_ahead ? m.ahead ?? AHEAD_FRAMES : 0;
+     x.fm1_ahead?.(ahead);               // (?ahead=0: each quantum runs for its own frames only)
+-    // the whole update package (.fwsc): the machine unpacks it, gets the flash chip and the
+-    // boot parameters from it (what M-VAVE's own firmware needs; the others boot the same)
+     const copy = (buf) => {
+       const p = x.fm1_alloc(buf.byteLength);
+@@ -125,18 +123,6 @@ class Fm1 extends AudioWorkletProcessor {
+       return p;
+     };
+-    const pkg = copy(m.package);
+-    if (x.fm1_boot_fwsc(pkg, m.package.byteLength, 0, 0, m.mhz) !== 0) {
+-      throw new Error("not an FM-1 update package (or a DX7 bank it cannot use)");
+-    }
+-    if (m.sectors?.byteLength && x.fm1_flash_restore(copy(m.sectors), m.sectors.byteLength) !== 0) {
+-      throw new Error("invalid saved flash sectors");
+-    }
+-    if (m.syx && x.fm1_load_syx(copy(m.syx), m.syx.byteLength) === 1) {
+-      throw new Error("this firmware cannot load that DX7 bank");
+-    }
+-    // a try-out's input script (web/tryout.js): UTF-8 bytes, played on the emulated clock from now
+-    if (m.script?.byteLength && (!x.fm1_bench_script || x.fm1_bench_script(copy(m.script), m.script.byteLength) !== 0)) {
+-      throw new Error("the input script did not load");
+-    }
++    // the bare image and the address where it starts, so this page needs no update package
++    x.fm1_boot(copy(m.image), m.image.byteLength, m.entry, m.mhz);
+     this.x = x;                         // (a reboot replaces the whole instance)
+     this.mhz = m.mhz;

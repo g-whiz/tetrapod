@@ -3,11 +3,10 @@ set -euo pipefail
 
 usage() {
     cat <<'USAGE'
-usage: serve-page DIRECTORY PORT [PATH]
+usage: serve-page DIRECTORY PORT
 
-Serves DIRECTORY on 127.0.0.1 only, at PORT, until Ctrl+C. Prints the address
-to open, which ends in PATH. The server tells the browser to connect to nothing
-else.
+Serves DIRECTORY on 127.0.0.1 only, at PORT, until Ctrl+C, and prints the
+address to open. The server tells the browser to connect to nothing else.
 USAGE
 }
 
@@ -17,7 +16,7 @@ case "${1:-}" in
         exit 0
         ;;
 esac
-[[ $# -ge 2 && $# -le 3 && "$2" =~ ^[0-9]+$ ]] || {
+[[ $# -eq 2 && "$2" =~ ^[0-9]+$ ]] || {
     usage >&2
     exit 2
 }
@@ -26,7 +25,7 @@ esac
     exit 1
 }
 
-exec python3 -I - "$1" "$2" "${3:-}" <<'PYTHON'
+exec python3 -I - "$1" "$2" <<'PYTHON'
 import functools
 import http.server
 import sys
@@ -42,13 +41,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
-directory, port, path = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+directory, port = sys.argv[1], int(sys.argv[2])
 handler = functools.partial(Handler, directory=directory)
 try:
     server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
 except (OSError, OverflowError) as error:
     sys.exit(f"serve-page: cannot serve on port {port}: {error}")
-print(f"Open http://127.0.0.1:{port}/{path} and click Start. Ctrl+C ends the server.", flush=True)
+print(f"Open http://127.0.0.1:{port}/ and click Start. Ctrl+C ends the server.", flush=True)
 try:
     server.serve_forever()
 except KeyboardInterrupt:
