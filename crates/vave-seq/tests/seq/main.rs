@@ -11,6 +11,8 @@ mod clips;
 #[cfg(test)]
 mod clock;
 #[cfg(test)]
+mod count_ins;
+#[cfg(test)]
 mod effects;
 #[cfg(test)]
 mod glides;
@@ -24,6 +26,8 @@ mod moved_notes;
 mod notes;
 #[cfg(test)]
 mod random;
+#[cfg(test)]
+mod recordings;
 #[cfg(test)]
 mod sequences;
 #[cfg(test)]

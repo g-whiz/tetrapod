@@ -76,6 +76,8 @@ pub(crate) struct Stage {
     pub(crate) patches: [Patch; TRACKS],
     pub(crate) sequencer: Sequencer,
     pub(crate) sounding: [HashMap<NoteId, u32>; TRACKS],
+    /// The frame of each click, and whether it is accented.
+    pub(crate) clicks: Vec<(u32, bool)>,
     output: BlockOutput,
     pub(crate) frame: u32,
 }
@@ -92,6 +94,7 @@ impl Stage {
             patches,
             sequencer: Sequencer::new(),
             sounding: core::array::from_fn(|_| HashMap::new()),
+            clicks: Vec::new(),
             output: BlockOutput::new(),
             frame: 0,
         }
@@ -159,6 +162,10 @@ impl Stage {
             for change in self.output.patch_changes(on) {
                 patch.apply(&change).unwrap();
             }
+        }
+        if let Some(click) = self.output.click() {
+            let frame = self.frame.wrapping_add(click.frame().number().into());
+            self.clicks.push((frame, click.is_accented()));
         }
         self.frame = self.frame.wrapping_add(BLOCK_FRAMES.into());
         played

@@ -121,6 +121,14 @@ position!(
 
 const _: () = assert!(ClipStep::BITS as usize + 1 == CLIP_STEPS);
 
+impl TrackIndex {
+    pub(crate) const FIRST: Self = Self(0);
+}
+
+impl ClipIndex {
+    pub(crate) const FIRST: Self = Self(0);
+}
+
 impl ClipStep {
     /// The bits of a byte that can hold every step.
     pub(crate) const BITS: u8 = 0x3f;

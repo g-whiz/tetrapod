@@ -12,7 +12,8 @@
 //! A [`Sequencer`] plays the clips and the notes of the user. For each block, it
 //! fills a [`BlockOutput`], whose [`events`](BlockOutput::events) an engine
 //! applies in their order. Its [`Status`] tells a screen what plays and what
-//! waits.
+//! waits. After [`Command::Record`], [`History::store_recorded`] puts the notes of
+//! the user into the clip that plays.
 //!
 //! The crate is portable. It builds on `vave-mod`, uses only `core`, allocates
 //! nothing, and holds no unsafe code. It is meant for the engine, the project
@@ -41,6 +42,7 @@ mod player;
 mod playing;
 mod pool;
 mod reading;
+mod recording;
 mod repeats;
 mod scene;
 mod song;
@@ -60,7 +62,7 @@ pub use counts::{
     STEP_NOTES, STEPS_PER_PAGE, TICKS, TRACKS, USER_TUNINGS,
 };
 pub use effects::MELODIC_EFFECTS;
-pub use event::{ClipStart, Glide, LaneSegment, NoteEnd, NoteId, NoteStart, PreviousNote};
+pub use event::{Click, ClipStart, Glide, LaneSegment, NoteEnd, NoteId, NoteStart, PreviousNote};
 pub use history::{Changed, History, HistoryError};
 pub use live::{Frames, InboxFull, LiveNote, NoteSource};
 pub use mode::{Key, Mode};
@@ -74,6 +76,7 @@ pub use number::{
 };
 pub use output::{BlockOutput, Event};
 pub use player::{Command, LaunchQuantization, Sequencer};
+pub use recording::{RecordQuantization, RecordSettings, RecordStatus};
 pub use scene::{Launch, Scene};
 pub use song::{ClipId, ClipView, Edit, EditError, LaneView, OTHER_BYTES, Other, Song};
 pub use span::LaneSpan;

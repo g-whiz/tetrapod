@@ -10,14 +10,14 @@ use crate::stage::{Stage, clip, note, track};
 
 const KEY: u8 = 0;
 const MODE: u8 = 1;
-const RULE: u8 = 2;
+pub(crate) const RULE: u8 = 2;
 const TUNING: u8 = 3;
 
 /// Two choices of the tuning.
 const OFF: u8 = 0;
 const RAST: u8 = 1;
 
-fn choose(patch: &mut Patch, number: u8, entry: u8, count: u8) {
+pub(crate) fn choose(patch: &mut Patch, number: u8, entry: u8, count: u8) {
     let parameter = patch.parameter(Place::NoteEffects, number).unwrap();
     let value = Norm::for_choice(entry, count);
     patch.apply(&PatchChange::Base(parameter, value)).unwrap();

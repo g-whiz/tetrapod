@@ -1,11 +1,11 @@
 use vave_mod::Norm;
 
 use crate::{
-    ClipIndex, ClipStep, Key, Launch, LaunchQuantization, Mode, NoteNumber, Pitch, SceneIndex,
-    TRACKS, Tempo, TrackIndex, effects::Scale,
+    ClipIndex, ClipStep, Key, Launch, LaunchQuantization, Mode, NoteNumber, Pitch, RecordSettings,
+    RecordStatus, SceneIndex, TRACKS, Tempo, TrackIndex, effects::Scale,
 };
 
-const _: () = assert!(size_of::<Status>() == 120);
+const _: () = assert!(size_of::<Status>() == 124);
 
 /// What a [`Sequencer`](crate::Sequencer) plays and what waits, at the start of
 /// a block.
@@ -20,11 +20,13 @@ pub struct Status {
     pub(crate) waiting_mode: Option<SceneIndex>,
     pub(crate) tempo: Tempo,
     pub(crate) quantization: LaunchQuantization,
+    pub(crate) recording: RecordStatus,
+    pub(crate) record_settings: RecordSettings,
     pub(crate) is_running: bool,
 }
 
 impl Status {
-    /// Returns whether the song plays.
+    /// Returns whether the song plays, or a count-in before it.
     #[must_use]
     pub const fn is_running(&self) -> bool {
         self.is_running
@@ -40,6 +42,18 @@ impl Status {
     #[must_use]
     pub const fn quantization(&self) -> LaunchQuantization {
         self.quantization
+    }
+
+    /// Returns what the notes of the user do to the clips.
+    #[must_use]
+    pub const fn recording(&self) -> RecordStatus {
+        self.recording
+    }
+
+    /// Returns how the next notes are recorded.
+    #[must_use]
+    pub const fn record_settings(&self) -> RecordSettings {
+        self.record_settings
     }
 
     /// Returns whether a scene plays, which means that at least one track still

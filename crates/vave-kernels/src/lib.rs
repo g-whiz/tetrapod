@@ -157,7 +157,7 @@ const GENERAL: &[Kernel] = &[
     Kernel::new("tan", filters::tan_sweep, (1005, 0x18f0_1c44_7574_0434)),
     Kernel::new("log2", filters::log2_sweep, (1005, 0x838c_3938_1dfa_9786)),
     Kernel::from_state("modulation", modulation::run, (435, 0x540c_5222_d844_f3c6)),
-    Kernel::from_state("sequencer", sequencer::run, (1615, 0xaf61_bcb3_99c2_89aa)),
+    Kernel::from_state("sequencer", sequencer::run, (2509, 0x4a46_e0ec_a7bc_4eb9)),
     Kernel::from_state("project", project::run, (107, 0xe519_4f46_6b70_0c0f)),
     Kernel::from_state(
         "store-usual",
@@ -246,8 +246,9 @@ impl Kernel {
     /// - `sequencer`: A song of `vave-seq` after random edits, its tuned notes,
     ///   the clock, and its lanes with changes of tempo. Then a
     ///   `Sequencer` plays random clips, commands, and live notes, a song that is
-    ///   full, two whose lanes change in each block, one whose notes repeat on almost
-    ///   every pulse, and six in which the notes of two steps meet.
+    ///   full, three whose lanes change in each block, one whose notes repeat on almost
+    ///   every pulse, eight in which the notes of two steps meet, and one whose empty
+    ///   clips a long take fills. Some of the others record as well.
     /// - `project`: A project of `vave-project` that is saved, loaded, and saved
     ///   again, and copies of it with a wrong byte.
     /// - `store-usual`, `store-largest`: A project that a `Store` saves to a flash in

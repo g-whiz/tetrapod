@@ -1,5 +1,5 @@
 use crate::{
-    ClipSettings, ClipView, Note, STEP_NOTES, SongTime, StepLength,
+    ClipSettings, ClipStep, ClipView, Note, Pitch, STEP_NOTES, SongTime, StepLength,
     bits::Bits,
     list::List,
     playing::{Playing, Step},
@@ -101,6 +101,20 @@ impl Reader {
         self.read(clip, &waiting);
     }
 
+    /// Forgets a note of the step, so that another one with its pitch counts as a new
+    /// one at the next [`update`](Self::update), also if the two are equal.
+    pub(crate) fn forget(&mut self, step: ClipStep, pitch: Pitch) {
+        if step != self.step.number {
+            return;
+        }
+        self.heard.remove(pitch.to_byte());
+        self.changes = self.changes.wrapping_sub(1);
+        let mut rest = self.notes.as_slice().iter().skip(self.played.into());
+        if let Some(place) = rest.position(|note| note.pitch() == pitch) {
+            self.notes.remove(usize::from(self.played) + place);
+        }
+    }
+
     /// Returns the step of the notes that are due at `now`, or `None` when no note
     /// is.
     ///
@@ -158,11 +172,7 @@ impl Reader {
             .next()
             .map(|note| shift(note, self.settings.step_length()));
         let shift = shift.unwrap_or_else(|| self.half_step().cast_signed());
-        self.due = if shift < 0 {
-            self.step.start.minus(shift.unsigned_abs())
-        } else {
-            self.step.start.plus(shift.unsigned_abs())
-        };
+        self.due = self.step.start.moved(shift);
     }
 
     /// Reads the notes of the step that have not played and whose time has not passed,

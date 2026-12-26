@@ -1,7 +1,7 @@
 use vave_mod::{LANES, Lane, LaneIndex, PatchChange, Segment, SongPosition};
 
 use crate::{
-    ClipStart, Frame, LANE_SEGMENTS, LaneSegment, NOTE_ENDS, NOTE_STARTS, NoteEnd, NoteId,
+    Click, ClipStart, Frame, LANE_SEGMENTS, LaneSegment, NOTE_ENDS, NOTE_STARTS, NoteEnd, NoteId,
     NoteNumber, NoteStart, TICKS, TRACKS, TickIndex, TrackIndex, TunedPitch, list::List,
 };
 
@@ -202,6 +202,7 @@ pub struct BlockOutput {
     positions: [SongPosition; TICKS],
     jump: SongPosition,
     seed: u32,
+    click: Option<Click>,
     has_jump: bool,
     has_seed: bool,
 }
@@ -224,6 +225,7 @@ impl BlockOutput {
             positions: [SongPosition::START; TICKS],
             jump: SongPosition::START,
             seed: 0,
+            click: None,
             has_jump: false,
             has_seed: false,
         }
@@ -231,6 +233,7 @@ impl BlockOutput {
 
     pub(crate) fn clear(&mut self) {
         self.tracks.iter_mut().for_each(TrackOutput::clear);
+        self.click = None;
         self.has_jump = false;
         self.has_seed = false;
     }
@@ -238,6 +241,10 @@ impl BlockOutput {
     pub(crate) const fn set_seed(&mut self, seed: u32) {
         self.seed = seed;
         self.has_seed = true;
+    }
+
+    pub(crate) const fn set_click(&mut self, click: Click) {
+        self.click = Some(click);
     }
 
     pub(crate) const fn set_jump(&mut self, position: SongPosition) {
@@ -263,6 +270,13 @@ impl BlockOutput {
             .get(tick.position())
             .copied()
             .unwrap_or(SongPosition::START)
+    }
+
+    /// Returns the click of the count-in or of the metronome in this block. Two beats are
+    /// never as close as a block is long.
+    #[must_use]
+    pub const fn click(&self) -> Option<Click> {
+        self.click
     }
 
     /// Returns the changes of this block to the patch of a track.

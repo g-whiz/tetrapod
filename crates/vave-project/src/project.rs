@@ -2,7 +2,7 @@ use vave_engine::chops::{Chop, Chops};
 use vave_mod::{Curve, Descriptor, ModuleDescriptor, Norm, Patch, PatchChange, PatchError, Place};
 use vave_seq::{
     Changed, Edit, EditError, History, HistoryError, Key, LaunchQuantization, Mode, OTHER_BYTES,
-    Other, Song, TRACKS, Tempo, TrackIndex,
+    Other, Sequencer, Song, TRACKS, Tempo, TrackIndex,
 };
 
 use crate::{
@@ -442,6 +442,21 @@ impl Project {
         history.apply(&mut self.song, edit)
     }
 
+    /// Stores the next note that `sequencer` has recorded, as [`History::store_recorded`]
+    /// describes it.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the song has no room for the note, which is then lost.
+    #[must_use = "a refused note is lost, and only the result gives the reason"]
+    pub fn store_recorded(
+        &mut self,
+        history: &mut History,
+        sequencer: &mut Sequencer,
+    ) -> Option<Result<(), HistoryError>> {
+        history.store_recorded(&mut self.song, sequencer)
+    }
+
     /// Takes back the last step of `history`, as [`History::undo`] describes it.
     pub fn undo(
         &mut self,
@@ -449,6 +464,17 @@ impl Project {
         exchange: impl FnMut(Other) -> [u8; OTHER_BYTES],
     ) -> Option<Changed> {
         history.undo(&mut self.song, exchange)
+    }
+
+    /// Takes back the last step of `history` together with the recorded notes that the
+    /// project does not have yet, as [`History::undo_recorded`] describes it.
+    pub fn undo_recorded(
+        &mut self,
+        history: &mut History,
+        sequencer: &mut Sequencer,
+        exchange: impl FnMut(Other) -> [u8; OTHER_BYTES],
+    ) -> Option<Changed> {
+        history.undo_recorded(&mut self.song, sequencer, exchange)
     }
 
     /// Does the step of `history` again that was undone last, as [`History::redo`]

@@ -1270,7 +1270,7 @@ These ideas were rejected:
 - Peaks from every second frame: a tone at a quarter of the sample rate can have all samples of one half at 0, so the error has no limit. The check for samples that are not finite needs every sample too.
 - The level of an effect as a factor in `Master`: it saves nothing in a block in which the user turns that level, so the worst case stays.
 
-By the call graph of the image, the kernel needs 2,136 bytes of stack, and its largest frame, that of the reverb, has 1,080 bytes. Both keep the limits of Section 11.1.
+By the call graph of the image, the kernel needs 2,140 bytes of stack, and its largest frame, that of the reverb, has 1,080 bytes. Both keep the limits of Section 11.1.
 
 #### 8.2.4. DC Blocker
 

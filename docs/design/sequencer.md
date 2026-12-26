@@ -12,7 +12,7 @@ The sequencer turns clips, keys, and MIDI notes into events with an exact frame.
 
 ## 1. Introduction
 
-The owner decided on values per step (OD-15), three values per note (OD-16), scenes (OD-17), the note effects and tunings (OD-25, OD-26, OD-29 to OD-33), recording before the note effects (OD-28), at most 4 tracks (OD-4), looping clips (OD-36), 4 clips per track to start with (OD-37), empty places in scenes (OD-38), the start of the maqam tunings (OD-39), one random seed per project (OD-40), the phantom step (OD-41), step values that replace the value of the knob (OD-42), the tuning as a note effect of each track (OD-45), the content of M6 (OD-46), the glide curves (OD-47), at most one break track (OD-49), at most 4 sounding drum hits (OD-50), at most 2 drum tracks (OD-52), 4 scenes (OD-56), swing as an edit of a clip (OD-120), and the chance, the level, and the lengths of repeats (OD-121 to OD-123). Everything else here is a proposal. Section 3 of `docs/design/architecture.md` holds the decisions, and its Section 5 the proposals cited as PROP. The layout of the screen and the controls is out of scope.
+The owner decided on values per step (OD-15), three values per note (OD-16), scenes (OD-17), the note effects and tunings (OD-25, OD-26, OD-29 to OD-33), recording before the note effects (OD-28), at most 4 tracks (OD-4), looping clips (OD-36), 4 clips per track to start with (OD-37), empty places in scenes (OD-38), the start of the maqam tunings (OD-39), one random seed per project (OD-40), the phantom step (OD-41), step values that replace the value of the knob (OD-42), the tuning as a note effect of each track (OD-45), the content of M6 (OD-46), the glide curves (OD-47), at most one break track (OD-49), at most 4 sounding drum hits (OD-50), at most 2 drum tracks (OD-52), 4 scenes (OD-56), live recording with its undo, the notes that a clip already has, the timing, and the count-in (OD-96 to OD-99), swing as an edit of a clip (OD-120), and the chance, the level, and the lengths of repeats (OD-121 to OD-123). Everything else here is a proposal. Section 3 of `docs/design/architecture.md` holds the decisions, and its Section 5 the proposals cited as PROP. The layout of the screen and the controls is out of scope.
 
 ## 2. Terminology
 
@@ -70,7 +70,7 @@ Times relative to an origin are signed, because a segment can begin before posit
 
 ### 3.3. Transport
 
-- Start sets the song position to 0 and gives every clip the origin 0.
+- Start sets the song position to 0 and gives every clip the origin 0. With a count-in (Section 6.4), the position begins 4 quarter notes earlier, and the clips wait for 0.
 - Stop ends the sequenced notes, drops the waiting ones, clears the segments, and leaves held keys alone. A second stop calls `release_all` (Section 7.2) for every track.
 - Continue goes on from the song position, sends the segments of that position again, and does not play notes whose start has passed. That includes early notes, because they already played before the stop.
 - A jump goes to a sixteenth from 0 to 16,383. It ends notes as a stop does and gives every clip the origin 0, so each clip takes the step and the pass that it would have after playing from the start.
@@ -100,8 +100,9 @@ For each block, CPU0 fills this output for the job of Section 6.1 of `docs/desig
 | 6 | Note ends: frame and identifier | 32 per track | 4 each |
 | 6 | Note starts: frame, identifier, number of the note after key and mode (Section 7.3), pitch after tuning, the three note values, the note count, and the start of a glide (Section 7.4) | 16 per track | 24 each |
 | 7 | Position at the end of the tick | 4 | 8 each |
+| - | Click of the count-in or the metronome, for the output of the engine and for no track (Section 6.4) | 1 | 2 |
 
-With counts, a flag, and padding, a track takes 68 + 12 + 320 + 128 + 384 + 8 = 920 bytes, and the output of 4 tracks 4 x 920 + 4 + 12 + 32 = 3,728.
+With counts, a flag, and padding, a track takes 68 + 12 + 320 + 128 + 384 + 8 = 920 bytes, and the output of 4 tracks 4 x 920 + 4 + 12 + 32 = 3,728, where the click takes bytes that were padding.
 
 - The notes of a step that lie on the same pulse start in the order of their stored pitch byte, so fixed notes come before degrees and lower ones first. The order in which the user added them has no effect. It could otherwise change which voice a note gets and which notes are stolen, also through a save, which sorts the notes (Section 5.4 of `docs/design/project-format.md`). If a chord has more notes than its track has voices, the order also decides which ones are lost. On a synthesizer or sampler track these are the higher notes, because no note takes the voice of one that starts in the same tick, so a track with one voice plays the lowest note. On a drum kit they are the hits with the lower numbers, because a hit may replace one of the same tick. OD-117 replaces this rule for a sound with one voice, and question 5 in Section 12 asks the owner about the other cases.
 - Ends and starts have separate lists in the order of their frames. CPU1 merges the two lists of a tick by frame, with ends first in the same frame, so a note shorter than a tick starts before it ends.
@@ -167,15 +168,16 @@ The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (
 | `Patch` of each track | 4 x 944 | 3,776 |
 | Content of a project, in RAM | | 14,112 |
 | Held, sounding, and waiting notes, effect state, pitches for glide, returned modulation | 4 x (16 x 12 + 16 x 12 + 48 x 24 + 128 + 2 x 4 x 4 + 36 x 4) | 7,360 |
-| The notes of the step that each track reads, and the repeats of sounding notes (Section 4.1) | 4 x (172 + 16 x 24 + 4) | 2,240 |
+| The notes of the step that each track reads, and the repeats of sounding notes (Section 4.1) | 4 x (172 + 16 x 24 + 4) | 2,280 |
 | The note effects at two steps, which the notes of a block share | 4 x 2 x 24 | 192 |
 | The movement that each lane makes, a count of the edits of each clip, and one of the replaced and removed modules of each track | 4 x 8 x 24 + 16 x 2 + 4 x 4 | 816 |
 | Arriving notes, external clock | 32 x 12 + 128 | 512 |
 | Output of a block | Section 3.5 | 3,728 |
-| History for the undo (Section 6.3) | 256 x 16 + 60 | 4,156 |
-| Total in RAM, 32.3 KiB | | 33,116 |
+| Recorded notes that the clip does not have yet (Section 6.4) | 32 x 48 + 16 | 1,552 |
+| History for the undo (Section 6.3) | 256 x 16 + 64 | 4,160 |
+| Total in RAM, 33.9 KiB | | 34,672 |
 
-The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. Of the 48 KiB for the open project (Section 7.1 of `docs/design/architecture.md`), 15.7 KiB stay free. Names, the chops of a sampler, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
+The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. Of the 48 KiB for the open project (Section 7.1 of `docs/design/architecture.md`), 14.1 KiB stay free. Names, the chops of a sampler, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
 
 These are sizes in RAM and not in flash, where a project is stored in another form. `docs/design/project-format.md` specifies that form, its size, and how a save survives a power cut.
 
@@ -235,8 +237,8 @@ While a launch waits for time t, no note of the old clip plays whose step lies a
 
 ## 6. Recording and Controls
 
-- Live recording stores a note before the note effects (OD-28). It takes the nearest step and keeps the rest as micro-timing, or drops the rest if record quantization is on. The key release sets the length, up to that of the clip. The clip first plays the note in the next pass, because the key already sounds.
-- Live recording adds to the clip or replaces the steps that it passes, and a turned encoder writes its value into a lane at each step. If a pool is full, the note sounds and is not stored, and `status` reports it.
+- Live recording puts the notes that the user plays into the clip that plays, before the note effects (OD-28). Section 6.4 describes it.
+- During live recording, a turned encoder writes its value into a lane at each step (proposal).
 - In step recording, a pressed key enters its note at the step of the cursor, which is the selected step. A knob moves the cursor, and releasing the keys does not. A key that is held while the cursor advances lengthens its note through these steps (OD-76). Section 5.8 of `docs/design/interface.md` proposes how notes are shortened, removed, and split.
 
 The firmware decides what the 27 keys, 14 buttons, and 7 encoders do. The crate gives it:
@@ -285,6 +287,7 @@ One step is what the user did in one gesture, and not one `Edit`. These rules fo
 
 - A step begins with the first change after all keys were released. It ends when all keys are released again. A held note whose knob passes 40 values is therefore one step, and so are a chord that is entered together and a note whose key is still held while its values change.
 - If no key is held, turning one knob is one step, until the user turns another one, presses a key, or pauses for 1 s.
+- A whole take of live recording is a step of its own (OD-96, Section 6.4). Other changes during the take do not join it.
 - What the firmware changes as a consequence belongs to the step, such as a clip that becomes longer because of a new note.
 - A step that leaves everything as it was, such as a knob turned up and back, is no step.
 - Launches, scenes that are started, transport, mutes, and fills are playing and not editing. The undo leaves them alone.
@@ -300,9 +303,9 @@ Three ways to go back were compared. The RAM is calculated. The cycles come from
 | Changes in several clips | One step | A copy of each clip | One step |
 | Scenes, tunings, and the seed | The same ring | Need a second way | Included |
 
-The crate uses the ring of old values. It gives by far the most steps, and most steps change one or two things. The copy of the song is the simplest, but two steps would take 20 KiB, and only 19.8 KiB would be free without the undo.
+The crate uses the ring of old values. It gives by far the most steps, and most steps change one or two things. The copy of the song is the simplest, but two steps would take 20 KiB, and only 18.3 KiB would be free without the undo.
 
-`History` takes 4,156 bytes and holds 256 entries. The firmware keeps it beside the `Project`, whose methods `edit_song_in`, `undo`, and `redo` take it, and calls `end_step` when a gesture ends. The rules for keys and the pause of 1 s therefore belong to the interface, and the crate knows nothing of them.
+`History` takes 4,160 bytes and holds 256 entries. The firmware keeps it beside the `Project`, whose methods `edit_song_in`, `undo`, `undo_recorded`, and `redo` take it, and calls `end_step` when a gesture ends. The rules for keys and the pause of 1 s therefore belong to the interface, and the crate knows nothing of them.
 
 - An entry of 16 bytes names a place and holds what was there before. A place is one of the 128 places of a clip for notes, up to 6 neighbouring values of a lane, the settings of a lane or a clip, or an item of a scene, half a tuning, or the seed.
 - A place for a note has a number, and the entry does not search for the note by its step and pitch. An undo therefore needs no search.
@@ -310,7 +313,7 @@ The crate uses the ring of old values. It gives by far the most steps, and most 
 - Undo exchanges each entry with the present content of its place. Afterwards, the entries hold what redo needs, so redo takes no more RAM. A new change after an undo drops the steps that redo could still bring back. A refused edit, or one that changes nothing, does not.
 - Undo first empties places, then gives chunks and pages back, and only then fills others. The song had room for the result before, so no limit and no full pool can refuse it.
 - A cleared clip takes at most 128 + 8 x 4 x 3 + 8 + 1 = 233 entries, so it always fits into one step.
-- If the ring is full, the oldest steps are lost, each as a whole. The present step never loses a part.
+- If the ring is full, the oldest steps are lost, each as a whole. The present step never loses a part, except for a very long take (Section 6.4).
 - `end_step` forgets a step that has left everything as it was, and so does an undo before the end of the step. The changes of that step have still ended the redo and taken room from the oldest steps.
 
 A step with more than 256 entries does not fit. The change that would exceed them returns the error `StepTooLarge` and leaves the song as it was, so no undo ever restores half a gesture. An edit that the song refuses, that changes nothing, or whose places the step already holds passes at the limit too. This is what the interface then does (proposal):
@@ -328,18 +331,18 @@ A larger ring was compared. The largest gesture that is realistic clears a track
 | More than now | 7.6 KiB | 4.5 KiB, if both forms share one buffer |
 | Effect on the rest | A position no longer fits into a byte | A second kind of entry of variable length, for which undo and redo have to swap a clip with its stored form |
 
-The ring keeps 256 entries. They cover four clips of 63 notes with settings of their own and no lanes, or four of 40 notes with two lanes of 16 steps each. A denser form would take about 28% of the 15.7 KiB that are free, for a gesture that is rare and is now refused instead of half undone.
+The ring keeps 256 entries. They cover four clips of 63 notes with settings of their own and no lanes, or four of 40 notes with two lanes of 16 steps each. A denser form would take about 31% of the 14.1 KiB that are free, for a gesture that is rare and is now refused instead of half undone.
 
-These are the slowest calls, measured as in Section 12. The stack is that of the deepest path from the call, and `next_block` needs 1,212 bytes on its own. The path of `apply` is that of a swing, whichever edit it gets:
+These are the slowest calls, measured as in Section 12. The stack is that of the deepest path from the call, and `next_block` needs 1,256 bytes on its own. The path of `apply` is that of a swing, whichever edit it gets:
 
 | Call | Instructions | Cycles | Share of a block | Stack in bytes |
 | --- | --- | --- | --- | --- |
-| `apply`, for one note while the step holds 255 entries | 26,100 | 64,100 | 7% | 2,240 |
-| `apply`, to clear the fullest clip as the first change of a step | 48,200 | 149,000 | 16% | 2,240 |
-| The same while the step holds 23 entries | 77,900 | 244,000 | 26% | 2,240 |
-| `apply`, to split a note in a clip that has 126 notes afterwards, while the step holds 254 entries | 81,000 | 223,000 | 24% | 2,240 |
-| The same with 256 entries, which is refused and put back | 83,000 | 228,000 | 25% | 2,240 |
-| `apply`, to swing 128 notes on 64 steps, of which most get another step | 126,800 | 349,000 | 38% | 2,240 |
+| `apply`, for one note while the step holds 255 entries | 26,100 | 64,100 | 7% | 2,280 |
+| `apply`, to clear the fullest clip as the first change of a step | 48,200 | 149,000 | 16% | 2,280 |
+| The same while the step holds 23 entries | 77,900 | 244,000 | 26% | 2,280 |
+| `apply`, to split a note in a clip that has 126 notes afterwards, while the step holds 254 entries | 81,000 | 223,000 | 24% | 2,280 |
+| The same with 256 entries, which is refused and put back | 83,000 | 228,000 | 25% | 2,280 |
+| `apply`, to swing 128 notes on 64 steps, of which most get another step | 126,800 | 349,000 | 38% | 2,280 |
 | `undo` of a step with 256 notes in full clips | 32,200 | 83,100 | 9% | 730 |
 | `undo` of a step that has not ended, with 256 entries of which all but one are back at their old values | 76,600 | 189,000 | 20% | 730 |
 | `undo` of the cleared clip and 23 other notes | 86,500 | 234,000 | 25% | 730 |
@@ -354,11 +357,11 @@ These rows were measured before the song kept 2 bits for each note, which show w
 
 An undo or a redo is one call, and the song changes as a whole between two blocks. It is not spread over several blocks, because the player would then play half a step.
 
-`next_block` takes 50,000 cycles in the median block while 4 clips play and 647,000 in the slowest one known (Section 12), where the tempo and a lane of every track change and 32 live notes arrive. The slowest calls do not fit beside that block. The interface therefore holds expensive calls back. These rules are a proposal, and the numbers in them are choices that M5 has to check:
+`next_block` takes 50,000 cycles in the median block while 4 clips play and 684,000 in the slowest one known (Section 12), where the tempo and a lane of every track change, 32 live notes arrive, and a take records some of them. The slowest calls do not fit beside that block. The interface therefore holds expensive calls back. These rules are a proposal, and the numbers in them are choices that M5 has to check:
 
-- Expensive calls are an undo, a redo, `end_step`, and the edits that clear a clip, remove a lane, split a note, or swing a clip. All others are cheap.
+- Expensive calls are an undo, a redo, `end_step`, and the edits that clear a clip, remove a lane, split a note, or swing a clip. All others are cheap, also `store_recorded` (Section 6.4).
 - All calls for the song wait in one queue and run in the order of the gestures. Later edits, undos, and redos wait behind an expensive call, and none overtakes it.
-- Before each `next_block`, the interface runs calls from the queue until it has run one expensive or four cheap ones. At most, that is three cheap calls and one expensive one, or 60% of a block. M5 also has to measure how much a quiet block leaves free.
+- Before each `next_block`, the interface runs calls from the queue until it has run one expensive or four cheap ones. At most, that is three cheap calls and one expensive one, or 60% of a block. While a take records, one call of `store_recorded` comes first, which takes at most 16% more (Section 6.4). M5 also has to measure how much a quiet block leaves free.
 - An expensive call waits for a quiet block. That is one for which the firmware passes no launch, start, stop, or change of the tempo, and at most 8 live notes. The interface knows this before the block, because it passes all of these itself.
 - The wait ends 8 blocks, or 23 ms, after the call entered the queue. From then on, it runs as soon as it is the first one. In the worst block, both together then need more than a whole block, which only the lead of CPU0 over the output can cover. M5 has to show how long that lead is.
 
@@ -386,6 +389,121 @@ Edits outside the sequencer are the values and modules of a `Patch`, the chops, 
 - For this, `History::record` takes a key of 16 bits and an old value of 12 bytes that the crate cannot read. Undo and redo hand them back to the caller, which exchanges them with the present value. No firmware uses this yet.
 - The proposal for the first version covers clips, scenes, tunings, and the seed. If the last change was a knob of a filter, the undo then takes back an older change of a clip. The screen has to say what was undone.
 - Values of a patch come next. The channel of a track is part of its patch, so this includes the mixer. The firmware also has to send the old value to CPU1. Chops come after that. Modules need more than 12 bytes and an answer for their lanes.
+
+### 6.4. Live Recording
+
+The user plays keys while a clip plays, and the clip keeps the notes. The firmware begins a take with `Command::Record`, which names a track, and ends it with `Command::EndRecording`. `Command::RecordSettings` sets the record quantization. Between two blocks, it calls `History::store_recorded` or `Project::store_recorded`, which moves one finished note from the sequencer into the song. `next_block` itself never changes the song.
+
+Other instruments solve the same questions in different ways. The table holds only what their manuals say. "-" means that no statement was found.
+
+| | Notes that the clip already has | Undo | Start and count-in | Length of an empty clip |
+| --- | --- | --- | --- | --- |
+| Ableton Live 12 | Adds, as the clip loops [LIVE-RECORD] | "The last take" [LIVE-RECORD] | Optional count-in [LIVE-RECORD] | Set at the end of the recording, or before it on Push [LIVE-RECORD] [PUSH] |
+| Akai MPC, version 3.5 | Erases in the first pass, then adds, or adds from the start with its button Overdub [MPC] | The whole take while it runs, and otherwise the last event or events [MPC] | Record, then play, with a count-in of a bar in the tutorial [MPC] | - |
+| Bitwig Studio | Overwrites, or adds with Overdub [BITWIG-LAUNCHER] | - | - | - |
+| Teenage Engineering EP-133 | Adds, or deletes the old recording first with another combination of keys [EP133] | - | Record, then play, with four beats of count-in, or none [EP133] | Set before, 1 bar at first [EP133] |
+| Teenage Engineering OP-Z | Adds, and held notes are removed in another mode [OPZ] | - | The first key starts the armed song [OPZ] | - |
+
+The owner decided four points on 2026-12-24 (OD-96 to OD-99): the undo of a take, what happens to older notes, the timing, and the start from the stop. The other rules of this section are proposals, except OD-28.
+
+The place of a note follows from the time at which it sounds, one block after the key was pressed. The user hears that, so the clip plays back what they heard.
+
+- The crate takes the last pulse at or before the note and finds the nearest step. No swing moves it, because its place already holds what the user played. A note exactly between two steps goes to the later one.
+- With `RecordQuantization::Off`, which is the default (OD-98), the micro-timing keeps the rest. In a later pass, the note starts in the frame of that pulse, which is at most about 0.5 ms before the key at 120 BPM. This holds for steps up to a sixteenth note. A longer step divides into 256 parts of more than a pulse, which adds an error of up to half a part, or 1 ms for a quarter note at 120 BPM.
+- With `RecordQuantization::Step`, the note plays on its step. The user can swing the clip afterwards (Section 3.2).
+- A key that is pressed in the last half step of a clip belongs to its first step. The user meant that one, and at a loop the hand is often early.
+- The same applies before a launch. A key in the last half step before it goes to the first step of the next clip, and an earlier one to the clip that still plays. In a count-in, the last half step before the song counts in the same way, and an earlier key only sounds. After a start without a count-in, there is no time before the first step.
+- The length runs from the note to the release. It is at least a pulse and at most the length of the clip, also if the key stays down for several passes. A note may last across the end of the clip. With record quantization, it keeps the length that was played, because a shorter one would cut a note that the user held.
+- The notes of a chord are separate notes. Without record quantization, a strummed chord stays strummed.
+- The pitch is the one before the key and the mode. A degree stays a degree. A note that the track drops, or for which its block has no start left, does not sound and is not recorded.
+- The level is that of the live note. A MIDI keyboard sends one. The keys of the FM-1 have none, so the interface chooses a fixed level. The same as for a new note in the step editor, 100 of 128, leaves room for accents.
+
+The key already sounds, so the clip must not play the same note again in the same pass. That could happen to a note that was pressed before its step. The sequencer therefore holds each note back until the user has released the key and until the time of the note in the clip has passed.
+
+If the note takes the place of an older one that has not played yet, the track forgets that one. The new note then counts as a new one and not as a moved one, which would play at once (Section 4.1). An edit starts no new note whose time has passed, so the clip first plays the note in the next pass.
+
+If the user still holds the key when its place comes round again, the clip stays silent there, and the live note goes on.
+
+- Recording adds to the clip (OD-97). A note with the step and the pitch of an older one takes its place, as for every edit. Two quick hits of one key on the same step therefore leave one note, the second.
+- To replace a clip, the user clears it and records again. A mode that erases the steps as they pass is not planned, because it also erases what the user played one pass before, unless it changes its behaviour after the first pass as the MPC does.
+- An empty clip is a clip like any other, with 16 steps of a sixteenth note at first. The user sets its length before or after the recording. A clip whose length follows from the end of the recording would have to exist before it has a length, and nothing in this design needs it.
+- Only one track records. The others only sound.
+
+These calls change a take and the notes that the user still holds. A held note that ends keeps the length that it has had so far:
+
+| Call | Take | Held notes | Notes that the song does not have yet |
+| --- | --- | --- | --- |
+| `EndRecording` | Ends | Go on until their release, because the user can press REC before the last key is up | Stay |
+| `Record` during a take | Another one begins | End | Stay, and come into the song before those of the new take |
+| `Stop` | Ends | End | Stay |
+| `Start` while the song plays | Goes on | End | Stay |
+| `release_all` | Goes on | Those of its track end | Stay |
+| `reset` | Ends | End | Are dropped, because they belong to the old song |
+
+If the song is stopped or the track plays no clip, `Record` waits. The take begins when both are there.
+
+`Command::RecordSettings` sets three things, which `Status::record_settings` returns. They stay after a take, a stop, and a `reset`, and a change during a take counts for the next notes and does not divide the take. The project shall store them (proposal).
+
+| Setting | Values | Default |
+| --- | --- | --- |
+| Record quantization | As played, or the nearest step | As played (OD-98) |
+| Count-in | One bar, or none | One bar (OD-99) |
+| Metronome during the take | On or off | Off (proposal) |
+
+A start from the stop begins with the count-in if a track is to record (OD-99):
+
+- The song position begins a bar before 0, and a click marks each of its four beats. The first one is accented. No clip plays before 0, and the first note of the song lies exactly one beat after the last click, because the clock runs through.
+- Launches and the key and mode of a scene that arrive during the count-in take effect at 0, whatever the launch quantization is.
+- The keys sound during the count-in. Those in the last half step before 0 are recorded on the first step.
+- REC again cancels the count-in, and so does a stop. The song then stays stopped, recording is off, and no note of the count-in is kept. The launches that waited still wait for the next start. PLAY during a count-in is a stop for the interface, because `Status::is_running` is true, but the command `Start` begins the count-in again.
+- `RecordStatus::CountIn` gives the beats until the song begins, from 4 to 1, for the screen and the light of REC.
+- The song has a count-in only from the stop. If it already plays, `Record` and `Start` have none.
+
+The click is not a note of a track. `BlockOutput::click` returns its frame and whether it is the first beat of a bar, at most once in a block. A click therefore never enters a clip, and no mute, insert, or send of a track reaches it. The metronome uses the same click on each beat of the song while a track is to record, also before it plays a clip.
+
+- The voice of the click belongs at the end of the mixer: after the tracks, the sends, and the level of the mix, and before the safety limiter (proposal). The user then hears it at the same level whatever the mix does, and the limiter still protects the ears. A short sine is enough, with a higher pitch for the accent. The owner has to judge its sound and its level.
+- An export has no click. It is a render of the project with a sequencer of its own, and that one never records, so `click` returns nothing there. The export of the notes (Section 6 of `docs/design/roadmap.md`) reads only the project, which knows no clicks.
+- USB audio (OD-20) sends the sound while the user plays. Whether its master holds the click is open, because a computer that records it would record the click as well. The four stereo tracks never hold it.
+
+A take goes through the undo:
+
+- One undo takes back the whole recording (OD-96), which is every note since `Record`, in all passes and in all clips that the track played in between. A redo brings all of them back.
+- An entry of the step is a place for a note in a clip. A place takes one entry however often the take changes it, and a clip has 128 places, so the 256 entries always hold two full clips.
+- Only a take that changes more than 256 places can exceed them. It has to fill parts of three or four clips. No note is lost then, and recording goes on. The step forgets its oldest entries instead, so the undo takes back the last 256 places, and the oldest notes of the take stay in their clips. A ring for the largest take needs 512 entries and 4 KiB more. That is 28% of the free RAM, for a case that is rare, so this design does not propose it.
+- An undo during the take leaves nothing that was played before it. `History::undo_recorded` also drops all notes that the song does not have yet, such as one whose key is still down or one of the take before, and the redo does not bring these back. Recording goes on, and what the user plays from then on is another step.
+- Another change during a take, such as an edited step, is a step of its own, and so are the notes after it. An edit that is refused or changes nothing does not divide the take. Undo goes back in the order of time, so it takes back these notes, then the edit, and then the notes before it. The interface has to do nothing for this, and its calls of `end_step` do not divide a take. Before the history also covers the knobs of the sound (Section 12), this rule has to be reconsidered, because people turn knobs while they record, and each turn would divide the take.
+
+No note is lost without a count. `store_recorded` returns the reason if the step, the clip, or the pool is full, and `lost_notes` counts the note. The sequencer holds up to 32 notes that are down or not stored yet, and it also counts those beyond. One call of `store_recorded` for each block is enough for ten fingers.
+
+The button REC needs these parts of the interface (proposal):
+
+| Control | Meaning |
+| --- | --- |
+| Press REC while the song plays | Begins a take on the shown track, or ends it. If the track plays no clip, the shown clip is launched as well. |
+| Press REC while the song is stopped | Waits for the start, or stops waiting. PLAY then starts the count-in, the song, and the take. |
+| Press REC or PLAY during the count-in | Cancels it. |
+| Hold REC | Shows the record quantization, the count-in, and the metronome on three of the four knobs. The release then neither begins nor ends a take. |
+| Undo | Calls `undo_recorded` in place of `undo`, also when nothing is recorded. |
+| Light of REC | Off for `RecordStatus::Off`, blinking for `Waiting`, blinking on each beat for `CountIn`, and on for `Recording`. `Status::recording` gives the value and the track. |
+| Screen | The notes appear as they are stored. If `lost_notes` rises, a message gives the reason of the refusal. |
+
+Because a short press and a hold differ, REC acts when it is released. A key that is pressed before that is not recorded, so the user lets go of REC first and then plays.
+
+These are the costs of a take. They were measured as in Section 12:
+
+| Call | Instructions | Cycles | Share of a block | Stack in bytes |
+| --- | --- | --- | --- | --- |
+| `next_block`, in its slowest block, with 32 live notes and no take | 267,300 | 650,000 | 70% | 1,256 |
+| `next_block`, in the same blocks, with a take that records 8 of the 32 live notes | 282,200 | 684,000 | 74% | 1,256 |
+| `store_recorded`, for one note in a full clip | 11,900 | 36,500 | 4% | 2,360 |
+| The same while its step has 128 to 256 entries | 29,900 | 76,400 | 8% | 2,360 |
+| The same after the step has filled all 256 entries | 58,600 | 147,000 | 16% | 2,360 |
+
+A recorded note therefore costs about 4,300 cycles when it starts (calculated from the two blocks). A track can start at most 16 notes in a block. If a take records 16 of the live notes, all on one track, the slowest block needs 645,000 cycles, which is less than with 8.
+
+`store_recorded` takes longer while its step holds many notes, because the step of a take can fill the whole ring. Beyond 256 places, it tries the edit a second time after the step has forgotten an entry.
+
+It ends the step before the first note of a take. That is the slow call `end_step` only if the interface has left a step open whose changes have all cancelled each other out.
 
 ## 7. Note Effects
 
@@ -462,11 +580,12 @@ The other built-in modes need no tuning. Their semitones are general knowledge a
 - Note effects: The other settings of the phantom step, the seed that is not frozen, and conditions and repeats per note. Then come the effects in the order of OD-25, with bounce last.
 - Arrangement: 4 clips per track, scenes, launch quantization, and key and mode per scene.
 - Format: The note format is complete in M6. Until a stage exists, `vave-project` accepts only the neutral value of its fields.
-- Parallel work: The modules `counts`, `time`, `note`, and `event` come first. Then `sync`, `song`, `sounding`, `tuning`, and one file per effect can be written side by side. `player` and `record` join them.
+- Parallel work: The modules `counts`, `time`, `note`, and `event` come first. Then `sync`, `song`, `sounding`, `tuning`, and one file per effect can be written side by side. `player` and `recording` join them.
+- Recording: Melodies come first, and drums and breaks later. The owner calls live recording of melodies essential.
 
 ## 10. Interface
 
-No function allocates or panics, and the crate forbids unsafe code. `Song` holds the clips, scenes, user tunings, and the seed. It changes only through `apply(&mut self, edit: &Edit) -> Result<(), EditError>`, `change_patch`, an undo or a redo of `History`, and later recording and the draw of a new seed. With the draw, `next_block` takes the song as `&mut`.
+No function allocates or panics, and the crate forbids unsafe code. `Song` holds the clips, scenes, user tunings, and the seed. It changes only through `apply(&mut self, edit: &Edit) -> Result<(), EditError>`, `change_patch`, an undo or a redo of `History`, `History::store_recorded`, and later the draw of a new seed. With the draw, `next_block` takes the song as `&mut`.
 
 ```rust
 impl Sequencer {
@@ -480,10 +599,14 @@ impl Sequencer {
     pub fn reset(&mut self);
     pub fn next_block(&mut self, song: &Song, patches: &[Patch; TRACKS], output: &mut BlockOutput);
     pub fn status(&self, patches: &[Patch; TRACKS]) -> Status;
+    pub fn is_running(&self) -> bool;
+    pub fn lost_notes(&self) -> u32;
 }
 ```
 
-- `Command` covers transport, tempo, launches, fill, and recording. `LiveNote` holds the pitch, the level, and a `NoteSource`, which is a key or a MIDI channel and note.
+- `History::store_recorded(&mut self, song: &mut Song, sequencer: &mut Sequencer)` stores the next recorded note and returns whether the song took it, or `None` if no note is ready.
+- `History::undo_recorded(&mut self, song: &mut Song, sequencer: &mut Sequencer, exchange)` is the undo that also drops the notes which are not stored yet.
+- `Command` covers transport, tempo, launches, fill, and recording with its settings. `LiveNote` holds the pitch, the level, and a `NoteSource`, which is a key or a MIDI channel and note.
 - A live note plays one block after its arrival, at the same frame of the block. One that arrived before the last block gets frame 0, and one that seems to arrive after the end of that block gets the last frame. Every message is therefore handled in the next block, and a wrong arrival time cannot hold back the others.
 - A new note of a source ends the older one, also when the track refuses the new one, because the key was pressed again.
 - After loading a song, the firmware calls `reset`. It stops playback, calls `release_all` for every track, sets both positions to 0, and forgets launches, the recording cursor, and the external clock.
@@ -512,6 +635,8 @@ impl Sequencer {
 - Undo: with random edits, steps, undos, and redos, the song equals a copy from the same border of a step in everything that it shows, also with full pools and a full ring. A step that is full takes no further change, and an undo then brings back all of it. While clips play, a song after an undo gives the same events as the copy.
 - Seed: with a frozen seed, two runs give the same events, also with live notes in one of them. Equal clips on two tracks, or in two places of a track, give different values, also for the modulators. A seed that is not frozen changes at each start, and freezing it repeats the last run.
 - Chance and recording: for 100 fixed seeds, of which `just test-host` runs one, 50% plays from 48 to 52% of 10,000 passes. Without quantization, a recorded note plays within 1/512 of a step plus 1 pulse of the key press.
+- Live recording: random keys, held for any time, are recorded with and without quantization into clips with notes, early and late ones, and any length of a step, across the launch of another clip. The clips then hold the notes, and every sound of the take and after it has the frames and the level, that a simple model gives. The model tries every place in the clip and stores nothing block by block. A third of the cases begin with a count-in, and one undo at the end brings back the notes from before the take. With random commands, edits, and undos, no note stays behind after the take, and the recorder then still takes as many notes as it has room for.
+- Count-in: the clicks lie in the frames of the four beats, and the first note one beat after the last click. REC, a stop, another start, launches, scenes, and `reset` during the count-in each have a named case.
 - Pools and input: each chunk has one owner or is free, a refused edit changes nothing, and corrupt clips, scenes, and MIDI messages never panic. The tables give the steps of Section 8 to 0.1 cent.
 
 ## 12. Open Questions
@@ -520,21 +645,23 @@ impl Sequencer {
 
 | Block | Median instructions | Largest | Cycles of the largest | Share of a block |
 | --- | --- | --- | --- | --- |
-| 4 clips play, with 8 lanes each and 8 notes on every eighth step. The largest is a block in which a step starts. | 21,600 | 45,600 | 107,000 | 12% |
-| The first block, which starts these clips, 32 notes, and 32 lanes | | 89,900 | 217,000 | 23% |
-| In each block, every track changes its clip, the tempo changes, and 32 live notes arrive | 167,300 | 168,200 | 399,000 | 43% |
-| In each block, the tempo and a lane of each track change, and 32 live notes arrive. 8 lanes have values on the first and the last of 64 steps, and 8 notes lie on each step. | 135,900 | 181,100 | 426,000 | 46% |
-| The same with values on every step of a clip of 16 thirty-second triplets | 129,500 | 195,000 | 464,000 | 50% |
-| At 300 BPM, 8 notes of 8 repeats each lie on every thirty-second triplet of 4 clips, and 32 live notes arrive in every second block. The largest is the first block. | 68,800 | 120,100 | 297,000 | 32% |
-| The same blocks without the live notes | 37,100 | 82,300 | 205,000 | 22% |
-| At 300 BPM, two steps meet: the 8 notes of each even thirty-second triplet are late, those of each odd one are early, and all have pulses of their own and 8 repeats. The clips have 8 lanes with a value on every step, and 32 live notes arrive in each block. | 89,000 | 171,800 | 411,000 | 44% |
-| The same, while the tempo and a lane of each track change in each block | 127,500 | 202,100 | 484,000 | 52% |
-| The same without the repeats | 127,500 | 195,900 | 463,000 | 50% |
-| The 8 notes of each step share a pulse, just before that of the next step, are degrees of a mode, and repeat 8 times within 8 pulses. The clips have 15 steps, and the rest is as before. | 127,100 | 220,800 | 531,000 | 57% |
-| The same with fixed notes outside the mode, which share two pulses for each step, repeat within 9 pulses, and play in every second pass. The clips have 16 steps, and lanes give the key, the mode, and the tuning on each of them. | 134,300 | 239,600 | 583,000 | 63% |
-| The same with degrees of another mode in place of the fixed notes. The highest one is 48, or 47 on the odd steps, each next one is 7 lower, and all notes of a step share one pulse. | 133,800 | 265,300 | 647,000 | 70% |
+| 4 clips play, with 8 lanes each and 8 notes on every eighth step. The largest is a block in which a step starts. | 21,800 | 45,800 | 108,000 | 12% |
+| The first block, which starts these clips, 32 notes, and 32 lanes | | 88,700 | 214,000 | 23% |
+| In each block, every track changes its clip, the tempo changes, and 32 live notes arrive | 169,100 | 170,000 | 400,000 | 43% |
+| In each block, the tempo and a lane of each track change, and 32 live notes arrive. 8 lanes have values on the first and the last of 64 steps, and 8 notes lie on each step. | 137,500 | 182,900 | 426,000 | 46% |
+| The same with values on every step of a clip of 16 thirty-second triplets | 131,000 | 196,800 | 465,000 | 50% |
+| At 300 BPM, 8 notes of 8 repeats each lie on every thirty-second triplet of 4 clips, and 32 live notes arrive in every second block. The largest is the first block. | 70,200 | 121,800 | 300,000 | 32% |
+| The same blocks without the live notes | 37,500 | 82,800 | 208,000 | 22% |
+| At 300 BPM, two steps meet: the 8 notes of each even thirty-second triplet are late, those of each odd one are early, and all have pulses of their own and 8 repeats. The clips have 8 lanes with a value on every step, and 32 live notes arrive in each block. | 90,400 | 173,300 | 413,000 | 45% |
+| The same, while the tempo and a lane of each track change in each block | 129,000 | 203,700 | 486,000 | 52% |
+| The same without the repeats | 129,000 | 198,100 | 466,000 | 50% |
+| The 8 notes of each step share a pulse, just before that of the next step, are degrees of a mode, and repeat 8 times within 8 pulses. The clips have 15 steps, and the rest is as before. | 128,600 | 222,400 | 534,000 | 58% |
+| The same with fixed notes outside the mode, which share two pulses for each step, repeat within 9 pulses, and play in every second pass. The clips have 16 steps, and lanes give the key, the mode, and the tuning on each of them. | 135,800 | 241,200 | 585,000 | 63% |
+| The same with degrees of another mode in place of the fixed notes. The highest one is 48, or 47 on the odd steps, each next one is 7 lower, and all notes of a step share one pulse. | 135,300 | 267,300 | 650,000 | 70% |
+| The same while a take records 8 of the 32 live notes | 151,700 | 282,200 | 684,000 | 74% |
+| A take records 16 of the 32 live notes, all on one track. The rest is as before. | 156,200 | 268,200 | 645,000 | 69% |
 
-The most expensive block known needs 647,000 cycles, or 70%, which is below the aim of 75%. It belongs to the last song. Several searches found it. They varied the kind and the height of the pitches, the timing, the length, the repeats, the conditions, the number of steps, the lanes, the mode, the tuning, launches, and the live notes. The last one tried 108 pairs of a mode and a highest degree from 44 to 55, and none needed more. A song that needs more can exist, because no search was complete.
+The most expensive block known needs 684,000 cycles, or 74%, which is below the aim of 75%. It belongs to the song with degrees of another mode, while a take records. Without a take, that song needs 650,000. Several searches without a take found the song. They varied the kind and the height of the pitches, the timing, the length, the repeats, the conditions, the number of steps, the lanes, the mode, the tuning, launches, and the live notes. The last one tried 108 pairs of a mode and a highest degree from 44 to 55, and none needed more. A song that needs more can exist, because no search was complete.
 
 The note effects take a large part of this work, because the notes of several steps can start in one block, and each of them has to know the key and the tuning at its step. A track therefore computes them once for each step and block. Before it did, the most expensive block took 1,198,000 cycles, which is more than a block has. The nearest note of a mode comes from a table for the same reason. While each fixed note outside the mode searched it, such a song needed at least 730,000 cycles. A limit on the notes in a block, with the rest in the next one, is not needed.
 
@@ -545,7 +672,7 @@ The note effects take a large part of this work, because the notes of several st
 | `status`, with 4 clips | 1,809 | 4,263 | 0.5% |
 | `Edit::Split`, in a clip that has 126 notes afterwards | 33,200 | 93,700 | 10% |
 
-The stack frame of `status` has 244 bytes. The deepest path of a split without the history takes 1,100 bytes, and the frame of `next_block` has 720 (read from the code of the same image).
+The stack frame of `status` has 256 bytes. The deepest path of a split without the history takes 1,100 bytes, and the frame of `next_block` has 724 (read from the code of the same image).
 
 The owner answers the other questions. Questions 2 and 3 concern the undo of Section 6.3. The crate leaves the rules for a gesture and the controls to the interface. If the first undo has to include the knobs of the sound, `record` takes their values, but the code that finds and sends them is still missing:
 
@@ -579,6 +706,12 @@ The owner also answers these questions on the swing and the effects of a drum tr
    - Reading them for 8 hits that start together could take up to 45,000 cycles per drum track. With 4 drum tracks, the most expensive block would then need more than 75% of its time. A decision needs a measurement.
    - A cheaper version gives each hit 4 values, for example a kind of repeat, its count or rate, the chance, and the variation. With the latch, that makes 33 parameters, which fit in the present place.
 
+The owner has decided how live recording works (OD-96 to OD-99). Two points of Section 6.4 are left:
+
+9. Live recording:
+   - If you change something else while you record, such as a step in the editor, one undo takes back only what you played after that change. Is that right, or should the undo take back the change together with the whole recording?
+   - Should the clicks go on during the recording at first, or only when you switch them on?
+
 ## 13. Security Considerations
 
 The attacker supplies a crafted project or sends MIDI. Neither may cause a panic, unbounded work, or a note that cannot be stopped. The update path and the hardware are out of scope.
@@ -589,15 +722,18 @@ The attacker supplies a crafted project or sends MIDI. Neither may cause a panic
 
 ## 14. Operational Considerations
 
-The crate has no Cargo features and supports the host and the device. A full list or table drops or ends notes and raises a counter, such as `refused_starts` for the starts of a block and `stolen_notes` for the table of sounding notes. A full pool refuses the edit, and a lost external clock stops playback.
+The crate has no Cargo features and supports the host and the device. A full list or table drops or ends notes and raises a counter, such as `refused_starts` for the starts of a block, `stolen_notes` for the table of sounding notes, and `lost_notes` for recorded notes. A full pool refuses the edit, and a lost external clock stops playback.
 
 ## 15. References
 
-All pages were read on 2026-12-23. The entries that start with BITWIG are pages of the Bitwig Studio User Guide.
+All pages were read on 2026-12-23, and those for Section 6.4 on 2026-12-24. The entries that start with BITWIG are pages of the Bitwig Studio User Guide.
 
 - [ALDERBI] Al-Derbi, M., and Al Matani, A., "A frequency-based comparative analysis of Arabic maqamat and the Western equal-tempered system", Rast Musicology Journal, 2026, <https://dergipark.org.tr/en/download/article-file/5923425>.
 - [ARAB-TONE], [ARABIC-MAQAM], [JINS] Wikipedia, <https://en.wikipedia.org/wiki/Arab_tone_system>, <https://en.wikipedia.org/wiki/Arabic_maqam>, and <https://en.wikipedia.org/wiki/Jins>.
-- [BITWIG-GROOVE], [BITWIG-SEED] <https://www.bitwig.com/userguide/latest/the_window_menus_transport_area> and <https://www.bitwig.com/userguide/latest/the_inspector_panel_on_arranger_clips>. [BITWIG-LAUNCH], [BITWIG-PANEL] <https://www.bitwig.com/userguide/latest/triggering_launcher_clips_0> and <https://www.bitwig.com/userguide/latest/the_project_panel>. [BITWIG-NOTEFX], [BITWIG-OPERATORS] <https://www.bitwig.com/userguide/latest/note_fx> and <https://www.bitwig.com/userguide/latest/operators>.
+- [BITWIG-GROOVE], [BITWIG-SEED] <https://www.bitwig.com/userguide/latest/the_window_menus_transport_area> and <https://www.bitwig.com/userguide/latest/the_inspector_panel_on_arranger_clips>. [BITWIG-LAUNCH], [BITWIG-PANEL] <https://www.bitwig.com/userguide/latest/triggering_launcher_clips_0> and <https://www.bitwig.com/userguide/latest/the_project_panel>. [BITWIG-LAUNCHER] <https://www.bitwig.com/userguide/latest/the_clip_launcher/>. [BITWIG-NOTEFX], [BITWIG-OPERATORS] <https://www.bitwig.com/userguide/latest/note_fx> and <https://www.bitwig.com/userguide/latest/operators>.
 - [BOZKURT] Bozkurt, B., and others, "Weighing Diverse Theoretical Models on Turkish Maqam Music Against Pitch Measurements", Journal of New Music Research, 2009, <https://avesis.metu.edu.tr/publication/details/9836ab43-8721-4454-8820-e910f3d666b3/oai/document.pdf>.
+- [EP133], [OPZ] Teenage Engineering, "play and record" of the EP-133 guide and "general operation" of the OP-Z guide, <https://teenage.engineering/guides/ep-133/play-and-record> and <https://teenage.engineering/guides/op-z/general-operation>.
+- [LIVE-RECORD], [PUSH] Ableton, "Recording New Clips" of the Live 12 manual, and the Push manual, <https://www.ableton.com/en/live-manual/12/recording-new-clips/> and <https://www.ableton.com/en/push/manual/>.
 - [MAQAMWORLD] Farraj, J., "Maqam World", <https://www.maqamworld.com/en/index.php>, with a page for each maqam.
 - [MIDI], [MIDI-SYNC] MIDI Association, "Summary of MIDI 1.0 Messages", <https://midi.org/summary-of-midi-1-0-messages>, and a third-party explanation, <http://midi.teragonaudio.com/tech/midispec/seq.htm>.
+- [MPC] Akai, "MPC Standalone OS User Guide", version 3.5, pages 11 and 330, <https://cdn.inmusicbrands.com/Software/SME0-3.5.0/Public/MPC%20Standalone%20OS%20-%20User%20Guide%20-%20v3.5.pdf>.

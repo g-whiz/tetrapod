@@ -2,12 +2,14 @@ use vave_mod::{Access, Curve, LANES, Lane, LaneIndex, Patch};
 
 use crate::{
     BlockTime, ClipId, ClipIndex, ClipStart, ClipView, FineOffset, Frame, Key, LaneSegment,
-    LaneSpan, Launch, LiveNote, Mode, NoteId, NoteStart, SceneIndex, Song, SongTime, TickIndex,
-    TickTime, TrackIndex,
+    LaneSpan, Launch, LiveNote, Mode, Note, NoteId, NoteStart, SceneIndex, Song, SongTime,
+    TickIndex, TickTime, TrackIndex,
     effects::{Scale, StepEffects},
     output::TrackOutput,
+    player::Transport,
     playing::{Fill, Playing},
     reading::Reader,
+    recording::{Place, RecordQuantization, Recorder, Recording},
     repeats::Repeating,
     sounding::{SoundingNotes, Until},
     span::PlaceInClip,
@@ -90,10 +92,20 @@ pub(crate) struct Shared<'a> {
     pub(crate) waiting_mode: Option<WaitingMode>,
     pub(crate) fill: Fill,
     pub(crate) refresh: LaneRefresh,
-    pub(crate) is_running: bool,
+    pub(crate) transport: Transport,
 }
 
 impl Shared<'_> {
+    /// Returns whether the clips play in this block, which they do not in a count-in.
+    pub(crate) fn plays_clips(&self) -> bool {
+        self.transport == Transport::Playing
+    }
+
+    /// Returns the time of the pulse before the one with the number `pulse`.
+    pub(crate) const fn time_before(&self, pulse: u32) -> SongTime {
+        self.start.plus(pulse).minus(1)
+    }
+
     /// Returns the key and the mode for the notes of a step that begins at `time`,
     /// which may play before it.
     fn mode_at(&self, time: SongTime) -> (Key, Mode) {
@@ -137,15 +149,21 @@ impl Track {
     }
 
     /// Lets the clip that plays begin again at the start of the song, unless a
-    /// launch replaces it there.
+    /// launch replaces it there. The block has to reach the start.
     pub(crate) fn restart(&mut self) {
-        self.waiting = self.waiting.or_else(|| {
+        self.waiting = self.launch_at_start();
+        self.playing = None;
+    }
+
+    /// Returns what takes effect at the start of the song, which has not come yet.
+    fn launch_at_start(&self) -> Option<Waiting> {
+        self.waiting.or_else(|| {
             self.playing.map(|playing| Waiting {
                 time: SongTime::START,
                 clip: Some(playing.clip),
                 scene: self.scene,
             })
-        });
+        })
     }
 
     /// Returns the key and the mode for the notes that start now.
@@ -189,14 +207,14 @@ impl Track {
         let end_of_block = context.shared.start.plus(context.shared.block.last_pulse());
         let launch = self
             .waiting
-            .filter(|launch| context.shared.is_running && is_at(launch, end_of_block));
+            .filter(|launch| context.shared.plays_clips() && is_at(launch, end_of_block));
         let launch_now = launch.filter(|launch| is_at(launch, time.last_pulse()));
 
         if is_first && context.shared.refresh.is_cleared && launch_now.is_none() {
             self.now = StepEffects::NONE;
             self.clear_lanes(context, tick, output);
         }
-        if !context.shared.is_running {
+        if !context.shared.plays_clips() {
             return;
         }
         let is_moved = is_first
@@ -249,7 +267,7 @@ impl Track {
     ) {
         self.notes.advance_to(pulse.frame, output);
         let launch = self.waiting.take_if(|launch| {
-            context.shared.is_running && pulse.time.pulses_since(launch.time) >= 0
+            context.shared.plays_clips() && pulse.time.pulses_since(launch.time) >= 0
         });
         if let Some(launch) = launch {
             self.notes.end_sequenced(pulse.frame, output);
@@ -264,7 +282,11 @@ impl Track {
             }
         }
         self.notes.end_due(pulse.count, pulse.frame, output);
-        let Some(playing) = self.playing.as_mut().filter(|_| context.shared.is_running) else {
+        let Some(playing) = self
+            .playing
+            .as_mut()
+            .filter(|_| context.shared.plays_clips())
+        else {
             return;
         };
         let clip = ClipId::new(context.track, playing.clip);
@@ -275,12 +297,16 @@ impl Track {
         self.play_notes(context, clip, pulse, output);
     }
 
-    /// Starts a note that the user plays.
+    /// Starts a note that the user plays, and records it if it sounds and if the
+    /// track records.
+    ///
+    /// `pulse` is the number of the next pulse to play.
     pub(crate) fn play_live(
         &mut self,
         context: &Context<'_>,
         note: LiveNote,
         (frame, count): (Frame, u32),
+        (recorder, pulse): (&mut Recorder, u32),
         output: &mut TrackOutput,
     ) {
         let effects = self.now.effects(context.patch, context.shared.mode);
@@ -291,7 +317,74 @@ impl Track {
         let start =
             NoteStart::new(frame, NoteId::new(0), number, pitch, count).with_level(note.level());
         let until = Until::Release(note.source());
-        let _id = self.notes.start(until, start, output);
+        let has_started = self.notes.start(until, start, output).is_some();
+        if let Some(quantization) = recorder.quantization(context.track)
+            && has_started
+            && context.shared.transport != Transport::Stopped
+        {
+            self.record(context, note, (pulse, quantization), recorder);
+        }
+    }
+
+    /// Records a live note that has started. A function of its own takes less of the
+    /// stack, because its values are gone before the deepest calls of the block.
+    #[inline(never)]
+    fn record(
+        &self,
+        context: &Context<'_>,
+        note: LiveNote,
+        (pulse, quantization): (u32, RecordQuantization),
+        recorder: &mut Recorder,
+    ) {
+        let now = context.shared.time_before(pulse);
+        if let Some((playing, place)) = self.place(context, now, quantization) {
+            let clip = ClipId::new(context.track, playing.clip);
+            recorder.press(note, clip, &playing, place);
+        }
+    }
+
+    /// Finds the place of a live note in the clip that plays. In the last half step
+    /// before a launch, the note belongs to the start of the next clip.
+    fn place(
+        &self,
+        context: &Context<'_>,
+        now: SongTime,
+        quantization: RecordQuantization,
+    ) -> Option<(Playing, Place)> {
+        let is_near = |next: &Playing| {
+            let half_step = next.settings.step_length().pulses() / 2;
+            now.pulses_since(next.origin) >= -i32::from(half_step)
+        };
+        let (next, playing) = if context.shared.transport == Transport::CountIn {
+            (self.launch_at_start(), None)
+        } else {
+            (self.waiting, self.playing)
+        };
+        let next = next.and_then(|launch| launch.playing(context));
+        let playing = next.filter(is_near).or(playing)?;
+        Some((playing, Place::new(&playing, now, quantization)))
+    }
+
+    /// Returns whether the clip cannot play a recorded note any more in the pass in
+    /// which it was recorded. `now` is the next pulse to play.
+    pub(crate) fn has_passed(&self, recording: &Recording, now: SongTime) -> bool {
+        let is_run = |clip: ClipIndex, origin: SongTime| {
+            clip == recording.clip.clip() && origin == recording.origin
+        };
+        let is_waiting =
+            |launch: &Waiting| launch.clip.is_some_and(|clip| is_run(clip, launch.time));
+        let is_playing = |playing: &Playing| is_run(playing.clip, playing.origin);
+        if self.waiting.as_ref().is_some_and(is_waiting) {
+            return false;
+        }
+        !self.playing.as_ref().is_some_and(is_playing) || recording.time.pulses_since(now) < 0
+    }
+
+    /// Forgets that the track has read or played the note whose place `note` takes.
+    pub(crate) fn forget_note(&mut self, clip: ClipIndex, note: Note) {
+        if self.playing.is_some_and(|playing| playing.clip == clip) {
+            self.reader.forget(note.step(), note.pitch());
+        }
     }
 
     /// Starts the notes of the clip that are due at a pulse.

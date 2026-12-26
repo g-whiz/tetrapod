@@ -29,29 +29,29 @@ const NEVER: i64 = i64::MAX;
 
 /// The rhythm of a clip in a project, as the model reads it.
 #[derive(Clone, Copy, Debug)]
-struct Rhythm {
-    steps: u8,
-    step_length: StepLength,
+pub(crate) struct Rhythm {
+    pub(crate) steps: u8,
+    pub(crate) step_length: StepLength,
 }
 
 impl Rhythm {
-    fn random(random: &mut Random) -> Self {
+    pub(crate) fn random(random: &mut Random) -> Self {
         Self {
             steps: 1 + random.byte_below(16),
             step_length: random.item(&STEP_LENGTHS),
         }
     }
 
-    fn settings(self) -> ClipSettings {
+    pub(crate) fn settings(self) -> ClipSettings {
         ClipSettings::new(StepCount::new(self.steps).unwrap(), self.step_length)
     }
 
-    fn pulses(self) -> i64 {
+    pub(crate) fn pulses(self) -> i64 {
         i64::from(self.steps) * i64::from(self.step_length.pulses())
     }
 
     /// Returns the pulses from the step of a note to its start.
-    fn shift(self, note: Note) -> i64 {
+    pub(crate) fn shift(self, note: Note) -> i64 {
         let step = i64::from(self.step_length.pulses());
         (i64::from(note.micro_timing()) * step).div_euclid(256)
     }

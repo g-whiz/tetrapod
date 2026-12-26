@@ -1,16 +1,17 @@
 use core::ops::Range;
 
 use crate::{
-    ClipId, Edit, EditError, OTHER_BYTES, Other, SceneIndex, Song, Swing, SwingGrid, TRACKS,
-    UserTuningIndex,
+    ClipId, Edit, EditError, OTHER_BYTES, Other, SceneIndex, Sequencer, Song, Swing, SwingGrid,
+    TRACKS, UserTuningIndex,
     bits::Bits,
+    recording::Recorded,
     song::{Content, Entry, Exchanged, Location, NoteCounts, Room, SwungNotes, Touched},
 };
 
 /// The number of entries. A position in the ring is a byte, which wraps around.
 const ENTRIES: u16 = 256;
 
-const _: () = assert!(size_of::<History>() == 4_156);
+const _: () = assert!(size_of::<History>() == 4_160);
 
 /// What an undo or a redo has changed, which a screen can then show.
 #[non_exhaustive]
@@ -60,12 +61,15 @@ impl core::error::Error for HistoryError {}
 ///
 /// A step holds what its edits have replaced. It begins with the first change
 /// after [`end_step`](Self::end_step), so the caller decides what one step is for
-/// the user. A place that changes many times in a step takes room only once.
+/// the user. A place that changes many times in a step takes room only once. The
+/// notes of a take are a step of their own, which [`store_recorded`](Self::store_recorded)
+/// describes.
 ///
 /// The history has room for 256 replaced notes or values. When it is full, it
-/// loses the oldest steps. A step never loses a part of itself: a change for which
-/// it has no room is refused with [`HistoryError::StepTooLarge`], and the song stays
-/// as it was. The caller can then ask the user. To go on without an undo, it makes
+/// loses the oldest steps. A step loses a part of itself only if it is a very long
+/// take. Any other change for which a step has no room is refused with
+/// [`HistoryError::StepTooLarge`], and the song stays as it was. The caller can then
+/// ask the user. To go on without an undo, it makes
 /// the remaining changes with [`Song::apply`], which empties the history. An edit of
 /// one clip always fits into a new step.
 ///
@@ -121,6 +125,8 @@ pub struct History {
     undone: u16,
     /// The number of entries of the step that has not ended.
     open: u16,
+    /// The take whose notes that step holds, if it holds recorded ones.
+    recorded: Option<u16>,
     /// The position of the first entry.
     oldest: u8,
 }
@@ -146,6 +152,7 @@ impl History {
             done: 0,
             undone: 0,
             open: 0,
+            recorded: None,
             oldest: 0,
         }
     }
@@ -155,13 +162,14 @@ impl History {
         self.done = 0;
         self.undone = 0;
         self.open = 0;
+        self.recorded = None;
     }
 
     /// Applies a change to the song and adds it to the present step.
     ///
     /// The first change after an undo takes away what redo could bring back. An
-    /// edit that changes nothing does not. [`Edit::Reset`] cannot be undone and
-    /// empties the history.
+    /// edit that changes nothing does not, and it does not divide a take either.
+    /// [`Edit::Reset`] cannot be undone and empties the history.
     ///
     /// # Errors
     ///
@@ -169,6 +177,141 @@ impl History {
     /// were.
     pub fn apply(&mut self, song: &mut Song, edit: &Edit) -> Result<(), HistoryError> {
         self.follow(song);
+        if self.recorded.is_none() {
+            return self.add(song, edit);
+        }
+        let (take, open, done) = (self.recorded, self.open, self.done);
+        self.close_step(song);
+        self.recorded = take;
+        let result = self.add(song, edit);
+        if self.open > 0 {
+            self.recorded = None;
+        } else if self.recorded.is_some() {
+            (self.open, self.done) = (open, done);
+        }
+        result
+    }
+
+    /// Stores the next note that a sequencer has recorded, and returns what became of
+    /// it, or `None` if no note is ready.
+    ///
+    /// The caller does this between two blocks. A note becomes ready once the user has
+    /// released it and its clip cannot play it any more in the same pass. The function
+    /// stores one note, so the caller decides how many it stores before a block.
+    ///
+    /// The notes of one take are one step, which nothing else joins, whatever clips the
+    /// track plays. A take lasts from a [`Command::Record`](crate::Command::Record)
+    /// until the next one, whose notes come after all of this one. Another change, an
+    /// undo, or a redo divides it, so the notes after that are a step of their own. An
+    /// edit that is refused or changes nothing does not.
+    ///
+    /// Two full clips always fit into the step. If a take changes more than 256 places
+    /// of notes, the step forgets the oldest ones, whose notes then stay in the song
+    /// after an undo.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_mod::Patch;
+    /// use vave_seq::{
+    ///     BlockOutput, ClipId, ClipIndex, Command, Frames, History, Launch, Level, LiveNote,
+    ///     NoteNumber, NoteSource, Pitch, RecordSettings, Sequencer, Song, TrackIndex,
+    /// };
+    ///
+    /// let (mut song, mut history) = (Song::new(), History::new());
+    /// let (mut sequencer, mut output) = (Sequencer::new(), BlockOutput::new());
+    /// let patches = [const { Patch::new() }; 4];
+    /// let (track, clip) = (TrackIndex::new(0)?, ClipIndex::new(0)?);
+    /// sequencer.command(Command::Launch(track, Launch::Start(clip)));
+    /// let settings = RecordSettings::DEFAULT.with_count_in(false);
+    /// sequencer.command(Command::RecordSettings(settings));
+    /// sequencer.command(Command::Record(track));
+    /// sequencer.command(Command::Start);
+    ///
+    /// let pitch = Pitch::Note(NoteNumber::new(60)?);
+    /// let note = LiveNote::new(NoteSource::Key(7), pitch, Level::FULL);
+    /// for block in 0..100 {
+    ///     let now = Frames::new(128 * block);
+    ///     match block {
+    ///         45 => sequencer.note_on(track, note, now)?,
+    ///         90 => sequencer.note_off(NoteSource::Key(7), now)?,
+    ///         _ => {}
+    ///     }
+    ///     sequencer.next_block(&song, &patches, &mut output);
+    ///     history.store_recorded(&mut song, &mut sequencer).transpose()?;
+    /// }
+    ///
+    /// let mut notes = song.clip(ClipId::new(track, clip)).notes();
+    /// assert_eq!(notes.next().map(|note| note.step().number()), Some(1));
+    /// # Ok::<(), Box<dyn core::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns why the song has no room for the note. The note is lost, and
+    /// [`Sequencer::lost_notes`] counts it.
+    #[must_use = "a refused note is lost, and only the result gives the reason"]
+    pub fn store_recorded(
+        &mut self,
+        song: &mut Song,
+        sequencer: &mut Sequencer,
+    ) -> Option<Result<(), HistoryError>> {
+        let Recorded { take, clip, note } = sequencer.take_recorded()?;
+        self.follow(song);
+        if self.recorded != Some(take) {
+            self.close_step(song);
+            self.recorded = Some(take);
+        }
+        let is_replaced = song.note_place(clip, note.step(), note.pitch()).is_some();
+        let edit = Edit::Note(clip, note);
+        let mut result = self.add(song, &edit);
+        if result == Err(HistoryError::StepTooLarge) {
+            self.forget_first();
+            result = self.add(song, &edit);
+        }
+        if result.is_err() {
+            sequencer.count_lost_note();
+        } else if is_replaced {
+            sequencer.forget_note(clip, note);
+        }
+        Some(result)
+    }
+
+    /// Takes back the last step as [`undo`](Self::undo) does, together with the recorded
+    /// notes that the song does not have yet.
+    ///
+    /// An interface that records calls this instead of [`undo`](Self::undo). Without it,
+    /// a key that was pressed before the undo would bring its note into the song
+    /// afterwards. A take that goes on keeps the notes that are played from now on.
+    ///
+    /// That applies to all of these notes, also to those of an earlier take. If they are
+    /// all that the last take has, or all since its last step in the history, they are
+    /// what the function takes back, and the song stays as it is. A redo does not bring
+    /// them back.
+    pub fn undo_recorded(
+        &mut self,
+        song: &mut Song,
+        sequencer: &mut Sequencer,
+        exchange: impl FnMut(Other) -> [u8; OTHER_BYTES],
+    ) -> Option<Changed> {
+        self.follow(song);
+        if let Some((take, clip)) = sequencer.drop_recorded()
+            && (self.open == 0 || self.recorded != Some(take))
+        {
+            return Some(Changed::Clip(clip));
+        }
+        self.undo(song, exchange)
+    }
+
+    /// Forgets the first entry of a step that takes the whole ring.
+    fn forget_first(&mut self) {
+        self.oldest = self.position(1);
+        self.done -= 1;
+        self.open -= 1;
+        self.starts.insert(self.oldest);
+    }
+
+    fn add(&mut self, song: &mut Song, edit: &Edit) -> Result<(), HistoryError> {
         let is_fitting = match song.touched(edit) {
             Touched::Few(places) => {
                 let replaced = places.map(|place| song.entry(place?));
@@ -210,6 +353,9 @@ impl History {
     /// The caller therefore records before it makes the change.
     pub fn record(&mut self, song: &Song, previous: Other) -> Result<(), HistoryError> {
         self.follow(song);
+        if self.recorded.is_some() {
+            self.close_step(song);
+        }
         let entry = Entry::Other(previous);
         if self.holds([Some(entry.place())]) == [false] {
             if self.open == ENTRIES {
@@ -224,7 +370,15 @@ impl History {
     ///
     /// A step whose changes have cancelled each other out is forgotten. What it has
     /// taken from the redo and from the oldest steps does not come back.
+    ///
+    /// The step of a take goes on, because no other change joins it.
     pub fn end_step(&mut self, song: &Song) {
+        if self.recorded.is_none() {
+            self.close_step(song);
+        }
+    }
+
+    fn close_step(&mut self, song: &Song) {
         let mut step = self.present_step();
         let has_changed = step.any(|offset| {
             self.entry(offset)
@@ -234,6 +388,7 @@ impl History {
             self.done -= self.open;
         }
         self.open = 0;
+        self.recorded = None;
     }
 
     /// Takes back the last step, after ending the present one.

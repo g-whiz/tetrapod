@@ -125,6 +125,15 @@ impl SongTime {
         before.plus(PULSES - pulses % PULSES)
     }
 
+    /// Returns the time `pulses` later, or earlier for a negative number.
+    pub(crate) const fn moved(self, pulses: i32) -> Self {
+        if pulses < 0 {
+            self.minus(pulses.unsigned_abs())
+        } else {
+            self.plus(pulses.unsigned_abs())
+        }
+    }
+
     /// Returns the pulses from `earlier` to this time.
     ///
     /// The result is negative when `earlier` is the later one. It is the nearest

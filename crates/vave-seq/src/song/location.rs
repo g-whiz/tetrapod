@@ -599,7 +599,7 @@ impl Song {
         usize::from(self.clip(id).clip.note_count)
     }
 
-    fn note_place(&self, id: ClipId, step: ClipStep, pitch: Pitch) -> Option<usize> {
+    pub(crate) fn note_place(&self, id: ClipId, step: ClipStep, pitch: Pitch) -> Option<usize> {
         let mut notes = self.clip(id).notes();
         notes.position(|note| note.step() == step && note.pitch() == pitch)
     }

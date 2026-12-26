@@ -5,8 +5,9 @@ use vave_seq::{
     BLOCK_FRAMES, BuiltInTuning, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, Command,
     Condition, Degree, Edit, Event, Frames, Key, LaneSettings, Launch, LaunchQuantization, Level,
     LiveNote, MELODIC_EFFECTS, MidiChannel, Mode, Note, NoteLength, NoteNumber, NoteSource,
-    PassCycle, PhantomStep, Pitch, RepeatLevel, Repeats, STEPS_PER_PAGE, SceneIndex, Song, Status,
-    StepCount, StepLength, Tempo, TickIndex, TrackIndex, Tuning, UserTuningIndex,
+    PassCycle, PhantomStep, Pitch, RecordSettings, RepeatLevel, Repeats, STEPS_PER_PAGE,
+    SceneIndex, Song, Status, StepCount, StepLength, Tempo, TickIndex, TrackIndex, Tuning,
+    UserTuningIndex,
 };
 
 use super::{
@@ -21,6 +22,10 @@ const FULL_BLOCKS: u32 = 48;
 const EDITED_BLOCKS: u32 = 48;
 const REPEATED_BLOCKS: u32 = 48;
 const DENSE_BLOCKS: u32 = 48;
+
+/// The blocks in which a long take plays each of its clips, which is a little more than
+/// one pass.
+const TAKE_BLOCKS: u32 = 100;
 
 /// The steps of the shortest clip whose lanes hold as many values as a page.
 const EVERY_STEP: [u8; STEPS_PER_PAGE] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
@@ -62,8 +67,13 @@ fn arrival(state: &State, frame: u32) -> Frames {
 
 /// Starts 32 live notes in the next block, in turn on all tracks.
 fn play_chords(state: &mut State) {
+    play_live_notes(state, |number| number % 4);
+}
+
+/// Starts 32 live notes in the next block, each on the track that `track_of` gives.
+fn play_live_notes(state: &mut State, track_of: impl Fn(u8) -> u8) {
     for number in 0..32 {
-        let track = TrackIndex::new(number % 4);
+        let track = TrackIndex::new(track_of(number));
         let pitch = NoteNumber::new(20 + 3 * number + (state.block_count % 2) as u8);
         if let (Ok(track), Ok(pitch), Ok(channel)) = (track, pitch, MidiChannel::new(1)) {
             let source = NoteSource::Midi(channel, pitch);
@@ -403,12 +413,14 @@ fn start_first_clips(state: &mut State, fill: impl Fn(&mut State, ClipId)) {
 }
 
 /// Plays a clip with 8 notes on each of its first steps on every track. In each
-/// block, the tempo and a lane of every clip change, and 32 live notes
-/// start.
+/// block, the tempo and a lane of every clip change, and 32 live notes start. If
+/// `is_recorded` is true, a take records those of the first track, and the song gets
+/// up to four of them after each block.
 fn play_edited(
     state: &mut State,
     step_length: StepLength,
     keyframes: &[u8],
+    is_recorded: bool,
     emit: &mut dyn FnMut(u32),
 ) {
     let Some(steps) = keyframes
@@ -420,11 +432,50 @@ fn play_edited(
     start_first_clips(state, |state, clip| {
         fill_edited_clip(state, clip, step_length, steps, keyframes);
     });
+    if is_recorded {
+        record_first_track(state);
+    }
     for block in 0..EDITED_BLOCKS {
         change_everything(state, block % 2 == 0);
         play_chords(state);
         emit(play_block(state));
+        if is_recorded {
+            emit((0..4).fold(0, |results, _| 4 * results + store_recorded(state)));
+        }
     }
+    if is_recorded {
+        emit(state.sequencer.lost_notes());
+        for clip in ClipIndex::all().take(1) {
+            add_notes(state, clip, emit);
+        }
+    }
+}
+
+/// Stores a recorded note, and returns whether there was one and whether the song
+/// had room for it.
+#[inline(never)]
+fn store_recorded(state: &mut State) -> u32 {
+    match state
+        .history
+        .store_recorded(&mut state.song, &mut state.sequencer)
+    {
+        None => 0,
+        Some(Ok(())) => 1,
+        Some(Err(_)) => 2,
+    }
+}
+
+/// Reports the notes of a clip of the first track.
+fn add_notes(state: &State, clip: ClipIndex, emit: &mut dyn FnMut(u32)) {
+    let mut digest = Digest::new();
+    for track in TrackIndex::all().take(1) {
+        for note in state.song.clip(ClipId::new(track, clip)).notes() {
+            for byte in note.to_bytes() {
+                digest.add(byte.into());
+            }
+        }
+    }
+    emit(digest.value());
 }
 
 /// Changes the tempo and a lane of the first clip of every track, in an
@@ -551,11 +602,35 @@ enum Dense {
     EditedEffects,
     /// The same with degrees of another mode, which share one pulse on each step.
     EditedDegrees,
+    /// The same, while a take records the live notes of the first track.
+    RecordedDegrees,
+    /// The same with 16 of the 32 live notes on that track, which is as many as can
+    /// start there in a block.
+    FullTake,
 }
 
 impl Dense {
     const fn has_effects(self) -> bool {
-        matches!(self, Self::EditedEffects | Self::EditedDegrees)
+        matches!(self, Self::EditedEffects) || self.has_high_degrees()
+    }
+
+    const fn has_high_degrees(self) -> bool {
+        matches!(self, Self::EditedDegrees) || self.is_recorded()
+    }
+
+    const fn is_recorded(self) -> bool {
+        matches!(self, Self::RecordedDegrees | Self::FullTake)
+    }
+}
+
+/// Records the first track from the start of the song, with a metronome.
+fn record_first_track(state: &mut State) {
+    let settings = RecordSettings::DEFAULT
+        .with_count_in(false)
+        .with_metronome(true);
+    state.sequencer.command(Command::RecordSettings(settings));
+    for track in TrackIndex::all().take(1) {
+        state.sequencer.command(Command::Record(track));
     }
 }
 
@@ -563,12 +638,76 @@ impl Dense {
 /// the early ones of the next step, with 32 live notes in each block.
 fn play_dense(state: &mut State, dense: Dense, emit: &mut dyn FnMut(u32)) {
     start_first_clips(state, |state, clip| fill_dense_clip(state, clip, dense));
+    if dense.is_recorded() {
+        record_first_track(state);
+    }
     for block in 0..DENSE_BLOCKS {
         if dense != Dense::Repeats {
             change_everything(state, block % 2 == 0);
         }
-        play_chords(state);
+        if dense == Dense::FullTake {
+            play_live_notes(state, |number| match number % 2 {
+                0 => 0,
+                _ => 1 + number / 2 % 3,
+            });
+        } else {
+            play_chords(state);
+        }
         emit(play_block(state));
+        if dense.is_recorded() {
+            let count = if dense == Dense::FullTake { 16 } else { 4 };
+            emit((0..count).fold(0, |results, _| 4 * results + store_recorded(state)));
+        }
+    }
+}
+
+/// Records into three empty clips of the first track, one after the other, which hold
+/// more notes than a step of the undo. Nothing else changes the song, so the notes go
+/// into one step.
+fn play_long_take(state: &mut State, emit: &mut dyn FnMut(u32)) {
+    let Ok(steps) = StepCount::new(16) else {
+        return;
+    };
+    let settings = ClipSettings::new(steps, StepLength::ThirtySecondTriplet);
+    start_first_clips(state, |state, clip| {
+        for index in ClipIndex::all() {
+            let id = ClipId::new(clip.track(), index);
+            let _is_accepted = state.song.apply(&Edit::Settings(id, settings)).is_ok();
+        }
+    });
+    let quantization = Command::Quantization(LaunchQuantization::Off);
+    state.sequencer.command(quantization);
+    record_first_track(state);
+    for clip in ClipIndex::all().take(3) {
+        for track in TrackIndex::all().take(1) {
+            let launch = Command::Launch(track, Launch::Start(clip));
+            state.sequencer.command(launch);
+        }
+        for _ in 0..TAKE_BLOCKS {
+            play_key_pair(state);
+            emit(play_block(state));
+            emit((0..2).fold(0, |results, _| 4 * results + store_recorded(state)));
+        }
+        add_notes(state, clip, emit);
+    }
+    emit(state.sequencer.lost_notes());
+}
+
+/// Taps two keys on the first track in the next block, and other ones in each of the
+/// next 24.
+fn play_key_pair(state: &mut State) {
+    for number in 0..2 {
+        let place = (2 * state.block_count + number) % 48;
+        let number = u8::try_from(place).map(|place| NoteNumber::new(30 + place));
+        for track in TrackIndex::all().take(1) {
+            if let (Ok(Ok(pitch)), Ok(channel)) = (number, MidiChannel::new(1)) {
+                let source = NoteSource::Midi(channel, pitch);
+                let note = LiveNote::new(source, Pitch::Note(pitch), Level::FULL);
+                let (start, end) = (arrival(state, 0), arrival(state, 60));
+                let _is_full = state.sequencer.note_on(track, note, start).is_err();
+                let _is_full = state.sequencer.note_off(source, end).is_err();
+            }
+        }
     }
 }
 
@@ -576,7 +715,9 @@ fn fill_dense_clip(state: &mut State, clip: ClipId, dense: Dense) {
     let has_effects = dense.has_effects();
     let (steps, length) = match dense {
         Dense::EditedChords => (15, 8),
-        Dense::EditedEffects | Dense::EditedDegrees => (16, 9),
+        Dense::EditedEffects | Dense::EditedDegrees | Dense::RecordedDegrees | Dense::FullTake => {
+            (16, 9)
+        }
         Dense::Repeats | Dense::EditedRepeats | Dense::Edited => (16, 14),
     };
     let count = if dense == Dense::Edited { 1 } else { 8 };
@@ -598,7 +739,7 @@ fn fill_dense_clip(state: &mut State, clip: ClipId, dense: Dense) {
     fill_lanes(state, clip, settings, &EVERY_STEP);
     let mut condition = Condition::Always;
     if has_effects {
-        let mode = if dense == Dense::EditedDegrees { 6 } else { 16 };
+        let mode = if dense.has_high_degrees() { 6 } else { 16 };
         fill_effect_lanes(state, clip, mode);
         condition = PassCycle::new(1, 2).map_or(condition, Condition::Cycle);
     }
@@ -629,7 +770,7 @@ fn dense_place(dense: Dense, note: u8, is_odd: bool) -> (Option<Pitch>, i8) {
             let pitch = Degree::new(number).map(Pitch::Degree).ok();
             (pitch, if is_odd { i8::MIN } else { i8::MAX })
         }
-        Dense::EditedDegrees => {
+        Dense::EditedDegrees | Dense::RecordedDegrees | Dense::FullTake => {
             let number = 48 - (7 * note + odd).cast_signed();
             let pitch = Degree::new(number).map(Pitch::Degree).ok();
             (pitch, if is_odd { i8::MIN } else { i8::MAX })
@@ -682,8 +823,10 @@ pub(crate) fn run(state: &mut State, emit: &mut dyn FnMut(u32)) {
     play_random(state, &mut random, emit);
     state.reset_song();
     play_full(state, &mut random, emit);
-    play_edited(state, StepLength::Sixteenth, &[0, 63], emit);
-    play_edited(state, StepLength::ThirtySecondTriplet, &EVERY_STEP, emit);
+    play_edited(state, StepLength::Sixteenth, &[0, 63], false, emit);
+    let triplet = StepLength::ThirtySecondTriplet;
+    play_edited(state, triplet, &EVERY_STEP, false, emit);
+    play_edited(state, triplet, &EVERY_STEP, true, emit);
     play_repeats(state, emit);
     for dense in [
         Dense::Repeats,
@@ -692,7 +835,10 @@ pub(crate) fn run(state: &mut State, emit: &mut dyn FnMut(u32)) {
         Dense::EditedChords,
         Dense::EditedEffects,
         Dense::EditedDegrees,
+        Dense::RecordedDegrees,
+        Dense::FullTake,
     ] {
         play_dense(state, dense, emit);
     }
+    play_long_take(state, emit);
 }

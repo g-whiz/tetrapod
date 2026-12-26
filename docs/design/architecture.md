@@ -42,7 +42,7 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 
 ## 3. Owner Decisions
 
-The owner made these decisions on 2026-12-22, unless this paragraph gives another date. OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-32, and OD-43 date from 2026-12-23. OD-66 to OD-83, OD-90 to OD-95, OD-104 to OD-119, OD-121 to OD-123, and the present forms of OD-6, OD-18, OD-48, OD-59, and OD-60 date from 2026-12-24. OD-130 to OD-144 and the present forms of OD-11 and OD-120 date from 2026-12-25.
+The owner made these decisions on 2026-12-22, unless this paragraph gives another date. OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-32, and OD-43 date from 2026-12-23. OD-66 to OD-83, OD-90 to OD-99, OD-104 to OD-119, OD-121 to OD-123, and the present forms of OD-6, OD-18, OD-48, OD-59, and OD-60 date from 2026-12-24. OD-130 to OD-144 and the present forms of OD-11 and OD-120 date from 2026-12-25.
 
 | Decision | Subject | Content |
 | --- | --- | --- |
@@ -135,6 +135,10 @@ The owner made these decisions on 2026-12-22, unless this paragraph gives anothe
 | OD-93 | Drum models | The drum kit has separate models for the drums of the Roland TR-808 and TR-909, beside the tone of OD-12 and the noise of OD-63. The owner accepted their sound: "The new 808 and 909s sound very good". The hi-hats and cymbals of the 909 stay recordings, and the LinnDrum is next in priority. The paragraphs after this table quote the owner. |
 | OD-94 | Voices under overload | A direction and not a decision on details: "If we're running into computing power constraints under extreme conditions, rather than ordinary conditions, consider the idea of using a voice stealing scheme where the least recently triggered voice is just cancelled and swapped out for anyone." Section 10.1 of `docs/design/engine.md` proposes the details. |
 | OD-95 | Last voice of a track | Under overload, the last voice that still sounds on a track goes last: "Yes, last on the track." Section 10.1 of `docs/design/engine.md` proposes what this means for chords, held notes, and releases. |
+| OD-96 | Undo of live recording | One undo takes back everything since REC was pressed: "The whole recording". An agent had recommended one round of the loop. |
+| OD-97 | Live recording into a clip that has notes | The old notes stay, and the new ones join them: "Keep and add" |
+| OD-98 | Timing of recorded notes | Notes play back "Exactly as played". A setting moves them to the nearest step instead. |
+| OD-99 | Live recording from the stop | "One bar of clicks" comes before the song |
 | OD-104 | Preview of the modulators | While LFO is held on the overview, the 16 squares of the clips show the four modulators of each track instead, "in a way that's not overly cluttered but is informative". "When released after a hold, nothing happens." |
 | OD-105 | Direct way to a modulator | On the overview, holding LFO and pressing a white key opens the modulator of that key. The 16 white keys stand for the 16 modulators, four for each track. |
 | OD-106 | Selecting a modulator | Tapping LFO on the overview keeps the view of OD-104 open, with a yellow outline on one of the 16 modulators. SELECT moves the outline through all 16, and SEL or EDIT opens the modulator. |
@@ -365,7 +369,7 @@ The design uses the lower figure of 464 KiB. This split is a proposal for the be
 
 The second project takes 15,188 bytes (calculated, Section 7.9 of `docs/design/project-format.md`), and its own row is a proposal. It does not fit into the free part of the 48 KiB of the open project, so the row takes its 15 KiB from the reserve, which would otherwise be 24 KiB.
 
-Of the 48 KiB for the open project, 33,116 bytes have a use so far, with 4,156 bytes for the history of the undo (Section 4 of `docs/design/sequencer.md`).
+Of the 48 KiB for the open project, 34,672 bytes have a use so far, with 4,160 bytes for the history of the undo (Section 4 of `docs/design/sequencer.md`).
 
 The main code has a stack of 16 KiB, and the interrupts have one of 4 KiB directly below it. `crates/vave-firmware/stacks.ld` sets both sizes and fails the build if the static data reaches the stacks. The kernels already fill three quarters of a stack of 8 KiB, and rendering on CPU0 (PROP-4) comes on top of the main loop. The interrupts use little, because none of them renders (Section 6.1). `just check-device-stack-depth` reports the use of both stacks (Section 5 of `docs/design/device-toolchain.md`). CPU1 needs a stack of its own, which has to fit into the other 12 KiB of the row.
 
