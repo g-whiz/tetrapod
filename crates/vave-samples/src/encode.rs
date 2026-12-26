@@ -77,6 +77,7 @@ fn search(first: i16, wanted: &[i16], format: Format, shaping: f64) -> (u8, Vec<
             cost: 0.0,
         })
         .collect();
+    let steps: Vec<u8> = paths.iter().map(|path| path.place.step_index()).collect();
     let mut trail: Vec<Vec<Move>> = Vec::with_capacity(wanted.len());
     for wanted in wanted {
         let mut nexts: Vec<(Path, Move)> = paths
@@ -112,8 +113,7 @@ fn search(first: i16, wanted: &[i16], format: Format, shaping: f64) -> (u8, Vec<
         codes.push(taken.code);
     }
     codes.reverse();
-    let step = u8::try_from(path).unwrap_or_default();
-    (step, codes)
+    (steps[path], codes)
 }
 
 /// Returns the codes of 4 bits that are worth a try: the one that leads close to

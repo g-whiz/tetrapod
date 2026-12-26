@@ -65,7 +65,7 @@ pub(crate) fn compute(
 ) -> Result<Recording<'static>, RecordingError> {
     let mut seeds = 11..;
     let mut hits = recipes.map(|recipe| Hit::new(recipe, seeds.next().unwrap_or_default()));
-    let mut encoder = Encoder::new(data).ok_or(RecordingError::Samples)?;
+    let mut encoder = Encoder::new(data);
     line.fill(0.0);
     let mut step = 0;
     let mut last = 0.0;
@@ -123,13 +123,13 @@ struct Encoder<'a> {
 }
 
 impl<'a> Encoder<'a> {
-    fn new(data: &'a mut Data) -> Option<Self> {
-        Some(Self {
+    const fn new(data: &'a mut Data) -> Self {
+        Self {
             data,
             count: 0,
-            place: Place::new(0, 0)?,
+            place: Place::START,
             codes: [0; 8],
-        })
+        }
     }
 
     /// Adds a sample from -1 to 1. Returns `None` when all blocks are full.

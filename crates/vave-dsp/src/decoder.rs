@@ -140,6 +140,12 @@ pub struct Place {
 }
 
 impl Place {
+    /// The place before the first code of a recording that starts from silence.
+    pub const START: Self = Self {
+        sample: 0,
+        moves: 0,
+    };
+
     /// Creates the place after a sample, with the index of the step size for the next code.
     /// Returns `None` for an index above 88.
     #[must_use]
