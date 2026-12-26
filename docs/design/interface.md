@@ -8,7 +8,7 @@
 
 ## Abstract
 
-The interface is a hierarchy of screens. EDIT opens whatever is selected or held, HOME goes back up one level, and holding HOME leads to the overview. The owner has decided on these rules, on screens without help text or names under icons, on the colour palette and rounded shapes, on black keys that switch the screen, and on the main content of five screens: the overview that launches and stops clips, the step editors of a drum clip and of a melody, the grid of the sampler, and the editor of one chop. The owner has also decided how the user reaches the modulators and assigns them to parameters, and what the first page of a hi-hat shows. How the user chooses a synthesizer engine is decided provisionally. Most other controls are proposals or open questions, and one table lists what each control does on each screen.
+The interface is a hierarchy of screens. EDIT opens whatever is selected or held, HOME goes back up one level, and holding HOME leads to the overview. The owner has decided on these rules, on screens without help text or names under icons, on the colour palette and rounded shapes, on black keys that switch the screen, and on the main content of five screens: the overview that launches and stops clips, the step editors of a drum clip and of a melody, the grid of the sampler, and the editor of one chop. The owner has also decided how the user reaches the modulators and assigns them to parameters, and what the first page of a hi-hat shows. The mascot Tetra has a prominent role, and its looks stand in place of names. As a principle for all screens, the user sees what they hear. How the user chooses a synthesizer engine is decided provisionally. Most other controls are proposals or open questions, and one table lists what each control does on each screen.
 
 ## 1. Introduction
 
@@ -70,9 +70,11 @@ No screen shows help text. The help is in the documentation on the web (OD-67). 
 
 The screen shows a grid of 4 x 4 cells and nothing else. Each cell holds the number of a chop, from 1 to 16, and its waveform (OD-68). Pressing a key highlights the chop on that key and plays it.
 
+The small waveforms shrink with the fade-out as in the editor of a chop (Section 3.4), so that a chop looks the same in both places. This is a proposal, because the owner said "for the chops" in OD-154 and named no screen.
+
 ### 3.4. Editor of a Chop
 
-This screen shows only the waveform, the start, and the end of one chop (OD-69).
+This screen shows only the waveform, the start, and the end of one chop (OD-69). If the chop has a fade-out in shot mode, its waveform gets smaller towards the end, and no line shows the fade (OD-154).
 
 The table in Section 5.4 lists the functions of its knobs. How the user switches between the start and the end is a proposal.
 
@@ -180,6 +182,24 @@ The settings that the engines share stay, such as the envelope of the loudness a
 
 Undo should bring the old engine back. Section 5.11.2 lists what the present design lacks for this choice.
 
+### 3.18. Tetra and Looks
+
+The mascot Tetra, a tetrapod, has a prominent role in the interface (OD-145). The user dresses it by turning through wardrobe slots, and the result, called a look, stands in place of a typed name for projects and presets (OD-146). The random seed of a project (OD-148) and samples such as the breaks (OD-149) have looks of their own. No screen asks the user to type a name.
+
+Presets are saved separately from projects, in 4 preset slots for each of the three instruments (OD-150). The firmware also has factory presets, each with a grey, dressed Tetra (OD-152).
+
+`docs/design/tetra.md` lists the wardrobe and proposes how looks and presets are stored. Section 5.12 proposes the screens.
+
+### 3.19. Pictures of the Sound
+
+The user sees what they hear. The owner named this as a design principle for the interface in general (OD-155).
+
+What it means in practice is a proposal. The firmware computes a picture from the same curve or value as the sound. A picture that changes with the sound is preferred to a line, a number, or a symbol laid over it.
+
+The first example is the fade-out of a chop (OD-154). The waveform itself gets smaller, and no line shows the fade (Section 3.4).
+
+The principle guides new screens and proposals. It does not change a screen that the owner has already decided on (the project's reading of OD-155).
+
 ## 4. Wishes and Ideas of the Owner
 
 The owner named the content of Sections 4.1 and 4.2 on 2026-12-24, called it "some ideas", and asked for suggestions.
@@ -248,7 +268,7 @@ If computing power is left, the owner wants to consider a fourth effect slot for
 | 5 | The page of one insert | The effects of the track, where SELECT chooses a card and EDIT opens it (OD-109 and Section 5.10) |
 | 5 | The connections of one modulator | Its page, with EDIT (OD-111) |
 
-A tap on HOME leads from each screen to the one above it (OD-110). What it does on the screens for performing is open (question 12 in Section 6).
+A tap on HOME leads from each screen to the one above it (OD-110). What it does on the screens for performing is open (question 12 in Section 6). The levels of the screens in Section 5.12 are open too, apart from the list of projects (question 38 in Section 6).
 
 ### 5.2. Start of the Unit
 
@@ -260,7 +280,7 @@ Once the demo project replaces the empty one, the unit starts on the overview in
 
 ### 5.3. Saving and Loading
 
-Saving and loading need playback to be stopped. Opening another project therefore stops playback first, before the unit saves or loads. Switching without a stop comes later (OD-118).
+Saving and loading need playback to be stopped. Opening another project therefore stops playback first, before the unit saves or loads. Switching without a stop comes later (OD-118). Saving a preset needs playback to be stopped too, and whether loading one does is open (question 6 in Section 10 of `docs/design/tetra.md`).
 
 ### 5.4. Controls
 
@@ -285,8 +305,10 @@ This table gives the functions that change with the screen. A cell or a part of 
 | View of the 16 modulators | Open the modulator of the key. This is decided while LFO is held (OD-105), and proposed while the view stays. | - | Moves through the 16 modulators (OD-106) | - | General function |
 | Page of a modulator | Play the instrument, or select one of the 16 steps on the page of the steps | Section 5.6 | - | Change the values of the modulator (Section 5.10.2) | General function |
 | Connections of a modulator | Play the instrument | Section 5.6 | Chooses the connection | 1 changes the amount | - |
+| Dressing Tetra | - | - | - | Turn through the four wardrobe slots of the page. OCT- and OCT+ turn its 2 pages (Section 5.12). | - |
+| List of projects, presets of an instrument, saving a preset, and the seed | - | - | Question 38 in Section 6 | - | - |
 
-The general function of PRESETS is to change the content: a preset, a break, or a sample. That of ALGORITHM is to change the kind: the engine of a synthesizer, or the type of an effect. While LFO is held on a screen with parameters, ALGORITHM chooses the modulator instead (OD-108).
+The general function of PRESETS is to change the content: a preset, a break, or a sample. For a preset, it opens the presets of the instrument of the track (Section 5.12). That of ALGORITHM is to change the kind: the engine of a synthesizer, or the type of an effect. While LFO is held on a screen with parameters, ALGORITHM chooses the modulator instead (OD-108).
 
 The buttons do the same on every screen, except LFO, SEL, OCT-, and OCT+. Tapping a button opens its page or does its action, as the next table shows. Holding a button gives a second function.
 
@@ -407,7 +429,7 @@ Live recording is another way to enter a melody, and it comes later. Section 6 o
 
 The edges of shapes, icons, and text are smoothed. The font is Rubik in two sizes.
 
-- Flash: The font and the icons take about 24 KiB with 4 bits for each pixel (calculated, not measured), and less if the large size holds only digits. They count towards the 528 KiB for code and tables in Section 7.2 of `docs/design/architecture.md`.
+- Flash: The font and the icons take about 24 KiB with 4 bits for each pixel (calculated, not measured), and less if the large size holds only digits. They count towards the 528 KiB for code and tables in Section 7.2 of `docs/design/architecture.md`. So do the outlines of Tetra, with an estimated 6.9 KB (Section 9 of `docs/design/tetra.md`).
 - RAM: The firmware builds a smoothed tile completely in RAM before it sends the tile to the screen. A tile of 60 x 60 pixels takes 7,200 bytes at 2 bytes for each pixel (calculated). It counts towards the 40 KiB for audio, USB, and screen buffers in Section 7.1 of the same document.
 - Processor: The time for drawing is not measured.
 
@@ -435,7 +457,7 @@ The page of an insert shows a curve and up to four values. Knob 4 always switche
 | Filter | The frequencies that pass, with a dot at the cutoff | Type | Cutoff | Resonance |
 | Distortion | How the input is bent, and a wave before and after | Drive | Level | Free |
 
-If a modulator moves a value of the filter, the page shows it. ALGORITHM changes the kind of the effect, and PRESETS loads a preset. No page for the sends is drawn yet (question 23 in Section 6).
+If a modulator moves a value of the filter, the page shows it. ALGORITHM changes the kind of the effect. PRESETS opens the presets of the instrument, each of which includes all inserts of the track (OD-150), and a single insert has no presets. No page for the sends is drawn yet (question 23 in Section 6).
 
 #### 5.10.2. Modulators
 
@@ -504,11 +526,11 @@ The synthesizer has no filter envelope of its own, so page 4 shows one of the fo
 
 #### 5.11.2. Change of the Engine
 
-Three parts of OD-140 do not work with the present design:
+Two parts of OD-140 do not work with the present design, and a third is only proposed:
 
 - Undo: A change of the engine is a change of a module. The present undo cannot take it back, and such a change can even empty the history (Section 6.3 of `docs/design/sequencer.md`). Undo first needs a way to keep the old module, its connections, and its lanes.
 - Shared settings: Each engine is a module with a parameter table of its own, so the firmware has to copy these settings into the new module. Changing a module also removes the connections and lanes to its parameters (Section 8 of `docs/design/modulation.md`), including those to the shared settings.
-- Presets: A preset that is saved separately from a project has no design yet (Section 6 of `docs/design/roadmap.md`).
+- Presets: A preset holds the whole instrument, so it brings its engine with it. Section 8 of `docs/design/tetra.md` proposes the design, and the exact format is open.
 
 #### 5.11.3. First Screen of the Drum Kit
 
@@ -549,6 +571,23 @@ The hi-hats have no page for `Main level`. They have no tail, so it changes thei
 - If a connection or a lane moves `Main level`, `Level`, or `Sample` of the hit, `Main level` stays as it is, because taking it over could change the sound.
 
 As long as the value is not taken over, no page shows it.
+
+### 5.12. Tetra, Projects, and Presets
+
+These screens are proposals. They use the signs and sizes of Section 7 of `docs/design/tetra.md`, by which a project is a whole figure on a square card and a preset a head inside a round knob.
+
+| Screen | Content |
+| --- | --- |
+| Dressing | Tetra, and the four wardrobe slots of the present page. Knobs 1 to 4 each turn through the items of one of them, and OCT- and OCT+ turn the 2 pages. |
+| List of projects | The 4 projects as cards with their looks. Section 7.8 of `docs/design/project-format.md` lists what an entry shows in each state. |
+| Presets of an instrument | The factory presets with a grey, dressed Tetra (OD-152) and a grey ring, and the 4 user presets with a ring in the colour of the instrument |
+| Saving a preset | Tetra with a random look, and three icons: dice for another random look, a hanger to dress it, and a tick to save |
+| Break of a chop | The Tetra of the break above its waveform, while the user changes the break of a chop in the sampler (OD-69) |
+| Seed | The Tetra of the seed on a white die. Dice draw a new seed. This Tetra cannot be dressed, because its look follows from the seed. |
+
+A new project also gets a random look, which the user can change on the screen for dressing.
+
+The list of presets shows only heads, without the extra. A random look always differs from the others there (Section 5.2 of `docs/design/tetra.md`), but a user who dresses Tetra can still make two presets that look alike.
 
 ## 6. Open Questions
 
@@ -591,10 +630,13 @@ The owner answers these questions, unless one names another way.
 35. Does the owner agree with the pages of the synthesizer and of the hits, apart from the decided first page of a hi-hat (Sections 5.11.1 and 5.11.4)?
 36. Does the user have to confirm a new `Sample` on the last page of a hit? Otherwise, each entry that the knob passes on the way sets the values of the hit to defaults (Section 4.3.2 of `docs/design/engine.md`), and the user loses the old settings.
 37. How does the user swing the notes of a clip (OD-120)? They choose a grid size and an amount, and all notes of the clip move at once (Section 3.2 of `docs/design/sequencer.md`). The form of the screen and its place are open, and the owner wants to think about them later.
+38. How does the user reach the screens of Section 5.12, and which controls choose an entry or an icon there? This includes how the user starts to dress the Tetra of a project, opens the seed, and goes from the presets of an instrument to saving one. Section 4.1 uses SELECT and SEL for a similar choice between icons.
+39. How long does the screen with the break of a chop stay (Section 5.12)? By OD-69, the editor of a chop itself shows only the start, the end, and the waveform.
+40. On which screen does the user set the speed, pitch, attack, release, level, and pan of a sampler, and the shot mode and the fade-out of each chop (OD-153)? No screen for setting them is planned yet. OD-154 decides only how the waveform shows the fade-out (Section 3.4).
 
 ## 7. Security Considerations
 
-The screens show data from stored projects, which are untrusted, such as a project name or the start of a chop. `vave-project` checks this data before use (Section 11 of `docs/design/architecture.md`), so the interface receives only checked values.
+The screens show data from stored projects, which are untrusted, such as the look of a project or the start of a chop. `vave-project` checks this data before use (Section 11 of `docs/design/architecture.md`), so the interface receives only checked values. The look is the exception, because any 32-bit value is valid. The code that draws it must bound each index (Section 11 of `docs/design/tetra.md`).
 
 A tutorial in the browser would need reports from the firmware over USB (Section 6 of `docs/design/roadmap.md`), and any program on the connected computer could read them. This document does not cover that risk, because no such message is designed.
 

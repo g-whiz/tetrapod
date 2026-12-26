@@ -85,6 +85,7 @@ What does not exist:
 
 - A tested recovery dongle. Only a damaged boot area needs one.
 - Any run of an audible build, such as the release build `vave-firmware`, on the unit. The sound engine, the sequencer, and the interface have not run there as firmware either. Only kernels of the timing program have, from RAM.
+- Anything of `docs/design/tetra.md`: the mascot Tetra, its drawings and looks, the screens for them, and the presets. `vave-project` still stores a name of up to 12 characters for each project, which a look is to replace.
 
 An agent MUST NOT assume that a planned crate, recipe, or tool exists. The change that alters what exists updates this section and its date.
 
@@ -133,6 +134,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | `docs/design/recovery-core.md` | The recovery core, its messages, and its emulator tests |
 | `docs/design/roadmap.md` | Milestones and their order |
 | `docs/design/sequencer.md` | The clock, clips, scenes, note effects, and tunings of the crate `vave-seq` |
+| `docs/design/tetra.md` | The mascot Tetra, its wardrobe, the looks in place of names, and the presets |
 | `docs/research/hardware.md` | The FM-1 as sources describe it |
 | `docs/research/device-safety.md` | Update, backup, recovery, and known failures |
 | `docs/research/rust-toolchain.md` | Compiler, board support, and emulator |

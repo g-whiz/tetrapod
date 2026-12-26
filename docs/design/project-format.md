@@ -12,7 +12,7 @@ A project is stored as a header of fixed layout and a body of tagged sections, e
 
 ## 1. Introduction
 
-The owner decided on a project format that runs on the host (OD-2), 4 projects (OD-58), saving only while playback is stopped (OD-18), on request and by default before another project opens (OD-59), a list of projects at power-on if any is saved (OD-60), and names for projects only (OD-61). The owner also decided what a project holds: 4 tracks (OD-4), 4 clips per track (OD-37), 4 scenes (OD-32, OD-56), notes with three values (OD-16), lanes with a phantom step (OD-15, OD-41), 4 modulators (OD-55), 32 connections, and 4 macros per track (OD-43), 3 inserts and shared sends (OD-6), a mixer and a master chain (OD-9), user tunings (OD-30) that each track selects (OD-45), one random seed, frozen by default (OD-40), and 16 chops for a sampler (OD-91).
+The owner decided on a project format that runs on the host (OD-2), 4 projects (OD-58), saving only while playback is stopped (OD-18), on request and by default before another project opens (OD-59), a list of projects at power-on if any is saved (OD-60), and a look in place of a name for each project (OD-146). The owner also decided what a project holds: 4 tracks (OD-4), 4 clips per track (OD-37), 4 scenes (OD-32, OD-56), notes with three values (OD-16), lanes with a phantom step (OD-15, OD-41), 4 modulators (OD-55), 32 connections, and 4 macros per track (OD-43), 3 inserts and shared sends (OD-6), a mixer and a master chain (OD-9), user tunings (OD-30) that each track selects (OD-45), one random seed, frozen by default (OD-40), and 16 chops for a sampler (OD-91).
 
 Everything else here is a proposal. Section 3 of `docs/design/architecture.md` holds the decisions, and its Section 5 the proposals cited as PROP.
 
@@ -45,7 +45,7 @@ The type `Project` holds everything that a save writes and a load fills:
 
 | Part | Type | Content |
 | --- | --- | --- |
-| Name | `ProjectName`, new | At most 12 characters (Section 5.2) |
+| Name | `ProjectName`, new | At most 12 characters. A look is to replace it (Section 5.2). |
 | Clips, scenes, user tunings, seed | `Song` of `vave-seq` | 16 clips with their notes and lanes, 4 scenes, 4 user tunings, and the seed |
 | Sound of each track | 4 x `Patch` of `vave-mod` | The modules in their places (instrument, 3 inserts, note effects, and channel) with the base value of each parameter, 4 slots, and 32 connections. The channel holds the mixer settings, the send levels, and the 4 macros. The note effects hold the tuning, the key, and the mode of the track. |
 | Chops of each track | 4 x `Chops` of `vave-engine` | 16 chops, each with a recording, a start, and an end, or not set |
@@ -86,7 +86,7 @@ A project whose recording is missing still loads (proposal). This crate does not
 | Other note effects (OD-25, OD-26, OD-33) | New parameter numbers in the note effects of the track, or a new kind for drums and breaks |
 | Adjustable glide curve (OD-47), sidechain source (OD-9, OD-44) | New parameter numbers |
 | Akai-style time-stretch (OD-141) and the other sampler engines and features (OD-144) | New parameter numbers for the values of the track. Whether the sampler engine is a new entry at the end of the list of `Speed` or a new parameter is open. None of them needs a new format version (Section 8). |
-| Direction, loop, pitch, level, and pan of each chop (OD-144) | Fields that the record of a chop should reserve (proposal, Section 5.4) |
+| Direction, loop, pitch, level, and pan of each chop (OD-144), and its shot mode with the fade-out (OD-153) | Fields that the record of a chop should reserve (proposal, Section 5.4) |
 | FM, wavetable, and physical modelling (OD-13, OD-57), other inserts and filters (OD-7, OD-8) | New kinds in the catalogue |
 | Envelope follower (OD-44) and other modulators | A new `ModulatorKind` with its number |
 | More clips or scenes (OD-37) | Their numbers have room in the records. The size has to be calculated again. |
@@ -172,7 +172,7 @@ If later counts exceed 15,872 bytes, these are the options, in the order in whic
 
 In RAM, `Project` takes about 14.7 KiB on the device: 10,256 bytes for `Song`, 4 x 944 for the `Patch` and 4 x 192 for the chops of each track, and about 260 for the rest. Saving and loading also need one `Patch` for checks. The buffers on the stack are in Section 9.
 
-No buffer holds a whole project, so most of the room that Section 4 of `docs/design/sequencer.md` leaves free in the 48 KiB of the open project stays free.
+No buffer holds a whole project. Of the room that Section 4 of `docs/design/sequencer.md` leaves free in the 56 KiB for both projects, saving and loading therefore take only the 944 bytes of that `Patch`.
 
 ## 5. Byte Format
 
@@ -220,13 +220,25 @@ The rest of these two pages and of the last page of the body is `0xFF`. A deleti
 
 The layout of the header and the confirmation never changes, so that every firmware can tell which project a copy belongs to and show its name, even when it cannot read the body. The name is therefore in the header and not in a section.
 
-A name has 0 to 12 characters (OD-61). Allowed are the ASCII characters from `0x20`, the space, to `0x7E`, the tilde, as in the names of parameters (proposal). The first and the last character are not spaces, because the screen would not show them. Only bytes of 0 follow the last character. A project without a name appears with its number. Two projects may have the same name, because the number tells them apart.
+A name has 0 to 12 characters. Allowed are the ASCII characters from `0x20`, the space, to `0x7E`, the tilde, as in the names of parameters. The first and the last character are not spaces, and only bytes of 0 follow the last character.
+
+The owner has replaced the names of projects by looks (OD-146), so the look should take the place of the name in the header before version 1 is fixed (proposal). This is not built yet. Apart from the list in Section 7.8, the rest of this document describes the name that the crate stores until then. These fields follow the CRC of the body:
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 20 | 4 | Look of the project (Section 5.1 of `docs/design/tetra.md`) |
+| 24 | 12 | Reserved, 0 |
+
+- The other fields stay where they are. A deletion mark has the look 0.
+- Any 32-bit value is a valid look, so a load never refuses one, and the fault `Name` goes away without a replacement. The project keeps an item number that the firmware does not know, and a save writes it unchanged unless the user turns that wardrobe slot (Section 5.1 of `docs/design/tetra.md`).
+- Two projects may have the same look, because the number of the project slot tells them apart.
+- The seed needs no field for its look, because the look follows from the seed.
 
 Both magic numbers contain the initials of the old project name. The rename (OD-53) may replace them, as long as version 1 is not fixed (Section 8).
 
 The CRC-32 uses the reflected polynomial `0xEDB88320`, the start value `0xFFFFFFFF`, and a final inversion. The nine ASCII characters `123456789` give `0xCBF43926`. The crate computes it 4 bits at a time with a table of 64 bytes, without a new dependency.
 
-A header is valid if its magic number and its CRC match, its version and its sequence number are not 0, its project slot is below 4, and its length lies in the range. Reserved bytes other than 0 and a name that breaks the rules leave the header valid, but a load refuses them. The list of projects then shows the number in place of the name.
+A header is valid if its magic number and its CRC match, its version and its sequence number are not 0, its project slot is below 4, and its length lies in the range. Reserved bytes other than 0 and a name that breaks the rules leave the header valid, but a load refuses them.
 
 A copy is confirmed if its header is valid, the magic number and the CRC of its confirmation match, and the confirmation holds the CRC of the header.
 
@@ -280,17 +292,17 @@ Each record starts with its number, and the numbers in a section are strictly as
 - The count n of a module is its highest parameter number plus 1. The value at place i belongs to parameter number i. A number that the module does not have holds `0xFFFF`, which no value uses.
 - The order of the notes in a clip has no meaning in `Song`, so sorting them loses nothing.
 
-The record of a chop should grow from 8 to 16 bytes, for the settings of each chop that Section 4.2.7 of `docs/design/engine.md` plans (proposal). Section 8 says why this should happen before version 1 is fixed. These fields follow the end of the chop:
+The record of a chop should grow from 8 to 16 bytes, for the settings of each chop that Sections 4.2.7 and 4.2.8 of `docs/design/engine.md` plan (proposal). Section 8 says why this should happen before version 1 is fixed. These fields follow the end of the chop:
 
 | Field | Bytes |
 | --- | --- |
-| Flags for the loop and the direction | 1 |
+| Flags for the loop, the direction, and shot mode | 1 |
 | Pitch | 2 |
 | Level | 2 |
 | Pan | 2 |
-| Spare, 0 | 1 |
+| Fade-out of shot mode | 1 |
 
-The spare byte has room for a sampler engine for each chop (inferred). The codes, the units, and the neutral values of the other fields are open.
+No byte is left over. Whether each chop gets a sampler engine of its own is open. Its code would have to fit into the flags byte, and the bits suffice: the three kinds of loop need 2, the direction 1, shot mode 1, and the four sampler engines 2, which makes 6 of 8 (calculated). The codes, the units, and the neutral values of the fields are open.
 
 With these records, the largest body of Section 4 grows from 14,238 to 14,366 bytes, and one with chops on all 4 tracks from 14,634 to 15,146. Both stay below the limit of 15,872 (calculated). A fourth insert and a time signature, which Section 6 of `docs/design/roadmap.md` lists as possible later features, are not in these figures.
 
@@ -666,12 +678,12 @@ The list always has 4 entries, in the order of the project slots. Before it appe
 
 | State | The entry shows | Choosing it |
 | --- | --- | --- |
-| Ready | Number and name | Loads the project |
-| Ready, with the flag for an older copy | Number, name, and that this is an older version | Loads the older copy |
-| Ready, with the flag for an interruption | Number, name, and that the last save or deletion did not finish | Loads the current copy |
-| Ready, with both flags | Number, name, and both remarks | Loads the older copy |
-| Refused by the check | Number, name, and the reason, such as "newer firmware" | Shows the reason in full, and offers to delete the project |
-| Damaged | Number, name, and "damaged" | Offers to delete the project, or to leave it and try again after a restart |
+| Ready | Number and look | Loads the project |
+| Ready, with the flag for an older copy | Number, look, and that this is an older version | Loads the older copy |
+| Ready, with the flag for an interruption | Number, look, and that the last save or deletion did not finish | Loads the current copy |
+| Ready, with both flags | Number, look, and both remarks | Loads the older copy |
+| Refused by the check | Number, look, and the reason, such as "newer firmware" | Shows the reason in full, and offers to delete the project |
+| Damaged | Number, look, and "damaged" | Offers to delete the project, or to leave it and try again after a restart |
 | Empty | Number and "new", and after an interrupted save also that it did not finish | Opens an empty project |
 
 - An empty project that is opened writes nothing until its first save, which the user asks for or which comes before another project opens.
@@ -689,14 +701,14 @@ The firmware holds a second `Project` in RAM. It loads the next project there be
 
 | Memory | Bytes |
 | --- | --- |
-| Room for the open project, 48 KiB | 49,152 |
+| Room for both projects, 56 KiB | 57,344 |
 | Song, patches, and state of `vave-seq`, with 4,160 bytes for the history of the undo | 34,672 |
 | Name, settings, chops, and shared modules of the open project | 1,028 |
 | Scratch `Patch` of a check | 944 |
 | Second `Project` | 15,188 |
-| Missing, without the state of the screen | 2,680 |
+| Free, for the state of the screen | 5,512 |
 
-The sizes are calculated for the device. The second `Project` therefore needs a room of its own, for which Section 7.1 of `docs/design/architecture.md` proposes a row of 15 KiB. The open project then has 12,508 bytes left for the state of the screen. The history belongs to the open project and is emptied by a switch, so it needs no second one.
+The sizes are calculated for the device. Section 7.1 of `docs/design/architecture.md` proposes the 56 KiB as one row for both projects. The history belongs to the open project and is emptied by a switch, so it needs no second one.
 
 1. **Load in steps.** One call of `Store::load` takes an estimated 5 ms of a whole core for the usual project and 19 ms for the largest one (Section 9), and a block lasts 2.9 ms. The main loop therefore reads a few records at a time in the time that the engine leaves. The reader can go on in another call, as the check of a save does, but `Store::load` has no such form yet. The second `Project` is not playing, so one pass that empties it after a fault can replace the check and the transfer.
 2. **Switch.** At the launch time, the sequencer takes the song and the settings of the second project, and the engine takes its patches. It takes at most one patch per block, so the 4 tracks need 4 blocks, or 11.6 ms. All voices of the old project end, while the tails of the delay and the reverb go on. The first notes of a track can be late by up to 4 blocks, and by one more fade length if its instrument is of another kind (Section 9 of `docs/design/engine.md`).
@@ -988,7 +1000,7 @@ Questions for the owner:
 1. Is it right that a project with a missing recording opens, and that only the notes of that recording are silent (Section 3.2)? This is the proposal. The alternative is to refuse the project and to name the recording. How samples get onto the unit is question 5 in Section 10 of `docs/design/architecture.md`.
 2. Is it right that an older firmware refuses a project that a newer one saved? This is the proposal. The alternative is to open it without the unknown parts, which the next save would delete.
 3. May stored test projects be lost until version 1 is fixed (Section 8)? This is the proposal.
-4. Do the allowed characters of a name (Section 5.2), the messages after a save (Section 7.2), and the content of the list (Section 7.8) suit the owner?
+4. Do the messages after a save (Section 7.2) and the content of the list (Section 7.8) suit the owner?
 
 Technical questions:
 
@@ -1004,7 +1016,7 @@ Technical questions:
 
 Later question for the owner:
 
-11. Does the design of Section 7.9 for switching projects during playback (OD-118) suit the owner? The second project needs memory of its own, because it no longer fits into the free part of the 48 KiB of the open project. Also, an old project with changes blocks the next switch until playback stops. The alternative is a short pause for each load.
+11. Does the design of Section 7.9 for switching projects during playback (OD-118) suit the owner? The second project takes 15,188 bytes of RAM. Also, an old project with changes blocks the next switch until playback stops. The alternative is a short pause for each load.
 
 ## 13. Security Considerations
 
@@ -1034,7 +1046,7 @@ The crate has no Cargo features and supports the host and the device.
 | Refused project | The open project stays, and the screen shows the fault | A firmware that knows the content |
 | Failed save | The stored project is the old or the new one (Section 7.2), and the project stays open in RAM | Save again, which uses another free place if there is one |
 
-Projects survive the flashing of a new build only if its package stays below `0xC8000`. The gate allows a package up to `0xDC000` (Section 8.1 of `docs/design/device-access.md`), so a package that reaches into the store would overwrite projects without a warning. A check for this belongs in the gate before the first build that saves (proposal).
+Projects survive the flashing of a new build only if its package stays below `0xC8000`. The gate allows a package up to `0xDC000` (Section 8.1 of `docs/design/device-access.md`), so a package that reaches into the store would overwrite projects without a warning. A check for this belongs in the gate before the first build that saves (proposal). If the presets are stored directly below the projects, as proposed, the limit for a package becomes `0xC4000` (Section 8.3 of `docs/design/tetra.md`).
 
 Before the first save, the store may hold data of an earlier firmware. Without a valid header, its places count as free.
 

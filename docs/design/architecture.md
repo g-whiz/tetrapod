@@ -42,7 +42,7 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 
 ## 3. Owner Decisions
 
-The owner made these decisions on 2026-12-22, unless this paragraph gives another date. OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-32, and OD-43 date from 2026-12-23. OD-66 to OD-83, OD-90 to OD-99, OD-104 to OD-119, OD-121 to OD-123, and the present forms of OD-6, OD-18, OD-48, OD-59, and OD-60 date from 2026-12-24. OD-130 to OD-144 and the present forms of OD-11 and OD-120 date from 2026-12-25.
+The owner made these decisions on 2026-12-22, unless this paragraph gives another date. OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-32, and OD-43 date from 2026-12-23. OD-66 to OD-83, OD-90 to OD-99, OD-104 to OD-119, OD-121 to OD-123, and the present forms of OD-6, OD-18, OD-48, OD-59, and OD-60 date from 2026-12-24. OD-130 to OD-144 and the present forms of OD-11 and OD-120 date from 2026-12-25. OD-145 to OD-156 and the present forms of OD-61 and OD-69 date from 2026-12-26.
 
 | Decision | Subject | Content |
 | --- | --- | --- |
@@ -106,7 +106,7 @@ The owner made these decisions on 2026-12-22, unless this paragraph gives anothe
 | OD-58 | Number of projects | "4. Let's repurpose the extra space elsewhere". Section 7.2 proposes a use for the space. |
 | OD-59 | Saving | When the user asks for it, and by default when the user opens another project while the open one has unsaved changes: "auto-save by default, but have a global setting that can be toggled so that saves ask for confirmation." For the moment of the save, the owner chose the answer "Save when opening". Looking at the list of projects saves nothing, and the music goes on. Stopping playback never saves. |
 | OD-60 | Start of the unit | The user chooses the project from a list at power-on. No saved project opens by itself. If no project is saved, the unit skips the list: "if there are no projects saved, perhaps we skip that". It then starts with an empty project, until the owner has made a demo project: "Demo project. I will make it, once we have exporting. For now: empty." |
-| OD-61 | Names | Only projects have names, of at most 12 characters. A track shows its instrument, and a clip or a scene its number. |
+| OD-61 | Names | A track shows its instrument, and a clip or a scene its number. OD-146 replaces the former first part, by which only projects have names, of at most 12 characters. |
 | OD-62 | End of a replaced drum hit | It rings down (PROP-18) and does not go on for a full fade. The paragraphs after this table quote what the owner heard. They accepted the ring-down of the present kernel on 2026-12-24. |
 | OD-63 | Noise in drum hits | Noise is a choice in the parameter that selects the recording of a hit, so a hit has a recording or noise beside its tone, and never both. For noise, `Smp level` sets the level and `Smp pitch` the brightness. Each hit also gets three parameters: a separate decay for the recording or noise, the FM feedback of the tone, and a choke for hi-hats. The owner answered "Yes, sounds good" to this proposal. |
 | OD-64 | Format of the breaks | Mono, in 3 bits per sample at about 22.05 kHz: "mono is fine for the breaks. just sum their channels" and "i think 3 bit is acceptable for all 3. sample rate matters way more". The paragraphs after this table describe the tests, and two ways to save space that are not used. |
@@ -114,7 +114,7 @@ The owner made these decisions on 2026-12-22, unless this paragraph gives anothe
 | OD-66 | Levels of editing | Holding a thing and pressing EDIT opens the editor of exactly that thing, on the whole device. The owner said, with corrected spelling: "Yeah. Definitely. Keeping that kind of pattern will help a lot with navigating the dense feature set." OD-109 and OD-110 replace the former second part, by which EDIT alone went back up one level. |
 | OD-67 | Help text | None on the screen: "All of the help text can go. Screen real estate matters. Help text can go in web docs." |
 | OD-68 | Grid of the sampler | The screen shows only a 4 x 4 grid of the 16 chops, as small waveforms with the numbers 1 to 16. "Press a key: highlights & auditions the chop it corresponds to." |
-| OD-69 | Editor of a chop | A screen of its own, which shows only the start, the end, and the waveform. Knob 1 moves coarsely, knob 2 moves finely, knob 3 zooms, knob 4 scrolls "without changing zoom or start point", and PRESETS changes the break. When the view is zoomed in closely, the values have decimals. |
+| OD-69 | Editor of a chop | A screen of its own, which shows only the start, the end, and the waveform. OD-154 adds the fade-out of shot mode to the waveform. Knob 1 moves coarsely, knob 2 moves finely, knob 3 zooms, knob 4 scrolls "without changing zoom or start point", and PRESETS changes the break. When the view is zoomed in closely, the values have decimals. |
 | OD-70 | Way to the projects | A tap on HOME in the overview (OD-110). This replaces the former way, which was to hold HOME and press EDIT. |
 | OD-71 | Overview | "we should have the four tracks with, as squares, bigger squares, and each has four nested squares that represent the clips, so that the home screen also serves as a clip launcher." About the clips: "They should show a clockwise motion when playing that indicates progress though the clip". The motion is a line along the border of the clip, which the owner preferred among the drawings: "I think i like c2 more." |
 | OD-72 | Colours | The four main colours stand only for the tracks, on every screen. The sampler tells the breaks apart by shades of the colour of its track. The notes of a melody are an exception (OD-81). |
@@ -174,8 +174,22 @@ The owner made these decisions on 2026-12-22, unless this paragraph gives anothe
 | OD-142 | Android app | The owner asked: "could we feasibly make an android companion app with similar function to the web app. And with the ability to record live sessions to phone storage?" An agent proposed to build the web tool first, then to make the app from it, and to add the recording once the firmware has stereo USB audio. Asked whether to add it to the plan that way, the owner answered: "Sure". Section 6 of `docs/design/roadmap.md` describes the app. |
 | OD-143 | Sound of the time-stretch | The owner heard examples of the stretch of OD-141 on the Amen break and said: "The time stretching sounds good". This decides none of its details. |
 | OD-144 | Engines and features of the sampler | Wanted on the condition that they fit. The owner asked to "consider what other sampler features / engines we might want to include". An agent proposed four sampler engines, which are ways of playing a chop, and a list of features. The owner answered: "Yeah, if that all fits, it sounds great" (spelling corrected). Section 4.2.7 of `docs/design/engine.md` describes them and estimates what fits. |
+| OD-145 | Mascot | A cute tetrapod with three legs and one limb up as the head. The name is the owner's idea: "Mascot could be named tetra". Tetra has a prominent role in the interface. |
+| OD-146 | Looks in place of names | The user dresses Tetra by turning through slots, and the look stands in place of a typed name: "those can be used in place of custom names for things like projects and preset". This replaces the names of projects in OD-61. |
+| OD-147 | Number behind a look | A look shows a 32-bit number. Repeats are allowed if they are rare: "It is ok for different seeds to show the same outfit on the mascot". A slot does not need 16 choices. |
+| OD-148 | Look of the seed | The random seed of a project (OD-40) has a Tetra of its own, separate from that of the project |
+| OD-149 | Looks of samples | Samples have looks too: "use an outfit to represent funky drummer, or hot pants" |
+| OD-150 | Presets | Saved separately from projects and shared between them. There are 12 slots: 4 for drum kits, 4 for samplers, and 4 for synthesizers. A preset includes the modulators and the effects of the track. |
+| OD-151 | Wardrobe of Tetra | No shirts, jackets, or trousers, because they looked odd on the body, and ties instead. Tetra holds the drumsticks in its two outer legs. A djembe stands for the Apache break. The owner called the rest "good enough for now". |
+| OD-152 | Factory presets | The firmware has factory presets, and each shows a grey, dressed Tetra: "You can keep the built-in presets grey, but dressed up. I may change that later after our first release, but that's fine for now" (spelling corrected). |
+| OD-153 | Shot mode of the sampler | "Sampler should also have a shot mode instead of adsr". The owner confirmed that it is set for each chop, and added: "Should still have a fade-out param if possible (how much of the tail to fade out)" (spelling corrected). Section 4.2.8 of `docs/design/engine.md` proposes the details. |
+| OD-154 | Picture of the fade-out | The waveform of a chop in shot mode gets smaller towards its end, as the fade-out makes the sound quieter. No line shows the fade: "for the chops you should be showing the fade on the waveform graphically, fading out and getting smaller towards the tail, shrinking. So rather than showing the line, actually show how the waveform falls off." |
+| OD-155 | Principle for the interface | The user sees what they hear. An agent had said about OD-154: "what you see is exactly what you hear". The owner answered: "Note that your observation that you see what you hear is a good design principle for UI elements in general for this project." Section 3.19 of `docs/design/interface.md` proposes what this means in practice. |
+| OD-156 | Analysis screens | A wish for later, which decides no details: "whether we can also have some more analytical tool screens specifically for spectrum visualization, so live visualization of the audio spectrum that is coming out of the master bus or possibly out of specific track buses, and then an oscilloscope so that one can visualize a waveform from either a track or a master bus. The spectrum visualization potentially could heavily benefit from the FFT hardware acceleration." Section 6 of `docs/design/roadmap.md` lists what is open. |
 
 The owner was also offered four as the number of connections, inserts, and drum hits, and did not choose it. The 32 connections (OD-43), 3 inserts (OD-6), and 8 configurable hits (OD-12) therefore stay. On 2026-12-24, the owner asked to consider a fourth insert if computing power is left (Section 6 of `docs/design/roadmap.md`).
+
+On 2026-12-26, the owner asked to consider later how far the synthesizer engines can go, for example with warps. This is a wish and not a decision to build them (Section 6 of `docs/design/roadmap.md`).
 
 For OD-62, the owner compared the full fade, a ring-down, and a hard cut on 2026-12-23, in blind files with a deep kick, hi-hats, a full kit, and an exposed kick. They said: "1, 3 and 4 sounds fine. 5 has some weird misalignment with the kick top and body". File 5 is the exposed kick, which plays three times. An agent asked in which parts of file 5 they heard the misalignment, and offered the answers all three, only part 1, only part 2, and only part 3. They said: "All three sound like there is an echo or something on the kick body. Part 2 has an extra out of place click". Part 2 was the hard cut. An agent reads the echo as the quiet second kick of that example, which the owner has not confirmed.
 
@@ -214,7 +228,7 @@ For OD-94, the owner compared three ways to end a stolen synthesizer voice on 20
 
 They said: "1: take 3 clicks / 2: 3 clicks / 3: maybe 2 clicks. Not super clear / 4: no clicks, last take sounds louder". An agent reads the answers for files 2 and 3 as takes 3 and 2. The takes that click are then the hard cut each time, and the owner named no fault of the ring-down. The louder take of file 4 is the fade. Its peak is 0.15 dB higher, and its mean level is the same (measured). The owner judged the sound and did not choose a method. Section 10.1 of `docs/design/engine.md` gives the choice of this project.
 
-`docs/design/interface.md` describes the screens, controls, and look of OD-66 to OD-83, OD-104 to OD-114, OD-116, OD-119, OD-130 to OD-134, and OD-137 to OD-140 and the question of OD-59, and holds the proposals and open questions for the rest of the interface. `docs/design/project-format.md` proposes the details of OD-58 to OD-61. `docs/design/sequencer.md` proposes the details of OD-40 and OD-41 in its Section 4, and those of OD-45 in its Section 8. PROP-18 proposes what happens to a fifth hit (OD-50) and how the replaced hit ends (OD-62). Sections 4.3 and 7.2 of `docs/design/engine.md` propose the details of OD-63, such as the seed and the level of the noise, the choke groups, and all ranges and defaults.
+`docs/design/interface.md` describes the screens, controls, and look of OD-66 to OD-83, OD-104 to OD-114, OD-116, OD-119, OD-130 to OD-134, OD-137 to OD-140, OD-154, and OD-155 and the question of OD-59, and holds the proposals and open questions for the rest of the interface. `docs/design/project-format.md` proposes the details of OD-58 to OD-60. `docs/design/tetra.md` proposes the details of OD-145 to OD-152, and Section 5.12 of `docs/design/interface.md` the screens for them. `docs/design/sequencer.md` proposes the details of OD-40 and OD-41 in its Section 4, and those of OD-45 in its Section 8. PROP-18 proposes what happens to a fifth hit (OD-50) and how the replaced hit ends (OD-62). Sections 4.3 and 7.2 of `docs/design/engine.md` propose the details of OD-63, such as the seed and the level of the noise, the choke groups, and all ranges and defaults.
 
 OD-117 replaces the rule that the lowest note of a chord stays on a sound with one voice, so the engine has to change. If a sound has several voices but fewer than the notes of a chord, the same rule could choose the notes (proposal).
 
@@ -263,7 +277,7 @@ Portable crates use `no_std` and allocate nothing. They take buffers and tables 
 | PROP-8 | Codec | Breaks in 3 bits (OD-64), in blocks of 192 bytes with the step sizes of IMA ADPCM and with distances and index changes of their own. Drum hits in 4-bit IMA ADPCM, in blocks of 256 bytes (Section 4.2.1 of `docs/design/engine.md`). | Listening test of drum hits in 3 bits |
 | PROP-9 | Rate of the samples | 21.82 kHz for the breaks of OD-65, so that they fit in 176 KiB. 22.05 kHz by default for drum hits, and 44.1 kHz per sample. | Owner, and listening |
 | PROP-10 | Interpolation | Hold, linear, and smooth, chosen per automated parameter in a clip | Owner |
-| PROP-11 | FFT unit | Spectrum display first, then a test for a time-stretch that uses the unit. The stretch of OD-141 does not use it. | Benchmark |
+| PROP-11 | FFT unit | The live spectrum of OD-156 first, then a test for a time-stretch that uses the unit. The stretch of OD-141 does not use it. | Benchmark |
 | PROP-12 | Note effects | A chain per track in a fixed order, between the note sources and the instrument (Section 6.5) | Owner |
 | PROP-13 | Pitch | A scale degree or a note, plus a fine offset, from the first version of the project format and the engine interface (Section 6.6) | Design document of `vave-project`, before M6 |
 | PROP-14 | Tuning | 12 offsets per octave, one per semitone above the key that the track uses, so that intervals can be unequal (Section 6.6) | Owner |
@@ -363,17 +377,16 @@ The design uses the lower figure of 464 KiB. This split is a proposal for the be
 | Tracks: voices, inserts, and modulation, 32 KiB for each of 4 | 128 |
 | Reverb | 32 |
 | Delay, about 1 s of stereo at 22.05 kHz, 16-bit | 88 |
-| Open project | 48 |
-| Second project, for switching without a stop (OD-118) | 15 |
+| Open project, and a second one for switching without a stop (OD-118) | 56 |
 | Audio, USB, and screen buffers | 40 |
 | Code that runs from RAM | 64 |
 | Stacks and system | 32 |
 | Loops of the metal oscillators for both drum kits (Section 4.3.3 of `docs/design/engine.md`) | 15 |
-| Reserve | 2 |
+| Reserve | 9 |
 
-The second project takes 15,188 bytes (calculated, Section 7.9 of `docs/design/project-format.md`), and its own row is a proposal. It does not fit into the free part of the 48 KiB of the open project, so the row takes its 15 KiB from the reserve, which would otherwise be 17 KiB. With the loops for the cymbal, only 2 KiB of reserve are left.
+Of the 56 KiB for both projects, the open one uses 34,672 bytes so far, with 4,160 bytes for the history of the undo (Section 4 of `docs/design/sequencer.md`). The second project takes 15,188 bytes (Section 7.9 of `docs/design/project-format.md`).
 
-Of the 48 KiB for the open project, 34,672 bytes have a use so far, with 4,160 bytes for the history of the undo (Section 4 of `docs/design/sequencer.md`).
+Together they take 49,860 bytes, or 48.7 KiB, so 7.3 KiB of the row stay free (calculated). The name, the settings, and the chops of the open project and the state of the screen also need room there, and Section 7.9 of `docs/design/project-format.md` counts what is left for the screen.
 
 The main code has a stack of 16 KiB, and the interrupts have one of 4 KiB directly below it. `crates/vave-firmware/stacks.ld` sets both sizes and fails the build if the static data reaches the stacks. The kernels already fill three quarters of a stack of 8 KiB, and rendering on CPU0 (PROP-4) comes on top of the main loop. The interrupts use little, because none of them renders (Section 6.1). `just check-device-stack-depth` reports the use of both stacks (Section 5 of `docs/design/device-toolchain.md`). CPU1 needs a stack of its own, which has to fit into the other 12 KiB of the row.
 
@@ -383,7 +396,7 @@ The main code has a stack of 16 KiB, and the interrupts have one of 4 KiB direct
 | --- | --- |
 | Code and tables | 528 |
 | Samples | 240 |
-| Free | 16 |
+| Presets (proposal) | 16 |
 | Projects | 80 |
 | Total, `0x04000..0xDC000` | 864 |
 
@@ -391,9 +404,13 @@ The sample figure comes from the owner (OD-21), and the figure for projects foll
 
 The projects take the top of the area, `0xC8000..0xDC000` (proposal). It is the only range that the running firmware may write (Section 9.2 of `docs/design/device-access.md`).
 
-The owner wants the 16 KiB that a fifth project would have taken to be used elsewhere (OD-58). They lie directly below the projects, in `0xC4000..0xC8000`, where they join the samples or the code without a gap. Freeing the top instead would leave a gap that only projects border on.
+The owner wants the 16 KiB that a fifth project would have taken to be used elsewhere (OD-58). They lie directly below the projects, in `0xC4000..0xC8000`. The proposed samples counted on them: the split below needs 256 KiB, and the samples have 240 KiB. The 12 presets of OD-150 need them too, in 4 sectors (Section 8.3 of `docs/design/tetra.md`). The table gives them to the presets (proposal). The firmware then writes this range too, so the allow-list has to grow by it before a build saves presets.
 
-The recommended use is samples, because 16 KiB hold about 1.5 s more at 22.05 kHz in 4 bits, or 2.0 s in 3 bits (calculated from Section 5.2 of `docs/research/feasibility.md`). The alternative is code, if the image grows beyond 528 KiB. The choice can wait until the size of the image is known (question 15 in Section 10).
+The decision waits until the size of the image is known (question 15 in Section 10). These are the options:
+
+- Smaller drum hits: they shrink from 80 to 64 KiB.
+- A smaller limit for the code: it falls from 528 to 512 KiB, and the image has to stay below that. The drawings of Tetra add an estimated 6.9 KB to the code (Section 9 of `docs/design/tetra.md`).
+- Fewer presets: each sector of 4 KiB that is given up removes 4 presets (calculated), so this frees all 16 KiB only if no preset is left. The owner would have to change OD-150.
 
 The 80 KiB for drum hits in the next paragraph hold this set (proposal, sizes calculated for 4-bit blocks of 256 bytes):
 
@@ -406,7 +423,7 @@ The 80 KiB for drum hits in the next paragraph hold this set (proposal, sizes ca
 
 All other sounds of the 808 and 909 come from the drum models (OD-93). Without a synthesized clap and closed hi-hat of the 808, their recordings would take 6,656 bytes, and the crash and the ride of the 909 would have to end after 0.9 s.
 
-With the free space, samples would have 256 KiB. The proposed split is 176 KiB for breaks and 80 KiB for drum hits. The bars of OD-65 last 21.7 s. In the 3-bit format, they take 177.6 KiB at 22.05 kHz and 175.9 KiB at a common rate of 21.82 kHz (calculated with `vave-samples`). The rate of each recording differs from this by up to 0.5%, because it fills whole blocks:
+The proposed split is 176 KiB for breaks and 80 KiB for drum hits, which is 16 KiB more than the samples have (question 15 in Section 10). The bars of OD-65 last 21.7 s. In the 3-bit format, they take 177.6 KiB at 22.05 kHz and 175.9 KiB at a common rate of 21.82 kHz (calculated with `vave-samples`). The rate of each recording differs from this by up to 0.5%, because it fills whole blocks:
 
 | Recording | Seconds | Rate in Hz | KiB |
 | --- | --- | --- | --- |
@@ -448,7 +465,7 @@ A loop has the right length if it equals the time from its first kick to the kic
 
 ## 8. FFT Unit
 
-No firmware was found that uses the FFT unit for audio (Section 7 of `docs/research/feasibility.md`). The proposal starts with a spectrum display, where a wrong result does no harm. A test for time-stretch follows, with a software FFT as the reference on the host.
+No firmware was found that uses the FFT unit for audio (Section 7 of `docs/research/feasibility.md`). The proposal starts with the live spectrum of OD-156, where a wrong result spoils only the picture. A test for time-stretch follows, with a software FFT as the reference on the host.
 
 Jobs from two cores run one at a time, so one core owns the FFT unit.
 
@@ -475,7 +492,7 @@ Answered questions are removed. The others keep their numbers, because other doc
 - Question 9: How does the interface reach every feature with 27 keys, 14 buttons, and 7 encoders? The planning of OD-48 answers this, and `docs/design/interface.md` holds its results so far.
 - Question 11: How do modulated values reach the note effects, which run on CPU0 while CPU1 evaluates modulation? Section 7.1 of `docs/design/sequencer.md` proposes an answer.
 - Question 14: Which interface modes are there (OD-34, planned as OD-48 states), and which performance effects, if any, does the performance mode have? The owner's example for the effects is "loaf breaker", which no document here describes. On 2026-12-24, the owner said about the effects: "Not sure yet. Let's come back to this later". (Owner)
-- Question 15: What are the free 16 KiB of flash used for (OD-58)? Section 7.2 recommends samples. (Owner)
+- Question 15: What are the free 16 KiB of flash used for (OD-58), which both the proposed samples and the presets need? The options are smaller drum hits, a smaller limit for the code, or fewer presets (Section 7.2). The decision waits until the size of the image is known. (Owner)
 - Question 16: How do the breaks lie in flash beside the program? They are not under the licence of the firmware, so they stay a file of their own and no data in a source file. The choice is between a place of their own, which the build puts behind the code and the firmware finds by a fixed address or a small header with a checksum, and a part of the image that the linker includes. The first one leaves the breaks alone when only the code changes. The design of the flash storage answers this, with the limits of the flash gate for what a package may write.
 
 ## 11. Security Considerations

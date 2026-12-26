@@ -379,6 +379,38 @@ These points are open:
 
 The owner named the sampler plugin Amigo as a reference. It has reverse, loops, slice modes, chromatic modes, an adjustable sample rate, and an Akai-style stretch [AMIGO] [AMIGO-CDM].
 
+#### 4.2.8. Planned Shot Mode
+
+The owner wants a shot mode for each chop, in place of an envelope, and if possible a setting for how much of the tail fades out (OD-153). Nothing of it is built, and its cycles are not measured.
+
+At present, a chop gets its release when its note ends, with 30 ms as the default. In shot mode, it plays to its end, whatever the length of the note. This is the project's reading of OD-153. The other rules are proposals:
+
+- `Attack` and `Release` have no effect on a chop in shot mode. They still apply to the other chops of the track.
+- A new chop still replaces the sounding one, which fades out as a tail (Section 5.2).
+- A loop has no effect in shot mode, because the chop would never end.
+- Shot mode is the default for new chops.
+
+The fade-out is a share of the length of the chop (proposal). If the speed, the start, or the end changes, the same share still fits, while a time would have to be set again.
+
+| Fade-out | Effect |
+| --- | --- |
+| 0% | Only the fade of 256 frames against clicks (Section 4.2.3) |
+| 50% | The second half of the chop fades out |
+| 100% | The chop fades out from its start |
+
+The waveform on the screen shrinks with the fade-out (OD-154). Its heights follow the same curve as the sound, so that the picture matches the sound (proposal).
+
+Section 5.4 of `docs/design/project-format.md` proposes how a project stores both settings. How the user reaches them is question 40 in Section 6 of `docs/design/interface.md`.
+
+These points are open:
+
+- Which curve the fade-out has, and how it joins the fade of 256 frames.
+- Whether a chop in shot mode needs a short fade at its start against clicks, because `Attack` has no effect.
+- What a repeat of the sounding chop does if it starts nothing. At present, the sounding chop still gets its release (Section 4.2.2).
+- Whether a chop in shot mode goes on when playback stops, and how `release_all` ends it.
+- Whether the end of the note still releases the modulation envelopes, as it does for a drum hit (Section 4.3).
+- What shot mode means for Freeze and Cycle, which hold or repeat one place of the break (Section 4.2.7).
+
 ### 4.3. Drum Kit
 
 The number of a note, from 0 to 7, selects the hit, and any other number is dropped. A hit applies its level and pan to what it plays, which is either a drum model (Sections 4.3.1 to 4.3.4) or the sum of two parts. One part is the tone of an `FmPair`. The other is a recording or noise, as the parameter `Sample` chooses, and never both (OD-63). To layer a recording and noise, the user plays two hits, which take two of the 4 sounding hits (OD-50).
@@ -511,7 +543,7 @@ Six kernels `Oscillator` would take about 30 thousand cycles per block (estimate
   - With 18% for all, the cymbal gets 0.8 dB louder as a whole and 0.8 to 3.3 dB louder between 1.1 and 4.2 kHz, where its tail has most of its energy. This is no longer the sound that the owner accepted.
   - With 46% for all, the second harmonic of the cowbell falls by 14 dB against the fundamental.
   - With 46% for the cymbal and the hi-hats, only the pair of the cowbell would need narrow squares, which would save 4,072 bytes. The open hi-hat would change by up to 1.0 dB in the bands with most of its energy, and by 1.4 to 1.7 dB between 3 and 5.5 kHz, 16 dB below them. This is at the limit of what can be heard, and the owner has accepted the hi-hats as they are.
-- The firmware lends the memory, as for the lines of the delay and the reverb, and the engine passes the loops to each kit. They come from the reserve of Section 7.1 of `docs/design/architecture.md`.
+- The firmware lends the memory, as for the lines of the delay and the reverb, and the engine passes the loops to each kit. They have their own row of 15 KiB in Section 7.1 of `docs/design/architecture.md`.
 - Flash would save the RAM without a change of the sound, but a block reads 768 bytes of the loops for one width, and the 12 to 15 cache lines would cost 6 to 11 thousand cycles if none is cached (calculated from Section 5.5 of `docs/design/benchmark.md`). A cymbal beside a hi-hat or a cowbell needs both widths, so a block then reads 1,536 bytes and the cost doubles.
 - Metal hits that overlap share one place in the waves, as in the machine. When a hit starts while no other metal hit sounds, the kit creates `Oscillators` anew from the seed that noise would get (Section 4.3), so repeated hits differ and a clip still sounds the same after each start of playback. The exception is a cymbal that still rings when playback starts: the oscillators go on, and the first metal hits of the clip differ from those of the last start.
 - The rate of the loops is the full 44.1 kHz. At half the rate, the hi-hats and the cymbal would lose what lies above 11 kHz, which holds between a tenth and a half of the energy of the originals (measured by this project on recordings).
