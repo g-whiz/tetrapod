@@ -1,15 +1,18 @@
 use vave_emulator_runner::{CostFigure, CostTableError, KernelCycles, compare_cost_table};
 use vave_engine::overload::{
     Cycles,
-    costs::{self, VoiceKind},
+    costs::{self, InsertKind, VoiceKind},
 };
 use vave_kernels::load::Stage;
 
 const VOICES: u64 = 4;
 
 /// What a hit takes beside its model.
-const HIT_WITHOUT_MODEL: u64 = 9500;
+const HIT_WITHOUT_MODEL: u64 = 10_000;
 const OSCILLATORS: u64 = 8000;
+
+/// What the slots of a track take without an insert.
+const EMPTY_SLOTS: u64 = 2500;
 
 fn number(cycles: Cycles) -> u64 {
     cycles.number().into()
@@ -64,20 +67,46 @@ fn one_block(name: &'static str, stages: &[(Stage, u64)]) -> KernelCycles {
     }
 }
 
-fn hit(name: &'static str, cycles: u64) -> KernelCycles {
-    one_block(name, &[(Stage::Drums, cycles)])
+/// Returns the kernel of one hit, whose model starts anew in every fourth block.
+fn hit(name: &'static str, kind: VoiceKind, shared: u64) -> KernelCycles {
+    let beside = HIT_WITHOUT_MODEL + shared;
+    let (first, later) = (start(kind) - beside, running(kind) - beside);
+    notes(name, Stage::Drums, [first, later, first], Cycles::ZERO)
+}
+
+/// Returns the blocks of a kernel in which voices end, with what each block costs.
+fn endings(name: &'static str, stage: Stage, blocks: &[u64]) -> KernelCycles {
+    KernelCycles {
+        name,
+        blocks: blocks.iter().map(|cycles| vec![(stage, *cycles)]).collect(),
+    }
+}
+
+/// Returns the kernels that run one insert, and the one without an insert.
+fn inserts() -> [KernelCycles; 8] {
+    let slots = |name, cycles| one_block(name, &[(Stage::Distortion, EMPTY_SLOTS + cycles)]);
+    let insert = |name, kind: InsertKind| slots(name, number(kind.cost()));
+    [
+        slots("insert-none", 0),
+        insert("insert-filter", InsertKind::Filter),
+        insert("insert-distortion", InsertKind::Distortion),
+        insert("insert-eq-at-rest", InsertKind::EqAtRest),
+        insert("insert-eq", InsertKind::Eq),
+        insert("insert-compressor", InsertKind::Compressor),
+        insert("insert-gate", InsertKind::Gate),
+        insert("insert-ring-modulator", InsertKind::RingModulator),
+    ]
 }
 
 /// Returns the costs of an image that the table describes exactly.
 fn exact() -> Vec<KernelCycles> {
     use VoiceKind::{
-        Chop, Clap, Cymbal, Hat, Kick, LargeRecording, PlainChop, PlainCymbal, PlainSnare,
+        Chop, Clap, Cowbell, Cymbal, Hat, Kick, LargeRecording, PlainChop, PlainCymbal, PlainSnare,
         PlainSynthesizer, Recording, ReplacingChop, Snare, Synthesizer,
     };
     let chops = [start(Chop), running(ReplacingChop), start(ReplacingChop)];
     let plain_chops = [start(PlainChop), running(PlainChop), start(PlainChop)];
     let plain_snares = [PlainCymbal, PlainSnare, PlainSnare, PlainSnare];
-    let model = |kind| running(kind) - HIT_WITHOUT_MODEL;
     let decision = number(costs::DECISION);
     let note = number(costs::DECISION_NOTE);
     let sum = number(costs::EXACT_SUM);
@@ -87,9 +116,23 @@ fn exact() -> Vec<KernelCycles> {
         _ => decision + 4 * notes * note + 2 * sum,
     });
     let plans = [of_plan, of_kits, of_plan];
-    let part = number(costs::INSERTS_AND_CHANNEL) / 4;
+    let (first, later) = (
+        number(costs::RING_DOWN_FIRST),
+        number(costs::RING_DOWN_LATER),
+    );
+    let two_ends = first + number(costs::RING_DOWN_FURTHER);
+    let chop = running(Chop);
+    let mut with_tail = [chop; 8];
+    with_tail[4] = start(ReplacingChop);
+    with_tail[5] = chop + number(costs::TAIL);
+    let voice = running(Synthesizer);
+    let mut of_voices = [voice; 16];
+    of_voices[2] = 3 * voice + first;
+    of_voices[3] = 3 * voice + later;
+    of_voices[4] = voice + two_ends;
+    of_voices[5] = voice + later;
     let of_mixer = number(costs::MIXER) / 5;
-    vec![
+    let mut kernels = vec![
         synthesizer("synthesizer", Synthesizer, costs::SYNTHESIZER_MODULATION),
         synthesizer(
             "synthesizer-plain",
@@ -103,6 +146,8 @@ fn exact() -> Vec<KernelCycles> {
             plain_chops,
             costs::PLAIN_SAMPLER_MODULATION,
         ),
+        endings("sampler-tail", Stage::Sampler, &with_tail),
+        endings("synthesizer-endings", Stage::Synthesizer, &of_voices),
         kit("kit-models", [Cymbal, Snare, Snare, Snare], Cycles::ZERO),
         kit("kit-plain", plain_snares, costs::PLAIN_KIT_MODULATION),
         kit("kit-recordings", [Recording; 4], Cycles::ZERO),
@@ -111,28 +156,21 @@ fn exact() -> Vec<KernelCycles> {
             "load-track-drums",
             &[(Stage::Modulation, number(costs::KIT_MODULATION))],
         ),
-        hit("hit-oscillators", OSCILLATORS),
-        hit("hit-kick-moving", model(Kick)),
-        hit("hit-snare-moving", model(Snare)),
-        hit("hit-hat-moving", model(Hat) - OSCILLATORS),
-        hit("hit-cymbal-moving", model(Cymbal) - OSCILLATORS),
-        hit("hit-clap-moving", model(Clap)),
+        one_block("hit-oscillators", &[(Stage::Drums, OSCILLATORS)]),
+        hit("hit-kick-moving", Kick, 0),
+        hit("hit-snare-moving", Snare, 0),
+        hit("hit-hat-moving", Hat, OSCILLATORS),
+        hit("hit-cymbal-moving", Cymbal, OSCILLATORS),
+        hit("hit-cowbell-moving", Cowbell, OSCILLATORS),
+        hit("hit-clap-moving", Clap, 0),
         one_block(
             "mixer",
             &[
-                (Stage::Channel, 4 * part),
+                (Stage::Channel, 4 * (number(costs::CHANNEL) - EMPTY_SLOTS)),
                 (Stage::Mix, of_mixer),
                 (Stage::Delay, of_mixer),
                 (Stage::Reverb, of_mixer),
                 (Stage::Limiter, of_mixer),
-            ],
-        ),
-        one_block(
-            "load-track-synthesizer",
-            &[
-                (Stage::Distortion, part),
-                (Stage::Compressor, part),
-                (Stage::Eq, part),
             ],
         ),
         one_block(
@@ -151,7 +189,9 @@ fn exact() -> Vec<KernelCycles> {
                 .map(|cycles| vec![(Stage::Modulation, cycles)])
                 .collect(),
         },
-    ]
+    ];
+    kernels.extend(inserts());
+    kernels
 }
 
 fn find<'a>(kernels: &'a mut [KernelCycles], name: &str) -> &'a mut KernelCycles {
@@ -206,7 +246,8 @@ fn each_part_that_costs_more_than_the_table_says_is_too_low() {
         ("kit-plain", Stage::Modulation),
         ("hit-kick-moving", Stage::Drums),
         ("hit-hat-moving", Stage::Drums),
-        ("load-track-synthesizer", Stage::Eq),
+        ("insert-eq", Stage::Distortion),
+        ("insert-gate", Stage::Distortion),
         ("mixer", Stage::Reverb),
         ("voice-plan-quiet", Stage::Modulation),
     ] {
@@ -226,10 +267,24 @@ fn each_part_that_costs_more_than_the_table_says_is_too_low() {
 fn a_single_hit_and_the_ring_down_are_compared_alone() {
     let mut kernels = exact();
     scale(&mut kernels, "hit-cymbal", Stage::Drums, 70);
-    let [line] = &wrong(&kernels)[..] else {
-        panic!("one figure is wrong");
+    let [first, later] = &wrong(&kernels)[..] else {
+        panic!("two figures are wrong");
     };
-    assert!(line.starts_with("hit-cymbal-moving") && line.ends_with("too high"));
+    assert!(first.starts_with("hit-cymbal-moving, start") && first.ends_with("too high"));
+    assert!(later.starts_with("hit-cymbal-moving, later") && later.ends_with("too high"));
+
+    for (name, start) in [
+        ("hit-kick-moving", "hit-kick-moving, start"),
+        ("hit-hat-moving", "hit-hat-moving, start"),
+        ("hit-cowbell-moving", "hit-cowbell-moving, start"),
+    ] {
+        let mut kernels = exact();
+        find(&mut kernels, name).blocks[0][1].1 += 3000;
+        let [line] = &wrong(&kernels)[..] else {
+            panic!("one figure is wrong");
+        };
+        assert!(line.starts_with(start) && line.ends_with("too low"));
+    }
 
     let mut kernels = exact();
     let kit = &mut find(&mut kernels, "kit-models").blocks;
@@ -240,6 +295,42 @@ fn a_single_hit_and_the_ring_down_are_compared_alone() {
     assert!(line.starts_with("kit-models, ring-down") && line.ends_with("too low"));
 }
 
+/// Another figure of the same kernel would hide each of them.
+#[test]
+fn the_tail_and_each_part_of_a_ring_down_are_compared_alone() {
+    for (kernel, changes, name) in [
+        ("sampler-tail", &[(5, 5000)][..], "sampler-tail "),
+        (
+            "synthesizer-endings",
+            &[(2, 2000)],
+            "ring-down, end of a voice",
+        ),
+        (
+            "synthesizer-endings",
+            &[(4, 2000)],
+            "ring-down, two further ends",
+        ),
+        (
+            "synthesizer-endings",
+            &[(3, 1000), (4, 1000), (5, 1000)],
+            "ring-down, later block",
+        ),
+    ] {
+        let mut kernels = exact();
+        let blocks = &mut find(&mut kernels, kernel).blocks;
+        for (block, cycles) in changes {
+            blocks[*block][0].1 += cycles;
+        }
+        let [line] = &wrong(&kernels)[..] else {
+            panic!("one figure is wrong for {name}: {:?}", wrong(&kernels));
+        };
+        assert!(
+            line.starts_with(name) && line.ends_with("too low"),
+            "{line}"
+        );
+    }
+}
+
 #[test]
 fn a_line_shows_the_range_that_the_estimate_allows() {
     let mut kernels = exact();
@@ -247,19 +338,20 @@ fn a_line_shows_the_range_that_the_estimate_allows() {
     let figures = compare_cost_table(&kernels).unwrap();
     let kick = figures
         .iter()
-        .find(|figure| figure.name() == "hit-kick-moving");
+        .find(|figure| figure.name() == "hit-kick-moving, later");
     let line = kick.map(CostFigure::to_string).unwrap();
     let words: Vec<&str> = line.split_whitespace().collect();
     let table = running(VoiceKind::Kick).to_string();
     assert_eq!(
         words,
         [
-            "hit-kick-moving",
+            "hit-kick-moving,",
+            "later",
             &table,
-            "9500",
-            "9310",
+            "10000",
+            "9800",
             "to",
-            "10450",
+            "11000",
             "too",
             "high"
         ]

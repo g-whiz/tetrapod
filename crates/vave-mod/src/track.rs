@@ -8,6 +8,7 @@ use crate::{
     cycles::Cycles,
     hash::RandomStream,
     modulator::{Inputs, NoteStart, Restart, Settings, SlotValues, State},
+    place::macro_number,
     source::{SourceIndex, Sources},
     targets::{Entry, Moved, SlotTargets, Targets},
     voice::{Column, Voices},
@@ -434,11 +435,12 @@ impl TrackModulation {
     /// - A lane while it has a segment, also one that has come after the tick.
     /// - A modulator whose connection has an amount other than 0, also if it only scales the
     ///   connection. A new connection counts from the next tick on.
+    /// - A macro that a lane with a segment moves, through such a connection.
     /// - The level, the key, or the random value of a note through such a connection, in the
     ///   first tick of a note.
     ///
-    /// A macro does not count. Without one of these sources, a new value comes from the user
-    /// or from the end of a lane, so a caller can give it more time.
+    /// A macro that only the user turns does not count. Without one of these sources, a new
+    /// value comes from the user or from the end of a lane, so a caller can give it more time.
     ///
     /// # Examples
     ///
@@ -466,11 +468,26 @@ impl TrackModulation {
     /// ```
     #[must_use]
     pub fn is_moved(&self, parameter: ParameterIndex) -> bool {
-        let mut lanes = self.patch.lanes().iter().zip(&self.segments);
-        self.targets.is_moved(parameter, self.has_new_note)
-            || lanes.any(|(lane, segment)| {
-                segment.is_some() && lane.is_some_and(|lane| lane.parameter() == parameter)
-            })
+        let mut sources = SourceIndex::SLOT_BITS;
+        if self.has_new_note {
+            sources |= SourceIndex::NOTE_BITS;
+        }
+        if self.targets.reads(parameter, sources) {
+            return true;
+        }
+        let mut macros = 0;
+        for (lane, segment) in self.patch.lanes().iter().zip(&self.segments) {
+            let (Some(lane), Some(_)) = (lane, segment) else {
+                continue;
+            };
+            if lane.parameter() == parameter {
+                return true;
+            }
+            if let Some(number) = macro_number(lane.parameter()) {
+                macros |= SourceIndex::of(Source::Macro(number)).bit();
+            }
+        }
+        macros != 0 && self.targets.reads(parameter, macros)
     }
 
     /// Returns the value of a parameter for a voice after its curve.

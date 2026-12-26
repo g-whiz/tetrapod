@@ -1,6 +1,10 @@
 use vave_mod::{Interpolation, LaneIndex, Modulator, ModulatorKind, PatchChange, Place, Scope};
 use vave_project::Project;
-use vave_seq::{Changed, Edit, EditError, History, HistoryError, LaneSettings, Other, PhantomStep};
+use vave_seq::{
+    BlockOutput, Changed, ClipId, ClipIndex, Command, Edit, EditError, Frames, History,
+    HistoryError, LaneSettings, Launch, Level, LiveNote, NoteNumber, NoteSource, Other,
+    PhantomStep, Pitch, RecordSettings, Sequencer, TrackIndex,
+};
 
 use crate::{
     compare::assert_same,
@@ -138,4 +142,35 @@ fn what_goes_past_the_history_empties_it() {
             assert_same(&project, &before);
         }
     }
+}
+
+#[test]
+fn a_recorded_note_reaches_the_project_and_can_be_undone() {
+    let (mut project, mut history) = (Project::new(), History::new());
+    let (mut sequencer, mut output) = (Sequencer::new(), BlockOutput::new());
+    let (track, clip) = (TrackIndex::new(2).unwrap(), ClipIndex::new(1).unwrap());
+    sequencer.command(Command::Launch(track, Launch::Start(clip)));
+    let settings = RecordSettings::DEFAULT.with_count_in(false);
+    sequencer.command(Command::RecordSettings(settings));
+    sequencer.command(Command::Record(track));
+    sequencer.command(Command::Start);
+    let pitch = Pitch::Note(NoteNumber::new(60).unwrap());
+    let source = NoteSource::Key(3);
+    let note = LiveNote::new(source, pitch, Level::FULL);
+    sequencer.note_on(track, note, Frames::new(0)).unwrap();
+    for _ in 0..10 {
+        sequencer.next_block(project.song(), project.patches(), &mut output);
+        assert_eq!(project.store_recorded(&mut history, &mut sequencer), None);
+    }
+    sequencer.note_off(source, Frames::new(1_300)).unwrap();
+    sequencer.next_block(project.song(), project.patches(), &mut output);
+    let stored = project.store_recorded(&mut history, &mut sequencer);
+    assert_eq!(stored, Some(Ok(())));
+    let clip = ClipId::new(track, clip);
+    assert_eq!(project.song().clip(clip).notes().count(), 1);
+    assert_eq!(
+        project.undo_recorded(&mut history, &mut sequencer, Other::value),
+        Some(Changed::Clip(clip))
+    );
+    assert_eq!(project.song().clip(clip).notes().count(), 0);
 }

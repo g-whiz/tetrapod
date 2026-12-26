@@ -129,9 +129,13 @@ impl Values {
             tone: self.shift(2),
             level: amount(self.at(3)),
             low_cut: self.shift(4),
+            swell: amount(self.at(5)),
+            attack_time: fall(self.at(6)),
             bite: amount(self.at(7)),
+            attack: amount(self.at(8)),
             decay: fall(self.at(9)),
             second_decay: fall(self.at(12)),
+            swell_time: fall(self.at(13)),
         }
     }
 
@@ -324,7 +328,7 @@ impl Kernel {
         match PRESETS[usize::from(place)].sound {
             Sound::Kick(kind, _) => Self::Kick(Kick::new(kind, seed, values.kick())),
             Sound::Snare(kind, _) => Self::Snare(Snare::new(kind, seed, values.snare())),
-            Sound::Metal(kind, _) => Self::Metal(kind, Metal::new(kind, values.metal())),
+            Sound::Metal(kind, _) => Self::Metal(kind, Metal::new(kind, seed, values.metal())),
             Sound::Clap(kind, _) => Self::Clap(Clap::new(kind, seed, values.clap())),
             sound => panic!("{sound:?} is new"),
         }
@@ -340,11 +344,14 @@ impl Kernel {
         }
     }
 
+    /// Returns the level that counts when a hit has to give way, in which a band that swells
+    /// in is there at once.
     fn level(&self) -> f32 {
         match self {
             Self::Hybrid(hybrid) => hybrid.level(),
             Self::Kick(kick) => kick.level(),
             Self::Snare(snare) => snare.level(),
+            Self::Metal(Kind::Cymbal | Kind::Cowbell, metal) => metal.level_after_swell(),
             Self::Metal(_, metal) => metal.level(),
             Self::Clap(clap) => clap.level(),
         }
@@ -489,9 +496,12 @@ impl<'a> ReferenceKit<'a> {
             .iter()
             .filter(metal)
             .map(|playing| playing.hit.frame);
-        let (mut pair, mut all) = ([0.0; TICK], [0.0; TICK]);
+        let [mut pair, mut all, mut wide] = [[0.0; TICK]; 3];
         if let Some(first) = first.min() {
             let oscillators = self.oscillators.as_mut().unwrap();
+            oscillators
+                .clone()
+                .render_wide(self.loops, &mut wide[first..]);
             oscillators.render(self.loops, &mut pair[first..], &mut all[first..]);
         }
         for playing in &mut self.hits {
@@ -503,6 +513,7 @@ impl<'a> ReferenceKit<'a> {
                 Kernel::Kick(kick) => kick.render(output),
                 Kernel::Snare(snare) => snare.render(output),
                 Kernel::Metal(Kind::Cowbell, metal) => metal.render(&pair[start..], output),
+                Kernel::Metal(Kind::Cymbal, metal) => metal.render(&wide[start..], output),
                 Kernel::Metal(_, metal) => metal.render(&all[start..], output),
                 Kernel::Clap(clap) => clap.render(output),
             }

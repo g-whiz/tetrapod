@@ -30,6 +30,13 @@ impl SourceIndex {
     pub(crate) const OFFSETS: [Self; NOTE_VALUES] =
         [Self::at(OFFSET), Self::at(OFFSET + 1), Self::at(OFFSET + 2)];
 
+    /// The outputs of all modulators, one [`bit`](Self::bit) for each.
+    pub(crate) const SLOT_BITS: u32 = (1 << SLOTS) - 1;
+
+    /// The values of a note, which change only when one starts, one [`bit`](Self::bit) for
+    /// each.
+    pub(crate) const NOTE_BITS: u32 = ((1 << NOTE_VALUES) - 1) << NOTE;
+
     #[inline]
     pub(crate) fn of(source: Source) -> Self {
         Self::at(match source {
@@ -44,16 +51,6 @@ impl SourceIndex {
     #[expect(clippy::cast_possible_truncation, reason = "every place lies below 32")]
     const fn at(position: usize) -> Self {
         Self(position as u8)
-    }
-
-    /// Returns whether this is the output of a modulator.
-    pub(crate) const fn is_slot(self) -> bool {
-        (self.0 as usize) < SLOTS
-    }
-
-    /// Returns whether this is a value of a note, which changes only when one starts.
-    pub(crate) const fn is_note(self) -> bool {
-        NOTE <= self.0 as usize && (self.0 as usize) < ONE
     }
 
     pub(crate) const fn bit(self) -> u32 {

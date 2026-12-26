@@ -1,4 +1,4 @@
-use core::f64::consts::TAU;
+use core::{f64::consts::TAU, ops::Range};
 use std::sync::LazyLock;
 
 use vave_dsp::{
@@ -52,7 +52,7 @@ impl Hit {
             Sound::Snare(kind, settings) => Self::Snare(Snare::new(kind, seed, settings)),
             Sound::Clap(kind, settings) => Self::Clap(Clap::new(kind, seed, settings)),
             Sound::Metal(kind, settings) => Self::Metal(
-                Metal::new(kind, settings),
+                Metal::new(kind, seed, settings),
                 kind,
                 loops(),
                 Oscillators::new(seed),
@@ -78,11 +78,13 @@ impl Hit {
             Self::Clap(hit) => hit.render(output),
             Self::Metal(hit, kind, loops, oscillators) => {
                 let (mut pair, mut all) = (vec![0.0; output.len()], vec![0.0; output.len()]);
+                let mut wide = vec![0.0; output.len()];
+                oscillators.clone().render_wide(*loops, &mut wide);
                 oscillators.render(*loops, &mut pair, &mut all);
-                let squares = if *kind == metal::Kind::Cowbell {
-                    pair
-                } else {
-                    all
+                let squares = match kind {
+                    metal::Kind::Cowbell => pair,
+                    metal::Kind::Cymbal => wide,
+                    _ => all,
                 };
                 hit.render(&squares, output);
             }
@@ -156,6 +158,10 @@ fn plain_hat() -> metal::Settings {
         tone: Shift::new(0.0).unwrap(),
         low_cut: Shift::new(0.0).unwrap(),
         bite: Amount::MIN,
+        attack: Amount::MIN,
+        attack_time: FallTime::MIN,
+        swell: Amount::MIN,
+        swell_time: FallTime::MIN,
     }
 }
 
@@ -213,6 +219,10 @@ fn any_settings(random: &mut Random, sound: Sound) -> Sound {
                 tone,
                 low_cut,
                 bite: third,
+                attack: fourth,
+                attack_time: sweep_time,
+                swell: second,
+                swell_time: decay,
             },
         ),
         Sound::Clap(kind, _) => Sound::Clap(
@@ -482,14 +492,26 @@ fn the_second_sine_of_a_snare_comes_back_at_the_place_that_it_would_have_reached
 fn the_loops_hold_the_six_oscillators_and_no_aliases() {
     let (mut pair, mut all) = (vec![0.0; 65_536], vec![0.0; 65_536]);
     Oscillators::new(3).render(loops(), &mut pair, &mut all);
+    let expected = assert_oscillators(&all, 0.18);
+    let other = decibels(Spectrum::new(&pair).peak(340.0..350.0, &[]) / expected);
+    assert!(other < -65.0, "the pair holds {other} dB of the third");
+
+    let mut wide = vec![0.0; 65_536];
+    Oscillators::new(3).render_wide(loops(), &mut wide);
+    assert_oscillators(&wide, 0.46);
+}
+
+/// Checks that `all` holds the six oscillators and nothing else, and returns the level that
+/// a square of this `width` gives them.
+fn assert_oscillators(all: &[f32], width: f64) -> f64 {
     let fundamentals = [558.46, 823.86, 345.44, 486.2, 630.56, 851.98];
-    let expected = 2.0 / core::f64::consts::PI * (0.18 * TAU / 2.0).sin();
+    let expected = 2.0 / core::f64::consts::PI * (width * TAU / 2.0).sin();
     let mut found = Vec::new();
     for hertz in fundamentals {
         let kept = exact(hertz);
         let cents = 1200.0 * (kept / hertz).log2();
         assert!(cents.abs() < 5.0, "{hertz} Hz is off by {cents} cents");
-        let error = decibels(amplitude(&all, kept) / expected);
+        let error = decibels(amplitude(all, kept) / expected);
         assert!(error.abs() < 0.1, "{hertz} Hz has {error} dB");
         found.push(kept);
     }
@@ -497,11 +519,295 @@ fn the_loops_hold_the_six_oscillators_and_no_aliases() {
         .iter()
         .flat_map(|hertz| (0..80).map(move |number| f64::from(number) * hertz))
         .collect();
-    let rest = decibels(Spectrum::new(&all).peak(0.0..20_000.0, &harmonics) / expected);
+    let rest = decibels(Spectrum::new(all).peak(0.0..20_000.0, &harmonics) / expected);
     assert!(rest < -65.0, "{rest} dB lie beside the harmonics");
+    expected
+}
 
-    let other = decibels(Spectrum::new(&pair).peak(340.0..350.0, &[]) / expected);
-    assert!(other < -65.0, "the pair holds {other} dB of the third");
+#[test]
+fn both_widths_move_the_oscillators_alike() {
+    let mut narrow = Oscillators::new(3);
+    let mut wide = narrow.clone();
+    let (mut pair, mut block) = (vec![0.0; 5000], vec![0.0; 5000]);
+    narrow.render(loops(), &mut pair, &mut block);
+    wide.render_wide(loops(), &mut block);
+    let next = |oscillators: &mut Oscillators| {
+        let mut output = [0.0; TICK];
+        oscillators.render(loops(), &mut [0.0; TICK], &mut output);
+        bits(&output)
+    };
+    assert_eq!(next(&mut narrow), next(&mut wide));
+}
+
+#[test]
+fn a_cymbal_starts_evenly_wherever_the_oscillators_stand() {
+    let peaks = |frames: Range<usize>| {
+        let hits = (0..200).map(|seed| samples(CYMBAL_808.sound, seed, frames.end));
+        let mut peaks: Vec<f32> = hits.map(|hit| peak(&hit[frames.clone()])).collect();
+        peaks.sort_by(f32::total_cmp);
+        peaks
+    };
+    let (start, rest) = (peaks(0..4)[190], peaks(44..88)[100]);
+    assert!(start < 0.8 * rest, "{start} at the start, then {rest}");
+}
+
+/// Returns the power of a cymbal with some settings changed, between two times in
+/// milliseconds and as a mean over several places of the oscillators.
+fn cymbal_power(range: Range<usize>, change: impl Fn(&mut metal::Settings)) -> f64 {
+    let mut settings = metal_settings(&CYMBAL_808);
+    change(&mut settings);
+    let sound = Sound::Metal(metal::Kind::Cymbal, settings);
+    (0..24)
+        .flat_map(|seed| samples(sound, seed, 44 * range.end)[44 * range.start..].to_vec())
+        .map(|sample| f64::from(sample).powi(2))
+        .sum()
+}
+
+#[test]
+fn the_attack_of_a_metal_hit_is_louder_and_goes_away() {
+    let gain = |range: Range<usize>, time| {
+        let power = |attack| {
+            cymbal_power(range.clone(), |settings| {
+                (settings.attack, settings.attack_time) = (attack, seconds(time));
+            })
+        };
+        decibels((power(Amount::MAX) / power(Amount::MIN)).sqrt())
+    };
+    let first = gain(0..20, 0.25);
+    assert!((first - 6.02).abs() < 0.1, "{first} dB at the start");
+    let middle = gain(74..76, 0.25);
+    let left = 2.291 * 10_f64.powf(-3.0 * 0.075 / 0.25);
+    let expected = decibels(1.0 + left);
+    assert!((middle - expected).abs() < 0.3, "{middle}, not {expected}");
+    let late = gain(400..420, 0.25);
+    assert!(late.abs() < 0.01, "{late} dB later");
+}
+
+#[test]
+fn the_second_band_of_a_cymbal_swells_in() {
+    let gain = |range: Range<usize>| {
+        let power = |swell| {
+            cymbal_power(range.clone(), |settings| {
+                settings.level = Amount::MIN;
+                (settings.swell, settings.swell_time) = (swell, seconds(0.3));
+            })
+        };
+        decibels((power(Amount::new(0.8).unwrap()) / power(Amount::MIN)).sqrt())
+    };
+    let first = gain(1..3);
+    let expected = decibels(1.0 - 0.8 * 10_f64.powf(-3.0 * 0.002 / 0.3));
+    assert!((first - expected).abs() < 1.0, "{first}, not {expected}");
+    assert!(gain(500..520).abs() < 0.01);
+}
+
+#[test]
+fn a_cymbal_that_starts_silent_counts_the_band_that_swells_in() {
+    let settings = metal::Settings {
+        level: Amount::MIN,
+        swell: Amount::MAX,
+        ..metal_settings(&CYMBAL_808)
+    };
+    let hit = Metal::new(metal::Kind::Cymbal, 1, settings);
+    assert!(hit.level() < 0.000_1, "it starts at {}", hit.level());
+    let settings = metal::Settings {
+        swell: Amount::MIN,
+        ..settings
+    };
+    let full = Metal::new(metal::Kind::Cymbal, 1, settings).level();
+    assert!((hit.level_after_swell() - full).abs() < 0.000_1);
+}
+
+/// Returns a cymbal of even level that plays only one of its bands.
+fn one_band(band: usize) -> metal::Settings {
+    let levels = [[Amount::MAX, Amount::MIN], [Amount::MIN, Amount::MAX]][band];
+    metal::Settings {
+        level: levels[0],
+        second: levels[1],
+        second_decay: FallTime::MAX,
+        ..plain_hat()
+    }
+}
+
+/// Returns a hit that has `settings` from the start, and one that gets them in place of
+/// `first` before its first segment.
+fn both_ways(first: metal::Settings, settings: metal::Settings) -> [Metal; 2] {
+    let new = Metal::new(metal::Kind::Cymbal, 1, settings);
+    let mut moved = Metal::new(metal::Kind::Cymbal, 1, first);
+    moved.set(settings);
+    [new, moved]
+}
+
+/// Renders a cymbal from the oscillators of one seed.
+fn cymbal_samples(mut hit: Metal, count: usize) -> Vec<f32> {
+    let (mut wide, mut output) = (vec![0.0; count], vec![0.0; count]);
+    Oscillators::new(1).render_wide(loops(), &mut wide);
+    hit.render(&wide, &mut output);
+    output
+}
+
+/// Each band of a cymbal has a high-pass of its own, and `Low cut` moves both. The gain at
+/// the centre of a band has to change as that of a filter of the second order.
+#[test]
+fn a_moved_low_cut_moves_the_high_pass_of_each_band() {
+    let gain = |hertz: f64, cut: f64| {
+        let tan = |hertz: f64| (TAU / 2.0 * hertz / SAMPLE_RATE).tan();
+        let place = tan(hertz) / tan(cut);
+        place.powi(2) / (1.0 + place.powi(4)).sqrt()
+    };
+    for (band, centre, cut, semitones) in [(0, 6711.8, 16_056.0, -12.0), (1, 3214.7, 1582.7, 12.0)]
+    {
+        let plain = one_band(band);
+        let moved = metal::Settings {
+            low_cut: Shift::new(semitones).unwrap(),
+            ..plain
+        };
+        let power = |hit| {
+            let samples = cymbal_samples(hit, 32_768);
+            Spectrum::new(&samples).power(0.97 * centre..1.03 * centre, &[])
+        };
+        let before = power(Metal::new(metal::Kind::Cymbal, 1, plain));
+        let new_cut = cut * (f64::from(semitones) / 12.0).exp2();
+        let expected = decibels(gain(centre, new_cut) / gain(centre, cut));
+        for hit in both_ways(plain, moved) {
+            let change = decibels((power(hit) / before).sqrt());
+            assert!(
+                (change - expected).abs() < 0.3,
+                "band {band}: {change} dB, not {expected}"
+            );
+        }
+    }
+}
+
+/// The main band of a cymbal falls in two parts. Between two decays, only their levels
+/// differ.
+#[test]
+fn a_part_of_the_main_band_of_a_cymbal_falls_faster() {
+    let settings = |decay| metal::Settings {
+        decay: seconds(decay),
+        ..one_band(0)
+    };
+    let level = |time: f64, decay: f64| {
+        let fallen = |decay: f64| 10_f64.powf(-3.0 * time / decay);
+        let slow = (fallen(decay) - 0.063_85) / (1.0 - 0.063_85);
+        (1.0 - 0.831_6) * slow.max(0.0) + 0.831_6 * fallen(0.211_5 * decay)
+    };
+    let long = cymbal_samples(both_ways(plain_hat(), settings(4.0))[0].clone(), 32_768);
+    for hit in both_ways(settings(4.0), settings(0.5)) {
+        let short = cymbal_samples(hit, 32_768);
+        for time in [0.03_f32, 0.08, 0.15] {
+            let change = level_at(&short, time) - level_at(&long, time);
+            let time = f64::from(time);
+            let expected = decibels(level(time, 0.5) / level(time, 4.0));
+            assert!(
+                (change - expected).abs() < 0.3,
+                "{change} dB after {time} s, not {expected}"
+            );
+        }
+    }
+}
+
+/// A full bite adds up to 3 times the wave to a band, and less to the main one of a cymbal.
+#[test]
+fn the_level_of_a_metal_hit_counts_the_bite_of_each_band() {
+    for (kind, band, strength) in [
+        (metal::Kind::ClosedHat, 0, 1.0),
+        (metal::Kind::Cymbal, 0, 0.096_6),
+        (metal::Kind::Cymbal, 1, 1.0),
+    ] {
+        let level = |bite| {
+            let settings = metal::Settings {
+                bite,
+                ..one_band(band)
+            };
+            let hit = Metal::new(kind, 1, settings);
+            assert_eq!(hit.level().to_bits(), hit.level_after_swell().to_bits());
+            hit.level()
+        };
+        let ratio = level(Amount::MAX) / level(Amount::MIN);
+        assert!(
+            (ratio - (1.0 + 3.0 * strength)).abs() < 0.001,
+            "band {band} of {kind:?}: {ratio}"
+        );
+    }
+}
+
+/// Without squares, only the noise passes the bands. A sine through the same band shows
+/// their gain.
+#[test]
+fn a_cymbal_plays_a_noise_that_its_seed_selects() {
+    const CENTRE: f64 = 3214.7;
+    const NOISE: f64 = 0.356_4;
+    let band = 0.97 * CENTRE..1.03 * CENTRE;
+    let render = |kind, seed, squares: &[f32]| {
+        let mut output = vec![0.0; squares.len()];
+        Metal::new(kind, seed, one_band(1)).render(squares, &mut output);
+        output
+    };
+    let silence = vec![0.0; 32_768];
+    let noises: Vec<_> = (1..9)
+        .map(|seed| render(metal::Kind::Cymbal, seed, &silence))
+        .collect();
+    assert_ne!(bits(&noises[0]), bits(&noises[1]));
+    let hat = render(metal::Kind::ClosedHat, 1, &silence);
+    assert!(hat.iter().all(|sample| *sample == 0.0));
+
+    let powers = noises
+        .iter()
+        .map(|noise| Spectrum::new(noise).power(band.clone(), &[]));
+    let sine = render(metal::Kind::Cymbal, 1, &sine(CENTRE, 100.0));
+    let gain = amplitude(&sine, CENTRE) / 100.0;
+    let share = (band.end - band.start) / (SAMPLE_RATE / 2.0);
+    let expected = gain.powi(2) * NOISE.powi(2) / 3.0 * share;
+    let error = decibels((powers.sum::<f64>() / 8.0 / expected).sqrt());
+    assert!(error.abs() < 0.5, "{error} dB");
+}
+
+/// The square of a sine holds half of it at twice its frequency.
+#[test]
+fn a_cymbal_adds_the_square_of_its_squares() {
+    const CENTRE: f64 = 3214.7;
+    let level = |hertz, height| {
+        let mut output = vec![0.0; 32_768];
+        let mut hit = Metal::new(metal::Kind::Cymbal, 1, one_band(1));
+        hit.render(&sine(hertz, height), &mut output);
+        amplitude(&output, CENTRE)
+    };
+    let error = decibels(level(CENTRE / 2.0, 100.0) / level(CENTRE, 0.230_5 * 100.0 * 50.0));
+    assert!(error.abs() < 0.1, "{error} dB");
+}
+
+fn sine(hertz: f64, height: f64) -> Vec<f32> {
+    #[expect(clippy::cast_possible_truncation, reason = "a sample needs no more")]
+    (0..32_768)
+        .map(|frame| (height * (TAU * hertz * f64::from(frame) / SAMPLE_RATE).sin()) as f32)
+        .collect()
+}
+
+/// While both levels are 0, a cymbal computes nothing but the places of its noise.
+#[test]
+fn the_noise_of_a_cymbal_moves_on_in_silence() {
+    let render = |silent: Range<usize>| {
+        let mut hit = Metal::new(metal::Kind::Cymbal, 1, one_band(1));
+        let mut output = vec![0.0; 16_384];
+        for (number, output) in output.chunks_mut(TICK).enumerate() {
+            let settings = one_band(1);
+            hit.set(metal::Settings {
+                second: if silent.contains(&number) {
+                    Amount::MIN
+                } else {
+                    settings.second
+                },
+                ..settings
+            });
+            hit.render(&[0.0; TICK], output);
+        }
+        output
+    };
+    let (whole, paused) = (render(0..0), render(100..200));
+    assert!(peak(&paused[TICK * 110..TICK * 200]) < 0.000_001);
+    let pairs = paused[TICK * 300..].iter().zip(&whole[TICK * 300..]);
+    let errors: Vec<f32> = pairs.map(|(paused, whole)| paused - whole).collect();
+    assert!(peak(&errors) < 0.000_1 * peak(&whole));
 }
 
 /// Returns the frequency that the loops keep for one of `fundamentals`.
@@ -526,7 +832,7 @@ fn slices_of_different_lengths_keep_the_frames_that_only_one_has() {
     assert_eq!(all[20..], [9.0; 20]);
 
     let mut output = [9.0; 40];
-    Metal::new(metal::Kind::ClosedHat, plain_hat()).render(&pair, &mut output);
+    Metal::new(metal::Kind::ClosedHat, 1, plain_hat()).render(&pair, &mut output);
     assert_eq!(output[20..], [9.0; 20]);
 }
 
@@ -969,7 +1275,7 @@ fn the_bands_of_a_metal_hit_fall_on_their_own_and_are_cut_off() {
     for (kind, cut) in [
         (metal::Kind::ClosedHat, 42.5),
         (metal::Kind::OpenHat, 6.2),
-        (metal::Kind::Cymbal, 22.44),
+        (metal::Kind::Cymbal, 23.9),
     ] {
         let length = length(with(kind, 1.0, 0.0));
         assert!(
@@ -978,7 +1284,7 @@ fn the_bands_of_a_metal_hit_fall_on_their_own_and_are_cut_off() {
         );
     }
     let long = length(with(metal::Kind::Cymbal, 0.1, 1.0));
-    assert!((long - 22.44 / 60.0).abs() < 0.01, "{long} s");
+    assert!((long - 23.57 / 60.0).abs() < 0.01, "{long} s");
     let bell = length(with(metal::Kind::Cowbell, 0.1, 0.3));
     assert!((bell - 0.4).abs() < 0.01, "{bell} s");
 }
@@ -1094,7 +1400,8 @@ fn with_one_change(sound: Sound) -> Vec<(&'static str, Sound)> {
         Sound::Metal(kind, settings) => one_changed!(
             Sound::Metal, kind, settings,
             level: amount, decay: time, second: amount, second_decay: time, tone: shift,
-            low_cut: shift, bite: amount
+            low_cut: shift, bite: amount, attack: amount, attack_time: time, swell: amount,
+            swell_time: time
         ),
         Sound::Clap(kind, settings) => one_changed!(
             Sound::Clap, kind, settings,
@@ -1129,6 +1436,8 @@ fn sounds_with_every_part() -> [Sound; 4] {
     };
     let metal = metal::Settings {
         second: half,
+        attack: half,
+        swell: Amount::MAX,
         ..metal_settings(&CYMBAL_808)
     };
     [

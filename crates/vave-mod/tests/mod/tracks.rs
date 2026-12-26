@@ -1108,3 +1108,40 @@ fn a_parameter_counts_as_moved_by_modulators_lanes_and_the_first_tick_of_a_note(
         assert!(!track.modulation.is_moved(target));
     }
 }
+
+#[test]
+fn a_parameter_counts_as_moved_by_a_macro_only_while_a_lane_moves_the_macro() {
+    let [none, some] = [0, -3].map(amount);
+    let [automated, turned] = [0, 1].map(macro_source);
+    for (source, scaling, amount, expected) in [
+        (automated, None, some, true),
+        (automated, None, none, false),
+        (turned, None, some, false),
+        (automated, Some(turned), some, true),
+        (turned, Some(automated), some, true),
+        (turned, Some(automated), none, false),
+    ] {
+        let mut track = Track::new();
+        let (target, other) = (track.instrument(3), track.instrument(4));
+        let connection = Connection::new(source, target, amount);
+        track.connect(match scaling {
+            Some(scaling) => connection.scaled_by(scaling),
+            None => connection,
+        });
+        track.connect(Connection::new(turned, other, Amount::ONE));
+        let number = track.parameter(Place::Channel, 0);
+        track.automate(5, number);
+        track.tick();
+        assert!(!track.modulation.is_moved(target));
+        let segment = Some(constant(Norm::HALF));
+        track.modulation.set_segment(lane_index(5), segment);
+        for _ in 0..2 {
+            let is_moved = track.modulation.is_moved(target);
+            assert_eq!(is_moved, expected, "{source:?}, {scaling:?}");
+            assert!(!track.modulation.is_moved(other));
+            track.tick();
+        }
+        track.modulation.set_segment(lane_index(5), None);
+        assert!(!track.modulation.is_moved(target));
+    }
+}

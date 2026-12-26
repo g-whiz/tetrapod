@@ -370,10 +370,20 @@ impl Chain {
             && is_other_instrument(*module)
         {
             report.record(Fault::RefusedChange);
-        } else if self.modulation.apply(change).is_err() {
+            return;
+        }
+        if self.modulation.apply(change).is_err() {
             report.record(Fault::RefusedChange);
-        } else if let PatchChange::Module(Place::Channel, _) = change {
-            self.channel.follow(self.modulation.patch());
+            return;
+        }
+        match change {
+            PatchChange::Module(Place::Channel, _) => self.channel.follow(self.modulation.patch()),
+            PatchChange::Module(Place::Insert(index), _) => {
+                if let Some(slot) = self.slots.get_mut(usize::from(index.number())) {
+                    slot.renew();
+                }
+            }
+            _ => {}
         }
     }
 

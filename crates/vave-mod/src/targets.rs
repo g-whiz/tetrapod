@@ -573,14 +573,16 @@ impl Targets {
         })
     }
 
-    /// Returns whether a connection gives a parameter a new value for the whole track in a
-    /// tick, which a modulator does in every tick and a note in its first one.
-    pub(crate) fn is_moved(&self, parameter: ParameterIndex, has_new_note: bool) -> bool {
-        let moves = |source: SourceIndex| source.is_slot() || (has_new_note && source.is_note());
+    /// Returns whether a connection with an amount other than 0 moves a parameter for the
+    /// whole track and reads one of `sources` or is scaled by one. `sources` has one bit for
+    /// each source.
+    pub(crate) fn reads(&self, parameter: ParameterIndex, sources: u32) -> bool {
+        let reads = |link: &Link| {
+            link.amount != 0.0 && (link.source.bit() | link.scaling.bit()) & sources != 0
+        };
         self.of(parameter).is_some_and(|target| {
-            let others = target.links.others(&self.links);
-            let mut links = others.iter().chain([&target.links.first]);
-            links.any(|link| link.amount != 0.0 && (moves(link.source) || moves(link.scaling)))
+            let links = &target.links;
+            reads(&links.first) || links.others(&self.links).iter().any(reads)
         })
     }
 

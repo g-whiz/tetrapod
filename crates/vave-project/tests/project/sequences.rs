@@ -35,14 +35,15 @@ fn with_projects(names: &[(u8, &str)]) -> Unit {
     unit
 }
 
-/// Returns the bytes of a place before and after its last page was programmed.
+/// Returns a copy of the bytes of a place in which one page is erased.
 fn without_page(bytes: &Bytes, page: usize) -> Bytes {
     let mut blank = bytes.clone();
     blank[page * 256..][..256].fill(0xff);
     blank
 }
 
-/// Cuts a save of A in step 7 at place 3, after A, B, and A again.
+/// Cuts the confirmation of a save of A at place 3, after saves of A and B and then a second
+/// save or, without a name for it, a deletion of A.
 fn interrupted_third_version(second: Option<&str>) -> (Unit, Bytes) {
     let mut unit = with_projects(&[(0, "First"), (1, "B")]);
     match second {
@@ -81,7 +82,7 @@ fn deleted_project_stays_away() {
 }
 
 #[test]
-fn equal_numbers() {
+fn a_new_copy_never_shares_its_number_with_a_weak_one() {
     for is_deletion in [false, true] {
         let mut unit = with_projects(&[(0, "First")]);
         unit.fail_after(CONFIRMATION, Fault::Cut);
@@ -111,7 +112,7 @@ fn equal_numbers() {
 }
 
 #[test]
-fn weak_header_then_delete() {
+fn a_deletion_covers_a_copy_with_a_weak_header() {
     let mut unit = Unit::new(1);
     unit.fail_after(2 * PLACES + HEADER, Fault::Cut);
     unit.save(0, &named("A")).unwrap_err();
@@ -134,7 +135,7 @@ fn exhausted(place: u8, name: u8, sequence: u32, unit: &Unit) {
 }
 
 #[test]
-fn exhausted_numbers() {
+fn a_deletion_works_when_the_numbers_are_exhausted() {
     let new = || {
         let mut unit = Unit::new(1);
         exhausted(0, b'N', u32::MAX, &unit);
@@ -168,7 +169,7 @@ fn exhausted_numbers() {
 }
 
 #[test]
-fn bad_only_free_place() {
+fn a_deletion_makes_room_when_the_only_free_place_is_bad() {
     let mut unit = with_projects(&[(0, "A"), (1, "B"), (2, "C"), (3, "D")]);
     unit.break_places(vec![4]);
     let a = named("New A");
@@ -196,7 +197,7 @@ fn full_with_old_copy() -> Unit {
 }
 
 #[test]
-fn bad_place_with_old_copy() {
+fn a_deletion_makes_an_old_copy_in_a_bad_place_invalid() {
     let mut unit = full_with_old_copy();
     unit.break_places(vec![0]);
     unit.delete(0).unwrap();
@@ -217,7 +218,7 @@ fn bad_place_with_old_copy() {
 /// A deletion that cannot remove the old copy keeps the new one, because the old
 /// version would come back otherwise.
 #[test]
-fn dead_place_with_old_copy() {
+fn a_deletion_keeps_the_newest_copy_over_an_old_one_in_a_dead_place() {
     let mut unit = full_with_old_copy();
     unit.kill_places(vec![0]);
     for _ in 0..3 {
@@ -232,10 +233,9 @@ fn dead_place_with_old_copy() {
     assert!(is_empty(&unit, 0));
 }
 
-/// The same with an old copy that reads as invalid after the failed erase, and comes
-/// back at a later start.
+/// The old copy reads as invalid after the failed erase, and comes back at a later start.
 #[test]
-fn weak_old_copy() {
+fn a_deletion_keeps_the_newest_copy_over_a_weak_old_one() {
     let mut unit = full_with_old_copy();
     let old = unit.place(0).clone();
     unit.break_places(vec![0]);
@@ -251,7 +251,7 @@ fn weak_old_copy() {
 /// Later deletions in the same session, which cannot see the old copy any more. Other
 /// projects can still be deleted, and one that works makes room for a deletion mark.
 #[test]
-fn weak_old_copy_and_more_deletions() {
+fn more_deletions_keep_the_newest_copy_over_a_weak_old_one() {
     let mut unit = full_with_old_copy();
     let old = unit.place(0).clone();
     unit.break_places(vec![0]);
@@ -354,9 +354,10 @@ fn unreadable_unconfirmed_copy_loses_to_a_later_save() {
     assert_eq!(name(&unit, 0), "A3");
 }
 
-/// The same with programs in the bad place that report a success and change nothing.
+/// The erases in the place of the old copy fail, and the programs there report a success and
+/// change nothing.
 #[test]
-fn old_copy_under_ignored_programs() {
+fn a_deletion_notices_that_zeros_over_an_old_copy_are_ignored() {
     let mut unit = full_with_old_copy();
     let old = unit.place(0).clone();
     unit.break_places(vec![0]);
@@ -389,7 +390,7 @@ fn other_damaged_copy(number: u8, last: u32, project: &Project) -> DamagedCopy {
 }
 
 #[test]
-fn damaged_newer_copy() {
+fn a_damaged_newer_copy_is_replaced_only_with_permission() {
     for is_deletion in [false, true] {
         let mut unit = with_projects(&[(0, "Old A"), (1, "B"), (2, "C"), (3, "D"), (0, "New A")]);
         unit.flip(4, 512);
@@ -469,7 +470,7 @@ fn cleaning_is_repeated() {
 /// A header that cannot be read at first, and that reads as valid once the cleaning has
 /// begun.
 #[test]
-fn header_that_becomes_valid_during_a_cleaning() {
+fn a_header_that_becomes_valid_during_a_cleaning_is_kept() {
     for writes in 1..=5 {
         let mut unit = with_projects(&[(0, "A")]);
         let mut image = Image::of(&named("B"));
@@ -523,7 +524,7 @@ fn place_with_one_bad_sector_is_not_used_again() {
 
 /// Places full of zeros show whether a save erases every sector that it needs.
 #[test]
-fn body_just_after_a_sector_boundary() {
+fn a_save_erases_every_sector_that_its_body_needs() {
     for sectors in [1, 2] {
         for after in [1, 256] {
             let length = sectors * SECTOR_BYTES + after - 512;
@@ -589,10 +590,63 @@ fn gap_old_version_returns() {
     assert_eq!(name(&unit, 0), "First");
 }
 
+/// A header that cannot be read for a time, during a save or a deletion of its slot in the same
+/// session or after a start. Its copy is older than the new one when it can be read again.
+#[test]
+fn an_unreadable_header_does_not_come_back_after_a_save() {
+    for (has_start, is_deletion) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut unit = with_projects(&[(0, "First"), (0, "Second"), (2, "C"), (2, "New C")]);
+        unit.flip(1, 0);
+        if has_start {
+            unit.start();
+        }
+        if is_deletion {
+            unit.delete(0).unwrap();
+        } else {
+            unit.save(0, &named("Third")).unwrap();
+        }
+        if !has_start {
+            unit.flip(1, 0);
+        }
+        unit.start();
+        if is_deletion {
+            assert!(is_empty(&unit, 0));
+        } else {
+            assert_eq!(name(&unit, 0), "Third");
+        }
+        assert_eq!(name(&unit, 2), "New C");
+    }
+}
+
+/// A save that is dropped before its last check, so that the store has never read its header.
+/// The header then cannot be read, and its place takes neither an erase nor zeros.
+#[test]
+fn a_dropped_copy_in_a_dead_place_does_not_share_its_number() {
+    let mut unit = with_projects(&[(0, "First")]);
+    let has_confirmed_copy =
+        |unit: &Unit| StoredCopy::read(unit.place(1)).is_some_and(|copy| copy.is_confirmed());
+    let dropped = (1..100).find_map(|steps| {
+        let mut unit = unit.clone();
+        let progress = unit.save_partly((0, None), &named("Second"), steps);
+        assert_eq!(progress.unwrap(), Progress::Working);
+        has_confirmed_copy(&unit).then_some(unit)
+    });
+    unit = dropped.unwrap();
+    unit.flip(1, 0);
+    unit.kill_places(vec![1]);
+    unit.save(0, &named("Third")).unwrap_err();
+    unit.save(0, &named("Third")).unwrap();
+    assert_eq!(name(&unit, 0), "Third");
+    unit.flip(1, 0);
+    unit.start();
+    assert!(has_confirmed_copy(&unit));
+    assert_eq!(name(&unit, 0), "Third");
+}
+
 /// A place whose erase fails for good after an interruption, and a save that is dropped
 /// right after it.
 #[test]
-fn drop_after_failed_erase() {
+fn a_drop_after_a_failed_erase_keeps_the_saved_version() {
     let mut unit = with_projects(&[(0, "First")]);
     unit.fail_after(CONFIRMATION, Fault::Cut);
     unit.save(0, &named("Second")).unwrap_err();
@@ -617,7 +671,7 @@ fn drop_after_failed_erase() {
 /// Zeros that do not hold, over a copy whose confirmation is weak, and a save that is
 /// dropped at any step.
 #[test]
-fn drop_after_zeros_that_do_not_hold() {
+fn a_drop_after_zeros_that_do_not_hold_keeps_a_version() {
     let mut unit = with_projects(&[(0, "First")]);
     unit.fail_after(CONFIRMATION, Fault::Cut);
     unit.save(0, &named("Second")).unwrap_err();

@@ -64,6 +64,24 @@ fn every_split_gives_the_same_bits() {
 }
 
 #[test]
+fn the_frames_that_only_one_slice_has_stay_as_they_are() {
+    for is_left_longer in [true, false] {
+        let (mut long, mut short) = ([0.5; 40], [-0.25; 20]);
+        let mut blocker = DcBlocker::new();
+        if is_left_longer {
+            blocker.process(&mut long, &mut short);
+        } else {
+            blocker.process(&mut short, &mut long);
+        }
+        let (mut expected_long, mut expected_short) = ([0.5; 20], [-0.25; 20]);
+        DcBlocker::new().process(&mut expected_long, &mut expected_short);
+        assert_eq!(long[..20], expected_long);
+        assert_eq!(long[20..], [0.5; 20]);
+        assert_eq!(short, expected_short);
+    }
+}
+
+#[test]
 fn the_filter_works_again_in_the_slice_after_a_broken_one_on_either_side() {
     let mut random = Random::new(5);
     for broken in [

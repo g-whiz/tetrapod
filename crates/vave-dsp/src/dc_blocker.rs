@@ -1,4 +1,4 @@
-//! A high-pass filter that takes a constant offset out of a signal.
+//! A DC blocker, which is a high-pass filter that takes the DC offset out of a signal.
 
 use core::f32::consts::PI;
 
@@ -8,7 +8,7 @@ use crate::SAMPLE_RATE;
 /// frame.
 const FOLLOW: f32 = 2.0 * PI * DcBlocker::CUTOFF / SAMPLE_RATE;
 
-/// Removes the offset of a stereo signal, which is what remains at 0 Hz.
+/// Removes the DC offset of a stereo signal, which is what remains at 0 Hz.
 ///
 /// A pulse whose two halves differ in length has such an offset. Nobody hears it, but it
 /// takes up headroom ahead of a [`Limiter`](crate::limiter::Limiter).

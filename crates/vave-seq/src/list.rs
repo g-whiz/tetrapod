@@ -1,3 +1,8 @@
+use core::cell::Cell;
+
+/// The most bytes of an item that the compiler copies without a call.
+const INLINE_COPY: usize = 16;
+
 /// The first items of an array.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct List<T, const N: usize> {
@@ -23,10 +28,12 @@ impl<T: Copy, const N: usize> List<T, N> {
         self.count = 0;
     }
 
+    #[inline]
     pub(crate) fn as_slice(&self) -> &[T] {
         self.items.get(..usize::from(self.count)).unwrap_or(&[])
     }
 
+    #[inline]
     pub(crate) fn as_mut_slice(&mut self) -> &mut [T] {
         self.items
             .get_mut(..usize::from(self.count))
@@ -41,11 +48,35 @@ impl<T: Copy, const N: usize> List<T, N> {
         }
     }
 
+    /// Adds an item before the one at `index`, or does nothing when the list is full.
+    pub(crate) fn insert(&mut self, index: usize, item: T) {
+        let end = usize::from(self.count);
+        let Some(rest) = self.items.get_mut(index..=end) else {
+            return;
+        };
+        rest.copy_within(..end - index, 1);
+        if let Some(place) = rest.first_mut() {
+            *place = item;
+            self.count += 1;
+        }
+    }
+
     /// Removes an item and closes the gap, so the others keep their order.
+    ///
+    /// A loop moves a few small items with fewer cycles than `copy_within`, which calls a
+    /// function for long copies. For a large item, the loop itself calls it each time.
     pub(crate) fn remove(&mut self, index: usize) -> Option<T> {
         let rest = self.as_mut_slice().get_mut(index..)?;
         let removed = *rest.first()?;
-        rest.copy_within(1.., 0);
+        if size_of::<T>() > INLINE_COPY {
+            rest.copy_within(1.., 0);
+        } else {
+            for places in Cell::from_mut(rest).as_slice_of_cells().windows(2) {
+                if let [place, next] = places {
+                    place.set(next.get());
+                }
+            }
+        }
         self.count -= 1;
         Some(removed)
     }

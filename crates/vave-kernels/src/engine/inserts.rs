@@ -1,6 +1,9 @@
-use core::hint::black_box;
+use core::{hint::black_box, iter};
 
-use vave_engine::{DISTORTION, FILTER, TrackReport, context::TickContext, slot::InsertSlot};
+use vave_engine::{
+    COMPRESSOR, DISTORTION, EQ, FILTER, GATE, RING_MODULATOR, TrackReport, context::TickContext,
+    slot::InsertSlot,
+};
 use vave_mod::{
     Access, Amount, Connection, ConnectionIndex, Descriptor, INSERTS, InsertIndex, Modulator,
     ModulatorKind, ModuleDescriptor, Norm, PatchChange, Place, Scope, SlotIndex, SongPosition,
@@ -11,14 +14,20 @@ use vave_seq::TickIndex;
 use super::{BLOCK, TICK};
 use crate::{Digest, Event, Memory, bits, load::Stage, random::Random};
 
-const BLOCKS: usize = 16;
+const BLOCKS: usize = 24;
+
+/// The setting of each parameter of an insert at rest, at which an equalizer changes the
+/// signal.
+const AT_REST: Norm = Norm::saturating(3 << 13);
 
 /// The blocks at which every slot changes its module at once, and to which one.
-const CHANGES: [(usize, [Option<&ModuleDescriptor>; INSERTS]); 4] = [
+const CHANGES: [(usize, [Option<&ModuleDescriptor>; INSERTS]); 6] = [
     (0, [Some(&DISTORTION), Some(&FILTER), Some(&DISTORTION)]),
     (4, [Some(&FILTER), Some(&DISTORTION), Some(&FILTER)]),
     (8, [Some(&DISTORTION); INSERTS]),
-    (12, [None; INSERTS]),
+    (12, [Some(&EQ), Some(&COMPRESSOR), Some(&GATE)]),
+    (16, [Some(&RING_MODULATOR), Some(&EQ), Some(&COMPRESSOR)]),
+    (20, [None; INSERTS]),
 ];
 
 /// Three slots, the modulation of their track, and the block that they change, which are too
@@ -42,7 +51,83 @@ impl State {
     }
 }
 
-pub(super) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+/// What the first slot holds in a kernel, while the others are empty.
+pub(super) struct Single {
+    module: Option<&'static ModuleDescriptor>,
+    /// Whether every parameter that a modulator can move moves.
+    moves: bool,
+    /// The largest sample.
+    level: f32,
+}
+
+impl Single {
+    const fn moving(module: &'static ModuleDescriptor) -> Self {
+        Self {
+            module: Some(module),
+            ..NONE
+        }
+    }
+}
+
+pub(super) const NONE: Single = Single {
+    module: None,
+    moves: true,
+    level: 1.0,
+};
+
+pub(super) const ONE_FILTER: Single = Single::moving(&FILTER);
+
+/// The signal is quiet, because a distortion takes longer for one that hardly changes.
+pub(super) const ONE_DISTORTION: Single = Single {
+    level: 0.001,
+    ..Single::moving(&DISTORTION)
+};
+
+pub(super) const ONE_EQ_AT_REST: Single = Single {
+    moves: false,
+    ..ONE_EQ
+};
+
+pub(super) const ONE_EQ: Single = Single::moving(&EQ);
+pub(super) const ONE_COMPRESSOR: Single = Single::moving(&COMPRESSOR);
+pub(super) const ONE_GATE: Single = Single::moving(&GATE);
+pub(super) const ONE_RING_MODULATOR: Single = Single::moving(&RING_MODULATOR);
+
+/// Reports two blocks of one insert, after the block in which it enters the slot.
+pub(super) fn run_single(memory: &mut Memory, single: &Single, emit: &mut dyn FnMut(Event)) {
+    let state = start(memory);
+    load(&mut state.modulation, [single.module, None, None]);
+    if !single.moves {
+        for index in ConnectionIndex::all() {
+            change(&mut state.modulation, &PatchChange::Connection(index, None));
+        }
+        let place = InsertIndex::all().map(Place::Insert).next();
+        if let Some((place, module)) = place.zip(single.module) {
+            for number in numbers(module) {
+                if let Some(target) = state.modulation.patch().parameter(place, number) {
+                    change(&mut state.modulation, &PatchChange::Base(target, AT_REST));
+                }
+            }
+        }
+    }
+    let mut random = Random::new();
+    for block in 0..3 {
+        for (left, right) in state.left.iter_mut().zip(&mut state.right) {
+            (*left, *right) = (
+                single.level * random.sample(),
+                single.level * random.sample(),
+            );
+        }
+        if block == 0 {
+            process(state, &mut |_| {});
+        } else {
+            process(state, emit);
+        }
+    }
+}
+
+/// Returns empty slots, and a modulation whose slots all hold LFOs of the track.
+fn start(memory: &mut Memory) -> &mut State {
     let state: &mut State = memory.start().state;
     for (slot, index) in state.slots.iter_mut().zip(InsertIndex::all()) {
         *slot = Some(InsertSlot::new(index));
@@ -51,11 +136,17 @@ pub(super) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
     for slot in SlotIndex::all() {
         change(&mut state.modulation, &PatchChange::Slot(slot, Some(lfo)));
     }
+    state
+}
+
+pub(super) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
+    let state = start(memory);
     let mut random = Random::new();
     for block in 0..BLOCKS {
         for (start, modules) in &CHANGES {
             if *start == block {
                 load(&mut state.modulation, *modules);
+                state.slots.iter_mut().flatten().for_each(InsertSlot::renew);
             }
         }
         for (left, right) in state.left.iter_mut().zip(&mut state.right) {
@@ -70,6 +161,14 @@ fn change(modulation: &mut TrackModulation, change: &PatchChange) {
     debug_assert!(result.is_ok(), "{change:?} gave {result:?}");
 }
 
+/// Returns the numbers of all parameters of an insert, except its switch.
+fn numbers(module: &ModuleDescriptor) -> impl Iterator<Item = u8> {
+    let parameters = module.parameters().iter();
+    parameters
+        .map(Descriptor::number)
+        .filter(|number| *number != 0)
+}
+
 /// Gives the slots their modules and moves every parameter that a modulator can move.
 #[inline(never)]
 fn load(modulation: &mut TrackModulation, modules: [Option<&'static ModuleDescriptor>; INSERTS]) {
@@ -80,7 +179,8 @@ fn load(modulation: &mut TrackModulation, modules: [Option<&'static ModuleDescri
     for (index, module) in InsertIndex::all().zip(modules) {
         let place = Place::Insert(index);
         change(modulation, &PatchChange::Module(place, module));
-        for (number, slot) in (1..4).zip(SlotIndex::all()) {
+        let slots = iter::repeat_with(SlotIndex::all).flatten();
+        for (number, slot) in module.into_iter().flat_map(numbers).zip(slots) {
             let Some(target) = modulation.patch().parameter(place, number) else {
                 continue;
             };

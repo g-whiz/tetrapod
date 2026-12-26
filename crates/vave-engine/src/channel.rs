@@ -1,6 +1,6 @@
 //! The channel of a track, which sets its level, its place, and its sends.
 
-use vave_dsp::StereoGain;
+use vave_dsp::{Ramp, StereoGain};
 use vave_mod::{Patch, Place, TrackModulation};
 
 use crate::{
@@ -55,77 +55,110 @@ pub struct Channel {
     motion: Option<Motion>,
 }
 
-/// The gains of both sides, and the glides whose products they are.
+/// The gains of both sides, and the ramps whose products they are.
+///
+/// The ramps move one step in each tick.
 #[derive(Clone, Debug)]
 struct Motion {
-    level: Glide,
+    level: Ramp,
+    /// The pan that `balance` reaches.
+    pan: f32,
     /// The factors with which the pan lowers the left and the right side.
-    balance: [Glide; 2],
+    balance: [Ramp; 2],
     gain: StereoGain,
-    sends: [Glide; 2],
+    sends: [Ramp; 2],
 }
 
 impl Motion {
-    const fn new(level: f32, [left, right]: [f32; 2], [delay, reverb]: [f32; 2]) -> Self {
+    fn new(level: f32, pan: f32, sends: [f32; 2]) -> Self {
+        let [left, right] = balance(pan);
         Self {
-            level: Glide::new(level),
-            balance: [Glide::new(left), Glide::new(right)],
+            level: Ramp::new(level),
+            pan,
+            balance: [Ramp::new(left), Ramp::new(right)],
             gain: StereoGain::new(level * left, level * right),
-            sends: [Glide::new(delay), Glide::new(reverb)],
-        }
-    }
-}
-
-/// A value that takes some ticks to reach each new end.
-#[derive(Clone, Copy, Debug)]
-struct Glide {
-    end: f32,
-    /// The change in each tick.
-    step: f32,
-    /// The number of ticks until the value reaches its end.
-    ticks: u8,
-}
-
-impl Glide {
-    /// The number of ticks in which a change that nothing but the user makes is over.
-    const TICKS: u8 = 4;
-
-    const fn new(value: f32) -> Self {
-        Self {
-            end: value,
-            step: 0.0,
-            ticks: 0,
+            sends: sends.map(Ramp::new),
         }
     }
 
-    /// Moves one tick ahead and returns the new value.
+    /// Moves the gains one tick ahead towards `level` and `pan`.
     ///
-    /// `is_moved` tells whether something else than the user has given the parameter its
-    /// value. The value is then at its end after this tick, also if it was on its way there.
+    /// `is_moved` tells for the number of a parameter whether something else than the user
+    /// has given it its value.
     #[expect(
         clippy::float_cmp,
-        reason = "an end that differs at all needs a new glide"
+        reason = "a value that differs at all needs a new ramp"
     )]
-    fn tick(&mut self, end: f32, is_moved: impl FnOnce() -> bool) -> f32 {
-        let is_new = end != self.end;
-        if (is_new || self.ticks > 1) && is_moved() {
-            self.move_to(end, 1);
-        } else if is_new {
-            self.move_to(end, Self::TICKS);
+    fn advance(&mut self, level: f32, pan: f32, is_moved: impl Fn(u8) -> bool) {
+        let level_rests = level == self.level.target() && !self.level.is_ramping();
+        let pan_rests = pan == self.pan && !self.balance.iter().any(Ramp::is_ramping);
+        if level_rests && pan_rests {
+            return;
         }
-        self.ticks = self.ticks.saturating_sub(1);
-        self.value()
+        let level = if level_rests {
+            level
+        } else {
+            advance(&mut self.level, level, is_moved(number::LEVEL))
+        };
+        let [left, right] = &mut self.balance;
+        let [left, right] = if pan_rests {
+            [left.target(), right.target()]
+        } else {
+            self.pan = pan;
+            let is_moved = is_moved(number::PAN);
+            let ends = balance(pan);
+            [
+                advance(left, ends[0], is_moved),
+                advance(right, ends[1], is_moved),
+            ]
+        };
+        self.gain.set(level * left, level * right);
     }
 
-    fn move_to(&mut self, end: f32, ticks: u8) {
-        self.step = (end - self.value()) / f32::from(ticks);
-        self.end = end;
-        self.ticks = ticks;
+    /// Moves the sends one tick ahead towards `ends` and returns them.
+    ///
+    /// `is_moved` answers as for [`advance`](Self::advance).
+    #[expect(
+        clippy::float_cmp,
+        reason = "a value that differs at all needs a new ramp"
+    )]
+    fn advance_sends(&mut self, ends: [f32; 2], is_moved: impl Fn(u8) -> bool) -> [f32; 2] {
+        let mut sends = ends;
+        let places = self.sends.iter_mut().zip(&mut sends).zip(number::SENDS);
+        for ((ramp, send), number) in places {
+            if *send != ramp.target() || ramp.is_ramping() {
+                *send = advance(ramp, *send, is_moved(number));
+            }
+        }
+        sends
     }
+}
 
-    fn value(&self) -> f32 {
-        self.end - self.step * f32::from(self.ticks)
+fn balance(pan: f32) -> [f32; 2] {
+    [(1.0 - pan).min(1.0), (1.0 + pan).min(1.0)]
+}
+
+/// The number of ticks in which a change that nothing but the user makes is over.
+const TURN_TICKS: u16 = 4;
+
+/// Moves a ramp one tick ahead towards `end` and returns its new value.
+///
+/// If something else than the user has given the parameter its value, the ramp is at its end
+/// after this tick, also if it was on its way there.
+#[expect(
+    clippy::float_cmp,
+    reason = "an end that differs at all needs a new ramp"
+)]
+#[inline]
+fn advance(ramp: &mut Ramp, end: f32, is_moved: bool) -> f32 {
+    if is_moved {
+        ramp.set_target(end, 0);
+        return end;
     }
+    if end != ramp.target() {
+        ramp.set_target(end, TURN_TICKS);
+    }
+    ramp.advance()
 }
 
 impl Channel {
@@ -164,7 +197,6 @@ impl Channel {
     pub fn process(&mut self, modulation: &TrackModulation, tick: &mut TickAudio<'_>) {
         let value = |number| self.table.track_value(modulation, number);
         let (level, pan) = (value(number::LEVEL), value(number::PAN));
-        let balance = [(1.0 - pan).min(1.0), (1.0 + pan).min(1.0)];
         let sends = number::SENDS.map(value);
         let is_moved = |number| {
             let parameter = self.table.get(number);
@@ -172,17 +204,9 @@ impl Channel {
         };
         let motion = self
             .motion
-            .get_or_insert(Motion::new(level, balance, sends));
-        let level = motion.level.tick(level, || is_moved(number::LEVEL));
-        let [left, right] = &mut motion.balance;
-        let left = level * left.tick(balance[0], || is_moved(number::PAN));
-        let right = level * right.tick(balance[1], || is_moved(number::PAN));
-        motion.gain.set(left, right);
+            .get_or_insert_with(|| Motion::new(level, pan, sends));
+        motion.advance(level, pan, is_moved);
+        *tick.sends = motion.advance_sends(sends, is_moved);
         motion.gain.process(tick.left, tick.right);
-        let [delay, reverb] = &mut motion.sends;
-        *tick.sends = [
-            delay.tick(sends[0], || is_moved(number::SENDS[0])),
-            reverb.tick(sends[1], || is_moved(number::SENDS[1])),
-        ];
     }
 }

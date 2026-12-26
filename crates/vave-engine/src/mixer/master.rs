@@ -11,11 +11,11 @@ const FRAMES: usize = BLOCK_FRAMES as usize;
 /// The part of the rise at the start that a tick covers.
 const RISE_PER_TICK: f32 = TICK_FRAMES as f32 / 4096.0;
 
-/// The last part of the mixer: the level of the whole mix, a filter that removes its
-/// offset, and the safety limiter.
+/// The last part of the mixer: the level of the whole mix, a DC blocker, and the safety
+/// limiter.
 ///
-/// The filter lies ahead of the limiter, because an offset would take up headroom there,
-/// and because a filter after the limiter would raise peaks above the ceiling again.
+/// The DC blocker lies ahead of the limiter, because a DC offset would take up headroom
+/// there, and because a filter after the limiter would raise peaks above the ceiling again.
 ///
 /// No sample of its output is larger than [`Limiter::CEILING`], whatever its input is.
 #[derive(Clone, Debug)]
@@ -41,7 +41,7 @@ impl Master {
     }
 
     /// Writes the sum of the three inputs over `output`, at the level of the mix, without
-    /// an offset, and within the ceiling.
+    /// a DC offset, and within the ceiling.
     ///
     /// The function is safe to call in the audio path.
     pub fn run(

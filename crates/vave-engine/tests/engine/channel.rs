@@ -274,6 +274,86 @@ fn a_turned_macro_moves_the_level_over_a_block() {
     assert_lines(&gains[0], &points);
 }
 
+/// Plays the pan from one side to the other with a lane on macro 1, which reaches the pan
+/// through `connection`.
+fn gains_of_an_automated_macro(connection: Connection, segment: Segment) -> [Vec<f32>; 2] {
+    let mut modulation = modulation();
+    let lane = LaneIndex::new(0).unwrap();
+    let change = PatchChange::Lane(lane, Some(Lane::new(parameter(&modulation, 0))));
+    modulation.apply(&change).unwrap();
+    connect(&mut modulation, connection);
+    set_base(&mut modulation, 1, Norm::ONE);
+    set_base(&mut modulation, LEVEL, Norm::ONE);
+    set_base(&mut modulation, PAN, Norm::ZERO);
+    gains(8, &mut modulation, |tick, modulation| {
+        if tick == 1 {
+            modulation.set_segment(lane, Some(segment));
+        }
+    })
+}
+
+/// Returns two connections to the pan. Macro 1 is the source of the first one and scales the
+/// second one, whose source is macro 2.
+fn connections_of_a_macro() -> [Connection; 2] {
+    let pan = parameter(&modulation(), PAN);
+    let [first, second] = [0, 1].map(|number| Source::Macro(MacroIndex::new(number).unwrap()));
+    [
+        Connection::new(first, pan, Amount::ONE),
+        Connection::new(second, pan, Amount::ONE).scaled_by(first),
+    ]
+}
+
+#[test]
+fn a_ramp_of_an_automated_macro_does_not_trail() {
+    for connection in connections_of_a_macro() {
+        let ramp = Segment::new(Norm::ZERO, Norm::ONE, Interpolation::Linear, 0, 1 << 30);
+        let [left, right] = gains_of_an_automated_macro(connection, ramp);
+        assert_lines(&left, &[(0, 1.0), (128, 1.0), (192, 0.0), (256, 0.0)]);
+        assert_lines(&right, &[(0, 0.0), (64, 0.0), (128, 1.0), (256, 1.0)]);
+    }
+}
+
+#[test]
+fn a_jump_of_an_automated_macro_takes_a_tick() {
+    for connection in connections_of_a_macro() {
+        let jump = Segment::new(Norm::ONE, Norm::ONE, Interpolation::Hold, 0, 0);
+        let [left, right] = gains_of_an_automated_macro(connection, jump);
+        assert_lines(&left, &[(0, 1.0), (32, 1.0), (64, 0.0), (256, 0.0)]);
+        assert_lines(&right, &[(0, 0.0), (32, 0.0), (64, 1.0), (256, 1.0)]);
+    }
+}
+
+#[test]
+fn a_level_and_a_pan_that_turn_together_move_in_a_line_over_each_tick() {
+    let mut modulation = modulation();
+    set_base(&mut modulation, LEVEL, Norm::ZERO);
+    set_base(&mut modulation, PAN, Norm::ZERO);
+    let [left, right] = gains(8, &mut modulation, |tick, modulation| match tick {
+        1 => set_base(modulation, LEVEL, Norm::ONE),
+        3 => set_base(modulation, PAN, Norm::ONE),
+        _ => {}
+    });
+    let points = [
+        (0, 0.0),
+        (32, 0.0),
+        (96, 0.5),
+        (128, 0.562_5),
+        (160, 0.5),
+        (224, 0.0),
+        (256, 0.0),
+    ];
+    assert_lines(&left, &points);
+    let points = [
+        (0, 0.0),
+        (96, 0.0),
+        (128, 0.187_5),
+        (160, 0.5),
+        (224, 1.0),
+        (256, 1.0),
+    ];
+    assert_lines(&right, &points);
+}
+
 #[test]
 fn a_note_that_sets_the_level_is_there_in_its_first_tick() {
     let mut modulation = modulation();

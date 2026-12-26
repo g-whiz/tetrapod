@@ -22,22 +22,22 @@ pub const SECTOR_BYTES: usize = 4096;
 pub const PAGE_BYTES: usize = 256;
 
 /// The number of sectors of a flash place.
-pub const PLACE_SECTORS: usize = 4;
+pub(crate) const PLACE_SECTORS: usize = 4;
 
 /// The number of bytes of a flash place.
 pub const PLACE_BYTES: usize = PLACE_SECTORS * SECTOR_BYTES;
 
 /// The number of pages of a flash place.
-pub const PLACE_PAGES: usize = PLACE_BYTES / PAGE_BYTES;
+pub(crate) const PLACE_PAGES: usize = PLACE_BYTES / PAGE_BYTES;
 
 /// The number of places for modules that all tracks share.
 pub const SHARED_PLACES: usize = 8;
 
 /// The largest number of parameters of a shared module.
-pub const SHARED_PARAMETERS: usize = 12;
+pub(crate) const SHARED_PARAMETERS: usize = 12;
 
 /// The largest number of characters of a name.
-pub const NAME_BYTES: usize = 12;
+pub(crate) const NAME_BYTES: usize = 12;
 
 /// The first byte of the confirmation.
 pub(crate) const CONFIRMATION_START: usize = PAGE_BYTES;
@@ -57,7 +57,7 @@ const _: () = assert!(
 );
 
 pub(crate) const SECTION_HEADER: usize = 4;
-pub(crate) const SETTINGS: usize = 12;
+pub(crate) const SETTINGS: usize = 10;
 pub(crate) const MODULE_RECORD: usize = 3;
 pub(crate) const VALUE: usize = 2;
 const TUNING_RECORD: usize = 1 + OCTAVE * VALUE;
@@ -65,7 +65,7 @@ const SCENE_RECORD: usize = 1 + TRACKS + 2;
 pub(crate) const SLOT_RECORD: usize = 4;
 pub(crate) const STEP_VALUES: usize = 1 + STEPS * VALUE;
 const CONNECTION_RECORD: usize = 7;
-pub(crate) const CLIP_RECORD: usize = 6;
+pub(crate) const CLIP_RECORD: usize = 5;
 pub(crate) const LANE_RECORD: usize = 15;
 const CHOP_RECORD: usize = 8;
 
@@ -97,7 +97,7 @@ const _: () = {
     let slots = FORMAT_SLOTS * (SLOT_RECORD + SLOT_PARAMETERS * VALUE + STEP_VALUES);
     let shared = SHARED_PLACES * module_record(SHARED_PARAMETERS);
     let largest = FULL_LISTS + TRACKS * (modules + slots) + shared + CHOPS;
-    assert!(largest == 14_256, "the largest body has another size");
+    assert!(largest == 14_238, "the largest body has another size");
     assert!(largest <= BODY_BYTES, "the largest body does not fit");
     assert!(
         TRACKS == 4 && CLIPS == 4 && SCENES == 4,
