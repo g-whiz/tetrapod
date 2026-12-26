@@ -11,6 +11,9 @@ const VOICES: u64 = 4;
 const HIT_WITHOUT_MODEL: u64 = 9500;
 const OSCILLATORS: u64 = 8000;
 
+/// What the slots of a track take without an insert.
+const EMPTY_SLOTS: u64 = 2500;
+
 fn number(cycles: Cycles) -> u64 {
     cycles.number().into()
 }
@@ -76,6 +79,22 @@ fn endings(name: &'static str, stage: Stage, blocks: &[u64]) -> KernelCycles {
     }
 }
 
+/// Returns the kernels that run one insert, and the one without an insert.
+fn inserts() -> [KernelCycles; 8] {
+    let slots = |name, cycles| one_block(name, &[(Stage::Distortion, EMPTY_SLOTS + cycles)]);
+    let insert = |name, kind: InsertKind| slots(name, number(kind.cost()));
+    [
+        slots("insert-none", 0),
+        insert("insert-filter", InsertKind::Filter),
+        insert("insert-distortion", InsertKind::Distortion),
+        insert("insert-eq-at-rest", InsertKind::EqAtRest),
+        insert("insert-eq", InsertKind::Eq),
+        insert("insert-compressor", InsertKind::Compressor),
+        insert("insert-gate", InsertKind::Gate),
+        insert("insert-ring-modulator", InsertKind::RingModulator),
+    ]
+}
+
 /// Returns the costs of an image that the table describes exactly.
 fn exact() -> Vec<KernelCycles> {
     use VoiceKind::{
@@ -110,12 +129,8 @@ fn exact() -> Vec<KernelCycles> {
     of_voices[3] = 3 * voice + later;
     of_voices[4] = voice + two_ends;
     of_voices[5] = voice + later;
-    let empty = 2500;
-    let insert = |name, kind: InsertKind| {
-        one_block(name, &[(Stage::Distortion, empty + number(kind.cost()))])
-    };
     let of_mixer = number(costs::MIXER) / 5;
-    vec![
+    let mut kernels = vec![
         synthesizer("synthesizer", Synthesizer, costs::SYNTHESIZER_MODULATION),
         synthesizer(
             "synthesizer-plain",
@@ -148,21 +163,13 @@ fn exact() -> Vec<KernelCycles> {
         one_block(
             "mixer",
             &[
-                (Stage::Channel, 4 * (number(costs::CHANNEL) - empty)),
+                (Stage::Channel, 4 * (number(costs::CHANNEL) - EMPTY_SLOTS)),
                 (Stage::Mix, of_mixer),
                 (Stage::Delay, of_mixer),
                 (Stage::Reverb, of_mixer),
                 (Stage::Limiter, of_mixer),
             ],
         ),
-        one_block("insert-none", &[(Stage::Distortion, empty)]),
-        insert("insert-filter", InsertKind::Filter),
-        insert("insert-distortion", InsertKind::Distortion),
-        insert("insert-eq-at-rest", InsertKind::EqAtRest),
-        insert("insert-eq", InsertKind::Eq),
-        insert("insert-compressor", InsertKind::Compressor),
-        insert("insert-gate", InsertKind::Gate),
-        insert("insert-ring-modulator", InsertKind::RingModulator),
         one_block(
             "load",
             &[(Stage::MasterEq, of_mixer), (Stage::MasterCompressor, 0)],
@@ -179,7 +186,9 @@ fn exact() -> Vec<KernelCycles> {
                 .map(|cycles| vec![(Stage::Modulation, cycles)])
                 .collect(),
         },
-    ]
+    ];
+    kernels.extend(inserts());
+    kernels
 }
 
 fn find<'a>(kernels: &'a mut [KernelCycles], name: &str) -> &'a mut KernelCycles {
