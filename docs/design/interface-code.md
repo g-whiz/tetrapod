@@ -60,15 +60,15 @@ These controls lead from screen to screen:
 | HOME, held for 350 ms | Leads to the overview |
 | EDIT, when it goes up | Goes one level down, into the clip or chop whose key was held, or else into the selected track, card, hit, chop, or project. It does nothing where no screen lies below. |
 | EDIT with OCT- or OCT+ | Undoes a step, or redoes it. EDIT then opens nothing. |
-| SEQ | Opens the step editor of the selected clip, also from the overview, because the screen for the scenes does not exist yet. In a step editor, it leads to the first screen of the track. |
-| ENV | Opens the page of the selected sound with the decay of its loudness: page 5 of a synthesizer, and the first page of a hit. It works on the same screens as SEQ, and does nothing for a chop. On its own page, it leads to the first screen of the track. |
+| SEQ | Opens the step editor of the selected clip, also from the overview, because the screen for the scenes (OD-157) does not exist yet. In a step editor, it leads to the first screen of the track. |
+| ENV | Opens the page of the selected sound with the decay of its loudness: page 5 of a synthesizer, and the first page of a hit (OD-157). It works on the same screens as SEQ. It does nothing for a chop yet, because the page with the shot mode and the fade-out does not exist. On its own page, it leads to the first screen of the track. |
 | OCT- and OCT+ | Turn the pages of a step editor and of a sound, and change the octave of a synthesizer on its first screen |
 | ALGORITHM | Opens the choice of an engine from the first screen of a synthesizer, and moves the frame there. In a melody, it scrolls. |
 | SEL | Takes the engine in the frame if it exists, and leads back to the first screen. Section 3.3 gives its functions for the projects. It does nothing on the other screens. |
 
 Section 5.11 of `docs/design/interface.md` describes the first screens of the drum kit and of a synthesizer, the pages of their sounds, and the choice of an engine.
 
-The function `Interface::light` decides for each of the 14 buttons whether a short press does anything and what its light shows. `press_button` asks it first, so the light and the function cannot disagree. A test compares both on every screen and after random events. The lights follow the meanings that the owner decided on (Section 3 of `docs/design/interface.md`):
+The function `Interface::light` decides for each of the 14 buttons whether a short press does anything and what its light shows. `press_button` asks it first, so the light and the function cannot disagree. A test compares both on every screen and after random events. The owner decided what the buttons open (OD-157) and what the lights mean (OD-158, Section 3.20 of `docs/design/interface.md`). Section 5.4 of that document proposes the details that OD-158 leaves open, and this table gives those of the code:
 
 | Light | Time | Buttons |
 | --- | --- | --- |
