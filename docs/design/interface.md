@@ -379,7 +379,7 @@ Live recording is another way to enter a melody, and it comes later. Section 6 o
 
 The edges of shapes, icons, and text are smoothed. The font is Rubik in two sizes.
 
-- Flash: The font and the icons take about 24 KiB with 4 bits for each pixel (calculated, not measured), and less if the large size holds only digits. They count towards the 528 KiB for code and tables in Section 7.2 of `docs/design/architecture.md`.
+- Flash: The coverage of the font and the icons takes about 32 KiB with 4 bits for each pixel (calculated from the tables), without the records of their sizes. The large size holds 80 characters. They count towards the 528 KiB for code and tables in Section 7.2 of `docs/design/architecture.md`.
 - RAM: The firmware builds a smoothed tile completely in RAM before it sends the tile to the screen. A tile of 60 x 60 pixels takes 7,200 bytes at 2 bytes for each pixel (calculated). It counts towards the 40 KiB for audio, USB, and screen buffers in Section 7.1 of the same document.
 - Processor: The time for drawing is not measured.
 
@@ -488,7 +488,7 @@ The pages depend on the kind of the hit. The last page of each kind has the pan,
 | Hi-hats | Metal, and the last page |
 | Cymbal and cowbell | Metal, tail, and the last page |
 
-- Playing another hit on a page keeps the number of the page. If the other hit has fewer pages, its last page shows. The last page of one hit leads to the last page of the other.
+- Playing another hit on a page keeps the number of the page. If the other hit has fewer pages, its last page shows. A hit with enough pages then shows the kept number again.
 - Choking works in both directions, as Section 4.3 of `docs/design/engine.md` specifies. A closed hi-hat ends an open one, and an open one ends a closed one (question 30 in Section 6).
 
 ## 6. Open Questions
