@@ -284,6 +284,7 @@ impl Kit {
 
     /// Creates the hit whose note starts on `voice` in this tick, if there is one, and ends
     /// those that it chokes.
+    #[inline(never)]
     fn start(
         &mut self,
         voice: VoiceIndex,
@@ -321,6 +322,7 @@ impl Kit {
 
     /// Computes the square waves of the tick, from the frame at which the first hit needs
     /// them. A width that no hit plays from stays silent, and without the loops there are none.
+    #[inline(never)]
     fn render_squares(&mut self, context: &TickContext<'_>, squares: &mut Squares) {
         let start_of = |is_cymbal: bool| {
             let sounding = VoiceIndex::all().zip(&self.slots);

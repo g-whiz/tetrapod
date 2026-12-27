@@ -139,6 +139,7 @@ impl Parts {
         clippy::float_cmp,
         reason = "a value that differs at all needs a conversion"
     )]
+    #[inline(never)]
     pub(super) fn set(&mut self, entry: u8, values: &PartValues, recordings: &[Recording<'_>]) {
         let old = mem::replace(&mut self.values, *values);
         self.semitones = semitones(values, self.sweep);
@@ -202,6 +203,7 @@ impl Parts {
     /// # Errors
     ///
     /// The recording cannot be played, and the hit goes on without it.
+    #[inline(never)]
     pub(super) fn render(
         &mut self,
         entry: u8,

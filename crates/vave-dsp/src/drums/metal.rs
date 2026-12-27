@@ -485,20 +485,14 @@ struct Rates {
 }
 
 impl Rates {
-    fn new(settings: &Settings, constants: &Constants) -> Self {
-        let has_second = constants.levels[1] != 0.0;
-        let factor = |exists, seconds| if exists { segment_factor(seconds) } else { 0.0 };
-        let decay = settings.decay.seconds();
-        Self {
-            falls: [
-                segment_factor(decay),
-                factor(has_second, settings.second_decay.seconds()),
-            ],
-            fast: factor(constants.fast != 0.0, FAST * decay),
-            attack: segment_factor(settings.attack_time.seconds()),
-            swell: factor(has_second, settings.swell_time.seconds()),
-        }
-    }
+    /// Rates that are 0 until the first segment [follows](Self::follow) their settings, which
+    /// therefore start as changed.
+    const UNSET: Self = Self {
+        falls: [0.0; 2],
+        fast: 0.0,
+        attack: 0.0,
+        swell: 0.0,
+    };
 
     /// Moves to new settings, and computes only what has changed and what the sound has.
     fn follow(&mut self, changes: Changes, settings: &Settings, constants: &Constants) {
@@ -638,20 +632,21 @@ impl Metal {
         let band_ratio = ratio(settings.tone.semitones());
         let cut_ratio = ratio(settings.low_cut.semitones());
         let high_pass = |hertz| HighPass::new(shifted(hertz, cut_ratio), resonance(FLAT));
+        let band = |number: usize| Band {
+            level: Line::new(levels[number]),
+            filter: BandPass::new(
+                shifted(constants.hertz[number], band_ratio),
+                resonance(constants.resonances[number]),
+            ),
+        };
         Self {
             constants,
             settings,
-            changes: Changes::NONE,
-            rates: Rates::new(&settings, constants),
+            changes: Changes(DECAY | SECOND_DECAY | ATTACK_TIME | SWELL_TIME),
+            rates: Rates::UNSET,
             segment: Segment::NEW,
             falls: Falls::START,
-            bands: [0, 1].map(|band| Band {
-                level: Line::new(levels[band]),
-                filter: BandPass::new(
-                    shifted(constants.hertz[band], band_ratio),
-                    resonance(constants.resonances[band]),
-                ),
-            }),
+            bands: [band(0), band(1)],
             bite: Line::new(FULL_BITE * settings.bite.value()),
             high_pass: high_pass(constants.low_cut),
             second_high_pass: constants.dirt.map(|dirt| high_pass(dirt.second_low_cut)),

@@ -196,6 +196,7 @@ impl Hit {
     ///
     /// The sound keeps its settings while `Sample` names another entry than the one with which
     /// the hit started, because they can belong to another sound.
+    #[inline(never)]
     pub(super) fn set(&mut self, parameters: &HitParameters<'_>, recordings: &[Recording<'_>]) {
         self.has_sounded = true;
         let (level, [left, right]) = gains(&self.note, parameters);
