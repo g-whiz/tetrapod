@@ -133,7 +133,7 @@ pub fn record_songs(
             if address == start_of_block {
                 words.push(u32::MAX);
             }
-            let word = address / 64 | u32::from(is_interrupted) << 31;
+            let word = (address / 64) | (u32::from(is_interrupted) << 31);
             if !words.is_empty() && words.last() != Some(&word) {
                 words.push(word);
             }
