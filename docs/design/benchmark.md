@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-25 |
+| Date | 2026-12-27 |
 | Applies to | Milestone M4: the first DSP code of `vave-dsp`, the benchmark image, and the decisions that its results settle |
 
 ## Abstract
@@ -704,8 +704,8 @@ CPU1 may use 742, CPU0 371, and both together 1,114. The columns "Left" include 
 | `song-slowest` with a break track in place of one synthesizer (calculated) | 396 | 713 | 1,109 | -36 | 8 | - | - |
 | `song-slowest` with a control tick of 64 frames, OD-51 (calculated) | 410 | 659 | 1,069 | -51 | 64 | - | - |
 
-- `song-busy` fits on both cores by the estimate, also with the work of the other core. If the master chain gets its EQ and compressor, 82 of the 147 are left on CPU1 after the work of the other core. The table below shows what other inserts leave.
-- The load of a whole patch adds 44 to its block, which is the difference between `song-load` and `song-busy`. The value for CPU0 is calculated from it. The song still fits, also with the load on CPU1, where 102 are then left (calculated). The loaded patch has the same kinds of inserts, so no slot crossfades.
+- By the estimate, which leaves out the cache misses, `song-busy` fits on both cores, also with the work of the other core. If the master chain gets its EQ and compressor, 82 of the 147 are left on CPU1 after the work of the other core. The table below shows what other inserts leave.
+- The load of a whole patch adds 44 to its block, which is the difference between `song-load` and `song-busy`. The value for CPU0 is calculated from it. Without the cache misses, the song still fits, also with the load on CPU1, where 102 are then left (calculated). The loaded patch has the same kinds of inserts, so no slot crossfades.
 - The fade of the old instrument does not meet the load, because it ends in the block before. A trial let the fade begin in the block of the second beat, so that the chord waited and started with the load two blocks later. Its slowest block took 26 less on CPU0 than that of the same build with the load on the beat.
 - A crossfade of all three slots at the load takes 71 more in a trial with an earlier build. CPU0 then lacks 38 and the work of the other core, and CPU1 has 28 left, which is less than the work of the other core (calculated). A patch with other kinds of inserts costs about as much, so its load fits on neither core.
 - `song-drums` is ordinary music, because two drum tracks are allowed. It fits on CPU1, also with the work of the other core. On CPU0, its two synthesizers are 4 over the limit, and 22 with the work of the other core. This holds for a block in which all voices are taken over at once. The budget of Section 10.1 of `docs/design/engine.md` has to end voices there.

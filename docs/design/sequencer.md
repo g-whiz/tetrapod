@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-26 |
+| Date | 2026-12-27 |
 | Applies to | The portable crate `vave-seq`: clock, steps, clips, scenes, note effects, and tunings |
 
 ## Abstract
