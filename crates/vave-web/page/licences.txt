@@ -14,7 +14,7 @@ It contains work of others under these licences:
    The values are used in another program, and some were changed.
 3. Radix Colors, yellow, white, and grey tones. MIT License.
    https://github.com/radix-ui/colors
-4. The Rust crates static_cell and portable-atomic. MIT License.
+4. The Rust crates static_cell 2.1.1 and portable-atomic 1.15.0. MIT License.
 5. The standard library of Rust, with the crates that it contains. MIT License.
    Its part compiler-builtins also holds code of the LLVM project, which is under the
    Apache License 2.0 with LLVM Exceptions.
