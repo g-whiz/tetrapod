@@ -193,11 +193,9 @@ impl FadeOut {
         let (lefts, _) = left.as_chunks_mut::<POINT>();
         let (rights, _) = right.as_chunks_mut::<POINT>();
         for ((input, left), right) in inputs.iter().zip(lefts).zip(rights) {
-            let Some(factor) = FADE_SHAPE.get(self.points) else {
+            if !self.next_point() {
                 return;
-            };
-            self.points += 1;
-            self.gains.set_target(self.from.map(|gain| factor * gain));
+            }
             add(&mut self.gains, input, left, right);
         }
     }
@@ -226,12 +224,23 @@ impl FadeOut {
         let (lefts, _) = left.as_chunks_mut::<POINT>();
         let (rights, _) = right.as_chunks_mut::<POINT>();
         for (left, right) in lefts.iter_mut().zip(rights) {
-            let factor = FADE_SHAPE.get(self.points).copied();
-            self.points += usize::from(factor.is_some());
-            let factor = factor.unwrap_or(0.0);
-            self.gains.set_target(self.from.map(|gain| factor * gain));
-            self.gains.each_frame(left, right, multiply_frame);
+            if self.next_point() {
+                self.gains.each_frame(left, right, multiply_frame);
+            } else {
+                left.fill(0.0);
+                right.fill(0.0);
+            }
         }
+    }
+
+    /// Lets the gains move to the next point of the curve, and returns whether there is one.
+    fn next_point(&mut self) -> bool {
+        let Some(factor) = FADE_SHAPE.get(self.points) else {
+            return false;
+        };
+        self.points += 1;
+        self.gains.set_target(self.from.map(|gain| factor * gain));
+        true
     }
 
     /// Makes the fade end within `frames` frames, or as soon as it can.
