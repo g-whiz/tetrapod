@@ -315,7 +315,7 @@ const CHECKSUMS: [u32; 49] = [
     0x59b3_e5f4,
     0xc54d_47bc,
     0xc642_60bd,
-    0x8392_a051,
+    0x21e5_16db,
     0x07b9_51f3,
     0x2543_5b6a,
     0x5ca0_1843,
@@ -675,7 +675,8 @@ fn a_playing_clip_redraws_only_what_moves() {
 
 /// Compares the strips that are named from what a screen shows with a search through all
 /// of them, on every screen and with clips that play, wait, and change. Each step names
-/// the screen that it opens and tells whether something moves there by itself.
+/// the screen that it opens and tells whether something moves there by itself, apart from the
+/// water of the overview.
 #[test]
 fn no_strip_with_a_change_is_left_out() {
     type Case = (Screen, bool, fn(&mut Stage));
@@ -720,7 +721,7 @@ fn no_strip_with_a_change_is_left_out() {
         (Screen::SaveQuestion, false, |stage| {
             stage.tap(button(Button::Sel));
         }),
-        (Screen::Overview, true, |stage| {
+        (Screen::Overview, false, |stage| {
             stage.tap(button(Button::Save));
         }),
     ];
@@ -742,9 +743,16 @@ fn no_strip_with_a_change_is_left_out() {
             }
             stage.read_waveforms();
             let expected = stage.draw_searched(&mut searched, number);
+            let above_the_water = ..216 * 240;
+            let before = stage.display[above_the_water].to_vec();
             assert_eq!(stage.draw(), expected, "step {place}, round {round}");
+            let is_moved = if screen == Screen::Overview {
+                stage.display[above_the_water] != before
+            } else {
+                expected > 0
+            };
             if round > 0 {
-                moved += usize::from(expected > 0);
+                moved += usize::from(is_moved);
             }
             stage.play(41);
         }

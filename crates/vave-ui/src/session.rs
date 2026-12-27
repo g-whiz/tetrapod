@@ -368,7 +368,10 @@ impl Session {
     }
 
     /// Reports the loudest sample of a track in a block, of which 1.0 is full
-    /// scale. The meter of the track falls slowly afterwards.
+    /// scale. The meter of the track falls slowly afterwards, and the water of the overview
+    /// comes to rest.
+    ///
+    /// Both fall a little with each call. They are made for a call after every 256 frames.
     pub fn set_peak(&mut self, track: TrackIndex, peak: f32) {
         #[expect(
             clippy::cast_possible_truncation,
@@ -503,7 +506,7 @@ impl Session {
     }
 
     /// Returns how loud the loudest track is, from 0 to 128. After a hit, it falls by half in
-    /// about 0.1 s.
+    /// about 0.1 s, if the peaks come after every 256 frames.
     pub(crate) fn loudness(&self) -> u8 {
         self.loudness.into_iter().max().unwrap_or(0)
     }

@@ -523,7 +523,8 @@ impl Interface {
     /// held. Also reads the count of the battery.
     ///
     /// Nothing does while a request for a project waits. Also takes the sign of a failed
-    /// request away after a second.
+    /// request away after a second, and moves the water on the overview, even during such a
+    /// request. The water stands still if the caller calls this only around events.
     pub fn advance(&mut self, session: &mut Session, now: Time) {
         if self.shown_breakwater().is_some() {
             self.breakwater.advance(session.loudness(), now);

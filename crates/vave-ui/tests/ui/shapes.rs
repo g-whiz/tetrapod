@@ -3,6 +3,7 @@ use core::cell::Cell;
 use vave_ui::canvas::{
     Area, Canvas, Colour, Curves, LARGE, Layer, POINTS, Palette, Pixels, ROWS, SMALL, Sprite, WIDTH,
 };
+use vave_ui::{Picture, Shown};
 
 const BACK: Colour = Colour::new(0, 0, 0);
 const FRONT: Colour = Colour::new(255, 255, 255);
@@ -79,13 +80,12 @@ fn letters(row: &[u16; WIDTH], columns: core::ops::Range<usize>) -> String {
 #[test]
 fn a_picture_with_colours_can_be_mirrored() {
     for (is_mirrored, expected) in [
-        (false, ["rg...", ".rrg", "r...."]),
-        (true, ["...gr", "ggrr", "....r"]),
+        (false, ["rg...", "rrrgg", "r...."]),
+        (true, ["...gr", "ggrrr", "....r"]),
     ] {
         let rows = drawn(0, |canvas| canvas.sprite(&ARROW, (3, 7), is_mirrored));
         let shown = [7, 8, 9].map(|row| letters(&rows[row], 3..8));
-        assert_eq!(shown[0], expected[0]);
-        assert_eq!(shown[2], expected[2]);
+        assert_eq!(shown, expected);
         assert!(rows[6].iter().chain(&rows[10]).all(|pixel| *pixel == 0));
     }
 }
@@ -100,6 +100,68 @@ fn the_ground_reaches_from_its_surface_to_the_lower_edge() {
         ".......", ".r.....", ".gr....", ".gg.r..", ".ggrg..", ".......",
     ];
     assert_eq!(shown, expected);
+}
+
+#[test]
+fn what_begins_left_of_the_display_is_cut_off() {
+    for (is_mirrored, expected) in [(false, "rgg."), (true, "rrr.")] {
+        let rows = drawn(0, |canvas| canvas.sprite(&ARROW, (-2, 7), is_mirrored));
+        assert_eq!(letters(&rows[8], 0..4), expected);
+    }
+    let rows = drawn(0, |canvas| {
+        canvas.ground(Area::new(-2, 5, 5, 3), &[5, 5, 6, 5, 7], RED, GREEN);
+    });
+    let shown = [5, 6, 7].map(|row| letters(&rows[row], 0..4));
+    assert_eq!(shown, [".r..", "rg..", "ggr."]);
+}
+
+/// Returns the left edge and the width of each region that differs between two contents.
+fn changed_regions(
+    before: impl Fn(&mut Canvas<'_>),
+    after: impl Fn(&mut Canvas<'_>),
+) -> Vec<(u16, u16)> {
+    let mut picture = Picture::new();
+    while !picture.draw_next(Shown::other(0), &before, |_| {}) {}
+    let mut regions = Vec::new();
+    while !picture.draw_next(Shown::other(1), &after, |region| {
+        regions.push((region.x(), region.width()));
+    }) {}
+    regions
+}
+
+#[test]
+fn two_pictures_with_the_same_pixels_and_other_colours_differ() {
+    static NUMBERS: [u8; 2] = [0x12, 0x21];
+    static COLOURS: Palette = Palette::new(&[RED, GREEN]);
+    static OTHERS: Palette = Palette::new(&[GREEN, RED]);
+    static SPRITES: [Sprite; 3] = [
+        Sprite::new(2, &COLOURS, &NUMBERS),
+        Sprite::new(2, &OTHERS, &NUMBERS),
+        Sprite::new(4, &COLOURS, &NUMBERS),
+    ];
+    let show = |number: usize| {
+        move |canvas: &mut Canvas<'_>| canvas.sprite(&SPRITES[number], (33, 2), false)
+    };
+    assert_eq!(changed_regions(show(0), show(0)), []);
+    assert_eq!(changed_regions(show(0), show(1)), [(30, 30)]);
+    assert_eq!(changed_regions(show(0), show(2)), [(30, 30)]);
+}
+
+#[test]
+fn the_ground_changes_only_the_tiles_where_it_looks_different() {
+    let ground = |width: i16, surface: fn(i16) -> u8| {
+        move |canvas: &mut Canvas<'_>| {
+            let surface: Vec<u8> = (0..width).map(surface).collect();
+            canvas.ground(Area::new(0, 0, width, 16), &surface, RED, GREEN);
+        }
+    };
+    let even = |_| 4;
+    let below = |x| if x < 40 { 4 } else { 9 };
+    let wide = changed_regions(ground(130, even), ground(170, even));
+    assert_eq!(wide, [(120, 60), (120, 60)], "one region in each strip");
+    let deeper = changed_regions(ground(130, below), ground(170, below));
+    assert_eq!(deeper, [(120, 60)], "nothing shows in the upper strip");
+    assert_eq!(changed_regions(ground(90, even), ground(90, even)), []);
 }
 
 #[test]

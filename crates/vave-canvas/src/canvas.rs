@@ -225,12 +225,13 @@ pub struct Palette([u16; 16]);
 
 impl Palette {
     /// Creates a palette. The pixels with the number 1 get the first colour, and those with
-    /// the number 0 are transparent. Colours after the fifteenth are left out.
+    /// the number 0 are transparent. More than 15 colours do not compile.
     #[must_use]
-    pub const fn new(colours: &[Colour]) -> Self {
+    pub const fn new<const COLOURS: usize>(colours: &[Colour; COLOURS]) -> Self {
+        const { assert!(COLOURS < 16, "a number has 4 bits") };
         let mut pixels = [0; 16];
         let mut number = 1;
-        while number < pixels.len() && number <= colours.len() {
+        while number <= colours.len() {
             pixels[number] = colours[number - 1].to_pixel();
             number += 1;
         }
@@ -251,8 +252,17 @@ impl Sprite {
     ///
     /// A byte holds two pixels, with the left one in the higher bits, and each row
     /// starts with a new byte.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `width` is 0 or the last row is not complete. In a static, this is an error
+    /// of the compiler.
     #[must_use]
     pub const fn new(width: usize, palette: &'static Palette, numbers: &'static [u8]) -> Self {
+        assert!(
+            width > 0 && numbers.len().is_multiple_of(width.div_ceil(2)),
+            "each row has as many bytes as its pixels need"
+        );
         Self {
             width,
             palette,
@@ -970,7 +980,7 @@ impl<'pixels> Canvas<'pixels> {
     /// Draws a picture whose upper left corner is at this place. `is_mirrored` turns its left
     /// side to the right.
     pub fn sprite(&mut self, sprite: &'static Sprite, (x, y): (i16, i16), is_mirrored: bool) {
-        let bytes = sprite.width.div_ceil(2).max(1);
+        let bytes = sprite.width.div_ceil(2);
         let coordinate = |pixels: usize| i16::try_from(pixels).unwrap_or(i16::MAX);
         let area = Area::new(
             x,
@@ -986,7 +996,7 @@ impl<'pixels> Canvas<'pixels> {
         let pixels = match &mut self.target {
             Target::Pixels(pixels) => pixels,
             Target::Keys(keys) => {
-                keys::add_sprite(keys, area, self.top, is_mirrored, sprite.numbers);
+                keys::add_sprite(keys, area, self.top, is_mirrored, sprite);
                 return;
             }
         };
@@ -1004,7 +1014,7 @@ impl<'pixels> Canvas<'pixels> {
                 } else {
                     column
                 };
-                let pair = numbers.get(column / 2).copied().unwrap_or(0);
+                let pair = numbers[column / 2];
                 let number = if column.is_multiple_of(2) {
                     pair >> 4
                 } else {

@@ -177,22 +177,22 @@ The table holds estimates with the firmware profile, each for the dearest scene 
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes | Full rolls |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Overview | 5.58 | 1.06 | 18 | 9.2% | 9.1% | 9.5% | not measured |
-| Overview, with the loudest hits in the water | 5.61 | 0.41 | 20 | 10.1% | not measured | not measured | not measured |
+| Overview | 5.58 | 1.06 | 17 | 10.6% | 9.1% | 10.9% | not measured |
+| Overview, with the loudest hits in the water | 5.60 | 0.38 | 18 | 11.4% | not measured | not measured | not measured |
 | Mixer | 3.53 | 0.15 | 7 | 9.3% | 9.4% | not measured | not measured |
-| Steps of the drums | 5.47 | 3.79 | 60 | 10.5% | 12.4% | 12.5% | 15.9% |
-| Steps of the break | 5.17 | 2.78 | 64 | 10.6% | 13.0% | 12.3% | 15.9% |
-| Steps of the bass | 4.60 | 2.14 | 52 | 10.9% | 13.5% | 11.6% | 16.5% |
-| Steps of the pads | 4.57 | 2.32 | 52 | 11.7% | 13.5% | 11.7% | 16.5% |
-| Large view of a drum hit | 5.11 | 2.06 | 30 | 11.5% | 13.7% | 13.9% | 15.8% |
-| Large view of a slice of the break | 5.80 | 2.32 | 30 | 10.8% | 14.4% | 12.3% | 16.0% |
-| Large view of a note of the bass | 4.32 | 1.55 | 30 | 11.0% | 13.2% | 13.6% | 16.6% |
-| Large view of a note of the pads | 4.24 | 1.89 | 28 | 11.7% | 14.9% | 13.6% | 16.6% |
-| First page of a note | 3.56 | 0.005 | 0 | 9.9% | 9.7% | 10.2% | 9.1% |
+| Steps of the drums | 5.47 | 3.80 | 60 | 10.5% | 12.4% | 12.5% | 15.9% |
+| Steps of the break | 5.17 | 2.79 | 64 | 10.6% | 13.0% | 12.3% | 15.9% |
+| Steps of the bass | 4.60 | 2.15 | 52 | 10.9% | 13.5% | 11.6% | 16.5% |
+| Steps of the pads | 4.58 | 2.32 | 52 | 11.7% | 13.5% | 11.7% | 16.5% |
+| Large view of a drum hit | 5.11 | 2.07 | 30 | 11.5% | 13.7% | 13.9% | 15.8% |
+| Large view of a slice of the break | 5.80 | 2.33 | 30 | 10.8% | 14.4% | 12.3% | 16.0% |
+| Large view of a note of the bass | 4.33 | 1.56 | 30 | 11.0% | 13.2% | 13.6% | 16.6% |
+| Large view of a note of the pads | 4.24 | 1.90 | 28 | 11.7% | 14.9% | 13.6% | 16.6% |
+| First page of a note | 3.57 | 0.005 | 0 | 9.9% | 9.7% | 10.2% | 9.2% |
 | Second page of a note | 3.05 | 0.005 | 0 | 8.4% | 8.8% | 9.3% | 10.0% |
 | Grid of the sampler | 4.85 | 0.005 | 0 | 15.3% | not measured | not measured | not measured |
 | Editor of a chop | 5.10 | 4.15, while it scrolls | 156 | 16.0%, while it scrolls | not measured | not measured | not measured |
-| Projects, with four full demos | 7.73 | 0.005 | 0 | 14.4% | not measured | not measured | not measured |
+| Projects, with four full demos | 7.74 | 0.005 | 0 | 14.4% | not measured | not measured | not measured |
 | Question about unsaved changes | 2.50 | 0.005 | 0 | 10.2% | not measured | not measured | not measured |
 
 For the screens of the sounds, this table also gives the most steps of a later picture, which follows a turn of one knob. The last of these steps looks for decoration that moved (Section 3.4) and finds none:
@@ -257,20 +257,20 @@ An interface has the list only after a call of `Interface::offer_projects`. An i
 
 ### 3.4. The Breakwater
 
-The module `breakwater` holds the strip of OD-54 (Section 5.15 of `docs/design/interface.md`). It computes the water, and the tetrapods are fixed pictures in the module `tetrapods`. `Canvas::sprite` draws such a picture, with 4 bits for the colour of each pixel, and `Canvas::ground` draws the water below its surface.
+The module `breakwater` holds the breakwater on the overview (OD-54, Section 5.15 of `docs/design/interface.md`). It computes the water, and the tetrapods are fixed pictures in the module `tetrapods`. `Canvas::sprite` draws such a picture, with 4 bits for the colour of each pixel, and `Canvas::ground` draws the water below its surface.
 
-`Interface::advance` moves the water at most every 40 ms, and only on the overview. A move takes the newest loudness, passes the older ones on by 16 columns, and computes the surface and the drops once for all strips. The surface is the sum of two sines, whose height and speed follow the loudness. A hit throws up spray if it is loud and rises at least a quarter above the loudness of the last move. At most four hits have spray in the air.
+`Interface::advance` moves the water at most every 40 ms, and only on the overview. A move takes the newest loudness, passes the older ones on by 16 columns, and computes the surface and the drops once for the three strips that show them. The surface is the sum of two sines, whose height and speed follow the loudness. A hit throws up spray if it is loud and its loudness is at least a quarter above that of the last move. `vave_mod::hash` scatters the drops. At most four hits have spray in the air.
 
-The loudness needs no lock. The sound calls `Session::set_peak` for each track after a block, and the interface reads the session between two blocks. Both run in the same loop on one core, so neither interrupts the other. Next to the peak for the meter, `set_peak` keeps a second value of one byte for each track, which falls by half in about 0.1 s. A single read therefore still finds a hit that fell between two moves. If another core renders tracks, it can pass these four bytes on in one aligned word that only it writes (proposal). That needs no atomic read-modify-write operation. No source says when the other core sees the word (HW-7 in `docs/rust-coding-standards.md`), and a late value would only move the water late.
+The loudness needs no lock. The sound calls `Session::set_peak` for each track after every 256 frames, which are two blocks, and the interface reads the session between two blocks. Both run in the same loop on one core, so neither interrupts the other. Next to the peak for the meter, `set_peak` keeps a second value of one byte for each track, which falls by half in about 0.1 s at this rate. A caller with another rate changes the fall. A single read therefore still finds a hit that fell between two moves. If another core renders tracks, it can pass these four bytes on in one aligned word that only it writes (proposal). That needs no atomic read-modify-write operation. No source says when the other core sees the word (HW-7 in `docs/rust-coding-standards.md`), and a late value would only move the water late.
 
 The water has the lowest priority of all drawing:
 
 - `Picture::draw_next` leaves out strips in which only the water moved. A picture therefore takes as many steps as without the water, which a test checks.
-- `Picture::decorate_next` draws the water, a step at a time. The caller calls it only between two pictures, while the 40 ms until the next one run. If a picture is due, it comes first, also in the middle of the water. It is late by at most one step and the transfer of its tiles. The water then goes on where it stopped.
+- `Picture::decorate_next` draws the water, a step at a time. The caller calls it only between two pictures, while the 40 ms until the next one run. If a picture is due, it comes first, also in the middle of the water. It is late by at most one step and the transfer of its tiles. The water then goes on at the tile where it stopped, and what has changed before that tile waits until the other strips had their turn. A step that finds changed water also draws it, because the next picture discards the search. A single step in each break therefore reaches all the water, which a test checks.
 - If pictures follow each other without a break, the water stands still. The selected track has a frame that reaches into the first strip of the breakwater. A change of the frame counts as a part of the picture and not as water.
-- The sound comes before both, because a step of the water has the same limit as any other step. With the loudest hits, the slowest step of the overview takes 10.1% of a block, and all steps for one move of the water take 0.41 million cycles together. The computation of a move takes another 22,686 cycles, or 2.4% of a block.
+- The sound comes before both, because a step of the water has the same limit as any other step. The table in Section 3.2 has a row for the loudest hits. The computation of a move comes on top, with about 25,000 cycles or 2.7% of a block (estimated by `just device-drawing-cost`).
 
-Only the tiles that differ are sent. Three of the 30 strips hold the water, so a move sends at most 24 tiles, which take 7.7 ms at 12 MHz (calculated). In the demo, a move sends 13 to 15 tiles on average, and one of quiet water about 7 (measured on the host).
+Only the tiles that differ are sent. Three of the 30 strips hold the water, so a move sends at most 24 tiles, which take 7.7 ms at 12 MHz (calculated). In the demo, a move sends 11 to 13 tiles on average, and one of quiet water about 7 (measured on the host).
 
 ### 3.5. The Battery
 

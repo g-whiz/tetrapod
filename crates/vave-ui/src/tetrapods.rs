@@ -6,9 +6,11 @@ const WIDTH: usize = 28;
 /// The water always covers the rows below these.
 const ROWS: usize = 17;
 
+const COLOURS: usize = 7;
+
 /// The greys of the concrete from the darkest one on, and their numbers from 1 on in the
 /// pictures.
-static CONCRETE: Palette = Palette::new(&[
+static CONCRETE: Palette = Palette::new::<COLOURS>(&[
     Colour::new(82, 85, 98),
     Colour::new(90, 97, 115),
     Colour::new(98, 101, 123),
@@ -23,9 +25,17 @@ const fn sprite(numbers: &'static [u8]) -> Sprite {
 }
 
 /// Puts two pixels into a byte. A digit is the number of a colour, and a dot is transparent.
+/// Another character does not compile.
 const fn packed(rows: [&[u8; WIDTH]; ROWS]) -> [u8; WIDTH / 2 * ROWS] {
     const fn number(pixel: u8) -> u8 {
-        if pixel == b'.' { 0 } else { pixel - b'0' }
+        if pixel == b'.' {
+            return 0;
+        }
+        assert!(
+            pixel > b'0' && (pixel - b'0') as usize <= COLOURS,
+            "a pixel has a colour of the palette"
+        );
+        pixel - b'0'
     }
     let mut bytes = [0; WIDTH / 2 * ROWS];
     let mut place = 0;
