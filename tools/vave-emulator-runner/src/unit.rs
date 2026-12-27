@@ -112,8 +112,16 @@ pub(crate) struct Load {
     pub(crate) has_display: bool,
     /// The blocks since the start.
     pub(crate) blocks: u32,
-    /// The ticks of the longest input since the last answer, or 0 without any input.
-    pub(crate) input: u32,
+    /// The four numbers that the instrument chooses.
+    pub(crate) values: [u32; 4],
+}
+
+impl Load {
+    /// Returns the ticks of the longest input since the last answer, or 0 without any input.
+    pub(crate) const fn input(&self) -> u32 {
+        let [input, ..] = self.values;
+        input
+    }
 }
 
 /// An answer of either kind.
@@ -614,11 +622,7 @@ impl Unit {
         self.expect_silent_host_side()?;
         self.send_status_request();
         self.expect_no_reset(20)?;
-        let messages = self.take_messages();
-        let [message] = messages.as_slice() else {
-            return Err(format!("expected one status, found {messages:02x?}"));
-        };
-        read_status(message)
+        read_only_status(&self.take_messages())
     }
 
     /// Sets the count that the ADC reads from the battery.
@@ -750,8 +754,16 @@ pub(crate) fn read_answer(message: &[u8]) -> Result<Answer, String> {
     })
 }
 
+/// Reads the answer to a status request, which has to be the only message.
+pub(crate) fn read_only_status(messages: &[Vec<u8>]) -> Result<StatusAnswer, String> {
+    let [message] = messages else {
+        return Err(format!("expected one status, found {messages:02x?}"));
+    };
+    read_status(message)
+}
+
 /// Reads an answer to a status request.
-pub(crate) fn read_status(message: &[u8]) -> Result<StatusAnswer, String> {
+fn read_status(message: &[u8]) -> Result<StatusAnswer, String> {
     let &[
         0xf0,
         0x7d,
@@ -780,10 +792,6 @@ pub(crate) fn read_status(message: &[u8]) -> Result<StatusAnswer, String> {
         blocks_high,
         blocks_middle,
         blocks_low,
-        input_highest,
-        input_high,
-        input_middle,
-        input_low,
         ref values @ ..,
         0xf7,
     ] = message
@@ -792,12 +800,12 @@ pub(crate) fn read_status(message: &[u8]) -> Result<StatusAnswer, String> {
             "expected a status of version 2, found {message:02x?}"
         ));
     };
-    if values.len() != 12 {
+    let (values, rest) = values.as_chunks::<4>();
+    let (Ok(values), []) = (<[_; 4]>::try_from(values), rest) else {
         return Err(format!(
-            "the status has {} bytes after the first value",
-            values.len()
+            "expected a status with 4 values, found {message:02x?}"
         ));
-    }
+    };
     let pair = |high: u8, low: u8| u16::from(high) << 7 | u16::from(low);
     let join = |high: u32, low: u8| high << 7 | u32::from(low);
     Ok(StatusAnswer {
@@ -817,10 +825,39 @@ pub(crate) fn read_status(message: &[u8]) -> Result<StatusAnswer, String> {
                 join(join(blocks_highest.into(), blocks_high), blocks_middle),
                 blocks_low,
             ),
-            input: join(
-                join(join(input_highest.into(), input_high), input_middle),
-                input_low,
-            ),
+            values: values.map(|digits| digits.into_iter().fold(0, join)),
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{STATUS, read_only_status, read_status};
+
+    /// A status whose bytes after the blocks are `values`.
+    fn status(values: &[u8]) -> Vec<u8> {
+        let mut message = vec![0xf0, 0x7d, 0x56, 0x42, 4, 2, 0, 25, 0, 5, 0, 1, 0, 0, 9];
+        message.extend([1, 2, 3, 4, 0, 5, 6, 1, 0, 0, 1, 7]);
+        message.extend(values);
+        message.push(0xf7);
+        message
+    }
+
+    #[test]
+    fn a_status_gives_every_number() {
+        let values = [0, 0, 2, 5, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0];
+        let answer = read_only_status(&[status(&values)]).unwrap();
+        let load = answer.load;
+        assert_eq!((load.mean, load.slowest, load.blocks), (130, 388, 135));
+        assert_eq!(load.values, [261, 1, 1 << 21, 128]);
+    }
+
+    #[test]
+    fn a_status_with_a_missing_byte_or_beside_another_message_is_refused() {
+        for length in [0, 12, 15, 17, 20] {
+            assert!(read_status(&status(&vec![0; length])).is_err(), "{length}");
+        }
+        assert!(read_only_status(&[status(&[0; 16]), STATUS.to_vec()]).is_err());
+        assert!(read_only_status(&[]).is_err());
+    }
 }

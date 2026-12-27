@@ -472,7 +472,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         let third = unit.status()?.load;
         unit.expect_no_reset(2_000)?;
         let last = unit.status()?.load;
-        let inputs = [second.input > 0, third.input > 0, last.input > 0];
+        let inputs = [second.input() > 0, third.input() > 0, last.input() > 0];
         if inputs == [false, true, false] && last.mean < second.mean {
             Ok(unit)
         } else {

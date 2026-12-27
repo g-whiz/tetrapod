@@ -13,7 +13,7 @@ use crate::{
     hold::{ENABLED_FAULTS, FAULTS_ENABLE, HoldWatch},
     host_reads::{ENDPOINT_ACCESS, HostReads},
     machine::{FLASH_WINDOW, FLASH_WINDOW_BYTES},
-    panel::{PanelLog, Transfer},
+    panel::{MemoryPart, PanelLog, Transfer},
 };
 
 const COPY_CONTROL: u32 = 0x4_1300;
@@ -439,22 +439,26 @@ impl BoardBus {
 
     fn watch_panel(&mut self, address: u32, value: u32) {
         let soc = &mut self.soc;
-        let Some((is_data, transfer)) =
-            PanelLog::transfer(address, value, |register| soc.read32(register))
+        let Some(transfer) = PanelLog::transfer(address, value, |register| soc.read32(register))
         else {
             return;
         };
         self.display_transfers += 1;
         let cycle = soc.periph.cycles;
+        let mut read = |part: MemoryPart| -> Vec<u8> {
+            (part.start..part.start + part.bytes)
+                .map(|address| soc.read8(address))
+                .collect()
+        };
         match transfer {
-            Transfer::Byte(byte) if is_data => self.panel.data([byte].into_iter(), cycle),
-            Transfer::Byte(command) => self.panel.command(command, cycle),
-            Transfer::Memory(start, bytes) => {
-                let bytes: Vec<u8> = (start..start + bytes)
-                    .map(|address| soc.read8(address))
-                    .collect();
-                self.panel.data(bytes.into_iter(), cycle);
+            Transfer::Command(command) => self.panel.command(command, cycle),
+            Transfer::Data(byte) => self.panel.data([byte].into_iter(), cycle),
+            Transfer::CommandMemory(part) => {
+                for command in read(part) {
+                    self.panel.command(command, cycle);
+                }
             }
+            Transfer::DataMemory(part) => self.panel.data(read(part).into_iter(), cycle),
         }
     }
 

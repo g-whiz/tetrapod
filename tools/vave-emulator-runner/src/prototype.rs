@@ -5,6 +5,7 @@ use fm1_soc::periph::Action;
 use crate::{
     board::{Board, Stop},
     machine::{describe_log, power_on},
+    unit::{STATUS, StatusAnswer, read_only_status},
 };
 
 const LOG: &[u8] = b"vave-prototype: started\n";
@@ -130,6 +131,18 @@ impl Script {
             screen: Vec::new(),
             log,
         }
+    }
+
+    /// Asks for the status. The answer needs some time.
+    pub(crate) fn request_status(&mut self) {
+        let usb = &mut self.board.bus().soc.usb;
+        usb.midi_take();
+        usb.midi_send(&STATUS);
+    }
+
+    /// Returns the answer to the last request, which has to be the only message since then.
+    pub(crate) fn take_status(&mut self) -> Result<StatusAnswer, String> {
+        read_only_status(&self.board.bus().soc.usb.midi_take())
     }
 
     /// Runs for this many milliseconds and returns the loudest sample.

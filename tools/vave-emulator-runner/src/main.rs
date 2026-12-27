@@ -11,10 +11,10 @@ use std::{
 
 use vave_emulator_runner::{
     BlockCost, CacheShape, ChipModel, Cost, CostFigure, ImageCost, InterruptModel, MissCycles,
-    Output, Package, RamTimingCheck, SongReport, Step, StopAt, check_block, check_instrument,
-    check_prototype, check_ram_reader, check_ram_timing, check_recovery, check_results,
-    compare_cost_table, emulator_package, holds_log_register, largest_stages, measure_cost,
-    measure_drawing, measure_songs, measure_songs_in_time, record, report_ram_timing,
+    Output, Package, RamTimingCheck, ScreenCost, SongReport, Step, StopAt, check_block,
+    check_instrument, check_prototype, check_ram_reader, check_ram_timing, check_recovery,
+    check_results, compare_cost_table, emulator_package, holds_log_register, largest_stages,
+    measure_cost, measure_drawing, measure_songs, measure_songs_in_time, record, report_ram_timing,
 };
 use vave_kernels::{BLOCK_FRAMES, RESULTS_END, load::Stage};
 use vave_ram_timing::{CASES, FIRST_COMMAND, IMAGE_START, RESULT_WORDS, RESULTS_START, Results};
@@ -128,6 +128,16 @@ fn main() -> io::Result<ExitCode> {
             writeln!(io::stdout(), "{}", ram_timing_arguments())?;
             return Ok(ExitCode::SUCCESS);
         }
+        (
+            "package"
+            | "emulator-package"
+            | "song-times"
+            | "song-times-with-caches"
+            | "ram-timing-estimate"
+            | "ram-timing-executed"
+            | "ram-timing-arguments",
+            _,
+        ) => return usage(),
         _ => {}
     }
     let mut images = Vec::new();
@@ -258,16 +268,10 @@ fn chip_model(code: &str, data: &str, interrupt: &str) -> Result<ChipModel, Stri
     })
 }
 
-/// Writes the reports with the lines in which `vave-unit` prints them.
 fn song_times(reports: Vec<SongReport>) -> Converted {
     let mut lines = Vec::new();
     for report in reports {
-        let [first, second, third, fourth] = report.values;
-        writeln!(lines, "block_mean_permille = {}", report.mean)
-            .and_then(|()| writeln!(lines, "block_slowest_permille = {}", report.slowest))
-            .and_then(|()| writeln!(lines, "blocks = {}", report.blocks))
-            .and_then(|()| writeln!(lines, "values = {first} {second} {third} {fourth}"))
-            .map_err(|error| error.to_string())?;
+        writeln!(lines, "{report}").map_err(|error| error.to_string())?;
     }
     Ok((
         lines,
@@ -379,40 +383,34 @@ fn drawing_cost(image: &[u8]) -> Result<String, String> {
     let screens = measure_drawing(image, DRAWING_LIMIT_MS).map_err(|error| error.to_string())?;
     let percent = |part: u64, whole: u64| part * 1_000 / whole;
     let tenths = |value: u64| format!("{}.{} %", value / 10, value % 10);
-    let cycles = |steps: &[Step]| -> u64 {
-        let costs = steps.iter().map(|step| step.cost.calibrated_cycles());
-        costs.sum()
-    };
-    let tiles = |steps: &[Step]| -> usize { steps.iter().map(|step| step.tiles).sum() };
     let mut lines = vec![format!(
         "calibrated cycles of a picture, without the transfer to the display and without misses of the caches\n{:<42} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>9} {:>9}",
         "screen", "full", "of 1/30 s", "tiles", "later", "of 1/30 s", "tiles", "step", "of block"
     )];
-    let mut largest = 0;
+    let mut largest = None;
     for screen in &screens {
-        let Some((full, later)) = screen.pictures.split_first() else {
-            continue;
-        };
-        let slowest = later.iter().map(|steps| cycles(steps)).max();
-        let slowest = slowest.unwrap_or_default();
-        let most_tiles = later.iter().map(|steps| tiles(steps)).max();
-        let steps = screen.pictures.iter().flatten();
-        let step = steps.map(|step| step.cost.calibrated_cycles()).max();
-        let step = step.unwrap_or_default();
-        largest = largest.max(percent(step, CYCLES_PER_BLOCK));
+        let Drawn {
+            full,
+            full_tiles,
+            later,
+            later_tiles,
+            step,
+        } = Drawn::of(screen)?;
+        largest = largest.max(Some(percent(step, CYCLES_PER_BLOCK)));
         lines.push(format!(
             "{:<42} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>9} {:>9}",
             screen.name,
-            cycles(full),
-            tenths(percent(cycles(full), CYCLES_PER_PICTURE)),
-            tiles(full),
-            slowest,
-            tenths(percent(slowest, CYCLES_PER_PICTURE)),
-            most_tiles.unwrap_or_default(),
+            full,
+            tenths(percent(full, CYCLES_PER_PICTURE)),
+            full_tiles,
+            later,
+            tenths(percent(later, CYCLES_PER_PICTURE)),
+            later_tiles,
             step,
             tenths(percent(step, CYCLES_PER_BLOCK)),
         ));
     }
+    let largest = largest.ok_or("the image has drawn no screen")?;
     let (largest_text, limit) = (tenths(largest), tenths(STEP_LIMIT));
     lines.push(format!(
         "the slowest step needs {largest_text} of a block, and the limit is {limit}"
@@ -422,6 +420,50 @@ fn drawing_cost(image: &[u8]) -> Result<String, String> {
         return Err(table);
     }
     Ok(table)
+}
+
+/// What the pictures of a screen cost, in calibrated cycles.
+struct Drawn {
+    /// The first picture, which is whole.
+    full: u64,
+    full_tiles: usize,
+    /// The most that any later picture took, or 0 without one.
+    later: u64,
+    later_tiles: usize,
+    /// The slowest step of all pictures.
+    step: u64,
+}
+
+impl Drawn {
+    fn of(screen: &ScreenCost) -> Result<Self, String> {
+        let cycles = |step: &Step| step.cost.calibrated_cycles();
+        let picture = |steps: &Vec<Step>| -> (u64, usize) {
+            let tiles = steps.iter().map(|step| step.tiles).sum();
+            (steps.iter().map(cycles).sum(), tiles)
+        };
+        let missing = |what: &str| format!("the screen {} has no {what}", screen.name);
+        let (full, later) = screen
+            .pictures
+            .split_first()
+            .ok_or_else(|| missing("picture"))?;
+        let slowest = screen.pictures.iter().flatten().map(cycles).max();
+        let (full, full_tiles) = picture(full);
+        Ok(Self {
+            full,
+            full_tiles,
+            later: later
+                .iter()
+                .map(|steps| picture(steps).0)
+                .max()
+                .unwrap_or(0),
+            later_tiles: later
+                .iter()
+                .map(|steps| picture(steps).1)
+                .max()
+                .unwrap_or(0),
+            step: slowest.ok_or_else(|| missing("step"))?,
+        })
+    }
 }
 
 fn cost(image: &[u8]) -> Result<String, String> {

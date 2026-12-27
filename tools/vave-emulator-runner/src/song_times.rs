@@ -1,14 +1,18 @@
+use core::fmt;
+
 use crate::{
     chip_model::{ChipModel, ChipTime},
     machine::power_on,
     prototype::Script,
-    unit::{STATUS, read_status},
+    unit::Load,
 };
 
 /// The message for the test command `play-demo`.
 const PLAY_DEMO: [u8; 6] = [0xf0, 0x7d, 0x56, 0x42, 0x17, 0xf7];
 /// The reports of the instrument, which come in turn. Each one has a number and 5 values.
-const REPORTS: usize = 109;
+const REPORTS: u8 = 109;
+/// The bits of a value in the slowest time. The mean time holds the ones above them.
+const HALF_BITS: u32 = 14;
 const START_MILLIS: u64 = 2_000;
 /// The time for several rounds of the measurement.
 const MEASURED_MILLIS: u64 = 1_500;
@@ -19,19 +23,46 @@ const START_CHIP_MILLIS: u64 = 100;
 /// The time for an answer, which waits until the image has played its block.
 const ANSWER_MILLIS: u64 = 30;
 
-/// One answer of a build that times the songs. The names are those of the status message, of
-/// which such a build uses every number for its results.
+/// One report of a build that times the songs.
+///
+/// It is displayed as the lines in which `vave-unit` prints the status message that held it.
+/// Such a build uses every number of the message for its results, whatever their names say.
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SongReport {
-    /// The mean time, which holds the upper 14 bits of the last value.
-    pub mean: u16,
-    /// The slowest time, which holds the lower 14 bits of the last value.
-    pub slowest: u16,
-    /// The fourth value.
-    pub blocks: u32,
-    /// The number of the report below the finished rounds, and the first three values.
-    pub values: [u32; 4],
+    /// The number of the report, from 0.
+    pub number: u8,
+    /// The finished rounds.
+    pub rounds: u32,
+    /// The values, of which the last one has 28 bits.
+    pub values: [u32; 5],
+}
+
+impl SongReport {
+    const fn of(load: &Load) -> Self {
+        let [numbers, first, second, third] = load.values;
+        let last = (load.mean as u32) << HALF_BITS | load.slowest as u32;
+        Self {
+            number: numbers.to_le_bytes()[0],
+            rounds: numbers >> 8,
+            values: [first, second, third, load.blocks, last],
+        }
+    }
+}
+
+impl fmt::Display for SongReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [first, second, third, fourth, last] = self.values;
+        let numbers = self.rounds << 8 | u32::from(self.number);
+        writeln!(f, "block_mean_permille = {}", last >> HALF_BITS)?;
+        writeln!(
+            f,
+            "block_slowest_permille = {}",
+            last & ((1 << HALF_BITS) - 1)
+        )?;
+        writeln!(f, "blocks = {fourth}")?;
+        write!(f, "values = {numbers} {first} {second} {third}")
+    }
 }
 
 /// Lets a test build time the songs of the real engine, and returns the reports, whose
@@ -103,52 +134,39 @@ fn collect(
 ) -> Result<Vec<SongReport>, String> {
     let mut reports = Vec::new();
     for number in 0..REPORTS {
-        let usb = &mut script.board.bus().soc.usb;
-        usb.midi_take();
-        usb.midi_send(&STATUS);
+        script.request_status();
         wait(script, ANSWER_MILLIS)?;
-        let messages = script.board.bus().soc.usb.midi_take();
-        let [message] = messages.as_slice() else {
-            return Err(format!("expected one status, found {messages:02x?}"));
-        };
-        let load = read_status(message)?.load;
-        let values = values(message);
-        let [first, ..] = values;
-        if usize::try_from(first & 0xff) != Ok(number) || first >> 8 == 0 {
-            return Err(format!("expected the report {number}, found {values:?}"));
+        let report = SongReport::of(&script.take_status()?.load);
+        if report.number != number || report.rounds == 0 {
+            return Err(format!("expected the report {number}, found {report:?}"));
         }
-        reports.push(SongReport {
-            mean: load.mean,
-            slowest: load.slowest,
-            blocks: load.blocks,
-            values,
-        });
+        reports.push(report);
     }
     Ok(reports)
 }
 
-/// Returns the last four numbers of a status, of 28 bits each, with the higher bits first.
-fn values(message: &[u8]) -> [u32; 4] {
-    let digits = message.split_last().map_or(message, |(_, rest)| rest);
-    let numbers = digits.rchunks(4).map(|digits| {
-        let join = |number, digit: &u8| number << 7 | u32::from(*digit);
-        digits.iter().fold(0, join)
-    });
-    let mut values = [0; 4];
-    for (place, number) in values.iter_mut().rev().zip(numbers) {
-        *place = number;
-    }
-    values
-}
-
 #[cfg(test)]
 mod tests {
-    use super::values;
+    use super::SongReport;
+    use crate::unit::Load;
 
     #[test]
-    fn the_values_are_the_last_numbers_of_a_message() {
-        let mut message = vec![0xf0, 1, 2, 3];
-        message.extend([0, 0, 2, 5, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0xf7]);
-        assert_eq!(values(&message), [261, 1, 1 << 21, 128]);
+    fn a_report_is_displayed_with_the_numbers_of_its_message() {
+        let load = Load {
+            mean: 3,
+            slowest: 5,
+            late: 0,
+            pictures: 0,
+            has_display: true,
+            blocks: 7,
+            values: [2 << 8 | 0x6c, 11, 13, 17],
+        };
+        let report = SongReport::of(&load);
+        assert_eq!((report.number, report.rounds), (108, 2));
+        assert_eq!(report.values, [11, 13, 17, 7, 3 << 14 | 5]);
+        assert_eq!(
+            report.to_string(),
+            "block_mean_permille = 3\nblock_slowest_permille = 5\nblocks = 7\nvalues = 620 11 13 17"
+        );
     }
 }

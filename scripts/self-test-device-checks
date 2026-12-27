@@ -63,6 +63,17 @@ expect_rejection() {
     expect_failure "${reason}" "${root}/scripts/emulator-runner" run -- "${check}" "${@:2:$#-2}"
 }
 
+# A check with a wrong number of files has to print the usage, and not read what is there.
+for arguments in "song-times" "cost" "ram-timing-estimate one" "package one two three"; do
+    status=0
+    read -ra words <<<"${arguments}"
+    "${root}/scripts/emulator-runner" run -- "${words[@]}" >/dev/null 2>"${work}/usage.txt" || status=$?
+    if [[ ${status} -ne 2 ]] || ! grep --quiet '^usage: vave-emulator-runner' "${work}/usage.txt"; then
+        printf 'self-test-device-checks: %s exited %s without the usage\n' "${arguments}" "${status}" >&2
+        exit 1
+    fi
+done
+
 release="${images}/vave-firmware.bin"
 test="${images}/vave-firmware-test.bin"
 core="${images}/vave-recovery-core.bin"

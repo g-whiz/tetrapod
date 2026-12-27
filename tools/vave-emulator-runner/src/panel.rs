@@ -47,9 +47,19 @@ pub(crate) struct PanelLog {
 /// What a write to a register sends to the display.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Transfer {
-    Byte(u8),
-    /// A number of bytes from an address in memory.
-    Memory(u32, u32),
+    Command(u8),
+    Data(u8),
+    /// Some commands from the memory.
+    CommandMemory(MemoryPart),
+    /// Some data from the memory.
+    DataMemory(MemoryPart),
+}
+
+/// Bytes in the memory of the image.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MemoryPart {
+    pub(crate) start: u32,
+    pub(crate) bytes: u32,
 }
 
 impl PanelLog {
@@ -58,13 +68,22 @@ impl PanelLog {
         address: u32,
         value: u32,
         mut read: impl FnMut(u32) -> u32,
-    ) -> Option<(bool, Transfer)> {
-        let transfer = match address {
-            SPI_BYTE => Transfer::Byte(value.to_le_bytes()[0]),
-            SPI_COUNT => Transfer::Memory(read(SPI_ADDRESS), value),
-            _ => return None,
+    ) -> Option<Transfer> {
+        if !matches!(address, SPI_BYTE | SPI_COUNT) {
+            return None;
+        }
+        let [byte, ..] = value.to_le_bytes();
+        let part = MemoryPart {
+            start: read(SPI_ADDRESS),
+            bytes: value,
         };
-        Some((read(PORT_C_OUTPUT) & DATA_PIN != 0, transfer))
+        let is_data = read(PORT_C_OUTPUT) & DATA_PIN != 0;
+        Some(match (address == SPI_BYTE, is_data) {
+            (true, true) => Transfer::Data(byte),
+            (true, false) => Transfer::Command(byte),
+            (false, true) => Transfer::DataMemory(part),
+            (false, false) => Transfer::CommandMemory(part),
+        })
     }
 
     pub(crate) fn command(&mut self, command: u8, cycle: u64) {

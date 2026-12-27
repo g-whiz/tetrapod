@@ -5,7 +5,7 @@ use crate::{
     prototype::{
         CLIP_KEYS, EDIT, HOME, MIXER_KEY, OVERVIEW_KEY, PrototypeError, SCENE_KEY, Script, expect,
     },
-    unit::{BATTERY_CHANNEL, STATUS, StatusAnswer, read_status},
+    unit::{BATTERY_CHANNEL, StatusAnswer},
 };
 
 const MASTER_CHANNEL: usize = 4;
@@ -43,7 +43,7 @@ const CHANGING_LOOKS: usize = 5;
 /// The difference in brightness that a look may show, because it cuts off some sweeps.
 const LOOK_ERROR: f32 = 0.08;
 
-/// A count far below that of a battery that others call low, 557 to 565.
+/// A count far below 557, at which fm1-rust warns of a low battery.
 const EMPTY_BATTERY: u16 = 500;
 
 /// What an image may play.
@@ -176,7 +176,7 @@ pub fn check_instrument(
     script.wait(1_000)?;
     let late_status = ask(&mut script)?;
     expect_in_time(&late_status)?;
-    if late_status.battery != [3, 116] {
+    if late_status.battery.map(u16::from) != [EMPTY_BATTERY >> 7, EMPTY_BATTERY & 0x7f] {
         return Err(InstrumentError::Status(format!(
             "expected the battery count {EMPTY_BATTERY}, found {late_status:?}"
         )));
@@ -326,15 +326,7 @@ fn expect_test_lights(looks: &[[f32; 41]]) -> Result<(), InstrumentError> {
 }
 
 fn ask(script: &mut Script) -> Result<StatusAnswer, InstrumentError> {
-    let usb = &mut script.board.bus().soc.usb;
-    usb.midi_take();
-    usb.midi_send(&STATUS);
+    script.request_status();
     script.wait(50)?;
-    let messages = script.board.bus().soc.usb.midi_take();
-    let [message] = messages.as_slice() else {
-        return Err(InstrumentError::Status(format!(
-            "expected one status, found {messages:02x?}"
-        )));
-    };
-    read_status(message).map_err(InstrumentError::Status)
+    script.take_status().map_err(InstrumentError::Status)
 }
