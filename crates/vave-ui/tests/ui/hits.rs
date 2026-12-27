@@ -96,6 +96,117 @@ fn knobs_change_only_the_held_steps_and_keep_them() {
     assert_eq!((second.level().number(), second.pan().number()), (80, 16));
     assert_eq!(second.engine_value().number(), -8);
     assert_eq!(second.chance().number(), 85);
+    let lengths = [first, second].map(|note| note.length().number());
+    assert_eq!(lengths, [240, 4 * 240]);
+}
+
+#[test]
+fn select_changes_the_length_of_a_held_step_and_not_the_row() {
+    for on in [0, 1] {
+        let mut stage = Stage::new();
+        stage.open(on, 0);
+        stage.press(white(2));
+        stage.turn(Knob::Select, 3);
+        assert_eq!(stage.notes(on, 0), [(2, 64, 0, 100)]);
+        stage.turn(Knob::Select, -1);
+        assert_eq!(stage.notes(on, 0), [(2, 48, 0, 100)]);
+        stage.turn(Knob::Select, -100);
+        stage.release(white(2));
+        assert_eq!(stage.notes(on, 0), [(2, 16, 0, 100)], "at least a step");
+        stage.turn(Knob::Select, 1);
+        stage.tap(white(0));
+        assert_eq!(stage.notes(on, 0), [(0, 16, 1, 100), (2, 16, 0, 100)]);
+    }
+}
+
+#[test]
+fn a_longer_step_takes_the_place_of_those_it_covers_when_released() {
+    let mut stage = drums();
+    stage.tap(white(3));
+    stage.tap(white(6));
+    stage.press(white(1));
+    stage.turn(Knob::Select, 3);
+    assert_eq!(stage.notes(0, 0).len(), 3);
+    stage.release(white(1));
+    assert_eq!(stage.notes(0, 0), [(1, 64, 0, 100), (6, 16, 0, 100)]);
+}
+
+/// Returns a stage with a drum hit that lasts from step 2 to step 5.
+fn long_hit() -> Stage {
+    let mut stage = drums();
+    stage.press(white(2));
+    stage.turn(Knob::Select, 3);
+    stage.release(white(2));
+    stage
+}
+
+#[test]
+fn the_key_of_a_covered_step_means_the_longer_note() {
+    let mut stage = long_hit();
+    let (white_keys, _) = stage.lit_keys();
+    assert_eq!(white_keys, [2, 3, 4, 5]);
+    stage.press(white(4));
+    stage.turn(Knob::One, -5);
+    stage.turn(Knob::Select, 1);
+    stage.release(white(4));
+    stage.wait(1_000);
+    assert_eq!(stage.notes(0, 0), [(2, 80, 0, 80)]);
+    stage.tap(white(7));
+    assert_eq!(stage.notes(0, 0), [(2, 80, 0, 80), (7, 16, 0, 100)]);
+}
+
+#[test]
+fn two_keys_on_the_same_note_change_it_once() {
+    let mut stage = long_hit();
+    stage.press(white(2));
+    stage.press(white(4));
+    stage.turn(Knob::One, -5);
+    stage.turn(Knob::Select, -1);
+    stage.release(white(2));
+    stage.release(white(4));
+    stage.wait(1_000);
+    assert_eq!(stage.notes(0, 0), [(2, 48, 0, 80)]);
+}
+
+#[test]
+fn short_presses_of_two_keys_on_the_same_note_remove_it() {
+    for keys in [[2, 4], [4, 2], [3, 4]] {
+        let mut stage = long_hit();
+        stage.press(white(keys[0]));
+        stage.press(white(keys[1]));
+        stage.release(white(keys[0]));
+        stage.release(white(keys[1]));
+        stage.wait(1_000);
+        assert_eq!(stage.notes(0, 0), [], "keys {keys:?}");
+        assert!(stage.interface.take_refusal().is_none());
+    }
+}
+
+#[test]
+fn a_tap_on_a_covered_step_removes_the_note_and_a_double_tap_splits_it() {
+    let mut stage = long_hit();
+    stage.tap(white(4));
+    stage.wait(100);
+    assert_eq!(stage.notes(0, 0).len(), 1, "a second tap may follow");
+    stage.tap(white(4));
+    stage.wait(1_000);
+    assert_eq!(stage.notes(0, 0), [(2, 32, 0, 100), (4, 32, 0, 100)]);
+    stage.tap(white(3));
+    stage.wait(1_000);
+    assert_eq!(stage.notes(0, 0), [(4, 32, 0, 100)]);
+}
+
+#[test]
+fn taps_on_two_covered_steps_do_not_split() {
+    let mut stage = long_hit();
+    stage.tap(white(4));
+    stage.tap(white(3));
+    stage.wait(1_000);
+    assert_eq!(
+        stage.notes(0, 0),
+        [(3, 16, 0, 100)],
+        "the first tap removes the note before the second one enters another"
+    );
 }
 
 #[test]

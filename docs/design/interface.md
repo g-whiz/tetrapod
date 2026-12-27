@@ -506,7 +506,7 @@ OD-78 leaves the choice of the knobs open. In every step editor, the screen show
 
 To automate a value, the user opens the page that shows it, holds SEQ, and turns its knob (OD-157). While SEQ is held, the white keys choose the step that the value is written to (proposal). Question 42 in Section 6 asks what the user hears and sees meanwhile.
 
-Pressing a key enters a note if there is none. If the note already existed, a short press removes it when the key is released, unless a knob, including SELECT, was turned in the meantime. For a melody note that began at an earlier step, the removal waits for a possible second tap, as described below.
+Pressing a key enters a note if there is none. If the note already existed, a short press removes it when the key is released, unless a knob, including SELECT, was turned in the meantime. For a note that began at an earlier step, the removal waits for a possible second tap, as described below.
 
 In the step editor of a drum or sampler clip, the key of a step stands for the note of the selected row at that step.
 
@@ -515,6 +515,7 @@ The step editor of a sampler clip works like that of a drum clip, with a row for
 These proposals complete the rolls and lengths of OD-160 in the step editors of drums and chops:
 
 - While the key of a step is held, turning SELECT forward lengthens its note, and turning it back shortens it, as in a melody. The row does not change then.
+- If a longer note of the selected row covers a step, the key of that step means the longer note, as if the user had pressed its first step (question 49 in Section 6). A single tap removes the note, and a double tap splits it at the step of the key, as in a melody. The light of the key is on, because pressing it means a note that exists.
 - The bar of a chop with an envelope covers the length of its note, because the end of the note releases the chop.
 - The bar of a single drum hit or of a chop in shot mode, without repeats, keeps the width of one step, because the length does not end the sound (OD-168 for drum hits). If the note is longer, a dim outline shows the rest of the length.
 - The large view of OD-161 shows the held note with its repeats, their brightness, and its shift. It goes away when the key is released.
@@ -770,7 +771,7 @@ The owner answers these questions, unless one names another way.
 46. Answered by OD-165 (Section 3.3).
 47. Answered by OD-160 (Section 3.9).
 48. Answered by OD-159 (Section 3.9).
-49. What does the key of a step do in the step editors of drums and chops if a longer note of the selected row covers that step? It could mean that note, as in a melody (OD-80), or enter a new one, which ends the longer note when it plays.
+49. What does the key of a step do in the step editors of drums and chops if a longer note of the selected row covers that step? The project proposes that it means that note, as in a melody (OD-80 and Section 5.8), and `vave-ui` does this. The other way would enter a new note, which ends the longer one when it plays.
 54. Does an open hi-hat also end a closed one, or does only a closed one end an open one (Section 5.11.4)?
 
 ## 7. Security Considerations

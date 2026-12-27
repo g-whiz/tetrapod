@@ -190,6 +190,8 @@ struct Peek {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct TappedNote {
     place: NotePlace,
+    /// The step at which a second tap splits it.
+    selected: ClipStep,
     since: Time,
 }
 
@@ -823,8 +825,9 @@ impl Interface {
                 }
                 (_, Place::White(number)) => {
                     let step = notes::step(self.page * PAGE_STEPS + number);
-                    let is_set = NoteNumber::new(self.sound())
-                        .is_ok_and(|sound| notes::get(session, self.place(step, sound)).is_some());
+                    let is_set = NoteNumber::new(self.sound()).is_ok_and(|sound| {
+                        notes::sounding(session, self.place(step, sound)).is_some()
+                    });
                     let position = session.position(self.clip());
                     let is_played = position.is_some_and(|position| position.step() == step);
                     is_set != is_played
@@ -981,6 +984,7 @@ impl Interface {
         } else {
             self.tapped = Some(TappedNote {
                 place: note.place,
+                selected: note.selected,
                 since: now,
             });
             Ok(())
@@ -1445,7 +1449,9 @@ impl Interface {
             }
             (Screen::Steps, TrackKind::Synthesizer) => self.turn_step(detents, session),
             (Screen::Steps, kind @ (TrackKind::Drums | TrackKind::Sampler)) => {
-                if self.held_notes().next().is_none() {
+                if self.held_notes().next().is_some() {
+                    self.stretch_held_notes(detents.into(), session);
+                } else {
                     let sound = moved(self.sound(), detents, kind.sounds().into());
                     self.select_sound(sound);
                 }
@@ -1501,26 +1507,44 @@ impl Interface {
         let difference = i16::from(step.number()) - i16::from(self.step.number());
         self.step = step;
         self.page = step.number() / PAGE_STEPS;
+        self.stretch_held_notes(difference, session);
+        self.show_selected_notes(session);
+    }
+
+    /// Lets each held note last for more steps, or for fewer if `steps` is negative.
+    fn stretch_held_notes(&mut self, steps: i16, session: &mut Session) {
         let mut result = Ok(());
-        for hold in self.holds.iter().flatten() {
-            if let Action::Note(note) = hold.action {
-                result = result.and(notes::stretch(session, note.place, difference));
-            }
+        for place in self.places_of_held_notes() {
+            result = result.and(notes::stretch(session, place, steps));
         }
         self.note(result);
-        self.show_selected_notes(session);
+    }
+
+    /// Returns each note whose key is down once, also when several keys hold it.
+    fn places_of_held_notes(&self) -> impl Iterator<Item = NotePlace> {
+        let place = |hold: &Option<Hold>| match hold.as_ref()?.action {
+            Action::Note(note) => Some(note.place),
+            Action::Nothing
+            | Action::Sound(_)
+            | Action::Clip(..)
+            | Action::Fill
+            | Action::Throw(..) => None,
+        };
+        let places = self.holds.iter().filter_map(place);
+        places.clone().enumerate().filter_map(move |(index, note)| {
+            let is_first = !places.clone().take(index).any(|other| other == note);
+            is_first.then_some(note)
+        })
     }
 
     /// Changes a value of each held note.
     fn change_notes(&mut self, knob: u8, detents: i8, session: &mut Session) {
         let page = self.value_page;
         let mut result = Ok(());
-        for hold in self.holds.iter().flatten() {
-            if let Action::Note(held) = hold.action
-                && let Some(note) = notes::get(session, held.place)
-            {
+        for place in self.places_of_held_notes() {
+            if let Some(note) = notes::get(session, place) {
                 let note = notes::turned(note, page, knob, detents);
-                result = result.and(notes::put(session, held.place.clip, note));
+                result = result.and(notes::put(session, place.clip, note));
             }
         }
         self.note(result);
@@ -1742,29 +1766,42 @@ impl Interface {
         }
     }
 
-    /// Enters a note at a step of the selected sound, or takes hold of the one there.
+    /// Enters a note at a step of the selected sound, or takes hold of the one that covers it.
     fn press_step_key(&mut self, key: Key, number: u8, session: &mut Session) -> Action {
         let step = notes::step(self.page * PAGE_STEPS + number);
         let Some(sound) = NoteNumber::new(self.sound()).ok() else {
             return Action::Nothing;
         };
-        let place = self.place(step, sound);
-        let origin = if notes::get(session, place).is_some() {
-            Origin::Old
-        } else {
-            let result = notes::add(session, place);
-            self.note(result);
-            if result.is_err() {
-                return Action::Nothing;
-            }
-            Origin::New
+        let Some(note) = self.take_hold(self.place(step, sound), session) else {
+            return Action::Nothing;
         };
         if !session.is_running() {
             session.play(self.track, key, sound, Level::FULL);
         }
-        Action::Note(HeldNote {
-            place,
-            selected: step,
+        Action::Note(note)
+    }
+
+    /// Takes hold of the note that sounds at a place, or enters one there. Returns `None` if
+    /// the song refuses it.
+    fn take_hold(&mut self, here: NotePlace, session: &mut Session) -> Option<HeldNote> {
+        let is_same = |tapped: &mut TappedNote| {
+            let NotePlace { clip, number, .. } = tapped.place;
+            (clip, tapped.selected, number) == (here.clip, here.step, here.number)
+        };
+        let first_tap = self.tapped.take_if(is_same);
+        self.finish_tap(session);
+        let (step, origin) = if let Some(note) = notes::sounding(session, here) {
+            let origin = first_tap.map_or(Origin::Old, |_| Origin::SecondTap);
+            (note.step(), origin)
+        } else {
+            let result = notes::add(session, here);
+            self.note(result);
+            result.ok()?;
+            (here.step, Origin::New)
+        };
+        Some(HeldNote {
+            place: NotePlace { step, ..here },
+            selected: here.step,
             origin,
             is_changed: false,
         })
@@ -1775,35 +1812,10 @@ impl Interface {
         let Some(number) = self.number_of(key) else {
             return Action::Nothing;
         };
-        let here = self.place(self.step, number);
-        let is_same = |tapped: &mut TappedNote| {
-            tapped.place.number == number && tapped.place.clip == here.clip
-        };
-        let first_tap = self.tapped.take_if(is_same);
-        self.finish_tap(session);
         self.show_note(number.number());
         session.play(self.track, key, number, Level::FULL);
-        let (place, origin) = if let Some(note) = notes::sounding(session, here) {
-            let place = NotePlace {
-                step: note.step(),
-                ..here
-            };
-            let origin = first_tap.map_or(Origin::Old, |_| Origin::SecondTap);
-            (place, origin)
-        } else {
-            let result = notes::add(session, here);
-            self.note(result);
-            if result.is_err() {
-                return Action::Sound(self.track);
-            }
-            (here, Origin::New)
-        };
-        Action::Note(HeldNote {
-            place,
-            selected: self.step,
-            origin,
-            is_changed: false,
-        })
+        let held = self.take_hold(self.place(self.step, number), session);
+        held.map_or(Action::Sound(self.track), Action::Note)
     }
 
     fn peek_at(&mut self, key: Key, screen: Screen, session: &mut Session, now: Time) {

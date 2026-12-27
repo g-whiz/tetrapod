@@ -225,10 +225,8 @@ The simple sounds of `vave-demo` ignore the end of a note for drums and for chop
 
 For a single drum hit without repeats, the length changes nothing in the sound of the hit itself (OD-168). It still sets when the modulation envelopes are released, and over which time repeats spread once the user adds them. The rejected alternative was to cut the hit at the end of its note, because short notes would then cut off cymbals.
 
-OD-159 to OD-162 need these changes, all in `vave-ui`:
+OD-160 and OD-161 still need these changes, both in `vave-ui`:
 
-- The step editor of drums and chops gives each new note the length of a sixteenth and cannot change it. It needs a control for the length (Section 5.8 of `docs/design/interface.md`).
-- It looks only for a note that begins on a step. A step that a longer note covers therefore gets a second note.
 - No control sets whether the level of the repeats stays, falls, or rises, so the brightness of OD-160 would be the same for all repeats.
 - No step editor has the large view of a held step (OD-161).
 
