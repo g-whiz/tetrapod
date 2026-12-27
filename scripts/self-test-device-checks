@@ -63,6 +63,17 @@ expect_rejection() {
     expect_failure "${reason}" "${root}/scripts/emulator-runner" run -- "${check}" "${@:2:$#-2}"
 }
 
+# A check with a wrong number of files has to print the usage, and not read what is there.
+for arguments in "song-times" "cost" "ram-timing-estimate one" "package one two three"; do
+    status=0
+    read -ra words <<<"${arguments}"
+    "${root}/scripts/emulator-runner" run -- "${words[@]}" >/dev/null 2>"${work}/usage.txt" || status=$?
+    if [[ ${status} -ne 2 ]] || ! grep --quiet '^usage: vave-emulator-runner' "${work}/usage.txt"; then
+        printf 'self-test-device-checks: %s exited %s without the usage\n' "${arguments}" "${status}" >&2
+        exit 1
+    fi
+done
+
 release="${images}/vave-firmware.bin"
 test="${images}/vave-firmware-test.bin"
 core="${images}/vave-recovery-core.bin"
@@ -376,6 +387,23 @@ assemble_calls "${work}/one-formatter.elf" <<'EOF'
 table:
     .long "<Plain as core::fmt::Display>::fmt"
 EOF
+# Holds a part of the measurement, but no function that its call can lead to.
+assemble_calls "${work}/no-measurement.elf" <<'EOF'
+    [--sp] = rets
+    call 1f
+    pc = [sp++]
+    .globl _RNvMNtNtC8vave_app3app11measurementNtB2_11Measurement4step
+    .type _RNvMNtNtC8vave_app3app11measurementNtB2_11Measurement4step,@function
+_RNvMNtNtC8vave_app3app11measurementNtB2_11Measurement4step:
+1:
+    [--sp] = rets
+    call r4
+    pc = [sp++]
+    .globl "vave_kernels::probe::add_up"
+    .type "vave_kernels::probe::add_up",@function
+"vave_kernels::probe::add_up":
+    rts
+EOF
 assemble_calls "${work}/register-stack.elf" <<'EOF'
     sp = r4
     rts
@@ -592,7 +620,7 @@ cp -- "${images}/vave-prototype.bin" "${work}/prototype.bin"
 expect_package_failure "does not name the FM-1" prototype.bin "${images}/vave-prototype.elf"
 expect_rejection recovery-block "${images}/vave-prototype.bin" "${test}" "${core}" "the recovery core in the release build differs"
 expect_rejection prototype "${images}/vave-firmware-emulator.bin" "expected only the line of the start"
-expect_rejection prototype "${work}/blind.bin" "the screen stays the same after: a key on the first screen"
+expect_rejection prototype "${work}/blind.bin" "the screen stays the same after: a screen key"
 expect_rejection prototype "${work}/deaf.bin" "the loudest sample is 0 in: a clip of drums"
 expect_rejection prototype "${work}/mute.bin" "the loudest sample is 0 in: a clip of drums"
 expect_rejection prototype "${work}/reset.bin" "the processor faulted: the image reset the chip"
@@ -636,6 +664,7 @@ expect_depth_failure "other holds the instruction 'sp = r4'" register-stack.elf
 expect_depth_failure "can call itself" recursion.elf
 expect_depth_failure "core::fmt::write at" formatter.elf
 expect_depth_failure "core::fmt::write can call 1 functions through an address, and the list says 8: <Plain as" one-formatter.elf
+expect_depth_failure "Measurement>::step can call 0 functions through an address, and the list says 1: none" no-measurement.elf
 expect_depth_failure "other leaves with the wrong stack" left-over.elf
 expect_depth_failure "with two depths of the stack" loop.elf
 expect_depth_failure "of the 2048 bytes of the main stack, and 1024 must stay unused" small-main.elf
@@ -664,25 +693,132 @@ done
 expect_failure "no symbols of functions" "${root}/scripts/check-wide-math" "${work}/none.elf"
 expect_failure "only functions that are exceptions" "${root}/scripts/check-wide-math" "${work}/exempt.elf"
 
-# Every part of a song takes 1,000 ticks in these reports, which are 10,000 instructions.
-# The last report has only two values.
-song_report() {
-    printf 'block_mean_permille = 0\nblock_slowest_permille = %s\nblocks = %s\n' "$3" "$3"
-    printf 'values = %s 16000 16000 %s\n' "$(("$1" * 256 + "$2"))" "$3"
+# Writes the reports and the estimates of songs in which every part takes another time. The
+# interrupts take 5% of the time, and the net factor is 1.00, except in the song drums, where
+# it is 1.02 on CPU0 and 0.99 on CPU1. The last report has only three values.
+python3 -I - "${work}" "${root}/scripts/song-times-table" <<'PYTHON'
+import re
+import sys
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+from pathlib import Path
+
+SONGS = {
+    "busy": ("Sampler", "Synthesizer", "Synthesizer", "Drums"),
+    "load": ("Sampler", "Synthesizer", "Synthesizer", "Drums"),
+    "drums": ("Synthesizer", "Synthesizer", "Drums", "Drums"),
+    "slowest": ("Synthesizer", "Synthesizer", "Drums", "Drums"),
 }
-for number in {0..107}; do
-    song_report 1 "${number}" 16000
-done >"${work}/short-times.txt"
-{ cat "${work}/short-times.txt" && song_report 1 108 0; } >"${work}/times.txt"
-{ cat "${work}/times.txt" && song_report 0 7 16000; } >"${work}/new-times.txt"
-{ cat "${work}/times.txt" && song_report 1 108 16000; } >"${work}/more-times.txt"
-for song in busy load drums slowest; do
-    printf 'song-%s 10000 1 1 1\n' "${song}" "${song}-cpu0" "${song}-cpu1"
-done >"${work}/cost.txt"
-sed 's/^song-drums 10000/song-drums 9600/' "${work}/cost.txt" >"${work}/other-cost.txt"
+MIXER = "Mix", "Delay", "Reverb", "Limiter"
+NET = {("drums", "CPU0"): 1.02, ("drums", "CPU1"): 0.99}
+work = Path(sys.argv[1])
+groups, costs = [], []
+
+
+def estimate(name, instructions):
+    costs.append(f"{name} {instructions} 1 1 {instructions * 2}")
+
+
+for number, (song, kinds) in enumerate(SONGS.items()):
+    # Thousands of instructions with the interrupts.
+    stages = [20 + number, 30, 31, 40, 5, 6, 7, 8]
+    cores = {"CPU0": sum(stages[:2]), "CPU1": sum(stages[2:])}
+    for slowest in (*cores.values(), sum(stages), *stages):
+        groups += [slowest * 1500, slowest * 1600, slowest * 110]
+    shares = {"both": range(4), "CPU0": range(2), "CPU1": range(2, 4)}
+    for core, places in shares.items():
+        if song == "load" and core != "both":
+            continue
+        net = NET.get((song, core), 1)
+        name = f"song-{song}" + ("" if core == "both" else f"-{core.lower()}")
+        estimate(name, round(cores.get(core, sum(stages)) * 950 / net))
+        in_group = dict.fromkeys(kinds[place] for place in places)
+        if len(in_group) > 1 or core != "CPU0":
+            for kind in in_group:
+                estimate(f"  {kind}", sum(stages[place] for place in places if kinds[place] == kind) * 950)
+        if core != "CPU0":
+            for name, stage in zip(MIXER, stages[4:]):
+                estimate(f"  {name}", stage * 950)
+groups += [160_000, 152_000, 11_000]
+for stage in range(1, 9):
+    groups += [stage * 16_000, stage * 12_000, stage * 8_000]
+groups += [1_600_000, 800_000, 0]
+sys.dont_write_bytecode = True
+loader = SourceFileLoader("table", sys.argv[2])
+table = module_from_spec(spec_from_loader("table", loader))
+loader.exec_module(table)
+cases, with_smallest = table.read_cases()
+# A size of 1 more takes 1,600 more, and each case takes a time of its own.
+sizes = [int((re.search(r"\d+", name) or [0])[0]) for _, name in cases]
+means = [size * 1_600 + 16_000 + case for case, size in enumerate(sizes)]
+smallest = [mean - 800 for mean in means[:with_smallest]]
+
+
+def write(path, times, rounds=2):
+    times = [*times, 0, 0]
+    with open(work / path, "w") as reports:
+        for number in range(len(times) // 5):
+            first, second, third, blocks, both = times[number * 5 : number * 5 + 5]
+            print(f"block_mean_permille = {both >> 14}", file=reports)
+            print(f"block_slowest_permille = {both & 0x3FFF}", file=reports)
+            print(f"blocks = {blocks}", file=reports)
+            print(f"values = {rounds << 8 | number} {first} {second} {third}", file=reports)
+
+
+times = groups + means + smallest
+write("times.txt", times)
+write("slower-times.txt", [time * 11 // 10 for time in times])
+write("short-times.txt", times[:540])
+write("new-times.txt", times, rounds=0)
+write("more-times.txt", [*times, 16_000])
+write("steady-times.txt", groups + means + [16_000] * len(smallest))
+(work / "cost.txt").write_text("\n".join(costs) + "\n")
+PYTHON
 table="${root}/scripts/song-times-table"
+
+# Each argument after the name of a file is a whole line of it, whatever the spaces are.
+expect_lines() {
+    local file="$1" line
+    shift
+    tr -s ' ' <"${file}" >"${file}.lines"
+    for line in "$@"; do
+        grep --quiet --line-regexp --fixed-strings -- "${line}" "${file}.lines" || {
+            printf '%s lacks the line: %s\n' "${file##*/}" "${line}" >&2
+            exit 1
+        }
+    done
+}
+
 "${table}" --emulator "${work}/times.txt" "${work}/cost.txt" >"${work}/table.txt"
-"${table}" --model "${work}/times.txt" "${work}/times.txt" >"${work}/table.txt"
+expect_lines "${work}/table.txt" \
+    "busy CPU0 47.5 46.9 50.0 55.0 1.05 1.00 371 0.13 0.05" \
+    "drums CPU0 48.4 48.8 52.0 57.2 1.07 1.02 371 0.14 0.06" \
+    "drums CPU1 93.1 90.9 97.0 106.7 1.04 0.99 742 0.13 0.10" \
+    "drums Drums 3+4 67.5 66.6 71.0 78.1 1.05 1.00" \
+    "busy Delay 5.7 5.6 6.0 6.6 1.05 1.00" \
+    "Reverb 70.0 52.5 35.0 0.50" \
+    "code again code(40) 50.01 49.51" \
+    "tracks last kit, no hits 10.12"
+"${table}" "${work}/times.txt" "${work}/cost.txt" >"${work}/table.txt"
+expect_lines "${work}/table.txt" \
+    "busy CPU0 95.0 62.5 66.7 73.3 0.70 0.67 371 0.18 0.07" \
+    "busy Synthesizer 3 58.9 38.8 41.3 45.5 0.70 0.67" \
+    "a block of the busy song after the rest of the main loop: 1333.3, the next one directly after it: 666.7" \
+    "code again code(40) 66.68 66.01"
+"${table}" --model "${work}/times.txt" "${work}/slower-times.txt" >"${work}/table.txt"
+expect_lines "${work}/table.txt" \
+    "busy CPU0 66.67 73.33 +10.0%" \
+    "run 2 Mix 50.00 55.00 +10.0%" \
+    "code again code(40) smallest 66.01 72.61 +10.0%" \
+    "tracks last kit, no hits 13.50 14.85 +10.0%"
+sed '/^song-busy-cpu1 /d' "${work}/cost.txt" >"${work}/one-core.txt"
+sed '/^song-busy-cpu1 /,/^song/{/^  Drums /d}' "${work}/cost.txt" >"${work}/no-stage.txt"
+sed '/^song-busy /,/^song/{/^  Reverb /d}' "${work}/cost.txt" >"${work}/no-mixer.txt"
+sed 's/^song-drums [0-9]*/song-drums 100000/' "${work}/cost.txt" >"${work}/other-cost.txt"
+expect_failure "does not hold song-busy-cpu1" "${table}" --emulator "${work}/times.txt" "${work}/one-core.txt"
+expect_failure "does not hold Drums of song-busy" "${table}" --emulator "${work}/times.txt" "${work}/no-stage.txt"
+expect_failure "does not hold Reverb of song-busy" "${table}" --emulator "${work}/times.txt" "${work}/no-mixer.txt"
+expect_failure "no more instructions than a smaller case: again code(8)" "${table}" --emulator "${work}/steady-times.txt" "${work}/cost.txt"
 expect_failure "lacks the reports [108]" "${table}" --model "${work}/times.txt" "${work}/short-times.txt"
 expect_failure "more than 3% from the estimate: song-drums both" "${table}" --emulator "${work}/times.txt" "${work}/other-cost.txt"
 expect_failure "lacks the reports [108]" "${table}" "${work}/short-times.txt" "${work}/cost.txt"

@@ -1,10 +1,11 @@
 use core::{fmt, hint::black_box, iter::zip};
 
 use static_cell::{ConstStaticCell, StaticCell};
-use vave_demo::Lines;
+use vave_demo::Sound;
 use vave_kernels::{Event, PlayedSong, Probes, SongPlayer, SongState, load::DELAY_SAMPLES};
 use vave_recovery::LoadReport;
 
+use super::measurement::{Measurement, Need, Steps};
 use crate::clock::Clock;
 
 const BLOCKS: usize = SongPlayer::BLOCKS as usize;
@@ -53,28 +54,23 @@ const REPORTS: usize = VALUES.div_ceil(PER_REPORT);
 const ADDITIONS: u32 = 1_500;
 const LOOP_RUNS: u32 = 32;
 
-/// Everything that a [`SongTimer`] keeps outside of the stack.
-pub(super) struct Memory {
+/// Everything that a [`SongTimer`] keeps outside of the stack, and the timer itself.
+struct Memory {
+    timer: StaticCell<SongTimer>,
     state: StaticCell<SongState>,
     delay: ConstStaticCell<[i16; DELAY_SAMPLES]>,
     probes: ConstStaticCell<Probes>,
     results: ConstStaticCell<Results>,
 }
 
-impl Memory {
-    #[expect(
-        clippy::large_stack_arrays,
-        reason = "the firmware calls this only for a static, and a host thread has a far larger stack"
-    )]
-    pub(super) const fn new() -> Self {
-        Self {
-            state: StaticCell::new(),
-            delay: ConstStaticCell::new([0; _]),
-            probes: ConstStaticCell::new(Probes::new()),
-            results: ConstStaticCell::new(Results::NONE),
-        }
-    }
-}
+/// The memory of the only measurement of a program.
+static MEMORY: Memory = Memory {
+    timer: StaticCell::new(),
+    state: StaticCell::new(),
+    delay: ConstStaticCell::new([0; _]),
+    probes: ConstStaticCell::new(Probes::new()),
+    results: ConstStaticCell::new(Results::NONE),
+};
 
 /// The sum of some times in ticks.
 #[derive(Clone, Copy, Debug)]
@@ -249,7 +245,10 @@ enum Step {
     Start(usize),
     /// Times a block of a song.
     Block(usize, u32),
-    /// Plays the first blocks of the busy song again, and times two of them in a row.
+    /// Plays the first block of the busy song again, so that the rest of the main loop runs
+    /// before the next one.
+    BeginPair,
+    /// Times the next two blocks, the second one directly after the first.
     Pair,
     /// Times each stage of a block several times in a row.
     Repeat,
@@ -279,7 +278,7 @@ impl Step {
 
 /// Times the songs of the kernels `song-*` with the real engine, one block at a time, and
 /// then small pieces of work that show what the chip costs.
-pub(super) struct SongTimer {
+struct SongTimer {
     player: SongPlayer<'static>,
     probes: &'static mut Probes,
     clock: Clock,
@@ -295,46 +294,102 @@ impl fmt::Debug for SongTimer {
     }
 }
 
-impl SongTimer {
-    /// Clears `lines`, which the songs use for their reverb and for the loops of the metal
-    /// oscillators.
-    ///
-    /// # Panics
-    ///
-    /// Panics if another value has already used `memory`.
-    #[inline(never)]
-    pub(super) fn new(
-        memory: &'static Memory,
-        lines: &'static mut Lines,
-        clock: Clock,
-    ) -> Option<Self> {
-        let loops = lines.delay.first_chunk_mut()?;
-        loops.fill(0);
-        lines.reverb.fill(0);
-        let state = memory.state.init_with(|| const { SongState::new() });
-        let player = SongPlayer::new(state, loops, memory.delay.take(), &mut lines.reverb)?;
-        Some(Self {
-            player,
-            probes: memory.probes.take(),
-            clock,
-            results: memory.results.take(),
-            step: Step::Start(0),
-            rounds: 0,
-            next_report: 0,
-        })
+/// Sets up the measurement of the songs, which takes the memory of the delay and the reverb
+/// from `sound`: for the reverb of the songs and for the loops of the metal oscillators.
+/// Returns nothing when this program has already set one up, or when the recording of the
+/// sampler is refused, which does not happen.
+#[inline(never)]
+pub(super) fn start(sound: &mut Sound, clock: Clock) -> Option<Measurement> {
+    let probes = MEMORY.probes.try_take()?;
+    let lines = sound.take_lines()?;
+    let loops = lines.delay.first_chunk_mut()?;
+    loops.fill(0);
+    lines.reverb.fill(0);
+    let state = MEMORY.state.init_with(|| const { SongState::new() });
+    let player = SongPlayer::new(state, loops, MEMORY.delay.take(), &mut lines.reverb)?;
+    let timer = MEMORY.timer.init_with(|| SongTimer {
+        player,
+        probes,
+        clock,
+        results: MEMORY.results.take(),
+        step: Step::Start(0),
+        rounds: 0,
+        next_report: 0,
+    });
+    Some(Measurement::new(timer))
+}
+
+impl Steps for SongTimer {
+    /// Of the steps, the longest one plays a block with every stage three times.
+    fn step(&mut self) -> Need {
+        if self.rounds < ROUNDS {
+            self.take_step();
+        }
+        self.need()
     }
 
-    /// Takes one step, of which the longest one plays a block with every stage three times.
-    #[inline(never)]
-    pub(super) fn step(&mut self) {
-        if self.rounds == ROUNDS {
-            return;
+    fn step_beside_transfer(&mut self) -> Need {
+        if let Step::Transfer(case, _) = self.step {
+            if let Some(number) = Probes::BESIDE_TRANSFER.get(case) {
+                let ticks = self.time_probe(*number);
+                if let Some(sum) = self.results.beside_transfer.get_mut(case) {
+                    sum.add(ticks);
+                }
+            }
+            self.step = Step::transfer(case + 1);
         }
+        self.need()
+    }
+
+    /// Returns `report` with the next five values, and starts again after the last ones.
+    ///
+    /// The first of the four numbers of `report` holds the number of the report in its lower
+    /// 8 bits, and above them the finished rounds. The values are in the other three, in the
+    /// blocks, and in the mean and the slowest time, which hold 14 bits each with the higher
+    /// ones first. Mean times are in sixteenths of a tick, and single ones in ticks.
+    ///
+    /// Three values belong to each of these:
+    ///
+    /// - A part of a song: the mean time of a block, the mean time of its slowest block, and
+    ///   the largest time.
+    /// - The loop: its mean time, its smallest one in sixteenths, and the largest one.
+    /// - A repeated stage: the mean time of each run.
+    /// - The pair: the mean time of both blocks.
+    ///
+    /// After them comes one mean time for each case, for each one beside a transfer, and for
+    /// the first and the last run of each track with fewer parts. The last values are the
+    /// smallest time of each case in sixteenths.
+    fn take_report(&mut self, report: LoadReport) -> LoadReport {
+        let number = self.next_report;
+        self.next_report = (number + 1) % REPORTS;
+        let [first, second, third, blocks, times] =
+            core::array::from_fn(|place| self.results.value(number * PER_REPORT + place));
+        let number = u32::try_from(number).unwrap_or(u32::MAX);
+        LoadReport {
+            mean_permille: half(times >> HALF_BITS),
+            slowest_permille: half(times),
+            blocks,
+            values: [self.rounds << 8 | number, first, second, third],
+            ..report
+        }
+    }
+}
+
+impl SongTimer {
+    const fn need(&self) -> Need {
+        if matches!(self.step, Step::Transfer(..)) {
+            Need::Transfer
+        } else {
+            Need::Nothing
+        }
+    }
+
+    fn take_step(&mut self) {
         self.step = match self.step {
             Step::Start(number) => {
                 let song = PlayedSong::ALL.get(number).copied();
                 self.player.start(song.unwrap_or(PlayedSong::Busy));
-                song.map_or(Step::Pair, |_| Step::Block(number, 0))
+                song.map_or(Step::BeginPair, |_| Step::Block(number, 0))
             }
             Step::Block(number, block) => {
                 if let Some(song) = PlayedSong::ALL.get(number) {
@@ -347,8 +402,11 @@ impl SongTimer {
                     Step::Start(number + 1)
                 }
             }
-            Step::Pair => {
+            Step::BeginPair => {
                 self.time_block(PlayedSong::Busy, 0);
+                Step::Pair
+            }
+            Step::Pair => {
                 let ends = [1, 2].map(|block| self.time_block(PlayedSong::Busy, block));
                 for (sum, ends) in zip(&mut self.results.pair, ends) {
                     sum.add(ends[STAGES - 1]);
@@ -399,26 +457,6 @@ impl SongTimer {
                 Step::StartPartial(number + 1)
             }
         };
-    }
-
-    /// Returns whether the next step needs a transfer to the display that has just begun.
-    pub(super) const fn waits_for_transfer(&self) -> bool {
-        matches!(self.step, Step::Transfer(..)) && self.rounds < ROUNDS
-    }
-
-    /// Takes the step that needs a transfer, directly after the begin of one.
-    #[inline(never)]
-    pub(super) fn step_beside_transfer(&mut self) {
-        let Step::Transfer(case, _) = self.step else {
-            return;
-        };
-        if let Some(number) = Probes::BESIDE_TRANSFER.get(case) {
-            let ticks = self.time_probe(*number);
-            if let Some(sum) = self.results.beside_transfer.get_mut(case) {
-                sum.add(ticks);
-            }
-        }
-        self.step = Step::transfer(case + 1);
     }
 
     fn time_probe(&mut self, number: usize) -> u32 {
@@ -478,39 +516,6 @@ impl SongTimer {
             times.sum.add(ticks);
             times.smallest = Some(smaller(times.smallest, ticks));
             times.largest = times.largest.max(ticks);
-        }
-    }
-
-    /// Returns `report` with the next five values, and starts again after the last ones.
-    ///
-    /// The first of the four numbers of `report` holds the number of the report in its lower
-    /// 8 bits, and above them the finished rounds. The values are in the other three, in the
-    /// blocks, and in the mean and the slowest time, which hold 14 bits each with the higher
-    /// ones first. Mean times are in sixteenths of a tick, and single ones in ticks.
-    ///
-    /// Three values belong to each of these:
-    ///
-    /// - A part of a song: the mean time of a block, the mean time of its slowest block, and
-    ///   the largest time.
-    /// - The loop: its mean time, its smallest one in sixteenths, and the largest one.
-    /// - A repeated stage: the mean time of each run.
-    /// - The pair: the mean time of both blocks.
-    ///
-    /// After them comes one mean time for each case, for each one beside a transfer, and for
-    /// the first and the last run of each track with fewer parts. The last values are the
-    /// smallest time of each case in sixteenths.
-    pub(super) fn take_report(&mut self, report: LoadReport) -> LoadReport {
-        let number = self.next_report;
-        self.next_report = (number + 1) % REPORTS;
-        let [first, second, third, blocks, times] =
-            core::array::from_fn(|place| self.results.value(number * PER_REPORT + place));
-        let number = u32::try_from(number).unwrap_or(u32::MAX);
-        LoadReport {
-            mean_permille: half(times >> HALF_BITS),
-            slowest_permille: half(times),
-            blocks,
-            values: [self.rounds << 8 | number, first, second, third],
-            ..report
         }
     }
 }

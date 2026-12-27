@@ -1085,7 +1085,12 @@ impl Interface {
             2 => self.chop_view = self.chop_view.zoom(detents, edge, samples),
             3 => self.chop_view = self.chop_view.scroll(detents, samples),
             _ => {
-                let sample = self.chop_view.moved(edge, detents, knob == 1);
+                let step = if knob == 1 {
+                    chop::Step::Fine
+                } else {
+                    chop::Step::Coarse
+                };
+                let sample = self.chop_view.moved(edge, detents, step);
                 self.change_chop(
                     chop::with_edge(chop, self.edge, sample, samples),
                     session,

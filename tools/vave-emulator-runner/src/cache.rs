@@ -9,12 +9,13 @@ use core::{ops::RangeInclusive, str::FromStr};
 )]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Replacement {
-    /// The line that was used the longest time ago.
-    LeastRecent,
-    /// The line that a tree of one bit for each pair of halves points to.
-    Tree,
-    /// The line that was loaded the longest time ago.
-    Oldest,
+    /// The least recently used line.
+    Lru,
+    /// The line to which a tree points that has a bit for each pair of halves, as an estimate
+    /// of [`Lru`](Self::Lru).
+    TreePlru,
+    /// First in, first out: the line that was loaded the longest time ago.
+    Fifo,
     /// Any line, by a fixed sequence of random numbers.
     Random,
 }
@@ -42,25 +43,24 @@ impl CacheShape {
     ///
     /// # Errors
     ///
-    /// Returns a description if the lines do not fill whole sets, or if the tree has no
-    /// power of two as its number of ways.
+    /// Returns a description if the lines do not fill whole sets, or if a cache with a tree
+    /// has a number of ways that is no power of two or is above 32.
     pub fn new(
         kibibytes: u32,
         ways: u32,
         line: u32,
         replacement: Replacement,
     ) -> Result<Self, String> {
-        let bytes = kibibytes * 1024;
-        let sets = line
-            .checked_mul(ways)
-            .and_then(|set| bytes.checked_div(set))
-            .unwrap_or(0);
-        let is_even = replacement != Replacement::Tree || ways.is_power_of_two();
-        if sets == 0 || sets * ways * line != bytes || !is_even {
-            return Err(format!(
-                "no cache of {kibibytes} KiB has {ways} ways with lines of {line} bytes"
-            ));
-        }
+        let has_tree = ways.is_power_of_two() && ways <= u32::BITS;
+        let sets = kibibytes
+            .checked_mul(1024)
+            .zip(line.checked_mul(ways))
+            .filter(|(bytes, set)| *bytes > 0 && bytes.checked_rem(*set) == Some(0))
+            .filter(|_| replacement != Replacement::TreePlru || has_tree)
+            .and_then(|(bytes, set)| bytes.checked_div(set))
+            .ok_or_else(|| {
+                format!("no cache of {kibibytes} KiB has {ways} ways with lines of {line} bytes and this rule")
+            })?;
         Ok(Self {
             sets,
             ways: usize::try_from(ways).map_err(|error| error.to_string())?,
@@ -82,9 +82,9 @@ impl FromStr for CacheShape {
         };
         let number = |field: &str| field.parse::<u32>().map_err(|error| error.to_string());
         let replacement = match *rule {
-            "lru" => Replacement::LeastRecent,
-            "tree" => Replacement::Tree,
-            "fifo" => Replacement::Oldest,
+            "lru" => Replacement::Lru,
+            "tree" => Replacement::TreePlru,
+            "fifo" => Replacement::Fifo,
             "random" => Replacement::Random,
             other => return Err(format!("no rule has the name {other}")),
         };
@@ -97,6 +97,7 @@ impl FromStr for CacheShape {
 struct Set {
     /// For the rules of age, the line that gives way comes first.
     lines: Vec<u32>,
+    /// A bit for each node of the tree, of which there are at most 31, from bit 1 on.
     tree: u32,
 }
 
@@ -139,24 +140,24 @@ impl Cache {
         };
         let found = set.lines.iter().position(|held| *held == line);
         match (replacement, found) {
-            (Replacement::LeastRecent, Some(way)) => {
+            (Replacement::Lru, Some(way)) => {
                 set.lines.remove(way);
                 set.lines.push(line);
             }
-            (Replacement::Tree, Some(way)) => set.point_away(way, ways),
+            (Replacement::TreePlru, Some(way)) => set.point_away(way, ways),
             (_, Some(_)) => {}
-            (Replacement::LeastRecent | Replacement::Oldest, None) => {
+            (Replacement::Lru | Replacement::Fifo, None) => {
                 if set.lines.len() == ways {
                     set.lines.remove(0);
                 }
                 set.lines.push(line);
             }
-            (Replacement::Tree | Replacement::Random, None) => {
+            (Replacement::TreePlru | Replacement::Random, None) => {
                 let mut way = set.lines.len();
                 if way < ways {
                     set.lines.push(line);
                 } else {
-                    way = if replacement == Replacement::Tree {
+                    way = if replacement == Replacement::TreePlru {
                         set.pointed(ways)
                     } else {
                         self.random ^= self.random << 13;
@@ -166,7 +167,7 @@ impl Cache {
                     };
                     set.lines[way] = line;
                 }
-                if replacement == Replacement::Tree {
+                if replacement == Replacement::TreePlru {
                     set.point_away(way, ways);
                 }
             }
@@ -222,17 +223,40 @@ mod tests {
     fn each_rule_replaces_its_own_line() {
         let lines = [0, 1, 2, 3, 0, 4, 0, 1, 2];
         let found = |replacement| misses(replacement, &lines);
-        assert_eq!(found(Replacement::LeastRecent), [1, 1, 1, 1, 0, 1, 0, 1, 1]);
-        assert_eq!(found(Replacement::Oldest), [1, 1, 1, 1, 0, 1, 1, 1, 1]);
-        assert_eq!(found(Replacement::Tree), [1, 1, 1, 1, 0, 1, 0, 0, 1]);
+        assert_eq!(found(Replacement::Lru), [1, 1, 1, 1, 0, 1, 0, 1, 1]);
+        assert_eq!(found(Replacement::Fifo), [1, 1, 1, 1, 0, 1, 1, 1, 1]);
+        assert_eq!(found(Replacement::TreePlru), [1, 1, 1, 1, 0, 1, 0, 0, 1]);
         assert_eq!(found(Replacement::Random)[..6], [1, 1, 1, 1, 0, 1]);
+    }
+
+    #[test]
+    fn only_a_tree_needs_a_power_of_two_up_to_32_as_the_number_of_ways() {
+        let is_accepted = |shape: &str| shape.parse::<CacheShape>().is_ok();
+        for shape in ["48:6:64:lru", "32:64:64:lru", "32:32:64:tree"] {
+            assert!(is_accepted(shape), "{shape}");
+        }
+        for shape in ["48:6:64:tree", "32:64:64:tree", "0:8:64:lru", "32:0:64:lru"] {
+            assert!(!is_accepted(shape), "{shape}");
+        }
+        assert!(!is_accepted("4194304:8:64:lru"));
+    }
+
+    #[test]
+    fn a_tree_of_32_ways_keeps_every_line_of_a_full_set() {
+        let mut cache = Cache::new("8:32:256:tree".parse().unwrap());
+        let mut sum = || {
+            (0..32)
+                .map(|line| cache.access(line * 256, line * 256))
+                .sum::<usize>()
+        };
+        assert_eq!([sum(), sum()], [32, 0]);
     }
 
     #[test]
     fn a_loop_that_is_too_large_misses_less_with_random_places() {
         let lines: Vec<u32> = (0..500).map(|number| number % 5).collect();
         let sum = |replacement| misses(replacement, &lines).iter().sum::<usize>();
-        assert_eq!(sum(Replacement::LeastRecent), 500);
+        assert_eq!(sum(Replacement::Lru), 500);
         assert!((150..350).contains(&sum(Replacement::Random)));
     }
 

@@ -771,7 +771,7 @@ fn plays_without_display(mut unit: Unit, last: Option<u32>) -> Result<Unit, Stri
         && before.late <= u16::from(last.is_none())
         && after.late == before.late
         && after.blocks > before.blocks + 2_000
-        && after.input > 0
+        && after.input() > 0
         && before.mean > idle
         && after.mean > idle;
     if !is_right {

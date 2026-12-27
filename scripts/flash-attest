@@ -57,9 +57,12 @@ draft[backup_2_sha256]="${backup_hash}"
 
 copy_program "${root}/${unit_program}"
 copy_program "${root}/target/device/ram-reader.bin"
+status=0
 identity="$(remote_unit identity "${settings[host_directory]}" "${settings[host_m_flasher]}" "${settings[m_flasher_sha256]}" \
-    "${settings[uhubctl_location]}" "${settings[uhubctl_port]}" "${copied[vave-unit]}" "${copied[ram-reader.bin]}")" \
-    || refuse "M-Flasher cannot name the flash chip and the bootloader"
+    "${settings[uhubctl_location]}" "${settings[uhubctl_port]}" "${copied[vave-unit]}" "${copied[ram-reader.bin]}")" || status=$?
+[[ "${status}" -ne 255 ]] \
+    || fail "the connection failed or ended, so the 5 V may be off, and no attestation was written. Repeat the same command"
+[[ "${status}" -eq 0 ]] || refuse "M-Flasher cannot name the flash chip and the bootloader"
 identity_form=$'^flash_chip = (.*)\nm_bootloader_version = (.*)$'
 [[ "${identity}" =~ ${identity_form} ]] \
     || refuse "M-Flasher names no flash chip or no bootloader"

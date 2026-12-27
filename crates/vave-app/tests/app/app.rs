@@ -1,16 +1,15 @@
 use core::cell::Cell;
 
 use vave_app::{App, BLOCK_FRAMES, Block, Input, PacketKind, Storage, Time};
-use vave_kernels::Probes;
 
-const PLAY: u8 = 39;
+pub(crate) const PLAY: u8 = 39;
 /// The ticks of the 24 MHz crystal that a block lasts.
 const BLOCK_TICKS: u32 = 139_264;
 
 thread_local! {
     static TICKS: Cell<u32> = const { Cell::new(0) };
     /// The ticks that pass between two reads of the clock.
-    static PACE: Cell<u32> = const { Cell::new(7) };
+    pub(crate) static PACE: Cell<u32> = const { Cell::new(7) };
 }
 
 fn ticks() -> u32 {
@@ -18,18 +17,18 @@ fn ticks() -> u32 {
     TICKS.get()
 }
 
-fn new_app() -> App {
+pub(crate) fn new_app() -> App {
     App::new(Box::leak(Box::new(Storage::new())), ticks)
 }
 
-fn tap(app: &mut App, number: u8, now: Time) {
+pub(crate) fn tap(app: &mut App, number: u8, now: Time) {
     for kind in [PacketKind::Press, PacketKind::Release] {
         let input = Input::from_packet([kind as u8, number, 0, 0]).unwrap();
         app.take(input, now);
     }
 }
 
-fn loudest(app: &mut App, blocks: usize) -> u32 {
+pub(crate) fn loudest(app: &mut App, blocks: usize) -> u32 {
     let mut block: Block = [[0; 2]; BLOCK_FRAMES];
     let mut loudest = 0;
     for _ in 0..blocks {
@@ -41,7 +40,7 @@ fn loudest(app: &mut App, blocks: usize) -> u32 {
 }
 
 /// Draws until the picture is complete, and returns the number of its regions.
-fn draw(app: &mut App, now: Time) -> usize {
+pub(crate) fn draw(app: &mut App, now: Time) -> usize {
     let mut regions = 0;
     let steps = (0..1_000).take_while(|_| app.draw_next(now, |_| regions += 1));
     assert!(steps.count() < 1_000, "the picture never ends");
@@ -176,75 +175,6 @@ fn a_late_block_takes_a_voice_from_the_pads() {
     assert!(thinner.iter().flatten().any(|frame| *frame != [0; 2]));
     let is_same = whole == thinner;
     assert!(!is_same);
-}
-
-/// Lets the application measure for `calls`, with a display if `draws`. Returns the 5 values of
-/// each report in one row, after a check of the numbers of the reports.
-fn measure(calls: u32, draws: bool) -> (u32, Vec<u32>) {
-    const REPORTS: u32 = 109;
-    let mut app = new_app();
-    app.play_demo(Time::from_millis(1));
-    app.play_demo(Time::from_millis(2));
-    for call in 0..calls {
-        let now = Time::from_millis(3 + call);
-        app.advance(now);
-        if draws {
-            app.draw_next(now, |_| {});
-        }
-    }
-    assert_eq!(loudest(&mut app, 100), 0);
-    let reports: Vec<_> = (0..REPORTS).map(|_| app.take_load()).collect();
-    let rounds = reports[0].values[0] >> 8;
-    let mut values = Vec::new();
-    for (number, report) in (0..).zip(&reports) {
-        let [first, others @ ..] = report.values;
-        assert_eq!((first & 0xff, first >> 8), (number, rounds));
-        values.extend(others);
-        let times = [report.mean_permille, report.slowest_permille].map(u32::from);
-        values.extend([report.blocks, times[0] << 14 | times[1]]);
-    }
-    assert_eq!(app.take_load().values[0] & 0xff, 0);
-    (rounds, values)
-}
-
-const VALUES_OF_CASES: usize = 162;
-
-#[test]
-fn the_second_demo_measures_songs_and_reports_their_parts_in_turn() {
-    const PARTS: usize = 11;
-    let (rounds, values) = measure(1_400, true);
-    assert!(rounds >= 2);
-    let time_of_reads = |reads: u32| [16 * reads, 16 * reads, reads].map(|part| part * PACE.get());
-    let (groups, _) = values[..VALUES_OF_CASES].as_chunks::<3>();
-    let (songs, others) = groups.split_at(4 * PARTS);
-    for song in songs.as_chunks::<PARTS>().0 {
-        for (values, reads) in song.iter().zip([2, 6, 8, 1, 1, 1, 1, 1, 1, 1, 1]) {
-            assert_eq!(*values, time_of_reads(reads));
-        }
-    }
-    assert_eq!(others[0], time_of_reads(1));
-    for stage in &others[1..9] {
-        assert_eq!(*stage, [16 * PACE.get(); 3]);
-    }
-    assert_eq!(others[9], [128 * PACE.get(), 128 * PACE.get(), 0]);
-}
-
-#[test]
-fn every_case_has_its_own_value_after_those_of_the_songs() {
-    const PARTIAL: usize = 16;
-    let (_, values) = measure(1_400, true);
-    let cases = 2 * Probes::COUNT + Probes::BESIDE_TRANSFER.len() + PARTIAL;
-    let (cases, rest) = values[VALUES_OF_CASES..].split_at(cases);
-    assert!(cases.iter().all(|value| *value == 16 * PACE.get()));
-    assert!(rest.len() < 5 && rest.iter().all(|value| *value == 0));
-}
-
-#[test]
-fn a_broken_display_leaves_only_the_cases_beside_a_transfer_without_a_time() {
-    let (rounds, values) = measure(2_200, false);
-    assert!(rounds >= 1);
-    let first = VALUES_OF_CASES + Probes::COUNT;
-    let missing = first..first + Probes::BESIDE_TRANSFER.len();
-    assert!(values[missing.clone()].iter().all(|value| *value == 0));
-    assert_ne!((values[missing.start - 1], values[missing.end]), (0, 0));
+    let keeps_one_voice = thinner == song(9);
+    assert!(keeps_one_voice);
 }

@@ -162,3 +162,16 @@ fn a_stored_status_replaces_the_one_before() {
         assert_eq!(stored.expect("the status is stored"), text);
     }
 }
+
+#[test]
+fn a_status_that_cannot_be_stored_leaves_no_part_behind() {
+    let root = root("failed-store");
+    let directory = root.join("state/vave-breaker");
+    fs::create_dir_all(directory.join("status/entry")).expect("the test directory is writable");
+    LinuxComputer::below(&root)
+        .store_status("time = 1\n")
+        .expect_err("a directory with an entry is in the way");
+    let entries = fs::read_dir(&directory).expect("the directory exists");
+    let names: Vec<_> = entries.flatten().map(|entry| entry.file_name()).collect();
+    assert_eq!(names, ["status"]);
+}

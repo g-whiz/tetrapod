@@ -1,3 +1,4 @@
+mod measurement;
 mod timing;
 
 use core::fmt;
@@ -8,7 +9,7 @@ use vave_recovery::LoadReport;
 use vave_ui::{Control, Event, Interface, Picture, Region, Session, Time, canvas::Canvas};
 
 use crate::{Input, PanelLights, clock::Clock, load::LoadMeter};
-use timing::SongTimer;
+use measurement::{Measurement, Need};
 
 /// The number of frames that [`App::render`] fills.
 pub const BLOCK_FRAMES: usize = 256;
@@ -32,7 +33,6 @@ pub struct Storage {
     picture: StaticCell<Picture>,
     interface: StaticCell<Interface>,
     sounds: Memory,
-    timing: timing::Memory,
 }
 
 impl fmt::Debug for Storage {
@@ -50,7 +50,6 @@ impl Storage {
             picture: StaticCell::new(),
             interface: StaticCell::new(),
             sounds: Memory::new(),
-            timing: timing::Memory::new(),
         }
     }
 }
@@ -108,10 +107,9 @@ pub struct App {
     load: LoadMeter,
     clock: Clock,
     has_whole_demo: bool,
-    storage: &'static Storage,
     plays_demo: bool,
     /// What replaces the instrument once the host has asked for it.
-    timer: Option<SongTimer>,
+    measurement: Option<Measurement>,
 }
 
 impl App {
@@ -138,9 +136,8 @@ impl App {
             has_prepared: false,
             load: LoadMeter::default(),
             clock: Clock::new(cycles),
-            storage,
             plays_demo: false,
-            timer: None,
+            measurement: None,
         }
     }
 
@@ -150,18 +147,26 @@ impl App {
         self.has_whole_demo
     }
 
+    /// Returns whether an instrument has refused a setting since the last call.
+    pub const fn take_refusal(&mut self) -> bool {
+        self.sound.take_refusal()
+    }
+
     /// Starts a scene of the demo song, as its key on the first screen does. The second
     /// call replaces the instrument for good with a measurement: it plays silence, takes no
     /// input, and times the songs of `vave-kernels` with the real engine, and small pieces of
     /// work. It draws only what gives some of these a transfer to the display beside them.
+    ///
+    /// Only one instrument of a program can measure. Another one plays on.
     pub fn play_demo(&mut self, now: Time) {
-        if self.timer.is_some() {
+        if self.measurement.is_some() {
             return;
         }
         if self.plays_demo {
-            let (timing, clock) = (&self.storage.timing, self.clock);
-            let lines = self.sound.take_lines();
-            self.timer = lines.and_then(|lines| SongTimer::new(timing, lines, clock));
+            self.measurement = timing::start(&mut self.sound, self.clock);
+            if self.measurement.is_some() {
+                self.picture.forget();
+            }
             return;
         }
         self.plays_demo = true;
@@ -176,7 +181,7 @@ impl App {
     ///
     /// It is safe to call in the audio path.
     pub fn render(&mut self, block: &mut Block) {
-        if self.timer.is_some() {
+        if self.measurement.is_some() {
             *block = [[0; 2]; BLOCK_FRAMES];
         } else {
             self.sound.render(self.session, block);
@@ -198,7 +203,7 @@ impl App {
 
     /// Obeys an input.
     pub fn take(&mut self, input: Input, now: Time) {
-        if self.timer.is_some() {
+        if self.measurement.is_some() {
             return;
         }
         let start = self.clock.now();
@@ -215,8 +220,8 @@ impl App {
     /// While it measures, a call takes as long as a block of the slowest song or its
     /// preparation.
     pub fn advance(&mut self, now: Time) {
-        if let Some(timer) = &mut self.timer {
-            timer.step();
+        if let Some(measurement) = &mut self.measurement {
+            measurement.step();
         } else {
             self.interface.advance(self.session, now);
         }
@@ -226,7 +231,7 @@ impl App {
     /// Returns the lights of the panel. No light of the interface pulses yet.
     #[must_use]
     pub fn lights(&self, now: Time) -> PanelLights {
-        if self.timer.is_some() {
+        if self.measurement.is_some() {
             return PanelLights::default();
         }
         PanelLights {
@@ -245,8 +250,8 @@ impl App {
     /// While the instrument measures, it only draws when a case needs a transfer, and runs
     /// this case after the first region of the picture.
     pub fn draw_next(&mut self, now: Time, mut show: impl FnMut(Region<'_>)) -> bool {
-        if let Some(timer) = &mut self.timer {
-            if !timer.waits_for_transfer() {
+        if let Some(measurement) = &self.measurement {
+            if measurement.need() != Need::Transfer {
                 return false;
             }
             let mut has_shown = false;
@@ -277,8 +282,8 @@ impl App {
     }
 
     fn time_beside_transfer(&mut self) {
-        if let Some(timer) = &mut self.timer {
-            timer.step_beside_transfer();
+        if let Some(measurement) = &mut self.measurement {
+            measurement.step_beside_transfer();
         }
     }
 
@@ -300,8 +305,8 @@ impl App {
     /// next report of the measurement is in the values, the blocks, and both times.
     pub fn take_load(&mut self) -> LoadReport {
         let report = self.load.take_report();
-        match &mut self.timer {
-            Some(timer) => timer.take_report(report),
+        match &mut self.measurement {
+            Some(measurement) => measurement.take_report(report),
             None => report,
         }
     }

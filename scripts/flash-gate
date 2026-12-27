@@ -407,7 +407,7 @@ flash() {
 unit_command() {
     read_settings
     copy_program "${unit_tool}"
-    remote_unit unit "${settings[host_directory]}" "$@"
+    remote_unit unit "${settings[host_directory]}" "${copied[vave-unit]}" "$@"
 }
 
 # Runs a command of flash-unit that needs M-Flasher and restarts the unit. A proof
@@ -467,12 +467,12 @@ timing() {
     [[ "${status}" -eq 0 ]] || exit 1
     file="$(sed -n 's/^results = //p' <<<"${output}")"
     [[ "${file}" == "${directory}"/runs/timing-* && "${file}" =~ ^[A-Za-z0-9._/@-]+$ ]] \
-        || refuse "the recovery computer named no results"
+        || fail "the timing program has run, but the recovery computer named no results"
     results="${root}/target/timing/${commit:0:12}-${level}-$(date +%Y%m%d-%H%M%S).bin"
     mkdir -p -- "$(dirname "${results}")"
     if ! remote cat "${file}" >"${results}.part"; then
         rm -- "${results}.part"
-        refuse "the results could not be copied from the recovery computer"
+        fail "the timing program has run, but its results could not be copied. They are in ${file} on the recovery computer"
     fi
     mv -- "${results}.part" "${results}"
     cp -- "${built}/${name}.bin" "${results%.bin}.program"

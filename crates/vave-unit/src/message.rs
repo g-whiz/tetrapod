@@ -123,15 +123,14 @@ impl Display for Status {
             "charge_full = {}",
             flag(|supply| supply.charge_full)
         )?;
+        let test_build = self
+            .load
+            .map_or("unknown", |_| yes_or_no(report.is_test_build));
+        writeln!(formatter, "test_build = {test_build}")?;
         writeln!(formatter, "uptime_s = {}", report.uptime_s)?;
         let Some(load) = self.load else {
             return Ok(());
         };
-        writeln!(
-            formatter,
-            "test_build = {}",
-            yes_or_no(report.is_test_build)
-        )?;
         writeln!(
             formatter,
             "ram_code_refused = {}",

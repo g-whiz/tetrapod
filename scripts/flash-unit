@@ -12,7 +12,7 @@ usage: flash-unit prepare DIRECTORY
        flash-unit poll ATTEMPT SESSION
        flash-unit cancel ATTEMPT
        flash-unit power on|off DIRECTORY LOCATION PORT
-       flash-unit unit DIRECTORY COMMAND [ARGUMENT]
+       flash-unit unit DIRECTORY PROGRAM_SHA256 COMMAND [ARGUMENT]
        flash-unit keep-alive PROGRAM
        flash-unit hash-backups FILE FILE
        flash-unit proofs DIRECTORY
@@ -41,8 +41,9 @@ copied into DIRECTORY.
   cancel          keep an attempt from writing, even one that starts later, and
                   print its result, or open when it may have begun to write
   power           switch the 5 V of the USB ports, through uhubctl
-  unit            run DIRECTORY/vave-unit, but send nothing that restarts the unit
-                  during another session or while a write is incomplete
+  unit            run a copy of DIRECTORY/vave-unit, which must have PROGRAM_SHA256,
+                  but send nothing that restarts the unit during another session or
+                  while a write is incomplete
   keep-alive      send keep-alive messages with the vave-unit PROGRAM, also after a
                   restart of the unit, until it is in download mode or away for
                   60 s
@@ -101,7 +102,9 @@ copy_limit=50
 download_mode_limit=200
 keep_alive_limit=150
 restart_limit=300
+restart_is_open="M-Flasher has not sent the restart within 30 s. It still runs and may still send it. Change nothing, and tell the owner"
 keep_alive_restarts=3
+keep_alive_tries=3
 normal_start_limit=3
 # In halves of a second.
 firmware_limit=60
@@ -404,6 +407,22 @@ read_records() {
     fi
 }
 
+# Reads them unless a timing program may still answer commands in the RAM of the unit. An
+# upload over that program would hang the unit.
+read_records_before() {
+    if [[ -e "${directory}/timing-program" ]]; then
+        say "the records of the unit are not read, because an earlier timing program may still answer"
+    else
+        read_records before
+    fi
+}
+
+# M-Flasher uploads its loader to read or write the flash, and a restart needs none.
+check_no_timing_program() {
+    [[ ! -e "${directory}/timing-program" ]] \
+        || refuse "an earlier timing program may still answer in the RAM of the unit, so run: just unit-restart"
+}
+
 enter_download_mode() {
     local tries
     unit_tool download-mode 2>&7 || refuse "the unit did not get the message for download mode"
@@ -523,7 +542,7 @@ has_written() {
 # Starts M-Flasher to restart the unit, sets restart to its process, and waits until it
 # has sent the restart or has ended. An end before that would leave the unit in download
 # mode, so the end of this script and of its terminal does not stop it, and it holds the
-# lock as long as it runs.
+# lock as long as it runs. Returns 1 if it still runs and has not sent the restart.
 send_restart() {
     local tries log="${attempt}/restart.txt"
     [[ ! -e "${log}" ]] || mv -- "${log}" "${attempt}/restart-before.txt"
@@ -539,7 +558,7 @@ send_restart() {
     done
     logs=("${log}")
     in_download_mode=""
-    fail "$1M-Flasher has not sent the restart within 30 s. It still runs and may still send it. Change nothing, and tell the owner"
+    return 1
 }
 
 # Ends M-Flasher, which has sent the restart and still waits for a name that this
@@ -553,11 +572,13 @@ restart_unit() {
     local restart status=0 context="$1"
     # A unit that gets a new device number while M-Flasher connects would look like one
     # that has come back, so vave-unit starts to look only after the restart was sent.
-    send_restart "${context}"
+    send_restart || fail "${context}${restart_is_open}"
     logs=("${attempt}/restart.txt" "${attempt}/wait.txt")
     # The end of M-Flasher says nothing. vave-unit decides.
     unit_tool wait >"${attempt}/wait.txt" 2>&1 || status=$?
     end_restart
+    # Other firmware than vave-breaker gives 8. Any firmware replaces a timing program.
+    [[ "${status}" -ne 0 && "${status}" -ne 8 ]] || rm -f -- "${directory}/timing-program"
     case "${status}" in
         0) in_download_mode="" ;;
         10)
@@ -638,6 +659,22 @@ record_bootstrap() {
     mv -- "${directory}/bootstrap.part" "${directory}/bootstrap"
 }
 
+# Sends messages after a restart with the vave-unit $1. It ends when its first exchange
+# fails, with 5 or 6 for a missing or damaged answer and 9 for a port in use, so it gets a
+# few tries.
+keep_alive_again() {
+    local status tries
+    for ((tries = 1; tries <= keep_alive_tries; tries++)); do
+        status=0
+        "$1" keep-alive || status=$?
+        case "${status}" in
+            5 | 6 | 9) sleep 1 ;;
+            *) break ;;
+        esac
+    done
+    return "${status}"
+}
+
 # After a restart, the build waits for messages anew. A build that keeps crashing gets no
 # more of them after a few restarts, so that it enters download mode.
 send_keep_alive() {
@@ -652,8 +689,9 @@ send_keep_alive() {
         "$1" wait || status=$?
         [[ "${status}" -eq 0 ]] || break
         say "restart ${restarts} of at most ${keep_alive_restarts}, and the next answer names the cause of the reset"
-        "$1" keep-alive || status=$?
+        keep_alive_again "$1" || status=$?
     done
+    [[ "${status}" -eq 0 ]] || say "no more keep-alive messages are sent, because vave-unit ended with status ${status}"
     return "${status}"
 }
 
@@ -726,6 +764,7 @@ write() {
         count_usb_units
         before="${units}"
         if [[ "${before}" -gt 0 ]]; then
+            check_no_timing_program
             await_flasher
             check_one_unit
             read_records before
@@ -855,6 +894,7 @@ identity() {
     count_usb_units
     if [[ "${units}" -gt 0 ]]; then
         matches "${m_flasher}" "$1" || refuse "M-Flasher is not the build that the settings name"
+        check_no_timing_program
         make_attempt identity
         take_programs vave-unit "$2" ram-reader.bin "$3"
         await_flasher
@@ -912,6 +952,7 @@ restart() {
     take_programs vave-unit "$2" ram-reader.bin "$3"
     count_usb_units
     if [[ "${units}" -eq 0 ]] && unit_tool status >/dev/null 2>&7; then
+        rm -f -- "${directory}/timing-program"
         say "The unit is already running"
         return
     fi
@@ -921,19 +962,20 @@ restart() {
     trap '' PIPE
     await_flasher
     check_one_unit
-    read_records before
+    read_records_before
     restart_unit ""
     say "the unit answers"
 }
 
 # Waits until the unit runs its firmware, whichever that is, and restarts it from
-# download mode if it is there. Returns 1 if the firmware does not answer.
+# download mode if it is there. Returns 1 if the firmware does not answer, and 2 if
+# M-Flasher still runs and has not sent the restart.
 start_firmware() {
     local restart="" status tries
     count_usb_units
     if [[ "${units}" -gt 0 ]]; then
         await_flasher
-        send_restart ""
+        send_restart || return 2
     fi
     for ((tries = 0; tries < firmware_limit; tries++)); do
         status=0
@@ -947,7 +989,7 @@ start_firmware() {
 }
 
 timing() {
-    local level="$1" sum="$2" program status=0 sender=no
+    local level="$1" sum="$2" program status=0 started=0 sender=no
     begin_attempt "timing-${level}" "$3"
     [[ ! -e "${directory}/bootstrap" ]] \
         || refuse "the unit holds the build of a bootstrap session, and a restart would disturb its proofs. The timing program can run after the next flash write"
@@ -964,13 +1006,13 @@ timing() {
     # An upload over a timing program that still answers commands would hang the
     # unit, so each run starts from a fresh download mode.
     count_usb_units
-    if [[ "${units}" -eq 1 && -e "${directory}/timing-program" ]]; then
-        say "the records of the unit are not read, because an earlier timing program may still answer"
-    elif [[ "${units}" -eq 1 ]]; then
+    if [[ "${units}" -eq 1 ]]; then
         await_flasher
-        read_records before
+        read_records_before
     fi
-    start_firmware || refuse "the unit does not answer, so nothing was sent to it"
+    start_firmware || started=$?
+    [[ "${started}" -ne 2 ]] || fail "${restart_is_open}"
+    [[ "${started}" -eq 0 ]] || refuse "the unit does not answer, so nothing was sent to it"
     rm -f -- "${directory}/timing-program"
     ! tmux has-session -t =vave-keep-alive 2>/dev/null 9>&- || sender=yes
     stop_keep_alive
@@ -985,7 +1027,9 @@ timing() {
     : >"${directory}/timing-program"
     timeout "${timing_limit_s}" "${m_flasher}" run-ram "${program}" "${@:7}" -o "${attempt}/results.bin" \
         </dev/null >"${attempt}/timing.txt" 2>&1 || status=$?
-    if ! start_firmware; then
+    start_firmware || started=$?
+    if [[ "${started}" -ne 0 ]]; then
+        [[ "${started}" -ne 2 ]] || say "M-Flasher has not sent the restart within 30 s. It still runs, and other commands refuse until it ends."
         say "The timing program wrote no flash, so the firmware of the unit is unchanged."
         say "A person switches the unit off and on with its power switch, without holding a button. It then starts as usual."
         fail "the unit does not answer after the timing program, which ended with status ${status}"
@@ -1264,20 +1308,27 @@ main() {
             directory="$3" location="$4" port="$5"
             power "$2"
             ;;
-        3:unit | 4:unit)
+        4:unit | 5:unit)
             directory="$2"
-            if [[ "$3" == test || "$3" == download-mode ]]; then
+            # Another call can replace the program at any time, also while this one runs it
+            # again after a restart of the unit.
+            private="$(mktemp -d "${directory}/unit-XXXXXX")"
+            trap 'rm -rf -- "${private:?}"' EXIT
+            cp -- "${directory}/vave-unit" "${private}/vave-unit"
+            matches "${private}/vave-unit" "$3" \
+                || refuse "another command has replaced vave-unit on the recovery computer, so repeat this one"
+            if [[ "$4" == test || "$4" == download-mode ]]; then
                 take_lock
                 if read_marker; then
                     refuse "a write is incomplete, so the unit gets no message that restarts it"
                 fi
-            elif [[ "$3" == keep-alive ]]; then
+            elif [[ "$4" == keep-alive ]]; then
                 exec 8>>"${directory}/keep-alive-lock"
                 flock --nonblock 8 || refuse "another program sends keep-alive messages already. If its connection has ended, it ends by itself within 60 s"
-                send_keep_alive "${directory}/vave-unit"
+                send_keep_alive "${private}/vave-unit"
                 return
             fi
-            "${directory}/vave-unit" "${@:3}"
+            "${private}/vave-unit" "${@:4}"
             ;;
         2:keep-alive) send_keep_alive "$2" ;;
         3:hash-backups)

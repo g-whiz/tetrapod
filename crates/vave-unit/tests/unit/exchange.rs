@@ -47,7 +47,8 @@ fn an_answer_with_the_load_adds_lines() {
     let (result, output) = answering(vec![STATUS_WITH_LOAD.to_vec()]).run(&["status"]);
     result.expect("the unit answers");
     let lines = output.split_once('\n').expect("the time comes first").1;
-    assert_eq!(lines, format!("{STATUS_TEXT}{LOAD_TEXT}"));
+    let status = STATUS_TEXT.replace("test_build = unknown", "test_build = no");
+    assert_eq!(lines, format!("{status}{LOAD_TEXT}"));
 }
 
 #[test]

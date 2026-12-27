@@ -123,18 +123,18 @@ The table holds estimates with the firmware profile, each for the dearest scene 
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| Overview | 11.36 | 1.33 | 10 | 16.7% | 17.1% | 16.2% |
+| Overview | 11.37 | 1.34 | 10 | 16.7% | 17.1% | 16.2% |
 | Mixer | 4.82 | 0.17 | 4 | 11.4% | 11.4% | no estimate |
-| Steps of the drums | 6.58 | 4.44 | 57 | 12.1% | 15.3% | 14.9% |
+| Steps of the drums | 6.58 | 4.45 | 57 | 12.1% | 15.3% | 14.9% |
 | Steps of the break | 8.02 | 4.35 | 57 | 13.2% | 18.8% | 16.8% |
 | Steps of the bass | 5.37 | 2.24 | 52 | 10.3% | 15.4% | 15.4% |
 | Steps of the pads | 4.98 | 2.25 | 49 | 10.7% | 15.4% | 15.4% |
 | Tracks | 4.22 to 5.68 | 0.002 | 0 | 9.7 to 15.3% | no estimate | no estimate |
-| Editor of a chop | 5.77 | 4.94, while it scrolls | 151 | 12.8% | no estimate | no estimate |
+| Editor of a chop | 5.76 | 4.93, while it scrolls | 151 | 12.8% | no estimate | no estimate |
 
 By the same estimate, before a strip could take several steps, the slowest step needed 25.4% of a block in the demo, 40.3% with full clips, and 97.1% with long notes. The price is work that is done twice: the whole overview of the demo needs about a quarter more cycles than before. With long notes, a picture costs up to 24 million cycles, so it appears late, and the audio does not wait for it.
 
-A change of the screen has 90 to 149 steps in the demo. With one step in each block of 128 frames, it would take 260 to 430 ms (calculated). The firmware has blocks of 256 frames and draws as many steps as the time of a block allows (Section 6 of `docs/design/instrument.md`), and no estimate exists for that. The transfer of a whole picture takes at least 86 ms (Section 4.2 of `docs/design/instrument.md`), and with DMA it runs at the same time. No unit has run this.
+A change of the screen has 90 to 149 steps in the demo. With one step in each block of 128 frames, it would take 260 to 430 ms (calculated). The firmware has blocks of 256 frames and draws as many steps as the time of a block allows (Section 6 of `docs/design/instrument.md`), and no estimate exists for that. The transfer of a whole picture takes at least 86 ms (Section 4.2 of `docs/design/instrument.md`), and with DMA it runs at the same time. Section 2.4 of `docs/research/hardware.md` has the pictures per second that the unit reached.
 
 In a step editor, the lit column of the playhead moves by one step, which changes up to 57 tiles. That is about 20 ms of transfer and up to 4.4 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
 
@@ -150,7 +150,7 @@ Most of the gain in `vave-canvas` comes from the soft edges in `Canvas::rounded`
 
 ## 4. The Image `vave-prototype`
 
-One core renders the sound and draws. The main loop hands over a finished block of 256 frames, renders the next one, and uses the time that is left to draw one step of a picture after another. An interrupt scans the panel every 200 us with the same source file as the firmware (Section 5 of `docs/design/instrument.md`). The lights and the handling of a full queue are therefore the same too. When a block comes late, the image writes a line to the log and takes one voice from the pads.
+The image runs the `App` of `vave-app`, as the firmware does (Section 3 of `docs/design/instrument.md`), and adds the notice on its first screen and lines in the log. One core renders the sound and draws. The main loop hands over a finished block of 256 frames, renders the next one, and uses the time that is left to draw one step of a picture after another. An interrupt scans the panel every 200 us with the same source file as the firmware (Section 5 of `docs/design/instrument.md`). The lights and the handling of a full queue are therefore the same too. When a block comes late, the image writes a line to the log and takes one voice from the pads.
 
 The crate `vave-demo` makes the sounds. The bass and the pads use the synthesizer of `vave-engine`. The drums are placeholders of a sine and noise. Two breaks of 2 bars are computed from such hits at the start, with an echo for the room, and coded with 3 bits for each sample. The sampler of `vave-engine` plays them. The repository and the image therefore hold no recording. The breaks take 49 KB of RAM.
 

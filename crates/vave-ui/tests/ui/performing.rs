@@ -104,6 +104,22 @@ fn edit_opens_a_held_clip_and_takes_its_launch_back() {
 }
 
 #[test]
+fn edit_keeps_a_held_clip_that_has_started_in_place_of_the_waiting_one() {
+    let mut stage = Stage::with_demo();
+    stage.tap(white(0));
+    stage.play(100);
+    stage.tap(white(2));
+    stage.press(white(1));
+    stage.play(1_500);
+    assert_eq!(clips(&stage)[0], Some(1), "the held clip starts at the bar");
+    stage.tap(button(Button::Edit));
+    stage.release(white(1));
+    assert_eq!(stage.interface.screen(), Screen::Steps);
+    stage.play(3_000);
+    assert_eq!(clips(&stage)[0], Some(1), "no earlier launch comes back");
+}
+
+#[test]
 fn edit_stops_a_unit_that_the_held_clip_started() {
     let mut stage = Stage::with_demo();
     stage.press(white(4));

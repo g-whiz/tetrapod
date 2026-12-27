@@ -49,7 +49,7 @@ impl Strips {
     }
 }
 
-/// What a clip on the overview shows apart from its notes.
+/// What the clips of a track on the overview show apart from their notes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct ShownTrack {
     /// The clip that plays, and how much of the line around it is drawn.
@@ -146,11 +146,11 @@ impl Shown {
 
     /// Returns the strips that can look different from those of `old`.
     pub(crate) fn changed_since(&self, old: &Self) -> Strips {
-        if self == old {
-            return Strips::default();
-        }
         if self.changes != old.changes || self.is_other_view(old) {
             return Strips::ALL;
+        }
+        if self.moving == old.moving {
+            return Strips::default();
         }
         let mut strips = Strips::default();
         match (self.moving, old.moving) {

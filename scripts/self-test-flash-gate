@@ -412,6 +412,29 @@ case_keep_alive_messages_end_after_three_restarts() {
     same "$(count 'vave-unit status')" 0
 }
 
+case_keep_alive_messages_go_on_after_a_failed_first_exchange() {
+    local status
+    build_unit_tool
+    fake keep-alive-lasts 1
+    for status in 5 6 9; do
+        : >fake/commands
+        fake restarts once
+        fake first-exchanges "${status} ${status}"
+        unattended 0 flash-gate unit keep-alive
+        same "$(count 'vave-unit keep-alive')" 4
+        same "$(count 'vave-unit wait')" 1
+    done
+}
+
+case_keep_alive_messages_end_after_three_failed_exchanges() {
+    build_unit_tool
+    fake restarts once
+    fake first-exchanges "5 5 5 5"
+    unattended 5 flash-gate unit keep-alive
+    same "$(count 'vave-unit keep-alive')" 4
+    contains output "no more keep-alive messages are sent, because vave-unit ended with status 5"
+}
+
 case_flash_ends_the_keep_alive_messages_for_the_old_build() {
     mkdir -p "${FAKE_DIRECTORY}"
     tmux new-session -d -s vave-keep-alive flock "${FAKE_DIRECTORY}/keep-alive-lock" /bin/sleep 600
@@ -1334,6 +1357,19 @@ case_timing_waits_for_a_restart_that_is_not_sent() {
     release_write
 }
 
+case_timing_whose_restart_is_not_sent() {
+    timing_is_ready
+    build_ram_reader
+    hold_restart
+    timing_fails "failed: the unit does not answer after the timing program, which ended with status 0"
+    contains output "M-Flasher has not sent the restart within 30 s. It still runs, and other commands refuse until it ends."
+    contains output "The timing program wrote no flash, so the firmware of the unit is unchanged."
+    contains output "A person switches the unit off and on with its power switch"
+    unattended 1 flash-gate restart
+    contains output "another session uses the unit"
+    release_write
+}
+
 case_restart_that_changes_nothing() {
     fake restart-effect none
     written_but "failed: the write is verified, but the unit did not leave download mode"
@@ -1752,6 +1788,25 @@ unit_command_refuses() {
     contains output "refused: $3"
     same "$(count 'vave-unit status')" 0
     same "$(find "${FAKE_DIRECTORY}" -name 'vave-unit*')" ""
+}
+
+case_unit_command_needs_the_program_that_it_copied() {
+    build_unit_tool
+    fake ssh-unit other-vave-unit
+    unattended 1 flash-gate unit status
+    contains output "refused: another command has replaced vave-unit on the recovery computer, so repeat this one"
+    same "$(count 'vave-unit status')" 0
+}
+
+# The program in the directory can change between two runs of the same command.
+case_keep_alive_messages_go_on_with_the_same_program() {
+    build_unit_tool
+    fake restarts once
+    fake keep-alive-lasts 1
+    fake after-wait "replaces the program"
+    unattended 0 flash-gate unit keep-alive
+    same "$(count 'vave-unit keep-alive')" 2
+    same "$(find "${FAKE_DIRECTORY}" -path '*/unit-*')" ""
 }
 
 case_unit_command_without_a_file() { unit_command_refuses ssh-mktemp fails "the recovery computer cannot make a file for vave-unit"; }
@@ -2218,6 +2273,59 @@ case_timing_uploads_nothing_after_a_run_that_did_not_end() {
     same "$(count 'ram-reader.bin --addr')" 1
 }
 
+a_timing_program_may_still_answer() {
+    mkdir -p "${FAKE_DIRECTORY}"
+    : >"${FAKE_DIRECTORY}/timing-program"
+    printf 'download\n' >fake/unit
+}
+
+case_restart_uploads_nothing_over_a_timing_program() {
+    build_unit_tool
+    build_ram_reader
+    a_timing_program_may_still_answer
+    unattended 0 flash-gate restart
+    contains output "the records of the unit are not read, because an earlier timing program may still answer"
+    same "$(count 'm-flasher run-ram')" 0
+    printf 'download\n' >fake/unit
+    unattended 0 flash-gate restart
+    same "$(count 'm-flasher run-ram')" 1
+}
+
+case_restart_of_a_running_unit_ends_the_wait_for_a_timing_program() {
+    build_unit_tool
+    build_ram_reader
+    a_timing_program_may_still_answer
+    printf 'running\n' >fake/unit
+    unattended 0 flash-gate restart
+    [[ ! -e "${FAKE_DIRECTORY}/timing-program" ]] || fail "the unit seems to hold a timing program"
+}
+
+case_flash_uploads_nothing_over_a_timing_program() {
+    mkdir state/vave-breaker
+    printf 'time = %s\nbattery = 700\n' "$(date +%s)" >state/vave-breaker/status
+    a_timing_program_may_still_answer
+    refuses "an earlier timing program may still answer in the RAM of the unit, so run: just unit-restart"
+    same "$(count 'm-flasher run-ram')" 0
+    same "$(count 'm-flasher firmware')" 0
+}
+
+case_attest_uploads_nothing_over_a_timing_program() {
+    a_timing_program_may_still_answer
+    attest_refuses "an earlier timing program may still answer in the RAM of the unit, so run: just unit-restart"
+    same "$(count 'm-flasher run-ram')" 0
+    same "$(count 'm-flasher info')" 0
+}
+
+case_attest_without_a_connection() {
+    unit_was_read
+    rm -f attestation
+    fake ssh-restart loses-the-output
+    attended 1 -- flash-attest
+    contains output "failed: the connection failed or ended, so the 5 V may be off, and no attestation was written. Repeat the same command"
+    lacks output "refused: "
+    [[ ! -e attestation ]] || fail "there is an attestation"
+}
+
 case_timing_waits_until_m_flasher_finds_the_unit() {
     timing_is_ready
     fake sg-late 3
@@ -2351,12 +2459,12 @@ case_timing_that_resets_the_unit() {
 case_timing_without_results_here() {
     timing_is_ready
     fake ssh-timing elsewhere
-    timing_fails "refused: the recovery computer named no results"
+    timing_fails "failed: the timing program has run, but the recovery computer named no results"
     fake ssh-timing dropped
     timing_fails "failed: the connection ended, but the run goes on alone"
     fake ssh-timing good
     fake ssh-cat broken
-    timing_fails "refused: the results could not be copied from the recovery computer"
+    timing_fails "failed: the timing program has run, but its results could not be copied. They are in ${FAKE_DIRECTORY}/runs/timing-s-"
     same "$(find repository/target/timing -type f)" ""
 }
 

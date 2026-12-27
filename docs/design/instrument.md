@@ -33,6 +33,7 @@ The sounds are those of `vave-demo` (Section 4 of `docs/design/interface-code.md
 | --- | --- |
 | `render` | Fills the next block of 256 frames |
 | `give_way` | Takes a voice away and counts a late block |
+| `take_refusal`, `has_whole_demo` | Tell whether an instrument has refused a setting, and whether the whole demo song fits. Only `vave-prototype` asks, for its log. |
 | `take` | Obeys an `Input`, which `Input::from_packet` reads from the packets of the panel |
 | `advance` | Lets the time pass, once a millisecond |
 | `lights` | Tells which lights are on and which ones pulse, one bit for each key and button. The interface lets none pulse yet. |
@@ -61,10 +62,12 @@ A version of the crate can measure instead of running the interface, without a n
 
 The second test command `17` since the start replaces the instrument with a measurement, until the next reset. `vave-app` then plays silence, takes no input, and shows no lights. It draws only for the cases beside a transfer in step 6. The recovery core, USB, and the status message go on as before. Nothing writes to the flash.
 
+Only the images that call `App::play_demo` hold the measurement, and of the images for the unit only the test build does. An `App` reaches the measurement through addresses that `play_demo` sets, and its memory is a static of its own, so the linker leaves both out of the release build. That image has 287,604 bytes, and the test build has 582,744. Their static RAM is 191,684 and 436,292 bytes (measured with `just device-size`). The memory is lent once, so only one `App` of a program can measure.
+
 `SongPlayer` of `vave-kernels` plays the songs `song-busy`, `song-load`, `song-drums`, and `song-slowest` (Section 5.6 of `docs/design/benchmark.md`), one block of 128 frames in each call of `advance`. `Probes` of the same crate runs small cases, of which none uses the engine, so their times stay comparable when the engine changes. The audio output and the messages get their turn between two steps. A round consists of these steps:
 
 1. All 8 blocks of each song, with the time of each of the four tracks and of the four stages of the mixer.
-2. The busy song again: the block 1 after the rest of the main loop, and the block 2 directly after it.
+2. The busy song again: the block 0 without a time, the block 1 after the rest of the main loop, and the block 2 directly after it.
 3. One block of the busy song in which each stage runs three times in a row. The code of a stage whose loop fits into the cache is then there from the second run on.
 4. A loop of known length, 32 times. Some runs meet no interrupt, so its smallest and its mean time show what the interrupts take.
 5. The 180 cases of the next table, one after another. The mean and the smallest time of each are kept.
@@ -84,7 +87,7 @@ The second test command `17` since the start replaces the instrument with a meas
 | Misses | The starts of 8 functions, whole functions, and 4 KiB of constants, from the last to the first. Constants with a distance of 256 bytes in both directions, and from the word 8 or 15 of a line on. All 4 KiB of the constants with a distance of 16 and 4 bytes. Each case comes after other code or constants. | Whether a miss alone costs more than one in order, and whether the place in the line matters |
 | Limits | 25 to 33 KiB of code or constants, 20 to 28 KiB of both in turn, and the limiter four times in a row | Which sizes still fit into the cache |
 
-Each group starts with the loop, whose mean shows what the interrupts take then. A case runs once before its time is taken. The cases with other code or other constants before them run that instead. The functions of 1 KiB are exactly this long on the device and lie one after another. The two places of a loop differ in their distance from a multiple of 4 bytes. This depends on the lengths of the functions, which only the disassembly shows, and it was checked there for the build of 2026-12-27. The compiler writes the loop `FloatSum` in 46 bytes at one place and in 36 at the other, so its two times also differ by that.
+The groups from `Code` to `Sound` start with the loop, whose mean shows what the interrupts take then. The other four groups hold no such loop. A case runs once before its time is taken. The cases with other code or other constants before them run that instead. The functions of 1 KiB are exactly this long on the device and lie one after another. The two places of a loop differ in their distance from a multiple of 4 bytes. This depends on the lengths of the functions, which only the disassembly shows, and it was checked there for the build of 2026-12-27. The compiler writes the loop `FloatSum` in 46 bytes at one place and in 36 at the other, so its two times also differ by that.
 
 The interrupts of the panel take turns after 10 us and after 190 us (Section 5.2). The smallest time of a case that is shorter than 190 us less the interrupt that reads the rows is therefore one without any. That is exact to one tick, which is 13 cycles.
 
@@ -116,7 +119,7 @@ Mean times and the smallest ones are in sixteenths of a tick of the 24 MHz cryst
 
 One core renders both shares, one after the other. The figures therefore leave out that both cores share the bus and the flash, what the exchange between them takes, and that each core has only its own share in its cache. They include the interrupts, which run only on CPU0 later.
 
-`just check-device-song-times` runs this in the emulator and compares the numbers of instructions with those of `just device-cost`. They differ by at most 2% without the interrupts, and the check allows 3%. `just song-times FILE` prints the table for answers of the unit, and `just song-times-model FILE` compares them, with every case, with a model of the caches. Both need the source of the image that gave the answers, because the list of the cases comes from there. Section 2.5 of `docs/research/hardware.md` holds the results of 2026-12-27, which are of this image and of two older ones with fewer cases.
+`just check-device-song-times` runs this in the emulator and compares the numbers of instructions with those of `just device-cost`. They differ by at most 2% without the interrupts, and the check allows 3%. `just song-times FILE` prints the table for answers of the unit, and `just song-times-model FILE` compares them, with every case, with a model of the caches. Both need the source of the image that gave the answers, because the list of the cases comes from there. Section 2.5 of `docs/research/hardware.md` holds the results of 2026-12-27, which are of three older images, the last of them with the same cases (commit `1590431c`). Those images timed both blocks of step 2 directly after another block, so no result shows yet what the rest of the main loop changes.
 
 The functions of the engine that cause the most cache misses run from RAM, and the rest runs from the flash (Section 3.5 of `docs/design/device-toolchain.md`).
 
@@ -167,7 +170,7 @@ A byte that takes longer than 50 ms ends the start-up, and the driver of `fm1` h
 
 ## 5. The Service Interrupt
 
-TIMER2 is the only periodic interrupt. It gives each column of the panel a slot of 200 us, with two interrupts in it. After every fifth column it also polls USB, calls the recovery core, and sends answers, as Section 7 of `docs/design/recovery-core.md` specifies. The interval of the core is therefore 1 ms. A sweep over all 11 columns takes 2.2 ms.
+TIMER2 is the only periodic interrupt. It gives each column of the panel a slot of 200 us, with two interrupts in it. After every fifth column it also polls USB, calls the recovery core, and sends answers, as Section 5.2 of `docs/design/recovery-core.md` specifies. The interval of the core is therefore 1 ms. A sweep over all 11 columns takes 2.2 ms.
 
 `fm1` recommends 10,000 scans a second. The firmware makes 5,000, because each one takes time from the audio.
 
@@ -337,7 +340,7 @@ The test build enters download mode after 300 s without a keep-alive message, so
 
 ## 8. Checks
 
-Host tests cover `vave-app`, with samples above full scale for its limit and every brightness of a pulse, and `vave-panel`. One of them compares the start-up with a second copy of the published list.
+Host tests cover `vave-app`, with every value of the measurement for a clock that they set, and with samples above full scale for its limit and every brightness of a pulse, and `vave-panel`. One of them compares the start-up with a second copy of the published list.
 
 `just check-device-sound` and `just check-device-silence` run a script on an image in the emulator. They check this:
 
