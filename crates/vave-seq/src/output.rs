@@ -142,6 +142,20 @@ impl TrackOutput {
             })
     }
 
+    fn has_events(&self, tick: TickIndex) -> bool {
+        let has_lanes = self.lanes.iter().flatten().any(|lanes| lanes.tick == tick);
+        let has_clip_start = self.has_clip_start && self.clip_start.frame().tick() == tick;
+        let has_segment = |segment: &LaneSegment| segment.tick() == tick;
+        has_lanes
+            || has_clip_start
+            || self.segments.iter().flatten().any(has_segment)
+            || self.ends().iter().any(|end| end.frame().tick() == tick)
+            || self
+                .starts()
+                .iter()
+                .any(|start| start.frame().tick() == tick)
+    }
+
     #[inline]
     fn events(&self, tick: TickIndex) -> impl Iterator<Item = Event> {
         let lanes = self
@@ -314,6 +328,19 @@ impl BlockOutput {
             .into_iter()
             .chain(jump.map(Event::Jump))
             .chain(events)
+    }
+
+    /// Returns whether [`events`](Self::events) gives anything for a track in a control tick.
+    ///
+    /// Most ticks have no events, and this answer takes far less code than their iterator. The
+    /// function is safe to call in the audio path.
+    #[must_use]
+    pub fn has_events(&self, track: TrackIndex, tick: TickIndex) -> bool {
+        let has_shared = tick == TickIndex::FIRST && (self.has_seed || self.has_jump);
+        has_shared
+            || self
+                .track(track)
+                .is_some_and(|track| track.has_events(tick))
     }
 
     fn track(&self, track: TrackIndex) -> Option<&TrackOutput> {

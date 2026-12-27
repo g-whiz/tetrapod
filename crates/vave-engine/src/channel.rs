@@ -55,6 +55,21 @@ pub struct Channel {
     motion: Option<Motion>,
 }
 
+/// What the channel does in a tick.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ChannelTick {
+    /// The gains of both sides at the end of the tick, if they change.
+    gains: Option<[f32; 2]>,
+    sends: [f32; 2],
+}
+
+impl ChannelTick {
+    pub(crate) const EMPTY: Self = Self {
+        gains: None,
+        sends: [0.0; 2],
+    };
+}
+
 /// The gains of both sides, and the ramps whose products they are.
 ///
 /// The ramps move one step in each tick.
@@ -81,7 +96,8 @@ impl Motion {
         }
     }
 
-    /// Moves the gains one tick ahead towards `level` and `pan`.
+    /// Moves the level and the pan one tick ahead, and returns the gains at its end if they
+    /// change.
     ///
     /// `is_moved` tells for the number of a parameter whether something else than the user
     /// has given it its value.
@@ -89,11 +105,11 @@ impl Motion {
         clippy::float_cmp,
         reason = "a value that differs at all needs a new ramp"
     )]
-    fn advance(&mut self, level: f32, pan: f32, is_moved: impl Fn(u8) -> bool) {
+    fn advance(&mut self, level: f32, pan: f32, is_moved: impl Fn(u8) -> bool) -> Option<[f32; 2]> {
         let level_rests = level == self.level.target() && !self.level.is_ramping();
         let pan_rests = pan == self.pan && !self.balance.iter().any(Ramp::is_ramping);
         if level_rests && pan_rests {
-            return;
+            return None;
         }
         let level = if level_rests {
             level
@@ -112,7 +128,7 @@ impl Motion {
                 advance(right, ends[1], is_moved),
             ]
         };
-        self.gain.set(level * left, level * right);
+        Some([level * left, level * right])
     }
 
     /// Moves the sends one tick ahead towards `ends` and returns them.
@@ -195,6 +211,15 @@ impl Channel {
     /// move in a straight line over each tick. In the first tick, they are there at once. The
     /// function is safe to call in the audio path.
     pub fn process(&mut self, modulation: &TrackModulation, tick: &mut TickAudio<'_>) {
+        let values = self.read(modulation);
+        self.play(&values, tick);
+    }
+
+    /// Moves the level, the pan, and the sends one tick ahead, for a later call of
+    /// [`play`](Self::play).
+    ///
+    /// A caller can read several ticks, one after another, before it plays the first of them.
+    pub(crate) fn read(&mut self, modulation: &TrackModulation) -> ChannelTick {
         let value = |number| self.table.track_value(modulation, number);
         let (level, pan) = (value(number::LEVEL), value(number::PAN));
         let sends = number::SENDS.map(value);
@@ -205,8 +230,21 @@ impl Channel {
         let motion = self
             .motion
             .get_or_insert_with(|| Motion::new(level, pan, sends));
-        motion.advance(level, pan, is_moved);
-        *tick.sends = motion.advance_sends(sends, is_moved);
-        motion.gain.process(tick.left, tick.right);
+        ChannelTick {
+            gains: motion.advance(level, pan, is_moved),
+            sends: motion.advance_sends(sends, is_moved),
+        }
+    }
+
+    /// Changes the level and the place of a tick that [`read`](Self::read) has prepared, and
+    /// sets its sends.
+    pub(crate) fn play(&mut self, values: &ChannelTick, tick: &mut TickAudio<'_>) {
+        *tick.sends = values.sends;
+        if let Some(motion) = &mut self.motion {
+            if let Some([left, right]) = values.gains {
+                motion.gain.set(left, right);
+            }
+            motion.gain.process(tick.left, tick.right);
+        }
     }
 }

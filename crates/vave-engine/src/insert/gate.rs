@@ -1,12 +1,7 @@
 use vave_dsp::gate::{Attack, Floor, Gate, Hold, Release, Threshold};
-use vave_mod::Place;
 
-use crate::{
-    GATE, TickBuffer,
-    context::{ParameterTable, TickContext, table_size},
-};
-
-type Table = ParameterTable<{ table_size(&GATE) }>;
+use super::InsertValues;
+use crate::TickBuffer;
 
 const THRESHOLD: u8 = 1;
 const FLOOR: u8 = 2;
@@ -16,16 +11,13 @@ const RELEASE: u8 = 5;
 
 #[derive(Clone, Debug)]
 pub(crate) struct GateInsert {
-    table: Table,
     gate: Gate,
 }
 
 impl GateInsert {
-    pub(super) fn new(context: &TickContext<'_>, place: Place) -> Self {
-        let table = Table::new(context.modulation().patch(), place);
-        let (threshold, floor, attack, hold, release) = read(&table, context);
+    pub(super) fn new(values: InsertValues<'_>) -> Self {
+        let (threshold, floor, attack, hold, release) = read(values);
         Self {
-            table,
             gate: Gate::new(threshold, floor, attack, hold, release),
         }
     }
@@ -34,8 +26,8 @@ impl GateInsert {
         self.gate.start_from(left, right);
     }
 
-    pub(super) fn set(&mut self, context: &TickContext<'_>) {
-        let (threshold, floor, attack, hold, release) = read(&self.table, context);
+    pub(super) fn set(&mut self, values: InsertValues<'_>) {
+        let (threshold, floor, attack, hold, release) = read(values);
         self.gate.set(threshold, floor, attack, hold, release);
     }
 
@@ -44,8 +36,8 @@ impl GateInsert {
     }
 }
 
-fn read(table: &Table, context: &TickContext<'_>) -> (Threshold, Floor, Attack, Hold, Release) {
-    let value = |number| table.track_value(context.modulation(), number);
+fn read(values: InsertValues<'_>) -> (Threshold, Floor, Attack, Hold, Release) {
+    let value = |number| values.get(number);
     (
         Threshold::limited(value(THRESHOLD)),
         Floor::limited(value(FLOOR)),

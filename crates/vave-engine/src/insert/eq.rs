@@ -1,12 +1,7 @@
 use vave_dsp::eq::{BandFrequency, Eq, Gain, Peak, Quality, Shelf};
-use vave_mod::Place;
 
-use crate::{
-    EQ, TickBuffer,
-    context::{ParameterTable, TickContext, table_size},
-};
-
-type Table = ParameterTable<{ table_size(&EQ) }>;
+use super::InsertValues;
+use crate::TickBuffer;
 
 /// The first number of each band, which is that of its frequency. The gain and the quality
 /// factor follow it.
@@ -17,22 +12,19 @@ const HIGH: u8 = 9;
 
 #[derive(Clone, Debug)]
 pub(crate) struct EqInsert {
-    table: Table,
     eq: Eq,
 }
 
 impl EqInsert {
-    pub(super) fn new(context: &TickContext<'_>, place: Place) -> Self {
-        let table = Table::new(context.modulation().patch(), place);
-        let (low, first, second, high) = read(&table, context);
+    pub(super) fn new(values: InsertValues<'_>) -> Self {
+        let (low, first, second, high) = read(values);
         Self {
-            table,
             eq: Eq::new(low, first, second, high),
         }
     }
 
-    pub(super) fn set(&mut self, context: &TickContext<'_>) {
-        let (low, first, second, high) = read(&self.table, context);
+    pub(super) fn set(&mut self, values: InsertValues<'_>) {
+        let (low, first, second, high) = read(values);
         self.eq.set(low, first, second, high);
     }
 
@@ -41,8 +33,8 @@ impl EqInsert {
     }
 }
 
-fn read(table: &Table, context: &TickContext<'_>) -> (Shelf, Peak, Peak, Shelf) {
-    let value = |number| table.track_value(context.modulation(), number);
+fn read(values: InsertValues<'_>) -> (Shelf, Peak, Peak, Shelf) {
+    let value = |number| values.get(number);
     let frequency = |band| BandFrequency::limited(value(band));
     let gain = |band| Gain::limited(value(band + 1));
     let quality = |band| Quality::limited(value(band + 2));

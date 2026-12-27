@@ -3,12 +3,12 @@
 use core::mem;
 
 use vave_dsp::Crossfade;
-use vave_mod::{InsertIndex, ModuleDescriptor, ModuleKind, Place};
+use vave_mod::{INSERT_PARAMETERS, InsertIndex, ModuleDescriptor, ModuleKind, Place};
 
 use crate::{
     Fault, INSERT_SLOT_BYTES, TickBuffer, TrackReport,
     context::TickContext,
-    insert::{Insert, ON},
+    insert::{Insert, InsertValues, ON},
 };
 
 /// One of the places of a track for an insert effect.
@@ -50,6 +50,8 @@ pub struct InsertSlot {
     /// The kind of the module in the patch, if the engine does not know it.
     unknown: Option<ModuleKind>,
     module: Module,
+    /// Whether a module has entered the patch since the last tick.
+    is_renewed: bool,
 }
 
 /// What the slot knows about the module in the patch, beside its kind.
@@ -71,6 +73,25 @@ struct Leaving {
     fade: Crossfade,
 }
 
+const NO_VALUES: [f32; INSERT_PARAMETERS] = [0.0; INSERT_PARAMETERS];
+
+/// What a slot reads of the patch and of the modulation in a tick.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SlotTick {
+    /// The kind of the effect that the patch asks for, or `None` for no effect.
+    wanted: Option<ModuleKind>,
+    is_renewed: bool,
+    values: [f32; INSERT_PARAMETERS],
+}
+
+impl SlotTick {
+    pub(crate) const EMPTY: Self = Self {
+        wanted: None,
+        is_renewed: false,
+        values: NO_VALUES,
+    };
+}
+
 const _: () = assert!(
     size_of::<InsertSlot>() <= INSERT_SLOT_BYTES,
     "a slot keeps to its share of the memory of a track"
@@ -87,6 +108,7 @@ impl InsertSlot {
             leaving: None,
             unknown: None,
             module: Module::First,
+            is_renewed: false,
         }
     }
 
@@ -123,10 +145,8 @@ impl InsertSlot {
     /// assert!(last[1] < 0.2, "the first tick of the change is almost the old sound");
     /// # Ok::<(), Box<dyn core::error::Error>>(())
     /// ```
-    pub fn renew(&mut self) {
-        if self.module != Module::First {
-            self.module = Module::New;
-        }
+    pub const fn renew(&mut self) {
+        self.is_renewed = true;
     }
 
     /// Forgets every effect and takes that of the patch in the next tick, like a new slot.
@@ -151,13 +171,58 @@ impl InsertSlot {
         left: &mut TickBuffer,
         right: &mut TickBuffer,
     ) {
-        let wanted = self.wanted(context, report);
+        let is_renewed = mem::take(&mut self.is_renewed);
+        let (kind, values) = self.wanted(context, report).unzip();
+        let values = InsertValues(values.unwrap_or(&NO_VALUES));
+        self.run(kind, is_renewed, values, left, right);
+    }
+
+    /// Writes what the slot needs of a tick into `tick`, which is empty, for a later call of
+    /// [`play`](Self::play).
+    ///
+    /// A caller can read several ticks, one after another, before it plays the first of them.
+    pub(crate) fn read(
+        &mut self,
+        context: &TickContext<'_>,
+        report: &mut TrackReport,
+        tick: &mut SlotTick,
+    ) {
+        tick.is_renewed = mem::take(&mut self.is_renewed);
+        if let Some((kind, values)) = self.wanted(context, report) {
+            tick.wanted = Some(kind);
+            for (target, value) in tick.values.iter_mut().zip(values) {
+                *target = *value;
+            }
+        }
+    }
+
+    /// Sends a tick of both channels through the effect, like [`process`](Self::process).
+    pub(crate) fn play(&mut self, tick: &SlotTick, left: &mut TickBuffer, right: &mut TickBuffer) {
+        let values = InsertValues(&tick.values);
+        self.run(tick.wanted, tick.is_renewed, values, left, right);
+    }
+
+    fn run(
+        &mut self,
+        wanted: Option<ModuleKind>,
+        is_renewed: bool,
+        values: InsertValues<'_>,
+        left: &mut TickBuffer,
+        right: &mut TickBuffer,
+    ) {
+        if wanted.is_none() && self.leaving.is_none() && self.present.is(None) {
+            self.module = Module::Known;
+            return;
+        }
+        if is_renewed && self.module != Module::First {
+            self.module = Module::New;
+        }
         let is_same = self.present.is(wanted) && (wanted.is_none() || self.module == Module::Known);
         if is_same {
             self.module = Module::Known;
-            self.present.set(context);
+            self.present.set(values);
         } else if self.leaving.is_none() {
-            let mut next = Insert::new(wanted, context, Place::Insert(self.index));
+            let mut next = Insert::new(wanted, values);
             next.start_from(left, right);
             let warm_up = next.warm_up_ticks();
             let last = mem::replace(&mut self.present, next);
@@ -194,12 +259,13 @@ impl InsertSlot {
         }
     }
 
-    /// Returns the kind of the effect that the patch asks for, or `None` for no effect.
-    fn wanted(
+    /// Returns the kind of the effect that the patch asks for with the values of its
+    /// parameters, or `None` for no effect.
+    fn wanted<'a>(
         &mut self,
-        context: &TickContext<'_>,
+        context: &TickContext<'a>,
         report: &mut TrackReport,
-    ) -> Option<ModuleKind> {
+    ) -> Option<(ModuleKind, &'a [f32; INSERT_PARAMETERS])> {
         let (patch, place) = (context.modulation().patch(), Place::Insert(self.index));
         let kind = patch.module(place).map(ModuleDescriptor::kind);
         let unknown = kind.filter(|kind| !Insert::is_known(*kind));
@@ -210,10 +276,9 @@ impl InsertSlot {
         if unknown.is_some() {
             return None;
         }
-        let is_on = context
-            .modulation()
-            .track_value(patch.parameter(place, ON)?)
-            < 0.5;
-        is_on.then_some(kind).flatten()
+        let switch = patch.parameter(place, ON)?;
+        let is_on = context.modulation().track_value(switch) < 0.5;
+        let values = context.modulation().track_values(switch);
+        is_on.then_some((kind?, values.unwrap_or(&NO_VALUES)))
     }
 }

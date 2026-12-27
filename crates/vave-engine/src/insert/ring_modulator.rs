@@ -2,36 +2,28 @@ use vave_dsp::{
     Frequency,
     ring_modulator::{Mix, RingModulator},
 };
-use vave_mod::Place;
 
-use crate::{
-    RING_MODULATOR, TickBuffer,
-    context::{ParameterTable, TickContext, table_size},
-};
-
-type Table = ParameterTable<{ table_size(&RING_MODULATOR) }>;
+use super::InsertValues;
+use crate::TickBuffer;
 
 const FREQUENCY: u8 = 1;
 const MIX: u8 = 2;
 
 #[derive(Clone, Debug)]
 pub(crate) struct RingModulatorInsert {
-    table: Table,
     modulator: RingModulator,
 }
 
 impl RingModulatorInsert {
-    pub(super) fn new(context: &TickContext<'_>, place: Place) -> Self {
-        let table = Table::new(context.modulation().patch(), place);
-        let (frequency, mix) = read(table, context);
+    pub(super) fn new(values: InsertValues<'_>) -> Self {
+        let (frequency, mix) = read(values);
         Self {
-            table,
             modulator: RingModulator::new(frequency, mix),
         }
     }
 
-    pub(super) fn set(&mut self, context: &TickContext<'_>) {
-        let (frequency, mix) = read(self.table, context);
+    pub(super) fn set(&mut self, values: InsertValues<'_>) {
+        let (frequency, mix) = read(values);
         self.modulator.set(frequency, mix);
     }
 
@@ -40,8 +32,8 @@ impl RingModulatorInsert {
     }
 }
 
-fn read(table: Table, context: &TickContext<'_>) -> (Frequency, Mix) {
-    let value = |number| table.track_value(context.modulation(), number);
+fn read(values: InsertValues<'_>) -> (Frequency, Mix) {
+    let value = |number| values.get(number);
     (
         Frequency::limited(value(FREQUENCY)),
         Mix::limited(value(MIX)),

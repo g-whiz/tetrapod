@@ -1,10 +1,10 @@
 //! The insert effects of a track.
 //!
-//! Each effect is a type with the functions `new`, which reads its parameters and starts at
-//! rest, `set`, which moves to the parameters of the present tick, and `process`, which
+//! Each effect is a type with the functions `new`, which starts it at rest with the
+//! parameters of a tick, `set`, which moves to those of the next one, and `process`, which
 //! changes both channels in place. An effect whose gain follows the signal also has
-//! `start_from`, which starts it from the level of a tick. A [`TickContext`] gives an effect
-//! all that it reads besides the signal.
+//! `start_from`, which starts it from the level of a tick. [`InsertValues`] give an effect
+//! all that it reads besides the signal, so it can run after the modulation of later ticks.
 
 mod compressor;
 mod distortion;
@@ -14,11 +14,9 @@ mod gate;
 mod ring_modulator;
 
 use vave_dsp::Crossfade;
-use vave_mod::{ModuleDescriptor, ModuleKind, Place, TICK_FRAMES};
+use vave_mod::{INSERT_PARAMETERS, ModuleDescriptor, ModuleKind, TICK_FRAMES};
 
-use crate::{
-    COMPRESSOR, DISTORTION, EQ, FILTER, GATE, RING_MODULATOR, TickBuffer, context::TickContext,
-};
+use crate::{COMPRESSOR, DISTORTION, EQ, FILTER, GATE, RING_MODULATOR, TickBuffer};
 use compressor::CompressorInsert;
 use distortion::DistortionInsert;
 use eq::EqInsert;
@@ -28,6 +26,46 @@ use ring_modulator::RingModulatorInsert;
 
 /// The number of the switch that every insert effect has.
 pub(crate) const ON: u8 = 0;
+
+/// The modules of all insert effects.
+const MODULES: [&ModuleDescriptor; 6] = [
+    &FILTER,
+    &DISTORTION,
+    &EQ,
+    &COMPRESSOR,
+    &GATE,
+    &RING_MODULATOR,
+];
+
+const _: () = {
+    let mut modules: &[&ModuleDescriptor] = &MODULES;
+    while let [module, others @ ..] = modules {
+        let mut parameters = module.parameters();
+        let mut place = 0;
+        while let [parameter, rest @ ..] = parameters {
+            assert!(
+                parameter.number() == place,
+                "each parameter of an insert effect lies at the place of its number"
+            );
+            place += 1;
+            parameters = rest;
+        }
+        modules = others;
+    }
+};
+
+/// The values of the parameters of an insert effect in a tick, at the places of their numbers.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct InsertValues<'a>(pub(crate) &'a [f32; INSERT_PARAMETERS]);
+
+impl InsertValues<'_> {
+    /// Returns the value of the parameter with a number, or 0 if there is none.
+    #[inline]
+    pub(crate) fn get(self, number: u8) -> f32 {
+        let value = self.0.get(usize::from(number));
+        value.copied().unwrap_or_default()
+    }
+}
 
 /// An insert effect with its state.
 #[derive(Clone, Debug)]
@@ -45,33 +83,23 @@ pub(crate) enum Insert {
 impl Insert {
     /// Returns whether the engine has an effect of this kind.
     pub(crate) fn is_known(kind: ModuleKind) -> bool {
-        [
-            &FILTER,
-            &DISTORTION,
-            &EQ,
-            &COMPRESSOR,
-            &GATE,
-            &RING_MODULATOR,
-        ]
-        .map(ModuleDescriptor::kind)
-        .contains(&kind)
+        MODULES.map(ModuleDescriptor::kind).contains(&kind)
     }
 
-    /// Creates the effect of a kind, whose module lies in `place`. An unknown kind gives no
-    /// effect.
-    pub(crate) fn new(kind: Option<ModuleKind>, context: &TickContext<'_>, place: Place) -> Self {
+    /// Creates the effect of a kind. An unknown kind gives no effect.
+    pub(crate) fn new(kind: Option<ModuleKind>, values: InsertValues<'_>) -> Self {
         if kind == Some(FILTER.kind()) {
-            Self::Filter(FilterInsert::new(context, place))
+            Self::Filter(FilterInsert::new(values))
         } else if kind == Some(DISTORTION.kind()) {
-            Self::Distortion(DistortionInsert::new(context, place))
+            Self::Distortion(DistortionInsert::new(values))
         } else if kind == Some(EQ.kind()) {
-            Self::Eq(EqInsert::new(context, place))
+            Self::Eq(EqInsert::new(values))
         } else if kind == Some(COMPRESSOR.kind()) {
-            Self::Compressor(CompressorInsert::new(context, place))
+            Self::Compressor(CompressorInsert::new(values))
         } else if kind == Some(GATE.kind()) {
-            Self::Gate(GateInsert::new(context, place))
+            Self::Gate(GateInsert::new(values))
         } else if kind == Some(RING_MODULATOR.kind()) {
-            Self::RingModulator(RingModulatorInsert::new(context, place))
+            Self::RingModulator(RingModulatorInsert::new(values))
         } else {
             Self::Empty
         }
@@ -114,15 +142,15 @@ impl Insert {
         }
     }
 
-    pub(crate) fn set(&mut self, context: &TickContext<'_>) {
+    pub(crate) fn set(&mut self, values: InsertValues<'_>) {
         match self {
             Self::Empty => {}
-            Self::Filter(filter) => filter.set(context),
-            Self::Distortion(distortion) => distortion.set(context),
-            Self::Eq(eq) => eq.set(context),
-            Self::Compressor(compressor) => compressor.set(context),
-            Self::Gate(gate) => gate.set(context),
-            Self::RingModulator(modulator) => modulator.set(context),
+            Self::Filter(filter) => filter.set(values),
+            Self::Distortion(distortion) => distortion.set(values),
+            Self::Eq(eq) => eq.set(values),
+            Self::Compressor(compressor) => compressor.set(values),
+            Self::Gate(gate) => gate.set(values),
+            Self::RingModulator(modulator) => modulator.set(values),
         }
     }
 
