@@ -23,6 +23,7 @@ crates/vave-recovery-core/block.ld
 crates/vave-firmware/src/main.rs
 crates/vave-firmware/src/clock.rs
 crates/vave-firmware/src/scanner.rs
+crates/vave-firmware/src/panel_lines.rs
 crates/vave-firmware/src/panel_setup.rs
 crates/vave-firmware/src/ram_code.rs
 crates/vave-firmware/src/recovery.rs
@@ -35,6 +36,7 @@ crates/vave-app/src/lib.rs
 crates/vave-app/src/lights.rs
 crates/vave-app/src/limit.rs
 crates/vave-panel/src/lib.rs
+crates/vave-panel/src/matrix.rs
 crates/vave-recovery/src/lib.rs
 crates/vave-recovery/src/clock_record.rs
 crates/vave-recovery/src/connection.rs

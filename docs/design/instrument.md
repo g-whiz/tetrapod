@@ -131,13 +131,13 @@ A byte that takes longer than 50 ms ends the start-up, and the driver of `fm1` h
 
 ## 5. The Service Interrupt
 
-TIMER2 is the only periodic interrupt. It comes every 200 us and reads one column of the panel. Every fifth time it also polls USB, calls the recovery core, and sends answers, as Section 7 of `docs/design/recovery-core.md` specifies. The interval of the core is therefore 1 ms.
+TIMER2 is the only periodic interrupt. It gives each column of the panel a slot of 200 us, with two interrupts in it. After every fifth column it also polls USB, calls the recovery core, and sends answers, as Section 7 of `docs/design/recovery-core.md` specifies. The interval of the core is therefore 1 ms. A sweep over all 11 columns takes 2.2 ms.
 
-`fm1` recommends 10,000 scans a second. The firmware makes 5,000, because each one waits 10 us for the selected column to settle [BSP-PANEL]. A sweep over all columns takes 2.2 ms.
+`fm1` recommends 10,000 scans a second. The firmware makes 5,000, because each one takes time from the audio.
 
 `scanner.rs` puts each press, release, and turn into a queue of 64 packets. No release is lost, because a lost one would leave a key held for good. When the queue is full, a release waits for room, and so does the last position of MASTER, but a new press or turn is lost. A press is also lost while a release waits, because it could overtake that release.
 
-The scanner also stores the battery count, which `fm1` reads during the scan, and it counts the milliseconds of TIMER4. The main loop stores two words for the lights that are on and two for those that pulse. PLAY is green when it is on and red when it is off. When it pulses, it changes between green and dark.
+The scanner also stores the battery count, which it reads ten times a second, and it counts the milliseconds of TIMER4. The main loop stores two words for the lights that are on and two for those that pulse. PLAY is green when it is on and red when it is off. When it pulses, it changes between green and dark.
 
 The packets hold only numbers, in the order of the controls in `fm1`. `vave-app` gives them their meaning, so a changed meaning does not change the dependency hash.
 
@@ -170,16 +170,48 @@ The test build shows lights for a comparison on five buttons that the interface 
 
 The interrupt keeps two finished states of the LEDs, one with the pulsing lights dark and one with them lit, and picks one of them for each sweep. It builds both again only when the main loop has changed the lights, and never in the scan that ends a sweep, because that scan takes longest.
 
-These are the cycles of one scan of the release build, by the calibrated value of Section 5.5 of `docs/design/benchmark.md`, without the wait of 10 us and without misses of the caches. They were counted in the emulator on 2026-12-26 over 3,300 scans, half of them during the demo song:
+The dimming costs little. With the scan of `fm1`, which the firmware used until 2026-12-27, it added 107 cycles to each scan of the release build, or 0.17% of a core at 320 MHz, and 0.26% in the test build with its five lights (calculated from counts in the emulator over 3,300 scans). Both figures are calibrated values as in Section 5.5 of `docs/design/benchmark.md`, without misses of the caches.
 
-| Scan | Without dimming | With it |
+### 5.2. The Slot of a Column
+
+The rows of the matrix carry both the lights and the contacts, so the lights have to be off while the contacts are read. After that the rows need time to settle, for which `fm1` waits 10 us [BSP-PANEL]. The scan of `fm1` waits inside the interrupt, which costs 3,200 cycles in each slot. The firmware keeps the time and leaves the interrupt in between:
+
+| Interrupt | What it does | Next alarm |
 | --- | --- | --- |
-| Mean of all | 5,011 | 5,118 |
-| Usual one | 3,915 | 4,035 |
-| End of a sweep, with the poll of USB, longest | 13,676 | 13,630 |
-| Usual one that also builds new states, longest | 7,652 | 11,597 |
+| Blank | Switches the lights off | After 10 us, or 240 ticks of 24 MHz |
+| Read | Reads the rows, selects the next column, and lights it. Then it does the work at the end of a sweep, or the poll of every fifth slot. | After 190 us |
 
-The test build, with its five lights, takes 5,181 cycles in the mean. The dimming therefore costs about 0.17% of a core at 320 MHz, and 0.26% in the test build (calculated).
+The alarm is set before the work, so a long poll moves no slot. It is set after the lights are off, so the rows get at least 10 us. No code waits for the timer, so a timer that stops cannot hold the interrupt.
+
+The model of the cache gives this cost for all work of the interrupts in a slot, with USB and the recovery core, in the test build during the songs of the engine (estimates, not measured on the unit):
+
+| Scan | Cycles in a slot of 64,000 | Share of a core |
+| --- | --- | --- |
+| Of `fm1`, with its wait | 9,065 | 14.2% |
+| The present one | 2,161 | 3.4% |
+
+A later change can switch some rows of a column off earlier, to dim single lights within the slot. It would set further alarms between Read and Blank, and leave the two interrupts as they are.
+
+Two shift registers of the type 74HC595 select the column. The word of a column is the word before it, moved by one place, except in the columns 0 and 2. One clock is therefore enough for 9 of 11 columns. The columns 0 and 2 get all 16 bits, so a bit that is lost is made good within a sweep. felucca-bsp does the same on the FM-1 [BSP-INPUT].
+
+The data sheets give these limits over the full range of temperature, in ns. Neither gives a value at 3.3 V, and the supply of the registers on the board is not known:
+
+| Time | 2.0 V | 4.5 V |
+| --- | --- | --- |
+| Shortest pulse of either clock | 110 | 22 |
+| Data before the clock, at least | 125 | 25 |
+| Shift clock before the latch, at least | 110 | 22 |
+| Latch until the outputs change, at most | 265 | 53 |
+
+Each value is the longer one of [SN74HC595] and [74HC595]. Confidence is Medium, because one of the two was read in a copy.
+
+The maker of felucca-bsp reports that edges from writes alone were too short on the board and selected the neighbouring column [BSP-INPUT]. Each edge is therefore a read and a write of the port, as in `fm1`. The new code takes no lock for each edge, because only this interrupt changes the two ports. Its edges can therefore be shorter than those of `fm1`. felucca-bsp also takes no lock, and reports 3,125 ns for 14 of 16 bits, which is about 223 ns for each bit (calculated). No edge of this firmware has been measured on the unit (question 7 in Section 9).
+
+`matrix.rs` of `vave-panel` holds what needs no hardware: the words, the positions, the filter of the contacts, and the decoder of the knobs. They follow `fm1`. A press counts after two closed sweeps and a release after eight open ones. `panel_lines.rs` holds the registers. The firmware lets `fm1` set up the pins and the converter, and keeps its `Controls` without calling its scan.
+
+In a trial in the emulator, both scans gave the same result. Each of the 41 keys and buttons was pressed three times for 4.5 to 20 ms, with and without a song, and every press and release arrived once. Each knob turned by 30 clicks in both directions at 125 clicks a second, and no step was lost. A contact that closes for less than two sweeps, or 4.4 ms, can be missed by both.
+
+A click of a knob has four states, and each needs a sweep, so a knob can turn by about 113 clicks a second without a jump over a state (calculated from 455 sweeps a second). The decoder makes good a jump over one state, as that of `fm1` does. Neither limit has changed.
 
 ## 6. The Main Loop
 
@@ -247,10 +279,11 @@ The emulator does not show the picture as a real panel does, the colours of the 
 4. Should the firmware show the battery count, and warn at a low one?
 5. What does the first byte `A6` of the command `D0` do, and does this panel need it?
 6. Does the pulse look soft on the unit, and which of the steady lights of the test build flicker (Section 5.1)?
+7. How long are the edges at the shift registers on the unit, and does each column show and read only its own keys and lights (Section 5.2)?
 
 ## 10. Security Considerations
 
-The threat is a faulty build, and physical access is out of scope. `panel_setup.rs` contains unsafe code for the three registers of Section 4.2, and it, `scanner.rs`, `lights.rs` of `vave-app`, and the limit of the audible build in `crates/vave-app/src/limit.rs` with its export in `lib.rs` are on the dependency list. `vave-app` and `vave-panel` hold no unsafe code. The packets of the panel come from the interrupt, and `from_packet` refuses every number that names no control.
+The threat is a faulty build, and physical access is out of scope. `panel_setup.rs` contains unsafe code for the three registers of Section 4.2, `panel_lines.rs` for the ports and the converter of the panel, and `ram_code.rs` for the copy of the code in RAM. They, `scanner.rs`, `lights.rs` of `vave-app`, and the limit of the audible build in `crates/vave-app/src/limit.rs` with its export in `lib.rs` are on the dependency list. `vave-app` and `vave-panel` hold no unsafe code. The packets of the panel come from the interrupt, and `from_packet` refuses every number that names no control.
 
 `vave-panel` has the licence MPL-2.0 of its source (Section 2 of `docs/research/prior-art.md`). It is a crate of its own so that this licence covers no other file.
 
@@ -264,11 +297,14 @@ If the display stays dark while the status message arrives, the byte `dd` of the
 
 ## 12. References
 
-All files were read on 2026-12-24 and 2026-12-25.
+Files without a date were read on 2026-12-24 and 2026-12-25.
 
 - [BSP-INIT], [BSP-SPI] felucca-bsp at c29b169, `boards/fm1/fm1_lcd_init.h`, and `boards/fm1/fm1_lcd.h` with `boards/fm1/fm1_lcd_hw.h`, <https://github.com/hugelton/felucca-bsp>.
+- [74HC595] Nexperia, "74HC595 and 74HCT595", data sheet, Rev. 9, 28 February 2017, read 2026-12-27 in a copy, <https://pdf.datasheet.support/76dd8f34/nexperia/74HCT595PW,118.html>.
+- [BSP-INPUT] felucca-bsp at 5e54988, `boards/fm1/fm1_input.h`, read 2026-12-27, <https://github.com/hugelton/felucca-bsp>.
 - [BSP-PANEL] fm1-rust at d498a7d, `fm1/src/panel/controls.rs`, <https://github.com/fm1-rust/fm1-rust>.
 - [HAL-GPIO], [HAL-SPI] fm1-rust at d498a7d, `fm1/src/gpio.rs`, and `wl82-hal/src/spi.rs`.
+- [SN74HC595] Texas Instruments, "SN74HC595", data sheet, SCLS041J, October 2021, read 2026-12-27, <https://www.ti.com/document-viewer/SN74HC595/datasheet>.
 - [ST7789V] Sitronix, "ST7789V", data sheet, version 1.6, Section 9.2.21, September 2017, <https://www.crystalfontz.com/controllers/uploaded/ST7789V_SPEC_V1.6.pdf>.
 - [ST7789P3] Sitronix, "ST7789P3", data sheet, version 0.1, Section 9.2.21, March 2022, <https://files.waveshare.com/wiki/common/ST7789P3.pdf>.
 - [TUYA] TuyaOpen at 606fd12, `src/components/peripherals/display/tdd_display/src/spi/tdd_disp_spi_st7789.c`, <https://github.com/tuya/TuyaOpen>.

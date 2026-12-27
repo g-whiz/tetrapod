@@ -1,6 +1,6 @@
 [package]
 name = "vave-panel"
-description = "The start-up commands of the display of the M-VAVE FM-1."
+description = "The start-up commands of the display and the matrix of the panel of the M-VAVE FM-1."
 publish = false
 version.workspace = true
 authors.workspace = true

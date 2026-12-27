@@ -25,7 +25,7 @@ Section 3 of `docs/design/device-access.md` defines download mode, test build, r
 - block: The finished bytes of `vave-recovery-core`, embedded in the firmware image.
 - glue: The code in `vave-firmware` that calls the core.
 - parameters: Three values outside the block that the core reads (Section 3.3).
-- service interrupt: The TIMER2 interrupt that comes every 200 us, scans the panel, and once a millisecond polls USB and calls the core (Section 5.2).
+- service interrupt: The TIMER2 interrupt that reads a column of the panel every 200 us, with a second interrupt 10 us before it, and once a millisecond polls USB and calls the core (Section 5.2).
 - boot record: The words in retained RAM that hold the failed-boot counter (Section 6).
 - failed start: A start after which the counter was not cleared before the next start.
 - P33: The power domain of the chip, reached through a serial bridge. It holds the watchdog, the reset cause, and the reset bit `PR_PWR`.
@@ -110,7 +110,7 @@ The core makes three attempts and then enters download mode with a reason of its
 
 ### 5.2. Service Interrupt
 
-An interrupt from TIMER2 owns the USB MIDI device and the panel. It comes every 200 us and scans the panel (Section 5 of `docs/design/instrument.md`). At every fifth one, which is once a millisecond, it does the work of this section. `fm1` uses TIMER4 and TIMER5 itself and hands out TIMER2 [BSP-LIB]. Rust has no interrupt calling convention for this processor [BSP-TIME], so the glue contains a short assembly entry.
+An interrupt from TIMER2 owns the USB MIDI device and the panel. It reads a column of the panel every 200 us, with a second interrupt 10 us before it that only switches the lights off (Section 5 of `docs/design/instrument.md`). After every fifth column, which is once a millisecond, it does the work of this section. `fm1` uses TIMER4 and TIMER5 itself and hands out TIMER2 [BSP-LIB]. Rust has no interrupt calling convention for this processor [BSP-TIME], so the glue contains a short assembly entry.
 
 The glue then polls the USB device, and it reports USB progress when the poll returns. It passes the bytes that Section 7.1 names to `receive`, and it also queues every packet unchanged for the main loop, so MIDI clock and other SysEx messages still reach the firmware. Then the glue calls `tick` and sends a pending answer of the core. If there is none, it sends a pending answer to a status request (Section 4.3 of `docs/design/clock-and-status.md`).
 

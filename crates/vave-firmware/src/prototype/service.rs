@@ -2,16 +2,13 @@
 
 use fm1::{
     panel::Play,
-    time::{Alarm, Timer2, Timers},
+    time::{Alarm, Timer2},
 };
 
 use crate::{
     scanner::Scanner,
     vector::{self, HandlerCell},
 };
-
-// Half the recommended rate, because the emulator has to emulate each scan.
-const PERIOD: u32 = Timers::CRYSTAL_HZ / 5000;
 
 struct Service {
     alarm: Alarm,
@@ -24,8 +21,7 @@ static SERVICE: HandlerCell<Service> = HandlerCell::new();
 #[expect(unsafe_code, reason = "the handler is reached through a static")]
 pub(crate) fn start(timer: Timer2, panel: Play) {
     let mut alarm = timer.into_alarm();
-    alarm.arm_after(PERIOD);
-    let scanner = Scanner::new(panel);
+    let scanner = Scanner::new(panel, &mut alarm);
     // SAFETY: There is one timer, so this runs once, and the interrupt is still off.
     unsafe { SERVICE.fill(Service { alarm, scanner }) };
     vector::enable_service();
@@ -33,9 +29,7 @@ pub(crate) fn start(timer: Timer2, panel: Play) {
 
 impl Service {
     fn run(&mut self) {
-        // Arming the alarm again also acknowledges the interrupt.
-        self.alarm.arm_after(PERIOD);
-        self.scanner.scan();
+        self.scanner.run(&mut self.alarm);
     }
 }
 

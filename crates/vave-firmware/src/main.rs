@@ -46,6 +46,7 @@
 mod clock;
 #[cfg(feature = "emulator-log")]
 mod emulator_log;
+mod panel_lines;
 mod panel_setup;
 mod ram_code;
 mod recovery;

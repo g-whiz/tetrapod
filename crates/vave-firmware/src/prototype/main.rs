@@ -9,6 +9,8 @@
 
 #[path = "../emulator_log.rs"]
 mod emulator_log;
+#[path = "../panel_lines.rs"]
+mod panel_lines;
 #[expect(dead_code, reason = "the prototype shows no battery")]
 #[path = "../scanner.rs"]
 mod scanner;

@@ -1,9 +1,9 @@
-//! The service interrupt, which scans the panel 5,000 times a second, and polls USB and
-//! calls the recovery core at every fifth time.
+//! The service interrupt, which reads a column of the panel 5,000 times a second, and polls
+//! USB and calls the recovery core after every fifth one.
 
 use fm1::{
     panel::Play,
-    time::{Alarm, Timer2, Timers},
+    time::{Alarm, Timer2},
     usb_midi::{EventPacket, Identity, MidiDevice, PacketBuffer, SysExPackets, UsbPort},
 };
 use vave_recovery::{ANSWER_BYTES, Connection, PacketQueue, Path, STATUS_BYTES, sysex_bytes};
@@ -15,9 +15,6 @@ use crate::{
     vector::{self, HandlerCell},
 };
 
-// Half the rate that the driver of the panel recommends, because each scan takes time
-// from the audio.
-const PERIOD: u32 = Timers::CRYSTAL_HZ / 5000;
 const SCANS_PER_POLL: u32 = 5;
 
 const IDENTITY: Identity = Identity {
@@ -57,9 +54,8 @@ static SERVICE: HandlerCell<Service> = HandlerCell::new();
 pub(crate) unsafe fn start(timer: Timer2, usb: Option<UsbPort>, panel: Play, core: Core) {
     // SAFETY: The caller promises what the driver asks for.
     let usb = usb.map(|port| unsafe { port.into_midi_with_dma_copy(IDENTITY) });
-    let scanner = Scanner::new(panel);
     let mut alarm = timer.into_alarm();
-    alarm.arm_after(PERIOD);
+    let scanner = Scanner::new(panel, &mut alarm);
     let service = Service {
         alarm,
         scanner,
@@ -75,14 +71,16 @@ pub(crate) unsafe fn start(timer: Timer2, usb: Option<UsbPort>, panel: Play, cor
 
 impl Service {
     fn run(&mut self) {
-        // Arming the alarm again also acknowledges the interrupt.
-        self.alarm.arm_after(PERIOD);
+        if !self.scanner.run(&mut self.alarm) {
+            return;
+        }
+        // The poll comes last, so its length changes neither the time of a look at the rows
+        // nor that of a light.
         self.scans += 1;
         if self.scans == SCANS_PER_POLL {
             self.scans = 0;
             self.poll();
         }
-        self.scanner.scan();
     }
 
     fn poll(&mut self) {
