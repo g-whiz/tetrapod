@@ -34,31 +34,48 @@ const BLOCKS_BETWEEN: u32 = 8;
 const BLOCKS_OF_LAUNCH: u32 = 502;
 
 const SCENES: [&str; 4] = ["scene 1", "scene 2", "scene 3", "scene 4"];
-/// The white key of the first clip of each track, and the names of its editor.
-const EDITORS: [(u8, &str, &str, &str); 4] = [
+/// The white key of the first clip of each track, and the names of its editor and of the pages
+/// of its notes.
+const EDITORS: [(u8, [&str; 5]); 4] = [
     (
         0,
-        "drum steps",
-        "drum steps, step held",
-        "drum steps, large view",
+        [
+            "drum steps",
+            "drum steps, step held",
+            "drum steps, large view",
+            "drum note, page 1",
+            "drum note, page 2",
+        ],
     ),
     (
         4,
-        "break steps",
-        "break steps, step held",
-        "break steps, large view",
+        [
+            "break steps",
+            "break steps, step held",
+            "break steps, large view",
+            "break note, page 1",
+            "break note, page 2",
+        ],
     ),
     (
         8,
-        "bass steps",
-        "bass steps, note held",
-        "bass steps, large view",
+        [
+            "bass steps",
+            "bass steps, note held",
+            "bass steps, large view",
+            "bass note, page 1",
+            "bass note, page 2",
+        ],
     ),
     (
         12,
-        "pad steps",
-        "pad steps, note held",
-        "pad steps, large view",
+        [
+            "pad steps",
+            "pad steps, note held",
+            "pad steps, large view",
+            "pad note, page 1",
+            "pad note, page 2",
+        ],
     ),
 ];
 const INSTRUMENTS: [(u8, &str); 4] = [(0, "drums"), (4, "chops"), (8, "bass"), (12, "pads")];
@@ -276,7 +293,7 @@ impl Device {
     }
 
     fn show_editors(&mut self, clip: u8) {
-        for (key, steps, held, large) in EDITORS {
+        for (key, [steps, held, large, values, repeats]) in EDITORS {
             self.open(key + clip);
             for _ in 0..self.played_page(key / 4) {
                 if key < 8 {
@@ -294,6 +311,11 @@ impl Device {
             self.turn(Knob::Presets, 1);
             self.turn(Knob::One, 1);
             self.measure(large);
+            self.tap(Control::Button(Button::Edit));
+            self.measure(repeats);
+            self.tap(Control::Button(Button::OctaveDown));
+            self.measure(values);
+            self.tap(Control::Button(Button::Home));
             self.release(white(0));
         }
     }

@@ -151,6 +151,14 @@ fn screens() -> Vec<Stage> {
             stage.tap(button(Button::OctaveUp));
         }
     }
+    for on in 0..3 {
+        let mut stage = device();
+        stage.open(on, 0);
+        stage.chord(white(0), button(Button::Edit));
+        stages.push(stage.fork());
+        stage.tap(button(Button::OctaveUp));
+        stages.push(stage);
+    }
     let mut engines = on_track(2);
     engines.turn(Knob::Algorithm, 1);
     stages.push(engines.fork());
@@ -192,7 +200,7 @@ fn a_button_is_lit_exactly_where_a_short_press_does_something() {
             seen.push(screen);
         }
     }
-    assert_eq!(seen.len(), 13, "{seen:?}");
+    assert_eq!(seen.len(), 14, "{seen:?}");
     for (name, way) in ways {
         for stage in &screens {
             let mut stage = stage.fork();

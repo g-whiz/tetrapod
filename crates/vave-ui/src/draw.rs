@@ -4,6 +4,7 @@ mod drums;
 mod engines;
 mod large;
 mod note;
+mod note_page;
 mod plot;
 mod sound;
 mod value;
@@ -126,6 +127,11 @@ pub(crate) fn screen(canvas: &mut Canvas<'_>, interface: &Interface, session: &S
             TrackKind::Synthesizer => melody(canvas, interface, session),
             kind => hits(canvas, interface, session, kind),
         },
+        Screen::Note => {
+            if let Some(place) = interface.opened_note() {
+                note_page::draw(canvas, interface, session, place);
+            }
+        }
     }
     if interface.shows_failure() {
         failure(canvas);
@@ -1281,7 +1287,18 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, note: Note, y: i16, co
     }
     let shades = theme::track(interface.track());
     let page = interface.value_page();
-    let icons = match page {
+    for ((number, x), icon) in (0..4).zip(columns).zip(value_icons(note, page)) {
+        let has_effect = page != ValuePage::Rhythm || number != 3 || note.repeats().count() > 1;
+        let colour = if has_effect { shades.full } else { shades.rest };
+        canvas.icon(icon, (x, y - 7), colour);
+        let label = value(note, page, number);
+        canvas.text(&SMALL, label.as_str(), (x + 18, y), theme::TEXT);
+    }
+}
+
+/// Returns the icons of the four values of a note on a page.
+fn value_icons(note: Note, page: ValuePage) -> [&'static Icon; 4] {
+    match page {
         ValuePage::Sound => [
             &shapes::LEVEL,
             &shapes::NOTE_PAN,
@@ -1298,13 +1315,6 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, note: Note, y: i16, co
                 RepeatLevel::Rises => &shapes::RISING,
             },
         ],
-    };
-    for ((number, x), icon) in (0..4).zip(columns).zip(icons) {
-        let has_effect = page != ValuePage::Rhythm || number != 3 || note.repeats().count() > 1;
-        let colour = if has_effect { shades.full } else { shades.rest };
-        canvas.icon(icon, (x, y - 7), colour);
-        let label = value(note, page, number);
-        canvas.text(&SMALL, label.as_str(), (x + 18, y), theme::TEXT);
     }
 }
 

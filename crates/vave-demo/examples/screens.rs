@@ -329,6 +329,14 @@ fn show_notes(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
             device.event(Event::Turn(knob, detents));
         }
         device.save(&format!("{name}-held"))?;
+        device.tap(Control::Button(Button::Edit));
+        device.save(&format!("{name}-page-2"))?;
+        device.tap(Control::Button(Button::OctaveDown));
+        for (knob, detents) in [(Knob::Two, -5), (Knob::Three, 4), (Knob::Four, -5)] {
+            device.event(Event::Turn(knob, detents));
+        }
+        device.save(&format!("{name}-page-1"))?;
+        device.tap(Control::Button(Button::Home));
         device.event(Event::Release(key));
         if track == 2 {
             continue;
@@ -336,8 +344,14 @@ fn show_notes(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
         device.event(Event::Turn(Knob::Select, 4 - selected));
         let key = Key::white(7).map(Control::Key).ok_or("no such key")?;
         device.event(Event::Press(key));
+        device.event(Event::Turn(Knob::Presets, 1));
         device.event(Event::Turn(Knob::One, -30));
         device.save(&format!("{name}-early"))?;
+        device.tap(Control::Button(Button::Edit));
+        device.event(Event::Turn(Knob::Two, 3));
+        device.event(Event::Turn(Knob::Four, 1));
+        device.save(&format!("{name}-early-page-2"))?;
+        device.tap(Control::Button(Button::Home));
         device.event(Event::Release(key));
     }
     Ok(())

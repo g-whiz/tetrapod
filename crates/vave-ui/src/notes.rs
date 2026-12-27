@@ -92,6 +92,11 @@ impl Lane {
         self.number
     }
 
+    /// Returns the first pulse of the page.
+    pub(crate) const fn first(&self) -> u16 {
+        self.first
+    }
+
     /// Marks a note as held if it has the number of the lane.
     pub(crate) fn hold(&mut self, place: NotePlace) {
         if place.number.number() == self.number {

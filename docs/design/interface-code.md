@@ -58,14 +58,14 @@ These controls lead from screen to screen:
 
 | Control | Function |
 | --- | --- |
-| HOME, tapped | Goes one level up: from the editor of a chop, the pages of a sound, and the choice of an engine to the first screen of the track, from the question about unsaved changes to the list of projects, and from every other screen to the overview. On the overview, it opens the list if the caller has offered one (Section 3.3). A tap does nothing on the list. |
+| HOME, tapped | Goes one level up: from the pages of a note to the step editor, from the editor of a chop, the pages of a sound, and the choice of an engine to the first screen of the track, from the question about unsaved changes to the list of projects, and from every other screen to the overview. On the overview, it opens the list if the caller has offered one (Section 3.3). A tap does nothing on the list. |
 | HOME, held for 350 ms | Leads to the overview |
-| EDIT, when it goes up | Goes one level down, into the clip or chop whose key was held, or else into the selected track, card, hit, or chop. It does nothing on the other screens. On the list of projects, it is kept for the actions of a project, which do not exist yet. |
+| EDIT, when it goes up | Goes one level down, into the clip, chop, or note whose key was held, or else into the selected track, card, hit, or chop. It does nothing on the other screens. On the list of projects, it is kept for the actions of a project, which do not exist yet. |
 | EDIT with OCT- or OCT+ | Undoes a step, or redoes it. EDIT then opens nothing. |
-| SEQ | Opens the step editor of the selected clip, also from the overview, because the screen for the scenes (OD-157) does not exist yet. In a step editor, it leads to the first screen of the track when it goes up. Any other press and any turn in the meantime uses it up, so its release then does nothing. The press that opened the editor does not leave it either. |
+| SEQ | Opens the step editor of the selected clip, also from the overview, because the screen for the scenes (OD-157) does not exist yet. In a step editor, it leads to the first screen of the track when it goes up. Any other press and any turn in the meantime uses it up, so its release then does nothing. The press that opened the editor does not leave it either. On the pages of a note, it leads back to the steps. |
 | SEQ with OCT- or OCT+ | In the step editor of a melody, changes the octave of the keys. In that of the sampler, shows the other 8 chops. In that of the drums, both buttons are dark while SEQ is down. |
 | ENV | Opens the page of the selected sound with the decay of its loudness: page 3 of a synthesizer, and the first page of a hit (OD-157). It works on the same screens as SEQ. It does nothing for a chop yet, because the page with the shot mode and the fade-out does not exist. On its own page, it leads to the first screen of the track. |
-| OCT- and OCT+ | Turn the pages of a step editor and of a sound, and change the octave of a synthesizer on its first screen |
+| OCT- and OCT+ | Turn the pages of a step editor, of a note, and of a sound, and change the octave of a synthesizer on its first screen |
 | ALGORITHM | Opens the choice of an engine from the first screen of a synthesizer, and moves the frame there. In a melody, it scrolls. |
 | SEL | Takes the engine in the frame if it exists, and leads back to the first screen. Section 3.3 gives its functions for the projects. It does nothing on the other screens. |
 
@@ -95,7 +95,7 @@ The function `Interface::light` decides for each of the 14 buttons whether a sho
 
 The times are proposals. No button flashes fast yet, because SAVE and HOME are solid on the question about unsaved changes (the owner's decision). These rules complete the table:
 
-- A function that needs a hold does not light the button. HOME is therefore dark on the list, although holding it leads to the overview, and EDIT is dark in the editors, although it gives the undo.
+- A function that needs a hold does not light the button. HOME is therefore dark on the list, although holding it leads to the overview, and EDIT is dark in the editors while no note is held, although it gives the undo.
 - While EDIT is held, OCT- is lit if there is a step to undo, and OCT+ if there is one to redo. HOME is dark then, and so is EDIT while HOME is held.
 - A press of any other button uses up a held HOME, EDIT, or SEQ, also if the pressed button is dark. The held button then does nothing when it goes up, and HOME no longer leads to the overview. A light stands only for what a short press of its own button does, so it does not show this. OCT- and OCT+ still undo and redo while EDIT stays down.
 - A press of a dark button still counts as another control for a held note, which then stays.
@@ -161,7 +161,7 @@ When another screen opens, the drawing starts again at the top. The old screen s
 
 `just device-drawing-cost` estimates the cycles that each screen needs. The image `vave-drawing-cost` plays the demo and draws these screens:
 
-- The overview, the mixer, and the step editors for each of the four scenes, also with the large view of a held step. It draws them again for full clips, which are clips with 128 notes on one page. For long notes, which are 128 notes that last four pages and lie over each other, it leaves out the mixer. For full rolls, which are full clips whose notes have 8 repeats that fall in level, an early or late start, and a chance of 50%, it draws only the step editors.
+- The overview, the mixer, and the step editors for each of the four scenes, also with the large view of a held step and the two pages of a note. It draws them again for full clips, which are clips with 128 notes on one page. For long notes, which are 128 notes that last four pages and lie over each other, it leaves out the mixer. For full rolls, which are full clips whose notes have 8 repeats that fall in level, an early or late start, and a chance of 50%, it draws only the step editors.
 - The first screen of each track, and the choice of an engine with the frame on each of the four cards.
 - The 7 pages of the bass, and the pages of one hit of each kind: kick, snare, clap, open hi-hat, cymbal, and cowbell. Each page is drawn as a whole, and again after a turn of each knob.
 - The editor of a chop, also while it scrolls, the list of projects, and the question about unsaved changes.

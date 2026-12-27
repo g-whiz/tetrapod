@@ -319,7 +319,8 @@ The levels are proposals. A way that cites an owner decision (OD) is decided.
 | 3 | The choice of the instrument of a track | The overview, with a turn of ALGORITHM (OD-157) |
 | 3 | The two sends | The mixer, with FX (OD-157) |
 | 3 | The settings of the project, then those of the device | GLO (OD-157) |
-| 4 | A part of a track, such as a chop or a step | Its track |
+| 4 | A part of a track, such as a chop | Its track |
+| 4 | The two pages of a note | The step editor, with the key of the note held and EDIT (Section 5.8) |
 | 4 | The pages of a synthesizer | The first screen of the track, where EDIT opens the selected card (OD-109 and Section 5.11.1). ENV opens the page of the envelope (OD-157). |
 | 4 | The picker | The first screen of a synthesizer track, with a turn of ALGORITHM (OD-140) |
 | 4 | The pages of a hit | The first screen of a drum track, with EDIT alone for the selected hit (OD-109), or with the key of a hit held and EDIT (OD-66). ENV opens the page with the decay (OD-157). |
@@ -373,6 +374,7 @@ This table gives the functions that change with the screen. A cell or a part of 
 | View of the 16 modulators | Open the modulator of the key. This is decided while LFO is held (OD-105), and proposed while the view stays. | - | Moves through the 16 modulators (OD-106) | - | General function |
 | Page of a modulator | Play the instrument, or select one of the 16 steps on the page of the steps | Section 5.6 | - | Change the values of the modulator (Section 5.10.2) | General function |
 | Connections of a modulator | Play the instrument | Section 5.6 | Chooses the connection | 1 changes the amount | - |
+| Pages of a note | - | - | - | Change the values of the page (Section 5.8) | - |
 | Dressing Tetra | - | - | - | Turn through the four wardrobe slots of the page. OCT- and OCT+ turn its 2 pages (Section 5.12). | - |
 | List of projects, presets of an instrument, saving a preset, and the seed | - | - | Question 38 in Section 6 | - | - |
 | Sends | - | - | - | - | ALGORITHM changes the effect (Section 5.7). PRESETS: - |
@@ -502,7 +504,7 @@ Each track has four white keys: mute, solo, and a throw for each of the two send
 
 ### 5.8. Steps
 
-OD-78 leaves the choice of the knobs open. In every step editor, the screen shows the values of a note while its key is held, and knobs 1 to 4 change its level, pan, engine value, and chance. The other values of a note, which Section 4 of `docs/design/sequencer.md` lists, are on further pages, and the way to them is open (question 22 in Section 6). All four knobs work from the first playable version, because chance moves into it (Section 9 of the same document).
+OD-78 leaves the choice of the knobs open. In every step editor, the screen shows the values of a note while its key is held, and knobs 1 to 4 change its level, pan, engine value, and chance. The owner confirmed these four values on 2026-12-27. The timing, the repeats, the condition, and the course are on a second page of values, and all eight values are also on two pages of their own, as described below. All four knobs work from the first playable version, because chance moves into it (Section 9 of the same document).
 
 To automate a value, the user opens the page that shows it, holds SEQ, and turns its knob (OD-157). While SEQ is held, the white keys choose the step that the value is written to (proposal). Question 42 in Section 6 asks what the user hears and sees meanwhile.
 
@@ -530,6 +532,10 @@ These proposals complete the rolls and lengths of OD-160, in the step editors of
 - The course takes the place of the fine offset, which is used the least of these values. Notes still store a fine offset, and no control changes it.
 - The bar of a chop with an envelope covers the length of its note, because the end of the note releases the chop.
 - The bar of a single drum hit or of a chop in shot mode, without repeats, keeps the width of one step, because the length does not end the sound (OD-168 for drum hits). If the note is longer, a dim outline shows the rest of the length.
+- Holding the key of a note and pressing EDIT opens the two pages of the note, in every step editor. The owner approved sketches of these pages on 2026-12-27: "These are good". The first page has the level, the pan, the engine value, and the chance, and the second one the timing, the repeats, and the course. Repeats have no value for their spacing (the owner's decision).
+- Each knob has the same value on these pages as in the step editor while a key is held. The second page therefore also has the condition on knob 3, which the sketch does not have, and the course on knob 4.
+- The pages stay open when the key goes up. OCT- and OCT+ turn them, and HOME leads back to the steps. SELECT, PRESETS, ALGORITHM, and the keys do nothing there. If several keys are held, the pages show the note of the rightmost one.
+- A strip at the top shows the 16 steps of the row around the note, and the note is yellow. On the first page, a picture above each knob shows its value. On the second one, a bar for each repeat shows when it plays and how loud it is, between two lines for the start and the end of the note, and an arrow shows how much earlier or later the note plays.
 - The large view of OD-161 appears when the timing, the repeats, or the course of the held note changes, in every step editor. It shows the note with its repeats, their brightness, and its shift, and the notes next to it in the same row, all at the times at which they play. A white line marks the step, and a yellow dot marks where the note begins.
 - The large view lies below or above the row of the note, where there is more room, so the row stays visible. It goes away when the key is released, when PRESETS turns to the other page of values, and when another key is pressed. If several notes are held, it shows the one of the rightmost key.
 
@@ -758,7 +764,7 @@ The owner answers these questions, unless one names another way.
 19. Answered by OD-112 (Section 3.13).
 20. Answered by OD-109 and OD-111. EDIT opens a card of the effects and the connections of a modulator.
 21. Does the owner agree with the proposed details of the view of the 16 modulators (Section 5.10.2)? If the view was opened inside a track, does a tap on HOME lead back to that track or to the overview?
-22. How does the user reach the further values of a note in a step editor (Section 5.8)? OCT+ and OCT- turn the pages of steps there, so they are not free for pages of values.
+22. Answered by the owner on 2026-12-27: with the key of the note held and EDIT (Section 5.8). No control changes the fine offset.
 23. What does EDIT open on the card of the sends among the effects of a track (Section 5.10.1)? The effects of the sends themselves open with FX in the mixer (OD-157). All tracks share them, so a change on the screen of one track would change the others too.
 24. How does the user select a clip on the overview, so that EDIT alone opens it (OD-109)? SELECT selects a track there (OD-73), so for now only holding the key of a clip and pressing EDIT opens a clip.
 25. What does EDIT do if the user holds it for long and releases it without pressing OCT- or OCT+?

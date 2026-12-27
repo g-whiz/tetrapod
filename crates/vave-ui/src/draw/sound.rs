@@ -22,8 +22,8 @@ pub(super) const PANEL: Area = Area::new(GAP, GAP, 232, 138);
 pub(super) const LEFT_PANEL: Area = Area::new(GAP, GAP, 114, 138);
 pub(super) const RIGHT_PANEL: Area = Area::new(122, GAP, 114, 138);
 /// The first row of the values below the panel, and their height.
-const VALUES_TOP: i16 = 146;
-const VALUES_HEIGHT: i16 = 74;
+pub(super) const VALUES_TOP: i16 = 146;
+pub(super) const VALUES_HEIGHT: i16 = 74;
 /// The row of the marks for the pages.
 const MARKS_TOP: i16 = 227;
 
@@ -591,7 +591,7 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
             let back = theme::QUIET_PANEL;
             (back, back.mixed(colour, QUIET_SHARE), theme::QUIET_TEXT)
         };
-        canvas.rounded(area, CARD_RADIUS, back);
+        value_card(canvas, column, back);
         match symbol {
             Some(Symbol::Wave) => {
                 let shape = if stored.choice(2) == 1 {
@@ -606,11 +606,29 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
             None => {}
         }
         let (label, unit) = value::text(&descriptor, stored);
-        let y = VALUES_TOP + if unit.is_empty() { 50 } else { 46 };
-        large_text_around(canvas, label.as_str(), (x + COLUMN_WIDTH / 2, y), text);
-        let place = (x + COLUMN_WIDTH / 2, VALUES_TOP + 64);
-        text_around(canvas, unit, place, theme::QUIET_TEXT);
+        value_text(canvas, area, (label.as_str(), unit), text);
     }
+}
+
+/// Draws the empty card of a value, and returns its area.
+pub(super) fn value_card(canvas: &mut Canvas<'_>, column: i16, back: Colour) -> Area {
+    let x = GAP + column * COLUMN;
+    let area = Area::new(x, VALUES_TOP, COLUMN_WIDTH, VALUES_HEIGHT);
+    canvas.rounded(area, CARD_RADIUS, back);
+    area
+}
+
+/// Draws a value and its unit on a card.
+pub(super) fn value_text(
+    canvas: &mut Canvas<'_>,
+    area: Area,
+    (label, unit): (&str, &str),
+    colour: Colour,
+) {
+    let middle = area.x + COLUMN_WIDTH / 2;
+    let y = area.y + if unit.is_empty() { 50 } else { 46 };
+    large_text_around(canvas, label, (middle, y), colour);
+    text_around(canvas, unit, (middle, area.y + 64), theme::QUIET_TEXT);
 }
 
 /// Writes a text around a column, in the largest size for which a card has room.
@@ -627,7 +645,7 @@ fn large_text_around(canvas: &mut Canvas<'_>, text: &str, (x, y): (i16, i16), co
 }
 
 /// Draws a mark for each page. The one in view is longer.
-fn marks(canvas: &mut Canvas<'_>, page: u8, count: usize) {
+pub(super) fn marks(canvas: &mut Canvas<'_>, page: u8, count: usize) {
     const GAP_OF_MARKS: i16 = 4;
     if !canvas.shows(MARKS_TOP, 5) {
         return;

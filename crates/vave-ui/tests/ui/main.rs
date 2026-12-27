@@ -17,6 +17,8 @@ mod melodies;
 #[cfg(test)]
 mod note_looks;
 #[cfg(test)]
+mod note_pages;
+#[cfg(test)]
 mod performing;
 #[cfg(test)]
 mod pictures;

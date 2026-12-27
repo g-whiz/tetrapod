@@ -82,6 +82,8 @@ pub enum Screen {
     Track,
     /// The step editor of a clip.
     Steps,
+    /// The pages with all values of a note.
+    Note,
     /// The editor of a chop of the sampler.
     Chop,
     /// The pages with the values of a sound.
@@ -99,6 +101,7 @@ impl Screen {
     const fn above(self) -> Self {
         match self {
             Self::Chop | Self::Sound | Self::Engines => Self::Track,
+            Self::Note => Self::Steps,
             Self::Overview | Self::Projects | Self::SaveQuestion => Self::Projects,
             Self::Mixer
             | Self::Effects
@@ -268,6 +271,8 @@ pub struct Interface {
     /// The number of the note in the top row of a melody.
     top: u8,
     value_page: ValuePage,
+    /// The note whose pages opened last.
+    note: Option<NotePlace>,
     /// Whether the timing or the repeats of the held notes have changed, so that the step
     /// editor shows one of them large.
     is_magnified: bool,
@@ -326,6 +331,8 @@ enum Target {
     Clip(ClipId),
     /// The chop whose key was held.
     Chop(u8),
+    /// The note whose key was held in a step editor.
+    Note(NotePlace),
     /// Whatever the screen selects.
     Selection,
 }
@@ -343,6 +350,8 @@ enum OctaveMove {
     Chop(u8),
     /// Shows this page of a sound.
     SoundPage(u8),
+    /// Shows this page of a note.
+    NotePage(ValuePage),
 }
 
 impl Default for Interface {
@@ -375,6 +384,7 @@ impl Interface {
             step: notes::step(0),
             top: 72,
             value_page: ValuePage::Sound,
+            note: None,
             is_magnified: false,
             chop_view: View::default(),
             edge: Edge::Start,
@@ -719,6 +729,11 @@ impl Interface {
         })
     }
 
+    /// Returns the note whose pages show, if they do.
+    pub(crate) fn opened_note(&self) -> Option<NotePlace> {
+        self.note.filter(|_| self.screen == Screen::Note)
+    }
+
     /// Returns the held note that the step editor shows large, if it does.
     pub(crate) fn magnified_note(&self) -> Option<NotePlace> {
         self.held_notes().last().filter(|_| self.is_magnified)
@@ -771,6 +786,7 @@ impl Interface {
                 | Screen::SecondFree
                 | Screen::Track
                 | Screen::Steps
+                | Screen::Note
                 | Screen::Chop
                 | Screen::Sound
                 | Screen::Engines
@@ -791,6 +807,7 @@ impl Interface {
                 | Screen::SecondFree
                 | Screen::Track
                 | Screen::Steps
+                | Screen::Note
                 | Screen::Chop
                 | Screen::Sound => false,
             }),
@@ -873,6 +890,7 @@ impl Interface {
                 | Screen::FirstFree
                 | Screen::SecondFree
                 | Screen::Track
+                | Screen::Note
                 | Screen::Chop
                 | Screen::Sound
                 | Screen::Engines
@@ -976,6 +994,7 @@ impl Interface {
                 | Screen::Macros
                 | Screen::FirstFree
                 | Screen::SecondFree
+                | Screen::Note
                 | Screen::Engines
                 | Screen::Projects
                 | Screen::SaveQuestion,
@@ -1091,7 +1110,11 @@ impl Interface {
             Button::Seq if light == Light::Pulse => self.seq = Seq::Down,
             Button::Seq => {
                 self.seq = Seq::Used;
-                self.open_steps(self.clip(), session);
+                if self.screen == Screen::Note {
+                    self.show(Screen::Steps, session);
+                } else {
+                    self.open_steps(self.clip(), session);
+                }
             }
             Button::Env if light == Light::Pulse => self.show(Screen::Track, session),
             Button::Env => {
@@ -1119,6 +1142,7 @@ impl Interface {
                 | Screen::SecondFree
                 | Screen::Track
                 | Screen::Steps
+                | Screen::Note
                 | Screen::Chop
                 | Screen::Sound => {}
             },
@@ -1157,6 +1181,9 @@ impl Interface {
             && let Some(number) = self.held_sound()
         {
             return Some(Target::Chop(number));
+        }
+        if let Some(place) = self.held_notes().last() {
+            return Some(Target::Note(place));
         }
         let mut holds = self.present_holds();
         let is_free = holds.all(|hold| matches!(hold.action, Action::Nothing | Action::Fill));
@@ -1218,6 +1245,13 @@ impl Interface {
             Target::Chop(number) => {
                 self.select_sound(number);
                 self.open_chop(session);
+            }
+            Target::Note(place) => {
+                self.let_go_of_notes(session);
+                if notes::get(session, place).is_some() {
+                    self.note = Some(place);
+                    self.show(Screen::Note, session);
+                }
             }
             Target::Selection if self.screen == Screen::Overview => {
                 self.show(Screen::Track, session);
@@ -1366,6 +1400,14 @@ impl Interface {
                 let count = self.sound_pages(session).len();
                 page_beside(self.sound_page(session), count).map(OctaveMove::SoundPage)
             }
+            (Screen::Note, _) => {
+                let page = match self.value_page {
+                    ValuePage::Sound if direction > 0 => ValuePage::Rhythm,
+                    ValuePage::Rhythm if direction < 0 => ValuePage::Sound,
+                    ValuePage::Sound | ValuePage::Rhythm => return None,
+                };
+                Some(OctaveMove::NotePage(page))
+            }
             (Screen::Track, TrackKind::Drums | TrackKind::Sampler)
             | (
                 Screen::Chop
@@ -1397,6 +1439,7 @@ impl Interface {
             }
             Some(OctaveMove::Chop(number)) => self.show_sound(number, session),
             Some(OctaveMove::SoundPage(page)) => self.show_page(page),
+            Some(OctaveMove::NotePage(page)) => self.value_page = page,
         }
     }
 
@@ -1470,7 +1513,7 @@ impl Interface {
         match self.screen {
             Screen::Overview => change_strip(number, MixerRow::Level, detents, session),
             Screen::Mixer => change_strip(number, self.mixer_row, detents, session),
-            Screen::Steps => self.change_notes(number, detents, session),
+            Screen::Steps | Screen::Note => self.change_notes(number, detents, session),
             Screen::Chop => self.turn_chop(number, detents, session, now),
             Screen::Track | Screen::Sound => self.turn_sound(number.into(), detents, session),
             Screen::Effects
@@ -1563,6 +1606,7 @@ impl Interface {
                 | Screen::Macros
                 | Screen::FirstFree
                 | Screen::SecondFree
+                | Screen::Note
                 | Screen::Sound
                 | Screen::Engines,
                 _,
@@ -1601,13 +1645,13 @@ impl Interface {
         self.note(result);
     }
 
-    /// Changes a value of each held note.
+    /// Changes a value of each held note, or of the one whose pages show.
     fn change_notes(&mut self, knob: u8, detents: i8, session: &mut Session) {
         const CONDITION: u8 = 2;
         let page = self.value_page;
         self.is_magnified |= page == ValuePage::Rhythm && knob != CONDITION;
         let mut result = Ok(());
-        for place in self.held_notes() {
+        for place in self.opened_note().into_iter().chain(self.held_notes()) {
             if let Some(note) = notes::get(session, place) {
                 let note = notes::turned(note, page, knob, detents);
                 result = result.and(notes::put(session, place.clip, note));
@@ -1670,7 +1714,7 @@ impl Interface {
     /// Starts playback with the clips that played last, or with the first scene. In a
     /// step editor, its clip plays too.
     fn start(&mut self, session: &mut Session) {
-        if self.screen == Screen::Steps {
+        if matches!(self.screen, Screen::Steps | Screen::Note) {
             let clip = self.clip();
             session.command(Command::Launch(clip.track(), Launch::Start(clip.clip())));
         } else if TrackIndex::all().all(|track| session.chosen(track).is_none())
@@ -1982,7 +2026,7 @@ impl Interface {
             session.undo()
         };
         match (changed, self.screen) {
-            (Some(Changed::Clip(clip)), Screen::Steps) if clip != self.clip() => {
+            (Some(Changed::Clip(clip)), Screen::Steps | Screen::Note) if clip != self.clip() => {
                 self.open_steps(clip, session);
             }
             (Some(Changed::Other(key)), Screen::Chop) => {
@@ -2008,12 +2052,17 @@ impl Interface {
                 | Screen::SecondFree
                 | Screen::Track
                 | Screen::Steps
+                | Screen::Note
                 | Screen::Chop
                 | Screen::Sound
                 | Screen::Engines
                 | Screen::Projects
                 | Screen::SaveQuestion,
             ) => {}
+        }
+        let opened = self.opened_note();
+        if opened.is_some_and(|place| notes::get(session, place).is_none()) {
+            self.show(Screen::Steps, session);
         }
         self.look_at_project(session);
     }

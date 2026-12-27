@@ -99,7 +99,7 @@ fn open_hit(stage: &mut Stage, hit: i8, page: u8) {
     }
 }
 
-const VIEWS: [View; 41] = [
+const VIEWS: [View; 43] = [
     ("overview", |stage| {
         stage.tap(black(6));
         stage.play(2_000);
@@ -250,12 +250,29 @@ const VIEWS: [View; 41] = [
         stage.turn(Knob::Presets, 1);
         stage.turn(Knob::One, -9);
     }),
+    ("values of a note", |stage| {
+        stage.open(2, 0);
+        stage.press(white(0));
+        for (knob, detents) in [(Knob::Two, 9), (Knob::Three, -5), (Knob::Four, -7)] {
+            stage.turn(knob, detents);
+        }
+        stage.tap(button(Button::Edit));
+    }),
+    ("repeats of a note", |stage| {
+        stage.open(0, 0);
+        stage.press(white(0));
+        stage.turn(Knob::Presets, 1);
+        for (knob, detents) in [(Knob::One, -9), (Knob::Two, 4), (Knob::Four, 1)] {
+            stage.turn(knob, detents);
+        }
+        stage.tap(button(Button::Edit));
+    }),
 ];
 
 /// The checksums of the pictures in the next test, in the order of [`VIEWS`]. A change
 /// of what a screen shows changes them. Look at the new picture before a new checksum
 /// goes in here.
-const CHECKSUMS: [u32; 41] = [
+const CHECKSUMS: [u32; 43] = [
     0x2920_897a,
     0x2543_5b6a,
     0x3593_45a3,
@@ -297,6 +314,8 @@ const CHECKSUMS: [u32; 41] = [
     0x3d19_0e10,
     0x12b4_91ed,
     0x5421_937d,
+    0x3ae5_3fbf,
+    0xc3f8_2dba,
 ];
 
 fn checksum(picture: &[[u8; 2]]) -> u32 {
