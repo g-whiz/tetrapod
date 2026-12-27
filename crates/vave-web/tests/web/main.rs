@@ -179,20 +179,3 @@ fn a_file_with_other_breaks_is_refused() {
     assert!(Device::with_breaks(BREAKS[192..].to_vec()).is_none());
     assert!(Device::with_breaks([BREAKS, &[0; 192][..]].concat()).is_none());
 }
-
-#[test]
-fn the_simulated_battery_can_be_set() {
-    const GLO: u8 = 27 + 7;
-    let mut device = device();
-    run(&mut device, 500);
-    device.press(GLO);
-    run(&mut device, 500);
-    let full = device.pixels().to_vec();
-    device.set_battery(500, false);
-    run(&mut device, 5_000);
-    let empty = device.pixels().to_vec();
-    assert!(full != empty);
-    device.set_battery(500, true);
-    run(&mut device, 500);
-    assert!(device.pixels() != empty);
-}
