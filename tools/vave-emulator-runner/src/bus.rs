@@ -314,7 +314,8 @@ impl BoardBus {
         self.soc.write32(WRITE_LIMIT, TOP_LIMIT);
     }
 
-    /// Lets the processor run code only from the flash.
+    /// Lets the processor run code only from the flash. The clock switch runs from RAM, so an
+    /// image can go on only if this comes after it.
     pub(crate) fn close_code_windows(&mut self) {
         for last in LAST_CODE_ADDRESSES {
             self.soc.write32(last + 4, FLASH_WINDOW);

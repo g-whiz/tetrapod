@@ -61,7 +61,6 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         expect_origin(&mut unit, SWITCHED)?;
         Ok(unit)
     }),
-    // The clock switch runs from RAM too, so the windows close after it.
     ("windows that hold no code in RAM", |images| {
         let mut unit = images.connected(PATIENT)?;
         unit.bus().close_code_windows();
