@@ -253,7 +253,9 @@ The main loop reads the commands from the queue of Section 5.2, and the core doe
 
 Commands `15` and `16` need state that survives a reset. The test code owns a second small record at `0x01C7F100..0x01C7F10C`, clear of the boot record and of the clock record (Section 3.6 of `docs/design/clock-and-status.md`), with its own marker and check word. On either command it sets the number of starts to fail to 3, masks interrupts, and stops. At each start the test code runs directly after the clock switch, before `Board::from_reset()`. If the number is above 0, it lowers the number and fails the start in the chosen way.
 
-The test build has a third record of 8 words at `0x01C7F0C0..0x01C7F0E0`, which it writes before it copies code into RAM (Section 3.5 of `docs/design/device-toolchain.md`). It holds the marker `VBPC`, the first and the last word of the place of that code with the end left out, the first and last address of both windows for code, and a check word. The core reads neither of these records.
+The test build has a third record of 8 words at `0x01C7F0C0..0x01C7F0E0`, which it writes before it copies code into RAM (Section 3.5 of `docs/design/device-toolchain.md`). It holds the marker `VBPC`, the first and the last word of the place of that code with the end left out, the first and last address of both windows for code, and a check word.
+
+It has a fourth record of 3 words at `0x01C7F0E0..0x01C7F0EC`, with the marker `VBSC`, the control register of CPU1 at `0x01EEE004`, and a check word. The glue reads the register once at each start, after the clock switch and before the start can be told to fail, and it writes nothing to it. The word shows whether the reset before that start left CPU1 held (Section 8 says how to read it). The core reads none of these records.
 
 The glue ignores both commands unless the count in the boot record is 0. Otherwise the core would reach its limit early, and a failure would be left over for the next build.
 

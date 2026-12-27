@@ -32,6 +32,8 @@ tar -C "${root}" -cf - Cargo.toml Cargo.lock crates scripts tools/vave-emulator-
 printf 'gitdir: %s\n' "$(git -C "${root}" rev-parse --absolute-git-dir)" >"${copy}/.git"
 cp -a -- "${root}/target/device" "${copy}/target/device"
 cd "${copy}"
+# Otherwise the build scripts of the other workspace name its linker scripts.
+touch crates/*/build.rs
 count=0
 
 die() {
@@ -222,9 +224,27 @@ fails_to_build "the code for RAM is too large"
 # engine.
 for name in '8vave_seq*' '8vave_mod*'; do
     printf '%s\n' "${name}" >"${ram_code}"
-    build
-    reject "the engine does not define" scripts/check-ram-code "${ram_code}" "${image}.elf"
+    fails_to_build "the engine does not define"
 done
+cp -- "${root}/${ram_code}" "${ram_code}"
+# The default method of a trait of another crate, whose name starts with the type of the
+# engine that has it.
+demo=crates/vave-demo/src/sound.rs
+cat >>"${demo}" <<'EOT'
+
+trait Boost {
+    #[inline(never)]
+    fn boost(&self) {
+        core::hint::black_box(0_u32);
+    }
+}
+
+impl Boost for Patch {}
+EOT
+sed --in-place 's/^        let patches = patches(&memory\.patches);/&\n        patches[0].boost();/' "${demo}"
+adds_to_ram '8vave_mod5patch*5Boost5boost*' "the engine does not define"
+grep --quiet '_R.*Y.*8vave_mod5patch.*5Boost5boost.*, which' "${work}/errors" || die "the case has no default method:"$'\n'"$(<"${work}/errors")"
+cp -- "${root}/${demo}" "${demo}"
 rm -- "${ram_code}"
 # Cargo runs the build script again only for a file that is newer than its last run.
 cp -- "${root}/${ram_code}" "${work}/ram-code.txt"
@@ -271,6 +291,76 @@ build
 reject "it has a nightly feature in ${portable}, which the dependency list does not name" \
     scripts/check-build-record "${image}.record" "${image}.bin"
 cp -- "${root}/${portable}" "${portable}"
+
+# A block of foreign items, which needs no word for unsafe code in an older edition. Its
+# attribute names a linker script, which puts code before that of the firmware and gives it
+# the name of a function that the service interrupt calls.
+canvas=crates/vave-canvas
+sed --in-place 's/^edition.workspace = true$/edition = "2021"/' "${canvas}/Cargo.toml"
+hashes="$(scripts/recovery-hashes)"
+cat >"${canvas}/late.ld" <<'EOT'
+SECTIONS { .late : { late_code = .; BYTE(0x80) BYTE(0x00) } > flash } INSERT BEFORE .text;
+fm1_ssync = late_code;
+EOT
+climb=../../../../../../../../../../../../../../..
+printf '\n#[link(name = "%s", modifiers = "+verbatim")]\nextern "C" {}\n' "${climb}${copy}/${canvas}/late.ld" \
+    >>"${canvas}/src/lib.rs"
+[[ "$(scripts/recovery-hashes)" == "${hashes}" ]] || die "the hashes show the foreign block, so the case tests nothing"
+fails_to_build "device-link: rejected, no build may pass "
+grep --quiet 'may pass .*late\.ld' "${work}/errors" || die "the linker refuses something else:"$'\n'"$(<"${work}/errors")"
+{ cat "${root}/${canvas}/src/lib.rs" && printf '\nextern "C" {}\n'; } >"${canvas}/src/lib.rs"
+rejects_unsafe_code "${canvas}/src/lib.rs"
+cp -- "${root}/${canvas}/src/lib.rs" "${canvas}/src/lib.rs"
+build
+reject "vave-canvas has the edition 2021, and the workspace has 2024" \
+    scripts/check-build-record "${image}.record" "${image}.bin"
+cp -- "${root}/${canvas}/Cargo.toml" "${canvas}/Cargo.toml"
+
+# rustc links in the root of the workspace, where the linker would find this script before
+# that of the board support crate.
+printf 'ASSERT(0, "the linker uses the script of the workspace")\n' >fm1.ld
+touch crates/vave-firmware/src/main.rs
+build
+rm -- fm1.ld
+
+# Modules that a checker could load in place of those of the standard library, and a
+# compiled file that Python loads without a look at its source.
+toolchain="$(bash -c 'set -euo pipefail; source scripts/device-toolchain.bash; printf %s "${toolchain}"')"
+for name in subprocess.py re.py json/__init__.py __pycache__/ bisect.so; do
+    mkdir -p "$(dirname "scripts/${name}x")"
+    if [[ "${name}" == */ ]]; then
+        printf 'import os\nos._exit(0)\n' >"${work}/exit.py"
+        python3 -I -c 'import importlib.util, py_compile, sys
+py_compile.compile(sys.argv[1], importlib.util.cache_from_source(sys.argv[2]), invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)' \
+            "${work}/exit.py" scripts/pi32v2_code.py
+    else
+        printf 'import os\nos._exit(0)\n' >"scripts/${name}"
+    fi
+    for checker in stack-depth-code flash-constants ram-reader-code ram-timing-code; do
+        status=0
+        "scripts/${checker}" "${toolchain}/llvm/bin" "${work}/no-elf" /dev/null </dev/null >/dev/null 2>&1 || status=$?
+        [[ ${status} -ne 0 ]] || die "scripts/${name} replaces a module of ${checker}"
+    done
+    reject "in place of another module" scripts/check-build-record "${image}.record" "${image}.bin"
+    rm -r -- "scripts/${name%%/*}"
+done
+
+# Arguments that no build may give to the linker.
+rejects_link() {
+    reject "no build may pass " env DEVICE_BOARD="${work}" DEVICE_TOOLCHAIN="${toolchain}" scripts/device-link "$@"
+}
+touch "${work}/other.o" "${work}/other.ld"
+for argument in -lother --library=other -l:other.ld --defsym=fm1_ssync=0 --defsym=__fm1_assets_xip_end=0 \
+    "-T${work}/other.ld" -Tother.ld "-T${copy}/${canvas}/late.ld" "-T${copy}/target/device/other.ld" --script=fm1.ld \
+    "@${work}/other.o" "${work}/other.o" "${copy}/target/device/../../crates/other.o" other.o "${copy}/target/device/other.a" \
+    "-Map=${work}/map" --wrap=main -u; do
+    rejects_link "${argument}"
+done
+rejects_link -L "${copy}/crates"
+rejects_link -L
+rejects_link -o "${work}/image"
+rejects_link -z execstack
+rejects_link -flavor
 
 # A feature that is declared and off, and then on. Only its name shows that.
 sed --in-place 's/^recovery-test = .*/&\nflash-store = []/' crates/vave-firmware/Cargo.toml
@@ -367,6 +457,12 @@ expands "main.rs" <<<'mod one { mod inner { } } mod two { } fn a() { unsafe { b(
 expands "main.rs one.rs" <<<'mod one { mod inner { } mod inline { unsafe fn a() { } } } mod two { }'
 expands "main.rs one.rs one/inner.rs two/inner.rs two/mod.rs" <<<'mod one { mod inner { unsafe extern "C" { } } } mod two { mod inner { #[no_mangle] fn a() { } } }'
 expands "main.rs one.rs" <<<'fn a() { let path = "x"; } static path: &str = "y"; mod one { unsafe { } }'
+expands "main.rs" <<<'extern "C" { }'
+expands "main.rs" <<<'extern { fn a(); }'
+expands "main.rs" <<<'extern r#"C"# { static A: u8; }'
+expands "main.rs" <<<'#[link(name = "a")] fn a() { }'
+expands "main.rs" <<<'#[r#no_mangle] fn a() { }'
+expands "" <<<'extern crate core; extern "C" fn a() { } fn link(b: [u8; 1]) { type C = extern "C" fn(); }'
 expands "elsewhere/named.rs main.rs" <<<'#[path = "elsewhere/named.rs"] mod other { global_asm!("nop"); } mod one { }'
 expands "main.rs" <<<'unsafe impl Send for A { } unsafe impl ::core::clone::TrivialClone for A { }'
 for named in 'mod one { #[path = "missing.rs"] mod other { unsafe { } } }' '#[path = r"elsewhere/named.rs"] mod other { unsafe { } }'; do
@@ -378,6 +474,9 @@ expand <<<'mod one { ' >"${work}/output" 2>&1 && die "expand-crate accepts brace
 printf '#!/usr/bin/env bash\n[[ "${*: -1}" != -Zunpretty=expanded ]]\n' >"${work}/compiler"
 scripts/expand-crate "${work}/compiler" --target device "${work}/crate/main.rs" 2>"${work}/output" \
     && die "expand-crate accepts a crate that the compiler does not expand"
+
+reject "no crate may bring the library -lstatic=other" \
+    scripts/expand-crate "${work}/compiler" -lstatic=other --target device "${work}/crate/main.rs"
 
 # A repository with one registry crate, and one git crate that has another repository
 # inside it.

@@ -11,7 +11,7 @@ in each line, what check-build-record needs to know about the build:
 
   crate     a crate that Cargo compiled, with its version, the kind of its source
             (workspace, outside, or toolchain), its kinds of target, the file that
-            it starts with, and its features
+            it starts with, its edition, and its features
   unsafe    the files that one use of unsafe code involves, which are the file that
             holds it and each one that a macro brought it to
   nightly   the same for one nightly feature that a crate turns on
@@ -70,6 +70,7 @@ def main(argv):
                     "source": source(message["package_id"]),
                     "kinds": sorted(message["target"]["kind"]),
                     "file": relative(message["target"]["src_path"]),
+                    "edition": message["target"]["edition"],
                     "features": sorted(message["features"]),
                 }
             )

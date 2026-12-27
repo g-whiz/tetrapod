@@ -132,11 +132,11 @@ The instruction cache is smaller than the code of the sound engine (Section 5.6 
 - The limit of 92 KiB is the row for code in the split of Section 7.1 of `docs/design/architecture.md`. The memory of the measurement takes 196,996 bytes, which only the test build has. The release build has 223,576 bytes free between `.data` and its stacks, so 219,480 bytes of code would leave the 4 KiB (calculated from the linked image). It has 70,464 more below `.data`, which `fm1` puts at `0x01C40000` or higher. The voices, the projects, and the drum kits of the planned firmware take this room. Code in RAM of a release build needs a change of `build.rs` in any case, so the limit can change with it.
 - A call reaches 4 MiB in each direction, so calls between RAM and flash need no detour while the code lies high in RAM (calculated). The linker reports an address that is out of reach.
 
-The link fails if a line of the list fits no function, or if the code is larger than one of its limits. The pattern of a line can also fit functions of other crates, such as one of `core` for a type of the engine. `check-ram-code` therefore looks at the linked image. The flash gate runs it on each image that it builds, with the list of the exported commit, and `just check-device-ram-code` runs it alone. It fails in these cases:
+The link fails if a line of the list fits no function, or if the code is larger than one of its limits. The pattern of a line can also fit functions of other crates, such as one of `core` for a type of the engine. `check-ram-code` therefore looks at the linked image. `device-build` runs it on each test build before it replaces the one of before, unless the list names no function, as for a new recording. The flash gate runs it once more on each image that it builds, with the list of the exported commit, and `just check-device-ram-code` runs it alone. It fails in these cases:
 
 - The list is no regular file, or a line does not have the form that `build.rs` accepts.
 - A function that fits a line, or a copy of it that the compiler made, lies outside the section.
-- The section holds a function that no line names, or one that another crate than the four defines.
+- The section holds a function that no line names, or one that another crate than the four defines. The default method of a trait counts as one of another crate, because its name starts with the type and not with the trait.
 - The section holds a function whose name contains `vave-firmware`, `vave-recovery`, `vave-panel`, `fm1`, or a crate below it, for example as the type of a parameter.
 - The section holds bytes that belong to no function.
 - A path from the start of the image reaches a function in the section before it reaches `load`.

@@ -9,6 +9,7 @@ scripts/device-pins.bash
 scripts/device-toolchain.bash
 scripts/toolchain-install
 scripts/device-build
+scripts/device-link
 scripts/build-record
 scripts/check-build-record
 scripts/check-ram-code
@@ -52,5 +53,6 @@ crates/vave-recovery/src/parameters.rs
 crates/vave-recovery/src/progress.rs
 crates/vave-recovery/src/rec_hold.rs
 crates/vave-recovery/src/record.rs
+crates/vave-recovery/src/second_core.rs
 crates/vave-recovery/src/supervisor.rs
 crates/vave-recovery/src/sysex.rs

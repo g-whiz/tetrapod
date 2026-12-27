@@ -91,6 +91,22 @@ pub(crate) fn fail_start_if_told() -> bool {
     }
 }
 
+/// Stores the control register of the second processor in a record in RAM. No start-up code
+/// before this call writes it.
+pub(crate) fn store_second_core() {
+    #[cfg(target_os = "none")]
+    retained::SECOND_CORE.write(vave_recovery::SecondCore { control: control() }.to_words());
+}
+
+#[cfg(target_os = "none")]
+#[expect(unsafe_code, reason = "no safe function reads this register")]
+fn control() -> u32 {
+    let register = core::ptr::with_exposed_provenance::<u32>(0x01ee_e004);
+    // SAFETY: The address is an aligned register of the processor, and reading it changes
+    // nothing.
+    unsafe { register.read_volatile() }
+}
+
 fn boot_count() -> Option<u32> {
     // The service interrupt may replace the record between two reads of a word,
     // and two equal readings show that it did not.
@@ -108,7 +124,7 @@ pub(crate) mod retained {
     use core::ptr::with_exposed_provenance_mut;
 
     #[cfg(target_os = "none")]
-    use vave_recovery::CodeWindows;
+    use vave_recovery::{CodeWindows, SecondCore};
     use vave_recovery::{FailingStarts, Record, interface};
 
     pub(super) const BOOT_RECORD: Words<{ Record::WORDS }> = Words(interface::BOOT_RECORD_ADDRESS);
@@ -116,6 +132,8 @@ pub(crate) mod retained {
         Words(FailingStarts::ADDRESS);
     #[cfg(target_os = "none")]
     pub(crate) const CODE_WINDOWS: Words<{ CodeWindows::WORDS }> = Words(CodeWindows::ADDRESS);
+    #[cfg(target_os = "none")]
+    pub(super) const SECOND_CORE: Words<{ SecondCore::WORDS }> = Words(SecondCore::ADDRESS);
 
     /// Words at a fixed address. The constants above are the only values.
     pub(crate) struct Words<const N: usize>(usize);

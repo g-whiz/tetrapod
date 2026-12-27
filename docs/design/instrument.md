@@ -361,7 +361,7 @@ The emulator does not show the picture as a real panel does, the colours of the 
 
 ### 8.1. Checks With the Owner at the Unit
 
-These checks follow step 4 of the bootstrap session (Section 7.2 of `docs/design/flash-gate.md`), before its step 5. The agent runs the commands with `just unit`. The start of CPU1 is a second part, after the attestation, and Section 5.9 of `docs/design/benchmark.md` plans it.
+These checks follow step 4 of the bootstrap session (Section 7.2 of `docs/design/flash-gate.md`), before its step 5. The agent runs the commands with `just unit`. No command of this build starts CPU1. Section 5.9 of `docs/design/benchmark.md` plans that for a later visit.
 
 | Check | What the owner does | What is right | What we do if it is wrong |
 | --- | --- | --- | --- |
@@ -373,7 +373,7 @@ These checks follow step 4 of the bootstrap session (Section 7.2 of `docs/design
 | U3: lights after a hang | Start the song with PLAY, and look at the lights while the agent runs `test stop-masked`, and after the restart `test panic`. | All lights go dark at once and stay dark for about 8 s, until the unit starts again. | One to three bright lights do no known harm in 8 s. Do not repeat the test, and correct it before the next build. |
 | U4: share of the interrupts | Do not touch the unit during the 4 minutes of U2. | `just song-times FILE` prints the share. It should be from 4% to 5.5% (Section 5.2). | Above 8%, the time of the songs is not to be trusted. Look for the cause in the slot before anyone chooses more functions for the RAM. |
 
-U3 needs a start after U2, because the measurement takes no input until the next reset. Before each command that stops the image, the agent waits until `keep-alive` shows a count of starts of 0, because three such stops in a row lead to download mode. The agent also stores the two windows, which `vave-unit records` prints after the first read of the records. Keep-alive messages have to go on between the checks, except during `status`, because each of them also takes a report of the values.
+U3 needs a start after U2, because the measurement takes no input until the next reset. Before each command that stops the image, the agent waits until `keep-alive` shows a count of starts of 0, because three such stops in a row lead to download mode. The agent also stores the two windows, which `vave-unit records` prints after the first read of the records. After each read, it writes down `second_core_control` with the kind of reset before the last start, because each start replaces this value. Keep-alive messages have to go on between the checks, except during `status`, because each of them also takes a report of the values.
 
 ## 9. Open Questions
 

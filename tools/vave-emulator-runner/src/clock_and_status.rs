@@ -54,6 +54,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         unit.expect_clock_writes(&[], SWITCH_WRITES)?;
         unit.expect_clock(ClockRegisters::V16)?;
         unit.expect_clock_record(SWITCHED.into(), TICKS, ClockRegisters::V15)?;
+        unit.expect_second_core_record()?;
         expect_origin(&mut unit, SWITCHED)?;
         Ok(unit)
     }),

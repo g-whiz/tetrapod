@@ -5,11 +5,13 @@ import re
 import struct
 import sys
 from pathlib import Path
+from runpy import run_path
 
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from pi32v2_code import LABEL, TABLE, Rejection, disassemble, table_targets, tool
+# Another file in this folder, or a compiled copy, could stand in for a module.
+shared = run_path(str(Path(__file__).resolve().parent / "pi32v2_code.py"))
+LABEL, TABLE, Rejection, disassemble, table_targets, tool = (
+    shared[name] for name in "LABEL TABLE Rejection disassemble table_targets tool".split()
+)
 
 USAGE = """usage: stack-depth-code [--frames | --ram-code] LLVM_BIN FILE.elf
 

@@ -2,11 +2,13 @@
 import re
 import sys
 from pathlib import Path
+from runpy import run_path
 
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from pi32v2_code import Rejection, instructions
+# Another file in this folder, or a compiled copy, could stand in for a module.
+shared = run_path(str(Path(__file__).resolve().parent / "pi32v2_code.py"))
+Rejection, instructions = (
+    shared[name] for name in "Rejection instructions".split()
+)
 
 USAGE = """usage: ram-reader-code BASE SIZE < DISASSEMBLY
 

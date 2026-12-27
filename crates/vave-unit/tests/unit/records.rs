@@ -6,12 +6,14 @@ use crate::fake::Fake;
 
 const CLOCK: usize = 0x80;
 const CODE: usize = 0xc0;
+const SECOND_CORE: usize = 0xe0;
 const TEST: usize = 0x100;
 
 const ALL_UNKNOWN: &str = "\
 boot_record = unknown
 clock_record = unknown
 code_record = unknown
+second_core_record = unknown
 test_record = unknown
 ";
 
@@ -49,6 +51,11 @@ fn code_record(last: u32) -> Vec<u32> {
     ])
 }
 
+fn second_core_record(control: u32) -> [u32; 3] {
+    let check = control.rotate_left(16) ^ 0x69c3_5a96;
+    [u32::from_le_bytes(*b"VBSC"), control, check]
+}
+
 fn with_check_word(mut words: Vec<u32>) -> Vec<u32> {
     let mut check = 0x5aa5_c33c_u32;
     for word in &words {
@@ -65,6 +72,7 @@ fn whole_dump() -> [u8; 268] {
     put(&mut dump, 0, &boot.to_words());
     put(&mut dump, CLOCK, &clock_record(1, 2457));
     put(&mut dump, CODE, &code_record(0x07ff_ffff));
+    put(&mut dump, SECOND_CORE, &second_core_record(0x0100_0002));
     let starts = 2_u32;
     let check = starts.rotate_left(16) ^ 0x3c5a_a5c3;
     put(
@@ -116,6 +124,9 @@ code_in_ram = 0x01c50000..0x01c66c2c
 code_window_0 = 0x00000000..=0x07ffffff
 code_window_1 = 0x02000120..=0x0208ffff
 code_allowed = yes
+second_core_record = valid
+second_core_control = 0x01000002
+second_core_held = yes
 test_record = valid
 test_failure = without-usb
 test_failure_text = the starts fail by running without USB
@@ -156,6 +167,14 @@ fn windows_that_leave_out_the_code_in_ram_are_named() {
 }
 
 #[test]
+fn a_second_core_that_ran_is_named() {
+    let mut dump = [0; 268];
+    put(&mut dump, SECOND_CORE, &second_core_record(0x0100_0000));
+    let output = decode("ran", &dump);
+    assert!(output.contains("second_core_control = 0x01000000\nsecond_core_held = no\n"));
+}
+
+#[test]
 fn more_starts_than_a_command_makes_fail_are_no_record() {
     let output = decode("four", &with_starts(*b"VBFS", 4));
     assert!(output.ends_with("test_record = unknown\n"));
@@ -175,6 +194,10 @@ fn a_change_of_any_byte_makes_only_its_record_unknown() {
         (0..20, "boot_record = unknown"),
         (CLOCK..CLOCK + 48, "clock_record = unknown"),
         (CODE..CODE + 32, "code_record = unknown"),
+        (
+            SECOND_CORE..SECOND_CORE + 12,
+            "second_core_record = unknown",
+        ),
         (TEST..TEST + 12, "test_record = unknown"),
     ];
     for index in 0..whole.len() {

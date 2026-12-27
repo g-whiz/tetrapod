@@ -48,8 +48,10 @@ for pattern in "${patterns[@]}"; do
         || die "$1: rejected, ${pattern@Q} names no function of the sound engine"
 done
 shift
-# A mangled name starts with the path of the function, whose first crate defines it.
-defined_by_engine="^_R(I|N[A-Za-z]|M|X|Y|s[0-9A-Za-z]*_)*C(s[0-9A-Za-z]*_)?(${engine})"
+# A mangled name starts with the path of the function, whose first crate defines it. The
+# default method of a trait is the exception. Its name, with a Y, starts with the type, and
+# another crate can define the trait, so no such method may be in RAM.
+defined_by_engine="^_R(I|N[A-Za-z]|M|X|s[0-9A-Za-z]*_)*C(s[0-9A-Za-z]*_)?(${engine})"
 other_crates='13vave_firmware|[0-9]vave_recovery|10vave_panel|3fm1|9wl82_pac|8wl82_hal'
 
 for file in "$@"; do

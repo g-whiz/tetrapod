@@ -1,7 +1,8 @@
 use core::fmt::{self, Display, Formatter};
 
 use vave_recovery::{
-    ClockRecord, ClockResult, CodeWindows, FailingStarts, Record, StartFailure, interface,
+    ClockRecord, ClockResult, CodeWindows, FailingStarts, Record, SecondCore, StartFailure,
+    interface,
 };
 
 use crate::message::{reason_text, yes_or_no};
@@ -24,6 +25,7 @@ pub(crate) struct Records {
     boot: Option<Record>,
     clock: Option<ClockRecord>,
     code: Option<CodeWindows>,
+    second_core: Option<SecondCore>,
     test: Option<FailingStarts>,
 }
 
@@ -39,6 +41,7 @@ impl Records {
             boot: words_at(&words, START).and_then(Record::from_words),
             clock: words_at(&words, ClockRecord::ADDRESS).and_then(ClockRecord::from_words),
             code: words_at(&words, CodeWindows::ADDRESS).and_then(CodeWindows::from_words),
+            second_core: words_at(&words, SecondCore::ADDRESS).and_then(SecondCore::from_words),
             test: words_at(&words, FailingStarts::ADDRESS).and_then(FailingStarts::from_words),
         }
     }
@@ -72,6 +75,22 @@ impl Display for Records {
                 write_code(code, formatter)
             }
             None => writeln!(formatter, "code_record = unknown"),
+        }?;
+        match &self.second_core {
+            Some(second_core) => {
+                writeln!(formatter, "second_core_record = valid")?;
+                writeln!(
+                    formatter,
+                    "second_core_control = 0x{:08x}",
+                    second_core.control
+                )?;
+                writeln!(
+                    formatter,
+                    "second_core_held = {}",
+                    yes_or_no(second_core.is_held())
+                )
+            }
+            None => writeln!(formatter, "second_core_record = unknown"),
         }?;
         match &self.test {
             Some(test) => {

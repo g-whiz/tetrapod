@@ -35,6 +35,7 @@ Section 3 of `docs/design/device-access.md` defines the unit, download mode, the
 | `scripts/device-package` | Shell | Development computer | Makes the package (Section 4) |
 | `scripts/check-package` | Shell | Development computer | Compares the application in the package with the linked file (Section 4.3) |
 | `scripts/build-record`, `scripts/expand-crate`, and `scripts/check-build-record` | Python | Development computer | Record what a build consists of, and refuse what the two hashes do not cover (Section 5.1) |
+| `scripts/device-link` | Python | Development computer | Links each image, and refuses every argument for the linker that it does not know (Section 5.1) |
 | `scripts/check-crates` | Python | Development computer | Compares the files of the outside crates with the pinned ones (Section 5.1) |
 | `scripts/flash-gate` | Shell | Development computer | Runs the checks in order, copies the files to the Raspberry Pi 2, and starts the write |
 | `scripts/flash-confirm` | Shell | Development computer | Asks the owner at the keyboard (Section 7) |
@@ -141,19 +142,25 @@ Safe Rust cannot reach a register, except through the safe functions of the crat
 | Part of the build | Rule | Checked by |
 | --- | --- | --- |
 | Unsafe code of the workspace | It involves only files on the dependency list. For a macro of the workspace, that means the file of the macro and each file in which it is used. For a macro of an outside crate, it means the file in which it is used. | `check-build-record` |
+| Foreign items and libraries | A block of foreign items and an attribute `link` count as unsafe code in each edition, also when a macro writes them. No crate of the workspace brings a native library. | `expand-crate` and `check-build-record` |
+| Edition | Each crate of the workspace has the edition of the workspace, whose manifest is in the dependency hash. | `check-build-record` |
+| Arguments for the linker | Only those of a fixed list. No library is among them, and the linker scripts are those of the listed build scripts and `fm1.ld` of the pinned crate. | `device-link`, for every build |
+| Python files in `scripts/` | None has the name of a module of the standard library, and none is compiled. The checks of the gate load `pi32v2_code.py` by its path and search no other module in this directory. | `check-build-record` |
 | Nightly features of the workspace | A file that turns one on is on the dependency list. The build allows all of them, and some, such as `custom_mir`, write to memory without unsafe code. | `check-build-record` |
 | Crates from outside the workspace | Each one, with its version, features, and checksum or revision, is in the dependency hash, whether or not it holds unsafe code. A new crate or another version changes the hash. | `recovery-build-inputs`, and `check-build-record` compares the crates that Cargo compiled |
 | Files of these crates | They are the ones that `Cargo.lock` pins, for the emulator runner too. Cargo compares a crate with its checksum only when it unpacks it. | `check-crates` |
-| Settings of Cargo | `CARGO_HOME` of the toolchain holds no `config` or `config.toml`, which could name other crates or another profile. | `device-toolchain.bash`, for every build |
+| Settings of Cargo | `CARGO_HOME` of the toolchain and `/.cargo` hold no `config` or `config.toml`, which could name other crates or another profile. Cargo runs in `/`, so it reads no such file of the repository. | `device-toolchain.bash`, for every build |
 | Access to the crates below `fm1`, such as `wl82-pac` | No crate of the workspace names one as its own dependency, and only `vave-firmware` names `fm1`. | `recovery-build-inputs`, which gives no hash otherwise |
 | Build scripts and procedural macros of the workspace | A build script is on the dependency list, and there is no procedural macro. | `check-build-record` |
 | Features | The image names those of `vave-firmware` that Cargo turned on, and the attestation names each one. No other crate of the workspace has a feature turned on, except `measurement` of `vave-app`, which a build has exactly when it has `recovery-test`. | `check-build-record` and `flash-gate` |
 | Recovery core | The core hash covers its bytes. | `recovery-hashes` |
-| Code that runs from RAM | Only functions of the four crates of the sound engine. The list of them is on no hash (OD-198 in Section 3 of `docs/design/architecture.md`), and the files that limit it are on the dependency list. | `build.rs` and `check-ram-code` (Section 3.5 of `docs/design/device-toolchain.md`) |
+| Code that runs from RAM | Only functions of the four crates of the sound engine. The list of them is on no hash (OD-198 in Section 3 of `docs/design/architecture.md`), and the files that limit it are on the dependency list. | `build.rs`, and `check-ram-code`, which `device-build` runs before a test build replaces the one of before (Section 3.5 of `docs/design/device-toolchain.md`) |
 
 For the two builds of the firmware that the gate checks, `device-build` writes `target/device/IMAGE.record` from the JSON messages of Cargo. After the build of the image, it lets the compiler check the same code once more with `--force-warn=unsafe_code` and `--force-warn=unstable_features`. The lint `unsafe_code` then reports each place, also below an `#[expect]`, and it covers `global_asm!`, `no_mangle`, and `link_section`. The image itself is built without this option, because the option turns the error for unexpected unsafe code into a warning. The rejected alternative was a search of the source text, which macros and other spellings escape.
 
-The lint does not report unsafe code that a macro of an outside crate brings into a file (tried by this project). In the same run, `expand-crate` therefore lets the compiler expand the macros of each crate of the workspace with `-Zunpretty=expanded`, and it looks for `unsafe` and for the attributes and the macro that place code or symbols. It names the file of the module and the files of all modules around it, and each of them has to be on the dependency list. The expanded text does not show whether a module had a file of its own, so a guess could name the wrong one. It also refuses a `#[path]` that it cannot follow. Two forms do not count, because the derives of the standard library write them, and source text needs a nightly feature for them: the marker `TrivialClone`, and an arm that cannot be reached.
+The lint does not report unsafe code that a macro of an outside crate brings into a file (tried by this project). During the build of the image, `expand-crate` therefore lets the compiler expand the macros of each crate of the workspace with `-Zunpretty=expanded`, with the same variables as for the image. Another run has other ones, and `env!` in an `include!` could name another file there. `expand-crate` looks for `unsafe`, for the attributes and the macro that place code or symbols, and for foreign items. It names the file of the module and the files of all modules around it, and each of them has to be on the dependency list. The expanded text does not show whether a module had a file of its own, so a guess could name the wrong one. It also refuses a `#[path]` that it cannot follow. Two forms do not count, because the derives of the standard library write them, and source text needs a nightly feature for them: the marker `TrivialClone`, and an arm that cannot be reached.
+
+Edition 2021 needs no word for a block of foreign items, and its attribute `link` can hand the linker any file. In a trial, such a block named a linker script that put code in the place of a function of `fm1`, and the service interrupt would have run it. Both hashes stayed the same. In another trial, a file `fm1.ld` in the root of the repository replaced the script of `fm1`, because rustc links there and the linker looks there first. `device-link` therefore replaces the name `fm1.ld` with the path of the pinned file and runs the linker in `/`.
 
 `check-crates` compares each file of an outside crate. For a crate of the registry, the archive must have the checksum of the lock file, and the unpacked files must be those of the archive. For a git checkout, each file must have the hash that the pinned revision names. An added file counts as a change, because Cargo would run a new `build.rs`.
 
@@ -164,7 +171,7 @@ The build script of `vave-firmware` writes the names of the features into the im
 These gaps remain:
 
 - A list of functions for RAM can leave the test build slow, or make its main loop depend on code in RAM that a stray write can damage. The recovery functions do not depend on that code (Section 14 of `docs/design/recovery-core.md`).
-- `check-ram-code` trusts the names of the functions in the linked file.
+- `check-ram-code` trusts the names of the functions in the linked file. It accepts no default method of a trait, because such a name does not start with the crate that defines the trait.
 - A listed file can offer a safe function that does something unsafe, or turn on a nightly feature for its whole crate. Its text is in the hash, so the owner's session covers it, but a new use of it in another file changes no hash. A review has to look at this.
 - A fault in the compiler, or a fault of listed unsafe code that safe code triggers, can write anywhere.
 
@@ -176,7 +183,7 @@ These programs of the gate are on no hash, so a change to one of them needs no n
 - `check-clock-code`, `device-package`, and `check-package`.
 - What runs on the Raspberry Pi 2, and `flash-confirm`, `flash-attest`, and `flash-forget-failure`.
 
-`build-record`, `expand-crate`, `check-build-record`, `check-crates`, `check-ram-code`, `stack-depth-code`, `pi32v2_code.py`, `device-build`, `device-toolchain.bash`, `recovery-hashes`, and `recovery-build-inputs` are on the dependency list themselves. A change to one of them after a bootstrap session makes a new session necessary. Changes of these programs that are known to be needed therefore have to be on `main` before a session.
+`build-record`, `expand-crate`, `check-build-record`, `check-crates`, `check-ram-code`, `stack-depth-code`, `pi32v2_code.py`, `device-build`, `device-link`, `device-toolchain.bash`, `recovery-hashes`, and `recovery-build-inputs` are on the dependency list themselves. A change to one of them after a bootstrap session makes a new session necessary. Changes of these programs that are known to be needed therefore have to be on `main` before a session.
 
 ## 6. Files Outside the Repository
 
@@ -429,7 +436,7 @@ Each line of the output has the form `name = value`, and errors go to the standa
 | `wait` | `state` (`running` or `download-mode`), and after `running` also the lines of `status` |
 | `prove NAME` | `moment = before` and the lines of a keep-alive answer, `sent`, `waiting`, or `action`, the times `answered_after_ms`, `left_after_ms`, or `arrived_after_ms`, and at the end `state = download-mode`, or for `watchdog` `moment = after` and the lines of the new answer |
 | `test NAME`, `download-mode` | `sent`, with the name of the test or `download-mode` |
-| `records FILE` | `boot_record`, `clock_record`, `code_record`, and `test_record` (`valid` or `unknown`), each followed by its content if it is valid. That of `code_record` is `code_in_ram`, `code_window_0`, `code_window_1`, and `code_allowed`. |
+| `records FILE` | `boot_record`, `clock_record`, `code_record`, `second_core_record`, and `test_record` (`valid` or `unknown`), each followed by its content if it is valid. That of `code_record` is `code_in_ram`, `code_window_0`, `code_window_1`, and `code_allowed`. That of `second_core_record` is `second_core_control` and `second_core_held`. |
 
 `status` replaces the file `vave-breaker/status` below `XDG_STATE_HOME`, or below `~/.local/state` if that variable holds no absolute path. The file has the same lines as the output. A failed request leaves the old file, so a script compares its `time` with the clock.
 
@@ -477,7 +484,7 @@ Outside its own image the program writes only to the place for the handler and t
 
 pi32v2-isa has a similar program under MIT-0, and that project read RAM with it on one FM-1 [ISA-RUNNER]. Its code is not copied, because OD-3 (Section 3 of `docs/design/architecture.md`) does not name that licence.
 
-An agent may run the program (proposal, Section 6.1 of `docs/design/device-access.md`), because it only reads and is gone after a restart. This command reads both records and the record of the test commands:
+An agent may run the program (proposal, Section 6.1 of `docs/design/device-access.md`), because it only reads and is gone after a restart. This command reads the boot record, the clock record, and the three records of a test build:
 
 ```sh
 m-flasher run-ram /tmp/unit/ram-reader.bin --addr 0x01C30000 --read 0x01C7F000:268 -o /tmp/unit/records.bin
