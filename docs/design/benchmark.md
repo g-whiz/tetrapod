@@ -269,7 +269,7 @@ The order at a start is:
 7. The entry of exceptions again
 8. The first job, only if the field `supply_setup` of the board reports success
 
-No source shows which resets stop CPU1. A CPU1 that runs on after a reset could overwrite RAM while the ROM or the next image uses it. Once an image that starts CPU1 has run, download mode is therefore entered only by switching the unit off and on with REC held, until a test on the unit has shown which resets stop CPU1. Section 5.9 plans this test in a visit of its own, with a worker that uses only RAM that no loader uses.
+No source shows which resets stop CPU1. A CPU1 that runs on after a reset could overwrite RAM while the ROM or the next image uses it. Once an image that starts CPU1 has run, download mode is therefore entered only by switching the unit off and on with REC held, until a test on the unit has shown which resets stop CPU1. Step 6 of Section 5.9 is the only exception. That section plans the test in a visit of its own, with a worker that uses only RAM that no loader uses.
 
 It is unknown whether CPU1 starts under M-Bootloader 3.1 at 320 MHz, whether each core has its own caches, and whether the memory order between the cores suffices. If CPU1 does not start, the image runs the cases of CPU0 and reports the reason.
 
@@ -906,7 +906,7 @@ Step 9 also ends a visit that stops early. The switch probably cuts the power, b
 
 Steps 5 to 8 need step 4. If CPU1 can run on through a reset, the real worker has no safe place, and the visit ends. In step 5, the worker and its mailbox lie above `0x01C5EE40`, which no program of the table above uses except the start-up code of the same build. An unplanned reset would therefore not make it write into M-Bootloader or into the flash loader (calculated from the addresses).
 
-Step 5 leaves CPU1 running on purpose. If CPU0 held it there, step 6 would find a held CPU1, and nothing would test the hold on the way to download mode. If no `7D` message comes within 10 s, CPU0 holds CPU1 itself.
+Step 5 leaves CPU1 running on purpose. If CPU0 held it there, step 6 would find a held CPU1, and nothing would test the hold on the way to download mode. If no `7D` message comes within 10 s, CPU0 holds CPU1 itself. Step 6 is the only exception to the rule of Section 4.2 that download mode is entered only with REC once CPU1 has run. After a record without a failed hold, `m-flasher restart` starts the unit again. In every other case, the owner switches it off and on with REC held.
 
 Two groups of cases do not involve CPU1 and need the attestation of step 0 but not the owner:
 
