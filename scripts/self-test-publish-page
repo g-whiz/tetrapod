@@ -9,7 +9,8 @@ Runs scripts/publish-page in a throwaway repository with a program in place of
 gh, and fails unless it starts the workflow only with the right settings, cancels a
 run for another commit, and says when it could not check a run. The program answers
 with JSON as GitHub does and applies the expressions of the script to it with jq.
-Nothing reaches GitHub.
+Also fails unless a page is built for publishing only from a clean commit on main of
+GitHub. Nothing reaches GitHub.
 USAGE
 }
 
@@ -25,7 +26,8 @@ case "$#:${1:-}" in
         ;;
 esac
 
-script="$(realpath "$(dirname "${BASH_SOURCE[0]}")")/publish-page"
+scripts="$(realpath "$(dirname "${BASH_SOURCE[0]}")")"
+script="${scripts}/publish-page"
 work="$(mktemp -d)"
 trap 'rm -rf -- "${work}"' EXIT
 mkdir "${work}/bin"
@@ -76,8 +78,8 @@ case "$1 $2" in
         answer "{\"headSha\":\"${RUN_COMMIT}\"}"
         ;;
     "workflow run")
-        [[ "${*:3}" == "pages.yml --ref main" ]] || exit 99
-        printf 'start\n' >>"${GH_LOG}"
+        [[ "${*:3}" == "pages.yml --ref main --field commit="* ]] || exit 99
+        printf 'start %s\n' "${*:3}" >>"${GH_LOG}"
         exit "${START_STATUS}"
         ;;
     "run cancel")
@@ -115,6 +117,8 @@ policies() {
     jq --null-input --compact-output '{branch_policies: [$ARGS.positional[] | split(" ") | {type: .[0], name: .[1]}]}' --args "$@"
 }
 named_branches='{"protected_branches":false,"custom_branch_policies":true}'
+reviewed="${main}"
+start="start pages.yml --ref main --field commit=${main}"
 
 cases=0
 # expect NAME STATUS LOG MESSAGE [VARIABLE=VALUE ...]
@@ -126,7 +130,7 @@ expect() {
         ENVIRONMENT="$(environment "${named_branches}")" POLICIES="$(policies "branch main")" \
         RUNS_BEFORE='[{"databaseId":1}]' LISTS_WITHOUT_RUN=0 LISTS_THAT_FAIL=0 RUN_COMMIT="${main}" \
         START_STATUS=0 WATCH_STATUS=0 CANCEL_STATUS=0 GH_ERROR="" "$@" \
-        "${script}" >"${work}/output" 2>&1 || status=$?
+        "${script}" "${reviewed}" >"${work}/output" 2>&1 || status=$?
     [[ ! -e "${work}/log" ]] || log="$(paste -s -d ' ' "${work}/log")"
     if [[ "${status}" != "${wanted_status}" || "${log}" != "${wanted_log}" ]]; then
         printf 'self-test-publish-page: %s: exit %s with "%s", expected %s with "%s"\n' \
@@ -142,18 +146,18 @@ expect() {
     cases=$((cases + 1))
 }
 
-expect "right settings" 0 "start watch 2" ""
-expect "a failed run" 1 "start watch 2" "" WATCH_STATUS=1
-expect "a run for another commit" 1 "start cancel 2" "so it is cancelled now" RUN_COMMIT=0123456789
-expect "a run that cannot be cancelled" 1 "start cancel 2" "so it is cancelled now" RUN_COMMIT=0123456789 CANCEL_STATUS=1
-expect "the advice for it" 1 "start cancel 2" "stop it on GitHub" RUN_COMMIT=0123456789 CANCEL_STATUS=1
-expect "the first run of the workflow" 0 "start watch 2" "" RUNS_BEFORE='[]'
-expect "a run that is listed late" 0 "start watch 2" "" LISTS_WITHOUT_RUN=5
-expect "lists that fail for a while" 0 "start watch 2" "" LISTS_THAT_FAIL=3
-expect "a run that is never listed" 1 "start" "no new run was listed within a minute. The workflow was requested" LISTS_WITHOUT_RUN=99
-expect "lists that always fail" 1 "start" "no new run was listed within a minute. The workflow was requested" LISTS_THAT_FAIL=99
-expect "a run whose commit cannot be read" 1 "start" "cancel one that is not for ${main}" RUN_COMMIT=
-expect "a request without an answer" 1 "start" "GitHub did not confirm the request. The workflow was requested" START_STATUS=1
+expect "right settings" 0 "${start} watch 2" ""
+expect "a failed run" 1 "${start} watch 2" "" WATCH_STATUS=1
+expect "a run for another commit" 1 "${start} cancel 2" "so it is cancelled now" RUN_COMMIT=0123456789
+expect "a run that cannot be cancelled" 1 "${start} cancel 2" "so it is cancelled now" RUN_COMMIT=0123456789 CANCEL_STATUS=1
+expect "the advice for it" 1 "${start} cancel 2" "stop it on GitHub" RUN_COMMIT=0123456789 CANCEL_STATUS=1
+expect "the first run of the workflow" 0 "${start} watch 2" "" RUNS_BEFORE='[]'
+expect "a run that is listed late" 0 "${start} watch 2" "" LISTS_WITHOUT_RUN=5
+expect "lists that fail for a while" 0 "${start} watch 2" "" LISTS_THAT_FAIL=3
+expect "a run that is never listed" 1 "${start}" "no new run was listed within a minute. The workflow was requested" LISTS_WITHOUT_RUN=99
+expect "lists that always fail" 1 "${start}" "no new run was listed within a minute. The workflow was requested" LISTS_THAT_FAIL=99
+expect "a run whose commit cannot be read" 1 "${start}" "cancel one that is not for ${main}" RUN_COMMIT=
+expect "a request without an answer" 1 "${start}" "GitHub did not confirm the request. The workflow was requested" START_STATUS=1
 expect "Pages is off" 1 "" "Pages is off" PAGES=
 expect "Pages takes a branch" 1 "" "does not take its files" PAGES='{"build_type":"legacy"}'
 expect "no environment" 1 "" "is missing" ENVIRONMENT=
@@ -165,6 +169,38 @@ expect "another branch" 1 "" "it lets: branch main, branch feature/*" POLICIES="
 expect "a tag called main" 1 "" "it lets: tag main" POLICIES="$(policies "tag main")"
 expect "no network" 1 "" "error connecting to" GH_ERROR="error connecting to api.github.com"
 expect "no login" 1 "" "gh auth login" GH_ERROR="To get started with GitHub CLI, please run: gh auth login"
+reviewed=0123456789
+expect "another commit was reviewed" 1 "" "the reviewed commit is 0123456789"
+reviewed="${main:0:12}"
+expect "a short hash" 1 "" "the reviewed commit is ${reviewed}"
+reviewed=""
+expect "no reviewed commit" 2 "" "usage: publish-page COMMIT"
 commit second
+reviewed="$(git rev-parse HEAD)"
 expect "main here is not on GitHub" 1 "" "but on GitHub it is"
+
+# expect_source NAME MODE STATUS MESSAGE: checks the source of a page in the clone.
+expect_source() {
+    local status=0 output
+    output="$(
+        # shellcheck source=scripts/page-common.bash
+        source "${scripts}/page-common.bash"
+        root="${work}/clone"
+        check_source "$2" 2>&1
+    )" || status=$?
+    if [[ "${status}" != "$3" || "${output}" != *"$4"* || (-z "$4" && -n "${output}") ]]; then
+        printf 'self-test-publish-page: %s: exit %s with "%s", expected %s with "%s"\n' \
+            "$1" "${status}" "${output}" "$3" "$4" >&2
+        exit 1
+    fi
+    cases=$((cases + 1))
+}
+expect_source "a commit that is not on GitHub" publishable 1 "is not on origin/main"
+expect_source "the same commit for this computer" build 0 ""
+git push --quiet origin main
+expect_source "a commit of main on GitHub" publishable 0 ""
+touch untracked
+expect_source "an untracked file" publishable 1 "there are files that"
+expect_source "an untracked file for this computer" build 0 "do not publish this build"
+rm untracked
 printf 'publish-page self-test passed: %s cases\n' "${cases}"

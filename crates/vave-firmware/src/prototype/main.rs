@@ -43,7 +43,7 @@ const PICTURE_MILLIS: u32 = 40;
 /// The time between two looks at the lights.
 const LIGHTS_MILLIS: u32 = 40;
 const NOTICE: [&str; 6] = [
-    "vave-breaker",
+    "Tetrapod",
     "",
     "EMULATOR ONLY",
     "Never flash this image",

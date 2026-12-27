@@ -9,7 +9,7 @@ default:
 
 # Run every check: prose, shell, the self-tests of the checkers, spelling, TOML formatting, workflows, references to project documents, the tables of the interface, the Rust checks that no target affects, and the Rust checks on the host
 [group('checks')]
-check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test interface-page-self-test publish-page-self-test flash-gate-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-breaks check-breaks-self-test check-interface-shapes check-rust check-host
+check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test interface-page-self-test page-files-self-test publish-page-self-test flash-gate-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-breaks check-breaks-self-test check-interface-shapes check-rust check-host
 
 # Check the prose of Markdown files and of Rust documentation comments in the given files, or in every Markdown and Rust file when none are given
 [group('checks')]
@@ -304,7 +304,7 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-emulator-runner test-emulator-runner check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-flash-code check-device-build-record check-device-package check-device-prototype device-drawing-cost check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test check-device-self-test device-size
+check-device: check-emulator-runner test-emulator-runner check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-frame-sizes check-device-flash-code check-device-build-record check-device-package check-device-prototype device-drawing-cost check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test check-device-self-test device-size
 
 # Check that the release build starts the display with the whole list of commands, shows its screens and lights, obeys the keys, plays the song no louder than a quarter of full scale, answers status requests, that its emulator build also logs, and that its default build holds no address of the log register
 [group('device')]
@@ -348,6 +348,11 @@ check-device-clock-code: (device-build "vave-firmware") (device-build "vave-firm
 [group('device')]
 check-device-stack-depth: (device-build "vave-firmware") (device-build "vave-firmware-test")
     @scripts/check-stack-depth target/device/vave-firmware.elf target/device/vave-firmware-test.elf
+
+# Check that no function of the sound engine has a stack frame above 2 KiB in the image with the kernels
+[group('device')]
+check-device-frame-sizes: (device-build "vave-dsp-check")
+    @scripts/check-frame-sizes target/device/vave-dsp-check.elf
 
 # Check that no firmware image, and not the larger image of the interface, holds the storage routine of the board support crate or a direct constant that reaches the registers of the flash
 [group('device')]
@@ -414,15 +419,15 @@ check-device-package: (device-build "vave-firmware") (device-build "vave-firmwar
 check-device-prototype: (device-build "vave-prototype")
     @scripts/emulator-runner run -- prototype target/device/vave-prototype.bin
 
-# Build the interface for the emulator, and the page of the emulator from its pinned commit, into target/prototype/page. The image and its package are for the emulator only and are never flashed. The first run downloads the emulator and the WebAssembly target of the Rust toolchain
+# Build the interface for the emulator, and the page of the emulator from its pinned commit, into target/emulator-page, and check its files. The image is for the emulator only and is never flashed. The first run downloads the emulator, and the pinned Rust release with its WebAssembly target when that is missing
 [group('device')]
-emulator-page-build: (device-build "vave-prototype")
-    @scripts/emulator-page build
+emulator-page-build:
+    @scripts/emulator-page build "{{ pinned_toolchain }}"
 
 # Show the interface in the browser: build the page, and serve it on 127.0.0.1 only, at the given port, until Ctrl+C
 [group('device')]
 emulator-page PORT="8642": emulator-page-build
-    @scripts/emulator-page serve "$1"
+    @scripts/serve-page target/emulator-page "$1"
 
 # Print what the dependency hash of the recovery core covers, so that two versions can be compared
 [group('device')]
@@ -446,7 +451,7 @@ device-cost: (device-build "vave-dsp-check")
 device-drawing-cost: (device-build "vave-drawing-cost")
     @scripts/emulator-runner run -- drawing-cost target/device/vave-drawing-cost.bin
 
-# The Rust release that builds vave-unit for the Raspberry Pi 2 and the page that simulates the interface. Rustup checks each download against the published SHA-256.
+# The Rust release that builds vave-unit for the Raspberry Pi 2 and the WebAssembly of both pages. Rustup checks each download against the published SHA-256.
 pinned_toolchain := "1.100.1"
 
 # Build vave-unit, the program that talks to the unit, as a static binary for the Raspberry Pi 2 into target/armv7-unknown-linux-musleabihf/release/vave-unit. Installs the pinned Rust release for it when that is missing
@@ -459,7 +464,7 @@ unit-build:
 interface-screens DIRECTORY:
     @cargo run --quiet --locked --package vave-demo --example screens -- "$1"
 
-# Play the demonstration song on the host into DIRECTORY, as a WAV file and a table of what enters when
+# Play the demonstration song on the host into DIRECTORY, as song.wav, as track-1.wav to track-4.wav with one track each, and as song.md, a table of what enters when
 [group('host')]
 music DIRECTORY:
     @cargo run --quiet --locked --release --package vave-project --example music -- "$1"
@@ -495,12 +500,20 @@ interface-page-build:
 interface-page-publishable:
     @scripts/interface-page publishable "{{ pinned_toolchain }}"
 
-# Publish the page that simulates the interface from main on GitHub Pages, where everyone can see it: check the settings of Pages, start its workflow, cancel it if it is for another commit, and wait for the end. A new kind of content on the page needs the owner's approval first
-[group('host')]
-interface-page-publish:
-    @scripts/publish-page
+# Build both pages for publishing into target/pages, the simulation at its root and the emulator in emulator/, under the conditions of interface-page-publishable. It needs the toolchain that toolchain-install installs
+[group('device')]
+pages-publishable: interface-page-publishable
+    @scripts/emulator-page publishable "{{ pinned_toolchain }}"
+    @rm -rf target/pages
+    @cp -R target/interface-page target/pages
+    @cp -R target/emulator-page target/pages/emulator
 
-# Check with a stand-in for gh that the page is published only with the right settings and from the right commit
+# Publish both pages from main on GitHub Pages, where everyone can see them, if main is still the given commit, which was reviewed for publishing: check the settings of Pages, start its workflow, cancel it if it is for another commit, and wait for the end. A new kind of content on a page needs the owner's approval first
+[group('host')]
+interface-page-publish COMMIT:
+    @scripts/publish-page "$1"
+
+# Check with a stand-in for gh that the pages are published only with the right settings and from the right commit, and that no page is built for publishing from another source than a commit of main
 [group('host')]
 publish-page-self-test:
     @scripts/self-test-publish-page
@@ -509,6 +522,11 @@ publish-page-self-test:
 [group('host')]
 interface-page-self-test:
     @scripts/self-test-interface-page
+
+# Check that a page with a missing or another file, with a file that names something of this computer, or with a crate that its licences do not name, is rejected
+[group('host')]
+page-files-self-test:
+    @scripts/self-test-page-files
 
 # Show the page that simulates the interface: build it, and serve it on 127.0.0.1 only, at the given port, until Ctrl+C
 [group('host')]

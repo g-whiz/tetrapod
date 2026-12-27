@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-25 |
+| Date | 2026-12-26 |
 | Applies to | The pinned compiler, the emulator checks, and the crates that they build |
 
 ## Abstract
@@ -154,14 +154,14 @@ The time limit does not apply to the sound check, the silence check, the check o
 
 The images have one stack for the main code and one for the interrupts directly below it (Section 7.1 of `docs/design/architecture.md`). They replace the two stacks of 8 KiB that the linker script of `fm1` sets [BSP-LD]. If the main code needs more than its stack, the next interrupt overwrites the variables of the function that runs. This gives wrong results without a fault, and only if an interrupt comes at the wrong moment, so an unrelated change to the code can hide or show it. A comparison of results is therefore no reliable test for it.
 
-The linker script of `fm1` gives an image at most 585,440 bytes, or 884,448 bytes of the application area if the image sets the symbol `__fm1_assets_xip_end` [BSP-LD]. Only `vave-dsp-check` sets it. It holds every kernel, needs more than the first limit since the sound engine is built at `opt-level = 3`, and never leaves the emulator. Its file has 795,200 bytes with the kernels of the whole engine. The firmware images keep the first limit.
+The linker script of `fm1` gives an image at most 585,440 bytes, or 884,448 bytes of the application area if the image sets the symbol `__fm1_assets_xip_end` [BSP-LD]. Only `vave-dsp-check` sets it. It holds every kernel, needs more than the first limit since the sound engine is built at `opt-level = 3`, and never leaves the emulator. Its file has 768,772 bytes with the kernels of the whole engine. The firmware images keep the first limit.
 
 The runner accepts an image that keeps the stack pointers it found at power-on, or one whose stacks lie where `crates/vave-firmware/stacks.ld` puts them. It rejects every other place, because it cannot tell which bytes to check there. It checks the stacks in two ways:
 
 - It fills both stacks with a pattern before an image starts. An image that has changed any of the last 1,024 bytes of a stack is rejected. The runner looks at these bytes each time it stops the image, which includes the moment before each reset.
 - It compares the stack pointer with the same limit. In `just device-cost` and `just check-device-cost-table`, which run `vave-dsp-check` one instruction at a time, it does this after every instruction. In all other runs it does this only when the emulator returns from the machine code that it compiled.
 
-A frame that skips the last 1,024 bytes without a write to them is therefore certain to be found only in `vave-dsp-check`, by `just check-device-cost-table`. The other runs may miss it. `vave-dsp-check` uses at most 4,800 bytes of the main stack (measured in the emulator). A function that builds a large value on its way into a static holds one or more copies on the stack, so it must not call the code that renders.
+A frame that skips the last 1,024 bytes without a write to them is therefore certain to be found only in `vave-dsp-check`, by `just check-device-cost-table`. The other runs may miss it. `vave-dsp-check` uses at most 5,388 bytes of the main stack (measured in the emulator). A function that builds a large value on its way into a static holds one or more copies on the stack, so it must not call the code that renders.
 
 `just check-device-stack-depth` looks at the release build and the test build without running them. It follows every path through the code and through the recovery core in it, and adds up the frames of all functions that can be active at the same time. It fails in these cases:
 
@@ -173,6 +173,8 @@ A frame that skips the last 1,024 bytes without a write to them is therefore cer
 The labels of the interface use the formatting code of `core`, which calls functions through their addresses. The check lists the functions of `core` that do this. For each of their calls it takes the deepest formatter or writer whose address is anywhere in the image. In the same way, it lists the one function of `vave-app` that calls the clock through its address. The list also holds the number of functions that each call can lead to, which the check prints. It rejects an image with another number, because a pattern can miss a function whose name has changed.
 
 The largest sums are 9,852 bytes for the main stack in the test build and 752 bytes for that of the interrupts in both builds (calculated by the check). The sum for the main stack comes from the start, which sets up the working memory of `vave-demo`. The main loop with the interface and the sounds takes at most 5,720 bytes. `just check-device-sound` and `just check-device-silence` print how much of each stack their run in the emulator used. `vave-dsp-check` is not part of this check.
+
+`just check-device-frame-sizes` looks at `vave-dsp-check` and fails if a function of `vave-dsp`, `vave-mod`, `vave-seq`, or `vave-engine` has a frame above 2,048 bytes, which is the limit of Section 11.1 of `docs/design/engine.md`. It follows the paths through each function as `just check-device-stack-depth` does, and a frame is the most that the function itself takes on one of them. A function that ends with a jump into another one also gets the frame of that one, if it is larger. The check does not see the functions of the engine that the compiler puts into those of a kernel.
 
 The USB driver of `fm1` needs two parts of the chip that the emulator leaves out (Section 4 of `docs/research/rust-toolchain.md`). The runner puts them on the emulated bus, with the behaviour that the driver expects [BSP-COPY]:
 
@@ -226,7 +228,7 @@ The host and the target run the same kernels with the same inputs, and every res
 | `sine` of `vave-dsp` | Phase arithmetic and an `f32` polynomial |
 | `exp2` of `vave-dsp` | Exponent arithmetic, an `f32` polynomial, and special values as inputs |
 | Track of `vave-mod` | All modulators, curves, note values, and macros, with connections, lanes, and a jump in the song, over 300 control ticks |
-| Song of `vave-seq` | 3,000 random edits, 1,600 calls of the history that edit, end steps, undo, and redo, tuned notes, and 400 blocks of the clock and of every lane, with swing and changes of tempo. Then 200 random splits of notes, and the events and the status of 600 blocks with random clips, scenes, commands, launches that are taken back, and live notes, of 96 blocks with a full song, and of 2 x 48 blocks in which the swing, the tempo, and the lanes change. |
+| Song of `vave-seq` | 3,000 random edits, 1,600 calls of the history that edit, end steps, undo, and redo, tuned notes, and 400 blocks of the clock and of every lane, with changes of tempo. Then 200 random splits of notes, and the events and the status of 600 blocks with random clips, scenes, commands, launches that are taken back, and live notes, of 96 blocks with a full song, and of 2 x 48 blocks in which the tempo and the lanes change. Songs with repeats on almost every pulse follow (Section 12 of `docs/design/sequencer.md`). |
 | Project of `vave-project` | A project with full lists that is encoded, loaded, and encoded again, 20 copies with a wrong bit, and 80 with a wrong byte and corrected checksums |
 | Project store of `vave-project` | A usual project and the largest one, each saved, checked, and loaded with a flash in RAM. Saves, deletions, and loads with a failing flash and damaged copies. |
 | `tan` and `log2` of `vave-dsp` | Division, conversions through the bits of an `f32`, and special values |

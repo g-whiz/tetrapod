@@ -101,7 +101,7 @@ pub(super) fn run(
     if end == End::Done && !request.is_deletion {
         forget_last_write(&mut store);
     }
-    after.memory = memory_of(store);
+    after.memory = memory_of(store, &after.contents);
     assert!(end != End::NotErased || have_zeros_failed, "a false alarm");
     let has_fault = state.bad_place.is_some() || after.is_spent != state.is_spent;
     assert!(
@@ -134,6 +134,8 @@ pub(super) fn drive(mut step: impl FnMut() -> Option<End>) -> End {
 
 /// Returns the state after a run, with the labels that follow from its
 /// end.
+///
+/// A completed write ends the doubt about a damaged slot.
 pub(super) fn settle(
     before: &State,
     mut after: State,
@@ -147,6 +149,9 @@ pub(super) fn settle(
     };
     if end == Some(End::Done) {
         *may_be_empty = request.is_deletion;
+        if after.damaged == Some(request.slot) {
+            after.damaged = None;
+        }
     } else if request.is_deletion {
         let is_kept =
             |copy: &Copy| copy.label != Label::Old && !copy.is_mark && copy.header == Part::Solid;

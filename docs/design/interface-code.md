@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-25 |
+| Date | 2026-12-26 |
 | Applies to | The crates `vave-canvas`, `vave-ui`, `vave-demo`, and `vave-web`, the image `vave-prototype`, and the two pages |
 
 ## Abstract
@@ -19,6 +19,8 @@ The crate `vave-ui` turns presses and turns of the controls into changes of a so
 - Larger shapes are rounded, and the notes in the step editors are rectangles.
 - The icons of the drums.
 - The page of the simulation is published.
+
+On 2026-12-26 the owner also decided that the page of the emulator is published: "You can make both public on gh pages. Exposing the firmware image is totally fine".
 
 The font Rubik was shown to the owner, who did not object. That is not a decision.
 
@@ -157,20 +159,53 @@ The image is for the emulator only. It has no recovery core, starts no watchdog,
 - Its first screen says that it must never be flashed, and stays until a key or a knob is used.
 - `device-package`, `flash-check`, and `flash` accept only `vave-firmware` and `vave-firmware-test`.
 - The check of a package rejects an application that holds the address of the log register, whatever name the file and the package have (Section 4.3 of `docs/design/flash-gate.md`). This image writes its log there.
-- Its package names the product `EMULATOR`. M-Flasher installs only a package that names the connected model (Section 4.1 of `docs/design/flash-gate.md`).
-- The CRCs of the package's list and of its `flash.bin` are wrong, and its application is scrambled with another key than that of the chip. The emulator checks neither CRC and reads the key from the package.
+- The pages offer no package of it. The page of the emulator holds the plain image, and the check of a package rejects that file because it does not name the FM-1. M-Flasher 0.13.0 does not accept it as a package, because its header has a wrong CRC, or as a full backup, because it is too short. It does not accept it as a bootloader either.
 
 `just check-device-prototype` plays a script on the image: it starts clips and the whole song, and expects sound in both channels, no gap as long as a block in the song, and a new screen after the keys that open one. A clip of drums and the song must reach 3,000 of 32,768, a new screen must differ in more than a tenth of its pixels, and at most 8 of 32,768 counts as silence. These limits are choices of this project. The script takes more than 30 s of emulated time. It does not judge how the image sounds or looks.
 
-Nobody has tried to install the package, so the last two points are not shown to stop an installer. They also do not stop anyone who installs the plain image with another tool.
+These points do not stop a person who makes a package of the plain image with another tool. `check-device-self-test` packs the image in a form that only an emulator reads, to show that the check rejects such a package too.
 
 ## 5. The Pages
 
 ### 5.1. The Page of the Emulator
 
-`just emulator-page` builds the page of fm1-emu with this image and serves it on 127.0.0.1. The commit identifies all files of the emulator, and Cargo checks its crates against their published checksums. The server sends the header `connect-src 'self'`, so the browser neither loads other firmware nor sends the image anywhere. The list of the page holds only this image, and the parts of the emulator's site for its authors and for another device are left out.
+`just emulator-page` builds a page with this image and serves it on 127.0.0.1. The page's own files are in `tools/emulator-page/`. The page uses the emulator, the drawing of the front panel, and the audio thread of fm1-emu, from the commit that the emulator runner pins. The commit identifies all its files. `worklet.patch` lets the audio thread start the plain image, so the page needs no package. `panel.patch` removes the name of another firmware from the drawing of the front panel.
 
-A control is held by a click with Shift and released by another click or by Esc. On the computer's keyboard, a key is held as long as it is pressed. The keys F3 to B3 and the four knobs have no key on the keyboard, so they need the mouse.
+The decoder of fm1-emu has 2916 classes of instructions, and a list of observed instructions in each. When an instruction fits several classes, the one whose list holds it wins. Some lists come from disassemblies of the firmware of the manufacturer, so `scripts/emulator-page` empties them all. `decoder.patch` replaces them with one rule: the classes that push or pop one register take only the register fields 3 and 4. The fields name the registers from r3 down or from r4 up, and only these two name a single one (`fm1-isa/src/pi32v2_table.rs` in fm1-emu). Only the emulator of this page is changed. The emulator that checks the device images stays as it is.
+
+These comparisons with the unchanged emulator were made on 2026-12-26:
+
+- At each of the 164,504 even offsets of the image, both decode the same class. Without the rule, 160 offsets differ. All 65,536 instructions of one 16-bit word decode the same too.
+- A script of 970 inputs with all keys, buttons, and knobs ran for 120 s of the emulated time at 160 MHz and at 200 MHz while scenes played. Every 8 blocks of 128 frames, it took digests of the registers of both cores, the memory, the log, the counts of instructions and cycles, the picture, and the lights. It also took one of the whole sound. All were equal.
+- Of the 123,174 instructions in the lists, 341 decode to another class of the same length. The image holds none of them. Each ran with four sets of registers in both emulators, and the registers, the flags, and the memory were equal.
+
+The page of fm1-emu itself is not used. It asks another server for firmware, loads its 3D view from another server, and lists the firmware of others. It also keeps the first image that it ran in the browser, so a visitor would not get a newer one.
+
+| File | Purpose |
+| --- | --- |
+| `fm1_web.wasm` | The emulator and the drawing of the front panel |
+| `worklet.js` | Runs the emulator in the audio thread, which paces it |
+| `main.js` | The controls, the display, and the measured load of the emulator |
+| `vave-emulator-only.bin` | The plain image `vave-prototype` |
+| `index.html`, `style.css` | The page |
+| `licences.txt`, `gpl-3.0.txt` | The licences of the parts and of the page |
+
+- The page says that the image is only for the emulator and must never be flashed.
+- A policy in `index.html` lets the browser load scripts and data only from the page's own address. The page stores nothing and opens no file of the visitor.
+- `scripts/emulator-page` checks the files as `scripts/interface-page` does (Section 5.2). It also fails if `licences.txt` does not name a crate of the emulator or of the image, or if the decoder still holds a list.
+- Both WebAssembly modules are built with the same pinned release of Rust.
+
+A control is held by a click with Shift and released by another click or by Esc. On the computer's keyboard, a key is held as long as it is pressed. The keys F3 to B3, F#5, and G5, the four knobs, and MASTER have no key on the keyboard, so they need the mouse or touch.
+
+The page starts at 160 MHz and also offers 200 MHz. This table compares both with 120 MHz while a scene plays. The columns for the image come from the emulated processor and are the same on every computer. The last column is the measured processor time as a share of one core of a desktop computer (Core i7-12650H, Node, 16 threads), on which other programs ran too. Its two values at 160 and 200 MHz come from two runs of 8 s each, at a load average of about 20. Two earlier runs at a load average of 34 to 39 needed 145 % and 157 % at 160 MHz, and 201 % and 176 % at 200 MHz. The value at 120 MHz comes from one run.
+
+| Clock | Cycles that the image uses | Pictures per second | Late blocks of sound | Emulator |
+| --- | --- | --- | --- | --- |
+| 120 MHz | 99 % | 15 | 0 | 69 % |
+| 160 MHz | 91 % | 29 | 0 | 75 % and 105 % |
+| 200 MHz | 80 % | 32 | 0 | 121 % and 123 % |
+
+At 120 MHz, the image has almost no time left and draws about half as many pictures as at 160 MHz. At 200 MHz, it draws a few more than at 160 MHz, but the emulator needs more of the computer.
 
 ### 5.2. The Page of the Simulation
 
@@ -201,20 +236,20 @@ The emulator was the first plan for this page. It can start the plain image with
 - The page prevents zooming with two fingers on the controls. After a zoom in the text, two fingers anywhere zoom out again.
 - On a telephone on its side, the display takes the full height, and the controls stand beside it.
 - A policy in `index.html` lets the browser load scripts, fonts, and data only from the page's own address. The page stores nothing.
-- `scripts/interface-page` fails if the page holds another file than those of the table, or if a file names a directory, the host, or the user of the computer that built it.
-- The page links the commit from which it was built, and the script fails if that link is missing. `just interface-page-publishable` builds it only from a clean commit on `origin/main`. `just interface-page-self-test` checks this and the rule above with stand-ins for Cargo and `rustup`.
+- `scripts/interface-page` fails if the page holds another file than those of the table, or if a file names a directory, the host, or the user of the computer that built it. It also fails if the WebAssembly names the directory of a crate and `licences.txt` does not name this crate with its version. This finds crates of the standard library too, but only those that leave such a name.
+- The page links the commit from which it was built. `just interface-page-publishable` builds it only from a clean commit on `origin/main`. `just interface-page-self-test` checks this with stand-ins for Cargo and `rustup`.
 - The build uses one pinned release of Rust, so its output and the licences of the parts stay the same.
 
 ### 5.3. Publishing
 
-The workflow `.github/workflows/pages.yml` publishes the page on GitHub Pages, where everyone can see it. It starts only by hand and only on `main`. Its first job builds the page with `just interface-page-publishable` and uploads the files. Its second job may publish, so it checks out nothing and runs no code of the repository. `just check-workflow-pins` accepts the permissions `pages: write` and `id-token: write` in this job and nowhere else. In return, it requires that the workflow starts only by hand, that this job names the environment `github-pages`, and that every step of it uses `actions/deploy-pages`.
+The workflow `.github/workflows/pages.yml` publishes both pages on GitHub Pages, where everyone can see them. The simulation is at the root of the site, and the emulator is in `emulator/`. Each page links to the other, and these links work only on the site. The workflow starts only by hand and only on `main`. It needs the full hash of the commit that was reviewed for publishing, and its first job fails if the run is for another commit. This job then builds the pages with `just pages-publishable` and uploads the files. Its second job may publish, so it checks out nothing and runs no code of the repository. `just check-workflow-pins` accepts the permissions `pages: write` and `id-token: write` in this job and nowhere else. In return, it requires that the workflow starts only by hand, that this job names the environment `github-pages`, and that every step of it uses `actions/deploy-pages`.
 
 The repository on GitHub needs these two settings, which only a person with access to its settings changes:
 
 - Pages is on, and its source is GitHub Actions.
 - The environment `github-pages` exists, and its deployment branches are limited to the branch `main`.
 
-`just interface-page-publish` reads both settings and starts nothing if one of them is different or cannot be read. When the run appears, the recipe compares its commit with the `main` that it checked, and cancels the run if they differ. If no run appears within a minute, or if its commit cannot be read, the recipe fails and says that a person has to look at the runs on GitHub. `just publish-page-self-test` checks this with a stand-in for `gh`.
+`just interface-page-publish COMMIT` takes the reviewed commit and passes it to the workflow. It starts nothing if `main` is another commit. It reads both settings, and also starts nothing if one of them is different or cannot be read. When the run appears, the recipe compares its commit with the `main` that it checked, and cancels the run if they differ. If no run appears within a minute, or if its commit cannot be read, the recipe fails and says that a person has to look at the runs on GitHub. `just publish-page-self-test` checks this with a stand-in for `gh`, and `just page-files-self-test` tests the check of the files.
 
 These conditions hold for every page that is published:
 
@@ -252,7 +287,7 @@ Samples stay out of the repository, and this image has none. An image with sampl
 - `vave-firmware` has the feature `emulator-prototype`, which is off by default and builds the binaries `vave-prototype` and `vave-drawing-cost`.
 - `vave-demo` and `vave-web` have no Cargo features. `vave-web` uses the standard library and runs in a browser and on the host.
 - A full song refuses a new note. The interface keeps the song as it is, and a flag tells the caller.
-- If the browser cannot emulate the image in real time, the sound breaks up. Another clock can be chosen in the page. At 120 MHz the image itself is too slow, and at 160 MHz it is not (measured in the emulator).
+- If the browser cannot emulate the image in real time, the sound breaks up, and the page says so. At 160 MHz the emulator needs less of the computer than at 200 MHz, and the page offers both. At 120 MHz the image itself has almost no time left (Section 5.1).
 
 ## 10. References
 

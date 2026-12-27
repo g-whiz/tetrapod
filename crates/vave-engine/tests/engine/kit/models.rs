@@ -9,8 +9,8 @@ use vave_engine::kit::model_descriptor;
 use vave_mod::{Norm, Sum, hash};
 
 use super::stage::{
-    CLOSED_HAT, COWBELL, CYMBAL, KICK_808, NOISE, OPEN_HAT, Stage, hit, largest, memory, number,
-    render, sound,
+    CLOSED_HAT, COWBELL, CYMBAL, KICK_808, NOISE, OPEN_HAT, RIM_808, SNARE_808, Stage, hit,
+    largest, memory, number, render, sound,
 };
 
 const FIRST: u8 = 66;
@@ -68,9 +68,13 @@ fn settings(sound: &Sound) -> Vec<(u8, f32)> {
             (2, metal.tone.semitones()),
             (3, metal.level.value()),
             (4, metal.low_cut.semitones()),
+            (5, metal.swell.value()),
+            (6, metal.attack_time.seconds()),
             (7, metal.bite.value()),
+            (8, metal.attack.value()),
             (9, metal.decay.seconds()),
             (12, metal.second_decay.seconds()),
+            (13, metal.swell_time.seconds()),
         ],
         Sound::Clap(_, clap) => vec![
             (1, clap.tail.value()),
@@ -158,9 +162,13 @@ fn a_model_names_what_its_numbers_mean() {
         "Tone",
         "Main level",
         "Low cut",
+        "Swell",
+        "Atk decay",
         "Bite",
+        "Attack",
         "Decay",
         "Tail decay",
+        "Swell time",
     ];
     assert_eq!(names(77), metal);
     let clap = [
@@ -272,15 +280,24 @@ fn model(sound: &Sound, values: &[(u8, f32)], frames: usize) -> Vec<f32> {
             metal.tone = parameter!(Shift, 2);
             metal.level = parameter!(Amount, 3);
             metal.low_cut = parameter!(Shift, 4);
+            metal.swell = parameter!(Amount, 5);
+            metal.attack_time = parameter!(FallTime, 6);
             metal.bite = parameter!(Amount, 7);
+            metal.attack = parameter!(Amount, 8);
             metal.decay = parameter!(FallTime, 9);
             metal.second_decay = parameter!(FallTime, 12);
+            metal.swell_time = parameter!(FallTime, 13);
             let mut memory = memory();
             let loops = Loops::new(&mut memory);
             let (mut pair, mut all) = (vec![0.0; frames], vec![0.0; frames]);
-            Oscillators::new(seed).render(loops, &mut pair, &mut all);
+            let mut oscillators = Oscillators::new(seed);
+            if kind == Kind::Cymbal {
+                oscillators.render_wide(loops, &mut all);
+            } else {
+                oscillators.render(loops, &mut pair, &mut all);
+            }
             let squares = if kind == Kind::Cowbell { pair } else { all };
-            Metal::new(kind, metal).render(&squares, &mut output);
+            Metal::new(kind, seed, metal).render(&squares, &mut output);
         }
         Sound::Clap(kind, mut clap) => {
             clap.tail = parameter!(Amount, 1);
@@ -346,23 +363,43 @@ fn metal_hits_share_the_oscillators_and_start_them_anew_after_a_rest() {
     assert_eq!(later[25_600..], shifted[..later.len() - 25_600]);
 }
 
+/// A cymbal plays from other squares than a hi-hat, and both stand at one place.
+#[test]
+fn a_hat_beside_a_cymbal_plays_from_the_same_oscillators_as_beside_a_cowbell() {
+    let count = |count, note| super::stage::Hit { count, ..note };
+    let hat_beside = |other| {
+        let play = |hits: &[super::stage::Hit]| {
+            let set = |stage: &mut Stage<'_>| {
+                stage.select(0, CLOSED_HAT);
+                stage.select(1, other);
+            };
+            render(set, hits, 6400)[0].clone()
+        };
+        let first = count(1, hit(0, 1));
+        let both = play(&[first, count(2, hit(640, 0))]);
+        let alone = play(&[first]);
+        let hat = both.iter().zip(&alone).map(|(both, alone)| both - alone);
+        hat.collect::<Vec<_>>()
+    };
+    let (cymbal, cowbell) = (hat_beside(CYMBAL), hat_beside(COWBELL));
+    assert!(largest(&cymbal) > 0.1);
+    let error = cymbal.iter().zip(&cowbell).map(|(a, b)| (a - b).abs());
+    assert!(error.fold(0.0, f32::max) < 0.001);
+}
+
+/// The cymbal has a noise of its own, so it would sound without the squares.
 #[test]
 fn metal_is_silent_without_the_loops() {
-    use vave_engine::{TrackReport, context::TickContext, kit::Kit};
-    use vave_mod::SongPosition;
-
-    let mut memory = memory();
-    let mut stage = Stage::new(&mut memory);
-    stage.select(0, CYMBAL);
-    stage.play(&[hit(0, 0)]);
-    let mut kit: Kit = stage.kit.clone();
-    stage.tick();
-    assert!(largest(&stage.audio[0]) > 0.0);
-    stage.modulation.tick(SongPosition::START);
-    let context = TickContext::new(&stage.modulation, &[], 0.0);
-    let (mut left, mut right) = ([1.0; 32], [1.0; 32]);
-    kit.render(&context, &mut TrackReport::new(), &mut left, &mut right);
-    assert_eq!([left, right], [[0.0; 32]; 2]);
+    for entry in [CLOSED_HAT, OPEN_HAT, CYMBAL, COWBELL] {
+        let mut memory = memory();
+        let mut stage = Stage::new(&mut memory).without_loops();
+        stage.select(0, entry);
+        stage.play(&[hit(0, 0)]);
+        stage.run(640);
+        assert!(stage.kit.sounding_hits()[0].is_some(), "{entry} is over");
+        let is_silent = stage.audio.iter().flatten().all(|sample| *sample == 0.0);
+        assert!(is_silent, "{entry}");
+    }
 }
 
 #[test]
@@ -381,4 +418,56 @@ fn a_lane_can_give_each_note_another_model() {
     let [alone, _] = render(noise, &[hit(0, 0)], 6400);
     let second = &stage.audio[0][6400 + 1280..];
     assert_eq!(second, &alone[1280..]);
+}
+
+/// Selects a cymbal or a cowbell whose main band is silent and whose second one swells in
+/// from nothing.
+fn select_swelling(stage: &mut Stage<'_>, entry: u8, swell_time: Norm) {
+    stage.select(0, entry);
+    for (number, value) in [
+        (number::TONE_LEVEL, Norm::ZERO),
+        (number::SWELL, Norm::ONE),
+        (number::SWELL_TIME, swell_time),
+    ] {
+        stage.set(0, number, value);
+    }
+}
+
+/// The rim shot is the quietest hit, but it is still louder than what the first hit has
+/// swelled to by then.
+#[test]
+fn a_hit_that_swells_in_does_not_give_way_to_a_quieter_one() {
+    for swelling in [CYMBAL, COWBELL] {
+        let mut memory = memory();
+        let mut stage = Stage::new(&mut memory);
+        select_swelling(&mut stage, swelling, Norm::ONE);
+        for (number, entry) in [(1, KICK_808), (2, SNARE_808), (3, RIM_808), (4, CLOSED_HAT)] {
+            stage.select(number, entry);
+        }
+        stage.play(&[0, 1, 2, 3].map(|number| hit(0, number)));
+        stage.play(&[hit(448, 4)]);
+        stage.run(480);
+        let hits = stage.kit.sounding_hits().map(Option::unwrap);
+        assert_eq!(
+            hits.map(|hit| hit.number().number()),
+            [0, 1, 2, 4],
+            "the numbers of the hits on the four voices beside {swelling}"
+        );
+    }
+}
+
+/// At the start, nothing of these hits can be heard.
+#[test]
+fn a_soft_cymbal_waits_for_the_band_that_swells_in() {
+    for level in [10, 20] {
+        let mut memory = memory();
+        let mut stage = Stage::new(&mut memory);
+        select_swelling(&mut stage, CYMBAL, Norm::ONE);
+        stage.play(&[super::stage::Hit { level, ..hit(0, 0) }]);
+        stage.run(44_128);
+        assert!(stage.kit.sounding_hits()[0].is_some(), "level {level}");
+        let audio = &stage.audio[0];
+        assert!(largest(&audio[..64]) < 0.000_1, "level {level}");
+        assert!(largest(&audio[10_000..]) > 0.000_2, "level {level}");
+    }
 }

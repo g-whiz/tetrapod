@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-25 |
+| Date | 2026-12-26 |
 | Applies to | The order of the work, from the repository to the full feature set |
 
 ## Abstract
@@ -95,6 +95,7 @@ The owner chose a thin slice of everything:
 - A basic mixer.
 - Saving when stopped, on request and by default when the user opens another project (OD-59).
 - Several projects (OD-58) and the choice of one at power-on, or an empty project if none is saved (OD-60). The owner decided on both features, and having them already in this version is a proposal.
+- Tetra with its wardrobe, the screen for dressing it, and the looks of projects, seeds, and breaks (OD-145 to OD-149). Having them already in this version is a proposal. The list of projects needs the looks, and the look should replace the name in the stored project before version 1 of the format is fixed (Section 5.2 of `docs/design/project-format.md`).
 
 `docs/design/engine.md` proposes the design of the instruments, inserts, sends, and mixer for this version.
 
@@ -108,19 +109,41 @@ Swing, live recording, and the external clock come right after the first playabl
 | --- | --- |
 | Timing and recording | Swing, live recording, and the external clock, right after M6. Micro-timing, continue, and jumps come with them (proposal). |
 | Note effects | The core effects of OD-25, with the tunings of OD-30 and OD-31, for the synthesizer. The rhythm effects of OD-33 for the drum kit and the sampler. Bouncing repeats come later than the core effects (OD-26). The proposed order of the core effects is the one in which OD-25 lists them. |
+| Presets | 12 user presets that projects share (OD-150), factory presets (OD-152), and their screens. They need the looks and the project store of M6, a format of their own, and a wider flash allow-list (Section 8 of `docs/design/tetra.md`). |
 | Arrangement | 4 clips per track (OD-37) and 4 scenes (OD-56). Key and mode per scene need the scenes, so they arrive here and not with the note effects (OD-32). A scene has no tuning, because tuning is only a note effect of each track (OD-45). |
-| Sampler | The sampler engines and features of OD-144. Section 4.2.7 of `docs/design/engine.md` describes them and says under which condition they fit. The proposed order is the larger record of a stored chop (Section 5.4 of `docs/design/project-format.md`), then the reader with reverse, both loops, and the speed limit, then the movable start and Crunch, then Stretch (OD-141), Freeze, the keys mode, and Cycle. Section 8 of `docs/design/project-format.md` says why the record comes first. |
+| Sampler | The sampler engines and features of OD-144. Section 4.2.7 of `docs/design/engine.md` describes them and says under which condition they fit. The proposed order is the larger record of a stored chop (Section 5.4 of `docs/design/project-format.md`), then the reader with reverse, both loops, and the speed limit, then the movable start and Crunch, then Stretch (OD-141), Freeze, the keys mode, and Cycle. Section 8 of `docs/design/project-format.md` says why the record comes first. Shot mode with its fade-out (OD-153, Section 4.2.8 of `docs/design/engine.md`) also needs this record, and its place in the order is open. |
 | Insert effects | Compressor, gate, multiband EQ, and ring modulation |
 | Sends | One free effect for each of the two sends, with delay and reverb at the start (OD-113). The free effects replace the fixed delay and the fixed reverb of the engine and the stored format. The format should change before its version 1 is fixed (proposal, Section 8 of `docs/design/project-format.md`). |
 | Filters | Acid or dirty, then comb, formant, and phaser (owner's order) |
-| Synthesizer engines | FM, then wavetable (owner's order), and physical modelling as the fourth engine (OD-57) |
+| Synthesizer engines | FM, then wavetable (owner's order), and physical modelling as the fourth engine (OD-57). Warps, described below the table, are a wish and not decided. |
 | Glide | An adjustable glide curve (OD-47) |
 | Master chain | EQ, compressor, and limiter in full. A safety limiter comes before the first audible build, and M4 needs no audible build (proposal). |
 | Modulation | More modulator types, first the envelope follower (OD-44) |
 | Sidechain | For the compressor, the gate, and the envelope follower |
 | USB audio | 4 stereo tracks beside the master |
 | Storage | Saving during playback. Switching projects without stopping the music, for which memory is already reserved (OD-118, and Section 7.1 of `docs/design/architecture.md`). Several projects (OD-58) and the choice at power-on (OD-60) also belong here if the owner refuses the proposal of Section 5. |
-| Experiments | Spectrum display on the FFT unit, then a time-stretch with it (PROP-11 in Section 5 of `docs/design/architecture.md`) |
+| Analysis screens | A live spectrum and an oscilloscope, each for the master or for one track. They are a wish (OD-156), described below the table. |
+| Experiments | A time-stretch with the FFT unit, after the live spectrum (PROP-11 in Section 5 of `docs/design/architecture.md`) |
+
+On 2026-12-26 the owner wished to "consider how far we can push our synth engines", with "features like from Serum where one can apply warp parameters. For example, one could frequency modulate one oscillator using another with a variable parameter." Serum is a software synthesizer, and a warp changes the waveform of an oscillator while it plays. This is a wish for later and not a decision to build it.
+
+The proposed first step is a study that answers these questions:
+
+- Which warp modes are worth building? The candidates are modulation of one oscillator by another in frequency or phase, hard sync, bending and mirroring of the waveform, and wavefolding.
+- Which of the four synthesizer engines does each mode suit?
+- How many cycles does each mode take, as measured on the unit? The project promises no warp before this is known. By the present estimate, some songs already fill CPU0 (Section 5.6 of `docs/design/benchmark.md`).
+
+The amount of a warp would be a parameter that modulators can reach (proposal).
+
+The analysis screens of OD-156 would show the sound while it plays. The spectrum would use the FFT unit, which one core owns (proposal, Section 8 of `docs/design/architecture.md`). A real FFT of 1,024 points takes about 40 us, as measured by another project and not by this one (Section 3 of `docs/research/hardware.md`). The oscilloscope needs no FFT.
+
+These points are open:
+
+- How many cycles does drawing the moving pictures take?
+- How much RAM does the copy of the signal need?
+- At which point of the signal path is the signal of a track taken, for example before or after its inserts and its level?
+- Which trigger makes the waveform of the oscilloscope stand still?
+- How does the user reach the screens?
 
 On 2026-12-24 the owner confirmed live recording for melodies: "Definitely do keep live recording in the roadmap that also is an essential feature for recording melodies so that should come later." The owner may also want live recording for drums, and for breaks with the sampler: "just add this to the roadmap and then we will consider how to do it later." How that works is open.
 
@@ -139,7 +162,7 @@ The stored format should reserve the fourth effect slot before its version 1 is 
 
 On 2026-12-25 the owner wished for note effects that differ between the instruments of a drum kit: "ideally, we can have different note fx per drum instrument". This is not decided, and its cost is not known. The present design has one chain of note effects for each track (Section 6.5 of `docs/design/architecture.md`).
 
-On 2026-12-23 the owner offered to develop some presets once the interface is in good shape. A preset saved separately from a project is a proposal, and no design for it exists.
+On 2026-12-23 the owner offered to develop some presets once the interface is in good shape. Presets are saved separately from projects (OD-150). Section 8 of `docs/design/tetra.md` proposes their content, size, and place in flash, and their exact format is open.
 
 A web tool is a later feature. The owner named the first four of its features on 2026-12-23:
 
