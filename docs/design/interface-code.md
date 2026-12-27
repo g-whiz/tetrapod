@@ -67,7 +67,7 @@ These controls lead from screen to screen:
 | ENV | Opens the page of the selected sound with the decay of its loudness: page 3 of a synthesizer, and the first page of a hit (OD-157). It works on the same screens as SEQ. It does nothing for a chop yet, because the page with the shot mode and the fade-out does not exist. On its own page, it leads to the first screen of the track. |
 | OCT- and OCT+ | Turn the pages of a step editor, of a note, and of a sound, and change the octave of a synthesizer on its first screen |
 | ALGORITHM | Opens the choice of an engine from the first screen of a synthesizer, and moves the frame there. In a melody, it scrolls. |
-| GLO, held for 350 ms | Shows the page with the battery over the present screen until it goes up (Section 3.5). A tap does nothing yet. |
+| GLO, held for 350 ms | Shows the battery page over the present screen until it goes up (Section 3.5). A tap does nothing yet. |
 | SEL | Takes the engine in the frame if it exists, and leads back to the first screen. Section 3.3 gives its functions for the projects. It does nothing on the other screens. |
 
 Section 5.11 of `docs/design/interface.md` describes the first screens of the drum kit and of a synthesizer, the pages of their sounds, and the choice of an engine. In this code, a synthesizer has 7 pages, by OD-176 and OD-178. The cards on the first screen follow the order of the pages: the waves, the loudness, the filter, and the voices. Knobs 1 to 4 change `Mix`, `Release`, `Cutoff`, and `Detune` there. The place of the output and of the pages after it is a proposal:
@@ -99,7 +99,7 @@ The times are proposals. No button flashes fast yet, because SAVE and HOME are s
 - A function that needs a hold does not light the button. HOME is therefore dark on the list, although holding it leads to the overview, and EDIT is dark in the editors while no note is held, although it gives the undo.
 - While EDIT is held, OCT- is lit if there is a step to undo, and OCT+ if there is one to redo. HOME is dark then, and so is EDIT while HOME is held.
 - A press of any other button uses up a held HOME, EDIT, or SEQ, also if the pressed button is dark. The held button then does nothing when it goes up, and HOME no longer leads to the overview. A light stands only for what a short press of its own button does, so it does not show this. OCT- and OCT+ still undo and redo while EDIT stays down.
-- A press of a dark button still counts as another control for a held note, which then stays.
+- A press of a dark button still counts as another control for a held note, which then stays. While GLO is held, the other buttons and the knobs do not count, but the press of GLO itself has kept the notes that were held before it.
 - FX, LFO, ARP, and REC are dark, because their screens and functions do not exist. GLO is dark, because only holding it does anything.
 - All 14 are dark while a request for a project waits, and while GLO is held.
 - The image `vave-prototype` switches both LEDs of PLAY/STOP together, because the emulator shows only one of them. `just check-device-prototype` checks which buttons are lit on the overview.
@@ -166,7 +166,7 @@ When another screen opens, the drawing starts again at the top. The old screen s
 - The first screen of each track, and the choice of an engine with the frame on each of the four cards.
 - The 7 pages of the bass, and the pages of one hit of each kind: kick, snare, clap, open hi-hat, cymbal, and cowbell. Each page is drawn as a whole, and again after a turn of each knob.
 - The overview with the loudest hits in the water, while nothing else moves, and one move of the water without drawing it.
-- The overview with a low battery, and the page of the battery with one bar and with three, all with a USB host.
+- The overview with a low battery, and the battery page with one bar and with three, all with a USB host.
 - The editor of a chop, also while it scrolls, the list of projects, and the question about unsaved changes.
 
 Each screen without another rule in this list is drawn four times, 46 ms apart, and the step editors show the page that plays. In a full clip, a step on which no note begins takes no new one, so the image then holds the first step of the first page. The runner counts the instructions with the calibrated costs of `just device-cost`, so the figures leave out the misses of the caches and the transfer to the display.
@@ -194,7 +194,7 @@ The table holds estimates with the firmware profile, each for the dearest scene 
 | Grid of the sampler | 4.86 | 0.005 | 0 | 15.3% | not measured | not measured | not measured |
 | Editor of a chop | 5.11 | 4.16, while it scrolls | 156 | 16.0%, while it scrolls | not measured | not measured | not measured |
 | Projects, with four full demos | 7.84 | 0.005 | 0 | 14.7% | not measured | not measured | not measured |
-| Page of the battery | 1.71 | 0.005 | 0 | 5.6% | not measured | not measured | not measured |
+| Battery page | 1.71 | 0.005 | 0 | 5.6% | not measured | not measured | not measured |
 | Question about unsaved changes | 2.51 | 0.005 | 0 | 10.2% | not measured | not measured | not measured |
 
 For the screens of the sounds, this table also gives the most steps of a later picture, which follows a turn of one knob. The last of these steps looks for decoration that moved (Section 3.4) and finds none:
@@ -246,7 +246,7 @@ If the open project has unsaved changes, the interface asks for a save before th
 These points are proposals:
 
 - SELECT moves only between the two buttons, and the green one is selected first. The third choice, to cancel, has no icon, because HOME is enough for the owner. HOME leads to the list.
-- On the question, SEL, SAVE, HOME, and PLAY/STOP work, and the other buttons and the keys do nothing.
+- On the question, SEL, SAVE, HOME, and PLAY/STOP work, and holding GLO shows the battery page (Section 3.5). The other buttons and the keys do nothing.
 - SAVE saves the open project on every other screen, but only if it has unsaved changes and the song is stopped (OD-18). Otherwise SAVE is dark and does nothing.
 - The green and the red are `green9` and `red9` of the palette of Radix [RADIX]. The owner agreed to both, although the red is close to the colour of track 1.
 - A change of a note, a chop, a value of a sound, or a value of the mixer, including mute and solo, makes a project unsaved. So does an undo, even one that leads back to what was saved. A launch and a throw do not.
@@ -276,20 +276,22 @@ Only the tiles that differ are sent. Three of the 30 strips hold the water, so a
 
 ### 3.5. The Battery
 
-The module `battery` turns the counts of the battery into the bars of Section 5.14 of `docs/design/interface.md`, and draws the sign in two sizes. The interface reads no hardware. The caller passes the last count, or none, and whether a USB host is connected to `Interface::set_battery`, as often as it likes.
+The module `battery` turns the counts of the battery into the bars of Section 5.14 of `docs/design/interface.md`, and draws the battery indicator in two sizes. The interface reads no hardware. The caller passes the last count, or none, and whether a USB host is connected to `Interface::set_battery`, as often as it likes.
 
-`Interface::advance` takes a reading of this count every 100 ms, which is about how often `fm1` measures it. A reading moves the smoothed count by an eighth of the way, so the count follows a jump with a time constant of about 0.8 s (calculated). A bar changes after three readings in a row for which the smoothed count is 4 past the threshold. The warning of a low battery is therefore the same as one bar or none, and needs no limits of its own: the second bar goes below 557 and returns at 565.
+`Interface::advance` takes a reading of this count every 100 ms, which is about how often `fm1` measures it (Section 8 of `docs/research/hardware.md`). The median of the last three readings leaves out a single wrong one. A reading moves the smoothed count by an eighth of the way to this median, so the count follows a jump with a time constant of about 0.8 s (calculated). The interval, the median, and the eighth are proposals. A bar changes after three readings in a row for which the smoothed count is 4 past the threshold. The warning of a low battery is therefore the same as one bar or none, and needs no limits of its own: the second bar goes below 557 and returns at 565.
 
-The first bars wait for three readings, and use the highest of them without the hysteresis. A measurement that fails at the start then does not look like an empty battery. While a count is missing, the bars stay as they are.
+The first bars wait for three readings, and use their median without smoothing and without the hysteresis. While a count is missing, the bars stay as they are.
 
-The page with the battery is not a `Screen`. It covers the present one, whose keys can still go up, and `Interface::shows_device` says whether it shows. The constant `IS_ALWAYS_ON_OVERVIEW` decides whether the overview always shows the sign. It is `false` until the owner decides.
+The battery page is not a `Screen`. It covers the present one, whose keys can still go up, and `Interface::shows_battery` says whether it shows.
 
 These are the sources of the count:
 
 | Program | Count | USB host |
 | --- | --- | --- |
 | `vave-prototype` | The driver measures the voltage that the emulator gives, which is a count of 640 on the page. `just check-device-prototype` sets a lower one and checks that the page changes. | Never, because the image has no USB |
-| `vave-web` | 640 at first. `Device::set_battery` sets another one, which only the tests do. | None at first, and set by the same function |
+| `vave-web` | Always 640, the count that the emulator gives, too | Never |
+| `vave-drawing-cost` | 540 for one bar and 640 for three | Always on the measured battery screens |
+| `just interface-screens` | None, 620, 575, 545, and 515, so that each state has pictures | On two of the pictures of each place |
 
 ## 4. The Image `vave-prototype`
 

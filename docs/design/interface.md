@@ -378,7 +378,7 @@ The levels are proposals. A way that cites an owner decision (OD) is decided.
 | 3 | The scenes | The overview, with SEQ (OD-157) |
 | 3 | The choice of the instrument of a track | The overview, with a turn of ALGORITHM (OD-157) |
 | 3 | The two sends | The mixer, with FX (OD-157) |
-| 3 | The settings of the project, then those of the device | A tap on GLO (OD-157). While GLO is held, the page of the FM-1 is only a preview (Section 5.14). |
+| 3 | The settings of the project, then those of the device | A tap on GLO (OD-157). While GLO is held, the battery page is only a preview (Section 5.14). |
 | 4 | A part of a track, such as a chop | Its track |
 | 4 | The two pages of a note | The step editor, with the key of the note held and EDIT (Section 5.8) |
 | 4 | The pages of a synthesizer | The first screen of the track, where EDIT opens the selected card (OD-109 and Section 5.11.1). ENV opens the page of the envelope (OD-157). |
@@ -461,7 +461,7 @@ The name of a button says what it opens, on every screen (OD-157). What this is 
 | LFO | Leads to the modulators (OD-157). Tapping it opens the view of the 16 modulators, from the overview (OD-106) or from inside a track (Section 5.10.2). Holding it shows this view on the overview (OD-104), and assigns a modulator on a screen with parameters (OD-108). |
 | FX | Opens the effects of the track (Section 5.10.1). In the mixer, it opens the two sends (OD-157). |
 | ARP | Opens the note effects of the track (OD-157) |
-| GLO | A tap opens everything about the project: the tempo, the key, and the seed, then the settings of the device (OD-157). Holding it shows the page of the FM-1 with the battery until it is released (suggested in OD-194, details in Section 5.14). |
+| GLO | A tap opens everything about the project: the tempo, the key, and the seed, then the settings of the device (OD-157). Holding it shows the battery page until it is released (suggested in OD-194, details in Section 5.14). |
 | SAVE | Saves the project (OD-157). The owner objected to a second function that only a hold reaches (OD-193), and question 54 in Section 6 asks how a preset is saved instead. |
 | SEL | Confirms, also in the picker (OD-140). In the list of projects, it opens the selected one (OD-171). In the view of the 16 modulators, it opens the selected one (OD-106). |
 | OCT-, OCT+ | Turn the pages on every screen that has pages (OD-112), which are 16 steps each in a step editor (OD-75). In the grid of the sampler, OCT+ opens the sound page (OD-163). On the other screens, they change the octave. While EDIT is held, they undo and redo (OD-116). While SEQ is held, they change the octave or the set of chops (OD-185, OD-186). |
@@ -474,8 +474,8 @@ If a button was held and used for something else, its release does nothing. This
 These proposals complete the functions of OD-157:
 
 - A press of SAVE saves the project, and holding it does nothing more (question 54 in Section 6).
-- GLO pressed while the key of a clip is held opens the settings of the clip, however long the press lasts. Otherwise a tap opens the settings of the project when GLO is released, and holding GLO shows the battery (Section 5.14). While GLO is held, another button or a knob changes nothing yet.
-- A press counts as held after 350 ms, for GLO as for HOME. The simulation uses this time for the screen keys and for HOME.
+- GLO pressed while the key of a clip is held opens the settings of the clip, however long the press lasts. Otherwise a tap opens the settings of the project when GLO is released, and holding GLO shows the battery (Section 5.14).
+- A press counts as held after 350 ms, for GLO as for HOME. The simulation uses this time for the screen keys, for HOME, and for GLO.
 - If the held thing has no function for a button, the button acts as if nothing were held. This matters on screens where the keys play notes.
 - SEQ acts when it is released, because holding it has functions of its own.
 - On the overview and the mixer, holding SEQ automates nothing, because no lane reaches the values of the mixer (OD-14).
@@ -879,7 +879,7 @@ At present, all six parameters of the sampler belong to the whole track (Section
 
 The settings that GLO opens show the battery (OD-194). The rest of this section is a proposal, apart from the statements that cite the owner.
 
-The battery is drawn large on the page of the FM-1, which belongs to the settings of the device. There are two ways to it:
+The battery indicator is large on the battery page, which belongs to the settings of the device. There are two ways to it:
 
 - Holding GLO on any screen shows the page until GLO is released, and then the earlier screen returns. The owner suggested the hold with a question mark. A held LFO on the overview (OD-104) and a held screen key (OD-77) also show a screen only until the release.
 - A tap on GLO opens the settings as before, and the page is among those of the device. The battery therefore does not depend on a hold alone, which the owner objected to for SAVE (OD-193).
@@ -890,14 +890,14 @@ The list of projects also always shows the battery indicator, in small where the
 
 While GLO is held, the other buttons, the knobs, and the lights of the buttons are off. The keys work until the page appears and do nothing while it shows. A key that was already down keeps its note until it goes up.
 
-The page, the sign, and the way over the held GLO exist in the simulation and the emulator (Section 3.5 of `docs/design/interface-code.md`). The settings that a tap opens do not exist, and nor does anything that this section says about saving.
+Section 3.5 of `docs/design/interface-code.md` describes the code.
 
 The owner wants to follow other custom firmware here and not to measure first (OD-194). Section 8 of `docs/research/hardware.md` says what those projects do and cites them. The form is a proposal that uses their values:
 
 - Three bars, from counts of 531, 561, and 591 on. A bar changes only when the count is 4 past its threshold.
-- The count is smoothed first, so that single readings do not move the bars.
+- The median of the last three readings is smoothed first, so that single readings do not move the bars, however wrong they are.
 - A low battery is shown at one bar, with the values of fm1-rust: after three readings below 557, and until three are at or above 565.
-- One bar is orange. When the last bar goes, below 527, the sign is empty and red.
+- One bar is orange. When the last bar goes, below 527, the indicator is empty and red.
 - Before the first readings, the page shows a grey battery without bars, and the other two places show nothing.
 - No percentage, because the count does not say how much charge is left.
 - A bolt beside the bars while a USB host is connected.
@@ -1027,7 +1027,7 @@ The owner answers these questions, unless one names another way.
 56. When one press cuts a longer note (OD-187), does a roll keep its speed and lose the later repeats, as Section 5.8 proposes, or keep its number of repeats and play faster, as after a split?
 57. Does the owner agree that the condition of a note is on knob 3 of its second page, and that no control changes its fine offset (Section 5.8)?
 58. What happens to the lanes of a clip that is copied to another track (OD-183)? The other track can have other inserts or another synthesizer engine, so a lane may have no parameter to move there. `vave-seq` has no edit that copies a clip.
-59. Does the owner agree with the details of the held GLO, the other places, and the form of the battery indicator in Section 5.14 (OD-194)? Does the overview always show the sign, or only when the battery is low, as it does now? Do the step editors and the other screens need it, too? Is a bolt useful that shows a connected computer and not the charging? Do the question to save and the limit under which no save starts suit the owner?
+59. Does the owner agree with the details of the held GLO, the other places, and the form of the battery indicator in Section 5.14 (OD-194)? Does the overview always show it, or only when the battery is low, as it does now? Do the step editors and the other screens need it, too? Is a bolt useful that shows a connected computer and not the charging? Do the question to save and the limit under which no save starts suit the owner?
 60. Do the black keys play notes on the first screen, the pages, the effects, and the modulators of a synthesizer track, as Section 5.6 proposes? They then give up the screen keys, the scenes, and the fill there. OD-76 decides this only for the step editor of a melody.
 61. Does the animation at the start use the calm or the lively variant (OD-54), and do the details of Section 5.15 suit the owner?
 62. Does an open hi-hat also end a closed one, or does only a closed one end an open one (Section 5.11.4)?
