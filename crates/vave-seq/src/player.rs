@@ -309,8 +309,9 @@ impl Sequencer {
     /// The caller does this whenever the engine loads a whole patch with
     /// [`TrackModulation::load`](vave_mod::TrackModulation::load), which forgets the
     /// movements. The next call of [`next_block`](Self::next_block) reads the new
-    /// patch, and the engine loads it before the events of that block. Each lane
-    /// then moves as if nothing had been loaded.
+    /// patch. The engine loads it before the events of that block, or after the fade of
+    /// an instrument that sounds, and keeps the movements until then. Each lane then
+    /// moves as if nothing had been loaded.
     pub fn resend_lanes(&mut self, track: TrackIndex) {
         if let Some(track) = self.tracks.get_mut(track.position()) {
             track.resend_lanes();

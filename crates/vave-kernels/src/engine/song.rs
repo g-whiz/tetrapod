@@ -1,7 +1,7 @@
 use core::{hint::black_box, ops::Range};
 
 use vave_dsp::{
-    SAMPLE_RATE,
+    FadeOut, SAMPLE_RATE,
     drums::metal::{LOOP_SAMPLES, Loops},
 };
 use vave_engine::{
@@ -37,6 +37,13 @@ const SAMPLES: u32 = 4040;
 /// The distance of a moved parameter from the ends of its range.
 const ROOM: u16 = 3000;
 
+/// The blocks in which an old instrument fades out before the new patch is loaded.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a fade takes a few hundred frames"
+)]
+const FADE_BLOCKS: u32 = FadeOut::FRAMES as u32 / BLOCK_FRAMES as u32;
+
 /// The number of the first parameter of the mixer that is a switch.
 const MUTES: u8 = 8;
 
@@ -49,7 +56,8 @@ pub(super) struct Song {
     level: u8,
     /// Whether the levels and the times of the mixer move in each block.
     moves_mixer: bool,
-    /// The track whose whole patch is loaded in the block of the second beat.
+    /// The track whose whole patch is loaded in the block of the second beat, when its old
+    /// instrument has faded out.
     loaded: Option<usize>,
 }
 
@@ -582,7 +590,7 @@ impl<'a> SongPlayer<'a> {
         );
         let mut loads = [false; TRACKS];
         if let Some(track) = song.loaded.and_then(|track| loads.get_mut(track)) {
-            *track = block == super::BLOCKS_PER_CHORD;
+            *track = block + FADE_BLOCKS == super::BLOCKS_PER_CHORD;
         }
         self.render(loads, share, 1, emit);
         for track in &*self.state.engine.split().0 {
@@ -656,11 +664,11 @@ impl<'a> SongPlayer<'a> {
             if !wanted.contains(&number) {
                 continue;
             }
-            let input = TrackInput::new(index, &sequencer.output, &recordings)
+            let input = TrackInput::new(index, &sequencer.output, patch, &recordings)
                 .with_chops(chops)
                 .with_loops(self.loops);
             let input = if loads[number] {
-                input.with_patch(patch)
+                input.with_load()
             } else {
                 input
             };

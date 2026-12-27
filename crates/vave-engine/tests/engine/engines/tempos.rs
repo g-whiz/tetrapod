@@ -83,7 +83,8 @@ fn a_track_keeps_the_last_tempo_while_the_position_rests() {
         for block in 0..1000 {
             stage.next_block();
             if rests && block > 5 {
-                track_of_song.render(&TrackInput::new(track(0), &resting, &recordings));
+                let input = TrackInput::new(track(0), &resting, &stage.patches[0], &recordings);
+                track_of_song.render(&input);
             } else {
                 track_of_song.render(&stage.input(0));
             }

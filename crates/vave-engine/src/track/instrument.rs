@@ -28,16 +28,6 @@ impl Instrument {
             .contains(&kind)
     }
 
-    /// Returns whether this is the instrument of `kind`.
-    pub(super) fn is(&self, kind: Option<ModuleKind>) -> bool {
-        match self {
-            Self::Empty => kind.is_none(),
-            Self::Sampler(_) => kind == Some(SAMPLER.kind()),
-            Self::Kit(_) => kind == Some(KIT.kind()),
-            Self::Synthesizer(_) => kind == Some(SYNTHESIZER.kind()),
-        }
-    }
-
     /// Puts a new instrument of a kind into this place. An unknown kind gives none.
     ///
     /// The function stays a call, so that its copies on the stack are gone before a tick is
