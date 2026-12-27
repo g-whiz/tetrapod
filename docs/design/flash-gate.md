@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-25 |
+| Date | 2026-12-27 |
 | Applies to | The programs that package a build, check it, write it to the unit, and talk to the unit |
 
 ## Abstract
@@ -93,7 +93,7 @@ Every emulator check then runs on the extracted application, with all recovery a
 
 ## 5. Checks
 
-The rows are those of Section 8.1 of `docs/design/device-access.md`, in the same order, with one more for the pinned crates. "Dev" is the development computer, and "Pi" is the Raspberry Pi 2. Each message follows `refused: `, and the program then exits with status 1. A check also refuses if its program is missing or fails for another reason.
+The rows are those of Section 8.1 of `docs/design/device-access.md`, in the same order, with one more for the pinned crates and one for the code in RAM. "Dev" is the development computer, and "Pi" is the Raspberry Pi 2. Each message follows `refused: `, and the program then exits with status 1. A check also refuses if its program is missing or fails for another reason.
 
 | Check | Where, and which program | Message |
 | --- | --- | --- |
@@ -111,6 +111,7 @@ The rows are those of Section 8.1 of `docs/design/device-access.md`, in the same
 | Only the store is written | Dev, runner: `recovery` compares the flash after each scenario | `the image wrote to flash` |
 | Flash routine | Dev, `check-flash-code` | `the image holds flash code` |
 | 320 MHz | Dev, runner: `recovery` and `recovery-block`, and `check-clock-code` | `the clock check failed` |
+| Code in RAM of the test build | Dev, `check-ram-code`, also for a release build | `the check of the code in RAM failed` |
 | Silent test build | Dev, runner: `silence` | `the analogue output is not silent` |
 | Audible build | Dev, runner: `sound`, then `flash-confirm` | `an audible build needs the owner at a terminal` |
 | Battery | Pi, `vave-unit status`, or the owner's answer from `flash-confirm` | `the battery count is below 565` or `no battery count from the last 10 minutes`, each with the last count and its age |
@@ -390,7 +391,7 @@ After a second failure `flash-repeat` refuses, and only the owner removes the ma
 
 `vave-unit` runs on the Raspberry Pi 2, because the unit is connected there. `just unit COMMAND` copies it there, calls it over `ssh`, and exits with its exit status. The tool uses the raw MIDI device of the kernel through the standard library. The account on the Raspberry Pi 2 is in the groups `audio` and `plugdev` and has access to that device.
 
-The tool shares the messages, the test commands, and the three record formats with the firmware through `vave-recovery`. The emulator runner keeps copies of its own, so an error in the shared definitions does not pass its checks. `SysExReader` of that crate holds only six bytes, so the tool has a reader of its own for the longer answers.
+The tool shares the messages, the test commands, and the four record formats with the firmware through `vave-recovery`. The emulator runner keeps copies of its own, so an error in the shared definitions does not pass its checks. `SysExReader` of that crate holds only six bytes, so the tool has a reader of its own for the longer answers.
 
 | Command | Effect |
 | --- | --- |
@@ -422,12 +423,12 @@ Each line of the output has the form `name = value`, and errors go to the standa
 
 | Command | Lines |
 | --- | --- |
-| `status` | `time`, `clock` (`switched` or `found-switched`), `clock_mhz`, `battery` (0 to 1,023), `external_power`, `charger_enabled`, `charge_full`, `test_build` (`yes` or `no`), and `uptime_s` |
+| `status` | `time`, `clock` (`switched` or `found-switched`), `clock_mhz`, `battery` (0 to 1,023), `external_power`, `charger_enabled`, `charge_full`, `test_build` and `ram_code_refused` (`yes` or `no`), `block_mean_permille`, `block_slowest_permille`, `late_blocks`, `pictures_per_s`, `display`, `blocks`, `values` (four numbers), and `uptime_s` |
 | `keep-alive` | One block for each message, with an empty line after it: `time`, `answer` (`received`, `none`, `damaged`, `busy`, or `unchanged` if nothing differs from the block before), and after `received` also `reset_cause`, `system_reset_cause`, `boot_count`, `boot_reason`, and `boot_record_written`. The causes and the reason have a second line whose name ends in `_text`. |
 | `wait` | `state` (`running` or `download-mode`), and after `running` also the lines of `status` |
 | `prove NAME` | `moment = before` and the lines of a keep-alive answer, `sent`, `waiting`, or `action`, the times `answered_after_ms`, `left_after_ms`, or `arrived_after_ms`, and at the end `state = download-mode`, or for `watchdog` `moment = after` and the lines of the new answer |
 | `test NAME`, `download-mode` | `sent`, with the name of the test or `download-mode` |
-| `records FILE` | `boot_record`, `clock_record`, and `test_record` (`valid` or `unknown`), each followed by its content if it is valid |
+| `records FILE` | `boot_record`, `clock_record`, `code_record`, and `test_record` (`valid` or `unknown`), each followed by its content if it is valid. That of `code_record` is `code_in_ram`, `code_window_0`, `code_window_1`, and `code_allowed`. |
 
 `status` replaces the file `vave-breaker/status` below `XDG_STATE_HOME`, or below `~/.local/state` if that variable holds no absolute path. The file has the same lines as the output. A failed request leaves the old file, so a script compares its `time` with the clock.
 

@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-25 |
+| Date | 2026-12-27 |
 | Applies to | Existing FM-1 firmware, and audio code that this project could reuse |
 
 ## Abstract
@@ -28,7 +28,7 @@ The firmware is licensed GPL-3.0-or-later, by the owner's decision (OD-3 in Sect
 
 The FSF lists MIT, Apache-2.0, and the 3-clause BSD licence as compatible with GPL version 3 [FSF]. MPL-2.0 applies per file. Its Section 3.3 allows a larger work under the GPL, version 2 or later, unless the source carries the notice "Incompatible With Secondary Licenses" [MPL]. A reused MPL-2.0 file keeps its licence and its notice (Section 3.1 of the licence).
 
-The crate `vave-panel` is reused in this way. Its file `matrix.rs` follows `fm1/src/panel/controls.rs` and `state.rs` of fm1-rust at d498a7d and `boards/fm1/fm1_input.h` of felucca-bsp at 5e54988 (read on 2026-12-27). Its table of the start-up comes from `boards/fm1/fm1_lcd_init.h` of felucca-bsp at c29b169, which has no such notice, and whose `LICENSING.md` allows a combination with the GPL (read on 2026-12-24).
+The crate `vave-panel` is reused in this way. Its file `matrix.rs` follows `fm1/src/panel/controls.rs` and `state.rs` of fm1-rust at d498a7d and `boards/fm1/fm1_input.h` of felucca-bsp at 5e54988 (read on 2026-12-27). All three files are under MPL-2.0 and carry no such notice. Its table of the start-up comes from `boards/fm1/fm1_lcd_init.h` of felucca-bsp at c29b169, which has no such notice, and whose `LICENSING.md` allows a combination with the GPL (read on 2026-12-24).
 
 ## 3. Firmware for the FM-1
 

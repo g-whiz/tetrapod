@@ -747,17 +747,26 @@ On 2026-12-27, the unit timed these songs with the engine of the second image, w
 
 #### Code in RAM
 
-The test build runs 77 functions of the engine from RAM (Section 3.5 of `docs/design/device-toolchain.md`), and it has the panel scan of Section 5.2 of `docs/design/instrument.md`. The unit has run no such build. The model of Section 2.5.5 of `docs/research/hardware.md` gives these figures for the slowest block, in thousands of cycles, with the interrupts (estimates):
+The test build runs 77 functions of the engine from RAM (Section 3.5 of `docs/design/device-toolchain.md`), and it has the panel scan of Section 5.2 of `docs/design/instrument.md`. The model of Section 2.5.5 of `docs/research/hardware.md` gives these figures for the slowest block, in thousands of cycles, with the interrupts (estimates):
 
 | Code in RAM | `song-busy`, CPU0 | CPU1 | Both | `song-load`, both | `song-drums`, both | `song-slowest`, both |
 | --- | --- | --- | --- | --- | --- | --- |
 | None | 622 | 1,322 | 1,944 | 2,127 | 2,450 | 2,903 |
-| 91 KiB | 304 | 705 | 998 | 1,122 | 1,175 | 1,341 |
-| No misses at all | 288 | 592 | 879 | 922 | 1,048 | 1,198 |
+| 91 KiB | 298 | 697 | 982 | 1,098 | 1,144 | 1,316 |
+| No misses at all | 287 | 594 | 880 | 925 | 1,054 | 1,198 |
 
-- `song-busy` needs 0.90 times the 1,114 of both cores, 304 of the 371 of CPU0, and 705 of the 742 of CPU1. The totals of the model are 5 to 7% too low for the builds that ran on the unit. With 7% more, both cores together still fit, and CPU1 lacks 12 (calculated). No measurement shows yet that the error is the same with code in RAM.
-- `song-load` needs 1.01 times the 1,114, `song-drums` 1.05 times, and `song-slowest` 1.20 times. `song-slowest` does not fit even without a miss, so it needs fewer instructions.
+- `song-busy` needs 0.88 times the 1,114 of both cores, 298 of the 371 of CPU0, and 697 of the 742 of CPU1. With the error of the model for this song in the next table, both cores together still fit with 1,046, and so does CPU0 with 322. CPU1 needs 737 and has 5 left, which is less than the model can tell (calculated). No measurement shows yet that the error is the same with code in RAM.
+- `song-load` needs 0.99 times the 1,114 by the model, and 1.04 times with its error. `song-drums` needs 1.03 times, and `song-slowest` 1.18 times. `song-slowest` does not fit even without a miss, so it needs fewer instructions.
 - The figures are for one core that does all the work alone. Whether both cores share one cache is open (question 13 in Section 11 of `docs/research/hardware.md`), and a shared one would add misses.
+- For the third image, whose engine runs from the flash, the unit and the model gave these values on 2026-12-27 (slowest block of both cores, thousands of cycles). The interrupts took 16.4% on the unit and 18.1% in the model.
+
+  | Song | Unit | Model | Error of the model | CPU0 | CPU1 |
+  | --- | --- | --- | --- | --- | --- |
+  | `song-busy` | 2,392 | 2,246 | -6.1% | -7.3% | -5.5% |
+  | `song-load` | 2,596 | 2,452 | -5.5% | -6.0% | -6.6% |
+  | `song-drums` | 3,005 | 2,844 | -5.3% | -7.1% | -4.6% |
+  | `song-slowest` | 3,590 | 3,291 | -8.3% | -13.3% | -5.9% |
+
 - The functions were chosen by the cost of their misses for each byte in the slowest block of each song, in rounds, each with a new simulation. Two other starts of this choice left more misses in most songs: with the drum kit first, and with the list for the engine before.
 
 An earlier form of the engine and of the model, with 520 cycles for each miss, compared these variants (estimates):
@@ -773,7 +782,7 @@ An earlier form of the engine and of the model, with 520 cycles for each miss, c
 | 92 KiB, new scan | 1,013 | 1,338 |
 
 - Code of the service interrupt in RAM was rejected, because the interrupt handles the `7D` message and has to work without the copy in RAM. It gained nothing in `song-busy`.
-- With the old scan, the interrupts took 14.2% of the time at 64 KiB, of which 5.0% were a wait of 10 us in each scan. With the new one they take 3.4%.
+- By the model, the interrupts take 14.2% of the time with the old scan at 64 KiB, of which 5.0% are a wait of 10 us in each scan, and 4.0% with the new one. Neither value is measured.
 
 The misses that stay were traced in the slowest block of `song-busy`, line by line, with the same caches:
 

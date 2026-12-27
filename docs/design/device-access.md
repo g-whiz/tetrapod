@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-25 |
+| Date | 2026-12-27 |
 | Applies to | Every agent and person that connects to, reads, or flashes the unit |
 
 ## Abstract
@@ -493,7 +493,7 @@ Some code that the core depends on stays outside it, such as the USB driver. The
 
 The Cargo manifests and `Cargo.lock` also decide what the compiler produces, but they change with every new crate and every lint. The dependency hash therefore covers a selection of them: the build profiles, the edition, the features, and the pinned source of each crate from outside the workspace. The selection leaves out only lints, the list of members, entries for the other crates of the workspace, and the profiles `dev` and `test`, which no flashed image uses. If the profile of the firmware inherited from one of these two, the selection would keep it.
 
-The dependency hash is the SHA-256 over the hash of each listed file and this selection. `just recovery-inputs` prints what it covers. The script that computes the hash fails if a listed file of `vave-firmware` uses a module that is not on the list. `main.rs` is left out of this check, because it uses every module, and so is the emulator log, because no flashed image holds it. No crate of the workspace may name a crate below `fm1` as its own dependency, because safe functions there give access to every register, and the script fails if one does. When the hash changes, the build needs a new bootstrap session. The build ignores Cargo settings from outside the repository (Section 3.3 of `docs/design/device-toolchain.md`), because the hash would not show them.
+The dependency hash is the SHA-256 over the hash of each listed file and this selection. `just recovery-inputs` prints what it covers. The script that computes the hash fails if a listed file of `vave-firmware` uses a module that is not on the list. `main.rs` is left out of this check, because it uses every module, and so is the emulator log, because no flashed image holds it. No crate of the workspace may name a crate below `fm1` as its own dependency, because safe functions there give access to every register, and the script fails if one does. When the hash changes, the build needs a new bootstrap session. This includes the list of the functions that run from RAM, so a new name of a listed function in the sound engine also needs one. The build ignores Cargo settings from outside the repository (Section 3.3 of `docs/design/device-toolchain.md`), because the hash would not show them.
 
 `crates/vave-firmware/src/main.rs` is the listed file that will change most often, because it holds the main loop as well as the start of the core and the progress reports. A new feature SHOULD keep its code in files of its own, so that it needs no change there and no bootstrap session. This does not hold for code that the service interrupt uses, or for a file with unsafe code, which has to be on the list. The planned crate `vave-hal` joins the list as a whole, with each of its files.
 

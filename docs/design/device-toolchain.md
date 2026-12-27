@@ -124,6 +124,7 @@ The instruction cache is smaller than the code of the sound engine (Section 5.6 
 - Each function has a section of its own, whose name ends in the mangled name of the function. `build.rs` turns each line of the list into a pattern for these names and writes a linker script. This works after link-time optimization, and the portable crates need no attribute. A star in a line stands for what changes between builds, such as the hash of a crate.
 - The script puts the functions into the section `.ram_code` behind `.data` and defines symbols for its place in RAM and in the flash. The start-up code of `fm1` copies only `.data` [BSP-LD], so it leaves these functions alone.
 - `ram_code::load` of `vave-firmware` copies the section once the watchdog, the clock switch, the service interrupt, and the display have started, and before the first call of the engine. It then compares the copy with the flash. If they differ, the main loop stops, and the watchdog resets the unit (Section 14 of `docs/design/recovery-core.md`). `load` returns a token, and the function that sets the engine up takes it, so the compiler rejects an engine that starts without the copy.
+- `load` first reads the two windows of addresses from which CPU0 may run code. felucca-bsp gives their registers, `0x01EEE380` to `0x01EEE38C`, and says that a fetch outside both raises an exception (`chip/fm1_guard.h` at 5e54988, code, Medium). Another FM-1 had both windows open over `0x00000000..0x07FFFFFF` in a program that the ROM had started, as the comment of fm1-emu says. No source says what M-Bootloader 3.1 leaves. The build writes none of these registers and stores what it found in a record in RAM (Section 10 of `docs/design/recovery-core.md`). If neither window holds the whole section, `load` copies nothing, and the image runs without the instrument (Section 5.4 of `docs/design/instrument.md`).
 - The script comes before that of `fm1`, because the linker gives a section to the first pattern that fits.
 - The code may take 92 KiB, and uses 93,228 bytes. The test build then has 3,784 bytes left between this code and its stacks. It also holds 17 KiB of buffers for the measurement, which the planned firmware does not have (Section 7.1 of `docs/design/architecture.md`). A call reaches 4 MiB in each direction, so calls between RAM and flash need no detour while the code lies high in RAM (calculated). The linker reports an address that is out of reach.
 
@@ -133,11 +134,21 @@ A function that got a new name would stay in flash and only be slow. Two checks 
 - The section holds a function that no line names.
 - The section holds a function of `vave-firmware`, `vave-recovery`, or `fm1`.
 - A path from the start of the image reaches a function in the section before it reaches `load`.
-- `load`, the service interrupt, or the exception handler can reach a function in the section. The first two run while the copy may be incomplete.
+- `load`, the service interrupt, the interrupt of TIMER5 that `fm1` installs, or the exception handler can reach a function in the section. The first three run while the copy may be incomplete.
+
+A path includes calls, jumps, and functions that end with a jump into another one.
 
 Neither check sees that the compiler has put a copy of a small function into its caller in flash. Only the model of the cache shows this, with `just song-times-model`.
 
 The recovery functions do not depend on this copy (Section 14 of `docs/design/recovery-core.md`).
+
+The copy needs no flush of the instruction cache. Confidence is Medium, because no source says it and only this evidence supports it:
+
+- The caches of the chip belong to the code and constants in the flash. Code in SRAM ran without a miss in the measurements of this project (Section 2.2 of `docs/research/hardware.md`).
+- The start-up code of `fm1` copies `.data` from the flash into RAM, clears `.bss`, and calls `main` with no flush in between [BSP-LD]. The clock switch of this firmware lies in `.data`. It has run on the unit right after that copy, also after resets by the watchdog and without a power cycle (Section 2.3 of `docs/research/hardware.md`).
+- No firmware that was searched flushes an instruction cache. felucca-bsp and four others flush lines of the data cache after they have written to the flash.
+
+This does not prove it for a changed program at the same address. The code of the clock switch was the same in each of these starts, so an old line in a cache would not have shown. `load` runs before any function of the section, so within one start no old line can exist. Only a start without a power cycle after another build could meet one. `csync` separates the copy from what follows. Section 8.1 of `docs/design/instrument.md` repeats the first run after such a restart.
 
 Three alternatives were rejected:
 
@@ -200,7 +211,7 @@ A frame that skips the last 1,024 bytes without a write to them is therefore cer
 
 The labels of the interface use the formatting code of `core`, which calls functions through their addresses. The check lists the functions of `core` that do this. For each of their calls it takes the deepest formatter or writer whose address is anywhere in the image. In the same way, it lists the one function of `vave-app` that calls the clock through its address. The list also holds the number of functions that each call can lead to, which the check prints. It rejects an image with another number, because a pattern can miss a function whose name has changed.
 
-The largest sums are 10,032 bytes for the main stack and 756 bytes for that of the interrupts, both in the test build (calculated by the check). The sum for the main stack comes from the start, which sets up the working memory of `vave-demo`. The main loop with the interface and the sounds takes at most 5,720 bytes. `just check-device-sound` and `just check-device-silence` print how much of each stack their run in the emulator used. `vave-dsp-check` is not part of this check.
+The largest sums are 10,180 bytes for the main stack and 824 bytes for that of the interrupts, both in the test build (calculated by the check). The sum for the main stack comes from the start, which sets up the working memory of `vave-demo`. The main loop with the interface and the sounds takes at most 5,720 bytes. `just check-device-sound` and `just check-device-silence` print how much of each stack their run in the emulator used. `vave-dsp-check` is not part of this check.
 
 `just check-device-frame-sizes` looks at `vave-dsp-check` and fails if a function of `vave-dsp`, `vave-mod`, `vave-seq`, or `vave-engine` has a frame above 2,048 bytes, which is the limit of Section 11.1 of `docs/design/engine.md`. It follows the paths through each function as `just check-device-stack-depth` does, and a frame is the most that the function itself takes on one of them. A function that ends with a jump into another one also gets the frame of that one, if it is larger. The check does not see the functions of the engine that the compiler puts into those of a kernel.
 

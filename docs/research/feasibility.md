@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-23 |
+| Date | 2026-12-27 |
 | Applies to | The feature goals of the firmware, against the limits of the FM-1 |
 
 ## Abstract

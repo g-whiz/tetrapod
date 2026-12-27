@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-26 |
+| Date | 2026-12-27 |
 | Applies to | The crates `vave-app` and `vave-panel`, and the display, the panel, and the main loop of `vave-firmware` |
 
 ## Abstract
@@ -40,7 +40,7 @@ The sounds are those of `vave-demo` (Section 4 of `docs/design/interface-code.md
 | `note_block`, `take_load` | Collect and return the figures of the load report (Section 4.1 of `docs/design/clock-and-status.md`) |
 | `play_demo` | Starts a scene as its key does, for the test command `17`. The second call starts the measurement of Section 3.2. |
 
-The crate exists so that most changes stay out of the dependency hash. The hash covers `main.rs`, but no safe crate of the workspace except `vave-recovery`, `vave-panel`, and the files `lib.rs`, `lights.rs`, and `limit.rs` of `vave-app`. The service interrupt uses `lights.rs` (Section 5.1). `lib.rs` is covered because it decides which functions the firmware calls. The interface can let a light pulse without a new bootstrap session, because `App::lights` is not covered. Of the crates with sounds and screens, `main.rs` names only `vave-app`, so other sounds and screens need no new bootstrap session, as long as `lib.rs` stays the same.
+The crate exists so that most changes stay out of the dependency hash. The hash covers `main.rs`, but no safe crate of the workspace except `vave-recovery`, `vave-panel`, and the files `lib.rs`, `lights.rs`, and `limit.rs` of `vave-app`. The service interrupt uses `lights.rs` (Section 5.1). `lib.rs` is covered because it decides which functions the firmware calls. The interface can let a light pulse without a new bootstrap session, because `App::lights` is not covered. Of the crates with sounds and screens, `main.rs` names only `vave-app`, so other sounds and screens need no new bootstrap session, as long as `lib.rs` stays the same. One exception is a function that runs from RAM (Section 3.5 of `docs/design/device-toolchain.md`): its list is covered, so a new name of such a function in the engine needs a new session.
 
 `App::new` computes the two breaks that stand in for the recordings of the sampler. This takes longer than a block, so the firmware creates the `App` before it starts the audio output.
 
@@ -52,7 +52,8 @@ The memory of an `App` lies in a `Storage`, which the firmware keeps in a static
 
 A version of the crate can measure instead of running the interface, without a new bootstrap session. The hashed files leave these choices to it, and Section 3.2 uses them:
 
-- Memory: `vave-app` defines the type `Storage`. All statics of the image together have 476 KiB. A static whose start value is not all zero is stored in the image as a whole, zeros included, and counts for the part from `0x01C40000` on, which has 220 KiB. The measurement of Section 3.2 takes the memory of the delay and the reverb from the demo sounds, which it replaces for good. In the test build, the code in RAM takes up to 92 KiB of both figures (Section 3.5 of `docs/design/device-toolchain.md`). Large values therefore start uninitialized in a `StaticCell` and are set up at run time.
+- Memory: `vave-app` defines the type `Storage`. All statics of the image together have 476 KiB. A static whose start value is not all zero is stored in the image as a whole, zeros included, and counts for the part from `0x01C40000` on, which has 220 KiB. Large values therefore start uninitialized in a `StaticCell` and are set up at run time.
+- Other uses of this memory: the measurement of Section 3.2 takes the memory of the delay and the reverb from the demo sounds, which it replaces for good. In the test build, the code in RAM takes up to 92 KiB of both figures (Section 3.5 of `docs/design/device-toolchain.md`).
 - Values: the status message carries the blocks since the start and four numbers of 28 bits that `vave-app` chooses. `vave-app` also fills the numbers of the blocks and both times, so a measurement can use them for its results.
 - Time: `App::new` takes a function that returns the ticks of the 24 MHz crystal. The present version gives two times in these ticks as the first two values: the longest input, and the longest call of `draw_next` with its transfer to the display, each since the last answer. The other two values are 0.
 
@@ -85,7 +86,7 @@ The second test command `17` since the start replaces the instrument with a meas
 
 Each group starts with the loop, whose mean shows what the interrupts take then. A case runs once before its time is taken. The cases with other code or other constants before them run that instead. The functions of 1 KiB are exactly this long on the device and lie one after another. The two places of a loop differ in their distance from a multiple of 4 bytes. This depends on the lengths of the functions, which only the disassembly shows, and it was checked there for the build of 2026-12-27. The compiler writes the loop `FloatSum` in 46 bytes at one place and in 36 at the other, so its two times also differ by that.
 
-The smallest time of a case that is shorter than the 200 us between two interrupts is one without any. That is exact to one tick, which is 13 cycles.
+The interrupts of the panel take turns after 10 us and after 190 us (Section 5.2). The smallest time of a case that is shorter than 190 us less the interrupt that reads the rows is therefore one without any. That is exact to one tick, which is 13 cycles.
 
 The linker script of `fm1` gives the program 585,440 bytes of flash, so the code of the cases has 40 KiB and the constants have 36 KiB. Larger ones do not fit. No case makes traffic on the USB port, because only the host can do this.
 
@@ -117,7 +118,7 @@ One core renders both shares, one after the other. The figures therefore leave o
 
 `just check-device-song-times` runs this in the emulator and compares the numbers of instructions with those of `just device-cost`. They differ by at most 2% without the interrupts, and the check allows 3%. `just song-times FILE` prints the table for answers of the unit, and `just song-times-model FILE` compares them, with every case, with a model of the caches. Both need the source of the image that gave the answers, because the list of the cases comes from there. Section 2.5 of `docs/research/hardware.md` holds the results of 2026-12-27, which are of two older images with fewer cases.
 
-The functions of the engine that cause the most cache misses run from RAM, and the rest runs from the flash (Section 3.5 of `docs/design/device-toolchain.md`). The builds that ran on the unit so far had all code in the flash, except the clock switch.
+The functions of the engine that cause the most cache misses run from RAM, and the rest runs from the flash (Section 3.5 of `docs/design/device-toolchain.md`).
 
 The recovery core reads every message itself in the service interrupt, before the main loop sees it. The main loop takes at most 64 packets in a pass, so a host that never stops sending does not keep it from the audio.
 
@@ -205,7 +206,7 @@ The test build shows lights for a comparison on five buttons that the interface 
 
 The interrupt keeps two finished states of the LEDs, one with the pulsing lights dark and one with them lit, and picks one of them for each sweep. It builds both again only when the main loop has changed the lights, and never in the scan that ends a sweep, because that scan takes longest.
 
-The dimming costs little. With the scan of `fm1`, which the firmware used until 2026-12-27, it added 107 cycles to each scan of the release build, or 0.17% of a core at 320 MHz, and 0.26% in the test build with its five lights (calculated from counts in the emulator over 3,300 scans). Both figures are calibrated values as in Section 5.5 of `docs/design/benchmark.md`, without misses of the caches.
+What the dimming alone costs is not counted. It is part of the cost of the slot in Section 5.2.
 
 ### 5.2. The Slot of a Column
 
@@ -218,16 +219,18 @@ The rows of the matrix carry both the lights and the contacts, so the lights hav
 
 The alarm is set before the work, so a long poll moves no slot. It is set after the lights are off, so the rows get at least 10 us. No code waits for the timer, so a timer that stops cannot hold the interrupt.
 
-The model of the cache gives this cost for all work of the interrupts in a slot, with USB and the recovery core, in the test build during the songs of the engine (estimates, not measured on the unit):
+The model of the cache gives this cost for all work of the interrupts in a slot, with USB and the recovery core, in the test build during the songs of the engine. All values are of the model and not measured. With the scan of `fm1`, the unit took 16.4% with another image, for which the model gives 18.1%.
 
-| Scan | Cycles in a slot of 64,000 | Share of a core |
+| Scan | Cycles in a slot of 64,000, model | Share of a core, model |
 | --- | --- | --- |
 | Of `fm1`, with its wait | 9,065 | 14.2% |
-| The present one | 2,161 | 3.4% |
+| The present one | 2,560 | 4.0% |
+
+The model counts an access to a port like one to the RAM, and the figures of felucca-bsp are longer. The 240 reads and writes of a sweep take 17.8 us by those figures, or 0.81% of a core. The share on the unit can therefore be up to about 4.8% (calculated).
 
 A later change can switch some rows of a column off earlier, to dim single lights within the slot. It would set further alarms between Read and Blank, and leave the two interrupts as they are.
 
-Two shift registers of the type 74HC595 select the column. The word of a column is the word before it, moved by one place, except in the columns 0 and 2. One clock is therefore enough for 9 of 11 columns. The columns 0 and 2 get all 16 bits, so a bit that is lost is made good within a sweep. felucca-bsp does the same on the FM-1 [BSP-INPUT].
+Two shift registers of the type 74HC595 select the column. The word of a column is the word before it, moved by one place, except in the columns 0 and 2. One clock is therefore enough for 9 of 11 columns. The columns 0 and 2 get all 16 bits, so a bit that is lost is made good within a sweep. felucca-bsp does the same on the FM-1 [BSP-INPUT]. The data line is written for the first bit of a column, because it may hold anything, and then only where the level changes.
 
 The data sheets give these limits over the full range of temperature, in ns. Neither gives a value at 3.3 V, and the supply of the registers on the board is not known:
 
@@ -240,13 +243,59 @@ The data sheets give these limits over the full range of temperature, in ns. Nei
 
 Each value is the longer one of [SN74HC595] and [74HC595]. Confidence is Medium, because one of the two was read in a copy.
 
-The maker of felucca-bsp reports that edges from writes alone were too short on the board and selected the neighbouring column [BSP-INPUT]. Each edge is therefore a read and a write of the port, as in `fm1`. The new code takes no lock for each edge, because only this interrupt changes the two ports. Its edges can therefore be shorter than those of `fm1`. felucca-bsp also takes no lock, and reports 3,125 ns for 14 of 16 bits, which is about 223 ns for each bit (calculated). No edge of this firmware has been measured on the unit (question 7 in Section 9).
+The maker of felucca-bsp reports that edges from writes alone were too short on the board and selected the neighbouring column [BSP-INPUT]. Each edge is therefore a read and a write of the port, as in `fm1`. The code takes no lock for each edge, because only this interrupt changes the two ports. After each edge, it reads the port and writes the same value once more, which keeps the level.
 
-`matrix.rs` of `vave-panel` holds what needs no hardware: the words, the positions, the filter of the contacts, and the decoder of the knobs. They follow `fm1`. A press counts after two closed sweeps and a release after eight open ones. `panel_lines.rs` holds the registers. The firmware lets `fm1` set up the pins and the converter, and keeps its `Controls` without calling its scan.
+felucca-bsp also takes no lock, and reports 3,125 ns for 14 of 16 bits, which is about 223 ns for a bit of three edges, or 74 ns for one read and write (calculated). A level of this firmware lasts for two of them:
+
+| Time | Length, calculated | Needed at 2.0 V |
+| --- | --- | --- |
+| Clock high, clock low, and latch high | 149 ns | 110 ns |
+| Data before the clock | 149 ns | 125 ns |
+| Clock before the latch | 149 ns | 110 ns |
+
+A sweep has 120 edges: 16 of the data, 82 of the clock, and 22 of the latch. The second read and write of each edge takes 8.9 us in a sweep of 2.2 ms, or 0.40% of a core. The data edges that are left out save 1.9 us, so 0.32% is left (calculated). The model without misses gives 3.8% for all interrupts with both changes, and 3.5% without them. The lengths rest on the figures of another project and on no measurement on the unit (question 7 in Section 9).
+
+`matrix.rs` of `vave-panel` holds what needs no hardware: the words, the positions, the filter of the contacts, and the decoder of the knobs. They follow `fm1`. A press counts after two closed sweeps and a release after eight open ones. `panel_lines.rs` holds the registers. The firmware lets `fm1` set up the pins and the converter, and keeps its `Controls` without calling its scan. `Changes::switches` gives the buttons before the keys, so a key that goes down in the same sweep as a button already has the meaning that the button gives it.
+
+`panel_lines.rs` uses these registers:
+
+| Register | Bits | Use | Source |
+| --- | --- | --- | --- |
+| `0x50000` | 1, 3, 4 | Latch, clock, and data of the shift registers | [BSP-PANEL], [BSP-INPUT] |
+| `0x50000` | 9, 10 | Lights of the rows 1 and 2 | [BSP-PANEL], [BSP-INPUT] |
+| `0x501C0` | 6, 9 | Lights of the rows 3 and 4 | [BSP-PANEL], [BSP-INPUT] |
+| `0x50004` | 0, 5 to 8 | Contacts of the rows 0 and 1 to 4, low when closed | [BSP-PANEL] |
+| `0x50044` | 7 | Contact of the row 5, low when closed | [BSP-PANEL] |
+| `0x13100` | 0 to 2 | Divider of the clock of the converter: 6 for MASTER, 7 for the battery | [BSP-PANEL] |
+| `0x13100` | 3 | Always 1. No source says what it does (question 8 in Section 9). | [BSP-PANEL] |
+| `0x13100` | 4, 6, 7 | Switches the converter on, starts a conversion, and tells that it has ended | [BSP-PANEL] |
+| `0x13100` | 8 to 11 | Channel: 4 for MASTER, 3 for the battery | [BSP-PANEL] |
+| `0x13100` | 12 to 15 | Delay before the conversion: 15 for MASTER, 2 for the battery | [BSP-PANEL] |
+| `0x13104` | 0 to 9 | Result | [BSP-PANEL] |
+
+`fm1` also clears bit 14 of `0x11900` before each conversion. This firmware leaves the check out. `Controls::new` clears the bit at the start, and no code of the image sets it: the emulator rejects every other write to this register (Section 5.2 of `docs/design/clock-and-status.md`).
 
 In a trial in the emulator, both scans gave the same result. Each of the 41 keys and buttons was pressed three times for 4.5 to 20 ms, with and without a song, and every press and release arrived once. Each knob turned by 30 clicks in both directions at 125 clicks a second, and no step was lost. A contact that closes for less than two sweeps, or 4.4 ms, can be missed by both.
 
 A click of a knob has four states, and each needs a sweep, so a knob can turn by about 113 clicks a second without a jump over a state (calculated from 455 sweeps a second). The decoder makes good a jump over one state, as that of `fm1` does. Neither limit has changed.
+
+### 5.3. Lights After a Hang
+
+The interrupt lights one column at a time, so an image that stops leaves the lights of one column on, one to three of them (emulator). They then get their full current until the watchdog resets the unit after up to 8 s, which is about 11 times their usual mean. What stops the image for good therefore clears the four light bits first:
+
+| What stops | Who clears the lights |
+| --- | --- |
+| A panic, and each stop with masked interrupts | `stop::halt_masked` |
+| An exception | `vave_exception_entry`, with three registers and no stack |
+| TIMER2, or the interrupt never comes for another reason | The main loop. If the millisecond of the interrupt has not moved for 100 ms, it calls `halt_masked`. |
+| The main loop alone | Nobody. The interrupt goes on, so the lights stay dimmed until the reset. |
+| The interrupt itself, in a loop | Nobody. The lights of one column stay on until the reset. |
+
+The check in the main loop takes nothing from the recovery core. Only the interrupt feeds the watchdog and answers the host, so without it the unit was already on its way to the reset. The core cannot make the check, because it runs in the same interrupt. In the emulator, no row had a light 20 ms after a panic, a masked stop, or an exception, or 170 ms after TIMER2 was stopped. The watchdog then reset the image.
+
+### 5.4. Refused Code in RAM
+
+If the processor may not run code from the RAM of the engine (Section 3.5 of `docs/design/device-toolchain.md`), the test build goes on without the instrument. It plays silence, the display stays dark, and the lights are off. The recovery core, USB, and the status message work as before, and the status says why (Section 4.1 of `docs/design/clock-and-status.md`).
 
 ## 6. The Main Loop
 
@@ -306,6 +355,22 @@ The tests of the runner plant a fault in each byte of the start-up, in its waits
 
 The emulator does not show the picture as a real panel does, the colours of the lights, or the speed of the chip.
 
+### 8.1. Checks With the Owner at the Unit
+
+These checks follow step 4 of the bootstrap session (Section 7.2 of `docs/design/flash-gate.md`), before its step 5. The agent runs the commands with `just unit`. The start of CPU1 is a second part, after the attestation, and Section 5.9 of `docs/design/benchmark.md` plans it.
+
+| Check | What the owner does | What is right | What we do if it is wrong |
+| --- | --- | --- | --- |
+| U1: keys, before any song | On the overview, turn SELECT to the last track and tap EDIT. Hold each of the 27 keys for a second. | The light of the held key comes on, and no other light changes, apart from the test lights (Section 5.1). | Write down which key lit what. A whole column that is wrong means that an edge is too short. Stop, and correct it in a new build with a new session. |
+| U1: buttons | Tap OCT+, OCT-, SEQ, SEQ, and HOME. Then hold FX, SEL, ENV, LFO, GLO, SAVE, ARP, and REC one after another. For each, the agent runs `status` before and while the button is held. PLAY comes last. | The first five change the screen or their light. The other eight change nothing, and the first number of `values` is 0 before and above 0 while the button is held. PLAY starts the song. | As for the keys. |
+| U1: knobs | On the overview, turn SELECT and the knobs 1 to 4 by five clicks to the right and back. On the last track, tap EDIT and SEQ, and turn PRESETS and ALGORITHM. Turn MASTER while the agent runs `status`. | SELECT moves by one track for each click, and the knobs 1 to 4 return to their old level. PRESETS moves the notes by an octave for each click, and ALGORITHM by one row. MASTER gives a first number above 0. | Count the clicks that were lost or doubled. This does not stop the session. |
+| U2: first run from RAM | Watch the unit. The agent runs `status`, then `test play-demo` twice, and collects for 4 minutes. | `ram_code_refused = no`. After the second command the lights go dark, and the agent gets reports whose numbers go on. | If the status says `yes`, the windows are closed: keep the four `values`, and go on with the proofs. If the unit restarts or does not answer, do not repeat it. The agent reads the records in download mode, and the engine goes back into the flash. |
+| U2: restart without a power cycle | Leave the power switch alone. The agent runs `test stop-masked`, waits for the restart, and repeats the row above. | The same, and the keep-alive answer names the watchdog | As above. A failure only here points to old code in a cache (Section 3.5 of `docs/design/device-toolchain.md`). |
+| U3: lights after a hang | Start the song with PLAY, and look at the lights while the agent runs `test stop-masked`, and after the restart `test panic`. | All lights go dark at once and stay dark for about 8 s, until the unit starts again. | One to three bright lights do no known harm in 8 s. Do not repeat the test, and correct it before the next build. |
+| U4: share of the interrupts | Do not touch the unit during the 4 minutes of U2. | `just song-times FILE` prints the share. It should be from 4% to 5% (Section 5.2). | Above 8%, the time of the songs is not to be trusted. Look for the cause in the slot before anyone chooses more functions for the RAM. |
+
+U3 needs a start after U2, because the measurement takes no input until the next reset. Before each command that stops the image, the agent waits until `keep-alive` shows a count of starts of 0, because three such stops in a row lead to download mode. The agent also stores the two windows, which `vave-unit records` prints after the first read of the records. Keep-alive messages have to go on between the checks, except during `status`, because each of them also takes a report of the values.
+
 ## 9. Open Questions
 
 1. Does the unit protect its battery when the count falls, and at which count does it stop? The sources that were searched do not say.
@@ -314,11 +379,12 @@ The emulator does not show the picture as a real panel does, the colours of the 
 4. Should the firmware show the battery count, and warn at a low one?
 5. What does the first byte `A6` of the command `D0` do, and does this panel need it?
 6. Does the pulse look soft on the unit, and which of the steady lights of the test build flicker (Section 5.1)?
-7. How long are the edges at the shift registers on the unit, and does each column show and read only its own keys and lights (Section 5.2)?
+7. How long are the edges at the shift registers on the unit, and does each column show and read only its own keys and lights (Section 5.2)? Section 8.1 checks the second part.
+8. What does bit 3 of `0x13100` do? Every source sets it.
 
 ## 10. Security Considerations
 
-The threat is a faulty build, and physical access is out of scope. `panel_setup.rs` contains unsafe code for the three registers of Section 4.2, `panel_lines.rs` for the ports and the converter of the panel, and `ram_code.rs` for the copy of the code in RAM. They, `scanner.rs`, `lights.rs` of `vave-app`, and the limit of the audible build in `crates/vave-app/src/limit.rs` with its export in `lib.rs` are on the dependency list. `vave-app` and `vave-panel` hold no unsafe code. The packets of the panel come from the interrupt, and `from_packet` refuses every number that names no control.
+The threat is a faulty build, and physical access is out of scope. `panel_setup.rs` contains unsafe code for the three registers of Section 4.2, `panel_lines.rs` for the ports and the converter of the panel, and `ram_code.rs` for the copy of the code in RAM and for reading the four registers of its windows. They, `scanner.rs`, `lights.rs` of `vave-app`, and the limit of the audible build in `crates/vave-app/src/limit.rs` with its export in `lib.rs` are on the dependency list. `vave-app` and `vave-panel` hold no unsafe code. The packets of the panel come from the interrupt, and `from_packet` refuses every number that names no control.
 
 `vave-panel` has the licence MPL-2.0 of its source (Section 2 of `docs/research/prior-art.md`). It is a crate of its own so that this licence covers no other file.
 
