@@ -1,0 +1,372 @@
+use core::{fmt, hint::black_box, iter::zip};
+
+use static_cell::{ConstStaticCell, StaticCell};
+use vave_kernels::{Event, LINE_SAMPLES, PlayedSong, SongPlayer, SongState, load::DELAY_SAMPLES};
+
+use crate::clock::Clock;
+
+const BLOCKS: usize = SongPlayer::BLOCKS as usize;
+const SONGS: usize = PlayedSong::ALL.len();
+
+/// The four tracks, and then the mix, the delay, the reverb, and the limiter.
+const STAGES: usize = 8;
+/// The number of stages that CPU0 renders, which are the first ones.
+const CPU0_STAGES: usize = 2;
+/// The share of CPU0, that of CPU1, both together, and then each stage.
+const PARTS: usize = 3 + STAGES;
+/// How often each stage runs in a row to show what the cache changes.
+const REPEATS: usize = 3;
+
+/// The rounds after which the times stay as they are.
+const ROUNDS: u32 = 1_000;
+
+/// The mean times are in sixteenths of a tick.
+const FRACTION: u32 = 16;
+
+/// The numbers of the first reports that do not belong to a part of a song.
+const LOOP_REPORT: usize = SONGS * PARTS;
+const REPEATED_REPORT: usize = LOOP_REPORT + 1;
+const PAIR_REPORT: usize = REPEATED_REPORT + STAGES;
+const REPORTS: usize = PAIR_REPORT + 1;
+
+/// The additions of the loop, which take less than the time between two interrupts, so some
+/// of its runs are free of them.
+const ADDITIONS: u32 = 1_500;
+const LOOP_RUNS: u32 = 32;
+
+/// Everything that a [`SongTimer`] keeps outside of the stack.
+pub(super) struct Memory {
+    state: StaticCell<SongState>,
+    loops: ConstStaticCell<[i16; SongPlayer::LOOP_SAMPLES]>,
+    delay: ConstStaticCell<[i16; DELAY_SAMPLES]>,
+    line: ConstStaticCell<[i16; LINE_SAMPLES]>,
+    results: ConstStaticCell<Results>,
+}
+
+impl Memory {
+    #[expect(
+        clippy::large_stack_arrays,
+        reason = "the firmware calls this only for a static, and a host thread has a far larger stack"
+    )]
+    pub(super) const fn new() -> Self {
+        Self {
+            state: StaticCell::new(),
+            loops: ConstStaticCell::new([0; _]),
+            delay: ConstStaticCell::new([0; _]),
+            line: ConstStaticCell::new([0; _]),
+            results: ConstStaticCell::new(Results::NONE),
+        }
+    }
+}
+
+/// The sum of some times in ticks.
+#[derive(Clone, Copy, Debug)]
+struct Sum {
+    ticks: u32,
+    count: u32,
+}
+
+impl Sum {
+    const NONE: Self = Self { ticks: 0, count: 0 };
+
+    const fn add(&mut self, ticks: u32) {
+        self.ticks = self.ticks.saturating_add(ticks);
+        self.count += 1;
+    }
+
+    /// Returns the mean in sixteenths of a tick, or 0 without a time.
+    fn mean(self) -> u32 {
+        let whole = self.ticks.checked_div(self.count).unwrap_or(0);
+        let rest = self.ticks.checked_rem(self.count).unwrap_or(0);
+        whole * FRACTION + (rest * FRACTION).checked_div(self.count).unwrap_or(0)
+    }
+}
+
+/// The times of one part of a song.
+#[derive(Clone, Copy, Debug)]
+struct Times {
+    /// The times of all rounds for each block of the song.
+    blocks: [Sum; BLOCKS],
+    largest: u32,
+}
+
+impl Times {
+    const NONE: Self = Self {
+        blocks: [Sum::NONE; BLOCKS],
+        largest: 0,
+    };
+
+    fn add(&mut self, block: usize, ticks: u32) {
+        if let Some(sum) = self.blocks.get_mut(block) {
+            sum.add(ticks);
+        }
+        self.largest = self.largest.max(ticks);
+    }
+
+    /// Returns the mean of all blocks, that of the block with the largest one, and the
+    /// largest single time.
+    fn report(&self) -> [u32; 3] {
+        let means = self.blocks.map(Sum::mean);
+        let slowest = means.into_iter().fold(0, u32::max);
+        [
+            means.into_iter().sum::<u32>() / SongPlayer::BLOCKS,
+            slowest,
+            self.largest,
+        ]
+    }
+}
+
+/// The times of the loop, whose instructions never change.
+#[derive(Clone, Copy, Debug)]
+struct LoopTimes {
+    sum: Sum,
+    /// Nothing before the first run.
+    smallest: Option<u32>,
+    largest: u32,
+}
+
+/// Everything that was timed, which is zero at the start and so takes no flash.
+struct Results {
+    songs: [[Times; PARTS]; SONGS],
+    of_loop: LoopTimes,
+    /// The first and each later run of every stage.
+    repeated: [[Sum; REPEATS]; STAGES],
+    /// A block after the rest of the main loop, and the next one directly after it.
+    pair: [Sum; 2],
+}
+
+impl Results {
+    const NONE: Self = Self {
+        songs: [const { [Times::NONE; PARTS] }; SONGS],
+        of_loop: LoopTimes {
+            sum: Sum::NONE,
+            smallest: None,
+            largest: 0,
+        },
+        repeated: [[Sum::NONE; REPEATS]; STAGES],
+        pair: [Sum::NONE; 2],
+    };
+
+    fn add_block(&mut self, song: usize, block: u32, ends: [u32; STAGES]) {
+        let (Some(times), Ok(block)) = (self.songs.get_mut(song), usize::try_from(block)) else {
+            return;
+        };
+        let [cpu0, cpu1, both, stages @ ..] = times;
+        let (first, last) = (ends[CPU0_STAGES - 1], ends[STAGES - 1]);
+        cpu0.add(block, first);
+        cpu1.add(block, last - first);
+        both.add(block, last);
+        for (stage, ticks) in zip(stages, differences(ends)) {
+            stage.add(block, ticks);
+        }
+    }
+
+    fn report(&self, number: usize) -> [u32; 3] {
+        let song = self.songs.get(number / PARTS);
+        if let Some(part) = song.and_then(|parts| parts.get(number % PARTS)) {
+            return part.report();
+        }
+        if number == LOOP_REPORT {
+            let times = &self.of_loop;
+            let smallest = times.smallest.unwrap_or(0) * FRACTION;
+            return [times.sum.mean(), smallest, times.largest];
+        }
+        let stage = number.checked_sub(REPEATED_REPORT);
+        if let Some(runs) = stage.and_then(|stage| self.repeated.get(stage)) {
+            return runs.map(Sum::mean);
+        }
+        let [first, second] = self.pair.map(Sum::mean);
+        [first, second, 0]
+    }
+}
+
+/// Returns the time from each end to the next one.
+fn differences<const COUNT: usize>(ends: [u32; COUNT]) -> [u32; COUNT] {
+    let mut start = 0;
+    ends.map(|end| end - core::mem::replace(&mut start, end))
+}
+
+/// What the timer does next.
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    /// Prepares the song with this number, or goes on to the repeated stages.
+    Start(usize),
+    /// Times a block of a song.
+    Block(usize, u32),
+    /// Plays the first blocks of the busy song again, and times two of them in a row.
+    Pair,
+    /// Times each stage of a block several times in a row.
+    Repeat,
+    Loop,
+}
+
+/// Times the songs of the kernels `song-*` with the real engine, one block at a time.
+pub(super) struct SongTimer {
+    player: SongPlayer<'static>,
+    clock: Clock,
+    results: &'static mut Results,
+    step: Step,
+    rounds: u32,
+    next_report: usize,
+}
+
+impl fmt::Debug for SongTimer {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("SongTimer").finish_non_exhaustive()
+    }
+}
+
+impl SongTimer {
+    /// # Panics
+    ///
+    /// Panics if another value has already used `memory`.
+    #[inline(never)]
+    pub(super) fn new(memory: &'static Memory, clock: Clock) -> Option<Self> {
+        let state = memory.state.init_with(|| const { SongState::new() });
+        let player = SongPlayer::new(
+            state,
+            memory.loops.take(),
+            memory.delay.take(),
+            memory.line.take(),
+        )?;
+        Some(Self {
+            player,
+            clock,
+            results: memory.results.take(),
+            step: Step::Start(0),
+            rounds: 0,
+            next_report: 0,
+        })
+    }
+
+    /// Takes one step, of which the longest one plays a block with every stage three times.
+    #[inline(never)]
+    pub(super) fn step(&mut self) {
+        if self.rounds == ROUNDS {
+            return;
+        }
+        self.step = match self.step {
+            Step::Start(number) => {
+                let song = PlayedSong::ALL.get(number).copied();
+                self.player.start(song.unwrap_or(PlayedSong::Busy));
+                song.map_or(Step::Pair, |_| Step::Block(number, 0))
+            }
+            Step::Block(number, block) => {
+                if let Some(song) = PlayedSong::ALL.get(number) {
+                    let ends = self.time_block(*song, block);
+                    self.results.add_block(number, block, ends);
+                }
+                if block + 1 < SongPlayer::BLOCKS {
+                    Step::Block(number, block + 1)
+                } else {
+                    Step::Start(number + 1)
+                }
+            }
+            Step::Pair => {
+                self.time_block(PlayedSong::Busy, 0);
+                let ends = [1, 2].map(|block| self.time_block(PlayedSong::Busy, block));
+                for (sum, ends) in zip(&mut self.results.pair, ends) {
+                    sum.add(ends[STAGES - 1]);
+                }
+                Step::Repeat
+            }
+            Step::Repeat => {
+                self.time_repeated_stages();
+                Step::Loop
+            }
+            Step::Loop => {
+                self.time_loop();
+                self.rounds += 1;
+                Step::Start(0)
+            }
+        };
+    }
+
+    /// Returns the ticks from the start of the block to the end of each stage.
+    fn time_block(&mut self, song: PlayedSong, block: u32) -> [u32; STAGES] {
+        let mut ends = Ends::new(self.clock);
+        self.player
+            .play_block(song, block, &mut |event| ends.take(event));
+        ends.ticks
+    }
+
+    fn time_repeated_stages(&mut self) {
+        let mut ends = Ends::<{ STAGES * REPEATS }>::new(self.clock);
+        self.player
+            .repeat_stages(REPEATS, &mut |event| ends.take(event));
+        let times = differences(ends.ticks);
+        let (stages, _) = times.as_chunks::<REPEATS>();
+        for (sums, runs) in zip(&mut self.results.repeated, stages) {
+            for (sum, ticks) in zip(sums, runs) {
+                sum.add(*ticks);
+            }
+        }
+    }
+
+    fn time_loop(&mut self) {
+        for _ in 0..LOOP_RUNS {
+            let start = self.clock.now();
+            for number in 0..ADDITIONS {
+                black_box(number);
+            }
+            let ticks = self.clock.since(start);
+            let times = &mut self.results.of_loop;
+            times.sum.add(ticks);
+            times.smallest = Some(times.smallest.map_or(ticks, |least| least.min(ticks)));
+            times.largest = times.largest.max(ticks);
+        }
+    }
+
+    /// Returns the next report, and starts again after the last one.
+    ///
+    /// The first value holds the number of the report in its lower 8 bits, and above them
+    /// the finished rounds. Mean times are in sixteenths of a tick, and single ones in ticks.
+    ///
+    /// - A part of a song: the mean time of a block, the mean time of its slowest block, and
+    ///   the largest time.
+    /// - The loop: its mean time, its smallest one in sixteenths, and the largest one.
+    /// - A repeated stage: the mean time of each run.
+    /// - The pair: the mean time of both blocks.
+    pub(super) fn take_values(&mut self) -> [u32; 4] {
+        let number = self.next_report;
+        self.next_report = (number + 1) % REPORTS;
+        let [first, second, third] = self.results.report(number);
+        let number = u32::try_from(number).unwrap_or(u32::MAX);
+        [self.rounds << 8 | number, first, second, third]
+    }
+}
+
+/// Notes the ticks at which the stages of a block end.
+struct Ends<const COUNT: usize> {
+    clock: Clock,
+    start: u32,
+    ticks: [u32; COUNT],
+    count: usize,
+}
+
+impl<const COUNT: usize> Ends<COUNT> {
+    const fn new(clock: Clock) -> Self {
+        Self {
+            clock,
+            start: 0,
+            ticks: [0; COUNT],
+            count: 0,
+        }
+    }
+
+    fn take(&mut self, event: Event) {
+        match event {
+            Event::BlockStart => self.start = self.clock.now(),
+            Event::StageEnd(_) => {
+                if let Some(end) = self.ticks.get_mut(self.count) {
+                    *end = self.clock.since(self.start);
+                }
+                self.count += 1;
+            }
+            Event::Result(digest) => {
+                black_box(digest);
+            }
+            Event::CallEnd(_) => {}
+        }
+    }
+}

@@ -1,3 +1,5 @@
+mod timing;
+
 use core::fmt;
 
 use static_cell::StaticCell;
@@ -6,6 +8,7 @@ use vave_recovery::LoadReport;
 use vave_ui::{Control, Event, Interface, Picture, Region, Session, Time, canvas::Canvas};
 
 use crate::{Input, PanelLights, clock::Clock, load::LoadMeter};
+use timing::SongTimer;
 
 /// The number of frames that [`App::render`] fills.
 pub const BLOCK_FRAMES: usize = 256;
@@ -29,6 +32,7 @@ pub struct Storage {
     picture: StaticCell<Picture>,
     interface: StaticCell<Interface>,
     sounds: Memory,
+    timing: timing::Memory,
 }
 
 impl fmt::Debug for Storage {
@@ -46,6 +50,7 @@ impl Storage {
             picture: StaticCell::new(),
             interface: StaticCell::new(),
             sounds: Memory::new(),
+            timing: timing::Memory::new(),
         }
     }
 }
@@ -103,6 +108,10 @@ pub struct App {
     load: LoadMeter,
     clock: Clock,
     has_whole_demo: bool,
+    storage: &'static Storage,
+    plays_demo: bool,
+    /// What replaces the instrument once the host has asked for it.
+    timer: Option<SongTimer>,
 }
 
 impl App {
@@ -129,6 +138,9 @@ impl App {
             has_prepared: false,
             load: LoadMeter::default(),
             clock: Clock::new(cycles),
+            storage,
+            plays_demo: false,
+            timer: None,
         }
     }
 
@@ -138,8 +150,18 @@ impl App {
         self.has_whole_demo
     }
 
-    /// Starts a scene of the demo song, as its key on the first screen does.
+    /// Starts a scene of the demo song, as its key on the first screen does. The second
+    /// call replaces the instrument for good with a measurement: it plays silence, takes no
+    /// input, draws nothing, and times the songs of `vave-kernels` with the real engine.
     pub fn play_demo(&mut self, now: Time) {
+        if self.timer.is_some() {
+            return;
+        }
+        if self.plays_demo {
+            self.timer = SongTimer::new(&self.storage.timing, self.clock);
+            return;
+        }
+        self.plays_demo = true;
         if let Some(key) = Control::from_number(DEMO_SCENE_KEY) {
             for event in [Event::Press(key), Event::Release(key)] {
                 self.interface.handle(event, self.session, now);
@@ -151,7 +173,11 @@ impl App {
     ///
     /// It is safe to call in the audio path.
     pub fn render(&mut self, block: &mut Block) {
-        self.sound.render(self.session, block);
+        if self.timer.is_some() {
+            *block = [[0; 2]; BLOCK_FRAMES];
+        } else {
+            self.sound.render(self.session, block);
+        }
     }
 
     /// Notes how long a block took to render, in ticks of the 24 MHz crystal.
@@ -169,6 +195,9 @@ impl App {
 
     /// Obeys an input.
     pub fn take(&mut self, input: Input, now: Time) {
+        if self.timer.is_some() {
+            return;
+        }
         let start = self.clock.now();
         match input {
             Input::Event(event) => self.interface.handle(event, self.session, now),
@@ -179,14 +208,24 @@ impl App {
 
     /// Lets the time pass for what the interface does by itself. The caller calls it
     /// about once a millisecond.
+    ///
+    /// While it measures, a call takes as long as a block of the slowest song or its
+    /// preparation.
     pub fn advance(&mut self, now: Time) {
-        self.interface.advance(self.session, now);
+        if let Some(timer) = &mut self.timer {
+            timer.step();
+        } else {
+            self.interface.advance(self.session, now);
+        }
         self.load.advance(now);
     }
 
     /// Returns the lights of the panel. No light of the interface pulses yet.
     #[must_use]
     pub fn lights(&self, now: Time) -> PanelLights {
+        if self.timer.is_some() {
+            return PanelLights::default();
+        }
         PanelLights {
             on: self.interface.lights(self.session, now).by_number(),
             pulsing: [0; 2],
@@ -200,6 +239,9 @@ impl App {
     /// While a picture is due, both take turns, so that waveforms that change all the time
     /// cannot keep the display from changing.
     pub fn draw_next(&mut self, now: Time, show: impl FnMut(Region<'_>)) -> bool {
+        if self.timer.is_some() {
+            return false;
+        }
         let is_due = self
             .last_picture
             .is_none_or(|last| now.millis_since(last) >= PICTURE_MILLIS);
@@ -230,8 +272,16 @@ impl App {
     }
 
     /// Returns how busy the main loop is, and starts to look for the slowest block anew.
-    /// The caller fills in whether the display works.
-    pub const fn take_load(&mut self) -> LoadReport {
-        self.load.take_report()
+    /// The caller fills in whether the display works. While the instrument measures, the
+    /// values come from the next report of the measurement.
+    pub fn take_load(&mut self) -> LoadReport {
+        let report = self.load.take_report();
+        match &mut self.timer {
+            Some(timer) => LoadReport {
+                values: timer.take_values(),
+                ..report
+            },
+            None => report,
+        }
     }
 }
