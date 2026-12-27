@@ -3,7 +3,7 @@ use vave_recovery::{FailingStarts, StartFailure};
 #[test]
 fn a_record_with_too_many_starts_or_a_changed_bit_is_invalid() {
     for failure in [StartFailure::Stopped, StartFailure::WithoutUsb] {
-        for left in 0..=FailingStarts::MOST {
+        for left in 0..=FailingStarts::MAX_STARTS {
             let record = FailingStarts { failure, left };
             let words = record.to_words();
             assert_eq!(FailingStarts::from_words(words), Some(record));
@@ -15,7 +15,7 @@ fn a_record_with_too_many_starts_or_a_changed_bit_is_invalid() {
                 }
             }
         }
-        let left = FailingStarts::MOST + 1;
+        let left = FailingStarts::MAX_STARTS + 1;
         let record = FailingStarts { failure, left };
         assert_eq!(FailingStarts::from_words(record.to_words()), None);
     }

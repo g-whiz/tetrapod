@@ -6,33 +6,37 @@ use core::iter::{self, zip};
 use std::{
     env, fs,
     io::{self, Write},
-    process::ExitCode,
+    process::{self, ExitCode},
 };
 
 use vave_emulator_runner::{
-    BlockCost, Cost, CostFigure, ImageCost, Package, RamTimingCheck, SILENT_FRAMES, StopAt,
-    TONE_FRAMES, check_block, check_prototype, check_ram_reader, check_ram_timing, check_recovery,
-    check_results, check_tone, compare_cost_table, describe_log, emulator_package,
-    holds_log_register, largest_stages, measure_cost, record, report_ram_timing,
+    BlockCost, CacheShape, ChipModel, Cost, CostFigure, ImageCost, InterruptModel, MissCycles,
+    Output, Package, RamTimingCheck, ScreenCost, SongReport, Step, StopAt, check_block,
+    check_instrument, check_prototype, check_ram_reader, check_ram_timing, check_recovery,
+    check_results, compare_cost_table, emulator_package, holds_log_register, largest_stages,
+    measure_cost, measure_drawing, measure_songs, measure_songs_in_time, record, report_ram_timing,
 };
-use vave_kernels::{BLOCK_FRAMES, RESULTS_END, TONE_LINE, load::Stage};
+use vave_kernels::{BLOCK_FRAMES, RESULTS_END, load::Stage};
 use vave_ram_timing::{CASES, FIRST_COMMAND, IMAGE_START, RESULT_WORDS, RESULTS_START, Results};
 
 const USAGE: &str = "usage: vave-emulator-runner CHECK IMAGE ...
        vave-emulator-runner package PACKAGE OUTPUT
        vave-emulator-runner emulator-package IMAGE OUTPUT
+       vave-emulator-runner song-times IMAGE OUTPUT
+       vave-emulator-runner song-times-with-caches IMAGE OUTPUT CODE DATA INTERRUPT
        vave-emulator-runner ram-timing-estimate PROGRAM OUTPUT
        vave-emulator-runner ram-timing-executed PROGRAM OUTPUT
        vave-emulator-runner ram-timing-arguments
 
 Boots device images, each the raw contents of the application flash, in the
 FM-1 emulator and checks what they do. CHECK is one of:
-  tone IMAGE      both channels play the test tone, the log is empty, and the
-                  image does not hold the address of the log register
-  tone-with-log IMAGE
-                  both channels play the test tone, and the log names it
-  silence IMAGE   both channels play only silence, the log is empty, and the
-                  image does not hold the address of the log register
+  sound IMAGE     the firmware sets the display up, shows its screens, lights
+                  its keys, and plays its song in time and never louder than a
+                  quarter of full scale, the log is empty, and the image does
+                  not hold the address of the log register
+  sound-with-log IMAGE
+                  the same, except that the log names the start
+  silence IMAGE   the same as sound, except that both channels play only silence
   results IMAGE   the kernel results in the log match those of this computer
   cost IMAGE      an estimate of the cycles that each block of the full load and
                   of the modulation takes, without misses of the caches,
@@ -40,6 +44,9 @@ FM-1 emulator and checks what they do. CHECK is one of:
   cost-table IMAGE
                   the costs with which the engine plans a block match the
                   estimates for this image
+  drawing-cost IMAGE
+                  an estimate of the cycles that the drawing of each screen takes,
+                  without misses of the caches
   prototype IMAGE the interface starts, answers keys on every screen that the
                   script opens, plays its song in time, and stops
   recovery RELEASE TEST
@@ -64,6 +71,16 @@ application for the application area of the flash and nothing else, and writes
 the application to OUTPUT, which the other checks can boot.
 emulator-package packs IMAGE into a .fwsc file that the web version of the
 emulator opens. Never install it on a unit.
+song-times lets a test build time the songs of the real engine, and writes its
+reports to OUTPUT, one in each line, as vave-unit prints them.
+song-times-with-caches does the same in the time that the chip needs by a model
+of its caches. CODE and DATA describe the caches for the instructions and for the
+constants as SIZE:WAYS:LINE:RULE:MISS, with the size in KiB, the bytes of a line,
+the rule lru, tree, fifo, or random, and the cycles of a miss. MISS can be
+APART/NEXT, and NEXT is then the cost of the line behind the one before it. DATA
+can be shared:MISS for constants in the cache of the instructions. INTERRUPT is
+TENTHS:LINES, the time of the instructions of an interrupt in tenths of the usual
+one, and the lines of code that it uses besides those that the emulator sees.
 ram-timing-estimate writes the results that PROGRAM would give if the lowest
 estimate were right, in the form that ram-timing-report reads.
 ram-timing-executed runs the check ram-timing, and writes the address of each
@@ -73,7 +90,9 @@ M-Flasher loads the timing program, runs every case, and reads the results.
 Exits 1 when a file fails the check, and 2 when one cannot be read or written.
 ";
 
+const START_LOG: &[u8] = b"vave-firmware: started\n";
 const LIMIT_MS: u64 = 10_000;
+const DRAWING_LIMIT_MS: u64 = 60_000;
 const HOLDS_LOG_REGISTER: &str = "the image holds the address of the log register";
 
 fn main() -> io::Result<ExitCode> {
@@ -81,48 +100,61 @@ fn main() -> io::Result<ExitCode> {
     let Some((check, paths)) = arguments.split_first() else {
         return usage();
     };
-    if check == "package" {
-        return match paths {
-            [package, output] => unpack(package, output),
-            _ => usage(),
-        };
-    }
-    if check == "emulator-package" {
-        return match paths {
-            [image, output] => pack_for_emulator(image, output),
-            _ => usage(),
-        };
-    }
-    if check == "ram-timing-estimate" {
-        return match paths {
-            [program, output] => write_estimate(program, output),
-            _ => usage(),
-        };
-    }
-    if check == "ram-timing-executed" {
-        return match paths {
-            [program, output] => write_executed(program, output),
-            _ => usage(),
-        };
-    }
-    if check == "ram-timing-arguments" {
-        writeln!(io::stdout(), "{}", ram_timing_arguments())?;
-        return Ok(ExitCode::SUCCESS);
+    let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+    match (check.as_str(), paths.as_slice()) {
+        ("package", [package, output]) => return convert(package, output, unpack),
+        ("emulator-package", [image, output]) => {
+            return convert(image, output, |image| Ok((emulator_package(image), None)));
+        }
+        ("song-times", [image, output]) => {
+            return convert(image, output, |image| song_times(measure_songs(image)?));
+        }
+        ("song-times-with-caches", [image, output, code, data, interrupt]) => {
+            return convert(image, output, |image| {
+                song_times(measure_songs_in_time(
+                    image,
+                    chip_model(code, data, interrupt)?,
+                )?)
+            });
+        }
+        ("ram-timing-estimate", [program, output]) => {
+            return convert(program, output, |program| {
+                let summary = format!("wrote the lowest estimate to {output}");
+                Ok((lowest_estimate(program)?, Some(summary)))
+            });
+        }
+        ("ram-timing-executed", [program, output]) => return convert(program, output, executed),
+        ("ram-timing-arguments", []) => {
+            writeln!(io::stdout(), "{}", ram_timing_arguments())?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        (
+            "package"
+            | "emulator-package"
+            | "song-times"
+            | "song-times-with-caches"
+            | "ram-timing-estimate"
+            | "ram-timing-executed"
+            | "ram-timing-arguments",
+            _,
+        ) => return usage(),
+        _ => {}
     }
     let mut images = Vec::new();
-    for path in paths {
+    for path in &paths {
         match fs::read(path) {
             Ok(image) => images.push(image),
             Err(error) => return file_error(path, &error),
         }
     }
     let outcome = match (check.as_str(), images.as_slice()) {
-        ("tone", [image]) => tone_without_log(image),
-        ("tone-with-log", [image]) => tone_with_log(image),
+        ("sound", [image]) => sound(image),
+        ("sound-with-log", [image]) => sound_with_log(image),
         ("silence", [image]) => silence(image),
         ("results", [image]) => results(image),
         ("cost", [image]) => cost(image),
         ("cost-table", [image]) => cost_table(image),
+        ("drawing-cost", [image]) => drawing_cost(image),
         ("prototype", [image]) => check_prototype(image)
             .map(|()| "answers its keys and plays in time".to_owned())
             .map_err(|error| error.to_string()),
@@ -161,18 +193,31 @@ fn file_error(path: &str, error: &io::Error) -> io::Result<ExitCode> {
     Ok(ExitCode::from(2))
 }
 
-fn unpack(path: &str, output: &str) -> io::Result<ExitCode> {
-    let file = match fs::read(path) {
-        Ok(file) => file,
+/// The contents of a file to write, and what to print about them.
+type Converted = Result<(Vec<u8>, Option<String>), String>;
+
+/// Writes what `of` makes of the file at `path` to `output`. A write that fails leaves what was
+/// there.
+fn convert(path: &str, output: &str, of: impl FnOnce(&[u8]) -> Converted) -> io::Result<ExitCode> {
+    let input = match fs::read(path) {
+        Ok(input) => input,
         Err(error) => return file_error(path, &error),
     };
-    let package = match Package::parse(&file) {
-        Ok(package) => package,
-        Err(error) => return report(path, Err(error.to_string())),
+    let (contents, summary) = match of(&input) {
+        Ok(converted) => converted,
+        Err(reason) => return report(path, Err(reason)),
     };
-    if let Err(error) = fs::write(output, package.application()) {
+    let part = format!("{output}.{}.part", process::id());
+    let written = fs::write(&part, contents).and_then(|()| fs::rename(&part, output));
+    if let Err(error) = written {
+        drop(fs::remove_file(&part));
         return file_error(output, &error);
     }
+    summary.map_or(Ok(ExitCode::SUCCESS), |summary| report(path, Ok(summary)))
+}
+
+fn unpack(file: &[u8]) -> Converted {
+    let package = Package::parse(file).map_err(|error| error.to_string())?;
     let written = package.written();
     let summary = format!(
         "{}, writes {:#07x}..{:#07x} of the flash, with an application of {} bytes",
@@ -181,18 +226,57 @@ fn unpack(path: &str, output: &str) -> io::Result<ExitCode> {
         written.end,
         package.application().len()
     );
-    report(path, Ok(summary))
+    Ok((package.application().to_vec(), Some(summary)))
 }
 
-fn pack_for_emulator(path: &str, output: &str) -> io::Result<ExitCode> {
-    let image = match fs::read(path) {
-        Ok(image) => image,
-        Err(error) => return file_error(path, &error),
+/// Reads the shape of a cache, unless it is shared, and the cycles of a miss.
+fn cache(text: &str) -> Result<(Option<CacheShape>, MissCycles), String> {
+    let (shape, cycles) = text
+        .rsplit_once(':')
+        .ok_or_else(|| format!("expected the cycles of a miss after the last colon of {text}"))?;
+    let (apart, in_order) = cycles.split_once('/').unwrap_or((cycles, cycles));
+    let miss = MissCycles {
+        apart: number(apart)?,
+        in_order: number(in_order)?,
     };
-    if let Err(error) = fs::write(output, emulator_package(&image)) {
-        return file_error(output, &error);
+    let shape = (shape != "shared").then(|| shape.parse()).transpose()?;
+    Ok((shape, miss))
+}
+
+fn number(text: &str) -> Result<u32, String> {
+    text.parse()
+        .map_err(|error| format!("{text} is no number: {error}"))
+}
+
+fn chip_model(code: &str, data: &str, interrupt: &str) -> Result<ChipModel, String> {
+    let (Some(code), code_miss) = cache(code)? else {
+        return Err("the cache for the instructions needs a shape".to_owned());
+    };
+    let (data, data_miss) = cache(data)?;
+    let (tenths, lines) = interrupt
+        .split_once(':')
+        .ok_or_else(|| format!("expected TENTHS:LINES, found {interrupt}"))?;
+    Ok(ChipModel {
+        code,
+        data,
+        code_miss,
+        data_miss,
+        interrupt: InterruptModel {
+            tenths: number(tenths)?,
+            lines: number(lines)?,
+        },
+    })
+}
+
+fn song_times(reports: Vec<SongReport>) -> Converted {
+    let mut lines = Vec::new();
+    for report in reports {
+        writeln!(lines, "{report}").map_err(|error| error.to_string())?;
     }
-    Ok(ExitCode::SUCCESS)
+    Ok((
+        lines,
+        Some("times the songs and reports every part".to_owned()),
+    ))
 }
 
 fn ram_timing_arguments() -> String {
@@ -208,39 +292,19 @@ fn ram_timing_arguments() -> String {
     )
 }
 
-fn write_executed(path: &str, output: &str) -> io::Result<ExitCode> {
-    let program = match fs::read(path) {
-        Ok(program) => program,
-        Err(error) => return file_error(path, &error),
-    };
-    let check = match check_ram_timing(&program) {
-        Ok(check) => check,
-        Err(error) => return report(path, Err(error.to_string())),
-    };
-    let addresses = check
-        .executed()
-        .iter()
-        .map(|address| format!("{address:#010x}\n"));
-    if let Err(error) = fs::write(output, addresses.collect::<String>()) {
-        return file_error(output, &error);
+fn executed(program: &[u8]) -> Converted {
+    let check = check_ram_timing(program).map_err(|error| error.to_string())?;
+    let mut lines = Vec::new();
+    for address in check.executed() {
+        writeln!(lines, "{address:#010x}").map_err(|error| error.to_string())?;
     }
-    report(path, Ok(ram_timing(&check)))
+    Ok((lines, Some(ram_timing(&check))))
 }
 
-fn write_estimate(path: &str, output: &str) -> io::Result<ExitCode> {
-    let program = match fs::read(path) {
-        Ok(program) => program,
-        Err(error) => return file_error(path, &error),
-    };
-    let check = match check_ram_timing(&program) {
-        Ok(check) => check,
-        Err(error) => return report(path, Err(error.to_string())),
-    };
+fn lowest_estimate(program: &[u8]) -> Result<Vec<u8>, String> {
+    let check = check_ram_timing(program).map_err(|error| error.to_string())?;
     let [low, _, _] = check.estimates();
-    if let Err(error) = fs::write(output, low.to_bytes()) {
-        return file_error(output, &error);
-    }
-    report(path, Ok(format!("wrote the lowest estimate to {output}")))
+    Ok(low.to_bytes().to_vec())
 }
 
 fn recovery(release: &[u8], test: &[u8]) -> Result<String, String> {
@@ -285,46 +349,126 @@ fn ram_timing_report(program: &[u8], results: &[u8]) -> Result<String, String> {
     }
 }
 
+fn sound(image: &[u8]) -> Result<String, String> {
+    if holds_log_register(image) {
+        return Err(HOLDS_LOG_REGISTER.to_owned());
+    }
+    instrument(image, Output::Audible, b"")
+}
+
+fn sound_with_log(image: &[u8]) -> Result<String, String> {
+    instrument(image, Output::Audible, START_LOG)
+}
+
 fn silence(image: &[u8]) -> Result<String, String> {
     if holds_log_register(image) {
         return Err(HOLDS_LOG_REGISTER.to_owned());
     }
-    let recording = record(image, StopAt::Frames(SILENT_FRAMES + TONE_FRAMES), LIMIT_MS)
-        .map_err(|error| error.to_string())?;
-    if !recording.log().is_empty() {
-        return Err(format!("found a {}", describe_log(recording.log())));
-    }
-    match recording.frames().iter().position(|frame| *frame != [0; 2]) {
-        None => Ok(format!("{} silent frames", recording.frames().len())),
-        Some(frame) => Err(format!("frame {frame} is not silent")),
-    }
+    instrument(image, Output::Silent, b"")
 }
 
-fn tone_without_log(image: &[u8]) -> Result<String, String> {
-    if holds_log_register(image) {
-        return Err(HOLDS_LOG_REGISTER.to_owned());
-    }
-    tone(image, "")
+fn instrument(image: &[u8], output: Output, log: &'static [u8]) -> Result<String, String> {
+    check_instrument(image, output, log)
+        .map(|report| report.to_string())
+        .map_err(|error| error.to_string())
 }
 
-fn tone_with_log(image: &[u8]) -> Result<String, String> {
-    tone(image, &format!("{TONE_LINE}\n"))
+/// The cycles of a block of 128 frames and those of a thirtieth of a second, at 320 MHz.
+const CYCLES_PER_BLOCK: u64 = 928_798;
+const CYCLES_PER_PICTURE: u64 = 320_000_000 / 30;
+/// The most that a step of a picture may need, in thousandths of a block.
+const STEP_LIMIT: u64 = 200;
+
+fn drawing_cost(image: &[u8]) -> Result<String, String> {
+    let screens = measure_drawing(image, DRAWING_LIMIT_MS).map_err(|error| error.to_string())?;
+    let percent = |part: u64, whole: u64| part * 1_000 / whole;
+    let tenths = |value: u64| format!("{}.{} %", value / 10, value % 10);
+    let mut lines = vec![format!(
+        "calibrated cycles of a picture, without the transfer to the display and without misses of the caches\n{:<42} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>9} {:>9}",
+        "screen", "full", "of 1/30 s", "tiles", "later", "of 1/30 s", "tiles", "step", "of block"
+    )];
+    let mut largest = None;
+    for screen in &screens {
+        let Drawn {
+            full,
+            full_tiles,
+            later,
+            later_tiles,
+            step,
+        } = Drawn::of(screen)?;
+        largest = largest.max(Some(percent(step, CYCLES_PER_BLOCK)));
+        lines.push(format!(
+            "{:<42} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>9} {:>9}",
+            screen.name,
+            full,
+            tenths(percent(full, CYCLES_PER_PICTURE)),
+            full_tiles,
+            later,
+            tenths(percent(later, CYCLES_PER_PICTURE)),
+            later_tiles,
+            step,
+            tenths(percent(step, CYCLES_PER_BLOCK)),
+        ));
+    }
+    let largest = largest.ok_or("the image has drawn no screen")?;
+    let (largest_text, limit) = (tenths(largest), tenths(STEP_LIMIT));
+    lines.push(format!(
+        "the slowest step needs {largest_text} of a block, and the limit is {limit}"
+    ));
+    let table = lines.join("\n");
+    if largest > STEP_LIMIT {
+        return Err(table);
+    }
+    Ok(table)
 }
 
-fn tone(image: &[u8], expected_log: &str) -> Result<String, String> {
-    let stop = StopAt::Frames(SILENT_FRAMES + TONE_FRAMES);
-    let recording = record(image, stop, LIMIT_MS).map_err(|error| error.to_string())?;
-    let log = describe_log(recording.log());
-    if String::from_utf8_lossy(recording.log()).trim_end_matches('\0') != expected_log {
-        return Err(format!("expected the log {expected_log:?}, found a {log}"));
+/// What the pictures of a screen cost, in calibrated cycles.
+struct Drawn {
+    /// The first picture, which is whole.
+    full: u64,
+    full_tiles: usize,
+    /// The most that any later picture took, or 0 without one.
+    later: u64,
+    later_tiles: usize,
+    /// The slowest step of all pictures.
+    step: u64,
+}
+
+impl Drawn {
+    fn of(screen: &ScreenCost) -> Result<Self, String> {
+        let cycles = |step: &Step| step.cost.calibrated_cycles();
+        let picture = |steps: &Vec<Step>| -> (u64, usize) {
+            let tiles = steps.iter().map(|step| step.tiles).sum();
+            (steps.iter().map(cycles).sum(), tiles)
+        };
+        let missing = |what: &str| format!("the screen {} has no {what}", screen.name);
+        let (full, later) = screen
+            .pictures
+            .split_first()
+            .ok_or_else(|| missing("picture"))?;
+        let slowest = screen.pictures.iter().flatten().map(cycles).max();
+        let (full, full_tiles) = picture(full);
+        Ok(Self {
+            full,
+            full_tiles,
+            later: later
+                .iter()
+                .map(|steps| picture(steps).0)
+                .max()
+                .unwrap_or(0),
+            later_tiles: later
+                .iter()
+                .map(|steps| picture(steps).1)
+                .max()
+                .unwrap_or(0),
+            step: slowest.ok_or_else(|| missing("step"))?,
+        })
     }
-    let [left, right] =
-        check_tone(recording.frames()).map_err(|error| format!("{error}, {log}"))?;
-    Ok(format!("left {left}, right {right}, {log}"))
 }
 
 fn cost(image: &[u8]) -> Result<String, String> {
     let costs = measure_cost(image, LIMIT_MS).map_err(|error| error.to_string())?;
+    let calibrated = |block: &BlockCost| block.total().calibrated_cycles();
     let mut lines = vec![format!(
         "estimated cycles of the slowest block of 128 frames, and the largest calibrated ones of each stage in any block\n{:<26} {:>12} {:>9} {:>9} {:>10} {:>9} {:>7} {:>8} {:>7} {:>6} {:>10}",
         "kernel",
@@ -340,7 +484,7 @@ fn cost(image: &[u8]) -> Result<String, String> {
         "largest"
     )];
     for (name, blocks) in costs.loads() {
-        let Some(slowest) = blocks.iter().max_by_key(|block| block.total().cycles()) else {
+        let Some(slowest) = blocks.iter().max_by_key(|block| calibrated(block)) else {
             continue;
         };
         let largest = largest_stages(blocks.iter().map(BlockCost::stages));
@@ -351,11 +495,11 @@ fn cost(image: &[u8]) -> Result<String, String> {
         let sum: u64 = largest.iter().map(|(_, cycles)| cycles).sum();
         lines.push(format!("{} {sum:>10}", block_line(name, slowest)));
         lines.extend(stages(slowest, &largest));
-        if let Some(fastest) = blocks.iter().min_by_key(|block| block.total().cycles()) {
+        if let Some(fastest) = blocks.iter().min_by_key(|block| calibrated(block)) {
             lines.push(block_line("  (fastest block)", fastest));
         }
     }
-    lines.extend(decoders(&costs));
+    lines.extend(decoders(&costs)?);
     lines.extend(store_calls(&costs));
     Ok(lines.join("\n"))
 }
@@ -401,18 +545,18 @@ fn store_calls(costs: &ImageCost) -> Vec<String> {
 
 /// Describes what a decoder takes for each frame of a median block, in which it does not
 /// start anew. `empty` shows what the input and the results take.
-fn decoders(costs: &ImageCost) -> Vec<String> {
+fn decoders(costs: &ImageCost) -> Result<Vec<String>, String> {
     let median = |kernel: &str| {
-        let (_, blocks) = costs.kernels().iter().find(|(name, _)| *name == kernel)?;
-        let mut blocks = blocks.clone();
+        let mut kernels = costs.kernels().iter();
+        let blocks = kernels.find(|(name, _)| *name == kernel);
+        let mut blocks = blocks.map_or_else(Vec::new, |(_, blocks)| blocks.clone());
         blocks.sort_by_key(Cost::calibrated_cycles);
-        let median = blocks.get(blocks.len() / 2)?;
+        let median = blocks.get(blocks.len() / 2);
+        let median = median.ok_or_else(|| format!("the image has no blocks of {kernel}"))?;
         let [low, high] = median.cycles();
-        Some([low, high, median.calibrated_cycles()])
+        Ok::<_, String>([low, high, median.calibrated_cycles()])
     };
-    let Some(empty) = median("empty") else {
-        return Vec::new();
-    };
+    let empty = median("empty")?;
     let title = "estimated cycles of a decoder for each frame, without the start of a sound";
     let header = format!(
         "\n{title}\n{:<26} {:>12} {:>9} {:>10}",
@@ -424,15 +568,15 @@ fn decoders(costs: &ImageCost) -> Vec<String> {
         "decoder",
         "decoder-3-bit",
     ];
-    let lines = decoders.iter().filter_map(|name| {
+    let lines = decoders.iter().map(|name| {
         let cycles = median(name)?;
         let [low, high, calibrated] = [0, 1, 2].map(|figure| {
             let tenths = cycles[figure].saturating_sub(empty[figure]) * 10 / BLOCK_FRAMES as u64;
             format!("{}.{}", tenths / 10, tenths % 10)
         });
-        Some(format!("{name:<26} {low:>12} {high:>9} {calibrated:>10}"))
+        Ok(format!("{name:<26} {low:>12} {high:>9} {calibrated:>10}"))
     });
-    [header].into_iter().chain(lines).collect()
+    iter::once(Ok(header)).chain(lines).collect()
 }
 
 /// Describes the stages of a block, each with its largest cost in any block.

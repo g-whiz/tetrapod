@@ -50,3 +50,35 @@ use_packager() {
     use_toolchain
     [[ -d "${packager}" ]] || die "the packager is not installed, run: just toolchain-install"
 }
+
+# Prepares every build of the workspace for the chip. Sets cargo and device_options, the
+# options that each build takes, and leaves for /.
+use_device_cargo() {
+    local jobs="${CARGO_BUILD_JOBS:-}" metadata fm1
+    local -a variables
+    # Variables of Cargo and the compiler, such as CARGO_PROFILE_FIRMWARE_OPT_LEVEL,
+    # would change what is built without a trace in the repository. The number of jobs
+    # changes nothing.
+    mapfile -t variables < <(compgen -e | grep -E '^(CARGO|RUST)' || true)
+    unset "${variables[@]}"
+    [[ -z "${jobs}" ]] || export CARGO_BUILD_JOBS="${jobs}"
+    use_toolchain
+
+    export RUSTC="${toolchain}/rust/bin/rustc" RUSTC_BOOTSTRAP=1
+    cargo="${toolchain}/cargo/bin/cargo"
+    metadata="$("${cargo}" metadata --quiet --locked --format-version 1 --manifest-path "${root}/Cargo.toml")"
+    fm1="$(python3 -I -c '
+import json, os, sys
+print(*(os.path.dirname(package["manifest_path"]) for package in json.load(sys.stdin)["packages"] if package["name"] == "fm1"))
+' <<<"${metadata}")"
+
+    # Cargo reads configuration files from the current directory and all above it.
+    cd /
+    export PI32V2_BIN="${toolchain}/llvm/bin"
+    export CARGO_TARGET_PI32V2_NONE_LINKER="${fm1}/scripts/pi32v2-ld.sh"
+    export CARGO_TARGET_PI32V2_NONE_RUSTFLAGS="-Dwarnings -Dlinker-messages -Cllvm-args=-verify-machineinstrs"
+    # shellcheck disable=SC2034
+    device_options=(--locked --manifest-path "${root}/Cargo.toml" --profile firmware
+        --target "${fm1}/targets/pi32v2-none.json" -Zjson-target-spec
+        "-Zbuild-std=core,compiler_builtins" -Zbuild-std-features=compiler-builtins-mem)
+}

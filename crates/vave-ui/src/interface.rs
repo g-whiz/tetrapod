@@ -1,16 +1,21 @@
 //! The state of the screens, and what each control does on them.
 
+use vave_engine::{Recording, chops::Chop};
 use vave_seq::{
-    CLIP_STEPS, CLIPS, ClipId, ClipIndex, ClipStep, Command, Edit, EditError, Launch, Level,
-    NoteNumber, Pitch, SceneIndex, TRACKS, TrackIndex,
+    CLIP_STEPS, CLIPS, Changed, ClipId, ClipIndex, ClipStep, Command, Edit, HistoryError, Launch,
+    Level, NoteNumber, PULSES_PER_QUARTER, Pitch, SceneIndex, Status, TRACKS, TrackIndex,
+    TrackStatus,
 };
 
 use crate::{
-    Button, Control, Event, Key, Knob, Lights, MixerRow, Send, Session, Time, TrackKind,
+    Button, Control, Event, Key, Knob, Lights, MixerRow, Send, Session, Shown, Time, TrackKind,
     canvas::Canvas,
+    chop::{self, Edge, View},
     control::Place,
     draw,
     notes::{self, NotePlace, PAGE_STEPS, PAGES, ValuePage},
+    session::NO_SOUND,
+    waves::{Part, Progress, Waves},
 };
 
 /// A press shorter than this many milliseconds is a tap.
@@ -18,6 +23,13 @@ const TAP_MILLIS: u32 = 350;
 /// After a tap on a note that began at an earlier step, a second tap can follow for
 /// this many milliseconds. Only then does the note disappear.
 const DOUBLE_TAP_MILLIS: u32 = 250;
+
+/// After this many milliseconds without a turn, the next one is another step of the undo.
+const PAUSE_MILLIS: u32 = 1_000;
+
+/// While an edge of a chop moves, the chop plays again at most this often, in
+/// milliseconds.
+const REPLAY_MILLIS: u32 = 100;
 
 /// The number of rows, one for each semitone, that the step editor of a melody
 /// shows.
@@ -43,9 +55,26 @@ pub enum Screen {
     Track,
     /// The step editor of a clip.
     Steps,
+    /// The editor of a chop of the sampler.
+    Chop,
 }
 
 impl Screen {
+    /// Returns the screen one level up. The overview is the highest one.
+    const fn above(self) -> Self {
+        match self {
+            Self::Chop => Self::Track,
+            Self::Overview
+            | Self::Mixer
+            | Self::Effects
+            | Self::Macros
+            | Self::FirstFree
+            | Self::SecondFree
+            | Self::Track
+            | Self::Steps => Self::Overview,
+        }
+    }
+
     /// The screens for performing, in the order of their black keys.
     const PERFORMING: [Self; 6] = [
         Self::Overview,
@@ -80,8 +109,8 @@ enum Action {
 enum Undo {
     /// The clip was empty, so nothing was launched.
     Nothing,
-    /// The launch waits in place of an earlier one.
-    Cancel(Option<ClipIndex>),
+    /// The first launch waits in place of the second one.
+    Replace(Launch, Launch),
     /// The launch also started playback.
     Stop,
 }
@@ -113,6 +142,8 @@ struct Hold {
     /// The screen on which the key went down.
     screen: Screen,
     since: Time,
+    /// The number of the press, which tells which of two keys went down last.
+    order: u32,
 }
 
 /// A screen that shows only while its key is down.
@@ -120,7 +151,7 @@ struct Hold {
 struct Peek {
     key: Key,
     since: Time,
-    back: (Screen, TrackIndex, ClipIndex),
+    back: Screen,
 }
 
 /// A note that disappears unless a second tap follows.
@@ -128,6 +159,15 @@ struct Peek {
 struct TappedNote {
     place: NotePlace,
     since: Time,
+}
+
+/// The note with which the editor lets the user hear a changed chop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Replay {
+    key: Key,
+    since: Time,
+    /// Whether an edge moved after that note began.
+    is_due: bool,
 }
 
 /// The present screen, and what the user selected and holds.
@@ -146,6 +186,7 @@ struct TappedNote {
 /// interface.handle(Event::Turn(Knob::Select, 2), &mut session, time);
 /// let edit = Control::Button(Button::Edit);
 /// interface.handle(Event::Press(edit), &mut session, time);
+/// interface.handle(Event::Release(edit), &mut session, time);
 /// assert_eq!(interface.screen(), Screen::Track);
 /// ```
 #[derive(Clone, Debug)]
@@ -165,20 +206,50 @@ pub struct Interface {
     /// The number of the note in the top row of a melody.
     top: u8,
     value_page: ValuePage,
+    chop_view: View,
+    edge: Edge,
+    replay: Option<Replay>,
+    waves: Waves,
     holds: [Option<Hold>; Key::COUNT as usize],
     tapped: Option<TappedNote>,
-    /// Whether HOME is down and has not done anything yet.
     home: Home,
+    edit: EditButton,
+    /// The knob that turned last with every key up, since when nothing else happened.
+    turned: Option<(Knob, Time)>,
     /// The last edit that the song refused, for a caller that reports it.
-    refusal: Option<EditError>,
+    refusal: Option<HistoryError>,
+    /// The number of events, each of which can change what the display shows.
+    events: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Home {
     Up,
-    Down,
-    /// Another control used it, so its release does nothing.
+    /// Since this time, HOME is down and has not done anything yet.
+    Down(Time),
+    /// It has led to the overview, or another control used it, so its release does
+    /// nothing.
     Used,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EditButton {
+    Up,
+    /// The release opens this.
+    Down(Target),
+    /// Another control used it, so its release opens nothing.
+    Used,
+}
+
+/// What EDIT opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    /// The clip whose key was held.
+    Clip(ClipId),
+    /// The chop whose key was held.
+    Chop(u8),
+    /// Whatever the screen selects.
+    Selection,
 }
 
 impl Default for Interface {
@@ -209,10 +280,17 @@ impl Interface {
             step: notes::step(0),
             top: 72,
             value_page: ValuePage::Sound,
+            chop_view: View::default(),
+            edge: Edge::Start,
+            replay: None,
+            waves: Waves::new(),
             holds: [None; Key::COUNT as usize],
             tapped: None,
             home: Home::Up,
+            edit: EditButton::Up,
+            turned: None,
             refusal: None,
+            events: 0,
         }
     }
 
@@ -223,38 +301,96 @@ impl Interface {
     }
 
     /// Returns why the song refused a change since the last call, if it did.
-    pub const fn take_refusal(&mut self) -> Option<EditError> {
+    pub const fn take_refusal(&mut self) -> Option<HistoryError> {
         self.refusal.take()
     }
 
-    /// Lets the taps take effect that wait for a second one.
+    /// Lets the taps take effect that wait for a second one, and HOME when it is held.
     pub fn advance(&mut self, session: &mut Session, now: Time) {
         let is_over = |tapped: &mut TappedNote| now.millis_since(tapped.since) >= DOUBLE_TAP_MILLIS;
-        if let Some(tapped) = self.tapped.take_if(is_over) {
-            self.note(notes::remove(session, tapped.place));
+        if self.tapped.as_mut().is_some_and(is_over) {
+            self.finish_tap(session);
         }
+        if let Home::Down(since) = self.home
+            && now.millis_since(since) >= TAP_MILLIS
+        {
+            self.home = Home::Used;
+            self.show(Screen::Overview, session);
+            self.end_replay(session);
+            self.events = self.events.wrapping_add(1);
+        }
+        if self
+            .replay
+            .is_some_and(|replay| replay.is_due && now.millis_since(replay.since) >= REPLAY_MILLIS)
+        {
+            self.replay_chop(session, now);
+        }
+    }
+
+    /// Reads the next 505 samples for the waveforms on the screens. Returns whether there
+    /// was anything to read.
+    ///
+    /// The caller calls this between other work until it returns `false`, and again after
+    /// each event. It is not for the audio path. [`Session::set_breaks`] comes first.
+    pub fn prepare(&mut self, session: &Session) -> bool {
+        let part = self
+            .shown_chop(session)
+            .map(|chop| self.chop_view.part(chop.recording()));
+        let progress = self.waves.prepare(session, part);
+        if progress == Some(Progress::Finished)
+            && matches!(self.screen, Screen::Track | Screen::Chop)
+        {
+            self.events = self.events.wrapping_add(1);
+        }
+        progress.is_some()
     }
 
     /// Applies an event, which happened at `now`.
     pub fn handle(&mut self, event: Event, session: &mut Session, now: Time) {
         self.advance(session, now);
+        self.events = self.events.wrapping_add(1);
+        self.begin_gesture(event, session, now);
         match event {
             Event::Press(Control::Key(key)) => self.press_key(key, session, now),
-            Event::Release(Control::Key(key)) => self.release_key(key, session, now),
-            Event::Press(Control::Button(button)) => self.press_button(button, session),
+            Event::Release(Control::Key(key)) => {
+                self.release_key(key, session, now);
+                if self.is_every_key_up() {
+                    session.end_step();
+                }
+            }
+            Event::Press(Control::Button(button)) => self.press_button(button, session, now),
             Event::Release(Control::Button(Button::Home)) => {
-                if core::mem::replace(&mut self.home, Home::Up) == Home::Down {
-                    self.show(Screen::Overview, session);
+                if let Home::Down(_) = core::mem::replace(&mut self.home, Home::Up) {
+                    self.show(self.screen.above(), session);
+                }
+            }
+            Event::Release(Control::Button(Button::Edit)) => {
+                if let EditButton::Down(target) = core::mem::replace(&mut self.edit, EditButton::Up)
+                {
+                    self.open(target, session);
                 }
             }
             Event::Release(Control::Button(_)) => {}
-            Event::Turn(knob, detents) => self.turn(knob, detents, session),
+            Event::Turn(knob, detents) => self.turn(knob, detents, session, now),
+        }
+        if self.screen != Screen::Chop {
+            self.end_replay(session);
         }
     }
 
     /// Draws the part of the present screen that lies on the canvas.
     pub fn draw(&self, canvas: &mut Canvas<'_>, session: &Session, now: Time) {
         draw::screen(canvas, self, session, now);
+    }
+
+    /// Returns what stands for the picture that [`draw`](Self::draw) would draw now.
+    #[must_use]
+    pub fn shown(&self, session: &Session, now: Time) -> Shown {
+        Shown::new(self, session, now, [self.events, session.changes()])
+    }
+
+    pub(crate) fn is_down(&self, key: Key) -> bool {
+        self.hold(key).is_some()
     }
 
     pub(crate) const fn track(&self) -> TrackIndex {
@@ -279,6 +415,19 @@ impl Interface {
 
     pub(crate) const fn top(&self) -> u8 {
         self.top
+    }
+
+    pub(crate) const fn waves(&self) -> &Waves {
+        &self.waves
+    }
+
+    pub(crate) const fn edge(&self) -> Edge {
+        self.edge
+    }
+
+    /// Returns the part of the recording that the editor of a chop is to show.
+    pub(crate) const fn chop_view(&self, recording: u8) -> Part {
+        self.chop_view.part(recording)
     }
 
     pub(crate) const fn value_page(&self) -> ValuePage {
@@ -313,8 +462,9 @@ impl Interface {
     #[must_use]
     pub fn lights(&self, session: &Session, now: Time) -> Lights {
         let mut lights = Lights::default();
+        let status = session.status(NO_SOUND);
         for key in Key::all() {
-            if self.is_lit(key, session, now) {
+            if self.is_lit(key, session, &status, now) {
                 lights.switch_on(Control::Key(key));
             }
         }
@@ -322,16 +472,15 @@ impl Interface {
             lights.switch_on(Control::Button(Button::Play));
         }
         let (is_down_lit, is_up_lit) = match (self.screen, Session::kind(self.track)) {
-            (Screen::Steps, TrackKind::Drums | TrackKind::Sampler) => {
-                (self.page > 0, self.page + 1 < PAGES)
-            }
-            (Screen::Steps | Screen::Track, TrackKind::Synthesizer) => {
+            (Screen::Steps, _) => (self.page > 0, self.page + 1 < PAGES),
+            (Screen::Track, TrackKind::Synthesizer) => {
                 let octave = self.octave();
                 (octave < 0, octave > 0)
             }
             (Screen::Track, TrackKind::Drums | TrackKind::Sampler)
             | (
-                Screen::Overview
+                Screen::Chop
+                | Screen::Overview
                 | Screen::Mixer
                 | Screen::Effects
                 | Screen::Macros
@@ -351,21 +500,18 @@ impl Interface {
         lights
     }
 
-    fn is_lit(&self, key: Key, session: &Session, now: Time) -> bool {
+    fn is_lit(&self, key: Key, session: &Session, status: &Status, now: Time) -> bool {
         let is_down = self.hold(key).is_some();
         match (key.place(), self.screen) {
             (Place::Black(number), screen) if screen.is_for_performing() => {
                 let screen_of_key = Screen::PERFORMING.get(usize::from(number));
                 screen_of_key.map_or_else(
-                    || is_down || is_scene_lit(number - 6, session, now),
+                    || is_down || is_scene_lit(number - 6, session, status, now),
                     |screen| *screen == self.screen,
                 )
             }
             (Place::White(number), Screen::Overview) => {
-                clip_of_key(number).is_some_and(|clip| match session.waiting(clip.track()) {
-                    Some(waiting) if waiting == clip.clip() => now.is_blink_on(),
-                    _ => plays(session, clip),
-                })
+                clip_of_key(number).is_some_and(|clip| is_clip_lit(clip, session, status, now))
             }
             (Place::White(number), Screen::Mixer) => {
                 let Ok(track) = TrackIndex::new(number / 4) else {
@@ -403,21 +549,20 @@ impl Interface {
                 | Screen::Macros
                 | Screen::FirstFree
                 | Screen::SecondFree
-                | Screen::Track,
+                | Screen::Track
+                | Screen::Chop,
             ) => is_down,
         }
     }
 
     fn press_key(&mut self, key: Key, session: &mut Session, now: Time) {
         let place = key.place();
-        let is_home_down = self.home != Home::Up;
         if let Place::Black(number) = place
-            && (self.screen.is_for_performing() || is_home_down)
+            && self.screen.is_for_performing()
         {
             if let Some(screen) = Screen::PERFORMING.get(usize::from(number)) {
-                self.use_home();
                 self.peek_at(key, *screen, session, now);
-            } else if self.screen.is_for_performing() {
+            } else {
                 let action = self.press_performance_key(number - 6, session);
                 self.hold_key(key, action, now);
             }
@@ -429,6 +574,7 @@ impl Interface {
             }
             (Place::White(number), Screen::Mixer) => press_mixer_key(number, session),
             (_, Screen::Track) => self.press_instrument_key(key, session),
+            (_, Screen::Chop) => self.press_chop_key(key, session),
             (_, Screen::Steps) => match (Session::kind(self.track), place) {
                 (TrackKind::Synthesizer, _) => self.press_melody_key(key, session),
                 (_, Place::White(number)) => self.press_step_key(key, number, session),
@@ -451,12 +597,13 @@ impl Interface {
     }
 
     fn hold_key(&mut self, key: Key, action: Action, now: Time) {
-        let screen = self.screen;
+        let (screen, order) = (self.screen, self.events);
         if let Some(hold) = self.holds.get_mut(usize::from(key.number())) {
             *hold = Some(Hold {
                 action,
                 screen,
                 since: now,
+                order,
             });
         }
     }
@@ -464,11 +611,7 @@ impl Interface {
     fn release_key(&mut self, key: Key, session: &mut Session, now: Time) {
         if let Some(peek) = self.peek.take_if(|peek| peek.key == key) {
             if now.millis_since(peek.since) >= TAP_MILLIS {
-                let clip;
-                (self.screen, self.track, clip) = peek.back;
-                if self.screen == Screen::Steps {
-                    self.remember(ClipId::new(self.track, clip));
-                }
+                self.screen = peek.back;
             }
             return;
         }
@@ -499,7 +642,7 @@ impl Interface {
             notes::remove(session, note.place)
         } else if note.origin == Origin::SecondTap {
             let pitch = Pitch::Note(note.place.number);
-            session.edit(&Edit::Split(note.place.clip, note.selected, pitch))
+            session.change(&Edit::Split(note.place.clip, note.selected, pitch))
         } else {
             self.tapped = Some(TappedNote {
                 place: note.place,
@@ -510,10 +653,11 @@ impl Interface {
         self.note(result);
     }
 
-    fn press_button(&mut self, button: Button, session: &mut Session) {
+    fn press_button(&mut self, button: Button, session: &mut Session, now: Time) {
         self.keep_held_notes();
         match button {
-            Button::Home => self.home = Home::Down,
+            Button::Home if self.edit == EditButton::Up => self.home = Home::Down(now),
+            Button::Home => self.edit = EditButton::Used,
             Button::Edit => self.press_edit(session),
             Button::Seq => {
                 let screen = match self.screen {
@@ -524,7 +668,8 @@ impl Interface {
                     | Screen::Macros
                     | Screen::FirstFree
                     | Screen::SecondFree
-                    | Screen::Track => Screen::Steps,
+                    | Screen::Track
+                    | Screen::Chop => Screen::Steps,
                 };
                 if screen == Screen::Steps {
                     self.open_steps(self.clip(), session);
@@ -539,6 +684,10 @@ impl Interface {
                     self.start(session);
                 }
             }
+            Button::OctaveDown | Button::OctaveUp if self.edit != EditButton::Up => {
+                self.edit = EditButton::Used;
+                self.go_back(button == Button::OctaveUp, session);
+            }
             Button::OctaveDown => self.press_octave(-1, session),
             Button::OctaveUp => self.press_octave(1, session),
             Button::Fx
@@ -552,10 +701,12 @@ impl Interface {
         }
     }
 
-    /// Opens the editor of the thing that is held, or goes up a level.
+    /// Remembers what the release of EDIT opens, and takes back what the key of a held
+    /// clip did.
     fn press_edit(&mut self, session: &mut Session) {
+        self.edit = EditButton::Used;
         if self.home != Home::Up {
-            self.use_home();
+            self.home = Home::Used;
             return;
         }
         let clip = self.present_holds().find_map(|hold| match hold.action {
@@ -569,36 +720,44 @@ impl Interface {
         if let Some((clip, undo)) = clip {
             match undo {
                 Undo::Nothing => {}
-                Undo::Cancel(before) => {
-                    if session.waiting(clip.track()) == Some(clip.clip()) {
-                        session.command(Command::CancelLaunch(clip.track()));
-                        if let Some(before) = before {
-                            let launch = Launch::Start(before);
-                            session.command(Command::Launch(clip.track(), launch));
-                        }
+                Undo::Replace(waiting, before) => {
+                    if session.waiting_launch(clip.track()) == waiting {
+                        let_wait(session, clip.track(), before);
                     }
                 }
                 Undo::Stop => session.command(Command::Stop),
             }
-            self.open_steps(clip, session);
-            return;
-        }
-        let is_alone = self
+            self.edit = EditButton::Down(Target::Clip(clip));
+        } else if self.shows_chops()
+            && let Some(number) = self.held_sound()
+        {
+            self.edit = EditButton::Down(Target::Chop(number));
+        } else if self
             .present_holds()
-            .all(|hold| matches!(hold.action, Action::Nothing | Action::Fill));
-        if is_alone {
-            let screen = match self.screen {
-                Screen::Overview => Screen::Track,
-                Screen::Mixer
-                | Screen::Effects
-                | Screen::Macros
-                | Screen::FirstFree
-                | Screen::SecondFree
-                | Screen::Track
-                | Screen::Steps => Screen::Overview,
-            };
-            self.show(screen, session);
+            .all(|hold| matches!(hold.action, Action::Nothing | Action::Fill))
+        {
+            self.edit = EditButton::Down(Target::Selection);
         }
+    }
+
+    /// Goes one level down.
+    fn open(&mut self, target: Target, session: &mut Session) {
+        match target {
+            Target::Clip(clip) => self.open_steps(clip, session),
+            Target::Chop(number) => {
+                self.select_sound(number);
+                self.open_chop(session);
+            }
+            Target::Selection if self.screen == Screen::Overview => {
+                self.show(Screen::Track, session);
+            }
+            Target::Selection if self.shows_chops() => self.open_chop(session),
+            Target::Selection => {}
+        }
+    }
+
+    fn shows_chops(&self) -> bool {
+        self.screen == Screen::Track && Session::kind(self.track) == TrackKind::Sampler
     }
 
     fn press_octave(&mut self, direction: i8, session: &mut Session) {
@@ -610,20 +769,17 @@ impl Interface {
                     self.page = page;
                 }
             }
-            (Screen::Steps | Screen::Track, TrackKind::Synthesizer) => {
-                self.finish_tap(session);
-                let track = usize::from(self.track.number());
-                if let Some(octave) = self.octaves.get_mut(track) {
-                    let moved = (*octave + direction).clamp(-3, 3);
-                    if moved != *octave {
-                        *octave = moved;
-                        self.scroll(12 * direction);
-                    }
+            (Screen::Steps, TrackKind::Synthesizer) => {
+                let page = self.page.checked_add_signed(direction);
+                if page.is_some_and(|page| page < PAGES) {
+                    self.turn_step(PAGE_STEPS.cast_signed() * direction, session);
                 }
             }
+            (Screen::Track, TrackKind::Synthesizer) => self.change_octave(direction),
             (Screen::Track, TrackKind::Drums | TrackKind::Sampler)
             | (
-                Screen::Overview
+                Screen::Chop
+                | Screen::Overview
                 | Screen::Mixer
                 | Screen::Effects
                 | Screen::Macros
@@ -634,7 +790,17 @@ impl Interface {
         }
     }
 
-    fn turn(&mut self, knob: Knob, detents: i8, session: &mut Session) {
+    fn change_octave(&mut self, octaves: i8) {
+        let track = usize::from(self.track.number());
+        if let Some(octave) = self.octaves.get_mut(track) {
+            let old = *octave;
+            *octave = old.saturating_add(octaves).clamp(-3, 3);
+            let moved = *octave - old;
+            self.scroll(12 * moved);
+        }
+    }
+
+    fn turn(&mut self, knob: Knob, detents: i8, session: &mut Session, now: Time) {
         self.keep_held_notes();
         let number = match knob {
             Knob::Select => return self.turn_select(detents, session),
@@ -645,6 +811,11 @@ impl Interface {
                     } else {
                         ValuePage::Sound
                     };
+                } else if self.screen == Screen::Chop {
+                    self.change_break(detents, session, now);
+                } else if self.shows_melody() {
+                    self.finish_tap(session);
+                    self.change_octave(detents);
                 }
                 return;
             }
@@ -663,6 +834,7 @@ impl Interface {
             Screen::Overview => change_strip(number, MixerRow::Level, detents, session),
             Screen::Mixer => change_strip(number, self.mixer_row, detents, session),
             Screen::Steps => self.change_notes(number, detents, session),
+            Screen::Chop => self.turn_chop(number, detents, session, now),
             Screen::Effects
             | Screen::Macros
             | Screen::FirstFree
@@ -716,6 +888,10 @@ impl Interface {
                     self.select_sound(sound);
                 }
             }
+            (Screen::Chop, _) => {
+                self.edge = if detents < 0 { Edge::Start } else { Edge::End };
+                self.show_edge(session);
+            }
             (
                 Screen::Effects
                 | Screen::Macros
@@ -767,18 +943,30 @@ impl Interface {
         }
     }
 
+    /// Launches a clip, or ends the one that plays. A second press takes this back while
+    /// it still waits.
     fn launch(&mut self, clip: ClipId, session: &mut Session) -> Action {
         if !session.has_notes(clip) {
             return Action::Clip(clip, Undo::Nothing);
         }
         self.remember(clip);
-        let before = session.waiting(clip.track());
-        session.command(Command::Launch(clip.track(), Launch::Start(clip.clip())));
-        if session.is_running() {
-            return Action::Clip(clip, Undo::Cancel(before));
+        let track = clip.track();
+        let start = Launch::Start(clip.clip());
+        if !session.is_running() {
+            let_wait(session, track, start);
+            session.command(Command::Start);
+            return Action::Clip(clip, Undo::Stop);
         }
-        session.command(Command::Start);
-        Action::Clip(clip, Undo::Stop)
+        let before = session.waiting_launch(track);
+        let is_playing = session.position(clip).is_some();
+        let next = match before {
+            Launch::Stop if is_playing => Launch::Keep,
+            _ if before == start => Launch::Keep,
+            _ if is_playing => Launch::Stop,
+            _ => start,
+        };
+        let_wait(session, track, next);
+        Action::Clip(clip, Undo::Replace(next, before))
     }
 
     /// Launches the clips of a scene that hold notes. The other tracks play on.
@@ -833,6 +1021,138 @@ impl Interface {
         Action::Sound(self.track)
     }
 
+    /// Plays a chop and shows it in the editor.
+    fn press_chop_key(&mut self, key: Key, session: &mut Session) -> Action {
+        self.end_replay(session);
+        let before = self.sound();
+        let action = self.press_instrument_key(key, session);
+        if self.sound() != before {
+            self.open_chop(session);
+        }
+        action
+    }
+
+    /// Returns the number of the sound whose key went down last on this screen and is
+    /// still down.
+    fn held_sound(&self) -> Option<u8> {
+        let held = Key::all().filter_map(|key| {
+            let hold = self.hold(key).filter(|hold| hold.screen == self.screen)?;
+            match (hold.action, key.place()) {
+                (Action::Sound(_), Place::White(number)) => Some((hold.order, number)),
+                _ => None,
+            }
+        });
+        held.max().map(|(_, number)| number)
+    }
+
+    /// Returns the chop in the editor.
+    fn shown_chop(&self, session: &Session) -> Option<Chop> {
+        let is_open = self.screen == Screen::Chop;
+        session.chops().get(self.sound()).filter(|_| is_open)
+    }
+
+    /// Returns the number of samples in a recording.
+    fn samples(session: &Session, recording: u8) -> u32 {
+        let recording = session.breaks().get(usize::from(recording));
+        recording.map_or(0, Recording::samples)
+    }
+
+    fn open_chop(&mut self, session: &mut Session) {
+        if self.screen != Screen::Chop {
+            self.show(Screen::Chop, session);
+        }
+        self.waves.close_view();
+        self.edge = Edge::Start;
+        if let Some(chop) = self.shown_chop(session) {
+            self.chop_view = View::around(chop, Self::samples(session, chop.recording()));
+        }
+    }
+
+    fn show_edge(&mut self, session: &Session) {
+        if let Some(chop) = self.shown_chop(session) {
+            let samples = Self::samples(session, chop.recording());
+            self.chop_view = self.chop_view.showing(self.edge.of(chop), samples);
+        }
+    }
+
+    fn turn_chop(&mut self, knob: u8, detents: i8, session: &mut Session, now: Time) {
+        let Some(chop) = self.shown_chop(session) else {
+            return;
+        };
+        let samples = Self::samples(session, chop.recording());
+        let edge = self.edge.of(chop);
+        match knob {
+            2 => self.chop_view = self.chop_view.zoom(detents, edge, samples),
+            3 => self.chop_view = self.chop_view.scroll(detents, samples),
+            _ => {
+                let step = if knob == 1 {
+                    chop::Step::Fine
+                } else {
+                    chop::Step::Coarse
+                };
+                let sample = self.chop_view.moved(edge, detents, step);
+                self.change_chop(
+                    chop::with_edge(chop, self.edge, sample, samples),
+                    session,
+                    now,
+                );
+                self.show_edge(session);
+            }
+        }
+    }
+
+    /// Takes another recording for the chop in the editor.
+    fn change_break(&mut self, detents: i8, session: &mut Session, now: Time) {
+        let Some(chop) = self.shown_chop(session) else {
+            return;
+        };
+        let recording = moved(chop.recording(), detents, session.breaks().len());
+        let lengths = [chop.recording(), recording].map(|number| Self::samples(session, number));
+        let [_, samples] = lengths;
+        if recording != chop.recording()
+            && let Some(chop) = chop::from_recording(chop, recording, lengths.into())
+        {
+            self.change_chop(chop, session, now);
+            self.chop_view = View::around(chop, samples);
+        }
+    }
+
+    /// Changes the chop in the editor and lets the user hear it.
+    fn change_chop(&mut self, chop: Chop, session: &mut Session, now: Time) {
+        if session.chops().get(self.sound()) == Some(chop) {
+            return;
+        }
+        let result = session.set_chop(self.sound(), chop);
+        self.note(result);
+        if result.is_err() {
+            return;
+        }
+        match &mut self.replay {
+            Some(replay) if now.millis_since(replay.since) < REPLAY_MILLIS => replay.is_due = true,
+            _ => self.replay_chop(session, now),
+        }
+    }
+
+    /// Plays the chop in the editor from its start.
+    fn replay_chop(&mut self, session: &mut Session, now: Time) {
+        self.end_replay(session);
+        let key = Key::white(self.sound());
+        if let (Some(key), Ok(number)) = (key, NoteNumber::new(self.sound())) {
+            session.play(self.track, key, number, Level::FULL);
+            self.replay = Some(Replay {
+                key,
+                since: now,
+                is_due: false,
+            });
+        }
+    }
+
+    fn end_replay(&mut self, session: &mut Session) {
+        if let Some(replay) = self.replay.take() {
+            session.end(self.track, replay.key);
+        }
+    }
+
     /// Enters a note at a step of the selected sound, or takes hold of the one there.
     fn press_step_key(&mut self, key: Key, number: u8, session: &mut Session) -> Action {
         let step = notes::step(self.page * PAGE_STEPS + number);
@@ -879,9 +1199,6 @@ impl Interface {
                 step: note.step(),
                 ..here
             };
-            if self.held_notes().any(|held| held == place) {
-                return Action::Sound(self.track);
-            }
             let origin = first_tap.map_or(Origin::Old, |_| Origin::SecondTap);
             (place, origin)
         } else {
@@ -902,8 +1219,7 @@ impl Interface {
 
     fn peek_at(&mut self, key: Key, screen: Screen, session: &mut Session, now: Time) {
         self.finish_tap(session);
-        let present = (self.screen, self.track, self.clip_of(self.track));
-        let back = self.peek.map_or(present, |peek| peek.back);
+        let back = self.peek.map_or(self.screen, |peek| peek.back);
         self.peek = Some(Peek {
             key,
             since: now,
@@ -936,18 +1252,68 @@ impl Interface {
     fn finish_tap(&mut self, session: &mut Session) {
         if let Some(tapped) = self.tapped.take() {
             self.note(notes::remove(session, tapped.place));
+            if self.is_every_key_up() {
+                session.end_step();
+            }
         }
     }
 
-    const fn note(&mut self, result: Result<(), EditError>) {
+    const fn note(&mut self, result: Result<(), HistoryError>) {
         if let Err(error) = result {
             self.refusal = Some(error);
         }
     }
 
-    const fn use_home(&mut self) {
-        if matches!(self.home, Home::Down) {
-            self.home = Home::Used;
+    fn is_every_key_up(&self) -> bool {
+        self.holds.iter().all(Option::is_none)
+    }
+
+    /// Ends the last step of the undo if an event begins another one.
+    ///
+    /// A step lasts while any key is down. With every key up, it lasts while the same
+    /// knob turns without a pause.
+    fn begin_gesture(&mut self, event: Event, session: &mut Session, now: Time) {
+        if !self.is_every_key_up() {
+            self.turned = None;
+            return;
+        }
+        let turned = match event {
+            Event::Turn(knob, _) => Some((knob, now)),
+            Event::Press(_) => None,
+            Event::Release(_) => return,
+        };
+        let goes_on = matches!(
+            (self.turned, turned),
+            (Some((old, since)), Some((new, _)))
+                if old == new && now.millis_since(since) < PAUSE_MILLIS
+        );
+        self.turned = turned;
+        if !goes_on {
+            session.end_step();
+        }
+    }
+
+    /// Takes back the last step of the undo, or does the last one again, and shows what
+    /// has changed if it belongs to the present editor.
+    fn go_back(&mut self, is_redo: bool, session: &mut Session) {
+        self.finish_tap(session);
+        self.let_go_of_notes(session);
+        let changed = if is_redo {
+            session.redo()
+        } else {
+            session.undo()
+        };
+        match (changed, self.screen) {
+            (Some(Changed::Clip(clip)), Screen::Steps) if clip != self.clip() => {
+                self.open_steps(clip, session);
+            }
+            (Some(Changed::Other(key)), Screen::Chop) => {
+                if let Ok(number) = u8::try_from(key) {
+                    self.select_sound(number);
+                    self.open_chop(session);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1050,19 +1416,59 @@ fn clips_of_scene(scene: SceneIndex) -> impl Iterator<Item = ClipId> {
     TrackIndex::all().filter_map(move |track| Some(ClipId::new(track, clip?)))
 }
 
-fn plays(session: &Session, clip: ClipId) -> bool {
-    session.position(clip).is_some()
+/// Lets a launch wait on a track in place of any other one.
+fn let_wait(session: &mut Session, track: TrackIndex, launch: Launch) {
+    session.command(match launch {
+        Launch::Keep => Command::CancelLaunch(track),
+        Launch::Stop | Launch::Start(_) => Command::Launch(track, launch),
+    });
 }
 
-fn is_scene_lit(number: u8, session: &Session, now: Time) -> bool {
+/// Returns whether the flash of what waits on a track is on. It is twice as fast as the
+/// beat, and starts with the launch.
+pub(crate) fn is_wait_on(track: TrackStatus, now: Time) -> bool {
+    const HALF_BEAT: u32 = PULSES_PER_QUARTER as u32 / 2;
+    track.pulses_until_launch().map_or_else(
+        || now.is_blink_on(),
+        |pulses| {
+            let passed = (HALF_BEAT - pulses % HALF_BEAT) % HALF_BEAT;
+            passed < HALF_BEAT / 2
+        },
+    )
+}
+
+/// Returns the light of the key of a clip: dark for an empty one, on for one with notes,
+/// and flashing for one that plays, waits, or is about to end.
+fn is_clip_lit(clip: ClipId, session: &Session, status: &Status, now: Time) -> bool {
+    let track = status.track(clip.track());
+    let position = track
+        .position()
+        .filter(|_| track.clip() == Some(clip.clip()));
+    match (track.waiting(), position) {
+        (Launch::Start(waiting), _) if waiting == clip.clip() => is_wait_on(track, now),
+        (Launch::Stop, Some(_)) => is_wait_on(track, now),
+        (_, Some(position)) => session.is_beat_on(clip, position),
+        (_, None) => session.has_notes(clip),
+    }
+}
+
+fn is_scene_lit(number: u8, session: &Session, status: &Status, now: Time) -> bool {
     let Ok(scene) = SceneIndex::new(number) else {
         return false;
     };
     let clips = || clips_of_scene(scene).filter(|clip| session.has_notes(*clip));
-    if clips().any(|clip| session.waiting(clip.track()) == Some(clip.clip())) {
-        return now.is_blink_on();
+    let waits = |clip: &ClipId| {
+        let launch = status.track(clip.track()).waiting();
+        launch == Launch::Start(clip.clip())
+    };
+    if let Some(clip) = clips().find(waits) {
+        return is_wait_on(status.track(clip.track()), now);
     }
-    clips().next().is_some() && clips().all(|clip| plays(session, clip))
+    clips().next().is_some()
+        && clips().all(|clip| {
+            let track = status.track(clip.track());
+            track.position().is_some() && track.clip() == Some(clip.clip())
+        })
 }
 
 fn press_mixer_key(number: u8, session: &mut Session) -> Action {

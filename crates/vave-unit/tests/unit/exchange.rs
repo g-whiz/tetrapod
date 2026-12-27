@@ -3,7 +3,9 @@ use std::io::ErrorKind;
 
 use vave_unit::Outcome;
 
-use crate::fake::{Fake, START_TIME, STATUS, STATUS_REQUEST, STATUS_TEXT, World};
+use crate::fake::{
+    Fake, LOAD_TEXT, START_TIME, STATUS, STATUS_REQUEST, STATUS_TEXT, STATUS_WITH_LOAD, Task, World,
+};
 
 const DOWNLOAD_MODE: [u8; 6] = [0xf0, 0x22, 0x24, 0x35, 0x7d, 0xf7];
 
@@ -38,6 +40,27 @@ fn status_prints_and_stores_the_answer_with_the_time_of_the_answer() {
     assert_eq!(output, format!("time = {START_TIME}\n{STATUS_TEXT}"));
     assert_eq!(fake.world().stored, [output]);
     assert_eq!(fake.sent(), [STATUS_REQUEST]);
+}
+
+#[test]
+fn an_answer_with_the_load_adds_lines() {
+    let (result, output) = answering(vec![STATUS_WITH_LOAD.to_vec()]).run(&["status"]);
+    result.expect("the unit answers");
+    let lines = output.split_once('\n').expect("the time comes first").1;
+    let status = STATUS_TEXT.replace("test_build = unknown", "test_build = no");
+    assert_eq!(lines, format!("{status}{LOAD_TEXT}"));
+}
+
+#[test]
+fn an_answer_with_the_length_of_another_version_is_damaged() {
+    let mut old_with_load = STATUS_WITH_LOAD;
+    old_with_load[5] = 1;
+    let mut impossible_display = STATUS_WITH_LOAD;
+    impossible_display[22] = 2;
+    for answer in [old_with_load, impossible_display] {
+        let fake = answering(vec![answer.to_vec()]);
+        assert_eq!(fake.fail(&["status"]), 6, "{answer:?}");
+    }
 }
 
 #[test]
@@ -253,7 +276,7 @@ fn a_message_goes_out_whole_when_the_device_takes_it_in_pieces() {
 #[test]
 fn a_status_that_cannot_be_stored_is_still_printed() {
     let fake = Fake::healthy();
-    fake.world().storage_fails = true;
+    fake.world().failing.push(Task::Store);
     let (result, output) = fake.run(&["status"]);
     assert_eq!(result.expect_err("the store is full").exit_code(), 1);
     assert!(output.ends_with(STATUS_TEXT));
@@ -269,9 +292,10 @@ fn each_test_command_follows_an_answered_status_request() {
         ("panic", 0x14),
         ("fail-starts-stopped", 0x15),
         ("fail-starts-without-usb", 0x16),
+        ("play-demo", 0x17),
     ];
     for (name, number) in commands {
-        let fake = Fake::healthy();
+        let fake = Fake::test_build();
         let (result, output) = fake.run(&["test", name]);
         result.expect("the command is sent");
         assert_eq!(output, format!("sent = {name}\n"));
@@ -280,6 +304,31 @@ fn each_test_command_follows_an_answered_status_request() {
             [STATUS_REQUEST, [0xf0, 0x7d, 0x56, 0x42, number, 0xf7]]
         );
     }
+}
+
+#[test]
+fn only_a_test_build_gets_the_messages_for_test_builds() {
+    for command in [
+        &["test", "panic"][..],
+        &["prove", "watchdog"],
+        &["prove", "rec"],
+    ] {
+        for status in [&STATUS[..], &STATUS_WITH_LOAD] {
+            let fake = answering(vec![status.to_vec()]);
+            assert_eq!(fake.fail(command), 8, "{command:?}");
+            assert_eq!(fake.sent(), [STATUS_REQUEST]);
+        }
+    }
+}
+
+#[test]
+fn a_clock_before_1970_is_no_time() {
+    let fake = Fake::healthy();
+    fake.world().failing.push(Task::TellTime);
+    for command in ["status", "wait", "keep-alive"] {
+        assert_eq!(fake.fail(&[command]), 1, "{command}");
+    }
+    assert_eq!(fake.world().stored, [""; 0]);
 }
 
 #[test]

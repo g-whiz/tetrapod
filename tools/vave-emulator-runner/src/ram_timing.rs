@@ -1,15 +1,18 @@
 //! The timing program, called as the mask ROM calls a program in download mode.
 
-use core::{error::Error, fmt, ops::Range};
+use core::{error::Error, fmt, iter::zip, ops::Range};
 use std::collections::HashSet;
 
-use fm1_core::{Bus, Cpu};
+use fm1_core::Cpu;
 use vave_ram_timing::{
-    CASES, CYCLE_LIMIT, Case, FIRST_COMMAND, IMAGE_START, KNOWN_CYCLES, READ_RAM, RESULT_WORDS,
-    RESULTS_START, Results, TIMER_MHZ, Work,
+    CASES, CYCLE_LIMIT, Case, FIRST_COMMAND, IMAGE_START, KNOWN_CASE, KNOWN_CYCLES, READ_RAM,
+    RESULT_WORDS, RESULTS_START, Results, TIMER_MHZ, Work,
 };
 
-use crate::cost::{Cost, Meter};
+use crate::{
+    cost::{Cost, Meter},
+    download_mode::{ANSWER_BYTES, Command, ROM_STACK, Rom, Rules, place},
+};
 
 const IMAGE_END: u32 = 0x01c7_f000;
 /// The place of the two words that say where the data and the stack start.
@@ -18,18 +21,7 @@ const STACK_BYTES: u32 = 0x4000;
 /// The stack that the program must leave unused in every case.
 const STACK_RESERVE: u32 = 0x800;
 
-const PARAMETERS: u32 = 0x01c0_6000;
-const HANDLER_PLACE: u32 = 0x01c0_6100;
-const BLOCK: u32 = 0x01c0_6201;
-const BLOCK_BYTES: usize = 31;
-const ANSWER: u32 = 0x01c0_6300;
-const ANSWER_BYTES: usize = 16;
-const ROM_STACK: Range<u32> = 0x01c0_7000..0x01c0_7100;
 const SEND: u32 = 0x0010_0000;
-const RECEIVE: u32 = 0x0010_0080;
-const RETURN: u32 = 0x0010_00c0;
-const JUNK: u32 = 0xa5a5_5a00;
-const PART_BYTES: usize = 512;
 
 const TIMER_CONTROL: u32 = 0x0001_0800;
 const TIMER_COUNT: u32 = 0x0001_0804;
@@ -171,66 +163,68 @@ struct Registers {
     counter_control: u32,
 }
 
-/// The memory and the registers that the program may use. Any other access is
-/// recorded.
-struct Memory {
+/// The program with its memory and the registers that it may use.
+struct Program {
     image: Vec<u8>,
     code: Range<u32>,
     data: Range<u32>,
-    parameters: [u8; 12],
-    handler: [u8; 4],
-    block: [u8; BLOCK_BYTES],
-    answer: [u8; ANSWER_BYTES],
-    rom_stack: Vec<u8>,
     registers: Registers,
     clocks: Clocks,
     meter: Meter,
     total: Cost,
-    misuse: Option<String>,
+    lowest_stack: u32,
 }
 
-fn place(start: u32, length: usize, address: u32, bytes: usize) -> Option<Range<usize>> {
-    let first = usize::try_from(address.checked_sub(start)?).ok()?;
-    let end = first.checked_add(bytes)?;
-    (end <= length).then_some(first..end)
-}
-
-fn is_aligned(address: u32, length: usize) -> bool {
-    usize::try_from(address).is_ok_and(|address| address.is_multiple_of(length))
-}
-
-impl Memory {
-    fn ram(&self, address: u32, length: usize) -> Option<&[u8]> {
-        let find = |start, bytes: &'_ [u8]| place(start, bytes.len(), address, length);
-        if let Some(place) = find(IMAGE_START, &self.image) {
-            return self.image.get(place);
+impl Program {
+    /// Splits `image` into its parts, as the two words near its start name them.
+    fn new(image: &[u8], clocks: Clocks) -> Result<Self, String> {
+        let word = |address| {
+            let place = place(IMAGE_START, image.len(), address, 4)?;
+            let bytes = <[u8; 4]>::try_from(image.get(place)?).ok()?;
+            Some(u32::from_le_bytes(bytes))
+        };
+        let end = u32::try_from(image.len())
+            .ok()
+            .and_then(|length| IMAGE_START.checked_add(length))
+            .filter(|end| *end <= IMAGE_END)
+            .ok_or("it reaches the records of the firmware")?;
+        let bounds = word(BOUNDS).zip(word(BOUNDS + 4));
+        let (data, stack) = bounds.ok_or("it is too short")?;
+        if !(results_end()? < data && data < stack && stack + STACK_BYTES < end) {
+            return Err("it names no place for its data and its stack".to_owned());
         }
-        if let Some(place) = find(PARAMETERS, &self.parameters) {
-            return self.parameters.get(place);
-        }
-        if let Some(place) = find(BLOCK, &self.block) {
-            return self.block.get(place);
-        }
-        if let Some(place) = find(ANSWER, &self.answer) {
-            return self.answer.get(place);
-        }
-        find(ROM_STACK.start, &self.rom_stack).and_then(|place| self.rom_stack.get(place))
+        let (timer_control, counter_control) = match clocks {
+            Clocks::Taken => (0x19, 0x107),
+            Clocks::Estimate(_) | Clocks::Stopped => (0x8000, 0x100),
+        };
+        Ok(Self {
+            image: image.to_vec(),
+            code: IMAGE_START..data,
+            data: data..end,
+            registers: Registers {
+                timer_control,
+                timer_count: 0x1234,
+                timer_period: 0x5678,
+                counter_control,
+            },
+            clocks,
+            meter: Meter::default(),
+            total: Cost::default(),
+            lowest_stack: stack + STACK_BYTES,
+        })
     }
 
-    fn writable_ram(&mut self, address: u32, length: usize) -> Option<&mut [u8]> {
-        let results = place(RESULTS_START, 4 * RESULT_WORDS, address, length);
-        if results.is_some() || self.data.contains(&address) {
-            let place = place(IMAGE_START, self.image.len(), address, length)?;
-            return self.image.get_mut(place);
-        }
-        if let Some(place) = place(HANDLER_PLACE, self.handler.len(), address, length) {
-            return self.handler.get_mut(place);
-        }
-        if let Some(place) = place(ANSWER, self.answer.len(), address, length) {
-            return self.answer.get_mut(place);
-        }
-        let place = place(ROM_STACK.start, self.rom_stack.len(), address, length)?;
-        self.rom_stack.get_mut(place)
+    fn ram(&self, address: u32, length: usize) -> Option<&[u8]> {
+        let place = place(IMAGE_START, self.image.len(), address, length)?;
+        self.image.get(place)
+    }
+
+    fn window(&self, address: u32) -> u64 {
+        let bytes = self.ram(address, 6).unwrap_or_default();
+        bytes
+            .iter()
+            .rev()
+            .fold(0, |word, byte| word << 8 | u64::from(*byte))
     }
 
     /// Returns the cycles since the start, by the estimate that the counter shows.
@@ -290,45 +284,68 @@ impl Memory {
             _ => None,
         }
     }
+}
 
-    fn load<const N: usize>(&mut self, address: u32) -> [u8; N] {
-        let mut value = [0; N];
-        if is_aligned(address, N) {
-            if let Some(bytes) = self.ram(address, N) {
-                value.copy_from_slice(bytes);
-                return value;
-            }
-            if N == 4
-                && let Some(word) = self.read_register(address)
-            {
-                value.copy_from_slice(&word.to_le_bytes());
-                return value;
-            }
+impl Rules for Program {
+    fn read(&mut self, address: u32, value: &mut [u8]) -> bool {
+        if let Some(bytes) = self.ram(address, value.len()) {
+            value.copy_from_slice(bytes);
+            return true;
         }
-        self.record("read", address, N);
-        value
-    }
-
-    fn store<const N: usize>(&mut self, address: u32, value: [u8; N]) {
-        if is_aligned(address, N) {
-            if let Some(bytes) = self.writable_ram(address, N) {
-                bytes.copy_from_slice(&value);
-                return;
-            }
-            if let Ok(word) = <[u8; 4]>::try_from(value.as_slice())
-                && let Some(register) = self.register_to_write(address)
-            {
-                *register = u32::from_le_bytes(word);
-                return;
-            }
+        if value.len() == 4
+            && let Some(word) = self.read_register(address)
+        {
+            value.copy_from_slice(&word.to_le_bytes());
+            return true;
         }
-        self.record("wrote", address, N);
+        false
     }
 
-    fn record(&mut self, verb: &str, address: u32, length: usize) {
-        self.misuse
-            .get_or_insert_with(|| format!("it {verb} {length} bytes at {address:#010x}"));
+    fn write(&mut self, address: u32, value: &[u8]) -> bool {
+        let results = place(RESULTS_START, 4 * RESULT_WORDS, address, value.len());
+        if results.is_some() || self.data.contains(&address) {
+            let place = place(IMAGE_START, self.image.len(), address, value.len());
+            return place.is_some_and(|place| {
+                self.image[place].copy_from_slice(value);
+                true
+            });
+        }
+        let word = <[u8; 4]>::try_from(value).map(u32::from_le_bytes);
+        match (word, self.register_to_write(address)) {
+            (Ok(word), Some(register)) => {
+                *register = word;
+                true
+            }
+            _ => false,
+        }
     }
+
+    fn image(&self) -> (u32, &[u8]) {
+        (IMAGE_START, &self.image)
+    }
+
+    fn code(&self) -> Range<u32> {
+        self.code.clone()
+    }
+
+    fn part(&self, address: u32, length: usize) -> Option<Vec<u8>> {
+        place(RESULTS_START, 4 * RESULT_WORDS, address, length)?;
+        self.ram(address, length).map(<[u8]>::to_vec)
+    }
+
+    fn follow(&mut self, address: u32, cpu: &Cpu) -> Result<(), String> {
+        if !ROM_STACK.contains(&cpu.sp) && cpu.sp != ROM_STACK.end {
+            self.lowest_stack = self.lowest_stack.min(cpu.sp);
+        }
+        let window = self.window(address);
+        self.meter.add(address, cpu.pc, || window)
+    }
+}
+
+/// Returns the first address after the results.
+fn results_end() -> Result<u32, String> {
+    let bytes = u32::try_from(4 * RESULT_WORDS).map_err(|error| error.to_string())?;
+    Ok(RESULTS_START + bytes)
 }
 
 /// Returns the lower half, as a counter of 32 bits shows it.
@@ -337,239 +354,63 @@ const fn low_word(value: u64) -> u32 {
     u32::from_le_bytes([a, b, c, d])
 }
 
-impl Bus for Memory {
-    fn read8(&mut self, addr: u32) -> u8 {
-        u8::from_le_bytes(self.load(addr))
-    }
-
-    fn read16(&mut self, addr: u32) -> u16 {
-        u16::from_le_bytes(self.load(addr))
-    }
-
-    fn read32(&mut self, addr: u32) -> u32 {
-        u32::from_le_bytes(self.load(addr))
-    }
-
-    fn fetch32(&mut self, addr: u32) -> u32 {
-        let mut word = [0; 4];
-        for (byte, address) in word.iter_mut().zip(addr..) {
-            if let Some([value]) = self.ram(address, 1) {
-                *byte = *value;
-            }
-        }
-        u32::from_le_bytes(word)
-    }
-
-    fn write8(&mut self, addr: u32, value: u8) {
-        self.store(addr, value.to_le_bytes());
-    }
-
-    fn write16(&mut self, addr: u32, value: u16) {
-        self.store(addr, value.to_le_bytes());
-    }
-
-    fn write32(&mut self, addr: u32, value: u32) {
-        self.store(addr, value.to_le_bytes());
-    }
-}
-
-/// The mask ROM in download mode, as far as the program sees it.
-struct Rom {
-    cpu: Cpu,
-    memory: Memory,
-    handler: u32,
-    sent: Vec<u8>,
+/// The timing program under the ROM, which times each of its commands.
+struct Run {
+    rom: Rom<Program>,
     last: CommandCycles,
     longest: CommandCycles,
     longest_of_load: CommandCycles,
-    lowest_stack: u32,
 }
 
-impl Rom {
-    fn new(image: &[u8], clocks: Clocks) -> Result<Self, String> {
-        let word = |address| {
-            let place = place(IMAGE_START, image.len(), address, 4)?;
-            let bytes = <[u8; 4]>::try_from(image.get(place)?).ok()?;
-            Some(u32::from_le_bytes(bytes))
-        };
-        let end = u32::try_from(image.len())
-            .ok()
-            .and_then(|length| IMAGE_START.checked_add(length))
-            .filter(|end| *end <= IMAGE_END)
-            .ok_or("it reaches the records of the firmware")?;
-        let bounds = word(BOUNDS).zip(word(BOUNDS + 4));
-        let (data, stack) = bounds.ok_or("it is too short")?;
-        let results_end = RESULTS_START + 4 * low_word(RESULT_WORDS as u64);
-        if !(results_end < data && data < stack && stack + STACK_BYTES < end) {
-            return Err("it names no place for its data and its stack".to_owned());
-        }
-        let (timer_control, counter_control) = match clocks {
-            Clocks::Taken => (0x19, 0x107),
-            Clocks::Estimate(_) | Clocks::Stopped => (0x8000, 0x100),
-        };
-        Ok(Self {
-            cpu: Cpu::new(IMAGE_START),
-            memory: Memory {
-                image: image.to_vec(),
-                code: IMAGE_START..data,
-                data: data..end,
-                parameters: [0; 12],
-                handler: [0; 4],
-                block: [0; BLOCK_BYTES],
-                answer: [0; ANSWER_BYTES],
-                rom_stack: vec![0xee; 0x100],
-                registers: Registers {
-                    timer_control,
-                    timer_count: 0x1234,
-                    timer_period: 0x5678,
-                    counter_control,
-                },
-                clocks,
-                meter: Meter::default(),
-                total: Cost::default(),
-                misuse: None,
-            },
-            handler: 0,
-            sent: Vec::new(),
+impl Run {
+    fn new(program: Program) -> Self {
+        Self {
+            rom: Rom::new(program, STEP_LIMIT),
             last: CommandCycles::default(),
             longest: CommandCycles::default(),
             longest_of_load: CommandCycles::default(),
-            lowest_stack: stack + STACK_BYTES,
-        })
+        }
     }
 
-    /// Calls `function` and returns its result.
-    fn call(&mut self, function: u32, arguments: [u32; 2]) -> Result<u32, String> {
-        self.sent.clear();
-        let mut registers = [0; 16];
-        for (register, junk) in registers.iter_mut().zip(JUNK..) {
-            *register = junk;
-        }
-        registers[..2].copy_from_slice(&arguments);
-        self.cpu.regs = registers;
-        self.cpu.sp = ROM_STACK.end;
-        self.cpu.rets = RETURN;
-        self.cpu.pc = function;
-        let before = self.memory.registers;
-        let start = self.memory.cycles();
-
-        for _ in 0..STEP_LIMIT {
-            let pc = self.cpu.pc;
-            if pc == RETURN {
-                if self.cpu.sp != ROM_STACK.end || self.cpu.regs[4..] != registers[4..] {
-                    return Err("it changed a register that it must preserve".to_owned());
-                }
-                if self.memory.registers != before {
-                    return Err("it did not put a register of the chip back".to_owned());
-                }
-                let end = self.memory.cycles();
-                let cycles = end.high - start.high;
-                self.last = CommandCycles {
-                    high: cycles,
-                    calibrated: end.calibrated - start.calibrated,
-                };
-                self.longest = self.longest.or_longer(self.last);
-                if cycles > CYCLE_LIMIT {
-                    return Err(format!("it took {cycles} cycles, more than {CYCLE_LIMIT}"));
-                }
-                return Ok(self.cpu.regs[0]);
-            }
-            if pc == SEND {
-                self.receive_part()?;
-                continue;
-            }
-            if !self.memory.code.contains(&pc) {
-                return Err(format!("it jumped to {pc:#010x}"));
-            }
-            self.cpu
-                .step(&mut self.memory)
-                .map_err(|error| format!("{error:?} at {pc:#010x}"))?;
-            if let Some(misuse) = &self.memory.misuse {
-                return Err(format!("{misuse}, at {pc:#010x}"));
-            }
-            if !ROM_STACK.contains(&self.cpu.sp) && self.cpu.sp != ROM_STACK.end {
-                self.lowest_stack = self.lowest_stack.min(self.cpu.sp);
-            }
-            let window = self.window(pc);
-            self.memory.meter.add(pc, self.cpu.pc, || window)?;
-        }
-        Err(format!("it did not return within {STEP_LIMIT} steps"))
+    const fn program(&mut self) -> &mut Program {
+        &mut self.rom.memory.rules
     }
 
-    fn window(&self, address: u32) -> u64 {
-        let bytes = self.memory.ram(address, 6).unwrap_or_default();
-        bytes
-            .iter()
-            .rev()
-            .fold(0, |word, byte| word << 8 | u64::from(*byte))
+    /// Times what `call` does, which must put every register of the chip back.
+    fn time<T>(
+        &mut self,
+        call: impl FnOnce(&mut Rom<Program>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let before = self.program().registers;
+        let start = self.program().cycles();
+        let result = call(&mut self.rom)?;
+        if self.program().registers != before {
+            return Err("it did not put a register of the chip back".to_owned());
+        }
+        let end = self.program().cycles();
+        let cycles = end.high - start.high;
+        self.last = CommandCycles {
+            high: cycles,
+            calibrated: end.calibrated - start.calibrated,
+        };
+        self.longest = self.longest.or_longer(self.last);
+        if cycles > CYCLE_LIMIT {
+            return Err(format!("it took {cycles} cycles, more than {CYCLE_LIMIT}"));
+        }
+        Ok(result)
     }
 
-    /// Acts as the send function, which may change every register that a callee does
-    /// not have to preserve.
-    fn receive_part(&mut self) -> Result<(), String> {
-        let [address, length, ..] = self.cpu.regs;
-        let bytes = usize::try_from(length).unwrap_or(usize::MAX);
-        if bytes == 0 || bytes > PART_BYTES {
-            return Err(format!("it sent a part of {bytes} bytes"));
-        }
-        if !ROM_STACK.contains(&self.cpu.sp) {
-            return Err("it called the ROM on its own stack".to_owned());
-        }
-        let is_answer = place(ANSWER, ANSWER_BYTES, address, bytes).is_some();
-        let is_result = place(RESULTS_START, 4 * RESULT_WORDS, address, bytes).is_some();
-        match self.memory.ram(address, bytes) {
-            Some(part) if is_answer || is_result => self.sent.extend_from_slice(part),
-            _ => return Err(format!("it sent {bytes} bytes from {address:#010x}")),
-        }
-        self.cpu.pc = self.cpu.rets;
-        self.cpu.rets = JUNK;
-        self.cpu.regs[..4].fill(JUNK);
-        self.cpu.flags = !self.cpu.flags & 0xf;
-        Ok(())
-    }
-
-    fn install(&mut self) -> Result<(), String> {
-        let words = [SEND, RECEIVE, HANDLER_PLACE].map(u32::to_le_bytes);
-        self.memory.parameters.copy_from_slice(words.as_flattened());
-        let result = self.call(IMAGE_START, [PARAMETERS, 1])?;
-        if result != 0 || !self.sent.is_empty() {
-            return Err(format!("its start returned {result:#x}, expected 0"));
-        }
-        self.handler = u32::from_le_bytes(self.memory.handler);
-        if !self.memory.code.contains(&self.handler) {
-            return Err(format!("it installed the handler {:#010x}", self.handler));
-        }
-        Ok(())
-    }
-
-    /// Sends one command block, laid out as M-Flasher does it.
     fn command(&mut self, opcode: u16, address: u32, length: u16) -> Result<u32, String> {
-        let wanted = if opcode == READ_RAM { length } else { 16 };
-        let block = &mut self.memory.block;
-        block.fill(0xff);
-        block[..4].copy_from_slice(b"USBC");
-        block[8..12].copy_from_slice(&u32::from(wanted).to_le_bytes());
-        block[12] = 0x80;
-        block[13] = 0;
-        block[14] = 16;
-        block[15..17].copy_from_slice(&opcode.to_be_bytes());
-        block[17..21].copy_from_slice(&address.to_be_bytes());
-        block[21..23].copy_from_slice(&length.to_be_bytes());
-        self.memory.answer.fill(0x55);
-        self.call(self.handler, [BLOCK, ANSWER])
+        self.time(|rom| rom.command(command(opcode, address, length)))
     }
 
     fn expect_refusal(&mut self, opcode: u16, address: u32, length: u16) -> Result<(), String> {
-        let result = self.command(opcode, address, length)?;
-        if result != 0 || !self.sent.is_empty() {
-            return Err(format!("it returned {result:#x}, expected 0 and no data"));
-        }
-        Ok(())
+        self.time(|rom| rom.expect_refusal(command(opcode, address, length)))
     }
 
     fn run_case(&mut self, case: &Case, opcode: u16) -> Result<(), String> {
         for command in 1..=case.commands() {
-            self.run_command(opcode, command == case.commands())
+            self.run_command(opcode, case.commands() > 1 && command == 1)
                 .map_err(|reason| format!("command {command}: {reason}"))?;
             if case.commands() > 1 {
                 self.longest_of_load = self.longest_of_load.or_longer(self.last);
@@ -578,17 +419,18 @@ impl Rom {
         Ok(())
     }
 
-    /// Sends one command of a case. Only the first command of a load may give no
-    /// sample yet.
-    fn run_command(&mut self, opcode: u16, is_last: bool) -> Result<(), String> {
+    /// Sends one command of a case. Only the first command of a load, which sets it up, may
+    /// give no sample.
+    fn run_command(&mut self, opcode: u16, sets_up: bool) -> Result<(), String> {
         let result = self.command(opcode, u32::MAX, u16::MAX)?;
-        if result != 1 || self.sent.len() != ANSWER_BYTES {
+        let sent = self.rom.parts.concat();
+        if result != 1 || sent.len() != usize::from(ANSWER_BYTES) {
             return Err(format!(
                 "it returned {result:#x} and sent {} bytes, expected 1 and {ANSWER_BYTES}",
-                self.sent.len()
+                sent.len()
             ));
         }
-        if self.sent[..2] != opcode.to_be_bytes() || (is_last && self.sent[4..8] == [0; 4]) {
+        if !is_answer(&sent, opcode, sets_up) {
             return Err("its answer names another command or no sample".to_owned());
         }
         Ok(())
@@ -600,11 +442,11 @@ impl Rom {
     fn interrupt_loads(&mut self) -> Result<(), String> {
         for (case, opcode) in CASES.iter().zip(FIRST_COMMAND..) {
             if case.commands() > 1 {
-                self.run_command(opcode, false)?;
-                self.run_command(opcode, false)?;
-                self.run_command(FIRST_COMMAND, true)?;
-                self.run_case(case, opcode)?;
                 self.run_command(opcode, true)?;
+                self.run_command(opcode, false)?;
+                self.run_command(FIRST_COMMAND, false)?;
+                self.run_case(case, opcode)?;
+                self.run_command(opcode, false)?;
             }
         }
         Ok(())
@@ -615,11 +457,12 @@ impl Rom {
         if self.command(READ_RAM, RESULTS_START, length)? != 1 {
             return Err("it did not send its results".to_owned());
         }
-        Results::parse(&self.sent).ok_or_else(|| "its results have another layout".to_owned())
+        Results::parse(&self.rom.parts.concat())
+            .ok_or_else(|| "its results have another layout".to_owned())
     }
 
     fn check_refusals(&mut self) -> Result<(), String> {
-        let end = RESULTS_START + 4 * low_word(RESULT_WORDS as u64);
+        let end = results_end()?;
         for (address, length) in [
             (RESULTS_START - 1, 4),
             (RESULTS_START, 0),
@@ -648,20 +491,41 @@ impl Rom {
 fn check_known_cycles(calibrated: &Results) -> Result<(), RamTimingError> {
     let measurements = calibrated.measurements();
     let empty = measurements[0].cycles.median;
-    for (case, measurement) in CASES.iter().zip(measurements) {
-        let cycles = measurement.cycles.median.saturating_sub(empty);
-        if case.name == "known-cycles" && cycles.abs_diff(KNOWN_CYCLES) > KNOWN_TOLERANCE {
-            return Err(RamTimingError {
-                case: case.name.to_owned(),
-                reason: format!("it takes {cycles} cycles, expected {KNOWN_CYCLES}"),
-            });
-        }
+    let error = |reason| RamTimingError {
+        case: KNOWN_CASE.to_owned(),
+        reason,
+    };
+    let known = zip(CASES, measurements).find(|(case, _)| case.name == KNOWN_CASE);
+    let (_, measurement) = known.ok_or_else(|| error("no case has this name".to_owned()))?;
+    let cycles = measurement.cycles.median.saturating_sub(empty);
+    if cycles.abs_diff(KNOWN_CYCLES) > KNOWN_TOLERANCE {
+        return Err(error(format!(
+            "it takes {cycles} cycles, expected {KNOWN_CYCLES}"
+        )));
     }
     Ok(())
 }
 
+/// Returns whether `answer` names the command and, unless that only sets a load up, a sample.
+fn is_answer(answer: &[u8], opcode: u16, sets_up: bool) -> bool {
+    answer.starts_with(&opcode.to_be_bytes()) && (sets_up || answer.get(4..8) != Some(&[0; 4]))
+}
+
+fn command(opcode: u16, address: u32, length: u16) -> Command {
+    Command {
+        opcode,
+        address,
+        length,
+        wanted: if opcode == READ_RAM {
+            length
+        } else {
+            ANSWER_BYTES
+        },
+    }
+}
+
 /// What one run of all commands showed.
-struct Run {
+struct Findings {
     results: Results,
     longest: CommandCycles,
     longest_of_load: CommandCycles,
@@ -670,46 +534,48 @@ struct Run {
     executed: Vec<u32>,
 }
 
-fn run(image: &[u8], clocks: Clocks) -> Result<Run, RamTimingError> {
+fn run(image: &[u8], clocks: Clocks) -> Result<Findings, RamTimingError> {
     let named = |case: &str| {
         let case = format!("{case} with {clocks:?} clocks");
         move |reason| RamTimingError { case, reason }
     };
-    let mut rom = Rom::new(image, clocks).map_err(named("the image"))?;
-    let top = rom.lowest_stack;
-    rom.install().map_err(named("the start"))?;
+    let program = Program::new(image, clocks).map_err(named("the image"))?;
+    let top = program.lowest_stack;
+    let mut run = Run::new(program);
+    run.time(|rom| rom.install(SEND))
+        .map_err(named("the start"))?;
     if clocks == Clocks::Estimate(Estimate::Lowest) {
-        rom.check_refusals().map_err(named("a refusal"))?;
+        run.check_refusals().map_err(named("a refusal"))?;
     }
     let commands = || CASES.iter().zip(FIRST_COMMAND..);
-    let start = rom.memory.now(Estimate::Highest);
+    let start = run.program().now(Estimate::Highest);
     for (case, opcode) in commands() {
-        rom.run_case(case, opcode).map_err(named(case.name))?;
+        run.run_case(case, opcode).map_err(named(case.name))?;
     }
-    let total = rom.memory.now(Estimate::Highest) - start;
-    let results = rom.read_results().map_err(named("the results"))?;
+    let total = run.program().now(Estimate::Highest) - start;
+    let results = run.read_results().map_err(named("the results"))?;
     let others = commands().filter(|(case, _)| case.work != Work::Calibration);
     for (case, opcode) in others.clone().filter(|(case, _)| case.commands() == 1) {
-        rom.run_case(case, opcode).map_err(named(case.name))?;
+        run.run_case(case, opcode).map_err(named(case.name))?;
     }
-    rom.interrupt_loads()
+    run.interrupt_loads()
         .map_err(named("an interrupted load"))?;
-    let again = rom.read_results().map_err(named("the results"))?;
+    let again = run.read_results().map_err(named("the results"))?;
     let digests = |results: &Results| results.measurements().map(|case| case.digest);
     if digests(&again) != digests(&results) {
         return Err(named("a second run")("it gave another output".to_owned()));
     }
-    let used = top - rom.lowest_stack;
+    let used = top - run.program().lowest_stack;
     if used > STACK_BYTES - STACK_RESERVE {
         return Err(named("the stack")(format!("it used {used} bytes")));
     }
-    Ok(Run {
+    Ok(Findings {
         results,
-        longest: rom.longest,
-        longest_of_load: rom.longest_of_load,
+        longest: run.longest,
+        longest_of_load: run.longest_of_load,
         total,
         stack: used,
-        executed: rom.memory.meter.executed().collect(),
+        executed: run.program().meter.executed().collect(),
     })
 }
 
@@ -792,4 +658,20 @@ pub fn check_ram_timing(image: &[u8]) -> Result<RamTimingCheck, RamTimingError> 
         stack,
         executed,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_answer;
+
+    #[test]
+    fn only_the_command_that_sets_a_load_up_may_give_no_sample() {
+        let without = [0xfd, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert!(is_answer(&without, 0xfd80, true));
+        assert!(!is_answer(&without, 0xfd80, false));
+        assert!(!is_answer(&without, 0xfd81, true));
+        let mut with = without;
+        with[7] = 1;
+        assert!(is_answer(&with, 0xfd80, false));
+    }
 }

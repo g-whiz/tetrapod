@@ -9,7 +9,8 @@ use fm1_soc::{
 };
 
 use crate::{
-    bus::{BoardBus, State},
+    bus::{BoardBus, State, is_in_flash},
+    chip_model::ChipTime,
     cost::Meter,
     cpu1::{Cpu1, Program},
     machine::{ENTRY_OFFSET, FLASH_WINDOW},
@@ -136,6 +137,8 @@ pub(crate) struct Board {
     bus: BoardBus,
     ticked: bool,
     steps_singly: bool,
+    /// The address of the last single step.
+    stepped: Option<u32>,
     found: StackPointers,
     flash: Vec<u8>,
 }
@@ -165,6 +168,7 @@ impl Board {
             bus: BoardBus::new(soc),
             ticked: false,
             steps_singly: false,
+            stepped: None,
         }
     }
 
@@ -208,6 +212,7 @@ impl Board {
             bus,
             ticked,
             steps_singly,
+            stepped,
             found,
             ..
         } = self;
@@ -247,6 +252,7 @@ impl Board {
             };
             *ticked = due;
             if ran == 0 {
+                *stepped = Some(cpu.pc);
                 cpu.step(bus).map_err(|error| fault(error, cpu.pc, bus))?;
                 ran = 1;
             }
@@ -291,26 +297,69 @@ impl Board {
         Ok(())
     }
 
+    /// Returns how many bytes of the main stack and of the stack of the interrupts the image
+    /// has written so far.
+    pub(crate) fn used_stacks(&mut self) -> [u32; 2] {
+        [MAIN_STACK, INTERRUPT_STACK].map(|stack| {
+            let mut words = stack.place.clone().step_by(4);
+            let deepest = words.find(|address| self.bus.soc.read32(*address) != UNUSED);
+            deepest.map_or(0, |address| stack.place.end - address)
+        })
+    }
+
     /// Runs one instruction, checks the stack pointer, and adds the cost of the
-    /// instruction to `meter`.
+    /// instruction to `meter`. An interrupt that comes first makes it the one at the start
+    /// of the handler.
     ///
     /// # Errors
     ///
     /// Returns a description as [`run`](Self::run) does, or for a reset.
     pub(crate) fn step(&mut self, meter: &mut Meter) -> Result<(), String> {
-        let address = self.cpu.pc;
+        self.stepped = None;
         self.steps_singly = true;
         let stop = self.advance(1);
         self.steps_singly = false;
-        match stop? {
-            Stop::Budget => meter.add(address, self.cpu.pc, || {
+        self.meter_step(stop?, meter)
+    }
+
+    /// Adds the cost of the last single step to `meter`.
+    fn meter_step(&mut self, stop: Stop, meter: &mut Meter) -> Result<(), String> {
+        match (stop, self.stepped) {
+            (Stop::Budget, None) => Ok(()),
+            (Stop::Budget, Some(address)) => meter.add(address, self.cpu.pc, || {
                 (0..3).fold(0, |window, place| {
                     let half = self.bus.read16(address + 2 * place);
                     window | u64::from(half) << (16 * place)
                 })
             }),
-            Stop::CoreReset { .. } | Stop::ResetDue => Err("the image reset the chip".to_owned()),
+            (Stop::CoreReset { .. } | Stop::ResetDue, _) => {
+                Err("the image reset the chip".to_owned())
+            }
         }
+    }
+
+    /// Runs one instruction like [`step`](Self::step), and lets the time pass that it takes
+    /// by the model `time`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description as [`step`](Self::step) does.
+    pub(crate) fn step_in_time(&mut self, time: &mut ChipTime) -> Result<(), String> {
+        self.bus.flash_reads.get_or_insert_default().clear();
+        self.stepped = None;
+        self.steps_singly = true;
+        let stop = self.advance(1);
+        self.steps_singly = false;
+        let is_interrupted = !self.cpu.user;
+        let reads = self.bus.flash_reads.take().unwrap_or_default();
+        self.meter_step(stop?, &mut time.meter)?;
+        if let Some(address) = self.stepped {
+            let in_flash = is_in_flash(address).then_some((address, time.meter.end() - 1));
+            let passed = time.pass(in_flash, &reads, is_interrupted);
+            self.bus.soc.add_ticks(passed);
+        }
+        self.bus.flash_reads = Some(reads);
+        Ok(())
     }
 
     /// Returns the pointer of the main stack, or `None` during an interrupt, which has a

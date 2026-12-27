@@ -1,6 +1,9 @@
 //! Tests of the results, their statistics, and the table of cases.
 
-use vave_dsp as _;
+use vave_dsp::{
+    Frequency,
+    fm::{Feedback, FmPair, Index, Ratio},
+};
 use vave_kernels::{Kernel, load::Stage};
 use vave_ram_timing::{
     CASES, DrumHit, FIRST_COMMAND, Header, LOADS, Measurement, READ_RAM, RESULT_WORDS, Results,
@@ -123,16 +126,29 @@ fn no_command_of_a_case_belongs_to_m_flasher() {
 #[test]
 fn a_drum_hit_sounds_until_it_starts_again() {
     let mut hit = DrumHit::new().unwrap();
-    let mut blocks = [[0.0_f32; 128]; 16];
-    for block in &mut blocks {
-        hit.render(block);
-        assert!(block.iter().all(|sample| sample.is_finite()));
-    }
-    assert!(
-        blocks
-            .iter()
-            .all(|block| block.iter().any(|sample| *sample != 0.0))
+    let mut tone = FmPair::new(
+        Frequency::new(180.0).unwrap(),
+        Ratio::new(2.0).unwrap(),
+        Index::new(1.5).unwrap(),
+        Feedback::MIN,
     );
+    let mut without_tone = [[0.0_f32; 128]; 17];
+    for block in &mut without_tone {
+        let mut tones = [0.0; 128];
+        hit.render(block);
+        tone.render(&mut tones);
+        for (sample, tone) in block.iter_mut().zip(tones) {
+            *sample -= tone;
+        }
+        assert!(block.iter().all(|sample| sample.is_finite()));
+        assert!(block.iter().any(|sample| sample.abs() > 0.001));
+    }
+    let is_close = |other: &[f32; 128]| {
+        let mut pairs = without_tone[0].iter().zip(other);
+        pairs.all(|(first, sample)| (first - sample).abs() < 1.0e-5)
+    };
+    assert!(is_close(&without_tone[16]));
+    assert!(!is_close(&without_tone[15]));
 }
 
 #[test]

@@ -4,6 +4,9 @@
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 page_target=wasm32-unknown-unknown
 
+# shellcheck source=scripts/pinned-rust.bash
+source "${root}/scripts/pinned-rust.bash"
+
 fail() {
     printf '%s: %s\n' "${0##*/}" "$1" >&2
     exit 1
@@ -12,10 +15,11 @@ fail() {
 # check_source build|publishable: a page links the source of its commit, so nothing else
 # may pass for it. Sets revision, and fails when another call has set it differently.
 check_source() {
-    local complaint="" present
+    local complaint="" present changes
     present="$(git -C "${root}" rev-parse HEAD)"
     [[ "${revision:=${present}}" == "${present}" ]] || fail "another commit was checked out during the build"
-    if [[ -n "$(git -C "${root}" status --porcelain --untracked-files=all)" ]]; then
+    changes="$(git -C "${root}" status --porcelain --untracked-files=all)" || fail "git cannot read the worktree"
+    if [[ -n "${changes}" ]]; then
         complaint="there are files that ${revision} does not hold"
     elif [[ "$1" == publishable ]] && ! git -C "${root}" merge-base --is-ancestor "${revision}" refs/remotes/origin/main; then
         complaint="${revision} is not on origin/main"
@@ -28,13 +32,7 @@ check_source() {
 # use_page_toolchain TOOLCHAIN: sets sysroot, and page_flags to the flags of the compiler
 # that keep the directories of this computer out of the messages of a panic.
 use_page_toolchain() {
-    local variables
-    # Variables such as RUSTC_WRAPPER would change the build without a trace in the repository.
-    mapfile -t variables < <(compgen -e | grep -E '^(CARGO|RUST)' | grep -vxE 'CARGO_HOME|RUSTUP_HOME|CARGO_BUILD_JOBS' || true)
-    unset "${variables[@]}"
-    if ! rustup target list --installed --toolchain "$1" 2>/dev/null | grep -qx "${page_target}"; then
-        rustup toolchain install "$1" --profile minimal --no-self-update --target "${page_target}"
-    fi
+    use_pinned_rust "$1" "${page_target}"
     sysroot="$(rustc "+$1" --print sysroot)"
     # shellcheck disable=SC2034 # The scripts that source this file read it.
     page_flags=(

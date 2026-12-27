@@ -25,30 +25,9 @@ case "$#:${1:-}" in
         ;;
 esac
 
-# Variables of Cargo and the compiler would change the program without a trace in
-# the repository.
-jobs="${CARGO_BUILD_JOBS:-}"
-mapfile -t variables < <(compgen -e | grep -E '^(CARGO|RUST)' || true)
-unset "${variables[@]}"
-[[ -z "${jobs}" ]] || export CARGO_BUILD_JOBS="${jobs}"
-
 # shellcheck source=scripts/device-toolchain.bash
 source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
-use_toolchain
-
-export RUSTC="${toolchain}/rust/bin/rustc" RUSTC_BOOTSTRAP=1
-cargo="${toolchain}/cargo/bin/cargo"
-fm1="$("${cargo}" metadata --quiet --locked --format-version 1 --manifest-path "${root}/Cargo.toml" \
-    | python3 -I -c '
-import json, os, sys
-print(*(os.path.dirname(package["manifest_path"]) for package in json.load(sys.stdin)["packages"] if package["name"] == "fm1"))
-')"
-
-# Cargo reads configuration files from the current directory and all above it.
-cd /
-export PI32V2_BIN="${toolchain}/llvm/bin"
-export CARGO_TARGET_PI32V2_NONE_LINKER="${fm1}/scripts/pi32v2-ld.sh"
-export CARGO_TARGET_PI32V2_NONE_RUSTFLAGS="-Dwarnings -Dlinker-messages -Cllvm-args=-verify-machineinstrs"
+use_device_cargo
 
 output="${root}/target/device"
 name="ram-timing-${level}"
@@ -69,9 +48,8 @@ fi
 mkdir -p "${output}/ram-timing"
 # Each level has a map of its own, because Cargo links again only after a change.
 export RAM_TIMING_MAP="${output}/ram-timing/${name}.map"
-"${cargo}" build "${options[@]}" --locked --manifest-path "${root}/Cargo.toml" --package vave-ram-timing --bin ram-timing \
-    --profile firmware --target-dir "${output}/ram-timing" --target "${fm1}/targets/pi32v2-none.json" \
-    -Zjson-target-spec -Zbuild-std=core,compiler_builtins -Zbuild-std-features=compiler-builtins-mem
+"${cargo}" build "${device_options[@]}" "${options[@]}" --package vave-ram-timing --bin ram-timing \
+    --target-dir "${output}/ram-timing"
 cp -- "${output}/ram-timing/pi32v2-none/firmware/ram-timing" "${output}/${name}.elf.part"
 "${PI32V2_BIN}/llvm-objcopy" --output-target=binary "${output}/${name}.elf.part" "${output}/${name}.bin.part"
 cp -- "${RAM_TIMING_MAP}" "${output}/${name}.map"

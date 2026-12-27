@@ -55,7 +55,7 @@ for file in "$@"; do
     # The disassembler reads no raw file.
     (cd "${work}" && "${tools}/clang" --target=pi32v2 -c -x assembler -o program.o - <<<'.incbin "program.bin"')
     "${tools}/ld.lld" --image-base=0 --section-start=.text="${base}" --entry=0 -o "${work}/program.elf" "${work}/program.o"
-    "${tools}/llvm-objdump" --disassemble --no-show-raw-insn --stop-address="$((base + size - 4))" \
+    "${tools}/llvm-objdump" --disassemble --disassemble-zeroes --no-show-raw-insn --stop-address="$((base + size - 4))" \
         "${work}/program.elf" >"${work}/code"
     if ! reason="$(python3 -I "${scripts}/ram-reader-code" "$((base))" "${size}" <"${work}/code")"; then
         die "${file}: rejected, ${reason:-the check itself failed}"

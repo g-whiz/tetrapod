@@ -1,5 +1,7 @@
 //! The functions in assembly, in the order of their cases.
 
+use vave_ram_timing::{CASES, Work};
+
 /// Declares the functions of `calibration.S`, which do nothing on the host.
 macro_rules! functions {
     ($($name:ident,)+) => {
@@ -19,7 +21,9 @@ macro_rules! functions {
             extern "C" fn $name() {}
         )+
 
-        pub(crate) static FUNCTIONS: &[extern "C" fn()] = &[$($name,)+];
+        const NAMES: &[&str] = &[$(stringify!($name),)+];
+
+        pub(crate) static FUNCTIONS: [extern "C" fn(); NAMES.len()] = [$($name,)+];
     };
 }
 
@@ -45,4 +49,36 @@ functions! {
     calibrate_branch_alternating,
     calibrate_branch_random,
     calibrate_known_cycles,
+}
+
+const _: () = {
+    let mut index = 0;
+    while index < CASES.len() {
+        let is_calibration = matches!(CASES[index].work, Work::Calibration);
+        assert!(is_calibration == (index < NAMES.len()));
+        assert!(!is_calibration || belongs_to(NAMES[index], CASES[index].name));
+        index += 1;
+    }
+};
+
+/// Returns whether a function has the name of a case, with a prefix and with `_` for `-`.
+const fn belongs_to(function: &str, case: &str) -> bool {
+    const PREFIX: usize = "calibrate_".len();
+    let (function, case) = (function.as_bytes(), case.as_bytes());
+    if function.len() != PREFIX + case.len() {
+        return false;
+    }
+    let mut index = 0;
+    while index < case.len() {
+        let expected = if case[index] == b'-' {
+            b'_'
+        } else {
+            case[index]
+        };
+        if function[PREFIX + index] != expected {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }

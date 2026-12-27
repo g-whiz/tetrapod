@@ -60,9 +60,12 @@ pub const CYCLE_LIMIT: u64 = 12_000_000;
 pub const TIMER_MHZ: u32 = 6;
 
 /// The most samples that a case takes.
-pub const MOST_SAMPLES: usize = 32;
+pub const MAX_SAMPLES: usize = 32;
 
-/// The cycles that a sample of the case `known-cycles` takes without an interrupt,
+/// The name of the case that takes [`KNOWN_CYCLES`].
+pub const KNOWN_CASE: &str = "known-cycles";
+
+/// The cycles that a sample of the case [`KNOWN_CASE`] takes without an interrupt,
 /// by the costs of its instructions. At 48 MHz they last 5 ms, longer than the
 /// interval of 1 ms at which a USB host sends its frames.
 pub const KNOWN_CYCLES: u32 = 239_987;
@@ -173,7 +176,7 @@ pub const CASES: [Case; 32] = [
     calibration("branch-alternating", "pass", None),
     calibration("branch-random", "pass", None),
     Case {
-        name: "known-cycles",
+        name: KNOWN_CASE,
         work: Work::Calibration,
         units: KNOWN_CYCLES,
         unit: "cycle",

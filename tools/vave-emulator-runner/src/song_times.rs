@@ -1,0 +1,172 @@
+use core::fmt;
+
+use crate::{
+    chip_model::{ChipModel, ChipTime},
+    machine::power_on,
+    prototype::Script,
+    unit::Load,
+};
+
+/// The message for the test command `play-demo`.
+const PLAY_DEMO: [u8; 6] = [0xf0, 0x7d, 0x56, 0x42, 0x17, 0xf7];
+/// The reports of the instrument, which come in turn. Each one has a number and 5 values.
+const REPORTS: u8 = 109;
+/// The bits of a value in the slowest time. The mean time holds the ones above them.
+const HALF_BITS: u32 = 14;
+const START_MILLIS: u64 = 2_000;
+/// The time for several rounds of the measurement.
+const MEASURED_MILLIS: u64 = 1_500;
+
+/// The same with the time of the chip, in which a round takes about 0.5 s.
+const MEASURED_CHIP_MILLIS: u64 = 1_800;
+const START_CHIP_MILLIS: u64 = 100;
+/// The time for an answer, which waits until the image has played its block.
+const ANSWER_MILLIS: u64 = 30;
+
+/// One report of a build that times the songs.
+///
+/// It is displayed as the lines in which `vave-unit` prints the status message that held it.
+/// Such a build uses every number of the message for its results, whatever their names say.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SongReport {
+    /// The number of the report, from 0.
+    pub number: u8,
+    /// The finished rounds.
+    pub rounds: u32,
+    /// The values, of which the last one has 28 bits.
+    pub values: [u32; 5],
+}
+
+impl SongReport {
+    const fn of(load: &Load) -> Self {
+        let [numbers, first, second, third] = load.values;
+        let last = (load.mean as u32) << HALF_BITS | load.slowest as u32;
+        Self {
+            number: numbers.to_le_bytes()[0],
+            rounds: numbers >> 8,
+            values: [first, second, third, load.blocks, last],
+        }
+    }
+}
+
+impl fmt::Display for SongReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [first, second, third, fourth, last] = self.values;
+        let numbers = self.rounds << 8 | u32::from(self.number);
+        writeln!(f, "block_mean_permille = {}", last >> HALF_BITS)?;
+        writeln!(
+            f,
+            "block_slowest_permille = {}",
+            last & ((1 << HALF_BITS) - 1)
+        )?;
+        writeln!(f, "blocks = {fourth}")?;
+        write!(f, "values = {numbers} {first} {second} {third}")
+    }
+}
+
+/// Lets a test build time the songs of the real engine, and returns the reports, whose
+/// times are in ticks of the emulated crystal.
+///
+/// The emulator lets every instruction take one cycle of 240 MHz, so a tick stands for 10
+/// instructions and not for a time on the chip.
+///
+/// # Errors
+///
+/// Returns a description of the first thing that is wrong: the image faults or plays a
+/// sample, an answer is missing, or the reports do not come in their order.
+pub fn measure_songs(image: &[u8]) -> Result<Vec<SongReport>, String> {
+    let mut script = start(image)?;
+    play_demo(&mut script);
+    wait(&mut script, MEASURED_MILLIS)?;
+    collect(&mut script, wait)
+}
+
+/// Does the same as [`measure_songs`] in the time that the chip needs by a model, so a tick
+/// stands for 1/24 us as on the chip.
+///
+/// # Errors
+///
+/// Returns a description as [`measure_songs`] does, or of an instruction whose cost no
+/// source gives.
+pub fn measure_songs_in_time(image: &[u8], model: ChipModel) -> Result<Vec<SongReport>, String> {
+    let mut script = start(image)?;
+    let mut time = ChipTime::new(model);
+    let mut wait = |script: &mut Script, millis| {
+        let end = script.board.soc().periph.ms() + millis;
+        while script.board.soc().periph.ms() < end {
+            script.board.step_in_time(&mut time)?;
+        }
+        Ok(())
+    };
+    wait(&mut script, START_CHIP_MILLIS)?;
+    play_demo(&mut script);
+    wait(&mut script, MEASURED_CHIP_MILLIS)?;
+    collect(&mut script, wait)
+}
+
+/// Returns a board on which the image has started and plays the demonstration.
+fn start(image: &[u8]) -> Result<Script, String> {
+    let mut script = Script::new(power_on(image), b"");
+    script.board.bus().soc.usb_plug();
+    wait(&mut script, START_MILLIS)?;
+    play_demo(&mut script);
+    wait(&mut script, 100)?;
+    Ok(script)
+}
+
+fn play_demo(script: &mut Script) {
+    script.board.bus().soc.usb.midi_send(&PLAY_DEMO);
+}
+
+fn wait(script: &mut Script, millis: u64) -> Result<(), String> {
+    match script.wait(millis) {
+        Ok(0) => Ok(()),
+        Ok(level) => Err(format!("the image played a sample of {level}")),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Asks for every report, and lets time pass with `wait`.
+fn collect(
+    script: &mut Script,
+    mut wait: impl FnMut(&mut Script, u64) -> Result<(), String>,
+) -> Result<Vec<SongReport>, String> {
+    let mut reports = Vec::new();
+    for number in 0..REPORTS {
+        script.request_status();
+        wait(script, ANSWER_MILLIS)?;
+        let report = SongReport::of(&script.take_status()?.load);
+        if report.number != number || report.rounds == 0 {
+            return Err(format!("expected the report {number}, found {report:?}"));
+        }
+        reports.push(report);
+    }
+    Ok(reports)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SongReport;
+    use crate::unit::Load;
+
+    #[test]
+    fn a_report_is_displayed_with_the_numbers_of_its_message() {
+        let load = Load {
+            mean: 3,
+            slowest: 5,
+            late: 0,
+            pictures: 0,
+            has_display: true,
+            blocks: 7,
+            values: [2 << 8 | 0x6c, 11, 13, 17],
+        };
+        let report = SongReport::of(&load);
+        assert_eq!((report.number, report.rounds), (108, 2));
+        assert_eq!(report.values, [11, 13, 17, 7, 3 << 14 | 5]);
+        assert_eq!(
+            report.to_string(),
+            "block_mean_permille = 3\nblock_slowest_permille = 5\nblocks = 7\nvalues = 620 11 13 17"
+        );
+    }
+}

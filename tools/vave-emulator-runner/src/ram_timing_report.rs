@@ -2,7 +2,7 @@ use core::{fmt, iter::zip};
 
 use vave_kernels::load::Stage;
 use vave_ram_timing::{
-    CASES, KNOWN_CYCLES, Measurement, Results, Spread, StageTimes, TIMER_MHZ, Work,
+    CASES, KNOWN_CASE, KNOWN_CYCLES, Measurement, Results, Spread, StageTimes, TIMER_MHZ, Work,
 };
 
 /// The frequency of the ROM, which counts only when the cycle counter stands still.
@@ -65,7 +65,8 @@ struct Cycles {
 #[must_use]
 pub fn report_ram_timing(measured: &Results, estimates: &[Results; 3]) -> TimingReport {
     let mut problems = Vec::new();
-    let (mhz, is_counting) = frequency(measured, &mut problems);
+    let clock = clock(measured, &mut problems);
+    let mhz = clock.mhz;
     let [low, high, calibrated] = estimates.each_ref().map(cycles_by_counter);
     let own = cycles(measured, mhz);
 
@@ -107,12 +108,8 @@ pub fn report_ram_timing(measured: &Results, estimates: &[Results; 3]) -> Timing
             continue;
         }
         let units = f64::from(case.units);
-        let best = if is_counting {
-            own[index].counter
-        } else {
-            own[index].timer
-        };
-        if case.name == "known-cycles" {
+        let best = clock.choose(own[index]);
+        if case.name == KNOWN_CASE {
             excess = Some(best - units);
         }
         let published = case.published.map_or_else(String::new, |tenths| {
@@ -138,7 +135,6 @@ pub fn report_ram_timing(measured: &Results, estimates: &[Results; 3]) -> Timing
         "counter, timer, low, high, and calibrated are cycles per unit. All but the first row leave out the first. ratio is the measured value divided by the calibrated one. smallest and largest are cycles of a whole sample."
             .to_owned(),
     );
-    let clock = Clock { mhz, is_counting };
     lines.extend(load_lines(measured, estimates, clock));
     for (index, case) in CASES.iter().enumerate() {
         if let (Some(stages), Some(estimate)) = (measured.stages(index), estimates[2].stages(index))
@@ -153,9 +149,7 @@ pub fn report_ram_timing(measured: &Results, estimates: &[Results; 3]) -> Timing
     }
     lines.extend(fade_line(measured, &estimates[2], clock));
     lines.extend(branch_line(
-        &own.iter()
-            .map(|own| if is_counting { own.counter } else { own.timer })
-            .collect::<Vec<_>>(),
+        &own.iter().map(|own| clock.choose(*own)).collect::<Vec<_>>(),
     ));
     if let Some(added) = excess {
         let known = f64::from(KNOWN_CYCLES);
@@ -178,6 +172,14 @@ struct Clock {
 }
 
 impl Clock {
+    const fn choose(self, cycles: Cycles) -> f64 {
+        if self.is_counting {
+            cycles.counter
+        } else {
+            cycles.timer
+        }
+    }
+
     /// Returns the cycles of a value that `of` takes from the samples.
     fn cycles(self, case: &Measurement, of: impl Fn(&Spread) -> f64) -> f64 {
         if self.is_counting {
@@ -327,9 +329,9 @@ fn branch_line(cycles: &[f64]) -> Option<String> {
     ))
 }
 
-/// Returns the MHz of the processor from the ratio of the two clocks, and whether the
-/// cycle counter ran.
-fn frequency(results: &Results, problems: &mut Vec<String>) -> (f64, bool) {
+/// Returns the clock to judge the results by, with the MHz of the processor from the ratio of
+/// the two clocks.
+fn clock(results: &Results, problems: &mut Vec<String>) -> Clock {
     let ticks = by_mean(results, |case| case.ticks.sum);
     let cycles = by_mean(results, |case| case.cycles.sum);
     let long: Vec<(f64, f64)> = zip(cycles, ticks)
@@ -338,14 +340,20 @@ fn frequency(results: &Results, problems: &mut Vec<String>) -> (f64, bool) {
         .collect();
     if long.is_empty() {
         problems.push("TIMER4 did not count, so only the cycle counter tells the time".to_owned());
-        return (ROM_MHZ, true);
+        return Clock {
+            mhz: ROM_MHZ,
+            is_counting: true,
+        };
     }
     let ratios = long.iter().map(|(cycles, ticks)| cycles / ticks);
     let smallest = ratios.clone().fold(f64::INFINITY, f64::min);
     let largest = ratios.fold(0.0, f64::max);
     if largest <= 0.0 {
         problems.push("the cycle counter stood still, so only the timer tells the time, and its cycles assume 48 MHz".to_owned());
-        return (ROM_MHZ, false);
+        return Clock {
+            mhz: ROM_MHZ,
+            is_counting: false,
+        };
     }
     if largest - smallest > RATIO_TOLERANCE * largest {
         problems.push(format!(
@@ -355,7 +363,10 @@ fn frequency(results: &Results, problems: &mut Vec<String>) -> (f64, bool) {
     let [cycles, ticks] = long
         .iter()
         .fold([0.0; 2], |[a, b], (cycles, ticks)| [a + cycles, b + ticks]);
-    (cycles / ticks * f64::from(TIMER_MHZ), true)
+    Clock {
+        mhz: cycles / ticks * f64::from(TIMER_MHZ),
+        is_counting: true,
+    }
 }
 
 /// Returns the mean of the samples of each case. It is finer than one tick, unlike

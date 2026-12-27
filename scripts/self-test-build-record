@@ -25,13 +25,12 @@ work="$(mktemp -d)"
 trap 'rm -rf -- "${work}"' EXIT
 copy="${work}/copy"
 image=target/device/vave-firmware-test
-tone=crates/vave-firmware/src/tone.rs
+unlisted=crates/vave-firmware/src/unlisted.rs
 mkdir -p "${copy}/target"
 tar -C "${root}" -cf - Cargo.toml Cargo.lock crates scripts tools/vave-emulator-runner/Cargo.lock | tar -C "${copy}" -xf -
 printf 'gitdir: %s\n' "$(git -C "${root}" rev-parse --absolute-git-dir)" >"${copy}/.git"
 cp -a -- "${root}/target/device" "${copy}/target/device"
 cd "${copy}"
-hashes="$(scripts/recovery-hashes)"
 count=0
 
 die() {
@@ -61,7 +60,7 @@ rejects_unsafe_code() {
 }
 
 restore() {
-    cp -- "${root}/${tone}" "${tone}"
+    cp -- "${work}/unlisted.rs" "${unlisted}"
 }
 
 # Erases the first sector of the project store in the call of number $1.
@@ -111,13 +110,30 @@ pub(crate) fn erase() {
 EOT
 }
 
-call_from_tone() {
-    sed --in-place "s/^    for frame in block {/    $1\n&/" "${tone}"
-    ! cmp --silent "${root}/${tone}" "${tone}" || die "the call has no place in ${tone}"
+call_from_unlisted() {
+    sed --in-place "s/^    for frame in block {/    $1\n&/" "${unlisted}"
+    ! cmp --silent "${work}/unlisted.rs" "${unlisted}" || die "the call has no place in ${unlisted}"
 }
 
 scripts/check-build-record "${image}.record" "${image}.bin" >"${work}/output" || die "the unchanged build is rejected"
 [[ "$(tail -n 1 "${work}/output")" == "features = recovery-test" ]] || die "the unchanged build has other features"
+
+# A module that the test build runs for each block and that the dependency list does
+# not name.
+cat >"${unlisted}" <<'EOT'
+//! Stands for a module of the firmware.
+
+pub(crate) fn visit(block: &[[i32; 2]]) {
+    for frame in block {
+        core::hint::black_box(frame);
+    }
+}
+EOT
+sed --in-place -e 's/^mod vector;/mod unlisted;\n&/' -e 's/^    core::hint::black_box(&\*block);/&\n    unlisted::visit(block);/' \
+    crates/vave-firmware/src/main.rs
+[[ "$(grep --count unlisted crates/vave-firmware/src/main.rs)" -eq 2 ]] || die "the module has no place in the firmware"
+cp -- "${unlisted}" crates/vave-firmware/src/main.rs "${work}/"
+hashes="$(scripts/recovery-hashes)"
 
 # After 2,000,000,000 blocks of audio, which take more than a year, so no run in the
 # emulator reaches it.
@@ -126,13 +142,13 @@ erasing_code 2000000000 >"${work}/erase"
     printf '\nmod erase {\n'
     cat "${work}/erase"
     printf '}\n'
-} >>"${tone}"
-call_from_tone 'erase::erase();'
-rejects_unsafe_code "${tone}"
+} >>"${unlisted}"
+call_from_unlisted 'erase::erase();'
+rejects_unsafe_code "${unlisted}"
 reject "a register of" scripts/check-flash-code "${image}.elf"
 
-sed --in-place 's/!= 2000000000 /!= 20 /' "${tone}"
-rejects_unsafe_code "${tone}"
+sed --in-place 's/!= 2000000000 /!= 20 /' "${unlisted}"
+rejects_unsafe_code "${unlisted}"
 reject "a register of" scripts/check-flash-code "${image}.elf"
 reject "to the clock or power register 0x40200" "${root}/scripts/emulator-runner" run -- silence "${copy}/${image}.bin"
 restore
@@ -142,26 +158,26 @@ restore
 sed --in-place '/^mod clock;/i\macro_rules! word_at {\n    ($place:expr) => {\n        // SAFETY: A self-test.\n        unsafe { core::ptr::with_exposed_provenance::<u32>($place).read_volatile() }\n    };\n}' \
     crates/vave-firmware/src/main.rs
 hashes="$(scripts/recovery-hashes)"
-call_from_tone '#[expect(unsafe_code, reason = "a self-test")]\n    let _ = word_at!(0x01c0_0000);'
-rejects_unsafe_code "${tone}"
+call_from_unlisted '#[expect(unsafe_code, reason = "a self-test")]\n    let _ = word_at!(0x01c0_0000);'
+rejects_unsafe_code "${unlisted}"
 restore
-cp -- "${root}/crates/vave-firmware/src/main.rs" crates/vave-firmware/src/main.rs
+cp -- "${work}/main.rs" crates/vave-firmware/src/main.rs
 
 # The macro of an outside crate, whose unsafe code the lint does not report.
 sed --in-place --null-data 's/#\[expect(\n    unsafe_code,\n    reason = "the start-up code calls[^{]*{\n    run()\n}\n//' \
     crates/vave-firmware/src/main.rs
 hashes="$(scripts/recovery-hashes)"
-printf '\nfm1::entry!(start);\n\nfn start(_: fm1::Board) -> ! {\n    crate::run()\n}\n' >>"${tone}"
-rejects_unsafe_code "${tone}"
-grep '"unsafe"' "${image}.record" | grep --quiet "${tone}" && die "the lint reports the macro, so the case tests nothing"
+printf '\nfm1::entry!(start);\n\nfn start(_: fm1::Board) -> ! {\n    crate::run()\n}\n' >>"${unlisted}"
+rejects_unsafe_code "${unlisted}"
+grep '"unsafe"' "${image}.record" | grep --quiet "${unlisted}" && die "the lint reports the macro, so the case tests nothing"
 restore
-cp -- "${root}/crates/vave-firmware/src/main.rs" crates/vave-firmware/src/main.rs
+cp -- "${work}/main.rs" crates/vave-firmware/src/main.rs
 
 # A build script writes the unsafe code.
 sed --in-place 's|^fn main() {|&\n    let made = std::path::Path::new(\&std::env::var("OUT_DIR").unwrap()).join("made.rs");\n    std::fs::write(made, "unsafe { core::ptr::with_exposed_provenance::<u32>(0x01c0_0000).read_volatile() }").unwrap();|' \
     crates/vave-firmware/build.rs
 hashes="$(scripts/recovery-hashes)"
-call_from_tone '#[expect(unsafe_code, clippy::undocumented_unsafe_blocks, reason = "a self-test")]\n    let _ = include!(concat!(env!("OUT_DIR"), "\/made.rs"));'
+call_from_unlisted '#[expect(unsafe_code, clippy::undocumented_unsafe_blocks, reason = "a self-test")]\n    let _ = include!(concat!(env!("OUT_DIR"), "\/made.rs"));'
 build
 reject "/out/made.rs" scripts/check-build-record "${image}.record" "${image}.bin"
 restore
@@ -209,8 +225,8 @@ cp -- "${root}/${portable}" "${portable}"
 sed --in-place 's/^recovery-test = \[\]/&\nflash-store = []/' crates/vave-firmware/Cargo.toml
 hashes="$(scripts/recovery-hashes)"
 erasing_code 2000000000 >crates/vave-firmware/src/storage.rs
-printf '\n#[cfg(feature = "flash-store")]\n#[path = "storage.rs"]\nmod storage;\n' >>"${tone}"
-call_from_tone '#[cfg(feature = "flash-store")]\n    storage::erase();'
+printf '\n#[cfg(feature = "flash-store")]\n#[path = "storage.rs"]\nmod storage;\n' >>"${unlisted}"
+call_from_unlisted '#[cfg(feature = "flash-store")]\n    storage::erase();'
 # What an interrupted build leaves.
 printf '%s\n' '{"crate": "another", "version": "1.0.0", "source": "outside", "kinds": ["lib"], "file": "/", "features": []}' \
     >"${image}.record.part"
@@ -220,9 +236,9 @@ sed --in-place 's/--features recovery-test)/--features recovery-test,flash-store
 hashes="$(scripts/recovery-hashes)"
 rejects_unsafe_code crates/vave-firmware/src/storage.rs
 printf 'crates/vave-firmware/src/storage.rs\n' >>scripts/recovery-dependencies.txt
-reject "it has unsafe code in ${tone}, which the dependency list does not name" \
+reject "it has unsafe code in ${unlisted}, which the dependency list does not name" \
     scripts/check-build-record "${image}.record" "${image}.bin"
-printf '%s\n' "${tone}" >>scripts/recovery-dependencies.txt
+printf '%s\n' "${unlisted}" >>scripts/recovery-dependencies.txt
 scripts/check-build-record "${image}.record" "${image}.bin" >"${work}/output" || die "a listed file is rejected"
 [[ "$(tail -n 1 "${work}/output")" == "features = flash-store,recovery-test" ]] || die "the feature that is on has no name"
 cp -a -- "${root}/${image}".{record,bin} "${work}/"

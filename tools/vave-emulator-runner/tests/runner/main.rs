@@ -12,8 +12,7 @@ mod machine;
 mod package;
 #[cfg(test)]
 mod ram_timing;
+#[cfg(test)]
 mod recovery;
 #[cfg(test)]
 mod results;
-#[cfg(test)]
-mod tone;

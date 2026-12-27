@@ -1,5 +1,8 @@
+use std::collections::HashSet;
+
+use fm1_isa::pi32v2_table::{FORMS, decode};
 use vave_emulator_runner::{Cost, CostError, Meter, RecordError, largest_stages, measure_cost};
-use vave_kernels::load::Stage;
+use vave_kernels::{Kernel, LOG_REGISTER, RESULTS_START, load::Stage};
 
 /// Runs the instructions in a row, each with the distance to the one that runs
 /// next, and returns their cost.
@@ -80,6 +83,17 @@ fn a_paired_float_instruction_costs_what_the_longer_of_both_costs() {
 }
 
 #[test]
+fn a_marked_addition_costs_nothing_only_beside_a_load_or_a_store() {
+    /// `r3 += r3 #`
+    const PAIRED_ADD: (u64, u32) = (0xd833, 2);
+    assert_eq!(cost(&[PAIRED_ADD, LOAD]).calibrated_cycles(), 2);
+    assert_eq!(cost(&[PAIRED_ADD, STORE]).calibrated_cycles(), 2);
+    assert_eq!(cost(&[PAIRED_ADD, MOVE]).calibrated_cycles(), 2);
+    assert_eq!(cost(&[PAIRED_ADD, MOVE]).cycles(), [2, 2]);
+    assert_eq!(cost(&[PAIRED_ADD, PAIRED_ADD, MOVE]).calibrated_cycles(), 3);
+}
+
+#[test]
 fn a_run_counts_each_cache_line_of_its_code_once() {
     let mut meter = Meter::default();
     for address in [0x0200_0120, 0x0200_0120, 0x0200_013e, 0x0200_0140] {
@@ -117,9 +131,70 @@ fn jumps_are_counted_with_the_registers_that_they_save() {
 }
 
 #[test]
+fn every_kind_of_return_costs_the_same() {
+    for window in [0x0080, 0x0081, 0x0082, 0x0083] {
+        assert_eq!(cost(&[(window, 40)]).jump_cycles(), 7, "{window:#06x}");
+    }
+}
+
+/// The names in the table of instructions whose cost no source gives. An image that runs one
+/// cannot be estimated.
+const WITHOUT_COST: [&str; 43] = [
+    "add4", "addadd", "addsub", "align16", "align24", "align8", "all", "alls", "any", "anys",
+    "bkpt", "cmps", "copex", "flush", "flushinv", "gotoss", "hbkpt", "iflush", "mem", "mts0",
+    "mts1", "mul2", "mul4", "pack", "packb", "pfetch", "rthw", "rtns", "rtss", "sad4", "sat8",
+    "sevg", "sevl", "subadd", "subsub", "sum", "swi", "syscall", "trigger", "unpack4", "unpackb",
+    "vsat16", "wfe",
+];
+
+#[test]
+fn every_instruction_of_the_table_has_a_cost_or_is_refused_by_name() {
+    let mut refused = HashSet::new();
+    let mut accepted = HashSet::new();
+    for form in FORMS {
+        let name = form.entry.name.trim_start_matches("pi:");
+        let head = name.split('.').next().unwrap();
+        let head = if name.contains(".mem") { "mem" } else { head };
+        let window = form.entry.match_;
+        if !decode(window).is_some_and(|found| core::ptr::eq(found, form)) {
+            continue;
+        }
+        let is_known = Meter::default().add(0x100, 0x100 + u32::from(form.entry.len), || window);
+        if is_known.is_ok() {
+            accepted.insert(head)
+        } else {
+            refused.insert(head)
+        };
+    }
+    assert!(
+        accepted.is_disjoint(&refused),
+        "{:?}",
+        accepted.intersection(&refused)
+    );
+    assert_eq!(refused, HashSet::from(WITHOUT_COST));
+}
+
+#[test]
 fn an_unknown_instruction_is_an_error() {
     let error = Meter::default().add(0x0200_0120, 0x0200_0122, || 0xffff_ffff_ffff);
     assert!(error.unwrap_err().contains("0x02000120"));
+}
+
+#[test]
+fn an_image_with_another_result_has_no_cost() {
+    let mut image = vec![0xc0, 0xff];
+    image.extend(LOG_REGISTER.to_le_bytes());
+    for word in RESULTS_START.into_iter().chain([0x1234_5678]) {
+        image.extend([0xc1, 0xff]);
+        image.extend(word.to_le_bytes());
+        image.extend([0x81, 0x60]);
+    }
+    image.extend([0xf7, 0x9f]);
+    let kernel = Kernel::ALL[0].name();
+    assert_eq!(
+        measure_cost(&image, 5).unwrap_err(),
+        CostError::Mismatch { kernel }
+    );
 }
 
 #[test]

@@ -3,8 +3,13 @@ import bisect
 import collections
 import re
 import struct
-import subprocess
 import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from pi32v2_code import LABEL, TABLE, Rejection, disassemble, table_targets, tool
 
 USAGE = """usage: stack-depth-code [--frames] LLVM_BIN FILE.elf
 
@@ -29,18 +34,35 @@ CORE_FUNCTIONS = {12: "start", 16: "progress", 20: "receive", 24: "tick", 28: "a
 # its address comes from before it comes into this list.
 CORE_CALLS = {
     "vave_firmware::run": ["start"],
-    "vave_firmware::play": ["progress", "progress"],
-    "vave_firmware::service::handle": ["answer", "answer_sent", "progress", "receive", "tick"],
+    "vave_firmware::recovery::report": ["progress"],
+    "vave_firmware::service::handle": ["answer", "answer_sent", "receive", "tick"],
 }
+WRITER = r"<.+ as core::fmt::Write>::write_(str|char)"
+# The calls through an address in a register that vave-app makes to read the clock, and
+# that the formatting code of the standard library makes. Each may lead to every function of that name whose address the image
+# holds. A writer's write_fmt is not among them, because that code never calls it. The
+# number says how many such functions there are. Another number means that the pattern
+# misses one after a change of a name, or that the image has a new one to look at.
+HELD_CALLS = {
+    "<vave_app::clock::Clock>::now": (r"fm1::time::cycles", 1),
+    "core::fmt::write": (rf"{WRITER}|<.+ as core::fmt::\w+>::fmt", 8),
+    "<core::fmt::Formatter>::pad_integral": (WRITER, 2),
+    "<core::fmt::Formatter>::pad_integral::write_prefix": (WRITER, 2),
+    "<core::fmt::Formatter>::padding": (WRITER, 2),
+    "<core::fmt::PostPadding>::write": (WRITER, 2),
+    "<&str as core::fmt::Display>::fmt": (WRITER, 2),
+}
+# The calls to the measurement of vave-app, by the name of its function. An image that never
+# starts it holds no function of vave-kernels and nothing for these calls to lead to. Every
+# other image holds exactly one function for each.
+MEASUREMENT = re.compile(r"<vave_app::app::measurement::Measurement>::(\w+)")
+MEASURING = "vave_kernels::"
 # The entry for exceptions. It never returns, so its instructions do not show that an
 # interrupt leads to it. The stack pointer may be the fault that it handles.
 EXCEPTION_ENTRY = "vave_exception_entry"
 # How many instructions before a call or a jump may load its address.
 LOAD_DISTANCE = 8
 
-LINE = re.compile(r"^\s*([0-9a-f]+):\s+(.*?)\s*$")
-# The name of the target of a jump, and not a comparison.
-LABEL = re.compile(r"\s*<[^<>=\s]+>\s*$")
 JUMP = re.compile(r"(if\w* \(.*\) )?(goto|call) (-?\d+|r\d+)")
 BLOCK = re.compile(r"if\w* \(.*\) \{")
 REPEAT = re.compile(r"rep (\d+) \S+ \{")
@@ -48,22 +70,12 @@ PUSH = re.compile(r"\[--sp\] = \{?([^{}]+?)\}?")
 POP = re.compile(r"\{?([^{}]+?)\}? = \[sp\+\+\]")
 MOVE = re.compile(r"sp \+= (-?\d+)")
 SET = re.compile(r"sp = (\d+)")
-TABLE = re.compile(r"tb([bh]) \[r\d+\]")
 # Anything else that changes the stack pointer, or that leaves for a place that the text
 # does not name.
 UNKNOWN = re.compile(r"\bsp\s*[^\s\w=<>!)\]]{0,2}=(?!=)|\bsp\+\+|--sp|\bpc\b|\b(?:callns|swi|trap|goto|call)\b|<unknown>")
 
 
-class Rejection(Exception):
-    pass
-
-
 Depth = collections.namedtuple("Depth", "bytes path returns interrupt")
-
-
-def tool(directory, name, *arguments):
-    command = [f"{directory}/{name}", *arguments]
-    return subprocess.run(command, check=True, capture_output=True, text=True).stdout
 
 
 def registers(text):
@@ -91,6 +103,7 @@ class Image:
             if match and int(match[2], 16):
                 self.sections[match[1]] = tuple(int(field, 16) for field in match.groups()[1:])
         self.names, self.symbols = {}, {}
+        ends = set()
         for line in tool(directory, "llvm-readelf", "-s", "-W", "--demangle", elf).splitlines():
             fields = line.split(maxsplit=7)
             if len(fields) != 8 or fields[7].startswith("."):
@@ -100,7 +113,11 @@ class Image:
             in_code = fields[6] != "ABS" and self.section(address) not in (None, CORE)
             if fields[3] == "FUNC" or fields[3] == "NOTYPE" and in_code:
                 self.names.setdefault(address, fields[7])
+            elif fields[3] == "OBJECT":
+                ends.add(address)
         self.starts = sorted(self.names)
+        # Data can follow a function in RAM, and its zeros are no instructions.
+        self.ends = sorted(ends.union(self.starts))
         self.core = {}
         if CORE in self.sections:
             start = self.sections[CORE][0]
@@ -135,7 +152,8 @@ class Image:
         place = bisect.bisect_right(self.starts, address)
         if not place or self.starts[place - 1] < start:
             raise Rejection(f"no function holds {address:#x}")
-        after = self.starts[place] if place < len(self.starts) else start + size
+        later = bisect.bisect_right(self.ends, address)
+        after = self.ends[later] if later < len(self.ends) else start + size
         first = self.starts[place - 1]
         return self.names[first], first, min(after, start + size)
 
@@ -143,19 +161,24 @@ class Image:
         """Returns the text of the instruction and the address after it."""
         if address not in self.decoded:
             section, (_, _, end) = self.section(address), self.function(address)
-            text = tool(
-                self.directory, "llvm-objdump", "--disassemble-all", "--no-show-raw-insn",
-                f"--section={section}", f"--start-address={address}", f"--stop-address={end}", self.elf,
-            )
-            found = [match.groups() for match in map(LINE.match, text.splitlines()) if match]
-            places = [int(place, 16) for place, _ in found] + [end]
-            for (_, instruction), place, after in zip(found, places, places[1:]):
-                code = LABEL.sub("", instruction.removesuffix("#").rstrip())
-                self.decoded.setdefault(place, (code, after))
+            found = disassemble(self.directory, self.elf, address, end, "--disassemble-all", f"--section={section}")
+            for place, instruction, after in found:
+                self.decoded.setdefault(place, (LABEL.sub("", instruction), after))
                 self.before.setdefault(after, place)
             if address not in self.decoded:
                 raise Rejection(f"it has no instruction at {address:#x}")
         return self.decoded[address]
+
+    def held(self, pattern):
+        """Returns the functions with a matching name whose address the image holds, in
+        its data or as a constant of an instruction."""
+        found = set()
+        for start, offset, size in self.sections.values():
+            for place in range(offset, offset + size - 3, 2):
+                address = struct.unpack_from("<I", self.file, place)[0]
+                if re.fullmatch(pattern, self.names.get(address, "")):
+                    found.add(address)
+        return sorted(found)
 
     def loaded(self, address, pattern):
         """Returns the fields of the last instruction before an address that matches."""
@@ -169,20 +192,10 @@ class Image:
         return None, None
 
     def offsets(self, start, kind, reached):
-        """Returns the targets of a table of distances. It ends before the first of
-        them, before code that another path reaches, and before an entry that leads out
-        of the function. An entry too many can only reject a good image."""
+        """Returns the targets of a table of distances."""
         _, first, end = self.function(start)
-        size, place, targets = (1 if kind == "b" else 2), start, []
-        while place + size <= min([end, *targets]) and place not in reached:
-            entry = int.from_bytes(self.bytes(place, size), "little")
-            target = start + 2 * entry
-            # A table of bytes may end with a zero that fills up the halfword.
-            if entry:
-                if not first <= target < end:
-                    break
-                targets.append(target)
-            place += size
+        entries = table_targets(self.bytes, start, kind, first, end, reached)
+        targets = [target for _, _, target in entries if target is not None]
         if not targets:
             raise Rejection(f"the table of jumps at {start:#x} is empty")
         return targets
@@ -209,6 +222,20 @@ class Walk:
         self.known = {}
         self.active = []
         self.core_calls = {}
+        names = set(image.names.values())
+        self.held_counts = {name: held for name, held in HELD_CALLS.items() if name in names}
+        measures = any(MEASURING in name for name in names)
+        for name in filter(None, map(MEASUREMENT.fullmatch, names)):
+            pattern = rf"<.+ as vave_app::app::measurement::\w+>::{name[1]}"
+            self.held_counts[name[0]] = (pattern, int(measures))
+        self.held_calls = {name: image.held(pattern) for name, (pattern, _) in self.held_counts.items()}
+
+    def register_call(self, address, register):
+        """Returns the functions that a call through an address in a register can lead to."""
+        name = self.image.function(address)[0]
+        if name in self.held_calls:
+            return self.held_calls[name]
+        return [self.core_call(address, register)]
 
     def core_call(self, address, register):
         """Returns the function of the recovery core that a listed call leads to."""
@@ -219,6 +246,15 @@ class Walk:
             raise Rejection(f"{name} calls an address in a register at {address:#x}, and the list has no such call")
         self.core_calls[address] = (name, callee)
         return self.image.core[callee]
+
+    def check_held(self):
+        """Returns how many functions each listed call through an address can lead to."""
+        for name, found in self.held_calls.items():
+            _, expected = self.held_counts[name]
+            if len(found) != expected:
+                held = ", ".join(self.image.names[address] for address in found) or "none"
+                raise Rejection(f"{name} can call {len(found)} functions through an address, and the list says {expected}: {held}")
+        return ", ".join(f"{name} {len(found)}" for name, found in self.held_calls.items())
 
     def check_list(self):
         found = collections.Counter(self.core_calls.values())
@@ -275,8 +311,8 @@ class Walk:
             elif jump:
                 condition, kind, target = jump.groups()
                 if target.startswith("r"):
-                    targets = [self.core_call(address, target)] if kind == "call" else image.addresses(address, target)
-                    if not targets:
+                    targets = self.register_call(address, target) if kind == "call" else image.addresses(address, target)
+                    if not targets and kind == "goto":
                         raise Rejection(f"{name} jumps to an address in a register at {address:#x}")
                 else:
                     targets = [after + int(target)]
@@ -284,10 +320,11 @@ class Walk:
                     paths.extend((target, depth) for target in targets)
                     left = not condition
                 else:
-                    callee = self.from_start(targets[0])
+                    callees = [self.from_start(target) for target in targets]
+                    callee = max(callees, key=lambda callee: callee.bytes, default=Depth(0, [], True, False))
                     if depth + callee.bytes > largest:
                         largest, below = depth + callee.bytes, [(name, depth), *callee.path]
-                    left = not callee.returns and not condition
+                    left = bool(callees) and not any(callee.returns for callee in callees) and not condition
                 if left:
                     continue
             elif table:
@@ -379,6 +416,7 @@ def check(directory, elf):
     image = Image(directory, elf)
     walk = Walk(image)
     depths = {start: walk.from_start(start) for start in image.starts}
+    held = walk.check_held()
     walk.check_list()
     symbols = image.symbols
     main = walk.from_start(symbols["__fm1_image_entry"])
@@ -406,7 +444,7 @@ def check(directory, elf):
                 f"it can use {used} of the {size} bytes of the {name}, and {RESERVE} must stay unused:\n{path}"
             )
         lines.append(f"at most {used} of the {size} bytes of the {name}")
-    return ", ".join(lines)
+    return ", ".join(lines) + f"\n  functions that a call through an address can lead to: {held}"
 
 
 def main(arguments):

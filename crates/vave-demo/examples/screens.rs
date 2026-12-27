@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use vave_demo::{Memory, Sound};
 use vave_mod::Patch;
 use vave_seq::{BlockOutput, TRACKS, TrackIndex};
 use vave_ui::{Button, Control, Event, Interface, Key, Knob, Picture, Session, Time};
@@ -51,19 +52,27 @@ impl Device {
 
     fn save(&mut self, name: &str) -> io::Result<()> {
         let now = Time::from_millis(self.now);
-        let mut pixels = Vec::with_capacity(SIZE * SIZE * 3);
-        for _ in 0..Picture::STRIPS {
-            self.picture.draw_next(
+        let mut pixels = vec![0; SIZE * SIZE * 3];
+        while self.interface.prepare(&self.session) {}
+        let mut is_complete = false;
+        while !is_complete {
+            is_complete = self.picture.draw_next(
+                self.interface.shown(&self.session, now),
                 |canvas| self.interface.draw(canvas, &self.session, now),
                 |region| {
-                    for pixel in region.bytes().as_chunks().0 {
+                    let (x, y) = (usize::from(region.x()), usize::from(region.y()));
+                    let width = usize::from(region.width());
+                    let places =
+                        (0..).map(|number| ((y + number / width) * SIZE + x + number % width) * 3);
+                    for (pixel, place) in region.bytes().as_chunks().0.iter().zip(places) {
                         let pixel = u16::from_be_bytes(*pixel);
                         let part = |shift: u16, bits: u16| {
                             let highest = (1 << bits) - 1;
                             let value = (pixel >> shift & highest) * 255 / highest;
                             u8::try_from(value).unwrap_or(u8::MAX)
                         };
-                        pixels.extend([part(11, 5), part(5, 6), part(0, 5)]);
+                        let colour = [part(11, 5), part(5, 6), part(0, 5)];
+                        pixels[place..place + 3].copy_from_slice(&colour);
                     }
                 },
             );
@@ -126,7 +135,8 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
         now: 1_000,
         directory: directory.into(),
     };
-    vave_ui::fill_with_demo(&mut device.session)?;
+    let (_, filled) = Sound::with_demo(Box::leak(Box::new(Memory::new())), &mut device.session);
+    filled?;
     let white = |number| Key::white(number).map(Control::Key).ok_or("no such key");
     let black = |number| Key::black(number).map(Control::Key).ok_or("no such key");
     let home = Control::Button(Button::Home);
@@ -190,5 +200,27 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
         device.event(Event::Turn(Knob::Select, 1));
     }
     device.save("chops-all")?;
+
+    device.tap(home);
+    device.tap(Control::Button(Button::Edit));
+    device.tap(white(5)?);
+    device.open(white(2)?);
+    device.save("chop")?;
+    for number in [9, 12] {
+        device.tap(home);
+        device.open(white(number)?);
+        device.event(Event::Turn(Knob::Presets, 1));
+    }
+    device.tap(home);
+    device.tap(white(5)?);
+    device.save("sampler")?;
+    device.open(white(12)?);
+    device.event(Event::Turn(Knob::Select, 1));
+    device.event(Event::Turn(Knob::One, -7));
+    device.save("chop-end")?;
+    device.tap(home);
+    device.open(white(2)?);
+    device.event(Event::Turn(Knob::Three, 11));
+    device.save("chop-close")?;
     Ok(())
 }

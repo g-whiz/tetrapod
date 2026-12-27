@@ -58,12 +58,12 @@ impl Proof {
 
 /// Triggers the function, and returns only once the unit did what it must do.
 ///
-/// After the trigger every error is [`Error::NotProven`], because the unit may
-/// have failed then. Before it, only a count of starts that does not return to 0
-/// is [`Error::NotProven`], because the core has to clear it after an answer. Any
-/// other error says that the function was not triggered.
-/// A normal start after a person switched the unit is such an error, because REC
-/// was not held then.
+/// - After the trigger every error is [`Error::NotProven`], because the unit may
+///   have failed then. The one exception is [`Error::NormalStart`], because the key
+///   REC was not held then.
+/// - Before the trigger only a count of starts that does not return to 0 is
+///   [`Error::NotProven`], because the core has to clear it after an answer.
+/// - Any other error says that the function was not triggered.
 pub(crate) fn prove<C: Computer>(
     proof: Proof,
     computer: &C,
@@ -76,11 +76,10 @@ pub(crate) fn prove<C: Computer>(
             return Err(Error::SeveralUnits(waiting + usize::from(connected)));
         }
     }
-    let mut connection = Connection::open(computer, Firmware::Own)?;
-    let status: Status = connection.ask()?;
+    drop(Connection::open_test_build(computer)?);
     let before = match proof {
-        Proof::Watchdog | Proof::FailedStarts | Proof::Rec => cleared(computer, &mut connection)?,
-        Proof::UsbRecovery | Proof::KeepAlive => connection.ask()?,
+        Proof::Watchdog | Proof::FailedStarts | Proof::Rec => cleared(computer)?,
+        Proof::UsbRecovery | Proof::KeepAlive => ask(computer)?,
     };
     if matches!(proof, Proof::Rec) && !shows_a_new_reason(before.reason) {
         return Err(Error::AmbiguousReason(before.reason));
@@ -93,16 +92,19 @@ pub(crate) fn prove<C: Computer>(
         triggered: false,
     };
     let result = match proof {
-        Proof::Watchdog => trial.watchdog(connection, status, before),
-        Proof::FailedStarts => trial.failed_starts(connection),
-        Proof::UsbRecovery => trial.usb_recovery(connection),
-        Proof::KeepAlive => trial.keep_alive(connection),
-        Proof::Rec => trial.rec(connection),
+        Proof::Watchdog => trial.watchdog(before),
+        Proof::FailedStarts => trial.failed_starts(),
+        Proof::UsbRecovery => trial.usb_recovery(),
+        Proof::KeepAlive => trial.keep_alive(),
+        Proof::Rec => trial.rec(),
     };
-    result.map_err(|error| match error {
-        Error::NotProven(_) | Error::NormalStart => error,
-        _ if trial.triggered => Error::NotProven(format!("the check ended early: {error}")),
-        _ => error,
+    result.map_err(|error| {
+        let is_final = matches!(error, Error::NotProven(_) | Error::NormalStart);
+        if trial.triggered && !is_final {
+            Error::NotProven(format!("the check ended early: {error}"))
+        } else {
+            error
+        }
     })
 }
 
@@ -117,20 +119,17 @@ struct Trial<'a, C: Computer> {
     triggered: bool,
 }
 
-impl<C: Computer> Trial<'_, C> {
+impl<'a, C: Computer> Trial<'a, C> {
+    /// Stops the main loop and waits for the answer of the next start.
+    ///
     /// The core answers while the main loop stands still, so an answer counts only
-    /// after the unit has started again. The unit can be back before the next look
-    /// at USB, and then its uptime shows the new start. A start that finds no valid
-    /// record after a watchdog reset enters download mode.
-    fn watchdog(
-        &mut self,
-        mut connection: Connection<'_, C>,
-        status: Status,
-        before: KeepAlive,
-    ) -> Result<(), Error> {
-        self.send(&mut connection, TestCommand::StopMainLoop)?;
-        drop(connection);
+    /// once the unit has left USB or its uptime is shorter. An exchange that fails is
+    /// repeated until the time is over, because a unit that starts does not answer yet.
+    fn watchdog(&mut self, before: KeepAlive) -> Result<(), Error> {
+        let uptime_s = ask::<_, Status>(self.computer)?.uptime_s();
+        drop(self.send(TestCommand::StopMainLoop)?);
         let mut restarted = false;
+        let mut failure = None;
         while self.since_start() < RESTART_LIMIT {
             if downloads(self.computer)? > 0 {
                 self.report("state = download-mode\n")?;
@@ -141,14 +140,23 @@ impl<C: Computer> Trial<'_, C> {
             let connected = is_connected(self.computer)?;
             restarted |= !connected;
             if connected && !restarted {
-                restarted = self
-                    .ask::<Status>()
-                    .is_ok_and(|now| now.uptime_s() < status.uptime_s());
+                match ask::<_, Status>(self.computer) {
+                    Ok(now) => {
+                        restarted = now.uptime_s() < uptime_s;
+                        failure = None;
+                    }
+                    Err(error) => failure = Some(error),
+                }
             }
-            if connected
-                && restarted
-                && let Ok(after) = self.ask::<KeepAlive>()
-            {
+            if connected && restarted {
+                let after: KeepAlive = match ask(self.computer) {
+                    Ok(after) => after,
+                    Err(error) => {
+                        failure = Some(error);
+                        self.computer.sleep(POLL);
+                        continue;
+                    }
+                };
                 self.report_time("answered_after_ms")?;
                 self.report(format_args!("moment = after\n{after}"))?;
                 return if !after.is_watchdog_reset() {
@@ -161,22 +169,29 @@ impl<C: Computer> Trial<'_, C> {
             }
             self.computer.sleep(POLL);
         }
-        Err(not_proven(if restarted {
+        let reason = if restarted {
             "it did not answer after it left"
         } else {
             "the watchdog did not restart it"
-        }))
+        };
+        Err(match failure {
+            None | Some(Error::NoAnswer | Error::NoUnit | Error::Disappeared(_)) => {
+                not_proven(reason)
+            }
+            Some(error) => Error::NotProven(format!("{reason}, the last exchange failed: {error}")),
+        })
     }
 
-    /// The firmware ignores the command unless the count is 0.
-    fn failed_starts(&mut self, mut connection: Connection<'_, C>) -> Result<(), Error> {
-        self.send(&mut connection, TestCommand::FailStartsStopped)?;
-        drop(connection);
+    /// Makes the next starts fail and waits for download mode. The firmware ignores the
+    /// command unless the count is 0.
+    fn failed_starts(&mut self) -> Result<(), Error> {
+        drop(self.send(TestCommand::FailStartsStopped)?);
         self.wait_for_download_mode(FAILED_STARTS_LIMIT)
     }
 
-    fn usb_recovery(&mut self, mut connection: Connection<'_, C>) -> Result<(), Error> {
-        self.send(&mut connection, TestCommand::HoldMainLoop)?;
+    /// Asks for download mode while the main loop is held, and waits for it.
+    fn usb_recovery(&mut self) -> Result<(), Error> {
+        let mut connection = self.send(TestCommand::HoldMainLoop)?;
         self.computer.sleep(COMMAND_TIME);
         connection.send(DOWNLOAD_MESSAGE)?;
         drop(connection);
@@ -188,10 +203,10 @@ impl<C: Computer> Trial<'_, C> {
         self.wait_for_download_mode(HOLD + ARRIVAL_LIMIT)
     }
 
-    /// The request before this was the last keep-alive message.
-    fn keep_alive(&mut self, connection: Connection<'_, C>) -> Result<(), Error> {
+    /// Sends nothing more, and waits for download mode at the time that the last
+    /// keep-alive message allows.
+    fn keep_alive(&mut self) -> Result<(), Error> {
         self.triggered = true;
-        drop(connection);
         self.report(format_args!(
             "waiting = {} s without a keep-alive message\n",
             KEEP_ALIVE_LIMIT.as_secs()
@@ -209,8 +224,8 @@ impl<C: Computer> Trial<'_, C> {
         self.wait_for_download_mode(left + ARRIVAL_LIMIT)
     }
 
-    fn rec(&mut self, connection: Connection<'_, C>) -> Result<(), Error> {
-        drop(connection);
+    /// Waits until a person has started the unit with the key REC held.
+    fn rec(&mut self) -> Result<(), Error> {
         self.report(format_args!(
             "action = switch the unit off within {} s, hold REC, switch it on within {} s, and keep REC held for about 3 s\n",
             PERSON_LIMIT.as_secs(),
@@ -244,15 +259,15 @@ impl<C: Computer> Trial<'_, C> {
         })
     }
 
-    fn send(
-        &mut self,
-        connection: &mut Connection<'_, C>,
-        command: TestCommand,
-    ) -> Result<(), Error> {
+    /// Sends the command that triggers the function, and returns the open connection.
+    fn send(&mut self, command: TestCommand) -> Result<Connection<'a, C>, Error> {
+        let mut connection = Connection::open(self.computer, Firmware::Own)?;
+        self.start = self.computer.elapsed();
         connection.send(command.message())?;
         self.triggered = true;
         let name = crate::message::test_command_name(command);
-        self.report(format_args!("sent = {name}\n"))
+        self.report(format_args!("sent = {name}\n"))?;
+        Ok(connection)
     }
 
     fn leaves_before(&self, limit: Duration) -> Result<bool, Error> {
@@ -263,10 +278,6 @@ impl<C: Computer> Trial<'_, C> {
             self.computer.sleep(POLL);
         }
         Ok(false)
-    }
-
-    fn ask<A: Answer>(&self) -> Result<A, Error> {
-        Connection::open(self.computer, Firmware::Own)?.ask()
     }
 
     fn report_arrival(&mut self) -> Result<(), Error> {
@@ -304,22 +315,23 @@ impl<C: Computer> Trial<'_, C> {
 /// REC through M-Bootloader leaves the record alone, so only a changed record can
 /// show that the core acted instead. The reasons for which this holds need a
 /// message, or more time than a person has.
-const fn shows_a_new_reason(reason: u8) -> bool {
-    const NONE: u32 = 0;
-    const MESSAGE: u32 = Reason::Message.number();
-    const KEEP_ALIVE: u32 = Reason::KeepAlive.number();
-    matches!(reason as u32, NONE | MESSAGE | KEEP_ALIVE)
+fn shows_a_new_reason(reason: u8) -> bool {
+    match Reason::from_number(reason.into()) {
+        Some(Reason::Message | Reason::KeepAlive) => true,
+        Some(Reason::FailedStarts | Reason::RecKey | Reason::LostRecord | Reason::Watchdog) => {
+            false
+        }
+        None => reason == 0,
+    }
 }
 
 /// Asks until the count of starts is 0. A test build clears it only after an
 /// answer and some time, so another count could change right after the answer.
-fn cleared<C: Computer>(
-    computer: &C,
-    connection: &mut Connection<'_, C>,
-) -> Result<KeepAlive, Error> {
+/// The device is open only during an exchange, so other commands work in between.
+fn cleared<C: Computer>(computer: &C) -> Result<KeepAlive, Error> {
     let start = computer.elapsed();
     loop {
-        let state: KeepAlive = connection.ask()?;
+        let state: KeepAlive = ask(computer)?;
         if state.boot_count == 0 {
             return Ok(state);
         }
@@ -328,6 +340,10 @@ fn cleared<C: Computer>(
         }
         computer.sleep(CLEAR_POLL);
     }
+}
+
+fn ask<C: Computer, A: Answer>(computer: &C) -> Result<A, Error> {
+    Connection::open(computer, Firmware::Own)?.ask()
 }
 
 fn is_connected<C: Computer>(computer: &C) -> Result<bool, Error> {

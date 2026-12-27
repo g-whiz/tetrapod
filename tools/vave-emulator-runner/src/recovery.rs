@@ -17,12 +17,14 @@ use fm1_soc::p33::P33;
 
 use crate::{
     block::{
-        CLOCK_TICKS, Parameters, RELEASE_PARAMETERS, TEST_PARAMETERS, clock_ticks, parameter_words,
-        with_parameters,
+        CLOCK_TICKS, Parameters, RELEASE_PARAMETERS, TEST_PARAMETERS, clock_ticks, clock_ticks_at,
+        parameter_words, with_clock_ticks, with_parameters,
     },
     bus::{EXPIRY_KEEPS_RUNNING, RetainedRam, SYSTEM_POWER_ON, SYSTEM_RESET, WATCHDOG_MODE, Words},
     clock_and_status,
     cpu1::Program,
+    instrument::LOUD,
+    prototype::{FIRST_KEY, SCENE_KEY},
     unit::{Answer, Unit, WATCHDOG_RESET, record_words},
 };
 
@@ -46,6 +48,16 @@ pub(crate) const MASK_AND_STOP: u8 = 0x13;
 const PANIC: u8 = 0x14;
 const FAIL_STARTS: u8 = 0x15;
 const START_WITHOUT_USB: u8 = 0x16;
+const PLAY_DEMO: u8 = 0x17;
+
+const OCTAVE_UP: u8 = 1;
+/// The third black key, which opens a screen whose white keys are lit while they are held.
+const KEYS_SCREEN: u8 = FIRST_KEY + 5;
+const HELD_KEY: u8 = FIRST_KEY;
+const OTHER_KEY: u8 = FIRST_KEY + 2;
+
+/// A clock at which a block of the demo song takes longer than it lasts.
+const OVERLOAD_MHZ: u32 = 60;
 
 /// Limits that no scenario waits for.
 pub(crate) const PATIENT: Parameters = Parameters {
@@ -88,7 +100,26 @@ impl Images<'_> {
     }
 
     pub(crate) fn test(&self, parameters: Parameters) -> Unit {
-        Unit::new(&with_parameters(self.test, parameters))
+        Unit::new(&with_parameters(self.test, parameters)).require_silence()
+    }
+
+    /// Returns a connected unit whose clock is too slow for the demo song, which plays.
+    pub(crate) fn overloaded(&self) -> Result<Unit, String> {
+        let image = with_clock_ticks(
+            &with_parameters(self.test, PATIENT),
+            clock_ticks_at(OVERLOAD_MHZ),
+        );
+        let mut unit = Unit::at(&image, OVERLOAD_MHZ).require_silence();
+        unit.connect()?;
+        unit.expect_no_reset(4_000)?;
+        unit.send_command(PLAY_DEMO);
+        unit.expect_no_reset(12_000)?;
+        Ok(unit)
+    }
+
+    /// Returns a unit for a start that must fail before the main loop.
+    pub(crate) fn failing(&self) -> Unit {
+        Unit::slow(&with_parameters(self.test, PATIENT)).require_silence()
     }
 
     pub(crate) fn connected(&self, parameters: Parameters) -> Result<Unit, String> {
@@ -100,10 +131,14 @@ impl Images<'_> {
     /// Returns a unit that has run for a while, so that every path has reported.
     pub(crate) fn running(&self) -> Result<Unit, String> {
         let mut unit = self.connected(PATIENT)?;
-        unit.expect_no_reset(1_000)?;
+        unit.reach_main_loop()?;
         Ok(unit)
     }
 }
+
+/// A transfer to the display in the middle of its start-up. The driver of the board support
+/// crate sends 8 bytes before it.
+const START_UP_TRANSFER: u32 = 40;
 
 /// The writes to the power domain in one attempt to start the watchdog.
 const WRITES_PER_ATTEMPT: u32 = 4;
@@ -145,10 +180,58 @@ const SCENARIOS: &[Scenario] = &[
     ("stopped audio reports", |images| {
         fails_after(images, STOP_AUDIO_REPORTS, AFTER_STOPPING)
     }),
+    (
+        "stopped audio reports while blocks come too late",
+        |images| {
+            let mut unit = images.overloaded()?;
+            unit.send_command(STOP_AUDIO_REPORTS);
+            fails(unit, AFTER_STOPPING)
+        },
+    ),
+    ("stopped main loop while blocks come too late", |images| {
+        let mut unit = images.overloaded()?;
+        unit.send_command(STOP_MAIN_LOOP);
+        fails(unit, AFTER_STOPPING)
+    }),
+    ("download message while blocks come too late", |images| {
+        let mut unit = images.overloaded()?;
+        unit.send_download();
+        enters_download_mode(unit, MESSAGE)
+    }),
     ("masked interrupts", |images| {
         fails_after(images, MASK_AND_STOP, AFTER_MASKING)
     }),
     ("panic", |images| fails_after(images, PANIC, AFTER_MASKING)),
+    ("silence when the demo song ends in a panic", |images| {
+        stays_silent(images, PANIC, AFTER_MASKING)
+    }),
+    (
+        "silence when the demo song ends with masked interrupts",
+        |images| stays_silent(images, MASK_AND_STOP, AFTER_MASKING),
+    ),
+    (
+        "silence when the demo song ends with a stopped main loop",
+        |images| stays_silent(images, STOP_MAIN_LOOP, AFTER_STOPPING),
+    ),
+    ("display that never answers", |images| {
+        ends_in_download_mode(plays_without_display(images.test(PATIENT), Some(0))?)
+    }),
+    ("display that never answers a release build", |images| {
+        let unit = plays_without_display(images.release(PATIENT), Some(0))?;
+        unit.expect_sound(LOUD)?;
+        ends_in_download_mode(unit)
+    }),
+    ("display that stops during its start-up", |images| {
+        let unit = images.test(PATIENT);
+        ends_in_download_mode(plays_without_display(unit, Some(START_UP_TRANSFER))?)
+    }),
+    ("display that stops during the song", |images| {
+        ends_in_download_mode(plays_without_display(images.test(PATIENT), None)?)
+    }),
+    (
+        "key released while the queue of the panel is full",
+        releases_key,
+    ),
     ("processor exception", |images| {
         let mut unit = images.running()?;
         unit.raise_exception();
@@ -182,6 +265,7 @@ const SCENARIOS: &[Scenario] = &[
     }),
     ("record lost over a watchdog reset", |images| {
         let mut unit = images.connected(PATIENT)?;
+        unit.reach_main_loop()?;
         unit.send_command(MASK_AND_STOP);
         unit.expect_watchdog_reset(AFTER_MASKING)?;
         unit.fill_retained_ram(0x6c07_8965);
@@ -195,6 +279,7 @@ const SCENARIOS: &[Scenario] = &[
             failures: RECORD_NOT_WRITTEN,
             ..answer(POWER_ON, 1, NO_REASON)
         })?;
+        unit.reach_main_loop()?;
         unit.send_command(MASK_AND_STOP);
         unit.expect_watchdog_reset(AFTER_MASKING)?;
         unit.expect_download_mode(AT_ONCE, None)?;
@@ -216,6 +301,7 @@ const SCENARIOS: &[Scenario] = &[
         unit.preselect_bridge();
         unit.connect()?;
         unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
+        unit.reach_main_loop()?;
         unit.send_command(MASK_AND_STOP);
         unit.expect_watchdog_reset(AFTER_MASKING)?;
         unit.preselect_bridge();
@@ -227,6 +313,7 @@ const SCENARIOS: &[Scenario] = &[
         let mut unit = images.test(PATIENT);
         unit.bus().bridge.lost_writes = 2 * WRITES_PER_ATTEMPT;
         unit.connect()?;
+        unit.reach_main_loop()?;
         unit.send_command(MASK_AND_STOP);
         fails(unit, AFTER_MASKING)
     }),
@@ -334,7 +421,7 @@ const SCENARIOS: &[Scenario] = &[
     ("download message with the main loop stopped", |images| {
         let mut unit = images.connected(PATIENT)?;
         unit.send_command(STOP_MAIN_LOOP);
-        unit.expect_no_reset(1_000)?;
+        unit.reach_main_loop()?;
         unit.send_download();
         enters_download_mode(unit, MESSAGE)
     }),
@@ -387,6 +474,7 @@ const SCENARIOS: &[Scenario] = &[
         |images| {
             beside_each_program(|program| {
                 let mut unit = images.connected(PATIENT)?;
+                unit.reach_main_loop()?;
                 unit.send_command(MASK_AND_STOP);
                 unit.expect_watchdog_reset(AFTER_MASKING)?;
                 unit.fill_retained_ram(0x6c07_8965);
@@ -577,7 +665,7 @@ fn starts_after_losing(images: &Images<'_>, write: (u16, u8)) -> Result<Unit, St
     let mut unit = images.test(PATIENT);
     unit.bus().bridge.lost_write = Some(write);
     unit.connect()?;
-    unit.expect_no_reset(1_000)?;
+    unit.reach_main_loop()?;
     unit.send_command(MASK_AND_STOP);
     fails(unit, AFTER_MASKING)
 }
@@ -605,6 +693,101 @@ fn fails(mut unit: Unit, after: RangeInclusive<u64>) -> Result<Unit, String> {
     Ok(unit)
 }
 
+/// Ends the demo song with a command, and expects an audio output without a sound before,
+/// during, and after the reset.
+fn stays_silent(
+    images: &Images<'_>,
+    command: u8,
+    after: RangeInclusive<u64>,
+) -> Result<Unit, String> {
+    let mut unit = images.running()?;
+    let idle = unit.status()?.load.mean;
+    unit.send_command(PLAY_DEMO);
+    unit.expect_no_reset(3_000)?;
+    let playing = unit.status()?.load.mean;
+    if playing <= idle {
+        return Err(format!(
+            "a block takes {playing} thousandths of its length in the song, and {idle} before it"
+        ));
+    }
+    unit.send_command(command);
+    let mut unit = fails(unit, after)?;
+    unit.reach_main_loop()?;
+    unit.expect_no_reset(500)?;
+    unit.expect_audio_output()?;
+    Ok(unit)
+}
+
+/// Holds a key, fills the queue of the panel while the main loop is held, and lets the key
+/// go. Expects that the image notices it.
+fn releases_key(images: &Images<'_>) -> Result<Unit, String> {
+    const TAPS: u64 = 50;
+    let mut unit = images.running()?;
+    unit.tap(KEYS_SCREEN)?;
+    unit.schedule_key(HELD_KEY, 1, true);
+    unit.expect_no_reset(100)?;
+    if !unit.is_lit(HELD_KEY)? {
+        return Err("a held key has no light".to_owned());
+    }
+    unit.send_command(HOLD_MAIN_LOOP);
+    for tap in 0..TAPS {
+        unit.schedule_key(OTHER_KEY, 100 + 40 * tap, true);
+        unit.schedule_key(OTHER_KEY, 120 + 40 * tap, false);
+    }
+    unit.schedule_key(HELD_KEY, 200 + 40 * TAPS, false);
+    unit.expect_no_reset(5_000)?;
+    for key in [HELD_KEY, OTHER_KEY] {
+        if unit.is_lit(key)? {
+            return Err(format!("key {key} is still held"));
+        }
+    }
+    Ok(unit)
+}
+
+/// Lets the display stop answering after `last` transfers, or in the middle of the song,
+/// and expects that everything else goes on. The driver waits up to 50 ms for the end of a
+/// transfer, so a display that stops during the song may cost it one late block.
+fn plays_without_display(mut unit: Unit, last: Option<u32>) -> Result<Unit, String> {
+    unit.bus().last_display_transfer = last;
+    unit.connect()?;
+    unit.reach_main_loop()?;
+    let idle = unit.status()?.load.mean;
+    unit.tap(SCENE_KEY)?;
+    unit.expect_no_reset(3_000)?;
+    if last.is_none() {
+        let before = unit.status()?;
+        if !before.load.has_display {
+            return Err(format!("the display does not work, {before:?}"));
+        }
+        unit.bus().last_display_transfer = Some(unit.bus().display_transfers());
+        unit.expect_no_reset(1_000)?;
+    }
+    let before = unit.status()?.load;
+    unit.tap(OCTAVE_UP)?;
+    unit.expect_no_reset(12_000)?;
+    let after = unit.status()?.load;
+    let is_right = !before.has_display
+        && !after.has_display
+        && before.late <= u16::from(last.is_none())
+        && after.late == before.late
+        && after.blocks > before.blocks + 2_000
+        && after.input() > 0
+        && before.mean > idle
+        && after.mean > idle;
+    if !is_right {
+        return Err(format!(
+            "expected a build that plays in time without its display, found {before:?} and then {after:?}, and a mean of {idle} before the song"
+        ));
+    }
+    Ok(unit)
+}
+
+fn ends_in_download_mode(mut unit: Unit) -> Result<Unit, String> {
+    unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
+    unit.send_download();
+    enters_download_mode(unit, MESSAGE)
+}
+
 /// Sends a command that stops the build and makes its next three starts fail,
 /// each of them for `after`.
 fn three_failed_starts(
@@ -614,7 +797,7 @@ fn three_failed_starts(
 ) -> Result<Unit, String> {
     let mut unit = images.connected(QUICK_TO_CLEAR)?;
     unit.expect_answer(answer(POWER_ON, 1, NO_REASON))?;
-    unit.expect_no_reset(1_000)?;
+    unit.reach_main_loop()?;
     unit.expect_record(0, NO_REASON)?;
     unit.send_command(command);
     unit.expect_watchdog_reset(AFTER_MASKING)?;

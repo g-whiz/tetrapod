@@ -206,13 +206,15 @@ fn a_split_without_room_for_another_note_leaves_the_note_whole() {
 }
 
 #[test]
-fn the_octave_buttons_move_the_keys_by_12_notes() {
+fn presets_moves_the_keys_by_12_notes_and_the_octave_buttons_do_on_the_track() {
     let mut stage = melody();
-    stage.tap(button(Button::OctaveUp));
+    stage.turn(Knob::Presets, 1);
     stage.tap(white(0));
+    stage.tap(button(Button::Seq));
     for _ in 0..9 {
         stage.tap(button(Button::OctaveDown));
     }
+    stage.tap(button(Button::Seq));
     stage.tap(white(0));
     let numbers: Vec<_> = stage.notes(2, 0).iter().map(|note| note.2).collect();
     assert_eq!(numbers, [17, LOWEST + 12]);
@@ -312,4 +314,18 @@ fn a_note_keeps_at_least_a_step_and_ends_with_the_last_page() {
         stage.release(white(0));
         assert_eq!(stage.raw_notes(2, 0)[0].length().number(), expected);
     }
+}
+
+#[test]
+fn the_octave_buttons_move_the_selected_step_by_a_page() {
+    let mut stage = melody();
+    stage.turn(Knob::Select, 3);
+    stage.tap(button(Button::OctaveDown));
+    stage.tap(white(0));
+    for _ in 0..5 {
+        stage.tap(button(Button::OctaveUp));
+    }
+    stage.tap(white(1));
+    let steps: Vec<_> = stage.notes(2, 0).iter().map(|note| note.0).collect();
+    assert_eq!(steps, [3, 3 + 48]);
 }

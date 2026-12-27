@@ -2,16 +2,21 @@ use core::{fmt, mem};
 
 use static_cell::{ConstStaticCell, StaticCell};
 use vave_dsp::TICK_FRAMES;
-use vave_engine::{SYNTHESIZER, TrackReport, context::TickContext, synthesizer::Synthesizer};
-use vave_mod::{Norm, Patch, PatchChange, Place, TrackModulation};
-use vave_seq::{
-    BLOCK_FRAMES, BlockOutput, Event, MELODIC_EFFECTS, NoteStart, TRACKS, TickIndex, TrackIndex,
+use vave_engine::{
+    Recording, SAMPLER, SYNTHESIZER, TrackReport, context::TickContext, sampler::Sampler,
+    synthesizer::Synthesizer,
 };
-use vave_ui::Session;
+use vave_mod::{ModuleDescriptor, Norm, Patch, PatchChange, Place, TrackModulation};
+use vave_seq::{
+    BLOCK_FRAMES, BlockOutput, EditError, Event, MELODIC_EFFECTS, NoteStart, TRACKS, TickIndex,
+    TrackIndex,
+};
+use vave_ui::{Session, fill_with_demo};
 
 use crate::{
+    breaks,
     bus::{Bus, Lines},
-    drums::{BREAK, CHOPS, Hit, KIT, Recipe},
+    drums::{Hit, KIT, Recipe},
 };
 
 /// A sample of 24 bits for the left and the right channel.
@@ -23,6 +28,15 @@ const HATS: (usize, usize) = (3, 4);
 
 /// Settings of the synthesizer, as numbers of parameters with their values.
 type Settings = [(u8, Norm); 11];
+
+type Module = (Place, &'static ModuleDescriptor);
+/// The modules of a synthesizer track.
+const MELODIC: [Module; 2] = [
+    (Place::NoteEffects, &MELODIC_EFFECTS),
+    (Place::Instrument, &SYNTHESIZER),
+];
+
+type Breaks = [Recording<'static>; breaks::COUNT];
 
 const fn settings(
     second: (u8, u16),
@@ -68,19 +82,20 @@ const PADS: Settings = settings(
 ///
 /// A program holds it in a static and lends it to one [`Sound`].
 pub struct Memory {
-    tables: ConstStaticCell<Tables>,
+    patches: StaticCell<[Patch; TRACKS]>,
+    output: StaticCell<BlockOutput>,
+    bass: StaticCell<TrackModulation>,
+    pads: StaticCell<TrackModulation>,
+    chops: StaticCell<TrackModulation>,
+    lines: ConstStaticCell<Lines>,
     kit: StaticCell<[Hit; KIT.len()]>,
-    chops: StaticCell<[Hit; BREAK.len()]>,
+    first_break: ConstStaticCell<breaks::Data>,
+    second_break: ConstStaticCell<breaks::Data>,
+    room: ConstStaticCell<breaks::Line>,
+    breaks: StaticCell<Breaks>,
+    sampler: StaticCell<Sampler>,
     synthesizers: [StaticCell<Synthesizer>; 2],
     bus: StaticCell<Bus>,
-}
-
-#[derive(Debug)]
-struct Tables {
-    patches: [Patch; TRACKS],
-    output: BlockOutput,
-    modulations: [TrackModulation; 2],
-    lines: Lines,
 }
 
 impl fmt::Debug for Memory {
@@ -101,14 +116,18 @@ impl Memory {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            tables: ConstStaticCell::new(Tables {
-                patches: [const { Patch::new() }; TRACKS],
-                output: BlockOutput::new(),
-                modulations: [const { TrackModulation::new() }; 2],
-                lines: Lines::new(),
-            }),
-            kit: StaticCell::new(),
+            patches: StaticCell::new(),
+            output: StaticCell::new(),
+            bass: StaticCell::new(),
+            pads: StaticCell::new(),
             chops: StaticCell::new(),
+            lines: ConstStaticCell::new(Lines::new()),
+            kit: StaticCell::new(),
+            first_break: ConstStaticCell::new(breaks::EMPTY),
+            second_break: ConstStaticCell::new(breaks::EMPTY),
+            room: ConstStaticCell::new([0.0; _]),
+            breaks: StaticCell::new(),
+            sampler: StaticCell::new(),
             synthesizers: [const { StaticCell::new() }; 2],
             bus: StaticCell::new(),
         }
@@ -125,6 +144,21 @@ fn hits<const COUNT: usize>(
 }
 
 #[inline(never)]
+fn patches(cell: &'static StaticCell<[Patch; TRACKS]>) -> &'static mut [Patch; TRACKS] {
+    cell.init_with(|| [const { Patch::new() }; TRACKS])
+}
+
+#[inline(never)]
+fn output(cell: &'static StaticCell<BlockOutput>) -> &'static mut BlockOutput {
+    cell.init_with(BlockOutput::new)
+}
+
+#[inline(never)]
+fn modulation(cell: &'static StaticCell<TrackModulation>) -> &'static mut TrackModulation {
+    cell.init_with(TrackModulation::new)
+}
+
+#[inline(never)]
 fn synthesizer(cell: &'static StaticCell<Synthesizer>, patch: &Patch) -> &'static mut Synthesizer {
     let synthesizer = cell.init_with(|| Synthesizer::EMPTY);
     synthesizer.follow(patch);
@@ -134,6 +168,12 @@ fn synthesizer(cell: &'static StaticCell<Synthesizer>, patch: &Patch) -> &'stati
 #[inline(never)]
 fn bus(cell: &'static StaticCell<Bus>, lines: &'static mut Lines) -> &'static mut Bus {
     cell.init_with(|| Bus::new(lines))
+}
+
+#[derive(Debug)]
+struct Chopped {
+    modulation: &'static mut TrackModulation,
+    sampler: &'static mut Sampler,
 }
 
 #[derive(Debug)]
@@ -162,7 +202,8 @@ pub struct Sound {
     patches: &'static mut [Patch; TRACKS],
     output: &'static mut BlockOutput,
     kit: &'static mut [Hit; KIT.len()],
-    chops: &'static mut [Hit; BREAK.len()],
+    breaks: Option<&'static Breaks>,
+    chopped: Chopped,
     melodic: [Melodic; 2],
     bus: &'static mut Bus,
     has_refused: bool,
@@ -178,36 +219,68 @@ impl Sound {
     /// Panics if another value has already used `memory`.
     #[must_use]
     pub fn new(memory: &'static Memory) -> Self {
-        let Tables {
-            patches,
-            output,
-            modulations: [bass, pads],
-            lines,
-        } = memory.tables.take();
-        let [_, _, bass_patch, pad_patch] = patches;
+        let patches = patches(&memory.patches);
+        let bass = modulation(&memory.bass);
+        let pads = modulation(&memory.pads);
+        let chops = modulation(&memory.chops);
+        let [_, chop_patch, bass_patch, pad_patch] = patches;
         let [bass_cell, pad_cell] = &memory.synthesizers;
-        let is_bass_set = set_up(bass, bass_patch, BASS);
-        let are_pads_set = set_up(pads, pad_patch, PADS);
+        let is_bass_set = set_up(bass, bass_patch, &MELODIC, &BASS);
+        let are_pads_set = set_up(pads, pad_patch, &MELODIC, &PADS);
+        let are_chops_set = set_up(chops, chop_patch, &[(Place::Instrument, &SAMPLER)], &[]);
+        let breaks = compute_breaks(memory);
         let melodic = [(bass, bass_cell, 1), (pads, pad_cell, 4)];
         Self {
             kit: hits(&memory.kit, KIT),
-            chops: hits(&memory.chops, BREAK),
+            has_refused: !(is_bass_set && are_pads_set && are_chops_set && breaks.is_some()),
+            breaks,
+            chopped: Chopped {
+                sampler: memory.sampler.init(Sampler::new(chops.patch())),
+                modulation: chops,
+            },
             melodic: melodic.map(|(modulation, cell, voices)| Melodic {
                 synthesizer: synthesizer(cell, modulation.patch()),
                 modulation,
                 voices,
             }),
-            bus: bus(&memory.bus, lines),
+            bus: bus(&memory.bus, memory.lines.take()),
             patches,
-            output,
-            has_refused: !(is_bass_set && are_pads_set),
+            output: output(&memory.output),
             skips_meters: false,
         }
+    }
+
+    /// Creates the sounds, and gives `session` their breaks and the demo song. The song is not
+    /// whole if the second value is an error.
+    ///
+    /// # Panics
+    ///
+    /// Panics if another value has already used `memory`.
+    pub fn with_demo(
+        memory: &'static Memory,
+        session: &mut Session,
+    ) -> (Self, Result<(), EditError>) {
+        let sound = Self::new(memory);
+        session.set_breaks(sound.breaks());
+        let filled = fill_with_demo(session);
+        (sound, filled)
+    }
+
+    /// Returns the breaks for [`Session::set_breaks`](vave_ui::Session::set_breaks).
+    #[must_use]
+    pub fn breaks(&self) -> &'static [Recording<'static>] {
+        self.breaks.map_or(&[], |breaks| breaks)
     }
 
     /// Returns whether an instrument has refused a setting since the last call.
     pub const fn take_refusal(&mut self) -> bool {
         mem::replace(&mut self.has_refused, false)
+    }
+
+    /// Returns the sound of each track.
+    #[must_use]
+    pub const fn patches(&self) -> &[Patch; TRACKS] {
+        self.patches
     }
 
     /// Sets the volume of both channels, from 0 to 1.
@@ -231,6 +304,9 @@ impl Sound {
         for block in frames.as_chunks_mut::<{ BLOCK_FRAMES as usize }>().0 {
             session.next_block(self.patches, self.output);
             self.bus.follow(session.mixer());
+            if self.chopped.sampler.chops_mut() != session.chops() {
+                self.chopped.sampler.chops_mut().clone_from(session.chops());
+            }
             for (tick, frames) in TickIndex::all().zip(block.as_chunks_mut::<TICK>().0) {
                 self.render_tick(tick);
                 let [left, right] = self.bus.finish();
@@ -259,15 +335,10 @@ impl Sound {
                     }
                 }
                 1 => {
-                    for note in starts(events) {
-                        let chop = CHOPS.get(usize::from(note.number().number()));
-                        for hit in chop.into_iter().flatten().flatten() {
-                            start_hit(self.chops, *hit, note);
-                        }
-                    }
-                    for hit in &mut *self.chops {
-                        hit.add(&mut left, &mut right);
-                    }
+                    let breaks = self.breaks.map_or(&[][..], |breaks| breaks);
+                    self.has_refused |= !self.chopped.take(events, breaks);
+                    self.chopped.modulation.tick(self.output.position(tick));
+                    self.chopped.render(breaks, &mut left, &mut right);
                 }
                 _ => {
                     if let Some(melodic) = self.melodic.get_mut(number - 2) {
@@ -282,20 +353,22 @@ impl Sound {
     }
 }
 
-/// Gives a track a synthesizer with these settings, and returns whether it accepted
+/// Gives a track an instrument with these settings, and returns whether it accepted
 /// all of them.
-fn set_up(modulation: &mut TrackModulation, patch: &mut Patch, settings: Settings) -> bool {
+fn set_up(
+    modulation: &mut TrackModulation,
+    patch: &mut Patch,
+    modules: &[Module],
+    settings: &[(u8, Norm)],
+) -> bool {
     let mut is_accepted = true;
     let mut apply = |modulation: &mut TrackModulation, change: PatchChange| {
         is_accepted &= modulation.apply(&change).is_ok() && patch.apply(&change).is_ok();
     };
-    for (place, module) in [
-        (Place::NoteEffects, &MELODIC_EFFECTS),
-        (Place::Instrument, &SYNTHESIZER),
-    ] {
+    for &(place, module) in modules {
         apply(modulation, PatchChange::Module(place, Some(module)));
     }
-    for (number, value) in settings {
+    for &(number, value) in settings {
         if let Some(parameter) = modulation.patch().parameter(Place::Instrument, number) {
             apply(modulation, PatchChange::Base(parameter, value));
         }
@@ -322,6 +395,56 @@ fn start_hit(hits: &mut [Hit], number: usize, note: NoteStart) {
     }
 }
 
+/// Passes on what does not start or end a note, and returns whether it was accepted.
+fn follow(modulation: &mut TrackModulation, event: Event) -> bool {
+    match event {
+        Event::Patch(change) => return modulation.apply(&change).is_ok(),
+        Event::Jump(position) => modulation.set_position(position),
+        Event::ClipStart(start) => modulation.start_clip(start.origin()),
+        Event::Segment(lane, segment) => modulation.set_segment(lane, segment),
+        Event::NoteStart(_) | Event::NoteEnd(_) => {}
+    }
+    true
+}
+
+#[inline(never)]
+fn compute_breaks(memory: &'static Memory) -> Option<&'static Breaks> {
+    let line = memory.room.take();
+    let [first, second] = &breaks::PATTERNS;
+    let first = breaks::compute(first, memory.first_break.take(), line).ok()?;
+    let second = breaks::compute(second, memory.second_break.take(), line).ok()?;
+    Some(memory.breaks.init([first, second]))
+}
+
+impl Chopped {
+    /// Returns whether the sampler accepted every change.
+    fn take(&mut self, events: impl Iterator<Item = Event>, breaks: &[Recording<'_>]) -> bool {
+        let mut is_accepted = true;
+        for event in events {
+            match event {
+                Event::NoteStart(start) => {
+                    self.sampler.note_on(start, breaks, self.modulation);
+                }
+                Event::NoteEnd(end) => self.sampler.note_off(end, self.modulation),
+                event => is_accepted &= follow(self.modulation, event),
+            }
+        }
+        is_accepted
+    }
+
+    fn render(
+        &mut self,
+        breaks: &[Recording<'_>],
+        left: &mut [f32; TICK],
+        right: &mut [f32; TICK],
+    ) {
+        let context = TickContext::new(self.modulation, breaks, 0.0);
+        let mut report = TrackReport::new();
+        self.sampler.render(&context, &mut report, left, right);
+        self.sampler.finish_tick(self.modulation);
+    }
+}
+
 impl Melodic {
     /// Returns whether the instrument accepted every change.
     #[inline(never)]
@@ -333,12 +456,7 @@ impl Melodic {
                     self.synthesizer.note_on(start, self.modulation);
                 }
                 Event::NoteEnd(end) => self.synthesizer.note_off(end, self.modulation),
-                Event::Patch(change) => {
-                    is_accepted &= self.modulation.apply(&change).is_ok();
-                }
-                Event::Jump(position) => self.modulation.set_position(position),
-                Event::ClipStart(start) => self.modulation.start_clip(start.origin()),
-                Event::Segment(lane, segment) => self.modulation.set_segment(lane, segment),
+                event => is_accepted &= follow(self.modulation, event),
             }
         }
         is_accepted

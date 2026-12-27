@@ -1,6 +1,8 @@
 use core::{error::Error, fmt};
 
-use vave_kernels::{BLOCK_FRAMES, Event, Kernel, Memory, RESULTS_START, StoreCall, load::Stage};
+use vave_kernels::{
+    BLOCK_FRAMES, Event, Kernel, Memory, RESULTS_END, RESULTS_START, StoreCall, load::Stage,
+};
 
 use crate::{
     RecordError,
@@ -21,6 +23,8 @@ pub enum CostError {
         /// The name of the kernel of the first word that differs.
         kernel: &'static str,
     },
+    /// The image wrote more results than the kernels of this computer.
+    Surplus,
 }
 
 impl fmt::Display for CostError {
@@ -30,6 +34,7 @@ impl fmt::Display for CostError {
             Self::Mismatch { kernel } => {
                 write!(f, "the image does not give the results of {kernel}")
             }
+            Self::Surplus => f.write_str("the image gives more results than the kernels"),
         }
     }
 }
@@ -293,6 +298,7 @@ pub fn measure_cost(image: &[u8], limit_ms: u64) -> Result<ImageCost, CostError>
             continue;
         };
         let Some((kernel, event)) = events.get(words_seen - first - 1).copied() else {
+            expect_end(words.last())?;
             return Ok(costs);
         };
         if words.last() != Some(&event.word().to_le_bytes()) {
@@ -328,6 +334,15 @@ pub fn measure_cost(image: &[u8], limit_ms: u64) -> Result<ImageCost, CostError>
     }
 }
 
+/// Checks that the word after the last result begins the end of the results.
+fn expect_end(word: Option<&[u8; WORD]>) -> Result<(), CostError> {
+    if word == Some(&RESULTS_END[0].to_le_bytes()) {
+        Ok(())
+    } else {
+        Err(CostError::Surplus)
+    }
+}
+
 /// The words of a block of both channels, as a kernel emits them.
 #[derive(Default)]
 struct Block {
@@ -359,4 +374,15 @@ impl Block {
 fn processes_blocks(name: &str) -> bool {
     let mut kernels = Kernel::ALL.iter();
     kernels.any(|kernel| kernel.name() == name && kernel.blocks().is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CostError, RESULTS_END, expect_end};
+
+    #[test]
+    fn only_the_mark_of_the_end_may_follow_the_last_result() {
+        assert_eq!(expect_end(Some(&RESULTS_END[0].to_le_bytes())), Ok(()));
+        assert_eq!(expect_end(Some(&[1; 4])), Err(CostError::Surplus));
+    }
 }

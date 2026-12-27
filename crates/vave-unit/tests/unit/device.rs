@@ -11,7 +11,7 @@ use vave_recovery::{
     TICKS_PER_MS, TestCommand,
 };
 
-use crate::fake::{Fake, KEEP_ALIVE, STATUS, STATUS_REQUEST, World};
+use crate::fake::{Fake, KEEP_ALIVE, STATUS_REQUEST, TEST_STATUS, World};
 
 const STEP_MS: u32 = 5;
 const WATCHDOG_MS: u32 = 8000;
@@ -219,15 +219,15 @@ fn receive(device: &Shared, world: &mut World, message: &[u8]) {
             *main_loop = MainLoop::HeldUntil(unit.now + TestCommand::HOLD_SECONDS * 1000);
         }
         Some(TestCommand::FailStartsStopped) if unit.record.map(Record::count) == Some(0) => {
-            unit.failing_starts = FailingStarts::MOST;
+            unit.failing_starts = FailingStarts::MAX_STARTS;
             unit.state = State::Masked;
         }
         _ => {}
     }
 }
 
-fn status(uptime_s: u32) -> [u8; 16] {
-    let mut answer = STATUS;
+fn status(uptime_s: u32) -> [u8; 44] {
+    let mut answer = TEST_STATUS;
     for (byte, shift) in answer[12..15].iter_mut().zip([14, 7, 0]) {
         *byte = u8::try_from(uptime_s >> shift & 0x7f).expect("seven bits fit");
     }

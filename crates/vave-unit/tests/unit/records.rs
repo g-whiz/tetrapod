@@ -163,27 +163,46 @@ fn a_change_of_any_byte_makes_only_its_record_unknown() {
 }
 
 #[test]
-fn every_clock_result_has_a_text_of_its_own() {
+fn every_clock_result_has_its_text() {
     let results = [
-        1, 2, 3, 0x10, 0x20, 0x21, 0x22, 0x23, 0x24, 0x30, 0x31, 0x40, 0x50, 0x51,
+        (0x01, "the firmware switched the clock to 320 MHz"),
+        (0x02, "the firmware found the clock at 320 MHz"),
+        (0x03, "the switch began and did not end"),
+        (0x10, "the clock registers match no known state"),
+        (
+            0x20,
+            "the first write of the switch, to 0x1000c, did not read back",
+        ),
+        (
+            0x21,
+            "the second write of the switch, to 0x10014, did not read back",
+        ),
+        (
+            0x22,
+            "the third write of the switch, to 0x1000c, did not read back",
+        ),
+        (
+            0x23,
+            "the fourth write of the switch, to 0x119a8, did not read back",
+        ),
+        (
+            0x24,
+            "the fifth write of the switch, to 0x119ac, did not read back",
+        ),
+        (0x30, "the crystal counter stood still in the first wait"),
+        (0x31, "the crystal counter stood still in the second wait"),
+        (0x40, "the registers are wrong after the switch"),
+        (0x50, "the measured speed is not 320 MHz"),
+        (0x51, "not a known result"),
     ];
-    let mut texts = Vec::new();
-    for result in results {
+    for (result, text) in results {
         let mut dump = [0; 268];
         put(&mut dump, CLOCK, &clock_record(result, 0));
         let output = decode("result", &dump);
-        assert!(output.contains(&format!("clock_result = 0x{result:02x}\n")));
+        let expected = format!("clock_result = 0x{result:02x}\nclock_result_text = {text}\n");
+        assert!(output.contains(&expected), "{output}");
         assert!(output.contains("clock_mhz = unknown\n"));
-        let text = output
-            .lines()
-            .find_map(|line| line.strip_prefix("clock_result_text = "))
-            .expect("a result has a text");
-        assert_eq!(text == "not a known result", result == 0x51);
-        texts.push(text.to_owned());
     }
-    texts.sort();
-    texts.dedup();
-    assert_eq!(texts.len(), results.len());
 }
 
 #[test]

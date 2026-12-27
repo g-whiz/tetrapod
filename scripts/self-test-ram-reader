@@ -60,6 +60,7 @@ store='[r2+0] = r1'
 reject_code 'rts' $'rts\n.space 128' "the limit is 256"
 reject_code '.4byte 0' '.4byte 1' "its last word is not zero"
 reject_code '.globl ram_reader' $'.globl ram_reader\n.4byte 0' "it holds the instruction 'nop'"
+reject_code 'rts' $'rts\n.space 8' "it holds the instruction 'nop'"
 reject_code 'r2 = send_function' 'r2 = send_function + 0x8000' "it holds the address 0x1c3809c"
 reject_code 'r2 = send_function' 'r2 = 0x01C7F000' "it stores to another address"
 reject_code 'r2 = send_function' 'r2 = 0x1EEE244' "it holds the address 0x1eee244"
@@ -90,5 +91,12 @@ reject_run 'r5 = r1' $'r5 = r1\nr8 = r1' "a register that it must preserve"
 reject_run "${store}" '' "it jumped to 0x00000000"
 reject_run "${store}" $'r2 = 0x1EEE244\n[r2+0] = r1' "it wrote 4 bytes at 0x01eee244"
 reject_run 'r2 = b[r0+ADDRESS] (u)' $'r1 = 0x01C7F000\nr2 = b[r1+0] (u)' "it read 1 bytes at 0x01c7f000"
+
+reject_run 'r0 = 0' 'r0 = 1' "its start returned 0x1, expected 0"
+reject_run 'r1 = handler' 'r1 = 0x01C7F000' "it installed the handler 0x01c7f000"
+reject_run 'r0 = 0' $'1:\ngoto 1b' "it did not return within"
+# The start sends the first bytes of the window, which are a part that a command may ask for.
+reject_run 'r0 = 0' $'[--sp] = rets\nr2 = [r2+0]\nr0 = 0x01C7F000\nr1 = 4\ncall r2\nr0 = 0\npc = [sp++]' \
+    "it sent data before a command came"
 
 printf 'self-test-ram-reader: passed (%s cases)\n' "${count}"

@@ -12,6 +12,8 @@ use crate::{
     cpu1::{CPU1_CONTROL, CPU1_HOLD, CPU1_RUN, Cpu1, Program, visible_control},
     hold::{ENABLED_FAULTS, FAULTS_ENABLE, HoldWatch},
     host_reads::{ENDPOINT_ACCESS, HostReads},
+    machine::{FLASH_WINDOW, FLASH_WINDOW_BYTES},
+    panel::{MemoryPart, PanelLog, Transfer},
 };
 
 const COPY_CONTROL: u32 = 0x4_1300;
@@ -41,6 +43,8 @@ const USB_PULL_UP: u32 = 1 << 6;
 
 const AUDIO_CONTROL: u32 = 0x1_2e00;
 const AUDIO_RUN: u32 = 1 << 11;
+const AUDIO_MEMORY: u32 = 0x1_2e1c;
+const AUDIO_HALF_WORDS: u32 = 0x1_2e20;
 
 const WATCHDOG_ENABLE: u8 = 1 << 4;
 /// The register in the power domain that holds what the expiry of the watchdog
@@ -64,6 +68,9 @@ pub(crate) const SYSTEM_RESET: u8 = 1 << 5;
 pub(crate) const INTERRUPT_CONFIGURATION: u32 = 0x01ee_f100;
 const EXCEPTION_SETTING: u32 = 0xf << 4;
 
+const DISPLAY_CONTROL: u32 = 0x1_1d00;
+const TRANSFER_DONE: u32 = 1 << 15;
+
 const ADC_CONTROL: u32 = 0x1_3100;
 const ADC_DONE: u32 = 1 << 7;
 
@@ -73,7 +80,7 @@ const PORT_A_DIRECTION: u32 = 0x5_0008;
 const MATRIX_ENABLE: u32 = 1 << 2;
 
 const ACCESS_KEY: u32 = 0x01ee_e240;
-const ACCESS_TOGGLE: u32 = 0xe7;
+pub(crate) const ACCESS_TOGGLE: u32 = 0xe7;
 const LOCKED_REGISTERS: Range<u32> = 0x01ee_e248..0x01ee_e400;
 const WRITE_LIMIT: u32 = 0x01ee_e348;
 const TOP_LIMIT: u32 = 1 << 2;
@@ -124,8 +131,13 @@ pub(crate) struct BoardBus {
     pub(crate) retained_ram: RetainedRam,
     pub(crate) clock: ClockWatch,
     pub(crate) host_reads: HostReads,
+    pub(crate) panel: PanelLog,
     /// No conversion of the ADC finishes.
     pub(crate) adc_is_stuck: bool,
+    /// No transfer to the display ends after this many of them.
+    pub(crate) last_display_transfer: Option<u32>,
+    display_transfers: u32,
+    audio_memory: Range<u32>,
     /// How many writes of the bit that holds the second processor are still lost.
     pub(crate) lost_holds: u32,
     hold: HoldWatch,
@@ -138,9 +150,25 @@ pub(crate) struct BoardBus {
     wrong_mode_since: Option<u64>,
     system_reset_cause: u8,
     misuse: Option<String>,
+    /// The first and the last address of each read of a constant in flash, if wanted.
+    pub(crate) flash_reads: Option<Vec<(u32, u32)>>,
+}
+
+/// Returns whether an address lies in the window through which programs see the flash.
+pub(crate) const fn is_in_flash(address: u32) -> bool {
+    address >= FLASH_WINDOW && address - FLASH_WINDOW < FLASH_WINDOW_BYTES
 }
 
 impl BoardBus {
+    #[inline]
+    fn note_flash_read(&mut self, address: u32, bytes: u32) {
+        if let Some(reads) = &mut self.flash_reads
+            && is_in_flash(address)
+        {
+            reads.push((address, address + bytes - 1));
+        }
+    }
+
     pub(crate) fn new(mut soc: Soc) -> Self {
         let mut clock = ClockWatch::default();
         clock.reset(&mut soc);
@@ -148,7 +176,11 @@ impl BoardBus {
             soc,
             clock,
             host_reads: HostReads::default(),
+            panel: PanelLog::default(),
             adc_is_stuck: false,
+            last_display_transfer: None,
+            display_transfers: 0,
+            audio_memory: 0..0,
             lost_holds: 0,
             hold: HoldWatch::default(),
             bridge: Bridge::default(),
@@ -162,6 +194,7 @@ impl BoardBus {
             wrong_mode_since: None,
             system_reset_cause: SYSTEM_POWER_ON,
             misuse: None,
+            flash_reads: None,
         }
     }
 
@@ -175,6 +208,7 @@ impl BoardBus {
         self.system_reset_cause = SYSTEM_RESET;
         self.bridge.close_transfer(&mut self.soc);
         self.host_reads.disconnect();
+        self.panel = PanelLog::default();
         self.clock.reset(&mut self.soc);
     }
 
@@ -198,6 +232,30 @@ impl BoardBus {
             .clone()
             .or_else(|| self.bridge.forbidden_write())
             .or_else(|| self.clock.misuse())
+            .or_else(|| self.panel.misuse())
+    }
+
+    /// Returns how many bytes and blocks of memory the image has sent to the display.
+    pub(crate) const fn display_transfers(&self) -> u32 {
+        self.display_transfers
+    }
+
+    fn display_is_stuck(&self) -> bool {
+        let last = self.last_display_transfer;
+        last.is_some_and(|last| self.display_transfers > last)
+    }
+
+    /// Returns the largest size of a word in the memory that the audio output plays, or
+    /// played before the last reset. Returns `None` if no output has started yet.
+    pub(crate) fn loudest_word(&mut self) -> Option<u32> {
+        if self.soc.read32(AUDIO_CONTROL) & AUDIO_RUN != 0 {
+            let start = self.soc.read32(AUDIO_MEMORY);
+            let bytes = 2 * 4 * self.soc.read32(AUDIO_HALF_WORDS);
+            self.audio_memory = start..start + bytes;
+        }
+        let addresses = self.audio_memory.clone().step_by(4);
+        let words = addresses.map(|address| self.soc.read32(address));
+        words.map(|word| word.cast_signed().unsigned_abs()).max()
     }
 
     fn watchdog_runs(&self) -> bool {
@@ -265,7 +323,7 @@ impl BoardBus {
     /// Notes a write that belongs to a hold of the second processor.
     fn watch_hold(&mut self, address: u32, value: u32) {
         let judged = match address {
-            ACCESS_KEY => self.hold.toggle_access(self.access_is_open),
+            ACCESS_KEY => self.hold.toggle_access(self.access_is_open, value),
             CPU1_CONTROL if value & CPU1_RUN == 0 => self.hold.write_control(&mut self.soc, value),
             _ => self
                 .hold
@@ -379,6 +437,31 @@ impl BoardBus {
         self.soc.write32(CORE_RESET, value);
     }
 
+    fn watch_panel(&mut self, address: u32, value: u32) {
+        let soc = &mut self.soc;
+        let Some(transfer) = PanelLog::transfer(address, value, |register| soc.read32(register))
+        else {
+            return;
+        };
+        self.display_transfers += 1;
+        let cycle = soc.periph.cycles;
+        let mut read = |part: MemoryPart| -> Vec<u8> {
+            (part.start..part.start + part.bytes)
+                .map(|address| soc.read8(address))
+                .collect()
+        };
+        match transfer {
+            Transfer::Command(command) => self.panel.command(command, cycle),
+            Transfer::Data(byte) => self.panel.data([byte].into_iter(), cycle),
+            Transfer::CommandMemory(part) => {
+                for command in read(part) {
+                    self.panel.command(command, cycle);
+                }
+            }
+            Transfer::DataMemory(part) => self.panel.data(read(part).into_iter(), cycle),
+        }
+    }
+
     fn write_copy_unit(&mut self, address: u32, value: u32) {
         if address == COPY_TASK {
             self.copy_task = value;
@@ -407,16 +490,20 @@ fn usb_crc(data: &[u8]) -> u16 {
 impl Bus for BoardBus {
     fn read8(&mut self, address: u32) -> u8 {
         self.clock.note_read(address);
+        self.note_flash_read(address, 1);
         self.soc.read8(address)
     }
     fn read16(&mut self, address: u32) -> u16 {
         self.clock.note_read(address);
+        self.note_flash_read(address, 2);
         self.soc.read16(address)
     }
     fn read32(&mut self, address: u32) -> u32 {
         self.clock.note_read(address);
+        self.note_flash_read(address, 4);
         match address {
             ADC_CONTROL if self.adc_is_stuck => self.soc.read32(address) & !ADC_DONE,
+            DISPLAY_CONTROL if self.display_is_stuck() => self.soc.read32(address) & !TRANSFER_DONE,
             ENDPOINT_ACCESS => self.host_reads.read(&mut self.soc),
             COPY_CONTROL => self.copy_control,
             COPY_TASK => self.copy_task,
@@ -456,6 +543,7 @@ impl Bus for BoardBus {
             return;
         }
         self.watch_hold(address, value);
+        self.watch_panel(address, value);
         match address {
             ENDPOINT_ACCESS => self.host_reads.write(&mut self.soc, value),
             COPY_CONTROL | COPY_TASK => self.write_copy_unit(address, value),

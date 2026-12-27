@@ -369,7 +369,7 @@ fn a_changed_byte_or_a_missing_end_is_rejected() {
 
 #[test]
 fn a_package_for_the_emulator_opens_there_and_nowhere_else() {
-    let application: Vec<u8> = (0..10_000_u32).map(|number| (number % 251) as u8).collect();
+    let application: Vec<u8> = (0..=250_u8).cycle().take(10_000).collect();
     let file = emulator_package(&application);
 
     let opened = fm1_soc::fwsc::unpack(&file).unwrap();

@@ -9,3 +9,5 @@ vave = "vave"
 [default.extend-identifiers]
 # A fragment of the shell name pattern in the shebang checks.
 ba = "ba"
+# The name of an instruction of the processor.
+alls = "alls"

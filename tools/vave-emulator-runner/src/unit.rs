@@ -13,13 +13,20 @@ use crate::{
     bus::{BoardBus, DOWNLOAD_MODE, State, Words},
     clock::ClockRegisters,
     cpu1::{Cpu1, Program},
+    machine::NOMINAL_MHZ,
+    prototype::{Heard, PLAY},
 };
 
-/// The processor clock of the scenarios. The recovery core takes its time from
-/// the crystal, so a slow processor only shortens the emulation for it. The check
-/// of the clock measures the processor, so [`Unit::new`] gives the image the ticks
+/// The processor clock of the scenarios, at which the image renders its sound in time. The
+/// check of the clock measures the processor, so [`Unit::new`] gives the image the ticks
 /// that match this clock.
-pub(crate) const MHZ: u32 = 24;
+pub(crate) const MHZ: u32 = NOMINAL_MHZ;
+/// The clock of the scenarios whose starts all fail before the main loop, which a slow
+/// processor only makes shorter to emulate.
+const SLOW_MHZ: u32 = 24;
+/// The time in milliseconds after which the main loop runs, because the display has been
+/// set up and the breaks of the sampler have been computed.
+const MAIN_LOOP_START: u64 = 1_500;
 const INSTRUCTIONS_PER_STEP: u32 = 2_400;
 
 const RECORD_MARKER: u32 = u32::from_le_bytes(*b"VBBR");
@@ -41,13 +48,16 @@ pub(crate) const WATCHDOG_RESET: u8 = 1 << 2;
 const SOFTWARE_RESET: u8 = 1 << 6;
 
 const REC_KEY: u8 = 13;
-const BATTERY_CHANNEL: usize = 3;
+pub(crate) const BATTERY_CHANNEL: usize = 3;
 
 /// How often a bridge that is busy at the start of the image reads busy.
 const PRESELECTED_BUSY_READS: u32 = 500;
 
+/// The bit of a status that names a test build, beside the supply flags.
+const TEST_BUILD: u8 = 1 << 5;
+
 const KEEP_ALIVE: [u8; 6] = [0xf0, 0x7d, 0x56, 0x42, 0x01, 0xf7];
-const STATUS: [u8; 6] = [0xf0, 0x7d, 0x56, 0x42, 0x03, 0xf7];
+pub(crate) const STATUS: [u8; 6] = [0xf0, 0x7d, 0x56, 0x42, 0x03, 0xf7];
 const DOWNLOAD: [u8; 6] = [0xf0, 0x22, 0x24, 0x35, 0x7d, 0xf7];
 
 /// The words of a boot record, computed apart from the code of the firmware.
@@ -84,7 +94,34 @@ pub(crate) struct StatusAnswer {
     /// The two bytes of the battery count.
     pub(crate) battery: [u8; 2],
     pub(crate) supply: u8,
+    pub(crate) is_test_build: bool,
     pub(crate) seconds: u32,
+    pub(crate) load: Load,
+}
+
+/// How busy the image says that it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Load {
+    /// The mean time to render a block in the last second, in thousandths of its length.
+    pub(crate) mean: u16,
+    /// The longest time since the last answer.
+    pub(crate) slowest: u16,
+    pub(crate) late: u16,
+    /// The pictures in the last second.
+    pub(crate) pictures: u8,
+    pub(crate) has_display: bool,
+    /// The blocks since the start.
+    pub(crate) blocks: u32,
+    /// The four numbers that the instrument chooses.
+    pub(crate) values: [u32; 4],
+}
+
+impl Load {
+    /// Returns the ticks of the longest input since the last answer, or 0 without any input.
+    pub(crate) const fn input(&self) -> u32 {
+        let [input, ..] = self.values;
+        input
+    }
 }
 
 /// An answer of either kind.
@@ -112,6 +149,8 @@ pub(crate) struct Unit {
     /// How many writes the switch of the clock made in each start that a reset
     /// has ended.
     clock_writes: Vec<usize>,
+    /// The time of the last check that the audio output is silent, if it has to be.
+    silent_at: Option<u64>,
 }
 
 impl Unit {
@@ -122,12 +161,19 @@ impl Unit {
         Self::at(&with_clock_ticks(image, clock_ticks_at(MHZ)), MHZ)
     }
 
+    /// Switches a unit on like [`new`](Self::new), but at a clock that is too slow for the
+    /// main loop.
+    pub(crate) fn slow(image: &[u8]) -> Self {
+        Self::at(&with_clock_ticks(image, clock_ticks_at(SLOW_MHZ)), SLOW_MHZ)
+    }
+
     /// Switches a unit on at a clock of `mhz` with the image as it is.
     pub(crate) fn at(image: &[u8], mhz: u32) -> Self {
         let mut unit = Self {
             board: Board::power_on(image, mhz),
             mhz: mhz.into(),
             clock_writes: Vec::new(),
+            silent_at: None,
         };
         unit.bus().disable_matrix();
         unit.bus().set_expiry_keeps_running();
@@ -173,6 +219,31 @@ impl Unit {
     /// Releases REC when the unit has run for `ms`.
     pub(crate) fn release_rec_at(&mut self, ms: u64) {
         self.schedule_rec(ms, false);
+    }
+
+    /// Presses PLAY for 50 ms.
+    pub(crate) fn tap_play(&mut self) -> Result<(), String> {
+        self.tap(PLAY)
+    }
+
+    /// Presses a key or a button for 50 ms.
+    pub(crate) fn tap(&mut self, id: u8) -> Result<(), String> {
+        self.schedule_key(id, 1, true);
+        self.schedule_key(id, 51, false);
+        self.expect_no_reset(100)
+    }
+
+    /// Moves a key or a button in `ms` milliseconds.
+    pub(crate) fn schedule_key(&mut self, id: u8, ms: u64, down: bool) {
+        let cycle = (self.ms() + ms) * self.mhz * 1000;
+        self.soc().periph.schedule(cycle, Action::Key { id, down });
+    }
+
+    /// Returns whether the light of a key was on in the next 100 ms.
+    pub(crate) fn is_lit(&mut self, id: u8) -> Result<bool, String> {
+        self.soc().periph.led_take();
+        self.expect_no_reset(100)?;
+        Ok(self.soc().periph.led_take()[usize::from(id)] > 0.0)
     }
 
     fn schedule_rec(&mut self, ms: u64, down: bool) {
@@ -261,8 +332,51 @@ impl Unit {
         self.board.soc().periph.cycles / (self.mhz * 1000)
     }
 
+    /// Lets every further run fail as soon as the memory of the audio output holds anything
+    /// but zeros, also over resets.
+    pub(crate) fn require_silence(mut self) -> Self {
+        self.silent_at = Some(self.ms());
+        self
+    }
+
+    fn check_silence(&mut self) -> Result<(), String> {
+        let now = self.ms();
+        if self.silent_at.is_none_or(|last| last == now) {
+            return Ok(());
+        }
+        self.silent_at = Some(now);
+        match self.bus().loudest_word() {
+            None | Some(0) => Ok(()),
+            Some(word) => Err(format!(
+                "the audio output of a silent build got a word of the size {word} after {now} ms"
+            )),
+        }
+    }
+
+    /// Checks that the unit has played a sample of at least this size.
+    pub(crate) fn expect_sound(&self, level: u16) -> Result<(), String> {
+        let samples = &self.board.soc().periph.audio;
+        let loudest = Heard::of(samples).loudest();
+        if loudest >= level {
+            Ok(())
+        } else {
+            Err(format!(
+                "expected a sample of at least {level} in the song, and the loudest one is {loudest}"
+            ))
+        }
+    }
+
+    /// Checks that the audio output has started, without which its silence says nothing.
+    pub(crate) fn expect_audio_output(&mut self) -> Result<(), String> {
+        let word = self.bus().loudest_word();
+        word.map(|_| ())
+            .ok_or_else(|| "the audio output never started".to_owned())
+    }
+
     fn step(&mut self) -> Result<Option<Event>, String> {
-        Ok(match self.board.run(INSTRUCTIONS_PER_STEP)? {
+        let stop = self.board.run(INSTRUCTIONS_PER_STEP)?;
+        self.check_silence()?;
+        Ok(match stop {
             Stop::Budget => None,
             Stop::CoreReset {
                 state,
@@ -431,6 +545,11 @@ impl Unit {
         ))
     }
 
+    /// Waits until the image takes messages in its main loop.
+    pub(crate) fn reach_main_loop(&mut self) -> Result<(), String> {
+        self.expect_no_reset(MAIN_LOOP_START)
+    }
+
     pub(crate) fn send(&mut self, message: &[u8]) {
         self.soc().usb.midi_send(message);
     }
@@ -503,11 +622,7 @@ impl Unit {
         self.expect_silent_host_side()?;
         self.send_status_request();
         self.expect_no_reset(20)?;
-        let messages = self.take_messages();
-        let [message] = messages.as_slice() else {
-            return Err(format!("expected one status, found {messages:02x?}"));
-        };
-        read_status(message)
+        read_only_status(&self.take_messages())
     }
 
     /// Sets the count that the ADC reads from the battery.
@@ -639,41 +754,110 @@ pub(crate) fn read_answer(message: &[u8]) -> Result<Answer, String> {
     })
 }
 
+/// Reads the answer to a status request, which has to be the only message.
+pub(crate) fn read_only_status(messages: &[Vec<u8>]) -> Result<StatusAnswer, String> {
+    let [message] = messages else {
+        return Err(format!("expected one status, found {messages:02x?}"));
+    };
+    read_status(message)
+}
+
 /// Reads an answer to a status request.
-pub(crate) fn read_status(message: &[u8]) -> Result<StatusAnswer, String> {
-    let [
+fn read_status(message: &[u8]) -> Result<StatusAnswer, String> {
+    let &[
         0xf0,
         0x7d,
         0x56,
         0x42,
         0x04,
-        1,
+        2,
         origin,
-        clock @ ..,
+        clock_high,
+        clock_low,
         battery_high,
         battery_low,
         supply,
         seconds_high,
         seconds_middle,
         seconds_low,
+        mean_high,
+        mean_low,
+        slowest_high,
+        slowest_low,
+        late_high,
+        late_low,
+        pictures,
+        display @ 0..=1,
+        blocks_highest,
+        blocks_high,
+        blocks_middle,
+        blocks_low,
+        ref values @ ..,
         0xf7,
     ] = message
     else {
         return Err(format!(
-            "expected a status of version 1, found {message:02x?}"
+            "expected a status of version 2, found {message:02x?}"
         ));
     };
-    let &[clock_high, clock_low] = clock else {
+    let (values, rest) = values.as_chunks::<4>();
+    let (Ok(values), []) = (<[_; 4]>::try_from(values), rest) else {
         return Err(format!(
-            "expected a status of 16 bytes, found {message:02x?}"
+            "expected a status with 4 values, found {message:02x?}"
         ));
     };
+    let pair = |high: u8, low: u8| u16::from(high) << 7 | u16::from(low);
     let join = |high: u32, low: u8| high << 7 | u32::from(low);
     Ok(StatusAnswer {
-        origin: *origin,
-        clock: u16::from(clock_high) << 7 | u16::from(clock_low),
-        battery: [*battery_high, *battery_low],
-        supply: *supply,
-        seconds: join(join((*seconds_high).into(), *seconds_middle), *seconds_low),
+        origin,
+        clock: pair(clock_high, clock_low),
+        battery: [battery_high, battery_low],
+        supply: supply & !TEST_BUILD,
+        is_test_build: supply & TEST_BUILD != 0,
+        seconds: join(join(seconds_high.into(), seconds_middle), seconds_low),
+        load: Load {
+            mean: pair(mean_high, mean_low),
+            slowest: pair(slowest_high, slowest_low),
+            late: pair(late_high, late_low),
+            pictures,
+            has_display: display == 1,
+            blocks: join(
+                join(join(blocks_highest.into(), blocks_high), blocks_middle),
+                blocks_low,
+            ),
+            values: values.map(|digits| digits.into_iter().fold(0, join)),
+        },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{STATUS, read_only_status, read_status};
+
+    /// A status whose bytes after the blocks are `values`.
+    fn status(values: &[u8]) -> Vec<u8> {
+        let mut message = vec![0xf0, 0x7d, 0x56, 0x42, 4, 2, 0, 25, 0, 5, 0, 1, 0, 0, 9];
+        message.extend([1, 2, 3, 4, 0, 5, 6, 1, 0, 0, 1, 7]);
+        message.extend(values);
+        message.push(0xf7);
+        message
+    }
+
+    #[test]
+    fn a_status_gives_every_number() {
+        let values = [0, 0, 2, 5, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0];
+        let answer = read_only_status(&[status(&values)]).unwrap();
+        let load = answer.load;
+        assert_eq!((load.mean, load.slowest, load.blocks), (130, 388, 135));
+        assert_eq!(load.values, [261, 1, 1 << 21, 128]);
+    }
+
+    #[test]
+    fn a_status_with_a_missing_byte_or_beside_another_message_is_refused() {
+        for length in [0, 12, 15, 17, 20] {
+            assert!(read_status(&status(&vec![0; length])).is_err(), "{length}");
+        }
+        assert!(read_only_status(&[status(&[0; 16]), STATUS.to_vec()]).is_err());
+        assert!(read_only_status(&[]).is_err());
+    }
 }

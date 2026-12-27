@@ -2,11 +2,12 @@ extern crate alloc;
 
 use alloc::rc::Rc;
 use core::{cell::Cell, time::Duration};
+use std::io::ErrorKind;
 
 use vave_unit::{Computer as _, Outcome};
 
 use crate::device::{Switch, switched_on_before, unit_switched_on_before};
-use crate::fake::{ALIVE, Fake, KEEP_ALIVE, STATUS, STATUS_REQUEST, World};
+use crate::fake::{ALIVE, Fake, KEEP_ALIVE, STATUS_REQUEST, TEST_STATUS, Task, World};
 
 const STOP_MAIN_LOOP: [u8; 6] = [0xf0, 0x7d, 0x56, 0x42, 0x10, 0xf7];
 const HOLD_MAIN_LOOP: [u8; 6] = [0xf0, 0x7d, 0x56, 0x42, 0x11, 0xf7];
@@ -26,7 +27,7 @@ fn unit(state: &Rc<Cell<[u8; 12]>>, mut obey: impl FnMut(&mut World, &[u8]) + 's
     let state = Rc::clone(state);
     Fake::new("vave-breaker", move |world, message| {
         if message == STATUS_REQUEST {
-            world.answer_after(3, &STATUS);
+            world.answer_after(3, &TEST_STATUS);
         } else if message == KEEP_ALIVE {
             world.answer_after(3, &state.get());
         } else {
@@ -111,6 +112,95 @@ fn a_unit_that_only_stands_still_has_no_working_watchdog() {
     let state = Rc::new(Cell::new(alive(4, 0)));
     let fake = unit(&state, |_, _| {});
     proves_nothing(&fake, "watchdog", "the watchdog did not restart it");
+}
+
+#[test]
+fn a_unit_that_does_not_answer_after_the_reset_gives_no_proof() {
+    let state = Rc::new(Cell::new(alive(1, 0)));
+    let gone = unit(&state, |world, _| {
+        world.after(8000, |world| world.names.clear());
+    });
+    proves_nothing(&gone, "watchdog", "it did not answer after it left");
+
+    let is_silent = Rc::new(Cell::new(false));
+    let silent = Fake::new("vave-breaker", move |world, message| {
+        if is_silent.get() {
+            return;
+        }
+        if message == STATUS_REQUEST {
+            world.answer_after(3, &TEST_STATUS);
+        } else if message == KEEP_ALIVE {
+            world.answer_after(3, &alive(1, 0));
+        } else {
+            is_silent.set(true);
+            world.after(8000, |world| world.names.clear());
+            world.after(9000, |world| world.names = vec!["vave-breaker"]);
+        }
+    });
+    proves_nothing(&silent, "watchdog", "it did not answer after it left");
+}
+
+#[test]
+fn a_failed_exchange_after_the_command_is_named() {
+    let mut damaged = alive(4, 1);
+    damaged[5] = 2;
+    proves_nothing(
+        &restarts_as(damaged),
+        "watchdog",
+        "it did not answer after it left, the last exchange failed: the answer of the unit is damaged",
+    );
+    let state = Rc::new(Cell::new(alive(1, 0)));
+    let busy = unit(&state, |world, _| {
+        world.open_error = Some(ErrorKind::WouldBlock);
+    });
+    proves_nothing(
+        &busy,
+        "watchdog",
+        "the watchdog did not restart it, the last exchange failed: another program uses the unit",
+    );
+}
+
+#[test]
+fn a_list_that_fails_after_the_command_is_a_failure() {
+    let state = Rc::new(Cell::new(alive(1, 0)));
+    let fake = unit(&state, |world, _| world.failing.push(Task::ListDevices));
+    let (result, _) = fake.run(&["prove", "watchdog"]);
+    assert_eq!(result.expect_err("the check cannot go on").exit_code(), 11);
+}
+
+#[test]
+fn the_uptime_right_before_the_command_counts() {
+    let state = Rc::new(Cell::new(alive(1, 1)));
+    let uptime = Rc::new(Cell::new(2));
+    let (next, restarted) = (Rc::clone(&state), Rc::clone(&uptime));
+    let fake = restarting_unseen(&state, &uptime, move || {
+        next.set(alive(4, 1));
+        restarted.set(3);
+    });
+    fake.world().after(28_000, move |_| {
+        state.set(alive(1, 0));
+        uptime.set(30);
+    });
+    proves(&fake, "watchdog", &["moment = after\nreset_cause = 0x04\n"]);
+}
+
+#[test]
+fn the_device_is_free_while_the_count_is_not_clear() {
+    let state = Rc::new(Cell::new(alive(1, 1)));
+    let fake = unit(&state, |_, _| {});
+    let free = Rc::new(Cell::new(0));
+    for moment in 0..100 {
+        let free = Rc::clone(&free);
+        fake.world().after(5000 + 50 * moment, move |world| {
+            free.set(free.get() + u32::from(world.opened == 0));
+        });
+    }
+    proves_nothing(
+        &fake,
+        "failed-starts",
+        "its count of starts did not return to 0",
+    );
+    assert!(free.get() > 50, "free at {} of 100 moments", free.get());
 }
 
 #[test]
@@ -288,12 +378,14 @@ fn a_unit_without_messages_enters_download_mode_after_its_time() {
 
 #[test]
 fn a_connection_that_ends_before_the_trigger_is_no_failure() {
-    let fake = Fake::healthy();
+    let fake = Fake::test_build();
     fake.world().names.clear();
     assert_eq!(fake.fail(&["prove", "watchdog"]), 3);
+    fake.world().failing.push(Task::ListDevices);
+    assert_eq!(fake.fail(&["prove", "watchdog"]), 1);
     let fake = Fake::new("vave-breaker", |world, message| {
         if message == STATUS_REQUEST {
-            world.answer_after(3, &STATUS);
+            world.answer_after(3, &TEST_STATUS);
         }
     });
     assert_eq!(fake.fail(&["prove", "watchdog"]), 5);
@@ -385,8 +477,37 @@ fn the_real_core_proves_the_message_and_the_keep_alive_timer() {
 fn the_real_core_stays_out_of_the_way_of_a_person() {
     for uptime in UPTIMES {
         let fake = switched_on_before(uptime);
-        enters_download_mode(&mut fake.world(), 235_000, 240_000);
+        let stays = Rc::new(Cell::new(false));
+        let seen = Rc::clone(&stays);
+        let mut world = fake.world();
+        world.after(234_900, move |world| seen.set(!world.names.is_empty()));
+        enters_download_mode(&mut world, 235_000, 240_000);
+        drop(world);
         proves(&fake, "rec", &["state = download-mode\n"]);
+        assert!(stays.get(), "the core left before the person");
+    }
+}
+
+#[test]
+fn rec_needs_a_reason_that_quick_starts_change() {
+    for (reason, is_clear) in [
+        (0, true),
+        (1, true),
+        (2, false),
+        (3, true),
+        (4, false),
+        (5, false),
+        (6, false),
+        (7, false),
+    ] {
+        let mut answer = alive(1, 0);
+        answer[9] = reason;
+        let fake = unit(&Rc::new(Cell::new(answer)), |_, _| {});
+        let (result, output) = fake.run(&["prove", "rec"]);
+        let error = result.expect_err("nobody acts");
+        let expected = if is_clear { 12 } else { 14 };
+        assert_eq!(error.exit_code(), expected, "{reason}");
+        assert_eq!(output.is_empty(), !is_clear, "{reason}");
     }
 }
 
@@ -448,25 +569,35 @@ fn rec_leaves_the_record_as_it_was_before_the_action() {
     }
 }
 
-#[test]
-fn a_restart_between_two_looks_at_usb_shows_in_the_uptime() {
-    let state = Rc::new(Cell::new(alive(1, 0)));
-    let uptime = Rc::new(Cell::new(100));
-    let (next, restarted) = (Rc::clone(&state), Rc::clone(&uptime));
-    let fake = Fake::new("vave-breaker", move |world, message| {
+/// A test build that leaves and returns between two looks at USB, 9 s after the command.
+fn restarting_unseen(
+    state: &Rc<Cell<[u8; 12]>>,
+    uptime: &Rc<Cell<u8>>,
+    restart: impl Fn() + 'static,
+) -> Fake {
+    let (state, uptime, restart) = (Rc::clone(state), Rc::clone(uptime), Rc::new(restart));
+    Fake::new("vave-breaker", move |world, message| {
         if message == STATUS_REQUEST {
-            let mut status = STATUS;
+            let mut status = TEST_STATUS;
             status[12..15].copy_from_slice(&[0, 0, uptime.get()]);
             world.answer_after(3, &status);
         } else if message == KEEP_ALIVE {
             world.answer_after(3, &state.get());
         } else {
-            let (next, restarted) = (Rc::clone(&next), Rc::clone(&restarted));
-            world.after(9000, move |_| {
-                next.set(alive(4, 1));
-                restarted.set(1);
-            });
+            let restart = Rc::clone(&restart);
+            world.after(9000, move |_| restart());
         }
+    })
+}
+
+#[test]
+fn a_restart_between_two_looks_at_usb_shows_in_the_uptime() {
+    let state = Rc::new(Cell::new(alive(1, 0)));
+    let uptime = Rc::new(Cell::new(100));
+    let (next, restarted) = (Rc::clone(&state), Rc::clone(&uptime));
+    let fake = restarting_unseen(&state, &uptime, move || {
+        next.set(alive(4, 1));
+        restarted.set(1);
     });
     proves(&fake, "watchdog", &["moment = after\nreset_cause = 0x04\n"]);
 }

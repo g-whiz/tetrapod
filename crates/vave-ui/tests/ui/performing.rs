@@ -23,26 +23,72 @@ fn a_clip_key_starts_a_stopped_unit() {
 }
 
 #[test]
-fn a_launch_waits_and_blinks_until_the_next_bar() {
+fn a_launch_waits_until_the_next_bar() {
     let mut stage = Stage::with_demo();
     stage.tap(white(0));
     stage.play(100);
     stage.tap(white(1));
-    let is_lit = |stage: &Stage| {
-        let lights = stage.interface.lights(&stage.session, stage.time());
-        lights.is_on(white(1))
-    };
-    let before = is_lit(&stage);
-    stage.wait(250);
-    assert_ne!(is_lit(&stage), before);
-    stage.play(1_000);
+    stage.play(1_250);
     assert_eq!(clips(&stage)[0], Some(0));
-    stage.play(500);
+    stage.play(250);
     assert_eq!(clips(&stage)[0], Some(1));
-    for _ in 0..4 {
-        assert!(is_lit(&stage));
-        stage.wait(125);
+}
+
+#[test]
+fn the_key_of_a_playing_clip_ends_it_at_the_next_bar() {
+    let mut stage = Stage::with_demo();
+    stage.tap(black(6));
+    stage.play(100);
+    stage.tap(white(4));
+    stage.play(1_250);
+    assert_eq!(clips(&stage), [Some(0); 4]);
+    stage.play(250);
+    assert_eq!(clips(&stage), [Some(0), None, Some(0), Some(0)]);
+    assert!(stage.session.is_running());
+    stage.tap(white(4));
+    stage.play(1_500);
+    assert_eq!(clips(&stage), [Some(0); 4], "the key starts it again");
+}
+
+#[test]
+fn a_second_press_takes_a_waiting_launch_or_end_back() {
+    for (key, is_waiting_for) in [(1, "a launch"), (0, "the end")] {
+        let mut stage = Stage::with_demo();
+        stage.tap(white(0));
+        stage.play(100);
+        stage.tap(white(key));
+        stage.play(100);
+        stage.tap(white(key));
+        stage.play(2_000);
+        assert_eq!(clips(&stage)[0], Some(0), "{is_waiting_for}");
     }
+}
+
+#[test]
+fn edit_takes_back_what_the_held_key_changed() {
+    let mut stage = Stage::with_demo();
+    stage.tap(white(0));
+    stage.play(100);
+    stage.chord(white(0), button(Button::Edit));
+    stage.play(2_000);
+    assert_eq!(clips(&stage)[0], Some(0), "the clip does not end");
+    stage.tap(button(Button::Home));
+    stage.tap(white(2));
+    stage.chord(white(2), button(Button::Edit));
+    stage.play(2_000);
+    assert_eq!(clips(&stage)[0], Some(2), "the launch waits again");
+}
+
+#[test]
+fn play_starts_the_first_scene_when_every_clip_was_about_to_end() {
+    let mut stage = Stage::with_demo();
+    stage.tap(white(1));
+    stage.play(100);
+    stage.tap(white(1));
+    stage.tap(button(Button::Play));
+    stage.tap(button(Button::Play));
+    stage.play(10);
+    assert_eq!(clips(&stage), [Some(0); 4]);
 }
 
 #[test]
@@ -55,6 +101,22 @@ fn edit_opens_a_held_clip_and_takes_its_launch_back() {
     assert_eq!(stage.interface.screen(), Screen::Steps);
     stage.play(2_000);
     assert_eq!(clips(&stage)[0], Some(2), "the earlier launch still counts");
+}
+
+#[test]
+fn edit_keeps_a_held_clip_that_has_started_in_place_of_the_waiting_one() {
+    let mut stage = Stage::with_demo();
+    stage.tap(white(0));
+    stage.play(100);
+    stage.tap(white(2));
+    stage.press(white(1));
+    stage.play(1_500);
+    assert_eq!(clips(&stage)[0], Some(1), "the held clip starts at the bar");
+    stage.tap(button(Button::Edit));
+    stage.release(white(1));
+    assert_eq!(stage.interface.screen(), Screen::Steps);
+    stage.play(3_000);
+    assert_eq!(clips(&stage)[0], Some(1), "no earlier launch comes back");
 }
 
 #[test]
@@ -89,13 +151,52 @@ fn edit_and_home_move_between_the_levels() {
     assert_eq!(stage.interface.screen(), Screen::Track);
     stage.tap(seq);
     assert_eq!(stage.interface.screen(), Screen::Steps);
-    stage.tap(seq);
-    assert_eq!(stage.interface.screen(), Screen::Track);
     stage.tap(edit);
-    assert_eq!(stage.interface.screen(), Screen::Overview);
-    stage.open(3, 0);
+    assert_eq!(stage.interface.screen(), Screen::Steps, "nothing is below");
     stage.tap(home);
     assert_eq!(stage.interface.screen(), Screen::Overview);
+    stage.turn(Knob::Select, 1);
+    for screen in [Screen::Track, Screen::Chop, Screen::Chop] {
+        stage.tap(edit);
+        assert_eq!(stage.interface.screen(), screen);
+    }
+    for screen in [Screen::Track, Screen::Overview, Screen::Overview] {
+        stage.tap(home);
+        assert_eq!(stage.interface.screen(), screen);
+    }
+}
+
+#[test]
+fn edit_opens_when_it_goes_up() {
+    let mut stage = Stage::with_demo();
+    let edit = button(Button::Edit);
+    stage.press(edit);
+    assert_eq!(stage.interface.screen(), Screen::Overview);
+    stage.release(edit);
+    assert_eq!(stage.interface.screen(), Screen::Track);
+    stage.tap(button(Button::Home));
+    stage.press(white(9));
+    stage.press(edit);
+    stage.release(white(9));
+    stage.release(edit);
+    assert_eq!(stage.interface.screen(), Screen::Steps, "the key was held");
+}
+
+#[test]
+fn a_held_home_leads_to_the_overview_and_its_release_does_nothing() {
+    let home = button(Button::Home);
+    let mut stage = Stage::with_demo();
+    stage.turn(Knob::Select, 1);
+    stage.tap(button(Button::Edit));
+    stage.tap(button(Button::Edit));
+    stage.press(home);
+    stage.wait(349);
+    assert_eq!(stage.interface.screen(), Screen::Chop);
+    stage.wait(1);
+    assert_eq!(stage.interface.screen(), Screen::Overview);
+    stage.tap(black(1));
+    stage.release(home);
+    assert_eq!(stage.interface.screen(), Screen::Mixer);
 }
 
 #[test]
@@ -112,30 +213,6 @@ fn a_tap_on_a_screen_key_switches_and_a_hold_only_shows() {
     stage.wait(350);
     stage.release(black(0));
     assert_eq!(stage.interface.screen(), Screen::Effects);
-}
-
-#[test]
-fn home_and_a_screen_key_leave_a_track() {
-    let mut stage = Stage::with_demo();
-    stage.open(2, 0);
-    let before = stage.notes(2, 0);
-    let home = button(Button::Home);
-    stage.chord(home, black(1));
-    assert_eq!(stage.interface.screen(), Screen::Mixer, "HOME was used");
-    assert_eq!(stage.notes(2, 0), before);
-}
-
-#[test]
-fn a_look_from_a_track_returns_to_it() {
-    let mut stage = Stage::with_demo();
-    stage.open(2, 0);
-    stage.press(button(Button::Home));
-    stage.press(black(1));
-    stage.release(button(Button::Home));
-    stage.wait(1_000);
-    assert_eq!(stage.interface.screen(), Screen::Mixer);
-    stage.release(black(1));
-    assert_eq!(stage.interface.screen(), Screen::Steps);
 }
 
 #[test]
@@ -227,6 +304,8 @@ fn no_order_of_events_breaks_the_interface() {
         Knob::Presets,
         Knob::Algorithm,
         Knob::One,
+        Knob::Two,
+        Knob::Three,
         Knob::Four,
     ];
     for _ in 0..4_000 {
@@ -236,12 +315,17 @@ fn no_order_of_events_breaks_the_interface() {
             3..6 => stage.release(control),
             6 => {
                 let detents = i8::try_from(below(9)).unwrap() - 4;
-                stage.turn(knobs[below(5) as usize], detents);
+                stage.turn(knobs[below(7) as usize], detents);
             }
             _ => stage.play(below(400)),
         }
+        for _ in 0..below(8) {
+            stage.draw_step();
+        }
         if below(20) == 0 {
             stage.draw();
+            stage.draw();
+            assert!(stage.drawn_from(0) == stage.display, "a change is missing");
         }
     }
 }

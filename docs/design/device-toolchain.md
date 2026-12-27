@@ -26,7 +26,6 @@ One third-party package does reach the disk. fm1-emu has the submodule `fm1-sid`
 - pin file: `scripts/device-pins.bash`, which holds the URL and the SHA-256 of the three archives: the Rust fork, the LLVM fork, and Cargo.
 - raw image: The bytes of the application, with no package around them.
 - runner: The host tool `tools/vave-emulator-runner`, which boots a raw image in the emulator (Section 5).
-- tone image: The raw image of `vave-firmware`, which plays the test tone.
 - DSP test image: The raw image of the binary `vave-dsp-check` (Section 4).
 - marker: A fixed text in the log. One marker precedes the DSP results, and another tells the runner that they are complete.
 - kernel: A small function that computes a fixed set of results for the DSP check.
@@ -77,7 +76,7 @@ The other device recipes stop unless both the toolchain and the ready file exist
 
 Nothing outside `.toolchain/` changes. The recipes pass the paths of the compiler and the linker to each command. The alternative, `rustup toolchain link`, was rejected because it changes the global Rust installation.
 
-The other device recipes run Cargo offline. The one exception to working offline is `cargo-deny`, which `check-emulator-runner` runs and which fetches the advisory database.
+The other device recipes run Cargo offline. There are two exceptions to working offline. `check-emulator-runner` runs `cargo-deny`, which fetches the advisory database. `emulator-page-build` and `unit-build` use the pinned Rust release of the host. They fetch it and missing crates, and `emulator-page-build` also fetches the emulator.
 
 ### 3.3. Compiler Settings
 
@@ -85,8 +84,10 @@ The other device recipes run Cargo offline. The one exception to working offline
 | --- | --- | --- |
 | Machine verifier | Always on, through `-Cllvm-args=-verify-machineinstrs` | It finds some invalid machine code of a young backend. In the trial the image was the same with and without it. |
 | `-machine-outliner-reruns` | Never used | LLVM 23.1.8-3 has a known miscompilation with it |
-| Profile | `opt-level = "s"`, fat LTO, one codegen unit, `panic = "abort"` | Flash is limited, and these are the settings that the trial measured |
-| Profile of `vave-dsp`, `vave-engine`, and `vave-mod` | `opt-level = 3` | The sound engine does not fit into the time of a block at `"s"` (Section 5.5 of `docs/design/benchmark.md`) |
+| Profile | Fat LTO, one codegen unit, `panic = "abort"` | The settings that the trial measured |
+| Level of outside crates, `vave-firmware`, `vave-kernels`, `vave-project`, `vave-ram-timing`, `vave-recovery`, `vave-recovery-core`, `vave-seq`, and `vave-ui` | `opt-level = "s"` | Flash is limited |
+| Level of every other crate, also of one that does not exist yet | `opt-level = 3` | A new crate then needs no entry in the profile, which the dependency hash covers. The sound engine does not fit into the time of a block at `"s"` (Section 5.5 of `docs/design/benchmark.md`) |
+| Level of `vave-canvas` | `opt-level = 3`, as above | At `"s"`, the slowest step of a picture needed 49.7% of a block instead of 39.6% (Section 3.2 of `docs/design/interface-code.md`) |
 | Warnings | Denied, including those of the linker | A linker message can hide a broken image |
 | Settings from outside | Environment variables that start with `CARGO` or `RUST`, and Cargo configuration files outside `.toolchain/cargo/`, have no effect. A configuration file in that directory stops the build. | They would change an image, and the repository would not show it |
 | `core` | Built from source for the target `pi32v2-none` of fm1-rust | The verifier then also checks `core` |
@@ -106,8 +107,9 @@ The verifier itself crashes now and then while it builds `core` (Section 2.2 of 
 | `vave-firmware-emulator` | The firmware with `emulator-log` |
 | `vave-dsp-check` | The binary `vave-dsp-check` with `emulator-log` |
 | `vave-prototype` | The binary `vave-prototype` with `emulator-prototype`, for the emulator only (`docs/design/interface-code.md`) |
+| `vave-drawing-cost` | The binary `vave-drawing-cost` with `emulator-prototype`, which draws each screen of the interface for `just device-drawing-cost`, for the emulator only |
 
-The recipe also writes `target/device/IMAGE.record`, which lists the crates, the features, and the files with unsafe code of the image. For that, the compiler checks the code a second time after the build (Section 5.1 of `docs/design/flash-gate.md`).
+For `vave-firmware` and `vave-firmware-test`, the recipe also writes `target/device/IMAGE.record`, which lists the crates, the features, and the files with unsafe code of the image. For that, the compiler checks the code a second time after the build (Section 5.1 of `docs/design/flash-gate.md`).
 
 The recipe links the program `vave-recovery-core` first and writes it to `target/device/vave-recovery-core.bin`. The build of the firmware embeds these bytes.
 
@@ -119,17 +121,17 @@ The image tool `fm1-cli` of fm1-rust was rejected for raw images, because its co
 
 | Crate | Kind | Content |
 | --- | --- | --- |
-| `vave-dsp` | Portable | The project's DSP code: the parameter ramp, the stereo gain, the functions `sine`, `exp2`, `tan`, and `log2`, and the components that `docs/design/benchmark.md` specifies. The tone uses `sine`, and the kernels run all of them. |
-| `vave-kernels` | Portable | The kernels of Section 7, the full load, the cases, the statistics, and the records of the benchmark (`docs/design/benchmark.md`), and what an image and the runner must agree on about the log: `LOG_REGISTER`, `TONE_LINE`, `RESULTS_START`, and `RESULTS_END` |
-| `vave-firmware` | Hardware | The firmware binary, which plays the tone in M2 and embeds the recovery core, and the second binary `vave-dsp-check`, which runs the kernels as target code and emits the results. A third binary, `vave-prototype`, runs the interface. |
+| `vave-dsp` | Portable | The project's DSP code: the parameter ramp, the stereo gain, the functions `sine`, `exp2`, `tan`, and `log2`, and the components that `docs/design/benchmark.md` specifies. The kernels run all of them. |
+| `vave-kernels` | Portable | The kernels of Section 7, the full load, the cases, the statistics, and the records of the benchmark (`docs/design/benchmark.md`), and what an image and the runner must agree on about the log: `LOG_REGISTER`, `RESULTS_START`, and `RESULTS_END` |
+| `vave-firmware` | Hardware | The firmware binary, which runs the instrument (`docs/design/instrument.md`) and embeds the recovery core, and the second binary `vave-dsp-check`, which runs the kernels as target code and emits the results. A third binary, `vave-prototype`, runs the interface, and a fourth one, `vave-drawing-cost`, draws its screens. |
 | `vave-ram-timing` | Portable library, hardware program | The cases and results of the timing program, and the program `ram-timing` that runs in RAM in download mode (`docs/design/ram-timing.md`) |
 | `tools/vave-emulator-runner` | Host tool | Section 5. It has its own workspace, which keeps the emulator's dependencies out of the firmware's lockfile. |
 
-`docs/design/recovery-core.md` specifies `vave-recovery` and `vave-recovery-core`. `vave-hal` is not created in M2, because it would have one user. The other crates that access hardware are the recovery core, which must not share code with the firmware, and `vave-ram-timing`, which uses five registers and must not use `fm1`, because that crate takes over the whole chip. `vave-firmware` depends on `fm1` directly until `vave-hal` exists.
+`docs/design/recovery-core.md` specifies `vave-recovery` and `vave-recovery-core`, and `docs/design/instrument.md` specifies `vave-app` and `vave-panel`. `vave-hal` is not created in M2, because it would have one user. The other crates that access hardware are the recovery core, which must not share code with the firmware, and `vave-ram-timing`, which uses five registers and must not use `fm1`, because that crate takes over the whole chip. `vave-firmware` depends on `fm1` directly until `vave-hal` exists.
 
-`vave-dsp-check` is in the package `vave-firmware` because all binaries write to the emulator's log through the same module. That module holds unsafe code, a volatile write to a register, and a second package would need a copy of it or a crate for it. The binary requires the feature `emulator-log`, so a default build leaves it out. The same feature brings in `vave-kernels`, on which the default build of `vave-firmware` does not depend.
+`vave-dsp-check` is in the package `vave-firmware` because all binaries write to the emulator's log through the same module. That module holds unsafe code, a volatile write to a register, and a second package would need a copy of it or a crate for it. The binary requires the feature `emulator-log`, so a default build leaves it out. The same feature makes `vave-firmware` itself depend on `vave-kernels`. `vave-app` always depends on it, for the measurement of Section 3.2 of `docs/design/instrument.md`, but the linker leaves it out of the release build.
 
-The memory that the binary lends to the kernels is too large for the stack. It lies in a static of the crate `static_cell`, which lends it once and needs no unsafe code here. The feature brings in this crate too.
+The memory that the binary lends to the kernels is too large for the stack. It lies in a static of the crate `static_cell`, which lends it once and needs no unsafe code here. `vave-firmware` uses this crate for the block of the audio output too.
 
 The kernels are in a crate of their own so that both sides compile the same source. Two copies could differ, and the check would then compare two programs.
 
@@ -143,24 +145,23 @@ The runner uses `fm1-soc`, the library of fm1-emu, with its just-in-time (JIT) c
 
 | Event | Result |
 | --- | --- |
-| The tone image has played the 44,886 frames that the check needs, about 1.02 s | The runner stops, and the check judges the capture |
 | The DSP test image writes the end marker | The runner stops, and the check judges the capture |
 | 10 s of emulated time pass first | Failure |
 | The emulated CPU faults | Failure |
 | Less than 1 KiB of a stack is still unused | Failure |
 
-The tone image writes no marker, because it plays for as long as it runs. The time limit does not apply to the recovery scenarios, which have limits of their own.
+The time limit does not apply to the sound check, the silence check, the check of `vave-prototype`, and the recovery scenarios, which have limits of their own.
 
 The images have one stack for the main code and one for the interrupts directly below it (Section 7.1 of `docs/design/architecture.md`). They replace the two stacks of 8 KiB that the linker script of `fm1` sets [BSP-LD]. If the main code needs more than its stack, the next interrupt overwrites the variables of the function that runs. This gives wrong results without a fault, and only if an interrupt comes at the wrong moment, so an unrelated change to the code can hide or show it. A comparison of results is therefore no reliable test for it.
 
-The linker script of `fm1` gives an image at most 585,440 bytes, or 884,448 bytes of the application area if the image sets the symbol `__fm1_assets_xip_end` [BSP-LD]. Only `vave-dsp-check` sets it. It holds every kernel, needs more than the first limit since the sound engine is built at `opt-level = 3`, and never leaves the emulator. Its file has 754,152 bytes with the kernels of the whole engine. The firmware images keep the first limit.
+The linker script of `fm1` gives an image at most 585,440 bytes, or 884,448 bytes of the application area if the image sets the symbol `__fm1_assets_xip_end` [BSP-LD]. Only `vave-dsp-check` sets it. It holds every kernel, needs more than the first limit since the sound engine is built at `opt-level = 3`, and never leaves the emulator. Its file has 755,444 bytes with the kernels of the whole engine. The firmware images keep the first limit.
 
 The runner accepts an image that keeps the stack pointers it found at power-on, or one whose stacks lie where `crates/vave-firmware/stacks.ld` puts them. It rejects every other place, because it cannot tell which bytes to check there. It checks the stacks in two ways:
 
 - It fills both stacks with a pattern before an image starts. An image that has changed any of the last 1,024 bytes of a stack is rejected. The runner looks at these bytes each time it stops the image, which includes the moment before each reset.
-- It compares the stack pointer with the same limit. In `just device-cost`, which runs `vave-dsp-check` one instruction at a time, it does this after every instruction. In all other runs it does this only when the emulator returns from the machine code that it compiled.
+- It compares the stack pointer with the same limit. In `just device-cost` and `just check-device-cost-table`, which run `vave-dsp-check` one instruction at a time, it does this after every instruction. In all other runs it does this only when the emulator returns from the machine code that it compiled.
 
-A frame that skips the last 1,024 bytes without a write to them is therefore certain to be found only by `just device-cost`, which `just check-device` does not run. The other runs may miss it. `vave-dsp-check` uses at most 5,388 bytes of the main stack (measured in the emulator). A function that builds a large value on its way into a static holds one or more copies on the stack, so it must not call the code that renders.
+A frame that skips the last 1,024 bytes without a write to them is therefore certain to be found only in `vave-dsp-check`, by `just check-device-cost-table`. The other runs may miss it. `vave-dsp-check` uses at most 5,388 bytes of the main stack (measured in the emulator). A function that builds a large value on its way into a static holds one or more copies on the stack, so it must not call the code that renders.
 
 `just check-device-stack-depth` looks at the release build and the test build without running them. It follows every path through the code and through the recovery core in it, and adds up the frames of all functions that can be active at the same time. It fails in these cases:
 
@@ -169,7 +170,9 @@ A frame that skips the last 1,024 bytes without a write to them is therefore cer
 - A function can call itself, or does not leave the stack as it found it.
 - A call or a jump leads to an address in a register that the check cannot find, and `scripts/stack-depth-code` does not list the call.
 
-The largest sums are 2,908 bytes for the main stack and 712 bytes for that of the interrupts, both in the test build (calculated by the check). The emulator measured 2,908 and 636 bytes there. `vave-dsp-check` is not part of this check.
+The labels of the interface use the formatting code of `core`, which calls functions through their addresses. The check lists the functions of `core` that do this. For each of their calls it takes the deepest formatter or writer whose address is anywhere in the image. In the same way, it lists the function of `vave-app` that calls the clock through its address, and those that call the measurement. In an image without a function of `vave-kernels`, which is the release build, the calls to the measurement lead nowhere, and in every other one each leads to exactly one function. The list also holds the number of functions that each call can lead to, which the check prints. It rejects an image with another number, because a pattern can miss a function whose name has changed.
+
+The largest sums are 9,904 bytes for the main stack and 756 bytes for that of the interrupts, both in the test build (calculated by the check). The sum for the main stack comes from the start, which sets up the working memory of `vave-demo`. The main loop takes at most 5,476 bytes in the release build and 5,564 in the test build, whose measurement plays the engine. `just check-device-sound` and `just check-device-silence` print how much of each stack their run in the emulator used. `vave-dsp-check` is not part of this check.
 
 `just check-device-frame-sizes` looks at `vave-dsp-check` and fails if a function of `vave-dsp`, `vave-mod`, `vave-seq`, or `vave-engine` has a frame above 2,048 bytes, which is the limit of Section 11.1 of `docs/design/engine.md`. It follows the paths through each function as `just check-device-stack-depth` does, and a frame is the most that the function itself takes on one of them. A function that ends with a jump into another one also gets the frame of that one, if it is larger. The check does not see the functions of the engine that the compiler puts into those of a kernel.
 
@@ -180,7 +183,7 @@ The USB driver of `fm1` needs two parts of the chip that the emulator leaves out
 
 For the recovery scenarios the bus also imitates the waiting time and the faults of the bridge to the power domain, the access key, the write limit, and the core reset (Section 11.1 of `docs/design/recovery-core.md`).
 
-For the clock switch, the runner also supplies the clock registers of the V15 bootloader and the expected ticks for its emulated clock, for the tone check and the silence check too (Sections 3.4 and 5.1 of `docs/design/clock-and-status.md`).
+For the clock switch, the runner also supplies the clock registers of the V15 bootloader and the expected ticks for its emulated clock, for the sound check and the silence check too (Sections 3.4 and 5.1 of `docs/design/clock-and-status.md`).
 
 The alternative was the constructor of `fm1` that uses no memory-copy unit. It was rejected because the tests would then exercise a different USB path from the one that is flashed.
 
@@ -189,41 +192,30 @@ Two alternatives were rejected:
 - The released `fm1-emu` program needs 15 to 18 s for each emulated second, prints only the first 20 log lines, and refuses a package without a boot area.
 - The simulator of pi32v2-isa needs 72 s for the DSP results that the library computes in 0.04 s. It remains useful as an occasional second opinion.
 
-`just device-cost` uses `vave-dsp-check` for an estimate. The runner steps through the image one instruction at a time, decodes each instruction with the table of pi32v2-isa in `fm1-isa`, and adds its cost and its waits. The words between the stages of a block show to which stage an instruction belongs. The output gives the stages of the slowest block of each kernel. The column `largest` holds the largest calibrated cost of each stage in any block, and their sum, because a stage can cost more in another block than in the slowest one. For both decoders of `vave-dsp`, it also gives the cost of each frame at two speeds, less that of the kernel `empty`. For each function of the project store, it gives the slowest call, the sum of all calls, and the stack below the caller. Section 5.5 of `docs/design/benchmark.md` holds the results. The estimate is not a check, so `just check-device` leaves it out.
+`just device-cost` uses `vave-dsp-check` for an estimate. The runner steps through the image one instruction at a time, decodes each instruction with the table of pi32v2-isa in `fm1-isa`, and adds its cost and its waits. It charges each instruction by the address at which the processor stood before it, and it refuses an image that runs an instruction whose cost it does not know. The words between the stages of a block show to which stage an instruction belongs. The output gives the stages of the slowest block of each kernel. The column `largest` holds the largest calibrated cost of each stage in any block, and their sum, because a stage can cost more in another block than in the slowest one. For both decoders of `vave-dsp`, it also gives the cost of each frame at two speeds, less that of the kernel `empty`. For each function of the project store, it gives the slowest call, the sum of all calls, and the stack below the caller. Section 5.5 of `docs/design/benchmark.md` holds the results. The recipe prints figures and judges nothing. `just check-device-cost-table`, which is part of `just check-device`, makes the same run and fails if a cost in the table of the engine lies more than 2% below its estimate or too far above it.
 
-The log goes through the debug-message register at `0x1EEE244`, which the emulator turns into text [EMU-SOC]. On the chip this register reports the cause of a fault [BSP-IRQ]. The code that writes it is therefore compiled only with the Cargo feature `emulator-log`, which is off by default. The images `vave-firmware-emulator`, `vave-dsp-check`, and `vave-prototype` turn it on, and `vave-firmware` does not. Logging over USB MIDI also worked in the trial and is the route for a real unit, but it needs an emulated USB connection.
+`just device-drawing-cost` uses `vave-drawing-cost` in the same way to estimate the cycles that the screens need (Section 3.2 of `docs/design/interface-code.md`). The image marks in its log where each piece of a picture begins and ends.
+
+The log goes through the debug-message register at `0x1EEE244`, which the emulator turns into text [EMU-SOC]. On the chip this register reports the cause of a fault [BSP-IRQ]. The code that writes it is therefore compiled only with the Cargo feature `emulator-log`, which is off by default. The images `vave-firmware-emulator`, `vave-dsp-check`, `vave-prototype`, and `vave-drawing-cost` turn it on, and `vave-firmware` does not. Logging over USB MIDI also worked in the trial and is the route for a real unit, but it needs an emulated USB connection.
 
 The command `ram-reader` of the runner boots no image. It calls the RAM reader of `tools/ram-reader/`, the program that answers the command `FD61` in download mode, as the ROM does according to Section 10 of the specification of M-Bootloader [MBOOT-SPEC]. The runner supplies the three parameter words, the send function, and command blocks with the layout that M-Flasher uses [MF-USB]. Any access outside the memory that the program may use is a failure. `check-device-ram-reader` also disassembles the program and follows every path through it, because the runner sees only the paths that its commands take. These checks cannot show that the ROM of a unit keeps to that specification.
 
 The commands `ram-timing`, `ram-timing-executed`, `ram-timing-report`, `ram-timing-estimate`, and `ram-timing-arguments` serve the timing program in the same way (Sections 7 to 9 of `docs/design/ram-timing.md`).
 
-## 6. Tone Check
+## 6. Sound Check and Silence Check
 
-The tone image starts silent and then plays a 1,000 Hz sine with a peak of -40 dBFS on both channels. The check compares the log first. It then expects exactly 768 silent frames, about 17 ms. It fits a sine to all of the next 44,118 frames, about 1 s, by least squares and tests each channel. One LSB is one step of a 16-bit sample:
+The checks `sound` and `silence` run a script on a firmware image: they press keys, turn a knob, set MASTER, ask for the status, and judge the picture, the lights, and the sound of each step. Section 8 of `docs/design/instrument.md` names what they check.
 
-| Quantity | Expected | Limit |
-| --- | --- | --- |
-| Frequency | 1,000 Hz | Within 0.01 Hz |
-| Peak level | -40 dBFS | Within 0.01 dB |
-| Residual | 0 | At most 0.5 LSB RMS |
-| Offset | 0 | Within 1.0 LSB |
-
-The first three limits are those that the trial used. The offset limit is twice the -0.5 LSB that the trial measured. The trial measured a residual of 0.29 LSB, which is about the rounding error of 16-bit samples (calculated), so a limit of 0.5 LSB leaves little room for distortion.
-
-The silent frames are the muted start that HW-8 in `docs/rust-coding-standards.md` requires. They are three blocks of 256 frames, in this order:
+The image must be silent before the first key is pressed. This includes the muted start that HW-8 in `docs/rust-coding-standards.md` requires. It has two parts, in this order:
 
 1. The two DMA buffers of `fm1`. At the pinned revision, `fm1` fills both with zeros and drives the data line of the converter low before it starts the output. It raises the line only once the output sends silence [BSP-AUDIO].
 2. The first block that `vave-firmware` hands over, which is silent too.
 
-A sound during these frames fails the check, and so does a tone that starts a block late.
+`check-device-sound` checks two images. `vave-firmware-emulator` must also log the line that names its start. `vave-firmware` must log nothing, and its bytes must not contain the address of the log register. The search skips the recovery core, which is the same in every image and uses two registers beside the log register.
 
-The check assumes a sample rate of 44,117.647 Hz, which is 24 MHz / 544. The emulator's WAV files state 44,100 Hz. Read at that rate, a correct tone appears as 999.6 Hz and fails.
+`check-device-silence` checks `vave-firmware-test` with the same script. The image must obey it, play only silent frames, and log nothing. Its bytes must not contain the address of the log register.
 
-`check-device-tone` checks two images. `vave-firmware-emulator` must also log the expected line. `vave-firmware` must log nothing, and its bytes must not contain the address of the log register. The search skips the recovery core, which is the same in every image and uses two registers beside the log register.
-
-`check-device-silence` checks `vave-firmware-test`. For as long as the tone check listens, the image must play only silent frames and log nothing. Its bytes must not contain the address of the log register.
-
-The tests of the runner feed the check a wrong frequency, a wrong level, silence, an offset, a gap, a square wave, a sound before the tone, a late tone, and a recording that is too short. They pass only if the check rejects each one. `check-device-self-test` also runs the checks on images that they must reject, such as a truncated one.
+`check-device-self-test` runs the checks on images that they must reject, such as a truncated one, one with another start-up of the display, and each build in place of the other.
 
 ## 7. DSP Comparison
 

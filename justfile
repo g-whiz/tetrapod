@@ -9,7 +9,7 @@ default:
 
 # Run every check: prose, shell, the self-tests of the checkers, spelling, TOML formatting, workflows, references to project documents, the tables of the interface, the Rust checks that no target affects, and the Rust checks on the host
 [group('checks')]
-check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test publish-page-self-test page-files-self-test flash-gate-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-breaks check-breaks-self-test check-interface-shapes check-rust check-host
+check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test interface-page-self-test page-files-self-test publish-page-self-test flash-gate-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-breaks check-breaks-self-test check-interface-shapes check-rust check-host
 
 # Check the prose of Markdown files and of Rust documentation comments in the given files, or in every Markdown and Rust file when none are given
 [group('checks')]
@@ -241,10 +241,10 @@ check-host-doctest:
 test-host:
     CARGO_BUILD_WARNINGS=deny cargo nextest run ${CI:+--locked} --workspace --all-features --profile default --no-tests=fail
 
-# Run the long tests of the sound engine, the sequencer, and the projects on the host, with optimization and overflow checks, run by CI only
+# Run the long tests of the instrument, the sound engine, the sequencer, and the projects on the host, with optimization and overflow checks, run by CI only
 [group('host')]
 test-host-long:
-    CARGO_BUILD_WARNINGS=deny CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo nextest run ${CI:+--locked} --release --package vave-engine --package vave-seq --package vave-project --run-ignored only --no-tests=fail -E 'not test(/::large_/)'
+    CARGO_BUILD_WARNINGS=deny CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo nextest run ${CI:+--locked} --release --package vave-app --package vave-engine --package vave-seq --package vave-project --run-ignored only --no-tests=fail -E 'not test(/::large_/)'
 
 # Search the states of the project store with 3 and 4 projects, which takes hours, after a change to the store
 [group('host')]
@@ -297,20 +297,20 @@ coverage:
 toolchain-install:
     @scripts/toolchain-install
 
-# Build one device image for the emulator into target/device: vave-firmware, vave-firmware-test, vave-firmware-emulator, or vave-dsp-check
+# Build one device image into target/device: vave-firmware, vave-firmware-test, vave-firmware-emulator, vave-dsp-check, vave-prototype, or vave-drawing-cost
 [group('device')]
 device-build IMAGE:
     @scripts/device-build "$@"
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-emulator-runner test-emulator-runner check-device-tone check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-frame-sizes check-device-flash-code check-device-build-record check-device-package check-device-prototype check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test check-device-self-test device-size
+check-device: check-emulator-runner test-emulator-runner check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-frame-sizes check-device-flash-code check-device-build-record check-device-package check-device-prototype check-device-song-times device-drawing-cost check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test check-device-self-test device-size
 
-# Check that the firmware plays a sine of 1,000 Hz at -40 dBFS on both channels, that its emulator build also logs, and that its default build holds no address of the log register
+# Check that the release build starts the display with the whole list of commands, shows its screens and lights, obeys the keys, plays the song no louder than a quarter of full scale, answers status requests, that its emulator build also logs, and that its default build holds no address of the log register
 [group('device')]
-check-device-tone: (device-build "vave-firmware") (device-build "vave-firmware-emulator")
-    @scripts/emulator-runner run -- tone target/device/vave-firmware.bin
-    @scripts/emulator-runner run -- tone-with-log target/device/vave-firmware-emulator.bin
+check-device-sound: (device-build "vave-firmware") (device-build "vave-firmware-emulator")
+    @scripts/emulator-runner run -- sound target/device/vave-firmware.bin
+    @scripts/emulator-runner run -- sound-with-log target/device/vave-firmware-emulator.bin
 
 # Check that the kernels give the same results in the emulator as on the host, bit for bit, and that no portable code in them multiplies or divides 64-bit numbers
 [group('device')]
@@ -323,7 +323,7 @@ check-device-dsp: (device-build "vave-dsp-check")
 check-device-cost-table: (device-build "vave-dsp-check")
     @scripts/emulator-runner run -- cost-table target/device/vave-dsp-check.bin
 
-# Check that the audio output of the test build is silent, that it writes no log, and that it holds no address of the log register
+# Check that the test build does the same with a silent audio output, that it writes no log, and that it holds no address of the log register
 [group('device')]
 check-device-silence: (device-build "vave-firmware-test")
     @scripts/emulator-runner run -- silence target/device/vave-firmware-test.bin
@@ -446,28 +446,42 @@ check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmw
 device-cost: (device-build "vave-dsp-check")
     @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin
 
+# Let the test build time the songs of the real engine in the emulator, collect its reports as the host does, and check that the instructions of each song are within 3 % of those of device-cost
+[group('device')]
+check-device-song-times: (device-build "vave-firmware-test") (device-build "vave-dsp-check")
+    @scripts/emulator-runner run -- song-times target/device/vave-firmware-test.bin target/device/song-times.txt
+    @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin >target/device/cost.txt
+    @scripts/song-times-table --emulator target/device/song-times.txt target/device/cost.txt
+
+# Print what the songs of the real engine and the small cases take on the unit, beside the estimate and the budget of the songs. FILE holds the answers to at least 109 status requests, which the test build gives after its second command play-demo
+[group('device')]
+song-times FILE: (device-build "vave-dsp-check")
+    @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin >target/device/cost.txt
+    @scripts/song-times-table "$1" target/device/cost.txt
+
+# Print what the songs of the real engine take on the unit, beside a model of the chip with its caches, which takes some minutes. FILE holds the answers as for song-times, and the source has to be that of the image that gave them. CODE and DATA describe the caches as SIZE:WAYS:LINE:RULE:MISS, with KiB, bytes, lru, tree, fifo or random, and the cycles of a miss, alone and behind the line before. INTERRUPT gives the time of the instructions in an interrupt in tenths, and the lines that it uses beyond those that the emulator sees
+[group('device')]
+song-times-model FILE CODE="32:8:64:lru:746/484" DATA="32:8:64:lru:473/473" INTERRUPT="12:0": (device-build "vave-firmware-test")
+    @scripts/emulator-runner run -- song-times-with-caches target/device/vave-firmware-test.bin target/device/song-times-model.txt "$2" "$3" "$4"
+    @scripts/song-times-table --model "$1" target/device/song-times-model.txt
+
+# Estimate the cycles that each screen of the interface needs, for a whole picture, for a later one, and for the slowest step, from the instructions that the emulator runs. The four scenes of the demo play, then full clips, and then clips with long notes. Fails when a step needs more than 20 % of a block of audio
+[group('device')]
+device-drawing-cost: (device-build "vave-drawing-cost")
+    @scripts/emulator-runner run -- drawing-cost target/device/vave-drawing-cost.bin
+
 # The Rust release that builds vave-unit for the Raspberry Pi 2 and the WebAssembly of both pages. Rustup checks each download against the published SHA-256.
 pinned_toolchain := "1.100.1"
 
 # Build vave-unit, the program that talks to the unit, as a static binary for the Raspberry Pi 2 into target/armv7-unknown-linux-musleabihf/release/vave-unit. Installs the pinned Rust release for it when that is missing
 [group('device')]
 unit-build:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    target=armv7-unknown-linux-musleabihf
-    # Variables such as CARGO_TARGET_DIR would put the program elsewhere, and the old one would stay here.
-    mapfile -t variables < <(compgen -e | grep -E '^(CARGO|RUST)' | grep -vxE 'CARGO_HOME|RUSTUP_HOME|CARGO_BUILD_JOBS' || true)
-    unset "${variables[@]}"
-    if ! rustup target list --installed --toolchain "{{ pinned_toolchain }}" 2>/dev/null | grep -qx "${target}"; then
-        rustup toolchain install "{{ pinned_toolchain }}" --profile minimal --no-self-update --target "${target}"
-    fi
-    export CARGO_BUILD_WARNINGS=deny CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=rust-lld
-    cargo "+{{ pinned_toolchain }}" build --locked --release --package vave-unit --target "${target}" --target-dir target
+    @scripts/unit-build "{{ pinned_toolchain }}"
 
 # Draw each screen of the interface on the host into DIRECTORY, one PNG file each
 [group('host')]
 interface-screens DIRECTORY:
-    @cargo run --quiet --locked --package vave-ui --example screens -- "$1"
+    @cargo run --quiet --locked --package vave-demo --example screens -- "$1"
 
 # Play the demonstration song on the host into DIRECTORY, as song.wav, as track-1.wav to track-4.wav with one track each, and as song.md, a table of what enters when
 [group('host')]
@@ -490,7 +504,7 @@ check-breaks:
 check-breaks-self-test:
     @scripts/self-test-breaks-files
 
-# Check that crates/vave-ui/src/shapes.rs holds what interface-shapes draws
+# Check that crates/vave-ui/src/shapes.rs holds what interface-shapes draws. The first run downloads Pillow into target/interface-shapes
 [group('checks')]
 check-interface-shapes:
     @scripts/interface-shapes check
@@ -523,6 +537,11 @@ interface-page-publish COMMIT:
 publish-page-self-test:
     @scripts/self-test-publish-page
 
+# Check with stand-ins for Cargo and rustup that the page is built for publishing only from a commit on origin/main, and that a page with a wrong file fails
+[group('host')]
+interface-page-self-test:
+    @scripts/self-test-interface-page
+
 # Check that a page with a missing or another file, with a file that names something of this computer, or with a crate that its licences do not name, is rejected
 [group('host')]
 page-files-self-test:
@@ -535,7 +554,7 @@ interface-page PORT="8643": interface-page-build
 
 # Report the size of each device image
 [group('device')]
-device-size: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype")
+device-size: (device-build "vave-firmware") (device-build "vave-firmware-test") (device-build "vave-firmware-emulator") (device-build "vave-dsp-check") (device-build "vave-prototype") (device-build "vave-drawing-cost")
     @scripts/device-size
 
 # Run Clippy, rustdoc, the feature documentation check, and cargo-deny on the emulator runner, which is a workspace of its own
@@ -546,7 +565,7 @@ check-emulator-runner:
     python3 -I scripts/check-feature-docs tools/vave-emulator-runner/Cargo.toml
     scripts/emulator-runner deny
 
-# Run the tests of the emulator runner, which prove that its checks reject a wrong frequency, a wrong level, silence, a corrupted result, and a changed or missing recovery core
+# Run the tests of the emulator runner, which prove that its checks reject a song in the test build, silence or a level too high in the release build, a wrong start-up of the display, a corrupted result, and a changed or missing recovery core
 [group('device')]
 test-emulator-runner:
     CARGO_BUILD_WARNINGS=deny scripts/emulator-runner nextest run --no-tests=fail
@@ -573,7 +592,7 @@ flash-repeat:
 
 # Write the attestation, which only the owner may do, at a terminal. The recovery core and the dates that it names come from the results of unit-prove
 [group('unit')]
-flash-attest:
+flash-attest: unit-build ram-reader-build
     @scripts/flash-attest
 
 # Clear a stored failure of a recovery function, which only the owner may do, at a terminal. It also deletes every proof of that build, so the bootstrap session starts again
@@ -596,7 +615,7 @@ unit +COMMAND:
 unit-restart: unit-build ram-reader-build
     @scripts/flash-gate restart
 
-# Trigger one recovery function of the build of a bootstrap session, with the programs that flash-bootstrap has copied to the recovery computer, check what the unit did, store the result for flash-attest, and restart the unit. NAME is watchdog, which comes first, failed-starts, usb-recovery, keep-alive, which takes 300 s, or rec, which needs a person at the unit. A function that fails ends the session
+# Trigger one recovery function in a bootstrap session and store the result for flash-attest: watchdog, failed-starts, usb-recovery, keep-alive, or rec
 [group('unit')]
 unit-prove NAME:
     @scripts/flash-gate prove "$1"

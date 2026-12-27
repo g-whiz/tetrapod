@@ -143,6 +143,58 @@ reject_run "it sent a part of 516 bytes"
 change $'r0 = 0\n rts' $'r0 = 1\n rts'
 reject_run "its start returned 0x1, expected 0"
 
+# Replaces the end of the handler and the padding after it by the lines $1. The registers
+# from r4 to r7 are free there, and r7 holds the result.
+handler_end=$'r0 = r7\n{pc, r7-r4} = [sp++]'
+change_end() {
+    change $'1:\n'"${handler_end}"$'\n.org 1b + 26' $'1:\n'"$1"$'\n.org 1b + 26'
+}
+
+change_end $'r0 = 0x01eee344\n[r0+0] = 0x1\n'"${handler_end}"
+reject_run "it did not put a register of the chip back"
+
+change_end $'r8 = r7\n'"${handler_end}"
+reject_run "it changed a register that it must preserve"
+
+change_end $'r1 = 0x600000\n2:\nif (--r1 != 0) goto 2b\n'"${handler_end}"
+reject_run "cycles, more than 12000000"
+
+change_end $'r0 = 1\n{pc, r7-r4} = [sp++]'
+reject_run "a refusal with Estimate(Lowest) clocks: 4 bytes at 0x01c310ff: it returned 0x1 and sent 0 parts"
+
+# The ROM sends the answer while the stack is in the data of the program.
+change $'r2 = [r2+0]\ncall r2\nr4 = r4 + r6\nr5 = r5 - r6' $'r2 = [r2+0]\nsp = r3\ncall r2'
+reject_run "it called the ROM on its own stack"
+
+# Every command also counts in the digest, and then in the ticks, of the first case.
+for place in 0x01c31144 0x01c31140; do
+    change_end "r0 = ${place}"$'\nr1 = [r0+0]\nr1 = r1 + 1\n[r0+0] = r1\n'"${handler_end}"
+    case "${place}" in
+        0x01c31144) reject_run "a second run with Estimate(Lowest) clocks: it gave another output" ;;
+        *) reject_run "its results do not follow the clocks" ;;
+    esac
+done
+
+# The word at 0x01c310fc holds the lowest address of the stack.
+change_end $'r0 = 0x01c310fc\nr0 = [r0+0]\nr6 = sp\nsp = r0\nsp = r6\n'"${handler_end}"
+reject_run "it used 16384 bytes"
+
+# The sample of known length makes one pass more.
+change $'r3 = 0\nr2 = 233\nr3 = r3 + 1' $'r3 = 0\nr2 = 234\nr3 = r3 + 1'
+reject_run "cycles, expected 239987"
+
+report() {
+    "${scripts}/emulator-runner" run -- ram-timing-report "${program}.bin" "${work}/$1"
+}
+"${scripts}/emulator-runner" run -- ram-timing-estimate "${program}.bin" "${work}/results" >/dev/null
+report results >/dev/null
+# The digest of the first case follows the 32 bytes of the header and 9 words.
+cp -- "${work}/results" "${work}/digest"
+printf '\1\2\3\4' | dd of="${work}/digest" bs=1 seek=68 conv=notrunc status=none
+reject "gave another output than in the emulator" report digest
+head --bytes=-4 "${work}/results" >"${work}/short"
+reject "the results have another layout" report short
+
 change word:0x01eee344 word:0x01eee344
 printf '\0' >>"${work}/changed.bin"
 reject_code "it does not hold what"

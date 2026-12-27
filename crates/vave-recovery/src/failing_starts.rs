@@ -25,7 +25,7 @@ pub enum StartFailure {
 pub struct FailingStarts {
     /// How they fail.
     pub failure: StartFailure,
-    /// How many are left, at most [`MOST`](Self::MOST).
+    /// How many are left, at most [`MAX_STARTS`](Self::MAX_STARTS).
     pub left: u32,
 }
 
@@ -37,7 +37,7 @@ impl FailingStarts {
     pub const ADDRESS: usize = 0x01c7_f100;
 
     /// The starts that one test command makes fail.
-    pub const MOST: u32 = 3;
+    pub const MAX_STARTS: u32 = 3;
 
     /// Reads the record, and returns `None` for any words that are not one.
     ///
@@ -62,7 +62,7 @@ impl FailingStarts {
             _ => return None,
         };
         let record = Self { failure, left };
-        (left <= Self::MOST && record.to_words() == words).then_some(record)
+        (left <= Self::MAX_STARTS && record.to_words() == words).then_some(record)
     }
 
     /// Returns the words of the record, the last of which covers the number.

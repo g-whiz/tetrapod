@@ -15,6 +15,8 @@ pub(crate) const PANEL: Colour = Colour::new(26, 27, 38);
 pub(crate) const RAISED: Colour = Colour::new(41, 46, 66);
 /// A panel that is out of use, such as the channel of a silent track.
 pub(crate) const QUIET_PANEL: Colour = Colour::new(16, 20, 33);
+/// The waveform outside of a chop.
+pub(crate) const OUTSIDE: Colour = Colour::new(67, 72, 78);
 /// What is selected or active.
 pub(crate) const SELECTED: Colour = Colour::new(255, 197, 61);
 /// Text, and what plays now.
@@ -93,6 +95,16 @@ static TRACK_SHADES: [TrackShades; TRACKS] = [
 pub(crate) fn track(track: TrackIndex) -> &'static TrackShades {
     let shades = TRACK_SHADES.get(usize::from(track.number()));
     shades.unwrap_or(&TRACK_SHADES[0])
+}
+
+/// Returns the shade of a track's colour that stands for one of its recordings.
+pub(crate) fn recording(shades: &TrackShades, number: u8) -> Colour {
+    match number % 4 {
+        0 => shades.full,
+        1 => shades.full.mixed(TEXT, 130),
+        2 => shades.full.mixed(PANEL, 110),
+        _ => shades.full.mixed(TEXT, 60),
+    }
 }
 
 /// Returns the colour of a note in a melody, which is the same on every track.

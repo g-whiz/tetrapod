@@ -137,6 +137,56 @@ pub enum Control {
     Button(Button),
 }
 
+impl Control {
+    /// The number of keys and buttons.
+    pub const COUNT: u8 = 41;
+
+    /// Returns the key or button with this number. The 27 keys come first, from left to
+    /// right. The buttons follow in the order of the panel, from OCT- to REC.
+    #[must_use]
+    pub fn from_number(number: u8) -> Option<Self> {
+        match number.checked_sub(Key::COUNT) {
+            None => Key::new(number).map(Self::Key),
+            Some(button) => BUTTONS.get(usize::from(button)).copied().map(Self::Button),
+        }
+    }
+}
+
+impl Knob {
+    /// Returns the knob with this number, in the order SELECT, PRESETS, ALGORITHM, and 1 to 4.
+    #[must_use]
+    pub fn from_number(number: u8) -> Option<Self> {
+        KNOBS.get(usize::from(number)).copied()
+    }
+}
+
+const BUTTONS: [Button; 14] = [
+    Button::OctaveDown,
+    Button::OctaveUp,
+    Button::Fx,
+    Button::Sel,
+    Button::Env,
+    Button::Lfo,
+    Button::Edit,
+    Button::Glo,
+    Button::Home,
+    Button::Save,
+    Button::Arp,
+    Button::Seq,
+    Button::Play,
+    Button::Rec,
+];
+const KNOBS: [Knob; 7] = [
+    Knob::Select,
+    Knob::Presets,
+    Knob::Algorithm,
+    Knob::One,
+    Knob::Two,
+    Knob::Three,
+    Knob::Four,
+];
+const _: () = assert!(Control::COUNT as usize == Key::COUNT as usize + BUTTONS.len());
+
 /// Something that the user does with a control.
 #[expect(
     clippy::exhaustive_enums,
@@ -187,16 +237,18 @@ impl Lights {
         self.0[word] & (1 << bit) != 0
     }
 
-    /// Returns the lights as words, for a place that holds only numbers.
+    /// Returns the lights as bits, with bit `n % 32` of word `n / 32` for the control with the
+    /// number `n` (see [`Control::from_number`]).
     #[must_use]
-    pub const fn to_words(self) -> [u32; 2] {
-        self.0
-    }
-
-    /// Returns the lights that [`to_words`](Self::to_words) gave.
-    #[must_use]
-    pub const fn from_words(words: [u32; 2]) -> Self {
-        Self(words)
+    pub fn by_number(self) -> [u32; 2] {
+        (0..Control::COUNT)
+            .filter(|number| {
+                Control::from_number(*number).is_some_and(|control| self.is_on(control))
+            })
+            .fold([0; 2], |[low, high], number| match number.checked_sub(32) {
+                None => [low | 1 << number, high],
+                Some(bit) => [low, high | 1 << bit],
+            })
     }
 
     pub(crate) fn switch_on(&mut self, control: Control) {

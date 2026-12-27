@@ -4,3 +4,4 @@ set -euo pipefail
 source "${FAKE_LIBRARY}"
 [[ "$1" != -- ]] || shift
 record "sync ${*##*/}"
+[[ "${*##*/}" != "$(value sync-fails-for nothing)" ]]

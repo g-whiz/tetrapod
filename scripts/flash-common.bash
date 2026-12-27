@@ -12,6 +12,16 @@ refuse() {
     exit 1
 }
 
+# For an end after something may have happened. A refusal says that nothing has.
+fail() {
+    printf 'failed: %s\n' "$*" >&2
+    exit 1
+}
+
+# What remote_unit runs. Set here, because an exported variable of this name would
+# otherwise choose another program.
+flash_unit="$(dirname "${BASH_SOURCE[0]}")/flash-unit"
+unit_program=target/armv7-unknown-linux-musleabihf/release/vave-unit
 permission_text="unattended flashing of test builds with these hashes"
 features_form='[a-z0-9_-]+(,[a-z0-9_-]+)*'
 settings_names=(host host_directory host_backup_1 host_backup_2 host_backup_directory
@@ -127,7 +137,7 @@ check_worktree() {
 # Puts the files of the current commit into the new directory $1. A build there does not
 # depend on a change that git status does not show, or on what an earlier build has left
 # in target, which Cargo judges by the times of the files. Sets commit, and lets scripts
-# point to the scripts of the commit.
+# and flash_unit point to the scripts of the commit.
 export_commit() {
     check_worktree
     commit="$(git -C "${root}" rev-parse HEAD)"
@@ -136,6 +146,7 @@ export_commit() {
     # The scripts ask git for the main checkout, which holds the toolchain.
     printf 'gitdir: %s\n' "$(git -C "${root}" rev-parse --absolute-git-dir)" >"$1/.git"
     scripts="$1/scripts"
+    flash_unit="${scripts}/flash-unit"
 }
 
 # Sets core_hash and dependency_hash to those of the recovery core that the last
@@ -157,9 +168,30 @@ remote() {
     ssh "${ssh_options[@]}" -- "${settings[host]}" "$*" </dev/null
 }
 
-# Runs a command of flash-unit there before the script is copied.
+# Runs a command of flash-unit there before the script is copied. Like ssh, exits with
+# 255 when the connection fails, and then nobody here knows what the command did.
 remote_unit() {
-    ssh "${ssh_options[@]}" -- "${settings[host]}" "bash -s -- $*" <"${flash_unit:-${scripts}/flash-unit}"
+    ssh "${ssh_options[@]}" -- "${settings[host]}" "bash -s -- $*" <"${flash_unit}"
+}
+
+# Copies the program $1 into the directory of the settings, and keeps its SHA-256 in the
+# array copied. Another session may run the copy of an earlier call, so the new one
+# replaces the name and not the file. Two calls may copy at the same time.
+declare -A copied=()
+copy_program() {
+    local copy sum name="${1##*/}" directory="${settings[host_directory]}"
+    [[ -f "$1" ]] || refuse "${name} is not built, run: just unit-build ram-reader-build"
+    sum="$(sha256sum <"$1")"
+    copied[${name}]="${sum%% *}"
+    copy="$(remote "mkdir -p ${directory} && mktemp ${directory}/${name}.XXXXXX")" \
+        || refuse "the recovery computer cannot make a file for ${name}"
+    [[ "${copy%.*}" == "${directory}/${name}" && "${copy##*.}" =~ ^[A-Za-z0-9]{6}$ ]] \
+        || refuse "the recovery computer named no file for ${name}"
+    if ! { scp -q "${ssh_options[@]}" -- "$1" "${settings[host]}:${copy}" \
+        && remote "chmod 700 ${copy} && mv ${copy} ${directory}/${name}"; }; then
+        remote rm -f "${copy}" || true
+        refuse "${name} could not be copied to the recovery computer"
+    fi
 }
 
 # Opens the terminal of the owner on descriptor 3. Standard input is never read,

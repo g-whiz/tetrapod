@@ -93,11 +93,9 @@ sed -i "s/@REVISION@/${revision}/g" "${page}/index.html"
 check_page_files "${page}" fm1_web.wasm gpl-3.0.txt index.html licences.txt main.js style.css vave-emulator-only.bin worklet.js
 check_page_crates "${page}"
 
-crates+=$'\n'"$(python3 -I -c '
-import json, sys
-entries = map(json.loads, open(sys.argv[1], encoding="utf-8"))
-print(*sorted({entry["crate"] for entry in entries if entry.get("source") == "outside"}), sep="\n")
-' "${root}/target/device/vave-prototype.record")"
+crates+=$'\n'"$(cargo "+${toolchain}" tree --quiet --locked --manifest-path "${root}/Cargo.toml" --package vave-firmware \
+    --features emulator-prototype --target all --edges normal --prefix none --format '{p}' |
+    awk '!/ \(\// { print $1 }' | sort --unique)"
 board="$(sed -n '/^name = "fm1"$/,/^$/s/^source = "git+.*#\(.*\)"$/\1/p' "${root}/Cargo.lock")"
 for name in ${crates} "${commit}" "${board}"; do
     grep --quiet --extended-regexp -- "(^|[ /])${name}([ ,.:]|\$)" "${page}/licences.txt" ||

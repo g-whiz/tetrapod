@@ -1,0 +1,312 @@
+# The Instrument on the Device
+
+| Field | Value |
+| --- | --- |
+| Status | Draft |
+| Date | 2026-12-27 |
+| Applies to | The crates `vave-app` and `vave-panel`, and the display, the panel, and the main loop of `vave-firmware` |
+
+## Abstract
+
+The firmware images `vave-firmware` and `vave-firmware-test` run the interface and the demo song on the display, the keys, the knobs, and the lights of the FM-1. This document specifies how the portable crate `vave-app` and the hardware code divide this work, how the display starts, how one interrupt serves the panel, USB, and the recovery core, what the main loop does, and which checks run in the emulator.
+
+## 1. Introduction
+
+The owner decided that a unit with an audible build can be unplugged and played (OD-136). Everything else in this document is a proposal.
+
+The sounds are those of `vave-demo` (Section 4 of `docs/design/interface-code.md`), and not yet the tracks of `vave-engine`. The song is lost when the unit is switched off, because nothing stores it.
+
+## 2. Terminology
+
+- glue, service interrupt: As in Section 2 of `docs/design/recovery-core.md`.
+- test build, audible build, release build: As in Section 3 of `docs/design/device-access.md`.
+- dependency hash: As in Section 9.1 of `docs/design/device-access.md`.
+- panel: The keys, buttons, knobs, and lights, and the potentiometer MASTER.
+- step: As in Section 2 of `docs/design/interface-code.md`.
+- start-up: The commands that set the display up after its reset.
+
+## 3. The Crate `vave-app`
+
+`App` holds the song, the interface, the picture, and the sounds. It is portable, and the firmware calls it only from the main loop:
+
+| Call | What it does |
+| --- | --- |
+| `render` | Fills the next block of 256 frames |
+| `give_way` | Takes a voice away and counts a late block |
+| `take_refusal`, `has_whole_demo` | Tell whether an instrument has refused a setting, and whether the whole demo song fits. Only `vave-prototype` asks, for its log. |
+| `take` | Obeys an `Input`, which `Input::from_packet` reads from the packets of the panel |
+| `advance` | Lets the time pass, once a millisecond |
+| `lights` | Tells which lights are on and which ones pulse, one bit for each key and button. The interface lets none pulse yet. |
+| `draw_next` | Prepares the next part of a waveform, or draws the next step of a picture when it is due, and passes on each region that changed. The next picture is due 40 ms after the end of the last one. When both are due, they take turns, so a knob that turns all the time does not stop the pictures. |
+| `note_block`, `take_load` | Collect and return the figures of the load report (Section 4.1 of `docs/design/clock-and-status.md`) |
+| `play_demo` | Starts a scene as its key does, for the test command `17`. The second call starts the measurement of Section 3.2. |
+
+The crate exists so that most changes stay out of the dependency hash. The hash covers `main.rs`, but no safe crate of the workspace except `vave-recovery`, `vave-panel`, and the files `lib.rs`, `lights.rs`, and `limit.rs` of `vave-app`. The service interrupt uses `lights.rs` (Section 5.1). `lib.rs` is covered because it decides which functions the firmware calls. The interface can let a light pulse without a new bootstrap session, because `App::lights` is not covered. Of the crates with sounds and screens, `main.rs` names only `vave-app`, so other sounds and screens need no new bootstrap session, as long as `lib.rs` stays the same.
+
+`App::new` computes the two breaks that stand in for the recordings of the sampler. This takes longer than a block, so the firmware creates the `App` before it starts the audio output.
+
+The memory of an `App` lies in a `Storage`, which the firmware keeps in a static, because the main stack of 16 KiB could not hold it. The parts of a `Storage` have no value at the start, so they take no space in the flash image (Section 3.1).
+
+`App::new` sets the parts up one after another, each in a function of its own, so that no two temporary copies are on the stack at once. The start value of the session, which holds the song, is a constant of 17,172 bytes in flash, because it is too large for the stack.
+
+### 3.1. Other Contents
+
+A version of the crate can measure instead of running the interface, without a new bootstrap session. The hashed files leave these choices to it, and Section 3.2 uses them:
+
+- Memory: `vave-app` defines the type `Storage`. All statics of the image together have 476 KiB. A static whose start value is not all zero is stored in the image as a whole, zeros included, and counts for the part from `0x01C40000` on, which has 220 KiB. Large values therefore start uninitialized in a `StaticCell` and are set up at run time.
+- Values: the status message carries the blocks since the start and four numbers of 28 bits that `vave-app` chooses. `vave-app` also fills the numbers of the blocks and both times, so a measurement can use them for its results.
+- Time: `App::new` takes a function that returns the ticks of the 24 MHz crystal. The present version gives two times in these ticks as the first two values: the longest input, and the longest call of `draw_next` with its transfer to the display, each since the last answer. The other two values are 0.
+
+### 3.2. Measurement of the Real Engine
+
+The second test command `17` since the start replaces the instrument with a measurement, until the next reset. `vave-app` then plays silence, takes no input, and shows no lights. It draws only for the cases beside a transfer in step 6. The recovery core, USB, and the status message go on as before. Nothing writes to the flash.
+
+Only the images that call `App::play_demo` hold the measurement, and of the images for the unit only the test build does. An `App` reaches the measurement through addresses that `play_demo` sets, and its memory is a static of its own, so the linker leaves both out of the release build. That image has 286,132 bytes, and the test build has 563,032. Their static RAM is 191,684 and 436,292 bytes (measured with `just device-size`). The memory is lent once, so only one `App` of a program can measure.
+
+`SongPlayer` of `vave-kernels` plays the songs `song-busy`, `song-load`, `song-drums`, and `song-slowest` (Section 5.6 of `docs/design/benchmark.md`), one block of 128 frames in each call of `advance`. `Probes` of the same crate runs small cases, of which none uses the engine, so their times stay comparable when the engine changes. The audio output and the messages get their turn between two steps. A round consists of these steps:
+
+1. All 8 blocks of each song, with the time of each of the four tracks and of the four stages of the mixer.
+2. The busy song again: the block 0 without a time, the block 1 after the rest of the main loop, and the block 2 directly after it.
+3. One block of the busy song in which each stage runs three times in a row. The code of a stage whose loop fits into the cache is then there from the second run on.
+4. A loop of known length, 32 times. Some runs meet no interrupt, so its smallest and its mean time show what the interrupts take.
+5. The 180 cases of the next table, one after another. The mean and the smallest time of each are kept.
+6. Five of these cases again, each directly after a region of a picture went to the display, while the transfer reads the RAM. Without a working display, they are left out and their values are 0.
+7. Two more songs whose tracks are the usual ones with fewer parts. Each track runs three times in a row. The differences between the tracks show what the inserts, the modulation, and the notes cost.
+
+| Group | Cases | What it shows |
+| --- | --- | --- |
+| Code | Straight code of 4 and 8 KiB after 32 KiB of other code, and 4 to 40 KiB again after itself | The size of the cache |
+| Jumps | The first 64 bytes to 512 bytes of 8 functions of 1 KiB, and then the starts of 1 to 10 functions with a distance of 4 KiB and of 16 to 40 with a distance of 1 KiB | The cost of a missing line alone and after the one before it, the ways, and the sets |
+| Table | Constants of 4 KiB after 32 KiB of others, 8 to 36 KiB again in order and in no order, 32 reads with a distance of 8 to 128 bytes, 4 to 9 reads with a distance of 4 KiB, and code and constants in turn | The same for constants, the length of a line, and whether both share a cache |
+| Operations | 14 loops with one kind of instruction each | The cost of the instructions when their code is in the cache |
+| RAM | Reads and writes of 8 to 64 bits, a read after a write, a chain of reads, and a copy | The cost of the RAM |
+| Sound | The limiter, an oscillator, and a filter for 128 frames, first and again, and `exp2` | The same for code of `vave-dsp` |
+| Shifted | A branch without `black_box`, and the 15 loops of operations at another place in the flash | Whether the place of a loop matters |
+| Mixed | 17 loops with loads, stores, products, and sums beside each other, for 32, 16, and 64 bits and `f32`, each at two places | The cost of pairs of instructions and of chains |
+| Misses | The starts of 8 functions, whole functions, and 4 KiB of constants, from the last to the first. Constants with a distance of 256 bytes in both directions, and from the word 8 or 15 of a line on. All 4 KiB of the constants with a distance of 16 and 4 bytes. Each case comes after other code or constants. | Whether a miss alone costs more than one in order, and whether the place in the line matters |
+| Limits | 25 to 33 KiB of code or constants, 20 to 28 KiB of both in turn, and the limiter four times in a row | Which sizes still fit into the cache |
+
+The groups from `Code` to `Sound` start with the loop, whose mean shows what the interrupts take then. The other four groups hold no such loop. A case runs once before its time is taken. The cases with other code or other constants before them run that instead. The functions of 1 KiB are exactly this long on the device and lie one after another. The two places of a loop differ in their distance from a multiple of 4 bytes. This depends on the lengths of the functions, which only the disassembly shows, and it was checked there for the build of 2026-12-27. The compiler writes the loop `FloatSum` in 46 bytes at one place and in 36 at the other, so its two times also differ by that.
+
+The smallest time of a case that is shorter than the 200 us between two interrupts is one without any. That is exact to one tick, which is 13 cycles.
+
+The linker script of `fm1` gives the program 585,440 bytes of flash, so the code of the cases has 40 KiB and the constants have 36 KiB. Larger ones do not fit. No case makes traffic on the USB port, because only the host can do this.
+
+The rounds end after 400, which takes about 4 minutes by the model of the chip (calculated from rounds of 0.55 s), and the values then stay as they are. The command `keep-alive` of `vave-unit` asks for a status too and so takes a report each time. A collection without gaps therefore starts after it has ended. Each status message holds one of 109 reports with five values, and each answer gives the next one:
+
+| Number of the status message | Content |
+| --- | --- |
+| First value | The number of the report in the lower 8 bits, and the finished rounds above them |
+| Second to fourth value | The first three values of the report |
+| Blocks since the start | The fourth one |
+| Mean and slowest time of a block | The upper and the lower 14 bits of the fifth one |
+
+The values of all reports in a row are these:
+
+| Values | First of three | Second | Third |
+| --- | --- | --- | --- |
+| 0 to 131: 11 parts of each song, which are the share of CPU0, that of CPU1, both together, and the 8 stages | Mean of all blocks | Mean of the slowest block of the song | Largest single time |
+| 132 to 134: the loop | Mean | Smallest | Largest |
+| 135 to 158: the 8 stages in a row | Mean of the first run | Mean of the second one | Mean of the third one |
+| 159 to 161: two blocks | Mean of the block after the main loop | Mean of the block directly after it | 0 |
+| 162 to 341: the cases in their order | Mean | - | - |
+| 342 to 346: the cases beside a transfer | Mean | - | - |
+| 347 to 362: each track of the two songs with fewer parts | Mean of the first run, and mean of the third one | - | - |
+| 363 to 542: the cases in their order | Smallest | - | - |
+
+Mean times and the smallest ones are in sixteenths of a tick of the 24 MHz crystal, and the largest ones in ticks.
+
+One core renders both shares, one after the other. The figures therefore leave out that both cores share the bus and the flash, what the exchange between them takes, and that each core has only its own share in its cache. They include the interrupts, which run only on CPU0 later.
+
+`just check-device-song-times` runs this in the emulator and compares the numbers of instructions with those of `just device-cost`. They differ by at most 2% without the interrupts, and the check allows 3%. `just song-times FILE` prints the table for answers of the unit, and `just song-times-model FILE` compares them, with every case, with a model of the caches. Both need the source of the image that gave the answers, because the list of the cases comes from there. Section 2.5 of `docs/research/hardware.md` holds the results of 2026-12-27, which are of three older images, the last of them with the same cases (commit `1590431c`). Those images timed both blocks of step 2 directly after another block, so no result shows yet what the rest of the main loop changes.
+
+The code runs from the flash, and this version cannot place it in RAM for a comparison. That needs unsafe code, because a section is chosen with an unsafe attribute, and the check of the build accepts unsafe code only in files that the dependency hash covers.
+
+The recovery core reads every message itself in the service interrupt, before the main loop sees it. The main loop takes at most 64 packets in a pass, so a host that never stops sending does not keep it from the audio.
+
+## 4. The Display
+
+### 4.1. Start-Up
+
+The driver of `fm1` resets the display and sends six commands. It leaves the supplies, the porches, the gate voltages, and the gamma curves at the values that the controller has after a reset. felucca-bsp reports that units with a newer panel then show wrong colours or nothing [BSP-INIT]. This project has not seen this on its unit (Section 11 of `docs/research/hardware.md`).
+
+`panel_setup.rs` therefore sends the start-up of felucca-bsp after `DisplayPort::init` and before the first picture. The table is `START_UP` in `crates/vave-panel`. It has the same bytes, order, and waits as `FM1_LCD_INIT` in `boards/fm1/fm1_lcd_init.h` at c29b169. The list goes out whether or not the display would work without it.
+
+The table starts with another reset, so the display is reset twice. `init` waits for 370 ms and the table for another 370 ms. The display is therefore ready about 740 ms after the service interrupt starts (calculated), and then the breaks are computed.
+
+In the emulator at 240 MHz, the main loop answers its first message 1,140 ms after a reset. The chip needs more cycles for the same instructions, and the time on the unit is not measured. The recovery core gives a start 5 s (Section 5.3 of `docs/design/recovery-core.md`).
+
+The commands `FA`, `FC`, and `FE` program the permanent memory of the controller [ST7789V]. The table holds none of them, and `Steps` ends before one. The data sheet asks for an external supply of 7.5 V for the programming, which no source shows on the FM-1.
+
+The table sends `A6 A1` with the command `D0`, which sets the supplies of the panel. The firmware keeps this published value, because felucca-bsp gives it for the newer panel, which this unit probably has (Section 6 of `docs/research/hardware.md`). No source that was found says what `A6` does or whether it is safe (question 5 in Section 9).
+
+| Source | What it says |
+| --- | --- |
+| [ST7789V] | `A1` selects 6.8 V, -4.8 V, and 2.3 V |
+| Data sheets of the ST7789V, ST7789VW, and ST7789V2 | The first byte is `A4`, as in most published lists, with fixed bits that have no stated meaning |
+| [ST7789P3] | The first byte has a field for the start-up current of the charge pump, with `4` for normal and `7` for high power. `6` is not listed. |
+| [TUYA] | The drivers of TuyaOpen for the ST7789 also send `A6 A1` |
+
+`fm1` switches the display on after the first region that it has sent, and not after the first whole picture. The rest of the display can show old contents for the time of the first picture.
+
+### 4.2. Registers
+
+`panel_setup.rs` sends each byte through SPI1 and waits for its end. It writes `0x11D00`, `0x11D08`, and `0x50080`, which `DisplayPort::init` has set up. The driver of `fm1` writes the other two for a transfer from RAM, and the runner reads them to see what the display gets:
+
+| Register | Change | Source |
+| --- | --- | --- |
+| `0x11D00` | Bit 14 acknowledges the end of a transfer. Clearing bit 0 switches SPI1 off after a timeout. | [BSP-SPI], [HAL-SPI] |
+| `0x11D08` | The byte to send | [BSP-SPI], [HAL-SPI] |
+| `0x11D0C` | The address of a transfer from RAM | [HAL-SPI] |
+| `0x11D10` | The number of bytes, whose write starts the transfer | [HAL-SPI] |
+| `0x50080` | Bit 7 selects the display, and bit 8 tells data from commands | [BSP-SPI], [HAL-GPIO] |
+
+The clock stays at the value of `fm1`, the peripheral clock divided by 5. At 320 MHz this is about 10.7 MHz, so a whole picture needs at least 86 ms (calculated).
+
+### 4.3. Failures
+
+A byte that takes longer than 50 ms ends the start-up, and the driver of `fm1` has the same limit for a transfer. The firmware then runs without the display until the next reset. Nothing else runs in the main loop during that wait, so a display that stops during a song makes one block late, and the song has a gap of at most about 40 ms (calculated). The keys and the sound still work, and the status message says that the display is lost.
+
+## 5. The Service Interrupt
+
+TIMER2 is the only periodic interrupt. It comes every 200 us and reads one column of the panel. Every fifth time it also polls USB, calls the recovery core, and sends answers, as Section 5.2 of `docs/design/recovery-core.md` specifies. The interval of the core is therefore 1 ms.
+
+`fm1` recommends 10,000 scans a second. The firmware makes 5,000, because each one waits 10 us for the selected column to settle [BSP-PANEL]. A sweep over all columns takes 2.2 ms.
+
+`scanner.rs` puts each press, release, and turn into a queue of 64 packets. No release is lost, because a lost one would leave a key held for good. When the queue is full, a release waits for room, and so does the last position of MASTER, but a new press or turn is lost. A press is also lost while a release waits, because it could overtake that release.
+
+The scanner also stores the battery count, which `fm1` reads during the scan, and it counts the milliseconds of TIMER4. The main loop stores two words for the lights that are on and two for those that pulse. PLAY is green when it is on and red when it is off. When it pulses, it changes between green and dark.
+
+The packets hold only numbers, in the order of the controls in `fm1`. `vave-app` gives them their meaning, so a changed meaning does not change the dependency hash.
+
+### 5.1. Brightness of the Lights
+
+The panel lights the LEDs of one column at a time, so a light that is on gets at most 1/11 of the time. The interrupt makes a light dimmer by leaving it dark in some sweeps. It changes what it shows only between two sweeps, so every column gets the same share. The scan rate and the reading of the keys stay the same.
+
+`lights.rs` of `vave-app` holds the brightness of a pulse and spreads the lit sweeps. A pulse lasts 2,048 ms and moves between 1/4 and full brightness. It follows a raised cosine of the lightness L* of the CIE, so it looks even to the eye. The brightness changes at most every 32 ms.
+
+A sweep takes 2.2 ms, so 455 sweeps fit into a second. A pattern of n sweeps then repeats 455 / n times a second (calculated):
+
+| Brightness | The pattern repeats at |
+| --- | --- |
+| 1/4, the lowest one of a pulse | 114 Hz |
+| Fractions with the denominators 5, 6, and 7 | 91, 76, and 65 Hz |
+
+A pulse uses only the 15 fractions from 1/4 to 1 whose denominator is at most 7, so no part of a steady pattern is slower than 65 Hz. Its largest steps are from 6/7 to 1, which is 5.8 of the 100 units of L*, and from 1/3 to 2/5, which is 5.1 (calculated).
+
+The alternative was a pattern of 4 sweeps with 1 to 4 lit ones, and a mixture of neighbouring patterns for the levels between them. It has finer steps, but the mixture adds slow changes. At a level of 21/64 it changes the brightness by 41% of its mean, up and down, at 36 Hz, and at 19/64 by 30% at 21 Hz (calculated). The eye sees changes at these rates.
+
+The test build shows lights for a comparison on five buttons that the interface leaves dark:
+
+| Button | Light |
+| --- | --- |
+| FX | Pulses |
+| SEL | Blinks slowly, on for 1.6 s of every 2 s |
+| ENV | Steady at 1/7, which is dimmer than any pulse and repeats at 65 Hz |
+| LFO | Steady at 1/4, 114 Hz |
+| GLO | Steady at 2/7, 65 Hz |
+
+The interrupt keeps two finished states of the LEDs, one with the pulsing lights dark and one with them lit, and picks one of them for each sweep. It builds both again only when the main loop has changed the lights, and never in the scan that ends a sweep, because that scan takes longest.
+
+These are the cycles of one scan of the release build, by the calibrated value of Section 5.5 of `docs/design/benchmark.md`, without the wait of 10 us and without misses of the caches. They were counted in the emulator on 2026-12-26 over 3,300 scans, half of them during the demo song:
+
+| Scan | Without dimming | With it |
+| --- | --- | --- |
+| Mean of all | 5,011 | 5,118 |
+| Usual one | 3,915 | 4,035 |
+| End of a sweep, with the poll of USB, longest | 13,676 | 13,630 |
+| Usual one that also builds new states, longest | 7,652 | 11,597 |
+
+The test build, with its five lights, takes 5,181 cycles in the mean. The dimming therefore costs about 0.17% of a core at 320 MHz, and 0.26% in the test build (calculated).
+
+## 6. The Main Loop
+
+Each pass does this:
+
+1. It reports the path of the main loop to the recovery core, reads the supply flags when they are due, and takes the messages of the host.
+2. If the audio output has room, it hands over the finished block, reports the path of the audio, and renders the next block.
+3. It obeys the panel once a millisecond, with at most 64 packets each time. Every 40 ms it also sets the lights.
+4. If the output had no room, it draws one step of a picture. The passes follow each other without a pause, so a block gets as many steps as its time allows.
+
+The path of the audio is reported only when the output has accepted a block, and the path of the main loop only once in a pass. A picture or a song that never ends therefore leads to a watchdog reset.
+
+A late block causes no reset. It is counted, and the pads lose a voice. If the blocks take longer than they last, no picture is drawn, but the keys, the time, and the messages still work.
+
+The lights are not computed more often, because the interface looks through the clip on the screen for each key. In the step editors, one look takes 53,000 to 185,000 cycles with the clips of the demo song, and about 1,010,000 cycles, or 3.1 ms, with a melody of full steps (calibrated estimate from the emulator at 320 MHz, not measured on the unit). In the worst case this is 8% of the time.
+
+The output holds two blocks of 256 frames, about 5.8 ms each.
+
+The last stage of a block depends on the build:
+
+| Build | Last stage |
+| --- | --- |
+| Test build | Replaces every sample with 0, after the work to render it. The load report therefore shows the real load. |
+| Audible build | `limit` of `vave-app` limits each sample to full scale and divides it by 4, so no sample is louder than -12 dB relative to full scale |
+
+## 7. Without a Cable
+
+A release build plays with no host. These parts could stop it:
+
+| Situation | What happens |
+| --- | --- |
+| No host at the start, or none any more | The service interrupt goes on polling, and a poll without a host counts as progress. The keep-alive timer is off in a release build. The failed-boot counter is cleared 30 s after the start. |
+| The cable is pulled or put in during a song | The song goes on. The interrupt only drops an answer that waits. |
+| A low battery | The firmware does nothing. It shows no warning, and it does not switch off. Whether the unit has a protection of its own is an open question. |
+| The build misbehaves, but its main loop, its audio path, and its USB poll go on | The watchdog does not act, and without the keep-alive timer nothing else ends such a build by itself. The `7D` message over USB and REC at power-on still lead to download mode. The failed-boot counter helps only if the build also resets within 30 s, three times in a row. |
+| Starts that end within 30 s | After three of them in a row, the next start enters download mode, if RAM has kept the boot record. A battery that fails under load can cause this. Switching the unit off for a few seconds does not, because the RAM then lost its records on this unit (question 9 in Section 11 of `docs/research/hardware.md`). Whether a shorter time without power keeps them is not known. |
+
+The test build enters download mode after 300 s without a keep-alive message, so it cannot be unplugged and played.
+
+## 8. Checks
+
+Host tests cover `vave-app`, with every value of the measurement for a clock that they set, and with samples above full scale for its limit and every brightness of a pulse, and `vave-panel`. One of them compares the start-up with a second copy of the published list.
+
+`just check-device-sound` and `just check-device-silence` run a script on an image in the emulator. They check this:
+
+- The display gets the six commands of the driver, the whole start-up with its waits, and then a picture. Nothing else comes between them.
+- No command `FA`, `FC`, or `FE` ever goes out. The runner checks this in every scenario.
+- The light of a clip is on, and the light of EDIT is off.
+- In the test build, the light of FX pulses twice in 4.1 s, that of SEL blinks, and those of ENV, LFO, and GLO have their steady brightness. In the release build, all five are dark.
+- The keys start the song and open screens.
+- No sample is louder than a quarter of full scale, also with MASTER and the levels of all tracks at their ends. The loudest one must then be above an eighth, so that a missing division shows. In the test build every sample is 0.
+- The song goes on when the cable is put in or pulled, and when the battery is empty.
+- Both channels play, and the song has no gap as long as a block.
+- No block is late in the time of the emulator, and the status message shows pictures.
+
+The tests of the runner plant a fault in each byte of the start-up, in its waits, and in its length, and send each forbidden command. `just check-device-self-test` changes the table in a whole image. The scenarios of `just check-device-recovery` cover the rest of Section 7. In some of them the display fails at the start or during a song. The song must go on, and only a failure during the song may cause a late block, one at most. In another one, a key goes up while the queue of the panel is full, and the firmware must notice the release.
+
+The emulator does not show the picture as a real panel does, the colours of the lights, or the speed of the chip.
+
+## 9. Open Questions
+
+1. Does the unit protect its battery when the count falls, and at which count does it stop? The sources that were searched do not say.
+2. How long must the unit be off until RAM loses the boot record?
+3. How long do a block and a step take on the unit? The load report of the test build answers it.
+4. Should the firmware show the battery count, and warn at a low one?
+5. What does the first byte `A6` of the command `D0` do, and does this panel need it?
+6. Does the pulse look soft on the unit, and which of the steady lights of the test build flicker (Section 5.1)?
+
+## 10. Security Considerations
+
+The threat is a faulty build, and physical access is out of scope. `panel_setup.rs` contains unsafe code for the three registers of Section 4.2, and it, `scanner.rs`, `lights.rs` of `vave-app`, and the limit of the audible build in `crates/vave-app/src/limit.rs` with its export in `lib.rs` are on the dependency list. `vave-app` and `vave-panel` hold no unsafe code. The packets of the panel come from the interrupt, and `from_packet` refuses every number that names no control.
+
+`vave-panel` has the licence MPL-2.0 of its source (Section 2 of `docs/research/prior-art.md`). It is a crate of its own so that this licence covers no other file.
+
+The remaining risk of the display is a wrong command that no emulator models. The start-up is therefore compared with its source, and none of its commands programs permanent memory.
+
+## 11. Operational Considerations
+
+Neither crate has a Cargo feature. Both build for `pi32v2-none` and for the host. `App::new` panics if its storage is used twice, which only a fault in the firmware can cause. The watchdog then resets the unit.
+
+If the display stays dark while the status message arrives, the byte `dd` of the message tells whether the display has answered. SPI1 only sends, so a display that shows nothing can still count as working.
+
+## 12. References
+
+All files were read on 2026-12-24 and 2026-12-25.
+
+- [BSP-INIT], [BSP-SPI] felucca-bsp at c29b169, `boards/fm1/fm1_lcd_init.h`, and `boards/fm1/fm1_lcd.h` with `boards/fm1/fm1_lcd_hw.h`, <https://github.com/hugelton/felucca-bsp>.
+- [BSP-PANEL] fm1-rust at d498a7d, `fm1/src/panel/controls.rs`, <https://github.com/fm1-rust/fm1-rust>.
+- [HAL-GPIO], [HAL-SPI] fm1-rust at d498a7d, `fm1/src/gpio.rs`, and `wl82-hal/src/spi.rs`.
+- [ST7789V] Sitronix, "ST7789V", data sheet, version 1.6, Section 9.2.21, September 2017, <https://www.crystalfontz.com/controllers/uploaded/ST7789V_SPEC_V1.6.pdf>.
+- [ST7789P3] Sitronix, "ST7789P3", data sheet, version 0.1, Section 9.2.21, March 2022, <https://files.waveshare.com/wiki/common/ST7789P3.pdf>.
+- [TUYA] TuyaOpen at 606fd12, `src/components/peripherals/display/tdd_display/src/spi/tdd_disp_spi_st7789.c`, <https://github.com/tuya/TuyaOpen>.

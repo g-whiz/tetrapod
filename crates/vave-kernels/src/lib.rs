@@ -8,15 +8,14 @@
 //! [`CANONICAL_NAN`].
 //!
 //! The other items describe the log of the emulator, through which an image
-//! reports: the register that it writes to, the line that announces the test
-//! tone, and the words around the results. The module [`record`] holds the
-//! messages that carry the results of a benchmark over USB, [`cases`] lists what it
+//! reports: the register that it writes to, and the words around the results. The
+//! module [`record`] holds the messages that carry the results of a benchmark over USB, [`cases`] lists what it
 //! runs, [`timing`] holds its input and statistics, and [`load`] its heaviest
 //! project.
 //!
 //! The crate is portable. It builds on `vave-dsp`, `vave-mod`, `vave-seq`,
 //! `vave-project`, and `vave-engine`, uses only `core`, and holds no unsafe code. The
-//! default build of the firmware does not depend on it.
+//! firmware uses only the [`SongPlayer`] and the [`Probes`], through `vave-app`.
 //!
 //! ```
 //! use vave_kernels::{Kernel, Memory};
@@ -49,6 +48,7 @@ mod integers;
 pub mod load;
 mod memory;
 mod modulation;
+mod probe;
 mod project;
 mod random;
 pub mod record;
@@ -57,7 +57,9 @@ pub mod timing;
 
 pub use blocks::{BLOCK_FRAMES, BlockKernel, LINE_SAMPLES, Process};
 pub use digest::Digest;
+pub use engine::song::{PlayedSong, SongPlayer, SongState};
 pub use memory::{EngineMemory, Memory};
+pub use probe::Probes;
 
 /// The bits that stand for every NaN in the results.
 pub const CANONICAL_NAN: u32 = 0x7fc0_0000;
@@ -67,9 +69,6 @@ pub const CANONICAL_NAN: u32 = 0x7fc0_0000;
 /// On the chip the same register records the cause of a fault, so only an image
 /// for the emulator may write to it.
 pub const LOG_REGISTER: usize = 0x01ee_e244;
-
-/// The line that the firmware logs before it plays the test tone.
-pub const TONE_LINE: &str = "vave-firmware: 1000 Hz sine at -40 dBFS";
 
 /// The words that precede the results in the log of a device image.
 pub const RESULTS_START: [u32; 2] = [u32::from_le_bytes(*b"DSP "), u32::from_le_bytes(*b"BEGN")];

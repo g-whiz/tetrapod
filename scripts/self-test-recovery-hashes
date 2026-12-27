@@ -70,10 +70,10 @@ expect() {
     cases+=("$!")
 }
 
-expect changed scripts/device-build 's/-verify-machineinstrs/-verify-machineinstrs=0/'
+expect changed scripts/device-toolchain.bash 's/-verify-machineinstrs/-verify-machineinstrs=0/'
 expect changed scripts/device-pins.bash '2i\# another pin'
 expect changed scripts/recovery-build-inputs '2i\# another selection'
-for script in build-record check-build-record expand-crate check-crates; do
+for script in device-build build-record check-build-record expand-crate check-crates; do
     expect changed "scripts/${script}" '2i\# another check'
 done
 expect changed crates/vave-firmware/build.rs '2i\// another script'
@@ -82,7 +82,7 @@ expect changed crates/vave-firmware/src/service.rs '2i\// another service'
 expect changed Cargo.toml 's/^opt-level = "s"/opt-level = "z"/'
 expect changed Cargo.toml '/^\[profile.firmware]/i\[profile.release]\ndebug-assertions = true\n'
 expect changed Cargo.toml '/^\[profile.firmware]/a\debug = true'
-expect changed Cargo.toml '/^\[profile.firmware]/i\[profile.firmware.package.vave-recovery]\nopt-level = 3\n'
+expect changed Cargo.toml '/^\[profile.firmware]/i\[profile.firmware.package.vave-dsp]\nopt-level = 2\n'
 expect same Cargo.toml '/^\[profile.test.package.vave-dsp]/,/^$/s/^opt-level = .*/opt-level = 2/'
 expect same Cargo.toml '/^\[profile.firmware]/i\[profile.dev]\noverflow-checks = false\n'
 expect changed Cargo.toml 's/"usb-midi-copy",/"usb-midi-copy", "flash-storage",/'
@@ -90,7 +90,9 @@ expect changed Cargo.toml 's/^edition = .*/edition = "2021"/'
 expect changed crates/vave-firmware/Cargo.toml 's/^recovery-test = \[\]/recovery-test = ["fm1\/flash-storage"]/'
 expect same Cargo.toml 's/^todo = "warn"/todo = "deny"/'
 expect same Cargo.toml 's/^vave-dsp = .*/&\nunused = "1"/'
-expect same crates/vave-firmware/src/tone.rs '2i\// another tone'
+expect changed crates/vave-app/src/lib.rs 's/^pub use limit::limit;/pub use app::limit;/'
+expect changed crates/vave-app/src/lights.rs '2i\// another pulse'
+expect same crates/vave-app/src/app.rs '2i\// another instrument'
 expect same crates/vave-dsp/Cargo.toml 's/^description = .*/description = "Another."/'
 
 # Cargo would reject these changes to Cargo.lock or to the tree in a copy.

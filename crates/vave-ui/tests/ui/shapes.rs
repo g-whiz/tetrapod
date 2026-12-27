@@ -19,11 +19,14 @@ fn drawn(first: i16, draw: impl Fn(&mut Canvas<'_>)) -> Vec<[u16; WIDTH]> {
 }
 
 fn all_shapes(canvas: &mut Canvas<'_>) {
+    canvas.lines(120, (0..60).map(|x| (x * 9, 700 + x * 23)), FRONT);
+    canvas.lines(-3, (0..9).map(|x| (300 - x, 300 + x)), FRONT);
+    canvas.lines(236, (0..9).map(|_| (90, 80)), FRONT);
     canvas.rounded(Area::new(3, 5, 41, 37), 9, FRONT);
     canvas.rounded(Area::new(50, 11, 7, 30), 20, FRONT);
     canvas.rounded(Area::new(-6, -4, 20, 20), 8, FRONT);
     canvas.frame(Area::new(60, 2, 50, 47), 10, 3, FRONT);
-    canvas.frame_part(Area::new(120, 6, 53, 44), (7, 3), FRONT, (3, 5));
+    canvas.frame_part(Area::new(120, 6, 53, 44), (7, 3), FRONT, 116);
     canvas.fine(Area::new(16 * 180 + 5, 16 * 20 + 9, 16 * 9 + 3, 44), FRONT);
     canvas.text(&SMALL, "Ag#1", (200, 17), FRONT);
     canvas.text(&LARGE, "48", (200, 45), FRONT);
@@ -65,9 +68,9 @@ fn a_rounded_shape_is_symmetric_and_fills_its_area() {
 #[test]
 fn a_part_of_a_frame_grows_clockwise_from_the_top_middle() {
     let area = Area::new(10, 10, 40, 40);
-    let part = |part| {
+    let part = |part: i16| {
         drawn(0, |canvas| {
-            canvas.frame_part(area, (6, 3), FRONT, (part, 80));
+            canvas.frame_part(area, (6, 3), FRONT, 2 * part);
         })
     };
     let is_set = |rows: &[[u16; WIDTH]], x: usize, y: usize| rows[y][x] != 0;
@@ -93,7 +96,7 @@ fn a_part_of_a_frame_colours_only_the_corners_that_it_has_reached() {
         (80, [true; 4]),
     ] {
         let rows = drawn(0, |canvas| {
-            canvas.frame_part(area, (8, 2), FRONT, (part, 80));
+            canvas.frame_part(area, (8, 2), FRONT, 2 * part);
         });
         let corners = [(40, 10), (40, 40), (10, 40), (10, 10)];
         let is_reached = corners.map(|(x, y)| {

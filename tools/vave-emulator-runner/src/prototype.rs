@@ -5,22 +5,27 @@ use fm1_soc::periph::Action;
 use crate::{
     board::{Board, Stop},
     machine::{describe_log, power_on},
+    unit::{STATUS, StatusAnswer, read_only_status},
 };
 
 const LOG: &[u8] = b"vave-prototype: started\n";
 const INSTRUCTIONS_PER_STEP: u32 = 20_000;
 const PIXELS: usize = 240 * 240;
+/// Fewer than the frames that the output plays in a millisecond.
+const FRAMES_PER_MILLI: u32 = 44;
+/// The frames of a block of audio.
+const GAP_FRAMES: usize = 128;
 
 /// The numbers of the controls in the emulator.
 const OCTAVE_UP: u8 = 1;
-const EDIT: u8 = 6;
-const HOME: u8 = 8;
-const PLAY: u8 = 12;
-const FIRST_KEY: u8 = 14;
-const CLIP_KEYS: [u8; 3] = [FIRST_KEY, FIRST_KEY + 2, FIRST_KEY + 14];
-const OVERVIEW_KEY: u8 = FIRST_KEY + 1;
-const MIXER_KEY: u8 = FIRST_KEY + 3;
-const SCENE_KEY: u8 = FIRST_KEY + 15;
+pub(crate) const EDIT: u8 = 6;
+pub(crate) const HOME: u8 = 8;
+pub(crate) const PLAY: u8 = 12;
+pub(crate) const FIRST_KEY: u8 = 14;
+pub(crate) const CLIP_KEYS: [u8; 3] = [FIRST_KEY, FIRST_KEY + 2, FIRST_KEY + 14];
+pub(crate) const OVERVIEW_KEY: u8 = FIRST_KEY + 1;
+pub(crate) const MIXER_KEY: u8 = FIRST_KEY + 3;
+pub(crate) const SCENE_KEY: u8 = FIRST_KEY + 15;
 const SELECT: u8 = 0;
 
 /// The loudest sample that counts as silence, of 32,768.
@@ -41,6 +46,10 @@ pub enum PrototypeError {
     SameScreen(&'static str),
     /// The loudest sample of a part of the script was not what it should be.
     Level(&'static str, u16),
+    /// The audio output gave fewer frames than its rate asks for.
+    MissingAudio(&'static str, usize),
+    /// The audio output was silent for as long as a block in the middle of the song.
+    Gap(&'static str),
 }
 
 impl fmt::Display for PrototypeError {
@@ -50,20 +59,94 @@ impl fmt::Display for PrototypeError {
             Self::Log(log) => write!(f, "expected only the line of the start, {log}"),
             Self::SameScreen(step) => write!(f, "the screen stays the same after: {step}"),
             Self::Level(step, level) => write!(f, "the loudest sample is {level} in: {step}"),
+            Self::MissingAudio(step, frames) => {
+                write!(f, "the audio output gave only {frames} frames in: {step}")
+            }
+            Self::Gap(step) => write!(f, "a block without sound in: {step}"),
         }
     }
 }
 
 impl Error for PrototypeError {}
 
-struct Script {
-    board: Board,
+/// What the audio output played in some time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Heard {
+    frames: usize,
+    /// The loudest sample of the left and of the right channel, of 32,768.
+    channels: [u16; 2],
+    /// The most frames in a row in which both channels were zero.
+    gap: usize,
+}
+
+impl Heard {
+    /// Judges the samples of both channels, which take turns.
+    pub(crate) fn of(samples: &[i16]) -> Self {
+        let (frames, _) = samples.as_chunks::<2>();
+        let mut heard = Self {
+            frames: frames.len(),
+            ..Self::default()
+        };
+        let mut zeros = 0;
+        for frame in frames {
+            for (loudest, sample) in heard.channels.iter_mut().zip(frame) {
+                *loudest = sample.unsigned_abs().max(*loudest);
+            }
+            zeros = if *frame == [0; 2] { zeros + 1 } else { 0 };
+            heard.gap = heard.gap.max(zeros);
+        }
+        heard
+    }
+
+    /// Returns the loudest sample of both channels.
+    pub(crate) fn loudest(self) -> u16 {
+        self.channels[0].max(self.channels[1])
+    }
+
+    /// Checks that each channel plays with at least `least`, and without a gap.
+    pub(crate) fn expect_song(self, least: u16, step: &'static str) -> Result<(), PrototypeError> {
+        for loudest in self.channels {
+            expect(loudest >= least, step, loudest)?;
+        }
+        if self.gap < GAP_FRAMES {
+            Ok(())
+        } else {
+            Err(PrototypeError::Gap(step))
+        }
+    }
+}
+
+/// A board on which a script uses the controls.
+pub(crate) struct Script {
+    pub(crate) board: Board,
     screen: Vec<u16>,
+    /// The log of an image that does everything right.
+    log: &'static [u8],
 }
 
 impl Script {
+    pub(crate) const fn new(board: Board, log: &'static [u8]) -> Self {
+        Self {
+            board,
+            screen: Vec::new(),
+            log,
+        }
+    }
+
+    /// Asks for the status. The answer needs some time.
+    pub(crate) fn request_status(&mut self) {
+        let usb = &mut self.board.bus().soc.usb;
+        usb.midi_take();
+        usb.midi_send(&STATUS);
+    }
+
+    /// Returns the answer to the last request, which has to be the only message since then.
+    pub(crate) fn take_status(&mut self) -> Result<StatusAnswer, String> {
+        read_only_status(&self.board.bus().soc.usb.midi_take())
+    }
+
     /// Runs for this many milliseconds and returns the loudest sample.
-    fn wait(&mut self, millis: u64) -> Result<u16, PrototypeError> {
+    pub(crate) fn wait(&mut self, millis: u64) -> Result<u16, PrototypeError> {
         let first = self.board.soc().periph.audio.len();
         let end = self.board.soc().periph.ms() + millis;
         while self.board.soc().periph.ms() < end {
@@ -76,7 +159,7 @@ impl Script {
             }
         }
         let soc = self.board.soc();
-        if soc.console != LOG {
+        if !is_log(&soc.console, self.log) {
             return Err(PrototypeError::Log(describe_log(&soc.console)));
         }
         let samples = soc.periph.audio.get(first..).unwrap_or_default();
@@ -84,18 +167,36 @@ impl Script {
         Ok(sizes.max().unwrap_or_default())
     }
 
-    fn key(&mut self, id: u8, down: bool) -> Result<(), PrototypeError> {
+    /// Runs for this many milliseconds and returns what was heard.
+    pub(crate) fn listen(
+        &mut self,
+        millis: u64,
+        step: &'static str,
+    ) -> Result<Heard, PrototypeError> {
+        let first = self.board.soc().periph.audio.len();
+        self.wait(millis)?;
+        let samples = &self.board.soc().periph.audio;
+        let heard = Heard::of(samples.get(first..).unwrap_or_default());
+        let least = millis * u64::from(FRAMES_PER_MILLI) * 9 / 10;
+        if usize::try_from(least).is_ok_and(|least| heard.frames >= least) {
+            Ok(heard)
+        } else {
+            Err(PrototypeError::MissingAudio(step, heard.frames))
+        }
+    }
+
+    pub(crate) fn key(&mut self, id: u8, down: bool) -> Result<(), PrototypeError> {
         let key = Action::Key { id, down };
         self.board.bus().soc.periph.apply(&key);
         self.wait(40).map(|_| ())
     }
 
-    fn tap(&mut self, id: u8) -> Result<(), PrototypeError> {
+    pub(crate) fn tap(&mut self, id: u8) -> Result<(), PrototypeError> {
         self.key(id, true)?;
         self.key(id, false)
     }
 
-    fn turn(&mut self, enc: u8, clicks: i32) -> Result<(), PrototypeError> {
+    pub(crate) fn turn(&mut self, enc: u8, clicks: i32) -> Result<(), PrototypeError> {
         self.board
             .bus()
             .soc
@@ -105,7 +206,7 @@ impl Script {
     }
 
     /// Checks that `step` has changed at least a tenth of the display.
-    fn expect_new_screen(&mut self, step: &'static str) -> Result<(), PrototypeError> {
+    pub(crate) fn expect_new_screen(&mut self, step: &'static str) -> Result<(), PrototypeError> {
         self.wait(200)?;
         let shown = self.board.soc().lcd.fb.iter().copied();
         let new: Vec<u16> = shown.collect();
@@ -120,7 +221,14 @@ impl Script {
     }
 }
 
-fn expect(is_right: bool, step: &'static str, level: u16) -> Result<(), PrototypeError> {
+/// Returns whether the log holds only `expected`, apart from the zeros that fill its last
+/// word.
+fn is_log(log: &[u8], expected: &[u8]) -> bool {
+    log.strip_prefix(expected)
+        .is_some_and(|rest| rest.iter().all(|byte| *byte == 0))
+}
+
+pub(crate) fn expect(is_right: bool, step: &'static str, level: u16) -> Result<(), PrototypeError> {
     if is_right {
         Ok(())
     } else {
@@ -139,19 +247,16 @@ fn expect(is_right: bool, step: &'static str, level: u16) -> Result<(), Prototyp
 ///
 /// Returns [`PrototypeError`] for the first thing that is wrong.
 pub fn check_prototype(image: &[u8]) -> Result<(), PrototypeError> {
-    let mut script = Script {
-        board: power_on(image),
-        screen: Vec::new(),
-    };
-    let level = script.wait(1_000)?;
+    let mut script = Script::new(power_on(image), LOG);
+    let level = script.wait(5_000)?;
     expect(level <= SILENCE, "the start", level)?;
     script.expect_new_screen("the start")?;
     script.tap(PLAY)?;
     script.expect_new_screen("a key on the first screen")?;
 
     script.tap(CLIP_KEYS[0])?;
-    let level = script.wait(1_500)?;
-    expect(level >= LOUD, "a clip of drums", level)?;
+    let heard = script.listen(1_500, "a clip of drums")?;
+    expect(heard.loudest() >= LOUD, "a clip of drums", heard.loudest())?;
     script.tap(SCENE_KEY)?;
     script.wait(6_000)?;
     for screen_key in [MIXER_KEY, OVERVIEW_KEY] {
@@ -168,13 +273,53 @@ pub fn check_prototype(image: &[u8]) -> Result<(), PrototypeError> {
         script.turn(SELECT, 2)?;
         script.key(clip_key, false)?;
         script.tap(OCTAVE_UP)?;
-        let level = script.wait(3_000)?;
-        expect(level >= LOUD, "the whole song", level)?;
+        script
+            .listen(3_000, "the whole song")?
+            .expect_song(LOUD, "the whole song")?;
         script.tap(HOME)?;
         script.expect_new_screen("HOME")?;
     }
     script.tap(PLAY)?;
     script.wait(9_000)?;
-    let level = script.wait(500)?;
-    expect(level <= SILENCE, "the time after the stop", level)
+    let step = "the time after the stop";
+    let level = script.listen(500, step)?.loudest();
+    expect(level <= SILENCE, step, level)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GAP_FRAMES, Heard, PrototypeError};
+
+    fn song() -> Vec<i16> {
+        [900, -1_000].repeat(1_000)
+    }
+
+    #[test]
+    fn a_song_in_both_channels_is_accepted() {
+        let heard = Heard::of(&song());
+        assert_eq!(heard.loudest(), 1_000);
+        assert_eq!(heard.expect_song(900, "a song"), Ok(()));
+    }
+
+    #[test]
+    fn a_dead_channel_is_noticed() {
+        for channel in 0..2 {
+            let mut samples = song();
+            samples
+                .iter_mut()
+                .skip(channel)
+                .step_by(2)
+                .for_each(|sample| *sample = 0);
+            let result = Heard::of(&samples).expect_song(900, "a song");
+            assert_eq!(result, Err(PrototypeError::Level("a song", 0)));
+        }
+    }
+
+    #[test]
+    fn a_block_without_sound_is_noticed() {
+        let mut samples = song();
+        samples[200..200 + 2 * GAP_FRAMES].fill(0);
+        let result = Heard::of(&samples).expect_song(900, "a song");
+        assert_eq!(result, Err(PrototypeError::Gap("a song")));
+    }
 }

@@ -247,7 +247,6 @@ function showLights(words) {
 
 // Compares the rendered sound with the clock, every two seconds.
 const READY = "A simulation, not firmware.";
-const START = "Start";
 const speed = { frames: 0, since: null };
 
 function takeFrames(frames) {

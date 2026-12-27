@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-24 |
+| Date | 2026-12-26 |
 | Applies to | The crates `vave-recovery` and `vave-recovery-core`, their glue in `vave-firmware`, and their emulator tests |
 
 ## Abstract
@@ -25,7 +25,7 @@ Section 3 of `docs/design/device-access.md` defines download mode, test build, r
 - block: The finished bytes of `vave-recovery-core`, embedded in the firmware image.
 - glue: The code in `vave-firmware` that calls the core.
 - parameters: Three values outside the block that the core reads (Section 3.3).
-- service interrupt: The 1 kHz timer interrupt that polls USB and calls the core (Section 5.2).
+- service interrupt: The TIMER2 interrupt that comes every 200 us, scans the panel, and once a millisecond polls USB and calls the core (Section 5.2).
 - boot record: The words in retained RAM that hold the failed-boot counter (Section 6).
 - failed start: A start after which the counter was not cleared before the next start.
 - P33: The power domain of the chip, reached through a serial bridge. It holds the watchdog, the reset cause, and the reset bit `PR_PWR`.
@@ -110,9 +110,9 @@ The core makes three attempts and then enters download mode with a reason of its
 
 ### 5.2. Service Interrupt
 
-A 1 kHz interrupt from TIMER2 owns the USB MIDI device. `fm1` uses TIMER4 and TIMER5 itself and hands out TIMER2 [BSP-LIB]. Rust has no interrupt calling convention for this processor [BSP-TIME], so the glue contains a short assembly entry.
+An interrupt from TIMER2 owns the USB MIDI device and the panel. It comes every 200 us and scans the panel (Section 5 of `docs/design/instrument.md`). At every fifth one, which is once a millisecond, it does the work of this section. `fm1` uses TIMER4 and TIMER5 itself and hands out TIMER2 [BSP-LIB]. Rust has no interrupt calling convention for this processor [BSP-TIME], so the glue contains a short assembly entry.
 
-At each interrupt the glue polls the USB device, and it reports USB progress when the poll returns. It passes the bytes that Section 7.1 names to `receive`, and it also queues every packet unchanged for the main loop, so MIDI clock and other SysEx messages still reach the firmware. Then the glue calls `tick` and sends a pending answer of the core. If there is none, it sends a pending answer to a status request (Section 4.3 of `docs/design/clock-and-status.md`).
+The glue then polls the USB device, and it reports USB progress when the poll returns. It passes the bytes that Section 7.1 names to `receive`, and it also queues every packet unchanged for the main loop, so MIDI clock and other SysEx messages still reach the firmware. Then the glue calls `tick` and sends a pending answer of the core. If there is none, it sends a pending answer to a status request (Section 4.3 of `docs/design/clock-and-status.md`).
 
 The queue holds 64 packets. When it is full, the main loop loses a new packet, but the core still receives its bytes.
 
@@ -236,7 +236,7 @@ Until the glue installs its entry, the vector of the bootloader applies. On anot
 
 ## 10. Test Commands
 
-The Cargo feature `recovery-test` is on in test builds and off in release builds. It selects the parameters of a test build, replaces each finished block of audio with zeros, as Section 9.4 of `docs/design/device-access.md` requires, and adds the test commands to the glue.
+The Cargo feature `recovery-test` is on in test builds and off in release builds. It selects the parameters of a test build, replaces each finished block of audio with zeros, as Section 9.4 of `docs/design/device-access.md` requires, adds the test commands to the glue, and lights five buttons for a comparison (Section 5.1 of `docs/design/instrument.md`).
 
 The main loop reads the commands from the queue of Section 5.2, and the core does not know them. They have the form `F0 7D 56 42 cc F7`:
 
@@ -249,6 +249,7 @@ The main loop reads the commands from the queue of Section 5.2, and the core doe
 | `14` | Panic |
 | `15` | Make the next three starts fail by stopping |
 | `16` | Make the next three starts fail by running without a USB device |
+| `17` | Play the demo song, which breaks nothing |
 
 Commands `15` and `16` need state that survives a reset. The test code owns a second small record at `0x01C7F100..0x01C7F10C`, clear of the boot record and of the clock record (Section 3.6 of `docs/design/clock-and-status.md`), with its own marker and check word. On either command it sets the number of starts to fail to 3, masks interrupts, and stops. At each start the test code runs directly after the clock switch, before `Board::from_reset()`. If the number is above 0, it lowers the number and fails the start in the chosen way.
 
@@ -265,6 +266,8 @@ A new mode of `tools/vave-emulator-runner`, run by `just check-device`, boots th
 | Cold start with zeroed RAM, and with random retained RAM | Normal start, count 1 |
 | Boot record of another project, or with a wrong check word | Normal start, count 1 |
 | Commands `10`, `12`, `13`, and `14`, one run each, and a processor exception | Watchdog reset within the time of Section 5.3, and the cause in the answer |
+| Commands `10`, `13`, and `14` during the demo song of command `17` | The same, and the audio output holds only zeros before, during, and after the reset |
+| Display that never answers, in both builds, that stops during its start-up, and that stops during the song | No reset, no further late block, the keys work, the status message says that the display is lost, and the `7D` message leads to download mode |
 | Exception causes set before the start | Normal start, and no cause is set after it |
 | Command `11` | No reset |
 | Command `11` with `14` right behind it | Watchdog reset 2 s later than for `14` alone, because feeding ended during the hold |
@@ -298,10 +301,11 @@ In these tests, download mode means that the core first requests the core reset 
 - USB is disconnected, and interrupts are masked.
 - The watchdog, the audio output, CPU1, and the write limit are off, except CPU1 in the scenario in which no hold has an effect. The watchdog was stopped only after the 16 bytes were in RAM.
 
-Five more checks apply to every scenario, because the emulator itself accepts the mistakes that they find:
+Six more checks apply to every scenario, because the emulator itself accepts the mistakes that they find:
 
 - Bit 6 of P33 register `0x17` is 0 whenever the watchdog has run for 1 ms, which leaves time for another attempt. The runner sets the bit before the start, because the emulator resets the chip whatever it says [EMU-P33].
 - The bridge reads busy twice after each byte, and an access to it in this time is an error.
+- In the test build, every word of the memory from which the audio output plays is 0, once a millisecond and also over resets.
 - PA2 is driven low whenever the row of REC is read. The runner makes it a high input before the start.
 - The write limit and other debug registers accept a write only while the access key is open.
 - The writes of a CPU1 hold come in the order of `fm1`: the bus faults are masked, the hold bit is set, the run bit is cleared, and after at least 10 us the bus faults are cleared. The enabled faults and the access key then have the values from before. The runner enables some faults and closes the access when it starts CPU1. No write to the control register of CPU1 is allowed while it is held, and no other bit of it may change.
@@ -312,7 +316,7 @@ No image starts CPU1, so the runner puts a short program into RAM and runs it on
 
 The runner decides about each write to RAM in the two scenarios in which writes to the record can fail. They run without the just-in-time compiler, because compiled code writes to RAM directly.
 
-The scenarios run at the same time, one for each processor of the computer. They write short limits into their copies of the image, and they emulate a processor clock of 24 MHz. The core takes its time from the crystal, so the slower clock changes only how long the emulation takes. The clock switch measures the speed, so the runner also writes the expected ticks for 24 MHz into the copies (Section 3.4 of `docs/design/clock-and-status.md`). The release build with no host runs with its real parameters.
+The scenarios run at the same time, one for each processor of the computer. They write short limits into their copies of the image, and they emulate a processor clock of 240 MHz, at which the image renders its sound in time. Starts that all fail before the main loop run at 24 MHz, and those with blocks that come too late at 60 MHz. The core takes its time from the crystal, so another clock changes only how long the emulation takes. The clock switch measures the speed, so the runner also writes the expected ticks for the emulated clock into the copies (Section 3.4 of `docs/design/clock-and-status.md`). The release build with no host runs with its real parameters.
 
 The emulator accepts one whole SysEx message at a time from its host side. The scenario that splits the `7D` message therefore puts realtime bytes inside the SysEx packets. Host tests of `vave-recovery` cover realtime bytes in packets of their own, with code index number `0xF`.
 

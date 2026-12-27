@@ -1,0 +1,275 @@
+#!/usr/bin/env -S python3 -I
+import re
+import sys
+from pathlib import Path
+
+USAGE = """usage: song-times-table [--emulator] TIMES COST
+       song-times-table --model TIMES MODEL
+
+Prints what the songs of the real engine take, beside the estimate. TIMES holds the
+answers of vave-unit to at least 109 status requests, after the test command play-demo was
+sent twice, and the last answer with each report is used. COST holds the output of just
+device-cost for the same source. The names of the cases that follow the songs come from
+crates/vave-kernels/src/probe.rs, so its source has to be that of the image too.
+
+The slowest block is the one with the largest mean over all rounds, so a single
+interrupt more does not change it. The column "net" is the factor without the share of the
+interrupts, which a loop of known length shows. The estimate holds no misses of the caches.
+
+With --emulator, TIMES comes from the emulator, whose instructions take one cycle each.
+The table then compares numbers of instructions, and the program exits 1 when a song
+differs from the estimate by more than 3 percent without the interrupts, or when a larger
+case takes no more instructions than a smaller one of the same kind.
+
+With --model, MODEL holds the same reports from the emulator with a model of the caches.
+The program prints both beside each other.
+
+Exits 1 when a report is missing or a file holds something else."""
+
+SONGS = ("busy", "load", "drums", "slowest")
+TRACKS = {
+    "busy": ("Sampler", "Synthesizer", "Synthesizer", "Drums"),
+    "load": ("Sampler", "Synthesizer", "Synthesizer", "Drums"),
+    "drums": ("Synthesizer", "Synthesizer", "Drums", "Drums"),
+    "slowest": ("Synthesizer", "Synthesizer", "Drums", "Drums"),
+}
+MIXER = ("Mix", "Delay", "Reverb", "Limiter")
+PARTS = 11
+LOOP = len(SONGS) * PARTS
+GROUPS = LOOP + 10
+PER_REPORT = 5
+# The tracks of the last two songs, with what each one has less than the one before.
+PARTIAL = (
+    ("synthesizer", "no inserts", "no modulation", "no notes"),
+    ("sampler", "no inserts", "kit, no inserts", "kit, no hits"),
+)
+PROBES = Path(__file__).resolve().parent.parent / "crates/vave-kernels/src/probe.rs"
+BLOCK_CYCLES = 928_798
+# What each core may use for the sound, and both together.
+BUDGETS = {"CPU0": 371_200, "CPU1": 742_400, "both": 1_113_600}
+CRYSTAL_MHZ = 24
+FRACTION = 16
+TOLERANCE = 0.03
+
+
+def fail(message):
+    sys.exit(f"song-times-table: rejected, {message}")
+
+
+def read_cases():
+    """Returns the group and the name of every mean time after those of the songs, and how
+    many of them, which come first, also have a smallest time."""
+    source = PROBES.read_text()
+    cases = []
+    for group in re.findall(r"\w+", re.search(r"const GROUPS: .* = \[(.*?)\];", source, re.S)[1]):
+        body = re.search(rf"const {group}: &\[Probe\] = &\[\n(.*?)\n\];", source, re.S)[1]
+        for order, case in re.findall(r"^    (again|first)\((.*)\),$", body, re.M):
+            name = re.sub(r"\w+::(?=\w)", "", case)
+            name = re.sub(r"^(?:Code|Table|CodeAndTable|Operation|Ram|Sound)\((.*)\)$", r"\1", name)
+            cases.append((group.lower(), f"{order} {name}"))
+    beside = "loop", "first code(4)", "again code(16)", "first shuffled(4)", "Copy"
+    count = len(cases)
+    cases += [("transfer", name) for name in beside]
+    cases += [("tracks", f"{run} {name}") for song in PARTIAL for name in song for run in ("first", "last")]
+    return cases, count
+
+
+def read_times(path, cases, with_smallest):
+    """Returns the finished rounds, the three values of every group of the songs, and the
+    mean and the smallest time of every case, or None where no smallest one is taken."""
+    names = "block_mean_permille", "block_slowest_permille", "blocks"
+    reports = {}
+    held = {}
+    for line in Path(path).read_text().splitlines():
+        match = re.fullmatch(r"\s*(\w+) = ((?:\d+ ?)+)\s*", line)
+        if not match:
+            continue
+        numbers = [int(number) for number in match[2].split()]
+        if match[1] in names:
+            held[match[1]] = numbers[0]
+        elif match[1] == "values" and len(numbers) == 4 and len(held) == len(names):
+            mean, slowest, blocks = (held[name] for name in names)
+            first, *values = numbers
+            reports[first & 0xFF] = (first >> 8, [*values, blocks, mean << 14 | slowest])
+            held = {}
+    means = GROUPS * 3 + len(cases)
+    count = means + with_smallest
+    missing = [number for number in range(-(-count // PER_REPORT)) if number not in reports]
+    if missing:
+        fail(f"{path} lacks the reports {missing}")
+    rounds = min(count for count, _ in reports.values())
+    if rounds == 0:
+        fail(f"{path} holds a report from before the end of the first round")
+    values = [value for number in range(len(reports)) for value in reports[number][1]]
+    if len(reports) * PER_REPORT - count not in range(PER_REPORT) or any(values[count:]):
+        fail(f"{path} holds other cases than {PROBES.name}")
+    groups = [values[place : place + 3] for place in range(0, GROUPS * 3, 3)]
+    smallest = values[means:count] + [None] * (len(cases) - with_smallest)
+    return rounds, groups, list(zip(values[GROUPS * 3 : means], smallest))
+
+
+def read_cost(path, column):
+    """Returns the figures of each song and of its stages."""
+    songs = {}
+    song = None
+    for line in Path(path).read_text().splitlines():
+        match = re.fullmatch(r"(\s*)([\w-]+)((?:\s+\d+)+)", line)
+        if not match:
+            song = None if not line.startswith(" ") else song
+            continue
+        figures = [int(figure) for figure in match[3].split()]
+        if not match[1]:
+            song = songs.setdefault(match[2], {})
+            song["total"] = figures[column]
+        elif song is not None:
+            song[match[2]] = figures[column]
+    return songs
+
+
+def without_growth(cases, of_cases):
+    """Returns each case that takes no more than the next smaller one of its kind."""
+    kinds = {}
+    for (_, name), (_, smallest) in zip(cases, of_cases):
+        match = re.fullmatch(r"again (\w+)\((\d+)([^()]*)\)", name)
+        if match and smallest is not None:
+            kinds.setdefault((match[1], match[3]), []).append((int(match[2]), smallest, name))
+    found = []
+    for sizes in kinds.values():
+        sizes.sort()
+        found += [name for (_, less, _), (_, more, name) in zip(sizes, sizes[1:]) if more <= less]
+    return found
+
+
+def compare(measured_path, model_path):
+    """Prints the times of the unit beside those of a model."""
+    cases, with_smallest = read_cases()
+    rounds, measured, of_cases = read_times(measured_path, cases, with_smallest)
+    _, modelled, by_model = read_times(model_path, cases, with_smallest)
+    shares = [1 - reports[LOOP][1] / reports[LOOP][0] for reports in (measured, modelled)]
+    print(f"thousands of cycles, {rounds} measured rounds")
+    print(f"the interrupts take {shares[0]:.1%}, and {shares[1]:.1%} in the model")
+    print(f"{'song':<10} {'part':<14} {'measured':>8} {'model':>7} {'error':>7}")
+
+    def show(name, part, place, value):
+        write(f"{name:<10} {part:<14}", measured[place][value], modelled[place][value])
+
+    def write(label, *values):
+        times = [value / FRACTION * 320 / CRYSTAL_MHZ / 1000 for value in values]
+        error = f"{times[1] / times[0] - 1:+7.1%}" if times[0] else f"{'-':>7}"
+        print(f"{label} {times[0]:8.2f} {times[1]:7.2f} {error}")
+
+    for number, song in enumerate(SONGS):
+        names = [f"{kind} {place}" for place, kind in enumerate(TRACKS[song], 1)]
+        for part, name in enumerate([*BUDGETS, *names, *MIXER]):
+            show(song, name, number * PARTS + part, 1)
+    names = [f"{kind} {place}" for place, kind in enumerate(TRACKS["busy"], 1)]
+    for stage, name in enumerate([*names, *MIXER]):
+        for run in range(3):
+            show(f"run {run + 1}", name, LOOP + 1 + stage, run)
+    print(f"\n{'group':<10} {'case':<60} {'measured':>8} {'model':>7} {'error':>7}")
+    for (group, name), *times in zip(cases, of_cases, by_model):
+        for kind, values in zip(("", " smallest"), zip(*times)):
+            if None not in values:
+                write(f"{group:<10} {name + kind:<60}", *values)
+    return 0
+
+
+def main(argv):
+    if argv[:1] == ["--model"] and len(argv) == 3:
+        return compare(*argv[1:])
+    emulated = argv[:1] == ["--emulator"]
+    paths = argv[emulated:]
+    if len(paths) != 2 or paths[0] in ("-h", "--help"):
+        print(USAGE)
+        return 0 if paths[:1] in (["-h"], ["--help"]) else 2
+    # The columns of device-cost are the instructions, then low, high, and calibrated.
+    costs = read_cost(paths[1], 0 if emulated else 3)
+    cases, with_smallest = read_cases()
+    rounds, reports, of_cases = read_times(paths[0], cases, with_smallest)
+    cycles_per_tick = 10 if emulated else 320 / CRYSTAL_MHZ
+    unit = "instructions" if emulated else "cycles"
+
+    def cycles(value):
+        return value * cycles_per_tick / FRACTION
+
+    loop_mean, loop_smallest, _ = reports[LOOP]
+    interrupts = 1 - loop_smallest / loop_mean
+    print(f"thousands of {unit} for a block of 128 frames, {rounds} rounds")
+    print(f"the interrupts take {interrupts:.1%} of the time")
+    print(
+        f"{'song':<8} {'part':<16} {'estimate':>8} {'mean':>7} {'slowest':>7} {'largest':>7}"
+        f" {'factor':>6} {'net':>6} {'budget':>6} {'of it':>6} {'of block':>8}"
+    )
+    wrong = []
+
+    def show(song, part, estimate, rows, budget=None):
+        mean, slowest, largest = (sum(row[place] for row in rows) for place in range(3))
+        mean, slowest, largest = cycles(mean), cycles(slowest), cycles(largest * FRACTION)
+        text = f"{song:<8} {part:<16} "
+        text += f"{estimate / 1000:8.1f}" if estimate else f"{'-':>8}"
+        text += f" {mean / 1000:7.1f} {slowest / 1000:7.1f} {largest / 1000:7.1f}"
+        net = slowest / estimate * (1 - interrupts) if estimate else None
+        text += f" {slowest / estimate:6.2f} {net:6.2f}" if estimate else f" {'-':>6} {'-':>6}"
+        if budget:
+            text += f" {budget / 1000:6.0f} {slowest / budget:6.2f} {slowest / BLOCK_CYCLES:8.2f}"
+        print(text)
+        return net
+
+    for number, song in enumerate(SONGS):
+        rows = reports[number * PARTS : (number + 1) * PARTS]
+        of_both = costs.get(f"song-{song}")
+        if of_both is None:
+            fail(f"{paths[1]} does not hold song-{song}")
+        of_cores = [costs.get(f"song-{song}-cpu{core}") for core in range(2)]
+        # No kernel plays the full load on one core alone.
+        if song != "load" and None in of_cores:
+            fail(f"{paths[1]} does not hold song-{song}-cpu{of_cores.index(None)}")
+        for part, row, cost in zip(BUDGETS, rows, (*of_cores, of_both)):
+            net = show(song, part, cost and cost["total"], [row], BUDGETS[part])
+            if emulated and net is not None and abs(net - 1) > TOLERANCE:
+                wrong.append(f"song-{song} {part}")
+        tracks = rows[3:7]
+        kinds = TRACKS[song]
+        if all(of_cores):
+            groups = [(range(0, 2), of_cores[0]), (range(2, 4), of_cores[1])]
+        else:
+            groups = [(range(0, 4), of_both)]
+        for places, cost in groups:
+            of_group = dict.fromkeys(kinds[place] for place in places)
+            for kind in of_group:
+                same = [place for place in places if kinds[place] == kind]
+                name = f"{kind} {'+'.join(str(place + 1) for place in same)}"
+                # A share of one track alone has no line for its only stage.
+                estimate = cost["total"] if len(of_group) == len(cost) == 1 else cost.get(kind)
+                if estimate is None:
+                    fail(f"{paths[1]} does not hold {kind} of song-{song}")
+                show(song, name, estimate, [tracks[place] for place in same])
+        for name, row in zip(MIXER, rows[7:]):
+            if name not in of_both:
+                fail(f"{paths[1]} does not hold {name} of song-{song}")
+            show(song, name, of_both[name], [row])
+
+    print(f"\nthousands of {unit} of each stage of the busy song, run three times in a row")
+    print(f"{'stage':<16} {'first':>7} {'second':>7} {'third':>7} {'third/first':>11}")
+    names = [f"{kind} {place}" for place, kind in enumerate(TRACKS["busy"], 1)]
+    for name, runs in zip([*names, *MIXER], reports[LOOP + 1 :]):
+        first, second, third = (cycles(run) / 1000 for run in runs)
+        print(f"{name:<16} {first:7.1f} {second:7.1f} {third:7.1f} {third / first:11.2f}")
+    after_loop, directly = (cycles(value) / 1000 for value in reports[-1][:2])
+    print(
+        f"\na block of the busy song after the rest of the main loop: {after_loop:.1f}, "
+        f"the next one directly after it: {directly:.1f}"
+    )
+    print(f"\nthousands of {unit} of each case, with the interrupts, and of its shortest run")
+    for (group, name), values in zip(cases, of_cases):
+        text = "".join(f" {cycles(value) / 1000:9.2f}" for value in values if value is not None)
+        print(f"{group:<10} {name:<56}{text}")
+    if emulated and (same := without_growth(cases, of_cases)):
+        fail(f"no more instructions than a smaller case: {', '.join(same)}")
+    if wrong:
+        fail(f"more than {TOLERANCE:.0%} from the estimate: {', '.join(wrong)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

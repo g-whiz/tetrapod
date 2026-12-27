@@ -84,6 +84,7 @@ fn table() -> &'static Table {
 /// It may be called from the main loop and from an interrupt, but not before
 /// [`Core::start`].
 #[expect(unsafe_code, reason = "the core is a program of its own")]
+#[inline(never)]
 pub(crate) fn report(path: Path) {
     // SAFETY: The state is filled, because `Core::start` runs before everything
     // else. This call may interrupt any other call, and be interrupted.

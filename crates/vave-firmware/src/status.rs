@@ -1,61 +1,61 @@
-//! The status message, with which the image tells the host its clock, the
-//! battery count, the supply flags, and how long it has run.
+//! The status message, with which the image tells the host its clock, the battery
+//! count, the supply flags, how long it has run, and how busy it is.
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use fm1::{
-    panel::{Controls, Leds, Play},
     power::{Power, SupplyStatus},
     time::{Timers, cycles},
 };
 use vave_recovery::{
-    MESSAGE_BYTES, MESSAGE_HEADER, STATUS_ANSWER, STATUS_BYTES, STATUS_MESSAGE, STATUS_VERSION,
+    LoadReport, MESSAGE_BYTES, STATUS_BYTES, STATUS_MESSAGE, StatusReport, SupplyFlags,
+    status_answer,
 };
 
-use crate::clock::{Clock, TIMED_ADDITIONS};
+use crate::{
+    clock::{Clock, TIMED_ADDITIONS},
+    scanner,
+};
 
 /// The answer that waits for the service interrupt.
 pub(crate) static ANSWER: Outbox = Outbox::new();
 
-const SCAN_TICKS: u32 = Timers::CRYSTAL_HZ / 1000;
 const SUPPLY_TICKS: u32 = Timers::CRYSTAL_HZ / 2;
-
-const FOURTEEN_BITS: u32 = (1 << 14) - 1;
-const TWENTY_ONE_BITS: u32 = (1 << 21) - 1;
-const NO_READING: [u8; 2] = [0x7f; 2];
 
 /// Holds one answer between the main loop, which only puts, and the interrupt on
 /// the same processor, which only takes.
 #[derive(Debug)]
 pub(crate) struct Outbox {
     words: [AtomicU32; STATUS_BYTES / 4],
-    full: AtomicBool,
+    is_full: AtomicBool,
 }
 
 impl Outbox {
     const fn new() -> Self {
+        const { assert!(STATUS_BYTES.is_multiple_of(4)) };
         Self {
             words: [const { AtomicU32::new(0) }; STATUS_BYTES / 4],
-            full: AtomicBool::new(false),
+            is_full: AtomicBool::new(false),
         }
     }
 
-    /// Stores the answer, or drops it when another one still waits, because the
-    /// interrupt may send that one while this runs.
+    fn is_full(&self) -> bool {
+        self.is_full.load(Ordering::Acquire)
+    }
+
+    /// Stores the answer. The outbox is empty, because the interrupt may send a waiting
+    /// answer while this runs.
     fn put(&self, answer: [u8; STATUS_BYTES]) {
-        if self.full.load(Ordering::Acquire) {
-            return;
-        }
         let (words, _) = answer.as_chunks::<4>();
         for (slot, word) in self.words.iter().zip(words) {
             slot.store(u32::from_le_bytes(*word), Ordering::Relaxed);
         }
-        self.full.store(true, Ordering::Release);
+        self.is_full.store(true, Ordering::Release);
     }
 
     /// Returns the answer that waits, which stays until [`clear`](Self::clear).
     pub(crate) fn peek(&self) -> Option<[u8; STATUS_BYTES]> {
-        self.full.load(Ordering::Acquire).then(|| {
+        self.is_full().then(|| {
             let mut answer = [0; STATUS_BYTES];
             let (places, _) = answer.as_chunks_mut::<4>();
             for (place, word) in places.iter_mut().zip(&self.words) {
@@ -66,7 +66,7 @@ impl Outbox {
     }
 
     pub(crate) fn clear(&self) {
-        self.full.store(false, Ordering::Release);
+        self.is_full.store(false, Ordering::Release);
     }
 }
 
@@ -74,28 +74,20 @@ impl Outbox {
 #[derive(Debug)]
 pub(crate) struct Status {
     clock: Clock,
-    controls: Controls,
     power: Option<Power>,
-    battery: Option<u16>,
     supply: Option<SupplyStatus>,
-    last_scan: u32,
     last_supply: u32,
     last_second: u32,
     seconds: u32,
 }
 
 impl Status {
-    pub(crate) fn new(clock: Clock, panel: Play, power: Option<Power>) -> Self {
-        let mut controls = panel.into_controls();
-        controls.enable_battery();
+    pub(crate) fn new(clock: Clock, power: Option<Power>) -> Self {
         let now = cycles();
         Self {
             clock,
-            controls,
             power,
-            battery: None,
             supply: None,
-            last_scan: now,
             last_supply: now.wrapping_sub(SUPPLY_TICKS),
             last_second: now,
             seconds: 0,
@@ -110,12 +102,6 @@ impl Status {
             self.last_second = self.last_second.wrapping_add(Timers::CRYSTAL_HZ);
             self.seconds += 1;
         }
-        if now.wrapping_sub(self.last_scan) >= SCAN_TICKS {
-            self.last_scan = now;
-            if let Some(scan) = self.controls.scan(&Leds::default()) {
-                self.battery = scan.battery_raw();
-            }
-        }
         if now.wrapping_sub(self.last_supply) >= SUPPLY_TICKS {
             self.last_supply = now;
             self.supply = self
@@ -125,57 +111,31 @@ impl Status {
         }
     }
 
-    /// Answers a message of the host when it is a request.
-    pub(crate) fn take(&self, message: [u8; MESSAGE_BYTES]) {
-        if message == STATUS_MESSAGE {
-            ANSWER.put(self.answer());
+    /// Answers a message of the host when it is a request and no other answer waits.
+    pub(crate) fn take(&self, message: [u8; MESSAGE_BYTES], load: impl FnOnce() -> LoadReport) {
+        if message == STATUS_MESSAGE && !ANSWER.is_full() {
+            ANSWER.put(status_answer(self.report(), load()));
         }
     }
 
-    fn answer(&self) -> [u8; STATUS_BYTES] {
-        let [start, manufacturer, v, b] = MESSAGE_HEADER;
-        let [_, _, clock_high, clock_low] = seven_bits(self.tenths_of_mhz());
-        let [battery_high, battery_low] = self.battery.map_or(NO_READING, |count| {
-            let [_, _, high, low] = seven_bits(count.into());
-            [high, low]
-        });
-        let [_, seconds_high, seconds_middle, seconds_low] =
-            seven_bits(self.seconds.min(TWENTY_ONE_BITS));
-        [
-            start,
-            manufacturer,
-            v,
-            b,
-            STATUS_ANSWER,
-            STATUS_VERSION,
-            if self.clock.switched { 1 } else { 2 },
-            clock_high,
-            clock_low,
-            battery_high,
-            battery_low,
-            self.supply.map_or(0, supply_bits),
-            seconds_high,
-            seconds_middle,
-            seconds_low,
-            0xf7,
-        ]
+    fn report(&self) -> StatusReport {
+        StatusReport {
+            has_switched_clock: self.clock.switched,
+            clock_tenths_of_mhz: self.tenths_of_mhz(),
+            battery: scanner::battery(),
+            supply: self.supply.map(|supply| SupplyFlags {
+                external_power: supply.external_power,
+                charger_enabled: supply.charger_enabled,
+                charge_full: supply.charge_full,
+            }),
+            is_test_build: cfg!(feature = "recovery-test"),
+            uptime_s: self.seconds,
+        }
     }
 
-    fn tenths_of_mhz(&self) -> u32 {
+    fn tenths_of_mhz(&self) -> u16 {
         const TICKS_PER_TENTH: u32 = Timers::CRYSTAL_HZ / 100_000;
         let ticks = self.clock.ticks;
-        ((TIMED_ADDITIONS * TICKS_PER_TENTH + ticks / 2) / ticks).min(FOURTEEN_BITS)
+        u16::try_from((TIMED_ADDITIONS * TICKS_PER_TENTH + ticks / 2) / ticks).unwrap_or(u16::MAX)
     }
-}
-
-/// Splits a number of up to 28 bits, high bits first.
-fn seven_bits(number: u32) -> [u8; 4] {
-    [21, 14, 7, 0].map(|shift| (number >> shift).to_le_bytes()[0] & 0x7f)
-}
-
-fn supply_bits(supply: SupplyStatus) -> u8 {
-    1 << 6
-        | u8::from(supply.charge_full) << 2
-        | u8::from(supply.charger_enabled) << 1
-        | u8::from(supply.external_power)
 }

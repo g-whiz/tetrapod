@@ -60,6 +60,7 @@ case "$1" in
             [[ "$(value timing good)" == good ]]
             exit
         fi
+        [[ "$(value run-ram good)" != hangs ]] || exec /bin/sleep 60
         [[ "$(value run-ram good)" == good ]] || exit 1
         if [[ "$(value sg-access good)" != good ]] && ! grep --quiet --line-regexp 'sleep 1' "${FAKE}/commands"; then
             printf 'Refused: cannot open /dev/sg0\n' >&2
@@ -84,7 +85,17 @@ case "$1" in
             exit 1
         }
         [[ "${unit}" == download ]]
-        printf 'Connecting to /dev/sg0\nSent the restart (a 34-byte program at 0x01C28000); waiting for the unit to reset\n'
+        printf 'Connecting to /dev/sg0\n'
+        case "$(value restart-delay none)" in
+            none) ;;
+            number)
+                /bin/sleep 0.5
+                printf '2\n' >"${FAKE}/device-number"
+                /bin/sleep 0.5
+                ;;
+            held) wait_for_release ;;
+        esac
+        printf 'Sent the restart (a 34-byte program at 0x01C28000); waiting for the unit to reset\n'
         if [[ "$(value restart-effect some)" == none ]]; then
             printf 'The unit is still in download mode\n'
         else

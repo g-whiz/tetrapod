@@ -1,4 +1,4 @@
-use vave_ram_timing::{MOST_SAMPLES, Measurement, Spread};
+use vave_ram_timing::{MAX_SAMPLES, Measurement, Spread};
 
 use crate::{
     clock::{self, Clock},
@@ -9,8 +9,8 @@ use crate::{
 #[derive(Clone)]
 pub(crate) struct Sampler {
     is_timer_free: bool,
-    cycles: [u32; MOST_SAMPLES],
-    ticks: [u32; MOST_SAMPLES],
+    cycles: [u32; MAX_SAMPLES],
+    ticks: [u32; MAX_SAMPLES],
     count: usize,
     first_tick: u32,
     first_cycle: u32,
@@ -22,8 +22,8 @@ impl Sampler {
     pub(crate) const fn new(is_timer_free: bool) -> Self {
         Self {
             is_timer_free,
-            cycles: [0; MOST_SAMPLES],
-            ticks: [0; MOST_SAMPLES],
+            cycles: [0; MAX_SAMPLES],
+            ticks: [0; MAX_SAMPLES],
             count: 0,
             first_tick: 0,
             first_cycle: 0,

@@ -1,8 +1,8 @@
 #!/usr/bin/env -S python3 -I
 """usage: untested-refusals SCRIPT ... <SITES
 
-Prints each line of a SCRIPT that calls refuse, fail, or wrong_plan and that is
-not in SITES, the lines NAME:NUMBER that the cases reached, and exits 1 if there
+Prints each line of a SCRIPT that calls refuse, fail, wrong_plan, end_session, or
+outcome_unknown and that is not in SITES, the lines NAME:NUMBER that the cases reached, and exits 1 if there
 is one. A line in SITES without such a call also counts as an error, because then
 the log does not tell which call it was.
 """
@@ -11,7 +11,7 @@ import re
 import sys
 from pathlib import Path
 
-CALL = re.compile(r'\b(refuse|fail|wrong_plan) "')
+CALL = re.compile(r'\b(refuse|fail|wrong_plan|end_session|outcome_unknown) "')
 
 
 def main():

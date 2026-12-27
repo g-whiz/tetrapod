@@ -11,6 +11,21 @@ pub(crate) const START_TIME: u64 = 1_800_000_000;
 pub(crate) const STATUS_REQUEST: [u8; 6] = [0xf0, 0x7d, 0x56, 0x42, 0x03, 0xf7];
 pub(crate) const KEEP_ALIVE: [u8; 6] = [0xf0, 0x7d, 0x56, 0x42, 0x01, 0xf7];
 
+/// The same answer from a build that also tells its load.
+pub(crate) const STATUS_WITH_LOAD: [u8; 44] = [
+    0xf0, 0x7d, 0x56, 0x42, 0x04, 2, 1, 25, 1, 4, 100, 0x41, 1, 1, 1, 3, 16, 6, 32, 0, 2, 11, 1, 0,
+    1, 0, 2, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 1, 0, 127, 127, 127, 127, 0xf7,
+];
+pub(crate) const LOAD_TEXT: &str = "\
+block_mean_permille = 400
+block_slowest_permille = 800
+late_blocks = 2
+pictures_per_s = 11
+display = yes
+blocks = 16386
+values = 5 0 128 268435455
+";
+
 /// A status answer with the battery count 612, the 5 V present, and an uptime of
 /// 16,513 s.
 pub(crate) const STATUS: [u8; 16] = [
@@ -23,14 +38,30 @@ battery = 612
 external_power = yes
 charger_enabled = no
 charge_full = no
+test_build = unknown
 uptime_s = 16513
 ";
+
+/// The answer of a test build.
+pub(crate) const TEST_STATUS: [u8; 44] = {
+    let mut answer = STATUS_WITH_LOAD;
+    answer[11] |= 1 << 5;
+    answer
+};
 
 /// The answer to a keep-alive message after power-on.
 pub(crate) const ALIVE: [u8; 12] = [0xf0, 0x7d, 0x56, 0x42, 0x02, 1, 0x01, 0x01, 1, 0, 0, 0xf7];
 
 type Event = Box<dyn FnOnce(&mut World)>;
 type Reaction = Box<dyn FnMut(&mut World, &[u8])>;
+
+/// Something that the computer can fail at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Task {
+    ListDevices,
+    TellTime,
+    Store,
+}
 
 /// Everything outside the program: the clock, the USB devices, and the unit.
 #[derive(Default)]
@@ -47,7 +78,7 @@ pub(crate) struct World {
     pub(crate) open_error: Option<ErrorKind>,
     /// Lets reads and writes take no byte, as at the end of a file.
     pub(crate) ended: bool,
-    pub(crate) storage_fails: bool,
+    pub(crate) failing: Vec<Task>,
     /// The bytes that one write takes.
     pub(crate) write_limit: Option<usize>,
     pub(crate) opened: usize,
@@ -107,9 +138,18 @@ impl Fake {
 
     /// Creates a computer with a unit that answers every request as it should.
     pub(crate) fn healthy() -> Self {
-        Self::new("vave-breaker", |world, message| {
+        Self::with_status(&STATUS)
+    }
+
+    /// Creates the same with a test build.
+    pub(crate) fn test_build() -> Self {
+        Self::with_status(&TEST_STATUS)
+    }
+
+    fn with_status(status: &'static [u8]) -> Self {
+        Self::new("vave-breaker", move |world, message| {
             if message == STATUS_REQUEST {
-                world.answer_after(3, &STATUS);
+                world.answer_after(3, status);
             } else if message == KEEP_ALIVE {
                 world.answer_after(3, &ALIVE);
             }
@@ -153,6 +193,9 @@ impl Computer for Fake {
 
     fn midi_devices(&self) -> io::Result<Vec<MidiDevice>> {
         let world = self.world();
+        if world.failing.contains(&Task::ListDevices) {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
         Ok(world
             .names
             .iter()
@@ -162,6 +205,9 @@ impl Computer for Fake {
 
     fn download_devices(&self) -> io::Result<Vec<DownloadDevice>> {
         let world = self.world();
+        if world.failing.contains(&Task::ListDevices) {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
         Ok(world
             .downloads
             .iter()
@@ -182,8 +228,12 @@ impl Computer for Fake {
         })
     }
 
-    fn unix_time(&self) -> u64 {
-        START_TIME + self.world().now.as_secs()
+    fn unix_time(&self) -> io::Result<u64> {
+        let world = self.world();
+        if world.failing.contains(&Task::TellTime) {
+            return Err(io::Error::other("the clock is wrong"));
+        }
+        Ok(START_TIME + world.now.as_secs())
     }
 
     fn elapsed(&self) -> Duration {
@@ -196,7 +246,7 @@ impl Computer for Fake {
 
     fn store_status(&self, text: &str) -> io::Result<()> {
         let mut world = self.world();
-        if world.storage_fails {
+        if world.failing.contains(&Task::Store) {
             return Err(ErrorKind::StorageFull.into());
         }
         world.stored.push(text.to_owned());

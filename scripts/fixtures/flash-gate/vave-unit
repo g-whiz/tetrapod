@@ -4,6 +4,14 @@ set -euo pipefail
 source "${FAKE_LIBRARY}"
 record "vave-unit $*"
 unit="$(<"${FAKE}/unit")"
+
+# The build of the first session does not say in its status that it is a test build.
+refuse_other_builds() {
+    [[ "$(value test-build yes)" == no ]] || return 0
+    printf 'vave-unit: the unit runs no test build\n' >&2
+    exit 8
+}
+
 case "$1" in
     status)
         failure="$(value status-exit 0)"
@@ -18,12 +26,18 @@ case "$1" in
         printf 'download\n' >"${FAKE}/unit"
         ;;
     wait)
+        # Like the real one, it takes another device number for a return to download mode.
+        number="$(cat "${FAKE}/device-number" 2>/dev/null || true)"
         for ((tries = 0; tries < 100; tries++)); do
             [[ ! -e "${FAKE}/restarted" ]] || break
+            [[ "$(cat "${FAKE}/device-number" 2>/dev/null || true)" == "${number}" ]] || exit 10
             /bin/sleep 0.05
         done
         case "$(<"${FAKE}/unit")" in
-            running) printf 'state = running\n' ;;
+            running)
+                printf 'state = running\n'
+                [[ -z "$(value after-wait "")" ]] || printf 'exit 1\n' >"${FAKE_DIRECTORY}/vave-unit"
+                ;;
             download) exit 10 ;;
             stock) exit 8 ;;
             *) exit 3 ;;
@@ -38,12 +52,13 @@ case "$1" in
         ;;
     prove)
         [[ "${unit}" == running ]] || exit 3
+        refuse_other_builds
         [[ "$2" == watchdog ]] || value after-prove download >"${FAKE}/unit"
         [[ "$2" != watchdog ]] || value after-watchdog running >"${FAKE}/unit"
         printf 'moment = before\nboot_reason = %s\n' "$(value reason-before 1)"
         [[ "$(value prove-kills no)" == no ]] || kill -KILL "$(ps -o ppid= -p "${PPID}" | tr -d ' ')"
         status="$(value prove-exit 0)"
-        [[ "${status}" -ne 11 ]] || printf 'vave-unit: the unit gave no proof, it did not leave\n' >&2
+        [[ "${status}" -ne 11 || "$(value prove-message given)" != given ]] || printf 'vave-unit: the unit gave no proof, it did not leave\n' >&2
         exit "${status}"
         ;;
     keep-alive)
@@ -51,12 +66,30 @@ case "$1" in
             printf 'vave-unit: the unit did not answer in time\n' >&2
             exit 5
         }
+        if [[ ! -e "${FAKE}/set/restarts" && -s "${FAKE}/set/first-exchanges" ]]; then
+            read -r failure others <"${FAKE}/set/first-exchanges"
+            printf '%s\n' "${others}" >"${FAKE}/set/first-exchanges"
+            [[ -z "${failure}" ]] || exit "${failure}"
+        fi
         printf 'time = 1\nanswer = received\n'
+        if [[ -e "${FAKE}/set/restarts" ]]; then
+            restarts="$(value restarts once)"
+            if [[ "${restarts}" == once ]]; then
+                rm -- "${FAKE}/set/restarts"
+            fi
+            [[ "$(value restart-status 7)" -ne 7 ]] || printf 'vave-unit: the unit started again\n' >&2
+            [[ -z "$(value after-keep-alive "")" ]] || value after-keep-alive "" >"${FAKE}/unit"
+            exit "$(value restart-status 7)"
+        fi
         # It ends with the case.
-        while [[ -e "${FAKE}/commands" && "${SECONDS}" -lt 30 ]]; do
+        while [[ -e "${FAKE}/commands" && "${SECONDS}" -lt "$(value keep-alive-lasts 120)" ]]; do
             /bin/sleep 0.1
         done
         ;;
-    test) ;;
+    test)
+        [[ "${unit}" == running ]] || exit 3
+        refuse_other_builds
+        printf 'sent = %s\n' "$2"
+        ;;
     *) exit 2 ;;
 esac

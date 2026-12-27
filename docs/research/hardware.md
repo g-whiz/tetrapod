@@ -14,7 +14,7 @@ The FM-1 is built on a JieLi AC791N system on chip with two 32-bit cores, 578 KB
 
 This document covers the hardware. `docs/research/device-safety.md` covers flashing and recovery, and `docs/research/feasibility.md` covers what the hardware can carry.
 
-This project has read the flash of one unit (Section 4.2), timed instructions on it (Section 2.2), measured the clock of its own firmware (Section 2.3), compared the time for its sound with the emulator (Section 2.4), and read the battery count (Section 8). Every other figure in this document comes from a source, and "measured" means that the source says it measured. The research was done on 2026-12-22, and Section 2.1 on 2026-12-23. It has two parts. The first read web pages, mostly through a tool that summarizes them. The second read the repositories of the main projects, and its result is used wherever the two disagree.
+This project has read the flash of one unit (Section 4.2), timed instructions on it (Section 2.2), measured the clock of its own firmware (Section 2.3), compared the time for its sound with the emulator and timed its caches (Sections 2.4 and 2.5), and read the battery count (Section 8). Every other figure in this document comes from a source, and "measured" means that the source says it measured. The research was done on 2026-12-22, and Section 2.1 on 2026-12-23. It has two parts. The first read web pages, mostly through a tool that summarizes them. The second read the repositories of the main projects, and its result is used wherever the two disagree.
 
 The Evidence column uses these words:
 
@@ -73,7 +73,7 @@ The unit of [EMU-COST] is not a cycle of the processor. Times 1.5, its figures m
 | Call, `goto`, and return together | 22.5 | 22.9 |
 | Push and pop of one register | 6 | 6.8 |
 
-An instruction that uses a result too early waits for it [ISA-LLVM]. This unit showed no wait for a loaded value (Section 2.2):
+An instruction that uses a result too early waits for it [ISA-LLVM]. In RAM at 48 MHz, this unit showed only half a cycle of wait for a loaded value (Section 2.2.2), and at 320 MHz the whole cycle (Section 2.5.6):
 
 | Result of | Wait of a next instruction that uses the value | Wait of one that uses it in an address |
 | --- | --- | --- |
@@ -249,7 +249,384 @@ The table compares the unit with two figures from a profile of the same build in
 - The display fell from 25 pictures per second while the song was stopped to between 0 and 2 while it played. The main loop draws only when no block is due, so nearly no time was left for drawing.
 - Blocks came late in the intervals whose mean was above 100%.
 
-One build ran on one unit. The full sound engine with a song has not been measured, and its factors can differ. The clock was not recorded with these figures.
+One build ran on one unit. The clock was not recorded with these figures. Section 2.5 holds the measurement of the full sound engine.
+
+### 2.5. The Sound Engine Compared With the Estimate and With a Model of the Cache
+
+On 2026-12-27, this project timed the songs of the real engine on its unit. The build was the silent test build of commit `1e7c2bbe`, whose package has a SHA-256 that starts with `87be2845`. Section 3.2 of `docs/design/instrument.md` describes the method. This build had only the songs, the loop, and the stages in a row, in 54 reports with three values each. The unit ran 109 rounds at 319.9 MHz, by the status message. The interrupts took 15.9% of the time (calculated from the loop of known length).
+
+#### 2.5.1. Times
+
+The figures are thousands of cycles for a block of 128 frames, calculated from ticks of the crystal at 320 MHz. The estimate is the calibrated value of `just device-cost`. The slowest block is the one with the largest mean over all rounds. The factor is the slowest block without the share of the interrupts, divided by the estimate (calculated):
+
+| Song | Part | Estimate | Mean (measured) | Slowest (measured) | Factor |
+| --- | --- | --- | --- | --- | --- |
+| `song-busy` | CPU0 | 280 | 691 | 862 | 2.59 |
+| `song-busy` | CPU1 | 575 | 1,611 | 1,845 | 2.70 |
+| `song-busy` | Both | 855 | 2,303 | 2,707 | 2.66 |
+| `song-load` | Both | 898 | 2,321 | 2,862 | 2.68 |
+| `song-drums` | CPU0 | 361 | 809 | 987 | 2.30 |
+| `song-drums` | CPU1 | 662 | 2,150 | 2,484 | 3.16 |
+| `song-drums` | Both | 1,023 | 2,958 | 3,472 | 2.85 |
+| `song-slowest` | CPU0 | 461 | 1,059 | 1,239 | 2.26 |
+| `song-slowest` | CPU1 | 708 | 2,510 | 2,895 | 3.44 |
+| `song-slowest` | Both | 1,169 | 3,569 | 4,134 | 2.97 |
+
+One core rendered both shares, so the rows for CPU1 are not times of CPU1.
+
+One block of `song-busy` ran each stage three times in a row, in thousands of cycles (measured):
+
+| Stage | Factor in the song | First run | Second run | Third run |
+| --- | --- | --- | --- | --- |
+| Sampler | 2.91 | 284 | 162 | 138 |
+| First synthesizer | 2.39 | 367 | 308 | 308 |
+| Second synthesizer | 2.06 | 313 | 305 | 312 |
+| Drum kit | 3.91 | 884 | 787 | 792 |
+| Sum of the tracks | 2.19 | 61 | 33 | 31 |
+| Delay | 1.60 | 102 | 66 | 64 |
+| Reverb | 1.79 | 162 | 98 | 97 |
+| Limiter | 1.54 | 25 | 15 | 16 |
+
+- The last runs of the four mixer stages are within 5% of their estimate with the share of the interrupts. The costs of single instructions from Section 2.2 therefore also hold at 320 MHz for code that is in the cache (inferred).
+- The synthesizers and the drum kit gain little or nothing from a run directly before. Their code goes round once in each control tick of 32 frames and needs more lines than its places in the cache can hold (inferred from the model below).
+
+#### 2.5.2. Model of the Cache
+
+The emulator runner can let the time of the chip pass: the calibrated cost of each instruction, and a fixed cost for each line that a model of the caches lacks. The interrupts then come as often as on the chip. The image times itself as on the unit, and it was the same file, bit for bit.
+
+The cost of a miss was fitted to the means of `song-busy` and to the runs in a row, for 218 shapes of the cache, each with a cache of its own for constants and with a shared one. The fit used a recording of 7 rounds and least squares of the relative errors, in which each value of the song had half the weight of a run in a row. These are the root mean squares of the errors that remain, for the best shapes and for some others:
+
+| Shape | Constants | Cycles for a miss | Error of the fit |
+| --- | --- | --- | --- |
+| 28 KiB, 7 ways, 64 bytes, least recently used | Own cache | 408 | 9.2% |
+| 32 KiB, 8 ways, 64 bytes, first in first out | Shared | 434 | 9.7% |
+| 32 KiB, 8 ways, 64 bytes, least recently used | Shared | 483 | 9.9% |
+| 32 KiB, 8 ways, 64 bytes, least recently used | Own cache | 520 | 10.9% |
+| 32 KiB, 8 ways, 64 bytes, random | Own cache | 462 | 16.3% |
+| 32 KiB, 8 ways, 32 bytes, least recently used | Own cache | 326 | 18.5% |
+
+- The model takes 32 KiB in 8 ways with lines of 64 bytes and a cache of its own for constants. That is the shape that the sources give (Section 10), and not the one with the smallest error. The differences between the first four rows are too small to choose by them.
+- Lines of 32 bytes and random replacement fit clearly worse in this size.
+- A miss costs 408 to 520 cycles in these four shapes. Section 4.2 gives 411 (1.29 us at 320 MHz, calculated) and 480 from other projects.
+
+The songs that were not fitted show the error of the model. The values are for the slowest block. "Recording" is calculated from the 7 rounds, and "live" is what `just song-times-model` gave in 2 to 3 rounds. The recipe now runs the model of Section 2.5.9:
+
+| Song | Fitted | Unit | Recording | Error | Live | Error |
+| --- | --- | --- | --- | --- | --- | --- |
+| `song-busy`, both | Yes | 2,707 | 2,596 | -4% | 2,542 | -6% |
+| `song-load`, both | No | 2,862 | 2,792 | -2% | 2,736 | -4% |
+| `song-drums`, CPU0 | No | 987 | 912 | -8% | 889 | -10% |
+| `song-drums`, CPU1 | No | 2,484 | 2,462 | -1% | 2,417 | -3% |
+| `song-drums`, both | No | 3,472 | 3,374 | -3% | 3,306 | -5% |
+| `song-slowest`, CPU0 | No | 1,239 | 1,105 | -11% | 1,090 | -12% |
+| `song-slowest`, CPU1 | No | 2,895 | 2,843 | -2% | 2,801 | -3% |
+| `song-slowest`, both | No | 4,134 | 3,949 | -4% | 3,891 | -6% |
+
+With the one factor of `song-busy`, `song-drums` would come out 7% too low and `song-slowest` 11% (calculated). The model is therefore only a little better for a whole song, but it also tells the stages apart, whose factors go from 1.5 to 4.0.
+
+By the model, the slowest block of `song-busy` splits like this, in thousands of cycles (calculated):
+
+| Part | CPU0 | CPU1 | Both |
+| --- | --- | --- | --- |
+| Instructions of the song | 288 | 587 | 874 |
+| Missing lines, at 520 cycles | 405 | 924 | 1,330 |
+| Instructions of the interrupts | 122 | 270 | 392 |
+| Sum | 815 | 1,781 | 2,596 |
+| Lines loaded | 779 | 1,777 | 2,557 |
+
+- Misses take half of the block. The song runs code from about 1,200 different lines, so each one is loaded about twice.
+- Nearly all missing lines hold instructions. Constants in flash account for at most 6 lines of a block. The songs play their recordings from RAM, so they do not show what samples in flash cost.
+- Without any miss, the song and the interrupts would take 1,040, which is 0.93 times the 1,114 of both cores (calculated).
+
+These limits apply:
+
+- The model is too low for the synthesizers, by 9 to 19% in the live run, also in the runs in a row. It is too high for the limiter, by up to 52%, and for the delay in the songs. The totals are better because these errors partly cancel. The causes are not known.
+- The shape was chosen with the same figures to which the cost was fitted, and all songs share the same code. Other code can lie outside these errors.
+- One unit and one build were measured, on one core. The work of the other core, the drawing, and DMA to the display are not in the figures.
+
+#### 2.5.3. Prediction for the Next Image
+
+The second image holds the same songs, and an engine that runs each insert over a whole block, so that the parts of a track evict each other less. This prediction was written on 2026-12-27, before the image ran on the unit. A run of it has to test the prediction, so nobody changes the figures afterwards.
+
+The figures are thousands of cycles for the slowest block, and in the last column for the mean of all blocks. The models ran 2 to 3 rounds. "Old engine" is the same image without the change of the inserts. The expected figure is the measured one of the first image times the ratio of the model with 32 KiB for the new engine to the one for the old engine, so that the error of the model for the old engine drops out (calculated):
+
+| Song | Part | Measured, first image | Old engine, 32 KiB and 520 cycles | New engine, 32 KiB and 520 cycles | New engine, 28 KiB and 408 cycles | Expected slowest block | Expected mean |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `song-busy` | CPU0 | 862 | 762 | 717 | 675 | 811 | 591 |
+| `song-busy` | CPU1 | 1,845 | 1,776 | 1,424 | 1,436 | 1,480 | 1,223 |
+| `song-busy` | Both | 2,707 | 2,538 | 2,141 | 2,111 | 2,284 | 1,813 |
+| `song-load` | CPU0 | 1,008 | 996 | 916 | 847 | 926 | 620 |
+| `song-load` | CPU1 | 1,853 | 1,779 | 1,459 | 1,446 | 1,520 | 1,227 |
+| `song-load` | Both | 2,862 | 2,775 | 2,375 | 2,293 | 2,450 | 1,846 |
+| `song-drums` | CPU0 | 987 | 892 | 780 | 774 | 863 | 646 |
+| `song-drums` | CPU1 | 2,484 | 2,464 | 1,908 | 1,887 | 1,923 | 1,535 |
+| `song-drums` | Both | 3,472 | 3,356 | 2,688 | 2,661 | 2,780 | 2,180 |
+| `song-slowest` | CPU0 | 1,239 | 1,156 | 992 | 1,005 | 1,064 | 838 |
+| `song-slowest` | CPU1 | 2,895 | 2,906 | 2,190 | 2,161 | 2,182 | 1,729 |
+| `song-slowest` | Both | 4,134 | 4,062 | 3,182 | 3,169 | 3,239 | 2,562 |
+
+- The kits gain the most, and the tracks with synthesizers less. The mixer runs the same code as before.
+- The change that lets a track fade out before it loads a patch is new in the second image too. It is in both model columns with 32 KiB and not in the measurement, so the expected figures of `song-load` are less certain.
+- By this prediction, no song fits into the time that both cores together may use, which is 1,113.6 thousand cycles.
+
+#### 2.5.4. Second Image and Its Prediction
+
+The second image ran on the unit on 2026-12-27, for 200 rounds at 320 MHz. It is the silent test build of commit `a7c0abca`, whose package has a SHA-256 that starts with `28e67766`. The interrupts took 17.0% of the time (calculated from the loop). The figures are thousands of cycles (measured), and the errors are the measurement against the expected figures of Section 2.5.3 (calculated):
+
+| Song | Part | Slowest block | Against the expected one | Mean | Against the expected one | Factor to the estimate |
+| --- | --- | --- | --- | --- | --- | --- |
+| `song-busy` | CPU0 | 774 | -5% | 582 | -2% | 2.35 |
+| `song-busy` | CPU1 | 1,548 | +5% | 1,281 | +5% | 2.26 |
+| `song-busy` | Both | 2,322 | +2% | 1,862 | +3% | 2.29 |
+| `song-load` | CPU0 | 950 | +3% | 608 | -2% | - |
+| `song-load` | CPU1 | 1,555 | +2% | 1,282 | +4% | - |
+| `song-load` | Both | 2,505 | +2% | 1,890 | +2% | 2.34 |
+| `song-drums` | CPU0 | 870 | +1% | 651 | +1% | 2.04 |
+| `song-drums` | CPU1 | 2,008 | +4% | 1,664 | +8% | 2.54 |
+| `song-drums` | Both | 2,878 | +4% | 2,315 | +6% | 2.36 |
+| `song-slowest` | CPU0 | 1,079 | +1% | 857 | +2% | 1.97 |
+| `song-slowest` | CPU1 | 2,353 | +8% | 1,971 | +14% | 2.78 |
+| `song-slowest` | Both | 3,432 | +6% | 2,828 | +10% | 2.46 |
+
+- The prediction holds within 6% for the slowest block of both cores and within 8% for a share. The means are off by up to 14%. The songs with two drum kits take more than expected, so the change of the inserts gained less there.
+- Against the first image, the slowest block of both cores takes 12 to 17% less.
+- No song fits, as predicted. The slowest block takes 2.1 to 3.1 times the 1,114 thousand cycles of both cores.
+
+#### 2.5.5. First Model From the Small Cases
+
+This model replaced the one of Section 2.5.2, and Section 2.5.9 replaces it in turn. Its values stay here because the predictions of Section 2.5.7 come from it. The songs of the second image had no part in its fit, so they are its test. It has caches of 32 KiB in 8 ways with lines of 64 bytes, least recently used, one for instructions and one for constants. Everything else comes from the small cases:
+
+| Part | Value | Evidence |
+| --- | --- | --- |
+| Missing line of instructions after a jump | 546 cycles | Fitted to cases whose misses are certain |
+| Missing line of instructions behind the one before it | 435 cycles | The same |
+| Missing line of constants, alone | 355 cycles | The same |
+| Missing line of constants behind the one before it | 392 cycles | The same |
+| Instructions of an interrupt | 1.2 times their cost elsewhere | Fitted to the loop |
+| Lines that an interrupt uses besides those that the emulator sees | 32 | Chosen by the cases near the size of the cache |
+| Costs of instructions | Those of the second image | Measured |
+
+The error of the fit is 11% (root mean square). The number of additional lines is the least certain value. Between 16 and 40, the cases near the size of the cache fit almost equally well, with 21 to 22%. With 64 lines, the songs would come out within 2%, but these cases would fit worse, with 28%. A choice by the songs would take away their use as a test, so 32 stays.
+
+The small cases show this (measured, with the interrupts):
+
+- Straight code runs at full speed again up to 24 KiB. At 28 KiB it takes 4 times as long as at 24 KiB, and at 32 KiB 8 times.
+- 8 functions whose starts lie 4 KiB apart stay in the cache, and the ninth makes it miss. This gives 8 ways.
+- 16 KiB of code and 16 to 24 KiB of constants stay in the cache together. Both therefore have caches of their own. A model with a shared one has an error of about 50% there.
+- Other rules of replacement were tried: tree, one bit for each way, first in first out, random, and mixtures. All fit worse as a whole. The unit still misses less than the model where a loop is slightly larger than the cache, so its rule is not exactly least recently used, and the true rule is open.
+- Beside a transfer to the display, four cases took 1,300 to 2,800 cycles more and one took 800 less. Restarts of the case after the interrupt of the transfer can explain this, so no cost of the transfer itself shows. The transfers were too short to exclude one.
+
+The errors for the slowest block of each song follow, against the unit. The model computed them from a recording of 15 rounds and spreads the interrupts evenly. The model of Section 2.5.2 is in the first row of each pair, from the run in the emulator:
+
+| Song | Model | CPU0 | CPU1 | Both | Track 1 | Track 2 | Track 3 | Track 4 | Sum | Delay | Reverb | Limiter |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `song-busy` | Old | -7% | -8% | -8% | -4% | -11% | -18% | -9% | +12% | +8% | +5% | +33% |
+| `song-busy` | New | -8% | -6% | -7% | -5% | -10% | -14% | -6% | -4% | +1% | 0% | +9% |
+| `song-load` | Old | -4% | -6% | -5% | -2% | -4% | -11% | -8% | +11% | +4% | +8% | +21% |
+| `song-load` | New | -6% | -5% | -5% | -6% | -6% | -9% | -5% | -3% | -2% | -1% | +4% |
+| `song-drums` | Old | -10% | -5% | -7% | -7% | -15% | -8% | -7% | +19% | +6% | -2% | +25% |
+| `song-drums` | New | -10% | -3% | -5% | -8% | -12% | -5% | -5% | -1% | +3% | -1% | +5% |
+| `song-slowest` | Old | -8% | -7% | -7% | -6% | -11% | -10% | -7% | +5% | +1% | +2% | +27% |
+| `song-slowest` | New | -6% | -4% | -5% | -6% | -6% | -6% | -5% | -8% | -4% | -2% | +5% |
+
+Track 1 is a sampler in the first two songs and a synthesizer in the others. Track 2 is a synthesizer. Track 3 is a synthesizer in the first two songs and a drum kit in the others. Track 4 is a drum kit. The stages in a row of `song-busy` have these errors with the new model:
+
+| Stage | First run | Second run | Third run |
+| --- | --- | --- | --- |
+| Sampler | -2% | -10% | +1% |
+| First synthesizer | -7% | -7% | -9% |
+| Second synthesizer | -6% | -6% | -7% |
+| Drum kit | -6% | -8% | -12% |
+| Sum of the tracks | +8% | +7% | +3% |
+| Delay | +6% | -5% | -5% |
+| Reverb | +1% | 0% | +3% |
+| Limiter | +12% | +5% | +9% |
+
+- The limiter is mostly explained. Its error falls from 21 to 33% to 4 to 9%.
+- The drum kits are mostly explained, with 5 to 6% too little in the songs.
+- The synthesizers are explained only in part. They come out 6 to 14% too low, also in the runs in a row. A synthesizer track without notes, or without modulation, comes within 3%, so the error grows with the amount of code (calculated). More lines that are pushed out than the model assumes are therefore a more likely cause than the cost of an instruction (inferred).
+- The root mean square of the errors is 6% for the stages of the songs and 7% for the stages in a row.
+
+`just song-times-model FILE` ran the image with this model for only 2 to 3 rounds, in which an interrupt falls into a short stage by chance. Its totals for both cores are 5 to 7% too low, as in the table. Its single stages scatter much more, with a root mean square of 13%, which is no better than with the old model. The live figures therefore serve for totals only.
+
+#### 2.5.6. Best Rates That the Core Has Reached
+
+This table is for lower bounds. It holds the lowest cost that a case on the unit has shown. A bound from it is valid only for instructions that this table lists, because the cases of the last list are missing. The figures at 320 MHz are the smallest times of the third image, with the code in the cache and no interrupt, unless a row says otherwise. A smallest time is exact to one tick or 13 cycles, which is under 1% of most cases. Each case takes about 390 cycles besides its passes, which are taken off (calculated). The figures of Section 2.2 are for RAM at 48 MHz.
+
+| Operation | Best cost in cycles | Where |
+| --- | --- | --- |
+| Integer addition, logic, shift, move | 1, so one instruction for each cycle | Both |
+| Integer operation marked to run with a load | 0 beside the 2 of the load, also if it uses the value that the load before it read | 320 MHz |
+| `f32` addition or multiplication | 2, also when four independent sums take turns, so they are not pipelined | Both |
+| `f32` multiply-add | 4, also when four chains take turns | Both |
+| `f32` sum of products from RAM, with the multiply-add marked beside a load | About 7 for each element with two loads, against 8 without the mark, and the jump of the loop besides | 320 MHz |
+| `f32` division | 4 | Both |
+| 32-bit product | 2, and 1 more before its value is used | Both |
+| 64-bit product, upper half | 2, and 1 more before its value is used | 320 MHz |
+| Load of 32 bits and a 64-bit multiply-accumulate beside it | 3.2 for each value | 320 MHz |
+| Integer division | About 19 | 320 MHz. The table of Section 2.1 gives 10. |
+| Load from RAM of 8, 16, or 32 bits | 2, and 1 more if the next instruction uses the value, so up to 2 bytes for each cycle | 320 MHz. Section 2.2 gives half a cycle for this wait. |
+| Read where each address comes from the one before | 6 with one operation on the value | 320 MHz |
+| Store to RAM of 8, 16, or 32 bits | 1 alone or in twos, so up to 4 bytes for each cycle. About 1.4 for each of 8 in a row | 320 MHz. The table of Section 2.1 gives 1.5 to 2. |
+| Load, operation, and store of the same word in one instruction | 2.5, against 4 in three instructions | 320 MHz |
+| Condition over the next instructions | 1, and 1 to 2 more when they run | 320 MHz |
+| Jump back at the end of a loop | 6 | Both |
+| Jump forward | 9 | Section 2.2 |
+| Jump to an instruction of 4 bytes that does not start at a multiple of 4 | 1 more than the jump | 320 MHz |
+| Missing line of 64 bytes, instructions | 484 in order and 746 after a jump | 320 MHz (fitted, Section 2.5.9) |
+| Missing line of 64 bytes, constants | 473 when most of the line is read | 320 MHz (fitted, Section 2.5.9) |
+
+- The compiler writes each load and store of 64 bits as two accesses of 32 bits, so no case has shown the speed of a true 64-bit access.
+- No case shows two integer instructions in a cycle without a load or a store. The loop `TwoSums` takes one cycle for each of its 16 operations.
+- The stores fit a RAM that takes one write in 1.5 cycles and lets the core go on while one write waits (inferred). For n stores in a row, this gives n and half a cycle for each one after the second.
+- Evenkeel gives 6.8 cycles for a load of 16 bits from RAM and 5.2 for a multiply-add in a chain, at 360 MHz ([EVENKEEL] `firmware/main.c`, code, High). This unit confirms neither.
+- The costs of [ISA-LLVM] agree: 2 for a load, 2 for `f32` additions and products, about 2 more for the block after a condition, and 1.5 for a store.
+
+These cases are missing for a proof of a lower bound. Section 5.8 of `docs/design/benchmark.md` says which of them a new image can hold, and Section 5.9 there plans the others:
+
+- Two integer instructions without a load or a store in one packet. The compiler marks no such pair in the new cases.
+- True loads and stores of 64 bits.
+- Dual 16-bit instructions, which the compiler does not emit, and a multiply-add of 16 bits with saturation. The authors of fm1-emu give 1.2 cycles for the latter ([EMU] `docs/paper/fm1-paper.tex`, code, Medium).
+- The hardware loop `rep`, which saves the 6 cycles of the jump.
+- `copex`, which felucca-bsp gives about 16 cycles for a sine and a cosine ([BSP] `docs/ACCEL.md`, code, Medium).
+- `pfetch`, of which the authors of fm1-emu say that it halves a miss if it comes a microsecond before the use (same paper, Medium).
+- What the second core costs, on the bus, the flash, and the caches.
+
+#### 2.5.7. Expected Values of the Third Image
+
+The model of Section 2.5.5 ran the image with 180 cases and the engine of `main` for 2 to 8 rounds. These values were written before the image ran on the unit. The totals of this model were 5 to 7% too low for the second image, so the unit should take that much more:
+
+| Slowest block, thousand cycles | CPU0 | CPU1 | Both | Expected on the unit, both |
+| --- | --- | --- | --- | --- |
+| `song-busy` | 728 | 1,518 | 2,246 | 2,360 to 2,420 |
+| `song-load` | 896 | 1,534 | 2,452 | 2,580 to 2,640 |
+| `song-drums` | 833 | 2,011 | 2,844 | 2,990 to 3,060 |
+| `song-slowest` | 1,008 | 2,283 | 3,291 | 3,460 to 3,540 |
+
+These cases test the assumptions of the model (thousand cycles, with the interrupts):
+
+| Case | Model | What another value shows |
+| --- | --- | --- |
+| `code(26)`, `code(29)`, `code(31)` | 69, 198, 269 | Which rule replaces a line, and how many lines an interrupt uses |
+| `whole(24), lines(24)` | 48 | About 320 more if code and constants shared one cache of 32 KiB, because all their 768 lines would then miss (calculated) |
+| `Mix(FloatSum)`, `Mix(FloatSumsApart)` | 31, 29 | Whether sums that take turns overlap |
+| `ShiftedOperation` beside `Operation` | Equal, apart from the interrupts | Whether the place of a loop costs anything |
+
+#### 2.5.8. Third Image
+
+The third image ran on the unit on 2026-12-27, for 400 rounds at 320 MHz. It is the silent test build of commit `1590431c`. The interrupts took 16.4% of the time (calculated from the loop). The figures are thousands of cycles (measured):
+
+| Song | CPU0, slowest | CPU1, slowest | Both, slowest | Expected in Section 2.5.7 | Both, mean |
+| --- | --- | --- | --- | --- | --- |
+| `song-busy` | 786 | 1,607 | 2,392 | 2,360 to 2,420 | 1,921 |
+| `song-load` | 953 | 1,643 | 2,596 | 2,580 to 2,640 | 1,955 |
+| `song-drums` | 897 | 2,108 | 3,005 | 2,990 to 3,060 | 2,382 |
+| `song-slowest` | 1,163 | 2,427 | 3,590 | 3,460 to 3,540 | 2,948 |
+
+- Three totals are in the expected range, and `song-slowest` is 1% above it.
+- No song fits. The slowest block takes 2.1 to 3.2 times the 1,114 thousand cycles of both cores (calculated).
+
+One block of `song-busy` ran each stage three times in a row, in thousands of cycles (measured):
+
+| Stage | First run | Second run | Third run |
+| --- | --- | --- | --- |
+| Sampler | 242 | 124 | 109 |
+| First synthesizer | 302 | 223 | 215 |
+| Second synthesizer | 235 | 223 | 215 |
+| Drum kit | 647 | 571 | 563 |
+| Sum of the tracks | 61 | 33 | 31 |
+| Delay | 102 | 63 | 64 |
+| Reverb | 167 | 102 | 98 |
+| Limiter | 24 | 15 | 16 |
+
+The cases answer the questions for which they were made:
+
+- **Places.** Where a loop starts matters by one rule only. A taken jump costs 1 cycle more if it goes to an instruction of 4 bytes that does not start at a multiple of 4. An instruction of 2 bytes there costs nothing. The heads of loops, called functions, and the instruction after a call follow this rule.
+- **Sizes.** Straight code of up to 20 KiB runs again without a miss in its smallest time. At 24 KiB, its mean is 2.6 times its smallest time, and from 28 KiB on the misses take most of the time. Constants of 32 KiB still fit almost without a miss, and those of 33 KiB take 4.5 times as long.
+- **Caches.** 24 KiB of code and 24 KiB of constants in turn took 57 thousand cycles. In one shared cache of 32 KiB, all 768 lines would miss, for about 320 thousand more (calculated). One core therefore has a cache for each. Whether both cores share them is open.
+- **Order.** Code from the last line to the first takes about as long as in order: 78 against 75 thousand cycles for 8 KiB. For constants, both directions are equal within 1%.
+- **Place in a line.** Four reads spread over a missing line of constants take about 400 cycles for the line, one read takes about 460, and a line of which every word is read delays the core by about 200 to 270 (calculated). The core therefore goes on while the rest of the line arrives (inferred). A read from the last word of each line took next to nothing in its smallest time and 6 thousand cycles in the mean, which no rule here explains.
+- **Transfer to the display.** Beside a transfer, the means of `first code(4)`, `first shuffled(4)`, `Copy`, and `again code(16)` were 7.2, 2.6, 1.1, and 0.9 thousand cycles higher. The one interrupt at the end of a transfer can explain this, and so can a shared bus. The smallest times of these cases were not kept, so the two cannot be told apart.
+- **Unexplained cases of the second image.** The limiter alone and the chain of reads are within 2% of the instruction costs in their smallest times, so interrupts raised their means. The loops with branches fit within 3% with the rule for places. They always contain an interrupt, so this is less certain.
+
+#### 2.5.9. Present Model
+
+This model is the one of `just song-times-model`. It keeps the shape of the caches of Section 2.5.5 and gets its values from the third image. The songs had no part in the fit, so they are its test:
+
+| Part | Before | Now | Evidence |
+| --- | --- | --- | --- |
+| Missing line of instructions after a jump | 546 | 746 | Fitted to the smallest times of cases whose misses are certain |
+| Missing line of instructions behind the one before it | 435 | 484 | The same |
+| Missing line of constants | 355 and 392 | 473 | The same |
+| Time of the instructions in an interrupt | 1.2 | 1.2 | Fitted to the loop |
+| Lines that an interrupt uses besides those that the emulator sees | 32 | 0 | The cases that run code of about the size of the cache again |
+| Costs of instructions | Second image | Section 2.5.6 | Measured |
+
+- The fit used the 15 cases that run or read 4 to 8 KiB after other code or constants, or the parts of the sound for the first time. It leaves an error of 2.4% (root mean square). It includes a start of 829 cycles for each case.
+- 11 cases that read constants with gaps were left out. The value for constants misses some of them by far, by up to 136%. The songs load at most 6 lines of constants in a block, so this hardly matters for them.
+- The costs of the instructions give the smallest times of most loops within 2%, after the 390 cycles for each case. These stay unexplained: a sum of two rows of 16 bits (9% too low), the same with a limit (7% too high), a sum of products of 16 bits (13% too high), one of the two places of the `f32` sum of products (9% too high), the oscillator (6% too low), and `exp2` (3% too high).
+- Few cases have many misses after a jump, so 746 is less certain than 484.
+- The 21 cases that run code again and take more than 20 thousand cycles come out 4% too high on average without additional lines for the interrupts, and 28% too high with 32. The additional lines of the first model made up for a miss that was too cheap.
+
+The errors for the slowest block of each song follow. "Recording" is calculated from 10 rounds with the interrupts spread evenly. "Live" is what `just song-times-model` gave on 2026-12-27:
+
+| Song | Way | CPU0 | CPU1 | Both | Track 1 | Track 2 | Track 3 | Track 4 | Sum | Delay | Reverb | Limiter |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `song-busy` | Recording | +1% | +1% | +1% | +8% | -4% | -7% | 0% | +2% | +13% | +7% | +17% |
+| `song-busy` | Live | +2% | -2% | -1% | +8% | -4% | -11% | 0% | +15% | +24% | +12% | +34% |
+| `song-load` | Recording | +4% | +1% | +2% | +9% | +2% | -5% | +1% | +6% | +6% | +10% | +20% |
+| `song-load` | Live | +5% | -1% | +1% | +11% | +2% | -6% | -1% | +30% | +5% | +14% | +59% |
+| `song-drums` | Recording | -1% | +2% | +1% | +3% | -7% | 0% | +2% | +4% | +4% | +6% | +13% |
+| `song-drums` | Live | -1% | +3% | +1% | +4% | -8% | +1% | +3% | +25% | +10% | +10% | +29% |
+| `song-slowest` | Recording | -6% | +1% | -1% | -1% | -12% | -1% | +1% | -6% | +19% | +10% | +24% |
+| `song-slowest` | Live | -7% | +2% | -1% | -3% | -12% | -1% | +1% | +23% | +12% | +10% | +39% |
+
+- The totals of both cores are within 2% of the unit, in both ways. The first model was 5 to 7% too low for the second image. The common cause was the cost of a miss.
+- The totals are better than the stages, because errors cancel. The second synthesizer comes out up to 12% too low. The short stages of the mixer come out too high, and more so in the live run, where an interrupt falls into them by chance in few rounds.
+- The mean of all blocks comes out 1% too low for the first three songs and 4% for `song-slowest` (recording).
+- An interrupt takes 10.5 thousand cycles beside the loop, which keeps its lines in the cache. In a song, it finds 5 to 6 of its lines pushed out. It then takes about 13.5 thousand cycles, or 21% of the time instead of 16.4% (calculated). A calculation that spreads the figure of the loop over a song is 4 to 8% too low for this reason.
+
+What remains open is smaller. It shows in the runs in a row and in the tracks with fewer parts:
+
+- Tracks that run again directly after themselves come out too low: the drum kit by 10 to 12%, a kit without hits by 11%, and a sampler by up to 9%. The delay, the reverb, and the limiter have small loops and are within 4% there.
+- A higher price of a miss does not reduce these errors, and 5% more for the instructions reduces them only from 8.6 to 7.9% (root mean square, calculated).
+- Thirteen other rules of replacement do not help either. Some fit the sizes of code better, with 16% against 21%, but not the songs.
+- Misses of both caches at once are not the cause in the songs, because a block has at most 6 missing lines of constants beside 1,300 to 2,070 of code (calculated).
+- A transfer to the display is not the cause either. The measurement draws nothing while the songs run, and the USB port carries only the status messages.
+- A write-back would need a cache that holds changed lines. The songs write only to RAM, which no source describes as cached, so this is unlikely (inferred). No case tests it.
+
+The likely causes that remain are lines that the unit loses and the model keeps, and pairs of instructions that no small case holds. Section 5.8 of `docs/design/benchmark.md` lists cases that can separate them.
+
+By this model, the mean block splits like this without the interrupts (calculated):
+
+| Part | `song-busy` | `song-slowest` |
+| --- | --- | --- |
+| Missing lines of code | 47%, about 1,300 lines | 50%, about 2,070 lines |
+| `f32` additions, subtractions, and multiplications | 15% | 16% |
+| Loads | 9% | 8% |
+| Jumps, calls, and returns | 11% | 9% |
+| Waits for a value | 4% | 4% |
+
+#### 2.5.10. What Makes Code Fast on This Chip
+
+This list is for everyone who writes code for the audio path. The costs are cycles at 320 MHz with the code in the cache, from Section 2.5.6. It is ordered by what the songs can gain. None of the figures proves a limit.
+
+1. **Use few lines of code.** Half of a block goes into missing lines. A line of 64 bytes costs about 480 cycles behind the one before it and about 750 after a jump, which is as much as 240 or more `f32` additions.
+   - Finish a whole block in one loop before the next loop starts.
+   - Keep the code that repeats well under 24 KiB. Constants have a cache of their own, which holds 32 KiB.
+   - Unroll or inline only if the longer code still fits.
+   - Keep the code of the interrupts short. In a song, each one loads 5 to 6 lines again, 29 to 43 times in a block (calculated).
+2. **Jump less.** The jump at the end of a loop costs 6, a taken jump forward 9, and a call or a return 7 to 8 each. Four values in a pass save 4.5 cycles for each value. A condition over a few instructions without a jump costs 1, and 1 to 2 more when they run.
+3. **Put an integer operation beside a load.** Both take 2 together, and the wait for the value of the load before disappears. The compiler marks such pairs with `#` in the disassembly.
+4. **Do not interleave `f32` sums.** An addition or a multiplication costs 2, a multiply-add 4, and a division 4, and none of them is pipelined. A multiply-add beside a load brings a sum of products from 8 to about 7 cycles for each element. A load, a multiplication, and a store take 6 for each value.
+5. **Sum integer products in 64 bits.** A load with a 64-bit multiply-accumulate takes 3.2 cycles for each value. A load, a 32-bit product, and an addition take 5.2. Two loads of 16 bits, a product, and an addition take 8.
+6. **Avoid integer divisions.** One costs about 19. A product costs 2, and 1 more before its value is used, also for the upper half of 64 bits.
+7. **Spread stores.** One or two in a row cost 1 each, and longer rows about 1.4 each. Changing a word in place with one instruction costs 2.5, against 4 for the load, the operation, and the store.
+8. **Avoid chains of reads.** A read whose address comes from the read before takes 6 for each step.
+9. **Do not copy with `memcpy` in the audio path.** The one of `compiler_builtins` copies a word in each pass, for about 11 cycles. Written-out loads and stores of several words in a pass need about 3 to 4 for each word (calculated, not timed). An unaligned source takes longer (not timed).
+10. **Align the heads of loops last.** A jump to an instruction of 4 bytes that does not start at a multiple of 4 costs 1 more. This is less than 1% of a song (calculated).
+
+The hardware loop `rep` is not measured. Section 5.9 of `docs/design/benchmark.md` plans it.
 
 ## 3. FFT and Other DSP Units
 
@@ -293,10 +670,18 @@ No source shows this unit doing audio processing on the FM-1. fm1-tona drives it
 | Size | 1 MiB of SPI NOR flash, for code, samples, projects, and the unit's own data | [BSP] | Code | High |
 | Chip identifiers | `0x856014` (Puya P25Q80) or `0xB36014` (UC25HQ80, on newer units) | [BSP] `chip/fm1_flash.h` | Code | High |
 | Execution | Code runs in place from a window at `0x02000000`, through the cache | [WIKI-MEM] [OPEN] | Web | High |
-| Cache miss | About 1.29 us for a 64-byte line, or roughly 50 MB/s (derived). Another project cites about 480 cycles for 64 bytes of sequential code, which is 1.33 us at 360 MHz (calculated). | [EMU] [MATRYOSHKA-EMU] | Code | Medium |
+| Cache miss | 473 to 746 cycles at 320 MHz on this unit, or 1.5 to 2.3 us (Section 2.5.9). Other projects: about 1.29 us for a 64-byte line, or roughly 50 MB/s (derived). Another project cites about 480 cycles for 64 bytes of sequential code, which is 1.33 us at 360 MHz (calculated). | [EMU] [MATRYOSHKA-EMU] | Code | Medium |
 | Sector erase | 4 KiB in 17 to 18 ms with interrupts off | [WIKI-FLASH] | Web | High |
 | Page program | 1.70 ms with interrupts off | [WIKI-FLASH] | Web | Medium |
 | Sliced erase | 21 to 25 ms per sector, with interrupts off for at most about 1 ms at a time | [WIKI-FLASH] | Web | Medium |
+
+The flash controller has its registers from `0x40200` on. No firmware of this project reads or writes them, so the read mode and the clock of the flash on this unit are not known. Sources state this:
+
+- `SFC_CON` at `0x40200` holds the read mode in bits 11 to 8, and `SFC_BAUD` at `0x40204` the divider ([BSP] `chip/fm1_flash.h`, code, High). M-Bootloader writes the mode words `0x00280381` for quad output, `0x00260581` for quad input and output, and `0x00260781` for the continuous form ([MBOOT] section 3.6, web, Medium). It says that the stock configuration reads with quad output and that the other modes are not verified on hardware.
+- Skiff sets `SFC_BAUD` to 1 for its switch to 320 MHz, which gives 80 MHz. It also sets bits 23 to 20 of `SFC_CON` to 9, for a chip select that is high for 45 ns ([SKIFF-CLOCK], code, High). The switch of this project changes neither register. If the divider was 2 before, the flash clock fell from 90 to 80 MHz with it (inferred).
+- The chip maker recommends 60 to 80 MHz for the flash clock [JL-CLOCK] (web, High).
+
+With quad output at 80 MHz, the 64 bytes of a line take 128 clocks, which are 512 cycles of the core. With the command, the address, and 9 clocks between two reads, they take 177 clocks or 708 cycles (calculated). The misses of this unit cost less than either. The core may go on before the whole line has arrived, or the flash clock may be higher (inferred). Reading both registers would settle the clock.
 
 Execution from flash stops while the flash is erased or programmed, so all code that runs during that time must be in RAM [BSP].
 
@@ -368,6 +753,20 @@ The chip reads MASTER through an ADC on pin PB6, so its position changes the vol
 | Screen bus | Write-only SPI with DMA. A full frame takes about 77 ms at 12 MHz. | [BSP] [EMU] | High |
 | Panel revisions | Newer units need the vendor's full start-up sequence and perhaps a 12 MHz bus | [WIKI-DISP] | Medium |
 
+These pins and registers drive the panel. The Evidence column of this table is always Code, and no row was measured by this project:
+
+| Item | Value | Source | Confidence |
+| --- | --- | --- | --- |
+| Rows of the lights | PA9, PA10, PH6, and PH9. The wiki reports them as seen on hardware. | [RUST-BSP] `fm1/src/panel.rs`, [BSP] `boards/fm1/fm1_input.h`, [WIKI-CTRL] | High |
+| Rows of the switches | PA0, PA5 to PA8, and PB7. The wiki reports them as seen on hardware. | The same | High |
+| Pins of the display | PC10 data, PC9 clock, PC8 data or command, PC7 select, on SPI1 | [BSP] `boards/fm1/fm1_lcd_hw.h` | High |
+| Register `0x51020`, `JL_IOMAP->CON1` | Bit 4 selects the pins of SPI1: 0 for those on port A, and 1 for the other group, with PC9 and PC10. The display needs 1. | [JLSDK] `asm/spi.h` and `WL82.h`, [BSP] `boards/fm1/fm1_lcd_hw.h` | High |
+| Start-up of the newer panel | A list of 95 bytes in the encoding of its source, with waits of 150 ms, 100 ms, and 120 ms. felucca-bsp reports that newer units show wrong colours or nothing without it. | [BSP] `boards/fm1/fm1_lcd_init.h`, at c29b169, read on 2026-12-24 | Medium |
+
+The commands `FA`, `FC`, and `FE` of the ST7789V program its permanent memory, and the data sheet asks for an external supply of 7.5 V for it [ST7789V]. No source that was read uses them on an FM-1.
+
+The flash chip of this unit is of the kind that others found in units with the newer panel [WIKI-DISP], so it probably has that panel (inferred). Nobody has tested it.
+
 The backlight pin PA2 also enables the key matrix ([BSP] [WIKI-DISP], Medium), so firmware cannot turn the backlight off and still read the keys (inferred).
 
 ## 7. Connections
@@ -394,6 +793,12 @@ The backlight pin PA2 also enables the key matrix ([BSP] [WIKI-DISP], Medium), s
 | Debug header | None found on the board. The vendor keeps its debug interface for internal use. | [WIKI-HW] [JL-SDTAP] | Medium |
 
 The core has a cycle counter at `0x01EEE218`, and counters of stalls for fetches, reads, and writes at `0x01EEE200`, `0x01EEE208`, and `0x01EEE210` ([BSP] `chip/fm1_perf.h`, code, High). They stand still until bits 0 to 2 of `DBG_CON` at `0x01EEE344` are set. The file says that nobody knows whether these bits are safe while an application runs, because they may also arm fault exceptions. The chip maker's SDK has code that sets bits 0 to 2 for CPU0 and bits 8 to 10 for CPU1 and then reads the counters of both cores, but `#if 0` turns it off [JL-DEBUG]. It shows that the maker foresaw this use and not that it is safe. The probe of [ISA-PROBE] set the bits for short tests in an application of its own, which ran from RAM with one core, and reports no fault from them. The timing program of this project set them too, in the ROM of this unit at 48 MHz (Section 2.2), and no fault followed.
+
+The state of knowledge about these counters is this:
+
+- The same three bits start the cycle counter and the counters of stalls. Nobody has tested whether the counters of stalls count cache misses, and nobody knows whether the bits are safe while an application runs ([WIKI-PERF], web, Medium).
+- An issue of felucca-bsp reports 360,031 counts in a millisecond at 360 MHz and still calls the safety of the bits open ([BSP-18], web, Medium).
+- A case with a known number of misses would show whether they count misses (proposal, Section 5.8 of `docs/design/benchmark.md`).
 
 With no debugger, all feedback comes through USB, the screen, the LEDs, and the audio output.
 
@@ -464,24 +869,26 @@ The other projects therefore show whether a USB host has configured the unit, in
 | Core count | FM-1-RE says one core | Two. The datasheet and running firmware agree. |
 | DAC | FM-1-RE describes the chip's internal DAC | External I2S DAC, as working code uses |
 | Floating point | One project says there is no FPU [FOMA] | There is one. The vendor's documentation and [ISA] agree. |
-| Data cache | 24 KB, 32 KB, and different ways and line sizes in different sources | 32 KiB in 8 ways, from felucca-bsp's code and the chip maker, who gives the same for the instruction cache [JL-BOARD]. The line size is open: `cache.h` of the SDK defines `CACHE_LINE_COUNT` as 32 [JL-CACHE], and a probe found 64 bytes ([EMU] `XipCache`). The model of [MATRYOSHKA-EMU] uses 4 ways of 64-byte lines, which fitted an FM-1 better than 8 ways of 32-byte lines. |
+| Data cache | 24 KB, 32 KB, and different ways and line sizes in different sources | 32 KiB in 8 ways, from felucca-bsp's code and the chip maker, who gives the same for the instruction cache [JL-BOARD]. The line size is open: `cache.h` of the SDK defines `CACHE_LINE_COUNT` as 32 [JL-CACHE], and a probe found 64 bytes ([EMU] `XipCache`). The model of [MATRYOSHKA-EMU] uses 4 ways of 64-byte lines, which fitted an FM-1 better than 8 ways of 32-byte lines. The small cases on this unit fit 32 KiB in 8 ways with lines of 64 bytes, and one cache each for instructions and constants (Section 2.5.5). |
 | SRAM total | 578 KB in all, 512 KiB in the main region | Both can hold. No source itemizes the difference. |
 | High-speed USB | Excerpts of the AC7911B8 datasheet list it, on other pins | Full speed is assumed. No source shows those pins wired. |
 | USB endpoints | A vendor header allows 5. Community code uses EP0 to EP4. | Consistent if the 5 includes EP0 (inferred) |
 | `f32` multiply-add | 3.0 cycles for a multiply followed by an add, equal to a divide in the same test [MATRYOSHKA], or 4.9 to 5.3 cycles [EVENKEEL] | 4 cycles, which [ISA-PAIRS] measured for a multiply-add and for a multiplication followed by an addition. The loop of [MATRYOSHKA] fits it when the branch costs 6.3 cycles (Section 2.1). The gap to [EVENKEEL] is unexplained. A divide also costs 4 cycles [ISA-PROBE]. This unit gave 4.01 for both (Section 2.2). |
 | Address of Hortator | Version 0.25.0 at codeberg.org/armin/hortator, or version 1.0.1 at github.com/DeadActive/hortator, which the catalogue of fm1-emu also names | Open. Web research found the note on Windows at both addresses. |
-| Integer divide | 10 cycles [ISA-PROBE] [EMU-COST] or 65 to 70 [AUN] | 10 cycles, because two separate probes agree (Section 2.1) |
+| Integer divide | 10 cycles [ISA-PROBE] [EMU-COST] or 65 to 70 [AUN] | 10 cycles in the estimates, because two separate probes agree (Section 2.1). This unit took about 19 at 320 MHz (Section 2.5.6). The cause of the difference is open, and the time may depend on the operands. |
+| Load of 16 bits from RAM | 2 cycles [ISA-LLVM] or 6.8 at 360 MHz [EVENKEEL] | 2 cycles, and 1 of wait, which this unit confirms (Section 2.5.6) |
+| Number of caches | felucca-bsp has one set of registers for both cores ([BSP] `chip/fm1_cache_ram.h`), so both may share the caches | Open. The model of Section 2.5.9 describes one core alone. |
 | Taken branch | Section 2.1 | 6 cycles at the end of a loop and 9 forward, which this unit gave in RAM (Section 2.2). A changing direction is open. |
 | Battery voltage | 3.7 V [MAN] or 5.7 V in one press review | 3.7 V. The review looks like an error. |
 
 ## 11. Open Questions
 
-Questions 1 to 9 need the unit. The first five shape the design.
+Questions 1 to 9 and 13 to 16 need the unit. The first five shape the design.
 
 1. Which panel revision does this unit have? The clock that M-Bootloader 3.1 sets, which was also part of this question, is in Section 2.3.
 2. Does its CPU1 misread shared RAM in a long two-core memory test?
 3. How fast can code stream samples from flash while code also runs from flash?
-4. What do the FFT unit and the hardware EQ cost from Rust, and what does `f32` code cost at 320 MHz from flash, on each core? Section 2.2 answers the last part for CPU0 at 48 MHz in RAM only.
+4. What do the FFT unit and the hardware EQ cost from Rust, and what does `f32` code cost at 320 MHz from flash on CPU1? Section 2.5 answers the last part for the sound engine on CPU0.
 5. Does 10-channel USB audio run while the DAC plays?
 6. Can CPU1 use the FFT unit, and does the unit need aligned buffers?
 7. What is the interrupt latency while both cores and DMA use SRAM?
@@ -490,6 +897,10 @@ Questions 1 to 9 need the unit. The first five shape the design.
 10. Are the two addresses given for Hortator the same project?
 11. Is a blank `key_mac` normal on an FM-1, or did this unit lose its content (Section 4.2)? Backups of other units would show it.
 12. Answered: no signal is known that shows the chip whether the battery charges (Section 8).
+13. Do both cores share one instruction cache and one data cache? If they do, each core has less of it than Section 2.5 assumes.
+14. Which read mode and which clock does the flash of this unit use (Section 4.2)?
+15. Do the counters of stalls count cache misses, and are their bits safe in an application (Section 8)?
+16. What does a single interrupt cost? The interrupts take 17.0% at 5,000 each second, which is about 10,900 cycles for each one (calculated). The parts are not known.
 
 ## 12. References
 
@@ -501,7 +912,8 @@ Pages were read on 2026-12-22 unless an entry says otherwise. A date in an entry
 - [BASE-PLAT] fm1-base, comment of `plat_battery_charging`, at a40f9e8, read on 2026-12-27, <https://github.com/charlesvestal/fm1-base/blob/a40f9e8d9f907b8fb741e09f60bc1379c7a21ae1/include/plat.h>.
 - [BASE-VOLTS] fm1-base, battery voltage, at a40f9e8, read on 2026-12-27, <https://github.com/charlesvestal/fm1-base/blob/a40f9e8d9f907b8fb741e09f60bc1379c7a21ae1/device/batt_volts.h>.
 - [BASE-BLE] fm1-base, `docs/bt/BLE-HW-FACTS.md`, main, <https://github.com/charlesvestal/fm1-base>.
-- [BSP] felucca-bsp, main at c72d40e, <https://github.com/hugelton/felucca-bsp>.
+- [BSP] felucca-bsp, main at c72d40e, and `chip/fm1_flash.h`, `chip/fm1_cache_ram.h`, and `docs/ACCEL.md` at 5e54988, <https://github.com/hugelton/felucca-bsp>.
+- [BSP-18] felucca-bsp, issue 18, opened 2026-10-30 and closed, read on 2026-12-27, <https://github.com/hugelton/felucca-bsp/issues/18>.
 - [BSP-CPU] felucca-bsp, `docs/CPU.md`, main, <https://raw.githubusercontent.com/hugelton/felucca-bsp/main/docs/CPU.md>.
 - [DOCK] fm1-dock, `probes/hwdsp.c`, undated, <https://raw.githubusercontent.com/joakimeriksson/fm1-dock/main/probes/hwdsp.c>.
 - [DOCK-3] fm1-dock pull request 3, 2026-10-25, <https://github.com/joakimeriksson/fm1-dock/pull/3>.
@@ -543,8 +955,10 @@ Pages were read on 2026-12-22 unless an entry says otherwise. A date in an entry
 - [RAVEL-BATT] Ravel, at 62626d9, read on 2026-12-27, <https://github.com/De-Pattern/Ravel_FM1/blob/62626d9dcf279014827601eaf54f19a744738cf7/firmware/fm1/src/plat_fm1.c>.
 - [RUST-BATT] fm1-rust, "Battery and charging", at 75345c6, read on 2026-12-27, <https://github.com/fm1-rust/fm1-rust/blob/75345c6dc8616fd2a6e00dc426d9a11ee349c64d/fm1/README.md>.
 - [RUST-BSP] fm1-rust, `fm1/README.md`, main at d498a7d, <https://github.com/fm1-rust/fm1-rust>.
+- [ST7789V] Sitronix, "ST7789V", data sheet, version 1.6, September 2017, read on 2026-12-24, <https://www.crystalfontz.com/controllers/uploaded/ST7789V_SPEC_V1.6.pdf>.
 - [RUST-DMA] fm1-rust, USB DMA notes, main, <https://raw.githubusercontent.com/fm1-rust/fm1-rust/main/docs/usb-dma/README.md>.
 - [SKIFF] Skiff releases, note for 2.7.1, 2026-11, <https://github.com/illuminus5/skiff/releases>.
+- [SKIFF-CLOCK] Skiff, `firmware/hal/fm1_clk320.h`, at 8df2d05, read on 2026-12-27, <https://github.com/illuminus5/skiff>.
 - [SKIFF-BATT] Skiff, at 8df2d05, read on 2026-12-27, <https://github.com/illuminus5/skiff/blob/8df2d05dd7ded400a22a272ad514db3619814a8b/firmware/src/ui_draw.c>.
 - [SLOOP-BATT] Sloop, at bac9c05, read on 2026-12-27, <https://github.com/isod89/sloop-fm1/blob/bac9c05ea7627449405aa10e48da21d75b6c8c56/firmware/src/ui_draw.c>.
 - [TONA] fm1-tona, `hwdsp.rs`, 2026-12-21, <https://raw.githubusercontent.com/domenukk/fm1-tona/main/crates/tona-core/src/hwdsp.rs>.

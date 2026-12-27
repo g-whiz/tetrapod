@@ -52,32 +52,19 @@ pub(crate) const KIT: [Recipe; 8] = [
     recipe([805.0, 0.0, 10.0], [0.45, 330.0], [0.1, 8.0, 12.0]),
 ];
 
-/// The hits of a drier kit, which the placeholder of the sampler plays.
+/// The hits of the first computed break: bass drum, snare, hi-hat, and a quiet snare.
 pub(crate) const BREAK: [Recipe; 4] = [
-    recipe([62.0, 1.8, 18.0], [0.9, 190.0], [0.5, 40.0, -16.0]),
-    recipe([228.0, 0.5, 10.0], [0.45, 110.0], [1.5, 170.0, -2.0]),
-    recipe([400.0, 0.0, 10.0], [0.0, 10.0], [0.7, 80.0, 16.0]),
-    recipe([228.0, 0.4, 10.0], [0.2, 60.0], [0.5, 60.0, -2.0]),
+    recipe([62.0, 1.8, 18.0], [1.4, 260.0], [0.6, 60.0, -16.0]),
+    recipe([228.0, 0.5, 10.0], [0.7, 150.0], [2.4, 260.0, -2.0]),
+    recipe([400.0, 0.0, 10.0], [0.0, 10.0], [1.6, 130.0, 14.0]),
+    recipe([228.0, 0.4, 10.0], [0.3, 80.0], [1.2, 90.0, -2.0]),
 ];
-
-/// The hits of each chop of the placeholder, as numbers in [`BREAK`].
-pub(crate) const CHOPS: [[Option<usize>; 2]; 16] = [
-    [Some(0), Some(2)],
-    [Some(2), None],
-    [Some(1), Some(2)],
-    [Some(2), Some(3)],
-    [Some(3), Some(2)],
-    [Some(0), Some(2)],
-    [Some(1), Some(2)],
-    [Some(3), None],
-    [Some(0), Some(0)],
-    [Some(0), None],
-    [Some(1), Some(0)],
-    [Some(3), Some(2)],
-    [Some(2), None],
-    [Some(1), None],
-    [Some(1), Some(3)],
-    [Some(0), Some(1)],
+/// The hits of the second one, which are shorter and higher.
+pub(crate) const BREAK_DRY: [Recipe; 4] = [
+    recipe([54.0, 2.2, 14.0], [1.6, 180.0], [0.5, 30.0, -10.0]),
+    recipe([260.0, 0.6, 8.0], [0.9, 110.0], [2.0, 160.0, 2.0]),
+    recipe([400.0, 0.0, 10.0], [0.0, 10.0], [1.5, 70.0, 16.0]),
+    recipe([260.0, 0.5, 8.0], [0.3, 60.0], [1.0, 70.0, 2.0]),
 ];
 
 /// A voice that plays one hit after another.
@@ -120,6 +107,14 @@ impl Hit {
         self.transposition = exp2(f32::from(note.engine_value().number()) / 64.0);
         self.levels = [self.recipe.tone, self.recipe.noise];
         self.gains = pan_gains(0.0, note.pan().into()).map(|gain| gain * level * level);
+    }
+
+    /// Starts the hit in the middle with a level from 0 to 1.
+    pub(crate) fn strike(&mut self, level: f32) {
+        self.phase = 0;
+        self.fall = self.recipe.fall;
+        self.levels = [self.recipe.tone, self.recipe.noise];
+        self.gains = [level; 2];
     }
 
     pub(crate) fn choke(&mut self) {

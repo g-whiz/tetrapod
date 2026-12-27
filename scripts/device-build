@@ -7,7 +7,7 @@ usage: device-build IMAGE
 
 Builds one device image with the pinned toolchain and writes it to
 target/device/IMAGE.elf and, as the raw contents of the application flash, to
-target/device/IMAGE.bin. The last three are for the emulator only:
+target/device/IMAGE.bin. The last four are for the emulator only:
   vave-firmware           the firmware with its default features
   vave-firmware-test      the firmware as a test build, with silent audio and
                           commands that make it fail
@@ -15,10 +15,12 @@ target/device/IMAGE.bin. The last three are for the emulator only:
   vave-dsp-check          the results of the signal processing kernels
   vave-prototype          the interface with simple sounds, without a recovery
                           core
+  vave-drawing-cost       the screens of the interface, with a mark in the log
+                          for each strip that is drawn
 The recovery core is linked first, and its bytes go into every image of
-vave-firmware. Also writes target/device/IMAGE.record, which says which crates
-and features the image holds and which files bring unsafe code or nightly features
-into it.
+vave-firmware. For the first two images, also writes target/device/IMAGE.record,
+which says which crates and features the image holds and which files bring unsafe code
+or nightly features into it.
 EOF
 }
 
@@ -34,9 +36,12 @@ case "${1:-}" in
     vave-prototype)
         selection=(--bin vave-prototype --features emulator-prototype)
         # One core renders the whole song in this image, so the code is built for speed.
-        for package in vave-demo vave-dsp vave-engine vave-ui vave-firmware; do
-            selection+=(--config "profile.firmware.package.${package}.opt-level=3")
+        for crate in vave-canvas vave-demo vave-dsp vave-engine vave-ui vave-firmware; do
+            selection+=(--config "profile.firmware.package.${crate}.opt-level=3")
         done
+        ;;
+    vave-drawing-cost)
+        selection=(--bin vave-drawing-cost --features emulator-prototype)
         ;;
     *)
         usage >&2
@@ -45,29 +50,9 @@ case "${1:-}" in
 esac
 image="$1"
 
-# Variables of Cargo and the compiler, such as CARGO_PROFILE_FIRMWARE_OPT_LEVEL,
-# would change the images without a trace in the repository.
-mapfile -t variables < <(compgen -e | grep -E '^(CARGO|RUST)' || true)
-unset "${variables[@]}"
-
 # shellcheck source=scripts/device-toolchain.bash
 source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
-use_toolchain
-
-export RUSTC="${toolchain}/rust/bin/rustc" RUSTC_BOOTSTRAP=1
-
-cargo="${toolchain}/cargo/bin/cargo"
-metadata="$("${cargo}" metadata --quiet --locked --format-version 1 --manifest-path "${root}/Cargo.toml")"
-fm1="$(python3 -I -c '
-import json, os, sys
-print(*(os.path.dirname(package["manifest_path"]) for package in json.load(sys.stdin)["packages"] if package["name"] == "fm1"))
-' <<<"${metadata}")"
-
-# Cargo reads configuration files from the current directory and all above it.
-cd /
-export PI32V2_BIN="${toolchain}/llvm/bin"
-export CARGO_TARGET_PI32V2_NONE_LINKER="${fm1}/scripts/pi32v2-ld.sh"
-export CARGO_TARGET_PI32V2_NONE_RUSTFLAGS="-Dwarnings -Dlinker-messages -Cllvm-args=-verify-machineinstrs"
+use_device_cargo
 
 output="${root}/target/device"
 mkdir -p "${output}"
@@ -79,9 +64,7 @@ flock 9
 built="${output}/cargo/pi32v2-none/firmware"
 record="${output}/${image}.record.part"
 run_cargo() {
-    "${cargo}" "$1" --locked --message-format=json --manifest-path "${root}/Cargo.toml" "${@:3}" \
-        --profile firmware --target-dir "${output}/$2" --target "${fm1}/targets/pi32v2-none.json" \
-        -Zjson-target-spec -Zbuild-std=core,compiler_builtins -Zbuild-std-features=compiler-builtins-mem |
+    "${cargo}" "$1" "${device_options[@]}" --message-format=json --target-dir "${output}/$2" "${@:3}" |
         "${scripts}/build-record" "${root}" "${toolchain}" "${record}"
 }
 build() {
@@ -113,10 +96,17 @@ fi
 # The core hash covers the recovery core, so the record leaves it out.
 rm -f -- "${record}"
 build --package vave-firmware "${selection[@]}"
-list_unsafe_code --package vave-firmware "${selection[@]}"
+# Nothing checks the record of an image for the emulator.
+if [[ "${image}" == vave-firmware || "${image}" == vave-firmware-test ]]; then
+    list_unsafe_code --package vave-firmware "${selection[@]}"
+    recorded=yes
+else
+    rm -f -- "${record}" "${output}/${image}.record"
+    recorded=no
+fi
 cp -- "${built}/${selection[1]}" "${output}/${image}.elf.part"
 extract "${output}/${image}.elf.part" "${output}/${image}.bin.part"
 # A check that reads an image meanwhile sees the old one or the new one.
-mv -- "${record}" "${output}/${image}.record"
+[[ "${recorded}" == no ]] || mv -- "${record}" "${output}/${image}.record"
 mv -- "${output}/${image}.elf.part" "${output}/${image}.elf"
 mv -- "${output}/${image}.bin.part" "${output}/${image}.bin"

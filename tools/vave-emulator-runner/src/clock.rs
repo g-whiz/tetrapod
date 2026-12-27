@@ -7,7 +7,10 @@ use fm1_core::{Bus as _, Cpu};
 use fm1_soc::Soc;
 
 use crate::{
-    bridge::Bridge, bus::INTERRUPT_CONFIGURATION, machine::FLASH_WINDOW, unit::TIMER4_CONTROL,
+    bridge::Bridge,
+    bus::INTERRUPT_CONFIGURATION,
+    machine::{FLASH_WINDOW, FLASH_WINDOW_BYTES},
+    unit::TIMER4_CONTROL,
 };
 
 pub(crate) const BUS_DIVIDERS: u32 = 0x1_0008;
@@ -40,7 +43,7 @@ const SYSTEM_REGISTERS: Range<u32> = 0x1_0000..0x1_0020;
 const ANALOG_REGISTERS: Range<u32> = 0x1_1900..0x1_1a00;
 
 const RAM: Range<u32> = 0x01c0_0000..0x01c7_c000;
-const FLASH: Range<u32> = FLASH_WINDOW..FLASH_WINDOW + 0x0100_0000;
+const FLASH: Range<u32> = FLASH_WINDOW..FLASH_WINDOW + FLASH_WINDOW_BYTES;
 
 const CSYNC: u16 = 0x0020;
 

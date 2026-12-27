@@ -301,6 +301,18 @@ fn a_song_equals_a_simple_model_after_random_edits() {
 }
 
 #[test]
+fn the_notes_of_a_clip_tell_how_many_there_can_be() {
+    let mut song = Song::new();
+    let clip = clip_ids()[0];
+    for number in 0..40 {
+        song.apply(&Edit::Note(clip, note(number, number))).unwrap();
+    }
+    let notes = song.clip(clip).notes();
+    assert_eq!(notes.size_hint().1, Some(40));
+    assert_eq!(notes.count(), 40);
+}
+
+#[test]
 fn room_that_a_clip_gives_back_serves_another_one() {
     let [first, second, ..] = clip_ids()[..] else {
         panic!("too few clips");
