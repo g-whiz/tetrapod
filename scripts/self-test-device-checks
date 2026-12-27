@@ -768,6 +768,18 @@ write("slower-times.txt", [time * 11 // 10 for time in times])
 write("short-times.txt", times[:540])
 write("new-times.txt", times, rounds=0)
 write("more-times.txt", [*times, 16_000])
+
+
+def before_the_measurement(*firsts):
+    lines = "block_mean_permille = 1\nblock_slowest_permille = 1\nblocks = 1\nvalues = {} 0 0 0\n"
+    return "".join(lines.format(first) for first in firsts)
+
+
+# The numbers of these answers are 200, 200, and 0, and then 108 and 200.
+early = before_the_measurement(5 << 8 | 200, 200, 0) + (work / "times.txt").read_text()
+(work / "early-times.txt").write_text(early)
+early = before_the_measurement(2 << 8 | 108, 5 << 8 | 200) + (work / "short-times.txt").read_text()
+(work / "early-short-times.txt").write_text(early)
 write("steady-times.txt", groups + means + [16_000] * len(smallest))
 (work / "cost.txt").write_text("\n".join(costs) + "\n")
 PYTHON
@@ -802,6 +814,9 @@ expect_lines "${work}/table.txt" \
     "busy Synthesizer 3 58.9 38.8 41.3 45.5 0.70 0.67" \
     "a block of the busy song after the rest of the main loop: 1333.3, the next one directly after it: 666.7" \
     "code again code(40) 66.68 66.01"
+cp -- "${work}/table.txt" "${work}/plain-table.txt"
+"${table}" "${work}/early-times.txt" "${work}/cost.txt" >"${work}/table.txt"
+cmp "${work}/plain-table.txt" "${work}/table.txt"
 "${table}" --model "${work}/times.txt" "${work}/slower-times.txt" >"${work}/table.txt"
 expect_lines "${work}/table.txt" \
     "busy CPU0 66.67 73.33 +10.0%" \
@@ -819,6 +834,7 @@ expect_failure "no more instructions than a smaller case: again code(8)" "${tabl
 expect_failure "lacks the reports [108]" "${table}" --model "${work}/times.txt" "${work}/short-times.txt"
 expect_failure "more than 3% from the estimate: song-drums both" "${table}" --emulator "${work}/times.txt" "${work}/other-cost.txt"
 expect_failure "lacks the reports [108]" "${table}" "${work}/short-times.txt" "${work}/cost.txt"
+expect_failure "lacks the reports [108]" "${table}" "${work}/early-short-times.txt" "${work}/cost.txt"
 expect_failure "from before the end of the first round" "${table}" "${work}/new-times.txt" "${work}/cost.txt"
 expect_failure "holds other cases than probe.rs" "${table}" "${work}/more-times.txt" "${work}/cost.txt"
 expect_failure "does not hold song-busy" "${table}" "${work}/times.txt" "${work}/times.txt"

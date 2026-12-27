@@ -76,8 +76,7 @@ use vave_recovery::{Path, SysExReader, sysex_bytes};
 
 use crate::{service::handle as handle_service, status::Status};
 
-/// The time between two looks at the lights. Each one searches the clip on the screen for
-/// every key, which takes up to 3 ms with a full clip.
+/// The time between two looks at the lights. Each one goes through the clip on the screen.
 const LIGHTS_MILLIS: u32 = 40;
 
 /// The time without the service interrupt after which it counts as lost. It comes 10,000
@@ -324,7 +323,7 @@ impl Device {
             self.last_lights = now;
             let lights = app.lights(now);
             #[cfg(feature = "recovery-test")]
-            let lights = test_lights::add_to(lights, now);
+            let lights = lights.map(|lights| test_lights::add_to(lights, now));
             scanner::set_lights(lights);
         }
     }

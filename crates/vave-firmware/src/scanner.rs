@@ -1,7 +1,7 @@
 //! The scan of the panel in the service interrupt, and what it exchanges with the main
 //! loop.
 
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use fm1::{
     panel::{Controls, Play},
@@ -31,6 +31,9 @@ pub(crate) static INPUTS: PacketQueue<INPUT_PACKETS> = PacketQueue::new();
 /// The lights that are on, with one bit for each key and button in the order of their
 /// numbers.
 static LIGHTS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+/// Whether the panel shows any light. PLAY is red when it is off, so two words without a
+/// light do not make the panel dark.
+static IS_LIT: AtomicBool = AtomicBool::new(false);
 /// The lights that pulse, in the same order.
 static PULSING_LIGHTS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 static MILLIS: AtomicU32 = AtomicU32::new(0);
@@ -46,8 +49,11 @@ pub(crate) fn battery() -> Option<u16> {
     u16::try_from(BATTERY.load(Ordering::Relaxed)).ok()
 }
 
-/// Shows these lights from the next sweep on, and switches the others off.
-pub(crate) fn set_lights(lights: PanelLights) {
+/// Shows these lights from the next sweep on, and switches the others off. Nothing makes the
+/// whole panel dark, as it is before the first call.
+pub(crate) fn set_lights(lights: Option<PanelLights>) {
+    IS_LIT.store(lights.is_some(), Ordering::Relaxed);
+    let lights = lights.unwrap_or_default();
     for (statics, words) in [(&LIGHTS, lights.on), (&PULSING_LIGHTS, lights.pulsing)] {
         for (light, word) in statics.iter().zip(words) {
             light.store(word, Ordering::Relaxed);
@@ -86,7 +92,7 @@ pub(crate) struct Scanner {
     leds: [Lights; 2],
     /// What takes the place of `leds` at the end of the sweep.
     next_leds: Option<[Lights; 2]>,
-    /// The newest lights that were turned into `Lights`, or nothing at the start.
+    /// The newest lights that were turned into `Lights`, or nothing for a dark panel.
     lights: Option<PanelLights>,
     dimmer: Dimmer,
     is_pulse_lit: bool,
@@ -217,13 +223,13 @@ impl Scanner {
     /// Turns new lights into [`Lights`]. This is left out at the end of a sweep, whose scan
     /// takes longest.
     fn prepare_leds(&mut self) {
-        let lights = PanelLights {
+        let lights = IS_LIT.load(Ordering::Relaxed).then(|| PanelLights {
             on: load(&LIGHTS),
             pulsing: load(&PULSING_LIGHTS),
-        };
-        if self.lights != Some(lights) {
-            self.lights = Some(lights);
-            self.next_leds = Some(leds(lights));
+        });
+        if self.lights != lights {
+            self.lights = lights;
+            self.next_leds = Some(lights.map_or([Lights::default(); 2], leds));
         }
     }
 
@@ -235,8 +241,11 @@ impl Scanner {
         }
         self.is_pulse_lit = self.dimmer.is_lit(pulse_brightness(millis()));
         #[cfg(feature = "recovery-test")]
-        for (dimmer, (button, brightness)) in self.steady_dimmers.iter_mut().zip(STEADY_LIGHTS) {
-            self.leds[usize::from(self.is_pulse_lit)].set(button, dimmer.is_lit(brightness));
+        if self.lights.is_some() {
+            for (dimmer, (button, brightness)) in self.steady_dimmers.iter_mut().zip(STEADY_LIGHTS)
+            {
+                self.leds[usize::from(self.is_pulse_lit)].set(button, dimmer.is_lit(brightness));
+            }
         }
     }
 }

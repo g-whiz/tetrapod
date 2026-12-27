@@ -809,8 +809,9 @@ impl Interface {
     pub fn lights(&self, session: &Session, now: Time) -> Lights {
         let mut lights = Lights::default();
         let status = session.status(NO_SOUND);
-        for key in Key::all() {
-            if self.is_lit(key, session, &status, now) {
+        let marks = self.marked_keys(session, &status);
+        for (key, is_marked) in Key::all().zip(marks) {
+            if self.is_lit(key, is_marked, session, &status, now) {
                 lights.switch_on(Control::Key(key));
             }
         }
@@ -897,7 +898,54 @@ impl Interface {
         }
     }
 
-    fn is_lit(&self, key: Key, session: &Session, status: &Status, now: Time) -> bool {
+    /// Returns for each key whether a step editor has something to show there: the notes of a
+    /// synthesizer that sound on the selected step, or the steps of the selected sound, where
+    /// the one that plays is inverted.
+    ///
+    /// A clip can hold 128 notes, so this goes through them once for all keys together.
+    fn marked_keys(&self, session: &Session, status: &Status) -> [bool; Key::COUNT as usize] {
+        let mut marks = [false; Key::COUNT as usize];
+        if self.screen != Screen::Steps {
+            return marks;
+        }
+        let clip = self.clip();
+        if Session::kind(self.track) == TrackKind::Synthesizer {
+            let sounding = session.clip(clip).sounding(self.step);
+            let from_lowest = sounding.iter().skip(self.lowest_note().into());
+            for (mark, sounds) in marks.iter_mut().zip(from_lowest) {
+                *mark = *sounds;
+            }
+            return marks;
+        }
+        let mut mark = |step: ClipStep| {
+            let place = step.number().checked_sub(self.page * PAGE_STEPS);
+            let key = place.and_then(Key::white);
+            if let Some(mark) = key.and_then(|key| marks.get_mut(usize::from(key.number()))) {
+                *mark = !*mark;
+            }
+        };
+        let sound = NoteNumber::new(self.sound()).ok();
+        let notes = session.clip(clip).notes();
+        notes
+            .filter(|note| sound.is_some() && notes::number(*note) == sound)
+            .for_each(|note| mark(note.step()));
+        let track = status.track(self.track);
+        if track.clip() == Some(clip.clip())
+            && let Some(position) = track.position()
+        {
+            mark(position.step());
+        }
+        marks
+    }
+
+    fn is_lit(
+        &self,
+        key: Key,
+        is_marked: bool,
+        session: &Session,
+        status: &Status,
+        now: Time,
+    ) -> bool {
         if self.shows_battery() {
             return false;
         }
@@ -933,22 +981,14 @@ impl Interface {
                 self.light_of_project(number).is_on(session.beat(), now)
             }
             (_, Screen::Track | Screen::Sound | Screen::Chop) => plays(),
-            (place, Screen::Steps) => match (Session::kind(self.track), place) {
-                (TrackKind::Synthesizer, _) => {
-                    let number = self.number_of(key);
-                    let place = number.map(|number| self.place(self.step, number));
-                    is_down || place.is_some_and(|place| notes::sounding(session, place).is_some())
-                }
-                (_, Place::White(number)) => {
-                    let step = notes::step(self.page * PAGE_STEPS + number);
-                    let is_set = NoteNumber::new(self.sound())
-                        .is_ok_and(|sound| notes::get(session, self.place(step, sound)).is_some());
-                    let position = session.position(self.clip());
-                    let is_played = position.is_some_and(|position| position.step() == step);
-                    is_set != is_played
-                }
-                (_, Place::Black(number)) => self.light_of_sound(number).is_on(session.beat(), now),
-            },
+            (Place::Black(number), Screen::Steps)
+                if Session::kind(self.track) != TrackKind::Synthesizer =>
+            {
+                self.light_of_sound(number).is_on(session.beat(), now)
+            }
+            (_, Screen::Steps) => {
+                is_marked || is_down && Session::kind(self.track) == TrackKind::Synthesizer
+            }
             (_, Screen::Note) => false,
             (
                 _,

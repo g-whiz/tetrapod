@@ -251,6 +251,17 @@ impl Unit {
         Ok(self.soc().periph.led_take()[usize::from(id)] > 0.0)
     }
 
+    /// Expects no light in the next 100 ms.
+    pub(crate) fn expect_dark_panel(&mut self) -> Result<(), String> {
+        self.soc().periph.led_take();
+        self.expect_no_reset(100)?;
+        let lights = self.soc().periph.led_take();
+        if lights.iter().any(|light| *light > 0.0) {
+            return Err(format!("the panel is not dark: {lights:?}"));
+        }
+        Ok(())
+    }
+
     fn schedule_rec(&mut self, ms: u64, down: bool) {
         let action = Action::Key { id: REC_KEY, down };
         let cycle = ms * self.mhz * 1000;

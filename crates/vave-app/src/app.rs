@@ -267,14 +267,11 @@ impl App {
     /// Returns the lights of the panel. The interface switches its slow pulses on and off, so none
     /// of them has the brightness of a pulse yet.
     #[must_use]
-    pub fn lights(&self, now: Time) -> PanelLights {
-        if self.measurement.is_some() {
-            return PanelLights::default();
-        }
-        PanelLights {
+    pub fn lights(&self, now: Time) -> Option<PanelLights> {
+        self.measurement.is_none().then(|| PanelLights {
             on: self.interface.lights(self.session, now).by_number(),
             pulsing: [0; 2],
-        }
+        })
     }
 
     /// Prepares the next part of a waveform, or draws the next part of the picture when it
