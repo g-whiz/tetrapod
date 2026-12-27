@@ -76,6 +76,8 @@ mod device {
         ptr::with_exposed_provenance_mut,
     };
 
+    use crate::panel_lines::{PORT_A_ADDRESS, PORT_A_LIGHTS, PORT_H_ADDRESS, PORT_H_LIGHTS};
+
     const VECTORS: usize = 0x01c7_fe00;
     const CONFIGURATION: usize = 0x01ee_f100;
     const EXCEPTION_CAUSES: usize = 0x01ee_f0d4;
@@ -100,7 +102,8 @@ mod device {
     );
 
     // An exception may come from a bad stack pointer, so its entry uses no
-    // stack. Nothing feeds the watchdog any more, so it resets the chip.
+    // stack. Nothing feeds the watchdog any more, so it resets the chip. The
+    // lights go off first, because a lit one would get its full current until then.
     global_asm!(
         ".section .text.vave_exception_entry,\"ax\",@progbits",
         ".p2align 1",
@@ -108,7 +111,22 @@ mod device {
         "vave_exception_entry:",
         "cli",
         "csync",
+        "r0 = {port_a}",
+        "r1 = [r0+0]",
+        "r2 = {dark_a}",
+        "r1 = r1 & r2",
+        "[r0+0] = r1",
+        "r0 = {port_h}",
+        "r1 = [r0+0]",
+        "r2 = {dark_h}",
+        "r1 = r1 & r2",
+        "[r0+0] = r1",
+        "csync",
         "1: goto 1b",
+        port_a = const PORT_A_ADDRESS,
+        dark_a = const !PORT_A_LIGHTS,
+        port_h = const PORT_H_ADDRESS,
+        dark_h = const !PORT_H_LIGHTS,
     );
 
     unsafe extern "C" {

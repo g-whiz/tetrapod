@@ -5,7 +5,9 @@ pub(crate) fn halt() -> ! {
     }
 }
 
-/// Masks interrupts and stops, so that nothing feeds the watchdog any more.
+/// Masks interrupts, switches the lights off, and stops, so that nothing feeds the watchdog
+/// any more. A light that the last scan left on would otherwise get its full current until
+/// the reset.
 #[cfg_attr(
     target_os = "none",
     expect(unsafe_code, reason = "Rust has no other way to mask interrupts")
@@ -17,6 +19,7 @@ pub(crate) fn halt_masked() -> ! {
     unsafe {
         core::arch::asm!("cli", "csync");
     }
+    crate::panel_lines::blank();
     halt()
 }
 
