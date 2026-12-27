@@ -4,7 +4,7 @@ use vave_mod::{LaneIndex, Modulator, Norm, Patch, PatchChange, PatchError, Place
 
 use crate::{
     CLIP_NOTES, CLIPS, ClipIndex, ClipSettings, ClipStep, Key, LANE_PAGES, LaneSettings, Launch,
-    Mode, NOTE_CHUNKS, NOTES_PER_CHUNK, Note, NoteLength, Pitch, SCENES, STEP_NOTES,
+    Mode, NOTE_CHUNKS, NOTES_PER_CHUNK, Note, NoteLength, NoteNumbers, Pitch, SCENES, STEP_NOTES,
     STEPS_PER_PAGE, Scene, SceneIndex, Swing, SwingGrid, TRACKS, TrackIndex, Tuning, USER_TUNINGS,
     UserTuningIndex,
     bits::Bits,
@@ -649,6 +649,26 @@ impl<'a> ClipView<'a> {
     /// Returns the notes in no particular order, also those after the last step.
     pub fn notes(self) -> impl Iterator<Item = Note> + use<'a> {
         self.note_groups().flatten().copied()
+    }
+
+    /// Returns the notes with one of these numbers, in the order of [`notes`](Self::notes).
+    ///
+    /// Notes with a scale degree have no number. This passes over the other notes faster than
+    /// a caller can.
+    pub fn notes_with(self, numbers: NoteNumbers) -> impl Iterator<Item = Note> + use<'a> {
+        let notes = self.note_groups().flatten();
+        let has_number = move |note: &&Note| numbers.contains_byte(note.pitch_byte());
+        notes.filter(has_number).copied()
+    }
+
+    /// Returns the numbers of the notes. Scale degrees have none.
+    #[must_use]
+    pub fn numbers(self) -> NoteNumbers {
+        let mut numbers = NoteNumbers::default();
+        for note in self.note_groups().flatten() {
+            numbers.insert_byte(note.pitch_byte());
+        }
+        numbers
     }
 
     /// Returns the same notes in the groups in which they lie in memory, which a loop

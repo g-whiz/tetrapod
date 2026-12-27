@@ -67,8 +67,8 @@ pub use history::{Changed, History, HistoryError};
 pub use live::{Frames, InboxFull, LiveNote, NoteSource};
 pub use mode::{Key, Mode};
 pub use note::{
-    Balance, Chance, Condition, Degree, FineOffset, Level, Note, NoteLength, NoteNumber, PassCycle,
-    Pitch, RepeatLevel, Repeats,
+    Balance, Chance, Condition, Degree, FineOffset, Level, Note, NoteLength, NoteNumber,
+    NoteNumbers, PassCycle, Pitch, RepeatLevel, Repeats,
 };
 pub use number::{
     ClipIndex, ClipStep, Frame, MidiChannel, RangeError, SceneIndex, StepCount, TickIndex,

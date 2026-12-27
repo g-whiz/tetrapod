@@ -534,6 +534,12 @@ impl<'pixels> Canvas<'pixels> {
         (row + CORNER_PIXEL * corners, pixel)
     }
 
+    /// Returns the first row of the display that lies on the canvas.
+    #[must_use]
+    pub const fn top(&self) -> i16 {
+        self.top
+    }
+
     /// Returns whether any of `height` rows from `y` on lies on the canvas.
     #[must_use]
     pub const fn shows(&self, y: i16, height: i16) -> bool {

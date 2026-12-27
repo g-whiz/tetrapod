@@ -1,7 +1,7 @@
 use vave_mod::{Amount, Norm};
 use vave_seq::{
-    Balance, Chance, ClipStep, Condition, Degree, FineOffset, Level, Note, NoteLength, NoteNumber,
-    PassCycle, Pitch, RepeatLevel, Repeats,
+    Balance, Chance, ClipId, ClipIndex, ClipStep, Condition, Degree, Edit, FineOffset, Level, Note,
+    NoteLength, NoteNumber, NoteNumbers, PassCycle, Pitch, RepeatLevel, Repeats, Song, TrackIndex,
 };
 
 use crate::random::Random;
@@ -171,4 +171,31 @@ fn values_convert_to_those_of_the_modulation() {
         let amount = Amount::from(Balance::new(balance).unwrap());
         assert_eq!(amount, Amount::new(steps).unwrap());
     }
+}
+
+#[test]
+fn a_clip_finds_its_notes_by_their_numbers() {
+    let clip = ClipId::new(TrackIndex::new(2).unwrap(), ClipIndex::new(1).unwrap());
+    let mut song = Song::new();
+    assert_eq!(song.clip(clip).numbers().range(), None);
+    let number = |number| NoteNumber::new(number).unwrap();
+    let pitches = [31, 0, 127, 32, 96, 0].map(|note| Pitch::Note(number(note)));
+    let degree = Pitch::Degree(Degree::new(-64).unwrap());
+    for (step, pitch) in (0..).zip(pitches.into_iter().chain([degree])) {
+        let step = ClipStep::new(step).unwrap();
+        let note = Note::new(step, NoteLength::new(240).unwrap(), pitch);
+        song.apply(&Edit::Note(clip, note)).unwrap();
+    }
+    let view = song.clip(clip);
+    let numbers = view.numbers();
+    assert_eq!(numbers.range(), Some((number(0), number(127))));
+    let all = (0..128).filter(|note| numbers.contains(number(*note)));
+    assert_eq!(all.collect::<Vec<_>>(), [0, 31, 32, 96, 127]);
+
+    let mut wanted = NoteNumbers::default();
+    wanted.insert(number(0));
+    wanted.insert(number(96));
+    wanted.insert(number(5));
+    let steps = view.notes_with(wanted).map(|note| note.step().number());
+    assert_eq!(steps.collect::<Vec<_>>(), [1, 4, 5]);
 }

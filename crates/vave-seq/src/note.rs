@@ -162,6 +162,46 @@ impl Pitch {
     }
 }
 
+/// A set of note numbers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NoteNumbers([u32; 4]);
+
+impl NoteNumbers {
+    /// Adds a number.
+    pub fn insert(&mut self, number: NoteNumber) {
+        self.insert_byte(number.0);
+    }
+
+    pub(crate) fn insert_byte(&mut self, number: u8) {
+        if let Some(word) = self.0.get_mut(usize::from(number / 32)) {
+            *word |= 1 << (number % 32);
+        }
+    }
+
+    /// Returns whether a number is in the set.
+    #[must_use]
+    pub fn contains(&self, number: NoteNumber) -> bool {
+        self.contains_byte(number.0)
+    }
+
+    pub(crate) fn contains_byte(&self, number: u8) -> bool {
+        let word = self.0.get(usize::from(number / 32));
+        word.is_some_and(|word| word >> (number % 32) & 1 == 1)
+    }
+
+    /// Returns the lowest and the highest number, or `None` if the set is empty.
+    #[must_use]
+    pub fn range(&self) -> Option<(NoteNumber, NoteNumber)> {
+        let words = (0_u32..).step_by(32).zip(self.0);
+        let mut words = words.filter(|(_, word)| *word != 0);
+        let first = words.next()?;
+        let last = words.last().unwrap_or(first);
+        let number = |number: u32| u8::try_from(number).ok().map(NoteNumber);
+        let lowest = number(first.0 + first.1.trailing_zeros())?;
+        Some((lowest, number(last.0 + last.1.ilog2())?))
+    }
+}
+
 /// One pass of each group of 2 to 8 passes through a clip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PassCycle {
@@ -515,6 +555,11 @@ impl Note {
     #[must_use]
     pub const fn pitch(self) -> Pitch {
         Pitch::from_byte(self.pitch)
+    }
+
+    /// Returns the byte of the pitch, which is the number of a note without a scale degree.
+    pub(crate) const fn pitch_byte(&self) -> u8 {
+        self.pitch
     }
 
     /// Returns the offset from the pitch.

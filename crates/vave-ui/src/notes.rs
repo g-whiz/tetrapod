@@ -2,7 +2,7 @@
 
 use vave_seq::{
     Balance, Chance, ClipId, ClipSettings, ClipStep, Condition, Edit, FineOffset, HistoryError,
-    Level, Note, NoteLength, NoteNumber, PassCycle, Pitch, Repeats, StepCount,
+    Level, Note, NoteLength, NoteNumber, NoteNumbers, PassCycle, Pitch, Repeats, StepCount,
 };
 
 use crate::{Session, TrackKind};
@@ -55,6 +55,94 @@ pub(crate) enum ValuePage {
     Rhythm,
 }
 
+/// The part of a note that sounds.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Bar {
+    pub(crate) note: Note,
+    /// The first pulse after it.
+    pub(crate) end: u16,
+    pub(crate) is_held: bool,
+}
+
+/// The notes with one number on a page, so that a step editor goes through a clip once for
+/// all rows that it draws together.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Lane {
+    number: u8,
+    first: u16,
+    /// The last note that began on an earlier page, or the held one of these.
+    before: Option<Note>,
+    notes: [Option<Note>; PAGE_STEPS as usize],
+    /// A bit for each step of the clip on which a held note begins.
+    held: u64,
+}
+
+impl Lane {
+    pub(crate) fn new(number: u8, page: u8) -> Self {
+        Self {
+            number,
+            first: u16::from(page * PAGE_STEPS) * STEP_PULSES,
+            before: None,
+            notes: [None; PAGE_STEPS as usize],
+            held: 0,
+        }
+    }
+
+    pub(crate) const fn number(&self) -> u8 {
+        self.number
+    }
+
+    /// Marks a note as held if it has the number of the lane.
+    pub(crate) fn hold(&mut self, place: NotePlace) {
+        if place.number.number() == self.number {
+            self.held |= 1 << place.step.number();
+        }
+    }
+
+    fn is_held(&self, note: Note) -> bool {
+        self.held >> note.step().number() & 1 == 1
+    }
+
+    /// Takes a note if it has the number of the lane and does not begin after its page. The
+    /// held notes come first.
+    pub(crate) fn add(&mut self, note: Note) {
+        if number(note).map(NoteNumber::number) != Some(self.number) {
+            return;
+        }
+        if let Some(since) = start(note).checked_sub(self.first) {
+            if let Some(place) = self.notes.get_mut(usize::from(since / STEP_PULSES)) {
+                *place = Some(note);
+            }
+            return;
+        }
+        let is_later = |old| self.is_held(note) || start(old) < start(note) && !self.is_held(old);
+        if self.before.is_none_or(is_later) {
+            self.before = Some(note);
+        }
+    }
+
+    /// Returns the notes that sound on the page, from the left to the right.
+    ///
+    /// The next note ends the one before it, as when the clip plays. Only a held note takes the
+    /// place of those that it covers, because its release removes them.
+    pub(crate) fn bars(&self) -> impl Iterator<Item = Bar> {
+        let notes = self.before.iter().chain(self.notes.iter().flatten());
+        let mut notes = notes.peekable();
+        core::iter::from_fn(move || {
+            let note = *notes.next()?;
+            let (own, is_held) = (end(note), self.is_held(note));
+            let end = if is_held {
+                while notes.next_if(|next| start(**next) < own).is_some() {}
+                own
+            } else {
+                notes.peek().map_or(own, |next| own.min(start(**next)))
+            };
+            Some(Bar { note, end, is_held })
+        })
+        .filter(|bar| bar.end > self.first)
+    }
+}
+
 /// Returns the step with this number, or the last one.
 pub(crate) fn step(number: u8) -> ClipStep {
     let fallback = || ClipStep::all().last();
@@ -71,7 +159,12 @@ fn first_step() -> ClipStep {
 }
 
 pub(crate) const fn start(note: Note) -> u16 {
-    note.step().number() as u16 * STEP_PULSES
+    start_of(note.step())
+}
+
+/// Returns the pulse at which a step begins.
+pub(crate) const fn start_of(step: ClipStep) -> u16 {
+    step.number() as u16 * STEP_PULSES
 }
 
 /// Returns the first pulse after a note, which may lie after the end of the clip.
@@ -103,7 +196,7 @@ pub(crate) struct NumberRange {
 }
 
 impl NumberRange {
-    pub(crate) fn of(kind: TrackKind, notes: impl Iterator<Item = Note>) -> Self {
+    pub(crate) fn of(kind: TrackKind, numbers: NoteNumbers) -> Self {
         if let Some(highest) = kind.sounds().checked_sub(1) {
             return Self {
                 lowest: 0,
@@ -111,12 +204,12 @@ impl NumberRange {
                 is_melody: false,
             };
         }
-        let numbers = notes.filter_map(number).map(NoteNumber::number);
-        let (lowest, highest) = numbers.fold((127, 0), |(lowest, highest), number| {
-            (number.min(lowest), number.max(highest))
+        let range = numbers.range();
+        let (lowest, highest) = range.map_or((0, 0), |(lowest, highest)| {
+            (lowest.number(), highest.number())
         });
         Self {
-            lowest: lowest.min(highest),
+            lowest,
             highest,
             is_melody: true,
         }
@@ -146,7 +239,7 @@ impl NumberRange {
 
 /// Returns whether a note starts on a step or still sounds there.
 pub(crate) const fn covers(note: Note, step: ClipStep) -> bool {
-    let time = step.number() as u16 * STEP_PULSES;
+    let time = start_of(step);
     start(note) <= time && time < end(note)
 }
 
