@@ -11,6 +11,9 @@
 //! main loop, the audio path, and the USB poll all run. A panic or a processor
 //! exception stops the image with interrupts masked, so the watchdog resets it.
 //!
+//! A test build copies the busiest functions of the sound engine into RAM once the core,
+//! the watchdog, and the interrupt run, and before anything calls the engine.
+//!
 //! Directly after the core, the image brings the clock from 360 MHz to 320 MHz,
 //! or stops when it cannot. A record in RAM then tells why. The main loop answers
 //! a status request with the measured clock, the battery count, and the supply
@@ -44,6 +47,7 @@ mod clock;
 #[cfg(feature = "emulator-log")]
 mod emulator_log;
 mod panel_setup;
+mod ram_code;
 mod recovery;
 mod scanner;
 mod service;
@@ -125,7 +129,7 @@ fn run() -> ! {
     #[cfg(feature = "emulator-log")]
     emulator_log::write_line("vave-firmware: started");
 
-    let app = create_app();
+    let app = create_app(&ram_code::load());
     match board.audio.into_stream_with_frames() {
         Ok(stream) => Device::new(app, stream, status, display).run(),
         Err(error) => report(error),
@@ -135,7 +139,7 @@ fn run() -> ! {
 
 /// Returns before the main loop starts, so that its temporary values leave the stack.
 #[inline(never)]
-fn create_app() -> App {
+fn create_app(_: &ram_code::Loaded) -> App {
     App::new(&STORAGE, cycles)
 }
 

@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from pi32v2_code import LABEL, TABLE, Rejection, disassemble, table_targets, tool
 
-USAGE = """usage: stack-depth-code [--frames] LLVM_BIN FILE.elf
+USAGE = """usage: stack-depth-code [--frames | --ram-code] LLVM_BIN FILE.elf
 
 Follows every path through a firmware image and adds up the frames of the functions
 that can be active at the same time. Prints the largest sum for the main stack and
@@ -19,7 +19,11 @@ for the stack of the interrupts, or the first broken rule, and then exits 1.
 check-stack-depth describes the rules.
 
 With --frames, prints the largest frame of a function of the sound engine, or the first
-broken rule, and then exits 1. check-frame-sizes describes the rules."""
+broken rule, and then exits 1. check-frame-sizes describes the rules.
+
+With --ram-code, follows every path from the start of the image to the copy of the code
+for RAM, and every path of the interrupts. Prints how many functions they reach, or the
+first broken rule, and then exits 1. check-ram-code describes the rules."""
 
 # The part of each stack that must stay unused.
 RESERVE = 1024
@@ -55,6 +59,10 @@ HELD_CALLS = {
 # The entry for exceptions. It never returns, so its instructions do not show that an
 # interrupt leads to it. The stack pointer may be the fault that it handles.
 EXCEPTION_ENTRY = "vave_exception_entry"
+SERVICE_ENTRY = "vave_service_entry"
+RAM_CODE = ".ram_code"
+# The function that copies the code for RAM. The code is there once it returns.
+RAM_CODE_COPY = "vave_firmware::ram_code::load"
 # How many instructions before a call or a jump may load its address.
 LOAD_DISTANCE = 8
 
@@ -384,6 +392,46 @@ class Frames(Walk):
         return self.known[start]
 
 
+class WithoutRamCode(Walk):
+    """Follows calls and refuses each one into the code for RAM. A path ends where that
+    code is complete."""
+
+    def __init__(self, image, copy):
+        super().__init__(image)
+        self.copy, self.copies = copy, False
+
+    def core_call(self, address, register):
+        super().core_call(address, register)
+        return None
+
+    def from_start(self, start):
+        if start is None:
+            return Frames.RETURNS
+        if start == self.copy and self.active:
+            self.copies = True
+            return Depth(0, [], False, False)
+        if self.image.section(start) == RAM_CODE:
+            path = " > ".join(self.image.function(caller)[0] for caller in self.active)
+            raise Rejection(f"{path} calls {self.image.function(start)[0]} in RAM, which may not be there yet")
+        return super().from_start(start)
+
+
+def check_ram_code(directory, elf):
+    image = Image(directory, elf)
+    symbols = image.symbols
+    missing = [name for name in (RAM_CODE_COPY, SERVICE_ENTRY, EXCEPTION_ENTRY) if name not in symbols]
+    if missing:
+        raise Rejection(f"it does not hold {missing[0]}")
+    walk = WithoutRamCode(image, symbols[RAM_CODE_COPY])
+    for name in (RAM_CODE_COPY, SERVICE_ENTRY, EXCEPTION_ENTRY):
+        walk.from_start(symbols[name])
+    interrupts = len(walk.known)
+    walk.from_start(symbols["__fm1_image_entry"])
+    if not walk.copies:
+        raise Rejection(f"its start never reaches {RAM_CODE_COPY}")
+    return f"none of the {interrupts} functions of the copy and the interrupts and of the {len(walk.known) - interrupts} others before the copy runs from RAM"
+
+
 def check_frames(directory, elf):
     image = Image(directory, elf)
     walk = Frames(image)
@@ -441,6 +489,8 @@ def main(arguments):
     run = check
     if arguments[:1] == ["--frames"]:
         run, arguments = check_frames, arguments[1:]
+    elif arguments[:1] == ["--ram-code"]:
+        run, arguments = check_ram_code, arguments[1:]
     if len(arguments) != 2:
         print(USAGE, file=sys.stderr)
         return 2

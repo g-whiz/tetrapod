@@ -37,10 +37,9 @@ fn features() -> String {
 
 /// Returns the linker script that moves the functions of `names` into RAM.
 ///
-/// The start-up code of `fm1` copies the bytes from `__data_load` on to
-/// `__data_start` and stops at `__data_end`. The script puts the functions behind
-/// the section `.data` and moves the end, so the same copy takes them along. A name
-/// that fits no function stops the link.
+/// The section is not part of what the start-up code of `fm1` copies, because the watchdog
+/// does not run yet at that time. The firmware copies it from `__ram_code_load` on to
+/// `__ram_code_start`. A name that fits no function stops the link.
 fn ram_code_script(names: &str) -> Result<String, String> {
     let mut script = "SECTIONS {\n  .ram_code : ALIGN(4) {\n".to_owned();
     for name in names.lines().filter(|line| !line.starts_with('#')) {
@@ -60,12 +59,14 @@ fn ram_code_script(names: &str) -> Result<String, String> {
     write!(
         script,
         "    . = ALIGN(4);
-    __data_end = .;
   }} > ram AT> flash
 }} INSERT AFTER .data;
+__ram_code_start = ADDR(.ram_code);
+__ram_code_end = ADDR(.ram_code) + SIZEOF(.ram_code);
+__ram_code_load = LOADADDR(.ram_code);
 ASSERT(SIZEOF(.ram_code) <= {RAM_CODE_BYTES}, \"the code for RAM is too large\")
-ASSERT(LOADADDR(.ram_code) - __data_load == ADDR(.ram_code) - __data_start, \"the start-up code would copy the code for RAM to a wrong place\")
-ASSERT(__data_end == ADDR(.ram_code) + SIZEOF(.ram_code), \"the start-up code would not copy all code for RAM\")
+ASSERT(ADDR(.ram_code) >= __data_end, \"the start-up code would copy a part of the code for RAM\")
+ASSERT((__ram_code_load & 3) == 0, \"the code for RAM does not start at a word in the flash\")
 "
     )
     .map_err(|error| error.to_string())?;

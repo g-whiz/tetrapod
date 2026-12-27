@@ -461,6 +461,17 @@ limiter="$("${toolchain}/llvm/bin/llvm-nm" --format=just-symbols "${images}/vave
 expect_failure "must stay in flash" \
     "${root}/scripts/check-ram-code" "${ram_code}" "${work}/firmware-in-ram.elf"
 
+# Lets the check look for the copy into RAM in a function that the start does not call, and
+# then in none.
+copy="$("${toolchain}/llvm/bin/llvm-nm" --format=just-symbols "${images}/vave-firmware-test.elf" |
+    grep '^_R.*13vave_firmware8ram_code4load$')"
+"${toolchain}/llvm/bin/llvm-objcopy" --strip-symbol="${copy}" "${images}/vave-firmware-test.elf" "${work}/no-copy.elf"
+"${toolchain}/llvm/bin/llvm-objcopy" --add-symbol "${copy}=.text:0x0,function" "${work}/no-copy.elf" "${work}/late-copy.elf"
+expect_failure "in RAM, which may not be there yet" \
+    "${root}/scripts/check-ram-code" "${ram_code}" "${work}/late-copy.elf"
+expect_failure "vave_firmware::ram_code::load" \
+    "${root}/scripts/check-ram-code" "${ram_code}" "${work}/no-copy.elf"
+
 # Gives an image other sizes of its stacks.
 resize_stacks() {
     "${toolchain}/llvm/bin/llvm-objcopy" --strip-symbol="$2" --add-symbol "$2=$3" "${images}/vave-firmware.elf" "$1"

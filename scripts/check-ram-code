@@ -13,6 +13,8 @@ and exits 1 in these cases:
     RAM. A copy in flash would run slowly without any other sign.
   - The section holds a function that no pattern names, or one of the firmware, of
     its board support, or of the recovery functions, which must work without RAM.
+  - The start can call into the section before it has copied the functions there, or
+    the copy, the interrupts, or the exception handler can call into it at all.
 EOT
 }
 
@@ -67,5 +69,8 @@ for file in "$@"; do
     for index in "${!patterns[@]}"; do
         [[ -n "${found[index]:-}" ]] || die "${file}: rejected, it holds no function for ${patterns[index]}"
     done
+    summary="$("${scripts}/stack-depth-code" --ram-code "${toolchain}/llvm/bin" "${file}")" \
+        || die "${file}: rejected, ${summary:-the check itself failed}"
     printf '%s: %s functions with %s bytes run from RAM\n' "${file}" "${functions}" "$((end - start))"
+    printf '%s: %s\n' "${file}" "${summary}"
 done
