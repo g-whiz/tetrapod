@@ -731,7 +731,7 @@ Cache misses, reads of samples from flash, the sequencer, and note effects are n
 
 #### Measurement on the Unit
 
-On 2026-12-27, the unit timed these songs with the engine of the third image, which is the present one. The code was in flash, and one core rendered both shares (Section 2.5.8 of `docs/research/hardware.md`). No song fits, not even with the free choice of a division:
+On 2026-12-27, the unit timed these songs with the engine of the third image, which is the engine of today. The code was in flash, and one core rendered both shares (Section 2.5.8 of `docs/research/hardware.md`). No song fits, not even with the free choice of a division:
 
 | Kernel | Both cores, estimate | Both cores, slowest block (measured) | Part of the 1,114 | CPU0, part of the 371 | CPU1, part of the 742 |
 | --- | --- | --- | --- | --- | --- |
@@ -747,27 +747,28 @@ On 2026-12-27, the unit timed these songs with the engine of the third image, wh
 
 #### Code in RAM
 
-The test build runs 77 functions of the engine from RAM (Section 3.5 of `docs/design/device-toolchain.md`), and it has the panel scan of Section 5.2 of `docs/design/instrument.md`. The model of Section 2.5.5 of `docs/research/hardware.md` gives these figures for the slowest block, in thousands of cycles, with the interrupts (estimates):
+The test build runs 77 functions of the engine from RAM (Section 3.5 of `docs/design/device-toolchain.md`), and it has the panel scan of Section 5.2 of `docs/design/instrument.md`. The model of Section 2.5.9 of `docs/research/hardware.md` gives these figures for the slowest block, in thousands of cycles, with the interrupts (estimates):
 
-| Code in RAM | `song-busy`, CPU0 | CPU1 | Both | `song-load`, both | `song-drums`, both | `song-slowest`, both |
+| Build | Part | `song-busy` | `song-load` | `song-drums` | `song-slowest` | Limit |
 | --- | --- | --- | --- | --- | --- | --- |
-| None | 622 | 1,322 | 1,944 | 2,127 | 2,450 | 2,903 |
-| 91 KiB | 298 | 697 | 982 | 1,098 | 1,144 | 1,316 |
-| No misses at all | 287 | 594 | 880 | 925 | 1,054 | 1,198 |
+| Code in flash, scan of `fm1`, as in the third image | CPU0 | 799 | 1,001 | 887 | 1,086 | 371 |
+| | CPU1 | 1,580 | 1,629 | 2,165 | 2,469 | 742 |
+| | Both | 2,379 | 2,630 | 3,048 | 3,555 | 1,114 |
+| Code in flash, present scan | CPU0 | 667 | 860 | 759 | 976 | 371 |
+| | CPU1 | 1,388 | 1,424 | 1,864 | 2,141 | 742 |
+| | Both | 2,055 | 2,284 | 2,623 | 3,117 | 1,114 |
+| 91 KiB in RAM, present scan | CPU0 | 299 | 414 | 381 | 492 | 371 |
+| | CPU1 | 713 | 716 | 791 | 836 | 742 |
+| | Both | 1,014 | 1,110 | 1,164 | 1,320 | 1,114 |
+| The same without any miss | CPU0 | 293 | 336 | 376 | 481 | 371 |
+| | CPU1 | 599 | 603 | 691 | 738 | 742 |
+| | Both | 892 | 939 | 1,067 | 1,219 | 1,114 |
 
-- `song-busy` needs 0.88 times the 1,114 of both cores, 298 of the 371 of CPU0, and 697 of the 742 of CPU1. With the error of the model for this song in the next table, both cores together still fit with 1,046, and so does CPU0 with 322. CPU1 needs 737 and has 5 left, which is less than the model can tell (calculated). No measurement shows yet that the error is the same with code in RAM.
-- `song-load` needs 0.99 times the 1,114 by the model, and 1.04 times with its error. `song-drums` needs 1.03 times, and `song-slowest` 1.18 times. `song-slowest` does not fit even without a miss, so it needs fewer instructions.
+- `song-busy` fits, with 0.91 times the 1,114 of both cores, 0.81 times the limit of CPU0, and 0.96 times that of CPU1.
+- `song-load` needs all of the 1,114, and 1.12 times what CPU0 has. `song-drums` needs 1.04 times the 1,114, and `song-slowest` 1.19 times. `song-slowest` does not fit even without a miss, so it needs fewer instructions.
+- For the third image, the model is within 1.5% of the unit for both cores. For one core it is off by up to 7%, which is CPU0 in `song-slowest`, and single stages by more: the second synthesizer comes out up to 12% too low, and the short stages of the mixer too high, by up to 59% (Section 2.5.9 there). CPU1 has 4% left in `song-busy`, so only the unit can show whether it fits. No unit has run code in RAM, so the error there is not known.
 - The figures are for one core that does all the work alone. Whether both cores share one cache is open (question 13 in Section 11 of `docs/research/hardware.md`), and a shared one would add misses.
-- For the third image, whose engine runs from the flash, the unit and the model gave these values on 2026-12-27 (slowest block of both cores, thousands of cycles). The interrupts took 16.4% on the unit and 18.1% in the model.
-
-  | Song | Unit | Model | Error of the model | CPU0 | CPU1 |
-  | --- | --- | --- | --- | --- | --- |
-  | `song-busy` | 2,392 | 2,246 | -6.1% | -7.3% | -5.5% |
-  | `song-load` | 2,596 | 2,452 | -5.5% | -6.0% | -6.6% |
-  | `song-drums` | 3,005 | 2,844 | -5.3% | -7.1% | -4.6% |
-  | `song-slowest` | 3,590 | 3,291 | -8.3% | -13.3% | -5.9% |
-
-- The functions were chosen by the cost of their misses for each byte in the slowest block of each song, in rounds, each with a new simulation. Two other starts of this choice left more misses in most songs: with the drum kit first, and with the list for the engine before.
+- The functions were chosen with the older model of Section 2.5.5 there, by the cost of their misses for each byte in the slowest block of each song, in rounds, each with a new simulation. Two other starts of this choice left more misses in most songs: with the drum kit first, and with the list for the engine before.
 
 An earlier form of the engine and of the model, with 520 cycles for each miss, compared these variants (estimates):
 
@@ -781,8 +782,20 @@ An earlier form of the engine and of the model, with 520 cycles for each miss, c
 | 64 KiB, new scan | 1,201 | 1,714 |
 | 92 KiB, new scan | 1,013 | 1,338 |
 
-- Code of the service interrupt in RAM was rejected, because the interrupt handles the `7D` message and has to work without the copy in RAM. It gained nothing in `song-busy`.
-- By the model, the interrupts take 14.2% of the time with the old scan at 64 KiB, of which 5.0% are a wait of 10 us in each scan, and 4.0% with the new one. Neither value is measured.
+- Of the 14.2% that the interrupts took at 64 KiB with the old scan by that model, 5.0% were a wait of 10 us in each scan.
+
+The interrupts stay in the flash. The present model gives this for the slowest block of each song, with USB and the recovery core (estimates):
+
+| Build | Share of the time | Cycles of an interrupt | Missing lines in each |
+| --- | --- | --- | --- |
+| Code in flash, scan of `fm1` | 20.9 to 21.2% | 13,100 to 13,400 | 5.3 to 5.9 |
+| 91 KiB in RAM, present scan | 3.9 to 4.5% | 1,250 to 1,440, twice in a slot | 0.3 to 0.5 |
+
+- The engine in RAM no longer pushes the lines of the interrupts out, so few of them load again. In the slowest block of `song-busy`, their own misses take 9 of 1,032 thousand cycles.
+- If all functions with a missing line in an interrupt had no miss, the songs would take 985, 1,037, 1,129, and 1,268 thousand cycles, or 2.8, 6.6, 3.0, and 3.9% less. This is an upper bound for code in RAM, because these functions include the main loop.
+- Blank uses 6 lines and Read 17. The poll of USB, once in a millisecond, uses about 69. Together with the end of a sweep, the usual interrupts touch 96 lines, or 6 KiB, and the functions that hold them have about 10.5 KiB. Only 3,784 bytes are left in RAM.
+- The rule for the recovery forbids it in any case. The poll handles the `7D` message, and the scan runs in the same interrupt, so a bad copy of either would stop the recovery.
+- Fewer lines would have to come from the poll, which is mostly the USB driver of `fm1`. The bound above also holds for this. Even at the bound, no other song would fit: `song-load` would still need 383 of the 371 on CPU0, and `song-drums` 1,129 of the 1,114. This is not worth a change to the code that the recovery needs.
 
 The misses that stay were traced in the slowest block of `song-busy`, line by line, with the same caches:
 
@@ -792,7 +805,7 @@ The misses that stay were traced in the slowest block of `song-busy`, line by li
 | Present engine, 91 KiB, new scan | 312 | 41 | 472 | 203 | 231 |
 
 - The first row is a trial that only the model can run. It answers why about 260 misses stayed although the busiest code was in RAM. The block uses 542 lines, and the cache holds 512. About 83 of its misses are code that the blocks before did not leave in the cache, mostly the start of notes and the main loop. About 75 are conflicts in a set, and about 109 come from the lines of the interrupts, which push out lines of the engine. Constants cause 4 misses in the cache for data.
-- The second row counts the 32 more lines for each interrupt that the newer model assumes. The renderer of the drum kit causes 192 of the 312 misses. It takes 34 KiB, more than the whole cache, so its code is gone before the next block. Conflicts in sets add nothing there. Only a smaller renderer, or room for it in RAM, removes these misses.
+- Both rows come from older models. The second one counts 32 more lines for each interrupt, which the present model leaves out. The present model gives 246 misses in the slowest block, 15 of them in the interrupts. The renderer of the drum kit causes 192 of the 312 misses. It takes 34 KiB, more than the whole cache, so its code is gone before the next block. Conflicts in sets add nothing there. Only a smaller renderer, or room for it in RAM, removes these misses.
 - The real rule by which the chip replaces lines is not known. The model assumes that the line that was used longest ago goes first.
 
 #### Division Between the Cores

@@ -219,14 +219,14 @@ The rows of the matrix carry both the lights and the contacts, so the lights hav
 
 The alarm is set before the work, so a long poll moves no slot. It is set after the lights are off, so the rows get at least 10 us. No code waits for the timer, so a timer that stops cannot hold the interrupt.
 
-The model of the cache gives this cost for all work of the interrupts in a slot, with USB and the recovery core, in the test build during the songs of the engine. All values are of the model and not measured. With the scan of `fm1`, the unit took 16.4% with another image, for which the model gives 18.1%.
+The model of the cache (Section 2.5.9 of `docs/research/hardware.md`) gives this cost for all work of the interrupts, with USB and the recovery core, in the slowest blocks of the four songs. All values in the table are of the model and not measured. The loop of the measurement keeps the lines of the interrupts in the cache, so its share is smaller in a build whose songs push them out. With the scan of `fm1`, the unit took 16.4% beside the loop, and the model gives 16.5%.
 
-| Scan | Cycles in a slot of 64,000, model | Share of a core, model |
-| --- | --- | --- |
-| Of `fm1`, with its wait | 9,065 | 14.2% |
-| The present one | 2,560 | 4.0% |
+| Build | Cycles in a slot of 64,000, model | Share of a core in a song, model | Beside the loop, model |
+| --- | --- | --- | --- |
+| Scan of `fm1` with its wait, engine in flash | 13,100 to 13,400 | 20.9 to 21.2% | 16.5% |
+| Present scan, engine in RAM | 2,500 to 2,880 | 3.9 to 4.5% | 4.3% |
 
-The model counts an access to a port like one to the RAM, and the figures of felucca-bsp are longer. The 240 reads and writes of a sweep take 17.8 us by those figures, or 0.81% of a core. The share on the unit can therefore be up to about 4.8% (calculated).
+The model counts an access to a port like one to the RAM, and the figures of felucca-bsp are longer. The 240 reads and writes of a sweep take 17.8 us by those figures, or 0.81% of a core. The share beside the loop on the unit can therefore be up to about 5.1% (calculated).
 
 A later change can switch some rows of a column off earlier, to dim single lights within the slot. It would set further alarms between Read and Blank, and leave the two interrupts as they are.
 
@@ -253,7 +253,7 @@ felucca-bsp also takes no lock, and reports 3,125 ns for 14 of 16 bits, which is
 | Data before the clock | 149 ns | 125 ns |
 | Clock before the latch | 149 ns | 110 ns |
 
-A sweep has 120 edges: 16 of the data, 82 of the clock, and 22 of the latch. The second read and write of each edge takes 8.9 us in a sweep of 2.2 ms, or 0.40% of a core. The data edges that are left out save 1.9 us, so 0.32% is left (calculated). The model without misses gives 3.8% for all interrupts with both changes, and 3.5% without them. The lengths rest on the figures of another project and on no measurement on the unit (question 7 in Section 9).
+A sweep has 120 edges: 16 of the data, 82 of the clock, and 22 of the latch. The second read and write of each edge takes 8.9 us in a sweep of 2.2 ms, or 0.40% of a core. The data edges that are left out save 1.9 us, so 0.32% is left (calculated). The model without misses gives 3.4% for all interrupts in the slowest blocks. The lengths rest on the figures of another project and on no measurement on the unit (question 7 in Section 9).
 
 `matrix.rs` of `vave-panel` holds what needs no hardware: the words, the positions, the filter of the contacts, and the decoder of the knobs. They follow `fm1`. A press counts after two closed sweeps and a release after eight open ones. `panel_lines.rs` holds the registers. The firmware lets `fm1` set up the pins and the converter, and keeps its `Controls` without calling its scan. `Changes::switches` gives the buttons before the keys, so a key that goes down in the same sweep as a button already has the meaning that the button gives it.
 
@@ -367,7 +367,7 @@ These checks follow step 4 of the bootstrap session (Section 7.2 of `docs/design
 | U2: first run from RAM | Watch the unit. The agent runs `status`, then `test play-demo` twice, and collects for 4 minutes. | `ram_code_refused = no`. After the second command the lights go dark, and the agent gets reports whose numbers go on. | If the status says `yes`, the windows are closed: keep the four `values`, and go on with the proofs. If the unit restarts or does not answer, do not repeat it. The agent reads the records in download mode, and the engine goes back into the flash. |
 | U2: restart without a power cycle | Leave the power switch alone. The agent runs `test stop-masked`, waits for the restart, and repeats the row above. | The same, and the keep-alive answer names the watchdog | As above. A failure only here points to old code in a cache (Section 3.5 of `docs/design/device-toolchain.md`). |
 | U3: lights after a hang | Start the song with PLAY, and look at the lights while the agent runs `test stop-masked`, and after the restart `test panic`. | All lights go dark at once and stay dark for about 8 s, until the unit starts again. | One to three bright lights do no known harm in 8 s. Do not repeat the test, and correct it before the next build. |
-| U4: share of the interrupts | Do not touch the unit during the 4 minutes of U2. | `just song-times FILE` prints the share. It should be from 4% to 5% (Section 5.2). | Above 8%, the time of the songs is not to be trusted. Look for the cause in the slot before anyone chooses more functions for the RAM. |
+| U4: share of the interrupts | Do not touch the unit during the 4 minutes of U2. | `just song-times FILE` prints the share. It should be from 4% to 5.5% (Section 5.2). | Above 8%, the time of the songs is not to be trusted. Look for the cause in the slot before anyone chooses more functions for the RAM. |
 
 U3 needs a start after U2, because the measurement takes no input until the next reset. Before each command that stops the image, the agent waits until `keep-alive` shows a count of starts of 0, because three such stops in a row lead to download mode. The agent also stores the two windows, which `vave-unit records` prints after the first read of the records. Keep-alive messages have to go on between the checks, except during `status`, because each of them also takes a report of the values.
 
