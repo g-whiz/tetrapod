@@ -9,7 +9,7 @@ use vave_demo::{Frame, Memory, Sound};
 use vave_dsp::{decoder::Speed, three_bit::Decoder};
 use vave_engine::Recording;
 use vave_seq::{ClipIndex, Command, Launch, TrackIndex};
-use vave_ui::{Button, Control, Event, Interface, Key, Knob, Session, Time, fill_with_demo};
+use vave_ui::{Button, Control, Event, Interface, Key, Knob, Send, Session, Time, fill_with_demo};
 
 const SECOND: usize = 344 * 128;
 
@@ -125,22 +125,63 @@ fn a_changed_chop_sounds_at_its_next_note() {
     assert!(unchanged != changed, "the sampler keeps the old chop");
 }
 
+/// Turns both sends of the last track down in the mixer.
+fn turn_sends_down(session: &mut Session) {
+    let mut interface = Interface::new();
+    let time = Time::from_millis(0);
+    let mixer = Control::Key(Key::black(1).unwrap());
+    let next_row = Event::Turn(Knob::Select, 1);
+    let down = Event::Turn(Knob::Four, i8::MIN);
+    let events = [
+        Event::Press(mixer),
+        Event::Release(mixer),
+        next_row,
+        next_row,
+        down,
+        next_row,
+        down,
+    ];
+    for event in events {
+        interface.handle(event, session, time);
+    }
+}
+
+/// The song sends its pads to both effects. Without the memory it has to sound as if it sent
+/// nothing.
 #[test]
 fn the_song_plays_on_without_the_memory_of_its_effects() {
-    let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
-    let mut session = Box::new(Session::new());
-    session.set_breaks(sound.breaks());
-    fill_with_demo(&mut session).unwrap();
-    let mut frames = vec![[0; 2]; SECOND];
-    let launch = Launch::Start(ClipIndex::new(0).unwrap());
-    session.command(Command::Launch(TrackIndex::new(3).unwrap(), launch));
-    session.command(Command::Start);
-    sound.render(&mut session, &mut frames);
-    let lines = sound.take_lines().unwrap();
-    lines.delay.fill(i16::MAX);
-    lines.reverb.fill(i16::MAX);
-    sound.render(&mut session, &mut frames);
-    assert!((1..1 << 23).contains(&peak(&frames)));
-    let mut samples = lines.delay.iter().chain(&lines.reverb);
-    assert!(samples.all(|sample| *sample == i16::MAX));
+    let track = TrackIndex::new(3).unwrap();
+    let play = |has_sends: bool, has_memory: bool| {
+        let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
+        let mut session = Box::new(Session::new());
+        session.set_breaks(sound.breaks());
+        fill_with_demo(&mut session).unwrap();
+        if !has_sends {
+            turn_sends_down(&mut session);
+            let strip = session.mixer().strip(track);
+            assert_eq!(
+                [Send::Delay, Send::Reverb].map(|send| strip.send(send)),
+                [0; 2]
+            );
+        }
+        if !has_memory {
+            assert!(sound.take_lines().is_some());
+        }
+        let launch = Launch::Start(ClipIndex::new(0).unwrap());
+        session.command(Command::Launch(track, launch));
+        session.command(Command::Start);
+        let mut frames = vec![[0; 2]; SECOND];
+        sound.render(&mut session, &mut frames);
+        frames
+    };
+    let dry = play(false, true);
+    assert!(peak(&dry) > 1 << 16);
+    assert!(
+        play(true, true) != dry,
+        "the song sends nothing to the effects"
+    );
+    assert!(
+        play(true, false) == dry,
+        "the sends are heard without their effects"
+    );
 }
