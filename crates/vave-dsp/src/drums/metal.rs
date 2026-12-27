@@ -15,7 +15,7 @@ use crate::{
     filter::{BandPass, HighPass, Resonance},
     noise::Random,
     sine,
-    unrolled::each_with,
+    unrolled::{each, each_with},
 };
 
 const TICK: usize = crate::TICK_FRAMES as usize;
@@ -383,18 +383,20 @@ struct Constants {
     bites: [f32; 2],
     /// The share of the squares that passes beside the bands.
     open: f32,
-    /// The high-pass of both bands, or of the first one if the second has its own.
+    /// The high-pass of both bands, or of the first one if the sound has [`Dirt`].
     low_cut: f32,
-    second_low_cut: Option<f32>,
     /// See [`cut_off`].
     cuts: [f32; 2],
     dirt: Option<Dirt>,
 }
 
 /// What the circuit adds to the squares ahead of the bands, which fills the gaps between
-/// their harmonics.
+/// their harmonics. The second band of such a sound has a high-pass of its own and no
+/// [open](Constants::open) squares.
 #[derive(Clone, Copy, Debug)]
 struct Dirt {
+    /// The high-pass of the second band.
+    second_low_cut: f32,
     /// The share of the square of the signal, which adds sums and differences.
     square: f32,
     /// The largest sample of a noise.
@@ -411,7 +413,6 @@ impl Constants {
         bites: [1.0; 2],
         open: 0.0,
         low_cut: 0.0,
-        second_low_cut: None,
         cuts: [0.0; 2],
         dirt: None,
     };
@@ -449,9 +450,9 @@ impl Kind {
                 fast: 0.831_6,
                 bites: [0.096_6, 1.0],
                 low_cut: 16_056.0,
-                second_low_cut: Some(1582.7),
                 cuts: [0.063_85, 0.066_27],
                 dirt: Some(Dirt {
+                    second_low_cut: 1582.7,
                     square: 0.230_5,
                     noise: 0.356_4,
                 }),
@@ -594,9 +595,10 @@ impl Falls {
 /// };
 /// let mut hat = Metal::new(Kind::ClosedHat, 1, settings);
 /// let (mut pair, mut all, mut output) = ([0.0; 32], [0.0; 32], [0.0; 32]);
+/// let mut memory = [0.0; 32];
 /// while !hat.is_finished() {
 ///     oscillators.render(loops, &mut pair, &mut all);
-///     hat.render(&all, &mut output);
+///     hat.render(&all, &mut memory, &mut output);
 /// }
 /// # Ok::<(), vave_dsp::RangeError>(())
 /// ```
@@ -652,7 +654,7 @@ impl Metal {
             }),
             bite: Line::new(FULL_BITE * settings.bite.value()),
             high_pass: high_pass(constants.low_cut),
-            second_high_pass: constants.second_low_cut.map(high_pass),
+            second_high_pass: constants.dirt.map(|dirt| high_pass(dirt.second_low_cut)),
             noise: Random::new(seed),
             is_new: true,
         }
@@ -680,8 +682,11 @@ impl Metal {
     /// [`Oscillators::render`] for the hi-hats. The frames that only one of the
     /// slices has stay as they are. The function is safe to call in the audio path.
     ///
+    /// A cymbal computes in `memory`, which may hold anything before and after. The caller lends
+    /// it, because clearing it for each call would take time.
+    ///
     /// All `squares` are finite, because one that is not stays in the filters.
-    pub fn render(&mut self, squares: &[f32], output: &mut [f32]) {
+    pub fn render(&mut self, squares: &[f32], memory: &mut [f32; TICK], output: &mut [f32]) {
         let mut done = 0;
         while let (Some(squares @ [_, ..]), Some(rest @ [_, ..])) =
             (squares.get(done..), output.get_mut(done..))
@@ -690,7 +695,7 @@ impl Metal {
             if starts {
                 self.start_segment();
             }
-            self.render_part(&squares[..frames], &mut rest[..frames]);
+            self.render_part(&squares[..frames], memory, &mut rest[..frames]);
             done += frames;
         }
     }
@@ -761,10 +766,8 @@ impl Metal {
             let ratio = ratio(settings.low_cut.semitones());
             self.high_pass
                 .set(shifted(constants.low_cut, ratio), resonance(FLAT));
-            if let (Some(filter), Some(hertz)) =
-                (&mut self.second_high_pass, constants.second_low_cut)
-            {
-                filter.set(shifted(hertz, ratio), resonance(FLAT));
+            if let (Some(filter), Some(dirt)) = (&mut self.second_high_pass, constants.dirt) {
+                filter.set(shifted(dirt.second_low_cut, ratio), resonance(FLAT));
             }
         }
     }
@@ -780,33 +783,34 @@ impl Metal {
     }
 
     /// Renders a part of a segment.
-    fn render_part(&mut self, squares: &[f32], output: &mut [f32]) {
-        let mut memory;
-        let squares = match self.constants.dirt {
-            Some(dirt) => {
-                memory = [0.0; TICK];
-                self.shape(dirt, squares, &mut memory)
-            }
-            None => squares,
+    fn render_part(&mut self, squares: &[f32], memory: &mut [f32; TICK], output: &mut [f32]) {
+        let (memory, _) = memory.split_at_mut(squares.len().min(TICK));
+        let dirt = self.constants.dirt;
+        let squares = if let Some(dirt) = dirt {
+            self.shape(dirt, squares, memory);
+            &*memory
+        } else {
+            squares
         };
         let bite = self.bite;
         if self.bands[0].level.is_silent() {
             output.fill(0.0);
         }
         self.render_band(0, bite, squares, output, |output, sample| *output = sample);
-        if self.second_high_pass.is_none() {
+        if dirt.is_none() {
             self.render_band(1, bite, squares, output, |output, sample| *output += sample);
-            self.high_pass.process(output);
-            return;
         }
         self.high_pass.process(output);
-        let mut memory = [0.0; TICK];
-        let (part, _) = memory.split_at_mut(output.len().min(TICK));
-        self.render_band(1, bite, squares, part, |output, sample| *output = sample);
         if let Some(high_pass) = &mut self.second_high_pass {
-            high_pass.process(part);
+            let ([_, band], [_, strength]) = (&mut self.bands, self.constants.bites);
+            if band.level.is_silent() {
+                memory.fill(0.0);
+            } else {
+                self.bite = band.replace(memory, (bite, strength));
+            }
+            high_pass.process(memory);
+            each_with(output, memory, |output, sample| *output += sample);
         }
-        each_with(output, part, |output, sample| *output += sample);
     }
 
     /// Gives `put` the samples of a band, and none if it is silent. `bite` is its state
@@ -827,19 +831,18 @@ impl Metal {
         }
     }
 
-    /// Writes `squares` with `dirt` to `memory`, and returns the part for them. While no
-    /// band can be heard, only the noise moves on.
+    /// Writes `squares` with `dirt` over `part`, which has their length. While no band can be
+    /// heard, only the noise moves on.
     ///
     /// The oscillators run on, so a hit starts in the middle of their squares. The bands
     /// start as if the first value had lasted for long, because the step would click by
     /// chance, once louder and once softer.
-    fn shape<'a>(&mut self, dirt: Dirt, squares: &[f32], memory: &'a mut [f32; TICK]) -> &'a [f32] {
-        let (part, _) = memory.split_at_mut(squares.len().min(TICK));
+    fn shape(&mut self, dirt: Dirt, squares: &[f32], part: &mut [f32]) {
         if !self.is_new && self.bands.iter().all(|band| band.level.is_silent()) {
             for _ in &*part {
                 self.noise.skip();
             }
-            return part;
+            return;
         }
         let (mut noise, gain) = (self.noise, WORD * dirt.noise);
         each_with(part, squares, |output, sample| {
@@ -854,7 +857,6 @@ impl Metal {
                 band.filter.settle(*first);
             }
         }
-        part
     }
 }
 
@@ -888,6 +890,20 @@ impl Band {
                     put(output, band.advance(square) + open * square);
                 });
             }
+        });
+        self.level = level;
+        bite
+    }
+
+    /// Does the same as [`render`](Self::render) in place, for a sound without open squares.
+    #[inline]
+    fn replace(&mut self, samples: &mut [f32], (mut bite, strength): (Line, f32)) -> Line {
+        let mut level = self.level;
+        self.filter.for_groups(samples.len(), |frames, band| {
+            each(&mut samples[frames], |sample| {
+                let filtered = band.advance(*sample);
+                *sample = level.advance() * (filtered + strength * bite.advance() * filtered.abs());
+            });
         });
         self.level = level;
         bite

@@ -13,7 +13,11 @@ use super::{
     settings::{Settings, Values},
     unison::Part,
 };
-use crate::{TickBuffer, note::pan_gains, voices::NoteFrames};
+use crate::{
+    TickBuffer,
+    note::pan_gains,
+    voices::{NoteFrames, TickSum},
+};
 
 const TICK: usize = TICK_FRAMES as usize;
 
@@ -46,7 +50,7 @@ pub(super) struct Tone {
 }
 
 impl Tone {
-    /// Adds the next tick of `tone` to both channels, in which the note `next` can start.
+    /// Adds the next tick of `tone` to `sum`, in which the note `next` can start.
     ///
     /// The samples ahead of the gain go to `samples`. `last` holds those of the tick before,
     /// and it is changed to what fits the gain and the voice after this tick. What `samples`
@@ -61,14 +65,12 @@ impl Tone {
         frames: NoteFrames,
         settings: &Settings,
         values: &Values,
-        [left, right]: [&mut TickBuffer; 2],
+        sum: &mut TickSum<'_>,
         [last, samples]: [&mut TickBuffer; 2],
         second: &mut TickBuffer,
     ) {
         let place = |frame: Option<u16>| frame.map(usize::from);
         let start = place(frames.start()).unwrap_or(0).min(TICK);
-        let (left_before, left) = left.split_at_mut(start);
-        let (right_before, right) = right.split_at_mut(start);
         let (samples_before, samples) = samples.split_at_mut(start);
         let tone = match (tone, next) {
             (Some(tone), None) => {
@@ -77,7 +79,7 @@ impl Tone {
             }
             (Some(tone), Some((note, part))) => {
                 let end = place(frames.previous_end()).filter(|end| *end < start);
-                tone.add_part(end, left_before, right_before, samples_before, second);
+                tone.add_part(end, sum, 0, samples_before, second);
                 let factor = tone.take_over(note, part, settings, values, TICK - start);
                 if (factor - 1.0).abs() > 0.0 {
                     for sample in last.iter_mut().chain(samples_before) {
@@ -94,7 +96,7 @@ impl Tone {
             (None, None) => return,
         };
         let end = place(frames.end()).map(|end| end.saturating_sub(start));
-        tone.add_part(end, left, right, samples, second);
+        tone.add_part(end, sum, start, samples, second);
     }
 
     /// Starts `note`, of which the tick holds this number of `frames`.
@@ -240,13 +242,13 @@ impl Tone {
         self.level * self.envelope.level()
     }
 
-    /// Adds the next frames to both channels, of which the note ends at `end`. The samples
-    /// ahead of the gain go to `samples`, which has the length of the channels.
+    /// Adds the next frames to `sum` from the frame `start` on. The note ends at the frame `end`
+    /// after it. The samples ahead of the gain go to `samples`, which sets the number of frames.
     fn add_part(
         &mut self,
         end: Option<usize>,
-        left: &mut [f32],
-        right: &mut [f32],
+        sum: &mut TickSum<'_>,
+        start: usize,
         samples: &mut [f32],
         second: &mut TickBuffer,
     ) {
@@ -261,19 +263,19 @@ impl Tone {
         } else {
             self.envelope.process(samples);
         }
-        self.gain.add(samples, left, right);
+        sum.add(&mut self.gain, start, samples);
     }
 
     fn render_oscillators(&mut self, output: &mut [f32], second: &mut [f32]) {
-        for ((oscillator, shape), samples) in self
-            .oscillators
-            .iter_mut()
-            .zip(self.shapes)
-            .zip([&mut *output, &mut *second])
-        {
-            oscillator.render(shape, samples);
+        let [first, last] = &mut self.oscillators;
+        let [first_shape, last_shape] = self.shapes;
+        first.render(first_shape, output);
+        if self.mix.is_ramping() {
+            last.render(last_shape, second);
+            self.mix.blend(output, second);
+        } else {
+            last.blend(last_shape, self.mix.target(), output);
         }
-        self.mix.blend(output, second);
     }
 }
 

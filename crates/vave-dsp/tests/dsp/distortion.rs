@@ -1,6 +1,9 @@
 use core::f64::consts::TAU;
 
-use vave_dsp::distortion::{Distortion, Drive};
+use vave_dsp::{
+    StereoGain,
+    distortion::{Distortion, Drive},
+};
 
 use crate::support::{
     SAMPLE_RATE, decibels,
@@ -156,4 +159,77 @@ fn a_distortion_stays_finite_and_falls_silent() {
 #[test]
 fn the_state_of_a_distortion_is_small() {
     assert!(size_of::<Distortion>() <= 48);
+}
+
+#[test]
+fn a_drive_that_comes_back_sets_in_again() {
+    let mut distortion = distortion(0.0);
+    let mut settle = |drive, frames| {
+        distortion.set(Drive::new(drive).unwrap());
+        let (mut left, mut right) = (vec![0.5; frames], vec![0.5; frames]);
+        distortion.process(&mut left, &mut right);
+        f64::from(left[frames - 1])
+    };
+    assert!((settle(0.0, TICK + 8) - curve(0.5)).abs() < 1e-6);
+    assert!((settle(20.0, TICK + 8) - 1.0).abs() < 1e-6);
+    assert!((settle(0.0, TICK + 8) - curve(0.5)).abs() < 1e-6);
+}
+
+#[test]
+fn the_same_drive_again_does_not_disturb_a_change() {
+    let run = |repeats: bool| {
+        let mut distortion = distortion(0.0);
+        distortion.set(Drive::new(12.0).unwrap());
+        let (mut left, mut right) = ([0.3; TICK + 8], [-0.2; TICK + 8]);
+        for (left, right) in left.chunks_mut(8).zip(right.chunks_mut(8)) {
+            distortion.process(left, right);
+            if repeats {
+                distortion.set(Drive::new(12.0).unwrap());
+            }
+        }
+        [left, right].map(|channel| channel.map(f32::to_bits))
+    };
+    assert_eq!(run(true), run(false));
+}
+
+/// Compares the common pass with two passes, over parts whose ends lie inside the change of the
+/// drive and past it.
+fn assert_level_changes_nothing(new_level: Option<[f32; 2]>) {
+    let mut random = Random::new(23);
+    let left: Vec<f32> = (0..101).map(|_| random.sample()).collect();
+    let right: Vec<f32> = (0..101).map(|_| random.sample()).collect();
+    let run = |is_common: bool| {
+        let (mut left, mut right) = (left.clone(), right.clone());
+        let mut distortion = distortion(3.0);
+        distortion.set(Drive::new(21.0).unwrap());
+        let mut level = StereoGain::new(0.5, 0.25);
+        if let Some([left, right]) = new_level {
+            level.set(left, right);
+        }
+        let mut start = 0;
+        for end in [7, 20, 61, 101] {
+            let (left, right) = (&mut left[start..end], &mut right[start..end]);
+            if is_common {
+                distortion.process_with_level(&mut level, left, right);
+            } else {
+                distortion.process(left, right);
+                level.process(left, right);
+            }
+            start = end;
+        }
+        let bits =
+            |samples: Vec<f32>| -> Vec<u32> { samples.into_iter().map(f32::to_bits).collect() };
+        [bits(left), bits(right)]
+    };
+    assert_eq!(run(true), run(false));
+}
+
+#[test]
+fn a_resting_level_gives_the_same_bits_in_one_pass() {
+    assert_level_changes_nothing(None);
+}
+
+#[test]
+fn a_moving_level_gives_the_same_bits_as_a_second_pass() {
+    assert_level_changes_nothing(Some([1.0, 0.0]));
 }

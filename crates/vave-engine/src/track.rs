@@ -431,9 +431,8 @@ impl Chain {
     /// The function stays a call, because few ticks have events and its code is large.
     #[inline(never)]
     fn apply_events(&mut self, input: &TrackInput<'_>, tick: TickIndex, report: &mut TrackReport) {
-        for event in input.events.events(input.track, tick) {
-            self.apply(event, input.recordings, report);
-        }
+        let events = input.events.events(input.track, tick);
+        events.for_each(|event| self.apply(event, input.recordings, report));
     }
 
     fn apply(&mut self, event: Event, recordings: &[Recording<'_>], report: &mut TrackReport) {

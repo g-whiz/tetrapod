@@ -26,7 +26,7 @@ Everything here is a proposal, except where it cites an owner decision. Section 
 ### 3.1. Common Rules
 
 - Audio and parameters are `f32` (PROP-7), because the chip adds and multiplies `f32` in about 2 cycles and divides in 3 to 4, and no CPU SIMD is documented (Section 2 of `docs/research/hardware.md`). Phases are `u32`, the decoder uses 32-bit integers, and delay memory holds 16-bit samples to save RAM. No kernel uses `f64` or a 64-bit multiply.
-- A kernel processes slices of 1 to 128 frames in place, because control ticks and note events split a block. Inserts take one slice per stereo channel. Parameters are newtypes that refuse NaN and values out of range. The caller lends the delay memory.
+- A kernel processes slices of 1 to 128 frames in place, because control ticks and note events split a block. Section 3.2 lists the functions that read their input from other slices or work in lent memory. Inserts take one slice per stereo channel. Parameters are newtypes that refuse NaN and values out of range. The caller lends the delay memory.
 - `core` has no `tan`, `exp2`, or `log2` for `f32`, so `vave-dsp` gets its own. Their relative error is at most 0.00001 for `exp2` and 0.0001 for `tan` up to 20 kHz, and the absolute error of `log2` at most 0.0001. `docs/design/modulation.md` plans the same `exp2`, and `vave-dsp` holds the only one. The distortion, the compressor, and the EQ turn decibels into a factor through its `decibels_to_gain`, and the reverb needs `exp2` for its decay time.
 
 ### 3.2. Algorithms
@@ -53,6 +53,16 @@ All kernels are written from the cited descriptions, and no code is copied. The 
 | DC blocker | High-pass filter of the first order at 5 Hz (Section 8.2.4 of `docs/design/engine.md`) | 8 bytes | Stereo |
 | Limiter | One gain for both channels, with an instant attack (Section 8.3 of `docs/design/engine.md`) | 8 bytes | Stereo |
 | Modulation | `TrackModulation` of the crate `vave-mod` | `docs/design/modulation.md` | The same |
+
+These functions save a copy, a buffer, or a second pass over the samples, and give the same bits as the function in the table:
+
+| Function | What it saves |
+| --- | --- |
+| `Delay::render` and `Reverb::render`, `render(&mut self, input: [&[f32]; 2], left: &mut [f32], right: &mut [f32], line: &mut [i16])` | A copy of the input, which they read from its own slices |
+| `Oscillator::blend(&mut self, shape: Shape, amount: f32, output: &mut [f32])` | The buffer of a second oscillator whose share rests |
+| `Distortion::process_with_level(&mut self, level: &mut StereoGain, left: &mut [f32], right: &mut [f32])` | A second pass for the level while it rests |
+
+`Metal::render(&mut self, squares: &[f32], memory: &mut [f32; TICK], output: &mut [f32])` computes a cymbal in `memory`, so it clears no buffer of its own.
 
 The filter computes its coefficients for groups of 8 frames, and only while a parameter moves. An output that does not change has a loop of its own, which leaves out the mix of the three outputs. `process_mono` filters one channel, so a voice pays for one channel only.
 
@@ -329,7 +339,7 @@ The full load renders 4 tracks. It adds the modulation of their voices, a distor
 
 A track plays a break, 4 drum hits of different pitches (OD-50), or 4 synthesizer voices of 2 oscillators and a filter. The number of synthesizer voices is an assumption, because it is open. At most one track can play breaks (OD-49) and at most two can play drums (OD-52). A break needs the 2 voices of OD-10 only while a slice replaces another one, which fades out over 2 blocks and reads no parameters. The modulation therefore computes one voice for it.
 
-The slowest load consists of 2 drum tracks, 1 break track, and 1 synthesizer track. By the estimate of Section 5.5, a drum track costs the most, and a break track costs 23 to 30 thousand cycles less than a synthesizer track. The load still has a break track, because only this one also reads much sample data from flash, which the estimate leaves out. If the reads of 8 to 12 thousand cycles in Section 5.5 are all that they add, a second synthesizer track in its place would raise the slowest load by 1 to 2%. This holds for the hand-made voices. Section 5.6 has the sums for the real ones. All of that falls on CPU0, so Section 5.5 gives rows of their own for this case and judges each core by the larger value. A clearly different ranking after a change to the kernels changes the load.
+The slowest load consists of 2 drum tracks, 1 break track, and 1 synthesizer track. By the estimate of Section 5.5, a drum track costs the most, and a break track costs 20 to 29 thousand cycles less than a synthesizer track. The load still has a break track, because only this one also reads much sample data from flash, which the estimate leaves out. If the reads of 8 to 12 thousand cycles in Section 5.5 are all that they add, a second synthesizer track in its place would raise the slowest load by 1 to 2%. This holds for the hand-made voices. Section 5.6 has the sums for the real ones. All of that falls on CPU0, so Section 5.5 gives rows of their own for this case and judges each core by the larger value. A clearly different ranking after a change to the kernels changes the load.
 
 This load stacks worst cases that rarely meet in music:
 
@@ -475,7 +485,7 @@ The tables show the slowest block of each load in thousands of cycles, with the 
 
 | Case at 3 | Both cores | CPU1 | CPU0 | Left on CPU1 | Other core, on CPU1 | Left on CPU0 | Other core, on CPU0 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Slowest load | 978 | 642 | 342 | 82 | 35 | 19 | 18 |
+| Slowest load | 973 | 636 | 343 | 87 | 35 | 18 | 18 |
 | The same with 2 synthesizer tracks on CPU0 | 994 | 638 | 363 | 85 | 36 | -2 | 19 |
 | With a control tick of 64 frames (OD-51) | 878 | 585 | 297 | 140 | 33 | 65 | 16 |
 | The same with 2 synthesizer tracks on CPU0 | 892 | 585 | 311 | 140 | 33 | 51 | 16 |
@@ -483,7 +493,7 @@ The tables show the slowest block of each load in thousands of cycles, with the 
 | The same with 2 synthesizer tracks on CPU0 | 948 | 591 | 363 | 134 | 33 | -2 | 19 |
 | With both | 831 | 537 | 297 | 189 | 30 | 65 | 16 |
 | The same with 2 synthesizer tracks on CPU0 | 846 | 537 | 311 | 189 | 30 | 51 | 16 |
-| Busy load | 898 | 592 | 313 | 133 | 32 | 49 | 16 |
+| Busy load | 891 | 584 | 315 | 140 | 32 | 47 | 16 |
 
 At 3, the first and the last row come from the present image. At `"s"`, they come from an earlier one, whose loads compute the same. The other rows come from earlier builds, less what the shorter sine of the FM pair now saves in their drum hits, and with what the present EQ adds (calculated). The sine saves 10 at `"s"` and 16 at 3 with two drum tracks, and half of it with one.
 
@@ -492,26 +502,26 @@ The rows with 2 synthesizer tracks on CPU0 come from a trial in which a synthesi
 By the calibrated value plus 3% and the work of the other core:
 
 - At `"s"`, no case keeps cycles on both cores. The case with both changes and the break track on CPU0 comes closest and lacks 3 thousand there. The busy load lacks 16 thousand on CPU1 and 22 on CPU0.
-- At 3, the slowest load and OD-52 alone lack 21 thousand on CPU0 if CPU0 renders 2 synthesizer tracks. With the break track, 1 and 3 thousand are left there.
-- All other cases at 3 keep cycles on both cores. CPU0 is the tight one, with 33 thousand left in the busy load and 35 in the case with OD-51 and 2 synthesizer tracks. Between 46 and 69 cache misses use this up at 720 or 480 cycles each (calculated). A block of the busy load runs 616 lines on CPU1 at 3, and the cache holds 512.
+- At 3, the slowest load and OD-52 alone lack 21 thousand on CPU0 if CPU0 renders 2 synthesizer tracks. With the break track, the slowest load leaves nothing there and OD-52 leaves 3 thousand.
+- All other cases at 3 keep cycles on both cores. CPU0 is the tight one, with 31 thousand left in the busy load and 35 in the case with OD-51 and 2 synthesizer tracks. Between 43 and 64 cache misses use this up at 720 or 480 cycles each (calculated). A block of the busy load runs 640 lines on CPU1 at 3, and the cache holds 512.
 
 The rows with OD-51 and OD-52 are calculated from the parts and not from a build, and so are their instructions. A longer control tick halves the modulation, which saves 110 at `"s"` and 94 at 3. It also sets the parameters of the voices and effects half as often, which the rows do not count. The other track saves 53 and 54.
 
 Step 3 of Section 5.3 follows after step 2. Half of the voices of the 2 synthesizers that are then left save 70 at `"s"` and 62 at 3, and also their part of the modulation (calculated).
 
-The low and the high value of the slowest load are 1,160 to 1,319 at `"s"` and 977 to 1,110 at 3. Those of the busy load are 1,074 to 1,224 and 894 to 1,019. A block of the slowest load in which no note starts takes at least 1,070 at `"s"` and 917 at 3 by the calibrated value.
+The low and the high value of the slowest load are 1,160 to 1,319 at `"s"` and 973 to 1,106 at 3. Those of the busy load are 1,074 to 1,224 and 888 to 1,011. A block of the slowest load in which no note starts takes at least 1,070 at `"s"` and 912 at 3 by the calibrated value.
 
 These figures also move when only the code around the loads changes. While `vave-engine` grew up to the mixer, the slowest load took between 1,089 and 1,094 at `"s"`, and it computed the same bits. Most of the difference lies in the drum hits. The present EQ then added 63 there and 34 at 3. The cause is probably that the compiler inlines other functions once they have a second caller (inferred). A difference of up to 0.5% between two versions therefore says nothing about a kernel.
 
-A stage can cost more in another block than in the slowest one. If each stage took its largest value at once, the slowest load would take 1,147 at `"s"` instead of 1,145, and the busy load 1,072 instead of 1,061. The part of CPU0 in the busy load would take 374 instead of 365. At 3, the busy load would take 906 instead of 898 and its part of CPU0 319 instead of 313. No block of the loads takes that much, because the stages need the most in different blocks.
+A stage can cost more in another block than in the slowest one. If each stage took its largest value at once, the slowest load would take 1,147 at `"s"` instead of 1,145, and the busy load 1,072 instead of 1,061. The part of CPU0 in the busy load would take 374 instead of 365. At 3, the busy load would take 901 instead of 891 and its part of CPU0 322 instead of 315. No block of the loads takes that much, because the stages need the most in different blocks.
 
 One track costs this much, with its modulation, its three inserts, and its level and pan:
 
 | Track in its slowest form | At `"s"` | At 3 |
 | --- | --- | --- |
-| 4 drum hits that replace 4 others | 261 | 230 |
-| 4 synthesizer voices | 212 | 182 |
-| A break slice that replaces another one | 183 | 159 |
+| 4 drum hits that replace 4 others | 261 | 232 |
+| 4 synthesizer voices | 212 | 181 |
+| A break slice that replaces another one | 183 | 161 |
 
 The two slices read up to 16 lines of 64 bytes from flash in the block in which they start. If none of them is cached, these add 8 to 12 (calculated). A break track then still costs less than a synthesizer track.
 
@@ -529,41 +539,41 @@ The loads play drum hits with a recording and a tone, and none with a drum model
 | Kernel | At `"s"` | Settings that move in each tick, at `"s"` | At 3 | Settings that move, at 3 | Start, with settings that move, at 3 |
 | --- | --- | --- | --- | --- | --- |
 | The oscillators of a kit, for one width of the squares | 13.0 | - | 4.4 | - | - |
-| `Kick`, 909 bass drum | 17.6 | 18.6 | 17.5 | 18.2 | 19.6 |
+| `Kick`, 909 bass drum | 17.6 | 18.6 | 17.5 | 18.0 | 19.6 |
 | `Snare`, 909 snare | 18.7 | 23.2 | 18.0 | 21.6 | 23.0 |
-| `Metal`, 808 open hi-hat | 11.6 | 19.7 | 10.8 | 17.4 | 20.9 |
-| `Metal`, 808 cymbal | 27.2 | 42.5 | 26.3 | 38.9 | 41.3 |
-| `Metal`, 808 cowbell | - | 31.2 | - | 28.9 | 31.6 |
-| `Clap`, 808 clap | 13.6 | 17.6 | 12.6 | 15.5 | 16.0 |
+| `Metal`, 808 open hi-hat | 11.6 | 19.7 | 10.5 | 17.0 | 20.5 |
+| `Metal`, 808 cymbal | 27.2 | 42.5 | 22.3 | 34.4 | 36.9 |
+| `Metal`, 808 cowbell | - | 31.2 | - | 28.5 | 31.2 |
+| `Clap`, 808 clap | 13.6 | 17.6 | 12.6 | 15.5 | 16.1 |
 
-For comparison, one hit with a recording and a tone takes 27.5 at `"s"` and 26.3 at 3 in the busy load, with its level, its pan, and its part of the ring-down. Level and pan take 5.0 for a stereo signal, which is the upper limit for a hit. A kit renders the oscillators only while a hit of `Metal` sounds, once for the hi-hats and the cowbell and once for the cymbal.
+For comparison, one hit with a recording and a tone takes 27.5 at `"s"` and 26.5 at 3 in the busy load, with its level, its pan, and its part of the ring-down. Level and pan take 5.0 for a stereo signal, which is the upper limit for a hit. A kit renders the oscillators only while a hit of `Metal` sounds, once for the hi-hats and the cowbell and once for the cymbal.
 
 The kernels `kit-*` time the kit of `vave-engine`. Four hits start in the same block and replace the four that sound, which is the slowest case. The start includes the choice of the voices in `note_on`. All settings that the table counts move in every tick. The kernels give these calibrated values in thousands of cycles, for one kit and its slowest block, without the modulation of the track:
 
 | Kernel | Hits | Settings per hit that move in each tick | At `"s"` | At 3 |
 | --- | --- | --- | --- | --- |
-| `kit-models` | Cymbal and three snares | 8 | 224 | 168 |
-| `kit-plain` | The same | 2 | 215 | 159 |
-| `kit-recordings` | Four with a recording of 3 bits and a tone | 8 | 215 | 165 |
-| `kit-recordings-4-bit` | Four with a recording of 4 bits and a tone | 8 | 205 | 157 |
-| Hand-made hits of the loads | Four with a recording and a tone | - | 110 | 105 |
+| `kit-models` | Cymbal and three snares | 8 | 224 | 160 |
+| `kit-plain` | The same | 2 | 215 | 152 |
+| `kit-recordings` | Four with a recording of 3 bits and a tone | 8 | 215 | 164 |
+| `kit-recordings-4-bit` | Four with a recording of 4 bits and a tone | 8 | 205 | 156 |
+| Hand-made hits of the loads | Four with a recording and a tone | - | 110 | 106 |
 
 - The modulation of the track takes 28 at `"s"` and 25 at 3 with 8 settings per hit, and 14 and 13 with 2. Its modulators are LFOs that belong to the track. Modulators of a voice cost more. The loads count their own modulation.
-- The kernels alone, with moving settings and with level and pan, add up to 144 at `"s"` and 128 at 3 for the cymbal and the three snares (calculated). The kit adds the reading and conversion of its settings, the starts, the ring-down, and the buffers.
-- A cymbal and three snares take 3 more at 3 than four recordings of 3 bits with their tones. Four cymbals would take 232, by the trial of Section 4.3.5 of `docs/design/engine.md`. The recordings themselves are only a part of what their hits take, because each hit also has an FM pair, two envelopes, and the conversion of 8 settings.
+- The kernels alone, with moving settings and with level and pan, add up to 144 at `"s"` and 124 at 3 for the cymbal and the three snares (calculated). The kit adds the reading and conversion of its settings, the starts, the ring-down, and the buffers.
+- A cymbal and three snares take 4 less at 3 than four recordings of 3 bits with their tones. In the trial of Section 4.3.5 of `docs/design/engine.md`, four cymbals took 232. The build of that trial took 168 for a cymbal and three snares, and four cymbals were not timed again. The recordings themselves are only a part of what their hits take, because each hit also has an FM pair, two envelopes, and the conversion of 8 settings.
 - Section 4.3.5 of `docs/design/engine.md` holds the cost of each kind of hit.
 
 Both kits run on CPU1. The slowest load has two kits and the busy load has one. This is what they leave there of the 742 thousand cycles that CPU1 may use, if the kits of the kernels take the place of the hand-made hits (calculated):
 
 | Hits in each kit | Slowest load at `"s"` | Slowest load at 3 | Busy load at `"s"` | Busy load at 3 |
 | --- | --- | --- | --- | --- |
-| Hand-made, as in the loads | -36 | 82 | 18 | 133 |
-| `kit-recordings-4-bit` | -231 | -25 | -80 | 80 |
-| `kit-plain` | -251 | -29 | -90 | 78 |
-| `kit-recordings` | -252 | -42 | -90 | 72 |
-| `kit-models` | -270 | -47 | -99 | 69 |
+| Hand-made, as in the loads | -36 | 87 | 18 | 140 |
+| `kit-recordings-4-bit` | -231 | -16 | -80 | 89 |
+| `kit-plain` | -251 | -7 | -90 | 93 |
+| `kit-recordings` | -252 | -33 | -90 | 80 |
+| `kit-models` | -270 | -25 | -99 | 84 |
 
-- At 3, the busy load fits with every kit. The slowest load lacks 25 to 47 with any of them, and the work of the other core takes 35 more.
+- At 3, the busy load fits with every kit. The slowest load lacks 7 to 33 with any of them, and the work of the other core takes 35 more.
 - At `"s"`, neither load fits with any of these kits.
 - These rows replace only the drum hits. Section 5.6 has the load with all real parts.
 - For such extremes, the budget of Section 10.1 of `docs/design/engine.md` ends the voices that were triggered least recently (OD-94). A weight for each hit inside a kit was rejected (Section 4.3.5 there).
@@ -584,13 +594,13 @@ The parts of both loads, in thousands of cycles:
 | Part | Slowest load at `"s"` | Slowest load at 3 | Busy load at `"s"` | Busy load at 3 |
 | --- | --- | --- | --- | --- |
 | Drum hits, with the ring-down | 218 | 212 | 109 | 106 |
-| Synthesizers | 69 | 62 | 138 | 124 |
+| Synthesizers | 69 | 60 | 138 | 120 |
 | Breaks | 59 | 55 | 27 | 25 |
-| Modulation, with the start of the notes and the end of the replaced hits | 220 | 189 | 208 | 183 |
+| Modulation, with the start of the notes and the end of the replaced hits | 220 | 188 | 208 | 183 |
 | EQ of 4 tracks | 219 | 170 | The same | The same |
-| Reverb, and the sum of both effects and the mix | 101 | 80 | The same | The same |
-| Delay | 77 | 50 | The same | The same |
-| Distortion of 4 tracks | 58 | 50 | The same | The same |
+| Reverb, and the sum of both effects and the mix | 101 | 79 | The same | The same |
+| Delay | 77 | 41 | The same | The same |
+| Distortion of 4 tracks | 58 | 58 | The same | The same |
 | Compressor of 4 tracks | 44 | 37 | The same | The same |
 | Master chain, with the limiter | 44 | 40 | The same | The same |
 | Level and pan of 4 tracks | 20 | 16 | The same | The same |
@@ -608,7 +618,7 @@ The estimate leaves out these costs, which come on top:
 
 | Cost | Size |
 | --- | --- |
-| Instruction cache | A block of either load runs code from 523 to 524 lines of 64 bytes at `"s"` and 627 to 629 at 3, which is about 34 and 40 KB. If none of it is cached, the misses add 251 to 377 thousand cycles at `"s"` and 301 to 453 at 3 (calculated). This takes 480 cycles for a line, as measured for sequential code, or the 720 that the model of [MATRYOSHKA-EMU] fitted. |
+| Instruction cache | A block of either load runs code from 523 to 524 lines of 64 bytes at `"s"` and 648 to 649 at 3, which is about 34 and 42 KB. If none of it is cached, the misses add 251 to 377 thousand cycles at `"s"` and 311 to 467 at 3 (calculated). This takes 480 cycles for a line, as measured for sequential code, or the 720 that the model of [MATRYOSHKA-EMU] fitted. |
 | Flash reads of samples | Unknown. The estimate charges a load from flash like one from RAM. |
 | Both cores at work | The model of [MATRYOSHKA-EMU] charges 0.1 cycle more for each instruction. For the slowest load, that is 52 to 55 thousand cycles for both cores together, which is about 5% (calculated). |
 | Sequencer | 50,000 cycles in the median block while 4 clips play, and 684,000 in the most expensive block known, while a take records (calibrated estimate, Section 12 of `docs/design/sequencer.md`). The loads do not include it. |
@@ -619,7 +629,7 @@ The estimate leaves out these costs, which come on top:
 | Safety limiter | 34 cycles per frame at `"s"`, or 4,300 per block, by the calibrated value. The low and the high value are 35 and 43. A NaN in every frame raises the calibrated value to 68. |
 | Note effects | Unknown |
 
-The instruction cache has 512 lines (32 KB). If both cores share it, the lines of both count, and the code of a block fits neither at `"s"` nor at 3, so some of it is read from flash again in each block. If each core has a cache of its own, CPU0 needs 374 lines and CPU1 616 at 3. How much stays in the cache also depends on the number of ways, on which the sources disagree (Section 10 of `docs/research/hardware.md`), and on the other code that runs.
+The instruction cache has 512 lines (32 KB). If both cores share it, the lines of both count, and the code of a block fits neither at `"s"` nor at 3, so some of it is read from flash again in each block. If each core has a cache of its own, CPU0 needs up to 390 lines and CPU1 640 at 3. How much stays in the cache also depends on the number of ways, on which the sources disagree (Section 10 of `docs/research/hardware.md`), and on the other code that runs.
 
 At `"s"`, jumps and the registers that they save take 22% of the slowest load, and a block makes 3,000 calls. With `opt-level = 3`, a block makes 1,400 calls, jumps fall to 19%, and the load falls by 15%. The results stay the same bit for bit. With the same setting for `vave-kernels`, which here stands in for the engine, the low estimate falls by another 3%, and the code of `vave-dsp-check` grows by another 25 KB.
 
@@ -669,7 +679,7 @@ The kernels `song-*` play four tracks on the engine of `vave-engine`, with the s
 
 | Kernel | Tracks | Conditions |
 | --- | --- | --- |
-| `song-slowest` | 2 synthesizers, 2 kits | All voices are taken over in one block. All 8 modulators run, and 32 connections move parameters of the instrument, the inserts, and the channel. The mixer moves its levels and times in each block. The kits play a cymbal and three snares. Four cymbals would take 64 more in each kit (calculated from Section 5.5). |
+| `song-slowest` | 2 synthesizers, 2 kits | All voices are taken over in one block. All 8 modulators run, and 32 connections move parameters of the instrument, the inserts, and the channel. The mixer moves its levels and times in each block. The kits play a cymbal and three snares. Four cymbals took 64 more in each kit in an earlier build (Section 5.5). |
 | `song-busy` | 1 sampler, 2 synthesizers, 1 kit | Each instrument has a usual patch, with 2 to 8 connections. A second beat replaces the chop, both chords, and 2 of the 4 hits. The mixer rests. |
 | `song-load` | As `song-busy` | As `song-busy`, and one synthesizer fades out over two blocks and gets a whole patch in the block of the second beat |
 | `song-drums` | 2 synthesizers, 2 kits | The usual patches of `song-busy`. The second beat replaces all chords and hits. |
@@ -678,24 +688,24 @@ The kernels `song-*` play four tracks on the engine of `vave-engine`, with the s
 
 The inserts of each track are a distortion, a filter, and a distortion. Each kernel plays 8 blocks after one that is not counted, because the first tick of a new patch costs more than any other. The sequencer runs outside the counted part. `just check-device-dsp` compares the digest of each kernel with the host.
 
-The notes of `song-slowest` and `song-drums` are quiet, because a distortion then takes longer (Section 5.5). With loud notes, `song-slowest` takes 28 less. `song-busy` plays loud notes. With quiet ones it takes 29 more. Both differences were measured before the latest changes of the kits, the events, and the master.
+The notes of `song-slowest` and `song-drums` are quiet, because a distortion then takes longer (Section 5.5). With loud notes, `song-slowest` takes 28 less. `song-busy` plays loud notes. With quiet ones it takes 29 more. Both differences were measured before the latest changes of the kits, the distortion, the events, and the master.
 
 These are the calibrated estimates of the slowest block at 3, in thousands of cycles:
 
 | Part | `song-slowest` | `song-busy` |
 | --- | --- | --- |
-| Synthesizer tracks | 2 x 229 | 2 x 172 |
-| Drum tracks | 2 x 259 | 226 |
-| Break track | - | 106 |
+| Synthesizer tracks | 2 x 210 | 2 x 150 |
+| Drum tracks | 2 x 241 | 209 |
+| Break track | - | 97 |
 | Sum of the tracks | 26 | 25 |
-| Delay send | 57 | 55 |
-| Reverb send | 90 | 81 |
+| Delay send | 52 | 44 |
+| Reverb send | 86 | 77 |
 | Master level, DC blocker, and safety limiter | 14 | 14 |
-| Both cores | 1,163 | 849 |
-| CPU0 | 458 | 277 |
-| CPU1 | 705 | 572 |
+| Both cores | 1,080 | 766 |
+| CPU0 | 419 | 247 |
+| CPU1 | 661 | 518 |
 
-The column `largest` of `just device-cost` gives about 1 more at most for each of these kernels and parts, so nearly every part needs the most in the slowest block. The low and the high value are 1,150 to 1,332 for `song-slowest` and 839 to 981 for `song-busy`.
+The column `largest` of `just device-cost` gives about 1 more at most for each of these kernels and parts, so nearly every part needs the most in the slowest block. The low and the high value are 1,066 to 1,231 for `song-slowest` and 756 to 878 for `song-busy`.
 
 With the same hits, the sum of separate kernels is 1,270 for the slowest load and 989 for the busy one with a usual patch. The difference has these causes. The sums and the figures of this list come from the build before the channel moved the sends over a block, which adds 2 to the kernels and at most 4 to the sums:
 
@@ -710,24 +720,24 @@ CPU1 may use 742, CPU0 371, and both together 1,114. The columns "Left" include 
 
 | Load | CPU0 | CPU1 | Both | Left on CPU0 | Left on CPU1 | Other core, on CPU0 | Other core, on CPU1 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `song-busy` | 277 | 572 | 849 | 86 | 153 | 14 | 30 |
-| `song-load`, with the load on CPU0 | 321 | 572 | 894 | 41 | 153 | 15 | 30 |
-| `song-drums` | 358 | 659 | 1,017 | 2 | 63 | 18 | 35 |
-| `song-slowest` | 458 | 705 | 1,163 | -101 | 16 | 23 | 37 |
-| 4 synthesizers with the conditions of `song-slowest` (calculated) | 458 | 645 | 1,104 | -101 | 78 | - | - |
-| `song-slowest` with a break track in place of one synthesizer (calculated) | 392 | 705 | 1,097 | -32 | 16 | - | - |
-| `song-slowest` with a control tick of 64 frames, OD-51 (calculated) | 404 | 651 | 1,055 | -45 | 72 | - | - |
+| `song-busy` | 247 | 518 | 766 | 117 | 208 | 12 | 28 |
+| `song-load`, with the load on CPU0 | 292 | 518 | 810 | 70 | 208 | 13 | 28 |
+| `song-drums` | 314 | 608 | 922 | 48 | 116 | 16 | 33 |
+| `song-slowest` | 419 | 661 | 1,080 | -61 | 62 | 21 | 35 |
+| 4 synthesizers with the conditions of `song-slowest` (calculated) | 419 | 597 | 1,016 | -61 | 127 | - | - |
+| `song-slowest` with a break track in place of one synthesizer (calculated) | 370 | 661 | 1,031 | -10 | 62 | - | - |
+| `song-slowest` with a control tick of 64 frames, OD-51 (calculated) | 366 | 608 | 974 | -6 | 116 | - | - |
 
-- `song-busy` fits on both cores by the estimate, also with the work of the other core, but the estimate leaves out the slowdown that Section 5.5 reports. If the master chain gets its EQ and compressor, 88 of the 153 are left on CPU1 after the work of the other core. The table below shows what other inserts leave.
-- The load of a whole patch adds 44 to its block, which is the difference between `song-load` and `song-busy`. The value for CPU0 is calculated from it. By the estimate, and without this slowdown, the song still fits, also with the load on CPU1, where 108 are then left (calculated). The loaded patch has the same kinds of inserts, so no slot crossfades.
+- `song-busy` fits on both cores by the estimate, also with the work of the other core, but the estimate leaves out the slowdown that Section 5.5 reports. If the master chain gets its EQ and compressor, 145 of the 208 are left on CPU1 after the work of the other core. The table below shows what other inserts leave.
+- The load of a whole patch adds 45 to its block, which is the difference between `song-load` and `song-busy`. The value for CPU0 is calculated from it. By the estimate, and without this slowdown, the song still fits, also with the load on CPU1, where 162 are then left (calculated). The loaded patch has the same kinds of inserts, so no slot crossfades.
 - The fade of the old instrument does not meet the load, because it ends in the block before. A trial let the fade begin in the block of the second beat, so that the chord waited and started with the load two blocks later. Its slowest block took 26 less on CPU0 than that of the same build with the load on the beat.
-- A crossfade of all three slots at the load takes 71 more in a trial with an earlier build. CPU0 then lacks 33 and the work of the other core, and CPU1 has 34 left, of which the work of the other core takes 30 (calculated). A patch with other kinds of inserts costs about as much, so its load does not fit on CPU0, and on CPU1 only just.
-- `song-drums` is ordinary music, because two drum tracks are allowed. It fits on CPU1, also with the work of the other core. On CPU0, its two synthesizers leave 2, and with the work of the other core they lack 16. This holds for a block in which all voices are taken over at once. The budget of Section 10.1 of `docs/design/engine.md` has to end voices there.
-- `song-slowest` does not fit. CPU0 lacks 101, and CPU1 has 16 left and with the work of the other core lacks 21. No division makes it fit, because both cores together lack 85. The longer control tick halves the modulation, which saves about 107, and CPU0 is still over its limit. The voices have to be cut, by step 3 of Section 5.3 or by the budget of Section 10.1 of `docs/design/engine.md`.
+- A crossfade of all three slots at the load takes 71 more in a trial with an earlier build. CPU0 then lacks 3 and the work of the other core, and CPU1 has 89 left, of which the work of the other core takes 28 (calculated). A patch with other kinds of inserts costs about as much, so its load fits on CPU1 and not on CPU0.
+- `song-drums` is ordinary music, because two drum tracks are allowed. It fits on both cores by the estimate, also with the work of the other core and in a block in which all voices are taken over at once. CPU0 then has 32 left, which leaves out the same slowdown.
+- `song-slowest` does not fit. CPU0 lacks 61, and CPU1 has 62 left, of which the work of the other core takes 35. No division makes it fit, because both cores together have only about 1 left, which is less than the work of the other core. The longer control tick halves the modulation, which saves about 106, and CPU0 is still over its limit. The voices have to be cut, by step 3 of Section 5.3 or by the budget of Section 10.1 of `docs/design/engine.md`.
 - A busy load in which every parameter moves has no kernel. It lies between the two.
 - No song changes a module in a slot. The block in which one insert changes takes up to 47 more than the block before, for a change from a distortion to an EQ (Section 8.1 of `docs/design/engine.md`).
 
-Cache misses, reads of samples from flash, the sequencer, and note effects are not in these figures (Section 5.5). A block runs code from 1,230 lines of 64 bytes in `song-slowest` and 1,237 in `song-busy`. That is 2.4 times what the cache of 512 lines holds. The hand-made load runs 630. If each line of `song-busy` missed once, this would add 594 to 891 thousand cycles (calculated), so the calibrated value does not show that the busy song fits. Only the unit can show it. Section 5.5 says how far a build with simple sounds exceeded its calibrated value there.
+Cache misses, reads of samples from flash, the sequencer, and note effects are not in these figures (Section 5.5). A block runs code from 1,247 lines of 64 bytes in `song-slowest` and 1,246 in `song-busy`. That is 2.4 times what the cache of 512 lines holds. The hand-made load runs 649. If each line of `song-busy` missed once, this would add 598 to 897 thousand cycles (calculated), so the calibrated value does not show that the busy song fits. Only the unit can show it. Section 5.5 says how far a build with simple sounds exceeded its calibrated value there.
 
 #### Measurement on the Unit
 
@@ -812,11 +822,11 @@ The misses that stay were traced in the slowest block of `song-busy`, line by li
 
 CPU0 renders its two tracks first, and CPU1 its own two and then the mixer. The kits stay on CPU1, because CPU0 has half the cycles. These alternatives were rejected:
 
-- CPU1 runs the last insert and the channel of the tracks of CPU0. This moves about 25 for each track (calculated). `song-slowest` then lacks 49 on CPU0 and 35 on CPU1, so it fits on neither. The insert needs the parameter values of all 4 ticks of the block, so CPU0 would have to hand them over together with the sound, and the rest of the track could not run on CPU1 before CPU0 has finished it.
+- CPU1 runs the last insert and the channel of the tracks of CPU0. This moves about 25 for each track (calculated). `song-slowest` then lacks 9 on CPU0, and the 10 left on CPU1 are less than the work of the other core, so it fits on neither. The insert needs the parameter values of all 4 ticks of the block, so CPU0 would have to hand them over together with the sound, and the rest of the track could not run on CPU1 before CPU0 has finished it.
 - The sends run on CPU0. The reverb can start only after all tracks and their sum, so CPU0 would wait. A send that plays one block later would avoid the wait and add 2.9 ms to the effect.
 - The voices of a track are divided. The cores would have to exchange data within each tick (Section 14.1 of `docs/design/engine.md`).
 
-A later session on the unit measures how much CPU0 has left (Section 4 of `docs/design/roadmap.md`). The 371 are 40% of a block and an assumption. With 44% (408), `song-busy` leaves 123 on CPU0, and `song-slowest` still lacks 64.
+A later session on the unit measures how much CPU0 has left (Section 4 of `docs/design/roadmap.md`). The 371 are 40% of a block and an assumption. With 44% (408), `song-busy` leaves 154 on CPU0, and `song-slowest` still lacks 24.
 
 #### Which Inserts Fit
 
@@ -839,14 +849,14 @@ This table answers for `song-busy` with division A which inserts all 4 tracks ca
 | Two EQs and a distortion | 76 | -14 | 35 | 1 | 114 | -95 | -46 | -80 |
 | Three EQs | 87 | -37 | 12 | -23 | 140 | -152 | -102 | -137 |
 
-"Still" means that no parameter of an insert moves, and "moving" that every parameter of every insert that a modulator can move changes in each tick. The instruments keep their usual patches in both cases, and the mixer rests. The costs of the inserts and of the song come from an earlier build. In the present one, the song leaves 5 more on CPU0 and 6 more on CPU1 by the estimate, and Section 8.1 of `docs/design/engine.md` says how the inserts differ. The table and the counts below are not calculated again. Trial kernels played an earlier form of the song with four of these mixes, still and moving, and with none. The table lies within 4 of them for three EQs and for EQ, filter, and compressor. Mixes with a distortion get up to 15 more, because the notes of the song are loud.
+"Still" means that no parameter of an insert moves, and "moving" that every parameter of every insert that a modulator can move changes in each tick. The instruments keep their usual patches in both cases, and the mixer rests. The costs of the inserts and of the song come from an earlier build. In the present one, the song with its own inserts leaves 35 more on CPU0 and 61 more on CPU1 by the estimate, and Section 8.1 of `docs/design/engine.md` says how the inserts differ. The table and the counts below are not calculated again. Trial kernels played an earlier form of the song with four of these mixes, still and moving, and with none. The table lies within 4 of them for three EQs and for EQ, filter, and compressor. Mixes with a distortion get up to 15 more, because the notes of the song are loud.
 
 - Inserts at rest: 54 of the 56 mixes fit on both cores. Three EQs, and two EQs with a distortion, are too much for CPU0.
 - All inserts moving: 41 of the 56 mixes fit on both cores. All 35 without an EQ do. Of the 21 with an EQ, 6 do, and each of them has only one. An EQ with a filter and a ring modulator lacks less than 1 on CPU0, and an EQ with a compressor and a ring modulator has less than 1 left there.
 - CPU1 has more room. It takes all 56 mixes at rest, and with the master chain all but three EQs. Of the moving ones it takes 50 without the master chain and 46 with it.
 - The EQ decides. At rest it costs 1.6 to 4.7 times as much as another insert, and moving 2.4 to 5.6 times. An EQ whose bands move takes 18 more than one at rest, and each of them costs its core this much.
 - The tracks of one core share what is left. A track with fewer inserts leaves its rest to the other one.
-- `song-slowest` does not fit on CPU0 with any inserts, because its voices and its modulation alone lack about 32 there (calculated).
+- `song-slowest` fits on CPU0 only if neither of the two tracks there has an insert. By the savings since the build of the table, its voices and its modulation alone would leave about 8 there, which is less than two inserts take (calculated).
 
 What is left also has to pay for the sequencer, the reads from flash, and the cache misses, which are not in these figures (Section 5.5). A mix that leaves little is therefore not safe, and only the unit can show where the limit is. An insert that changes, or that enters the patch anew, adds the cost of the old one for 2 blocks, or for 4 if the new one is an EQ (Section 8.1 of `docs/design/engine.md`).
 

@@ -142,13 +142,18 @@ impl TrackOutput {
             })
     }
 
+    /// Returns the new segments, which fill the first places.
+    fn segments(&self) -> impl Iterator<Item = LaneSegment> {
+        self.segments.iter().map_while(|segment| *segment)
+    }
+
     fn has_events(&self, tick: TickIndex) -> bool {
         let has_lanes = self.lanes.iter().flatten().any(|lanes| lanes.tick == tick);
         let has_clip_start = self.has_clip_start && self.clip_start.frame().tick() == tick;
-        let has_segment = |segment: &LaneSegment| segment.tick() == tick;
+        let has_segment = |segment: LaneSegment| segment.tick() == tick;
         has_lanes
             || has_clip_start
-            || self.segments.iter().flatten().any(has_segment)
+            || self.segments().any(has_segment)
             || self.ends().iter().any(|end| end.frame().tick() == tick)
             || self
                 .starts()
@@ -166,9 +171,7 @@ impl TrackOutput {
             .filter(|start| self.has_clip_start && start.frame().tick() == tick)
             .map(Event::ClipStart);
         let segments = self
-            .segments
-            .iter()
-            .flatten()
+            .segments()
             .filter(move |segment| segment.tick() == tick)
             .map(|segment| Event::Segment(segment.lane(), segment.segment()));
         let notes = NoteEvents {

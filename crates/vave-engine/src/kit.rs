@@ -14,9 +14,9 @@ use crate::{
     note::note_values,
     overload::costs::VoiceKind,
     tables::kit::HITS,
-    voices::{LastTicks, Placement, Previous, Voices},
+    voices::{LastTicks, Placement, Previous, TickSum, Voices},
 };
-use hit::{Entrance, Hit, Note, Squares};
+use hit::{Entrance, Hit, Narrow, Note, Squares};
 use settings::Parameters;
 
 pub use crate::tables::models::model_descriptor;
@@ -108,8 +108,8 @@ pub struct Kit {
     ring_down: RingDown,
     /// The oscillators that all metal hits share.
     oscillators: Option<Oscillators>,
-    /// The recording or the noise of one hit. It lives here, because each tick would have to
-    /// clear it anywhere else.
+    /// The recording or the noise of one hit, or what a metal hit computes on the way. It lives
+    /// here, because each tick would have to clear it anywhere else.
     memory: TickBuffer,
     limit: u8,
 }
@@ -244,9 +244,12 @@ impl Kit {
                 self.start(voice, context, &parameters, report);
             }
         }
-        let mut squares = None;
+        let mut squares = Squares {
+            narrow: None,
+            wide: None,
+        };
         self.render_squares(context, &mut squares);
-        let mut is_silent = true;
+        let mut sum = TickSum::new(left, right);
         for (voice, slot) in VoiceIndex::all().zip(&mut self.slots) {
             let State::Sounding(hit) = &mut slot.state else {
                 continue;
@@ -264,7 +267,7 @@ impl Kit {
             has_failed |= hit.render(
                 start,
                 context.recordings(),
-                squares.as_ref(),
+                &squares,
                 &mut self.memory,
                 samples,
             );
@@ -272,22 +275,10 @@ impl Kit {
                 report.record(Fault::SilentRecording);
             }
             let (_, samples) = samples.split_at(start);
-            let (left_before, left) = left.split_at_mut(start);
-            let (right_before, right) = right.split_at_mut(start);
-            if is_silent {
-                is_silent = false;
-                left_before.fill(0.0);
-                right_before.fill(0.0);
-                hit.gain_mut().add_to_silence(samples, left, right);
-            } else {
-                hit.gain_mut().add(samples, left, right);
-            }
-        }
-        if is_silent {
-            left.fill(0.0);
-            right.fill(0.0);
+            sum.add(hit.gain_mut(), start, samples);
         }
         self.older = 1 - self.older;
+        let [left, right] = sum.finish();
         self.ring_down.add(left, right);
     }
 
@@ -330,7 +321,7 @@ impl Kit {
 
     /// Computes the square waves of the tick, from the frame at which the first hit needs
     /// them. A width that no hit plays from stays silent, and without the loops there are none.
-    fn render_squares(&mut self, context: &TickContext<'_>, squares: &mut Option<Squares>) {
+    fn render_squares(&mut self, context: &TickContext<'_>, squares: &mut Squares) {
         let start_of = |is_cymbal: bool| {
             let sounding = VoiceIndex::all().zip(&self.slots);
             let metal = sounding.filter(|(_, slot)| {
@@ -348,18 +339,17 @@ impl Kit {
             return;
         };
         let start = start.min(TICK);
-        let squares = squares.insert(Squares {
-            pair: SILENCE,
-            all: SILENCE,
-            wide: SILENCE,
-        });
-        let [pair, all, wide_squares] = [&mut squares.pair, &mut squares.all, &mut squares.wide]
-            .map(|squares| squares.split_at_mut(start).1);
-        let mut others = oscillators.clone();
+        let others = narrow.map(|_| oscillators.clone());
         if wide.is_some() {
-            oscillators.render_wide(loops, wide_squares);
+            let squares = squares.wide.insert(SILENCE);
+            oscillators.render_wide(loops, squares.split_at_mut(start).1);
         }
-        if narrow.is_some() {
+        if let Some(mut others) = others {
+            let Narrow { pair, all } = squares.narrow.insert(Narrow {
+                pair: SILENCE,
+                all: SILENCE,
+            });
+            let [pair, all] = [pair, all].map(|squares| squares.split_at_mut(start).1);
             others.render(loops, pair, all);
             *oscillators = others;
         }

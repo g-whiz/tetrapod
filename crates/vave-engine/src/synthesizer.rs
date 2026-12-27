@@ -14,9 +14,9 @@ use crate::{
     context::{ParameterTable, TickContext, table_size},
     note::note_values,
     overload::{Cycles, TrackPlan, VoiceLoad},
-    voices::{LastTicks, Placement, Voices, is_silent},
+    voices::{LastTicks, Placement, TickSum, Voices, is_silent},
 };
-use settings::{Settings, Values, number};
+use settings::{Settings, VoiceValues, number};
 use tone::Tone;
 use unison::Part;
 
@@ -230,16 +230,17 @@ impl Synthesizer {
         left: &mut TickBuffer,
         right: &mut TickBuffer,
     ) {
-        left.fill(0.0);
-        right.fill(0.0);
+        let mut sum = TickSum::new(left, right);
         if self.voices.oldest_first().next().is_none() {
+            let [left, right] = sum.finish();
             self.ring_down.add(left, right);
             return;
         }
         let settings = Settings::read(&self.table, context.modulation());
+        let values = VoiceValues::read(&self.table, context.modulation());
         for (voice, slot) in VoiceIndex::all().zip(&mut self.slots) {
             if self.voices.number(voice).is_some() {
-                let values = Values::read(&self.table, context.modulation(), voice);
+                let values = values.of(voice);
                 let frames = self.voices.frames(voice);
                 let next = slot.next.take();
                 Tone::render(
@@ -248,13 +249,14 @@ impl Synthesizer {
                     frames,
                     &settings,
                     &values,
-                    [&mut *left, &mut *right],
+                    &mut sum,
                     slot.last_ticks.parts_mut(self.older),
                     &mut self.second,
                 );
             }
         }
         self.older = 1 - self.older;
+        let [left, right] = sum.finish();
         self.ring_down.add(left, right);
     }
 

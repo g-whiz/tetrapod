@@ -394,3 +394,22 @@ fn an_extreme_input_is_forgotten() {
         assert!(left[64].abs() > 0.3, "no repeat after {extreme}");
     }
 }
+
+#[test]
+fn repeats_of_a_separate_input_are_the_same() {
+    let input = [sine(300.0, 0.5, 9000), sine(700.0, 0.4, 9000)];
+    let [mut left, mut right] = input.clone();
+    let mut in_place = Delay::new(time(1000.3), feedback(0.7));
+    let mut separate = in_place;
+    let (mut line, mut other_line) = (line(), line());
+    for start in (0..9000).step_by(125) {
+        let part = start..start + 125;
+        let (left, right) = (&mut left[part.clone()], &mut right[part.clone()]);
+        let mut outputs = [[f32::NAN; 125]; 2];
+        let [first, second] = &mut outputs;
+        let inputs = input.each_ref().map(|input| &input[part.clone()]);
+        separate.render(inputs, first, second, &mut other_line);
+        in_place.process(left, right, &mut line);
+        assert_eq!([first, second], [left, right]);
+    }
+}

@@ -86,7 +86,7 @@ impl Hit {
                     metal::Kind::Cymbal => wide,
                     _ => all,
                 };
-                hit.render(&squares, output);
+                hit.render(&squares, &mut [f32::NAN; TICK], output);
             }
         }
     }
@@ -641,7 +641,7 @@ fn both_ways(first: metal::Settings, settings: metal::Settings) -> [Metal; 2] {
 fn cymbal_samples(mut hit: Metal, count: usize) -> Vec<f32> {
     let (mut wide, mut output) = (vec![0.0; count], vec![0.0; count]);
     Oscillators::new(1).render_wide(loops(), &mut wide);
-    hit.render(&wide, &mut output);
+    hit.render(&wide, &mut [f32::NAN; TICK], &mut output);
     output
 }
 
@@ -740,7 +740,7 @@ fn a_cymbal_plays_a_noise_that_its_seed_selects() {
     let band = 0.97 * CENTRE..1.03 * CENTRE;
     let render = |kind, seed, squares: &[f32]| {
         let mut output = vec![0.0; squares.len()];
-        Metal::new(kind, seed, one_band(1)).render(squares, &mut output);
+        Metal::new(kind, seed, one_band(1)).render(squares, &mut [f32::NAN; TICK], &mut output);
         output
     };
     let silence = vec![0.0; 32_768];
@@ -769,7 +769,7 @@ fn a_cymbal_adds_the_square_of_its_squares() {
     let level = |hertz, height| {
         let mut output = vec![0.0; 32_768];
         let mut hit = Metal::new(metal::Kind::Cymbal, 1, one_band(1));
-        hit.render(&sine(hertz, height), &mut output);
+        hit.render(&sine(hertz, height), &mut [f32::NAN; TICK], &mut output);
         amplitude(&output, CENTRE)
     };
     let error = decibels(level(CENTRE / 2.0, 100.0) / level(CENTRE, 0.230_5 * 100.0 * 50.0));
@@ -799,7 +799,7 @@ fn the_noise_of_a_cymbal_moves_on_in_silence() {
                 },
                 ..settings
             });
-            hit.render(&[0.0; TICK], output);
+            hit.render(&[0.0; TICK], &mut [f32::NAN; TICK], output);
         }
         output
     };
@@ -832,7 +832,11 @@ fn slices_of_different_lengths_keep_the_frames_that_only_one_has() {
     assert_eq!(all[20..], [9.0; 20]);
 
     let mut output = [9.0; 40];
-    Metal::new(metal::Kind::ClosedHat, 1, plain_hat()).render(&pair, &mut output);
+    Metal::new(metal::Kind::ClosedHat, 1, plain_hat()).render(
+        &pair,
+        &mut [f32::NAN; TICK],
+        &mut output,
+    );
     assert_eq!(output[20..], [9.0; 20]);
 }
 

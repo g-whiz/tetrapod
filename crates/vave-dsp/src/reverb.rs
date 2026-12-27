@@ -8,6 +8,7 @@ use crate::{
     parameter::parameter,
     ramp::Ramps,
     sine,
+    unrolled::{each_with, each_with_both},
 };
 
 parameter! {
@@ -244,6 +245,28 @@ impl Reverb {
     ///
     /// The function is safe to call in the audio path.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32], line: &mut [i16]) {
+        each_with(left, right, |left, right| *left += right);
+        self.run(left, right, line);
+    }
+
+    /// Writes the echoes of `input` over `left` and `right`.
+    ///
+    /// All slices have the same length. Apart from the place of the input, the function does
+    /// the same as [`process`](Self::process). It is safe to call in the audio path.
+    pub fn render(
+        &mut self,
+        input: [&[f32]; 2],
+        left: &mut [f32],
+        right: &mut [f32],
+        line: &mut [i16],
+    ) {
+        each_with_both(left, input, |sum, first, second| *sum = first + second);
+        self.run(left, right, line);
+    }
+
+    /// Replaces the sum of both channels in `left` with the echoes, and writes those of the
+    /// right channel over `right`.
+    fn run(&mut self, left: &mut [f32], right: &mut [f32], line: &mut [i16]) {
         let Some(line) = line.first_chunk_mut() else {
             left.fill(0.0);
             right.fill(0.0);
@@ -252,9 +275,6 @@ impl Reverb {
         let cells = Cell::from_mut(line).as_array_of_cells();
         for (left, right) in left.chunks_mut(2 * PASS).zip(right.chunks_mut(2 * PASS)) {
             let count = pairs(self.is_second, left.len());
-            for (left, right) in left.iter_mut().zip(&*right) {
-                *left += right;
-            }
             let mut samples = [[0.0; PASS]; 2];
             self.halver
                 .process(self.is_second, 0.25, left, &mut samples[0]);
@@ -368,9 +388,7 @@ impl Tank {
                 },
             );
         }
-        for (crossed, sample) in other.iter_mut().zip(&*input) {
-            *crossed += sample;
-        }
+        each_with(other, input, |crossed, sample| *crossed += sample);
         self.cross(0, halves, &line, other);
         line.read(LEFT[SECOND], LEFT[SECOND].length, input, Added(second));
         self.cross(1, halves, &line, input);

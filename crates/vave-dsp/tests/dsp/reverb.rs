@@ -208,3 +208,25 @@ fn an_extreme_input_is_forgotten() {
         assert!(left.iter().any(|sample| *sample != 0.0));
     }
 }
+
+#[test]
+fn echoes_of_a_separate_input_are_the_same() {
+    let input = [
+        interrupted_sine(0.5, 3000, 6000),
+        interrupted_sine(0.2, 5000, 4000),
+    ];
+    let [mut left, mut right] = input.clone();
+    let mut in_place = Reverb::new(decay(2.0));
+    let mut separate = in_place;
+    let (mut line, mut other_line) = (line(), line());
+    for start in (0..9000).step_by(150) {
+        let part = start..start + 150;
+        let (left, right) = (&mut left[part.clone()], &mut right[part.clone()]);
+        let mut outputs = [[f32::NAN; 150]; 2];
+        let [first, second] = &mut outputs;
+        let inputs = input.each_ref().map(|input| &input[part.clone()]);
+        separate.render(inputs, first, second, &mut other_line);
+        in_place.process(left, right, &mut line);
+        assert_eq!([first, second], [left, right]);
+    }
+}
