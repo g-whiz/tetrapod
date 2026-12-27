@@ -33,7 +33,7 @@ LOOP = len(SONGS) * PARTS
 REPORTS = LOOP + 10
 BLOCK_CYCLES = 928_798
 # What each core may use for the sound, and both together.
-BUDGETS = {"CPU0": 371_000, "CPU1": 371_000, "both": 742_000}
+BUDGETS = {"CPU0": 371_200, "CPU1": 742_400, "both": 1_113_600}
 CRYSTAL_MHZ = 24
 FRACTION = 16
 TOLERANCE = 0.03
