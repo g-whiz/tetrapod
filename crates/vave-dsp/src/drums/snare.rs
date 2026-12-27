@@ -170,13 +170,16 @@ struct Rates {
 }
 
 impl Rates {
-    fn new(constants: &Constants, settings: &Settings) -> Self {
-        let noise_ratio = ratio(settings.noise_tone.semitones());
+    /// Creates the rates of a new hit, with the smoothing of both filters.
+    ///
+    /// All others are 0 until the first segment [follows](Self::follow) their settings, which
+    /// therefore start as changed.
+    fn new(constants: &Constants, noise_ratio: f32) -> Self {
         Self {
-            sweep: sweep_rise(settings.sweep),
-            sweep_fall: segment_factor(settings.sweep_time.seconds()),
-            falls: falls(constants, settings.decay),
-            noise_fall: segment_factor(settings.noise_decay.seconds()),
+            sweep: 0.0,
+            sweep_fall: 0.0,
+            falls: [0.0; 2],
+            noise_fall: 0.0,
             smoothing: [
                 smoothing(constants.low_cut),
                 noise_smoothing(constants, noise_ratio),
@@ -282,11 +285,12 @@ impl Snare {
         let constants = kind.constants();
         let drive = Drive::new(settings.drive);
         let ([first, second], after) = sine_levels(&settings, drive.gains);
+        let noise_ratio = ratio(settings.noise_tone.semitones());
         Self {
             constants,
             settings,
-            changes: Changes::NONE,
-            rates: Rates::new(constants, &settings),
+            changes: Changes(SWEEP | SWEEP_TIME | DECAY | NOISE_DECAY),
+            rates: Rates::new(constants, noise_ratio),
             segment: Segment::NEW,
             phases: [0; 2],
             sines: [const { SteadySine::new(0, 0) }; 2],
@@ -299,10 +303,7 @@ impl Snare {
             noise_fall: Fall(1.0),
             noise_level: Line::new(constants.noise * settings.noise.value()),
             noise_filter: BandPass::new(
-                shifted(
-                    constants.noise_hertz,
-                    ratio(settings.noise_tone.semitones()),
-                ),
+                shifted(constants.noise_hertz, noise_ratio),
                 resonance(constants),
             ),
             noise_low: 0.0,

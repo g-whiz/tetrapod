@@ -458,7 +458,7 @@ ram-code-record RECORDING: (device-build "vave-firmware-test")
 
 # Propose the lines of crates/vave-firmware/ram-code.txt that save the most missing lines of the cache in at most BYTES of RAM. RECORDING is what ram-code-record wrote for the same source
 [group('device')]
-ram-code-propose RECORDING BYTES="93228": (device-build "vave-firmware-test")
+ram-code-propose RECORDING BYTES="92916": (device-build "vave-firmware-test")
     @scripts/propose-ram-code list target/device/vave-firmware-test "$1" "$2"
 
 # Check that the choice of the functions for RAM saves the most, stays within its limit, names nothing outside the engine, and refuses recordings and builds that it cannot read

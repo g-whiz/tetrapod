@@ -64,6 +64,7 @@ impl<const HIGH: bool> FixedFilter<HIGH> {
     ///
     /// They move in a straight line over the next [`TICK_FRAMES`] frames. The function is
     /// safe to call in the audio path.
+    #[inline(never)]
     pub fn set(&mut self, cutoff: Cutoff, resonance: Resonance) {
         self.shape.set_target(shape(cutoff, resonance));
     }

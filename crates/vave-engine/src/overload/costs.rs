@@ -157,7 +157,7 @@ impl VoiceKind {
             Self::Snare => VoiceCost::thousands(33, 32),
             Self::Hat => VoiceCost::thousands(36, 32),
             Self::Cymbal => VoiceCost::thousands(55, 52),
-            Self::Cowbell => VoiceCost::thousands(47, 44),
+            Self::Cowbell => VoiceCost::thousands(47, 46),
             Self::Clap => VoiceCost::thousands(27, 26),
             Self::PlainSnare => VoiceCost::thousands(31, 29),
             Self::PlainCymbal => VoiceCost::thousands(53, 49),
@@ -225,7 +225,8 @@ impl InsertKind {
             Self::Distortion => 22_200,
             Self::EqAtRest => 28_800,
             Self::Eq => 42_100,
-            Self::Compressor | Self::RingModulator => 9_400,
+            Self::Compressor => 9_700,
+            Self::RingModulator => 9_400,
             Self::Gate => 6_500,
         })
     }
@@ -254,7 +255,7 @@ pub const PLAIN_SAMPLER_MODULATION: Cycles = Cycles::thousands(21);
 
 /// The modulation of a drum track with the start of 4 hits, from the kernel
 /// `load-track-drums`.
-pub const KIT_MODULATION: Cycles = Cycles::thousands(56);
+pub const KIT_MODULATION: Cycles = Cycles::thousands(59);
 
 /// The same with the patch of the kernel `kit-plain`.
 pub const PLAIN_KIT_MODULATION: Cycles = Cycles::thousands(14);

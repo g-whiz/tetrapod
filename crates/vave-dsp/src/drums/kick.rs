@@ -127,15 +127,15 @@ struct Rates {
 }
 
 impl Rates {
-    fn new(constants: &Constants, settings: &Settings) -> Self {
-        Self {
-            sweep: sweep_rise(settings.sweep),
-            sweeps: sweep_factors(settings.sweep_time),
-            fall: segment_factor(settings.decay.seconds()),
-            noise_fall: segment_factor(settings.click_decay.seconds()),
-            smoothing: click_smoothing(constants, settings.click_tone),
-        }
-    }
+    /// Rates that are 0 until the first segment [follows](Self::follow) their settings, which
+    /// therefore start as changed.
+    const UNSET: Self = Self {
+        sweep: 0.0,
+        sweeps: [0.0; 2],
+        fall: 0.0,
+        noise_fall: 0.0,
+        smoothing: [0.0; 2],
+    };
 
     /// Moves to new settings, and computes only what has changed.
     fn follow(&mut self, changes: Changes, constants: &Constants, settings: &Settings) {
@@ -244,15 +244,18 @@ impl Kick {
         let drive = Drive::new(settings.drive);
         let [before, after] = drive.gains;
         let [pulse, noise] = click_levels(constants, &settings);
-        let rates = Rates::new(constants, &settings);
+        let sweep = sweep_rise(settings.sweep);
         Self {
             constants,
             settings,
-            changes: Changes::NONE,
-            rates,
+            changes: Changes(SWEEP_TIME | DECAY | CLICK_DECAY | CLICK_TONE),
+            rates: Rates {
+                sweep,
+                ..Rates::UNSET
+            },
             segment: Segment::NEW,
             phase: constants.phase,
-            increment: limited_increment(hertz + hertz * rates.sweep),
+            increment: limited_increment(hertz + hertz * sweep),
             increment_step: 0,
             sweeps: [1.0 - constants.slow, constants.slow],
             held: settings.hold.seconds(),
@@ -290,6 +293,7 @@ impl Kick {
     /// Writes the next samples over `output`.
     ///
     /// The function is safe to call in the audio path.
+    #[inline(never)]
     pub fn render(&mut self, output: &mut [f32]) {
         let mut rest = output;
         while !rest.is_empty() {
