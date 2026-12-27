@@ -1,7 +1,7 @@
 use core::hint::black_box;
 
 use vave_dsp::{
-    SAMPLE_RATE,
+    FadeOut, SAMPLE_RATE,
     drums::metal::{LOOP_SAMPLES, Loops},
 };
 use vave_engine::{
@@ -37,6 +37,13 @@ const SAMPLES: u32 = 4040;
 /// The distance of a moved parameter from the ends of its range.
 const ROOM: u16 = 3000;
 
+/// The blocks in which an old instrument fades out before the new patch is loaded.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a fade takes a few hundred frames"
+)]
+const FADE_BLOCKS: u32 = FadeOut::FRAMES as u32 / BLOCK_FRAMES as u32;
+
 /// The number of the first parameter of the mixer that is a switch.
 const MUTES: u8 = 8;
 
@@ -49,7 +56,8 @@ pub(super) struct Song {
     level: u8,
     /// Whether the levels and the times of the mixer move in each block.
     moves_mixer: bool,
-    /// The track whose whole patch is loaded in the block of the second beat.
+    /// The track whose whole patch is loaded in the block of the second beat, when its old
+    /// instrument has faded out.
     loaded: Option<usize>,
 }
 
@@ -291,7 +299,7 @@ pub(super) fn run(memory: &mut Memory, song: &Song, share: Share, emit: &mut dyn
         );
         let mut loads = [false; TRACKS];
         if let Some(track) = song.loaded.and_then(|track| loads.get_mut(track)) {
-            *track = block == super::BLOCKS_PER_CHORD;
+            *track = block + FADE_BLOCKS == super::BLOCKS_PER_CHORD;
         }
         player.render(sequencer, &lent, loads, share, emit);
     }
@@ -492,11 +500,11 @@ impl Player<'_> {
     ) {
         let events = &state.output;
         let input = |index: TrackIndex, patch| {
-            let input = TrackInput::new(index, events, lent.recordings)
+            let input = TrackInput::new(index, events, patch, lent.recordings)
                 .with_chops(lent.chops)
                 .with_loops(lent.loops);
             if loads[usize::from(index.number())] {
-                input.with_patch(patch)
+                input.with_load()
             } else {
                 input
             }

@@ -66,16 +66,18 @@ struct Motion {
     /// The factors with which the pan lowers the left and the right side.
     balance: [Ramp; 2],
     gain: StereoGain,
+    sends: [Ramp; 2],
 }
 
 impl Motion {
-    fn new(level: f32, pan: f32) -> Self {
+    fn new(level: f32, pan: f32, sends: [f32; 2]) -> Self {
         let [left, right] = balance(pan);
         Self {
             level: Ramp::new(level),
             pan,
             balance: [Ramp::new(left), Ramp::new(right)],
             gain: StereoGain::new(level * left, level * right),
+            sends: sends.map(Ramp::new),
         }
     }
 
@@ -111,6 +113,24 @@ impl Motion {
             ]
         };
         self.gain.set(level * left, level * right);
+    }
+
+    /// Moves the sends one tick ahead towards `ends` and returns them.
+    ///
+    /// `is_moved` answers as for [`advance`](Self::advance).
+    #[expect(
+        clippy::float_cmp,
+        reason = "a value that differs at all needs a new ramp"
+    )]
+    fn advance_sends(&mut self, ends: [f32; 2], is_moved: impl Fn(u8) -> bool) -> [f32; 2] {
+        let mut sends = ends;
+        let places = self.sends.iter_mut().zip(&mut sends).zip(number::SENDS);
+        for ((ramp, send), number) in places {
+            if *send != ramp.target() || ramp.is_ramping() {
+                *send = advance(ramp, *send, is_moved(number));
+            }
+        }
+        sends
     }
 }
 
@@ -167,22 +187,26 @@ impl Channel {
 
     /// Changes the level and the place of a tick, and sets its sends.
     ///
-    /// `modulation` has computed the values for the end of the tick. The gains reach a level
-    /// or a pan that a lane, a modulator, or a new note has given its value at that end, as
-    /// [`TrackModulation::is_moved`] says. Any other change of them takes 128 frames, because
-    /// a turned knob or macro would click in a single tick. The level and the pan each move
-    /// in a straight line. While both move, the gains move in a straight line over each
-    /// tick. In the first tick, they are there at once. The function is safe to call in the
-    /// audio path.
+    /// `modulation` has computed the values for the end of the tick. The gains reach a level,
+    /// a pan, or a send that a lane, a modulator, or a new note has given its value at that
+    /// end, as [`TrackModulation::is_moved`] says. Any other change of them takes 128 frames,
+    /// because a turned knob or macro would click in a single tick. The level, the pan, and
+    /// each send move in a straight line. While the level and the pan both move, the gains
+    /// move in a straight line over each tick. In the first tick, they are there at once. The
+    /// function is safe to call in the audio path.
     pub fn process(&mut self, modulation: &TrackModulation, tick: &mut TickAudio<'_>) {
         let value = |number| self.table.track_value(modulation, number);
         let (level, pan) = (value(number::LEVEL), value(number::PAN));
-        *tick.sends = number::SENDS.map(value);
-        let motion = self.motion.get_or_insert_with(|| Motion::new(level, pan));
-        motion.advance(level, pan, |number| {
+        let sends = number::SENDS.map(value);
+        let is_moved = |number| {
             let parameter = self.table.get(number);
             parameter.is_some_and(|parameter| modulation.is_moved(parameter))
-        });
+        };
+        let motion = self
+            .motion
+            .get_or_insert_with(|| Motion::new(level, pan, sends));
+        motion.advance(level, pan, is_moved);
+        *tick.sends = motion.advance_sends(sends, is_moved);
         motion.gain.process(tick.left, tick.right);
     }
 }

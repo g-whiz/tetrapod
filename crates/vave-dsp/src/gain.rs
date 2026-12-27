@@ -80,11 +80,7 @@ impl StereoGain {
     /// The lengths follow the same rule as in [`render`](Self::render). The function
     /// is safe to call in the audio path.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
-        self.0
-            .each_frame(left, right, |left, right, [left_gain, right_gain]| {
-                *left *= left_gain;
-                *right *= right_gain;
-            });
+        self.0.each_frame(left, right, multiply_frame);
     }
 
     /// Writes what [`add`](Self::add) would give on two silent channels, which saves the time
@@ -197,13 +193,54 @@ impl FadeOut {
         let (lefts, _) = left.as_chunks_mut::<POINT>();
         let (rights, _) = right.as_chunks_mut::<POINT>();
         for ((input, left), right) in inputs.iter().zip(lefts).zip(rights) {
-            let Some(factor) = FADE_SHAPE.get(self.points) else {
+            if !self.next_point() {
                 return;
-            };
-            self.points += 1;
-            self.gains.set_target(self.from.map(|gain| factor * gain));
+            }
             add(&mut self.gains, input, left, right);
         }
+    }
+
+    /// Multiplies the next [`TICK_FRAMES`] frames of both channels by the falling gains.
+    ///
+    /// It fades a stereo sound, and starts from `StereoGain::new(1.0, 1.0)` for one that has
+    /// its level already. After the end of the fade, both channels are silent. The function
+    /// is safe to call in the audio path.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_dsp::{FadeOut, StereoGain, TICK_FRAMES};
+    ///
+    /// let mut fade = StereoGain::new(1.0, 1.0).fade_out();
+    /// let (mut left, mut right) = ([0.0; 32], [0.0; 32]);
+    /// for _ in 0..FadeOut::FRAMES / usize::from(TICK_FRAMES) {
+    ///     (left, right) = ([0.5; 32], [-0.5; 32]);
+    ///     fade.process(&mut left, &mut right);
+    /// }
+    /// assert_eq!((left[31], right[31]), (0.0, 0.0));
+    /// ```
+    pub fn process(&mut self, left: &mut [f32; TICK], right: &mut [f32; TICK]) {
+        const POINT: usize = POINT_FRAMES as usize;
+        let (lefts, _) = left.as_chunks_mut::<POINT>();
+        let (rights, _) = right.as_chunks_mut::<POINT>();
+        for (left, right) in lefts.iter_mut().zip(rights) {
+            if self.next_point() {
+                self.gains.each_frame(left, right, multiply_frame);
+            } else {
+                left.fill(0.0);
+                right.fill(0.0);
+            }
+        }
+    }
+
+    /// Lets the gains move to the next point of the curve, and returns whether there is one.
+    fn next_point(&mut self) -> bool {
+        let Some(factor) = FADE_SHAPE.get(self.points) else {
+            return false;
+        };
+        self.points += 1;
+        self.gains.set_target(self.from.map(|gain| factor * gain));
+        true
     }
 
     /// Makes the fade end within `frames` frames, or as soon as it can.
@@ -408,6 +445,12 @@ fn run_with(
     for ((input, left), right) in input.iter().zip(left).zip(right) {
         put_frame(*input, left, right);
     }
+}
+
+#[inline]
+fn multiply_frame(left: &mut f32, right: &mut f32, [left_gain, right_gain]: [f32; 2]) {
+    *left *= left_gain;
+    *right *= right_gain;
 }
 
 #[inline]
