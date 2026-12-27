@@ -123,14 +123,14 @@ The table holds estimates with the firmware profile, each for the dearest scene 
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| Overview | 11.36 | 1.33 | 10 | 16.7% | 17.1% | 16.2% |
+| Overview | 11.37 | 1.34 | 10 | 16.7% | 17.1% | 16.2% |
 | Mixer | 4.82 | 0.17 | 4 | 11.4% | 11.4% | no estimate |
-| Steps of the drums | 6.58 | 4.44 | 57 | 12.1% | 15.3% | 14.9% |
+| Steps of the drums | 6.58 | 4.45 | 57 | 12.1% | 15.3% | 14.9% |
 | Steps of the break | 8.02 | 4.35 | 57 | 13.2% | 18.8% | 16.8% |
 | Steps of the bass | 5.37 | 2.24 | 52 | 10.3% | 15.4% | 15.4% |
 | Steps of the pads | 4.98 | 2.25 | 49 | 10.7% | 15.4% | 15.4% |
 | Tracks | 4.22 to 5.68 | 0.002 | 0 | 9.7 to 15.3% | no estimate | no estimate |
-| Editor of a chop | 5.77 | 4.94, while it scrolls | 151 | 12.8% | no estimate | no estimate |
+| Editor of a chop | 5.76 | 4.93, while it scrolls | 151 | 12.8% | no estimate | no estimate |
 
 By the same estimate, before a strip could take several steps, the slowest step needed 25.4% of a block in the demo, 40.3% with full clips, and 97.1% with long notes. The price is work that is done twice: the whole overview of the demo needs about a quarter more cycles than before. With long notes, a picture costs up to 24 million cycles, so it appears late, and the audio does not wait for it.
 
