@@ -187,6 +187,7 @@ impl Stage {
         for tick in TickIndex::all() {
             let mut last = None;
             let events: Vec<Event> = self.output.events(index, tick).collect();
+            assert_eq!(self.output.has_events(index, tick), !events.is_empty());
             for event in events {
                 let place = match event {
                     Event::Patch(PatchChange::Seed { .. }) => (0, 0, 0),

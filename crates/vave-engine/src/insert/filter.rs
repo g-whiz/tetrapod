@@ -1,12 +1,7 @@
 use vave_dsp::filter::{Cutoff, Filter, Output, Resonance};
-use vave_mod::Place;
 
-use crate::{
-    FILTER, TickBuffer,
-    context::{ParameterTable, TickContext, filter_output, table_size},
-};
-
-type Table = ParameterTable<{ table_size(&FILTER) }>;
+use super::InsertValues;
+use crate::{TickBuffer, context::filter_output};
 
 const TYPE: u8 = 1;
 const CUTOFF: u8 = 2;
@@ -14,22 +9,19 @@ const RESONANCE: u8 = 3;
 
 #[derive(Clone, Debug)]
 pub(crate) struct FilterInsert {
-    table: Table,
     filter: Filter,
 }
 
 impl FilterInsert {
-    pub(super) fn new(context: &TickContext<'_>, place: Place) -> Self {
-        let table = Table::new(context.modulation().patch(), place);
-        let (output, cutoff, resonance) = read(table, context);
+    pub(super) fn new(values: &InsertValues) -> Self {
+        let (output, cutoff, resonance) = read(values);
         Self {
-            table,
             filter: Filter::new(output, cutoff, resonance),
         }
     }
 
-    pub(super) fn set(&mut self, context: &TickContext<'_>) {
-        let (output, cutoff, resonance) = read(self.table, context);
+    pub(super) fn set(&mut self, values: &InsertValues) {
+        let (output, cutoff, resonance) = read(values);
         self.filter.set(output, cutoff, resonance);
     }
 
@@ -38,8 +30,8 @@ impl FilterInsert {
     }
 }
 
-fn read(table: Table, context: &TickContext<'_>) -> (Output, Cutoff, Resonance) {
-    let value = |number| table.track_value(context.modulation(), number);
+fn read(values: &InsertValues) -> (Output, Cutoff, Resonance) {
+    let value = |number| values.get(number);
     (
         filter_output(value(TYPE)),
         Cutoff::limited(value(CUTOFF)),
