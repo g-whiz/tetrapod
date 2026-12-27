@@ -42,13 +42,13 @@ The font Rubik was shown to the owner, who did not object. That is not a decisio
 | `Session` | The song, its history, and the sequencer of `vave-seq`, a mixer, the peaks of the tracks, the breaks, the 16 chops, and the sounds of the drum kit and of the two synthesizers |
 | `Shown` | What the display shows, as numbers: the counts of changes, and the parts that move by themselves |
 | `Picture` | Goes through the strips that can differ and passes on only the regions that changed |
-| `canvas` | The crate `vave-canvas` with the two fonts. It holds the only functions that write pixels: rectangle, rounded rectangle, frame, part of a frame, rectangle with a place in sixteenths of a pixel, lines of a waveform, icon, and text |
+| `canvas` | The crate `vave-canvas` with the three fonts. It holds the only functions that write pixels: rectangle, rectangle with vertical stripes, rounded rectangle, frame, part of a frame, rectangle with a place in sixteenths of a pixel, curve, lines of a waveform, icon, and text |
 | `ProjectMemory` | Keeps four projects in RAM and does what the interface asks for (Section 3.3) |
 | `Lights` | Which controls are lit now |
 
-A key that holds a note changes this note only while the editor that it was pressed in stays open. When an editor opens or moves to another page, the keys that are down only sound until they go up. A short press removes a note only if nothing else happened meanwhile. A turn of a knob, a press of any button, or another screen at the release each keep the note, whichever control goes up first. A black key keeps a held step of drums or a break, too, because it has no function in that editor. In a melody each key is a note of its own, so a short press of two keys removes both notes.
+A key that holds a note changes this note only while the editor that it was pressed in stays open. When an editor opens or moves to another page, the keys that are down only sound until they go up. A short press removes a note only if nothing else happened meanwhile. A turn of a knob, a press of any button, or another screen at the release each keep the note, whichever control goes up first. A black key keeps a held step of drums or a break, too. If it chooses another row, the knobs no longer change that step. In a melody each key is a note of its own, so a short press of two keys removes both notes. A tap removes no note that another key still holds.
 
-On the overview, the key of a clip with notes is lit, and that of an empty clip is dark. Pressing the key of an empty clip selects it and its track. The key of a clip that plays flashes, and pressing it ends the clip at the next bar. While playback runs, a second press before the bar takes a waiting launch or a waiting end back. While another clip of the track waits, the key of the clip that plays takes that launch back. These points are proposals:
+On the overview, the key of a clip with notes is lit, and that of an empty clip is dark. Pressing the key of an empty clip selects it and its track. If an empty clip plays or waits, because its last note was removed, its key ends it or takes the launch back, as for a clip with notes. The key of a clip that plays flashes, and pressing it ends the clip at the next bar. While playback runs, a second press before the bar takes a waiting launch or a waiting end back. While another clip of the track waits, the key of the clip that plays takes that launch back. These points are proposals:
 
 - A playing clip flashes with the beat of its clip.
 - A clip that waits for its launch or its end flashes twice as fast, and the display shows it with the same flash.
@@ -113,7 +113,7 @@ The interface has no clock. Each call gets the time in milliseconds, so a test c
 
 The memory holds one strip and a checksum for each tile of 30 by 8 pixels, and no whole picture. A shape is drawn once for each strip that it touches, so every function computes a pixel from its place on the display and never from the strip. A test compares pictures drawn with different strips. It also compares the checksums of pictures with stored ones, so a change of what a screen shows needs new checksums, and somebody looks at the new picture first.
 
-All colours are in the module `theme`, with names for their purpose. No other module names a colour value or writes a pixel. Icons and characters are tables with 4 bits of coverage for each pixel. The characters are pictures of Rubik 2.300 in two sizes, under the SIL Open Font License 1.1 [RUBIK].
+All colours are in the module `theme`, with names for their purpose. No other module names a colour value or writes a pixel. Icons and characters are tables with 4 bits of coverage for each pixel. The characters are pictures of Rubik 2.300 in three sizes, under the SIL Open Font License 1.1 [RUBIK].
 
 `just interface-shapes` draws these tables from the font in `assets/rubik/`, which the page uses, too. `just check` compares them with the committed ones. The script pins Pillow 11.3.0, because Pillow 12.0.0 and 13.0.0 contain FreeType 2.14, which gives many characters another width (measured).
 
@@ -151,11 +151,11 @@ A step looks for the changes in one strip after the other, and draws at most one
 
 A step goes on with the next strip while 40,000 of its estimated cycles are left. It ends when it finds a second region.
 
-A strip with many shapes takes several steps in stage 2, and a region in stage 3. A step begins no further shape after an estimated 80,000 cycles, and the next one goes on from there. The estimates are rough constants for each kind of shape and for each note (`Canvas::limited`), so a step may need more than twice as much. A selected note in a melody also counts its frame. The clips are walked in parts of 16 notes, and a later step leaves out the parts that are done. The steps share the last seven curves (`Canvas::curve`), so a curve is computed once for all its strips and layers. Seven is the number of curves side by side in the lower row of the choice of an engine, and no other screen has more. A test counts the computations for a whole picture of that screen and of the first screen of the pads. Each change of what the interface shows drops them. If the content changes meanwhile, the strip or the region begins anew. A region is passed on only when it is complete.
+A strip with many shapes takes several steps in stage 2, and a region in stage 3. A step begins no further shape after an estimated 80,000 cycles, and the next one goes on from there. The estimates are rough constants for each kind of shape and for each note (`Canvas::limited`), so a step may need about twice as much. A selected note in a melody also counts its frame. The clips are walked in the groups of up to 8 notes in which they lie in memory, and a later step leaves out the parts that are done. The steps share the last seven curves (`Canvas::curve`), so a curve is computed once for all its strips and layers. Seven is the number of curves side by side in the lower row of the choice of an engine, and no other screen has more. A test counts the computations for a whole picture of that screen and of the first screen of the pads. Each change of what the interface shows drops them. If the content changes meanwhile, the strip or the region begins anew. A region is passed on only when it is complete.
 
 If the content changes between the stages 2 and 3, the checksum no longer fits the drawn tile. The tile then loses it and is drawn again in the next round.
 
-Every event and every change of the song or the mixer names all strips, even an event that changes nothing on the display. On the overview of the demo, such an event costs 36 steps for the 30 strips, 2.0 to 2.2 million cycles in all, and sends nothing. Only what moves by itself names fewer. The tests compare this with a search through all strips, on every screen, and a test with random events compares the display with a full drawing. A caller that puts another `Session` in the place of the old one has to call `Picture::forget`, because the counts of changes of two sessions can be equal.
+Every event and every change of the song or the mixer names all strips, even an event that changes nothing on the display. On the overview of the demo, such an event costs 28 or 29 steps for the 30 strips, 1.1 to 1.2 million cycles in all, and sends nothing. Only what moves by itself names fewer. The tests compare this with a search through all strips, on every screen, and a test with random events compares the display with a full drawing. A caller that puts another `Session` in the place of the old one has to call `Picture::forget`, because the counts of changes of two sessions can be equal.
 
 When another screen opens, the drawing starts again at the top. The old screen stays below until the drawing arrives there, so the change is a wipe from the top to the bottom, and no region appears half drawn.
 
@@ -174,52 +174,58 @@ The table holds estimates with the firmware profile, each for the dearest scene 
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes | Full rolls |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Overview | 9.88 | 1.61 | 14 | 18.0% | 13.8% | 14.1% | not measured |
-| Mixer | 4.77 | 0.19 | 7 | 11.4% | 11.4% | not measured | not measured |
-| Steps of the drums | 6.34 | 4.21 | 60 | 11.4% | 14.1% | 15.3% | 14.7% |
-| Steps of the break | 5.84 | 3.06 | 64 | 12.0% | 14.9% | 14.3% | 14.9% |
-| Steps of the bass | 5.37 | 2.33 | 52 | 12.6% | 15.2% | 13.6% | 17.1% |
-| Steps of the pads | 5.39 | 2.50 | 52 | 12.1% | 15.3% | 13.6% | 17.1% |
-| Large view of a drum hit | 6.29 | 2.26 | 30 | 12.5% | 13.9% | 13.9% | 14.4% |
-| Large view of a slice of the break | 6.49 | 2.53 | 30 | 11.6% | 14.4% | 13.6% | 14.9% |
-| Large view of a note of the bass | 5.63 | 1.74 | 30 | 12.6% | 14.9% | 13.5% | 17.1% |
-| Large view of a note of the pads | 5.61 | 2.09 | 28 | 11.9% | 16.6% | 13.9% | 17.1% |
-| First page of a note | 5.06 | 0.002 | 0 | 12.1% | 10.9% | 11.5% | 10.9% |
-| Second page of a note | 4.13 | 0.002 | 0 | 11.9% | 10.8% | 11.3% | 11.0% |
-| Grid of the sampler | 6.31 | 0.002 | 0 | 16.2% | not measured | not measured | not measured |
-| Editor of a chop | 5.83 | 4.79, while it scrolls | 156 | 17.5%, while it scrolls | not measured | not measured | not measured |
-| Projects, with four full demos | 10.53 | 0.002 | 0 | 16.2% | not measured | not measured | not measured |
-| Question about unsaved changes | 3.29 | 0.002 | 0 | 11.2% | not measured | not measured | not measured |
+| Overview | 5.47 | 0.84 | 8 | 8.6% | 9.3% | 8.8% | not measured |
+| Mixer | 3.52 | 0.15 | 7 | 9.3% | 9.4% | not measured | not measured |
+| Steps of the drums | 5.46 | 3.79 | 60 | 10.5% | 12.4% | 12.5% | 15.9% |
+| Steps of the break | 5.16 | 2.77 | 64 | 10.6% | 13.0% | 12.3% | 15.9% |
+| Steps of the bass | 4.60 | 2.14 | 52 | 10.9% | 13.5% | 11.6% | 16.5% |
+| Steps of the pads | 4.57 | 2.31 | 52 | 11.8% | 13.5% | 11.8% | 16.5% |
+| Large view of a drum hit | 5.10 | 2.05 | 30 | 11.5% | 13.7% | 13.9% | 15.8% |
+| Large view of a slice of the break | 5.79 | 2.32 | 30 | 10.8% | 14.4% | 12.3% | 16.0% |
+| Large view of a note of the bass | 4.32 | 1.55 | 30 | 11.1% | 13.2% | 13.6% | 16.6% |
+| Large view of a note of the pads | 4.24 | 1.89 | 28 | 11.7% | 14.9% | 13.6% | 16.6% |
+| First page of a note | 3.56 | 0.003 | 0 | 9.9% | 9.7% | 10.2% | 9.1% |
+| Second page of a note | 3.04 | 0.003 | 0 | 8.4% | 8.8% | 9.3% | 10.1% |
+| Grid of the sampler | 4.84 | 0.002 | 0 | 15.3% | not measured | not measured | not measured |
+| Editor of a chop | 5.09 | 4.14, while it scrolls | 156 | 16.0%, while it scrolls | not measured | not measured | not measured |
+| Projects, with four full demos | 7.71 | 0.002 | 0 | 14.3% | not measured | not measured | not measured |
+| Question about unsaved changes | 2.49 | 0.002 | 0 | 10.2% | not measured | not measured | not measured |
 
 For the screens of the sounds, this table also gives the most steps of a later picture, which follows a turn of one knob:
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Steps of a later picture | Slowest step, part of a block |
 | --- | --- | --- | --- | --- |
-| First screen of a synthesizer | 4.53 to 4.95 | 0.002 | 1 | 12.8% |
-| Pages of a synthesizer | 3.58 to 4.70 | 0.95 to 2.66 | 21 to 37 | 9.9 to 15.8% |
-| Choice of an engine | 4.70 | 3.20 | 48 | 13.2% |
-| First screen of the drum kit | 5.55 | 0.002 | 1 | 12.5% |
-| Pages of a hit | 4.06 to 5.67 | 1.08 to 2.16 | 21 to 28 | 11.0 to 17.8% |
+| First screen of a synthesizer | 3.38 to 3.77 | 0.002 | 1 | 11.2% |
+| Pages of a synthesizer | 2.48 to 3.67 | 0.71 to 2.25 | 18 to 35 | 7.4 to 15.9% |
+| Choice of an engine | 3.66 | 2.54 | 44 | 12.1% |
+| First screen of the drum kit | 4.24 | 0.002 | 1 | 11.0% |
+| Pages of a hit | 3.12 to 4.70 | 0.99 to 2.05 | 18 to 28 | 8.7 to 17.3% |
 
-With one step in each block, a turn of a knob on a page shows within 0.11 s, and a turn in the choice of an engine within 0.14 s (calculated). The slowest turn is the one that switches the unison of a synthesizer, because it changes the whole page. A test limits the steps of a turn on the pages to 38.
+With one step in each block, a turn of a knob on a page shows within 0.10 s, and a turn in the choice of an engine within 0.13 s (calculated). The slowest turn is the one that switches the unison of a synthesizer, because it changes the whole page. A test limits the steps of a turn on the pages to 38.
 
-If each strip took a single step, the slowest one of an earlier version would have needed 25.4% of a block in the demo, 40.3% with full clips, and 97.1% with long notes. The price of several steps is work that is done twice: the whole overview of the demo needs about 30% more cycles. With full rolls, a picture costs up to 23 million cycles, so it appears late, and the audio does not wait for it.
+With full rolls, a picture costs up to 20 million cycles, so it appears late, and the audio does not wait for it.
+
+These parts of `vave-canvas` keep the shapes cheap:
+
+- A table of 2,870 bytes in flash holds the weights of the soft pixels for each radius of a corner up to 20 pixels, so no pixel needs a square root.
+- The checksum of the line around a playing clip takes the places where the line enters and leaves a tile, and not a count of its pixels.
+- A row of one colour is filled in groups of 8 pixels.
 
 A pass through a step editor puts the notes of the clip into the at most two rows that touch the strip, in one walk. Each note is a part of its own, so a step that goes on with a picture leaves out the notes that are done. The repeats of a roll are one shape with stripes, which needs less time than a rectangle for each.
 
-A change of the screen has about 60 to 150 steps in the demo. It takes 170 to 440 ms if the firmware does one step in each block, and half of that with two (calculated). The transfer of a whole picture takes about 77 ms (Section 6 of `docs/research/hardware.md`), and with DMA it runs at the same time. No unit has run this.
+A change of the screen has about 60 to 100 steps in the demo. It takes 170 to 290 ms if the firmware does one step in each block, and half of that with two (calculated). The transfer of a whole picture takes about 77 ms (Section 6 of `docs/research/hardware.md`), and with DMA it runs at the same time. No unit has run this.
 
-In a step editor, the lit column of the playhead moves by one step, which changes up to 54 tiles. That is 17 ms of transfer and up to 3.2 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
+In a step editor, the lit column of the playhead moves by one step, which changes up to 64 tiles in the demo. That is 21 ms of transfer (calculated) and up to 3.8 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
 
-The firmware builds `vave-canvas` at `opt-level = 3` and `vave-ui` at `"s"`. The next table compares the levels in the first scene. For this comparison, one step both looked for the changes in a strip and drew them, so its slowest steps are longer than those of the tables above:
+The firmware builds `vave-canvas` at `opt-level = 3` and `vave-ui` at `"s"`. The next table compares the levels in the first scene, with a build of `vave-drawing-cost` that draws only overviews:
 
 | Level 3 for | Size, bytes | Whole overview, million cycles | Slowest step, part of a block |
 | --- | --- | --- | --- |
-| Neither | 264,584 | 13.91 | 49.7% |
-| `vave-canvas` | 267,588 | 10.97 | 39.6% |
-| Both | 285,816 | 8.83 | 31.3% |
+| Neither | 335,772 | 7.84 | 12.4% |
+| `vave-canvas` | 340,984 | 5.41 | 7.9% |
+| Both | 395,112 | 4.44 | 7.3% |
 
-Most of the gain in `vave-canvas` comes from the soft edges in `Canvas::rounded`, where level 3 puts the small functions for one pixel into the loop.
+Level 3 for `vave-ui` saves another million cycles and costs 54 KB of flash, so the firmware does without it.
 
 ### 3.3. The Projects
 

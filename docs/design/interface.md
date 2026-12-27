@@ -947,7 +947,7 @@ A picture may take 40 ms at this rate, so the longest transfer of the lively sta
 
 The strip has not run on the unit. The display of a test build reached only 0 to 2 pictures per second there during playback (measured by this project on 2026-12-27, Section 2.4 of `docs/research/hardware.md`). The strip therefore waits until the display gets enough time during playback.
 
-The overview is also already the screen with the slowest drawing step. That step takes about 18% of a block on CPU0, and the proposed limit is 20%. The figure is an estimate from the emulator for the branch `feature/step-editors`, which is not on `main`, and it does not include the strip.
+The slowest step of drawing the overview takes 8.6% of a block on CPU0 in the demo and 9.3% with full clips, and the proposed limit is 20% (Section 3.2 of `docs/design/interface-code.md`). These figures are estimates from the emulator and do not include the strip. In the sketches, the strip changes at most 536 pixels in a picture. Even if one step drew all of them at 45 cycles each, the figure with which the drawing plans a soft pixel, they would add 2.6% (calculated).
 
 The animation at the start does not depend on playback. It waits only for space in flash.
 
