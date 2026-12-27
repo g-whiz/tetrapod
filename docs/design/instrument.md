@@ -63,7 +63,7 @@ The second test command `17` since the start replaces the instrument with a meas
 `SongPlayer` of `vave-kernels` plays the songs `song-busy`, `song-load`, `song-drums`, and `song-slowest` (Section 5.6 of `docs/design/benchmark.md`), one block of 128 frames in each call of `advance`. `Probes` of the same crate runs small cases, of which none uses the engine, so their times stay comparable when the engine changes. The audio output and the messages get their turn between two steps. A round consists of these steps:
 
 1. All 8 blocks of each song, with the time of each of the four tracks and of the four stages of the mixer.
-2. The busy song again: the block 1 after the rest of the main loop, and the block 2 directly after it.
+2. The busy song again: the block 0 without a time, the block 1 after the rest of the main loop, and the block 2 directly after it.
 3. One block of the busy song in which each stage runs three times in a row. The code of a stage whose loop fits into the cache is then there from the second run on.
 4. A loop of known length, 32 times. Some runs meet no interrupt, so its smallest and its mean time show what the interrupts take.
 5. The 180 cases of the next table, one after another. The mean and the smallest time of each are kept.
@@ -115,7 +115,7 @@ Mean times and the smallest ones are in sixteenths of a tick of the 24 MHz cryst
 
 One core renders both shares, one after the other. The figures therefore leave out that both cores share the bus and the flash, what the exchange between them takes, and that each core has only its own share in its cache. They include the interrupts, which run only on CPU0 later.
 
-`just check-device-song-times` runs this in the emulator and compares the numbers of instructions with those of `just device-cost`. They differ by at most 2% without the interrupts, and the check allows 3%. `just song-times FILE` prints the table for answers of the unit, and `just song-times-model FILE` compares them, with every case, with a model of the caches. Both need the source of the image that gave the answers, because the list of the cases comes from there. Section 2.5 of `docs/research/hardware.md` holds the results of 2026-12-27, which are of this image and of two older ones with fewer cases.
+`just check-device-song-times` runs this in the emulator and compares the numbers of instructions with those of `just device-cost`. They differ by at most 2% without the interrupts, and the check allows 3%. `just song-times FILE` prints the table for answers of the unit, and `just song-times-model FILE` compares them, with every case, with a model of the caches. Both need the source of the image that gave the answers, because the list of the cases comes from there. Section 2.5 of `docs/research/hardware.md` holds the results of 2026-12-27, which are of three older images, the last of them with the same cases (commit `1590431c`). Those images timed both blocks of step 2 directly after another block, so no result shows yet what the rest of the main loop changes.
 
 The code runs from the flash, and this version cannot place it in RAM for a comparison. That needs unsafe code, because a section is chosen with an unsafe attribute, and the check of the build accepts unsafe code only in files that the dependency hash covers.
 

@@ -254,7 +254,10 @@ enum Step {
     Start(usize),
     /// Times a block of a song.
     Block(usize, u32),
-    /// Plays the first blocks of the busy song again, and times two of them in a row.
+    /// Plays the first block of the busy song again, so that the rest of the main loop runs
+    /// before the next one.
+    BeginPair,
+    /// Times the next two blocks, the second one directly after the first.
     Pair,
     /// Times each stage of a block several times in a row.
     Repeat,
@@ -334,7 +337,7 @@ impl SongTimer {
             Step::Start(number) => {
                 let song = PlayedSong::ALL.get(number).copied();
                 self.player.start(song.unwrap_or(PlayedSong::Busy));
-                song.map_or(Step::Pair, |_| Step::Block(number, 0))
+                song.map_or(Step::BeginPair, |_| Step::Block(number, 0))
             }
             Step::Block(number, block) => {
                 if let Some(song) = PlayedSong::ALL.get(number) {
@@ -347,8 +350,11 @@ impl SongTimer {
                     Step::Start(number + 1)
                 }
             }
-            Step::Pair => {
+            Step::BeginPair => {
                 self.time_block(PlayedSong::Busy, 0);
+                Step::Pair
+            }
+            Step::Pair => {
                 let ends = [1, 2].map(|block| self.time_block(PlayedSong::Busy, block));
                 for (sum, ends) in zip(&mut self.results.pair, ends) {
                     sum.add(ends[STAGES - 1]);
