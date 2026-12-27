@@ -29,7 +29,14 @@ fn a_turn_keeps_its_direction() {
 
 #[test]
 fn the_volume_stays_between_0_and_1() {
-    for (raw, volume) in [(0_u16, 0.0), (1023, 1.0), (u16::MAX, 1.0)] {
+    for (raw, volume) in [
+        (0_u16, 0.0),
+        (1, 1.0 / 1023.0),
+        (256, 256.0 / 1023.0),
+        (512, 512.0 / 1023.0),
+        (1023, 1.0),
+        (u16::MAX, 1.0),
+    ] {
         let [high, low] = raw.to_be_bytes();
         let packet = [PacketKind::Volume as u8, high, low, 0];
         assert_eq!(Input::from_packet(packet), Some(Input::Volume(volume)));

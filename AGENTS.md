@@ -190,7 +190,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | A Markdown file | `just check-prose <path>`, `just check-typos`, `just check-doc-references` |
 | A manifest | `just check-deny`, `just check-unused-deps`, `just check-toml`, `just check-lint-tables` |
 | The files in `assets/breaks/` | `just check-breaks` |
-| The project store of `vave-project` | `just test-host-long`, which also runs the long tests of `vave-engine` and `vave-seq`, and `just test-host-store-search`, which takes hours |
+| The project store of `vave-project` | `just test-host-long`, which also runs the long tests of `vave-app`, `vave-engine`, and `vave-seq`, and `just test-host-store-search`, which takes hours |
 | Cargo features | `just check-host-features` |
 | `vave-unit`, for the Raspberry Pi 2 | `just unit-build`, which installs its pinned Rust release |
 | A shell script or a recipe | `just check-shell` |

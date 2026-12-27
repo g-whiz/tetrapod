@@ -8,3 +8,5 @@ mod input;
 mod lights;
 #[cfg(test)]
 mod limit;
+#[cfg(test)]
+mod measurement;

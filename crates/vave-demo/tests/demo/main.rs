@@ -14,7 +14,18 @@ use vave_ui::{Button, Control, Event, Interface, Key, Knob, Session, Time, fill_
 const SECOND: usize = 344 * 128;
 
 fn play(volume: f32, tracks: impl IntoIterator<Item = u8>) -> Vec<Frame> {
+    play_with_fewer_voices(0, volume, tracks)
+}
+
+fn play_with_fewer_voices(
+    dropped: usize,
+    volume: f32,
+    tracks: impl IntoIterator<Item = u8>,
+) -> Vec<Frame> {
     let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    for _ in 0..dropped {
+        sound.drop_voice();
+    }
     let mut session = Box::new(Session::new());
     session.set_breaks(sound.breaks());
     fill_with_demo(&mut session).unwrap();
@@ -47,6 +58,21 @@ fn each_track_of_the_demo_project_sounds() {
 fn all_tracks_together_stay_inside_24_bits() {
     let peak = peak(&play(1.0, 0..4));
     assert!((1 << 20..1 << 23).contains(&peak), "the peak is {peak}");
+}
+
+#[test]
+fn only_the_pads_lose_voices_and_they_keep_one() {
+    let pads = |dropped| play_with_fewer_voices(dropped, 1.0, [3]);
+    let (whole, one_voice) = (pads(0), pads(3));
+    assert!(peak(&one_voice) > 1 << 16);
+    let is_same = [
+        one_voice == whole,
+        one_voice == pads(2),
+        one_voice == pads(9),
+    ];
+    assert_eq!(is_same, [false, false, true]);
+    let is_same = play_with_fewer_voices(9, 1.0, 0..3) == play(1.0, 0..3);
+    assert!(is_same);
 }
 
 #[test]
