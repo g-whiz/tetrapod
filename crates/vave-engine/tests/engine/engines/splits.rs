@@ -30,7 +30,7 @@ fn perform(stage: &mut Stage<'_>, performance: &mut Performance, block: usize) {
             let launch = Command::Launch(track(block % TRACKS), Launch::Start(clip));
             stage.sequencer.command(launch);
         }
-        number @ (15 | 70 | 71) => stage.load(number % TRACKS),
+        number @ (12 | 13 | 70 | 71) => stage.load(number % TRACKS),
         _ => {}
     }
 }

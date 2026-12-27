@@ -131,6 +131,29 @@ fn a_track_takes_only_so_many_changes_in_a_block() {
 }
 
 #[test]
+fn a_track_that_takes_the_whole_patch_leaves_out_the_changes_of_the_block() {
+    let mut patch = vave_mod::Patch::new();
+    patch
+        .apply(&PatchChange::Module(Place::Channel, Some(&CHANNEL)))
+        .unwrap();
+    let level = patch.parameter(Place::Channel, LEVEL).unwrap();
+    patch.apply(&PatchChange::Base(level, Norm::ONE)).unwrap();
+    let changes = vec![PatchChange::Base(level, Norm::ZERO); PATCH_CHANGES + 1];
+    let (events, shown) = (BlockOutput::new(), [level]);
+    let input = TrackInput::new(track(0), &events, &patch, &[])
+        .with_shown(&shown)
+        .with_changes(&changes);
+
+    let mut track = Track::new();
+    track.render(&input.with_load());
+    assert_eq!(track.report().count(Fault::RefusedChange), 0);
+    assert_eq!(track.report().shown(), [1.0]);
+    track.render(&input);
+    assert_eq!(track.report().count(Fault::RefusedChange), 1);
+    assert_eq!(track.report().shown(), [0.0]);
+}
+
+#[test]
 fn a_track_shows_the_values_at_the_end_of_the_block() {
     let mut material = Material::new();
     let material = material.lend();
@@ -171,8 +194,8 @@ fn a_new_instrument_ends_what_the_notes_of_the_old_one_move() {
     let pan = connect(&mut stage);
     let mut track = Track::new();
     stage.press(0, 0, 0, (40, 128));
-    let mut pans = |stage: &mut Stage<'_>, pan| {
-        let values = (0..20).map(|_| {
+    let mut pans = |stage: &mut Stage<'_>, pan, blocks| {
+        let values = (0..blocks).map(|_| {
             stage.next_block();
             track.render(&stage.input(0).with_shown(&[pan]));
             stage.finish_block();
@@ -182,11 +205,11 @@ fn a_new_instrument_ends_what_the_notes_of_the_old_one_move() {
         values.dedup();
         values.len()
     };
-    assert!(pans(&mut stage, pan) > 10);
+    assert!(pans(&mut stage, pan, 20) > 10);
     stage.change(0, PatchChange::Module(Place::Instrument, Some(&KIT)));
     let pan = connect(&mut stage);
-    pans(&mut stage, pan);
-    assert_eq!(pans(&mut stage, pan), 1);
+    pans(&mut stage, pan, FADE);
+    assert_eq!(pans(&mut stage, pan, 20), 1);
 }
 
 #[test]

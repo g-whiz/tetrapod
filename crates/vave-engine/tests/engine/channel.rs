@@ -489,7 +489,7 @@ fn click_of(number: u8, from: Norm, to: Norm) -> f64 {
             let sounding = still
                 .iter()
                 .zip(&changed)
-                .filter(|(still, _)| still[0] != 0.0);
+                .filter(|(still, changed)| still.iter().chain(*changed).any(|gain| *gain != 0.0));
             for (still, changed) in sounding {
                 loudest = loudest.max(click(&play(still), &play(changed)));
             }
