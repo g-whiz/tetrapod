@@ -139,7 +139,9 @@ impl Device {
             self.interface.prepare(&self.session);
         }
         for _ in 0..STEPS {
-            self.draw_step(now);
+            if self.draw_step(now) {
+                break;
+            }
         }
         &self.samples
     }
@@ -187,7 +189,9 @@ impl Device {
         Time::from_millis(millis)
     }
 
-    fn draw_step(&mut self, now: Time) {
+    /// Draws a part of the picture, or of the decoration between two pictures. Returns whether
+    /// nothing is left until the next picture.
+    fn draw_step(&mut self, now: Time) -> bool {
         if !self.is_drawing && now.millis_since(self.picture_start) >= PICTURE_MILLIS {
             self.is_drawing = true;
             self.picture_start = now;
@@ -207,7 +211,9 @@ impl Device {
             self.is_drawing = false;
             let is_new = core::mem::take(&mut self.has_changed);
             self.pictures = self.pictures.wrapping_add(is_new.into());
+            return false;
         }
+        is_complete
     }
 }
 
