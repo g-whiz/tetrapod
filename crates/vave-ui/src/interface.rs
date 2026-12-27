@@ -1659,12 +1659,14 @@ impl Interface {
     }
 
     /// Launches a clip, or ends the one that plays. A second press takes this back while
-    /// it still waits.
+    /// it still waits. The key of the clip that plays also takes back the launch of another
+    /// one. That of an empty clip only selects it with its track.
     fn launch(&mut self, clip: ClipId, session: &mut Session) -> Action {
+        self.remember(clip);
         if !session.has_notes(clip) {
+            self.track = clip.track();
             return Action::Clip(clip, Undo::Nothing);
         }
-        self.remember(clip);
         let track = clip.track();
         let start = Launch::Start(clip.clip());
         if !session.is_running() {
@@ -1675,7 +1677,7 @@ impl Interface {
         let before = session.waiting_launch(track);
         let is_playing = session.position(clip).is_some();
         let next = match before {
-            Launch::Stop if is_playing => Launch::Keep,
+            Launch::Stop | Launch::Start(_) if is_playing => Launch::Keep,
             _ if before == start => Launch::Keep,
             _ if is_playing => Launch::Stop,
             _ => start,

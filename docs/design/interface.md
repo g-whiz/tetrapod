@@ -428,11 +428,14 @@ On the overview, the light and the key of a clip depend on its state. The parts 
 
 | State of the clip | Light of its key | A press of its key |
 | --- | --- | --- |
-| Empty slot | Dark | Question 27 in Section 6 |
+| Empty slot | Dark | Selects the slot and its track (the owner's decision of 2026-12-27) |
 | Has content and does not play | Lit without flashing (OD-132) | Launches the clip |
 | Waits for its launch | Flashes twice as fast as that of a playing clip | Takes the launch back |
 | Plays | Flashes (OD-130) with the beat | Stops the clip at the start of the next bar (OD-131) |
+| Plays, and another clip of the track waits | Flashes (OD-130) with the beat | Takes the launch of the other clip back, so this one plays on |
 | Plays and waits for its stop | Flashes twice as fast as that of a playing clip | Takes the stop back, so the clip plays on |
+
+A yellow frame with a plus marks the selected slot while it is empty, as in a sketch that the owner saw. SEQ opens it. EDIT alone still opens the track (proposal).
 
 For the buttons, the owner decided that a fast flash means waiting, also for the next bar (OD-158). The project proposes the same meaning for the keys of the clips. The decision itself does not cover them, because the keys show what is there. OD-132, read literally, keeps the light of a clip that waits for its launch lit without flashing until the clip starts, so the owner has to confirm the fast flash (question 26 in Section 6).
 
@@ -442,7 +445,7 @@ Even when the launch quantization is finer than a bar, the stop waits for the ne
 
 On a stopped unit, the key of a clip also starts playback. By Section 5 of `docs/design/sequencer.md`, a launch on a stopped unit waits until playback starts, so that section has to change once the owner confirms this proposal.
 
-On the overview, holding the key of a clip and pressing EDIT opens the clip (OD-66), but pressing the key also launches the clip or, if it plays, asks for its stop. GLO, which opens the settings of the held clip (OD-157), has the same problem. Pressing EDIT or GLO while the key is held therefore takes back the launch or the stop that this press asked for (proposal). This works as long as the launch or the stop still waits, which by default lasts until the next bar. The command `CancelLaunch` of `vave-seq` takes back a waiting launch or stop (Section 5 of `docs/design/sequencer.md`). Question 11 in Section 6 asks about the other cases.
+On the overview, holding the key of a clip and pressing EDIT opens the clip (OD-66), but pressing the key also launches the clip or, if it plays, asks for its stop. Pressing EDIT while the key is held therefore takes back the launch or the stop that this press asked for (proposal). GLO, which opens the settings of the held clip (OD-157), takes nothing back, by the owner's decision of 2026-12-27: "No. Pressing the key again takes the launch back". This works as long as the launch or the stop still waits, which by default lasts until the next bar. The command `CancelLaunch` of `vave-seq` takes back a waiting launch or stop (Section 5 of `docs/design/sequencer.md`). Question 11 in Section 6 asks about the other cases.
 
 A change applies at once, and leaving an editor with HOME never asks for a confirmation. The user can undo it (OD-116). Applying a change does not save the project (OD-59).
 
@@ -769,7 +772,7 @@ The owner answers these questions, unless one names another way.
 24. How does the user select a clip on the overview, so that EDIT alone opens it (OD-109)? SELECT selects a track there (OD-73), so for now only holding the key of a clip and pressing EDIT opens a clip.
 25. What does EDIT do if the user holds it for long and releases it without pressing OCT- or OCT+?
 26. Does the light of a clip's key flash fast while the clip waits for its launch or its stop (Section 5.4)?
-27. What does the key of an empty slot do on the overview? The user also needs a way to open an empty clip, to fill it.
+27. Answered by the owner on 2026-12-27: it selects the slot (Section 5.4).
 28. Answered by OD-137 (Section 1).
 29. What happens when the user presses the key of a playing clip while another clip of the same track waits for its launch? By Section 5 of `docs/design/sequencer.md`, a later launch replaces a waiting one. If a stop does the same, the track falls silent at the bar and the other clip does not start.
 30. Does the first screen of a synthesizer show four cards or one picture of the whole sound (Section 5.11.1)? With the cards, which value of each card do knobs 1 to 4 change?

@@ -48,7 +48,7 @@ The font Rubik was shown to the owner, who did not object. That is not a decisio
 
 A key that holds a note changes this note only while the editor that it was pressed in stays open. When an editor opens or moves to another page, the keys that are down only sound until they go up. A short press removes a note only if nothing else happened meanwhile. A turn of a knob, a press of any button, or another screen at the release each keep the note, whichever control goes up first. A black key keeps a held step of drums or a break, too, because it has no function in that editor. In a melody each key is a note of its own, so a short press of two keys removes both notes.
 
-On the overview, the key of a clip with notes is lit, and that of an empty clip is dark. The key of a clip that plays flashes, and pressing it ends the clip at the next bar. While playback runs, a second press before the bar takes a waiting launch or a waiting end back. These points are proposals:
+On the overview, the key of a clip with notes is lit, and that of an empty clip is dark. Pressing the key of an empty clip selects it and its track. The key of a clip that plays flashes, and pressing it ends the clip at the next bar. While playback runs, a second press before the bar takes a waiting launch or a waiting end back. While another clip of the track waits, the key of the clip that plays takes that launch back. These points are proposals:
 
 - A playing clip flashes with the beat of its clip.
 - A clip that waits for its launch or its end flashes twice as fast, and the display shows it with the same flash.

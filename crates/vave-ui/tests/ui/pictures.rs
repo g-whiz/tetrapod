@@ -99,7 +99,7 @@ fn open_hit(stage: &mut Stage, hit: i8, page: u8) {
     }
 }
 
-const VIEWS: [View; 43] = [
+const VIEWS: [View; 44] = [
     ("overview", |stage| {
         stage.tap(black(6));
         stage.play(2_000);
@@ -267,12 +267,16 @@ const VIEWS: [View; 43] = [
         }
         stage.tap(button(Button::Edit));
     }),
+    ("empty clip", |stage| {
+        stage.session.edit(&Edit::Clear(clip(1, 2))).unwrap();
+        stage.tap(white(6));
+    }),
 ];
 
 /// The checksums of the pictures in the next test, in the order of [`VIEWS`]. A change
 /// of what a screen shows changes them. Look at the new picture before a new checksum
 /// goes in here.
-const CHECKSUMS: [u32; 43] = [
+const CHECKSUMS: [u32; 44] = [
     0x2920_897a,
     0x2543_5b6a,
     0x3593_45a3,
@@ -316,6 +320,7 @@ const CHECKSUMS: [u32; 43] = [
     0x5421_937d,
     0x3ae5_3fbf,
     0xc3f8_2dba,
+    0xf181_3d71,
 ];
 
 fn checksum(picture: &[[u8; 2]]) -> u32 {

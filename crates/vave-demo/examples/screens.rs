@@ -312,6 +312,10 @@ fn show_notes(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
         }
         device.tap(Control::Button(Button::Home));
         device.tap(Control::Button(Button::Home));
+        if track == 2 {
+            device.tap(Key::white(6).map(Control::Key).ok_or("no such key")?);
+            device.save("overview-empty")?;
+        }
         let key = Key::white(4 * track)
             .map(Control::Key)
             .ok_or("no such key")?;

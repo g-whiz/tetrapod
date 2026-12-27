@@ -1,7 +1,7 @@
-use vave_seq::ClipIndex;
+use vave_seq::{ClipIndex, Edit};
 use vave_ui::{Button, Control, Knob, MixerRow, Screen, Send};
 
-use crate::stage::{Stage, black, button, track, white};
+use crate::stage::{Stage, black, button, clip, track, white};
 
 fn clips(stage: &Stage) -> [Option<u8>; 4] {
     [0, 1, 2, 3].map(|on| {
@@ -115,12 +115,54 @@ fn edit_stops_a_unit_that_the_held_clip_started() {
 }
 
 #[test]
-fn an_empty_clip_opens_and_its_key_alone_does_nothing() {
+fn an_empty_clip_opens_and_its_key_alone_selects_it() {
     let mut stage = Stage::new();
+    let before = stage.drawn_from(0);
     stage.tap(white(5));
     assert!(!stage.session.is_running());
-    stage.open(1, 1);
+    assert_eq!(stage.interface.screen(), Screen::Overview);
+    assert!(stage.drawn_from(0) != before);
+    stage.tap(button(Button::Seq));
+    stage.tap(white(0));
+    assert_eq!(stage.notes(1, 1).len(), 1);
+    stage.open(1, 2);
     assert_eq!(stage.interface.screen(), Screen::Steps);
+}
+
+#[test]
+fn an_empty_clip_that_is_selected_leaves_what_plays() {
+    let mut stage = Stage::with_demo();
+    stage.session.edit(&Edit::Clear(clip(0, 3))).unwrap();
+    stage.tap(white(0));
+    stage.play(100);
+    stage.tap(white(1));
+    stage.tap(white(3));
+    stage.play(2_000);
+    assert_eq!(clips(&stage)[0], Some(1));
+}
+
+#[test]
+fn the_key_of_the_playing_clip_drops_the_one_that_waits() {
+    let mut stage = Stage::with_demo();
+    stage.tap(white(0));
+    stage.play(100);
+    stage.tap(white(1));
+    stage.tap(white(0));
+    stage.play(2_000);
+    assert_eq!(clips(&stage)[0], Some(0), "it plays on");
+    stage.tap(white(0));
+    stage.play(2_000);
+    assert_eq!(clips(&stage)[0], None, "alone, the key stops it");
+}
+
+#[test]
+fn glo_keeps_the_launch_of_the_held_clip() {
+    let mut stage = Stage::with_demo();
+    stage.tap(white(0));
+    stage.play(100);
+    stage.chord(white(1), button(Button::Glo));
+    stage.play(2_000);
+    assert_eq!(clips(&stage)[0], Some(1));
 }
 
 #[test]

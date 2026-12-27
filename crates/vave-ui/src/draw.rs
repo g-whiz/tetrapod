@@ -207,6 +207,9 @@ fn overview(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, n
             let clip = ClipId::new(track, clip);
             if canvas.touches(area) {
                 clip_square(canvas, session, clip, status.track(track), now);
+                if is_selected && clip == interface.clip() && !session.has_notes(clip) {
+                    selected_empty_clip(canvas, area);
+                }
             }
         }
     }
@@ -375,6 +378,16 @@ pub(crate) fn line_rows(old: i16, new: i16) -> (i16, i16) {
     let (first, end) = (old.min(new) - CLIP_RADIUS, old.max(new) + CLIP_RADIUS);
     let end = if is_past_the_bottom { height } else { end };
     (first.max(0), end.min(height))
+}
+
+/// Marks the empty clip that SEQ opens.
+fn selected_empty_clip(canvas: &mut Canvas<'_>, area: Area) {
+    canvas.frame(area, CLIP_RADIUS, 2, theme::SELECTED);
+    let (x, y) = (area.x + area.width / 2, area.y + area.height / 2);
+    for (width, height) in [(14, 4), (4, 14)] {
+        let bar = Area::new(x - width / 2, y - height / 2, width, height);
+        canvas.rounded(bar, 1, theme::SELECTED);
+    }
 }
 
 fn clip_square(
