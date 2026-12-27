@@ -52,5 +52,6 @@ crates/vave-recovery/src/parameters.rs
 crates/vave-recovery/src/progress.rs
 crates/vave-recovery/src/rec_hold.rs
 crates/vave-recovery/src/record.rs
+crates/vave-recovery/src/second_core.rs
 crates/vave-recovery/src/supervisor.rs
 crates/vave-recovery/src/sysex.rs

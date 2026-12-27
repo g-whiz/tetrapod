@@ -23,6 +23,8 @@ mod rec_hold;
 #[cfg(test)]
 mod record;
 #[cfg(test)]
+mod second_core;
+#[cfg(test)]
 mod status_report;
 #[cfg(test)]
 mod supervisor;

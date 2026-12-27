@@ -36,6 +36,11 @@ const RECORD_VERSION: u32 = 1;
 const CLOCK_RECORD_ADDRESS: u32 = 0x01c7_f080;
 const CLOCK_RECORD_MARKER: u32 = u32::from_le_bytes(*b"VBCK");
 const CLOCK_RECORD_VERSION: u32 = 1;
+/// The record in which a test build keeps the control register of the second processor.
+const SECOND_CORE_ADDRESS: u32 = 0x01c7_f0e0;
+const SECOND_CORE_MARKER: u32 = u32::from_le_bytes(*b"VBSC");
+/// The register while the processor is held.
+const SECOND_CORE_HELD: u32 = 0x0100_0002;
 const RETAINED_WORDS: core::ops::Range<u32> = 0x01c7_c000 / 4..0x01c7_fd00 / 4;
 
 pub(crate) const TIMER4_CONTROL: u32 = 0x1_0800;
@@ -684,6 +689,19 @@ impl Unit {
             Err(format!(
                 "the clock switch recorded the result {found_result:#x}, {found_ticks} ticks, and the registers {registers:08x?}, expected {result:#x}, {ticks:?}, and {:08x?}",
                 found.values()
+            ))
+        }
+    }
+
+    /// Checks the record of the second processor, which a test build stores at each start.
+    pub(crate) fn expect_second_core_record(&mut self) -> Result<(), String> {
+        let words = [0, 4, 8].map(|offset| self.soc().read32(SECOND_CORE_ADDRESS + offset));
+        let check = SECOND_CORE_HELD.rotate_left(16) ^ 0x69c3_5a96;
+        if words == [SECOND_CORE_MARKER, SECOND_CORE_HELD, check] {
+            Ok(())
+        } else {
+            Err(format!(
+                "{words:08x?} is no record of a second processor that is held"
             ))
         }
     }

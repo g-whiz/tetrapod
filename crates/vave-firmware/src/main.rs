@@ -115,6 +115,8 @@ fn run() -> ! {
     // and TIMER4. No peripheral that needs a clock is in use yet.
     let clock = unsafe { clock::set_up() };
     #[cfg(feature = "recovery-test")]
+    test_commands::store_second_core();
+    #[cfg(feature = "recovery-test")]
     let without_usb = test_commands::fail_start_if_told();
     // SAFETY: The start-up code has set up RAM and runs on CPU0 with interrupts
     // masked. The recovery core has used the timer, the bridge to the power

@@ -917,11 +917,11 @@ Section 5.9 plans these and the other cases that change the hash.
 
 ### 5.9. Plan for a Session With the Owner
 
-Everything in this section is a proposal, and nothing of it exists. The session answers what needs unsafe code or CPU1. All changes come in one build with those of the branch `feature/engine-in-ram`.
+Everything in this section is a proposal, and nothing of it exists. The session answers what needs unsafe code or CPU1. CPU1 is not part of the next visit of the owner, because a review found blockers in this plan. That visit proves the build of the branch `feature/engine-in-ram`, which never starts CPU1. It only stores the control register of CPU1 at each start (Section 10 of `docs/design/recovery-core.md`), which shows after each kind of reset whether CPU1 was held. The changes of this section need a build and a bootstrap session of their own.
 
 #### Two Parts of One Visit
 
-The owner comes once, and the visit has two parts:
+The visit for this plan has two parts:
 
 1. The first part shows that the recovery functions work with the new build while CPU1 is held as today. It consists of the five proofs of Section 7.2 of `docs/design/flash-gate.md` and the attestation. No command that starts CPU1 is sent before the owner has attested the build.
 2. The second part starts CPU1. It begins only after that attestation. If it fails, the attestation of the first part does not cover the start of CPU1, and the commands for it are not sent again before the owner decides.
@@ -1097,7 +1097,7 @@ These files change the dependency hash, except where the table names the core ha
 
 `stacks.ld`, `image.ld`, `build.rs`, the scripts of the toolchain, and the outside crates stay as they are. These files change too and are on no hash: the cases in `vave-kernels` and `vave-app`, `flash-constants`, the runner, `vave-unit`, and the table of allowed writes in Section 5.2 of `docs/design/clock-and-status.md`, which gets bit 3 of `0x10008`.
 
-The branch `feature/engine-in-ram` changes `recovery-dependencies.txt`, `build.rs`, `main.rs`, and `service.rs`, and adds `panel_lines.rs`, `ram_code.rs`, `crates/vave-panel/src/matrix.rs`, `check-ram-code`, `stack-depth-code`, and `pi32v2_code.py` to the list. `ram-code.txt` is not on it (OD-198). Three files are therefore in both changes: the list, `main.rs`, and `service.rs`. That branch rewrites `service.rs`, so it is merged first, and this work starts from it.
+The branch `feature/engine-in-ram` changes `recovery-dependencies.txt`, `build.rs`, `main.rs`, and `service.rs`, and adds `panel_lines.rs`, `ram_code.rs`, `crates/vave-panel/src/matrix.rs`, `check-ram-code`, `stack-depth-code`, and `pi32v2_code.py` to the list. `ram-code.txt` is not on it (OD-198). Three files are therefore in both changes: the list, `main.rs`, and `service.rs`. That branch rewrites `service.rs`, so it is merged and proven first, and this work starts from it.
 
 #### Before the Session
 
