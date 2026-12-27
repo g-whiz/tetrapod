@@ -365,3 +365,43 @@ fn a_choke_group_ends_its_other_hits() {
     assert_eq!(apart[..SECOND / 16], together[..SECOND / 16]);
     assert_ne!(apart, together, "the kick ends the open hi-hat");
 }
+
+#[test]
+fn the_preview_of_a_chop_falls_silent_without_a_key() {
+    let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    let mut session = Box::new(Session::new());
+    session.set_breaks(sound.breaks());
+    let mut interface = Interface::new();
+    let last = Control::Key(Key::white(15).unwrap());
+    let place = Control::Key(Key::white(6).unwrap());
+    let [edit, seq] = [Button::Edit, Button::Seq].map(Control::Button);
+    let mut send = |event| interface.handle(event, &mut session, Time::from_millis(0));
+    for (control, is_down) in [
+        (place, true),
+        (edit, true),
+        (edit, false),
+        (place, false),
+        (last, true),
+        (last, false),
+        (seq, true),
+        (seq, false),
+        (last, true),
+        (edit, true),
+        (edit, false),
+        (last, false),
+    ] {
+        send(if is_down {
+            Event::Press(control)
+        } else {
+            Event::Release(control)
+        });
+    }
+    let mut frames = vec![[0; 2]; SECOND];
+    sound.render(&mut session, &mut frames);
+    let now = Time::from_millis(1_000);
+    interface.handle(Event::Turn(Knob::One, -9), &mut session, now);
+    let mut frames = vec![[0; 2]; 6 * SECOND];
+    sound.render(&mut session, &mut frames);
+    assert!(peak(&frames[..SECOND / 2]) > 1 << 16);
+    assert_eq!(peak(&frames[5 * SECOND..]), 0);
+}
