@@ -2,7 +2,7 @@ use core::ops::Range;
 
 use crate::{
     curves::{self, Curves, Layer, POINTS, Rows},
-    keys::{self, Keys, Shape, TILE_WIDTH, TILES},
+    keys::{self, Keys, Shape},
 };
 
 /// The width of the display in pixels.
@@ -115,31 +115,81 @@ impl Area {
             self.height - 2 * border,
         )
     }
+}
 
-    /// Returns how much of a pixel lies inside the area with corners of this
-    /// radius, from 0 to [`SOLID`].
-    fn coverage(self, radius: i16, x: i16, y: i16) -> u16 {
-        let (x, y) = (x - self.x, y - self.y);
-        if x < 0 || y < 0 || x >= self.width || y >= self.height {
-            return 0;
+/// The largest radius of a corner.
+const MOST_RADIUS: i16 = 20;
+
+/// The weights of the pixels of a corner for each radius from 1 on, row by row. The largest
+/// number stands for [`SOLID`].
+static CORNERS: [u8; corner_start(MOST_RADIUS + 1)] = {
+    let mut corners = [0; corner_start(MOST_RADIUS + 1)];
+    let mut radius = 1;
+    while radius <= MOST_RADIUS {
+        let mut place = 0;
+        while place < radius * radius {
+            let start = corner_start(radius);
+            corners[start + place.unsigned_abs() as usize] =
+                corner_weight(radius, place % radius, place / radius);
+            place += 1;
         }
-        let from_edge = |place: i16, size: i16| place.min(size - 1 - place);
-        let (x, y) = (from_edge(x, self.width), from_edge(y, self.height));
-        if x >= radius || y >= radius {
-            return SOLID;
+        radius += 1;
+    }
+    corners
+};
+
+/// Returns the place of the first weight for a radius above 0.
+const fn corner_start(radius: i16) -> usize {
+    let radius = radius.unsigned_abs() as usize;
+    (radius - 1) * radius * (2 * radius - 1) / 6
+}
+
+/// Computes how much of a pixel lies inside a corner. `x` and `y` are its distances from the
+/// edges, which are less than the radius.
+const fn corner_weight(radius: i16, x: i16, y: i16) -> u8 {
+    const fn distance(radius: i16, place: i16) -> u32 {
+        (2 * (radius - place) - 1).unsigned_abs() as u32 * 128
+    }
+    let (x, y) = (distance(radius, x), distance(radius, y));
+    let from_centre = x * x + y * y;
+    let end = radius.unsigned_abs() as u32 * 256 + 128;
+    let inside = end.saturating_sub(from_centre.isqrt());
+    if from_centre >= end * end {
+        0
+    } else if inside >= u8::MAX as u32 {
+        u8::MAX
+    } else {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "the branch above takes the larger numbers"
+        )]
+        let weight = inside as u8;
+        weight
+    }
+}
+
+/// The weights of a row of pixels that begins at an edge.
+#[derive(Clone, Copy, Debug)]
+struct CornerRow(&'static [u8]);
+
+impl CornerRow {
+    /// Returns the row of a corner with this distance from the upper or the lower edge. It is
+    /// empty behind the corner.
+    fn new(radius: i16, from_edge: i16) -> Self {
+        if from_edge < 0 || from_edge >= radius {
+            return Self(&[]);
         }
-        let distance = |place: i16| u32::from((2 * (radius - place) - 1).unsigned_abs()) * 128;
-        let (x, y) = (distance(x), distance(y));
-        let from_centre = x * x + y * y;
-        let end = u32::from(radius.unsigned_abs()) * 256 + 128;
-        let solid = end - u32::from(SOLID);
-        if from_centre >= end * end {
-            0
-        } else if from_centre <= solid * solid {
-            SOLID
-        } else {
-            let inside = end.saturating_sub(from_centre.isqrt());
-            u16::try_from(inside).map_or(SOLID, |inside| inside.min(SOLID))
+        let width = usize::from(radius.unsigned_abs());
+        let start = corner_start(radius) + usize::from((from_edge * radius).unsigned_abs());
+        Self(CORNERS.get(start..start + width).unwrap_or_default())
+    }
+
+    /// Returns how much of a pixel lies inside, from 0 to [`SOLID`]. `place` is its distance
+    /// from the edge at which the row begins.
+    fn weight(self, place: i16) -> u16 {
+        match self.0.get(usize::from(place.unsigned_abs())) {
+            None | Some(&u8::MAX) => SOLID,
+            Some(weight) => (*weight).into(),
         }
     }
 }
@@ -523,7 +573,7 @@ impl<'pixels> Canvas<'pixels> {
 
     /// Adds the soft corners of a shape to its effort, if they lie on the canvas.
     fn with_corners(&self, area: Area, radius: i16, (row, pixel): Effort) -> Effort {
-        const CORNER_PIXEL: u32 = 400;
+        const CORNER_PIXEL: u32 = 120;
         let has_corners =
             self.shows(area.y, radius) || self.shows(area.y + area.height - radius, radius);
         let corners = if has_corners {
@@ -647,13 +697,14 @@ impl<'pixels> Canvas<'pixels> {
         let columns = place(columns.start)..place(columns.end);
         let pixel = colour.to_pixel();
         for row in pixels.get_mut(rows).unwrap_or_default() {
-            row.get_mut(columns.clone()).unwrap_or_default().fill(pixel);
+            fill(row.get_mut(columns.clone()).unwrap_or_default(), pixel);
         }
     }
 
-    /// Fills a rectangle whose corners have this radius.
+    /// Fills a rectangle whose corners have this radius, which is at most 20 pixels.
     pub fn rounded(&mut self, area: Area, radius: i16, colour: Colour) {
-        let radius = radius.min(area.width / 2).min(area.height / 2);
+        let most = MOST_RADIUS.min(area.width / 2).min(area.height / 2);
+        let radius = radius.min(most);
         if !self.takes(area, self.with_corners(area, radius, COPIED)) {
             return;
         }
@@ -682,21 +733,28 @@ impl<'pixels> Canvas<'pixels> {
             if !self.shows(y, 1) {
                 continue;
             }
+            let row = CornerRow::new(radius, (y - area.y).min(bottom - 1 - y));
+            let mut soft = 0;
+            loop {
+                let weight = row.weight(soft);
+                if weight == SOLID {
+                    break;
+                }
+                self.blend(area.x + soft, y, colour, weight);
+                self.blend(area.x + area.width - 1 - soft, y, colour, weight);
+                soft += 1;
+            }
             self.fill_pixels(
-                Area::new(area.x + radius, y, area.width - 2 * radius, 1),
+                Area::new(area.x + soft, y, area.width - 2 * soft, 1),
                 colour,
             );
-            let right = area.x + area.width;
-            let corners = [area.x..area.x + radius, right - radius..right];
-            let corners = corners.map(|corner| self.columns_of(corner));
-            for x in corners.into_iter().flatten() {
-                self.blend(x, y, colour, area.coverage(radius, x, y));
-            }
         }
     }
 
-    /// Draws a border inside an area whose corners have this radius.
+    /// Draws a border inside an area whose corners have this radius, which is at most 20
+    /// pixels.
     pub fn frame(&mut self, area: Area, radius: i16, border: i16, colour: Colour) {
+        let radius = radius.min(MOST_RADIUS);
         if !self.takes(area, self.with_corners(area, radius, EVEN)) {
             return;
         }
@@ -704,7 +762,7 @@ impl<'pixels> Canvas<'pixels> {
             add_frame(keys, self.top, area, (radius, border), colour);
             return;
         }
-        self.border(area, radius, border, colour, |_, _| true);
+        self.border(area, (radius, border), colour, i16::MAX);
     }
 
     /// Draws a part of a border, which starts at the top middle and goes clockwise.
@@ -716,63 +774,54 @@ impl<'pixels> Canvas<'pixels> {
         colour: Colour,
         drawn: i16,
     ) {
+        let radius = radius.min(MOST_RADIUS);
         if !self.takes(area, self.with_corners(area, radius, SINGLE)) {
             return;
         }
-        let Area { width, height, .. } = area;
-        let around = 2 * (width + height);
-        let half = width / 2;
-        let is_drawn = |x: i16, y: i16| {
-            let (from_right, from_bottom) = (width - 1 - x, height - 1 - y);
-            let nearest = x.min(from_right).min(y).min(from_bottom);
-            let way = if y == nearest {
-                (x - half).rem_euclid(around)
-            } else if from_right == nearest {
-                half + y
-            } else if from_bottom == nearest {
-                half + height + from_right
-            } else {
-                half + height + width + from_bottom
-            };
-            way < drawn
-        };
         if let Target::Keys(keys) = &mut self.target {
             add_frame(keys, self.top, area, (radius, border), colour);
-            add_drawn(keys, self.top, area, radius.max(border), is_drawn);
+            add_drawn(keys, self.top, area, (radius.max(border), border), drawn);
             return;
         }
-        self.border(area, radius, border, colour, is_drawn);
+        self.border(area, (radius, border), colour, drawn);
     }
 
-    /// Draws the pixels of a border for which `is_drawn` returns `true`. It gets
-    /// their place inside the area.
-    fn border(
-        &mut self,
-        area: Area,
-        radius: i16,
-        border: i16,
-        colour: Colour,
-        is_drawn: impl Fn(i16, i16) -> bool,
-    ) {
-        let (inner, inner_radius) = (area.inset(border), (radius - border).max(0));
+    /// Draws the first `drawn` pixels of a border.
+    fn border(&mut self, area: Area, (radius, border): (i16, i16), colour: Colour, drawn: i16) {
+        let Area { width, height, .. } = area;
+        let way = Way::around(area);
         for y in self.rows_of(area) {
-            let from_edge = (y - area.y).min(area.y + area.height - 1 - y);
-            let is_line = from_edge < border;
+            let row = y - area.y;
+            let from_edge = row.min(height - 1 - row);
             let corner = if from_edge < radius { radius } else { border };
-            let corner = corner.max(border).min(area.width / 2);
-            let straight = area.x + corner..area.x + area.width - corner;
-            for x in self.columns_of(area.x..area.x + area.width) {
-                let is_straight = straight.contains(&x);
-                if is_straight && !is_line || !is_drawn(x - area.x, y - area.y) {
+            let corner = corner.max(border).min(width / 2);
+            if from_edge < border {
+                let ends = if row <= height - 1 - row {
+                    way.top(drawn)
+                } else {
+                    way.bottom(drawn)
+                };
+                for (first, end) in ends {
+                    let (first, end) = (first.max(corner), end.min(width - corner));
+                    let columns = self.columns_of(area.x + first..area.x + end.max(first));
+                    self.blend_row((columns, y), colour, SOLID);
+                }
+            }
+            let outer = CornerRow::new(radius, from_edge);
+            let inner = CornerRow::new(radius - border, from_edge - border);
+            for place in 0..corner {
+                let mut weight = outer.weight(place);
+                if from_edge >= border && place >= border {
+                    weight = weight.saturating_sub(inner.weight(place - border));
+                }
+                if weight == 0 {
                     continue;
                 }
-                let weight = if is_straight || from_edge >= radius {
-                    SOLID
-                } else {
-                    let outside = area.coverage(radius, x, y);
-                    outside.saturating_sub(inner.coverage(inner_radius, x, y))
-                };
-                self.blend(x, y, colour, weight);
+                for column in [place, width - 1 - place] {
+                    if way.of(column, row) < drawn {
+                        self.blend(area.x + column, y, colour, weight);
+                    }
+                }
             }
         }
     }
@@ -909,14 +958,17 @@ impl<'pixels> Canvas<'pixels> {
         let row = pixels
             .get_mut(place(y - self.top))
             .map_or(&mut [][..], |row| &mut row[..]);
-        let mut last = None;
-        for pixel in row
+        let row = row
             .get_mut(place(columns.start)..place(columns.end))
-            .unwrap_or_default()
-        {
+            .unwrap_or_default();
+        if weight >= SOLID {
+            fill(row, colour.to_pixel());
+            return;
+        }
+        let mut last = None;
+        for pixel in row {
             let blended = match last {
                 Some((below, blended)) if below == *pixel => blended,
-                _ if weight >= SOLID => colour.to_pixel(),
                 _ => Colour::from_pixel(*pixel).mixed(colour, weight).to_pixel(),
             };
             last = Some((*pixel, blended));
@@ -943,6 +995,17 @@ impl<'pixels> Canvas<'pixels> {
                 below.mixed(colour, weight).to_pixel()
             };
         }
+    }
+}
+
+/// Gives all pixels of a row the same value.
+fn fill(row: &mut [u16], pixel: u16) {
+    let (groups, rest) = row.as_chunks_mut::<8>();
+    for group in groups {
+        *group = [pixel; 8];
+    }
+    for place in rest {
+        *place = pixel;
     }
 }
 
@@ -1002,7 +1065,7 @@ fn draw_bar(
         let covered = lower.min(top + 16) - upper.max(top);
         let row = row.get_mut(columns.clone()).unwrap_or_default();
         if covered == 16 {
-            row.fill(full);
+            fill(row, full);
             continue;
         }
         let weight = covered.unsigned_abs() * (SOLID / 16);
@@ -1020,39 +1083,120 @@ fn add_frame(keys: &mut Keys, top: i16, area: Area, (radius, border): (i16, i16)
     keys::add_area(keys, top, (Shape::Frame, colour), area, (1, reach, detail));
 }
 
-/// Adds to the key of each tile how many places near the edge of an area are drawn.
-/// Longer parts of a border hold the shorter ones, so the number tells the part. A tile
-/// without any such place gets a 0, which tells it apart from one with a whole border.
-fn add_drawn(
-    keys: &mut Keys,
-    top: i16,
-    area: Area,
-    reach: i16,
-    is_drawn: impl Fn(i16, i16) -> bool,
-) {
-    let rows = (top - area.y).max(0)..(top - area.y + Canvas::HEIGHT).min(area.height);
-    if rows.is_empty() {
+/// Adds to the key of each tile how far a border of this length reaches in it.
+///
+/// The border passes a tile at most once on each half of an upper or a lower edge, and once
+/// on each side. For each of these passes, the key holds the length, but no less than where
+/// the pass begins and no more than where it ends.
+fn add_drawn(keys: &mut Keys, top: i16, area: Area, (rows, border): (i16, i16), drawn: i16) {
+    const COLUMNS: i16 = 30;
+    let Area { width, height, .. } = area;
+    let (first, end) = (
+        (top - area.y).max(0),
+        (top - area.y + Canvas::HEIGHT).min(height),
+    );
+    if first >= end {
         return;
     }
-    let mut counts = [0; TILES];
-    for y in rows {
-        let is_line = y.min(area.height - 1 - y) < reach;
-        let sides = if is_line {
-            [0..area.width, 0..0]
+    let way = Way::around(area);
+    let half = way.half;
+    let corner = rows.min(half);
+    let reached = |(start, end): (i16, i16)| {
+        if start < end {
+            drawn.clamp(start, end)
         } else {
-            [0..reach, area.width - reach..area.width]
-        };
-        for x in sides.into_iter().flatten().filter(|x| is_drawn(*x, y)) {
-            let tile = usize::try_from(area.x + x).unwrap_or_default() / TILE_WIDTH;
-            if let Some(count) = counts.get_mut(tile) {
-                *count += 1;
+            0
+        }
+    };
+    let has_corners = first < rows || end > height - rows;
+    let side = if has_corners { corner } else { border };
+    for tile in keys::tiles(area.x, area.x + width) {
+        let start = i16::try_from(tile).unwrap_or_default() * COLUMNS - area.x;
+        let (left, right) = (start.max(0), (start + COLUMNS).min(width));
+        let halves = |from_edge: i16| {
+            if from_edge < border {
+                ((left, right.min(half)), (left.max(half), right))
+            } else if from_edge < rows {
+                ((left, right.min(corner)), (left.max(width - corner), right))
+            } else {
+                ((0, 0), (0, 0))
             }
+        };
+        let (upper_left, upper_right) = halves(first);
+        let (lower_left, lower_right) = halves(height - end);
+        let upper = |(first, end): (i16, i16), start: i16| reached((start + first, start + end));
+        let lower = |(first, end): (i16, i16)| reached((way.left - end, way.left - first));
+        let on_left = if left < side {
+            reached((way.left + height - end, way.left + height - first))
+        } else {
+            0
+        };
+        let on_right = if right > width - side {
+            reached((half + first, half + end))
+        } else {
+            0
+        };
+        let words = [
+            keys::pair(upper(upper_left, way.end - half), upper(upper_right, -half)),
+            keys::pair(lower(lower_left), lower(lower_right)),
+            keys::pair(on_left, on_right),
+        ];
+        keys::add_part(keys, tile, area, words);
+    }
+}
+
+/// The way along the border of an area, which starts at the top middle and goes clockwise.
+#[derive(Clone, Copy, Debug)]
+struct Way {
+    width: i16,
+    height: i16,
+    /// The column at which it starts, and the length of the first part.
+    half: i16,
+    /// Where it leaves the lower edge.
+    left: i16,
+    /// Its length.
+    end: i16,
+}
+
+impl Way {
+    const fn around(Area { width, height, .. }: Area) -> Self {
+        let half = width / 2;
+        Self {
+            width,
+            height,
+            half,
+            left: half + height + width,
+            end: 2 * (width + height),
         }
     }
-    let touched = keys::tiles(area.x, area.x + area.width);
-    for (tile, count) in counts.into_iter().enumerate() {
-        if touched.contains(&tile) {
-            keys::add_part(keys, tile, area, count);
+
+    /// Returns how far a pixel of the border lies from the start.
+    fn of(self, x: i16, y: i16) -> i16 {
+        let (from_right, from_bottom) = (self.width - 1 - x, self.height - 1 - y);
+        let nearest = x.min(from_right).min(y).min(from_bottom);
+        if y == nearest {
+            let start = if x < self.half { self.end } else { 0 };
+            start + x - self.half
+        } else if from_right == nearest {
+            self.half + y
+        } else if from_bottom == nearest {
+            self.left - 1 - x
+        } else {
+            self.left + from_bottom
         }
+    }
+
+    /// Returns the columns of the upper edge, each with an end, that a border of this length
+    /// reaches.
+    fn top(self, drawn: i16) -> [(i16, i16); 2] {
+        let right = drawn.min(self.width - self.half);
+        let left = drawn.min(self.end) - (self.end - self.half);
+        [(0, left.max(0)), (self.half, self.half + right)]
+    }
+
+    /// Returns the same for the lower edge, which has only one part.
+    fn bottom(self, drawn: i16) -> [(i16, i16); 2] {
+        let first = self.left - drawn.min(self.left);
+        [(first, self.width), (0, 0)]
     }
 }

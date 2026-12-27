@@ -131,14 +131,16 @@ pub(crate) fn add_picture(keys: &mut Keys, colour: Colour, area: Area, coverage:
     }
 }
 
-/// Adds how much of the border of an area is drawn in a tile. The place where the part
-/// begins depends on the whole area, so the key holds all of it.
-pub(crate) fn add_part(keys: &mut Keys, tile: usize, area: Area, count: u32) {
+/// Adds how far the border of an area reaches in a tile. The place where a part begins
+/// depends on the whole area, so the key holds all of it.
+pub(crate) fn add_part(keys: &mut Keys, tile: usize, area: Area, reached: [u32; 3]) {
+    let [first, second, third] = reached;
     let words = [
-        count,
+        first,
+        second,
+        third,
         pair(area.x, area.y),
         pair(area.width, area.height),
-        0,
     ];
     add(keys, tile, words);
 }

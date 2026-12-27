@@ -279,7 +279,7 @@ const VIEWS: [View; 44] = [
 const CHECKSUMS: [u32; 44] = [
     0x2920_897a,
     0x2543_5b6a,
-    0x3593_45a3,
+    0x5ca0_1843,
     0x4156_1cb8,
     0x23ec_f63a,
     0x3221_789f,
