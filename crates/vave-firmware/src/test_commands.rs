@@ -104,17 +104,18 @@ fn boot_count() -> Option<u32> {
 }
 
 /// RAM above the memory of Rust, which keeps its contents over a reset.
-mod retained {
+pub(crate) mod retained {
     use core::ptr::with_exposed_provenance_mut;
 
-    use vave_recovery::{FailingStarts, Record, interface};
+    use vave_recovery::{CodeWindows, FailingStarts, Record, interface};
 
     pub(super) const BOOT_RECORD: Words<{ Record::WORDS }> = Words(interface::BOOT_RECORD_ADDRESS);
     pub(super) const FAILING_STARTS: Words<{ FailingStarts::WORDS }> =
         Words(FailingStarts::ADDRESS);
+    pub(crate) const CODE_WINDOWS: Words<{ CodeWindows::WORDS }> = Words(CodeWindows::ADDRESS);
 
     /// Words at a fixed address. The constants above are the only values.
-    pub(super) struct Words<const N: usize>(usize);
+    pub(crate) struct Words<const N: usize>(usize);
 
     impl<const N: usize> Words<N> {
         #[expect(unsafe_code, reason = "this RAM lies outside the memory of Rust")]
@@ -127,7 +128,7 @@ mod retained {
         }
 
         #[expect(unsafe_code, reason = "this RAM lies outside the memory of Rust")]
-        pub(super) fn write(&self, words: [u32; N]) {
+        pub(crate) fn write(&self, words: [u32; N]) {
             let address = with_exposed_provenance_mut::<[u32; N]>(self.0);
             // SAFETY: As for `read`.
             unsafe { address.write_volatile(words) };

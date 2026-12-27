@@ -5,11 +5,13 @@ use vave_recovery::{Reason, Record};
 use crate::fake::Fake;
 
 const CLOCK: usize = 0x80;
+const CODE: usize = 0xc0;
 const TEST: usize = 0x100;
 
 const ALL_UNKNOWN: &str = "\
 boot_record = unknown
 clock_record = unknown
+code_record = unknown
 test_record = unknown
 ";
 
@@ -32,6 +34,22 @@ fn put(dump: &mut [u8], offset: usize, words: &[u32]) {
 fn clock_record(result: u32, ticks: u32) -> Vec<u32> {
     let mut words = vec![u32::from_le_bytes(*b"VBCK"), 1, result, ticks];
     words.extend(CLOCK_REGISTERS);
+    with_check_word(words)
+}
+
+fn code_record(last: u32) -> Vec<u32> {
+    with_check_word(vec![
+        u32::from_le_bytes(*b"VBPC"),
+        0x01c5_0000,
+        0x01c6_6c2c,
+        0,
+        last,
+        0x0200_0120,
+        0x0208_ffff,
+    ])
+}
+
+fn with_check_word(mut words: Vec<u32>) -> Vec<u32> {
     let mut check = 0x5aa5_c33c_u32;
     for word in &words {
         check = (check ^ word).wrapping_mul(0x9e37_79b1);
@@ -46,6 +64,7 @@ fn whole_dump() -> [u8; 268] {
     let boot = Record::entering_download_mode(Reason::FailedStarts);
     put(&mut dump, 0, &boot.to_words());
     put(&mut dump, CLOCK, &clock_record(1, 2457));
+    put(&mut dump, CODE, &code_record(0x07ff_ffff));
     let starts = 2_u32;
     let check = starts.rotate_left(16) ^ 0x3c5a_a5c3;
     put(
@@ -92,6 +111,11 @@ clock_register_119a0 = 0x45400203
 clock_register_119a4 = 0x3f503026
 clock_register_119a8 = 0x0940022b
 clock_register_119ac = 0x0750310c
+code_record = valid
+code_in_ram = 0x01c50000..0x01c66c2c
+code_window_0 = 0x00000000..=0x07ffffff
+code_window_1 = 0x02000120..=0x0208ffff
+code_allowed = yes
 test_record = valid
 test_failure = without-usb
 test_failure_text = the starts fail by running without USB
@@ -125,6 +149,13 @@ test_starts_left = 3
 }
 
 #[test]
+fn windows_that_leave_out_the_code_in_ram_are_named() {
+    let mut dump = [0; 268];
+    put(&mut dump, CODE, &code_record(0x01c6_6c2a));
+    assert!(decode("closed", &dump).contains("code_allowed = no\n"));
+}
+
+#[test]
 fn more_starts_than_a_command_makes_fail_are_no_record() {
     let output = decode("four", &with_starts(*b"VBFS", 4));
     assert!(output.ends_with("test_record = unknown\n"));
@@ -143,6 +174,7 @@ fn a_change_of_any_byte_makes_only_its_record_unknown() {
     let records = [
         (0..20, "boot_record = unknown"),
         (CLOCK..CLOCK + 48, "clock_record = unknown"),
+        (CODE..CODE + 32, "code_record = unknown"),
         (TEST..TEST + 12, "test_record = unknown"),
     ];
     for index in 0..whole.len() {

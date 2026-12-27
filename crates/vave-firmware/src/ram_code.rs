@@ -2,6 +2,8 @@
 //! lists. The recovery core and the watchdog run before it, and the service interrupt
 //! during it, so a copy that fails or never ends leads to a reset.
 
+use vave_recovery::CodeWindows;
+
 /// The proof that every function of the list is in RAM. Nothing that calls the engine
 /// starts without it.
 #[derive(Debug)]
@@ -11,14 +13,29 @@ pub(crate) struct Loaded(());
 /// differ. The interrupt then still answers the host, until the recovery core misses the
 /// main loop and lets the watchdog reset the image.
 ///
+/// It first stores the windows of addresses from which the processor may run code in a
+/// record in RAM.
+///
+/// # Errors
+///
+/// Returns the windows if none of them holds the functions. It then copies nothing, and the
+/// image has to run without the engine, because the first call would raise an exception.
+///
 /// `check-ram-code` finds the function by its name.
 #[inline(never)]
-pub(crate) fn load() -> Loaded {
+pub(crate) fn load() -> Result<Loaded, CodeWindows> {
     #[cfg(all(target_os = "none", feature = "recovery-test"))]
-    if !section::copy() {
-        crate::stop::halt();
+    {
+        let found = section::windows();
+        crate::test_commands::retained::CODE_WINDOWS.write(found.to_words());
+        if !found.allow_code() {
+            return Err(found);
+        }
+        if !section::copy() {
+            crate::stop::halt();
+        }
     }
-    Loaded(())
+    Ok(Loaded(()))
 }
 
 #[cfg(all(target_os = "none", feature = "recovery-test"))]
@@ -33,11 +50,29 @@ mod section {
         ptr::{with_exposed_provenance, with_exposed_provenance_mut},
     };
 
+    use vave_recovery::CodeWindows;
+
+    /// The first and the last address of each window.
+    const WINDOWS: [[usize; 2]; 2] = [[0x01ee_e384, 0x01ee_e380], [0x01ee_e38c, 0x01ee_e388]];
+
     unsafe extern "C" {
         /// The section in RAM, and its place in the flash.
         safe static __ram_code_start: [u32; 0];
         safe static __ram_code_end: [u32; 0];
         safe static __ram_code_load: [u32; 0];
+    }
+
+    pub(super) fn windows() -> CodeWindows {
+        // SAFETY: Each address is an aligned register of the processor, and reading it
+        // changes nothing.
+        let read = |address| unsafe { with_exposed_provenance::<u32>(address).read_volatile() };
+        CodeWindows {
+            windows: WINDOWS.map(|window| window.map(read)),
+            code: [
+                (&raw const __ram_code_start).expose_provenance() as u32,
+                (&raw const __ram_code_end).expose_provenance() as u32,
+            ],
+        }
     }
 
     /// Returns whether the section holds the same words as the flash.

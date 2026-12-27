@@ -30,6 +30,7 @@ const LAST_BATTERY_COUNT: u16 = 1023;
 const EXTERNAL_POWER: u8 = 1;
 const CHARGER_ENABLED: u8 = 1 << 1;
 const CHARGE_FULL: u8 = 1 << 2;
+const RAM_CODE_REFUSED: u8 = 1 << 3;
 const TEST_BUILD: u8 = 1 << 5;
 const SUPPLY_READ: u8 = 1 << 6;
 
@@ -66,6 +67,9 @@ pub struct StatusReport {
     pub supply: Option<SupplyFlags>,
     /// Whether the firmware obeys the [`TestCommand`]s.
     pub is_test_build: bool,
+    /// Whether the firmware runs without its sounds, because the processor may not run code
+    /// from their place in RAM.
+    pub has_refused_ram_code: bool,
     /// The seconds since the main loop started.
     pub uptime_s: u32,
 }
@@ -91,6 +95,7 @@ impl StatusReport {
     ///     battery: Some(612),
     ///     supply: None,
     ///     is_test_build: false,
+    ///     has_refused_ram_code: false,
     ///     uptime_s: 200,
     /// };
     /// assert_eq!(report.to_bytes(), [1, 25, 1, 4, 100, 0, 0, 1, 72]);
@@ -116,7 +121,9 @@ impl StatusReport {
             clock_low,
             battery_high,
             battery_low,
-            supply | flag(self.is_test_build, TEST_BUILD),
+            supply
+                | flag(self.is_test_build, TEST_BUILD)
+                | flag(self.has_refused_ram_code, RAM_CODE_REFUSED),
             uptime_high,
             uptime_middle,
             uptime_low,
@@ -150,6 +157,7 @@ impl StatusReport {
                 charge_full: is_set(CHARGE_FULL),
             }),
             is_test_build: is_set(TEST_BUILD),
+            has_refused_ram_code: is_set(RAM_CODE_REFUSED),
             uptime_s: join([0, uptime_high, uptime_middle, uptime_low]),
         };
         (report.to_bytes() == bytes).then_some(report)

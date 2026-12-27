@@ -1,8 +1,10 @@
 use core::fmt::{self, Display, Formatter};
 
-use vave_recovery::{ClockRecord, ClockResult, FailingStarts, Record, StartFailure, interface};
+use vave_recovery::{
+    ClockRecord, ClockResult, CodeWindows, FailingStarts, Record, StartFailure, interface,
+};
 
-use crate::message::reason_text;
+use crate::message::{reason_text, yes_or_no};
 
 const START: usize = interface::BOOT_RECORD_ADDRESS;
 
@@ -21,6 +23,7 @@ const TICKS_AT_A_TENTH_OF_MHZ: u32 = 7_864_320;
 pub(crate) struct Records {
     boot: Option<Record>,
     clock: Option<ClockRecord>,
+    code: Option<CodeWindows>,
     test: Option<FailingStarts>,
 }
 
@@ -35,6 +38,7 @@ impl Records {
         Self {
             boot: words_at(&words, START).and_then(Record::from_words),
             clock: words_at(&words, ClockRecord::ADDRESS).and_then(ClockRecord::from_words),
+            code: words_at(&words, CodeWindows::ADDRESS).and_then(CodeWindows::from_words),
             test: words_at(&words, FailingStarts::ADDRESS).and_then(FailingStarts::from_words),
         }
     }
@@ -61,6 +65,13 @@ impl Display for Records {
                 write_clock(clock, formatter)
             }
             None => writeln!(formatter, "clock_record = unknown"),
+        }?;
+        match &self.code {
+            Some(code) => {
+                writeln!(formatter, "code_record = valid")?;
+                write_code(code, formatter)
+            }
+            None => writeln!(formatter, "code_record = unknown"),
         }?;
         match &self.test {
             Some(test) => {
@@ -122,6 +133,18 @@ fn write_clock(clock: &ClockRecord, formatter: &mut Formatter<'_>) -> fmt::Resul
         writeln!(formatter, "clock_register_{address} = 0x{value:08x}")?;
     }
     Ok(())
+}
+
+fn write_code(code: &CodeWindows, formatter: &mut Formatter<'_>) -> fmt::Result {
+    let [start, end] = code.code;
+    writeln!(formatter, "code_in_ram = 0x{start:08x}..0x{end:08x}")?;
+    for (number, [first, last]) in code.windows.iter().enumerate() {
+        writeln!(
+            formatter,
+            "code_window_{number} = 0x{first:08x}..=0x{last:08x}"
+        )?;
+    }
+    writeln!(formatter, "code_allowed = {}", yes_or_no(code.allow_code()))
 }
 
 fn write_starts(starts: FailingStarts, formatter: &mut Formatter<'_>) -> fmt::Result {

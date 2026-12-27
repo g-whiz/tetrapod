@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod clock_record;
 #[cfg(test)]
+mod code_windows;
+#[cfg(test)]
 mod connection;
 #[cfg(test)]
 mod failing_starts;

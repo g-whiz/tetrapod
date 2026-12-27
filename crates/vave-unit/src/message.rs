@@ -132,6 +132,11 @@ impl Display for Status {
             "test_build = {}",
             yes_or_no(report.is_test_build)
         )?;
+        writeln!(
+            formatter,
+            "ram_code_refused = {}",
+            yes_or_no(report.has_refused_ram_code)
+        )?;
         writeln!(formatter, "block_mean_permille = {}", load.mean_permille)?;
         writeln!(
             formatter,

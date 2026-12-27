@@ -18,6 +18,7 @@ pub(crate) const STATUS_WITH_LOAD: [u8; 44] = [
 ];
 pub(crate) const LOAD_TEXT: &str = "\
 test_build = no
+ram_code_refused = no
 block_mean_permille = 400
 block_slowest_permille = 800
 late_blocks = 2

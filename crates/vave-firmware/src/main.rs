@@ -12,7 +12,9 @@
 //! exception stops the image with interrupts masked, so the watchdog resets it.
 //!
 //! A test build copies the busiest functions of the sound engine into RAM once the core,
-//! the watchdog, and the interrupt run, and before anything calls the engine.
+//! the watchdog, and the interrupt run, and before anything calls the engine. If the
+//! processor may not run code from there, the image runs on with silence and a dark display,
+//! and its status message says so.
 //!
 //! Directly after the core, the image brings the clock from 360 MHz to 320 MHz,
 //! or stops when it cannot. A record in RAM then tells why. The main loop answers
@@ -64,7 +66,7 @@ use fm1::{
     Board,
     audio::{Refill, RefillInterval, StartError, Stream},
     display::Display,
-    time::cycles,
+    time::{Timers, cycles},
 };
 use static_cell::ConstStaticCell;
 use vave_app::{App, BLOCK_FRAMES, Block, Input, LoadReport, REGION_HEIGHT, Storage, Time};
@@ -75,6 +77,10 @@ use crate::{service::handle as handle_service, status::Status};
 /// The time between two looks at the lights. Each one searches the clip on the screen for
 /// every key, which takes up to 3 ms with a full clip.
 const LIGHTS_MILLIS: u32 = 40;
+
+/// The time without the service interrupt after which it counts as lost. It comes 10,000
+/// times a second, and the main loop never masks it for as long as this.
+const LOST_INTERRUPT_TICKS: u32 = Timers::CRYSTAL_HZ / 10;
 
 static STORAGE: Storage = Storage::new();
 static BLOCK: ConstStaticCell<Block> = ConstStaticCell::new([[0; 2]; BLOCK_FRAMES]);
@@ -125,12 +131,15 @@ fn run() -> ! {
     unsafe { service::start(board.timer2, usb, board.panel, core) };
 
     let display = panel_setup::start(board.display);
-    let status = Status::new(clock, power);
 
     #[cfg(feature = "emulator-log")]
     emulator_log::write_line("vave-firmware: started");
 
-    let app = create_app(&ram_code::load());
+    let (app, refused) = match ram_code::load() {
+        Ok(loaded) => (Some(create_app(&loaded)), None),
+        Err(windows) => (None, Some(windows)),
+    };
+    let status = Status::new(clock, power, refused);
     match board.audio.into_stream_with_frames() {
         Ok(stream) => Device::new(app, stream, status, display).run(),
         Err(error) => report(error),
@@ -146,7 +155,8 @@ fn create_app(_: &ram_code::Loaded) -> App {
 
 /// What the main loop uses.
 struct Device {
-    app: App,
+    /// The instrument, or nothing if its code cannot run from RAM.
+    app: Option<App>,
     block: &'static mut Block,
     stream: Stream<BLOCK_FRAMES>,
     status: Status,
@@ -154,13 +164,15 @@ struct Device {
     reader: SysExReader,
     last_advance: Time,
     last_lights: Time,
+    /// The last time that the service interrupt has counted, and the ticks when it was new.
+    last_interrupt: (Time, u32),
     #[cfg(feature = "recovery-test")]
     commands: test_commands::TestCommands,
 }
 
 impl Device {
     fn new(
-        app: App,
+        app: Option<App>,
         stream: Stream<BLOCK_FRAMES>,
         status: Status,
         display: Option<Display>,
@@ -174,6 +186,7 @@ impl Device {
             reader: SysExReader::new(),
             last_advance: now(),
             last_lights: now(),
+            last_interrupt: (now(), cycles()),
             #[cfg(feature = "recovery-test")]
             commands: test_commands::TestCommands::new(),
         }
@@ -187,6 +200,7 @@ impl Device {
     fn run(&mut self) -> ! {
         loop {
             recovery::report(Path::MainLoop);
+            self.check_interrupt();
             self.status.update();
             self.take_messages();
             let has_played = self.play();
@@ -194,6 +208,19 @@ impl Device {
             if !has_played {
                 self.draw();
             }
+        }
+    }
+
+    /// Stops the image if the service interrupt no longer comes. Only the interrupt feeds the
+    /// watchdog and answers the host, so this takes nothing from the recovery core. It
+    /// switches the lights off, which would otherwise stay on until the reset.
+    fn check_interrupt(&mut self) {
+        let (last, since) = self.last_interrupt;
+        let (now, ticks) = (now(), cycles());
+        if now != last {
+            self.last_interrupt = (now, ticks);
+        } else if ticks.wrapping_sub(since) > LOST_INTERRUPT_TICKS {
+            stop::halt_masked();
         }
     }
 
@@ -209,13 +236,15 @@ impl Device {
                 };
                 self.status.take(message, || LoadReport {
                     has_display: self.display.is_some(),
-                    ..self.app.take_load()
+                    ..self.app.as_mut().map(App::take_load).unwrap_or_default()
                 });
                 #[cfg(feature = "recovery-test")]
                 {
                     self.commands.take(message);
-                    if self.commands.take_demo() {
-                        self.app.play_demo(now());
+                    if self.commands.take_demo()
+                        && let Some(app) = &mut self.app
+                    {
+                        app.play_demo(now());
                     }
                 }
             }
@@ -241,36 +270,42 @@ impl Device {
         if reports {
             recovery::report(Path::Audio);
         }
+        let Some(app) = &mut self.app else {
+            return true;
+        };
         if is_late || refill == Refill::Late {
-            self.app.give_way();
+            app.give_way();
         }
         let start = cycles();
-        self.app.render(self.block);
+        app.render(self.block);
         finish(self.block);
-        self.app.note_block(cycles().wrapping_sub(start));
+        app.note_block(cycles().wrapping_sub(start));
         true
     }
 
     /// Obeys the panel once a millisecond.
     fn take_inputs(&mut self) {
         let now = now();
+        let Some(app) = &mut self.app else {
+            return;
+        };
         if self.last_advance == now {
             return;
         }
         self.last_advance = now;
-        self.app.advance(now);
+        app.advance(now);
         // Keys that never rest must not keep the loop from the audio.
         for _ in 0..scanner::INPUT_PACKETS {
             let Some(packet) = scanner::INPUTS.pop() else {
                 break;
             };
             if let Some(input) = Input::from_packet(packet) {
-                self.app.take(input, now);
+                app.take(input, now);
             }
         }
         if now.millis_since(self.last_lights) >= LIGHTS_MILLIS {
             self.last_lights = now;
-            let lights = self.app.lights(now);
+            let lights = app.lights(now);
             #[cfg(feature = "recovery-test")]
             let lights = test_lights::add_to(lights, now);
             scanner::set_lights(lights);
@@ -280,11 +315,11 @@ impl Device {
     /// Draws the next part of the picture, or waits for the end of the last one. The
     /// driver of a display that has failed once refuses everything until the next reset.
     fn draw(&mut self) {
-        let Some(display) = &mut self.display else {
+        let (Some(app), Some(display)) = (&mut self.app, &mut self.display) else {
             return;
         };
         let mut has_failed = false;
-        let has_drawn = self.app.draw_next(now(), |region| {
+        let has_drawn = app.draw_next(now(), |region| {
             has_failed |= display
                 .write_rect_buffered(
                     region.x(),

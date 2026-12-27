@@ -8,8 +8,8 @@ use fm1::{
     time::{Timers, cycles},
 };
 use vave_recovery::{
-    LoadReport, MESSAGE_BYTES, STATUS_BYTES, STATUS_MESSAGE, StatusReport, SupplyFlags,
-    status_answer,
+    CodeWindows, LoadReport, MESSAGE_BYTES, STATUS_BYTES, STATUS_MESSAGE, StatusReport,
+    SupplyFlags, status_answer,
 };
 
 use crate::{
@@ -79,10 +79,12 @@ pub(crate) struct Status {
     last_supply: u32,
     last_second: u32,
     seconds: u32,
+    /// Where the processor may run code, if that leaves out the code in RAM.
+    refused: Option<CodeWindows>,
 }
 
 impl Status {
-    pub(crate) fn new(clock: Clock, power: Option<Power>) -> Self {
+    pub(crate) fn new(clock: Clock, power: Option<Power>, refused: Option<CodeWindows>) -> Self {
         let now = cycles();
         Self {
             clock,
@@ -91,6 +93,7 @@ impl Status {
             last_supply: now.wrapping_sub(SUPPLY_TICKS),
             last_second: now,
             seconds: 0,
+            refused,
         }
     }
 
@@ -111,10 +114,16 @@ impl Status {
         }
     }
 
-    /// Answers a message of the host when it is a request and no other answer waits.
+    /// Answers a message of the host when it is a request and no other answer waits. Without
+    /// the code in RAM, no instrument gives the values of the load, so they hold the windows.
     pub(crate) fn take(&self, message: [u8; MESSAGE_BYTES], load: impl FnOnce() -> LoadReport) {
         if message == STATUS_MESSAGE && !ANSWER.is_full() {
-            ANSWER.put(status_answer(self.report(), load()));
+            let mut load = load();
+            if let Some(CodeWindows { windows, .. }) = self.refused {
+                let [[first, last], [second_first, second_last]] = windows;
+                load.values = [first, last, second_first, second_last];
+            }
+            ANSWER.put(status_answer(self.report(), load));
         }
     }
 
@@ -129,6 +138,7 @@ impl Status {
                 charge_full: supply.charge_full,
             }),
             is_test_build: cfg!(feature = "recovery-test"),
+            has_refused_ram_code: self.refused.is_some(),
             uptime_s: self.seconds,
         }
     }
