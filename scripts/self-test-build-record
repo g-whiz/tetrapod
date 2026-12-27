@@ -28,7 +28,7 @@ copy="${work}/copy"
 image=target/device/vave-firmware-test
 unlisted=crates/vave-firmware/src/unlisted.rs
 mkdir -p "${copy}/target"
-tar -C "${root}" -cf - Cargo.toml Cargo.lock crates scripts tools/vave-emulator-runner/Cargo.lock | tar -C "${copy}" -xf -
+tar -C "${root}" -cf - Cargo.toml Cargo.lock assets crates scripts tools/vave-emulator-runner/Cargo.lock | tar -C "${copy}" -xf -
 printf 'gitdir: %s\n' "$(git -C "${root}" rev-parse --absolute-git-dir)" >"${copy}/.git"
 cp -a -- "${root}/target/device" "${copy}/target/device"
 cd "${copy}"
