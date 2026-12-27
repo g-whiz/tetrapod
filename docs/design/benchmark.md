@@ -355,7 +355,7 @@ The kernels `load-track-breaks`, `load-track-drums`, and `load-track-synthesizer
 
 The proposed split gives two tracks to CPU0, which are the break track and a synthesizer track. CPU1 renders the other two tracks and then runs the sends and the master chain, once all tracks are ready. The tracks share no state, so the result does not depend on the split.
 
-The rules use the largest time of the slowest load, because the slowest block decides. A block has about 928,000 cycles at 320 MHz, and the 80% of PROP-5 are 742,400 (calculated). Rendering on CPU0 may use 40% of a block, which is 371,200 cycles. This is an assumption, because nobody has measured the interface, USB, and the sequencer.
+The rules use the largest time of the slowest load, because the slowest block decides. A block has about 928,000 cycles at 320 MHz, and the 80% of PROP-5 are 742,400 (calculated). The 80% are open again (question 17 in Section 10 of `docs/design/architecture.md`). Rendering on CPU0 may use 40% of a block, which is 371,200 cycles. This is an assumption, because nobody has measured the interface, USB, and the sequencer.
 
 ### 5.2. Rules
 
@@ -373,6 +373,8 @@ The rules use the largest time of the slowest load, because the slowest block de
 ### 5.3. Order of Cuts
 
 By the estimate of Section 5.5, the slowest load is over the limits of both cores at `"s"`, and within them after step 1. With `opt-level = 3` for the sound engine, which is the setting of the firmware, it is within them without a step, but the work of the other core takes more than what is left on CPU0 if CPU0 renders 2 synthesizer tracks. The busy load is within them without a step at both levels. This does not show that any of them fits. The estimate leaves out cache misses, the work of the other core, and more. Only the benchmark image at 320 MHz can show that a load fits.
+
+Optimizations come before every step (PROP-19). Section 5.7 says what an agent has to show before it claims that none is left.
 
 Depth of sound design comes first (OD-5). If 4 tracks do not fit, the full load is measured again after each step:
 
@@ -758,6 +760,16 @@ This table answers for `song-busy` with division A which inserts all 4 tracks ca
 - `song-slowest` does not fit on CPU0 with any inserts, because its voices and its modulation alone lack about 32 there (calculated).
 
 What is left also has to pay for the sequencer, the reads from flash, and the cache misses, which are not in these figures (Section 5.5). A mix that leaves little is therefore not safe, and only the unit can show where the limit is. An insert that changes, or that enters the patch anew, adds the cost of the old one for 2 blocks, or for 4 if the new one is an EQ (Section 8.1 of `docs/design/engine.md`).
+
+### 5.7. Proof of a Limit
+
+The owner wants proof from anyone who says that code cannot get faster (OD-195). An agent that cannot give it goes on optimizing. The parts of the proof are a proposal. A claim that a limit is reached names all three:
+
+1. The lower bound: the fewest operations, loads, stores, and cache misses that the result needs, at the best rate measured on the core. The claim shows the calculation and cites the measurement of each rate.
+2. The time measured on the unit, beside the bound. An estimate of Section 5.5 is not enough.
+3. What was tried, with the measured effect of each attempt, also of those that did not help.
+
+If the measured time is above the bound, the claim explains the difference. A difference without an explanation means that the limit is not proven. The bound holds for one algorithm only, so the claim also says which other algorithms were considered.
 
 ## 6. What Each Level Shows
 

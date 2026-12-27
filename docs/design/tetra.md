@@ -4,15 +4,15 @@
 | --- | --- |
 | Status | Draft |
 | Date | 2026-12-27 |
-| Applies to | The mascot Tetra, the looks that stand in place of names, and the presets of the instruments |
+| Applies to | The mascot Tetra, its looks, which stand in place of names for presets, and the presets of the instruments |
 
 ## Abstract
 
-Tetra is the mascot of the firmware. The user dresses it by turning through eight wardrobe slots, and the result, called a look, stands in place of a typed name for projects and presets. The seed of a project and each break of the sampler also have a look. This document lists the wardrobe, proposes how a look is stored and drawn, and proposes what a preset holds and where it lies in flash. The largest preset fits in 1 KiB with the present modules.
+Tetra is the mascot of the firmware. The user dresses it by turning through eight wardrobe slots, and the result, called a look, stands in place of a typed name for presets. The seed of a project and each break of the sampler also have a look. This document lists the wardrobe, proposes how a look is stored and drawn, and proposes what a preset holds and where it lies in flash. The largest preset fits in 1 KiB with the present modules.
 
 ## 1. Introduction
 
-The owner decided on the mascot, on looks in place of names, and on presets on 2026-12-26 (OD-145 to OD-152 in Section 3 of `docs/design/architecture.md`). Section 3 repeats what these decisions fix. Everything else here is a proposal, unless it cites a decision.
+The owner decided on the mascot, on looks in place of names, and on presets on 2026-12-26 (OD-145 to OD-152 in Section 3 of `docs/design/architecture.md`). On 2026-12-27, they decided that a project has no look (OD-170). Section 3 repeats what these decisions fix. Everything else here is a proposal, unless it cites a decision.
 
 A look is chosen with knobs and takes 32 bits, so the unit needs no screen for typing and no room for typed text.
 
@@ -35,9 +35,9 @@ Section 2 of `docs/design/architecture.md` defines track, insert, send, and modu
 ## 3. Owner Decisions
 
 - The mascot is a cute tetrapod with the name Tetra, and it has a prominent role in the interface (OD-145).
-- A look stands in place of a name for projects and presets (OD-146).
+- A look stands in place of a name for presets (OD-146). A project has no look, and the list of projects shows small pictures of the clips instead (OD-170).
 - A look shows a 32-bit number. Different numbers may show the same look if repeats are rare, and a wardrobe slot does not need 16 items (OD-147).
-- The seed of a project has a Tetra of its own, separate from that of the project (OD-148).
+- The seed of a project has a Tetra of its own (OD-148).
 - Samples have looks too (OD-149).
 - Presets are saved separately from projects and shared between them. There are 4 preset slots each for drum kits, samplers, and synthesizers, and a preset includes the modulators and the effects of the track (OD-150).
 - The wardrobe has ties and no shirts, jackets, or trousers. Tetra holds the drumsticks in its two outer legs, and a djembe stands for the Apache break (OD-151).
@@ -96,15 +96,15 @@ Any 32-bit value is a valid look. These rules keep saved looks as they are:
 
 1. A wardrobe slot can grow to 16 items. A new item takes the next free number.
 2. An item is never removed, moved to another number, or replaced by a different thing. It can only be drawn anew.
-3. A number that the firmware does not know never makes a project or a preset refuse to load. The screen shows that wardrobe slot as item 0. A save writes the number unchanged unless the user turns that wardrobe slot.
+3. A number that the firmware does not know never makes a preset refuse to load. The screen shows that wardrobe slot as item 0. A save writes the number unchanged unless the user turns that wardrobe slot.
 
-Without rule 3, an older firmware would refuse a whole project because of a new hat.
+Without rule 3, an older firmware would refuse a whole preset because of a new hat.
 
 The alternative was one number that counts all looks, which would need 26 bits. A new item would then change the look behind every number, so it was rejected.
 
-### 5.2. Look of a New Project or Preset
+### 5.2. Look of a New Preset
 
-A new project or preset gets a random look, and the user can then dress its Tetra. The random look differs from the looks of all projects and presets on the unit.
+A new preset gets a random look, and the user can then dress its Tetra. The random look differs from the looks of all presets on the unit.
 
 The firmware compares what the screen shows, so an unknown number counts as item 0 (Section 5.1). Otherwise, two looks with different numbers could look the same.
 
@@ -140,7 +140,6 @@ This section is a proposal, except that the Tetra of a factory preset is grey an
 
 | Kind | Sign |
 | --- | --- |
-| Project | The whole figure on a square card |
 | User preset | A head inside a round knob, with a ring in the colour of the instrument |
 | Factory preset | A dressed head in grey tones inside a round knob, with a grey ring |
 | Break | The whole figure above a waveform |
@@ -196,7 +195,7 @@ The largest preset of each instrument therefore fits in 1 KiB. The present inser
 Two limits apply:
 
 - A sector of 4 KiB holds 4 presets of 1 KiB only if nothing else is in it. If each sector gets a header and a confirmation on pages of their own, as in the project store, they take 512 bytes. Each preset then has 896 bytes. The sampler with note effects of the largest size leaves only 2 of them free, or 8 without `Speed`, `Attack`, and `Release`, which Section 5.4 of `docs/design/project-format.md` proposes to remove.
-- A new parameter of an instrument adds 2 bytes. The planned engines of the sampler (OD-144) add some. A sampler with all 128 values that the project format allows would take 1,048 bytes without look and macros, and would not fit in 1 KiB.
+- A new parameter of an instrument adds 2 bytes. The key tracking of the filter (OD-177) and the 4 proposed parameters of the sub oscillator (OD-179) therefore take the largest synthesizer preset from 670 to 680 bytes (calculated). The planned engines of the sampler (OD-144) add some. A sampler with all 128 values that the project format allows would take 1,048 bytes without look and macros, and would not fit in 1 KiB.
 
 The build should check the largest preset of the catalogue, as `Catalogue::new` does for projects.
 

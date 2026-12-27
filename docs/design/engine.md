@@ -683,6 +683,63 @@ The kernel `synthesizer-plain` plays the same chords with a usual patch, in whic
 
 By the call graph of the image, the kernels use at most 1,732 bytes of stack, through the filter of a voice. The function that renders a block has a frame of 920 bytes.
 
+#### Filter Envelope and Key Tracking
+
+The synthesizer has no envelope and no amount of its own for the filter. A modulator with a connection to `Cutoff` moves it, and a preset brings both with it (OD-175). The patches below show this.
+
+The filter gets a parameter for key tracking (OD-177), which lets the cutoff follow the pitch of the note. It is not built. The range and the reference note are decided, and the rest is a proposal:
+
+| Property | Value |
+| --- | --- |
+| Name and number | `Key track`, number 24 (proposal) |
+| Range | 0 to 250% (OD-177), as `Linear` from 0 to 2.5 (proposal) |
+| Reference note | C2 (OD-177), which is MIDI note 36 |
+| Default | 0, so the sounds of the present patches stay as they are (proposal) |
+| Kind | Voice, so connections and lanes reach it (proposal) |
+
+`vave-ui` labels note 36 "C2" and note 60 "C4". Other programs call note 60 "C3", and C2 is then note 48. The project reads the owner's C2 by its own labels.
+
+- For a pitch p in semitones and the value K, the voice multiplies the cutoff by 2^(K x (p - 36) / 12). With each octave of the note, the cutoff rises by one octave at 100%, and by 2.5 octaves at 250%. At MIDI note 36, key tracking changes nothing, and below it, the cutoff falls.
+- This comes after all modulation, and the result is limited to the range of `Cutoff`, 20 Hz to 20 kHz. High notes reach the limit soon at 250%. With `Cutoff` at its default of 2,000 Hz, this happens from note 52 on, and at 100% from note 76 on. With 200 Hz and 250%, it happens from note 68 on (calculated). Above that, the cutoff stays at 20 kHz and no longer follows the note.
+- The pitch is that of the note after tuning and glide, without `Pitch`, `Interval`, and the detuning of unison. During a glide, the cutoff thus moves with the pitch. The filter then needs new coefficients in each tick, and nobody has measured what this costs.
+- If the parameter comes after version 1 of the project format is fixed, it carries the mark `Descriptor::added_later`, and a project that leaves it at 0 still opens in an older firmware (Section 8 of `docs/design/project-format.md`). Before that, it can join the first parameters.
+
+The modulation source "Key tracking" of `vave-mod` (Section 5 of `docs/design/modulation.md`) stays as it is, with note 60 as its centre (proposal). It can move any parameter, and with this centre its range from -1 to 1 covers the notes 0 to 120 evenly. Another centre would also change every patch that uses it.
+
+The source can already move `Cutoff` through a connection, which takes one of the 32. It differs from `Key track`:
+
+- An amount of 0.502 gives 100%, and the largest amount about 199% (calculated).
+- With the same `Cutoff` and 100%, the cutoff lies two octaves lower than with `Key track`, because the two centres are 24 semitones apart.
+- It does not follow the glide.
+- A negative amount lets the cutoff fall with the pitch, which `Key track` cannot do.
+
+#### Legato
+
+`Retrigger` gets the name `Legato` (OD-178). It repeats no notes, and decides whether the amplitude envelope starts again when a note is connected to the one before. `Legato` has the entries `Off` and `On` in this order, so number 15 and the stored index keep their meaning (proposal): `Off` is the present `On`, and stays the default. The code is not renamed yet, so the rest of this document uses the present name.
+
+`Glide when` keeps its entry `Connected`, by which only connected notes glide. Legato names the envelope of the loudness only, so the glide does not use this word (the project's choice, OD-178).
+
+#### Sub Oscillator
+
+The synthesizer gets a third oscillator for each voice, which usually plays below the others (OD-179). It is not built. The owner asked for the tuning settings of typical software synthesizers, with the octave at least. Such synthesizers often offer an octave, semitones, a fine tuning in cents, a waveform, and a level. This is general knowledge and has no source here. The sketch that the owner chose has a page with a waveform, an octave, semitones, and a level (OD-179). The names, ranges, and defaults are a proposal:
+
+| Number | Name | Curve and range | Default | Kind |
+| --- | --- | --- | --- | --- |
+| 25 | `Sub level` | `Linear`, 0 to 1 | 0 | Voice |
+| 26 | `Sub shape` | `Sine`, `Square`, `Saw` | `Sine` | Choice |
+| 27 | `Sub octave` | `0`, `-1`, `-2`, `-3` | `-1` | Choice |
+| 28 | `Sub semi` | `Linear`, -12 to 12 semitones, which the knob turns in whole ones | 0 | Track |
+
+- A fine tuning in cents is left out, because the four knobs of the page are in use (proposal). The owner was asked whether the third knob should set semitones or a fine tuning, and has not answered.
+- The pitch is that of the first oscillator, plus the octave and `Sub semi`. It therefore follows the glide and `Pitch`, but not `Interval`. It is limited to the range of `Frequency`, which starts at 1 Hz.
+- The sub oscillator joins the sum ahead of the filter. `Mix` does not change it.
+- At a level of 0 that nothing moves, the voice leaves it out. Present patches therefore sound the same.
+- `Square` is the pulse with a width of 0.5, and `Saw` the present saw. The sine comes from `vave-dsp`.
+
+A third oscillator with a saw or a pulse costs about 15,000 cycles per block with 4 voices (calculated). The sine and the tuning are not in this figure. The full load leaves no cycles for it at `"s"` (Section 5.5 of `docs/design/benchmark.md`), and the unit needs more time than the estimates say (Section 2.4 of `docs/research/hardware.md`). The synthesizer therefore has to be measured on the unit, with and without the sub oscillator, before it plays on all voices.
+
+The parameters from 24 to 28 raise the synthesizer from 24 to 29 values. In a stored project or preset, that is 3 + 2 x 29 = 61 bytes in place of 51 (calculated). In RAM, the table of the parameters grows by 2 bytes for each, and the arrays of a `Patch` already have room for 128 values.
+
 #### Unison
 
 With `Unison` on, one note plays all voices that `Voices` allows, detuned against each other and spread over the stereo field. With 4 voices, a note has 8 saws, and the track plays one note at a time. The whole section is a proposal, and the module implements it.
@@ -722,7 +779,7 @@ What is missing, ordered by the number of patches that it blocks:
 
 | Missing part | Patches | Smallest change |
 | --- | --- | --- |
-| Sub oscillator beside a saw and a pulse | 1: hoover. A Reese bass gains from it too. | The proposal below. Until then, the second oscillator is both the pulse and the sub. |
+| Sub oscillator beside a saw and a pulse | 1: hoover. A Reese bass gains from it too. | The sub oscillator of OD-179, described above. Until it is built, the second oscillator is both the pulse and the sub. |
 | Chorus | 1: hoover | An insert with a delay line (candidate, see below) |
 | Chords in unison | 1: supersaw | More saws in each voice, as above |
 | Filter that drives itself and oscillates | 1: acid line | The acid filter of the roadmap |
@@ -732,7 +789,6 @@ Every part that the Reese bass, the plucks, and the lead form of the supersaw ne
 
 These parts stay open proposals, and none of them is built:
 
-- Sub oscillator: a parameter `Sub level` with the number 24, and a third oscillator per voice, one octave below the first. It costs about 15,000 cycles per block with 4 voices (calculated). The full load leaves no cycles for it at `"s"` (Section 5.5 of `docs/design/benchmark.md`), so the measurement at 320 MHz comes first. The owner wants the hoover, but has not decided how it gets its sub.
 - Chorus: an insert that reads a delay line at a time that an LFO moves. The line needs the 3,072 bytes that Section 11 reserves for a slot, which hold 17 ms of stereo sound. The cycles are calculated and not measured. A read with interpolation at a changing place costs about as much as a voice of the 4-bit decoder at its lowest speed, or 52 cycles per frame. With one read for each channel, and about 36 cycles for the writes and the mix, a chorus takes about 18,000 cycles per block. With two reads for each channel, it takes about 31,000. Both are more than the 14,300 of a distortion.
 - Chords in unison, the acid filter, and a slide setting for a step, as the table describes them.
 
@@ -1151,7 +1207,7 @@ Synthesizer:
 | 22 | `Detune` | `Square`, 0 to 1 semitone | 0.16 semitones | Track |
 | 23 | `Spread` | `Linear`, 0 to 1 | 0.5 | Track |
 
-The numbers from 24 to 127 are free.
+The numbers from 24 to 127 are free. Section 4.4 proposes 24 for the key tracking of the filter (OD-177), and 25 to 28 for the sub oscillator (OD-179). `Retrigger` is to be called `Legato` (OD-178).
 
 ### 7.3. Tables of the Inserts and the Channel
 
@@ -2294,6 +2350,8 @@ Questions for the owner, which need listening or taste:
 | 13 | Do drum hits sound good in 3 bits? | 4 bits |
 | 16 | Does a chop click in the ring-down when the budget ends it for a note on another track (Section 10.1)? The ring-down misses the limit for a release with a low synthesizer voice, at -38.5 and -37.7 dB against -44.5 dB. The owner heard no click in it there, but has not heard it with a chop. | The ring-down, once the owner has heard it |
 | 17 | Under overload, may a new note end only voices on the two tracks of its own core (Section 10.1)? The owner has been told this and has not confirmed it. | Yes |
+| 20 | Does the cutoff follow the glide with key tracking, is 0 the right default, and is the owner's C2 the MIDI note 36 (Section 4.4)? OD-177 decides the range and the reference note C2. | Yes to all three |
+| 21 | Do the proposed ranges and shapes of the sub oscillator suit the owner, and does its third knob set semitones or a fine tuning (Section 4.4)? Does it go through the filter or past it, and does each voice of a unison play its own? | The parameters of the table with semitones, through the filter, and one for each voice |
 
 Questions for a measurement or a later design:
 

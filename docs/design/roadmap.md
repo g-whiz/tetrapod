@@ -37,7 +37,7 @@ Section 2 of `docs/design/architecture.md` defines the musical and technical ter
 
 M3 does not depend on M2, so the two can run side by side.
 
-The owner and the agents plan the screens and controls together (OD-48), and `docs/design/interface.md` records the results. This work waits for no milestone and runs beside M3 to M5, because M6 needs its result. Settling the interface modes (OD-34) in the same work is a proposal. The planning also takes up the idea of tetrapod blocks and a breakwater on the screen (OD-54).
+The owner and the agents plan the screens and controls together (OD-48), and `docs/design/interface.md` records the results. This work waits for no milestone and runs beside M3 to M5, because M6 needs its result. Settling the interface modes (OD-34) in the same work is a proposal. The planning also takes up the idea of tetrapod blocks and a breakwater on the screen (OD-54), for which the owner wants to see a sketch first.
 
 The owner judges the interface on the unit and not on the published page (OD-133). The project therefore proposes to build a firmware with the interface for the unit before further work on the page. It takes the drivers for the screen and the controls from M5, and waits for neither the rest of M4 nor the rest of M5.
 
@@ -97,7 +97,11 @@ The owner chose a thin slice of everything:
 - A basic mixer.
 - Saving when stopped, on request and by default when the user opens another project (OD-59).
 - Several projects (OD-58) and the choice of one at power-on, or an empty project if none is saved (OD-60). The owner decided on both features, and having them already in this version is a proposal.
-- Tetra with its wardrobe, the screen for dressing it, and the looks of projects, seeds, and breaks (OD-145 to OD-149). Having them already in this version is a proposal. The list of projects needs the looks, and the look should replace the name in the stored project before version 1 of the format is fixed (Section 5.2 of `docs/design/project-format.md`).
+- Tetra with its wardrobe, the screen for dressing it, and the looks of seeds and breaks (OD-145 to OD-149). Having them already in this version is a proposal. Dressing Tetra serves presets only, because projects have no look (OD-170), so its screen could also wait for the presets (Section 6).
+- The list of projects with small pictures of their clips (OD-170). The name should leave the stored project before version 1 of the format is fixed (Section 5.2 of `docs/design/project-format.md`).
+- Key tracking of the filter of the synthesizer (OD-177), and the name legato for `Retrigger` (OD-178). Having them already in this version is a proposal.
+- The sub oscillator of the synthesizer (OD-179), if a measurement on the unit shows that it fits. Otherwise it comes later (proposal).
+- A battery indicator (OD-194). Having it already in this version is a proposal. It uses the thresholds of other custom firmware and waits for no measurement (Section 5.14 of `docs/design/interface.md`).
 
 `docs/design/engine.md` proposes the design of the instruments, inserts, sends, and mixer for this version.
 

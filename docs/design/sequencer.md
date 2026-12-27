@@ -177,7 +177,7 @@ The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (
 | History for the undo (Section 6.3) | 256 x 16 + 64 | 4,160 |
 | Total in RAM, 33.9 KiB | | 34,672 |
 
-The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. The open project shares 56 KiB with a second project of 15,188 bytes (Section 7.1 of `docs/design/architecture.md`), so 7.3 KiB stay free. The look of the project, the chops of a sampler, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
+The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. The open project shares 56 KiB with a second project of 15,188 bytes (Section 7.1 of `docs/design/architecture.md`), so 7.3 KiB stay free. The chops of a sampler, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
 
 These are sizes in RAM and not in flash, where a project is stored in another form. `docs/design/project-format.md` specifies that form, its size, and how a save survives a power cut.
 
@@ -202,7 +202,7 @@ A note starts m x L / 256 pulses after its step, rounded down, for a micro-timin
 
 A note with n repeats divides its length into n equal parts, and each part is one repeat, of which the note itself is the first. The length is at most that of the clip.
 
-- The repeats start at the time of the note plus i x length / n, rounded down, for i from 0 to n - 1. They have equal distances, also in a clip that has swung (Section 3.2).
+- The repeats start at the time of the note plus i x length / n, rounded down, for i from 0 to n - 1. They have equal distances, also in a clip that has swung (Section 3.2). The owner wants no spacing that gets tighter or wider (OD-190).
 - Each repeat sounds until the next one starts, and the last one until the end of the note. There is no gap, for any instrument (OD-123): "no gap. gaps either come from an arpegiator's gate param, or from adsr settings". Section 5.4 of `docs/design/engine.md` says how the envelope of the synthesizer starts again with each repeat.
 - With a level that falls, repeat i has 4^(-i / (n - 1)) of the level of the note, and one that rises counts from the other end. The loudest repeat thus has the full level, and the quietest one a quarter of it, whatever n is. The instruments square the level (Section 4.5 of `docs/design/engine.md`), so the quietest repeat has 1/16 of the gain and is 24 dB quieter (calculated). The owner heard 1/8 of the gain and asked for less (OD-122): "not bad. definitely could go a bit quieter". They did not name the quietest level again when they heard it.
 - The steps between are equal in decibels. The owner heard them beside steps that are equal in the level and chose them on 2026-12-25 (OD-122): "The first two rolls sound better." Each repeat then differs as much from the one before it as all others. Steps that are equal in the level would be small at the loud end and large at the quiet one. The share of the level is rounded to 1/256, and its product with the level of the note to the nearest of the 128 steps, and only a note with the level 0 has repeats with the level 0.
@@ -225,12 +225,12 @@ The simple sounds of `vave-demo` ignore the end of a note for drums and for chop
 
 For a single drum hit without repeats, the length changes nothing in the sound of the hit itself (OD-168). It still sets when the modulation envelopes are released, and over which time repeats spread once the user adds them. The rejected alternative was to cut the hit at the end of its note, because short notes would then cut off cymbals.
 
-OD-159 to OD-162 need these changes, all in `vave-ui`:
+OD-159 to OD-162, OD-187, and OD-188 need these changes, all in `vave-ui`:
 
-- The step editor of drums and chops gives each new note the length of a sixteenth and cannot change it. It needs a control for the length (Section 5.8 of `docs/design/interface.md`).
+- The step editor of drums and chops gives each new note the length of a sixteenth and cannot change it. SELECT has to change the length while the step is held (OD-188).
 - It draws a note only on its first step. Neither this editor nor that of a melody draws the repeats, the shift, or the chance of a note.
 - It shows the level by the height of the bar and not by its brightness.
-- It looks only for a note that begins on a step. A step that a longer note covers therefore gets a second note.
+- It looks only for a note that begins on a step. A step that a longer note covers therefore gets a second note, and the longer one keeps its length. OD-187 wants it cut (Section 6.2).
 - No control sets whether the level of the repeats stays, falls, or rises, so the brightness of OD-160 would be the same for all repeats.
 - No step editor has the large view of a held step (OD-161).
 
@@ -242,7 +242,7 @@ A later launch on a track replaces a waiting one. A jump computes the time of a 
 
 A command takes back the launch that waits on a track, and another one takes back everything that waits from scenes, with the key and mode (proposal). Neither brings back an earlier launch that the later one had replaced.
 
-- `CancelLaunch` names a track and leaves the rest of a scene waiting, with its key and mode.
+- `CancelLaunch` names a track and leaves the rest of a scene waiting, with its key and mode. It fits the key of a waiting clip (OD-180), and also that of the playing clip while another one waits, because the playing clip then goes on without a new start (OD-181, the project's reading).
 - `CancelScene` names no scene, because two scenes that were started one after the other can both wait, each on some of the tracks. Taking back only one of them would leave a part of the other. A launch that the user made on one track stays.
 - Once a launch has taken effect, there is nothing to take back, so a late command changes nothing.
 - After a start, and before the next block, the launches still wait. A launch that is taken back then leaves the track with the clip that it played before, which starts again with the song.
@@ -284,6 +284,8 @@ The firmware decides what the 27 keys, 14 buttons, and 7 encoders do. The crate 
 - A scene waits while one of its launches or its key and mode wait. The scenes stay over a stop, because the next start goes on with their clips, and `reset` forgets them.
 
 ### 6.2. Splitting a Note
+
+This section describes the double tap in a melody (OD-189). In the step editors of drums and chops, one press on a covered step cuts the longer note there and enters a new one (OD-187). The cut is no split, because the new note does not take over the values of the old one (the project's reading). Two edits `Edit::Note` in one gesture can do this: one shortens the old note, and the other adds the new one (inferred, not built). They lie on different steps, so neither overwrites the other.
 
 `Edit::Split` names a clip, a step, and a pitch. It ends the note with that pitch that sounds on the step there, and a second one begins (proposal). `ClipView::note_at` finds the same note for the screen: the one with the latest start at or before the step, also across the end of the clip, if it still lasts there. An older and longer note does not count, because the player ends it when the same pitch starts again.
 

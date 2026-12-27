@@ -85,7 +85,7 @@ What does not exist:
 
 - A tested recovery dongle. Only a damaged boot area needs one.
 - Any run of an audible build, such as the release build `vave-firmware`, on the unit. The full sound engine has not run there as firmware either. Only its kernels have, from RAM in the timing program. The test build of commit `520f8086` computes the simple sounds of `vave-demo` instead.
-- Anything of `docs/design/tetra.md`: the mascot Tetra, its drawings and looks, the screens for them, and the presets. `vave-project` still stores a name of up to 12 characters for each project, which a look is to replace.
+- Anything of `docs/design/tetra.md`: the mascot Tetra, its drawings and looks, the screens for them, and the presets. `vave-project` still stores a name of up to 12 characters for each project. Projects are to have no look (OD-170) and, by the project's reading of that decision, no name, so this field is to go.
 
 An agent MUST NOT assume that a planned crate, recipe, or tool exists. The change that alters what exists updates this section and its date.
 
@@ -163,6 +163,7 @@ An agent MUST NOT assume that a planned crate, recipe, or tool exists. The chang
 | Once per clone, and after `scripts/device-pins.bash` or either `Cargo.lock` changes | `just toolchain-install`, which `just check-device` needs |
 | The recovery core, its glue, the clock switch, the status message, or their scenarios | `just check-device-recovery`, `just check-device-recovery-block`, `just check-device-clock-code`. `just recovery-inputs` shows why the dependency hash changed. |
 | Code of the sound engine, for an estimate of its cycles | `just device-cost` |
+| A claim that code cannot get faster | No recipe. The claim needs the proof of Section 5.7 of `docs/design/benchmark.md`. Without it, the agent goes on optimizing. |
 | The sound engine, to hear it | `just music DIRECTORY` |
 | The costs with which the engine plans a block, or code that they describe | `just check-device-cost-table` |
 | The RAM reader or its checks | `just check-device-ram-reader`, `just check-device-ram-reader-self-test` |

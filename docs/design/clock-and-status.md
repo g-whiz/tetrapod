@@ -240,7 +240,7 @@ The first bootstrap session answered the first point, where the state that M-Boo
 
 1. Answered: the ROM reaches download mode after a reset at 320 MHz on this unit (Section 4.9 of `docs/research/device-safety.md`).
 2. Which state does M-Bootloader leave after a soft reset at 320 MHz? The value `kk` after a watchdog reset shows it. The recorded results do not say which kind of reset came before each value.
-3. What do the battery count and the supply flags show, and does a flag tell that the unit charges? Section 8 of `docs/research/hardware.md` has the first counts of this unit. A comparison with the 5 V on and off answers it (question 12 in Section 11 of `docs/research/hardware.md`).
+3. Answered: the battery count follows the voltage of the battery, by a scale that another project measured on its unit. No supply flag tells that the unit charges, and no other signal is known (Section 8 of `docs/research/hardware.md`).
 4. Does the owner accept that a build stops at an unknown clock, the tolerance of 4%, and the message format?
 
 ## 7. Security Considerations

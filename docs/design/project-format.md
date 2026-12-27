@@ -12,7 +12,7 @@ A project is stored as a header of fixed layout and a body of tagged sections, e
 
 ## 1. Introduction
 
-The owner decided on a project format that runs on the host (OD-2), 4 projects (OD-58), saving only while playback is stopped (OD-18), on request and by default before another project opens (OD-59), a list of projects at power-on if any is saved (OD-60), and a look in place of a name for each project (OD-146). The owner also decided what a project holds: 4 tracks (OD-4), 4 clips per track (OD-37), 4 scenes (OD-32, OD-56), notes with three values (OD-16), lanes with a phantom step (OD-15, OD-41), 4 modulators (OD-55), 32 connections, and 4 macros per track (OD-43), 3 inserts and shared sends (OD-6), a mixer and a master chain (OD-9), user tunings (OD-30) that each track selects (OD-45), one random seed, frozen by default (OD-40), and 16 chops for a sampler (OD-91).
+The owner decided on a project format that runs on the host (OD-2), 4 projects (OD-58), saving only while playback is stopped (OD-18), on request and by default before another project opens (OD-59), a list of projects at power-on if any is saved (OD-60), and small pictures of the clips in that list, without a Tetra for each project (OD-170). The owner also decided what a project holds: 4 tracks (OD-4), 4 clips per track (OD-37), 4 scenes (OD-32, OD-56), notes with three values (OD-16), lanes with a phantom step (OD-15, OD-41), 4 modulators (OD-55), 32 connections, and 4 macros per track (OD-43), 3 inserts and shared sends (OD-6), a mixer and a master chain (OD-9), user tunings (OD-30) that each track selects (OD-45), one random seed, frozen by default (OD-40), and 16 chops for a sampler (OD-91).
 
 Everything else here is a proposal. Section 3 of `docs/design/architecture.md` holds the decisions, and its Section 5 the proposals cited as PROP.
 
@@ -45,7 +45,7 @@ The type `Project` holds everything that a save writes and a load fills:
 
 | Part | Type | Content |
 | --- | --- | --- |
-| Name | `ProjectName`, new | At most 12 characters. A look is to replace it (Section 5.2). |
+| Name | `ProjectName`, new | At most 12 characters. It is to go without a replacement (Section 5.2). |
 | Clips, scenes, user tunings, seed | `Song` of `vave-seq` | 16 clips with their notes and lanes, 4 scenes, 4 user tunings, and the seed |
 | Sound of each track | 4 x `Patch` of `vave-mod` | The modules in their places (instrument, 3 inserts, note effects, and channel) with the base value of each parameter, 4 slots, and 32 connections. The channel holds the mixer settings, the send levels, and the 4 macros. The note effects hold the tuning, the key, and the mode of the track. |
 | Chops of each track | 4 x `Chops` of `vave-engine` | 16 chops, each with a recording, a start, and an end, or not set |
@@ -223,16 +223,16 @@ The layout of the header and the confirmation never changes, so that every firmw
 
 A name has 0 to 12 characters. Allowed are the ASCII characters from `0x20`, the space, to `0x7E`, the tilde, as in the names of parameters. The first and the last character are not spaces, and only bytes of 0 follow the last character.
 
-The owner has replaced the names of projects by looks (OD-146), so the look should take the place of the name in the header before version 1 is fixed (proposal). This is not built yet. Apart from the list in Section 7.8, the rest of this document describes the name that the crate stores until then. These fields follow the CRC of the body:
+A project has neither a look nor a typed name (OD-170, of which the second part is the project's reading). The name should therefore leave the header before version 1 is fixed (proposal). This is not built yet. Apart from the list in Section 7.8, the rest of this document describes the name that the crate stores until then. One field then follows the CRC of the body:
 
 | Offset | Bytes | Field |
 | --- | --- | --- |
-| 20 | 4 | Look of the project (Section 5.1 of `docs/design/tetra.md`) |
-| 24 | 12 | Reserved, 0 |
+| 20 | 16 | Reserved, 0 |
 
-- The other fields stay where they are. A deletion mark has the look 0.
-- Any 32-bit value is a valid look, so a load never refuses one, and the fault `Name` goes away without a replacement. The project keeps an item number that the firmware does not know, and a save writes it unchanged unless the user turns that wardrobe slot (Section 5.1 of `docs/design/tetra.md`).
-- Two projects may have the same look, because the number of the project slot tells them apart.
+- These are the 12 bytes of the name and the 4 bytes that are reserved already. The other fields stay where they are, so the header keeps its 40 bytes.
+- A load refuses reserved bytes other than 0, as it does now. A later version can therefore use them, for example for a name.
+- `ProjectName` and the fault `Name` go away without a replacement.
+- The number of the project slot and the pictures of the clips tell projects apart. The pictures come from the notes in the body, so they need no field.
 - The seed needs no field for its look, because the look follows from the seed.
 
 Both magic numbers contain the initials of the old project name. The rename (OD-53) may replace them, as long as version 1 is not fixed (Section 8).
@@ -712,14 +712,16 @@ The list always has 4 entries, in the order of the project slots. Before it appe
 
 | State | The entry shows | Choosing it |
 | --- | --- | --- |
-| Ready | Number and look | Loads the project |
-| Ready, with the flag for an older copy | Number, look, and that this is an older version | Loads the older copy |
-| Ready, with the flag for an interruption | Number, look, and that the last save or deletion did not finish | Loads the current copy |
-| Ready, with both flags | Number, look, and both remarks | Loads the older copy |
-| Refused by the check | Number, look, and the reason, such as "newer firmware" | Shows the reason in full, and offers to delete the project |
-| Damaged | Number, look, and "damaged" | Offers to delete the project, or to leave it and try again after a restart |
+| Ready | Number and small pictures of the clips (OD-170) | Loads the project |
+| Ready, with the flag for an older copy | Number, pictures, and that this is an older version | Loads the older copy |
+| Ready, with the flag for an interruption | Number, pictures, and that the last save or deletion did not finish | Loads the current copy |
+| Ready, with both flags | Number, pictures, and both remarks | Loads the older copy |
+| Refused by the check | Number, and the reason, such as "newer firmware" | Shows the reason in full, and offers to delete the project |
+| Damaged | Number and "damaged" | Offers to delete the project, or to leave it and try again after a restart |
 | Empty | Number and "new", and after an interrupted save also that it did not finish | Opens an empty project |
 
+- A refused or damaged project has no pictures, because its notes cannot be trusted (proposal). Only its number identifies it.
+- The firmware has to read the notes of each ready project to draw its pictures. The store has no function for this yet.
 - An empty project that is opened writes nothing until its first save, which the user asks for or which comes before another project opens.
 - If the list appears at power-on, the open project is empty and no notes play until the user has chosen.
 - The project slot of the chosen entry is the target of later saves. The user can also save to another project slot, which makes a copy.
@@ -1042,7 +1044,7 @@ Questions for the owner:
 1. Is it right that a project with a missing recording opens, and that only the notes of that recording are silent (Section 3.2)? This is the proposal. The alternative is to refuse the project and to name the recording. How samples get onto the unit is question 5 in Section 10 of `docs/design/architecture.md`.
 2. Is it right that an older firmware refuses a project that a newer one saved? This is the proposal. The alternative is to open it without the unknown parts, which the next save would delete.
 3. May stored test projects be lost until version 1 is fixed (Section 8)? This is the proposal.
-4. Do the messages after a save (Section 7.2) and the content of the list (Section 7.8) suit the owner?
+4. Do the messages after a save (Section 7.2) and the content of the list (Section 7.8) suit the owner? The pictures of the clips are decided (OD-170), and what the list shows for older, refused, and damaged projects is open.
 
 Technical questions:
 
