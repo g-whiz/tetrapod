@@ -740,6 +740,7 @@ On 2026-12-27, the unit timed these songs with the code in flash and one core fo
 | `song-slowest` | 1,169 | 4,134 | 3.71 | 3.34 | 3.90 |
 
 - The measured times include the interrupts, which take 15.9% and run on CPU0 only in the final firmware. The estimates of this section are from the build that was measured, so they differ by a few thousand from the table above.
+- The estimates in this section are from before the engine ran each insert over a whole block. By the present estimate, both cores need 843 thousand cycles for `song-busy`, 887 for `song-load`, 1,011 for `song-drums`, and 1,157 for `song-slowest`. What the unit needs with this engine is predicted in Section 2.5.3 of `docs/research/hardware.md` and not measured.
 - By the model of the cache, misses take half of the slowest block of `song-busy`. Without them, the song would take 0.93 times the cycles of both cores, with the interrupts (calculated). A smaller cost of the misses, for example by hot code in RAM, therefore decides more than the count of instructions.
 - The conclusions above and in the tables below about what fits are estimates without misses, and the measurement shows that they do not hold for code that runs from flash. The differences between two variants still show which one needs fewer instructions.
 

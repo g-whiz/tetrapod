@@ -233,7 +233,7 @@ impl InsertKind {
 
 /// The channel of a track and its three slots without inserts, from the kernels `mixer` and
 /// `insert-none`.
-pub const CHANNEL: Cycles = Cycles::new(10_100);
+pub const CHANNEL: Cycles = Cycles::new(13_100);
 
 /// The sum of the tracks, both sends, and the master, from the kernels `mixer` and `load`.
 pub const MIXER: Cycles = Cycles::thousands(233);

@@ -1795,22 +1795,22 @@ The table takes a block of each planned load with division A and pressure 0 in w
 
 | Load | Left on CPU0 | Fewer voices | Left on CPU1 | Fewer voices |
 | --- | --- | --- | --- | --- |
-| `song-busy` with a usual patch | 10 | 0 of 5 | 17 | 0 of 8 |
-| `song-busy` with every parameter moving | -42 | 2 of 5 | -77 | 2 of 8 |
-| `song-breaks` | -61 | 3 of 5 | -136 | 3 of 8 |
-| `song-slowest` | -128 | 5 of 8 | -136 | 3 of 8 |
-| `song-synthesizers` | -128 | 5 of 8 | -19 | 2 of 8 |
+| `song-busy` with a usual patch | 4 | 0 of 5 | 11 | 0 of 8 |
+| `song-busy` with every parameter moving | -48 | 2 of 5 | -83 | 3 of 8 |
+| `song-breaks` | -67 | 3 of 5 | -142 | 4 of 8 |
+| `song-slowest` | -134 | 6 of 8 | -142 | 4 of 8 |
+| `song-synthesizers` | -134 | 6 of 8 | -25 | 2 of 8 |
 
 The kernels `song-*` play the real tracks. The table of costs gives more than they take. The sums take the notes that these kernels start (calculated from the table):
 
 | Kernel | By the table, CPU0 | By the kernel, CPU0 | By the table, CPU1 | By the kernel, CPU1 |
 | --- | --- | --- | --- | --- |
-| `song-busy` | 330 | 282 | 654 | 578 |
-| `song-slowest` | 468 | 464 | 801 | 713 |
+| `song-busy` | 336 | 274 | 660 | 569 |
+| `song-slowest` | 474 | 455 | 807 | 702 |
 
 One entry explains a part of the difference on CPU1. `MIXER` includes the EQ and the compressor of the master chain, which take 32 and which the engine does not have yet. The plan can therefore end voices in blocks that would fit by the kernels.
 
-`song-busy` with a usual patch therefore loses no voice, even in the block in which its kit replaces a cymbal and three snares and all other voices start. Four cymbals with a usual patch would take 66 more, which is 49 more than CPU1 has left, so voices would end in that block (calculated from the table).
+`song-busy` with a usual patch therefore loses no voice, even in the block in which its kit replaces a cymbal and three snares and all other voices start. Four cymbals with a usual patch would take 66 more, which is 55 more than CPU1 has left, so voices would end in that block (calculated from the table).
 
 With 44% of a block for CPU0 in place of 40%, 36 more are left there. On CPU0, `song-busy` with every parameter moving then loses 1 voice, `song-breaks` 2, and `song-slowest` 4.
 
@@ -1818,14 +1818,14 @@ An ordinary song has fewer voices than `song-busy` and does not start all of the
 
 #### What It Cannot Solve
 
-Stealing frees only voices. On CPU1, 233 for the mixer and 118 for the channels of two tracks with two distortions and a filter each are fixed, which is 47% of its limit. On CPU0, 118 are fixed, which is 32%. These costs also stay:
+Stealing frees only voices. On CPU1, 233 for the mixer and 124 for the channels of two tracks with two distortions and a filter each are fixed, which is 48% of its limit. On CPU0, 124 are fixed, which is 33%. These costs also stay:
 
 - The modulation. If all connections are used, two synthesizer tracks take 86 for it.
 - A change of an insert, in which the old and the new one both run. The dearest one, from an EQ to a new one, takes 79 in one slot, against 44 after it (Section 8.1). A movement of the reverb decay also stays.
 - The sequencer, whose cost on the unit is unknown, and cache misses.
 - Dear inserts, such as several EQs on one track.
 
-One new voice on each track, with all connections in use, brings CPU0 to 270 and, with two synthesizers there, CPU1 to 503. This exceeds the budgets of pressure 3 on both cores. The plan then starts these notes, ends every other voice, and exceeds the budget. If blocks are still late at that point, only a limit on the modules of a project or a longer control tick helps (OD-51).
+One new voice on each track, with all connections in use, brings CPU0 to 276 and, with two synthesizers there, CPU1 to 509. This exceeds the budgets of pressure 3 on both cores. The plan then starts these notes, ends every other voice, and exceeds the budget. If blocks are still late at that point, only a limit on the modules of a project or a longer control tick helps (OD-51).
 
 ### 10.2. Errors
 
