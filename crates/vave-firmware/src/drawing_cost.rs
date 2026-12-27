@@ -17,8 +17,9 @@ use vave_seq::{
     NoteLength, NoteNumber, Pitch, RepeatLevel, Repeats, StepCount, StepLength, TrackIndex,
 };
 use vave_ui::{
-    Button, Control, Event, Interface, Key, Knob, Miniature, Picture, ProjectNumber, Session, Time,
-    canvas::TILE_WIDTH,
+    Button, Control, Event, Interface, Key, Knob, Miniature, Picture, ProjectNumber, Region,
+    Session, Time,
+    canvas::{Canvas, TILE_WIDTH},
 };
 
 use crate::emulator_log::write_line;
@@ -191,6 +192,7 @@ impl Device {
         self.show_chop();
         self.tap(home);
         self.tap(home);
+        self.show_water();
         self.show_projects();
         if self.fill_clips(1, Some).is_none() {
             write_line("the notes do not fit");
@@ -289,6 +291,36 @@ impl Device {
         self.measure_idle_events();
         self.tap(black(1));
         self.measure("mixer");
+    }
+
+    /// Moves the water of the overview with the loudest hits, while nothing else moves. The
+    /// spray of four hits is in the air at the end.
+    fn show_water(&mut self) {
+        const MOVES: u32 = 40;
+        const MOVES_OF_HIT: u32 = 6;
+        for (screen, is_drawn) in [
+            ("a move of the water", false),
+            ("overview, loud water", true),
+        ] {
+            name(SCREEN, screen);
+            for number in 0..MOVES {
+                let is_hit = number.is_multiple_of(MOVES_OF_HIT);
+                let peak = if is_hit { 1.0 } else { 0.0 };
+                for _ in 0..BLOCKS_BETWEEN {
+                    TrackIndex::all().for_each(|track| self.session.set_peak(track, peak));
+                }
+                self.blocks += BLOCKS_BETWEEN;
+                if is_drawn {
+                    self.interface.advance(self.session, self.now());
+                    self.measure_picture();
+                } else {
+                    write_line(PICTURE);
+                    write_line(START);
+                    self.interface.advance(self.session, self.now());
+                    write_line(DRAWN);
+                }
+            }
+        }
     }
 
     /// Shows the step editors with a held note. In a full clip, a step on which no note begins
@@ -415,15 +447,19 @@ impl Device {
     fn measure_picture(&mut self) {
         write_line(PICTURE);
         let now = self.now();
+        let mut is_picture_complete = false;
         let mut is_complete = false;
         while !is_complete {
             let mut tiles = 0;
             write_line(START);
-            is_complete = self.picture.draw_next(
-                self.interface.shown(self.session, now),
-                |canvas| self.interface.draw(canvas, self.session, now),
-                |region| tiles += usize::from(region.width()) / TILE_WIDTH,
-            );
+            let shown = self.interface.shown(self.session, now);
+            let draw = |canvas: &mut Canvas<'_>| self.interface.draw(canvas, self.session, now);
+            let show = |region: Region<'_>| tiles += usize::from(region.width()) / TILE_WIDTH;
+            if is_picture_complete {
+                is_complete = self.picture.decorate_next(shown, draw, show);
+            } else {
+                is_picture_complete = self.picture.draw_next(shown, draw, show);
+            }
             write_line(DRAWN);
             (0..tiles).for_each(|_| write_line(TILE));
         }
