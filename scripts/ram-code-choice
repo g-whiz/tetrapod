@@ -43,7 +43,7 @@ STEPS = 10
 # The linker starts each function at a multiple of 2 or 4 bytes.
 PADDING = 2
 CRATES = ("8vave_dsp", "8vave_mod", "8vave_seq", "11vave_engine")
-OTHER_CRATES = re.compile(r"13vave_firmware|13vave_recovery|3fm1|9wl82_pac")
+OTHER_CRATES = re.compile(r"13vave_firmware|[0-9]vave_recovery|10vave_panel|3fm1|9wl82_pac|8wl82_hal")
 # The parts of a mangled name: the hash of a crate, a reference to an earlier part, the
 # number of an implementation, a constant, and the length of an identifier.
 PART = re.compile(

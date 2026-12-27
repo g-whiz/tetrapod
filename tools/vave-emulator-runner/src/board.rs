@@ -362,6 +362,12 @@ impl Board {
         Ok(())
     }
 
+    /// Returns the address of the last instruction that ran alone, and whether it belonged to
+    /// an interrupt.
+    pub(crate) fn last_step(&self) -> Option<(u32, bool)> {
+        Some((self.stepped?, !self.cpu.user))
+    }
+
     /// Returns the pointer of the main stack, or `None` during an interrupt, which has a
     /// stack of its own.
     pub(crate) fn main_stack_pointer(&self) -> Option<u32> {

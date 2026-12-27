@@ -304,7 +304,7 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-emulator-runner test-emulator-runner check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-frame-sizes check-device-ram-code check-device-flash-code check-device-build-record check-device-package check-device-prototype check-device-song-times device-drawing-cost check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test check-device-self-test device-size
+check-device: check-emulator-runner test-emulator-runner check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-frame-sizes check-device-ram-code check-device-flash-code check-device-build-record check-device-package check-device-prototype check-device-song-times device-drawing-cost check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test ram-code-propose-self-test check-device-self-test device-size
 
 # Check that the release build starts the display with the whole list of commands, shows its screens and lights, obeys the keys, plays the song no louder than a quarter of full scale, answers status requests, that its emulator build also logs, and that its default build holds no address of the log register
 [group('device')]
@@ -451,15 +451,20 @@ check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmw
 device-cost: (device-build "vave-dsp-check")
     @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin
 
-# Print the address at which the test build starts a block of its songs, which a recording for ram-code-propose needs
+# Record the lines of code that the test build runs while it times its songs in the emulator, for ram-code-propose, which takes some minutes. Best start from a build whose crates/vave-firmware/ram-code.txt holds only its comments
 [group('device')]
-ram-code-block-start: (device-build "vave-firmware-test")
-    @scripts/propose-ram-code start target/device/vave-firmware-test.elf
+ram-code-record RECORDING: (device-build "vave-firmware-test")
+    @scripts/propose-ram-code record target/device/vave-firmware-test "$1"
 
-# Propose the lines of crates/vave-firmware/ram-code.txt that save the most missing lines of the cache in at most BYTES of RAM. RECORDING holds the lines of code that the present test build ran while it timed its songs, in the form that scripts/ram-code-choice --help describes. Best start from a test build whose list holds only its comments
+# Propose the lines of crates/vave-firmware/ram-code.txt that save the most missing lines of the cache in at most BYTES of RAM. RECORDING is what ram-code-record wrote for the same source
 [group('device')]
 ram-code-propose RECORDING BYTES="93228": (device-build "vave-firmware-test")
-    @scripts/propose-ram-code list target/device/vave-firmware-test.elf "$1" "$2"
+    @scripts/propose-ram-code list target/device/vave-firmware-test "$1" "$2"
+
+# Check that the choice of the functions for RAM saves the most, stays within its limit, names nothing outside the engine, and refuses recordings and builds that it cannot read
+[group('device')]
+ram-code-propose-self-test: (device-build "vave-firmware-test")
+    @scripts/self-test-ram-code-choice
 
 # Let the test build time the songs of the real engine in the emulator, collect its reports as the host does, and check that the instructions of each song are within 3 % of those of device-cost
 [group('device')]

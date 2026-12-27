@@ -14,7 +14,8 @@ use vave_emulator_runner::{
     Output, Package, RamTimingCheck, ScreenCost, SongReport, Step, StopAt, check_block,
     check_instrument, check_prototype, check_ram_reader, check_ram_timing, check_recovery,
     check_results, compare_cost_table, emulator_package, holds_log_register, largest_stages,
-    measure_cost, measure_drawing, measure_songs, measure_songs_in_time, record, report_ram_timing,
+    measure_cost, measure_drawing, measure_songs, measure_songs_in_time, record, record_songs,
+    report_ram_timing,
 };
 use vave_kernels::{BLOCK_FRAMES, RESULTS_END, load::Stage};
 use vave_ram_timing::{CASES, FIRST_COMMAND, IMAGE_START, RESULT_WORDS, RESULTS_START, Results};
@@ -24,6 +25,7 @@ const USAGE: &str = "usage: vave-emulator-runner CHECK IMAGE ...
        vave-emulator-runner emulator-package IMAGE OUTPUT
        vave-emulator-runner song-times IMAGE OUTPUT
        vave-emulator-runner song-times-with-caches IMAGE OUTPUT CODE DATA INTERRUPT
+       vave-emulator-runner record-songs IMAGE OUTPUT CODE DATA INTERRUPT START
        vave-emulator-runner ram-timing-estimate PROGRAM OUTPUT
        vave-emulator-runner ram-timing-executed PROGRAM OUTPUT
        vave-emulator-runner ram-timing-arguments
@@ -81,6 +83,8 @@ APART/NEXT, and NEXT is then the cost of the line behind the one before it. DATA
 can be shared:MISS for constants in the cache of the instructions. INTERRUPT is
 TENTHS:LINES, the time of the instructions of an interrupt in tenths of the usual
 one, and the lines of code that it uses besides those that the emulator sees.
+record-songs writes the lines of code that the songs run, for the program that
+proposes the functions for RAM. START is the address at which a block starts.
 ram-timing-estimate writes the results that PROGRAM would give if the lowest
 estimate were right, in the form that ram-timing-report reads.
 ram-timing-executed runs the check ram-timing, and writes the address of each
@@ -115,6 +119,14 @@ fn main() -> io::Result<ExitCode> {
                     image,
                     chip_model(code, data, interrupt)?,
                 )?)
+            });
+        }
+        ("record-songs", [image, output, code, data, interrupt, start]) => {
+            return convert(image, output, |image| {
+                let start = u32::from_str_radix(start, 16).map_err(|error| error.to_string())?;
+                let words = record_songs(image, chip_model(code, data, interrupt)?, start)?;
+                let bytes = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+                Ok((bytes, Some(format!("wrote the lines of code to {output}"))))
             });
         }
         ("ram-timing-estimate", [program, output]) => {

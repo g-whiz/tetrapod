@@ -56,11 +56,6 @@ HELD_CALLS = {
     "<core::fmt::PostPadding>::write": (WRITER, 2),
     "<&str as core::fmt::Display>::fmt": (WRITER, 2),
 }
-# The calls to the measurement of vave-app, by the name of its function. An image that never
-# starts it holds no function of vave-kernels and nothing for these calls to lead to. Every
-# other image holds exactly one function for each.
-MEASUREMENT = re.compile(r"<vave_app::app::measurement::Measurement>::(\w+)")
-MEASURING = "vave_kernels::"
 # The entry for exceptions. It never returns, so its instructions do not show that an
 # interrupt leads to it. The stack pointer may be the fault that it handles.
 EXCEPTION_ENTRY = "vave_exception_entry"
@@ -233,19 +228,11 @@ class Walk:
         self.active = []
         self.core_calls = {}
         names = set(image.names.values())
-        self.held_counts = {name: held for name, held in HELD_CALLS.items() if name in names}
-        measures = any(MEASURING in name for name in names)
-        for name in filter(None, map(MEASUREMENT.fullmatch, names)):
-            pattern = rf"<.+ as vave_app::app::measurement::\w+>::{name[1]}"
-            self.held_counts[name[0]] = (pattern, int(measures))
-        self.held_calls = {name: image.held(pattern) for name, (pattern, _) in self.held_counts.items()}
+        self.held_calls = {name: image.held(pattern) for name, (pattern, _) in HELD_CALLS.items() if name in names}
 
     def register_call(self, address, register):
         """Returns the functions that a call through an address in a register can lead to."""
-        name = self.image.function(address)[0]
-        if name in self.held_calls:
-            return self.held_calls[name]
-        return [self.core_call(address, register)]
+        return self.held_calls.get(self.image.function(address)[0]) or [self.core_call(address, register)]
 
     def core_call(self, address, register):
         """Returns the function of the recovery core that a listed call leads to."""
@@ -260,7 +247,7 @@ class Walk:
     def check_held(self):
         """Returns how many functions each listed call through an address can lead to."""
         for name, found in self.held_calls.items():
-            _, expected = self.held_counts[name]
+            _, expected = HELD_CALLS[name]
             if len(found) != expected:
                 held = ", ".join(self.image.names[address] for address in found) or "none"
                 raise Rejection(f"{name} can call {len(found)} functions through an address, and the list says {expected}: {held}")
@@ -326,7 +313,7 @@ class Walk:
                 condition, kind, target = jump.groups()
                 if target.startswith("r"):
                     targets = self.register_call(address, target) if kind == "call" else image.addresses(address, target)
-                    if not targets and kind == "goto":
+                    if not targets:
                         raise Rejection(f"{name} jumps to an address in a register at {address:#x}")
                 else:
                     targets = [after + int(target)]
@@ -335,10 +322,10 @@ class Walk:
                     left = not condition
                 else:
                     callees = [self.from_start(target) for target in targets]
-                    callee = max(callees, key=lambda callee: callee.bytes, default=Depth(0, [], True, False))
+                    callee = max(callees, key=lambda callee: callee.bytes)
                     if depth + callee.bytes > largest:
                         largest, below = depth + callee.bytes, [(name, depth), *callee.path]
-                    left = bool(callees) and not any(callee.returns for callee in callees) and not condition
+                    left = not any(callee.returns for callee in callees) and not condition
                 if left:
                     continue
             elif table:

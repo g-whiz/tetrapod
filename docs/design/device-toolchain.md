@@ -145,11 +145,11 @@ A path includes calls, jumps, and functions that end with a jump into another on
 The list has to be chosen again when functions of the engine are split, renamed, or get another size:
 
 1. Build the test build with a list that holds only its comments. A line for a function that is gone would stop the link.
-2. Record the lines of code that this build runs while it times its songs. `just ram-code-block-start` prints the address that a recording needs, and `scripts/ram-code-choice --help` describes its form. The emulator runner cannot write a recording yet. A copy of it with one more command wrote the one for the present list.
+2. Run `just ram-code-record RECORDING`. The build times its songs in the emulator, in the time that the chip needs by the model of its caches, and the runner writes down the lines of code that it runs. `scripts/ram-code-choice --help` describes the form.
 3. Run `just ram-code-propose RECORDING BYTES`, which prints the lines for `ram-code.txt`.
 4. Run `just check-device-ram-code`, and `just song-times-model` for the gain.
 
-The program sends the recording through the model of the instruction cache. In ten steps, it adds the functions that save the most cycles for each byte in the slowest block of each song. The code between two blocks also goes through the cache. A line of the list is the name of a function with stars for what the compiler can change. A large function can be missing in a proposal although it runs often, because it stays in the cache once the rest is in RAM.
+`just ram-code-propose-self-test` checks the program with small recordings. It sends the recording through the model of the instruction cache. In ten steps, it adds the functions that save the most cycles for each byte in the slowest block of each song. The code between two blocks also goes through the cache. A line of the list is the name of a function with stars for what the compiler can change. A large function can be missing in a proposal although it runs often, because it stays in the cache once the rest is in RAM.
 
 No check sees that the compiler has put a copy of a small function into its caller in flash. Only the model of the cache shows this, with `just song-times-model`.
 
@@ -181,7 +181,7 @@ Three alternatives were rejected:
 
 `docs/design/recovery-core.md` specifies `vave-recovery` and `vave-recovery-core`, and `docs/design/instrument.md` specifies `vave-app` and `vave-panel`. `vave-hal` is not created in M2, because it would have one user. The other crates that access hardware are the recovery core, which must not share code with the firmware, and `vave-ram-timing`, which uses five registers and must not use `fm1`, because that crate takes over the whole chip. `vave-firmware` depends on `fm1` directly until `vave-hal` exists.
 
-`vave-dsp-check` is in the package `vave-firmware` because all binaries write to the emulator's log through the same module. That module holds unsafe code, a volatile write to a register, and a second package would need a copy of it or a crate for it. The binary requires the feature `emulator-log`, so a default build leaves it out. The same feature makes `vave-firmware` itself depend on `vave-kernels`. `vave-app` always depends on it, for the measurement of Section 3.2 of `docs/design/instrument.md`, but the linker leaves it out of the release build.
+`vave-dsp-check` is in the package `vave-firmware` because all binaries write to the emulator's log through the same module. That module holds unsafe code, a volatile write to a register, and a second package would need a copy of it or a crate for it. The binary requires the feature `emulator-log`, so a default build leaves it out. The same feature makes `vave-firmware` itself depend on `vave-kernels`. `vave-app` depends on it only in the test build, for the measurement of Section 3.2 of `docs/design/instrument.md`.
 
 The memory that the binary lends to the kernels is too large for the stack. It lies in a static of the crate `static_cell`, which lends it once and needs no unsafe code here. `vave-firmware` uses this crate for the block of the audio output too.
 
@@ -222,7 +222,7 @@ A frame that skips the last 1,024 bytes without a write to them is therefore cer
 - A function can call itself, or does not leave the stack as it found it.
 - A call or a jump leads to an address in a register that the check cannot find, and `scripts/stack-depth-code` does not list the call.
 
-The labels of the interface use the formatting code of `core`, which calls functions through their addresses. The check lists the functions of `core` that do this. For each of their calls it takes the deepest formatter or writer whose address is anywhere in the image. In the same way, it lists the function of `vave-app` that calls the clock through its address, and those that call the measurement. In an image without a function of `vave-kernels`, which is the release build, the calls to the measurement lead nowhere, and in every other one each leads to exactly one function. The list also holds the number of functions that each call can lead to, which the check prints. It rejects an image with another number, because a pattern can miss a function whose name has changed.
+The labels of the interface use the formatting code of `core`, which calls functions through their addresses. The check lists the functions of `core` that do this. For each of their calls it takes the deepest formatter or writer whose address is anywhere in the image. In the same way, it lists the function of `vave-app` that calls the clock through its address. The list also holds the number of functions that each call can lead to, which the check prints. It rejects an image with another number, because a pattern can miss a function whose name has changed.
 
 The largest sums are 9,904 bytes for the main stack and 756 bytes for that of the interrupts, both in the test build (calculated by the check). The sum for the main stack comes from the start, which sets up the working memory of `vave-demo`. The main loop takes at most 4,512 bytes in the release build and 6,016 in the test build, whose measurement plays the engine. `just check-device-sound` and `just check-device-silence` print how much of each stack their run in the emulator used. `vave-dsp-check` is not part of this check.
 
@@ -351,7 +351,7 @@ The remaining risk is a malicious pinned release or an unread build script. This
 
 ## 12. Operational Considerations
 
-The Cargo features are `emulator-log` and `recovery-test` of `vave-firmware`, both off by default. Section 10 of `docs/design/recovery-core.md` describes `recovery-test`. The images build for `pi32v2-none`. `vave-kernels` also builds for the host, and so does `vave-firmware`, but only so that the host checks can compile it. The toolchain needs x86-64 Linux with glibc 2.39 or later, and a C linker for build scripts. The runner needs the host's stable Rust, and its checks need `cargo-nextest` and `cargo-deny`.
+The Cargo features are `emulator-log`, `emulator-prototype`, and `recovery-test` of `vave-firmware`, and `measurement` of `vave-app`, which `recovery-test` turns on. All are off by default. Section 10 of `docs/design/recovery-core.md` describes `recovery-test`. The images build for `pi32v2-none`. `vave-kernels` also builds for the host, and so does `vave-firmware`, but only so that the host checks can compile it. The toolchain needs x86-64 Linux with glibc 2.39 or later, and a C linker for build scripts. The runner needs the host's stable Rust, and its checks need `cargo-nextest` and `cargo-deny`.
 
 | Failure | Recovery |
 | --- | --- |
