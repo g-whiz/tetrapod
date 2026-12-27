@@ -56,12 +56,14 @@ Section 2 of `docs/design/architecture.md` defines block, control tick, track, i
 
 `Track::render` first applies a new patch and the changes of the block (Section 9). It then repeats these steps for each tick:
 
-1. Take the events from `BlockOutput::events` in their order. Apply a patch change, a jump, a clip start, and a segment to `TrackModulation`.
+1. If `BlockOutput::has_events` finds any, take the events from `BlockOutput::events` in their order. Few ticks have events, and the iterator takes far more code than the question. Apply a patch change, a jump, a clip start, and a segment to `TrackModulation`.
 2. For a note end or a note start, choose the voice (Section 5), call `note_off`, `end_voice`, or `note_on`, and store the frame in the voice. No sound is computed yet.
 3. Call `TrackModulation::tick` with the position at the end of the tick.
 4. Read the values and render the instrument into one tick of stereo sound.
-5. Run the inserts in the order of their slots, and then the level and pan of the channel.
+5. Read the values that the inserts and the channel need of this tick.
 6. End each voice in `vave-mod` whose envelope has finished.
+
+After the last tick, each insert processes the whole block in the order of the slots, and then the channel applies its level and pan to it. The kernels still work tick by tick, so the result has the same bits as that of one tick after another. The code of one insert then stays in the instruction cache for four ticks. If all inserts and the instrument took turns in each tick, they would evict each other, and the flash would deliver their code up to four times in a block.
 
 The private type `Chain` in the module `track` holds these steps. `Chain::start_block` does what comes before the first tick, and `Chain::apply` handles one event. The plan of Section 10.1 fits into these two places. The first can end voices before the events, and the second can refuse a new note and count it as dropped. Neither does so yet, and `TrackInput` has no field for a plan.
 
@@ -1191,14 +1193,14 @@ When a module enters the patch, the engine takes the `ParameterIndex` of each of
 
 ### 8.1. Insert Slots
 
-`Insert` is an enum with the variants `Empty`, `Filter`, `Distortion`, `Eq`, `Compressor`, `Gate`, and `RingModulator`. Chorus and the other filters (OD-8) become further variants. `InsertSlot` holds the present insert and the one that leaves, and the track calls `process` on its three slots in order.
+`Insert` is an enum with the variants `Empty`, `Filter`, `Distortion`, `Eq`, `Compressor`, `Gate`, and `RingModulator`. Chorus and the other filters (OD-8) become further variants. `InsertSlot` holds the present insert and the one that leaves, and the track runs its three slots in order. `InsertSlot::process` computes one tick at once. The track uses its two halves: `read` takes the values from the modulation in each tick, and `play` processes the sound later, for one slot after another.
 
-Every insert is a type with the same three functions, and nothing outside the module `insert` tells one kind from another:
+Every insert is a type with the same three functions, and nothing outside the module `insert` tells one kind from another. `InsertValues` holds the values of one tick by the number of the parameter, and `Insert` passes `new` on without the kind:
 
 | Function | Task |
 | --- | --- |
-| `new(context, place)` | Finds the parameters of the module in `place`, reads them, and creates the kernels at rest |
-| `set(context)` | Moves the kernels to the values of the present tick |
+| `new(kind, values)` | Creates the kernels at rest with the values of the present tick |
+| `set(values)` | Moves the kernels to the values of the present tick |
 | `process(left, right)` | Changes one tick of both channels in place |
 
 The compressor and the gate also have `start_from(left, right)`, which the slot calls with the first tick before it processes it:
@@ -1216,7 +1218,7 @@ A new insert needs its table, its type, and a variant with its arms in `Insert`.
 - A new value of a parameter moves over a tick and starts no crossfade, whether a knob, a lane, or a modulator causes it. The `Type` of the filter is the exception, because the kernel fades from one output to the other over 256 frames. A crossfade of the slot for `Type` was rejected. With the filter of the click test, it clicks 0 to 4 dB less, but it needs a second filter, and it adds 18,000 cycles in place of 10,400 for the length of the fade. Other filters turn this around: of 792 cases at a high resonance, 12 miss the limit of -48.5 dB with the fade in the kernel, and 159 with the crossfade of the slot (measured in a review).
 - A module of an unknown kind acts as none and counts one `UnknownModule` when it enters the slot.
 
-A slot takes 504 bytes with both states and the crossfade (measured on the host), of the 512 that Section 11 allows. The EQ is the largest insert.
+A slot takes 444 bytes on the device with both states and the crossfade, of the 512 that Section 11 allows. The EQ is the largest insert.
 
 `just device-cost` estimates these costs of the slots in one block, by the calibrated value at `opt-level = 3`. One slot holds the insert, and the other two are empty. The input is noise, and for the distortion quiet noise, which costs it the most. "Still" means that no parameter moves, and "moving" that every parameter that a modulator can move changes in each tick:
 
@@ -1288,7 +1290,7 @@ An effect with a delay line, such as a comb filter, gets a fixed buffer per slot
 A sidechain (OD-9, OD-44) reads the output of another track, so it breaks the independence of the tracks. It will read the previous block of that track, so it is one block (2.9 ms) late. It does not exist yet, and these places are ready for it:
 
 - Format: the parameter `Source` gets number 7 in the compressor and 6 in the gate, with the own track as its first choice. A project that was saved before has no value for it and takes the default, so the format keeps its version (Section 3.3 of `docs/design/project-format.md`).
-- Slot: `InsertSlot::process` gets the `TickContext` in each tick, also while an insert leaves. The context will lend the blocks of the other tracks.
+- Slot: `InsertSlot::read` gets the `TickContext` in each tick, also while an insert leaves, and `play` runs after the ticks of the instrument. The context will lend the blocks of the other tracks.
 - Kernels: `Compressor` and `Gate` of `vave-dsp` share the type `Follower` there. It finds the peak of a frame in one function and applies the gain in another one. A variant of `process` with a second pair of slices for the peaks changes neither the state nor the parameters.
 
 An envelope follower is only one tick late when it follows its own track, because that track has just rendered the tick before (Section 5 of `docs/design/modulation.md`). Another track may run later or on the other core, so only its previous block is sure to be complete. A follower of another track is therefore one block late too.
@@ -1834,7 +1836,7 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 | Two instruments | 5,632 | 2 x 2,816. The kit is the largest one, as described below. |
 | Three insert slots, two states each | 1,536 | 6 x 256. The EQ, the largest kernel, has 204. |
 | Output block with the send levels | 1,088 | 2 x 128 x 4, and 2 levels per tick |
-| Parameter indices of the inserts and the channel, and report | 512 | 2 bytes for each number, up to the largest one of a module. An instrument holds its own indices. |
+| Channel with its parameter indices, and report | 512 | 2 bytes for each number, up to the largest one of the module. An instrument holds its own indices, and an insert finds its parameters by the first one. |
 | Reserved for the delay lines of inserts | 9,216 | 768 stereo frames of 16 bits, or 17 ms, in each of 3 slots |
 | Reserved for the delay lines of physical modelling | 8,192 | 1,024 samples of 16 bits for each of 4 voices (Section 4.6) |
 | Reserve | 448 | |
@@ -1844,11 +1846,11 @@ These sizes were measured with `size_of` on a target with addresses of 32 bits:
 
 | Type | Bytes |
 | --- | --- |
-| `Engine` | 51,884 |
-| `Track` | 11,496, of the 15,360 that the limits allow without the reserved rows |
+| `Engine` | 51,356 |
+| `Track` | 11,364, of the 15,360 that the limits allow without the reserved rows |
 | `TrackModulation` | 5,732 |
 | `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,476, and 860 |
-| `InsertSlot` | 488 |
+| `InsertSlot` | 444 |
 | `TrackAudio` | 1,056 |
 | `TrackReport`, `Channel` | 64 and 104 |
 | `Mixer`, without the lines of the delay and the reverb | 5,900 |
@@ -1888,13 +1890,15 @@ The limits leave room for what exists. These depths include every function below
 | `TrackModulation::tick` | 592 |
 | `Synthesizer::render` | 668 |
 | `Sampler::render` | 624 |
-| `Kit::render`, the deepest of the three | 2,620, through `Metal::render` |
+| `Kit::render`, the deepest of the three | 2,404, through `Metal::render` |
+| `InsertSlot::play` | 1,388, through the EQ |
+| `Chain::apply_events` | 1,476 |
 | The function of the kernel `synthesizer` that makes a synthesizer in its place | 112 |
 | `Instrument::replace`, which starts a new instrument in its place | 164 |
 | `ReverbSend::run` | 1,792 |
-| `Track::render`, with the frame of the kernels `song-*`, into which the compiler puts it | 3,832, through `Kit::render` |
+| `Track::render` | 3,724, through `Kit::render` |
 
-The largest frames of the engine in these songs are those of `Kit::render` with 2,012 bytes and `Track::render` with 1,212. All stay below 2 KiB, and `Kit::render` by only 36 bytes. A larger model has to come with a smaller frame there.
+The largest frames of the engine in these songs are those of `Kit::render` with 1,796 bytes and `Track::render` with 1,320. All stay below 2 KiB, and `Kit::render` by 252 bytes. A larger model has to come with a smaller frame there.
 
 `Synthesizer::new` returns the synthesizer by value, and a function that stores the result has a frame of 2,544 bytes, which is above the limit of 2 KiB. Only tests on the host use it. A track therefore starts from the constant `Synthesizer::EMPTY`, which then follows the patch. `Sampler::new` also returns by value, but `Instrument::replace` has a frame of only 116 bytes. Rust does not promise that a constant reaches its place without a copy, so a new compiler can change these figures.
 

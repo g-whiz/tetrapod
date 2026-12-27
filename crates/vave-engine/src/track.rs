@@ -6,11 +6,15 @@ use vave_mod::{
     INSERTS, InsertIndex, ModuleDescriptor, ModuleKind, ParameterIndex, Patch, PatchChange, Place,
     TrackModulation, VoiceIndex,
 };
-use vave_seq::{BlockOutput, Event, NoteStart, TickIndex, TrackIndex};
+use vave_seq::{BlockOutput, Event, NoteStart, TICKS, TickIndex, TrackIndex};
 
 use crate::{
-    Fault, PATCH_CHANGES, Recording, TickAudio, TrackAudio, TrackReport, channel::Channel,
-    chops::Chops, context::TickContext, slot::InsertSlot, tempo::Tempo,
+    Fault, PATCH_CHANGES, Recording, TickAudio, TrackAudio, TrackReport,
+    channel::{Channel, ChannelTick},
+    chops::Chops,
+    context::TickContext,
+    slot::{InsertSlot, SlotTick},
+    tempo::Tempo,
 };
 use instrument::Instrument;
 use leaving::Leaving;
@@ -200,6 +204,20 @@ struct Chain {
     is_silent: bool,
 }
 
+/// What the inserts and the channel read in a tick.
+#[derive(Clone, Copy, Debug)]
+struct EffectsTick {
+    slots: [SlotTick; INSERTS],
+    channel: ChannelTick,
+}
+
+impl EffectsTick {
+    const EMPTY: Self = Self {
+        slots: [SlotTick::EMPTY; INSERTS],
+        channel: ChannelTick::EMPTY,
+    };
+}
+
 /// The slots of a track before the first tick.
 const NEW_SLOTS: [InsertSlot; INSERTS] = [new_slot::<0>(), new_slot::<1>(), new_slot::<2>()];
 
@@ -275,12 +293,14 @@ impl Track {
             report,
         } = self;
         chain.start_block(input, report);
-        for (tick, mut audio) in audio.ticks_mut() {
-            for event in input.events.events(input.track, tick) {
-                chain.apply(event, input.recordings, report);
+        let mut ticks = [const { EffectsTick::EMPTY }; TICKS];
+        for ((tick, mut audio), effects) in audio.ticks_mut().zip(&mut ticks) {
+            if input.events.has_events(input.track, tick) {
+                chain.apply_events(input, tick, report);
             }
-            chain.render_tick(input, tick, &mut audio, report);
+            chain.render_instrument(input, tick, &mut audio, effects, report);
         }
+        chain.run_effects(&ticks, audio);
         if !audio.finish(report) {
             chain.start_instrument();
             chain.is_silent = true;
@@ -426,6 +446,16 @@ impl Chain {
         self.instrument.replace(kind_of(patch), patch);
     }
 
+    /// Does what the events of a tick ask for.
+    ///
+    /// The function stays a call, because few ticks have events and its code is large.
+    #[inline(never)]
+    fn apply_events(&mut self, input: &TrackInput<'_>, tick: TickIndex, report: &mut TrackReport) {
+        for event in input.events.events(input.track, tick) {
+            self.apply(event, input.recordings, report);
+        }
+    }
+
     fn apply(&mut self, event: Event, recordings: &[Recording<'_>], report: &mut TrackReport) {
         let modulation = &mut self.modulation;
         match event {
@@ -457,12 +487,14 @@ impl Chain {
         }
     }
 
-    /// Computes a tick after its events.
-    fn render_tick(
+    /// Computes a tick of the instrument after its events, and reads in `effects` what the
+    /// inserts and the channel need of the tick.
+    fn render_instrument(
         &mut self,
         input: &TrackInput<'_>,
         tick: TickIndex,
         audio: &mut TickAudio<'_>,
+        effects: &mut EffectsTick,
         report: &mut TrackReport,
     ) {
         self.modulation.tick(input.events.position(tick));
@@ -481,10 +513,28 @@ impl Chain {
             leaving.tick(left, right);
             self.is_silent |= leaving.is_over();
         }
-        for slot in &mut self.slots {
-            slot.process(&context, report, left, right);
+        for (slot, tick) in self.slots.iter_mut().zip(&mut effects.slots) {
+            slot.read(&context, report, tick);
         }
-        self.channel.process(&self.modulation, audio);
+        effects.channel = self.channel.read(&self.modulation);
         self.instrument.finish_tick(&mut self.modulation);
+    }
+
+    /// Sends a block of the instrument through the inserts and the channel.
+    ///
+    /// Each of them processes all ticks before the next one starts, so the code of only one of
+    /// them has to stay in the instruction cache.
+    fn run_effects(&mut self, ticks: &[EffectsTick; TICKS], audio: &mut TrackAudio) {
+        for (index, slot) in self.slots.iter_mut().enumerate() {
+            for (tick, (_, mut audio)) in ticks.iter().zip(audio.ticks_mut()) {
+                if let Some(tick) = tick.slots.get(index) {
+                    let [left, right] = audio.channels();
+                    slot.play(tick, left, right);
+                }
+            }
+        }
+        for (tick, (_, mut audio)) in ticks.iter().zip(audio.ticks_mut()) {
+            self.channel.play(&tick.channel, &mut audio);
+        }
     }
 }
