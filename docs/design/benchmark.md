@@ -445,16 +445,15 @@ The calibrated value is the main figure of this section. A case is within the li
 
 On 2026-12-27, a build with simple sounds took about 1.4 to 1.6 times its calibrated value on the unit, probably because of misses of the instruction cache (Section 2.4 of `docs/research/hardware.md`). That is 2.1 to 2.4 times the plain count of the emulator, which takes one cycle for each instruction and which this section does not use. Every statement here and in Section 5.6 that a load or a song fits is an estimate without this effect.
 
-On the same day, the songs of the real engine took 2.3 to 3.4 times their calibrated value on the unit, for the shares of the cores and without the interrupts (Section 2.5 of `docs/research/hardware.md`). Stages whose code is already in the cache come within 5% of it, so what is missing is mostly the cache.
+On the same day, the songs of the real engine took 2.0 to 2.8 times their calibrated value on the unit, for the shares of the cores and without the interrupts (Section 2.5.4 of `docs/research/hardware.md`). Most of what is missing is the cache. The unit also showed other costs for a few instructions, such as 1 cycle for a store and 18 for an integer division (Section 2.5.6 there). The calibrated value keeps its table, so that the figures of this document stay comparable.
 
-`just song-times-model` therefore adds a model of the cache and of the interrupts, and compares it with the answers of a unit. It was fitted to `song-busy`. For the two songs with two drum kits, which were not fitted, it is 5 and 6% too low for both cores together, and up to 12% too low for the share of CPU0.
+`just song-times-model` therefore adds a model of the caches and of the interrupts, with those costs, and compares it with the answers of a unit. Its values come from small cases and not from a song. For the slowest block of both cores, it is 5 to 7% too low, and up to 10% too low for the share of CPU0 (Section 2.5.5 there).
 
 This is a proposal for `just device-cost`:
 
 - It prints a second figure for each kernel, with the misses of this model. The present figures stay beside it.
 - The figure of a kernel depends on where the linker places its code. It is therefore given for the image that is built, and a later build can differ.
-- The second image for the unit times code and constants of growing size, single instructions, RAM, and disturbances. The model then gets its shape and its cost from these cases and no longer from a song. All songs serve as the check.
-- The new figure becomes the main one when its largest error for the share of a core in the songs is at most 5%. Until then, a decision takes the measured times of the unit.
+- The new figure becomes the main one when its largest error for the share of a core in the songs is at most 5%. It is 10% now, so a decision takes the measured times of the unit.
 
 The high value takes 10 cycles for each conditional branch that is taken. The low value takes 7.5 for a forward branch and 6.3 for a backward one, which is what regular loops on an FM-1 pay for each pass [MATRYOSHKA]. A regular loop is therefore not nearly free. The unit gave 6 cycles for each pass of the shortest loop. A branch that changes its direction irregularly costs no more than a regular one (Section 2.2.2 of `docs/research/hardware.md`).
 
@@ -730,17 +729,17 @@ Cache misses, reads of samples from flash, the sequencer, and note effects are n
 
 #### Measurement on the Unit
 
-On 2026-12-27, the unit timed these songs with the code in flash and one core for both shares (Section 2.5 of `docs/research/hardware.md`). No song fits, not even with the free choice of a division:
+On 2026-12-27, the unit timed these songs with the present engine, which runs each insert over a whole block. The code was in flash, and one core rendered both shares (Section 2.5.4 of `docs/research/hardware.md`). No song fits, not even with the free choice of a division:
 
 | Kernel | Both cores, estimate | Both cores, slowest block (measured) | Part of the 1,114 | CPU0, part of the 371 | CPU1, part of the 742 |
 | --- | --- | --- | --- | --- | --- |
-| `song-busy` | 855 | 2,707 | 2.43 | 2.32 | 2.49 |
-| `song-load` | 898 | 2,862 | 2.57 | 2.72 | 2.50 |
-| `song-drums` | 1,023 | 3,472 | 3.12 | 2.66 | 3.35 |
-| `song-slowest` | 1,169 | 4,134 | 3.71 | 3.34 | 3.90 |
+| `song-busy` | 843 | 2,322 | 2.08 | 2.09 | 2.08 |
+| `song-load` | 887 | 2,505 | 2.25 | 2.56 | 2.09 |
+| `song-drums` | 1,011 | 2,878 | 2.58 | 2.34 | 2.70 |
+| `song-slowest` | 1,157 | 3,432 | 3.08 | 2.91 | 3.17 |
 
-- The measured times include the interrupts, which take 15.9% and run on CPU0 only in the final firmware. The estimates of this section are from the build that was measured, so they differ by a few thousand from the table above.
-- The estimates in this section are from before the engine ran each insert over a whole block. By the present estimate, both cores need 843 thousand cycles for `song-busy`, 887 for `song-load`, 1,011 for `song-drums`, and 1,157 for `song-slowest`. What the unit needs with this engine is predicted in Section 2.5.3 of `docs/research/hardware.md` and not measured.
+- The measured times include the interrupts, which take 17.0% and run on CPU0 only in the final firmware.
+- The other estimates in this section are from before the engine ran each insert over a whole block, so they differ by 11 to 12 thousand from this table. With the engine of that time, the unit took 2,707, 2,862, 3,472, and 4,134 (Section 2.5.1 there).
 - By the model of the cache, misses take half of the slowest block of `song-busy`. Without them, the song would take 0.93 times the cycles of both cores, with the interrupts (calculated). A smaller cost of the misses, for example by hot code in RAM, therefore decides more than the count of instructions.
 - The conclusions above and in the tables below about what fits are estimates without misses, and the measurement shows that they do not hold for code that runs from flash. The differences between two variants still show which one needs fewer instructions.
 
@@ -785,6 +784,41 @@ This table answers for `song-busy` with division A which inserts all 4 tracks ca
 - `song-slowest` does not fit on CPU0 with any inserts, because its voices and its modulation alone lack about 32 there (calculated).
 
 What is left also has to pay for the sequencer, the reads from flash, and the cache misses, which are not in these figures (Section 5.5). A mix that leaves little is therefore not safe, and only the unit can show where the limit is. An insert that changes, or that enters the patch anew, adds the cost of the old one for 2 blocks, or for 4 if the new one is an EQ (Section 8.1 of `docs/design/engine.md`).
+
+### 5.7. Cases for the Third Image
+
+This list is a proposal. It holds what is missing for a proven lower bound, and what other projects claim and this one has not confirmed. Section 2.5.6 of `docs/research/hardware.md` has the rates that are known.
+
+The gate accepts unsafe code only in files that the dependency hash covers. A case therefore keeps the hash only if it is safe Rust in `vave-kernels` or `vave-app`. Such a case depends on the compiler to emit the instruction, so a check of the disassembly has to come with it.
+
+These cases keep the hash:
+
+| Case | Question | How |
+| --- | --- | --- |
+| Parallel pairs | What do two integer instructions, or one with a load or a store, cost together? | Loops in which the compiler marks pairs, which it does about 4,900 times in the present image |
+| Multiply-add | What does it cost in a chain, in four chains that take turns, and beside a load? | A dot product and a filter over a buffer in RAM |
+| `rep` | How many cycles does a pass save, and up to which count? | Short loops of a fixed count. The compiler emitted 39 of them in the present image. |
+| RAM | What do chains and pairs of loads and stores cost beside arithmetic? | Loops over a buffer, unrolled 8 times |
+| Misses alone and in order | Are there two costs? | Jumps and reads with a distance of 128 bytes and more, in both directions, with every line certain to miss |
+| Constants and code together | Do both stay in the cache at 24 KiB each? | The cases of the second image with more sizes |
+| Sizes near that of the cache | Which rule replaces a line, and how many lines does an interrupt use? | 25 to 31 KiB in steps of 1 KiB, and 7 to 12 ways, with the number of interrupts in each run |
+| What is unexplained | Why do branches, a chain of reads, and the limiter take longer than the model? | The same loops without `black_box`, and the limiter in parts |
+
+These cases change the hash and need a new bootstrap session:
+
+| Case | Question | Why it changes the hash |
+| --- | --- | --- |
+| `SFC_CON` and `SFC_BAUD`, read once | Which read mode and which clock does the flash use? | The read needs unsafe code. `check-flash-code` also refuses an image that names these addresses, so it needs an exception for two reads, with a review. |
+| Counters of stalls | Do they count misses? A case with a known number of misses answers it. | They need unsafe code and a write to `DBG_CON`. The bits may arm fault exceptions, so a study of the risk comes first. |
+| Both cores | Do they share the caches? | CPU1 has to be started, which is not safe yet (Section 4.2). Code that fits into 24 KiB on CPU0 is timed while CPU1 is held, waits in RAM, runs other code from flash, and reads RAM. |
+| One interrupt | What does it cost cold and warm, and which part costs what? | `service.rs` is on the dependency list |
+| `pfetch` | Does it load a line ahead, and what does it cost? | It needs assembly |
+| `copex` | Does a sine take 16 cycles? | It needs assembly |
+| Dual 16-bit instructions | What do they cost? | It needs assembly, unless the compiler emits them. Whether it does was not checked. |
+
+- The timing program can time `pfetch` with constants, `copex`, dual 16-bit instructions, and the counters without a write to the flash (`docs/design/ram-timing.md`). It runs at 48 MHz from RAM, so it cannot show misses of its own code. Its use needs a unit without the build of a bootstrap session.
+- Any change of a register of the flash controller needs the owner and a safety study of its own. No case changes one.
+- All cases that change the hash should come in one build, so that one session is enough.
 
 ## 6. What Each Level Shows
 
