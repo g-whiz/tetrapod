@@ -156,7 +156,7 @@ A strip with many shapes takes several steps in stage 2, and a region in stage 3
 
 If the content changes between the stages 2 and 3, the checksum no longer fits the drawn tile. The tile then loses it and is drawn again in the next round.
 
-Every event and every change of the song or the mixer names all strips, even an event that changes nothing on the display. On the overview of the demo, such an event costs 31 or 32 steps for the 30 strips, 1.2 million cycles in all, and sends nothing. Only what moves by itself names fewer. The tests compare this with a search through all strips, on every screen, and a test with random events compares the display with a full drawing. A caller that puts another `Session` in the place of the old one has to call `Picture::forget`, because the counts of changes of two sessions can be equal.
+Every event and every change of the song or the mixer names all strips, even an event that changes nothing on the display. On the overview of the demo, such an event costs 31 or 32 steps for the 30 strips, 1.3 million cycles in all, and sends nothing. Only what moves by itself names fewer. The tests compare this with a search through all strips, on every screen, and a test with random events compares the display with a full drawing. A caller that puts another `Session` in the place of the old one has to call `Picture::forget`, because the counts of changes of two sessions can be equal.
 
 When another screen opens, the drawing starts again at the top. The old screen stays below until the drawing arrives there, so the change is a wipe from the top to the bottom, and no region appears half drawn.
 
@@ -177,23 +177,23 @@ The table holds estimates with the firmware profile, each for the dearest scene 
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes | Full rolls |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Overview | 5.61 | 1.07 | 17 | 10.7% | 9.1% | 11.0% | not measured |
-| Overview, with the loudest hits in the water | 5.63 | 0.38 | 18 | 11.5% | not measured | not measured | not measured |
-| Overview, with a low battery | 5.73 | 0.98 | 22 | 9.8% | not measured | not measured | not measured |
+| Overview | 5.94 | 1.14 | 17 | 10.9% | 9.2% | 11.1% | not measured |
+| Overview, with the loudest hits in the water | 5.96 | 0.39 | 18 | 11.7% | not measured | not measured | not measured |
+| Overview, with a low battery | 6.06 | 1.04 | 22 | 10.0% | not measured | not measured | not measured |
 | Mixer | 3.54 | 0.15 | 7 | 9.3% | 9.4% | not measured | not measured |
-| Steps of the drums | 5.48 | 3.81 | 60 | 10.6% | 12.2% | 12.5% | 15.9% |
-| Steps of the break | 5.18 | 2.79 | 64 | 10.6% | 13.0% | 12.3% | 15.9% |
-| Steps of the bass | 4.62 | 2.15 | 52 | 10.9% | 13.4% | 11.6% | 16.5% |
-| Steps of the pads | 4.59 | 2.33 | 52 | 11.8% | 13.5% | 11.8% | 16.5% |
-| Large view of a drum hit | 5.12 | 2.07 | 30 | 11.6% | 13.8% | 12.5% | 16.9% |
-| Large view of a slice of the break | 5.81 | 2.34 | 30 | 10.8% | 14.0% | 12.3% | 16.0% |
-| Large view of a note of the bass | 4.34 | 1.57 | 30 | 11.1% | 13.2% | 13.6% | 16.6% |
-| Large view of a note of the pads | 4.25 | 1.90 | 28 | 11.8% | 13.2% | 13.6% | 16.6% |
+| Steps of the drums | 5.77 | 4.06 | 60 | 11.1% | 12.5% | 12.8% | 16.3% |
+| Steps of the break | 5.58 | 3.05 | 64 | 11.1% | 13.4% | 12.6% | 16.2% |
+| Steps of the bass | 4.87 | 2.29 | 52 | 11.4% | 13.7% | 12.0% | 16.8% |
+| Steps of the pads | 4.85 | 2.48 | 52 | 12.3% | 13.8% | 12.1% | 16.9% |
+| Large view of a drum hit | 5.45 | 2.18 | 30 | 11.9% | 14.1% | 12.8% | 17.2% |
+| Large view of a slice of the break | 6.26 | 2.52 | 30 | 11.6% | 14.3% | 12.7% | 16.3% |
+| Large view of a note of the bass | 4.54 | 1.66 | 30 | 11.6% | 13.5% | 14.3% | 17.0% |
+| Large view of a note of the pads | 4.42 | 2.04 | 28 | 12.5% | 13.5% | 14.3% | 17.0% |
 | First page of a note | 3.57 | 0.005 | 0 | 9.9% | 9.7% | 10.2% | 9.1% |
-| Second page of a note | 3.05 | 0.005 | 0 | 8.4% | 8.8% | 9.3% | 10.1% |
-| Grid of the sampler | 4.86 | 0.005 | 0 | 15.3% | not measured | not measured | not measured |
+| Second page of a note | 3.05 | 0.005 | 0 | 8.4% | 8.8% | 9.3% | 10.0% |
+| Grid of the sampler | 4.85 | 0.005 | 0 | 15.3% | not measured | not measured | not measured |
 | Editor of a chop | 5.11 | 4.16, while it scrolls | 156 | 16.0%, while it scrolls | not measured | not measured | not measured |
-| Projects, with four full demos | 7.84 | 0.005 | 0 | 14.7% | not measured | not measured | not measured |
+| Projects, with four full demos | 7.84 | 0.005 | 0 | 14.6% | not measured | not measured | not measured |
 | Battery page | 1.71 | 0.005 | 0 | 5.6% | not measured | not measured | not measured |
 | Question about unsaved changes | 2.51 | 0.005 | 0 | 10.2% | not measured | not measured | not measured |
 
@@ -201,15 +201,15 @@ For the screens of the sounds, this table also gives the most steps of a later p
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Steps of a later picture | Slowest step, part of a block |
 | --- | --- | --- | --- | --- |
-| First screen of a synthesizer | 3.40 to 3.79 | 0.005 | 2 | 11.2% |
-| Pages of a synthesizer | 2.50 to 3.69 | 0.72 to 2.26 | 19 to 36 | 7.4 to 15.9% |
-| Choice of an engine | 3.67 | 2.56 | 45 | 12.1% |
-| First screen of the drum kit | 4.26 | 0.005 | 2 | 11.0% |
-| Pages of a hit | 3.13 to 4.72 | 1.00 to 2.07 | 19 to 29 | 8.7 to 17.4% |
+| First screen of a synthesizer | 3.40 to 3.78 | 0.005 | 2 | 11.2% |
+| Pages of a synthesizer | 2.49 to 3.68 | 0.72 to 2.26 | 19 to 36 | 7.4 to 15.9% |
+| Choice of an engine | 3.67 | 2.55 | 45 | 12.1% |
+| First screen of the drum kit | 4.25 | 0.005 | 2 | 11.0% |
+| Pages of a hit | 3.13 to 4.71 | 1.00 to 2.07 | 19 to 29 | 8.7 to 17.4% |
 
 With one step in each block, a turn of a knob on a page shows within 0.10 s, and a turn in the choice of an engine within 0.13 s (calculated). The slowest turn is the one that switches the unison of a synthesizer, because it changes the whole page. A test limits the steps of a turn on the pages to 38.
 
-With full rolls, a picture costs up to 20 million cycles, so it appears late, and the audio does not wait for it.
+With full rolls, a picture costs up to 21 million cycles, so it appears late, and the audio does not wait for it.
 
 These parts of `vave-canvas` keep the shapes cheap:
 
@@ -221,7 +221,7 @@ A pass through a step editor puts the notes of the clip into the at most two row
 
 A change of the screen has about 60 to 100 steps in the demo. With one step in each block of 128 frames, it would take 170 to 290 ms (calculated). The firmware has blocks of 256 frames and draws as many steps as the time of a block allows (Section 6 of `docs/design/instrument.md`), and no estimate exists for that. The transfer of a whole picture takes at least 86 ms (Section 4.2 of `docs/design/instrument.md`), and with DMA it runs at the same time. Section 2.4 of `docs/research/hardware.md` has the pictures per second that the unit reached.
 
-In a step editor, the lit column of the playhead moves by one step, which changes up to 64 tiles in the demo. That is 21 ms of transfer (calculated) and up to 3.8 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
+In a step editor, the lit column of the playhead moves by one step, which changes up to 64 tiles in the demo. That is 21 ms of transfer (calculated) and up to 4.1 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
 
 The firmware builds `vave-canvas` at `opt-level = 3` and `vave-ui` at `"s"`. The next table compares the levels in the first scene, with a build of `vave-drawing-cost` that draws only overviews. It was made before the overview had the breakwater:
 
