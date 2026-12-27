@@ -12,7 +12,7 @@ Tetra is the mascot of the firmware. The user dresses it by turning through eigh
 
 ## 1. Introduction
 
-The owner decided on the mascot, on looks in place of names, and on presets on 2026-12-26 (OD-145 to OD-152 in Section 3 of `docs/design/architecture.md`). On 2026-12-27, they decided that a project has no look (OD-170). Section 3 repeats what these decisions fix. Everything else here is a proposal, unless it cites a decision.
+The owner decided on the mascot, on looks in place of names, and on presets on 2026-12-26 (OD-145 to OD-152 in Section 3 of `docs/design/architecture.md`). On 2026-12-27, they decided that a project has no look (OD-170), what the basic Tetra looks like (OD-196), and that the breaks keep their looks (OD-197). Section 3 repeats what these decisions fix. Everything else here is a proposal, unless it cites a decision.
 
 A look is chosen with knobs and takes 32 bits, so the unit needs no screen for typing and no room for typed text.
 
@@ -27,6 +27,7 @@ Section 2 of `docs/design/architecture.md` defines track, insert, send, and modu
 - item: One choice in a wardrobe slot, such as the mohawk.
 - wardrobe: All items of all wardrobe slots.
 - look: One item for each of the 8 wardrobe slots.
+- basic Tetra: Tetra as it looks when nobody has dressed it, which is item 0 in every wardrobe slot.
 - extra: The item of the last wardrobe slot, such as a record or an umbrella.
 - preset: The sound of one track, saved separately from any project.
 - user preset: A preset that the user saved. A factory preset is part of the firmware.
@@ -35,39 +36,47 @@ Section 2 of `docs/design/architecture.md` defines track, insert, send, and modu
 ## 3. Owner Decisions
 
 - The mascot is a cute tetrapod with the name Tetra, and it has a prominent role in the interface (OD-145).
+- The basic Tetra has the colour of concrete, no hair, and headphones in the blue of the water in the start animation. This holds everywhere and not only at the start. A hat replaces the headphones (OD-196).
 - A look stands in place of a name for presets (OD-146). A project has no look, and the list of projects shows small pictures of the clips instead (OD-170).
 - A look shows a 32-bit number. Different numbers may show the same look if repeats are rare, and a wardrobe slot does not need 16 items (OD-147).
 - The seed of a project has a Tetra of its own (OD-148).
-- Samples have looks too (OD-149).
+- Samples have looks too (OD-149). Those of the seven breaks stay as they are (OD-197).
 - Presets are saved separately from projects and shared between them. There are 4 preset slots each for drum kits, samplers, and synthesizers, and a preset includes the modulators and the effects of the track (OD-150).
 - The wardrobe has ties and no shirts, jackets, or trousers. Tetra holds the drumsticks in its two outer legs, and a djembe stands for the Apache break (OD-151).
 - The firmware has factory presets, and each shows a grey, dressed Tetra. The owner may change this after the first release (OD-152).
 
 ## 4. Wardrobe
 
-The 8 wardrobe slots are on 2 pages, with one knob for each. The items are those of the drawings that the owner called "good enough for now" (OD-151). The number of an item is the one that a look stores (proposal, Section 5.1).
+The 8 wardrobe slots are on 2 pages, with one knob for each. The items are those of the drawings that the owner called "good enough for now" (OD-151), with concrete grey and no hair added for OD-196. The number of an item is the one that a look stores (proposal, Section 5.1).
+
+The look `0x00000000`, with item 0 in every wardrobe slot, is the basic Tetra (proposal). By the project's reading of OD-196, the hairstyles and the other body colours stay in the wardrobe as items to choose from.
 
 ### 4.1. First Page
 
 | Number | 1: Body colour | 2: Hairstyle | 3: Hair colour | 4: Face |
 | --- | --- | --- | --- | --- |
-| 0 | Sand, `#E3CFAE` | Tuft | Moss, `#8FA244` | Happy |
-| 1 | Grey, `#B0B4BA` | Shaggy mop | White, `#F4F1E8` | Smile |
-| 2 | Coral, `#F2A093` | Mohawk | Ginger, `#D9643A` | Sleepy |
-| 3 | Terracotta, `#A9583A` | Long | Dark, `#3B3F54` | Singing |
-| 4 | Sea green, `#6FBF9A` | Buns | Pink, `#F48FB8` | Surprised |
-| 5 | Denim blue, `#5E7FD0` | Curls | Blue, `#5AA9E6` | Grumpy |
-| 6 | Lavender, `#C4B8EA` | Sprout | Brown, `#8C5B3A` | |
-| 7 | Plum, `#8B62B0` | Pompadour | Blond, `#EBD27A` | |
-| 8 | | | Violet, `#8E6AD8` | |
+| 0 | Concrete grey, `#7E8395` | None | Moss, `#8FA244` | Smile |
+| 1 | Sand, `#E3CFAE` | Tuft | White, `#F4F1E8` | Happy |
+| 2 | Coral, `#F2A093` | Shaggy mop | Ginger, `#D9643A` | Sleepy |
+| 3 | Terracotta, `#A9583A` | Mohawk | Dark, `#3B3F54` | Singing |
+| 4 | Sea green, `#6FBF9A` | Long | Pink, `#F48FB8` | Surprised |
+| 5 | Denim blue, `#5E7FD0` | Buns | Blue, `#5AA9E6` | Grumpy |
+| 6 | Lavender, `#C4B8EA` | Curls | Brown, `#8C5B3A` | |
+| 7 | Plum, `#8B62B0` | Sprout | Blond, `#EBD27A` | |
+| 8 | Light grey, `#B0B4BA` | Pompadour | Violet, `#8E6AD8` | |
 | 9 | | | Red, `#C23B4B` | |
+
+- The owner decided on concrete (OD-196). The tone `#7E8395` is a proposal: it is the middle tone of the blocks in the sketches of the start animation.
+- Light grey is a body colour of its own (proposal). The look of the Amen uses it (Section 6).
+- The basic Tetra has the face Smile, with open eyes, as in the sketches of the start animation (proposal).
+- Without a hairstyle, the hair colour shows nothing. Its number stays stored and shows again when the user picks a hairstyle.
 
 ### 4.2. Second Page
 
 | Number | 5: On the head | 6: Eyewear | 7: Neckwear | 8: Extra |
 | --- | --- | --- | --- | --- |
-| 0 | None | None | None | None |
-| 1 | Slim headphones | Round glasses | Red bow tie | Drumsticks |
+| 0 | Slim headphones | None | None | None |
+| 1 | None | Round glasses | Red bow tie | Drumsticks |
 | 2 | Round headphones | Sunglasses | Dotted bow tie | Record |
 | 3 | Bucket hat | Heart glasses | Gold bow tie | Umbrella |
 | 4 | Beanie | Diving mask | Bolo tie | Crab |
@@ -80,9 +89,15 @@ The 8 wardrobe slots are on 2 pages, with one knob for each. The items are those
 | 11 | | | Stole | |
 | 12 | | | Short cape with bow tie | |
 
+A hat replaces the headphones (OD-196). They are therefore items of wardrobe slot 5 and not part of the body, so a hat never has to fit over them. Item 1, with nothing on the head, is a proposal.
+
+The blue of the headphones is decided (OD-196). The water in the sketches of the start animation has several tones, and `#2C5278`, the lightest, is the proposal for both pairs of headphones. Slim headphones for the basic Tetra are a proposal too.
+
+Known limit: headphones cover part of some hairstyles, which are the sprout, the curls, and the pompadour. Item 1 shows such a hairstyle in full.
+
 ### 4.3. Number of Looks
 
-The wardrobe gives 8 x 8 x 10 x 6 x 11 x 7 x 13 x 9 = 34,594,560 looks (calculated). Among 60 random looks, the chance that any two are the same is about 0.005% (calculated).
+The wardrobe gives 9 x (1 + 8 x 10) x 6 x 11 x 7 x 13 x 9 = 39,405,366 different looks (calculated). The bracket counts Tetra without hair once, because the hair colour then shows nothing. If every item is equally likely, the chance that any two of 60 random looks are the same is about 0.008% (calculated).
 
 ## 5. Looks
 
@@ -90,9 +105,9 @@ Sections 5.1 to 5.3 are proposals.
 
 ### 5.1. Storage
 
-A look is stored as one number for each wardrobe slot, in 4 bits each, 32 bits in all. Wardrobe slot 1 takes bits 0 to 3, wardrobe slot 2 bits 4 to 7, and so on up to wardrobe slot 8 in bits 28 to 31. The look of the Amen (Section 6) is therefore `0x5B083701`.
+A look is stored as one number for each wardrobe slot, in 4 bits each, 32 bits in all. Wardrobe slot 1 takes bits 0 to 3, wardrobe slot 2 bits 4 to 7, and so on up to wardrobe slot 8 in bits 28 to 31. The look of the Amen (Section 6) is therefore `0x5B083718`.
 
-Any 32-bit value is a valid look. These rules keep saved looks as they are:
+Any 32-bit value is a valid look. These rules keep saved looks as they are, from the first firmware that stores a look:
 
 1. A wardrobe slot can grow to 16 items. A new item takes the next free number.
 2. An item is never removed, moved to another number, or replaced by a different thing. It can only be drawn anew.
@@ -106,7 +121,7 @@ The alternative was one number that counts all looks, which would need 26 bits. 
 
 A new preset gets a random look, and the user can then dress its Tetra. The random look differs from the looks of all presets on the unit.
 
-The firmware compares what the screen shows, so an unknown number counts as item 0 (Section 5.1). Otherwise, two looks with different numbers could look the same.
+The firmware compares what the screen shows, so an unknown number counts as item 0 (Section 5.1). It also ignores the hair colour of a Tetra without hair (Section 4.1). Otherwise, two looks with different numbers could look the same.
 
 The comparison ignores the extra. A list of presets shows only heads (Section 7), so two presets that differ only in the extra would look the same there.
 
@@ -120,19 +135,19 @@ The seed has 32 bits. Read directly as a look, most of its values would have a n
 
 ## 6. Looks of the Breaks
 
-The firmware holds these looks with its recordings, and the user does not change them. The djembe of Apache is decided (OD-151), and the rest of the table is a proposal. The numbers are those of Section 4, for wardrobe slots 1 to 8:
+The firmware holds these looks with its recordings, and the user does not change them. All seven looks are decided (OD-197, and OD-151 for the djembe of Apache). Their numbers are a proposal and are those of Section 4, for wardrobe slots 1 to 8:
 
 | Recording | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | Things that Tetra wears or holds |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Amen, bars 2 to 4 | 1 | 0 | 7 | 3 | 8 | 0 | 11 | 5 | Halo, stole, and gull |
-| Think, bar 1, with the voices | 7 | 0 | 6 | 3 | 9 | 0 | 5 | 7 | Light bulb, striped tie, and microphone |
-| Think, bar 7 | 7 | 0 | 6 | 1 | 9 | 0 | 5 | 0 | Light bulb and striped tie |
-| Soul Pride, bars 3 and 4 | 0 | 7 | 3 | 0 | 0 | 0 | 12 | 7 | Short cape with bow tie, and microphone |
-| Apache, bar 2 | 4 | 5 | 6 | 0 | 0 | 0 | 4 | 6 | Bolo tie and djembe |
-| Hot Pants, bars 1 and 2 | 6 | 3 | 2 | 1 | 0 | 3 | 9 | 0 | Heart glasses and pink boa |
-| Funky Drummer, bar 1 | 2 | 1 | 3 | 0 | 10 | 6 | 7 | 1 | Newsboy cap, tinted glasses, wide 1970s tie, and drumsticks |
+| Amen, bars 2 to 4 | 8 | 1 | 7 | 3 | 8 | 0 | 11 | 5 | Halo, stole, and gull |
+| Think, bar 1, with the voices | 7 | 1 | 6 | 3 | 9 | 0 | 5 | 7 | Light bulb, striped tie, and microphone |
+| Think, bar 7 | 7 | 1 | 6 | 0 | 9 | 0 | 5 | 0 | Light bulb and striped tie |
+| Soul Pride, bars 3 and 4 | 1 | 8 | 3 | 1 | 1 | 0 | 12 | 7 | Short cape with bow tie, and microphone |
+| Apache, bar 2 | 4 | 6 | 6 | 1 | 1 | 0 | 4 | 6 | Bolo tie and djembe |
+| Hot Pants, bars 1 and 2 | 6 | 4 | 2 | 0 | 1 | 3 | 9 | 0 | Heart glasses and pink boa |
+| Funky Drummer, bar 1 | 2 | 2 | 3 | 1 | 10 | 6 | 7 | 1 | Newsboy cap, tinted glasses, wide 1970s tie, and drumsticks |
 
-The two bars of Think differ only in the face and the extra.
+The two bars of Think differ only in the face and the extra. All seven looks keep their hair, although the basic Tetra has none (OD-196).
 
 ## 7. Signs and Sizes
 
@@ -140,12 +155,14 @@ This section is a proposal, except that the Tetra of a factory preset is grey an
 
 | Kind | Sign |
 | --- | --- |
-| User preset | A head inside a round knob, with a ring in the colour of the instrument |
-| Factory preset | A dressed head in grey tones inside a round knob, with a grey ring |
+| User preset | A head inside a round knob, with a ring in the colour of the instrument and a white pointer |
+| Factory preset | A dressed head with a grey body inside a round knob, with a grey ring |
 | Break | The whole figure above a waveform |
 | Seed | A head on a white die |
 
-The clothes of a factory preset are in grey tones too. This is the project's reading of OD-152, which the owner has not confirmed.
+Only the body of a factory preset is grey. Its hair and its hat keep their colours, and its headphones, if it wears any, are blue as OD-196 says. This is the project's reading of OD-152.
+
+A grey body alone does not mark a factory preset, because the basic Tetra is grey too (OD-196) and a user preset can keep that colour. The ring therefore tells them apart (question 10 in Section 10).
 
 The size decides how much of Tetra appears:
 
@@ -225,17 +242,19 @@ The outlines count towards the code and tables in Section 7.2 of `docs/design/ar
 
 ## 10. Open Questions
 
-Questions 1 to 4 are for the owner.
+Questions 1 to 4, 10, and 11 are for the owner.
 
 1. Which colour stands for each instrument in the ring of a user preset (Section 7)? The four main colours stand for the tracks and for nothing else (OD-72).
 2. Does a preset include the note effects of the track (Section 8.1)? They would bring an arpeggiator with the sound, but they also hold the tuning, the key, and the mode of the track.
-3. Do the looks of the breaks (Section 6) and the signs (Section 7) suit the owner?
+3. Do the signs (Section 7) suit the owner?
 4. Should the comparison for a random look also ignore the face (Section 5.2)? Faces are hard to tell apart below 96 pixels, so two presets that differ only in the face look alike in a list.
 5. What happens to the lanes in the clips of a track when it gets a preset? A new module removes the lanes of the old one (Section 4 of `docs/design/sequencer.md`), so loading a preset would delete automation.
 6. Can a preset load while the song plays?
 7. How does the undo take back a loaded preset? The present undo covers no change of a module (Section 5.11.2 of `docs/design/interface.md`).
 8. Which function mixes the bits of a seed, and how does its result select the items (Section 5.3)?
 9. How long does the unit take to draw Tetra at each size? A measurement on the unit answers this.
+10. How does a user preset differ from a factory preset, now that the basic Tetra is grey too (Section 7)? The proposal is the ring: grey for a factory preset, and the colour of the instrument with a white pointer for a user preset.
+11. Which blue of the water do the headphones get, and are they the slim pair (Section 4.2)?
 
 ## 11. Security Considerations
 

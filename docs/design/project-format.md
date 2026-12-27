@@ -585,7 +585,7 @@ After two interruptions, a project can be lost, or an older version or a deleted
 
 If both cuts come at a random moment of a save, the chance that the first hits step 7 and the second hits the zeros of step 1 is 1.70 / 47 x 1.70 / 47 = 0.13% for the typical project. For the largest one, it is 1.70 / 172 x 1.70 / 172 = 0.01% (calculated from Section 7.7). The weak bits then still have to change in the wrong order. A low battery or a failing sector makes such interruptions repeat, so they are not independent.
 
-Accepting this gap is a proposal. Programming the confirmation again at the next start was rejected, because an interruption of that write could weaken a sound confirmation. The firmware reduces the risk instead (proposal): it starts no save and no deletion while the battery count is below a limit. It can read the count (Section 8 of `docs/research/hardware.md`), but no measurement says which count is safe, so the limit is question 9 in Section 12. Without a reading, it saves as usual.
+Accepting this gap is a proposal. Programming the confirmation again at the next start was rejected, because an interruption of that write could weaken a sound confirmation. The firmware reduces the risk instead (proposal): it starts no save and no deletion while the battery count is below 527. A warning and a last question to save come first, at higher counts (Section 5.14 of `docs/design/interface.md`). No measurement says which count is safe (question 9 in Section 12). Without a reading, the firmware saves as usual.
 
 The rejected alternative was to load an unconfirmed copy and also keep the old one. A project slot would then hold two places, and with 4 projects no place would be free to save any of them.
 
@@ -1052,7 +1052,7 @@ Technical questions:
 6. Does `bytes` return new data directly after a write, or does the cache have to be cleared first? A test in M5 settles this, before the first build that saves.
 7. Do the modules of `vave-engine` stay within the counts of Section 4? `Catalogue::new` answers this at compile time.
 8. Do the two flash chips behave as Section 7.3 assumes after an interrupted erase or program? In particular, can an interrupted erase disturb other sectors, as [AN500] says of other chips, how large is the block concerned, and does a second, complete erase end the disturbance? Section 7.4 says what the store does about a disturbed copy, and where its limit is.
-9. Below which battery count does the firmware refuse to save (Section 7.3)? The flash gate uses 565 for a flash (Section 8.1 of `docs/design/device-access.md`), which may be stricter than a save needs. A measurement on the unit in M5 can settle it.
+9. Is a save safe down to a battery count of 527, the proposed limit (Section 7.3)? A measurement on the unit in M5 can settle it. If the limit rises, the warning and the last question to save have to rise with it, so that both still come first (Section 5.14 of `docs/design/interface.md`).
 10. May the two flash chips program zeros over a header page that holds data, before every erase of its sector (Section 7.2)? The application note that [P25Q80H] names could answer it for one chip. A test on the unit in M5 can show how the chip of the unit behaves:
     - After the zeros, read the header page many times, also after a restart. Every read has to give zeros, because a weak bit shows only in some of them.
     - Read the confirmation page, the rest of the sector, and the neighbouring sectors as well. Nothing there may have changed.

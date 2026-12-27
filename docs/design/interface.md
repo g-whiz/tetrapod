@@ -249,6 +249,8 @@ Undo should bring the old engine back. Section 5.11.2 lists what the present des
 
 The mascot Tetra, a tetrapod, has a prominent role in the interface (OD-145). The user dresses it by turning through wardrobe slots, and the result, called a look, stands in place of a typed name for presets (OD-146). The random seed of a project (OD-148) and samples such as the breaks (OD-149) have looks of their own. The project itself has none (OD-170). No screen asks the user to type a name.
 
+The basic Tetra is concrete grey, without hair, and wears headphones in the blue of the water of the breakwater (OD-196).
+
 Presets are saved separately from projects, in 4 preset slots for each of the three instruments (OD-150). The firmware also has factory presets, each with a grey, dressed Tetra (OD-152).
 
 `docs/design/tetra.md` lists the wardrobe and proposes how looks and presets are stored. Section 5.12 proposes the screens.
@@ -277,7 +279,7 @@ The light of each of the 14 buttons has one of five states, and each state has t
 
 - SAVE is lit only while the project has unsaved changes.
 - OCT- and OCT+ are dark where there is no further page.
-- The lights of the piano keys are an exception. They show what is there, such as clips, steps, and notes (OD-130, OD-132).
+- The lights of the piano keys are an exception. They show what is there, such as clips, steps, and notes (OD-130, OD-132). Only in the list of projects are the keys of empty places lit too (OD-171).
 
 fm1-rust, the board support code, only switches a light on or off [BSP-PANEL]. A test build therefore dimmed lights by switching them quickly, and the owner saw it on the unit (OD-166):
 
@@ -303,6 +305,10 @@ Section 4.4 of `docs/design/engine.md` proposes the details of these parameters,
 ### 3.22. Battery
 
 The interface shows the state of the battery, and the settings that GLO opens are one place for it (OD-194). The owner suggested holding GLO to see it quickly. Section 5.14 proposes the details, the other places, and the form.
+
+### 3.23. Breakwater
+
+A strip of tetrapods with waves lies at the lower edge of the overview. A large breakwater is part of an animation at the start of the unit (OD-54). Section 5.15 proposes the details.
 
 ## 4. Wishes and Ideas of the Owner
 
@@ -351,7 +357,7 @@ For the step editor of a melody, the owner said on 2026-12-24 that "maybe" there
 
 ### 4.7. Use of Spare Computing Power
 
-If computing power is left, the owner wants to consider a fourth effect slot for each track, or animations and other decoration of the screens. Section 6 of `docs/design/roadmap.md` holds both wishes.
+If computing power is left, the owner wants to consider a fourth effect slot for each track, or animations and other decoration of the screens. Section 6 of `docs/design/roadmap.md` holds both wishes. Two animations are already decided: the strip of the breakwater and the animation at the start (OD-54).
 
 ## 5. Proposals
 
@@ -362,7 +368,7 @@ The levels are proposals. A way that cites an owner decision (OD) is decided.
 | Level | Screen | Reached from |
 | --- | --- | --- |
 | 1 | List of projects | The overview, with a tap on HOME (OD-110) |
-| 1 | The project actions | The list of projects, with EDIT for the selected project (the project's reading of OD-173) |
+| 2 | The project actions | The list of projects, with EDIT for the selected project (the project's reading of OD-173) |
 | 2 | Overview of one project | The list of projects, any level below, with HOME held (OD-110), or, once the demo project exists, switch-on without a saved project (Section 5.2) |
 | 2 | The other screens for performing, such as the mixer | Their screen keys (OD-77) |
 | 3 | A track | The overview, with EDIT alone, which opens the selected track, or switch-on with the empty project (Section 5.2) |
@@ -393,6 +399,8 @@ The levels are proposals. A way that cites an owner decision (OD) is decided.
 A tap on HOME leads from each screen to the one above it (OD-110). What it does on the screens for performing is open (question 12 in Section 6). Where it leads from a screen that a button opens from several places is open too (question 41 in Section 6).
 
 ### 5.2. Start of the Unit
+
+After switch-on, the animation with the large breakwater plays first (OD-54). Section 5.15 proposes how it ends.
 
 With saved projects, the list of projects appears after switch-on (OD-60). The last project is already selected, and one press of SEL or of its white key opens it.
 
@@ -477,6 +485,7 @@ These proposals complete the lights of Section 3.20:
 
 - The light of a button stands for a short press. A function that only a hold reaches does not light the button.
 - SAVE is also dark while the song plays, because a press does nothing then. This applies as long as the unit can save only while playback is stopped (OD-18).
+- SAVE is also dark while the battery is too low for a save (Section 5.14), because a press does nothing then. This includes the question about unsaved changes, where SAVE is otherwise solid (OD-172).
 - A button whose screen is not built yet is dark, because it does nothing yet.
 - If several meanings apply at the same time, the one furthest down in the table of Section 3.20 wins.
 - The light of a button also pulses on the screens below its own, such as that of FX on the page of an insert.
@@ -558,8 +567,8 @@ The unit has 11 black keys. This table lists what they do on every screen. A cel
 | Overview, mixer, and the other screens for performing | The general functions below |
 | First screen of a drum track, and the pages of a hit | The general functions |
 | Grid, sound page, and envelope page of the sampler | The general functions (question 4 in Section 6) |
-| First screen and pages of a synthesizer track | Play notes |
-| Effects of a track, page of an insert, page of a modulator, and its connections | Play notes on a synthesizer track. On the other tracks, the general functions. |
+| First screen and pages of a synthesizer track | Play notes (question 60 in Section 6) |
+| Effects of a track, page of an insert, page of a modulator, and its connections | Play notes on a synthesizer track (question 60 in Section 6). On the other tracks, the general functions. |
 | Step editor of a drum clip | 8 keys choose the hits, and 3 do nothing (OD-184). Keys 1 to 8 from the left stand for hits 1 to 8. |
 | Step editor of a sampler clip | 8 keys choose a chop of the set in view (the project's reading of OD-185), 2 choose the set (OD-185), and 1 does nothing. Keys 1 to 8 from the left stand for the chops, 9 for the first set, and 10 for the second. |
 | Step editor of a melody | Play and enter notes (OD-76) |
@@ -643,7 +652,7 @@ Live recording is another way to enter a melody, and it comes later. Section 6 o
 
 The edges of shapes, icons, and text are smoothed. The font is Rubik in two sizes.
 
-- Flash: The font and the icons take about 24 KiB with 4 bits for each pixel (calculated, not measured), and less if the large size holds only digits. They count towards the 528 KiB for code and tables in Section 7.2 of `docs/design/architecture.md`. So do the outlines of Tetra, with an estimated 6.9 KB (Section 9 of `docs/design/tetra.md`).
+- Flash: The font and the icons take about 24 KiB with 4 bits for each pixel (calculated, not measured), and less if the large size holds only digits. They count towards the 528 KiB for code and tables in Section 7.2 of `docs/design/architecture.md`. So do the outlines of Tetra, with an estimated 6.9 KB (Section 9 of `docs/design/tetra.md`), and the pictures of the breakwater, with 17.2 KiB (Section 5.15).
 - RAM: The firmware builds a smoothed tile completely in RAM before it sends the tile to the screen. A tile of 60 x 60 pixels takes 7,200 bytes at 2 bytes for each pixel (calculated). It counts towards the 40 KiB for audio, USB, and screen buffers in Section 7.1 of the same document.
 - Processor: The time for drawing is not measured.
 
@@ -810,7 +819,7 @@ The content and the controls of the list of projects are decided (Section 3.5), 
 | Dressing | Tetra, and the four wardrobe slots of the present page. Knobs 1 to 4 each turn through the items of one of them, and OCT- and OCT+ turn the 2 pages. |
 | List of projects | The 4 projects as cards. Each shows the 16 clips in small, a row for each track, and the number of the project (OD-170). Section 7.8 of `docs/design/project-format.md` lists what an entry shows in each state. |
 | Project actions | Icons to copy the selected project into an empty place and to delete it. Deleting asks for a confirmation first. |
-| Presets of an instrument | The factory presets with a grey, dressed Tetra (OD-152) and a grey ring, and the 4 user presets with a ring in the colour of the instrument |
+| Presets of an instrument | The factory presets with a grey, dressed Tetra (OD-152) and a grey ring, and the 4 user presets with a ring in the colour of the instrument and a white pointer |
 | Saving a preset | Tetra with a random look, and three icons: dice for another random look, a hanger to dress it, and a tick to save |
 | Break of a chop | The Tetra of the break above its waveform, while the user changes the break of a chop in the sampler (OD-69) |
 | Seed | The Tetra of the seed on a white die. Dice draw a new seed. This Tetra cannot be dressed, because its look follows from the seed. |
@@ -852,7 +861,7 @@ The owner wants to follow other custom firmware here and not to measure first (O
 - Three bars, from counts of 531, 561, and 591 on. A bar changes only when the count is 4 past its threshold.
 - The count is smoothed first, so that single readings do not move the bars.
 - A low battery is shown at one bar, with the values of fm1-rust: after three readings below 557, and until three are at or above 565.
-- When the last bar goes, below 531 with the same 4 counts, the sign becomes more urgent.
+- When the last bar goes, below 527, the sign becomes more urgent.
 - No percentage, because the count does not say how much charge is left.
 - A bolt beside the bars while a USB host is connected.
 
@@ -862,14 +871,62 @@ The bolt shows a computer and not the charging, because the chip cannot see the 
 - The bolt also appears with a host whose 5 V is off, as during the tests of this project, although the unit then runs on its battery.
 - While the unit charges, the count reads up to about 8 counts too high, so the indicator can show one bar too many.
 
-The project takes over only the numbers, as facts, and copies no code from these projects.
+A save must not be refused without a warning. The falling count therefore passes three limits in this order, each after three readings below it:
+
+| Below | What happens |
+| --- | --- |
+| 557 | The warning of a low battery appears |
+| 541 | If the project has unsaved changes, the unit asks once whether to save now. SAVE saves, which stops playback, and HOME closes the question. The music goes on until the user saves. |
+| 527 | No save starts, and no deletion. SAVE is dark (Section 5.4). No bar is left. Saving works again when the first bar returns, at 535. A save that has already started goes on. |
+
+- The limits 541 and 527 are this project's choice, and no measurement shows that a save is safe at 527. On the unit of fm1-base, the reading stopped falling below 522, so a limit under that count might never take effect.
+- At the 5 counts per hour of Section 8 of `docs/research/hardware.md`, each step takes about 3 hours (calculated). That figure was measured between 597 and 578, so the time can be shorter at low counts.
+- The limit of 565 for a flash concerns updates by an agent and is independent of these three (Section 8.1 of `docs/design/device-access.md`).
+
+The project takes over only the numbers of other projects, as facts, and copies no code from them.
+
+### 5.15. Breakwater
+
+The strip and the large breakwater at the start are decided (OD-54). The rest of this section is a proposal, except where it cites a decision.
+
+The strip on the overview:
+
+- The waves follow the loudness of the sound, and spray rises on loud hits, by the principle of Section 3.19.
+- Each square of a track gives up 10 of its 114 rows for the strip.
+
+The animation at the start:
+
+- It lasts at most 3 s. A press of any key or button ends it and also does what it does on the screen that follows.
+- The sound and the keys work from the beginning.
+- A calm and a lively variant exist as sketches (question 61 in Section 6).
+- Tetra sits on the breakwater with its basic look (OD-196) and has the same size as the other tetrapods (OD-54). In the sketches, each of them is 64 pixels wide. The drawing of Tetra is 64 x 69 pixels, so the whole figure fits, which needs at least 48 pixels (Section 7 of `docs/design/tetra.md`).
+
+If the time for drawing is short, the water stops first, because the sound and the rest of the screen matter more.
+
+These figures are calculated from the sketches, for 25 pictures per second and a screen bus of 12 MHz:
+
+| Animation | Changed pixels for each picture, on average | Longest transfer of a picture |
+| --- | --- | --- |
+| Start, calm | 4,577 | 28.5 ms |
+| Start, lively | 4,670 | 34.9 ms |
+| Strip alone, during playback | 384 | 5.4 ms |
+
+A picture may take 40 ms at this rate, so the longest transfer of the lively start leaves about 5 ms. The figures leave out the time for drawing.
+
+The strip has not run on the unit. The display of a test build reached only 0 to 2 pictures per second there during playback (measured by this project on 2026-12-27, Section 2.4 of `docs/research/hardware.md`). The strip therefore waits until the display gets enough time during playback.
+
+The overview is also already the screen with the slowest drawing step. That step takes about 18% of a block on CPU0, and the proposed limit is 20%. The figure is an estimate from the emulator for the branch `feature/step-editors`, which is not on `main`, and it does not include the strip.
+
+The animation at the start does not depend on playback. It waits only for space in flash.
+
+The pictures take 17,617 bytes of flash (calculated from the sketches), which is 17.2 KiB: 16,185 for the start and 1,432 for the strip. They count towards the 528 KiB for code and tables, because the rows of the flash plan already fill the whole area (Section 7.2 of `docs/design/architecture.md`). Whether they fit there is open until the size of the image is known (question 15 in Section 10 of the same document). If they do not, the strip alone needs only 1.4 KiB.
 
 ## 6. Open Questions
 
 The owner answers these questions, unless one names another way.
 
 1. Does holding SEQ and pressing OCT- or OCT+ also change the octave on the other screens with pages where the keys play the instrument, as Section 5.4 proposes? OD-186 answers this for the step editor of a melody.
-2. Is there space on the overview for the breakwater with tetrapods of OD-54? The owner wants to see a sketch first.
+2. Answered by OD-54 (Section 3.23). Question 61 asks about the animation at the start.
 3. Which screens do the screen keys open besides the overview and the mixer? Section 5.6 proposes two more and leaves two free.
 4. Do the black keys have their general functions in the grid of the sampler and on its two pages, as Section 5.6 proposes? OD-184 and OD-185 answer this for the step editors.
 5. How many changes does the undo take back (OD-116)?
@@ -929,7 +986,9 @@ The owner answers these questions, unless one names another way.
 56. When one press cuts a longer note (OD-187), does a roll keep its number of repeats and so play faster, or keep its speed and so lose repeats (Section 5.8)?
 57. Where do the condition and the fine offset of a note go (Section 5.8)? The simulation has them on a second page of the strip, which PRESETS opens. Does the large view of OD-161 still appear over the step editor, if the timing and the repeats are set only on the pages of the note?
 58. What happens to the lanes of a clip that is copied to another track (OD-183)? The other track can have other inserts or another synthesizer engine, so a lane may have no parameter to move there. `vave-seq` has no edit that copies a clip.
-59. Does the owner agree with the details of the held GLO, the other places, and the form of the battery indicator in Section 5.14 (OD-194)? Is a bolt useful that shows a connected computer and not the charging?
+59. Does the owner agree with the details of the held GLO, the other places, and the form of the battery indicator in Section 5.14 (OD-194)? Is a bolt useful that shows a connected computer and not the charging? Do the question to save and the limit under which no save starts suit the owner?
+60. Do the black keys play notes on the first screen, the pages, the effects, and the modulators of a synthesizer track, as Section 5.6 proposes? They then give up the screen keys, the scenes, and the fill there. OD-76 decides this only for the step editor of a melody.
+61. Does the animation at the start use the calm or the lively variant (OD-54), and do the details of Section 5.15 suit the owner?
 
 ## 7. Security Considerations
 

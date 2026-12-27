@@ -37,7 +37,7 @@ Section 2 of `docs/design/architecture.md` defines the musical and technical ter
 
 M3 does not depend on M2, so the two can run side by side.
 
-The owner and the agents plan the screens and controls together (OD-48), and `docs/design/interface.md` records the results. This work waits for no milestone and runs beside M3 to M5, because M6 needs its result. Settling the interface modes (OD-34) in the same work is a proposal. The planning also takes up the idea of tetrapod blocks and a breakwater on the screen (OD-54), for which the owner wants to see a sketch first.
+The owner and the agents plan the screens and controls together (OD-48), and `docs/design/interface.md` records the results. This work waits for no milestone and runs beside M3 to M5, because M6 needs its result. Settling the interface modes (OD-34) in the same work is a proposal. The breakwater on the overview and at the start is decided (OD-54), and Section 6 says what each part waits for.
 
 The owner judges the interface on the unit and not on the published page (OD-133). The project therefore proposes to build a firmware with the interface for the unit before further work on the page. It takes the drivers for the screen and the controls from M5, and waits for neither the rest of M4 nor the rest of M5.
 
@@ -80,7 +80,7 @@ Question 9 is a point for a later session on the unit, because no image measures
 
 The owner also wants the real sound engine measured on the unit, to see how much processor time has to be saved, and tests that make the emulator more accurate (OD-167). The first comparison of both is in Section 2.4 of `docs/research/hardware.md`. This measurement belongs to M4 and comes before new sound features are promised (proposal).
 
-If the answers show that the plan does not fit, sound design depth comes first (OD-5). The first step is then a control tick of 64 frames (OD-51), which removes no feature, the second is one drum track instead of two (OD-52), and the third is fewer voices. Section 5.3 of `docs/design/benchmark.md` gives the whole order.
+If the answers show that the plan does not fit, sound design depth comes first (OD-5). Optimizations come before every cut (OD-195 and PROP-19). If they are not enough, the first cut is a control tick of 64 frames (OD-51), which removes no feature, the second is one drum track instead of two (OD-52), and the third is fewer voices. Section 5.3 of `docs/design/benchmark.md` gives the whole order.
 
 ## 5. First Playable Version
 
@@ -129,6 +129,7 @@ Swing, live recording, and the external clock come right after the first playabl
 | USB audio | 4 stereo tracks beside the master |
 | Storage | Saving during playback. Switching projects without stopping the music, for which memory is already reserved (OD-118, and Section 7.1 of `docs/design/architecture.md`). Several projects (OD-58) and the choice at power-on (OD-60) also belong here if the owner refuses the proposal of Section 5. |
 | Analysis screens | A live spectrum and an oscilloscope, each for the master or for one track. They are a wish (OD-156), described below the table. |
+| Breakwater | The animation at the start and the strip on the overview (OD-54). The animation does not depend on playback and waits only for space in flash. The strip waits until the display gets enough time during playback (proposal, Section 5.15 of `docs/design/interface.md`). |
 | Experiments | A time-stretch with the FFT unit, after the live spectrum (PROP-11 in Section 5 of `docs/design/architecture.md`) |
 
 On 2026-12-26 the owner wished to "consider how far we can push our synth engines", with "features like from Serum where one can apply warp parameters. For example, one could frequency modulate one oscillator using another with a variable parameter." Serum is a software synthesizer, and a warp changes the waveform of an oscillator while it plays. This is a wish for later and not a decision to build it.
@@ -159,7 +160,7 @@ A time signature for each project is a possible later feature. The owner said on
 
 `vave-seq` can already play music in other time signatures, because a clip has 1 to 64 steps of several lengths. Only the bar is fixed at 4 quarter notes (Section 4 of `docs/design/sequencer.md`). The launch quantization and the length of a new clip use it. A time signature would take about 2 bytes in the project format (estimated). Reserving them before the first project is saved would avoid a later change of the format (proposal).
 
-On 2026-12-24 the owner named two uses for computing power that is left. The measurement on the unit (M4) shows whether any is. Neither use is decided:
+On 2026-12-24 the owner named two uses for computing power that is left. The measurement on the unit (M4) shows whether any is. Neither use is decided, except for two animations, the strip of the breakwater and the animation at the start (OD-54):
 
 - A fourth effect slot for each track: "whether we can add a fourth effect slot to each track as that would suit the theme of four very nicely."
 - Animations: "Alternatively, we may also want to consider whether we want to use some of the compute budget for the purposes of adding animations or other kinds of graphical sugar to the UI."

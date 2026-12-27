@@ -771,7 +771,7 @@ The owner wants five patches (2026-12-24). They are patches of this engine and n
 What was checked:
 
 - The finest step of `Interval` is 48 / 32,768 semitones, or 0.15 cents, and its range is 24 semitones each way (calculated). Two saws of 55 Hz that lie one step apart beat once in about 215 s, so the steps are fine enough for a Reese bass.
-- Overlapping notes slide already. `vave-seq` marks a note as `Connected` if the earlier one still sounds or ends in the same frame, so a step that lasts longer than its place in the clip makes a slide. The legato that `vave-seq` lacks concerns the launch of clips. No setting of a step says "slide", so the length has to say it.
+- Overlapping notes slide already. `vave-seq` marks a note as `Connected` if the earlier one still sounds or ends in the same frame, so a step that lasts longer than its place in the clip makes a slide. No setting of a step says "slide", so the length has to say it.
 - The filter has no self-oscillation, because it is linear and `Resonance` ends at 40. At 14, it rings clearly.
 - The control tick does not blunt a pluck. A new voice reads its parameters for the end of its first tick and has them from its first sample, so the filter starts open. By then, an envelope with 0.16 s of decay has lost at most 0.5% of its way (calculated). The amplitude envelope moves with each sample, and its attack is at least 1 ms.
 
