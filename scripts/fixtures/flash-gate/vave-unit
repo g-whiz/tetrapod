@@ -26,8 +26,11 @@ case "$1" in
         printf 'download\n' >"${FAKE}/unit"
         ;;
     wait)
+        # Like the real one, it takes another device number for a return to download mode.
+        number="$(cat "${FAKE}/device-number" 2>/dev/null || true)"
         for ((tries = 0; tries < 100; tries++)); do
             [[ ! -e "${FAKE}/restarted" ]] || break
+            [[ "$(cat "${FAKE}/device-number" 2>/dev/null || true)" == "${number}" ]] || exit 10
             /bin/sleep 0.05
         done
         case "$(<"${FAKE}/unit")" in

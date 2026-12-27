@@ -100,6 +100,7 @@ log_delay_s=3
 copy_limit=50
 download_mode_limit=200
 keep_alive_limit=150
+restart_limit=300
 keep_alive_restarts=3
 normal_start_limit=3
 # In halves of a second.
@@ -519,16 +520,44 @@ has_written() {
     compgen -G "${directory}/runs/*/*/started" >/dev/null
 }
 
+# Starts M-Flasher to restart the unit, sets restart to its process, and waits until it
+# has sent the restart or has ended. An end before that would leave the unit in download
+# mode, so the end of this script and of its terminal does not stop it, and it holds the
+# lock as long as it runs.
+send_restart() {
+    local tries log="${attempt}/restart.txt"
+    [[ ! -e "${log}" ]] || mv -- "${log}" "${attempt}/restart-before.txt"
+    (
+        trap '' HUP INT TERM PIPE
+        exec "${m_flasher}" restart </dev/null >"${log}" 2>&1
+    ) &
+    restart=$!
+    for ((tries = 0; tries < restart_limit; tries++)); do
+        kill -0 "${restart}" 2>/dev/null || return 0
+        ! grep --quiet '^Sent the restart' "${log}" 2>/dev/null || return 0
+        sleep 0.1
+    done
+    logs=("${log}")
+    in_download_mode=""
+    fail "$1M-Flasher has not sent the restart within 30 s. It still runs and may still send it. Change nothing, and tell the owner"
+}
+
+# Ends M-Flasher, which has sent the restart and still waits for a name that this
+# firmware does not have.
+end_restart() {
+    kill -KILL "${restart}" 2>/dev/null || true
+    wait "${restart}" 2>/dev/null || true
+}
+
 restart_unit() {
     local restart status=0 context="$1"
+    # A unit that gets a new device number while M-Flasher connects would look like one
+    # that has come back, so vave-unit starts to look only after the restart was sent.
+    send_restart "${context}"
     logs=("${attempt}/restart.txt" "${attempt}/wait.txt")
-    "${m_flasher}" restart </dev/null >"${attempt}/restart.txt" 2>&1 9>&- &
-    restart=$!
-    # It waits 60 s for a name that this firmware does not have, so its end says
-    # nothing. vave-unit decides.
+    # The end of M-Flasher says nothing. vave-unit decides.
     unit_tool wait >"${attempt}/wait.txt" 2>&1 || status=$?
-    kill "${restart}" 2>/dev/null || true
-    wait "${restart}" 2>/dev/null || true
+    end_restart
     case "${status}" in
         0) in_download_mode="" ;;
         10)
@@ -904,8 +933,7 @@ start_firmware() {
     count_usb_units
     if [[ "${units}" -gt 0 ]]; then
         await_flasher
-        "${m_flasher}" restart </dev/null >>"${attempt}/restart.txt" 2>&1 9>&- &
-        restart=$!
+        send_restart ""
     fi
     for ((tries = 0; tries < firmware_limit; tries++)); do
         status=0
@@ -914,10 +942,7 @@ start_firmware() {
         [[ "${status}" -ne 0 && "${status}" -ne 8 ]] || break
         sleep 0.5
     done
-    if [[ -n "${restart}" ]]; then
-        kill "${restart}" 2>/dev/null || true
-        wait "${restart}" 2>/dev/null || true
-    fi
+    [[ -z "${restart}" ]] || end_restart
     [[ "${status}" -eq 0 || "${status}" -eq 8 ]]
 }
 
