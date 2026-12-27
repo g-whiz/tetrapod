@@ -327,8 +327,7 @@ fn click(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
 
 /// Returns the height of a bar of noise from 0.35 to 1.
 fn rough(bar: u32) -> f32 {
-    let word = bar.wrapping_mul(0x9e37_79b1) ^ 0x5bd1_e995;
-    let [.., high] = word.wrapping_mul(0x85eb_ca6b).to_be_bytes();
+    let [high, ..] = vave_mod::hash(0, &[bar]).to_be_bytes();
     0.35 + 0.65 * f32::from(high) / 255.0
 }
 

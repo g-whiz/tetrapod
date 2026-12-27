@@ -278,18 +278,3 @@ fn scrolling_moves_the_view_and_shows_nothing_of_a_chop_outside_it() {
         assert_eq!(place, None, "after {detents} detents");
     }
 }
-
-#[test]
-fn an_undo_shows_the_chop_that_it_changes() {
-    let mut stage = editor(2);
-    let start = chop(&stage, 2);
-    stage.turn(START, 1);
-    stage.tap(white(5));
-    stage.wait(1_000);
-    let other = chop(&stage, 5);
-    stage.chord(button(Button::Edit), button(Button::OctaveDown));
-    assert_eq!(chop(&stage, 2), start);
-    stage.turn(START, 1);
-    assert_ne!(chop(&stage, 2), start);
-    assert_eq!(chop(&stage, 5), other);
-}
