@@ -1,8 +1,9 @@
 //! The large view of a held note, which appears while its timing or its repeats change.
 
+use vave_seq::Edit;
 use vave_ui::Knob;
 
-use crate::stage::{Stage, white};
+use crate::stage::{Stage, black, clip, white};
 
 /// The colour of a selected note or key with its 5 bits of red, 6 of green, and 5 of blue.
 const YELLOW: [u8; 2] = [0xfe, 0x27];
@@ -156,5 +157,70 @@ fn the_large_view_leaves_the_row_of_the_note_in_sight() {
         assert!((26..208).filter(is_key).count() >= 10, "key {key}");
         stage.release(white(key));
         stage.turn(Knob::Select, 1);
+    }
+}
+
+#[test]
+fn the_rows_stay_in_sight_when_the_held_note_is_gone() {
+    for on in [0, 1, 2] {
+        let mut stage = held(on);
+        stage.turn(Knob::One, 1);
+        let [note] = stage.raw_notes(on, 0)[..] else {
+            panic!("one note");
+        };
+        let edit = Edit::RemoveNote(clip(on, 0), note.step(), note.pitch());
+        stage.session.edit(&edit).unwrap();
+        let after = stage.drawn_from(0);
+        stage.release(white(5));
+        assert!(after == stage.drawn_from(0), "track {on}: rows are missing");
+    }
+}
+
+#[test]
+fn a_black_key_closes_the_large_view_also_without_another_row() {
+    for (on, key) in [(0, 0), (0, 10), (1, 0), (1, 8)] {
+        let mut stage = held(on);
+        let small = panel(&stage);
+        stage.turn(Knob::Three, 1);
+        stage.turn(Knob::Three, -1);
+        stage.turn(Knob::Four, 1);
+        stage.turn(Knob::Four, -1);
+        assert_ne!(panel(&stage), small);
+        stage.press(black(key));
+        assert!(panel(&stage) == small, "track {on}, black key {key}");
+    }
+}
+
+#[test]
+fn a_neighbour_with_many_repeats_stays_in_the_grid() {
+    let mut stage = held(0);
+    stage.turn(Knob::Two, 7);
+    stage.release(white(5));
+    stage.wait(1_000);
+    stage.press(white(6));
+    stage.turn(Knob::Presets, 1);
+    stage.turn(Knob::One, 1);
+    let picture = stage.drawn_from(0);
+    for row in (PANEL[0] + 25..PANEL[1] - 12).step_by(3) {
+        let (edge, inside) = (picture[row * 240 + 8], picture[row * 240 + 11]);
+        assert_eq!(inside, edge, "row {row}");
+    }
+}
+
+#[test]
+fn a_new_press_begins_with_the_small_view_in_every_step_editor() {
+    for on in [0, 1, 2] {
+        let mut stage = held(on);
+        stage.release(white(5));
+        stage.wait(1_000);
+        stage.press(white(5));
+        let small = stage.drawn_from(0);
+        stage.turn(Knob::Two, 1);
+        stage.turn(Knob::Two, -1);
+        assert_ne!(stage.drawn_from(0), small, "track {on}");
+        stage.release(white(5));
+        stage.wait(1_000);
+        stage.press(white(5));
+        assert_eq!(stage.drawn_from(0), small, "track {on}");
     }
 }

@@ -1,7 +1,10 @@
-use vave_seq::RepeatLevel;
+use vave_seq::{
+    ClipSettings, ClipStep, Edit, Note, NoteLength, NoteNumber, Pitch, RepeatLevel, StepCount,
+    StepLength,
+};
 use vave_ui::{Button, Knob, Screen};
 
-use crate::stage::{Stage, black, button, white};
+use crate::stage::{Stage, black, button, clip, white};
 
 fn drums() -> Stage {
     let mut stage = Stage::new();
@@ -142,7 +145,7 @@ fn the_octave_buttons_move_the_view_by_16_steps() {
     }
     stage.tap(white(15));
     let steps = |stage: &Stage| {
-        let view = stage.session.song().clip(crate::stage::clip(0, 0));
+        let view = stage.session.song().clip(clip(0, 0));
         view.settings().steps().number()
     };
     assert_eq!(steps(&stage), 64);
@@ -317,4 +320,142 @@ fn a_full_song_refuses_steps_and_stays_whole() {
     }
     assert_eq!(stage.notes(0, 0).len() + refused as usize, 8 * 64);
     stage.draw();
+}
+
+/// Returns a drum clip of 16 steps with a note that lasts from step 14 to step 1.
+fn wrapped_hit() -> Stage {
+    let mut stage = drums();
+    let pitch = Pitch::Note(NoteNumber::MIN);
+    let length = NoteLength::new(4 * 240).unwrap();
+    let note = Note::new(ClipStep::new(14).unwrap(), length, pitch);
+    stage.session.edit(&Edit::Note(clip(0, 0), note)).unwrap();
+    assert_eq!(steps(&stage), 16);
+    stage
+}
+
+fn steps(stage: &Stage) -> u8 {
+    let settings = stage.session.song().clip(clip(0, 0)).settings();
+    settings.steps().number()
+}
+
+#[test]
+fn a_new_step_cuts_a_note_that_goes_on_over_the_end_of_the_clip() {
+    for (key, rest) in [(0, 32), (1, 48), (15, 16)] {
+        let mut stage = wrapped_hit();
+        stage.tap(white(key));
+        let mut expected = [(14, rest, 0, 128), (key, 16, 0, 100)];
+        expected.sort_unstable();
+        assert_eq!(stage.notes(0, 0), expected);
+        assert_eq!(steps(&stage), 16, "the clip keeps its length, key {key}");
+    }
+}
+
+#[test]
+fn a_knob_leaves_the_length_of_a_clip_whose_note_goes_on_over_its_end() {
+    let mut stage = wrapped_hit();
+    stage.press(white(14));
+    stage.turn(Knob::One, -1);
+    assert_eq!(stage.notes(0, 0), [(14, 64, 0, 124)]);
+    assert_eq!(steps(&stage), 16);
+    stage.turn(Knob::Select, 1);
+    assert_eq!(stage.notes(0, 0), [(14, 64, 0, 124)]);
+    assert_eq!(steps(&stage), 16);
+}
+
+#[test]
+fn the_length_of_a_step_never_changes_that_of_its_clip() {
+    for on in [0, 1] {
+        let mut stage = Stage::new();
+        stage.open(on, 0);
+        let length = |stage: &Stage| {
+            let settings = stage.session.song().clip(clip(on, 0)).settings();
+            settings.steps().number()
+        };
+        for key in [0, 4, 8, 12, 15] {
+            stage.tap(white(key));
+        }
+        stage.press(white(15));
+        stage.turn(Knob::Select, 1);
+        stage.release(white(15));
+        assert_eq!(length(&stage), 16);
+        assert_eq!(
+            stage.notes(on, 0)[4],
+            (15, 16, 0, 100),
+            "it ends with the clip"
+        );
+        stage.tap(button(Button::OctaveUp));
+        stage.tap(white(3));
+        stage.tap(button(Button::OctaveDown));
+        assert_eq!(length(&stage), 32);
+        stage.press(white(12));
+        stage.turn(Knob::Select, 100);
+        stage.release(white(12));
+        assert_eq!(stage.notes(on, 0)[3], (12, 20 * 16, 0, 100));
+        assert_eq!(length(&stage), 32, "track {on}");
+        stage.press(white(12));
+        stage.turn(Knob::Select, -100);
+        stage.release(white(12));
+        assert_eq!(length(&stage), 32, "track {on}");
+    }
+}
+
+#[test]
+fn held_steps_end_at_the_next_held_one_and_stay() {
+    for on in [0, 1] {
+        let mut stage = Stage::new();
+        stage.open(on, 0);
+        stage.press(white(0));
+        stage.press(white(1));
+        stage.turn(Knob::Select, 1);
+        stage.release(white(0));
+        stage.release(white(1));
+        assert_eq!(stage.notes(on, 0), [(0, 16, 0, 100), (1, 32, 0, 100)]);
+
+        let mut stage = Stage::new();
+        stage.open(on, 0);
+        stage.press(white(0));
+        stage.turn(Knob::Select, 7);
+        stage.press(white(4));
+        stage.turn(Knob::Select, 1);
+        stage.release(white(0));
+        stage.release(white(4));
+        assert_eq!(stage.notes(on, 0), [(0, 64, 0, 100), (4, 32, 0, 100)]);
+    }
+}
+
+#[test]
+fn a_cut_keeps_the_times_of_the_repeats_before_it() {
+    for (steps, repeats, cut, expected) in [(8, 8, 2, 2), (8, 4, 2, 1), (4, 8, 3, 6), (8, 3, 4, 2)]
+    {
+        let mut stage = drums();
+        stage.press(white(0));
+        stage.turn(Knob::Select, steps - 1);
+        stage.turn(Knob::Presets, 1);
+        stage.turn(Knob::Two, repeats - 1);
+        stage.release(white(0));
+        stage.tap(white(cut));
+        let notes = stage.raw_notes(0, 0);
+        let first = notes.iter().find(|note| note.step().number() == 0).unwrap();
+        assert_eq!(first.length().number(), u16::from(cut) * 240);
+        assert_eq!(
+            first.repeats().count(),
+            expected,
+            "{repeats} in {steps}, cut at {cut}"
+        );
+    }
+}
+
+#[test]
+fn a_cut_in_a_clip_of_12_steps_keeps_its_length() {
+    let mut stage = drums();
+    let settings = ClipSettings::new(StepCount::new(12).unwrap(), StepLength::Sixteenth);
+    let edit = Edit::Settings(clip(0, 0), settings);
+    stage.session.edit(&edit).unwrap();
+    let length = NoteLength::new(4 * 240).unwrap();
+    let pitch = Pitch::Note(NoteNumber::MIN);
+    let note = Note::new(ClipStep::new(10).unwrap(), length, pitch);
+    stage.session.edit(&Edit::Note(clip(0, 0), note)).unwrap();
+    stage.tap(white(1));
+    assert_eq!(stage.notes(0, 0), [(1, 16, 0, 100), (10, 48, 0, 128)]);
+    assert_eq!(steps(&stage), 12);
 }

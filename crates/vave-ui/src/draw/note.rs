@@ -2,12 +2,13 @@
 
 use core::ops::Range;
 
-use vave_seq::{Note, Repeats};
+use vave_seq::{ClipId, NOTE_REPEATS, Note, NoteNumbers, Repeats};
 
 use super::{STEP_WIDTH, column};
 use crate::{
+    Session,
     canvas::{Area, Canvas, Colour, Icon},
-    notes::{self, Bar, PAGE_STEPS, STEP_PULSES},
+    notes::{self, Bar, NotePlace, PAGE_STEPS, STEP_PULSES},
     theme,
 };
 
@@ -16,7 +17,8 @@ const STEP_DISTANCE: i16 = STEP_WIDTH + 1;
 /// The rows of the mark of an early or a late note.
 pub(super) const MARK_HEIGHT: i16 = 3;
 
-const MOST_REPEATS: usize = 8;
+/// The estimated cycles to look for the notes of one number, for each note of the clip.
+const SEARCH_CYCLES: u32 = 150;
 
 /// The part that a chance below 100% cuts off.
 pub(super) static CORNER: Icon = Icon::new(
@@ -173,17 +175,31 @@ impl Place {
     /// Draws how early or late the note plays, as a dot on a line as long as its step.
     pub(super) fn mark(self, canvas: &mut Canvas<'_>, y: i16, colour: Colour) {
         /// The columns between the places of the dot for a whole step.
-        const DISTANCE: i16 = 10;
-        let timing = i16::from(self.note.micro_timing());
-        if timing == 0 || !self.begins_here() {
+        const DISTANCE: i32 = 10;
+        const STEP: i32 = STEP_PULSES as i32;
+        if self.note.micro_timing() == 0 || !self.begins_here() {
             return;
         }
         let x = self.columns().0 - self.inset;
         canvas.fill(Area::new(x, y + 1, STEP_WIDTH, 1), theme::SHIFT_LINE);
-        let shift = (timing * DISTANCE + 128).div_euclid(256);
+        let shift = (notes::shift(self.note) * DISTANCE + STEP / 2).div_euclid(STEP);
+        let shift = i16::try_from(shift).unwrap_or_default();
         let dot = Area::new(x + STEP_WIDTH / 2 - 1 + shift, y, MARK_HEIGHT, MARK_HEIGHT);
         canvas.fill(dot, colour);
     }
+}
+
+/// Returns the notes with the number of a note, which takes [`spend_search`].
+pub(super) fn of_same_number(session: &Session, place: NotePlace) -> impl Iterator<Item = Note> {
+    let mut numbers = NoteNumbers::default();
+    numbers.insert(place.number);
+    session.clip(place.clip).notes_with(numbers)
+}
+
+/// Takes off the estimated cycles of a search. Whoever draws what it finds spends them again
+/// after the last shape, so that a step with a long clip searches it once.
+pub(super) fn spend_search(canvas: &mut Canvas<'_>, session: &Session, clip: ClipId) {
+    canvas.spend(u32::from(session.clip(clip).note_count()) * SEARCH_CYCLES);
 }
 
 /// Draws the repeats of a note as stripes, each with the brightness of its level.
@@ -204,7 +220,7 @@ pub(super) fn slices(
         u16::try_from(since).unwrap_or(u16::MAX)
     };
     let gap = theme::quiet_shade(hue);
-    let mut stripes = [(area.x + area.width, gap); 2 * MOST_REPEATS];
+    let mut stripes = [(area.x + area.width, gap); 2 * NOTE_REPEATS];
     let (places, _) = stripes.as_chunks_mut::<2>();
     let mut used = 0;
     let is_shown = |index: &u8| time(index + 1) > shown.start && time(*index) < shown.end;

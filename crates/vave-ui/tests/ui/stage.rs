@@ -69,6 +69,8 @@ pub(crate) struct Stage {
     pub(crate) patches: [Patch; TRACKS],
     /// The track and the number of each start of a note.
     pub(crate) starts: Vec<(u8, u8)>,
+    /// The level of each of these starts.
+    pub(crate) levels: Vec<u8>,
     /// The notes that started and did not end.
     sounding: Vec<(NoteId, (u8, u8))>,
     /// What serves the requests for projects, if anything does.
@@ -93,6 +95,7 @@ impl Stage {
             display: vec![[0; 2]; 240 * 240],
             patches: [const { Patch::new() }; TRACKS],
             starts: Vec::new(),
+            levels: Vec::new(),
             sounding: Vec::new(),
             memory: None,
             held: Vec::new(),
@@ -109,6 +112,7 @@ impl Stage {
             display: self.display.clone(),
             patches: self.patches.clone(),
             starts: self.starts.clone(),
+            levels: self.levels.clone(),
             sounding: self.sounding.clone(),
             memory: self.memory.clone(),
             held: self.held.clone(),
@@ -219,6 +223,7 @@ impl Stage {
                         Sounding::NoteStart(note) => {
                             let start = (on.number(), note.number().number());
                             self.starts.push(start);
+                            self.levels.push(note.level().number());
                             self.sounding.push((note.id(), start));
                         }
                         Sounding::NoteEnd(note) => {

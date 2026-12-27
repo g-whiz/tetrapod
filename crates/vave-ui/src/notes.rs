@@ -1,21 +1,32 @@
 //! Finds and changes the notes of a clip for the step editors.
 
 use vave_seq::{
-    Balance, Chance, ClipId, ClipSettings, ClipStep, Condition, Edit, HistoryError, Level, Note,
-    NoteLength, NoteNumber, NoteNumbers, PassCycle, Pitch, RepeatLevel, Repeats, StepCount,
+    Balance, CLIP_STEPS, Chance, ClipId, ClipSettings, ClipStep, Condition, Edit, HistoryError,
+    Level, NOTE_REPEATS, Note, NoteLength, NoteNumber, NoteNumbers, PassCycle, Pitch, RepeatLevel,
+    Repeats, StepCount, StepLength,
 };
 
 use crate::{Session, TrackKind};
 
-/// The length of a step, which is a sixteenth note, in pulses.
-pub(crate) const STEP_PULSES: u16 = 240;
+/// The length of a step in the step editors.
+const STEP: StepLength = StepLength::Sixteenth;
+/// The length of a step in pulses.
+pub(crate) const STEP_PULSES: u16 = STEP.pulses();
 /// The number of steps that a step editor shows.
 pub(crate) const PAGE_STEPS: u8 = 16;
 /// The number of pages of a clip.
 pub(crate) const PAGES: u8 = 4;
 
+const _: () = assert!(PAGES as usize * PAGE_STEPS as usize == CLIP_STEPS);
+
 /// The level of a note that a key enters.
 const NEW_LEVEL: u8 = 100;
+
+/// How far a detent moves a level, a balance, or the micro-timing, and how far a chance.
+const DETENT: i16 = 4;
+const CHANCE_DETENT: i16 = 5;
+/// The furthest shift that a knob sets, which is a quarter of a step.
+const FURTHEST_TIMING: i16 = 64;
 
 /// The conditions that a knob steps through.
 const CONDITIONS: [Condition; 9] = [
@@ -172,6 +183,12 @@ pub(crate) const fn start_of(step: ClipStep) -> u16 {
     step.number() as u16 * STEP_PULSES
 }
 
+/// Returns how many pulses after its step a note plays, or before it if the result is
+/// negative.
+pub(crate) fn shift(note: Note) -> i32 {
+    note.shift(STEP)
+}
+
 /// Returns the first pulse after a note, which may lie after the end of the clip.
 pub(crate) const fn end(note: Note) -> u16 {
     start(note).saturating_add(note.length().number())
@@ -201,7 +218,8 @@ pub(crate) struct NumberRange {
 }
 
 impl NumberRange {
-    pub(crate) fn of(kind: TrackKind, numbers: NoteNumbers) -> Self {
+    /// `numbers` finds the numbers of the notes, which only a melody needs.
+    pub(crate) fn of(kind: TrackKind, numbers: impl FnOnce() -> NoteNumbers) -> Self {
         if let Some(highest) = kind.sounds().checked_sub(1) {
             return Self {
                 lowest: 0,
@@ -209,7 +227,7 @@ impl NumberRange {
                 is_melody: false,
             };
         }
-        let range = numbers.range();
+        let range = numbers().range();
         let (lowest, highest) = range.map_or((0, 0), |(lowest, highest)| {
             (lowest.number(), highest.number())
         });
@@ -264,64 +282,69 @@ pub(crate) fn sounding(session: &Session, place: NotePlace) -> Option<Note> {
         .note_at(place.step, Pitch::Note(place.number))
 }
 
-/// Adds a note that lasts for a step.
+/// Adds a note that lasts for a step. If it begins after the end of the clip, the clip grows
+/// by whole pages.
 pub(crate) fn add(session: &mut Session, place: NotePlace) -> Result<(), HistoryError> {
     let Ok(length) = NoteLength::new(STEP_PULSES) else {
         return Ok(());
     };
-    let note = Note::new(place.step, length, Pitch::Note(place.number));
     let level = Level::new(NEW_LEVEL).unwrap_or(Level::FULL);
-    put(session, place.clip, note.with_level(level))
-}
-
-/// Adds a note, or replaces the one at its place.
-pub(crate) fn put(session: &mut Session, clip: ClipId, note: Note) -> Result<(), HistoryError> {
-    edit(session, clip, &Edit::Note(clip, note))
-}
-
-pub(crate) fn remove(session: &mut Session, place: NotePlace) -> Result<(), HistoryError> {
-    let pitch = Pitch::Note(place.number);
-    edit(
-        session,
-        place.clip,
-        &Edit::RemoveNote(place.clip, place.step, pitch),
-    )
-}
-
-/// Changes a note, and lets the clip end with the last page that its notes need.
-///
-/// A clip that was longer than its notes needed keeps its length, unless they need
-/// more. A note that needs more is refused with the length. A clip also keeps its length
-/// if the undo has no room for a shorter one.
-fn edit(session: &mut Session, clip: ClipId, edit: &Edit) -> Result<(), HistoryError> {
-    let before = needed_steps(session, clip);
-    let old = session.clip(clip).settings();
-    let steps = old.steps().number();
-    let with_steps = |steps: u8| {
-        let steps = StepCount::new(steps).unwrap_or(old.steps());
-        Edit::Settings(clip, ClipSettings::new(steps, old.step_length()))
-    };
-    if let Edit::Note(_, note) = edit
-        && steps_up_to(end(*note)) > steps
-    {
-        session.change(&with_steps(steps_up_to(end(*note))))?;
-        let result = session.change(edit);
-        if result.is_err() {
-            return session.change(&with_steps(steps)).and(result);
-        }
-    } else {
-        session.change(edit)?;
+    let note = Note::new(place.step, length, Pitch::Note(place.number)).with_level(level);
+    let old = session.clip(place.clip).settings().steps().number();
+    if place.step.number() < old {
+        return put(session, place.clip, note);
     }
+    set_steps(session, place.clip, steps_up_to(end(note)))?;
+    let result = put(session, place.clip, note);
+    if result.is_err() {
+        return set_steps(session, place.clip, old).and(result);
+    }
+    result
+}
+
+/// Replaces the note at its place. The length of the clip stays, also if the note goes on
+/// after its end.
+pub(crate) fn put(session: &mut Session, clip: ClipId, note: Note) -> Result<(), HistoryError> {
+    session.change(&Edit::Note(clip, note))
+}
+
+/// Removes a note, and lets the clip end with the last page that the others need.
+///
+/// A clip that was longer than its notes needed keeps its length. A clip also keeps it if
+/// the undo has no room for a shorter one.
+pub(crate) fn remove(session: &mut Session, place: NotePlace) -> Result<(), HistoryError> {
+    let clip = place.clip;
+    let before = needed_steps(session, clip);
+    session.change(&removal(place))?;
     let after = needed_steps(session, clip);
-    if before == steps && after < steps {
-        return session.change(&with_steps(after)).or(Ok(()));
+    if before == session.clip(clip).settings().steps().number() && after < before {
+        return set_steps(session, clip, after).or(Ok(()));
     }
     Ok(())
 }
 
-/// Returns the number of steps up to the end of the last page that holds a part of a
-/// note, and at least one page.
+const fn removal(place: NotePlace) -> Edit {
+    Edit::RemoveNote(place.clip, place.step, Pitch::Note(place.number))
+}
+
+fn set_steps(session: &mut Session, clip: ClipId, steps: u8) -> Result<(), HistoryError> {
+    let old = session.clip(clip).settings();
+    let steps = StepCount::new(steps).unwrap_or(old.steps());
+    let settings = ClipSettings::new(steps, old.step_length());
+    session.change(&Edit::Settings(clip, settings))
+}
+
+/// Returns the number of steps up to the end of the last page that holds a part of a note, or
+/// for drums the start of one, and at least one page.
 fn needed_steps(session: &Session, clip: ClipId) -> u8 {
+    let is_drums = Session::kind(clip.track()) == TrackKind::Drums;
+    let end = |note| {
+        if is_drums {
+            start(note) + STEP_PULSES
+        } else {
+            end(note)
+        }
+    };
     let last = session.clip(clip).notes().map(end).max();
     steps_up_to(last.unwrap_or_default())
 }
@@ -333,51 +356,76 @@ fn steps_up_to(end: u16) -> u8 {
     u8::try_from(pages).unwrap_or(PAGES) * PAGE_STEPS
 }
 
-/// Lets the note at a place last for more steps, or for fewer if `steps` is
-/// negative. It keeps at least a step, and ends with the last page.
+/// Lets the note at a place last for more steps, or for fewer if `steps` is negative. It
+/// keeps at least a step, and ends with the clip or at `next`, the next held note.
 pub(crate) fn stretch(
     session: &mut Session,
     place: NotePlace,
     steps: i16,
+    next: Option<ClipStep>,
 ) -> Result<(), HistoryError> {
     let Some(note) = get(session, place) else {
         return Ok(());
     };
-    let shortest = STEP_PULSES.min(note.length().number());
-    let longest = STEP_PULSES * u16::from(PAGES * PAGE_STEPS) - start(note);
+    let old = note.length().number();
+    let pulses = session.clip(place.clip).settings().pulses();
+    let longest = pulses.saturating_sub(start(note)).max(old);
+    let longest = next.map_or(longest, |next| longest.min(start_of(next) - start(note)));
     let difference = steps.saturating_mul(STEP_PULSES.cast_signed());
-    let length = note.length().number().saturating_add_signed(difference);
-    NoteLength::new(length.clamp(shortest, longest)).map_or(Ok(()), |length| {
+    let length = old.saturating_add_signed(difference);
+    NoteLength::new(length.max(STEP_PULSES.min(old)).min(longest)).map_or(Ok(()), |length| {
         put(session, place.clip, note.with_length(length))
     })
 }
 
 /// Enters a note in the place of the rest of a longer one that covers its step.
 pub(crate) fn cut_in(session: &mut Session, place: NotePlace) -> Result<(), HistoryError> {
+    let pulses = session.clip(place.clip).settings().pulses();
     let covering = sounding(session, place);
+    let cut = covering.and_then(|note| cut_before(note, place.step, pulses));
     add(session, place)?;
-    let Some(note) = covering else {
+    let Some(note) = cut else {
         return Ok(());
     };
-    let pulses = session.clip(place.clip).settings().pulses();
-    let since = start_of(place.step).checked_sub(start(note));
-    let since =
-        since.unwrap_or_else(|| (start_of(place.step) + pulses).saturating_sub(start(note)));
-    NoteLength::new(since).map_or(Ok(()), |length| {
-        put(session, place.clip, note.with_length(length))
-    })
+    let result = put(session, place.clip, note);
+    if result.is_err() {
+        return remove(session, place).and(result);
+    }
+    result
 }
 
-/// Removes the notes of the same number that start while the note at a place
-/// sounds.
-pub(crate) fn remove_covered(session: &mut Session, place: NotePlace) -> Result<(), HistoryError> {
+/// Returns the part of a note before a step, in a clip of this many pulses, in which the note
+/// can go on over the end.
+///
+/// The repeats before the step keep their times if they divide the part evenly. Otherwise,
+/// the note has the number of them that comes nearest to these times.
+fn cut_before(note: Note, step: ClipStep, pulses: u16) -> Option<Note> {
+    let since = start_of(step).checked_sub(start(note));
+    let since = since.unwrap_or_else(|| (start_of(step) + pulses).saturating_sub(start(note)));
+    let repeats = note.repeats();
+    let whole = u32::from(note.length().number().min(pulses));
+    let before = 2 * u32::from(since) * u32::from(repeats.count()) + whole;
+    let count = before.checked_div(2 * whole)?.max(1);
+    let count = u8::try_from(count).unwrap_or(1).min(repeats.count());
+    let repeats = Repeats::new(count, repeats.level()).unwrap_or(repeats);
+    let length = NoteLength::new(since).ok()?;
+    Some(note.with_length(length).with_repeats(repeats))
+}
+
+/// Removes the notes of the same number that start while the note at a place sounds, except
+/// those that a key holds. The length of the clip stays.
+pub(crate) fn remove_covered(
+    session: &mut Session,
+    place: NotePlace,
+    is_held: impl Fn(NotePlace) -> bool,
+) -> Result<(), HistoryError> {
     let Some(note) = get(session, place) else {
         return Ok(());
     };
     for step in ClipStep::all().filter(|step| *step > place.step && covers(note, *step)) {
         let covered = NotePlace { step, ..place };
-        if get(session, covered).is_some() {
-            remove(session, covered)?;
+        if get(session, covered).is_some() && !is_held(covered) {
+            session.change(&removal(covered))?;
         }
     }
     Ok(())
@@ -388,27 +436,32 @@ pub(crate) fn turned(note: Note, page: ValuePage, knob: u8, detents: i8) -> Note
     let detents = i16::from(detents);
     match (page, knob) {
         (ValuePage::Sound, 0) => {
-            let level = i16::from(note.level().number()) + 4 * detents;
-            let level = u8::try_from(level.clamp(4, 128)).map(Level::new);
+            let level = i16::from(note.level().number()) + DETENT * detents;
+            let highest = i16::from(Level::FULL.number());
+            let level = u8::try_from(level.clamp(DETENT, highest)).map(Level::new);
             level.map_or(note, |level| note.with_level(level.unwrap_or(note.level())))
         }
         (ValuePage::Sound, 1) => note.with_pan(balance(note.pan(), detents)),
         (ValuePage::Sound, 2) => note.with_engine_value(balance(note.engine_value(), detents)),
         (ValuePage::Sound, _) => {
-            let chance = i16::from(note.chance().number()) + 5 * detents;
-            let chance = u8::try_from((chance - chance.rem_euclid(5)).clamp(1, 100));
+            let chance = i16::from(note.chance().number()) + CHANCE_DETENT * detents;
+            let chance = chance - chance.rem_euclid(CHANCE_DETENT);
+            let (lowest, highest) = (Chance::MIN.number().into(), Chance::MAX.number().into());
+            let chance = u8::try_from(chance.clamp(lowest, highest));
             let chance = chance.map(Chance::new);
             chance.map_or(note, |chance| {
                 note.with_chance(chance.unwrap_or(note.chance()))
             })
         }
         (ValuePage::Rhythm, 0) => {
-            let timing = (i16::from(note.micro_timing()) + 4 * detents).clamp(-64, 64);
+            let timing = i16::from(note.micro_timing()) + DETENT * detents;
+            let timing = timing.clamp(-FURTHEST_TIMING, FURTHEST_TIMING);
             note.with_micro_timing(i8::try_from(timing).unwrap_or_default())
         }
         (ValuePage::Rhythm, 1) => {
             let repeats = note.repeats();
-            let count = (i16::from(repeats.count()) + detents).clamp(1, 8);
+            let most = i16::try_from(NOTE_REPEATS).unwrap_or(1);
+            let count = (i16::from(repeats.count()) + detents).clamp(1, most);
             let count = u8::try_from(count).unwrap_or(1);
             note.with_repeats(Repeats::new(count, repeats.level()).unwrap_or(repeats))
         }
@@ -441,7 +494,8 @@ pub(crate) fn turned(note: Note, page: ValuePage, knob: u8, detents: i8) -> Note
 }
 
 fn balance(value: Balance, detents: i16) -> Balance {
-    let moved = (i16::from(value.number()) + 4 * detents).clamp(-64, 64);
+    let (lowest, highest) = (Balance::MIN.number().into(), Balance::MAX.number().into());
+    let moved = (i16::from(value.number()) + DETENT * detents).clamp(lowest, highest);
     let moved = i8::try_from(moved).map(Balance::new);
     moved.map_or(value, |moved| moved.unwrap_or(value))
 }

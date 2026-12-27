@@ -131,21 +131,33 @@ impl Shown {
             | Screen::SaveQuestion => Moving::Nothing,
         };
         let screen = interface.screen();
-        let is_editor = screen == Screen::Steps;
-        let is_sound = screen == Screen::Sound;
         let view = View {
             screen,
-            track: (is_editor
-                || is_sound
-                || matches!(
-                    screen,
-                    Screen::Track | Screen::Note | Screen::Chop | Screen::Engines
-                ))
+            track: matches!(
+                screen,
+                Screen::Steps
+                    | Screen::Sound
+                    | Screen::Track
+                    | Screen::Note
+                    | Screen::Chop
+                    | Screen::Engines
+            )
             .then(|| interface.track()),
             page: match screen {
                 Screen::Sound => Some(interface.sound_page(session)),
                 Screen::Note => Some(interface.value_page() as u8),
-                _ => is_editor.then(|| interface.page()),
+                Screen::Steps => Some(interface.page()),
+                Screen::Overview
+                | Screen::Mixer
+                | Screen::Effects
+                | Screen::Macros
+                | Screen::FirstFree
+                | Screen::SecondFree
+                | Screen::Track
+                | Screen::Chop
+                | Screen::Engines
+                | Screen::Projects
+                | Screen::SaveQuestion => None,
             }
             .map(|page| (interface.clip().clip(), page)),
         };

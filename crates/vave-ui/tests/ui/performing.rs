@@ -1,4 +1,4 @@
-use vave_seq::{ClipIndex, Edit};
+use vave_seq::{ClipIndex, Edit, Launch};
 use vave_ui::{Button, Control, Knob, MixerRow, Screen, Send};
 
 use crate::stage::{Stage, black, button, clip, track, white};
@@ -391,13 +391,20 @@ fn edit_changes_nothing_that_plays_after_the_launch_came_true() {
 }
 
 #[test]
-fn play_in_a_step_editor_starts_its_clip() {
-    let mut stage = Stage::with_demo();
-    stage.open(0, 3);
-    stage.tap(white(0));
-    stage.tap(button(Button::Play));
-    stage.play(10);
-    assert_eq!(clips(&stage), [Some(3), None, None, None]);
+fn play_in_a_step_editor_or_on_the_pages_of_a_note_starts_the_clip() {
+    for screen in [Screen::Steps, Screen::Note] {
+        let mut stage = Stage::with_demo();
+        stage.open(0, 3);
+        stage.press(white(0));
+        if screen == Screen::Note {
+            stage.tap(button(Button::Edit));
+        }
+        stage.release(white(0));
+        assert_eq!(stage.interface.screen(), screen);
+        stage.tap(button(Button::Play));
+        stage.play(10);
+        assert_eq!(clips(&stage), [Some(3), None, None, None]);
+    }
 }
 
 #[test]
@@ -462,4 +469,35 @@ fn the_fill_key_adds_notes_in_every_bar_of_every_scene_of_the_demo() {
         let without = plain.starts_within(FOUR_BARS).len();
         assert!(after.abs_diff(without) <= 2, "the fill ends");
     }
+}
+
+#[test]
+fn the_key_of_an_empty_clip_that_plays_ends_it() {
+    let mut stage = Stage::new();
+    stage.open(0, 1);
+    stage.tap(button(Button::Play));
+    stage.play(100);
+    stage.tap(button(Button::Home));
+    assert_eq!(clips(&stage)[0], Some(1));
+    stage.tap(white(1));
+    let waiting = |stage: &Stage| {
+        let status = stage.session.status(&stage.patches);
+        status.track(track(0)).waiting()
+    };
+    assert_eq!(waiting(&stage), Launch::Stop);
+    stage.tap(white(1));
+    assert_eq!(
+        waiting(&stage),
+        Launch::Keep,
+        "a second press takes it back"
+    );
+    stage.tap(white(1));
+    stage.play(2_500);
+    assert_eq!(clips(&stage)[0], None);
+    stage.tap(white(1));
+    assert_eq!(
+        waiting(&stage),
+        Launch::Keep,
+        "it only selects the clip then"
+    );
 }

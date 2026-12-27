@@ -1,9 +1,10 @@
 //! The two pages with all values of a note.
 
-use vave_seq::{Level, Note, NoteNumbers, RepeatLevel};
+use vave_seq::{Level, Note, RepeatLevel};
 
 use super::{
     CARD_RADIUS, COLUMN, COLUMN_WIDTH, GAP, Label, PANEL_RADIUS,
+    note::{of_same_number, spend_search},
     sound::{self, VALUES_HEIGHT, VALUES_TOP},
     value, value_icons,
 };
@@ -18,9 +19,6 @@ use crate::{
 const PANEL: Area = Area::new(GAP, 26, 232, 114);
 const PICTURE_TOP: i16 = 38;
 const PICTURE_HEIGHT: i16 = 90;
-/// The estimated cycles to find the notes of the row, for each note of the clip. They are
-/// spent again after the last shape, so that a step with a long clip looks for them once.
-const SEARCH_CYCLES: u32 = 150;
 
 /// Draws the page in view for a note.
 pub(super) fn draw(
@@ -29,15 +27,10 @@ pub(super) fn draw(
     session: &Session,
     place: NotePlace,
 ) {
-    let cycles = u32::from(session.clip(place.clip).note_count()) * SEARCH_CYCLES;
-    canvas.spend(cycles);
+    spend_search(canvas, session, place.clip);
     let mut lane = Lane::new(place.number.number(), place.step.number() / PAGE_STEPS);
     lane.hold(place);
-    let mut numbers = NoteNumbers::default();
-    numbers.insert(place.number);
-    for note in session.clip(place.clip).notes_with(numbers) {
-        lane.add(note);
-    }
+    of_same_number(session, place).for_each(|note| lane.add(note));
     let Some(note) = lane.bars().find(|bar| bar.is_held).map(|bar| bar.note) else {
         return;
     };
@@ -52,7 +45,7 @@ pub(super) fn draw(
     }
     cards(canvas, note, page, colour);
     sound::marks(canvas, page as u8, 2);
-    canvas.spend(cycles);
+    spend_search(canvas, session, place.clip);
 }
 
 /// Draws the 16 steps of the row around the note, which is yellow.
@@ -167,7 +160,7 @@ fn repeats(canvas: &mut Canvas<'_>, note: Note, colour: Colour) {
         let length = i32::from(note.length().number().max(STEP_PULSES));
         i16::try_from(pulses * i32::from(WIDTH) / length).unwrap_or_default()
     };
-    let shift = columns(i32::from(note.micro_timing()) * i32::from(STEP_PULSES) / 256);
+    let shift = columns(notes::shift(note));
     let repeats = note.repeats();
     let count = i16::from(repeats.count());
     let width = (WIDTH / count - 4).min(11);

@@ -3,8 +3,7 @@
 use vave_engine::{Recording, chops::Chop};
 use vave_seq::{
     CLIP_STEPS, CLIPS, Changed, ClipId, ClipIndex, ClipStep, Command, Edit, HistoryError, Launch,
-    Level, NoteNumber, PULSES_PER_QUARTER, Pitch, SceneIndex, Status, TRACKS, TrackIndex,
-    TrackStatus,
+    NoteNumber, PULSES_PER_QUARTER, Pitch, SceneIndex, Status, TRACKS, TrackIndex, TrackStatus,
 };
 
 use crate::{
@@ -727,9 +726,11 @@ impl Interface {
         self.note.filter(|_| self.screen == Screen::Note)
     }
 
-    /// Returns the held note that the step editor shows large, if it does.
-    pub(crate) fn magnified_note(&self) -> Option<NotePlace> {
-        self.held_notes().last().filter(|_| self.is_magnified)
+    /// Returns the held note that the step editor shows large, if it does. Another key can
+    /// have removed the note.
+    pub(crate) fn magnified_note(&self, session: &Session) -> Option<NotePlace> {
+        let held = self.held_notes().last().filter(|_| self.is_magnified);
+        held.filter(|note| notes::get(session, *note).is_some())
     }
 
     /// Returns the numbers of the lowest and the highest note that the keys play.
@@ -879,6 +880,7 @@ impl Interface {
                 }
                 (_, Place::Black(number)) => self.light_of_sound(number).is_on(session.beat(), now),
             },
+            (_, Screen::Note) => false,
             (
                 _,
                 Screen::Overview
@@ -887,7 +889,6 @@ impl Interface {
                 | Screen::Macros
                 | Screen::FirstFree
                 | Screen::SecondFree
-                | Screen::Note
                 | Screen::Engines
                 | Screen::Projects
                 | Screen::SaveQuestion,
@@ -919,6 +920,7 @@ impl Interface {
 
     /// Chooses the sound of a black key in the step editor of drums or chops.
     fn press_sound_key(&mut self, number: u8, session: &mut Session) {
+        self.is_magnified = false;
         self.keep_held_notes();
         if let Some(sound) = self.sound_of_key(number) {
             self.show_sound(sound, session);
@@ -1057,8 +1059,8 @@ impl Interface {
 
     fn release_note(&mut self, note: HeldNote, is_tap: bool, session: &mut Session, now: Time) {
         let result = if note.is_changed {
-            notes::remove_covered(session, note.place)
-        } else if note.origin == Origin::New || !is_tap {
+            notes::remove_covered(session, note.place, |place| self.is_held(place))
+        } else if note.origin == Origin::New || !is_tap || self.is_held(note.place) {
             Ok(())
         } else if note.place.step == note.selected {
             notes::remove(session, note.place)
@@ -1066,6 +1068,7 @@ impl Interface {
             let pitch = Pitch::Note(note.place.number);
             session.change(&Edit::Split(note.place.clip, note.selected, pitch))
         } else {
+            self.finish_tap(session);
             self.tapped = Some(TappedNote {
                 place: note.place,
                 since: now,
@@ -1387,7 +1390,7 @@ impl Interface {
             (Screen::Steps, TrackKind::Synthesizer) => {
                 let steps = steps_of_page(direction);
                 page_beside(self.page, PAGES.into())
-                    .filter(|_| self.step_after(steps) != self.step)
+                    .filter(|_| self.step_after(steps, session) != self.step)
                     .map(|_| OctaveMove::Steps(steps))
             }
             (Screen::Track, TrackKind::Synthesizer) => octave(),
@@ -1544,15 +1547,26 @@ impl Interface {
     /// a turn must not change them.
     fn let_go_of_notes(&mut self, session: &mut Session) {
         let mut result = Ok(());
+        for hold in self.holds.iter().flatten() {
+            if let Action::Note(note) = hold.action
+                && note.is_changed
+            {
+                let is_held = |place| self.is_held(place);
+                result = result.and(notes::remove_covered(session, note.place, is_held));
+            }
+        }
         for hold in self.holds.iter_mut().flatten() {
             if let Action::Note(note) = hold.action {
-                if note.is_changed {
-                    result = result.and(notes::remove_covered(session, note.place));
-                }
                 hold.action = Action::Sound(note.place.clip.track());
             }
         }
         self.note(result);
+    }
+
+    /// Returns whether the key of a note is down.
+    fn is_held(&self, place: NotePlace) -> bool {
+        let mut holds = self.holds.iter().flatten();
+        holds.any(|hold| matches!(hold.action, Action::Note(note) if note.place == place))
     }
 
     fn turn_select(&mut self, detents: i8, session: &mut Session) {
@@ -1609,18 +1623,20 @@ impl Interface {
         }
     }
 
-    /// Returns the step that a turn selects in a melody. It lies after the start of every held
-    /// note, or on it.
-    fn step_after(&self, detents: i8) -> ClipStep {
+    /// Returns the step that a turn selects in a melody. While notes are held, it lies in the
+    /// clip, and after the start of each of them or on it.
+    fn step_after(&self, detents: i8, session: &Session) -> ClipStep {
         let step = notes::step(moved(self.step.number(), detents, CLIP_STEPS));
         let earliest = self.held_notes().map(|note| note.step).max();
-        earliest.map_or(step, |earliest| step.max(earliest))
+        let steps = session.clip(self.clip()).settings().steps().number();
+        let last = notes::step(steps - 1).max(self.step);
+        earliest.map_or(step, |earliest| step.min(last).max(earliest))
     }
 
     /// Moves the selected step of a melody, and the ends of the held notes with it.
     fn turn_step(&mut self, detents: i8, session: &mut Session) {
         self.finish_tap(session);
-        let step = self.step_after(detents);
+        let step = self.step_after(detents, session);
         if step == self.step {
             return;
         }
@@ -1635,7 +1651,11 @@ impl Interface {
     fn stretch_held_notes(&mut self, steps: i16, session: &mut Session) {
         let mut result = Ok(());
         for place in self.held_notes() {
-            result = result.and(notes::stretch(session, place, steps));
+            let is_next = |other: &NotePlace| {
+                (other.clip, other.number) == (place.clip, place.number) && other.step > place.step
+            };
+            let next = self.held_notes().filter(is_next).map(|note| note.step);
+            result = result.and(notes::stretch(session, place, steps, next.min()));
         }
         self.note(result);
     }
@@ -1660,22 +1680,22 @@ impl Interface {
 
     /// Launches a clip, or ends the one that plays. A second press takes this back while
     /// it still waits. The key of the clip that plays also takes back the launch of another
-    /// one. That of an empty clip only selects it with its track.
+    /// one. That of an empty clip that neither plays nor waits only selects it with its track.
     fn launch(&mut self, clip: ClipId, session: &mut Session) -> Action {
         self.remember(clip);
-        if !session.has_notes(clip) {
-            self.track = clip.track();
-            return Action::Clip(clip, Undo::Nothing);
-        }
         let track = clip.track();
         let start = Launch::Start(clip.clip());
+        let before = session.waiting_launch(track);
+        let is_playing = session.position(clip).is_some();
+        if !session.has_notes(clip) && !is_playing && before != start {
+            self.track = track;
+            return Action::Clip(clip, Undo::Nothing);
+        }
         if !session.is_running() {
             let_wait(session, track, start);
             session.command(Command::Start);
             return Action::Clip(clip, Undo::Stop);
         }
-        let before = session.waiting_launch(track);
-        let is_playing = session.position(clip).is_some();
         let next = match before {
             Launch::Stop | Launch::Start(_) if is_playing => Launch::Keep,
             _ if before == start => Launch::Keep,
@@ -1737,7 +1757,7 @@ impl Interface {
         let Some(number) = number else {
             return Action::Nothing;
         };
-        session.play(self.track, key, number, Level::FULL);
+        session.play(self.track, key, number);
         Action::Sound(self.track)
     }
 
@@ -1853,7 +1873,7 @@ impl Interface {
         self.end_replay(session);
         let key = Key::white(self.sound());
         if let (Some(key), Ok(number)) = (key, NoteNumber::new(self.sound())) {
-            session.play(self.track, key, number, Level::FULL);
+            session.play(self.track, key, number);
             self.replay = Some(Replay {
                 key,
                 since: now,
@@ -1888,7 +1908,7 @@ impl Interface {
             Origin::New
         };
         if !session.is_running() {
-            session.play(self.track, key, sound, Level::FULL);
+            session.play(self.track, key, sound);
         }
         Action::Note(HeldNote {
             place,
@@ -1911,7 +1931,7 @@ impl Interface {
         self.is_magnified = false;
         self.finish_tap(session);
         self.show_note(number.number());
-        session.play(self.track, key, number, Level::FULL);
+        session.play(self.track, key, number);
         let (step, origin) = if let Some(note) = notes::sounding(session, here) {
             let origin = first_tap.map_or(Origin::Old, |_| Origin::SecondTap);
             (note.step(), origin)

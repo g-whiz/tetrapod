@@ -24,6 +24,7 @@ mod performing;
 mod pictures;
 #[cfg(test)]
 mod projects;
+mod random;
 #[cfg(test)]
 mod sampler;
 #[cfg(test)]

@@ -28,6 +28,7 @@ fn the_keys_of_each_track_play_its_sounds_until_they_go_up() {
         stage.press(key);
         stage.play(100);
         assert_eq!(stage.sounding(), [sound]);
+        assert_eq!(stage.levels, [128], "keys play at full level");
         stage.release(key);
         stage.play(100);
         assert_eq!(

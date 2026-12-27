@@ -206,3 +206,18 @@ fn a_roll_goes_on_from_one_page_to_the_next() {
         assert!(quietest > editor.shade(&editor.draw(|note| note, &[]), 17));
     }
 }
+
+#[test]
+fn a_short_note_shows_as_many_repeats_as_have_room() {
+    for (editor, expected) in EDITORS.into_iter().zip([5, 5, 6]) {
+        let change = |note| roll(note, 8, RepeatLevel::Stays).with_level(Level::FULL);
+        let picture = editor.draw(change, &[]);
+        let start = (editor.y + 4) * 240 + 55 + editor.inset;
+        let shades = picture[start..start + 11 - 2 * editor.inset].iter();
+        let brightest = shades.clone().map(|pixel| brightness(*pixel)).max();
+        let bright = shades.map(|pixel| Some(brightness(*pixel)) == brightest);
+        let bright: Vec<_> = bright.collect();
+        let stripes = bright.chunk_by(|a, b| a == b).filter(|run| run[0]);
+        assert_eq!(stripes.count(), expected, "{editor:?}: {bright:?}");
+    }
+}

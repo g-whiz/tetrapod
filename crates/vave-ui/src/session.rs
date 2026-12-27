@@ -496,11 +496,11 @@ impl Session {
         peak.copied().unwrap_or_default()
     }
 
-    /// Starts a note that ends when the key goes up. A full inbox ends the notes of
+    /// Starts a note at full level that ends when the key goes up. A full inbox ends the notes of
     /// the track instead, so that none can hang.
-    pub(crate) fn play(&mut self, track: TrackIndex, key: Key, number: NoteNumber, level: Level) {
+    pub(crate) fn play(&mut self, track: TrackIndex, key: Key, number: NoteNumber) {
         let source = NoteSource::Key(key.number());
-        let note = LiveNote::new(source, Pitch::Note(number), level);
+        let note = LiveNote::new(source, Pitch::Note(number), Level::FULL);
         let arrival = Frames::new(self.block_start);
         if self.sequencer.note_on(track, note, arrival).is_err() {
             self.sequencer.release_all(track);

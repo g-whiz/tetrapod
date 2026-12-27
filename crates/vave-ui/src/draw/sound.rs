@@ -568,8 +568,7 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     let track = interface.track();
     let colour = theme::track(track).full;
     for (column, number) in (0..).zip(interface.sound_knobs(session).unwrap_or_default()) {
-        let x = GAP + column * COLUMN;
-        let area = Area::new(x, VALUES_TOP, COLUMN_WIDTH, VALUES_HEIGHT);
+        let area = value_area(column);
         let parameter = number.and_then(|number| {
             let (descriptor, stored) = session.sounds().get(track, number)?;
             Some((number, descriptor, stored))
@@ -599,10 +598,10 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
                 } else {
                     &shapes::SAW
                 };
-                canvas.icon(shape, (x + 10, VALUES_TOP + 20), text);
+                canvas.icon(shape, (area.x + 10, area.y + 20), text);
                 continue;
             }
-            Some(Symbol::Icon(icon)) => canvas.icon(icon, (x + 16, VALUES_TOP + 7), front),
+            Some(Symbol::Icon(icon)) => canvas.icon(icon, (area.x + 16, area.y + 7), front),
             None => {}
         }
         let (label, unit) = value::text(&descriptor, stored);
@@ -610,10 +609,19 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     }
 }
 
+/// Returns the area of the card above a knob.
+const fn value_area(column: i16) -> Area {
+    Area::new(
+        GAP + column * COLUMN,
+        VALUES_TOP,
+        COLUMN_WIDTH,
+        VALUES_HEIGHT,
+    )
+}
+
 /// Draws the empty card of a value, and returns its area.
 pub(super) fn value_card(canvas: &mut Canvas<'_>, column: i16, back: Colour) -> Area {
-    let x = GAP + column * COLUMN;
-    let area = Area::new(x, VALUES_TOP, COLUMN_WIDTH, VALUES_HEIGHT);
+    let area = value_area(column);
     canvas.rounded(area, CARD_RADIUS, back);
     area
 }

@@ -319,7 +319,7 @@ const CHECKSUMS: [u32; 44] = [
     0x12b4_91ed,
     0x5421_937d,
     0x3ae5_3fbf,
-    0xc3f8_2dba,
+    0x295b_8372,
     0xf181_3d71,
 ];
 
@@ -535,6 +535,12 @@ impl RandomShape {
                     }
                 });
             }
+            9 => {
+                let ends = [x + part % width, x + width, x + width + radius];
+                let shades = [colour, Colour::new(9, 9, 200), Colour::new(200, 9, 9)];
+                let stripes: Vec<_> = ends.into_iter().zip(shades).collect();
+                canvas.stripes(area, &stripes);
+            }
             _ => canvas.text(
                 &SMALL,
                 ["1", "R108", "C#2"][usize::from(shade / 100)],
@@ -554,7 +560,7 @@ fn every_change_of_any_shape_reaches_the_display() {
         random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         i16::try_from((random >> 8) % u32::from(end.unsigned_abs())).unwrap()
     };
-    let ends = [10, 260, 260, 120, 120, 14, 210, 5];
+    let ends = [11, 260, 260, 120, 120, 14, 210, 5];
     let offsets = [0, -10, -10, 1, 1, 0, 0, 0];
     let mut shapes = [RandomShape([0; 8]); 9];
     let mut picture = Picture::new();

@@ -83,7 +83,7 @@ fn clips() -> impl Iterator<Item = ClipId> {
 
 fn draw_clip(song: &Song, clip: ClipId, rows: &mut [u16; PICTURE_ROWS as usize]) {
     let clip_view = song.clip(clip);
-    let numbers = NumberRange::of(Session::kind(clip.track()), clip_view.numbers());
+    let numbers = NumberRange::of(Session::kind(clip.track()), || clip_view.numbers());
     let count = numbers.rows(PICTURE_ROWS).max(PICTURE_ROWS);
     let pulses = u32::from(clip_view.settings().pulses());
     for note in clip_view.notes() {

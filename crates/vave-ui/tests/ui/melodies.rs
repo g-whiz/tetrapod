@@ -1,7 +1,9 @@
-use vave_seq::{ClipStep, Edit, Note, NoteLength, NoteNumber, Pitch};
+use vave_seq::{
+    ClipSettings, ClipStep, Edit, Note, NoteLength, NoteNumber, Pitch, StepCount, StepLength,
+};
 use vave_ui::{Button, Control, Knob, Screen};
 
-use crate::stage::{Stage, black, button, white};
+use crate::stage::{Stage, black, button, clip, white};
 
 /// The number of the leftmost key on track 2, whose octave starts lower.
 const LOWEST: u8 = 29;
@@ -59,7 +61,11 @@ fn held_keys_last_through_the_steps_and_shorten_on_the_way_back() {
     assert_eq!(lengths(&stage), [(4, 16), (4, 96)]);
     stage.turn(Knob::Select, 100);
     stage.release(white(0));
-    assert_eq!(lengths(&stage), [(4, 96), (4, 960)]);
+    assert_eq!(
+        lengths(&stage),
+        [(4, 96), (4, 192)],
+        "the clip has 16 steps"
+    );
 }
 
 #[test]
@@ -312,7 +318,7 @@ fn a_tap_at_another_step_does_not_count_as_a_second_one() {
 }
 
 #[test]
-fn a_note_keeps_at_least_a_step_and_ends_with_the_last_page() {
+fn a_note_keeps_at_least_a_step_and_ends_with_the_last_step() {
     let number = NoteNumber::new(LOWEST).unwrap();
     let note = |step: u8, length: u16| {
         let step = ClipStep::new(step).unwrap();
@@ -320,8 +326,11 @@ fn a_note_keeps_at_least_a_step_and_ends_with_the_last_page() {
     };
     for (length, turn, expected) in [(360, -1, 240), (1_920, 61, 62 * 240)] {
         let mut stage = melody();
-        let edit = Edit::Note(crate::stage::clip(2, 0), note(2, length));
-        stage.session.edit(&edit).unwrap();
+        let settings = ClipSettings::new(StepCount::new(64).unwrap(), StepLength::Sixteenth);
+        let settings = Edit::Settings(clip(2, 0), settings);
+        for edit in [settings, Edit::Note(clip(2, 0), note(2, length))] {
+            stage.session.edit(&edit).unwrap();
+        }
         stage.turn(Knob::Select, if turn < 0 { 3 } else { 2 });
         stage.press(white(0));
         stage.turn(Knob::Select, turn);
@@ -342,4 +351,71 @@ fn the_octave_buttons_move_the_selected_step_by_a_page() {
     stage.tap(white(1));
     let steps: Vec<_> = stage.notes(2, 0).iter().map(|note| note.0).collect();
     assert_eq!(steps, [3, 3 + 48]);
+}
+
+#[test]
+fn a_held_note_ends_with_the_clip() {
+    let mut stage = melody();
+    stage.turn(Knob::Select, 14);
+    stage.press(white(0));
+    stage.turn(Knob::Select, 5);
+    let length = |stage: &Stage| stage.session.song().clip(clip(2, 0)).settings().steps();
+    assert_eq!(stage.notes(2, 0), [(14, 32, LOWEST, 100)]);
+    assert_eq!(length(&stage).number(), 16);
+    stage.turn(Knob::Select, -1);
+    assert_eq!(
+        stage.notes(2, 0),
+        [(14, 16, LOWEST, 100)],
+        "the step stops there, too"
+    );
+}
+
+#[test]
+fn two_earlier_notes_that_are_tapped_together_both_go() {
+    let mut stage = melody();
+    stage.press(white(0));
+    stage.press(white(2));
+    stage.turn(Knob::Select, 3);
+    stage.release(white(0));
+    stage.release(white(2));
+    stage.wait(1_000);
+    assert_eq!(stage.notes(2, 0).len(), 2);
+    stage.press(white(0));
+    stage.press(white(2));
+    stage.wait(50);
+    stage.release(white(0));
+    stage.release(white(2));
+    stage.wait(1_000);
+    assert_eq!(stage.notes(2, 0), []);
+}
+
+#[test]
+fn a_tap_leaves_a_note_that_another_key_holds() {
+    let mut stage = melody();
+    stage.press(white(10));
+    stage.chord(button(Button::Seq), button(Button::OctaveUp));
+    stage.wait(1_000);
+    stage.tap(white(3));
+    assert_eq!(stage.notes(2, 0).len(), 1);
+}
+
+#[test]
+fn a_held_note_from_the_page_before_hides_a_later_one_that_it_covers() {
+    let picture = |has_covered: bool| {
+        let mut stage = melody();
+        let settings = ClipSettings::new(StepCount::new(32).unwrap(), StepLength::Sixteenth);
+        let settings = Edit::Settings(clip(2, 0), settings);
+        stage.session.edit(&settings).unwrap();
+        if has_covered {
+            stage.turn(Knob::Select, 8);
+            stage.tap(white(0));
+            stage.turn(Knob::Select, -8);
+        }
+        stage.turn(Knob::Select, 2);
+        stage.press(white(0));
+        stage.turn(Knob::Select, 20);
+        assert_eq!(stage.notes(2, 0).len(), 1 + usize::from(has_covered));
+        stage.drawn_from(0)[24 * 240..].to_vec()
+    };
+    assert_eq!(picture(true), picture(false));
 }

@@ -3,7 +3,7 @@
 use vave_seq::RepeatLevel;
 use vave_ui::{Button, Knob, Screen};
 
-use crate::stage::{Stage, button, white};
+use crate::stage::{Stage, black, button, white};
 
 /// Returns the pages of a note that begins on the second page of a clip.
 fn opened(on: u8) -> Stage {
@@ -110,4 +110,12 @@ fn keys_and_the_other_knobs_change_nothing_on_the_pages() {
     assert_eq!(stage.interface.screen(), Screen::Note);
     assert_eq!(stage.notes(0, 0), before);
     assert!(stage.is_lit(button(Button::OctaveUp)));
+}
+
+#[test]
+fn the_keys_are_dark() {
+    let mut stage = opened(0);
+    stage.press(white(2));
+    stage.press(black(2));
+    assert_eq!(stage.lit_keys(), (vec![], vec![]));
 }

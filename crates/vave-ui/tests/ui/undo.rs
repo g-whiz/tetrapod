@@ -172,3 +172,55 @@ fn a_note_beyond_the_end_is_refused_with_the_length_that_it_needs() {
     assert_eq!(settings.steps().number(), 16);
     assert_eq!(stage.notes(0, 1), before, "no note lies behind the end");
 }
+
+#[test]
+fn a_cut_that_the_undo_refuses_leaves_the_longer_note_alone() {
+    let mut stage = Stage::new();
+    stage.open(0, 1);
+    stage.turn(Knob::Select, 7);
+    stage.press(white(2));
+    stage.turn(Knob::Select, 3);
+    stage.release(white(2));
+    stage.wait(1_000);
+    stage.tap(button(Button::Seq));
+    stage.press(black(4));
+    for (clip, count) in [(0, 128), (1, 124), (2, 3)] {
+        stage.open(0, clip);
+        stage.turn(Knob::Select, -7);
+        let is_free = |note: &u8| clip != 1 || !(114..118).contains(note);
+        for note in (0..128).filter(is_free).take(count) {
+            if note > 0 && note % 16 == 0 {
+                stage.turn(Knob::Select, 1);
+            }
+            stage.tap(white(note % 16));
+        }
+    }
+    stage.open(0, 1);
+    stage.turn(Knob::Select, 7);
+    let before = stage.notes(0, 1);
+    assert_eq!(before.len(), 125);
+    stage.tap(white(4));
+    assert_eq!(
+        stage.interface.take_refusal(),
+        Some(HistoryError::StepTooLarge)
+    );
+    assert_eq!(stage.notes(0, 1), before);
+}
+
+#[test]
+fn an_undo_leaves_the_pages_of_a_note_for_the_clip_that_it_changes() {
+    let mut stage = Stage::new();
+    stage.open(2, 1);
+    stage.tap(white(5));
+    stage.open(0, 0);
+    stage.tap(white(3));
+    stage.open(2, 1);
+    stage.chord(white(5), button(Button::Edit));
+    assert_eq!(stage.interface.screen(), Screen::Note);
+    undo(&mut stage);
+    assert_eq!(stage.interface.screen(), Screen::Steps);
+    assert_eq!(stage.notes(0, 0), []);
+    assert_eq!(stage.notes(2, 1).len(), 1);
+    stage.tap(white(5));
+    assert_eq!(stage.notes(0, 0).len(), 1, "the editor shows the drums");
+}
