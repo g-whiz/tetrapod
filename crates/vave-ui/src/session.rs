@@ -420,10 +420,10 @@ impl Session {
     /// Returns the place in a clip that plays, or `None` while another clip of its
     /// track plays, or none.
     pub(crate) fn position(&self, clip: ClipId) -> Option<ClipPosition> {
-        let status = self.status(NO_SOUND).track(clip.track());
-        status
-            .position()
-            .filter(|_| status.clip() == Some(clip.clip()))
+        let playing = self.sequencer.clip(clip.track());
+        (playing == Some(clip.clip()))
+            .then(|| self.sequencer.position(clip.track()))
+            .flatten()
     }
 
     /// Changes the tempo, a launch, or another part of the playback.
