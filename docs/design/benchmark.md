@@ -445,6 +445,17 @@ The calibrated value is the main figure of this section. A case is within the li
 
 On 2026-12-27, a build with simple sounds took about 1.4 to 1.6 times its calibrated value on the unit, probably because of misses of the instruction cache (Section 2.4 of `docs/research/hardware.md`). That is 2.1 to 2.4 times the plain count of the emulator, which takes one cycle for each instruction and which this section does not use. Every statement here and in Section 5.6 that a load or a song fits is an estimate without this effect.
 
+On the same day, the songs of the real engine took 2.3 to 3.4 times their calibrated value on the unit, for the shares of the cores and without the interrupts (Section 2.5 of `docs/research/hardware.md`). Stages whose code is already in the cache come within 5% of it, so what is missing is mostly the cache.
+
+`just song-times-model` therefore adds a model of the cache and of the interrupts, and compares it with the answers of a unit. It was fitted to `song-busy`. For the two songs with two drum kits, which were not fitted, it is 5 and 6% too low for both cores together, and up to 12% too low for the share of CPU0.
+
+This is a proposal for `just device-cost`:
+
+- It prints a second figure for each kernel, with the misses of this model. The present figures stay beside it.
+- The figure of a kernel depends on where the linker places its code. It is therefore given for the image that is built, and a later build can differ.
+- The second image for the unit times code and constants of growing size, single instructions, RAM, and disturbances. The model then gets its shape and its cost from these cases and no longer from a song. All songs serve as the check.
+- The new figure becomes the main one when its largest error for the share of a core in the songs is at most 5%. Until then, a decision takes the measured times of the unit.
+
 The high value takes 10 cycles for each conditional branch that is taken. The low value takes 7.5 for a forward branch and 6.3 for a backward one, which is what regular loops on an FM-1 pay for each pass [MATRYOSHKA]. A regular loop is therefore not nearly free. The unit gave 6 cycles for each pass of the shortest loop. A branch that changes its direction irregularly costs no more than a regular one (Section 2.2.2 of `docs/research/hardware.md`).
 
 The tables show the slowest block of each load in thousands of cycles, with the whole image at `opt-level = "s"`, and with `opt-level = 3` for the sound engine. The profile of the firmware uses the second setting, as the end of this section explains. CPU1 may use 742, CPU0 371, and both together 1,114. "Left" is the limit less the calibrated value plus 3%, so a negative number is over the limit. "Other core" is what the work of the other core adds, at 0.1 cycle for each instruction [MATRYOSHKA-EMU]. The instructions are counted by `just device-cost`:
@@ -715,6 +726,21 @@ CPU1 may use 742, CPU0 371, and both together 1,114. The columns "Left" include 
 - No song changes a module in a slot. The block in which one insert changes takes up to 47 more than the block before, for a change from a distortion to an EQ (Section 8.1 of `docs/design/engine.md`).
 
 Cache misses, reads of samples from flash, the sequencer, and note effects are not in these figures (Section 5.5). A block runs code from 1,200 lines of 64 bytes in `song-slowest` and 1,212 in `song-busy`. That is twice what the cache of 512 lines holds. The hand-made load runs 627. If each line of `song-busy` missed once, this would add 582 to 873 thousand cycles (calculated), so the calibrated value does not show that the busy song fits. Only the unit can show it. Section 5.5 says how far a build with simple sounds exceeded its calibrated value there.
+
+#### Measurement on the Unit
+
+On 2026-12-27, the unit timed these songs with the code in flash and one core for both shares (Section 2.5 of `docs/research/hardware.md`). No song fits, not even with the free choice of a division:
+
+| Kernel | Both cores, estimate | Both cores, slowest block (measured) | Part of the 1,114 | CPU0, part of the 371 | CPU1, part of the 742 |
+| --- | --- | --- | --- | --- | --- |
+| `song-busy` | 855 | 2,707 | 2.43 | 2.32 | 2.49 |
+| `song-load` | 898 | 2,862 | 2.57 | 2.72 | 2.50 |
+| `song-drums` | 1,023 | 3,472 | 3.12 | 2.66 | 3.35 |
+| `song-slowest` | 1,169 | 4,134 | 3.71 | 3.34 | 3.90 |
+
+- The measured times include the interrupts, which take 15.9% and run on CPU0 only in the final firmware. The estimates of this section are from the build that was measured, so they differ by a few thousand from the table above.
+- By the model of the cache, misses take half of the slowest block of `song-busy`. Without them, the song would take 0.93 times the cycles of both cores, with the interrupts (calculated). A smaller cost of the misses, for example by hot code in RAM, therefore decides more than the count of instructions.
+- The conclusions above and in the tables below about what fits are estimates without misses, and the measurement shows that they do not hold for code that runs from flash. The differences between two variants still show which one needs fewer instructions.
 
 #### Division Between the Cores
 

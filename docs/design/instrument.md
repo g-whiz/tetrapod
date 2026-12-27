@@ -80,7 +80,7 @@ The first value holds the number of the report in its lower 8 bits and the finis
 
 One core renders both shares, one after the other. The figures therefore leave out that both cores share the bus and the flash, what the exchange between them takes, and that each core has only its own share in its cache. They include the interrupts, which run only on CPU0 later.
 
-`just check-device-song-times` runs this in the emulator and compares the numbers of instructions with those of `just device-cost`. They differ by at most 2% without the interrupts, and the check allows 3%. `just song-times FILE` prints the table for answers of the unit.
+`just check-device-song-times` runs this in the emulator and compares the numbers of instructions with those of `just device-cost`. They differ by at most 2% without the interrupts, and the check allows 3%. `just song-times FILE` prints the table for answers of the unit, and `just song-times-model FILE` compares them with a model of the caches. Section 2.5 of `docs/research/hardware.md` holds the results of 2026-12-27.
 
 The code runs from the flash, and this version cannot place it in RAM for a comparison. That needs unsafe code, because a section is chosen with an unsafe attribute, and the check of the build accepts unsafe code only in files that the dependency hash covers.
 

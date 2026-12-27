@@ -14,7 +14,7 @@ The FM-1 is built on a JieLi AC791N system on chip with two 32-bit cores, 578 KB
 
 This document covers the hardware. `docs/research/device-safety.md` covers flashing and recovery, and `docs/research/feasibility.md` covers what the hardware can carry.
 
-This project has read the flash of one unit (Section 4.2), timed instructions on it (Section 2.2), measured the clock of its own firmware (Section 2.3), compared the time for its sound with the emulator (Section 2.4), and read the battery count (Section 8). Every other figure in this document comes from a source, and "measured" means that the source says it measured. The research was done on 2026-12-22, and Section 2.1 on 2026-12-23. It has two parts. The first read web pages, mostly through a tool that summarizes them. The second read the repositories of the main projects, and its result is used wherever the two disagree.
+This project has read the flash of one unit (Section 4.2), timed instructions on it (Section 2.2), measured the clock of its own firmware (Section 2.3), compared the time for its sound with the emulator (Sections 2.4 and 2.5), and read the battery count (Section 8). Every other figure in this document comes from a source, and "measured" means that the source says it measured. The research was done on 2026-12-22, and Section 2.1 on 2026-12-23. It has two parts. The first read web pages, mostly through a tool that summarizes them. The second read the repositories of the main projects, and its result is used wherever the two disagree.
 
 The Evidence column uses these words:
 
@@ -249,7 +249,100 @@ The table compares the unit with two figures from a profile of the same build in
 - The display fell from 25 pictures per second while the song was stopped to between 0 and 2 while it played. The main loop draws only when no block is due, so nearly no time was left for drawing.
 - Blocks came late in the intervals whose mean was above 100%.
 
-One build ran on one unit. The full sound engine with a song has not been measured, and its factors can differ. The clock was not recorded with these figures.
+One build ran on one unit. The clock was not recorded with these figures. Section 2.5 holds the measurement of the full sound engine.
+
+### 2.5. The Sound Engine Compared With the Estimate and With a Model of the Cache
+
+On 2026-12-27, this project timed the songs of the real engine on its unit. The build was the silent test build of commit `1e7c2bbe`, whose package has a SHA-256 that starts with `87be2845`. Section 3.2 of `docs/design/instrument.md` describes the method and the reports. The unit ran 109 rounds at 319.9 MHz, by the status message. The interrupts took 15.9% of the time (calculated from the loop of known length).
+
+#### 2.5.1. Times
+
+The figures are thousands of cycles for a block of 128 frames, calculated from ticks of the crystal at 320 MHz. The estimate is the calibrated value of `just device-cost`. The slowest block is the one with the largest mean over all rounds. The factor is the slowest block without the share of the interrupts, divided by the estimate (calculated):
+
+| Song | Part | Estimate | Mean (measured) | Slowest (measured) | Factor |
+| --- | --- | --- | --- | --- | --- |
+| `song-busy` | CPU0 | 280 | 691 | 862 | 2.59 |
+| `song-busy` | CPU1 | 575 | 1,611 | 1,845 | 2.70 |
+| `song-busy` | Both | 855 | 2,303 | 2,707 | 2.66 |
+| `song-load` | Both | 898 | 2,321 | 2,862 | 2.68 |
+| `song-drums` | CPU0 | 361 | 809 | 987 | 2.30 |
+| `song-drums` | CPU1 | 662 | 2,150 | 2,484 | 3.16 |
+| `song-drums` | Both | 1,023 | 2,958 | 3,472 | 2.85 |
+| `song-slowest` | CPU0 | 461 | 1,059 | 1,239 | 2.26 |
+| `song-slowest` | CPU1 | 708 | 2,510 | 2,895 | 3.44 |
+| `song-slowest` | Both | 1,169 | 3,569 | 4,134 | 2.97 |
+
+One core rendered both shares, so the rows for CPU1 are not times of CPU1.
+
+One block of `song-busy` ran each stage three times in a row, in thousands of cycles (measured):
+
+| Stage | Factor in the song | First run | Second run | Third run |
+| --- | --- | --- | --- | --- |
+| Sampler | 2.91 | 284 | 162 | 138 |
+| First synthesizer | 2.39 | 367 | 308 | 308 |
+| Second synthesizer | 2.06 | 313 | 305 | 312 |
+| Drum kit | 3.91 | 884 | 787 | 792 |
+| Sum of the tracks | 2.19 | 61 | 33 | 31 |
+| Delay | 1.60 | 102 | 66 | 64 |
+| Reverb | 1.79 | 162 | 98 | 97 |
+| Limiter | 1.54 | 25 | 15 | 16 |
+
+- The last runs of the four mixer stages are within 5% of their estimate with the share of the interrupts. The costs of single instructions from Section 2.2 therefore also hold at 320 MHz for code that is in the cache (inferred).
+- The synthesizers and the drum kit gain little or nothing from a run directly before. Their code goes round once in each control tick of 32 frames and needs more lines than its places in the cache can hold (inferred from the model below).
+
+#### 2.5.2. Model of the Cache
+
+The emulator runner can let the time of the chip pass: the calibrated cost of each instruction, and a fixed cost for each line that a model of the caches lacks. The interrupts then come as often as on the chip. The image times itself as on the unit, and it was the same file, bit for bit.
+
+The cost of a miss was fitted to the means of `song-busy` and to the runs in a row, for 218 shapes of the cache, each with a cache of its own for constants and with a shared one. The fit used a recording of 7 rounds and least squares of the relative errors, in which each value of the song had half the weight of a run in a row. These are the root mean squares of the errors that remain, for the best shapes and for some others:
+
+| Shape | Constants | Cycles for a miss | Error of the fit |
+| --- | --- | --- | --- |
+| 28 KiB, 7 ways, 64 bytes, least recently used | Own cache | 408 | 9.2% |
+| 32 KiB, 8 ways, 64 bytes, first in first out | Shared | 434 | 9.7% |
+| 32 KiB, 8 ways, 64 bytes, least recently used | Shared | 483 | 9.9% |
+| 32 KiB, 8 ways, 64 bytes, least recently used | Own cache | 520 | 10.9% |
+| 32 KiB, 8 ways, 64 bytes, random | Own cache | 462 | 16.3% |
+| 32 KiB, 8 ways, 32 bytes, least recently used | Own cache | 326 | 18.5% |
+
+- The model takes 32 KiB in 8 ways with lines of 64 bytes and a cache of its own for constants. That is the shape that the sources give (Section 10), and not the one with the smallest error. The differences between the first four rows are too small to choose by them.
+- Lines of 32 bytes and random replacement fit clearly worse in this size.
+- A miss costs 408 to 520 cycles in these four shapes. Section 4.2 gives 411 (1.29 us at 320 MHz, calculated) and 480 from other projects.
+
+The songs that were not fitted show the error of the model. The values are for the slowest block. "Recording" is calculated from the 7 rounds, and "live" is what `just song-times-model` gives in 2 to 3 rounds:
+
+| Song | Fitted | Unit | Recording | Error | Live | Error |
+| --- | --- | --- | --- | --- | --- | --- |
+| `song-busy`, both | Yes | 2,707 | 2,596 | -4% | 2,542 | -6% |
+| `song-load`, both | No | 2,862 | 2,792 | -2% | 2,736 | -4% |
+| `song-drums`, CPU0 | No | 987 | 912 | -8% | 889 | -10% |
+| `song-drums`, CPU1 | No | 2,484 | 2,462 | -1% | 2,417 | -3% |
+| `song-drums`, both | No | 3,472 | 3,374 | -3% | 3,306 | -5% |
+| `song-slowest`, CPU0 | No | 1,239 | 1,105 | -11% | 1,090 | -12% |
+| `song-slowest`, CPU1 | No | 2,895 | 2,843 | -2% | 2,801 | -3% |
+| `song-slowest`, both | No | 4,134 | 3,949 | -4% | 3,891 | -6% |
+
+With the one factor of `song-busy`, `song-drums` would come out 7% too low and `song-slowest` 11% (calculated). The model is therefore only a little better for a whole song, but it also tells the stages apart, whose factors go from 1.5 to 4.0.
+
+By the model, the slowest block of `song-busy` splits like this, in thousands of cycles (calculated):
+
+| Part | CPU0 | CPU1 | Both |
+| --- | --- | --- | --- |
+| Instructions of the song | 288 | 587 | 874 |
+| Missing lines, at 520 cycles | 405 | 924 | 1,330 |
+| Instructions of the interrupts | 122 | 270 | 392 |
+| Sum | 815 | 1,781 | 2,596 |
+| Lines loaded | 779 | 1,777 | 2,557 |
+
+- Misses take half of the block. The song runs code from about 1,200 different lines, so each one is loaded about twice.
+- Nearly all missing lines hold instructions. Constants in flash account for at most 6 lines of a block. The songs play their recordings from RAM, so they do not show what samples in flash cost.
+- Without any miss, the song and the interrupts would take 1,040, which is 0.93 times the 1,114 of both cores (calculated).
+
+These limits apply:
+
+- The model is too low for the synthesizers, by 9 to 19% in the live run, also in the runs in a row. It is too high for the limiter, by up to 52%, and for the delay in the songs. The totals are better because these errors partly cancel. The causes are not known.
+- The shape was chosen with the same figures to which the cost was fitted, and all songs share the same code. Other code can lie outside these errors.
+- One unit and one build were measured, on one core. The work of the other core, the drawing, and DMA to the display are not in the figures.
 
 ## 3. FFT and Other DSP Units
 
@@ -442,7 +535,7 @@ No source confirms a signal that shows charging:
 | Core count | FM-1-RE says one core | Two. The datasheet and running firmware agree. |
 | DAC | FM-1-RE describes the chip's internal DAC | External I2S DAC, as working code uses |
 | Floating point | One project says there is no FPU [FOMA] | There is one. The vendor's documentation and [ISA] agree. |
-| Data cache | 24 KB, 32 KB, and different ways and line sizes in different sources | 32 KiB in 8 ways, from felucca-bsp's code and the chip maker, who gives the same for the instruction cache [JL-BOARD]. The line size is open: `cache.h` of the SDK defines `CACHE_LINE_COUNT` as 32 [JL-CACHE], and a probe found 64 bytes ([EMU] `XipCache`). The model of [MATRYOSHKA-EMU] uses 4 ways of 64-byte lines, which fitted an FM-1 better than 8 ways of 32-byte lines. |
+| Data cache | 24 KB, 32 KB, and different ways and line sizes in different sources | 32 KiB in 8 ways, from felucca-bsp's code and the chip maker, who gives the same for the instruction cache [JL-BOARD]. The line size is open: `cache.h` of the SDK defines `CACHE_LINE_COUNT` as 32 [JL-CACHE], and a probe found 64 bytes ([EMU] `XipCache`). The model of [MATRYOSHKA-EMU] uses 4 ways of 64-byte lines, which fitted an FM-1 better than 8 ways of 32-byte lines. The times of the sound engine on this unit also fit lines of 64 bytes better (Section 2.5). |
 | SRAM total | 578 KB in all, 512 KiB in the main region | Both can hold. No source itemizes the difference. |
 | High-speed USB | Excerpts of the AC7911B8 datasheet list it, on other pins | Full speed is assumed. No source shows those pins wired. |
 | USB endpoints | A vendor header allows 5. Community code uses EP0 to EP4. | Consistent if the 5 includes EP0 (inferred) |
@@ -459,7 +552,7 @@ Questions 1 to 9 and 12 need the unit. The first five shape the design.
 1. Which panel revision does this unit have? The clock that M-Bootloader 3.1 sets, which was also part of this question, is in Section 2.3.
 2. Does its CPU1 misread shared RAM in a long two-core memory test?
 3. How fast can code stream samples from flash while code also runs from flash?
-4. What do the FFT unit and the hardware EQ cost from Rust, and what does `f32` code cost at 320 MHz from flash, on each core? Section 2.2 answers the last part for CPU0 at 48 MHz in RAM only.
+4. What do the FFT unit and the hardware EQ cost from Rust, and what does `f32` code cost at 320 MHz from flash on CPU1? Section 2.5 answers the last part for the sound engine on CPU0.
 5. Does 10-channel USB audio run while the DAC plays?
 6. Can CPU1 use the FFT unit, and does the unit need aligned buffers?
 7. What is the interrupt latency while both cores and DMA use SRAM?
