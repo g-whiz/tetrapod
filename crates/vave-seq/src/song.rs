@@ -672,8 +672,8 @@ impl<'a> ClipView<'a> {
     }
 
     /// Returns the same notes in the groups in which they lie in memory, which a loop
-    /// reads with fewer instructions.
-    pub(crate) fn note_groups(self) -> impl Iterator<Item = &'a [Note]> + use<'a> {
+    /// reads with fewer instructions, and without a copy of each note.
+    pub fn note_groups(self) -> impl Iterator<Item = &'a [Note]> + use<'a> {
         let mut rest = usize::from(self.clip.note_count);
         let chunks = self.clip.chunks.iter().flatten();
         chunks

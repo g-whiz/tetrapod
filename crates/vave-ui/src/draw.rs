@@ -478,16 +478,17 @@ fn each_note(
     canvas: &mut Canvas<'_>,
     session: &Session,
     clip: ClipId,
-    mut draw: impl FnMut(&mut Canvas<'_>, Note),
+    mut draw: impl FnMut(&mut Canvas<'_>, &Note),
 ) {
-    const PART: u8 = 16;
-    let mut notes = session.clip(clip).notes().peekable();
-    while notes.peek().is_some() && !canvas.is_full() {
-        let part = notes.by_ref().take(PART.into());
-        if canvas.begin_part(u32::from(PART) * NOTE_CYCLES) {
-            part.for_each(|note| draw(canvas, note));
-        } else {
-            part.for_each(drop);
+    for notes in session.clip(clip).note_groups() {
+        if canvas.is_full() {
+            return;
+        }
+        let count = u32::try_from(notes.len()).unwrap_or_default();
+        if canvas.begin_part(count * NOTE_CYCLES) {
+            for note in notes {
+                draw(canvas, note);
+            }
         }
     }
 }
@@ -520,7 +521,7 @@ fn small_notes(
         i16::try_from(column.unwrap_or_default()).map_or(width, |column| column.min(width))
     };
     each_note(canvas, session, clip, |canvas, note| {
-        let Some(number) = notes::number(note) else {
+        let Some(number) = notes::number(*note) else {
             return;
         };
         let (numbers, rows, thickness, distance) = *rows_of_clip.get_or_insert_with(|| {
@@ -535,7 +536,7 @@ fn small_notes(
             return;
         }
         canvas.spend(PLACE_CYCLES);
-        let (left, right) = (column(notes::start(note)), column(notes::end(note)));
+        let (left, right) = (column(notes::start(*note)), column(notes::end(*note)));
         let length = (right - left - 10).max(18);
         canvas.fine(Area::new(area.x * 16 + left, y, length, thickness), colour);
     });
@@ -928,7 +929,7 @@ fn pages(
         (GAP + 3 + step / 16 * COLUMN) * 16 + step % 16 * 49
     };
     each_note(canvas, session, clip, |canvas, note| {
-        let Some(number) = notes::number(note) else {
+        let Some(number) = notes::number(*note) else {
             return;
         };
         let row = 120 + row(number);
@@ -937,7 +938,7 @@ fn pages(
         }
         canvas.spend(PLACE_CYCLES);
         let first = u16::from(note.step().number());
-        let end = (first + notes::steps(note)).min(u16::from(PAGES * PAGE_STEPS));
+        let end = (first + notes::steps(*note)).min(u16::from(PAGES * PAGE_STEPS));
         let mut start = first;
         let mut shade = None;
         while start < end {
@@ -946,7 +947,7 @@ fn pages(
             let gap = if page_end < end { 0 } else { 13 };
             let area = Area::new(place(start), row, steps * 49 - gap, 20);
             if canvas.touches(Area::new(area.x / 16, row / 16, area.width / 16 + 2, 3)) {
-                let shade = shade.get_or_insert_with(|| colour(note, number));
+                let shade = shade.get_or_insert_with(|| colour(*note, number));
                 canvas.fine(area, *shade);
             }
             start = page_end;
