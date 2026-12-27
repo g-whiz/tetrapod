@@ -214,7 +214,7 @@ The scenarios join those of `just check-device-recovery`. The runner sets the V1
 | 100 status requests in a row | No reset, only whole answers, and from 5 to 30 of them, because the others are dropped |
 | 100 status requests in 10 s | The supply flags are read 19 to 21 times |
 | Test command `13` behind 20 status requests | Watchdog reset, so no packet was lost |
-| Demo song at 60 MHz, where a block takes about 1.75 times as long as it lasts | No reset. The mean stays above the length of a block, at least half of the blocks count as late, and PLAY still reaches the instrument and lowers the load. |
+| Demo song at 48 MHz, where a block takes about 1.75 times as long as it lasts | No reset. The mean stays above the length of a block, at least half of the blocks count as late, and PLAY still reaches the instrument and lowers the load. |
 | The same with command `10`, command `12`, or the `7D` message | Watchdog reset at the normal time, or download mode with reason 1 |
 | Status request to the test build and to the release build | Bit 5 of `ss` set, and clear |
 | 8 status requests each millisecond and no keep-alive message for `keep_alive_s` | Download mode with reason 3 at the normal time |

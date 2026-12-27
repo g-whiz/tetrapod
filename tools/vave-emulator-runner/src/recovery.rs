@@ -57,7 +57,7 @@ const HELD_KEY: u8 = FIRST_KEY;
 const OTHER_KEY: u8 = FIRST_KEY + 2;
 
 /// A clock at which a block of the demo song takes longer than it lasts.
-const OVERLOAD_MHZ: u32 = 60;
+const OVERLOAD_MHZ: u32 = 48;
 
 /// Limits that no scenario waits for.
 pub(crate) const PATIENT: Parameters = Parameters {
