@@ -469,6 +469,22 @@ copy="$("${toolchain}/llvm/bin/llvm-nm" --format=just-symbols "${images}/vave-fi
 "${toolchain}/llvm/bin/llvm-objcopy" --add-symbol "${copy}=.text:0x0,function" "${work}/no-copy.elf" "${work}/late-copy.elf"
 expect_failure "in RAM, which may not be there yet" \
     "${root}/scripts/check-ram-code" "${ram_code}" "${work}/late-copy.elf"
+# Lets an entry of an interrupt lie in a function of the engine in flash that ends with a jump
+# to one in RAM, and in which no call leads there.
+tail="$("${toolchain}/llvm/bin/llvm-nm" --format=posix "${images}/vave-firmware-test.elf" |
+    sed -n 's/^_R.*8vave_dsp5noise.*5Noise3set [tT] \([0-9a-f]*\) .*/\1/p')"
+text="$("${toolchain}/llvm/bin/llvm-readelf" --wide --sections "${images}/vave-firmware-test.elf" |
+    sed -n 's/^ *\[ *[0-9]*\] \.text  *[A-Z]*  *\([0-9a-f]*\) .*/\1/p')"
+[[ -n "${tail}" && -n "${text}" ]] || die "the test build has no function that ends with a jump into RAM"
+printf -v tail '0x%x' "$((16#${tail} - 16#${text}))"
+for entry in vave_service_entry fm1_timer5_isr vave_exception_entry; do
+    "${toolchain}/llvm/bin/llvm-objcopy" --strip-symbol="${entry}" "${images}/vave-firmware-test.elf" "${work}/no-${entry}.elf"
+    expect_failure "it does not hold ${entry}" \
+        "${root}/scripts/check-ram-code" "${ram_code}" "${work}/no-${entry}.elf"
+    "${toolchain}/llvm/bin/llvm-objcopy" --add-symbol "${entry}=.text:${tail},function" "${work}/no-${entry}.elf" "${work}/tail-${entry}.elf"
+    expect_failure "in RAM, which may not be there yet" \
+        "${root}/scripts/check-ram-code" "${ram_code}" "${work}/tail-${entry}.elf"
+done
 expect_failure "vave_firmware::ram_code::load" \
     "${root}/scripts/check-ram-code" "${ram_code}" "${work}/no-copy.elf"
 
@@ -479,10 +495,10 @@ resize_stacks() {
 resize_stacks "${work}/small-main.elf" __sstack_top 0x01c7b800
 resize_stacks "${work}/small-interrupts.elf" __interrupt_stack_end 0x01c77b00
 
-# The entry for exceptions starts with `cli; csync; goto -2`. The first of them becomes
-# `[--sp] = rets`. The recovery core masks interrupts with the same instruction, so the
-# text holds all three.
-replace '\x60\x00\x20\x00\xf7\x9f' '\x10\x04\x20\x00\xf7\x9f' "${images}/vave-firmware.elf" \
+# The entry for exceptions starts with `cli; csync; r0 = 0x50000`. The first of them becomes
+# `[--sp] = rets`. Other code masks interrupts with the same instruction, so the text holds
+# all three. The last byte of the third one is a line feed, where `sed` ends its line.
+replace '\x60\x00\x20\x00\x60\xe0\xa0$' '\x10\x04\x20\x00\x60\xe0\xa0' "${images}/vave-firmware.elf" \
     "${work}/exception-stack.elf"
 "${toolchain}/llvm/bin/llvm-objcopy" --strip-symbol=vave_exception_entry "${images}/vave-firmware.elf" \
     "${work}/no-exception.elf"

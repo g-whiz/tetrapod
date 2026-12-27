@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=scripts/fixtures/flash-gate/fake.bash
+source "${FAKE_LIBRARY}"
+[[ "$1" == */crates/vave-firmware/ram-code.txt ]]
+record "check-ram-code $(<"$2")"
+[[ "$(value check-ram-code good)" == good ]]

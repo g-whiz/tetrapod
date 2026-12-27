@@ -354,7 +354,7 @@ check-device-stack-depth: (device-build "vave-firmware") (device-build "vave-fir
 check-device-frame-sizes: (device-build "vave-dsp-check")
     @scripts/check-frame-sizes target/device/vave-dsp-check.elf
 
-# Check that the functions of crates/vave-firmware/ram-code.txt run from RAM in the test build, and that nothing else does except the clock switch
+# Check that the section for code in RAM of the test build holds the functions of crates/vave-firmware/ram-code.txt and no others, and that nothing calls them before they are copied
 [group('device')]
 check-device-ram-code: (device-build "vave-firmware-test")
     @scripts/check-ram-code crates/vave-firmware/ram-code.txt target/device/vave-firmware-test.elf

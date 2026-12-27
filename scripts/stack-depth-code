@@ -60,6 +60,8 @@ HELD_CALLS = {
 # interrupt leads to it. The stack pointer may be the fault that it handles.
 EXCEPTION_ENTRY = "vave_exception_entry"
 SERVICE_ENTRY = "vave_service_entry"
+# The interrupt of the 100 Hz clock, which the board support crate starts.
+TICK_ENTRY = "fm1_timer5_isr"
 RAM_CODE = ".ram_code"
 # The function that copies the code for RAM. The code is there once it returns.
 RAM_CODE_COPY = "vave_firmware::ram_code::load"
@@ -272,6 +274,9 @@ class Walk:
         self.known[start] = depth
         return depth
 
+    def visit(self, address, name):
+        """Sees each instruction that a function reaches, also behind a jump out of it."""
+
     def follow(self, start, name):
         image = self.image
         depths, ends = {}, {}
@@ -288,6 +293,7 @@ class Walk:
                     raise Rejection(f"{name} reaches {address:#x} with two depths of the stack")
                 continue
             depths[address] = depth
+            self.visit(address, name)
             code, after = image.decode(address)
             onward = ends.get(address, after)
             jump, push, pop = JUMP.fullmatch(code), PUSH.fullmatch(code), POP.fullmatch(code)
@@ -415,15 +421,21 @@ class WithoutRamCode(Walk):
             raise Rejection(f"{path} calls {self.image.function(start)[0]} in RAM, which may not be there yet")
         return super().from_start(start)
 
+    def visit(self, address, name):
+        if self.image.section(address) == RAM_CODE:
+            path = " > ".join(self.image.function(caller)[0] for caller in self.active)
+            raise Rejection(f"{path} jumps to {self.image.function(address)[0]} in RAM, which may not be there yet")
+
 
 def check_ram_code(directory, elf):
     image = Image(directory, elf)
     symbols = image.symbols
-    missing = [name for name in (RAM_CODE_COPY, SERVICE_ENTRY, EXCEPTION_ENTRY) if name not in symbols]
+    roots = (RAM_CODE_COPY, SERVICE_ENTRY, TICK_ENTRY, EXCEPTION_ENTRY)
+    missing = [name for name in roots if name not in symbols]
     if missing:
         raise Rejection(f"it does not hold {missing[0]}")
     walk = WithoutRamCode(image, symbols[RAM_CODE_COPY])
-    for name in (RAM_CODE_COPY, SERVICE_ENTRY, EXCEPTION_ENTRY):
+    for name in roots:
         walk.from_start(symbols[name])
     interrupts = len(walk.known)
     walk.from_start(symbols["__fm1_image_entry"])

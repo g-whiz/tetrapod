@@ -214,7 +214,7 @@ case_flash_writes_a_test_build_unattended() {
     contains output "the 5 V of the USB ports is off"
     contains output "keep-alive messages are sent in the tmux session"
     in_order "check-crates record of vave-firmware,record of vave-firmware-test," \
-        "check-build-record record of vave-firmware-test raw vave-firmware-test" "check-package package of vave-firmware-test linked vave-firmware-test" "check-flash-code linked vave-firmware-test" "check-clock-code" "check silence application of vave-firmware-test" \
+        "check-build-record record of vave-firmware-test raw vave-firmware-test" "check-package package of vave-firmware-test linked vave-firmware-test" "check-flash-code linked vave-firmware-test" "check-clock-code" "check-ram-code linked vave-firmware-test" "check silence application of vave-firmware-test" \
         "check sound raw vave-firmware," "check recovery-block raw vave-firmware,application of vave-firmware-test,core," \
         "check recovery raw vave-firmware,application of vave-firmware-test," "vave-unit status" "tmux new-session" \
         "uhubctl off" "sleep 15" "vave-unit status" "tmux kill-session -t =vave-keep-alive" "vave-unit download-mode" "m-flasher firmware" \
@@ -1657,6 +1657,7 @@ case_check_crates() { check_refuses check-crates broken "a crate is not the pinn
 case_check_build_record() { check_refuses check-build-record broken "the recovery hashes do not cover the build"; }
 case_check_unreadable_features() { check_refuses features nothing "the features of the build cannot be read"; }
 case_check_clock_code() { check_refuses check-clock-code broken "the clock check failed"; }
+case_check_ram_code() { check_refuses check-ram-code broken "the check of the code in RAM failed"; }
 case_check_silence() { check_refuses check-silence "frame 7 is not silent" "the analogue output is not silent"; }
 case_check_silence_otherwise() { check_refuses check-silence "the image reset the chip" "the emulator check silence failed"; }
 case_check_sound() { check_refuses check-sound "the wrong level" "the emulator check sound failed"; }
