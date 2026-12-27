@@ -294,7 +294,7 @@ impl Device {
         self.measure("mixer");
     }
 
-    /// Shows the low battery on the overview, the page of the battery, and then a full one.
+    /// Shows the low battery on the overview, the battery page, and then the page with three bars.
     fn show_battery(&mut self) {
         const BLOCKS_OF_HOLD: u32 = 70;
         self.set_battery(540);

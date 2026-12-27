@@ -37,7 +37,7 @@ pub(crate) const SAVE: Colour = Colour::new(48, 164, 108);
 /// The button that opens another project without saving.
 pub(crate) const DISCARD: Colour = Colour::new(229, 72, 77);
 
-/// The sign of a battery with one bar, and of one without a bar.
+/// The battery indicator with one bar, and of one without a bar.
 pub(crate) const LOW_BATTERY: Colour = Colour::new(247, 107, 21);
 pub(crate) const EMPTY_BATTERY: Colour = DISCARD;
 

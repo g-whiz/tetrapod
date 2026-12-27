@@ -129,7 +129,7 @@ impl fmt::Write for Label {
 
 pub(crate) fn screen(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, now: Time) {
     canvas.clear(theme::BACKGROUND);
-    if interface.shows_device() {
+    if interface.shows_battery() {
         battery::draw_page(canvas, interface.charge());
     } else {
         content(canvas, interface, session, now);

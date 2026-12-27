@@ -1,4 +1,4 @@
-//! The state of the battery, and the sign that shows it.
+//! The state of the battery, and the battery indicator.
 
 use crate::{
     Time,
@@ -6,22 +6,20 @@ use crate::{
     shapes, theme,
 };
 
-/// Whether the overview always shows the sign, or only while the battery is low.
-const IS_ALWAYS_ON_OVERVIEW: bool = false;
-
 /// The counts from which one, two, and three bars show.
 const THRESHOLDS: [i32; 3] = [531, 561, 591];
 /// How far past its threshold the count has to be until a bar changes.
 const HYSTERESIS: i32 = 4;
-/// How many readings in a row it has to be there, and how many the first bars wait for.
-const READINGS: u8 = 3;
+/// How many readings in a row it has to be there, how many the first bars wait for, and of how
+/// many the smoothing takes the median.
+const READINGS: usize = 3;
 const READING_MILLIS: u32 = 100;
 /// The parts of a count that the smoothed one has.
 const PARTS: i32 = 16;
 /// A reading moves the smoothed count by one part in this many of the way.
 const SMOOTHING: i32 = 8;
 
-/// What the sign shows.
+/// What the battery indicator shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Charge {
     /// The number of bars, or nothing before enough readings.
@@ -30,9 +28,9 @@ pub(crate) struct Charge {
 }
 
 impl Charge {
-    /// Returns whether the overview shows the sign.
+    /// Returns whether the overview shows the battery indicator.
     pub(crate) fn is_on_overview(self) -> bool {
-        IS_ALWAYS_ON_OVERVIEW || self.bars.is_some_and(|bars| bars < 2)
+        self.bars.is_some_and(|bars| bars < 2)
     }
 }
 
@@ -44,12 +42,13 @@ pub(crate) struct Battery {
     charge: Charge,
     /// The time of the last reading.
     read: Option<Time>,
-    /// The smoothed count in sixteenths. Before the first bars, it is the highest count,
-    /// so that one missed measurement at the start does not look like an empty battery.
+    /// The last readings, with the newest at the end.
+    latest: [u16; READINGS],
+    /// The smoothed median of these in sixteenths.
     smoothed: i32,
     /// The number of readings in a row that ask for another number of bars, or that came
     /// before the first bars.
-    readings: u8,
+    readings: usize,
 }
 
 impl Battery {
@@ -61,14 +60,15 @@ impl Battery {
         self.count = count;
     }
 
-    /// Returns whether the sign has changed.
+    /// Returns whether the battery indicator has changed.
     pub(crate) const fn set_host_connected(&mut self, is_connected: bool) -> bool {
         let is_new = self.charge.is_host_connected != is_connected;
         self.charge.is_host_connected = is_connected;
         is_new
     }
 
-    /// Takes a reading of the count if it is time. Returns whether the sign has changed.
+    /// Takes a reading of the count if it is time. Returns whether the battery indicator has
+    /// changed.
     pub(crate) fn advance(&mut self, now: Time) -> bool {
         let is_early = |read| now.millis_since(read) < READING_MILLIS;
         if self.read.is_some_and(is_early) {
@@ -78,14 +78,16 @@ impl Battery {
         let Some(count) = self.count else {
             return false;
         };
-        let count = i32::from(count) * PARTS;
+        self.latest.rotate_left(1);
+        self.latest[READINGS - 1] = count;
+        let count = i32::from(median(self.latest)) * PARTS;
         let Some(bars) = self.charge.bars else {
-            self.smoothed = self.smoothed.max(count);
             self.readings += 1;
             if self.readings < READINGS {
                 return false;
             }
             self.readings = 0;
+            self.smoothed = count;
             self.charge.bars = Some(bars_of(self.count(), 0, 0));
             return true;
         };
@@ -111,6 +113,12 @@ impl Battery {
     }
 }
 
+/// A single wrong reading never is the median, however far off it is.
+fn median(mut counts: [u16; READINGS]) -> u16 {
+    counts.sort_unstable();
+    counts[READINGS / 2]
+}
+
 /// Returns how many bars show for a count after this number of them. A threshold is higher
 /// by the hysteresis for a bar that is to appear, and lower for one that is to go.
 fn bars_of(count: i32, bars: u8, hysteresis: i32) -> u8 {
@@ -124,7 +132,7 @@ fn bars_of(count: i32, bars: u8, hysteresis: i32) -> u8 {
     })
 }
 
-/// The measures of the sign in pixels.
+/// The measures of the battery indicator in pixels.
 struct Size {
     body: (i16, i16),
     radius: i16,
@@ -164,8 +172,8 @@ static LARGE: Size = Size {
     bolt: (&shapes::LARGE_BOLT, 44, 48),
 };
 
-/// Draws the sign in small around a point, in front of what is there. Nothing shows before
-/// the first bars are known.
+/// Draws the small battery indicator around a point, in front of what is there. Nothing shows
+/// before the first bars are known.
 pub(crate) fn draw_small(canvas: &mut Canvas<'_>, (x, y): (i16, i16), charge: Charge) {
     const FREE: i16 = 2;
     let width = width(&SMALL, charge) + 2 * (FREE + 2);
@@ -175,12 +183,12 @@ pub(crate) fn draw_small(canvas: &mut Canvas<'_>, (x, y): (i16, i16), charge: Ch
         return;
     }
     canvas.rounded(area, SMALL.radius + FREE, theme::BACKGROUND);
-    sign(canvas, &SMALL, (x, y), charge);
+    indicator(canvas, &SMALL, (x, y), charge);
 }
 
-/// Draws the page of the device.
+/// Draws the battery page.
 pub(crate) fn draw_page(canvas: &mut Canvas<'_>, charge: Charge) {
-    sign(canvas, &LARGE, (120, 120), charge);
+    indicator(canvas, &LARGE, (120, 120), charge);
 }
 
 const fn width(size: &Size, charge: Charge) -> i16 {
@@ -192,7 +200,7 @@ const fn width(size: &Size, charge: Charge) -> i16 {
     bolt + size.body.0 + size.contact.0
 }
 
-fn sign(canvas: &mut Canvas<'_>, size: &Size, (x, y): (i16, i16), charge: Charge) {
+fn indicator(canvas: &mut Canvas<'_>, size: &Size, (x, y): (i16, i16), charge: Charge) {
     let mut left = x - width(size, charge) / 2;
     if charge.is_host_connected {
         let (icon, width, height) = size.bolt;

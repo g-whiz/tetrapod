@@ -326,7 +326,7 @@ enum Glo {
     Up,
     /// It has been down since this time and shows nothing yet.
     Down(Time),
-    /// The page of the device covers the screen.
+    /// The battery page covers the screen.
     Shown,
     /// It went down while the key of a clip was held, so it shows nothing.
     Used,
@@ -415,16 +415,15 @@ impl Interface {
         }
     }
 
-    /// Returns the present screen. The page of the device can cover it.
+    /// Returns the present screen. The battery page can cover it.
     #[must_use]
     pub const fn screen(&self) -> Screen {
         self.screen
     }
 
-    /// Returns whether the page of the device with the battery covers the screen, which it
-    /// does while GLO is held.
+    /// Returns whether the battery page covers the screen, which it does while GLO is held.
     #[must_use]
-    pub fn shows_device(&self) -> bool {
+    pub fn shows_battery(&self) -> bool {
         self.glo == Glo::Shown
     }
 
@@ -599,7 +598,7 @@ impl Interface {
             self.seq = Seq::Used;
         }
         match event {
-            Event::Press(Control::Key(_)) if self.shows_device() => {}
+            Event::Press(Control::Key(_)) if self.shows_battery() => {}
             Event::Press(Control::Button(_)) | Event::Turn(..) if self.glo != Glo::Up => {}
             Event::Press(Control::Key(key)) => self.press_key(key, session, now),
             Event::Release(Control::Key(key)) => self.release_key(key, session, now),
@@ -644,7 +643,7 @@ impl Interface {
 
     /// Returns the breakwater if the present screen shows it.
     pub(crate) fn shown_breakwater(&self) -> Option<&Breakwater> {
-        (self.screen == Screen::Overview && !self.shows_device()).then_some(&self.breakwater)
+        (self.screen == Screen::Overview && !self.shows_battery()).then_some(&self.breakwater)
     }
 
     pub(crate) const fn charge(&self) -> Charge {
@@ -898,7 +897,7 @@ impl Interface {
     }
 
     fn is_lit(&self, key: Key, session: &Session, status: &Status, now: Time) -> bool {
-        if self.shows_device() {
+        if self.shows_battery() {
             return false;
         }
         let is_down = self.hold(key).is_some();

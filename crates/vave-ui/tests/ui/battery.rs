@@ -20,7 +20,13 @@ fn read(stage: &mut Stage, count: u16, readings: u32) {
 fn hold_glo(stage: &mut Stage) {
     stage.press(button(Button::Glo));
     stage.wait(350);
-    assert!(stage.interface.shows_device());
+    assert!(stage.interface.shows_battery());
+}
+
+/// Returns what the overview shows without the water, which always moves.
+fn above_the_water(stage: &mut Stage) -> Vec<[u8; 2]> {
+    stage.draw();
+    stage.display[..216 * 240].to_vec()
 }
 
 /// Returns the number of shapes that the middle row of the display crosses.
@@ -90,16 +96,37 @@ fn single_and_missing_readings_move_no_bar() {
     read(&mut stage, 0, 1);
     read(&mut stage, 620, 2);
     assert_eq!(bars(&mut stage), 3, "the first measurement was missed");
-    for count in [400, 900] {
-        read(&mut stage, count, 1);
-        read(&mut stage, 620, 1);
-        assert_eq!(bars(&mut stage), 3);
-        read(&mut stage, 620, SETTLED);
+    for (count, expected) in [(620, 3), (575, 2), (545, 1), (500, 0)] {
+        read(&mut stage, count, SETTLED);
+        for wrong in [0, 1_023] {
+            read(&mut stage, wrong, 1);
+            assert_eq!(bars(&mut stage), expected, "{wrong} after {count}");
+            for number in 1..=20 {
+                read(&mut stage, count, 1);
+                let shown = bars(&mut stage);
+                assert_eq!(shown, expected, "{number} after {wrong} after {count}");
+            }
+        }
+    }
+    read(&mut stage, 620, SETTLED);
+    stage.interface.set_battery(None, false);
+    for _ in 0..SETTLED {
+        stage.wait(100);
         assert_eq!(bars(&mut stage), 3);
     }
-    stage.interface.set_battery(None, false);
-    stage.wait(10_000);
+}
+
+/// The median is one reading late. The smoothed count then passes 586 with its seventh
+/// reading, and the bar goes with the third reading past it.
+#[test]
+fn a_bar_follows_a_jump_of_the_count_after_a_second() {
+    let mut stage = Stage::with_demo();
+    read(&mut stage, 620, 3);
+    hold_glo(&mut stage);
+    read(&mut stage, 560, 9);
     assert_eq!(bars(&mut stage), 3);
+    read(&mut stage, 560, 1);
+    assert_eq!(bars(&mut stage), 2);
 }
 
 #[test]
@@ -150,13 +177,13 @@ fn a_held_glo_shows_the_page_over_every_screen_until_its_release() {
         let before = stage.display.clone();
         stage.press(button(Button::Glo));
         stage.wait(349);
-        assert!(!stage.interface.shows_device(), "{screen:?}");
+        assert!(!stage.interface.shows_battery(), "{screen:?}");
         stage.wait(1);
-        assert!(stage.interface.shows_device(), "{screen:?}");
+        assert!(stage.interface.shows_battery(), "{screen:?}");
         stage.wait(60_000);
         assert_eq!(bars(&mut stage), 3, "{screen:?}");
         stage.release(button(Button::Glo));
-        assert!(!stage.interface.shows_device());
+        assert!(!stage.interface.shows_battery());
         assert_eq!(stage.interface.screen(), screen);
         stage.draw();
         let rows = if screen == Screen::Overview { 216 } else { 240 };
@@ -170,7 +197,7 @@ fn a_tap_on_glo_shows_nothing() {
     let mut stage = Stage::with_demo();
     stage.tap(button(Button::Glo));
     stage.wait(1_000);
-    assert!(!stage.interface.shows_device());
+    assert!(!stage.interface.shows_battery());
 }
 
 #[test]
@@ -194,7 +221,7 @@ fn nothing_else_works_while_the_page_shows() {
     stage.play(100);
     assert!(!stage.session.is_running());
     assert_eq!(stage.starts, []);
-    assert!(stage.interface.shows_device());
+    assert!(stage.interface.shows_battery());
     stage.release(button(Button::Glo));
     assert_eq!(stage.interface.screen(), Screen::Overview);
     assert_eq!(stage.lit_keys().1, [0]);
@@ -206,16 +233,17 @@ fn a_button_that_goes_down_with_glo_does_nothing_after_it() {
     for name in [Button::Home, Button::Edit, Button::Seq] {
         for is_first in [false, true] {
             let mut stage = Stage::with_projects();
-            stage.tap(black(1));
+            if name == Button::Seq {
+                stage.open(0, 0);
+            } else {
+                stage.tap(black(1));
+            }
             let screen = stage.interface.screen();
             let (first, second) = if is_first {
                 (name, Button::Glo)
             } else {
                 (Button::Glo, name)
             };
-            if first == Button::Seq {
-                continue;
-            }
             stage.press(button(first));
             stage.press(button(second));
             stage.release(button(Button::Glo));
@@ -248,7 +276,7 @@ fn a_held_screen_key_goes_back_under_the_page() {
     stage.press(black(1));
     hold_glo(&mut stage);
     stage.release(black(1));
-    assert!(stage.interface.shows_device());
+    assert!(stage.interface.shows_battery());
     stage.release(button(Button::Glo));
     assert_eq!(stage.interface.screen(), Screen::Overview);
 }
@@ -258,9 +286,31 @@ fn glo_with_a_held_clip_does_not_show_the_page() {
     let mut stage = Stage::with_demo();
     stage.press(white(1));
     stage.press(button(Button::Glo));
+    let before = above_the_water(&mut stage);
+    stage.tap(button(Button::Edit));
+    stage.turn(Knob::Select, 1);
+    stage.turn(Knob::One, 3);
+    assert_eq!(stage.interface.screen(), Screen::Overview);
+    assert_eq!(difference(&before, &above_the_water(&mut stage)), None);
     stage.release(white(1));
     stage.wait(1_000);
-    assert!(!stage.interface.shows_device());
+    assert!(!stage.interface.shows_battery());
+    stage.release(button(Button::Glo));
+    hold_glo(&mut stage);
+}
+
+#[test]
+fn a_knob_does_nothing_before_the_page_shows() {
+    let mut stage = Stage::with_demo();
+    let before = above_the_water(&mut stage);
+    stage.press(button(Button::Glo));
+    stage.wait(100);
+    stage.turn(Knob::Select, 1);
+    assert!(!stage.interface.shows_battery());
+    assert_eq!(difference(&before, &above_the_water(&mut stage)), None);
+    stage.release(button(Button::Glo));
+    stage.turn(Knob::Select, 1);
+    assert_ne!(difference(&before, &above_the_water(&mut stage)), None);
 }
 
 #[test]
@@ -280,7 +330,7 @@ fn glo_goes_up_during_a_request_for_a_project() {
         .interface
         .finish_project_request(&mut stage.session, RequestOutcome::Done);
     stage.wait(1_000);
-    assert!(!stage.interface.shows_device());
+    assert!(!stage.interface.shows_battery());
 }
 
 /// Returns the first and the last row and column in which two displays differ.
