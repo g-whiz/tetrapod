@@ -583,7 +583,7 @@ impl<'pixels> Canvas<'pixels> {
     }
 
     /// Fills a rectangle with vertical stripes from the left to the right. Each one ends
-    /// before its column, and the last one at the right edge or before it.
+    /// before its column, but at the end of the one before or later, and in the rectangle.
     ///
     /// This is one shape, so it takes less time than a [`fill`](Self::fill) for each stripe.
     pub fn stripes(&mut self, area: Area, stripes: &[(i16, Colour)]) {
@@ -597,6 +597,7 @@ impl<'pixels> Canvas<'pixels> {
         let rows = self.rows_of(area);
         let first = Area::new(area.x, rows.start, area.width, 1);
         for (end, colour) in stripes {
+            let end = (*end).min(area.x + area.width).max(left);
             match &mut self.target {
                 Target::Pixels(_) => {
                     self.fill_pixels(
@@ -617,7 +618,7 @@ impl<'pixels> Canvas<'pixels> {
                     keys::add_area(keys, self.top, (Shape::Rounded, *colour), area, (1, 0, 0));
                 }
             }
-            left = *end;
+            left = end;
         }
         let place = |coordinate: i16| usize::try_from(coordinate).unwrap_or(0);
         let columns = self.columns_of(area.x..left);

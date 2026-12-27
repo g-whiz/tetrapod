@@ -78,6 +78,15 @@ fn stripes_look_like_a_fill_for_each_of_them() {
         });
         assert!(together == one_by_one, "stripes from column {x}");
     }
+    let outside = drawn(0, |canvas| {
+        let stripes = [(3, FRONT), (12, grey), (9, FRONT), (40, FRONT)];
+        canvas.stripes(Area::new(10, 0, 20, 8), &stripes);
+    });
+    let inside = drawn(0, |canvas| {
+        canvas.fill(Area::new(10, 0, 2, 8), grey);
+        canvas.fill(Area::new(12, 0, 18, 8), FRONT);
+    });
+    assert!(outside == inside, "the stripes stay in their area");
     let nothing = drawn(0, |canvas| canvas.stripes(Area::new(9, 9, 9, 9), &[]));
     assert!(nothing.iter().flatten().all(|pixel| *pixel == 0));
 }
