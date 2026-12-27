@@ -124,3 +124,21 @@ fn a_changed_chop_sounds_at_its_next_note() {
     assert!(before == same && before.iter().any(|frame| *frame != [0; 2]));
     assert!(unchanged != changed, "the sampler keeps the old chop");
 }
+
+#[test]
+fn the_song_plays_on_without_the_memory_of_its_reverb() {
+    let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    let mut session = Box::new(Session::new());
+    session.set_breaks(sound.breaks());
+    fill_with_demo(&mut session).unwrap();
+    let mut frames = vec![[0; 2]; SECOND];
+    let launch = Launch::Start(ClipIndex::new(0).unwrap());
+    session.command(Command::Launch(TrackIndex::new(3).unwrap(), launch));
+    session.command(Command::Start);
+    sound.render(&mut session, &mut frames);
+    let line = sound.take_reverb_line().unwrap();
+    line.fill(i16::MAX);
+    sound.render(&mut session, &mut frames);
+    assert!((1..1 << 23).contains(&peak(&frames)));
+    assert!(line.iter().all(|sample| *sample == i16::MAX));
+}

@@ -14,11 +14,14 @@ const DELAY_FRAMES: f32 = 12_032.0;
 const DELAY_LINE: usize = 12_288;
 const TICK: usize = TICK_FRAMES as usize;
 
+/// The samples that the reverb remembers.
+pub type ReverbLine = [i16; Reverb::LINE_SAMPLES];
+
 /// The lines of the delay and the reverb.
 #[derive(Debug)]
 pub(crate) struct Lines {
     delay: [i16; DELAY_LINE],
-    reverb: [i16; Reverb::LINE_SAMPLES],
+    reverb: ReverbLine,
 }
 
 impl Lines {
@@ -47,11 +50,12 @@ pub(crate) struct Bus {
     peaks: [f32; TRACKS],
     main: Stereo,
     sent: [Stereo; 2],
-    lines: &'static mut Lines,
+    delay_line: &'static mut [i16; DELAY_LINE],
+    reverb_line: Option<&'static mut ReverbLine>,
 }
 
 impl Bus {
-    pub(crate) fn new(lines: &'static mut Lines) -> Self {
+    pub(crate) fn new(Lines { delay, reverb }: &'static mut Lines) -> Self {
         let silent = StereoGain::new(0.0, 0.0);
         Self {
             channels: [silent; TRACKS],
@@ -66,8 +70,14 @@ impl Bus {
             peaks: [0.0; TRACKS],
             main: [[0.0; TICK]; 2],
             sent: [[[0.0; TICK]; 2]; 2],
-            lines,
+            delay_line: delay,
+            reverb_line: Some(reverb),
         }
+    }
+
+    /// Gives the memory of the reverb away, which is silent from then on.
+    pub(crate) const fn take_reverb_line(&mut self) -> Option<&'static mut ReverbLine> {
+        self.reverb_line.take()
     }
 
     pub(crate) fn set_volume(&mut self, volume: f32) {
@@ -127,9 +137,13 @@ impl Bus {
     pub(crate) fn finish(&mut self) -> Stereo {
         let [delayed, echoed] = &mut self.sent;
         let [left, right] = delayed;
-        self.delay.process(left, right, &mut self.lines.delay);
+        self.delay.process(left, right, self.delay_line);
         let [left, right] = echoed;
-        self.reverb.process(left, right, &mut self.lines.reverb);
+        if let Some(line) = self.reverb_line.as_deref_mut() {
+            self.reverb.process(left, right, line);
+        } else {
+            *echoed = [[0.0; TICK]; 2];
+        }
         for sent in &self.sent {
             add(&mut self.main, [&sent[0], &sent[1]]);
         }

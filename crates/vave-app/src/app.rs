@@ -158,7 +158,9 @@ impl App {
             return;
         }
         if self.plays_demo {
-            self.timer = SongTimer::new(&self.storage.timing, self.clock);
+            let (timing, clock) = (&self.storage.timing, self.clock);
+            let line = self.sound.take_reverb_line();
+            self.timer = line.and_then(|line| SongTimer::new(timing, line, clock));
             return;
         }
         self.plays_demo = true;

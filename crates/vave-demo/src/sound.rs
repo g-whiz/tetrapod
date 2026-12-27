@@ -15,7 +15,7 @@ use vave_ui::{Session, fill_with_demo};
 
 use crate::{
     breaks,
-    bus::{Bus, Lines},
+    bus::{Bus, Lines, ReverbLine},
     drums::{Hit, KIT, Recipe},
 };
 
@@ -286,6 +286,23 @@ impl Sound {
     /// Sets the volume of both channels, from 0 to 1.
     pub fn set_volume(&mut self, volume: f32) {
         self.bus.set_volume(volume);
+    }
+
+    /// Gives the memory of the reverb to something else that runs in place of these sounds.
+    /// They play without a reverb from then on, and the next call returns nothing.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_demo::{Memory, Sound};
+    ///
+    /// static MEMORY: Memory = Memory::new();
+    /// let mut sound = Sound::new(&MEMORY);
+    /// assert!(sound.take_reverb_line().is_some());
+    /// assert!(sound.take_reverb_line().is_none());
+    /// ```
+    pub const fn take_reverb_line(&mut self) -> Option<&'static mut ReverbLine> {
+        self.bus.take_reverb_line()
     }
 
     /// Takes a voice away from the pads, down to one, when the sound does not finish

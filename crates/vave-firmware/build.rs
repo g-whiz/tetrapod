@@ -13,7 +13,7 @@ const APPLICATION_END: u32 = 0x020D_8000;
 /// The names of the functions that run from RAM.
 const RAM_CODE: &str = "ram-code.txt";
 /// The most bytes that these functions may take.
-const RAM_CODE_BYTES: u32 = 64 * 1024;
+const RAM_CODE_BYTES: u32 = 92 * 1024;
 /// The crates whose functions may run from RAM, as their names appear in those of
 /// functions. The recovery functions must not depend on a copy in RAM, so nothing
 /// that the start or an interrupt calls belongs here.

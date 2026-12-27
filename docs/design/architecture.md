@@ -387,7 +387,7 @@ The glide time and the glide curve are parameters of the track, so a clip can au
 
 ### 7.1. RAM
 
-The design uses the lower figure of 464 KiB. This split is a proposal for the benchmark:
+The linker script gives static data, code in RAM, and both stacks 496 KiB. This split takes 492 KiB with its reserve, so 4 KiB stay free besides the reserve (calculated). It is a proposal for the benchmark:
 
 | Use | KiB |
 | --- | --- |
@@ -396,7 +396,7 @@ The design uses the lower figure of 464 KiB. This split is a proposal for the be
 | Delay, about 1 s of stereo at 22.05 kHz, 16-bit | 88 |
 | Open project, and a second one for switching without a stop (OD-118) | 56 |
 | Audio, USB, and screen buffers | 40 |
-| Code that runs from RAM | 64 |
+| Code that runs from RAM | 92 |
 | Stacks and system | 32 |
 | Loops of the metal oscillators for both drum kits (Section 4.3.3 of `docs/design/engine.md`) | 15 |
 | Reserve | 9 |

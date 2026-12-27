@@ -39,7 +39,6 @@ pub(super) struct Memory {
     state: StaticCell<SongState>,
     loops: ConstStaticCell<[i16; SongPlayer::LOOP_SAMPLES]>,
     delay: ConstStaticCell<[i16; DELAY_SAMPLES]>,
-    line: ConstStaticCell<[i16; LINE_SAMPLES]>,
     results: ConstStaticCell<Results>,
 }
 
@@ -53,7 +52,6 @@ impl Memory {
             state: StaticCell::new(),
             loops: ConstStaticCell::new([0; _]),
             delay: ConstStaticCell::new([0; _]),
-            line: ConstStaticCell::new([0; _]),
             results: ConstStaticCell::new(Results::NONE),
         }
     }
@@ -217,18 +215,20 @@ impl fmt::Debug for SongTimer {
 }
 
 impl SongTimer {
+    /// Clears `line`, which the reverb of the songs uses.
+    ///
     /// # Panics
     ///
     /// Panics if another value has already used `memory`.
     #[inline(never)]
-    pub(super) fn new(memory: &'static Memory, clock: Clock) -> Option<Self> {
+    pub(super) fn new(
+        memory: &'static Memory,
+        line: &'static mut [i16; LINE_SAMPLES],
+        clock: Clock,
+    ) -> Option<Self> {
+        line.fill(0);
         let state = memory.state.init_with(|| const { SongState::new() });
-        let player = SongPlayer::new(
-            state,
-            memory.loops.take(),
-            memory.delay.take(),
-            memory.line.take(),
-        )?;
+        let player = SongPlayer::new(state, memory.loops.take(), memory.delay.take(), line)?;
         Some(Self {
             player,
             clock,
