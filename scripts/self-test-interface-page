@@ -50,11 +50,12 @@ chmod +x "${work}"/bin/*
 
 repository="${work}/repository"
 page="${repository}/crates/vave-web/page"
-mkdir -p "${repository}/scripts" "${page}" "${repository}/assets/rubik"
+mkdir -p "${repository}/scripts" "${page}" "${repository}"/assets/{breaks,rubik}
 cp -- "${scripts}"/{interface-page,page-common.bash,pinned-rust.bash} "${repository}/scripts/"
 cp -- "${scripts}"/../crates/vave-web/page/* "${page}/"
 printf 'licence\n' >"${repository}/LICENSE"
 printf 'font\n' >"${repository}/assets/rubik/Rubik.ttf"
+printf 'breaks\n' >"${repository}/assets/breaks/breaks.bin"
 printf 'target\n' >"${repository}/.gitignore"
 git init --quiet --initial-branch=main "${repository}"
 cd "${repository}"
