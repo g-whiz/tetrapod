@@ -1,5 +1,6 @@
 use vave_demo::Sound;
 use vave_recovery::LoadReport;
+use vave_ui::Session;
 
 use crate::clock::Clock;
 
@@ -16,7 +17,7 @@ impl SongTimer {
         match *self {}
     }
 
-    pub(super) const fn step(&mut self) {
+    pub(super) const fn step(&mut self, _: &mut Session) {
         match *self {}
     }
 

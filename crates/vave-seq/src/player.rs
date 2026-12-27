@@ -451,7 +451,7 @@ impl Sequencer {
     /// # Ok::<(), Box<dyn core::error::Error>>(())
     /// ```
     #[must_use]
-    pub fn status(&self, patches: &[Patch; TRACKS]) -> Status {
+    pub fn status<'a>(&self, patches: impl IntoIterator<Item = &'a Patch>) -> Status {
         let mut tracks = [TrackStatus::EMPTY; TRACKS];
         let is_playing = self.transport == Transport::Playing && !self.has_jumped;
         for ((status, track), patch) in tracks.iter_mut().zip(&self.tracks).zip(patches) {

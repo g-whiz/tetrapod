@@ -57,9 +57,11 @@ pub mod timing;
 
 pub use blocks::{BLOCK_FRAMES, BlockKernel, LINE_SAMPLES, Process};
 pub use digest::Digest;
-pub use engine::song::{PlayedSong, SongPlayer, SongState};
+pub use engine::song::{PlayedSong, SongPlayer, SongSequencer, SongState};
 pub use memory::{EngineMemory, Memory};
 pub use probe::Probes;
+pub use vave_engine::{Track, mixer::Mixer};
+pub use vave_seq::BlockOutput;
 
 /// The bits that stand for every NaN in the results.
 pub const CANONICAL_NAN: u32 = 0x7fc0_0000;

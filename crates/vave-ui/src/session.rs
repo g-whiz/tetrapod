@@ -14,7 +14,7 @@ use crate::{Key, Mixer, Sounds, Strip, chop, mixer::FULL, sound};
 
 /// Stands for the sound where it makes no difference, such as for the position in a
 /// clip.
-pub(crate) const NO_SOUND: &[Patch; TRACKS] = &[const { Patch::new() }; TRACKS];
+pub(crate) const NO_SOUND: [&Patch; TRACKS] = [const { &Patch::new() }; TRACKS];
 
 /// What makes the sound of a track.
 #[expect(
@@ -393,6 +393,11 @@ impl Session {
         &self.song
     }
 
+    /// Lends the song and its sequencer to a caller that plays without the interface.
+    pub const fn split(&mut self) -> (&Song, &mut Sequencer) {
+        (&self.song, &mut self.sequencer)
+    }
+
     /// Returns whether the song plays.
     #[must_use]
     pub const fn is_running(&self) -> bool {
@@ -408,7 +413,7 @@ impl Session {
     /// Returns what plays and what waits. `patches` holds the sound of each track, as
     /// for [`next_block`](Self::next_block).
     #[must_use]
-    pub fn status(&self, patches: &[Patch; TRACKS]) -> Status {
+    pub fn status<'a>(&self, patches: impl IntoIterator<Item = &'a Patch>) -> Status {
         self.sequencer.status(patches)
     }
 

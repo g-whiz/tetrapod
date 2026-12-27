@@ -2,8 +2,12 @@ use core::{fmt, hint::black_box, iter::zip};
 
 use static_cell::{ConstStaticCell, StaticCell};
 use vave_demo::Sound;
-use vave_kernels::{Event, PlayedSong, Probes, SongPlayer, SongState, load::DELAY_SAMPLES};
+use vave_kernels::{
+    BlockOutput, Event, Mixer, PlayedSong, Probes, SongPlayer, SongSequencer, SongState, Track,
+    load::DELAY_SAMPLES,
+};
 use vave_recovery::LoadReport;
+use vave_ui::Session;
 
 use crate::clock::Clock;
 
@@ -55,6 +59,9 @@ const LOOP_RUNS: u32 = 32;
 
 /// Everything that a [`SongTimer`] keeps outside of the stack.
 struct Memory {
+    tracks: [StaticCell<Track>; TRACKS],
+    mixer: StaticCell<Mixer>,
+    events: StaticCell<BlockOutput>,
     state: StaticCell<SongState>,
     delay: ConstStaticCell<[i16; DELAY_SAMPLES]>,
     probes: ConstStaticCell<Probes>,
@@ -63,11 +70,45 @@ struct Memory {
 
 /// The memory of the only measurement of a program.
 static MEMORY: Memory = Memory {
+    tracks: [const { StaticCell::new() }; _],
+    mixer: StaticCell::new(),
+    events: StaticCell::new(),
     state: StaticCell::new(),
     delay: ConstStaticCell::new([0; _]),
     probes: ConstStaticCell::new(Probes::new()),
     results: ConstStaticCell::new(Results::NONE),
 };
+
+fn track(cell: &'static StaticCell<Track>) -> &'static mut Track {
+    cell.init_with(|| const { Track::new() })
+}
+
+/// Returns before the next part is set up, so that its temporary copy leaves the stack.
+#[inline(never)]
+fn mixer(cell: &'static StaticCell<Mixer>) -> &'static mut Mixer {
+    cell.init_with(Mixer::new)
+}
+
+#[inline(never)]
+fn events(cell: &'static StaticCell<BlockOutput>) -> &'static mut BlockOutput {
+    cell.init_with(BlockOutput::new)
+}
+
+#[inline(never)]
+fn state(cell: &'static StaticCell<SongState>) -> &'static mut SongState {
+    cell.init_with(SongState::new)
+}
+
+/// Makes the sequencer of the instrument new. The project is lost with it.
+#[inline(never)]
+fn renew(session: &mut Session) {
+    *session = const { Session::new() };
+}
+
+fn sequencer(session: &mut Session) -> SongSequencer<'_> {
+    let (song, sequencer) = session.split();
+    SongSequencer::new(song, sequencer)
+}
 
 /// The sum of some times in ticks.
 #[derive(Clone, Copy, Debug)]
@@ -303,8 +344,12 @@ impl SongTimer {
         let loops = lines.delay.first_chunk_mut()?;
         loops.fill(0);
         lines.reverb.fill(0);
-        let state = MEMORY.state.init_with(|| const { SongState::new() });
-        let player = SongPlayer::new(state, loops, MEMORY.delay.take(), &mut lines.reverb)?;
+        let tracks = MEMORY.tracks.each_ref().map(track);
+        let mixer = mixer(&MEMORY.mixer);
+        let events = events(&MEMORY.events);
+        let state = state(&MEMORY.state);
+        let lines = (MEMORY.delay.take(), &mut lines.reverb);
+        let player = SongPlayer::new(tracks, mixer, events, state, loops, lines)?;
         Some(Self {
             player,
             probes,
@@ -324,9 +369,9 @@ impl SongTimer {
     /// Takes one step, of which the longest one plays a block with every stage three times.
     /// When it needs a transfer, it only waits, and gives up in the end.
     #[inline(never)]
-    pub(super) fn step(&mut self) {
+    pub(super) fn step(&mut self, session: &mut Session) {
         if self.rounds < ROUNDS {
-            self.take_step();
+            self.take_step(session);
         }
     }
 
@@ -376,16 +421,18 @@ impl SongTimer {
         }
     }
 
-    fn take_step(&mut self) {
+    fn take_step(&mut self, session: &mut Session) {
         self.step = match self.step {
             Step::Start(number) => {
                 let song = PlayedSong::ALL.get(number).copied();
-                self.player.start(song.unwrap_or(PlayedSong::Busy));
+                let song_to_start = song.unwrap_or(PlayedSong::Busy);
+                renew(session);
+                self.player.start(song_to_start, sequencer(session));
                 song.map_or(Step::BeginPair, |_| Step::Block(number, 0))
             }
             Step::Block(number, block) => {
                 if let Some(song) = PlayedSong::ALL.get(number) {
-                    let ends = self.time_block(*song, block);
+                    let ends = self.time_block(session, *song, block);
                     self.results.add_block(number, block, ends);
                 }
                 if block + 1 < SongPlayer::BLOCKS {
@@ -395,18 +442,18 @@ impl SongTimer {
                 }
             }
             Step::BeginPair => {
-                self.time_block(PlayedSong::Busy, 0);
+                self.time_block(session, PlayedSong::Busy, 0);
                 Step::Pair
             }
             Step::Pair => {
-                let ends = [1, 2].map(|block| self.time_block(PlayedSong::Busy, block));
+                let ends = [1, 2].map(|block| self.time_block(session, PlayedSong::Busy, block));
                 for (sum, ends) in zip(&mut self.results.pair, ends) {
                     sum.add(ends[STAGES - 1]);
                 }
                 Step::Repeat
             }
             Step::Repeat => {
-                self.time_repeated_stages();
+                self.time_repeated_stages(session);
                 Step::Loop
             }
             Step::Loop => {
@@ -431,7 +478,8 @@ impl SongTimer {
             Step::Transfer(case, calls) => Step::Transfer(case, calls + 1),
             Step::StartPartial(number) => {
                 if let Some(song) = PARTIAL.get(number) {
-                    self.player.start(*song);
+                    renew(session);
+                    self.player.start(*song, sequencer(session));
                     Step::BeginPartial(number)
                 } else {
                     self.rounds += 1;
@@ -440,12 +488,12 @@ impl SongTimer {
             }
             Step::BeginPartial(number) => {
                 if let Some(song) = PARTIAL.get(number) {
-                    self.time_block(*song, 0);
+                    self.time_block(session, *song, 0);
                 }
                 Step::Partial(number)
             }
             Step::Partial(number) => {
-                self.time_partial(number);
+                self.time_partial(session, number);
                 Step::StartPartial(number + 1)
             }
         };
@@ -457,15 +505,17 @@ impl SongTimer {
     }
 
     /// Returns the ticks from the start of the block to the end of each stage.
-    fn time_block(&mut self, song: PlayedSong, block: u32) -> [u32; STAGES] {
+    fn time_block(&mut self, session: &mut Session, song: PlayedSong, block: u32) -> [u32; STAGES] {
         let mut ends = Ends::new(self.clock);
         self.player
-            .play_block(song, block, &mut |event| ends.take(event));
+            .play_block(song, sequencer(session), block, &mut |event| {
+                ends.take(event);
+            });
         ends.ticks
     }
 
-    fn time_repeated_stages(&mut self) {
-        let stages = self.repeat_stages();
+    fn time_repeated_stages(&mut self, session: &mut Session) {
+        let stages = self.repeat_stages(session);
         for (sums, runs) in zip(&mut self.results.repeated, stages) {
             for (sum, ticks) in zip(sums, runs) {
                 sum.add(ticks);
@@ -473,8 +523,8 @@ impl SongTimer {
         }
     }
 
-    fn time_partial(&mut self, number: usize) {
-        let stages = self.repeat_stages();
+    fn time_partial(&mut self, session: &mut Session, number: usize) {
+        let stages = self.repeat_stages(session);
         let Some(tracks) = self.results.partial.get_mut(number) else {
             return;
         };
@@ -485,10 +535,10 @@ impl SongTimer {
     }
 
     /// Returns the ticks of each run of every stage.
-    fn repeat_stages(&mut self) -> [[u32; REPEATS]; STAGES] {
+    fn repeat_stages(&mut self, session: &mut Session) -> [[u32; REPEATS]; STAGES] {
         let mut ends = Ends::<{ STAGES * REPEATS }>::new(self.clock);
         self.player
-            .repeat_stages(REPEATS, &mut |event| ends.take(event));
+            .repeat_stages(sequencer(session), REPEATS, &mut |event| ends.take(event));
         let times = differences(ends.ticks);
         let mut stages = [[0; REPEATS]; STAGES];
         for (stage, runs) in zip(&mut stages, times.as_chunks::<REPEATS>().0) {

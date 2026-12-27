@@ -104,7 +104,7 @@ impl Picture {
     pub const fn new() -> Self {
         Self {
             pixels: [[0; WIDTH]; ROWS],
-            curves: Curves::new(),
+            curves: const { Curves::new() },
             bytes: [0; PART * TILE_WIDTH * ROWS * 2],
             keys: [[None; TILES]; STRIPS],
             shown: None,

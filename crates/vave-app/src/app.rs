@@ -268,7 +268,7 @@ impl App {
     /// preparation.
     pub fn advance(&mut self, now: Time) {
         if let Some(measurement) = &mut self.measurement {
-            measurement.step();
+            measurement.step(self.session);
         } else {
             self.interface.advance(self.session, now);
         }
