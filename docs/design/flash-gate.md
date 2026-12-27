@@ -361,6 +361,15 @@ The exit status of `restart` does not show that the build runs. M-Flasher recogn
 
 `vave-unit wait` runs beside `m-flasher restart` and decides. If the unit answers the status request, it has returned. If it is in download mode, the build has failed, unless REC was held at the restart. The script then waits until M-Flasher lists the unit (Section 5) and reads the records. If neither happens within 60 s, the script stops and says that the owner has to be told.
 
+This check has one known fault. On 2026-12-27, the script ended with `the write is verified, but the unit did not leave download mode`, although the new build started seconds later. No marker and no stored failure remained. The cause was found by reading the code, and the run was not repeated:
+
+- `vave-unit wait` lists the units in download mode at its start, each with its USB device number. A unit that was not in this list counts at once as one that has come back in download mode.
+- `restart_unit` in `scripts/flash-unit` starts `m-flasher restart` in the background and `vave-unit wait` directly after it. It does not wait until M-Flasher has connected.
+- The unit got a new device number, or was missing in the first list, while M-Flasher still connected (inferred). `vave-unit wait` therefore ended with status 10 in less than 1 s. The output of M-Flasher held only `Connecting to` and not yet `Sent the restart`, which the script takes for a unit that did not leave download mode.
+- The script then ends M-Flasher. If it does so before the restart is sent, the unit stays in download mode, so the fault can also cause what it reports.
+
+The proposed fix is in `restart_unit` only. After it has started M-Flasher, the script waits until `restart.txt` has a line that starts with `Sent the restart`, until M-Flasher has ended, or for at most 30 s. Only then does it start `vave-unit wait`, whose first list then holds the present number. The restart itself can end within this wait, and `vave-unit wait` still finds the unit, because it asks for its status. The rule of `vave-unit` stays, because it finds a unit that returns to download mode between two looks. `just flash-gate-self-test` gets a case in which the unit changes its number before M-Flasher sends the restart. Neither file is on the dependency list, so the fix needs no bootstrap session. Until then, a person who sees this message checks with `just unit status` whether the build runs.
+
 `just unit-restart` does the same without a write, for a unit in download mode. It switches the 5 V off, waits until M-Flasher lists the unit (Section 5), prints the records before the restart, and refuses while the marker exists. Once it has checked this, it goes on when its SSH connection ends, so that the unit does not stay in download mode. If the unit runs a build of this project, it changes nothing and says `The unit is already running`. If other firmware such as V15 starts, the recipe fails once a write has begun from the Raspberry Pi 2, because a build of this project is then expected. Before the first write it succeeds and names the other firmware.
 
 Two cases of `unit-restart` are open:
