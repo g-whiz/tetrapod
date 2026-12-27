@@ -9,7 +9,8 @@ use vave_mod::{
 };
 use vave_seq::{
     ClipId, ClipIndex, ClipStep, Command, Edit, Event, Frames, LaneSettings, Launch,
-    LaunchQuantization, Note, NoteLength, NoteNumber, NoteSource, PhantomStep, Pitch, TickIndex,
+    LaunchQuantization, Note, NoteLength, NoteNumber, NoteSource, PhantomStep, Pitch, TRACKS,
+    TickIndex,
 };
 
 use crate::{
@@ -379,6 +380,88 @@ fn a_silent_track_takes_a_patch_at_once() {
             assert!(!is_silent(&player.render(1)));
         }
     }
+}
+
+#[test]
+fn a_load_is_pending_until_the_old_instrument_has_faded_out() {
+    let mut material = Material::new();
+    let material = material.lend();
+    let pending = |player: &mut Player<'_>| {
+        [(); FADE + 1].map(|()| {
+            player.render(1);
+            player.track.is_load_pending()
+        })
+    };
+    let mut player = Player::new(&material, &SYNTHESIZER);
+    assert_eq!(pending(&mut player), [false; FADE + 1]);
+
+    let sounding = Player::sounding(&material, &SYNTHESIZER);
+    assert!(!sounding.track.is_load_pending());
+    let mut player = sounding.clone();
+    player.stage.load(0);
+    assert_eq!(pending(&mut player), [true, true, false]);
+    let mut player = sounding;
+    player.stage.equip(0, &KIT);
+    assert_eq!(pending(&mut player), [true, true, false]);
+}
+
+/// Loads all four tracks, of which the first two sound, and returns how many load in
+/// each block. `may_load` gets the tracks and says whether the caller asks for the next load.
+fn loads_in_each_block(may_load: impl Fn(&[Track; TRACKS]) -> bool) -> Vec<usize> {
+    let mut material = Material::new();
+    let material = material.lend();
+    let mut stage = Stage::new(&material);
+    let mut tracks = Box::new([const { Track::new() }; TRACKS]);
+    for number in 0..TRACKS {
+        stage.equip(number, &SYNTHESIZER);
+        stage.load(number);
+    }
+    let pans: Vec<_> = stage
+        .patches
+        .iter()
+        .map(|patch| patch.parameter(Place::Channel, PAN).unwrap())
+        .collect();
+    let render = |stage: &mut Stage<'_>, tracks: &mut [Track; TRACKS]| {
+        stage.next_block();
+        for (number, track) in tracks.iter_mut().enumerate() {
+            track.render(&stage.input(number).with_shown(&pans[number..=number]));
+        }
+        stage.finish_block();
+        tracks.each_ref().map(|track| track.report().shown()[0])
+    };
+    for number in [0, 1] {
+        stage.press(number, 0, 0, (40, 128));
+    }
+    let mut old = [0.0; TRACKS];
+    for _ in 0..9 {
+        old = render(&mut stage, &mut tracks);
+    }
+    let mut waiting = 0..TRACKS;
+    let loads = (0..20).map(|_| {
+        if may_load(&tracks)
+            && let Some(number) = waiting.next()
+        {
+            stage.load(number);
+            stage.set(number, Place::Channel, PAN, Norm::ONE);
+        }
+        let new = render(&mut stage, &mut tracks);
+        let count = new.iter().zip(&old).filter(|(new, old)| new != old).count();
+        old = new;
+        count
+    });
+    loads.collect()
+}
+
+#[test]
+fn only_one_track_loads_in_a_block_if_the_caller_waits_for_pending_loads() {
+    let is_calm = |tracks: &[Track; TRACKS]| !tracks.iter().any(Track::is_load_pending);
+    let loads = loads_in_each_block(is_calm);
+    assert_eq!(loads.iter().sum::<usize>(), TRACKS);
+    assert_eq!(loads.iter().max(), Some(&1));
+
+    let loads = loads_in_each_block(|_| true);
+    assert_eq!(loads.iter().sum::<usize>(), TRACKS);
+    assert_eq!(loads.iter().max(), Some(&2));
 }
 
 /// Plays a note over a load and another one during the fade. `change` runs before each block

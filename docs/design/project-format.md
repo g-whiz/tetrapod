@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-26 |
+| Date | 2026-12-27 |
 | Applies to | The portable crate `vave-project`: the stored project, its versions, its validation, and the project store |
 
 ## Abstract
@@ -723,7 +723,7 @@ The firmware holds a second `Project` in RAM. It loads the next project there be
 The sizes are calculated for the device. Section 7.1 of `docs/design/architecture.md` proposes the 56 KiB as one row for both projects. The history belongs to the open project and is emptied by a switch, so it needs no second one.
 
 1. **Load in steps.** One call of `Store::load` takes an estimated 5 ms of a whole core for the usual project and 19 ms for the largest one (Section 9), and a block lasts 2.9 ms. The main loop therefore reads a few records at a time in the time that the engine leaves. The reader can go on in another call, as the check of a save does, but `Store::load` has no such form yet. The second `Project` is not playing, so one pass that empties it after a fault can replace the check and the transfer.
-2. **Switch.** At the launch time, the sequencer takes the song and the settings of the second project, and the engine takes its patches. It takes at most one patch per block, so the 4 tracks need 4 blocks, or 11.6 ms. All voices of the old project end, while the tails of the delay and the reverb go on. The first notes of a track can be late by up to 4 blocks, and by one more fade length if its instrument is of another kind (Section 9 of `docs/design/engine.md`).
+2. **Switch.** At the launch time, the sequencer takes the song and the settings of the second project, and the engine takes its patches. Only one track loads its patch in a block. A track whose old instrument still sounds fades it out over two blocks first, and the next track waits for it (Section 9 of `docs/design/engine.md`). The 4 tracks therefore need 4 blocks, or 11.6 ms, if all are silent, and 12 blocks, or 35 ms, if all sound (calculated). All voices of the old project end, while the tails of the delay and the reverb go on. The first notes of a track can be late by as much.
 3. **Save the old project later.** Flash is written only while playback is stopped (OD-18). If the old project has changes, it stays in the second place until playback stops, and the user can save it then. Until it is saved or dropped, no third project can be loaded.
 
 The alternative without a second project is to stop, load, and start again. The pause then lasts at least as long as the load.

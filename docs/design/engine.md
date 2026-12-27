@@ -3,8 +3,8 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-26 |
-| Applies to | The portable crate `vave-engine`, of which every step in Section 15 exists except 15 and a part of 17: tracks, instruments, voices, inserts, sends, mixer, and safety limiter |
+| Date | 2026-12-27 |
+| Applies to | The portable crate `vave-engine`, of which every step in Section 15 exists except a part of 15 and a part of 17: tracks, instruments, voices, inserts, sends, mixer, and safety limiter |
 
 ## Abstract
 
@@ -745,7 +745,7 @@ Physical modelling also needs a short delay line per voice, which holds one peri
 
 The proposal is 1,024 samples, for which Section 11 reserves the memory. A line that runs at half the rate for low notes, as the delay kernel does, reaches 21.5 Hz in the same memory.
 
-- The lines belong to the track and not to the instrument, because a slot holds two instrument states (Section 9) and lines inside them would take the memory twice. Only one instrument is rendered at a time, so one set suffices.
+- The lines belong to the track and not to the instrument, because an instrument may take at most 2,816 bytes (Section 11) and the lines of 4 voices take 8 KiB. A track has one instrument at a time, so one set suffices.
 - `TickContext` lends the lines to `render`, which then takes the context as `&mut`. This changes the inside of the crate and not its interface.
 - A takeover needs no second line, because the new note excites the sounding line again. A note in a free voice first writes its excitation over the part of the line that it uses, so nothing old is heard.
 
@@ -1472,7 +1472,7 @@ The firmware owns the `Patch` of each track. It lends the present one in every b
 | Instrument of another kind | As a whole patch |
 | Whole patch | The old instrument fades out with its voices, tails, and ring-downs, over the 256 frames of `FadeOut`. Then the track takes the whole patch, and the new instrument starts. Each insert of another kind crossfades from there. An insert of the same kind takes its new values over one tick, and the gains of the channel move over 128 frames from where they were. |
 
-A slot for a module holds two states: the present module and the one that leaves. The one that leaves is frozen, because its parameters are no longer in the patch.
+A slot for an insert holds two states: the present insert and the one that leaves. The one that leaves is frozen, because its parameters are no longer in the patch.
 
 - An insert crossfade costs one more insert for the length of a fade, or of two fades for a change to an EQ. If an insert changes again during it, the present insert freezes, and the newest choice follows when the crossfade has ended. Choices in between are skipped.
 - A new instrument of the same kind, set by a single change, keeps its voices and ramps to the new values. The sequencer ends the notes of the old instrument (rule 4 in Section 7.2 of `docs/design/sequencer.md`).
@@ -1498,7 +1498,12 @@ The rejected alternative was to render both instruments, which would make the mo
 
 The track may read the lent patch in any block. Whoever changes the patch therefore waits until the tracks of a block are finished, or lends a copy. This concerns CPU0, which changes the patches, while CPU1 renders.
 
-The firmware loads the patch of at most one track per block, because preparing the targets makes that tick expensive.
+At most one track loads its patch in a block during playback, because preparing the targets makes that tick expensive. One request per block is not enough for this: a silent track loads in the block of its request, and one that sounds loads two blocks later, so two requests can meet in one block. The caller therefore keeps to two rules:
+
+- It asks for at most one load in a block. A change of the kind of the instrument counts as a load.
+- It asks for no load of another track while `Track::is_load_pending` is true for one. The function says that the old instrument of the track still fades out.
+
+A load of a track that sounds then holds up the next one for two more blocks, so four such tracks need 12 blocks, or 35 ms (calculated).
 
 The limits of OD-49 and OD-52 concern several tracks, which the engine renders independently. The function `check_instruments` takes the kinds of the 4 tracks and returns an error for a second sampler or a third drum kit. The firmware calls it before each change of an instrument. `vave-project` does not call it, although it takes `Chop` and `Chops` from this crate. It checks the same limits in each load and save, against its catalogue, which uses `SAMPLER_TRACKS` (Section 3.4 of `docs/design/project-format.md`). `DRUM_TRACKS` joins with the drum kit.
 
@@ -1741,7 +1746,7 @@ All percentages are of the 371 and 742 thousand cycles of the core, and not of t
 
 - The pressure rises by 1 after a block that takes more than 100% of the limit, at most once per 8 blocks. A block that takes exactly the limit is not late. A lower threshold would be wrong. The budget fills up to 97% by design, so a correct plan would raise the pressure.
 - It falls by 1 after one second of calm blocks. A block within the limit is calm if it took no more than the last column says, which lies 5% above the level. It is also calm if its plan exceeded the budget of the level, because the level then has nothing left to take away.
-- The second case is needed because the last new note of each track always starts. Two synthesizers with all connections in use, and an EQ and a filter that move on each track, then take up to 79% of CPU0 at pressure 3, which is above the 75% of the table. Without this case, three late blocks at the start would leave such a song at pressure 3 for good, almost without voices.
+- The second case is needed because the last new note of each track always starts. Two synthesizers with all connections in use, and an EQ and a filter that move on each track, then take up to 80% of CPU0 at pressure 3, which is above the 75% of the table. Without this case, three late blocks at the start would leave such a song at pressure 3 for good, almost without voices.
 - Every song within the limit comes back to pressure 0 from each level if its blocks take at most 9% more than their plans. A block of such a song is always calm: a plan within the budget of pressure 1 takes at most 95% of the limit with this error and the reserve, and the other levels have more room (calculated). A single spike then lowers the budget for one second for each level.
 - A fixed threshold of 70% was rejected. A song that fills the budget of pressure 1 takes about 90% and would never come below it.
 - A song that is late at one level and fits well at the next goes back and forth between the two. It then has about one late block in each second. If this happens on the unit, the time until the fall has to grow with each return.
@@ -1800,7 +1805,7 @@ Stealing frees only voices. On CPU1, 233 for the mixer and 118 for the channels 
 - The sequencer, whose cost on the unit is unknown, and cache misses.
 - Dear inserts, such as several EQs on one track.
 
-One new voice on each track, with all connections in use, brings CPU0 to 268 and, with two synthesizers there, CPU1 to 501. This exceeds the budgets of pressure 3 on both cores. The plan then starts these notes, ends every other voice, and exceeds the budget. If blocks are still late at that point, only a limit on the modules of a project or a longer control tick helps (OD-51).
+One new voice on each track, with all connections in use, brings CPU0 to 270 and, with two synthesizers there, CPU1 to 503. This exceeds the budgets of pressure 3 on both cores. The plan then starts these notes, ends every other voice, and exceeds the budget. If blocks are still late at that point, only a limit on the modules of a project or a longer control tick helps (OD-51).
 
 ### 10.2. Errors
 
@@ -1953,7 +1958,7 @@ The tests of whole tracks drive the engine with a real `Sequencer`, because only
 - Output block: a block with a NaN or an infinity at any place becomes silent and is counted.
 - Limiter: for random input up to the largest `f32`, with random changes of the mixer and of the tempo, every sample stays within the ceiling. `vave-dsp` tests the kernel with NaN and infinities.
 - Changes: random patches, modules, and mixer changes in every block for 60 s keep the output finite and within the ceiling, and a refused change is counted. `just test-host` runs a short form, and `just test-host-long` the 60 s. After a change to another instrument, no note of the new one is lost, apart from those that Section 5 drops. After a `load` with the same instrument, no voice goes on, and each one that sounded ends.
-- Fade of an instrument: for each pair of instruments with all voices sounding, the two blocks after a load or a change of the kind are the sound that would have gone on, multiplied by the curve of `FadeOut`, and then there is silence. A low synthesizer note stays below the limit of Section 12.1, apart from the harmonics of its saw. Notes that wait give the same bits as notes that start after the fade on a new track. A knob turned in any block of the fade, a second load, and an instrument that changes and returns give the same bits as the final patch loaded at once. The lanes have the values of a track that loads nothing. While a clip plays, loads after every 1 to 17 blocks leave no voice.
+- Fade of an instrument: for each pair of instruments with all voices sounding, the two blocks after a load or a change of the kind are the sound that would have gone on, multiplied by the curve of `FadeOut`, and then there is silence. A low synthesizer note stays below the limit of Section 12.1, apart from the harmonics of its saw. Notes that wait give the same bits as notes that start after the fade on a new track. A knob turned in any block of the fade, a second load, and an instrument that changes and returns give the same bits as the final patch loaded at once. The lanes have the values of a track that loads nothing. While a clip plays, loads after every 1 to 17 blocks leave no voice. If the caller keeps to the rules of Section 9, only one of four tracks loads in a block, and without the second rule two do.
 - Overload, which the module `overload` passes: for random loads of two tracks with up to 10 voices and notes, the plan equals the best one that a plain model finds among all choices. The model has its own sums. The plan never exceeds the budget unless the last new note of each track does so alone, every loss is needed, a protected voice goes only if it does not fit beside newer protected ones, and the same input gives the same plan. The real `Voices` of each instrument, which carry out random plans, never cost more than the plan says by the table, with notes in every tick, unison, chokes, and changed limits. The same holds for the real `Kit` with 4 models, alone and mixed, with and without chokes. The kit ends exactly the hits that the plan names, and after each tick it reports the hits that sound, as a record of the test has them.
 - Pressure, which exists too: one spike, a lasting overload, a song that fills each level, one that stays between two thresholds, and one that goes back and forth between two levels. From each level, random songs whose costs the table describes rightly come back to 0, also if their last new notes exceed the budget, and if their blocks take up to 9% more than planned.
 - Overload, with the real parts: the plan keeps the budget while notes start in every tick, `song-busy` with a usual patch ends no voice, and a repeated hit in a kit that fits ends no voice of another track.
@@ -2035,6 +2040,7 @@ impl Track {
     pub fn render(&mut self, input: &TrackInput<'_>);
     pub const fn audio(&self) -> &TrackAudio;
     pub const fn report(&self) -> &TrackReport;
+    pub const fn is_load_pending(&self) -> bool;
 }
 impl<'a> TrackInput<'a> {
     pub const fn new(track: TrackIndex, events: &'a BlockOutput, patch: &'a Patch, recordings: &'a [Recording<'a>]) -> Self;

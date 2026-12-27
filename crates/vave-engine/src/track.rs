@@ -128,10 +128,16 @@ impl<'a> TrackInput<'a> {
     ///
     /// The patch arrives before the events of this block, or two blocks later if the
     /// instrument sounds. The documentation of [`TrackInput`] describes what happens until
-    /// then. The first tick with a new patch takes long, so a
-    /// caller does this for one track in a block at most. The automation lanes stop, until
-    /// [`Sequencer::resend_lanes`](vave_seq::Sequencer::resend_lanes) sends them again. The
-    /// caller also resends them when it changes the kind of the instrument.
+    /// then. The automation lanes stop, until
+    /// [`Sequencer::resend_lanes`](vave_seq::Sequencer::resend_lanes) sends them again.
+    ///
+    /// The first tick with a new patch takes long, so during playback only one track loads in
+    /// a block. A caller keeps to this if it asks for one load in a block at most, and for
+    /// none while [`Track::is_load_pending`] is true for another track. Otherwise a silent
+    /// track could load in the same block as one that has faded out.
+    ///
+    /// A change of the kind of the instrument is a load too, so the caller also resends the
+    /// lanes for it and counts it as one.
     #[must_use]
     pub const fn with_load(self) -> Self {
         Self {
@@ -140,10 +146,9 @@ impl<'a> TrackInput<'a> {
         }
     }
 
-    /// Names the changes that the lent patch has got since the last block. The track makes
-    /// them before the events of the block.
+    /// Names the changes that the lent patch has got since the last block.
     ///
-    /// A track takes the first [`PATCH_CHANGES`] of them. The rest is lost, and the track
+    /// The track makes them before the events of the block. It takes the first [`PATCH_CHANGES`] of them. The rest is lost, and the track
     /// counts one [`Fault::RefusedChange`] for all of it, however many changes that are. A
     /// caller with more changes, such as all parameters of a drum kit, uses
     /// [`with_load`](Self::with_load). A track that takes the whole patch in this block, or
@@ -296,6 +301,16 @@ impl Track {
     #[must_use]
     pub const fn report(&self) -> &TrackReport {
         &self.report
+    }
+
+    /// Returns whether the track still has to load a patch, because its old instrument fades
+    /// out.
+    ///
+    /// The load then comes in one of the next two blocks. A caller asks for no load of another
+    /// track until then, as [`TrackInput::with_load`] describes.
+    #[must_use]
+    pub const fn is_load_pending(&self) -> bool {
+        self.chain.leaving.is_some()
     }
 }
 
