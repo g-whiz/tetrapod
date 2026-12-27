@@ -535,7 +535,7 @@ Live recording is another way to enter a melody, and it comes later. Section 6 o
 
 ### 5.9. Drawing
 
-The edges of shapes, icons, and text are smoothed. The font is Rubik in two sizes.
+The edges of shapes, icons, and text are smoothed. The font is Rubik in two sizes, and in a third one for a name that is too wide for its card.
 
 - Flash: The coverage of the font and the icons takes about 32 KiB with 4 bits for each pixel (calculated from the tables), without the records of their sizes. The large size holds 80 characters. They count towards the 528 KiB for code and tables in Section 7.2 of `docs/design/architecture.md`. So do the outlines of Tetra, with an estimated 6.9 KB (Section 9 of `docs/design/tetra.md`).
 - RAM: The firmware builds a smoothed tile completely in RAM before it sends the tile to the screen. A tile of 60 x 60 pixels takes 7,200 bytes at 2 bytes for each pixel (calculated). It counts towards the 40 KiB for audio, USB, and screen buffers in Section 7.1 of the same document.
@@ -631,7 +631,7 @@ EDIT opens the first page of the selected card. OCT+ and OCT- then turn through 
 | 7 | Voices | Unison | `Voices` | `Unison` | `Detune` | `Spread` |
 | 8 | Voices | The glide | `Glide time` | `Glide curve` | `Glide when` | Free |
 
-The present code changes `Mix`, `Cutoff`, `Release`, and `Detune` with knobs 1 to 4 on the first screen. A value that has no effect at present is dim, such as `Detune` while `Unison` is off. The value `Connected` of `Glide when` shows as `Legato`, because the word is too wide for its card. The engine keeps its name, which stored projects contain.
+The present code changes `Mix`, `Cutoff`, `Release`, and `Detune` with knobs 1 to 4 on the first screen. A value that has no effect at present is dim, such as `Detune` while `Unison` is off. The value `Connected` of `Glide when` is too wide for its card in the small characters, so the card shows it in narrower ones.
 
 The synthesizer has no filter envelope of its own, so page 4 shows one of the four modulators of the track. The amount on page 3 is that of its connection to `Cutoff`. An envelope of `vave-mod` also has a hold and a bend (Section 5 of `docs/design/modulation.md`), which stay on the page of the modulator. Question 31 in Section 6 asks whether the envelope may take this place.
 

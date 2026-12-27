@@ -34,7 +34,6 @@ pub(super) fn text(parameter: &Descriptor, value: Norm) -> (Label, &'static str)
 /// Returns the part of a name that fits below an icon. A drum model is named by its machine.
 fn short(name: &'static str) -> &'static str {
     match name {
-        "Connected" => "Legato",
         _ if name.starts_with(|first: char| first.is_ascii_digit()) => {
             name.split(' ').next().unwrap_or(name)
         }

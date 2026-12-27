@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     Interface, Session,
-    canvas::{Area, Canvas, Colour, Icon, LARGE, Layer, SMALL},
+    canvas::{Area, Canvas, Colour, Icon, LARGE, Layer, NARROW, SMALL},
     pages::{CARDS, MAIN_VALUES, Picture, SynthesizerPicture},
     shapes,
     sound::{LEGATO, Sounds, SynthesizerSound},
@@ -613,11 +613,14 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     }
 }
 
-/// Writes a text around a column, in the large size if a card has room for it.
+/// Writes a text around a column, in the largest size for which a card has room.
 fn large_text_around(canvas: &mut Canvas<'_>, text: &str, (x, y): (i16, i16), colour: Colour) {
     let width = LARGE.width(text);
     if width <= COLUMN_WIDTH - 3 {
         canvas.text(&LARGE, text, (x - width / 2, y), colour);
+    } else if SMALL.width(text) > COLUMN_WIDTH {
+        let x = x - NARROW.width(text) / 2;
+        canvas.text(&NARROW, text, (x, y), colour);
     } else {
         text_around(canvas, text, (x, y), colour);
     }

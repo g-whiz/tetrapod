@@ -8,6 +8,7 @@ mod hits;
 mod holds;
 #[cfg(test)]
 mod large_view;
+#[cfg(test)]
 mod lights;
 #[cfg(test)]
 mod looks;
@@ -15,6 +16,7 @@ mod looks;
 mod melodies;
 #[cfg(test)]
 mod note_looks;
+#[cfg(test)]
 mod performing;
 #[cfg(test)]
 mod pictures;

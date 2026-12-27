@@ -5,4 +5,4 @@ pub use vave_canvas::{
     WIDTH,
 };
 
-pub use crate::shapes::{LARGE, SMALL};
+pub use crate::shapes::{LARGE, NARROW, SMALL};

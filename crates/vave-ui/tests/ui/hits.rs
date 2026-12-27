@@ -250,7 +250,7 @@ fn the_repeats_get_quieter_on_the_left_and_louder_on_the_right() {
     stage.turn(Knob::Two, 3);
     let rolled = stage.drawn_from(0);
     let top = |picture: &[[u8; 2]]| picture[..20 * 240].to_vec();
-    assert!(top(&picture) != top(&rolled));
+    assert_ne!(top(&picture), top(&rolled));
     stage.turn(Knob::Four, 2);
     assert!(
         top(&stage.drawn_from(0)) != top(&rolled),
