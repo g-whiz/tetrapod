@@ -19,6 +19,8 @@ const SCAN_HZ: u32 = Controls::SCAN_HZ / 2;
 const PERIOD: u32 = Timers::CRYSTAL_HZ / SCAN_HZ;
 const SCANS_PER_MILLISECOND: u32 = SCAN_HZ / 1_000;
 
+const NO_COUNT: u32 = u32::MAX;
+
 const PRESS: u8 = 0;
 const RELEASE: u8 = 1;
 const TURN: u8 = 2;
@@ -60,6 +62,8 @@ pub(crate) enum Input {
 /// The inputs in the form that [`encode`] gives them.
 static INPUTS: PacketQueue<64> = PacketQueue::new();
 static MILLIS: AtomicU32 = AtomicU32::new(0);
+/// The last count of the battery, or [`NO_COUNT`].
+static BATTERY: AtomicU32 = AtomicU32::new(NO_COUNT);
 static LIGHTS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 
 struct Service {
@@ -86,7 +90,8 @@ static SERVICE: Shared = Shared(UnsafeCell::new(None));
 
 /// Starts the scans.
 #[expect(unsafe_code, reason = "the handler is reached through a static")]
-pub(crate) fn start(timer: Timer2, controls: Controls) {
+pub(crate) fn start(timer: Timer2, mut controls: Controls) {
+    controls.enable_battery();
     let mut alarm = timer.into_alarm();
     alarm.arm_after(PERIOD);
     let service = Service {
@@ -105,6 +110,11 @@ pub(crate) fn start(timer: Timer2, controls: Controls) {
 /// Returns the time since the start.
 pub(crate) fn now() -> Time {
     Time::from_millis(MILLIS.load(Ordering::Relaxed))
+}
+
+/// Returns the last count of the battery.
+pub(crate) fn battery() -> Option<u16> {
+    u16::try_from(BATTERY.load(Ordering::Relaxed)).ok()
 }
 
 pub(crate) fn set_lights(lights: Lights) {
@@ -177,6 +187,8 @@ impl Service {
         let Some(scan) = self.controls.scan(&self.leds) else {
             return;
         };
+        let count = scan.battery_raw().map_or(NO_COUNT, u32::from);
+        BATTERY.store(count, Ordering::Relaxed);
         for packet in scan.events().filter_map(encode) {
             INPUTS.push(packet);
         }

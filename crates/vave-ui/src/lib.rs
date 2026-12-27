@@ -27,6 +27,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod battery;
 mod breakwater;
 pub mod canvas;
 mod chop;

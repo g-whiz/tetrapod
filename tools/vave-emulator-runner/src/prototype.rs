@@ -7,6 +7,10 @@ use crate::{
     machine::{describe_log, power_on},
 };
 
+/// The channel of the ADC that measures the battery, and a count of an empty one.
+const BATTERY_CHANNEL: usize = 3;
+const EMPTY_BATTERY: u16 = 500;
+
 const LOG: &[u8] = b"vave-prototype: started\n";
 const INSTRUCTIONS_PER_STEP: u32 = 20_000;
 const PIXELS: usize = 240 * 240;
@@ -16,6 +20,7 @@ const OCTAVE_UP: u8 = 1;
 const SEL: u8 = 3;
 const ENV: u8 = 4;
 const EDIT: u8 = 6;
+const GLO: u8 = 7;
 const HOME: u8 = 8;
 const SEQ: u8 = 11;
 const PLAY: u8 = 12;
@@ -178,6 +183,17 @@ pub fn check_prototype(image: &[u8]) -> Result<(), PrototypeError> {
     script.tap(PLAY)?;
     script.expect_new_screen("a key on the first screen")?;
     script.expect_lights()?;
+
+    script.key(GLO, true)?;
+    script.wait(400)?;
+    script.expect_new_screen("a held GLO")?;
+    let battery = &mut script.board.bus().soc.periph.adc_value[BATTERY_CHANNEL];
+    let full = core::mem::replace(battery, EMPTY_BATTERY);
+    script.wait(4_000)?;
+    script.expect_new_screen("an empty battery")?;
+    script.board.bus().soc.periph.adc_value[BATTERY_CHANNEL] = full;
+    script.key(GLO, false)?;
+    script.expect_new_screen("the release of GLO")?;
 
     script.tap(CLIP_KEYS[0])?;
     let level = script.wait(1_500)?;

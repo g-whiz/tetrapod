@@ -243,7 +243,8 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.event(Event::Turn(Knob::Three, 11));
     device.save("chop-close")?;
     show_projects(&mut device, &mut projects)?;
-    show_notes(&mut device)
+    show_notes(&mut device)?;
+    show_battery(&mut device)
 }
 
 /// A note as step, row, level, steps, repeats, micro-timing, chance, and pan.
@@ -361,6 +362,39 @@ fn show_notes(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
         device.save(&format!("{name}-early-page-2"))?;
         device.tap(Control::Button(Button::Home));
         device.event(Event::Release(key));
+    }
+    Ok(())
+}
+
+/// Shows each state of the battery on its page, and on the overview and the list of projects.
+fn show_battery(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    let sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    for (name, count, is_host_connected) in [
+        ("unknown", None, false),
+        ("three", Some(620), false),
+        ("two", Some(575), false),
+        ("one", Some(545), false),
+        ("empty", Some(515), false),
+        ("three-host", Some(620), true),
+        ("one-host", Some(545), true),
+    ] {
+        device.session = Session::new();
+        device.interface = Interface::new();
+        let mut projects = ProjectMemory::new();
+        sound.set_up(&mut device.session, &mut device.interface, &mut projects)?;
+        device.interface.set_battery(count, is_host_connected);
+        for _ in 0..5 {
+            device.play(35);
+        }
+        device.save(&format!("battery-overview-{name}"))?;
+        device.event(Event::Press(Control::Button(Button::Glo)));
+        device.now += 400;
+        let now = Time::from_millis(device.now);
+        device.interface.advance(&mut device.session, now);
+        device.save(&format!("battery-page-{name}"))?;
+        device.event(Event::Release(Control::Button(Button::Glo)));
+        device.tap(Control::Button(Button::Home));
+        device.save(&format!("battery-projects-{name}"))?;
     }
     Ok(())
 }

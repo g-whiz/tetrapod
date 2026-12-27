@@ -25,7 +25,7 @@ use self::{
     rows::{Editor, Row},
 };
 use crate::{
-    Interface, Miniature, MixerRow, ProjectNumber, Screen, Send, Session, Time, TrackKind,
+    Interface, Miniature, MixerRow, ProjectNumber, Screen, Send, Session, Time, TrackKind, battery,
     breakwater,
     canvas::{Area, Canvas, Colour, Icon, SMALL},
     chop::Edge,
@@ -129,6 +129,17 @@ impl fmt::Write for Label {
 
 pub(crate) fn screen(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, now: Time) {
     canvas.clear(theme::BACKGROUND);
+    if interface.shows_device() {
+        battery::draw_page(canvas, interface.charge());
+    } else {
+        content(canvas, interface, session, now);
+    }
+    if interface.shows_failure() {
+        failure(canvas);
+    }
+}
+
+fn content(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, now: Time) {
     match interface.screen() {
         Screen::Overview => overview(canvas, interface, session, now),
         Screen::Mixer => mixer(canvas, interface, session),
@@ -150,9 +161,6 @@ pub(crate) fn screen(canvas: &mut Canvas<'_>, interface: &Interface, session: &S
                 note_page::draw(canvas, interface, session, place);
             }
         }
-    }
-    if interface.shows_failure() {
-        failure(canvas);
     }
 }
 
@@ -252,6 +260,10 @@ fn overview(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, n
             }
         }
     }
+    if interface.charge().is_on_overview() {
+        let middle = (GAP + TRACK_SIZE.0 + GAP / 2, GAP + TRACK_SIZE.1 + GAP / 2);
+        battery::draw_small(canvas, middle, interface.charge());
+    }
 }
 
 fn projects(canvas: &mut Canvas<'_>, interface: &Interface) {
@@ -282,6 +294,8 @@ fn projects(canvas: &mut Canvas<'_>, interface: &Interface) {
             }
         }
     }
+    let middle = GAP + CARD_SIZE + GAP / 2;
+    battery::draw_small(canvas, (middle, middle), interface.charge());
 }
 
 /// Draws the clips of a project, a row for each track.

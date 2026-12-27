@@ -7,13 +7,14 @@ use crate::stage::{Stage, black, button, clip, white};
 
 const ROUNDS: u32 = 24;
 const EVENTS: u32 = 120;
-const BUTTONS: [Button; 6] = [
+const BUTTONS: [Button; 7] = [
     Button::OctaveDown,
     Button::OctaveUp,
     Button::Edit,
     Button::Home,
     Button::Seq,
     Button::Play,
+    Button::Glo,
 ];
 const KNOBS: [Knob; 7] = [
     Knob::Select,

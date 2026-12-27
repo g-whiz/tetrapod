@@ -4,7 +4,7 @@ use vave_seq::{
     ClipSettings, ClipStep, Edit, Note, NoteLength, NoteNumber, Pitch, StepCount, StepLength,
 };
 use vave_ui::canvas::{Area, Canvas, Colour, Layer, Palette, Pixels, ROWS, SMALL, Sprite, WIDTH};
-use vave_ui::{Button, Knob, Picture, Screen, Shown};
+use vave_ui::{Button, Knob, Picture, ProjectNumber, Screen, Shown};
 
 use crate::stage::{Stage, black, button, clip, track, white};
 
@@ -99,7 +99,35 @@ fn open_hit(stage: &mut Stage, hit: i8, page: u8) {
     }
 }
 
-const VIEWS: [View; 45] = [
+/// Gives the battery a count for long enough to show it.
+fn charge(stage: &mut Stage, count: u16, is_host_connected: bool) {
+    stage.interface.set_battery(Some(count), is_host_connected);
+    for _ in 0..3 {
+        stage.wait(100);
+    }
+}
+
+const VIEWS: [View; 49] = [
+    ("overview with a low battery and a host", |stage| {
+        charge(stage, 540, true);
+        stage.turn(Knob::Select, 1);
+    }),
+    ("projects with an empty battery", |stage| {
+        charge(stage, 500, false);
+        stage
+            .interface
+            .offer_projects(&[None; 4], ProjectNumber::default());
+        stage.tap(button(Button::Home));
+    }),
+    ("battery with a host", |stage| {
+        charge(stage, 620, true);
+        stage.press(button(Button::Glo));
+        stage.wait(350);
+    }),
+    ("battery before a reading", |stage| {
+        stage.press(button(Button::Glo));
+        stage.wait(350);
+    }),
     ("overview with a loud hit", |stage| {
         for _ in 0..20 {
             stage.session.set_peak(track(1), 0.5);
@@ -282,7 +310,11 @@ const VIEWS: [View; 45] = [
 /// The checksums of the pictures in the next test, in the order of [`VIEWS`]. A change
 /// of what a screen shows changes them. Look at the new picture before a new checksum
 /// goes in here.
-const CHECKSUMS: [u32; 45] = [
+const CHECKSUMS: [u32; 49] = [
+    0x4e6d_ad81,
+    0x59b3_e5f4,
+    0xc54d_47bc,
+    0xc642_60bd,
     0x8392_a051,
     0x07b9_51f3,
     0x2543_5b6a,

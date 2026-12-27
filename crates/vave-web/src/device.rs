@@ -15,6 +15,8 @@ const SAMPLE_RATE: u64 = 44_100;
 const STEPS: usize = 16;
 /// The number of times that the waveforms read samples after each block.
 const READS: usize = 8;
+/// The count of a full battery, which the simulated one has at first.
+const FULL_BATTERY: u16 = 640;
 /// The shortest time between the starts of two pictures.
 const PICTURE_MILLIS: u32 = 33;
 
@@ -76,6 +78,7 @@ impl Device {
     fn with_sound(sound: Sound) -> Self {
         let mut session = Box::new(Session::new());
         let mut interface = Interface::new();
+        interface.set_battery(Some(FULL_BATTERY), false);
         let mut projects = Box::new(ProjectMemory::new());
         let is_filled = sound.set_up(&mut session, &mut interface, &mut projects);
         debug_assert!(is_filled.is_ok(), "the demo project fits into a song");
@@ -121,6 +124,12 @@ impl Device {
     /// Sets the position of MASTER, from 0 to 1.
     pub fn set_volume(&mut self, volume: f32) {
         self.sound.set_volume(volume.clamp(0.0, 1.0));
+    }
+
+    /// Sets the count of the simulated battery, from 0 to 1,023, and whether a USB host is
+    /// connected. At first, the battery is full and no host is connected.
+    pub fn set_battery(&mut self, count: u16, is_host_connected: bool) {
+        self.interface.set_battery(Some(count), is_host_connected);
     }
 
     /// Renders the next block for the left and the right channel, and draws a part of

@@ -604,6 +604,10 @@ def draw_forbidden(paper):
     paper.line((4.5, 4.5), (19.5, 19.5))
 
 
+def draw_bolt(paper):
+    paper.fill([(10, 0.5), (0, 13.5), (7, 13.5), (5, 23.5), (16, 9.5), (8.6, 9.5)])
+
+
 # The name, and the drawings in the small and in the large size.
 HITS = [
     ("KICK", draw_kick, draw_large_kick),
@@ -686,6 +690,8 @@ ICONS = [
     ("MACROS", draw_macros, 48, 3.4),
     ("DISK", draw_disk, 60, 1),
     ("FORBIDDEN", draw_forbidden, 92, 7),
+    ("BOLT", draw_bolt, 14, 1),
+    ("LARGE_BOLT", draw_bolt, 48, 1),
 ]
 
 FONT_DOC = """///

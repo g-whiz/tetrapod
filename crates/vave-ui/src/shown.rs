@@ -86,6 +86,8 @@ struct View {
     screen: Screen,
     track: Option<TrackIndex>,
     page: Option<(ClipIndex, u8)>,
+    /// Whether the page of the device covers the screen.
+    is_covered: bool,
 }
 
 /// Stands for everything that the display shows.
@@ -122,6 +124,7 @@ impl Shown {
         changes: [u32; 2],
     ) -> Self {
         let moving = match interface.screen() {
+            _ if interface.shows_device() => Moving::Nothing,
             Screen::Overview => {
                 let status = session.status(NO_SOUND);
                 Moving::Tracks(each_track(|track| shown_track(status.track(track), now)))
@@ -173,6 +176,7 @@ impl Shown {
                 | Screen::SaveQuestion => None,
             }
             .map(|page| (interface.clip().clip(), page)),
+            is_covered: interface.shows_device(),
         };
         Self {
             changes,

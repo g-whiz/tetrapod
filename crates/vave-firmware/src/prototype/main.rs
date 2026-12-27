@@ -167,6 +167,8 @@ impl Device {
     }
 
     fn take_input(&mut self, now: Time) {
+        // This image has no USB, so no host is ever connected.
+        self.interface.set_battery(service::battery(), false);
         self.interface.advance(self.session, now);
         while let Some(input) = service::next_input() {
             match input {

@@ -9,6 +9,7 @@ use vave_seq::{
 use crate::{
     Button, Control, Event, Key, Knob, Lights, Miniature, MixerRow, ProjectNumber, ProjectRequest,
     Send, Session, Shown, Time, TrackKind,
+    battery::{Battery, Charge},
     breakwater::Breakwater,
     canvas::Canvas,
     chop::{self, Edge, View},
@@ -278,6 +279,7 @@ pub struct Interface {
     home: Home,
     edit: EditButton,
     seq: Seq,
+    glo: Glo,
     /// The knob that turned last with every key up, since when nothing else happened.
     turned: Option<(Knob, Time)>,
     /// The last edit that the song refused, for a caller that reports it.
@@ -289,6 +291,7 @@ pub struct Interface {
     /// The number of events, each of which can change what the display shows.
     events: u32,
     breakwater: Breakwater,
+    battery: Battery,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -315,6 +318,17 @@ enum Seq {
     /// The release leaves the step editor.
     Down,
     /// It has opened the step editor, or another control used it, so its release does nothing.
+    Used,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Glo {
+    Up,
+    /// It has been down since this time and shows nothing yet.
+    Down(Time),
+    /// The page of the device covers the screen.
+    Shown,
+    /// It went down while the key of a clip was held, so it shows nothing.
     Used,
 }
 
@@ -389,6 +403,7 @@ impl Interface {
             home: Home::Up,
             edit: EditButton::Up,
             seq: Seq::Up,
+            glo: Glo::Up,
             turned: None,
             refusal: None,
             projects: None,
@@ -396,13 +411,34 @@ impl Interface {
             asks_to_save: false,
             events: 0,
             breakwater: Breakwater::new(),
+            battery: Battery::default(),
         }
     }
 
-    /// Returns the present screen.
+    /// Returns the present screen. The page of the device can cover it.
     #[must_use]
     pub const fn screen(&self) -> Screen {
         self.screen
+    }
+
+    /// Returns whether the page of the device with the battery covers the screen, which it
+    /// does while GLO is held.
+    #[must_use]
+    pub fn shows_device(&self) -> bool {
+        self.glo == Glo::Shown
+    }
+
+    /// Sets the last count that the battery gave, from 0 to 1,023, and whether a USB host is
+    /// connected.
+    ///
+    /// The caller may call this as often as it likes. [`advance`](Self::advance) reads the
+    /// count ten times per second and smooths it. Without a count, the bars stay as they
+    /// are.
+    pub fn set_battery(&mut self, count: Option<u16>, is_host_connected: bool) {
+        self.battery.set_count(count);
+        if self.battery.set_host_connected(is_host_connected) {
+            self.events = self.events.wrapping_add(1);
+        }
     }
 
     /// Returns why the song refused a change since the last call, if it did.
@@ -483,13 +519,17 @@ impl Interface {
         }
     }
 
-    /// Lets the taps take effect that wait for a second one, and HOME when it is held.
+    /// Lets the taps take effect that wait for a second one, and HOME and GLO when they are
+    /// held. Also reads the count of the battery.
     ///
     /// Nothing does while a request for a project waits. Also takes the sign of a failed
     /// request away after a second.
     pub fn advance(&mut self, session: &mut Session, now: Time) {
-        if self.screen == Screen::Overview {
+        if self.shown_breakwater().is_some() {
             self.breakwater.advance(session.loudness(), now);
+        }
+        if self.battery.advance(now) {
+            self.events = self.events.wrapping_add(1);
         }
         if let Some(failure) = &mut self.failure
             && now.millis_since(*failure.since.get_or_insert(now)) >= FAILURE_MILLIS
@@ -509,6 +549,12 @@ impl Interface {
         {
             self.home = Home::Used;
             self.show(Screen::Overview, session);
+            self.events = self.events.wrapping_add(1);
+        }
+        if let Glo::Down(since) = self.glo
+            && now.millis_since(since) >= TAP_MILLIS
+        {
+            self.glo = Glo::Shown;
             self.events = self.events.wrapping_add(1);
         }
         if self
@@ -552,6 +598,8 @@ impl Interface {
             self.seq = Seq::Used;
         }
         match event {
+            Event::Press(Control::Key(_)) if self.shows_device() => {}
+            Event::Press(Control::Button(_)) | Event::Turn(..) if self.glo != Glo::Up => {}
             Event::Press(Control::Key(key)) => self.press_key(key, session, now),
             Event::Release(Control::Key(key)) => self.release_key(key, session, now),
             Event::Press(Control::Button(button)) => self.press_button(button, session, now),
@@ -573,6 +621,7 @@ impl Interface {
                     self.show(Screen::Track, session);
                 }
             }
+            Event::Release(Control::Button(Button::Glo)) => self.glo = Glo::Up,
             Event::Release(Control::Button(_)) => {}
             Event::Turn(knob, detents) => self.turn(knob, detents, session, now),
         }
@@ -594,7 +643,11 @@ impl Interface {
 
     /// Returns the breakwater if the present screen shows it.
     pub(crate) fn shown_breakwater(&self) -> Option<&Breakwater> {
-        (self.screen == Screen::Overview).then_some(&self.breakwater)
+        (self.screen == Screen::Overview && !self.shows_device()).then_some(&self.breakwater)
+    }
+
+    pub(crate) const fn charge(&self) -> Charge {
+        self.battery.charge()
     }
 
     /// Returns whether a place of the list holds a project, its picture, and whether it is
@@ -773,6 +826,7 @@ impl Interface {
     /// button whose light is [`Light::Off`] has no function on the present screen now.
     fn light(&self, button: Button, session: &Session) -> Light {
         if self.project_request().is_some()
+            || self.glo != Glo::Up
             || button == Button::Home && self.edit != EditButton::Up
             || button == Button::Edit && self.home != Home::Up
         {
@@ -843,6 +897,9 @@ impl Interface {
     }
 
     fn is_lit(&self, key: Key, session: &Session, status: &Status, now: Time) -> bool {
+        if self.shows_device() {
+            return false;
+        }
         let is_down = self.hold(key).is_some();
         let plays = || {
             self.hold(key)
@@ -1032,6 +1089,7 @@ impl Interface {
             Control::Button(Button::Home) => self.home = Home::Up,
             Control::Button(Button::Edit) => self.edit = EditButton::Up,
             Control::Button(Button::Seq) => self.seq = Seq::Up,
+            Control::Button(Button::Glo) => self.glo = Glo::Up,
             Control::Button(_) => {}
         }
     }
@@ -1109,6 +1167,8 @@ impl Interface {
             Button::Edit if !is_with_home && self.screen != Screen::SaveQuestion => {
                 self.press_edit(session);
             }
+            Button::Glo if self.held_clip().is_some() => self.glo = Glo::Used,
+            Button::Glo => self.glo = Glo::Down(now),
             _ => {}
         }
         let light = self.light(button, session);

@@ -193,6 +193,7 @@ impl Device {
         self.tap(home);
         self.tap(home);
         self.show_water();
+        self.show_battery();
         self.show_projects();
         if self.fill_clips(1, Some).is_none() {
             write_line("the notes do not fit");
@@ -291,6 +292,32 @@ impl Device {
         self.measure_idle_events();
         self.tap(black(1));
         self.measure("mixer");
+    }
+
+    /// Shows the low battery on the overview, the page of the battery, and then a full one.
+    fn show_battery(&mut self) {
+        const BLOCKS_OF_HOLD: u32 = 70;
+        self.set_battery(540);
+        self.measure("overview, low battery");
+        let glo = Some(Control::Button(Button::Glo));
+        self.press(glo);
+        self.blocks += BLOCKS_OF_HOLD;
+        self.interface.advance(self.session, self.now());
+        self.measure("battery, one bar");
+        self.set_battery(640);
+        self.measure("battery, three bars");
+        self.release(glo);
+    }
+
+    /// Waits until the bars show a count, with a USB host.
+    fn set_battery(&mut self, count: u16) {
+        const READINGS: u32 = 40;
+        const BLOCKS_OF_READING: u32 = 18;
+        self.interface.set_battery(Some(count), true);
+        for _ in 0..READINGS {
+            self.blocks += BLOCKS_OF_READING;
+            self.interface.advance(self.session, self.now());
+        }
     }
 
     /// Moves the water of the overview with the loudest hits, while nothing else moves. The
