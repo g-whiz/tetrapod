@@ -713,7 +713,7 @@ CPU1 may use 742, CPU0 371, and both together 1,114. The columns "Left" include 
 - A busy load in which every parameter moves has no kernel. It lies between the two.
 - No song changes a module in a slot. The block in which one insert changes takes up to 47 more than the block before, for a change from a distortion to an EQ (Section 8.1 of `docs/design/engine.md`).
 
-Cache misses, reads of samples from flash, the sequencer, and note effects are not in these figures (Section 5.5). A block runs code from 1,203 lines of 64 bytes in `song-slowest` and 1,212 in `song-busy`. That is twice what the cache of 512 lines holds. The hand-made load runs 626. If each line of `song-busy` missed once, this would add 582 to 873 thousand cycles (calculated), so the estimate does not show that the busy song fits. Only the unit can show it.
+Cache misses, reads of samples from flash, the sequencer, and note effects are not in these figures (Section 5.5). A block runs code from 1,208 lines of 64 bytes in `song-slowest` and 1,216 in `song-busy`. That is twice what the cache of 512 lines holds. The hand-made load runs 630. If each line of `song-busy` missed once, this would add 584 to 876 thousand cycles (calculated), so the estimate does not show that the busy song fits. Only the unit can show it.
 
 #### Division Between the Cores
 
