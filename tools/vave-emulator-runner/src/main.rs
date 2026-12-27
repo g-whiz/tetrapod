@@ -145,6 +145,7 @@ fn main() -> io::Result<ExitCode> {
             | "emulator-package"
             | "song-times"
             | "song-times-with-caches"
+            | "record-songs"
             | "ram-timing-estimate"
             | "ram-timing-executed"
             | "ram-timing-arguments",
