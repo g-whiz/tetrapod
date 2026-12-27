@@ -1,3 +1,4 @@
+use vave_seq::RepeatLevel;
 use vave_ui::{Button, Knob, Screen};
 
 use crate::stage::{Stage, black, button, white};
@@ -217,13 +218,44 @@ fn presets_shows_the_other_values_of_a_held_step() {
     stage.turn(Knob::One, 3);
     stage.turn(Knob::Two, 2);
     stage.turn(Knob::Three, 1);
-    stage.turn(Knob::Four, -4);
+    stage.turn(Knob::Four, 4);
     let [note] = stage.raw_notes(0, 0)[..] else {
         panic!("one note");
     };
     assert_eq!((note.micro_timing(), note.repeats().count()), (12, 3));
     assert_eq!(note.condition(), vave_seq::Condition::Fill);
-    assert_eq!(note.fine_offset().number(), -20);
+    assert_eq!(note.repeats().level(), RepeatLevel::Rises);
+}
+
+#[test]
+fn the_repeats_get_quieter_on_the_left_and_louder_on_the_right() {
+    let mut stage = drums();
+    stage.press(white(2));
+    stage.turn(Knob::Presets, 1);
+    let level = |stage: &Stage| stage.raw_notes(0, 0)[0].repeats().level();
+    assert_eq!(level(&stage), RepeatLevel::Stays);
+    let turns = [
+        (-1, RepeatLevel::Falls),
+        (-9, RepeatLevel::Falls),
+        (1, RepeatLevel::Stays),
+        (1, RepeatLevel::Rises),
+        (1, RepeatLevel::Rises),
+        (-2, RepeatLevel::Falls),
+    ];
+    for (detents, course) in turns {
+        stage.turn(Knob::Four, detents);
+        assert_eq!(level(&stage), course);
+    }
+    let picture = stage.drawn_from(0);
+    stage.turn(Knob::Two, 3);
+    let rolled = stage.drawn_from(0);
+    let top = |picture: &[[u8; 2]]| picture[..20 * 240].to_vec();
+    assert!(top(&picture) != top(&rolled));
+    stage.turn(Knob::Four, 2);
+    assert!(
+        top(&stage.drawn_from(0)) != top(&rolled),
+        "the icon shows the course"
+    );
 }
 
 #[test]

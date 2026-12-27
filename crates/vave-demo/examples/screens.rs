@@ -316,6 +316,17 @@ fn show_notes(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
         let selected = if track == 2 { 4 } else { 1 };
         device.event(Event::Turn(Knob::Select, selected));
         device.save(name)?;
+        let key = if track == 2 { 2 } else { 13 };
+        if track == 2 {
+            device.event(Event::Turn(Knob::Select, 5));
+        }
+        let key = Key::white(key).map(Control::Key).ok_or("no such key")?;
+        device.event(Event::Press(key));
+        for (knob, detents) in [(Knob::Presets, 1), (Knob::One, 12), (Knob::Four, -2)] {
+            device.event(Event::Turn(knob, detents));
+        }
+        device.save(&format!("{name}-held"))?;
+        device.event(Event::Release(key));
     }
     Ok(())
 }

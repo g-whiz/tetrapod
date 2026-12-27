@@ -366,10 +366,21 @@ def draw_condition(paper):
     paper.dot(20, 19, 2.6)
 
 
-def draw_fine(paper):
-    paper.line((12, 3), (12, 21))
-    paper.line((7.5, 7.5), (12, 3), (16.5, 7.5))
-    paper.line((7.5, 16.5), (12, 21), (16.5, 16.5))
+def draw_course(paper, *tops):
+    for x, top in zip((3, 9, 15, 21), tops, strict=True):
+        paper.line((x, top), (x, 21))
+
+
+def draw_falling(paper):
+    draw_course(paper, 3, 9, 14, 18)
+
+
+def draw_even(paper):
+    draw_course(paper, 9, 9, 9, 9)
+
+
+def draw_rising(paper):
+    draw_course(paper, 18, 14, 9, 3)
 
 
 def draw_play(paper):
@@ -626,7 +637,9 @@ ICONS = [
     ("MICRO_TIMING", draw_timing, 14, 1.6),
     ("REPEATS", draw_repeats, 14, 1.6),
     ("CONDITION", draw_condition, 14, 1.6),
-    ("FINE_OFFSET", draw_fine, 14, 1.6),
+    ("FALLING", draw_falling, 14, 1.6),
+    ("EVEN", draw_even, 14, 1.6),
+    ("RISING", draw_rising, 14, 1.6),
     ("SMALL_CHOKE", draw_choke, 14, 1.6),
     ("SAW", draw_saw, 34, 3),
     ("PULSE", draw_pulse, 34, 3),

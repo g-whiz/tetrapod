@@ -512,10 +512,12 @@ In the step editor of a drum or sampler clip, the key of a step stands for the n
 
 The step editor of a sampler clip works like that of a drum clip, with a row for each chop. It shows only the rows of the chops that the clip uses and the row of the selected chop, because 16 rows would be small.
 
-These proposals complete the rolls and lengths of OD-160 in the step editors of drums and chops:
+These proposals complete the rolls and lengths of OD-160, in the step editors of drums and chops unless they say otherwise:
 
 - While the key of a step is held, turning SELECT forward lengthens its note, and turning it back shortens it, as in a melody. The row does not change then.
 - If a longer note of the selected row covers a step, the key of that step means the longer note, as if the user had pressed its first step (question 49 in Section 6). A single tap removes the note, and a double tap splits it at the step of the key, as in a melody. The light of the key is on, because pressing it means a note that exists.
+- The second page of values, which PRESETS opens while a step is held, has the timing, the repeats, the condition, and the course of the level of the repeats on knobs 1 to 4, in every step editor. Knob 4 has three positions: the repeats get quieter on the left, stay even in the middle, and get louder on the right. The icon shows the course, and it is dim while the note has a single repeat.
+- The course takes the place of the fine offset, which is used the least of these values. Notes still store a fine offset, and no control changes it.
 - The bar of a chop with an envelope covers the length of its note, because the end of the note releases the chop.
 - The bar of a single drum hit or of a chop in shot mode, without repeats, keeps the width of one step, because the length does not end the sound (OD-168 for drum hits). If the note is longer, a dim outline shows the rest of the length.
 - The large view of OD-161 shows the held note with its repeats, their brightness, and its shift. It goes away when the key is released.

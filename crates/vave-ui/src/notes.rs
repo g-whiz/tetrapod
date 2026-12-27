@@ -1,8 +1,8 @@
 //! Finds and changes the notes of a clip for the step editors.
 
 use vave_seq::{
-    Balance, Chance, ClipId, ClipSettings, ClipStep, Condition, Edit, FineOffset, HistoryError,
-    Level, Note, NoteLength, NoteNumber, NoteNumbers, PassCycle, Pitch, Repeats, StepCount,
+    Balance, Chance, ClipId, ClipSettings, ClipStep, Condition, Edit, HistoryError, Level, Note,
+    NoteLength, NoteNumber, NoteNumbers, PassCycle, Pitch, RepeatLevel, Repeats, StepCount,
 };
 
 use crate::{Session, TrackKind};
@@ -51,7 +51,7 @@ pub(crate) enum ValuePage {
     /// Level, pan, engine value, and chance.
     #[default]
     Sound,
-    /// Micro-timing, repeats, condition, and fine offset.
+    /// Micro-timing, repeats, condition, and the course of the level of the repeats.
     Rhythm,
 }
 
@@ -403,11 +403,18 @@ pub(crate) fn turned(note: Note, page: ValuePage, knob: u8, detents: i8) -> Note
             next.map_or(note, |(_, condition)| note.with_condition(condition))
         }
         (ValuePage::Rhythm, _) => {
-            let offset = (i16::from(note.fine_offset().number()) + 5 * detents).clamp(-100, 100);
-            let offset = i8::try_from(offset).map(FineOffset::new);
-            offset.map_or(note, |offset| {
-                note.with_fine_offset(offset.unwrap_or(note.fine_offset()))
-            })
+            let repeats = note.repeats();
+            let place = match repeats.level() {
+                RepeatLevel::Falls => -1,
+                RepeatLevel::Stays => 0,
+                RepeatLevel::Rises => 1,
+            };
+            let level = match (place + detents).signum() {
+                ..=-1 => RepeatLevel::Falls,
+                0 => RepeatLevel::Stays,
+                1.. => RepeatLevel::Rises,
+            };
+            note.with_repeats(Repeats::new(repeats.count(), level).unwrap_or(repeats))
         }
     }
 }

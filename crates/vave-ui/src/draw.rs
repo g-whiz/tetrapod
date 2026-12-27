@@ -13,7 +13,7 @@ use vave_engine::{chops::Chop, waveform::Column};
 use vave_mod::Norm;
 use vave_seq::{
     ClipId, ClipIndex, ClipPosition, Condition, Launch, Level, Note, NoteNumber, NoteNumbers,
-    TrackIndex, TrackStatus,
+    RepeatLevel, TrackIndex, TrackStatus,
 };
 
 use self::note::{MARK_HEIGHT, Place};
@@ -1262,7 +1262,7 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, note: Note, y: i16, co
     if !canvas.shows(y - 8, 16) {
         return;
     }
-    let colour = theme::track(interface.track()).full;
+    let shades = theme::track(interface.track());
     let page = interface.value_page();
     let icons = match page {
         ValuePage::Sound => [
@@ -1275,10 +1275,16 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, note: Note, y: i16, co
             &shapes::MICRO_TIMING,
             &shapes::REPEATS,
             &shapes::CONDITION,
-            &shapes::FINE_OFFSET,
+            match note.repeats().level() {
+                RepeatLevel::Falls => &shapes::FALLING,
+                RepeatLevel::Stays => &shapes::EVEN,
+                RepeatLevel::Rises => &shapes::RISING,
+            },
         ],
     };
     for ((number, x), icon) in (0..4).zip(columns).zip(icons) {
+        let has_effect = page != ValuePage::Rhythm || number != 3 || note.repeats().count() > 1;
+        let colour = if has_effect { shades.full } else { shades.rest };
         canvas.icon(icon, (x, y - 7), colour);
         let label = value(note, page, number);
         canvas.text(&SMALL, label.as_str(), (x + 18, y), theme::TEXT);
@@ -1310,6 +1316,6 @@ fn value(note: Note, page: ValuePage, number: u8) -> Label {
                 Label::new(format_args!("{}:{}", cycle.pass(), cycle.passes()))
             }
         },
-        (ValuePage::Rhythm, _) => Label::new(format_args!("{:+}", note.fine_offset().number())),
+        (ValuePage::Rhythm, _) => Label::new(format_args!("")),
     }
 }
