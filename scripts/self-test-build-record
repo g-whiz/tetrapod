@@ -270,7 +270,7 @@ reject "it has a nightly feature in ${portable}, which the dependency list does 
 cp -- "${root}/${portable}" "${portable}"
 
 # A feature that is declared and off, and then on. Only its name shows that.
-sed --in-place 's/^recovery-test = \[\]/&\nflash-store = []/' crates/vave-firmware/Cargo.toml
+sed --in-place 's/^recovery-test = .*/&\nflash-store = []/' crates/vave-firmware/Cargo.toml
 hashes="$(scripts/recovery-hashes)"
 erasing_code 2000000000 >crates/vave-firmware/src/storage.rs
 printf '\n#[cfg(feature = "flash-store")]\n#[path = "storage.rs"]\nmod storage;\n' >>"${unlisted}"
@@ -316,6 +316,18 @@ reject "its record holds no unsafe code" scripts/check-build-record "${work}/saf
 sed '/"crate": "crc"/s/"features": \[\]/"features": ["extra"]/' "${work}/vave-firmware-test.record" >"${work}/record"
 reject "the dependency hash does not cover the crate crc v3.4.0: extra" \
     scripts/check-build-record "${work}/record" "${work}/vave-firmware-test.bin"
+# The image does not name the features of the other crates.
+sed '/"crate": "vave-dsp"/s/"features": \[\]/"features": ["extra"]/' "${work}/vave-firmware-test.record" >"${work}/record"
+reject "it has the features extra of vave-dsp, expected none" \
+    scripts/check-build-record "${work}/record" "${work}/vave-firmware-test.bin"
+sed '/"crate": "vave-app"/s/"features": \["measurement"\]/"features": ["another", "measurement"]/' \
+    "${work}/vave-firmware-test.record" >"${work}/record"
+reject "it has the features another and measurement of vave-app, expected measurement" \
+    scripts/check-build-record "${work}/record" "${work}/vave-firmware-test.bin"
+sed '/"crate": "vave-app"/s/"features": \[\]/"features": ["measurement"]/' \
+    "${root}/target/device/vave-firmware.record" >"${work}/record"
+reject "it has the features measurement of vave-app, expected none" \
+    scripts/check-build-record "${work}/record" "${root}/target/device/vave-firmware.bin"
 grep --invert-match '"vave-dsp", "expanded"' "${work}/vave-firmware-test.record" >"${work}/record"
 reject "its record does not show the expanded macros of vave-dsp" \
     scripts/check-build-record "${work}/record" "${work}/vave-firmware-test.bin"

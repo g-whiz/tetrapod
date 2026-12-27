@@ -33,13 +33,14 @@ The sounds are those of `vave-demo` (Section 4 of `docs/design/interface-code.md
 | --- | --- |
 | `render` | Fills the next block of 256 frames |
 | `give_way` | Takes a voice away and counts a late block |
-| `take_refusal`, `has_whole_demo` | Tell whether an instrument has refused a setting, and whether the whole demo song fits. Only `vave-prototype` asks, for its log. |
+| `take_refusal`, `has_whole_demo` | Tell whether an instrument has refused a setting, and whether the demo song fits and has all of its sounds and breaks. The builds that write to the log of the emulator ask for it. The load report tells it for every build (Section 3.1). |
+| `set_battery` | Takes the battery count and whether a USB host has a connection, once a millisecond before `advance`. The crate only keeps both. The interface is to show them (OD-194). |
 | `take` | Obeys an `Input`, which `Input::from_packet` reads from the packets of the panel |
 | `advance` | Lets the time pass, once a millisecond |
 | `lights` | Tells which lights are on and which ones pulse, one bit for each key and button. The interface lets none pulse yet. |
 | `draw_next` | Prepares the next part of a waveform, or draws the next step of a picture when it is due, and passes on each region that changed. The next picture is due 40 ms after the end of the last one. When both are due, they take turns, so a knob that turns all the time does not stop the pictures. |
 | `note_block`, `take_load` | Collect and return the figures of the load report (Section 4.1 of `docs/design/clock-and-status.md`) |
-| `play_demo` | Starts a scene as its key does, for the test command `17`. The second call starts the measurement of Section 3.2. |
+| `play_demo` | Starts a scene as its key does, for the test command `17`. In the test build, the second call starts the measurement of Section 3.2. |
 
 The crate exists so that most changes stay out of the dependency hash. The hash covers `main.rs`, but no safe crate of the workspace except `vave-recovery`, `vave-panel`, and the files `lib.rs`, `lights.rs`, and `limit.rs` of `vave-app`. The service interrupt uses `lights.rs` (Section 5.1). `lib.rs` is covered because it decides which functions the firmware calls. The interface can let a light pulse without a new bootstrap session, because `App::lights` is not covered. Of the crates with sounds and screens, `main.rs` names only `vave-app`, so other sounds and screens need no new bootstrap session, as long as `lib.rs` stays the same. The list of the functions that run from RAM is not covered either (OD-198). Section 3.5 of `docs/design/device-toolchain.md` gives its limits.
 
@@ -56,13 +57,13 @@ A version of the crate can measure instead of running the interface, without a n
 - Memory: `vave-app` defines the type `Storage`. All statics of the image together have 476 KiB. A static whose start value is not all zero is stored in the image as a whole, zeros included, and counts for the part from `0x01C40000` on, which has 220 KiB. Large values therefore start uninitialized in a `StaticCell` and are set up at run time.
 - Other uses of this memory: the measurement of Section 3.2 takes the memory of the delay and the reverb from the demo sounds, which it replaces for good. In the test build, the code in RAM takes up to 92 KiB of both figures (Section 3.5 of `docs/design/device-toolchain.md`).
 - Values: the status message carries the blocks since the start and four numbers of 28 bits that `vave-app` chooses. `vave-app` also fills the numbers of the blocks and both times, so a measurement can use them for its results.
-- Time: `App::new` takes a function that returns the ticks of the 24 MHz crystal. The present version gives two times in these ticks as the first two values: the longest input, and the longest call of `draw_next` with its transfer to the display, each since the last answer. The other two values are 0.
+- Time: `App::new` takes a function that returns the ticks of the 24 MHz crystal. The present version gives two times in these ticks as the first two values: the longest input, and the longest call of `draw_next` with its transfer to the display, each since the last answer. The third value tells what has gone wrong since the start: bit 0 means that the demo song is not whole, and bit 1 that an instrument has refused a setting. The checks of the instrument in the emulator accept only 0. The fourth value is 0.
 
 ### 3.2. Measurement of the Real Engine
 
 The second test command `17` since the start replaces the instrument with a measurement, until the next reset. `vave-app` then plays silence, takes no input, and shows no lights. It draws only for the cases beside a transfer in step 6. The recovery core, USB, and the status message go on as before. Nothing writes to the flash.
 
-Only the images that call `App::play_demo` hold the measurement, and of the images for the unit only the test build does. An `App` reaches the measurement through addresses that `play_demo` sets, and its memory is a static of its own, so the linker leaves both out of the release build. That image has 287,604 bytes, and the test build has 582,744. Their static RAM is 191,684 and 436,292 bytes (measured with `just device-size`). The memory is lent once, so only one `App` of a program can measure.
+Only the test build holds the measurement. The feature `recovery-test` of `vave-firmware` turns on the feature `measurement` of `vave-app`, without which the crate has no dependency on `vave-kernels`. The image names only the features of `vave-firmware`, so `check-build-record` refuses a build in which another crate of the workspace has a feature, with this one exception (Section 5.1 of `docs/design/flash-gate.md`). The release build has 287,272 bytes and the test build 583,320. Their static RAM without the code in RAM is 191,680 and 388,672 bytes (measured with `just device-size`). The memory is lent once, so only one `App` of a program can measure.
 
 `SongPlayer` of `vave-kernels` plays the songs `song-busy`, `song-load`, `song-drums`, and `song-slowest` (Section 5.6 of `docs/design/benchmark.md`), one block of 128 frames in each call of `advance`. `Probes` of the same crate runs small cases, of which none uses the engine, so their times stay comparable when the engine changes. The audio output and the messages get their turn between two steps. A round consists of these steps:
 
@@ -176,7 +177,7 @@ TIMER2 is the only periodic interrupt. It gives each column of the panel a slot 
 
 `scanner.rs` puts each press, release, and turn into a queue of 64 packets. No release is lost, because a lost one would leave a key held for good. When the queue is full, a release waits for room, and so does the last position of MASTER, but a new press or turn is lost. A press is also lost while a release waits, because it could overtake that release.
 
-The scanner also stores the battery count, which it reads ten times a second, and it counts the milliseconds of TIMER4. The main loop stores two words for the lights that are on and two for those that pulse. PLAY is green when it is on and red when it is off. When it pulses, it changes between green and dark.
+The scanner also stores the battery count, which it reads ten times a second, and it counts the milliseconds of TIMER4. The interrupt also stores whether a USB host has a connection, for `set_battery`. The main loop stores two words for the lights that are on and two for those that pulse. PLAY is green when it is on and red when it is off. When it pulses, it changes between green and dark.
 
 The packets hold only numbers, in the order of the controls in `fm1`. `vave-app` gives them their meaning, so a changed meaning does not change the dependency hash.
 

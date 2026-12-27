@@ -9,4 +9,5 @@ mod lights;
 #[cfg(test)]
 mod limit;
 #[cfg(test)]
+#[cfg(feature = "measurement")]
 mod measurement;

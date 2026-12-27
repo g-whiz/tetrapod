@@ -17,7 +17,7 @@ emulator-prototype = [
     "dep:vave-seq",
     "dep:vave-ui",
 ]
-recovery-test = []
+recovery-test = ["vave-app/measurement"]
 
 [[bin]]
 name = "vave-firmware"

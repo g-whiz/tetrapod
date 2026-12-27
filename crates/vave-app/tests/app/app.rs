@@ -60,6 +60,24 @@ fn the_song_plays_after_a_scene_is_started_and_not_before() {
 }
 
 #[test]
+fn the_reports_of_the_whole_demo_tell_no_fault() {
+    let mut app = new_app();
+    app.play_demo(Time::from_millis(1));
+    loudest(&mut app, 400);
+    assert!(!app.take_refusal());
+    assert_eq!(app.take_load().values[2..], [0; 2]);
+}
+
+#[cfg(not(feature = "measurement"))]
+#[test]
+fn a_second_start_of_the_demo_changes_nothing_without_the_measurement() {
+    let mut app = new_app();
+    app.play_demo(Time::from_millis(1));
+    app.play_demo(Time::from_millis(2));
+    assert!(loudest(&mut app, 400) > 1 << 18);
+}
+
+#[test]
 fn samples_have_24_bits() {
     let mut app = new_app();
     app.play_demo(Time::from_millis(1));

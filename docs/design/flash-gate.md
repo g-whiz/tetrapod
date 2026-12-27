@@ -147,7 +147,7 @@ Safe Rust cannot reach a register, except through the safe functions of the crat
 | Settings of Cargo | `CARGO_HOME` of the toolchain holds no `config` or `config.toml`, which could name other crates or another profile. | `device-toolchain.bash`, for every build |
 | Access to the crates below `fm1`, such as `wl82-pac` | No crate of the workspace names one as its own dependency, and only `vave-firmware` names `fm1`. | `recovery-build-inputs`, which gives no hash otherwise |
 | Build scripts and procedural macros of the workspace | A build script is on the dependency list, and there is no procedural macro. | `check-build-record` |
-| Features | The image names those that Cargo turned on, and the attestation names each one. | `check-build-record` and `flash-gate` |
+| Features | The image names those of `vave-firmware` that Cargo turned on, and the attestation names each one. No other crate of the workspace has a feature turned on, except `measurement` of `vave-app`, which a build has exactly when it has `recovery-test`. | `check-build-record` and `flash-gate` |
 | Recovery core | The core hash covers its bytes. | `recovery-hashes` |
 | Code that runs from RAM | Only functions of the four crates of the sound engine. The list of them is on no hash (OD-198 in Section 3 of `docs/design/architecture.md`), and the files that limit it are on the dependency list. | `build.rs` and `check-ram-code` (Section 3.5 of `docs/design/device-toolchain.md`) |
 

@@ -17,6 +17,9 @@ recovery-hashes cover everything in the image that can reach the hardware:
   - A build script of the workspace is on this list, and no crate of the workspace
     is a procedural macro.
   - The features that the image names are those that Cargo turned on.
+  - No other crate of the workspace has a feature turned on, because the image names
+    only those of the firmware. The one exception is the measurement of vave-app,
+    which a test build has and no other build may have.
 
 Prints the features of the image in the last line. Exits 1 after a violation."""
 
@@ -49,6 +52,13 @@ def named_features(image):
     return text.decode("ascii", "replace")
 
 
+def features_of(crate, enabled):
+    """Returns the features that a crate of the workspace has beside the firmware with the
+    features `enabled`."""
+    is_test_build = any("recovery-test" in names.split(",") for names in enabled)
+    return ["measurement"] if crate == "vave-app" and is_test_build else []
+
+
 def check(entries, image, files, crates):
     programs = [entry for entry in entries if entry.get("crate") == FIRMWARE and entry.get("kinds") == ["bin"]]
     enabled = {",".join(entry["features"]) or "none" for entry in programs}
@@ -69,6 +79,9 @@ def check(entries, image, files, crates):
         elif entry["source"] == "workspace":
             if "proc-macro" in entry["kinds"]:
                 raise Rejected(f"{entry['crate']} is a procedural macro, whose output no check sees")
+            if entry["crate"] != FIRMWARE and entry["features"] != (expected := features_of(entry["crate"], enabled)):
+                found, expected = (" and ".join(names) or "none" for names in (entry["features"], expected))
+                raise Rejected(f"it has the features {found} of {entry['crate']}, expected {expected}")
             if "custom-build" in entry["kinds"] and entry["file"] not in files:
                 raise Rejected(f"the dependency list does not name the build script {entry['file']}")
             if "custom-build" not in entry["kinds"] and entry["crate"] not in expanded:

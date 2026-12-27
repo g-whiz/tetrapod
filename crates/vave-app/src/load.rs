@@ -8,6 +8,16 @@ const BLOCK_TICKS: u32 = 139_264;
 const _: () = assert!(BLOCK_TICKS as usize == BLOCK_FRAMES * 544);
 const SECOND_MILLIS: u32 = 1_000;
 
+/// What has gone wrong in the instrument since the start. The number is the bit of the third
+/// value of a report.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Fault {
+    /// The demo song does not fit, or one of its sounds or breaks is missing.
+    Demo = 0,
+    /// An instrument has refused a setting of the song.
+    Setting = 1,
+}
+
 /// Counts what a [`LoadReport`] tells.
 #[derive(Debug, Default)]
 pub(crate) struct LoadMeter {
@@ -16,6 +26,7 @@ pub(crate) struct LoadMeter {
     blocks: u32,
     pictures: u8,
     report: LoadReport,
+    faults: u32,
 }
 
 impl LoadMeter {
@@ -45,6 +56,15 @@ impl LoadMeter {
         *drawing = ticks.max(*drawing);
     }
 
+    /// Notes a fault, which stays in the third value of every later report.
+    pub(crate) const fn add_fault(&mut self, fault: Fault) {
+        self.faults |= 1 << fault as u32;
+    }
+
+    pub(crate) const fn has_fault(&self, fault: Fault) -> bool {
+        self.faults & 1 << fault as u32 != 0
+    }
+
     pub(crate) const fn add_picture(&mut self) {
         self.pictures = self.pictures.saturating_add(1);
     }
@@ -63,7 +83,9 @@ impl LoadMeter {
 
     /// Returns the report, and forgets the slowest block and the longest parts.
     pub(crate) const fn take_report(&mut self) -> LoadReport {
-        let report = self.report;
+        let mut report = self.report;
+        let [_, _, faults, _] = &mut report.values;
+        *faults = self.faults;
         self.report.slowest_permille = 0;
         self.report.values = [0; 4];
         report

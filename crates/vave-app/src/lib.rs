@@ -12,7 +12,9 @@
 //!
 //! # Features
 //!
-//! The crate has no Cargo features.
+//! - `measurement`: Lets [`App::play_demo`] replace the instrument with a measurement of the
+//!   real engine, which takes about 90 KB of flash. Only a test build turns it on. Off by
+//!   default.
 
 #![no_std]
 #![forbid(unsafe_code)]

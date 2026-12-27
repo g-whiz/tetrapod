@@ -1,6 +1,8 @@
 //! The service interrupt, which reads a column of the panel 5,000 times a second, and polls
 //! USB and calls the recovery core after every fifth one.
 
+use core::sync::atomic::{AtomicBool, Ordering};
+
 use fm1::{
     panel::Play,
     time::{Alarm, Timer2},
@@ -28,6 +30,14 @@ pub(crate) const RECEIVED_PACKETS: usize = 64;
 
 /// The packets that the host has sent, for the main loop.
 pub(crate) static RECEIVED: PacketQueue<RECEIVED_PACKETS> = PacketQueue::new();
+
+/// Whether a USB host has a connection, for the main loop.
+static HAS_HOST: AtomicBool = AtomicBool::new(false);
+
+/// Returns whether a USB host has a connection.
+pub(crate) fn has_host() -> bool {
+    HAS_HOST.load(Ordering::Relaxed)
+}
 
 struct Service {
     alarm: Alarm,
@@ -101,7 +111,9 @@ impl Service {
         let Some(usb) = &mut self.usb else {
             return;
         };
-        if !self.connection.continues(usb.session()) {
+        let session = usb.session();
+        HAS_HOST.store(session.is_some(), Ordering::Relaxed);
+        if !self.connection.continues(session) {
             status::ANSWER.clear();
         }
         if let Some(answer) = self.core.answer() {

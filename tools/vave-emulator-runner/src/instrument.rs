@@ -247,6 +247,12 @@ fn expect_in_time(status: &StatusAnswer) -> Result<(), InstrumentError> {
             "expected a display with pictures and no late block, found {status:?}"
         )));
     }
+    let [_, _, faults, _] = status.load.values;
+    if faults != 0 {
+        return Err(InstrumentError::Status(format!(
+            "the instrument lacks a part of its song or has refused a setting, found {status:?}"
+        )));
+    }
     Ok(())
 }
 

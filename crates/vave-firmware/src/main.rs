@@ -32,7 +32,8 @@
 //! # Features
 //!
 //! - `emulator-log`: Writes a line at start-up, and one when the audio output
-//!   does not start or the image panics, to the log of the emulator. Off by
+//!   does not start, the demo song is not whole, an instrument refuses a setting,
+//!   or the image panics, to the log of the emulator. Off by
 //!   default, because the register that the emulator reads its log from records
 //!   faults on the chip. The binary `vave-dsp-check` needs this feature.
 //! - `emulator-prototype`: Builds the binaries `vave-prototype` and
@@ -41,7 +42,8 @@
 //! - `recovery-test`: Makes a test build. It takes messages that make the image
 //!   fail on purpose, gives the recovery core the limits of a test build, and
 //!   replaces every sample of the audio output with silence. It also lights five
-//!   buttons, to compare a pulse, a blink, and steady dim lights. Off by default.
+//!   buttons, to compare a pulse, a blink, and steady dim lights. It turns on the
+//!   feature `measurement` of `vave-app`. Off by default.
 
 #![cfg_attr(target_os = "none", no_std, no_main, feature(asm_experimental_arch))]
 
@@ -150,7 +152,12 @@ fn run() -> ! {
 /// Returns before the main loop starts, so that its temporary values leave the stack.
 #[inline(never)]
 fn create_app(_: &ram_code::Loaded) -> App {
-    App::new(&STORAGE, cycles)
+    let app = App::new(&STORAGE, cycles);
+    #[cfg(feature = "emulator-log")]
+    if !app.has_whole_demo() {
+        emulator_log::write_line("vave-firmware: the demo song is not whole");
+    }
+    app
 }
 
 /// What the main loop uses.
@@ -283,6 +290,10 @@ impl Device {
         app.render(self.block);
         finish(self.block);
         app.note_block(cycles().wrapping_sub(start));
+        #[cfg(feature = "emulator-log")]
+        if app.take_refusal() {
+            emulator_log::write_line("vave-firmware: a setting is refused");
+        }
         true
     }
 
@@ -296,6 +307,7 @@ impl Device {
             return;
         }
         self.last_advance = now;
+        app.set_battery(scanner::battery(), service::has_host());
         app.advance(now);
         // Keys that never rest must not keep the loop from the audio.
         for _ in 0..scanner::INPUT_PACKETS {

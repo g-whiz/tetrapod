@@ -1,15 +1,22 @@
-mod measurement;
+#[cfg(not(feature = "measurement"))]
+#[path = "app/no_timing.rs"]
+mod timing;
+#[cfg(feature = "measurement")]
 mod timing;
 
-use core::fmt;
+use core::{fmt, mem};
 
 use static_cell::StaticCell;
 use vave_demo::{Memory, Sound};
 use vave_recovery::LoadReport;
 use vave_ui::{Control, Event, Interface, Picture, Region, Session, Time, canvas::Canvas};
 
-use crate::{Input, PanelLights, clock::Clock, load::LoadMeter};
-use measurement::{Measurement, Need};
+use crate::{
+    Input, PanelLights,
+    clock::Clock,
+    load::{Fault, LoadMeter},
+};
+use timing::SongTimer;
 
 /// The number of frames that [`App::render`] fills.
 pub const BLOCK_FRAMES: usize = 256;
@@ -77,6 +84,14 @@ fn interface(cell: &'static StaticCell<Interface>) -> &'static mut Interface {
     cell.init_with(Interface::new)
 }
 
+/// What the firmware last told of the supply.
+#[expect(dead_code, reason = "the interface does not show the battery yet")]
+#[derive(Clone, Copy, Debug, Default)]
+struct Battery {
+    count: Option<u16>,
+    is_host_connected: bool,
+}
+
 /// The instrument, which starts with its demo song and does not play yet.
 ///
 /// # Examples
@@ -106,10 +121,11 @@ pub struct App {
     has_prepared: bool,
     load: LoadMeter,
     clock: Clock,
-    has_whole_demo: bool,
+    has_refused: bool,
+    battery: Battery,
     plays_demo: bool,
     /// What replaces the instrument once the host has asked for it.
-    measurement: Option<Measurement>,
+    measurement: Option<SongTimer>,
 }
 
 impl App {
@@ -125,45 +141,62 @@ impl App {
     #[must_use]
     pub fn new(storage: &'static Storage, cycles: fn() -> u32) -> Self {
         let session = session(&storage.session);
-        let (sound, filled) = Sound::with_demo(&storage.sounds, session);
+        let (mut sound, filled) = Sound::with_demo(&storage.sounds, session);
+        let mut load = LoadMeter::default();
+        if filled.is_err() || sound.take_refusal() {
+            load.add_fault(Fault::Demo);
+        }
         Self {
-            has_whole_demo: filled.is_ok(),
+            has_refused: false,
+            battery: Battery::default(),
             session,
             picture: picture(&storage.picture),
             interface: interface(&storage.interface),
             sound,
             last_picture: None,
             has_prepared: false,
-            load: LoadMeter::default(),
+            load,
             clock: Clock::new(cycles),
             plays_demo: false,
             measurement: None,
         }
     }
 
-    /// Returns whether the whole demo song fits. The rest of it is empty otherwise.
+    /// Returns whether the whole demo song fits and has all of its sounds and breaks. What
+    /// is missing stays silent otherwise, and each [`LoadReport`] tells it.
     #[must_use]
     pub const fn has_whole_demo(&self) -> bool {
-        self.has_whole_demo
+        !self.load.has_fault(Fault::Demo)
     }
 
-    /// Returns whether an instrument has refused a setting since the last call.
+    /// Returns whether an instrument has refused a setting in a block since the last call. Each
+    /// later [`LoadReport`] tells it too.
     pub const fn take_refusal(&mut self) -> bool {
-        self.sound.take_refusal()
+        mem::replace(&mut self.has_refused, false)
     }
 
-    /// Starts a scene of the demo song, as its key on the first screen does. The second
-    /// call replaces the instrument for good with a measurement: it plays silence, takes no
-    /// input, and times the songs of `vave-kernels` with the real engine, and small pieces of
-    /// work. It draws only what gives some of these a transfer to the display beside them.
+    /// Takes the last count of the battery, if there is one, and whether a USB host has a
+    /// connection. Nothing shows them yet.
+    pub const fn set_battery(&mut self, count: Option<u16>, is_host_connected: bool) {
+        self.battery = Battery {
+            count,
+            is_host_connected,
+        };
+    }
+
+    /// Starts a scene of the demo song, as its key on the first screen does.
     ///
-    /// Only one instrument of a program can measure. Another one plays on.
+    /// With the feature `measurement`, the second call replaces the instrument for good with a
+    /// measurement: it plays silence, takes no input, and times the songs of `vave-kernels`
+    /// with the real engine, and small pieces of work. It draws only what gives some of these
+    /// a transfer to the display beside them. Only one instrument of a program can measure.
+    /// Another one plays on, and so does every one without the feature.
     pub fn play_demo(&mut self, now: Time) {
         if self.measurement.is_some() {
             return;
         }
         if self.plays_demo {
-            self.measurement = timing::start(&mut self.sound, self.clock);
+            self.measurement = SongTimer::start(&mut self.sound, self.clock);
             if self.measurement.is_some() {
                 self.picture.forget();
             }
@@ -185,6 +218,10 @@ impl App {
             *block = [[0; 2]; BLOCK_FRAMES];
         } else {
             self.sound.render(self.session, block);
+            if self.sound.take_refusal() {
+                self.has_refused = true;
+                self.load.add_fault(Fault::Setting);
+            }
         }
     }
 
@@ -251,7 +288,7 @@ impl App {
     /// this case after the first region of the picture.
     pub fn draw_next(&mut self, now: Time, mut show: impl FnMut(Region<'_>)) -> bool {
         if let Some(measurement) = &self.measurement {
-            if measurement.need() != Need::Transfer {
+            if !measurement.needs_transfer() {
                 return false;
             }
             let mut has_shown = false;

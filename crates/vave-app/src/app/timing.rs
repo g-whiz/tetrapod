@@ -5,7 +5,6 @@ use vave_demo::Sound;
 use vave_kernels::{Event, PlayedSong, Probes, SongPlayer, SongState, load::DELAY_SAMPLES};
 use vave_recovery::LoadReport;
 
-use super::measurement::{Measurement, Need, Steps};
 use crate::clock::Clock;
 
 const BLOCKS: usize = SongPlayer::BLOCKS as usize;
@@ -54,9 +53,8 @@ const REPORTS: usize = VALUES.div_ceil(PER_REPORT);
 const ADDITIONS: u32 = 1_500;
 const LOOP_RUNS: u32 = 32;
 
-/// Everything that a [`SongTimer`] keeps outside of the stack, and the timer itself.
+/// Everything that a [`SongTimer`] keeps outside of the stack.
 struct Memory {
-    timer: StaticCell<SongTimer>,
     state: StaticCell<SongState>,
     delay: ConstStaticCell<[i16; DELAY_SAMPLES]>,
     probes: ConstStaticCell<Probes>,
@@ -65,7 +63,6 @@ struct Memory {
 
 /// The memory of the only measurement of a program.
 static MEMORY: Memory = Memory {
-    timer: StaticCell::new(),
     state: StaticCell::new(),
     delay: ConstStaticCell::new([0; _]),
     probes: ConstStaticCell::new(Probes::new()),
@@ -278,7 +275,7 @@ impl Step {
 
 /// Times the songs of the kernels `song-*` with the real engine, one block at a time, and
 /// then small pieces of work that show what the chip costs.
-struct SongTimer {
+pub(super) struct SongTimer {
     player: SongPlayer<'static>,
     probes: &'static mut Probes,
     clock: Clock,
@@ -294,41 +291,47 @@ impl fmt::Debug for SongTimer {
     }
 }
 
-/// Sets up the measurement of the songs, which takes the memory of the delay and the reverb
-/// from `sound`: for the reverb of the songs and for the loops of the metal oscillators.
-/// Returns nothing when this program has already set one up, or when the recording of the
-/// sampler is refused, which does not happen.
-#[inline(never)]
-pub(super) fn start(sound: &mut Sound, clock: Clock) -> Option<Measurement> {
-    let probes = MEMORY.probes.try_take()?;
-    let lines = sound.take_lines()?;
-    let loops = lines.delay.first_chunk_mut()?;
-    loops.fill(0);
-    lines.reverb.fill(0);
-    let state = MEMORY.state.init_with(|| const { SongState::new() });
-    let player = SongPlayer::new(state, loops, MEMORY.delay.take(), &mut lines.reverb)?;
-    let timer = MEMORY.timer.init_with(|| SongTimer {
-        player,
-        probes,
-        clock,
-        results: MEMORY.results.take(),
-        step: Step::Start(0),
-        rounds: 0,
-        next_report: 0,
-    });
-    Some(Measurement::new(timer))
-}
+impl SongTimer {
+    /// Sets the measurement up, which takes the memory of the delay and the reverb from
+    /// `sound`: for the reverb of the songs and for the loops of the metal oscillators.
+    /// Returns nothing when this program has already set one up, or when the recording of the
+    /// sampler is refused, which does not happen.
+    #[inline(never)]
+    pub(super) fn start(sound: &mut Sound, clock: Clock) -> Option<Self> {
+        let probes = MEMORY.probes.try_take()?;
+        let lines = sound.take_lines()?;
+        let loops = lines.delay.first_chunk_mut()?;
+        loops.fill(0);
+        lines.reverb.fill(0);
+        let state = MEMORY.state.init_with(|| const { SongState::new() });
+        let player = SongPlayer::new(state, loops, MEMORY.delay.take(), &mut lines.reverb)?;
+        Some(Self {
+            player,
+            probes,
+            clock,
+            results: MEMORY.results.take(),
+            step: Step::Start(0),
+            rounds: 0,
+            next_report: 0,
+        })
+    }
 
-impl Steps for SongTimer {
-    /// Of the steps, the longest one plays a block with every stage three times.
-    fn step(&mut self) -> Need {
+    /// Returns whether the next step waits for a transfer to the display that has just begun.
+    pub(super) const fn needs_transfer(&self) -> bool {
+        matches!(self.step, Step::Transfer(..))
+    }
+
+    /// Takes one step, of which the longest one plays a block with every stage three times.
+    /// When it needs a transfer, it only waits, and gives up in the end.
+    #[inline(never)]
+    pub(super) fn step(&mut self) {
         if self.rounds < ROUNDS {
             self.take_step();
         }
-        self.need()
     }
 
-    fn step_beside_transfer(&mut self) -> Need {
+    /// Takes the step that needs a transfer, directly after the begin of one.
+    pub(super) fn step_beside_transfer(&mut self) {
         if let Step::Transfer(case, _) = self.step {
             if let Some(number) = Probes::BESIDE_TRANSFER.get(case) {
                 let ticks = self.time_probe(*number);
@@ -338,7 +341,6 @@ impl Steps for SongTimer {
             }
             self.step = Step::transfer(case + 1);
         }
-        self.need()
     }
 
     /// Returns `report` with the next five values, and starts again after the last ones.
@@ -359,7 +361,7 @@ impl Steps for SongTimer {
     /// After them comes one mean time for each case, for each one beside a transfer, and for
     /// the first and the last run of each track with fewer parts. The last values are the
     /// smallest time of each case in sixteenths.
-    fn take_report(&mut self, report: LoadReport) -> LoadReport {
+    pub(super) fn take_report(&mut self, report: LoadReport) -> LoadReport {
         let number = self.next_report;
         self.next_report = (number + 1) % REPORTS;
         let [first, second, third, blocks, times] =
@@ -371,16 +373,6 @@ impl Steps for SongTimer {
             blocks,
             values: [self.rounds << 8 | number, first, second, third],
             ..report
-        }
-    }
-}
-
-impl SongTimer {
-    const fn need(&self) -> Need {
-        if matches!(self.step, Step::Transfer(..)) {
-            Need::Transfer
-        } else {
-            Need::Nothing
         }
     }
 
