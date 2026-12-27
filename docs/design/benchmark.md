@@ -791,6 +791,14 @@ This list is a proposal. It holds what is missing for a proven lower bound, and 
 
 The gate accepts unsafe code only in files that the dependency hash covers. A case therefore keeps the hash only if it is safe Rust in `vave-kernels` or `vave-app`. Such a case depends on the compiler to emit the instruction, so a check of the disassembly has to come with it.
 
+Three cases come first, in this order:
+
+1. Whether both cores share one instruction cache, because every projection for the use of both cores depends on it. The cases `code(20)` and `code(12)` run on one core alone, and then on both cores at once with different code on each. Together, two runs of 20 KiB do not fit into 32 KiB, and two of 12 KiB do. If only `code(20)` becomes much slower on both cores, they share the cache. If neither does, each core has its own. If both do, the flash or the bus is a more likely cause, and `code(12)` alone shows that.
+2. Misses alone against misses in order.
+3. The counters of stalls against a known number of misses.
+
+The first and the third one need a new bootstrap session.
+
 These cases keep the hash:
 
 | Case | Question | How |
@@ -810,7 +818,7 @@ These cases change the hash and need a new bootstrap session:
 | --- | --- | --- |
 | `SFC_CON` and `SFC_BAUD`, read once | Which read mode and which clock does the flash use? | The read needs unsafe code. `check-flash-code` also refuses an image that names these addresses, so it needs an exception for two reads, with a review. |
 | Counters of stalls | Do they count misses? A case with a known number of misses answers it. | They need unsafe code and a write to `DBG_CON`. The bits may arm fault exceptions, so a study of the risk comes first. |
-| Both cores | Do they share the caches? | CPU1 has to be started, which is not safe yet (Section 4.2). Code that fits into 24 KiB on CPU0 is timed while CPU1 is held, waits in RAM, runs other code from flash, and reads RAM. |
+| Both cores | Do they share the caches? | CPU1 has to be started, which is not safe yet (Section 4.2). Besides the first case above, `code(20)` on CPU0 is timed while CPU1 is held, waits in RAM, and reads RAM. |
 | One interrupt | What does it cost cold and warm, and which part costs what? | `service.rs` is on the dependency list |
 | `pfetch` | Does it load a line ahead, and what does it cost? | It needs assembly |
 | `copex` | Does a sine take 16 cycles? | It needs assembly |
