@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-26 |
+| Date | 2026-12-27 |
 | Applies to | The crates `vave-ui`, `vave-demo`, and `vave-web`, the image `vave-prototype`, and the two pages |
 
 ## Abstract
@@ -165,7 +165,7 @@ These conditions hold for every page that is published:
 
 ## 6. Open Questions
 
-1. How much of one core the interface needs on the unit is not known. The emulator counts one cycle for each instruction, and the chip needs more.
+1. How much of one core the interface needs on the unit is not known. The emulator counts one cycle for each instruction, and the chip needs more. In a first test on the unit, the simple sounds took 2.1 to 2.4 times this plain count. They left nearly no time for drawing while a song played (Section 2.4 of `docs/research/hardware.md`).
 2. The projects, the question about unsaved changes, and the editors of the sampler and the drum kit are planned and not built.
 3. The speed of the simulation on a real phone is not measured.
 
