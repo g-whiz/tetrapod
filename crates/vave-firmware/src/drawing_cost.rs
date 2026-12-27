@@ -116,11 +116,13 @@ impl Device {
         self.show_performance();
         self.show_editors(0);
         self.tap(home);
-        if self.fill_clips(64).is_some() {
-            write_line("part long notes");
-            self.measure("screen overview");
-            self.show_editors(0);
+        if self.fill_clips(64).is_none() {
+            write_line("the notes do not fit");
+            return;
         }
+        write_line("part long notes");
+        self.measure("screen overview");
+        self.show_editors(0);
     }
 
     fn show_chop(&mut self) {

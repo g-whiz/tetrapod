@@ -333,6 +333,18 @@ pub struct Probes {
     signal: Signal,
 }
 
+const _: () = {
+    let [added, new_code, code, new_table, copied] = Probes::BESIDE_TRANSFER;
+    assert!(matches!(Probes::at(added).work, Work::Loop));
+    let probe = Probes::at(new_code);
+    assert!(probe.is_first && matches!(probe.work, Work::Code(walk) if walk.is_whole(4)));
+    let probe = Probes::at(code);
+    assert!(!probe.is_first && matches!(probe.work, Work::Code(walk) if walk.is_whole(16)));
+    let probe = Probes::at(new_table);
+    assert!(probe.is_first && matches!(probe.work, Work::Table(reads) if reads.is_shuffled(4)));
+    assert!(matches!(Probes::at(copied).work, Work::Ram(Access::Copy)));
+};
+
 impl Default for Probes {
     fn default() -> Self {
         Self::new()
@@ -358,6 +370,15 @@ impl Probes {
         let ram = table + TABLE.len() + OPERATIONS.len();
         [0, 1, 5, table + 2, ram + RAM.len() - 1]
     };
+
+    const fn at(number: usize) -> Probe {
+        let (mut place, mut group) = (number, 0);
+        while place >= GROUPS[group].len() {
+            place -= GROUPS[group].len();
+            group += 1;
+        }
+        GROUPS[group][place]
+    }
 
     /// Creates the memory, whose bytes are all 0, so a static with it takes no flash.
     #[must_use]

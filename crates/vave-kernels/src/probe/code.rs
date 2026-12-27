@@ -34,6 +34,12 @@ impl Walk {
         }
     }
 
+    /// Returns whether it runs all of the first `leaves` leaves in order.
+    pub(super) const fn is_whole(self, leaves: usize) -> bool {
+        let is_in_order = self.start == 0 && self.stride == 1 && !self.is_backwards;
+        is_in_order && self.leaves == leaves && self.chunks == CHUNKS
+    }
+
     pub(super) const fn entries(leaves: usize, stride: usize) -> Self {
         Self {
             stride,

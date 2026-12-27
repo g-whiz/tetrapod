@@ -50,6 +50,12 @@ impl Reads {
         }
     }
 
+    /// Returns whether it reads each line of the first `kibibytes` in no order.
+    pub(super) const fn is_shuffled(self, kibibytes: usize) -> bool {
+        let lines = Self::lines(kibibytes);
+        self.is_shuffled && self.count == lines.count && self.stride == lines.stride
+    }
+
     /// The same reads in an order without a pattern.
     pub(super) const fn shuffled(self) -> Self {
         Self {

@@ -86,7 +86,7 @@ impl Signal {
                     *sample = exp2(*sample);
                 }
             }
-            _ => {}
+            (Part::Oscillator | Part::Filter, None) => {}
         }
         black_box((left, right));
     }

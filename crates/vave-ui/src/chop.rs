@@ -104,15 +104,22 @@ impl View {
         self.length * COARSE_COLUMNS / COLUMNS
     }
 
-    /// Returns a sample moved by coarse steps, or by fine ones of a column.
-    pub(crate) fn moved(self, sample: u32, detents: i8, is_fine: bool) -> u32 {
-        let step = if is_fine {
-            (self.length / COLUMNS).max(1)
-        } else {
-            self.coarse()
+    /// Returns a sample moved by some steps.
+    pub(crate) fn moved(self, sample: u32, detents: i8, step: Step) -> u32 {
+        let samples = match step {
+            Step::Coarse => self.coarse(),
+            Step::Fine => (self.length / COLUMNS).max(1),
         };
-        moved(sample, detents, step)
+        moved(sample, detents, samples)
     }
+}
+
+/// How far a detent moves an edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    Coarse,
+    /// A column of the screen.
+    Fine,
 }
 
 /// Moves one edge of a chop to a sample, or as close to it as the other edge and the

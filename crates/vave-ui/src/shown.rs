@@ -49,7 +49,7 @@ impl Strips {
     }
 }
 
-/// What a clip on the overview shows apart from its notes.
+/// What the clips of a track on the overview show apart from their notes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct ShownTrack {
     /// The clip that plays, and how much of the line around it is drawn.
