@@ -73,7 +73,8 @@ expect() {
 expect changed scripts/device-toolchain.bash 's/-verify-machineinstrs/-verify-machineinstrs=0/'
 expect changed scripts/device-pins.bash '2i\# another pin'
 expect changed scripts/recovery-build-inputs '2i\# another selection'
-for script in device-build build-record check-build-record expand-crate check-crates; do
+for script in device-build build-record check-build-record expand-crate check-crates check-ram-code stack-depth-code \
+    pi32v2_code.py; do
     expect changed "scripts/${script}" '2i\# another check'
 done
 expect changed crates/vave-firmware/build.rs '2i\// another script'
@@ -93,6 +94,8 @@ expect same Cargo.toml 's/^vave-dsp = .*/&\nunused = "1"/'
 expect changed crates/vave-app/src/lib.rs 's/^pub use limit::limit;/pub use app::limit;/'
 expect changed crates/vave-app/src/lights.rs '2i\// another pulse'
 expect same crates/vave-app/src/app.rs '2i\// another instrument'
+expect same crates/vave-firmware/ram-code.txt '/7Limiter7process$/d'
+expect changed crates/vave-firmware/src/ram_code.rs '2i\// another copy'
 expect same crates/vave-dsp/Cargo.toml 's/^description = .*/description = "Another."/'
 
 # Cargo would reject these changes to Cargo.lock or to the tree in a copy.

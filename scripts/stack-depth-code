@@ -22,7 +22,7 @@ With --frames, prints the largest frame of a function of the sound engine, or th
 broken rule, and then exits 1. check-frame-sizes describes the rules.
 
 With --ram-code, follows every path from the start of the image to the copy of the code
-for RAM, and every path of the interrupts. Prints how many functions they reach, or the
+for RAM, and every path of each function that returns from an interrupt. Prints how many functions they reach, or the
 first broken rule, and then exits 1. check-ram-code describes the rules."""
 
 # The part of each stack that must stay unused.
@@ -437,6 +437,12 @@ def check_ram_code(directory, elf):
     walk = WithoutRamCode(image, symbols[RAM_CODE_COPY])
     for name in roots:
         walk.from_start(symbols[name])
+    depths = Walk(image)
+    for start in image.starts:
+        if depths.from_start(start).interrupt:
+            if image.section(start) == RAM_CODE:
+                raise Rejection(f"{image.names[start]} is in RAM and returns from an interrupt")
+            walk.from_start(start)
     interrupts = len(walk.known)
     walk.from_start(symbols["__fm1_image_entry"])
     if not walk.copies:

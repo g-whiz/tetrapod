@@ -1658,6 +1658,24 @@ case_check_build_record() { check_refuses check-build-record broken "the recover
 case_check_unreadable_features() { check_refuses features nothing "the features of the build cannot be read"; }
 case_check_clock_code() { check_refuses check-clock-code broken "the clock check failed"; }
 case_check_ram_code() { check_refuses check-ram-code broken "the check of the code in RAM failed"; }
+
+# No hash covers the list of the functions for RAM, so no way to write a build may leave
+# this check out, also not for the release build, which has no code in RAM.
+case_check_ram_code_in_every_mode() {
+    local command
+    fake check-ram-code broken
+    for command in "check vave-firmware" "check vave-firmware-test" "flash vave-firmware" "flash vave-firmware-test" bootstrap; do
+        # shellcheck disable=SC2086
+        unattended 1 flash-gate ${command}
+        contains output "refused: the check of the code in RAM failed"
+        nothing_written
+    done
+    same "$(count check-ram-code)" 5
+    same "$(count 'ssh ')" 0
+    unattended 1 flash-gate repeat
+    nothing_written
+}
+
 case_check_silence() { check_refuses check-silence "frame 7 is not silent" "the analogue output is not silent"; }
 case_check_silence_otherwise() { check_refuses check-silence "the image reset the chip" "the emulator check silence failed"; }
 case_check_sound() { check_refuses check-sound "the wrong level" "the emulator check sound failed"; }

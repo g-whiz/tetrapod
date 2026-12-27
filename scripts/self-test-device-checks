@@ -452,14 +452,47 @@ expect_failure "no pattern names" \
 expect_failure "it has no section for code in RAM" \
     "${root}/scripts/check-ram-code" "${ram_code}" "${images}/vave-firmware.elf"
 
-# Gives a function of the engine in RAM the name of one of the firmware.
+# The list decides alone what the dependency hash does not show, so the check reads it as
+# strictly as the build script.
+ln -s -- "${ram_code}" "${work}/linked-list.txt"
+expect_failure "it is no regular file" \
+    "${root}/scripts/check-ram-code" "${work}/linked-list.txt" "${images}/vave-firmware-test.elf"
+for name in 13vave_firmware7service6handle '*' '8vave_dsp[a-z]*'; do
+    { cat "${ram_code}"; echo "${name}"; } >"${work}/line-${#cases[@]}.txt"
+    expect_failure "names no function of the sound engine" \
+        "${root}/scripts/check-ram-code" "${work}/line-${#cases[@]}.txt" "${images}/vave-firmware-test.elf"
+done
+
+# Gives a function of the engine in RAM the name of one of the firmware, of one that has no
+# mangled name, of one of core for a type of the engine, of one that the engine defines for
+# a type of the firmware, and none.
 limiter="$("${toolchain}/llvm/bin/llvm-nm" --format=just-symbols "${images}/vave-firmware-test.elf" |
     grep '^_R.*8vave_dsp7limiter.*7Limiter7process$')"
-"${toolchain}/llvm/bin/llvm-objcopy" --redefine-sym \
-    "${limiter}=_RNv13vave_firmware8vave_dsp7limiter7Limiter7process" \
-    "${images}/vave-firmware-test.elf" "${work}/firmware-in-ram.elf"
-expect_failure "must stay in flash" \
-    "${root}/scripts/check-ram-code" "${ram_code}" "${work}/firmware-in-ram.elf"
+[[ -n "${limiter}" ]] || die "the test build has no limiter"
+renamed() {
+    local name="$1" file="${work}/renamed-${#cases[@]}.elf"
+    "${toolchain}/llvm/bin/llvm-objcopy" --redefine-sym "${limiter}=${name}" "${images}/vave-firmware-test.elf" "${file}"
+    expect_failure "$2" "${root}/scripts/check-ram-code" "${ram_code}" "${file}"
+}
+renamed _RNvNtCs1_13vave_firmware8vave_dsp7limiter7Limiter7process "the engine does not define"
+renamed memcpy "the engine does not define memcpy, which is in RAM"
+renamed _RNvXNtCs1_4core3cmpNtNtCs2_8vave_dsp7limiter7Limiter7process "the engine does not define"
+renamed _RNvXNtCs1_8vave_dsp7limiterNtCs2_13vave_firmware7Limiter7process "must stay in flash"
+{ grep --invert-match '7Limiter7process$' "${ram_code}"; } >"${work}/without-limiter.txt"
+"${toolchain}/llvm/bin/llvm-objcopy" --strip-symbol="${limiter}" "${images}/vave-firmware-test.elf" "${work}/nameless.elf"
+expect_failure "the section holds bytes of no function" \
+    "${root}/scripts/check-ram-code" "${work}/without-limiter.txt" "${work}/nameless.elf"
+
+# Puts the return from an interrupt at the start of the limiter, which no known entry leads to.
+place="$("${toolchain}/llvm/bin/llvm-nm" --format=posix "${images}/vave-firmware-test.elf" |
+    awk -v name="${limiter}" '$1 == name { print $3 }')"
+section="$("${toolchain}/llvm/bin/llvm-readelf" --wide --sections "${images}/vave-firmware-test.elf" |
+    sed -n 's/^ *\[ *[0-9]*\] \.ram_code  *[A-Z]*  *\([0-9a-f]*\) \([0-9a-f]*\) .*/\1 \2/p')"
+cp -- "${images}/vave-firmware-test.elf" "${work}/interrupt-in-ram.elf"
+printf '\x81\x00' | dd of="${work}/interrupt-in-ram.elf" bs=1 conv=notrunc status=none \
+    seek="$((16#${place} - 16#${section% *} + 16#${section#* }))"
+expect_failure "is in RAM and returns from an interrupt" \
+    "${root}/scripts/check-ram-code" "${ram_code}" "${work}/interrupt-in-ram.elf"
 
 # Lets the check look for the copy into RAM in a function that the start does not call, and
 # then in none.

@@ -121,6 +121,8 @@ The image tool `fm1-cli` of fm1-rust was rejected for raw images, because its co
 
 The instruction cache is smaller than the code of the sound engine (Section 5.6 of `docs/design/benchmark.md`), so the test build copies the functions that cause the most misses into RAM at the start. `crates/vave-firmware/ram-code.txt` lists them. The release build never runs these functions, because only a test command starts the songs of the engine, so it leaves them in the flash.
 
+- The dependency hash does not cover the list (OD-198 in Section 3 of `docs/design/architecture.md`), so a new list needs no bootstrap session. The hash covers the files that limit it: `build.rs`, `check-ram-code`, `stack-depth-code`, and `pi32v2_code.py`.
+- `build.rs` accepts only a regular file, and only lines that start with the name of `vave-dsp`, `vave-mod`, `vave-seq`, or `vave-engine` and hold nothing but letters, digits, underscores, and stars.
 - Each function has a section of its own, whose name ends in the mangled name of the function. `build.rs` turns each line of the list into a pattern for these names and writes a linker script. This works after link-time optimization, and the portable crates need no attribute. A star in a line stands for what changes between builds, such as the hash of a crate.
 - The script puts the functions into the section `.ram_code` behind `.data` and defines symbols for its place in RAM and in the flash. The start-up code of `fm1` copies only `.data` [BSP-LD], so it leaves these functions alone.
 - `ram_code::load` of `vave-firmware` copies the section once the watchdog, the clock switch, the service interrupt, and the display have started, and before the first call of the engine. It then compares the copy with the flash. If they differ, the main loop stops, and the watchdog resets the unit (Section 14 of `docs/design/recovery-core.md`). `load` returns a token, and the function that sets the engine up takes it, so the compiler rejects an engine that starts without the copy.
@@ -128,13 +130,15 @@ The instruction cache is smaller than the code of the sound engine (Section 5.6 
 - The script comes before that of `fm1`, because the linker gives a section to the first pattern that fits.
 - The code may take 92 KiB, and uses 92,972 bytes. The test build then has 4,040 bytes left between this code and its stacks. It also holds 17 KiB of buffers for the measurement, which the planned firmware does not have (Section 7.1 of `docs/design/architecture.md`). A call reaches 4 MiB in each direction, so calls between RAM and flash need no detour while the code lies high in RAM (calculated). The linker reports an address that is out of reach.
 
-A function that got a new name would stay in flash and only be slow. Two checks prevent this. The link fails if a line of the list fits no function, and `just check-device-ram-code` fails in these cases:
+The link fails if a line of the list fits no function, or if the code is larger than its limit. The pattern of a line can also fit functions of other crates, such as one of `core` for a type of the engine. `check-ram-code` therefore looks at the linked image. The flash gate runs it on each image that it builds, with the list of the exported commit, and `just check-device-ram-code` runs it alone. It fails in these cases:
 
+- The list is no regular file, or a line does not have the form that `build.rs` accepts.
 - A function that fits a line, or a copy of it that the compiler made, lies outside the section.
-- The section holds a function that no line names.
-- The section holds a function of `vave-firmware`, `vave-recovery`, or `fm1`.
+- The section holds a function that no line names, or one that another crate than the four defines.
+- The section holds a function whose name contains `vave-firmware`, `vave-recovery`, `vave-panel`, `fm1`, or a crate below it, for example as the type of a parameter.
+- The section holds bytes that belong to no function.
 - A path from the start of the image reaches a function in the section before it reaches `load`.
-- `load`, the service interrupt, the interrupt of TIMER5 that `fm1` installs, or the exception handler can reach a function in the section. The first three run while the copy may be incomplete.
+- `load`, the service interrupt, the interrupt of TIMER5 that `fm1` installs, the exception handler, or any other function that returns from an interrupt can reach a function in the section or lies in it. They can run while the copy is incomplete.
 
 A path includes calls, jumps, and functions that end with a jump into another one.
 
@@ -147,7 +151,7 @@ The list has to be chosen again when functions of the engine are split, renamed,
 
 The program sends the recording through the model of the instruction cache. In ten steps, it adds the functions that save the most cycles for each byte in the slowest block of each song. The code between two blocks also goes through the cache. A line of the list is the name of a function with stars for what the compiler can change. A large function can be missing in a proposal although it runs often, because it stays in the cache once the rest is in RAM.
 
-Neither check sees that the compiler has put a copy of a small function into its caller in flash. Only the model of the cache shows this, with `just song-times-model`.
+No check sees that the compiler has put a copy of a small function into its caller in flash. Only the model of the cache shows this, with `just song-times-model`.
 
 The recovery functions do not depend on this copy (Section 14 of `docs/design/recovery-core.md`).
 

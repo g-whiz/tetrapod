@@ -86,6 +86,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("cargo::rerun-if-changed={RAM_CODE}");
         let script = Path::new(&env::var("OUT_DIR")?).join("ram-code.ld");
         let list = Path::new(directory).join(RAM_CODE);
+        // The path could lead out of the commit that a flash exports.
+        if fs::symlink_metadata(&list).is_ok_and(|file| !file.is_file()) {
+            return Err(format!("{} is no regular file", list.display()).into());
+        }
         let names = fs::read_to_string(&list)
             .map_err(|error| format!("cannot read {}: {error}", list.display()))?;
         fs::write(&script, ram_code_script(&names)?)

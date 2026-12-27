@@ -1092,7 +1092,7 @@ These files change the dependency hash, except where the table names the core ha
 
 `stacks.ld`, `image.ld`, `build.rs`, the scripts of the toolchain, and the outside crates stay as they are. These files change too and are on no hash: the cases in `vave-kernels` and `vave-app`, `flash-constants`, the runner, `vave-unit`, and the table of allowed writes in Section 5.2 of `docs/design/clock-and-status.md`, which gets bit 3 of `0x10008`.
 
-The branch `feature/engine-in-ram` changes `recovery-dependencies.txt`, `build.rs`, `main.rs`, and `service.rs`, and adds `ram-code.txt`, `panel_lines.rs`, `ram_code.rs`, and `crates/vave-panel/src/matrix.rs` to the list (state of commit `e6da813c`, which contains the cases of the third image). Three files are therefore in both changes: the list, `main.rs`, and `service.rs`. That branch rewrites `service.rs`, so it is merged first, and this work starts from it.
+The branch `feature/engine-in-ram` changes `recovery-dependencies.txt`, `build.rs`, `main.rs`, and `service.rs`, and adds `panel_lines.rs`, `ram_code.rs`, `crates/vave-panel/src/matrix.rs`, `check-ram-code`, `stack-depth-code`, and `pi32v2_code.py` to the list. `ram-code.txt` is not on it (OD-198). Three files are therefore in both changes: the list, `main.rs`, and `service.rs`. That branch rewrites `service.rs`, so it is merged first, and this work starts from it.
 
 #### Before the Session
 
