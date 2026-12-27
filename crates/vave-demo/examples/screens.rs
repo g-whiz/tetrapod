@@ -182,13 +182,7 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     show_kit(&mut device)?;
 
     device.tap(home);
-    device.open(white(5)?);
-    device.save("steps-sampler")?;
-    device.tap(black(9)?);
-    device.save("steps-sampler-second")?;
-    device.tap(black(8)?);
-    device.tap(Control::Button(Button::Seq));
-    device.save("track-sampler")?;
+    show_chop_steps(&mut device)?;
 
     device.tap(home);
     device.open(white(8)?);
@@ -358,6 +352,20 @@ fn show_notes(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
         device.tap(Control::Button(Button::Home));
         device.event(Event::Release(key));
     }
+    Ok(())
+}
+
+/// Shows both halves of the 16 chops in the step editor of the sampler, and its grid.
+fn show_chop_steps(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    let white = |number| Key::white(number).map(Control::Key).ok_or("no such key");
+    let black = |number| Key::black(number).map(Control::Key).ok_or("no such key");
+    device.open(white(5)?);
+    device.save("steps-sampler")?;
+    device.tap(black(9)?);
+    device.save("steps-sampler-second")?;
+    device.tap(black(8)?);
+    device.tap(Control::Button(Button::Seq));
+    device.save("track-sampler")?;
     Ok(())
 }
 

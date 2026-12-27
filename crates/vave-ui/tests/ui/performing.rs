@@ -121,7 +121,8 @@ fn an_empty_clip_opens_and_its_key_alone_selects_it() {
     stage.tap(white(5));
     assert!(!stage.session.is_running());
     assert_eq!(stage.interface.screen(), Screen::Overview);
-    assert!(stage.drawn_from(0) != before);
+    let is_marked = stage.drawn_from(0) != before;
+    assert!(is_marked, "the display shows the selected clip");
     stage.tap(button(Button::Seq));
     stage.tap(white(0));
     assert_eq!(stage.notes(1, 1).len(), 1);
