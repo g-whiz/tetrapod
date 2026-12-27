@@ -12,7 +12,7 @@ The sequencer turns clips, keys, and MIDI notes into events with an exact frame.
 
 ## 1. Introduction
 
-The owner decided on values per step (OD-15), three values per note (OD-16), scenes (OD-17), the note effects and tunings (OD-25, OD-26, OD-29 to OD-33), recording before the note effects (OD-28), at most 4 tracks (OD-4), looping clips (OD-36), 4 clips per track to start with (OD-37), empty places in scenes (OD-38), the start of the maqam tunings (OD-39), one random seed per project (OD-40), the phantom step (OD-41), step values that replace the value of the knob (OD-42), the tuning as a note effect of each track (OD-45), the content of M6 (OD-46), the glide curves (OD-47), at most one break track (OD-49), at most 4 sounding drum hits (OD-50), at most 2 drum tracks (OD-52), 4 scenes (OD-56), live recording with its undo, the notes that a clip already has, the timing, and the count-in (OD-96 to OD-99), swing as an edit of a clip (OD-120), and the chance, the level, and the lengths of repeats (OD-121 to OD-123). Everything else here is a proposal. Section 3 of `docs/design/architecture.md` holds the decisions, and its Section 5 the proposals cited as PROP. The layout of the screen and the controls is out of scope.
+The owner decided on values per step (OD-15), three values per note (OD-16), scenes (OD-17), the note effects and tunings (OD-25, OD-26, OD-29 to OD-33), recording before the note effects (OD-28), at most 4 tracks (OD-4), looping clips (OD-36), 4 clips per track to start with (OD-37), empty places in scenes (OD-38), the start of the maqam tunings (OD-39), one random seed per project (OD-40), the phantom step (OD-41), step values that replace the value of the knob (OD-42), the tuning as a note effect of each track (OD-45), the content of M6 (OD-46), the glide curves (OD-47), at most one break track (OD-49), at most 4 sounding drum hits (OD-50), at most 2 drum tracks (OD-52), 4 scenes (OD-56), live recording with its undo, the notes that a clip already has, the timing, and the count-in (OD-96 to OD-99), swing as an edit of a clip (OD-120), the chance, the level, and the lengths of repeats (OD-121 to OD-123), one meaning of a roll for drums, chops, and melodies (OD-160), and the length of a drum hit without a roll (OD-168). Everything else here is a proposal. Section 3 of `docs/design/architecture.md` holds the decisions, and its Section 5 the proposals cited as PROP. The layout of the screen and the controls is out of scope.
 
 ## 2. Terminology
 
@@ -212,6 +212,27 @@ A note with n repeats divides its length into n equal parts, and each part is on
 - Only the first repeat glides (Section 7.4). The next note glides from the last repeat that sounded.
 - A repeat counts as a new note for the 16 starts of a block and for the voices of the engine. In the table of sounding notes, it takes the place of the repeat before it, so a repeat never steals a note, and the track counts it as the latest one. If the block has no start left, the crate counts a refused start, and the repeat before it sounds on until the next one. In a frame, repeats start before new notes, so a roll can take the last of the 16 starts from a new note, which then does not play.
 - Everything that ends the note ends its repeats as well: the same number again, also from a key, a launch, a stop, `release_all`, and stealing. An edit of the clip, also a swing, does not alter repeats that have begun, just as it does not move the end of a note that sounds.
+
+A note stores its length in the same way on every track, and its repeats divide that length and not the step. A roll of 4 repeats over 4 steps therefore plays one repeat on each step, on a drum track as in a melody. This is already what OD-160 asks for. What the end of the note does to the sound depends on the instrument:
+
+| Instrument | At the end of the note |
+| --- | --- |
+| Synthesizer | The note gets its release |
+| Sampler | The chop gets its release (Section 4.2.2 of `docs/design/engine.md`). In the planned shot mode, it plays on to its end. |
+| Drum kit | The hit sounds until it dies away. Only the envelopes among the modulators of the hit get their release. |
+
+The simple sounds of `vave-demo` ignore the end of a note for drums and for chops.
+
+For a single drum hit without repeats, the length changes nothing in the sound of the hit itself (OD-168). It still sets when the modulation envelopes are released, and over which time repeats spread once the user adds them. The rejected alternative was to cut the hit at the end of its note, because short notes would then cut off cymbals.
+
+OD-159 to OD-162 need these changes, all in `vave-ui`:
+
+- The step editor of drums and chops gives each new note the length of a sixteenth and cannot change it. It needs a control for the length (Section 5.8 of `docs/design/interface.md`).
+- It draws a note only on its first step. Neither this editor nor that of a melody draws the repeats, the shift, or the chance of a note.
+- It shows the level by the height of the bar and not by its brightness.
+- It looks only for a note that begins on a step. A step that a longer note covers therefore gets a second note.
+- No control sets whether the level of the repeats stays, falls, or rises, so the brightness of OD-160 would be the same for all repeats.
+- No step editor has the large view of a held step (OD-161).
 
 ## 5. Scenes and Launching
 

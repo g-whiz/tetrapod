@@ -85,9 +85,9 @@ A project whose recording is missing still loads (proposal). This crate does not
 | Seed that is not frozen (OD-40) | A field of the settings. Only the value for a frozen seed is accepted until the sequencer draws new ones (Section 9 of `docs/design/sequencer.md`). |
 | Other note effects (OD-25, OD-26, OD-33) | New parameter numbers in the note effects of the track, or a new kind for drums and breaks |
 | Adjustable glide curve (OD-47), sidechain source (OD-9, OD-44) | New parameter numbers |
-| Akai-style time-stretch (OD-141) and the other sampler engines and features (OD-144) | New parameter numbers for the values of the track. Whether the sampler engine is a new entry at the end of the list of `Speed` or a new parameter is open. None of them needs a new format version (Section 8). |
+| Akai-style time-stretch (OD-141) and the other sampler engines and features (OD-144) | New parameter numbers for the values of the track, which need no new format version (Section 8). The choice of the sampler engine is a field of the chop, together with the speed (proposal, Section 5.4). |
 | Settings of a recording (Section 6.4 of `docs/design/sequencer.md`) | Open. Fields of the settings while version 1 is not fixed, or a new section later (Section 8) |
-| Direction, loop, pitch, level, and pan of each chop (OD-144), and its shot mode with the fade-out (OD-153) | Fields that the record of a chop should reserve (proposal, Section 5.4) |
+| Direction and loop of each chop (OD-144), its speed, pitch, level, and pan (OD-163), its shot mode with the fade-out (OD-153), and its attack and release (OD-164) | Fields that the record of a chop should reserve (proposal, Section 5.4) |
 | FM, wavetable, and physical modelling (OD-13, OD-57), other inserts and filters (OD-7, OD-8) | New kinds in the catalogue |
 | Envelope follower (OD-44) and other modulators | A new `ModulatorKind` with its number |
 | More clips or scenes (OD-37) | Their numbers have room in the records. The size has to be calculated again. |
@@ -293,19 +293,41 @@ Each record starts with its number, and the numbers in a section are strictly as
 - The count n of a module is its highest parameter number plus 1. The value at place i belongs to parameter number i. A number that the module does not have holds `0xFFFF`, which no value uses. So does a parameter that joined the module later (rule 6 in Section 3.4) and has the stored form of its default. An older firmware therefore accepts the module as long as nobody uses the parameter (Section 8).
 - The order of the notes in a clip has no meaning in `Song`, so sorting them loses nothing.
 
-The record of a chop should grow from 8 to 16 bytes, for the settings of each chop that Sections 4.2.7 and 4.2.8 of `docs/design/engine.md` plan (proposal). Section 8 says why this should happen before version 1 is fixed. These fields follow the end of the chop:
+The record of a chop should grow from 8 to 16 bytes, for the settings of each chop that Sections 4.2.7 to 4.2.9 of `docs/design/engine.md` plan (proposal). Section 8 says why this should happen before version 1 is fixed. These fields follow the end of the chop:
 
 | Field | Bytes |
 | --- | --- |
-| Flags for the loop, the direction, and shot mode | 1 |
+| Speed or sampler engine (3 bits), loop (2 bits), direction (1 bit), and shot mode (1 bit) | 1 |
 | Pitch | 2 |
-| Level | 2 |
-| Pan | 2 |
+| Level | 1 |
+| Pan | 1 |
 | Fade-out of shot mode | 1 |
+| Attack | 1 |
+| Release | 1 |
 
-No byte is left over. Whether each chop gets a sampler engine of its own is open. Its code would have to fit into the flags byte, and the bits suffice: the three kinds of loop need 2, the direction 1, shot mode 1, and the four sampler engines 2, which makes 6 of 8 (calculated). The codes, the units, and the neutral values of the fields are open.
+These 8 bytes and the present 8 make 16, so no byte is left over. There is room for the attack and the release (OD-164) because the level and the pan take 1 byte each and not 2. One byte is enough by these figures (calculated):
 
-With these records, the largest body of Section 4 grows from 14,238 to 14,366 bytes, and one with chops on all 4 tracks from 14,634 to 15,146. Both stay below the limit of 15,872 (calculated). A fourth insert and a time signature, which Section 6 of `docs/design/roadmap.md` lists as possible later features, are not in these figures.
+- Level: 255 steps over the present range of -60 to 0 dB are 0.24 dB each. The level and the pan of a note also take 1 byte each.
+- Attack: on the present square curve from 0 to 100 ms, the largest of 255 steps is 0.8 ms, and the steps near the default of 1 ms are 0.08 ms.
+- Release: on its curve from 0 to 1 s, the largest step is 7.8 ms, and those near the default of 30 ms are 1.4 ms.
+
+Shot mode uses the fade-out, and a chop with an envelope uses the attack and the release. Each value has a byte of its own all the same, so switching between the two modes loses none. The table compares the sizes, with the largest body that chops on all 4 tracks give (calculated):
+
+| Record | Bytes | Largest body, of 15,872 allowed |
+| --- | --- | --- |
+| Level and pan with 1 byte each (proposed) | 16 | 15,146 |
+| Level and pan with 2 bytes, attack and release with 1 | 18 | 15,274 |
+| All four with 2 bytes | 20 | 15,402 |
+
+The two larger records fit into a project. In a preset, they can exceed the 896 bytes that a sector with a header and a confirmation leaves (Section 8.2 of `docs/design/tetra.md`): its largest sampler takes 894 bytes with a record of 16 bytes, 926 with 18, and 958 with 20.
+
+The speed of each chop (OD-163) needs no further byte. Section 4.2.9 of `docs/design/engine.md` proposes one list of five choices for the speed and the sampler engine, which needs 3 bits. The three kinds of loop need 2, so the first byte uses 7 of its 8 bits (calculated). The codes, the units, and the neutral values of the fields are open.
+
+Once each chop has its own attack and release, the parameters `Attack` and `Release` of the sampler go away, and so does `Speed` (proposal). The others can then get new numbers without a gap, as long as version 1 is not fixed (Section 8). No modulator and no lane reaches the removed values any more, so these need another target (question 12 in Section 12).
+
+Without these three parameters, the largest sampler preset takes 888 bytes in place of 894, so 8 of the 896 bytes stay free. Each new parameter of the sampler takes 2 of them. The largest body does not change, because it counts 128 values for each instrument (calculated).
+
+With records of 16 bytes, the largest body of Section 4 grows from 14,238 to 14,366 bytes, and one with chops on all 4 tracks from 14,634 to 15,146. Both stay below the limit of 15,872 (calculated). A fourth insert and a time signature, which Section 6 of `docs/design/roadmap.md` lists as possible later features, are not in these figures.
 
 ### 5.5. Codes
 
@@ -723,7 +745,7 @@ The firmware holds a second `Project` in RAM. It loads the next project there be
 The sizes are calculated for the device. Section 7.1 of `docs/design/architecture.md` proposes the 56 KiB as one row for both projects. The history belongs to the open project and is emptied by a switch, so it needs no second one.
 
 1. **Load in steps.** One call of `Store::load` takes an estimated 5 ms of a whole core for the usual project and 19 ms for the largest one (Section 9), and a block lasts 2.9 ms. The main loop therefore reads a few records at a time in the time that the engine leaves. The reader can go on in another call, as the check of a save does, but `Store::load` has no such form yet. The second `Project` is not playing, so one pass that empties it after a fault can replace the check and the transfer.
-2. **Switch.** At the launch time, the sequencer takes the song and the settings of the second project, and the engine takes its patches. Only one track loads its patch in a block. A track whose old instrument still sounds fades it out over two blocks first, and the next track waits for it (Section 9 of `docs/design/engine.md`). The 4 tracks therefore need 4 blocks, or 11.6 ms, if all are silent, and 12 blocks, or 35 ms, if all sound (calculated). All voices of the old project end, while the tails of the delay and the reverb go on. The first notes of a track can be late by as much.
+2. **Switch.** At the launch time, the sequencer takes the song and the settings of the second project, and the engine takes its patches. Only one track loads its patch in a block. A track whose old instrument still sounds fades it out over two blocks first, and the next track waits for it (Section 9 of `docs/design/engine.md`). The 4 tracks therefore need 4 blocks, or 11.6 ms, if all are silent, and 12 blocks, or 35 ms, if all sound (calculated). Until the turn of a track, the firmware keeps lending it its old patch, so its old instrument goes on. All voices of the old project end at the load, while the tails of the delay and the reverb go on. A note of the new song that comes before the turn of its track plays with the old instrument and is then cut off, so it is lost and not late. A note that comes during the fade of its own track waits and is late by at most two blocks. Whether the sequencer holds the earlier notes back is open (question 13 in Section 12).
 3. **Save the old project later.** Flash is written only while playback is stopped (OD-18). If the old project has changes, it stays in the second place until playback stops, and the user can save it then. Until it is saved or dropped, no third project can be loaded.
 
 The alternative without a second project is to stop, load, and start again. The pause then lasts at least as long as the load.
@@ -1037,6 +1059,8 @@ Technical questions:
 Later questions for the owner:
 
 11. Does the design of Section 7.9 for switching projects during playback (OD-118) suit the owner? The second project takes 15,188 bytes of RAM. Also, an old project with changes blocks the next switch until playback stops. The alternative is a short pause for each load.
+12. Which target do modulators and automation get for the attack, the release, and the speed of a sampler, once these belong to each chop and the parameters of the track go away (Section 5.4)? Or do they not reach these values?
+13. Does the sequencer hold back the notes of the new song until each track has its new patch (Section 7.9)? Otherwise the notes that come before the turn of a track are lost, which can be up to 9 blocks, or 26 ms, for the last of four tracks that sound (calculated). Held notes would start late instead.
 
 ## 13. Security Considerations
 

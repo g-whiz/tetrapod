@@ -115,8 +115,8 @@ impl<'a> Player<'a> {
         self.stage.patches[0].parameter(place, number).unwrap()
     }
 
-    fn launch(&mut self) {
-        let launch = Launch::Start(ClipIndex::new(0).unwrap());
+    fn launch(&mut self, clip: u8) {
+        let launch = Launch::Start(ClipIndex::new(clip).unwrap());
         let command = Command::Launch(track(0), launch);
         self.stage.sequencer.command(command);
     }
@@ -597,7 +597,7 @@ fn lanes_go_on_at_the_right_time_after_a_fade() {
         let line = Interpolation::Linear;
         player.add_lane(0, cutoff, line, &[(0, 0), (4, 32_768), (9, 3_000)]);
         player.add_lane(1, send, line, &[(1, 30_000), (2, 100), (3, 20_000)]);
-        player.launch();
+        player.launch(0);
         player.stage.sequencer.command(Command::Start);
         let mut values = Vec::new();
         for block in 0..600 {
@@ -626,6 +626,44 @@ fn lanes_go_on_at_the_right_time_after_a_fade() {
         }
     }
     assert!(largest[0] > 10_000.0 && largest[1] > 0.5, "{largest:?}");
+}
+
+#[test]
+fn a_clip_that_starts_during_a_fade_takes_no_lane_from_the_old_sound() {
+    let mut material = Material::new();
+    let material = material.lend();
+    let mut player = Player::new(&material, &SYNTHESIZER);
+    let pan = player.parameter(Place::Channel, PAN);
+    player.set(Place::Channel, PAN, Norm::ZERO);
+    player.add_lane(0, pan, Interpolation::Linear, &[(0, 32_768)]);
+    let quantization = Command::Quantization(LaunchQuantization::Off);
+    player.stage.sequencer.command(quantization);
+    player.launch(0);
+    player.stage.sequencer.command(Command::Start);
+    player.press(9, 0, 40);
+    player.render(9);
+    assert_eq!(player.render_shown(&[pan]), [1.0]);
+    player.stage.load(0);
+
+    let play = |launch: Option<usize>| {
+        let mut player = player.clone();
+        let mut sound = Vec::new();
+        for block in 0..FADE {
+            if launch == Some(block) {
+                player.launch(1);
+            }
+            sound.push(sound_bits(&player.render(1)));
+            let mut changes = player.stage.events.patch_changes(track(0));
+            let has_removal = changes.any(|change| matches!(change, PatchChange::Lane(_, None)));
+            assert_eq!(has_removal, launch == Some(block));
+        }
+        assert!(player.track.is_load_pending());
+        sound
+    };
+    let expected = play(None);
+    for block in 0..FADE {
+        assert!(play(Some(block)) == expected, "launch in block {block}");
+    }
 }
 
 #[test]
@@ -663,7 +701,7 @@ fn a_clip_that_starts_during_a_fade_sets_the_phase_of_the_modulators() {
         let mut values = Vec::new();
         for block in 0..200 {
             if block == launch {
-                player.launch();
+                player.launch(0);
             }
             if block == LOAD {
                 player.stage.load(0);
@@ -710,7 +748,7 @@ fn a_broken_block_ends_the_fade_and_the_waiting_note_starts() {
     let level = player.parameter(Place::Channel, LEVEL);
     let line = Interpolation::Linear;
     player.add_lane(0, level, line, &[(0, 0), (4, 32_768)]);
-    player.launch();
+    player.launch(0);
     player.stage.sequencer.command(Command::Start);
     player.press(0, 0, 40);
     let mut earlier = vec![player.clone()];
@@ -756,7 +794,7 @@ fn quick_loads_while_a_clip_plays_are_all_fades_and_leave_no_voice() {
         for interval in [1, 2, 3, 5, 17] {
             let mut player = Player::new(&material, instruments[0]);
             fill_clip(&mut player, first);
-            player.launch();
+            player.launch(0);
             player.stage.sequencer.command(Command::Start);
             let (mut fades, mut loads) = (0, 0);
             for load in 1..=1200 / interval {

@@ -152,11 +152,12 @@ impl<'a> TrackInput<'a> {
 
     /// Names the changes that the lent patch has got since the last block.
     ///
-    /// The track makes them before the events of the block. It takes the first [`PATCH_CHANGES`] of them. The rest is lost, and the track
-    /// counts one [`Fault::RefusedChange`] for all of it, however many changes that are. A
-    /// caller with more changes, such as all parameters of a drum kit, uses
-    /// [`with_load`](Self::with_load). A track that takes the whole patch in this block, or
-    /// later because its instrument fades out, needs none of the changes and counts none.
+    /// The track makes them before the events of the block. It takes the first
+    /// [`PATCH_CHANGES`] of them. The rest is lost, and the track counts one
+    /// [`Fault::RefusedChange`] for all of it, however many changes that are. A caller with
+    /// more changes, such as all parameters of a drum kit, uses [`with_load`](Self::with_load).
+    /// A track that takes the whole patch in this block, or later because its instrument fades
+    /// out, needs none of the changes and counts none.
     #[must_use]
     pub const fn with_changes(self, changes: &'a [PatchChange]) -> Self {
         Self { changes, ..self }
