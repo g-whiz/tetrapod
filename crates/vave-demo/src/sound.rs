@@ -6,10 +6,7 @@ use vave_engine::{
     Recording, SAMPLER, SYNTHESIZER, TrackReport, context::TickContext, sampler::Sampler,
     synthesizer::Synthesizer,
 };
-use vave_mod::{
-    Amount, Connection, ConnectionIndex, Modulator, ModulatorKind, ModuleDescriptor, Norm, Patch,
-    PatchChange, Place, Scope, SlotIndex, Source, TrackModulation,
-};
+use vave_mod::{ModuleDescriptor, Norm, Patch, PatchChange, Place, TrackModulation};
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, EditError, Event, MELODIC_EFFECTS, NoteStart, TRACKS, TickIndex,
     TrackIndex,
@@ -37,11 +34,6 @@ const MELODIC: [Module; 2] = [
     (Place::NoteEffects, &MELODIC_EFFECTS),
     (Place::Instrument, &SYNTHESIZER),
 ];
-
-/// The number of the slot with the envelope that moves the cutoff of a synthesizer.
-const FILTER_ENVELOPE: usize = 1;
-/// The number of the parameter `Cutoff` of the synthesizer.
-const CUTOFF: u8 = 8;
 
 /// Everything that a [`Sound`] keeps outside of the stack.
 ///
@@ -427,42 +419,15 @@ fn set_up(
 }
 
 /// Gives a synthesizer the values of a sound, and returns whether it accepted all of them.
-///
-/// The filter envelope runs only while it moves the cutoff.
 fn shape(modulation: &mut TrackModulation, patch: &mut Patch, sound: &SynthesizerSound) -> bool {
-    let places = SlotIndex::all().nth(FILTER_ENVELOPE);
-    let (Some(slot), Some(connection)) = (places, ConnectionIndex::all().next()) else {
-        return false;
-    };
     let mut is_accepted = true;
-    let mut apply = |change: PatchChange| {
-        is_accepted &= modulation.apply(&change).is_ok() && patch.apply(&change).is_ok();
-        modulation.patch().parameter(Place::Instrument, CUTOFF)
-    };
-    let amount = sound.envelope_amount();
-    let envelope = Modulator::new(ModulatorKind::Envelope, Scope::Voice);
-    let cutoff = apply(PatchChange::Slot(
-        slot,
-        (amount != Amount::ZERO).then_some(envelope),
-    ));
-    let to_cutoff = cutoff.map(|cutoff| Connection::new(Source::Slot(slot), cutoff, amount));
-    apply(PatchChange::Connection(
-        connection,
-        to_cutoff.filter(|_| amount != Amount::ZERO),
-    ));
-    let mut set = |place: Place, number: u8, value: Norm| {
-        if let Some(parameter) = patch.parameter(place, number)
+    for (number, value) in sound.parameters() {
+        if let Some(parameter) = patch.parameter(Place::Instrument, number)
             && patch.base(parameter) != value
         {
             let change = PatchChange::Base(parameter, value);
             is_accepted &= modulation.apply(&change).is_ok() && patch.apply(&change).is_ok();
         }
-    };
-    for (number, value) in sound.parameters() {
-        set(Place::Instrument, number, value);
-    }
-    for (number, value) in sound.envelope() {
-        set(Place::Slot(slot), number, value);
     }
     is_accepted
 }

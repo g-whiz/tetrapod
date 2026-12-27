@@ -63,12 +63,26 @@ These controls lead from screen to screen:
 | EDIT, when it goes up | Goes one level down, into the clip or chop whose key was held, or else into the selected track, card, hit, or chop. It does nothing on the other screens. On the list of projects, it is kept for the actions of a project, which do not exist yet. |
 | EDIT with OCT- or OCT+ | Undoes a step, or redoes it. EDIT then opens nothing. |
 | SEQ | Opens the step editor of the selected clip, also from the overview, because the screen for the scenes (OD-157) does not exist yet. In a step editor, it leads to the first screen of the track. |
-| ENV | Opens the page of the selected sound with the decay of its loudness: page 5 of a synthesizer, and the first page of a hit (OD-157). It works on the same screens as SEQ. It does nothing for a chop yet, because the page with the shot mode and the fade-out does not exist. On its own page, it leads to the first screen of the track. |
+| ENV | Opens the page of the selected sound with the decay of its loudness: page 3 of a synthesizer, and the first page of a hit (OD-157). It works on the same screens as SEQ. It does nothing for a chop yet, because the page with the shot mode and the fade-out does not exist. On its own page, it leads to the first screen of the track. |
 | OCT- and OCT+ | Turn the pages of a step editor and of a sound, and change the octave of a synthesizer on its first screen |
 | ALGORITHM | Opens the choice of an engine from the first screen of a synthesizer, and moves the frame there. In a melody, it scrolls. |
 | SEL | Takes the engine in the frame if it exists, and leads back to the first screen. Section 3.3 gives its functions for the projects. It does nothing on the other screens. |
 
-Section 5.11 of `docs/design/interface.md` describes the first screens of the drum kit and of a synthesizer, the pages of their sounds, and the choice of an engine.
+Section 5.11 of `docs/design/interface.md` describes the first screens of the drum kit and of a synthesizer, the pages of their sounds, and the choice of an engine. In this code, a synthesizer has 7 pages, by the owner's comments of 2026-12-27. The cards on the first screen follow the order of the pages: the waves, the loudness, the filter, and the voices. Knobs 1 to 4 change `Mix`, `Release`, `Cutoff`, and `Detune` there. The place of the output and of the pages after it is a proposal:
+
+| Page | Content | Knobs 1 to 4 | Card |
+| --- | --- | --- | --- |
+| 1 | The two waves | `Osc 1 shape`, `Osc 1 width`, `Osc 2 shape`, `Osc 2 width` | Waves |
+| 2 | Both waves together | `Pitch`, `Interval`, `Mix`, free for a sub oscillator, which the engine does not have | Waves |
+| 3 | The envelope of the loudness, with a loudspeaker as its sign | `Attack`, `Decay`, `Sustain`, `Release` | Loudness |
+| 4 | The filter | `Filter`, `Cutoff`, `Resonance`, free until the engine has a parameter for key tracking | Filter |
+| 5 | The output | `Level`, `Pan`, free, free | Loudness |
+| 6 | Unison | `Voices`, `Unison`, `Detune`, `Spread` | Voices |
+| 7 | The glide, with the pitch and the loudness of two notes | `Glide time`, `Glide curve`, `Glide when`, legato | Voices |
+
+- EDIT opens the first page of the selected card: page 1, 3, 4, or 6. HOME leads back to the card of the page in view.
+- Legato is the opposite of the parameter `Retrigger` (the owner's decision). It is on when `Retrigger` is off, and the loudness then carries on from one connected note to the next. A turn to the right switches it on. The engine and stored values keep the meaning of `Retrigger`.
+- The screens and the sounds of `vave-demo` have no filter envelope. Such an envelope is to come with the presets, as one of the four modulators of the track.
 
 The function `Interface::light` decides for each of the 14 buttons whether a short press does anything and what its light shows. `press_button` asks it first, so the light and the function cannot disagree. A test compares both on every screen and after random events. The owner decided what the buttons open (OD-157) and what the lights mean (OD-158, Section 3.20 of `docs/design/interface.md`). Section 5.4 of that document proposes the details that OD-158 leaves open, and this table gives those of the code:
 
@@ -150,7 +164,7 @@ When another screen opens, the drawing starts again at the top. The old screen s
 
 - The overview, the mixer, and the step editors for each of the four scenes. It draws them again for full clips, which are clips with 128 notes on one page. For long notes, which are 128 notes that last four pages and lie over each other, it leaves out the mixer.
 - The first screen of each track, and the choice of an engine with the frame on each of the four cards.
-- The 8 pages of the bass, and the pages of one hit of each kind: kick, snare, clap, open hi-hat, cymbal, and cowbell. Each page is drawn as a whole, and again after a turn of each knob.
+- The 7 pages of the bass, and the pages of one hit of each kind: kick, snare, clap, open hi-hat, cymbal, and cowbell. Each page is drawn as a whole, and again after a turn of each knob.
 - The editor of a chop, also while it scrolls, the list of projects, and the question about unsaved changes.
 
 Each screen without another rule in this list is drawn four times, 46 ms apart, and the step editors show the page that plays. The runner counts the instructions with the calibrated costs of `just device-cost`, so the figures leave out the misses of the caches and the transfer to the display.
@@ -161,23 +175,23 @@ The table holds estimates with the firmware profile, each for the dearest scene 
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| Overview | 9.57 | 1.20 | 14 | 17.0% | 14.3% | 18.6% |
+| Overview | 9.57 | 1.20 | 14 | 17.0% | 14.3% | 18.3% |
 | Mixer | 4.75 | 0.16 | 4 | 11.4% | 11.4% | not measured |
-| Steps of the drums | 6.42 | 4.37 | 57 | 13.7% | 15.6% | 13.3% |
-| Steps of the break | 9.10 | 4.73 | 57 | 11.1% | 15.1% | 14.8% |
+| Steps of the drums | 6.43 | 4.37 | 57 | 13.7% | 15.6% | 13.4% |
+| Steps of the break | 9.11 | 4.73 | 57 | 11.1% | 15.1% | 14.8% |
 | Steps of the bass | 5.30 | 2.17 | 52 | 10.2% | 12.7% | 17.2% |
-| Steps of the pads | 4.94 | 2.19 | 49 | 10.7% | 12.7% | 17.2% |
-| Grid of the sampler | 6.37 | 0.002 | 0 | 16.8% | not measured | not measured |
-| Editor of a chop | 5.88 | 4.84, while it scrolls | 156 | 18.1%, while it scrolls | not measured | not measured |
-| Projects, with four full demos | 10.51 | 0.002 | 0 | 16.1% | not measured | not measured |
-| Question about unsaved changes | 3.28 | 0.002 | 0 | 11.2% | not measured | not measured |
+| Steps of the pads | 4.94 | 2.20 | 49 | 10.7% | 12.7% | 17.2% |
+| Grid of the sampler | 6.31 | 0.002 | 0 | 16.2% | not measured | not measured |
+| Editor of a chop | 5.83 | 4.79, while it scrolls | 156 | 17.5%, while it scrolls | not measured | not measured |
+| Projects, with four full demos | 10.53 | 0.002 | 0 | 16.2% | not measured | not measured |
+| Question about unsaved changes | 3.29 | 0.002 | 0 | 11.2% | not measured | not measured |
 
 For the screens of the sounds, this table also gives the most steps of a later picture, which follows a turn of one knob:
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Steps of a later picture | Slowest step, part of a block |
 | --- | --- | --- | --- | --- |
 | First screen of a synthesizer | 4.53 to 4.93 | 0.002 | 1 | 11.6% |
-| Pages of a synthesizer | 3.59 to 4.57 | 0.98 to 2.67 | 21 to 37 | 9.9 to 15.8% |
+| Pages of a synthesizer | 3.58 to 4.70 | 0.95 to 2.66 | 21 to 37 | 9.9 to 15.8% |
 | Choice of an engine | 4.69 | 3.20 | 48 | 13.2% |
 | First screen of the drum kit | 5.54 | 0.002 | 1 | 12.5% |
 | Pages of a hit | 4.06 to 5.67 | 1.08 to 2.16 | 21 to 28 | 11.0 to 17.8% |

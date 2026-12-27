@@ -44,7 +44,7 @@ const EDITORS: [(u8, &str, &str); 4] = [
 const INSTRUMENTS: [(u8, &str); 4] = [(0, "drums"), (4, "chops"), (8, "bass"), (12, "pads")];
 
 /// The names of the pages of a sound, of which the longest list has as many.
-const PAGES: [&str; 8] = [
+const PAGES: [&str; 7] = [
     "page 1, knobs",
     "page 2, knobs",
     "page 3, knobs",
@@ -52,7 +52,6 @@ const PAGES: [&str; 8] = [
     "page 5, knobs",
     "page 6, knobs",
     "page 7, knobs",
-    "page 8, knobs",
 ];
 /// The white key of a hit of each kind.
 const HITS: [(u8, &str); 6] = [

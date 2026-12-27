@@ -264,7 +264,7 @@ fn every_value_on_the_pages_of_a_synthesizer_is_heard() {
     let play = |gap: usize, turns: &[(u8, Knob, i8)]| {
         play_keys(2, &[0, 4], gap, |send| {
             tap(send, Button::Edit);
-            for page in 0..8 {
+            for page in 0..7 {
                 for (_, knob, detents) in turns.iter().filter(|turn| turn.0 == page) {
                     send(Event::Turn(*knob, *detents));
                 }
@@ -274,17 +274,16 @@ fn every_value_on_the_pages_of_a_synthesizer_is_heard() {
     };
     let all = [
         (0, Knob::One, 1),
-        (2, Knob::Four, 20),
-        (6, Knob::One, 3),
-        (6, Knob::Two, 1),
-        (7, Knob::One, 90),
+        (5, Knob::One, 3),
+        (5, Knob::Two, 1),
+        (6, Knob::One, 90),
     ];
     let with_all = play(SECOND / 32, &all);
-    for (page, knob) in (0..8).flat_map(|page| KNOBS.map(|knob| (page, knob))) {
-        let is_free = matches!((page, knob), (1 | 5 | 7, Knob::Four));
+    for (page, knob) in (0..7).flat_map(|page| KNOBS.map(|knob| (page, knob))) {
+        let is_free = matches!((page, knob), (1 | 3 | 4, Knob::Four) | (4, Knob::Three));
         let (detents, is_restart) = match (page, knob) {
-            (0, Knob::One | Knob::Three) | (6, Knob::One | Knob::Two) => (-1, false),
-            (5, Knob::Three) => (1, true),
+            (0, Knob::One | Knob::Three) | (5, Knob::One | Knob::Two) => (-1, false),
+            (6, Knob::Four) => (1, true),
             _ => (1, false),
         };
         let turn = (page, knob, detents);
@@ -295,36 +294,6 @@ fn every_value_on_the_pages_of_a_synthesizer_is_heard() {
         };
         assert_eq!(is_same, is_free, "page {page}, {knob:?}");
     }
-}
-
-#[test]
-fn an_envelope_that_is_turned_back_to_zero_no_longer_moves_the_filter() {
-    let play = |detents: i8| {
-        let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
-        let mut session = Box::new(Session::new());
-        let mut interface = Interface::new();
-        let time = Time::from_millis(0);
-        let mut send = |event| interface.handle(event, &mut session, time);
-        send(Event::Turn(Knob::Select, 2));
-        tap(&mut send, Button::Edit);
-        tap(&mut send, Button::Edit);
-        tap(&mut send, Button::OctaveUp);
-        tap(&mut send, Button::OctaveUp);
-        let key = Control::Key(Key::white(0).unwrap());
-        [detents, -detents].map(|detents| {
-            interface.handle(Event::Turn(Knob::Four, detents), &mut session, time);
-            interface.handle(Event::Press(key), &mut session, time);
-            let mut frames = vec![[0; 2]; SECOND / 4];
-            sound.render(&mut session, &mut frames);
-            interface.handle(Event::Release(key), &mut session, time);
-            sound.render(&mut session, &mut vec![[0; 2]; 4 * SECOND]);
-            assert!(!sound.take_refusal());
-            frames
-        })
-    };
-    let ([first, still], [moved, back]) = (play(0), play(20));
-    assert_ne!(first, moved);
-    assert_eq!(still, back);
 }
 
 /// Every value on the pages of a hit, by its knob, that the simple drums of the demo have no

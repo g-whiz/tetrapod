@@ -390,7 +390,7 @@ fn play_flashes_with_the_beat_of_a_clip_and_also_in_an_empty_song() {
 #[test]
 fn env_opens_the_page_with_the_decay_and_leads_back_to_the_track() {
     let env = button(Button::Env);
-    for (on, page) in [(0, 0), (2, 4), (3, 4)] {
+    for (on, page) in [(0, 0), (2, 2), (3, 2)] {
         let mut stage = on_track(on);
         stage.tap(button(Button::Edit));
         for _ in 0..page {

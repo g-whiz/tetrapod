@@ -16,19 +16,12 @@ fn first_screen(on: i8) -> Stage {
     stage
 }
 
-/// Returns the values of a synthesizer: its parameters from 0, those of the filter envelope
-/// from 100, and the amount of this envelope as 200.
+/// Returns the numbers and the values of the parameters of a synthesizer.
 fn values(stage: &Stage, on: u8) -> Vec<(u8, u16)> {
     let sound = stage.session.sounds().synthesizer(track(on)).unwrap();
     let parameters = sound.parameters();
-    let envelope = sound
-        .envelope()
-        .map(|(number, value)| (100 + number, value));
-    let amount = sound.envelope_amount().steps().cast_unsigned();
     parameters
-        .chain(envelope)
         .map(|(number, value)| (number, value.steps()))
-        .chain([(200, amount)])
         .collect()
 }
 
@@ -87,7 +80,7 @@ fn the_pages_of_a_synthesizer_give_each_knob_its_value() {
     assert_eq!(stage.interface.screen(), Screen::Track);
     assert_eq!(
         turned_values(&mut stage),
-        [Some(5), Some(8), Some(13), Some(22)],
+        [Some(5), Some(13), Some(8), Some(22)],
         "the main values of the cards"
     );
     stage.tap(button(Button::Edit));
@@ -95,29 +88,28 @@ fn the_pages_of_a_synthesizer_give_each_knob_its_value() {
     let pages = [
         [Some(0), Some(1), Some(2), Some(3)],
         [Some(6), Some(4), Some(5), None],
-        [Some(7), Some(8), Some(9), Some(200)],
-        [Some(100), Some(102), Some(103), Some(104)],
         [Some(10), Some(11), Some(12), Some(13)],
-        [Some(19), Some(20), Some(15), None],
+        [Some(7), Some(8), Some(9), None],
+        [Some(19), Some(20), None, None],
         [Some(14), Some(21), Some(22), Some(23)],
-        [Some(16), Some(17), Some(18), None],
+        [Some(16), Some(17), Some(18), Some(15)],
     ];
     for (number, page) in (1..).zip(pages) {
         assert_eq!(turned_values(&mut stage), page, "page {number}");
         assert_eq!(stage.is_lit(button(Button::OctaveDown)), number > 1);
-        assert_eq!(stage.is_lit(button(Button::OctaveUp)), number < 8);
+        assert_eq!(stage.is_lit(button(Button::OctaveUp)), number < 7);
         stage.tap(button(Button::OctaveUp));
     }
     assert_eq!(
         turned_values(&mut stage),
-        pages[7],
+        pages[6],
         "no page follows the last"
     );
 }
 
 #[test]
 fn edit_opens_the_first_page_of_the_selected_card_and_home_leads_back_to_it() {
-    let first_values = [Some(0), Some(7), Some(10), Some(14)];
+    let first_values = [Some(0), Some(10), Some(7), Some(14)];
     for (card, first) in (0..).zip(first_values) {
         let mut stage = first_screen(2);
         stage.turn(Knob::Select, card);
@@ -128,18 +120,40 @@ fn edit_opens_the_first_page_of_the_selected_card_and_home_leads_back_to_it() {
         stage.tap(button(Button::Edit));
         assert_eq!(turned_values(&mut stage)[0], first);
     }
+    let first_after_page = [0, 0, 10, 7, 10, 14, 14];
+    for (pages_on, first) in (0..).zip(first_after_page) {
+        let mut stage = first_screen(2);
+        stage.tap(button(Button::Edit));
+        for _ in 0..pages_on {
+            stage.tap(button(Button::OctaveUp));
+        }
+        stage.tap(button(Button::Home));
+        stage.tap(button(Button::Edit));
+        assert_eq!(
+            turned_values(&mut stage)[0],
+            Some(first),
+            "the card of the page that is {pages_on} after the first is selected"
+        );
+    }
+}
+
+#[test]
+fn a_turn_to_the_right_switches_legato_on() {
     let mut stage = first_screen(2);
     stage.tap(button(Button::Edit));
-    for _ in 0..3 {
+    for _ in 0..6 {
         stage.tap(button(Button::OctaveUp));
     }
-    stage.tap(button(Button::Home));
-    stage.tap(button(Button::Edit));
-    assert_eq!(
-        turned_values(&mut stage)[0],
-        Some(7),
-        "the card of the last page is selected"
-    );
+    let retrigger = |stage: &Stage| values(stage, 2)[15].1;
+    let first = stage.drawn_from(0);
+    let start = retrigger(&stage);
+    stage.turn(Knob::Four, -1);
+    assert_eq!(retrigger(&stage), start, "legato is off at first");
+    stage.turn(Knob::Four, 1);
+    assert_ne!(retrigger(&stage), start);
+    assert!(stage.drawn_from(0) != first);
+    stage.turn(Knob::Four, -1);
+    assert!(stage.drawn_from(0) == first);
 }
 
 #[test]
@@ -250,7 +264,7 @@ fn a_project_keeps_its_sounds() {
 fn a_turned_knob_redraws_only_the_picture_and_its_value() {
     let mut stage = first_screen(2);
     stage.tap(button(Button::Edit));
-    for page in 1..=8 {
+    for page in 1..=7 {
         stage.draw();
         for knob in KNOBS {
             stage.turn(knob, 1);

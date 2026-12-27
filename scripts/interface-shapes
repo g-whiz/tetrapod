@@ -452,12 +452,6 @@ def draw_resonance(paper):
     paper.line(*wave(lambda number: 20 - 17 * math.exp(-(((number - 22) / 6.5) ** 2))))
 
 
-def draw_envelope_amount(paper):
-    paper.line((2, 21), (6, 9), (11, 16), (16, 16), (20, 21))
-    paper.line((20, 14), (20, 2))
-    paper.line((16.5, 5.5), (20, 2), (23.5, 5.5))
-
-
 def draw_attack(paper):
     paper.quiet_line((13, 4), (22, 4))
     paper.line((2, 21), (13, 4))
@@ -478,8 +472,16 @@ def draw_release(paper):
     paper.line((9, 5), (12, 13), (16, 18), (23, 20.5))
 
 
-def draw_retrigger(paper):
-    paper.line((1, 21), (5, 4), (11, 15), (11, 21), (15, 4), (22, 17))
+def draw_legato(paper):
+    paper.line(*ellipse(12, 14, 9.5, 9.5, 200, 340, count=20))
+    paper.dot(3.6, 18, 3)
+    paper.dot(20.4, 18, 3)
+
+
+def draw_loudness(paper):
+    paper.fill([(1, 8.5), (5.5, 8.5), (11.5, 3), (11.5, 21), (5.5, 15.5), (1, 15.5)])
+    for radius in (5, 10):
+        paper.line(*ellipse(11.5, 12, radius, radius, -50, 50, count=20))
 
 
 def draw_voices(paper):
@@ -638,14 +640,13 @@ ICONS = [
             ("FILTER", draw_filter),
             ("CUTOFF", draw_cutoff),
             ("RESONANCE", draw_resonance),
-            ("ENVELOPE_AMOUNT", draw_envelope_amount),
             ("ATTACK", draw_attack),
             ("DECAY", draw_decay),
             ("SUSTAIN", draw_sustain),
             ("RELEASE", draw_release),
             ("SOUND_LEVEL", draw_level),
             ("SOUND_PAN", draw_pan),
-            ("RETRIGGER", draw_retrigger),
+            ("LEGATO", draw_legato),
             ("VOICES", draw_voices),
             ("UNISON", draw_waves),
             ("DETUNE", draw_detune),
@@ -665,6 +666,8 @@ ICONS = [
             ("DRIVE", draw_drive),
         )
     ),
+    ("LOUDNESS", draw_loudness, 27, 2.4),
+    ("SMALL_LOUDNESS", draw_loudness, 16, 1.6),
     ("PLAY", draw_play, 24, 2),
     ("EFFECTS", draw_effects, 48, 3),
     ("MACROS", draw_macros, 48, 3.4),

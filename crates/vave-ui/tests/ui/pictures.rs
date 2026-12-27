@@ -99,7 +99,7 @@ fn open_hit(stage: &mut Stage, hit: i8, page: u8) {
     }
 }
 
-const VIEWS: [View; 40] = [
+const VIEWS: [View; 39] = [
     ("overview", |stage| {
         stage.tap(black(6));
         stage.play(2_000);
@@ -125,26 +125,25 @@ const VIEWS: [View; 40] = [
     ("page 5 of a synthesizer", |stage| open_page(stage, 5)),
     ("page 6 of a synthesizer", |stage| open_page(stage, 6)),
     ("page 7 of a synthesizer", |stage| open_page(stage, 7)),
-    ("page 8 of a synthesizer", |stage| open_page(stage, 8)),
-    ("filter with its envelope", |stage| {
-        open_page(stage, 3);
-        stage.turn(Knob::Four, 15);
-    }),
-    ("closing envelope of a filter", |stage| {
-        open_page(stage, 3);
+    ("high-pass filter", |stage| {
+        open_page(stage, 4);
         stage.turn(Knob::One, 2);
-        stage.turn(Knob::Four, -20);
     }),
     ("unison", |stage| {
-        open_page(stage, 7);
+        open_page(stage, 6);
         stage.turn(Knob::One, 3);
         stage.turn(Knob::Two, 1);
     }),
     ("glide", |stage| {
-        open_page(stage, 8);
+        open_page(stage, 7);
         stage.turn(Knob::One, 60);
         stage.turn(Knob::Two, 1);
         stage.turn(Knob::Three, 1);
+    }),
+    ("legato", |stage| {
+        open_page(stage, 7);
+        stage.turn(Knob::One, 60);
+        stage.turn(Knob::Four, 1);
     }),
     ("engines", |stage| {
         stage.turn(Knob::Select, 2);
@@ -242,24 +241,23 @@ const VIEWS: [View; 40] = [
 /// The checksums of the pictures in the next test, in the order of [`VIEWS`]. A change
 /// of what a screen shows changes them. Look at the new picture before a new checksum
 /// goes in here.
-const CHECKSUMS: [u32; 40] = [
+const CHECKSUMS: [u32; 39] = [
     0x2920_897a,
     0x2543_5b6a,
     0x3593_45a3,
     0x4156_1cb8,
-    0x26a1_b5f2,
-    0x6428_e514,
-    0xa0c0_d3cf,
-    0x42bd_7c3b,
-    0xb3a1_4b05,
-    0x3404_bb2b,
-    0xcbfd_b257,
-    0x8de0_fcc0,
-    0x5828_f173,
-    0x4bbb_c795,
-    0x87d2_2ed7,
-    0x6428_eea6,
-    0x0c03_edfb,
+    0x23ec_f63a,
+    0x3221_789f,
+    0xeb0a_88f0,
+    0x8ffa_a5ef,
+    0xb643_94d4,
+    0x1961_8221,
+    0x0b04_ce8b,
+    0xddf4_4006,
+    0x128c_ac15,
+    0xf2e2_aa61,
+    0xdc6a_fe59,
+    0x471d_2da7,
     0x16c0_702d,
     0x154b_06ec,
     0x240d_ed0c,
@@ -325,7 +323,7 @@ fn a_turn_on_a_page_of_a_sound_takes_few_steps() {
         stage.read_waveforms();
         1 + core::iter::from_fn(|| (!stage.draw_step().0).then_some(())).count()
     };
-    let synthesizer = (1..9).map(|page| (None, page));
+    let synthesizer = (1..8).map(|page| (None, page));
     let hits = (0..8).flat_map(|hit| (1..5).map(move |page| (Some(hit), page)));
     let mut slow = Vec::new();
     for (hit, page) in synthesizer.chain(hits) {

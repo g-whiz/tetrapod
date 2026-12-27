@@ -2,14 +2,14 @@
 
 use crate::{
     HitKind,
-    sound::{
-        ENVELOPE, ENVELOPE_AMOUNT, ENVELOPE_DECAY, ENVELOPE_RELEASE, ENVELOPE_SUSTAIN, KIT_PITCH,
-    },
+    sound::{KIT_PITCH, LEGATO},
 };
 
-/// The number of cards on the first screen of a synthesizer. Each one has two pages.
+/// The number of cards on the first screen of a synthesizer: the waves, the loudness,
+/// the filter, and the voices.
 pub(crate) const CARDS: u8 = 4;
-pub(crate) const PAGES_OF_CARD: u8 = 2;
+/// The card that each page of a synthesizer belongs to.
+const CARD_OF_PAGE: [u8; 7] = [0, 0, 1, 2, 1, 3, 3];
 
 /// The number of the decay of the loudness in a synthesizer, and in a hit.
 pub(crate) const DECAY: u8 = 11;
@@ -26,11 +26,12 @@ pub(crate) enum SynthesizerPicture {
     /// The sum of both waves.
     Mix,
     Filter,
-    FilterEnvelope,
+    /// The envelope of the loudness.
     Envelope,
     /// The place between left and right, and the level.
     Output,
     Unison,
+    /// The pitch and the loudness of two notes, one after the other.
     Glide,
 }
 
@@ -74,9 +75,9 @@ const fn page(picture: Picture, knobs: Knobs) -> Page {
 }
 
 /// The main value of each card of a synthesizer.
-pub(crate) const MAIN_VALUES: Knobs = [Some(5), Some(8), Some(13), Some(22)];
+pub(crate) const MAIN_VALUES: Knobs = [Some(5), Some(13), Some(8), Some(22)];
 
-pub(crate) static SYNTHESIZER: [Page; (CARDS * PAGES_OF_CARD) as usize] = [
+pub(crate) static SYNTHESIZER: [Page; CARD_OF_PAGE.len()] = [
     page(
         Picture::Synthesizer(SynthesizerPicture::Waves),
         [Some(0), Some(1), Some(2), Some(3)],
@@ -86,25 +87,16 @@ pub(crate) static SYNTHESIZER: [Page; (CARDS * PAGES_OF_CARD) as usize] = [
         [Some(6), Some(4), Some(5), None],
     ),
     page(
-        Picture::Synthesizer(SynthesizerPicture::Filter),
-        [Some(7), Some(8), Some(9), Some(ENVELOPE_AMOUNT)],
-    ),
-    page(
-        Picture::Synthesizer(SynthesizerPicture::FilterEnvelope),
-        [
-            Some(ENVELOPE),
-            Some(ENVELOPE_DECAY),
-            Some(ENVELOPE_SUSTAIN),
-            Some(ENVELOPE_RELEASE),
-        ],
-    ),
-    page(
         Picture::Synthesizer(SynthesizerPicture::Envelope),
         [Some(10), Some(11), Some(12), Some(13)],
     ),
     page(
+        Picture::Synthesizer(SynthesizerPicture::Filter),
+        [Some(7), Some(8), Some(9), None],
+    ),
+    page(
         Picture::Synthesizer(SynthesizerPicture::Output),
-        [Some(19), Some(20), Some(15), None],
+        [Some(19), Some(20), None, None],
     ),
     page(
         Picture::Synthesizer(SynthesizerPicture::Unison),
@@ -112,9 +104,23 @@ pub(crate) static SYNTHESIZER: [Page; (CARDS * PAGES_OF_CARD) as usize] = [
     ),
     page(
         Picture::Synthesizer(SynthesizerPicture::Glide),
-        [Some(16), Some(17), Some(18), None],
+        [Some(16), Some(17), Some(18), Some(LEGATO)],
     ),
 ];
+
+/// Returns the first page of a card of a synthesizer.
+pub(crate) fn first_page(card: u8) -> u8 {
+    let mut pages = (0..).zip(CARD_OF_PAGE);
+    pages
+        .find(|(_, other)| *other == card)
+        .map_or(0, |(page, _)| page)
+}
+
+/// Returns the card that a page of a synthesizer belongs to.
+pub(crate) fn card_of(page: u8) -> u8 {
+    let card = CARD_OF_PAGE.get(usize::from(page));
+    card.copied().unwrap_or_default()
+}
 
 /// The values on the first screen of a drum kit. That of knob 1 belongs to the whole kit,
 /// and the others belong to the selected hit.

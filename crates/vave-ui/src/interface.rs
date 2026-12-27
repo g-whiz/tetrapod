@@ -15,7 +15,7 @@ use crate::{
     control::{Light, Place},
     draw,
     notes::{self, NotePlace, PAGE_STEPS, PAGES, ValuePage},
-    pages::{self, CARDS, Knobs, PAGES_OF_CARD, Page},
+    pages::{self, CARDS, Knobs, Page},
     projects::{PROJECTS, RequestOutcome},
     session::{NO_SOUND, UndoKey},
     sound::{HITS, HitIndex, KIT_PITCH, Sounds, place},
@@ -1150,7 +1150,7 @@ impl Interface {
             Target::Selection if self.shows_chops() => self.open_chop(session),
             Target::Selection if self.shows_sound() => {
                 self.sound_page = match Session::kind(self.track) {
-                    TrackKind::Synthesizer => PAGES_OF_CARD * self.sound(),
+                    TrackKind::Synthesizer => pages::first_page(self.sound()),
                     TrackKind::Drums | TrackKind::Sampler => 0,
                 };
                 self.show(Screen::Sound, session);
@@ -1317,7 +1317,7 @@ impl Interface {
     fn show_page(&mut self, page: u8) {
         self.sound_page = page;
         if Session::kind(self.track) == TrackKind::Synthesizer {
-            self.select_sound(page / PAGES_OF_CARD);
+            self.select_sound(pages::card_of(page));
         }
     }
 

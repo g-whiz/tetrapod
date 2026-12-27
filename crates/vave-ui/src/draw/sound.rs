@@ -5,18 +5,15 @@ use vave_mod::Norm;
 
 use super::{
     CARD_RADIUS, CARD_SIZE, COLUMN, COLUMN_WIDTH, GAP, PANEL_RADIUS, card, card_place, drums,
-    plot::{LINE, THIN_LINE, curve, fall, fraction, root},
+    plot::{LINE, curve, fall, fraction, root},
     text_around, text_before, value,
 };
 use crate::{
-    Interface, Session, TrackKind,
+    Interface, Session,
     canvas::{Area, Canvas, Colour, Icon, LARGE, Layer, SMALL},
     pages::{CARDS, MAIN_VALUES, Picture, SynthesizerPicture},
     shapes,
-    sound::{
-        ENVELOPE, ENVELOPE_AMOUNT, ENVELOPE_DECAY, ENVELOPE_RELEASE, ENVELOPE_SUSTAIN, Sounds,
-        SynthesizerSound,
-    },
+    sound::{LEGATO, Sounds, SynthesizerSound},
     theme::{self, TrackShades},
 };
 
@@ -34,9 +31,6 @@ const MARKS_TOP: i16 = 227;
 const AREA_SHARE: u16 = 92;
 /// The part of a colour that stays in the icon of a value without an effect, of 256.
 pub(super) const QUIET_SHARE: u16 = 102;
-
-/// The number of the modulator that the pages show as the filter envelope.
-const ENVELOPE_NUMBER: &str = "2";
 
 /// Draws the four cards of a synthesizer, each with its main value.
 pub(super) fn synthesizer(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
@@ -82,8 +76,8 @@ pub(super) fn synthesizer(canvas: &mut Canvas<'_>, interface: &Interface, sessio
         let look = Look { shades, back };
         match number {
             0 => mix(canvas, sound, inside, 2.999, &look),
-            1 => filter(canvas, sound, inside, &look),
-            2 => envelope(canvas, sound, 10, inside, &look),
+            1 => envelope(canvas, sound, inside, &look),
+            2 => filter(canvas, sound, inside, &look),
             _ => voices(canvas, sound, inside.inset(2), &look),
         }
     }
@@ -113,8 +107,7 @@ pub(super) fn page(canvas: &mut Canvas<'_>, interface: &Interface, session: &Ses
         }
     }
     values(canvas, interface, session);
-    let is_paired = Session::kind(interface.track()) == TrackKind::Synthesizer;
-    marks(canvas, number, pages.len(), is_paired);
+    marks(canvas, number, pages.len());
 }
 
 /// The colours of a picture.
@@ -179,18 +172,19 @@ fn synthesizer_picture(
             canvas.fill(Area::new(inside.x, 73, inside.width, 1), look.guide());
             mix(canvas, sound, inside, 3.999, look);
         }
-        SynthesizerPicture::Filter => filter_with_envelope(canvas, sound, inside, look),
-        SynthesizerPicture::FilterEnvelope => {
-            badge(canvas, (12, 12));
-            canvas.icon(&shapes::CUTOFF, (207, 10), theme::QUIET_TEXT);
-            let area = Area::new(16, 38, 208, 92);
-            envelope(canvas, sound, ENVELOPE, area, look);
-            envelope_corners(canvas, sound, ENVELOPE, area);
+        SynthesizerPicture::Filter => {
+            for share in [0.233, 0.566, 0.9] {
+                let (x, _) = point(inside, share, 0.0);
+                canvas.fill(Area::new(x, inside.y, 1, inside.height), look.guide());
+            }
+            filter(canvas, sound, inside, look);
         }
         SynthesizerPicture::Envelope => {
             let area = Area::new(16, 18, 208, 112);
-            envelope(canvas, sound, 10, area, look);
-            envelope_corners(canvas, sound, 10, area);
+            envelope(canvas, sound, area, look);
+            envelope_corners(canvas, sound, area);
+            canvas.rounded(Area::new(190, 11, 37, 37), CARD_RADIUS, theme::RAISED);
+            canvas.icon(&shapes::LOUDNESS, (195, 16), theme::TEXT);
         }
         SynthesizerPicture::Output => {
             let place = stage_place(sound.stored(20), sound.stored(19));
@@ -247,11 +241,11 @@ struct Response {
 impl Response {
     const OCTAVES: f32 = 9.965_784;
 
-    fn new(sound: &SynthesizerSound, moved: f32) -> Self {
+    fn new(sound: &SynthesizerSound) -> Self {
         let peak = 2.0 * log2(sound.value(9));
         Self {
             kind: sound.stored(7).choice(3),
-            cutoff: (sound.stored(8).to_f32() + moved).clamp(0.0, 1.0),
+            cutoff: sound.stored(8).to_f32(),
             peak,
             damping: exp2(-peak),
         }
@@ -274,65 +268,11 @@ impl Response {
 }
 
 fn filter(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, area: Area, look: &Look) {
-    let response = Response::new(sound, 0.0);
+    let response = Response::new(sound);
     curve(canvas, area, 3, &look.filled(), |place| response.at(place));
     canvas.begin_part(0);
     let place = point(area, response.cutoff, response.at(response.cutoff));
     dot(canvas, place, look.back);
-}
-
-/// Draws the filter, and as a white line where its envelope moves it.
-fn filter_with_envelope(
-    canvas: &mut Canvas<'_>,
-    sound: &SynthesizerSound,
-    area: Area,
-    look: &Look,
-) {
-    for share in [0.233, 0.566, 0.9] {
-        let (x, _) = point(area, share, 0.0);
-        canvas.fill(Area::new(x, area.y, 1, area.height), look.guide());
-    }
-    filter(canvas, sound, area, look);
-    let amount = sound.envelope_amount().to_f32();
-    if amount == 0.0 {
-        return;
-    }
-    let (rest, moved) = (Response::new(sound, 0.0), Response::new(sound, amount));
-    let line = [Layer::Line(THIN_LINE, theme::TEXT)];
-    curve(canvas, area, 3, &line, |place| moved.at(place));
-    canvas.begin_part(0);
-    let (from, y) = point(area, rest.cutoff, rest.at(rest.cutoff));
-    let (to, _) = point(area, moved.cutoff, 0.0);
-    dot(canvas, (from, y), look.back);
-    arrow(canvas, (from, to, y), look);
-}
-
-/// Draws an arrow with the number of the modulator, where it has room.
-fn arrow(canvas: &mut Canvas<'_>, (from, to, y): (i16, i16, i16), look: &Look) {
-    const HEAD: i16 = 8;
-    let (left, right) = (from.min(to), from.max(to));
-    if right - left < 44 {
-        return;
-    }
-    let line = Area::new(left + 9, y - 1, right - left - 18, 2);
-    canvas.fill(line, theme::TEXT);
-    let head = |width: i16| (y * 16 - 10 * width, y * 16 + 10 * width);
-    let place = |x: i16| Area::new(x, y - HEAD, HEAD, 2 * HEAD);
-    if to > from {
-        let lines = (1..=HEAD).rev().map(head);
-        canvas.lines(place(to - 2 - HEAD), lines, theme::TEXT);
-    } else {
-        canvas.lines(place(to + 2), (1..=HEAD).map(head), theme::TEXT);
-    }
-    let middle = i16::midpoint(left, right);
-    canvas.fill(Area::new(middle - 10, y - 6, 20, 12), look.back);
-    badge(canvas, (middle - 7, y - 8));
-}
-
-/// Draws the number of the modulator that is the filter envelope.
-fn badge(canvas: &mut Canvas<'_>, (x, y): (i16, i16)) {
-    canvas.rounded(Area::new(x, y, 14, 16), 4, theme::TEXT);
-    text_around(canvas, ENVELOPE_NUMBER, (x + 7, y + 8), theme::INK);
 }
 
 /// The corners of an envelope, from 0 to 1 in both directions.
@@ -346,13 +286,9 @@ struct Corners {
 impl Corners {
     /// Each stage takes up to a quarter of the width. Short times get more room than their
     /// share.
-    fn new(sound: &SynthesizerSound, first: u8) -> Self {
-        let numbers = if first == ENVELOPE {
-            [ENVELOPE, ENVELOPE_DECAY, ENVELOPE_SUSTAIN, ENVELOPE_RELEASE]
-        } else {
-            [first, first + 1, first + 2, first + 3]
-        };
-        let [attack, decay, sustain, release] = numbers.map(|number| sound.stored(number).to_f32());
+    fn new(sound: &SynthesizerSound) -> Self {
+        let [attack, decay, sustain, release] =
+            [10, 11, 12, 13].map(|number| sound.stored(number).to_f32());
         let peak = 0.25 * root(attack);
         let start = peak + 0.25 * root(decay);
         Self {
@@ -376,17 +312,37 @@ impl Corners {
             level * fall(part(self.release, self.end))
         }
     }
+
+    /// Returns the loudness of a note that ends at a place, and of the next one, whose attack
+    /// begins at the level that is left.
+    fn of_two(&self, place: f32, first_end: f32, second: Option<f32>) -> f32 {
+        let held = |since: f32| self.at(since.min(self.release));
+        let first = |place: f32| {
+            let since_end = (place - first_end).max(0.0);
+            held(place.min(first_end)) * fall(since_end / (self.end - self.release).max(0.001))
+        };
+        let Some(second) = second.filter(|second| place >= *second) else {
+            return first(place);
+        };
+        let since = place - second;
+        if since < self.peak {
+            let left = first(second);
+            left + (1.0 - left) * since / self.peak
+        } else {
+            held(since)
+        }
+    }
 }
 
-fn envelope(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, first: u8, area: Area, look: &Look) {
-    let corners = Corners::new(sound, first);
+fn envelope(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, area: Area, look: &Look) {
+    let corners = Corners::new(sound);
     curve(canvas, area, 2, &look.filled(), |place| corners.at(place));
 }
 
 /// Marks the four places of an envelope that the knobs move.
-fn envelope_corners(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, first: u8, area: Area) {
+fn envelope_corners(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, area: Area) {
     canvas.begin_part(0);
-    let corners = Corners::new(sound, first);
+    let corners = Corners::new(sound);
     let (start, level) = corners.sustain;
     for (place, height) in [
         (corners.peak, 1.0),
@@ -461,25 +417,44 @@ fn spread(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, look: &Look) {
     }
 }
 
-/// Draws the pitch on its way from one note to the next, above the lengths of both notes.
+/// Draws the pitch on its way from one note to the next, the loudness of both notes, and
+/// their lengths. The notes are connected if one of the values needs that.
 fn glide(canvas: &mut Canvas<'_>, sound: &SynthesizerSound, look: &Look) {
-    const START: f32 = 0.35;
+    const NOTES: Area = Area::new(16, 114, 208, 17);
+    const SECOND: i16 = 73;
+    let place_of = |column: i16| f32::from(column) / f32::from(NOTES.width);
+    let start = place_of(SECOND);
     let (is_settling, only_connected) = (sound.is_on(17), sound.is_on(18));
+    let is_legato = sound.is_on(LEGATO);
+    let first_length = if only_connected || is_legato { 88 } else { 64 };
+
     let time = 0.6 * sound.stored(16).to_f32();
-    let line = Area::new(16, 22, 208, 72);
-    curve(canvas, line, 1, &look.line(), |place| {
-        let part = (place - START) / time.max(0.001);
-        let rest = match (place < START, is_settling) {
+    let pitch = Area::new(NOTES.x, 18, NOTES.width, 34);
+    curve(canvas, pitch, 1, &look.line(), |place| {
+        let part = (place - start) / time.max(0.001);
+        let rest = match (place < start, is_settling) {
             (true, _) => 1.0,
             (false, true) => fall(part),
             (false, false) => (1.0 - part).max(0.0),
         };
         1.0 - rest
     });
+
+    let corners = Corners::new(sound);
+    let first_end = place_of(first_length);
+    let loudness = Area::new(NOTES.x, 64, NOTES.width, 42);
+    curve(canvas, loudness, 2, &look.filled(), |place| {
+        if is_legato {
+            corners.of_two(place, 1.0, None)
+        } else {
+            corners.of_two(place, first_end, Some(start))
+        }
+    });
     canvas.begin_part(0);
-    let first_end = if only_connected { 104 } else { 80 };
-    for (x, end, y) in [(16, first_end, 120), (89, 224, 108)] {
-        let area = Area::new(x, y, end - x, 8);
+    canvas.icon(&shapes::SMALL_LOUDNESS, (206, 88), theme::TEXT);
+    let second_length = NOTES.width - SECOND;
+    for (x, length, y) in [(0, first_length, 10), (SECOND, second_length, 0)] {
+        let area = Area::new(NOTES.x + x, NOTES.y + y, length, 7);
         canvas.rounded(area, 3, look.area());
     }
 }
@@ -544,7 +519,6 @@ fn has_effect(sound: &SynthesizerSound, number: u8) -> bool {
         1 | 3 => sound.is_on(number - 1),
         17 | 18 => sound.stored(16) > Norm::ZERO,
         22 | 23 => sound.is_on(21),
-        ENVELOPE..ENVELOPE_AMOUNT => sound.stored(ENVELOPE_AMOUNT) != Norm::HALF,
         _ => true,
     }
 }
@@ -567,12 +541,12 @@ fn symbol(number: u8) -> Option<Symbol> {
         7 => &shapes::FILTER,
         8 => &shapes::CUTOFF,
         9 => &shapes::RESONANCE,
-        10 | ENVELOPE => &shapes::ATTACK,
-        11 | ENVELOPE_DECAY => &shapes::DECAY,
-        12 | ENVELOPE_SUSTAIN => &shapes::SUSTAIN,
-        13 | ENVELOPE_RELEASE => &shapes::RELEASE,
+        10 => &shapes::ATTACK,
+        11 => &shapes::DECAY,
+        12 => &shapes::SUSTAIN,
+        13 => &shapes::RELEASE,
         14 => &shapes::VOICES,
-        15 => &shapes::RETRIGGER,
+        LEGATO => &shapes::LEGATO,
         16 => &shapes::TIME,
         17 => &shapes::GLIDE,
         18 => &shapes::GLIDE_WHEN,
@@ -581,7 +555,6 @@ fn symbol(number: u8) -> Option<Symbol> {
         21 => &shapes::UNISON,
         22 => &shapes::DETUNE,
         23 => &shapes::SPREAD,
-        ENVELOPE_AMOUNT => &shapes::ENVELOPE_AMOUNT,
         _ => return None,
     }))
 }
@@ -650,17 +623,15 @@ fn large_text_around(canvas: &mut Canvas<'_>, text: &str, (x, y): (i16, i16), co
     }
 }
 
-/// Draws a mark for each page. The one in view is longer. The two pages of a card stand
-/// closer together.
-fn marks(canvas: &mut Canvas<'_>, page: u8, count: usize, is_paired: bool) {
+/// Draws a mark for each page. The one in view is longer.
+fn marks(canvas: &mut Canvas<'_>, page: u8, count: usize) {
+    const GAP_OF_MARKS: i16 = 4;
     if !canvas.shows(MARKS_TOP, 5) {
         return;
     }
     canvas.begin_part(0);
     let count = i16::try_from(count).unwrap_or_default();
-    let gap_after = |mark: i16| if is_paired && mark % 2 == 1 { 10 } else { 4 };
-    let gaps: i16 = (0..count - 1).map(gap_after).sum();
-    let mut x = 120 - (count * 5 + 7 + gaps) / 2;
+    let mut x = 120 - (count * 5 + 7 + (count - 1) * GAP_OF_MARKS) / 2;
     for mark in 0..count {
         let (width, colour) = if mark == i16::from(page) {
             (12, theme::SELECTED)
@@ -668,6 +639,6 @@ fn marks(canvas: &mut Canvas<'_>, page: u8, count: usize, is_paired: bool) {
             (5, theme::OUTSIDE)
         };
         canvas.rounded(Area::new(x, MARKS_TOP, width, 5), 2, colour);
-        x += width + gap_after(mark);
+        x += width + GAP_OF_MARKS;
     }
 }

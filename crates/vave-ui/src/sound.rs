@@ -1,26 +1,14 @@
 //! The values that shape the sounds of the tracks, and how a knob moves them.
 
 use vave_engine::{KIT, SYNTHESIZER, kit::model_descriptor};
-use vave_mod::{Amount, Curve, Descriptor, ModulatorKind, Norm, Unit};
+use vave_mod::{Curve, Descriptor, Norm, Unit};
 use vave_seq::{TRACKS, TrackIndex};
 
 use crate::{Session, TrackKind};
 
 const PARAMETERS: usize = SYNTHESIZER.parameters().len();
-const ENVELOPE_PARAMETERS: usize = ModulatorKind::Envelope.descriptor().parameters().len();
-/// The place of the first value of the filter envelope in a [`SynthesizerSound`], which is
-/// its attack.
-pub(crate) const ENVELOPE: u8 = 24;
-pub(crate) const ENVELOPE_DECAY: u8 = ENVELOPE + 2;
-pub(crate) const ENVELOPE_SUSTAIN: u8 = ENVELOPE + 3;
-pub(crate) const ENVELOPE_RELEASE: u8 = ENVELOPE + 4;
-/// The place of the amount by which the filter envelope moves the cutoff.
-pub(crate) const ENVELOPE_AMOUNT: u8 = 30;
-const _: () = assert!(
-    ENVELOPE as usize == PARAMETERS && ENVELOPE_AMOUNT as usize == PARAMETERS + ENVELOPE_PARAMETERS,
-    "the values of the envelope follow those of the instrument"
-);
-const SYNTHESIZER_VALUES: usize = PARAMETERS + ENVELOPE_PARAMETERS + 1;
+/// The number of the parameter `Retrigger`, which the screens show as its opposite.
+pub(crate) const LEGATO: u8 = 15;
 
 /// The number of hits in a kit.
 pub(crate) const HITS: u8 = 8;
@@ -80,46 +68,26 @@ const SAMPLES: u8 = match KIT.parameters()[0].curve() {
 /// The share of a value that a detent moves, in percent.
 const PERCENT_STEP: f32 = 0.02;
 
-/// The amount of the filter envelope, as a share of the whole range of the cutoff.
-const AMOUNT_VALUE: Descriptor = Descriptor::new(
-    ENVELOPE_AMOUNT,
-    "Envelope amount",
-    Unit::Percent,
-    Curve::Linear {
-        min: -1.0,
-        max: 1.0,
-    },
-    Norm::HALF,
+/// The parameter `Retrigger` with the names of its opposite: its first entry starts the
+/// envelope again for each note.
+const LEGATO_VALUE: Descriptor = Descriptor::new(
+    LEGATO,
+    "Legato",
+    Unit::None,
+    Curve::Choices(&["Off", "On"]),
+    Norm::ZERO,
 );
 
-/// The sound of a synthesizer: the parameters of [`SYNTHESIZER`], those of a
-/// filter envelope, and how far this envelope moves the cutoff.
+/// The sound of a synthesizer, with the parameters of [`SYNTHESIZER`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SynthesizerSound([Norm; SYNTHESIZER_VALUES]);
+pub struct SynthesizerSound([Norm; PARAMETERS]);
 
 impl SynthesizerSound {
     /// Returns the numbers and the values of the parameters of the instrument.
     ///
     /// The function is safe to call in the audio path.
     pub fn parameters(&self) -> impl Iterator<Item = (u8, Norm)> {
-        (0..).zip(self.0).take(PARAMETERS)
-    }
-
-    /// Returns the numbers and the values of the parameters of the filter envelope.
-    ///
-    /// The function is safe to call in the audio path.
-    pub fn envelope(&self) -> impl Iterator<Item = (u8, Norm)> {
-        let values = self.0.into_iter().skip(PARAMETERS);
-        (0..).zip(values).take(ENVELOPE_PARAMETERS)
-    }
-
-    /// Returns how far the filter envelope moves the cutoff.
-    ///
-    /// The function is safe to call in the audio path.
-    #[must_use]
-    pub fn envelope_amount(&self) -> Amount {
-        let steps = self.stored(ENVELOPE_AMOUNT).steps().cast_signed();
-        Amount::new(steps.wrapping_sub(Amount::ONE.steps())).unwrap_or(Amount::ZERO)
+        (0..).zip(self.0)
     }
 
     pub(crate) fn stored(&self, number: u8) -> Norm {
@@ -139,22 +107,12 @@ impl SynthesizerSound {
     }
 
     const fn new(changes: &[(u8, Norm)]) -> Self {
-        let mut values = [Norm::ZERO; SYNTHESIZER_VALUES];
-        let tables = [
-            SYNTHESIZER.parameters(),
-            ModulatorKind::Envelope.descriptor().parameters(),
-        ];
+        let mut values = [Norm::ZERO; PARAMETERS];
         let mut place = 0;
-        while place < PARAMETERS + ENVELOPE_PARAMETERS {
-            let parameter = if place < PARAMETERS {
-                &tables[0][place]
-            } else {
-                &tables[1][place - PARAMETERS]
-            };
-            values[place] = parameter.default_value();
+        while place < PARAMETERS {
+            values[place] = SYNTHESIZER.parameters()[place].default_value();
             place += 1;
         }
-        values[ENVELOPE_AMOUNT as usize] = Norm::HALF;
         let mut change = 0;
         while change < changes.len() {
             values[changes[change].0 as usize] = changes[change].1;
@@ -181,10 +139,6 @@ impl SynthesizerSound {
             (13, Norm::saturating(release)),
             (14, Norm::for_choice(voices - 1, 4)),
             (19, Norm::saturating(level)),
-            (ENVELOPE, Norm::saturating(733)),
-            (ENVELOPE_DECAY, Norm::saturating(7327)),
-            (ENVELOPE_SUSTAIN, Norm::saturating(8192)),
-            (ENVELOPE_RELEASE, Norm::saturating(8026)),
         ])
     }
 
@@ -400,10 +354,11 @@ impl Sounds {
             }
             TrackKind::Sampler => None,
             TrackKind::Synthesizer => {
-                let envelope = ModulatorKind::Envelope.descriptor().parameters();
-                let parameters = SYNTHESIZER.parameters().iter().chain(envelope);
-                let mut values = parameters.chain([&AMOUNT_VALUE]);
-                let descriptor = values.nth(number.into()).copied()?;
+                let descriptor = if number == LEGATO {
+                    LEGATO_VALUE
+                } else {
+                    *SYNTHESIZER.parameters().get(usize::from(number))?
+                };
                 Some((descriptor, self.synthesizer(track)?.stored(number)))
             }
         }

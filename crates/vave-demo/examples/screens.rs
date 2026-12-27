@@ -267,29 +267,28 @@ fn show_kit(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
 fn show_synthesizer(device: &mut Device) -> io::Result<()> {
     device.tap(Control::Button(Button::Edit));
     let next = Control::Button(Button::OctaveUp);
-    for number in 1..=8 {
+    for number in 1..=7 {
         device.save(&format!("sound-synth-{number}"))?;
         device.tap(next);
     }
     for (page, knob, detents) in [
-        (7, Knob::Two, 1),
-        (7, Knob::One, 3),
-        (8, Knob::One, 50),
+        (6, Knob::Two, 1),
+        (6, Knob::One, 3),
+        (7, Knob::One, 50),
+        (7, Knob::Four, 1),
         (2, Knob::Two, 24),
-        (3, Knob::Four, 15),
-        (3, Knob::Four, -30),
-        (6, Knob::Two, 12),
+        (4, Knob::One, 2),
+        (5, Knob::Two, 12),
         (1, Knob::One, 1),
     ] {
-        for _ in 0..8 {
+        for _ in 0..7 {
             device.tap(Control::Button(Button::OctaveDown));
         }
         for _ in 1..page {
             device.tap(next);
         }
         device.event(Event::Turn(knob, detents));
-        let direction = if detents < 0 { "down" } else { "turned" };
-        device.save(&format!("sound-synth-{page}-{direction}"))?;
+        device.save(&format!("sound-synth-{page}-turned"))?;
     }
     device.tap(Control::Button(Button::Home));
     device.event(Event::Turn(Knob::Select, 1));
