@@ -53,34 +53,62 @@ The memory of an `App` lies in a `Storage`, which the firmware keeps in a static
 A version of the crate can measure instead of running the interface, without a new bootstrap session. The hashed files leave these choices to it, and Section 3.2 uses them:
 
 - Memory: `vave-app` defines the type `Storage`. All statics of the image together have 476 KiB. A static whose start value is not all zero is stored in the image as a whole, zeros included, and counts for the part from `0x01C40000` on, which has 220 KiB. Large values therefore start uninitialized in a `StaticCell` and are set up at run time.
-- Values: the status message carries the blocks since the start and four numbers of 28 bits that `vave-app` chooses.
+- Values: the status message carries the blocks since the start and four numbers of 28 bits that `vave-app` chooses. `vave-app` also fills the numbers of the blocks and both times, so a measurement can use them for its results.
 - Time: `App::new` takes a function that returns the ticks of the 24 MHz crystal. The present version gives two times in these ticks as the first two values: the longest input, and the longest call of `draw_next` with its transfer to the display, each since the last answer. The other two values are 0.
 
 ### 3.2. Measurement of the Real Engine
 
-The second test command `17` since the start replaces the instrument with a measurement, until the next reset. `vave-app` then plays silence, takes no input, draws nothing, and shows no lights. The recovery core, USB, and the status message go on as before. Nothing writes to the flash.
+The second test command `17` since the start replaces the instrument with a measurement, until the next reset. `vave-app` then plays silence, takes no input, and shows no lights. It draws only for the cases beside a transfer in step 6. The recovery core, USB, and the status message go on as before. Nothing writes to the flash.
 
-`SongPlayer` of `vave-kernels` plays the songs `song-busy`, `song-load`, `song-drums`, and `song-slowest` (Section 5.6 of `docs/design/benchmark.md`), one block of 128 frames in each call of `advance`. The audio output and the messages get their turn between two blocks. A round consists of these steps:
+`SongPlayer` of `vave-kernels` plays the songs `song-busy`, `song-load`, `song-drums`, and `song-slowest` (Section 5.6 of `docs/design/benchmark.md`), one block of 128 frames in each call of `advance`. `Probes` of the same crate runs small cases, of which none uses the engine, so their times stay comparable when the engine changes. The audio output and the messages get their turn between two steps. A round consists of these steps:
 
 1. All 8 blocks of each song, with the time of each of the four tracks and of the four stages of the mixer.
 2. The busy song again: the block 1 after the rest of the main loop, and the block 2 directly after it.
 3. One block of the busy song in which each stage runs three times in a row. The code of a stage whose loop fits into the cache is then there from the second run on.
 4. A loop of known length, 32 times. Some runs meet no interrupt, so its smallest and its mean time show what the interrupts take.
+5. The 99 cases of the next table, one after another.
+6. Five of these cases again, each directly after a region of a picture went to the display, while the transfer reads the RAM. Without a working display, they are left out and their values are 0.
+7. Two more songs whose tracks are the usual ones with fewer parts. Each track runs three times in a row. The differences between the tracks show what the inserts, the modulation, and the notes cost.
 
-The rounds end after 1,000. The four values of the status message are then one of 54 reports, and each answer gives the next one:
+| Group | Cases | What it shows |
+| --- | --- | --- |
+| Code | Straight code of 4 and 8 KiB after 32 KiB of other code, and 4 to 40 KiB again after itself | The size of the cache |
+| Jumps | The first 64 bytes to 512 bytes of 8 functions of 1 KiB, and then the starts of 1 to 10 functions with a distance of 4 KiB and of 16 to 40 with a distance of 1 KiB | The cost of a missing line alone and after the one before it, the ways, and the sets |
+| Table | Constants of 4 KiB after 32 KiB of others, 8 to 36 KiB again in order and in no order, 32 reads with a distance of 8 to 128 bytes, 4 to 9 reads with a distance of 4 KiB, and code and constants in turn | The same for constants, the length of a line, and whether both share a cache |
+| Operations | 14 loops with one kind of instruction each | The cost of the instructions when their code is in the cache |
+| RAM | Reads and writes of 8 to 64 bits, a read after a write, a chain of reads, and a copy | The cost of the RAM |
+| Sound | The limiter, an oscillator, and a filter for 128 frames, first and again, and `exp2` | The same for code of `vave-dsp` |
 
-| Report | Second value | Third value | Fourth value |
+Each group starts with the loop, whose mean shows what the interrupts take then. A case runs once before its time is taken. The cases with other code or other constants before them run that instead. The functions of 1 KiB are exactly this long on the device and lie one after another.
+
+The linker script of `fm1` gives the program 585,440 bytes of flash, so the code of the cases has 40 KiB and the constants have 36 KiB. Larger ones do not fit. No case makes traffic on the USB port, because only the host can do this.
+
+The rounds end after 200, and the values then stay as they are. Each status message holds one of 57 reports with five values, and each answer gives the next one:
+
+| Number of the status message | Content |
+| --- | --- |
+| First value | The number of the report in the lower 8 bits, and the finished rounds above them |
+| Second to fourth value | The first three values of the report |
+| Blocks since the start | The fourth one |
+| Mean and slowest time of a block | The upper and the lower 14 bits of the fifth one |
+
+The values of all reports in a row are these:
+
+| Values | First of three | Second | Third |
 | --- | --- | --- | --- |
-| 0 to 43: 11 parts of each song, which are the share of CPU0, that of CPU1, both together, and the 8 stages | Mean of all blocks | Mean of the slowest block of the song | Largest single time |
-| 44: the loop | Mean | Smallest | Largest |
-| 45 to 52: the 8 stages in a row | Mean of the first run | Mean of the second one | Mean of the third one |
-| 53: two blocks | Mean of the block after the main loop | Mean of the block directly after it | 0 |
+| 0 to 131: 11 parts of each song, which are the share of CPU0, that of CPU1, both together, and the 8 stages | Mean of all blocks | Mean of the slowest block of the song | Largest single time |
+| 132 to 134: the loop | Mean | Smallest | Largest |
+| 135 to 158: the 8 stages in a row | Mean of the first run | Mean of the second one | Mean of the third one |
+| 159 to 161: two blocks | Mean of the block after the main loop | Mean of the block directly after it | 0 |
+| 162 to 260: the cases in their order | Mean | - | - |
+| 261 to 265: the cases beside a transfer | Mean | - | - |
+| 266 to 281: each track of the two songs with fewer parts | Mean of the first run, and mean of the third one | - | - |
 
-The first value holds the number of the report in its lower 8 bits and the finished rounds above them. Mean times and the smallest one are in sixteenths of a tick of the 24 MHz crystal, and the largest ones in ticks.
+Mean times and the smallest one are in sixteenths of a tick of the 24 MHz crystal, and the largest ones in ticks.
 
 One core renders both shares, one after the other. The figures therefore leave out that both cores share the bus and the flash, what the exchange between them takes, and that each core has only its own share in its cache. They include the interrupts, which run only on CPU0 later.
 
-`just check-device-song-times` runs this in the emulator and compares the numbers of instructions with those of `just device-cost`. They differ by at most 2% without the interrupts, and the check allows 3%. `just song-times FILE` prints the table for answers of the unit, and `just song-times-model FILE` compares them with a model of the caches. Section 2.5 of `docs/research/hardware.md` holds the results of 2026-12-27.
+`just check-device-song-times` runs this in the emulator and compares the numbers of instructions with those of `just device-cost`. They differ by at most 2% without the interrupts, and the check allows 3%. `just song-times FILE` prints the table for answers of the unit, and `just song-times-model FILE` compares them, with every case, with a model of the caches. Section 2.5 of `docs/research/hardware.md` holds the results of 2026-12-27.
 
 The code runs from the flash, and this version cannot place it in RAM for a comparison. That needs unsafe code, because a section is chosen with an unsafe attribute, and the check of the build accepts unsafe code only in files that the dependency hash covers.
 

@@ -453,7 +453,7 @@ check-device-song-times: (device-build "vave-firmware-test") (device-build "vave
     @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin >target/device/cost.txt
     @scripts/song-times-table --emulator target/device/song-times.txt target/device/cost.txt
 
-# Print what the songs of the real engine take on the unit, beside the estimate and the budget. FILE holds the answers to at least 54 status requests, which the test build gives after its second command play-demo
+# Print what the songs of the real engine and the small cases take on the unit, beside the estimate and the budget of the songs. FILE holds the answers to at least 57 status requests, which the test build gives after its second command play-demo
 [group('device')]
 song-times FILE: (device-build "vave-dsp-check")
     @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin >target/device/cost.txt

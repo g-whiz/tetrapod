@@ -152,7 +152,8 @@ impl App {
 
     /// Starts a scene of the demo song, as its key on the first screen does. The second
     /// call replaces the instrument for good with a measurement: it plays silence, takes no
-    /// input, draws nothing, and times the songs of `vave-kernels` with the real engine.
+    /// input, and times the songs of `vave-kernels` with the real engine, and small pieces of
+    /// work. It draws only what gives some of these a transfer to the display beside them.
     pub fn play_demo(&mut self, now: Time) {
         if self.timer.is_some() {
             return;
@@ -238,9 +239,24 @@ impl App {
     ///
     /// While a picture is due, both take turns, so that waveforms that change all the time
     /// cannot keep the display from changing.
-    pub fn draw_next(&mut self, now: Time, show: impl FnMut(Region<'_>)) -> bool {
-        if self.timer.is_some() {
-            return false;
+    ///
+    /// While the instrument measures, it only draws when a case needs a transfer, and runs
+    /// this case after the first region of the picture.
+    pub fn draw_next(&mut self, now: Time, mut show: impl FnMut(Region<'_>)) -> bool {
+        if let Some(timer) = &mut self.timer {
+            if !timer.waits_for_transfer() {
+                return false;
+            }
+            let mut has_shown = false;
+            self.draw_step(now, |region| {
+                show(region);
+                has_shown = true;
+            });
+            if has_shown {
+                self.picture.forget();
+                self.time_beside_transfer();
+            }
+            return true;
         }
         let is_due = self
             .last_picture
@@ -258,6 +274,12 @@ impl App {
         true
     }
 
+    fn time_beside_transfer(&mut self) {
+        if let Some(timer) = &mut self.timer {
+            timer.step_beside_transfer();
+        }
+    }
+
     fn draw_step(&mut self, now: Time, show: impl FnMut(Region<'_>)) {
         let shown = self.interface.shown(self.session, now);
         let draw = |canvas: &mut Canvas<'_>| {
@@ -273,14 +295,11 @@ impl App {
 
     /// Returns how busy the main loop is, and starts to look for the slowest block anew.
     /// The caller fills in whether the display works. While the instrument measures, the
-    /// values come from the next report of the measurement.
+    /// next report of the measurement is in the values, the blocks, and both times.
     pub fn take_load(&mut self) -> LoadReport {
         let report = self.load.take_report();
         match &mut self.timer {
-            Some(timer) => LoadReport {
-                values: timer.take_values(),
-                ..report
-            },
+            Some(timer) => timer.take_report(report),
             None => report,
         }
     }

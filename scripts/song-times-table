@@ -7,9 +7,10 @@ USAGE = """usage: song-times-table [--emulator] TIMES COST
        song-times-table --model TIMES MODEL
 
 Prints what the songs of the real engine take, beside the estimate. TIMES holds the
-answers of vave-unit to at least 54 status requests, after the test command play-demo was
-sent twice. The lines that start with "values =" count, and the last one of each report
-is used. COST holds the output of just device-cost for the same source.
+answers of vave-unit to at least 57 status requests, after the test command play-demo was
+sent twice, and the last answer with each report is used. COST holds the output of just
+device-cost for the same source. The names of the cases that follow the songs come from
+crates/vave-kernels/src/probe.rs, so its source has to be that of the image too.
 
 The slowest block is the one with the largest mean over all rounds, so a single
 interrupt more does not change it. The column "net" is the factor without the share of the
@@ -34,7 +35,14 @@ TRACKS = {
 MIXER = ("Mix", "Delay", "Reverb", "Limiter")
 PARTS = 11
 LOOP = len(SONGS) * PARTS
-REPORTS = LOOP + 10
+GROUPS = LOOP + 10
+PER_REPORT = 5
+# The tracks of the last two songs, with what each one has less than the one before.
+PARTIAL = (
+    ("synthesizer", "no inserts", "no modulation", "no notes"),
+    ("sampler", "no inserts", "kit, no inserts", "kit, no hits"),
+)
+PROBES = Path(__file__).resolve().parent.parent / "crates/vave-kernels/src/probe.rs"
 BLOCK_CYCLES = 928_798
 # What each core may use for the sound, and both together.
 BUDGETS = {"CPU0": 371_200, "CPU1": 742_400, "both": 1_113_600}
@@ -47,21 +55,51 @@ def fail(message):
     sys.exit(f"song-times-table: rejected, {message}")
 
 
-def read_times(path):
-    """Returns the finished rounds and the values of every report."""
+def read_cases():
+    """Returns the group and the name of every value after those of the songs."""
+    source = PROBES.read_text()
+    cases = []
+    for group in re.findall(r"const GROUPS: .* = \[(.*)\];", source)[0].split(", "):
+        body = re.search(rf"const {group}: &\[Probe\] = &\[\n(.*?)\n\];", source, re.S)[1]
+        for order, case in re.findall(r"^    (again|first)\((.*)\),$", body, re.M):
+            name = re.sub(r"\w+::(?=\w)", "", case)
+            name = re.sub(r"^(?:Code|Table|CodeAndTable|Operation|Ram|Sound)\((.*)\)$", r"\1", name)
+            cases.append((group.lower(), f"{order} {name}"))
+    beside = "loop", "first code(4)", "again code(16)", "first shuffled(4)", "Copy"
+    cases += [("transfer", name) for name in beside]
+    return cases + [("tracks", f"{run} {name}") for song in PARTIAL for name in song for run in ("first", "last")]
+
+
+def read_times(path, cases):
+    """Returns the finished rounds, the three values of every group of the songs, and the
+    value of every case."""
+    names = "block_mean_permille", "block_slowest_permille", "blocks"
     reports = {}
+    held = {}
     for line in Path(path).read_text().splitlines():
-        match = re.fullmatch(r"\s*values = (\d+) (\d+) (\d+) (\d+)\s*", line)
-        if match:
-            first, *values = map(int, match.groups())
-            reports[first & 0xFF] = (first >> 8, values)
-    missing = [number for number in range(REPORTS) if number not in reports]
+        match = re.fullmatch(r"\s*(\w+) = ((?:\d+ ?)+)\s*", line)
+        if not match:
+            continue
+        numbers = [int(number) for number in match[2].split()]
+        if match[1] in names:
+            held[match[1]] = numbers[0]
+        elif match[1] == "values" and len(numbers) == 4 and len(held) == len(names):
+            mean, slowest, blocks = (held[name] for name in names)
+            first, *values = numbers
+            reports[first & 0xFF] = (first >> 8, [*values, blocks, mean << 14 | slowest])
+            held = {}
+    count = GROUPS * 3 + len(cases)
+    missing = [number for number in range(-(-count // PER_REPORT)) if number not in reports]
     if missing:
         fail(f"{path} lacks the reports {missing}")
     rounds = min(count for count, _ in reports.values())
     if rounds == 0:
         fail(f"{path} holds a report from before the end of the first round")
-    return rounds, [reports[number][1] for number in range(REPORTS)]
+    values = [value for number in range(len(reports)) for value in reports[number][1]]
+    if len(reports) * PER_REPORT - count not in range(PER_REPORT) or any(values[count:]):
+        fail(f"{path} holds other cases than {PROBES.name}")
+    groups = [values[place : place + 3] for place in range(0, GROUPS * 3, 3)]
+    return rounds, groups, values[GROUPS * 3 : count]
 
 
 def read_cost(path, column):
@@ -84,16 +122,21 @@ def read_cost(path, column):
 
 def compare(measured_path, model_path):
     """Prints the times of the unit beside those of a model."""
-    rounds, measured = read_times(measured_path)
-    _, modelled = read_times(model_path)
+    cases = read_cases()
+    rounds, measured, of_cases = read_times(measured_path, cases)
+    _, modelled, by_model = read_times(model_path, cases)
     shares = [1 - reports[LOOP][1] / reports[LOOP][0] for reports in (measured, modelled)]
     print(f"thousands of cycles, {rounds} measured rounds")
     print(f"the interrupts take {shares[0]:.1%}, and {shares[1]:.1%} in the model")
     print(f"{'song':<10} {'part':<14} {'measured':>8} {'model':>7} {'error':>7}")
 
     def show(name, part, place, value):
-        times = [reports[place][value] / FRACTION * 320 / CRYSTAL_MHZ / 1000 for reports in (measured, modelled)]
-        print(f"{name:<10} {part:<14} {times[0]:8.1f} {times[1]:7.1f} {times[1] / times[0] - 1:+7.1%}")
+        write(f"{name:<10} {part:<14}", measured[place][value], modelled[place][value])
+
+    def write(label, *values):
+        times = [value / FRACTION * 320 / CRYSTAL_MHZ / 1000 for value in values]
+        error = f"{times[1] / times[0] - 1:+7.1%}" if times[0] else f"{'-':>7}"
+        print(f"{label} {times[0]:8.2f} {times[1]:7.2f} {error}")
 
     for number, song in enumerate(SONGS):
         names = [f"{kind} {place}" for place, kind in enumerate(TRACKS[song], 1)]
@@ -103,6 +146,9 @@ def compare(measured_path, model_path):
     for stage, name in enumerate([*names, *MIXER]):
         for run in range(3):
             show(f"run {run + 1}", name, LOOP + 1 + stage, run)
+    print(f"\n{'group':<10} {'case':<56} {'measured':>8} {'model':>7} {'error':>7}")
+    for (group, name), *values in zip(cases, of_cases, by_model):
+        write(f"{group:<10} {name:<56}", *values)
     return 0
 
 
@@ -116,7 +162,8 @@ def main(argv):
         return 0 if paths[:1] in (["-h"], ["--help"]) else 2
     # The columns of device-cost are the instructions, then low, high, and calibrated.
     costs = read_cost(paths[1], 0 if emulated else 3)
-    rounds, reports = read_times(paths[0])
+    cases = read_cases()
+    rounds, reports, of_cases = read_times(paths[0], cases)
     cycles_per_tick = 10 if emulated else 320 / CRYSTAL_MHZ
     unit = "instructions" if emulated else "cycles"
 
@@ -183,6 +230,9 @@ def main(argv):
         f"\na block of the busy song after the rest of the main loop: {after_loop:.1f}, "
         f"the next one directly after it: {directly:.1f}"
     )
+    print(f"\nthousands of {unit} of each case, with the interrupts")
+    for (group, name), value in zip(cases, of_cases):
+        print(f"{group:<10} {name:<56} {cycles(value) / 1000:9.2f}")
     if wrong:
         fail(f"more than {TOLERANCE:.0%} from the estimate: {', '.join(wrong)}")
     return 0

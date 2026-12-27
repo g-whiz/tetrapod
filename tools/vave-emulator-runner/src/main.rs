@@ -11,7 +11,7 @@ use std::{
 
 use vave_emulator_runner::{
     BlockCost, CacheShape, ChipModel, Cost, CostFigure, ImageCost, Output, Package, RamTimingCheck,
-    Step, StopAt, check_block, check_instrument, check_prototype, check_ram_reader,
+    SongReport, Step, StopAt, check_block, check_instrument, check_prototype, check_ram_reader,
     check_ram_timing, check_recovery, check_results, compare_cost_table, emulator_package,
     holds_log_register, largest_stages, measure_cost, measure_drawing, measure_songs,
     measure_songs_in_time, record, report_ram_timing,
@@ -235,10 +235,15 @@ fn chip_model(code: &str, data: &str) -> Result<ChipModel, String> {
     })
 }
 
-fn song_times(reports: Vec<[u32; 4]>) -> Converted {
+/// Writes the reports with the lines in which `vave-unit` prints them.
+fn song_times(reports: Vec<SongReport>) -> Converted {
     let mut lines = Vec::new();
-    for [first, second, third, fourth] in reports {
-        writeln!(lines, "values = {first} {second} {third} {fourth}")
+    for report in reports {
+        let [first, second, third, fourth] = report.values;
+        writeln!(lines, "block_mean_permille = {}", report.mean)
+            .and_then(|()| writeln!(lines, "block_slowest_permille = {}", report.slowest))
+            .and_then(|()| writeln!(lines, "blocks = {}", report.blocks))
+            .and_then(|()| writeln!(lines, "values = {first} {second} {third} {fourth}"))
             .map_err(|error| error.to_string())?;
     }
     Ok((

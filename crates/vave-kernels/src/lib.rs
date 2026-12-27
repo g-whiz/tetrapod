@@ -15,7 +15,7 @@
 //!
 //! The crate is portable. It builds on `vave-dsp`, `vave-mod`, `vave-seq`,
 //! `vave-project`, and `vave-engine`, uses only `core`, and holds no unsafe code. The
-//! firmware uses only the [`SongPlayer`], through `vave-app`.
+//! firmware uses only the [`SongPlayer`] and the [`Probes`], through `vave-app`.
 //!
 //! ```
 //! use vave_kernels::{Kernel, Memory};
@@ -48,6 +48,7 @@ mod integers;
 pub mod load;
 mod memory;
 mod modulation;
+mod probe;
 mod project;
 mod random;
 pub mod record;
@@ -58,6 +59,7 @@ pub use blocks::{BLOCK_FRAMES, BlockKernel, LINE_SAMPLES, Process};
 pub use digest::Digest;
 pub use engine::song::{PlayedSong, SongPlayer, SongState};
 pub use memory::{EngineMemory, Memory};
+pub use probe::Probes;
 
 /// The bits that stand for every NaN in the results.
 pub const CANONICAL_NAN: u32 = 0x7fc0_0000;
