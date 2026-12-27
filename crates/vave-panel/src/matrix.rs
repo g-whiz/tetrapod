@@ -19,6 +19,8 @@
 pub const COLUMNS: usize = 11;
 /// The number of keys and buttons.
 pub const SWITCHES: usize = 41;
+/// The number of the first button, which follows those of the 27 keys.
+const FIRST_BUTTON: u32 = 27;
 /// The number of knobs that turn without an end.
 pub const KNOBS: usize = 7;
 
@@ -219,6 +221,36 @@ pub struct Changes {
     pub released: u64,
     /// The detents of each knob, which are positive when it turns to the right.
     pub turns: [i8; KNOBS],
+}
+
+impl Changes {
+    /// Returns the number of each switch that changed, and whether it went down.
+    ///
+    /// The buttons come first, because one can change what a key does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use vave_panel::Changes;
+    ///
+    /// let changes = Changes {
+    ///     pressed: 1 << 3 | 1 << 30,
+    ///     ..Changes::default()
+    /// };
+    /// assert!(changes.switches().eq([(30, true), (3, true)]));
+    /// ```
+    pub fn switches(&self) -> impl Iterator<Item = (u8, bool)> + use<> {
+        let pressed = self.pressed;
+        let mut waiting = pressed | self.released;
+        core::iter::from_fn(move || {
+            let buttons = waiting >> FIRST_BUTTON << FIRST_BUTTON;
+            let next = if buttons == 0 { waiting } else { buttons };
+            let bit = next.isolate_lowest_one();
+            waiting &= !bit;
+            let [number, ..] = bit.trailing_zeros().to_le_bytes();
+            (bit != 0).then_some((number, pressed & bit != 0))
+        })
+    }
 }
 
 /// The state of the keys, buttons, and knobs.

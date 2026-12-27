@@ -1,8 +1,12 @@
 //! The lines of the matrix of the panel, and the converter that reads MASTER and the
 //! battery.
 //!
+//! The pins, the addresses, and the settings of the converter are those of
+//! `fm1/src/panel/controls.rs` in fm1-rust at commit `d498a7d`, which sets both up.
+//!
 //! Only the service interrupt uses these registers once it runs. Nothing on CPU0 interrupts
-//! it, so it changes them without a lock.
+//! it, so it changes them without a lock. What stops the image for good switches the lights
+//! off too, with interrupts masked.
 
 use vave_panel::Shift;
 
@@ -10,13 +14,17 @@ use registers::{
     CONVERTER, CONVERTER_RESULT, PORT_A_INPUT, PORT_A_OUTPUT, PORT_B_INPUT, PORT_H_OUTPUT,
 };
 
+/// The output registers of the ports with the lights.
+pub(crate) const PORT_A_ADDRESS: usize = 0x5_0000;
+pub(crate) const PORT_H_ADDRESS: usize = 0x5_01c0;
+
 const LATCH: u32 = 1 << 1;
 const CLOCK: u32 = 1 << 3;
 const DATA: u32 = 1 << 4;
 /// The lights of rows 1 and 2.
-const PORT_A_LIGHTS: u32 = 1 << 9 | 1 << 10;
+pub(crate) const PORT_A_LIGHTS: u32 = 1 << 9 | 1 << 10;
 /// The lights of rows 3 and 4.
-const PORT_H_LIGHTS: u32 = 1 << 6 | 1 << 9;
+pub(crate) const PORT_H_LIGHTS: u32 = 1 << 6 | 1 << 9;
 
 /// Switches the lights of all rows off.
 pub(crate) fn blank() {
@@ -41,20 +49,28 @@ pub(crate) fn closed_rows() -> u8 {
 
 /// Selects a column.
 ///
-/// Each edge is a read and a write of the port, because edges from writes alone were too
-/// short for the shift registers and selected a neighbouring column.
+/// The data line keeps the level of the bit before, so it moves only where the level differs.
+/// The first bit always sets it, because it may hold anything.
 pub(crate) fn select(shift: Shift) {
+    let moves = 1 << (shift.bits - 1) | (shift.word ^ shift.word >> 1);
     for bit in (0..shift.bits).rev() {
-        if shift.word >> bit & 1 == 0 {
-            PORT_A_OUTPUT.change(DATA, 0);
-        } else {
-            PORT_A_OUTPUT.change(0, DATA);
+        if moves >> bit & 1 != 0 {
+            let level = if shift.word >> bit & 1 == 0 { 0 } else { DATA };
+            edge(DATA, level);
         }
-        PORT_A_OUTPUT.change(0, CLOCK);
-        PORT_A_OUTPUT.change(CLOCK, 0);
+        edge(0, CLOCK);
+        edge(CLOCK, 0);
     }
-    PORT_A_OUTPUT.change(0, LATCH);
-    PORT_A_OUTPUT.change(LATCH, 0);
+    edge(0, LATCH);
+    edge(LATCH, 0);
+}
+
+/// Changes a line of the shift registers and keeps its level for one more read and write of
+/// the port. A pulse with a single read and write is shorter than the registers may need at
+/// their supply.
+fn edge(clear: u32, set: u32) {
+    PORT_A_OUTPUT.change(clear, set);
+    PORT_A_OUTPUT.change(0, 0);
 }
 
 /// What the converter reads.
@@ -101,10 +117,10 @@ mod registers {
 
     use core::ptr::with_exposed_provenance_mut;
 
-    pub(super) const PORT_A_OUTPUT: Register = Register(0x5_0000);
+    pub(super) const PORT_A_OUTPUT: Register = Register(super::PORT_A_ADDRESS);
     pub(super) const PORT_A_INPUT: Register = Register(0x5_0004);
     pub(super) const PORT_B_INPUT: Register = Register(0x5_0044);
-    pub(super) const PORT_H_OUTPUT: Register = Register(0x5_01c0);
+    pub(super) const PORT_H_OUTPUT: Register = Register(super::PORT_H_ADDRESS);
     pub(super) const CONVERTER: Register = Register(0x1_3100);
     pub(super) const CONVERTER_RESULT: Register = Register(0x1_3104);
 

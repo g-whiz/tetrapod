@@ -69,10 +69,6 @@ const STEADY_LIGHTS: [(usize, u16); 3] = [
     (34, Dimmer::FULL / 7 * 2),
 ];
 
-/// The numbers of the switches in the order in which the changes of a sweep are reported.
-/// The buttons come first, because one can change what a key does.
-const BUTTONS_FIRST: u32 = 27;
-
 /// Reads the panel one column at a time.
 #[derive(Debug)]
 pub(crate) struct Scanner {
@@ -189,18 +185,12 @@ impl Scanner {
     /// release would leave a key held for good, so a release waits, and so does the last
     /// position of MASTER.
     fn report(&mut self, changes: &Changes) {
-        let mut waiting = changes.pressed | changes.released;
-        while waiting != 0 {
-            let buttons = waiting >> BUTTONS_FIRST << BUTTONS_FIRST;
-            let next = if buttons == 0 { waiting } else { buttons };
-            let bit = next.isolate_lowest_one();
-            waiting &= !bit;
-            if changes.released & bit != 0 {
-                self.releases |= bit;
+        for (number, is_pressed) in changes.switches() {
+            if !is_pressed {
+                self.releases |= 1 << number;
                 self.send_waiting();
             } else if self.releases == 0 {
                 // A press must not overtake the release before it.
-                let [number, ..] = bit.trailing_zeros().to_le_bytes();
                 INPUTS.push([PacketKind::Press as u8, number, 0, 0]);
             }
         }
@@ -224,7 +214,7 @@ impl Scanner {
         }
     }
 
-    /// Turns new lights into `Leds`. This is left out at the end of a sweep, whose scan
+    /// Turns new lights into [`Lights`]. This is left out at the end of a sweep, whose scan
     /// takes longest.
     fn prepare_leds(&mut self) {
         let lights = PanelLights {

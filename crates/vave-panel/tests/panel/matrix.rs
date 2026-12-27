@@ -3,15 +3,14 @@ use vave_panel::{COLUMNS, Changes, Inputs, KNOBS, Lights, SWITCHES, Shift};
 type Columns = [u8; COLUMNS];
 
 const PLAY: usize = 39;
-/// The column and the row of some switches as the board map of felucca-bsp gives them, with
-/// the numbers of this crate: the first and the last key, OCT+, FX, HOME, and REC.
-const KNOWN: [(usize, usize, u8); 6] = [
-    (0, 3, 4),
-    (26, 5, 2),
-    (28, 1, 4),
-    (29, 6, 1),
-    (35, 7, 1),
-    (40, 7, 2),
+/// The numbers of the switches in the rows 1 to 4 of each column, copied from `FM1_KEYMAP` in
+/// `boards/fm1/fm1_input.h` of felucca-bsp at commit `5e54988`. There the buttons have the
+/// numbers 0 to 13, and the keys follow.
+const KEYMAP: [[i8; COLUMNS]; 4] = [
+    [5, 11, 4, 10, 3, 9, 2, 8, -1, -1, -1],
+    [34, 35, 36, 37, 38, 40, 39, 13, 7, 6, 12],
+    [23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33],
+    [0, 1, 15, 14, 17, 16, 19, 18, 20, 21, 22],
 ];
 /// The rows and columns of the contacts of each knob.
 const CONTACTS: [(u8, usize, usize); KNOBS] = [
@@ -38,14 +37,20 @@ fn position(switch: usize) -> (usize, u8) {
     position
 }
 
-/// Returns the column and the row of a contact, which only for PLAY differ from those of the
-/// light that `set` switches on.
+/// Returns the column and the row of the contact of a switch.
 fn contact(switch: usize) -> (usize, u8) {
-    if switch == PLAY {
-        (10, 2)
+    let number = if switch < 27 {
+        switch + 14
     } else {
-        position(switch)
-    }
+        switch - 27
+    };
+    let number = i8::try_from(number).unwrap();
+    let mut rows = (1..).zip(&KEYMAP);
+    rows.find_map(|(row, numbers)| {
+        let column = numbers.iter().position(|other| *other == number)?;
+        Some((column, row))
+    })
+    .unwrap()
 }
 
 fn turn(columns: &mut Columns, knob: usize, state: u8) {
@@ -92,15 +97,22 @@ fn a_lost_bit_is_made_good_within_a_sweep() {
 }
 
 #[test]
-fn each_switch_has_a_place_of_its_own() {
-    for (number, column, row) in KNOWN {
-        assert_eq!(position(number), (column, row));
+fn each_light_is_at_the_contact_of_its_switch() {
+    for number in (0..SWITCHES).filter(|number| *number != PLAY) {
+        assert_eq!(position(number), contact(number), "switch {number}");
     }
-    let mut contacts: Vec<_> = (0..SWITCHES).map(contact).collect();
-    contacts.sort_unstable();
-    contacts.dedup();
-    assert_eq!(contacts.len(), SWITCHES);
-    assert!(contacts.iter().all(|(_, row)| (1..5).contains(row)));
+}
+
+#[test]
+fn the_buttons_come_before_the_keys() {
+    let changes = Changes {
+        pressed: 1 << 26 | 1 << 2 | 1 << 40,
+        released: 1 << 27 | 1,
+        ..Changes::default()
+    };
+    let expected = [(27, false), (40, true), (0, false), (2, true), (26, true)];
+    assert!(changes.switches().eq(expected));
+    assert_eq!(Changes::default().switches().next(), None);
 }
 
 #[test]
@@ -140,7 +152,8 @@ fn every_switch_reports_its_own_number() {
     }
 }
 
-/// The last two groups are a contact that bounces, and clicks of which the sweeps miss a state.
+/// The last groups are a contact that bounces, and clicks of which the sweeps miss a state, to
+/// the right and to the left.
 #[test]
 fn every_knob_counts_its_own_clicks_in_both_directions() {
     for knob in 0..KNOBS {
@@ -162,23 +175,57 @@ fn every_knob_counts_its_own_clicks_in_both_directions() {
         assert_eq!(sum(&[2, 3, 1, 0]), clicks(-1));
         assert_eq!(sum(&[1, 0, 1, 0]), clicks(0));
         assert_eq!(sum(&[1, 3, 2, 0, 3, 2, 0, 1, 2, 0]), clicks(3));
+        assert_eq!(sum(&[2, 3, 1, 0, 3, 1, 0, 2, 1, 0]), clicks(-3));
     }
 }
 
+/// Returns the clicks of the last knob at each of some states, which last some sweeps each.
+fn clicks(inputs: &mut Inputs, states: &[(u8, usize)]) -> Vec<i8> {
+    let mut columns = [0; COLUMNS];
+    let sweeps = states
+        .iter()
+        .map(|(state, sweeps)| {
+            turn(&mut columns, 6, *state);
+            (0..*sweeps).map(|_| inputs.sweep(&columns).turns[6]).sum()
+        })
+        .collect();
+    sweeps
+}
+
+/// The pause counts from the sweep after the last change.
 #[test]
 fn a_knob_that_starts_between_two_clicks_learns_its_rest() {
-    let (mut inputs, mut columns) = (Inputs::default(), [0; COLUMNS]);
-    let mut sweep = |state| {
-        turn(&mut columns, 6, state);
-        inputs.sweep(&columns).turns[6]
-    };
-    for state in [1, 3, 2, 0] {
-        assert_eq!(sweep(state), 0);
+    let mut inputs = Inputs::default();
+    let states = [
+        (1, 1),
+        (3, 1),
+        (2, 1),
+        (0, 901),
+        (1, 1),
+        (3, 1),
+        (2, 1),
+        (0, 1),
+    ];
+    assert_eq!(clicks(&mut inputs, &states), [0, 0, 0, 0, 0, 0, 0, 1]);
+}
+
+#[test]
+fn shorter_pauses_between_two_clicks_leave_the_rest_where_it_was() {
+    let mut inputs = Inputs::default();
+    let states = [(0, 1), (1, 900), (3, 900), (2, 900), (0, 1)];
+    assert_eq!(clicks(&mut inputs, &states), [0, 0, 0, 0, 1]);
+}
+
+/// The knob turns a click to the right, pauses, jumps over a state, and turns back to the left.
+#[test]
+fn a_jump_goes_on_in_the_last_direction_only_soon_after_a_click() {
+    for (pause, count) in [(19, 0), (20, -1)] {
+        let mut inputs = Inputs::default();
+        let turn = [(0, 1), (1, 1), (3, 1), (2, 1), (0, 1), (0, pause)];
+        assert_eq!(clicks(&mut inputs, &turn), [0, 0, 0, 0, 1, 0]);
+        let jump = [(3, 1), (1, 1), (0, 1)];
+        assert_eq!(clicks(&mut inputs, &jump), [0, 0, count], "{pause} sweeps");
     }
-    for _ in 0..900 {
-        assert_eq!(sweep(0), 0);
-    }
-    assert_eq!([1, 3, 2, 0].map(&mut sweep), [0, 0, 0, 1]);
 }
 
 /// The filter of fm1-rust for the contacts of one switch, one sweep at a time.
