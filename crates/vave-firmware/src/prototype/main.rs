@@ -42,7 +42,7 @@ const PICTURE_MILLIS: u32 = 40;
 /// How long the first screen shows unless a control moves.
 const NOTICE_MILLIS: u32 = 4_000;
 const NOTICE: [&str; 6] = [
-    "vave-breaker",
+    "Tetrapod",
     "",
     "EMULATOR ONLY",
     "Never flash this image",

@@ -3,12 +3,12 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-26 |
+| Date | 2026-12-27 |
 | Applies to | The screens of the firmware, and what the keys, buttons, and knobs do on them |
 
 ## Abstract
 
-The interface is a hierarchy of screens. EDIT opens whatever is selected or held, HOME goes back up one level, and holding HOME leads to the overview. The owner has decided on these rules, on screens without help text or names under icons, on the colour palette and rounded shapes, on black keys that switch the screen, and on the main content of five screens: the overview that launches and stops clips, the step editors of a drum clip and of a melody, the grid of the sampler, and the editor of one chop. The owner has also decided how the user reaches the modulators and assigns them to parameters, and what the first page of a hi-hat shows. The mascot Tetra has a prominent role, and its looks stand in place of names. As a principle for all screens, the user sees what they hear. The names of the buttons say what they open, and each state of a button's light has one meaning on every screen. How the user chooses a synthesizer engine is decided provisionally. Most other controls are proposals or open questions, and one table lists what each control does on each screen.
+The interface is a hierarchy of screens. EDIT opens whatever is selected or held, HOME goes back up one level, and holding HOME leads to the overview. The owner has decided on these rules, on screens without help text or names under icons, on the colour palette and rounded shapes, on black keys that switch the screen, and on the main content of five screens: the overview that launches and stops clips, the step editors of a drum clip and of a melody, the grid of the sampler, and the editor of one chop. The owner has also decided how the user reaches the modulators and assigns them to parameters, what the first page of a hi-hat shows, that a roll looks and works the same in every step editor, and that the speed, pitch, level, and pan of the sampler share one page. The mascot Tetra has a prominent role, and its looks stand in place of names. As a principle for all screens, the user sees what they hear. The names of the buttons say what they open, and each state of a button's light has one meaning on every screen. How the user chooses a synthesizer engine is decided provisionally. Most other controls are proposals or open questions, and one table lists what each control does on each screen.
 
 ## 1. Introduction
 
@@ -35,6 +35,8 @@ Section 2 of `docs/design/architecture.md` defines the musical terms.
 - screen for performing: A screen that is used while the music plays, such as the overview or the mixer.
 - screen key: One of the first six black keys from the left, which switch between the screens for performing.
 - melody: The notes of a clip on a synthesizer track.
+- roll: A note with repeats, on any kind of track. The owner uses this word, and `docs/design/sequencer.md` calls it a note with repeats.
+- shot mode: The way of playing a chop to its end without an envelope (OD-153).
 - EDIT alone: EDIT pressed while nothing else is held.
 - knob: One of the 7 encoders. SELECT is a knob, and SEL is a button.
 
@@ -69,13 +71,19 @@ No screen shows help text. The help is in the documentation on the web (OD-67). 
 
 ### 3.3. Grid of the Sampler
 
-The screen shows a grid of 4 x 4 cells and nothing else. Each cell holds the number of a chop, from 1 to 16, and its waveform (OD-68). Pressing a key highlights the chop on that key and plays it.
+The screen shows a grid of 4 x 4 cells and nothing else. Each cell holds the number of a chop, from 1 to 16, its waveform (OD-68), and a sign for its mode (OD-165). Pressing a key highlights the chop on that key and plays it.
+
+The sign of a chop in shot mode is arrow A of the sketches. That of a chop with an envelope is the full curve of an envelope (OD-165).
+
+OCT+ opens a page with the speed, pitch, level, and pan of one chop. The page shows the number and the waveform of that chop (OD-163).
 
 The small waveforms shrink with the fade-out as in the editor of a chop (Section 3.4), so that a chop has the same outline in both places. The grid does not show the dim original height, because the small waveforms have no room for it. Both points are proposals, because the owner said "for the chops" in OD-154 and named no screen.
 
 ### 3.4. Editor of a Chop
 
 This screen shows only the waveform, the start, and the end of one chop (OD-69). If the chop has a fade-out in shot mode, its waveform gets smaller towards the end, and no line shows the fade. The original height stays visible behind it, very dim, so the user sees where the fade begins and what it takes away (OD-154).
+
+Each chop has its own shot mode and fade-out (OD-153) and its own attack and release (OD-164). ENV opens the page with these values (OD-157), which Section 5.13 describes. The values that the mode of the chop does not use are dim, so each knob keeps its function (OD-169).
 
 The table in Section 5.4 lists the functions of its knobs. How the user switches between the start and the end is a proposal.
 
@@ -121,6 +129,21 @@ Values such as the level and the pan belong to each note and not to the step. To
 Section 3.7 describes the colours of the notes in a melody. If a note began at an earlier step and still lasts at the selected one, its key means that note (OD-80).
 
 In the step editor of any clip, OCT+ moves the view 16 steps to the right, and OCT- moves it 16 steps to the left (OD-75). This also holds for a melody, because these buttons turn the pages on every screen that has pages (OD-112).
+
+A roll has the same meaning, look, and controls in the step editors of drums, chops, and melodies (OD-160):
+
+- The roll covers the whole length of its note, so a drum hit or a chop can last several steps.
+- All repeats have the same height, and their brightness shows their levels.
+
+The brightness, and not the height of the bar, also shows the level of a single drum hit or chop, as in a melody (OD-160).
+
+The length of a drum hit without a roll changes nothing in its sound (OD-168).
+
+The bar of a note that plays early or late stays on its step. A dot on a thin line, which is one step long and lies below the bar, shows the shift (OD-159). For drum hits and chops, the form of the mark is the project's reading of that decision.
+
+While the user holds a step and turns its timing or its repeats, a large view of that step appears, in every step editor (OD-161).
+
+The bar of a hit with a chance below 100% has a cut corner at the top right. The amount shows only while the step is held (OD-162).
 
 ### 3.10. Screen Keys
 
@@ -217,7 +240,14 @@ The light of each of the 14 buttons has one of five states, and each state has t
 - OCT- and OCT+ are dark where there is no further page.
 - The lights of the piano keys are an exception. They show what is there, such as clips, steps, and notes (OD-130, OD-132).
 
-fm1-rust, the board support code, only switches a light on or off [BSP-PANEL]. Whether a soft pulse is possible has to be tried on the unit. Without it, the pulse becomes a slow blink.
+fm1-rust, the board support code, only switches a light on or off [BSP-PANEL]. A test build therefore dimmed lights by switching them quickly, and the owner saw it on the unit (OD-166):
+
+- The slow pulse is right at its present speed. It has a period of 2,048 ms, in which the light rises from a quarter to full brightness and falls back.
+- The lights are to flicker less. A light dimmed at about 65 times a second flickered a lot, and the flicker of one at about 114 was less noticeable.
+
+These rates are calculated. The build scans the 11 columns of the panel with about 5,000 interrupts a second, which gives about 455 sweeps a second. It dimmed a light by leaving it dark in some sweeps, so one that was lit in every seventh sweep flashed about 65 times a second, and one that was lit in every fourth about 114 times.
+
+The project plans to dim a light within the time that the panel gives each column, in every sweep (proposal). The light then flashes at the rate of the sweeps, which the owner has not seen yet.
 
 Section 5.4 proposes the details that this table leaves open.
 
@@ -293,7 +323,8 @@ The levels are proposals. A way that cites an owner decision (OD) is decided.
 | 4 | The pages of a synthesizer | The first screen of the track, where EDIT opens the selected card (OD-109 and Section 5.11.1). ENV opens the page of the envelope (OD-157). |
 | 4 | The picker | The first screen of a synthesizer track, with a turn of ALGORITHM (OD-140) |
 | 4 | The pages of a hit | The first screen of a drum track, with EDIT alone for the selected hit (OD-109), or with the key of a hit held and EDIT (OD-66). ENV opens the page with the decay (OD-157). |
-| 4 | The shot mode and the fade-out of a chop | The sampler, with ENV (OD-157) |
+| 4 | The sound page of the sampler | The grid of the sampler, with OCT+ (OD-163) |
+| 4 | The shot mode, the fade-out, the attack, and the release of a chop | The sampler, with ENV (OD-157, OD-164) |
 | 4 | The effects of a track | The track, with FX (OD-157) |
 | 4 | The note effects of a track | The track, with ARP (OD-157) |
 | 4 | The seed, and the Tetra of the project | The settings of the project (OD-157) |
@@ -331,9 +362,11 @@ This table gives the functions that change with the screen. A cell or a part of 
 | First screen of a drum track | Play the 8 hits, each on two keys (Section 5.11.3) | Section 5.6 | Chooses the hit, and EDIT opens it (OD-109) | Change the pitch of the kit and three values of the selected hit (Section 5.11.3) | General function of PRESETS. ALGORITHM: - |
 | Pages of a hit | Play the 8 hits, as on the first screen | Section 5.6 | - | Change the values of the page (Section 5.11.4). Those of the first page of a hi-hat are decided (OD-139). | General function of PRESETS. ALGORITHM: - |
 | Grid of the sampler | Highlight and play the 16 chops (OD-68) | Question 4 in Section 6 | - | - | General function |
+| Sound page of the sampler | Highlight and play the 16 chops | Question 4 in Section 6 | - | Change the speed, the pitch, the level, and the pan (Section 5.13). That they share the page is decided (OD-163). | General function |
+| Envelope page of a chop | Highlight and play the 16 chops | Question 4 in Section 6 | - | Change the values of the page (Section 5.13) | General function |
 | Editor of a chop | - | - | Chooses the start or the end | 1 moves it in coarse steps, and 2 in fine steps. 3 zooms the waveform. 4 scrolls it, and changes neither the zoom nor the start or the end (OD-69). | PRESETS changes the break (OD-69) |
-| Step editor of a drum clip | The 16 steps in view (OD-74) | Question 4 in Section 6 | Chooses the hit (OD-74) | Change the values of the held note (OD-78 and Section 5.8) | General function |
-| Step editor of a sampler clip | The 16 steps in view | Question 4 in Section 6 | Chooses the chop | Change the values of the held note (OD-78 and Section 5.8) | General function |
+| Step editor of a drum clip | The 16 steps in view (OD-74) | Question 4 in Section 6 | Chooses the hit (OD-74). While a step is held, changes the length of its note (Section 5.8). | Change the values of the held note (OD-78 and Section 5.8) | General function |
+| Step editor of a sampler clip | The 16 steps in view | Question 4 in Section 6 | Chooses the chop. While a step is held, changes the length of its note (Section 5.8). | Change the values of the held note (OD-78 and Section 5.8) | General function |
 | Step editor of a melody | Enter notes at the selected step (OD-76) | Enter notes, as the white keys do (OD-76) | Moves the selected step. OD-76 suggests a knob, and SELECT is the proposed one. | Change the values of the held note (OD-78 and Section 5.8) | ALGORITHM scrolls the view up and down |
 | Effects of a track | Play the instrument | Section 5.6 | Chooses the card, and EDIT opens it (OD-109) | - | General function |
 | Page of an insert | Play the instrument | Section 5.6 | - | Change the values of the insert (Section 5.10.1) | General function |
@@ -354,14 +387,14 @@ The name of a button says what it opens, on every screen (OD-157). What this is 
 | HOME | A tap goes up one level, and in the overview it opens the list of projects. Holding it leads to the overview (OD-110). In the picker, it cancels (OD-140). Held with OCT- or OCT+, it changes the octave on screens with pages (proposal, described below). |
 | EDIT | When released, opens whatever is selected (OD-109) or held (OD-66). Held with OCT- or OCT+, it undoes or redoes one step (OD-116). |
 | SEQ | Opens the steps of the clip. On the overview, it opens the scenes. Held while a knob turns, it automates the value of the knob (OD-157). |
-| ENV | Opens how a sound changes over time (OD-157): the envelope of the synthesizer, the decay of a drum hit, or the shot mode and the fade-out of a chop |
+| ENV | Opens how a sound changes over time (OD-157): the envelope of the synthesizer, the decay of a drum hit, or the shot mode, the fade-out, the attack, and the release of a chop (OD-164) |
 | LFO | Leads to the modulators (OD-157). Tapping it opens the view of the 16 modulators, from the overview (OD-106) or from inside a track (Section 5.10.2). Holding it shows this view on the overview (OD-104), and assigns a modulator on a screen with parameters (OD-108). |
 | FX | Opens the effects of the track (Section 5.10.1). In the mixer, it opens the two sends (OD-157). |
 | ARP | Opens the note effects of the track (OD-157) |
 | GLO | Opens everything about the project: the tempo, the key, the seed, and the Tetra of the project, then the settings of the device (OD-157) |
 | SAVE | Saves the project. Held, it saves the sound as a preset (OD-157). |
 | SEL | Confirms, also in the picker (OD-140). In the view of the 16 modulators, it opens the selected one (OD-106). |
-| OCT-, OCT+ | Turn the pages on every screen that has pages (OD-112), which are 16 steps each in a step editor (OD-75). On the other screens, they change the octave. While EDIT is held, they undo and redo (OD-116). |
+| OCT-, OCT+ | Turn the pages on every screen that has pages (OD-112), which are 16 steps each in a step editor (OD-75). In the grid of the sampler, OCT+ opens the sound page (OD-163). On the other screens, they change the octave. While EDIT is held, they undo and redo (OD-116). |
 | PLAY/STOP, REC | Section 6.4 of `docs/design/sequencer.md` proposes what REC does, and what PLAY/STOP does during a count-in. There is no other proposal yet. |
 
 Where OCT- and OCT+ turn the pages, holding HOME and pressing one of them changes the octave of the keys (proposal, question 1 in Section 6). Holding HOME also leads to the overview (OD-110). The unit therefore waits for a short time before it goes there. If OCT- or OCT+ is pressed within this time, HOME neither leads to the overview nor counts as a tap.
@@ -374,7 +407,7 @@ These proposals complete the functions of OD-157:
 - SEQ acts when it is released. If a knob was turned in the meantime, the release opens nothing.
 - On the overview and the mixer, holding SEQ automates nothing, because no lane reaches the values of the mixer (OD-14).
 - On the overview, ENV, FX, ARP, and a held SAVE act on the selected track.
-- ENV opens page 5 of a synthesizer (Section 5.11.1) and the first page of a hit (Section 5.11.4), because these pages hold the envelope and the decay. The shot mode and the fade-out of a chop get a page of their own, because the editor of a chop shows only the start, the end, and the waveform (OD-69).
+- ENV opens page 5 of a synthesizer (Section 5.11.1) and the first page of a hit (Section 5.11.4), because these pages hold the envelope and the decay. The shot mode, the fade-out, the attack, and the release of a chop get a page of their own, because the editor of a chop shows only the start, the end, and the waveform (OD-69).
 
 These proposals complete the lights of Section 3.20:
 
@@ -478,6 +511,13 @@ Pressing a key enters a note if there is none. If the note already existed, a sh
 In the step editor of a drum or sampler clip, the key of a step stands for the note of the selected row at that step.
 
 The step editor of a sampler clip works like that of a drum clip, with a row for each chop. It shows only the rows of the chops that the clip uses and the row of the selected chop, because 16 rows would be small.
+
+These proposals complete the rolls and lengths of OD-160 in the step editors of drums and chops:
+
+- While the key of a step is held, turning SELECT forward lengthens its note, and turning it back shortens it, as in a melody. The row does not change then.
+- The bar of a chop with an envelope covers the length of its note, because the end of the note releases the chop.
+- The bar of a single drum hit or of a chop in shot mode, without repeats, keeps the width of one step, because the length does not end the sound (OD-168 for drum hits). If the note is longer, a dim outline shows the rest of the length.
+- The large view of OD-161 shows the held note with its repeats, their brightness, and its shift. It goes away when the key is released.
 
 These proposals complete the step editor of a melody (OD-76):
 
@@ -636,7 +676,7 @@ The pages depend on the `Sample` of the hit, which is a drum model, a recording,
 - A hit with a recording or noise also has an FM tone, so the two pages of the tone follow its first page.
 - With `Sample` at `Off`, a hit has only the pages of the tone and the last page.
 - Playing another hit on a page keeps the number of the page. If the other hit has fewer pages, its last page shows. A hit with enough pages then shows the kept number again.
-- Choking works in both directions, as Section 4.3 of `docs/design/engine.md` specifies. A closed hi-hat ends an open one, and an open one ends a closed one (question 45 in Section 6).
+- Choking works in both directions, as Section 4.3 of `docs/design/engine.md` specifies. A closed hi-hat ends an open one, and an open one ends a closed one (question 50 in Section 6).
 
 The hi-hats have no page for `Main level`. They have no tail, so it changes their loudness exactly as `Level` does. Choosing a hi-hat by hand sets `Main level` to its default of 0 dB (Section 4.3.2 of `docs/design/engine.md`), but a stored project can hold another value:
 
@@ -663,6 +703,21 @@ A new project also gets a random look, which the user can change on the screen f
 
 The list of presets shows only heads, without the extra. A random look always differs from the others there (Section 5.2 of `docs/design/tetra.md`), but a user who dresses Tetra can still make two presets that look alike.
 
+### 5.13. Pages of the Sampler
+
+OD-163, OD-164, and OD-169 decide which values these pages hold, and that the values belong to one chop. Section 3.3 says what else the sound page shows. The order of the knobs is a proposal on the sound page, and on the envelope page it follows OD-169:
+
+| Page | Reached with | Knob 1 | Knob 2 | Knob 3 | Knob 4 |
+| --- | --- | --- | --- | --- | --- |
+| Sound | OCT+ from the grid (OD-163) | Speed | Pitch | Level | Pan |
+| Envelope | ENV (OD-157) | Shot mode or envelope | Fade-out | Attack | Release |
+
+- Both pages act on the highlighted chop. A white key highlights and plays another one (proposal).
+- OCT- leads from the sound page back to the grid (proposal).
+- The envelope page shows the waveform of the chop, shaped by the values in use (proposal). In shot mode, attack and release are dim. With an envelope, the fade-out is dim (OD-169).
+
+At present, all six parameters of the sampler belong to the whole track (Section 7.2 of `docs/design/engine.md`). The two pages therefore need the larger record of a chop first (Section 5.4 of `docs/design/project-format.md`).
+
 ## 6. Open Questions
 
 The owner answers these questions, unless one names another way.
@@ -680,7 +735,7 @@ The owner answers these questions, unless one names another way.
 11. What happens when the user holds the key of a clip to edit it, and neither a launch nor a stop is waiting when EDIT is pressed (Section 5.4)? This is so on a stopped unit, where the key starts playback and the clip at once. It is also so when a launch does not wait because the launch quantization is off, or when the bar begins before EDIT is pressed, so that the clip has already started or stopped. If a launch or a stop was already waiting, pressing the key has taken it back. Does EDIT then ask for it again? The same questions apply to GLO, which opens the settings of the clip.
 12. What do EDIT alone and a tap on HOME do on the mixer and the other screens for performing? SELECT chooses a row on the mixer, which has no screen of its own to open. The mixer is on the same level as the overview, so one level up would be the list of projects.
 13. Which green and red do the two buttons of Section 4.1 have? The main colours of the tracks include a red and two greens, and they may stand for nothing else (OD-72).
-14. What does SELECT do in the step editors of drum and sampler clips while the key of a step is held? Otherwise it chooses the row there.
+14. Does the owner agree that SELECT changes the length of the note while the key of a step is held in the step editors of drum and sampler clips, as Section 5.8 proposes?
 15. May the firmware contain the font Rubik under the SIL Open Font License 1.1 (Section 5.9)?
 16. How does the screen show more than two modulators on one parameter, and what does it show when a connection is refused, for example because all 32 are in use?
 17. Do the white keys play the instrument on the screens of the effects and on the page of a modulator, as Section 5.10 proposes, or do they select the cards of the effects, as in the sketch?
@@ -706,12 +761,17 @@ The owner answers these questions, unless one names another way.
 37. How does the user swing the notes of a clip (OD-120)? They choose a grid size and an amount, and all notes of the clip move at once (Section 3.2 of `docs/design/sequencer.md`). The form of the screen and its place are open, and the owner wants to think about them later. The settings of a clip (OD-157) are one possible place.
 38. Which controls choose an entry or an icon on the screens of Section 5.12? Section 4.1 uses SELECT and SEL for a similar choice between icons. In the settings that GLO opens, how does the user get from the values to the seed and to dressing the Tetra of the project?
 39. How long does the screen with the break of a chop stay (Section 5.12)? By OD-69, the editor of a chop itself shows only the start, the end, and the waveform.
-40. On which screen does the user set the speed, pitch, attack, release, level, and pan of a sampler? No screen for them is planned yet. ENV opens the shot mode and the fade-out of a chop (OD-157), but the content and the knobs of that page are open too.
+40. Answered by OD-163, OD-164, and OD-169 (Section 5.13).
 41. Where does a tap on HOME lead from a screen that a button opens from several places, such as the settings of the project or the screen for saving a preset? It could lead back to the screen before, or to one fixed screen. Question 21 asks the same for the view of the 16 modulators.
 42. What does the user hear and see while they automate a value with SEQ held (Section 5.8)? Which step does the value go to if the user chooses none, and does the clip get a list of all its lanes?
 43. What happens to the clips, connections, and lanes of a track when the user chooses another instrument for it on the overview (OD-157)?
-44. Can the lights of the buttons pulse softly, and how fast are the slow pulse and the fast flash (Section 3.20)? A trial on the unit answers this.
-45. Does an open hi-hat also end a closed one, or does only a closed one end an open one (Section 5.11.4)?
+44. Do the lights still flicker when they are dimmed in every sweep, and how fast is the fast flash (Section 3.20)? A trial on the unit answers this. The slow pulse is settled (OD-166).
+45. Answered by OD-162 (Section 3.9).
+46. Answered by OD-165 (Section 3.3).
+47. Answered by OD-160 (Section 3.9).
+48. Answered by OD-159 (Section 3.9).
+49. What does the key of a step do in the step editors of drums and chops if a longer note of the selected row covers that step? It could mean that note, as in a melody (OD-80), or enter a new one, which ends the longer note when it plays.
+50. Does an open hi-hat also end a closed one, or does only a closed one end an open one (Section 5.11.4)?
 
 ## 7. Security Considerations
 

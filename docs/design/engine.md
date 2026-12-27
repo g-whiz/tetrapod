@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-26 |
+| Date | 2026-12-27 |
 | Applies to | The portable crate `vave-engine`, of which every step in Section 15 exists except 15 and a part of 17: tracks, instruments, voices, inserts, sends, mixer, and safety limiter |
 
 ## Abstract
@@ -372,8 +372,8 @@ In the trial, one sampler engine applies to the whole track, because the paramet
 
 These points are open:
 
-- Whether each chop can have a sampler engine of its own. An agent told the owner that it would prefer this if it fits.
-- Whether the sampler engines are choices of `Speed` or a parameter of their own. OD-141 makes the stretch a third choice of `Speed`, while OD-144 lists it as a sampler engine.
+- Whether each chop can have a sampler engine of its own. An agent told the owner that it would prefer this if it fits, and Section 4.2.9 proposes it.
+- Whether the sampler engines are choices of `Speed` or a setting of their own. OD-141 makes the stretch a third choice of `Speed`, while OD-144 lists it as a sampler engine. Section 4.2.9 proposes one list.
 - How the keys mode works with melodic note effects, which the sampler does not support (OD-33), and with note numbers above 15, which it drops at present (Section 4.2.2). The trial took note 60 as the original pitch.
 - Whether the owner likes the sounds of Freeze, Cycle, Crunch, reverse, and loop, which they have not judged yet.
 
@@ -385,7 +385,7 @@ The owner wants a shot mode for each chop, in place of an envelope, and if possi
 
 At present, a chop gets its release when its note ends, with 30 ms as the default. In shot mode, it plays to its end, whatever the length of the note. This is the project's reading of OD-153. The other rules are proposals:
 
-- `Attack` and `Release` have no effect on a chop in shot mode. They still apply to the other chops of the track.
+- The attack and the release have no effect on a chop in shot mode. They apply to the chops with an envelope, and each of these has its own values (OD-164). At present, `Attack` and `Release` are parameters of the track and apply to all its chops (Section 7.2).
 - A new chop still replaces the sounding one, which fades out as a tail (Section 5.2).
 - A loop has no effect in shot mode, because the chop would never end.
 - Shot mode is the default for new chops.
@@ -400,16 +400,34 @@ The fade-out is a share of the length of the chop (proposal). If the speed, the 
 
 The waveform on the screen shrinks with the fade-out (OD-154). Its heights follow the same curve as the sound, so that the picture matches the sound (proposal).
 
-Section 5.4 of `docs/design/project-format.md` proposes how a project stores both settings. ENV opens them (OD-157), and question 40 in Section 6 of `docs/design/interface.md` asks what their page looks like.
+Section 5.4 of `docs/design/project-format.md` proposes how a project stores these settings. ENV opens them (OD-157), and Section 5.13 of `docs/design/interface.md` describes their page.
 
 These points are open:
 
 - Which curve the fade-out has, and how it joins the fade of 256 frames.
-- Whether a chop in shot mode needs a short fade at its start against clicks, because `Attack` has no effect.
+- How modulators and lanes reach the attack and the release if the parameters `Attack` and `Release` go away (proposal, Section 5.4 of `docs/design/project-format.md`). The values of a chop are no parameters (Section 4.2.2), so modulators and lanes need another target.
+- Whether a chop in shot mode needs a short fade at its start against clicks, because the attack has no effect.
 - What a repeat of the sounding chop does if it starts nothing. At present, the sounding chop still gets its release (Section 4.2.2).
 - Whether a chop in shot mode goes on when playback stops, and how `release_all` ends it.
 - Whether the end of the note still releases the modulation envelopes, as it does for a drum hit (Section 4.3).
 - What shot mode means for Freeze and Cycle, which hold or repeat one place of the break (Section 4.2.7).
+
+#### 4.2.9. Planned Sound of Each Chop
+
+Speed, pitch, level, and pan are to belong to one chop (OD-163). By the code of the sampler, two chops with different choices of `Speed` can play in one track. Nothing of this is built or timed:
+
+- Only one chop sounds at a time, beside the tail of the one that it replaced. The tail reads no parameters and keeps its last speed, so the two need not have the same choice.
+- A sounding chop reads `Speed` in each control tick. Reading the choice from the chop takes the place of this, so it should add no work per sample and none worth counting per tick (inferred).
+- The pitch of the chop adds about one multiplication per tick. Its level and pan can join those of the note at the start of the note.
+- In RAM, a chop with all planned values grows from 12 to 20 bytes, and `Chops` from 192 to 320 (calculated).
+
+The trial of Section 4.2.7 timed one sampler engine for the whole track. The cost of a tail beside a chop with another engine is therefore unknown.
+
+These rules are proposals:
+
+- One list for each chop holds `Keep pitch`, `Follow tempo`, Stretch, Freeze, and Cycle. The first two are Classic. The choice stays the same while a note sounds.
+- The parameter `Speed` goes away. A lane can then no longer switch it.
+- The parameters `Pitch`, `Level`, and `Pan` stay as targets of modulators, lanes, and the engine value of a note, which moves the pitch. They have no knob, and their values add to those of the chop, in dB for the level. The rejected alternative was to remove them as well, because a note could then no longer change the pitch of a chop.
 
 ### 4.3. Drum Kit
 
