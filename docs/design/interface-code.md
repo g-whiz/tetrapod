@@ -162,7 +162,7 @@ When another screen opens, the drawing starts again at the top. The old screen s
 
 `just device-drawing-cost` estimates the cycles that each screen needs. The image `vave-drawing-cost` plays the demo and draws these screens:
 
-- The overview, the mixer, and the step editors for each of the four scenes. It draws them again for full clips, which are clips with 128 notes on one page. For long notes, which are 128 notes that last four pages and lie over each other, it leaves out the mixer. For full rolls, which are full clips whose notes have 8 repeats that fall in level, an early or late start, and a chance of 50%, it draws only the step editors.
+- The overview, the mixer, and the step editors for each of the four scenes, also with the large view of a held step. It draws them again for full clips, which are clips with 128 notes on one page. For long notes, which are 128 notes that last four pages and lie over each other, it leaves out the mixer. For full rolls, which are full clips whose notes have 8 repeats that fall in level, an early or late start, and a chance of 50%, it draws only the step editors.
 - The first screen of each track, and the choice of an engine with the frame on each of the four cards.
 - The 7 pages of the bass, and the pages of one hit of each kind: kick, snare, clap, open hi-hat, cymbal, and cowbell. Each page is drawn as a whole, and again after a turn of each knob.
 - The editor of a chop, also while it scrolls, the list of projects, and the question about unsaved changes.
@@ -175,12 +175,16 @@ The table holds estimates with the firmware profile, each for the dearest scene 
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes | Full rolls |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Overview | 9.74 | 1.21 | 14 | 17.1% | 15.0% | 18.3% | not measured |
-| Mixer | 4.75 | 0.16 | 4 | 11.4% | 11.4% | not measured | not measured |
-| Steps of the drums | 6.34 | 4.21 | 57 | 11.4% | 14.2% | 14.9% | 14.7% |
-| Steps of the break | 6.42 | 3.32 | 57 | 12.5% | 15.8% | 15.2% | 15.8% |
-| Steps of the bass | 5.30 | 2.29 | 52 | 12.5% | 15.2% | 13.6% | 17.0% |
-| Steps of the pads | 5.40 | 2.45 | 49 | 11.6% | 15.3% | 13.6% | 17.0% |
+| Overview | 9.50 | 1.31 | 14 | 17.1% | 14.2% | 18.4% | not measured |
+| Mixer | 4.78 | 0.20 | 8 | 11.4% | 11.4% | not measured | not measured |
+| Steps of the drums | 6.38 | 3.15 | 54 | 11.5% | 13.9% | 14.3% | 14.8% |
+| Steps of the break | 6.47 | 3.16 | 43 | 12.5% | 15.9% | 15.2% | 15.9% |
+| Steps of the bass | 5.36 | 2.44 | 49 | 12.6% | 15.3% | 15.3% | 17.2% |
+| Steps of the pads | 5.45 | 2.50 | 49 | 11.7% | 15.3% | 15.3% | 17.1% |
+| Large view of a drum hit | 6.34 | 2.28 | 30 | 12.6% | 14.1% | 14.4% | 14.6% |
+| Large view of a slice of the break | 7.04 | 2.57 | 28 | 12.0% | 13.1% | 14.7% | 14.2% |
+| Large view of a note of the bass | 5.62 | 1.84 | 30 | 12.6% | 15.0% | 15.0% | 17.1% |
+| Large view of a note of the pads | 5.65 | 1.69 | 25 | 11.9% | 16.9% | 16.0% | 17.1% |
 | Grid of the sampler | 6.31 | 0.002 | 0 | 16.2% | not measured | not measured | not measured |
 | Editor of a chop | 5.83 | 4.79, while it scrolls | 156 | 17.5%, while it scrolls | not measured | not measured | not measured |
 | Projects, with four full demos | 10.53 | 0.002 | 0 | 16.2% | not measured | not measured | not measured |
@@ -204,7 +208,7 @@ A pass through a step editor puts the notes of the clip into the at most two row
 
 A change of the screen has about 60 to 150 steps in the demo. It takes 170 to 440 ms if the firmware does one step in each block, and half of that with two (calculated). The transfer of a whole picture takes about 77 ms (Section 6 of `docs/research/hardware.md`), and with DMA it runs at the same time. No unit has run this.
 
-In a step editor, the lit column of the playhead moves by one step, which changes up to 57 tiles. That is 18 ms of transfer and up to 4.2 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
+In a step editor, the lit column of the playhead moves by one step, which changes up to 54 tiles. That is 17 ms of transfer and up to 3.2 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
 
 The firmware builds `vave-canvas` at `opt-level = 3` and `vave-ui` at `"s"`. The next table compares the levels in the first scene. For this comparison, one step both looked for the changes in a strip and drew them, so its slowest steps are longer than those of the tables above:
 

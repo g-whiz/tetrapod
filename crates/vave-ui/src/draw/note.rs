@@ -1,5 +1,7 @@
 //! The look of a note, which is the same in the step editors of drums, chops, and melodies.
 
+use core::ops::Range;
+
 use vave_seq::{Note, Repeats};
 
 use super::{STEP_WIDTH, column};
@@ -17,7 +19,7 @@ pub(super) const MARK_HEIGHT: i16 = 3;
 const MOST_REPEATS: usize = 8;
 
 /// The part that a chance below 100% cuts off, for tall and for low notes.
-static CORNER: Icon = Icon::new(
+pub(super) static CORNER: Icon = Icon::new(
     0,
     0,
     6,
@@ -108,7 +110,19 @@ impl Place {
         if repeats.count() == 1 {
             canvas.fill(area, theme::shade(hue, self.note.level()));
         } else {
-            self.repeats(canvas, area, repeats, hue);
+            let start = notes::start(self.note);
+            let end = self.end.min(self.end_of_page());
+            let shown = self.first.saturating_sub(start)..end.saturating_sub(start);
+            let column = |since: u16| self.column(start.saturating_add(since));
+            let length = self.length();
+            slices(
+                canvas,
+                area,
+                (self.note, repeats),
+                (length, shown),
+                hue,
+                column,
+            );
         }
         if self.note.chance().number() < 100 && self.end <= self.end_of_page() {
             let (corner, size) = if height < 8 {
@@ -135,36 +149,6 @@ impl Place {
         let room = u32::from(self.length()) * columns / u32::from(2 * STEP_PULSES);
         let count = u8::try_from(room).map_or(repeats.count(), |room| room.min(repeats.count()));
         Repeats::new(count, repeats.level()).unwrap_or(repeats)
-    }
-
-    fn repeats(self, canvas: &mut Canvas<'_>, area: Area, repeats: Repeats, hue: Colour) {
-        let count = u32::from(repeats.count());
-        let start = notes::start(self.note);
-        let end = self.end.min(self.end_of_page());
-        let time = |index: u8| {
-            let since = u32::from(self.length()) * u32::from(index) / count;
-            start.saturating_add(u16::try_from(since).unwrap_or(u16::MAX))
-        };
-        let gap = theme::quiet_shade(hue);
-        let mut stripes = [(area.x + area.width, gap); 2 * MOST_REPEATS];
-        let (places, _) = stripes.as_chunks_mut::<2>();
-        let mut used = 0;
-        let is_shown = |index: &u8| time(index + 1) > self.first && time(*index) < end;
-        let shown = (0..repeats.count()).filter(is_shown);
-        for (index, place) in shown.zip(places) {
-            let shade = theme::shade(hue, repeats.level_of(index, self.note.level()));
-            let next = time(index + 1);
-            let [stripe, line] = place;
-            if next < end {
-                let next = self.column(next);
-                (*stripe, *line) = ((next - 1, shade), (next, gap));
-                used += 2;
-            } else {
-                stripe.1 = shade;
-                used += 1;
-            }
-        }
-        canvas.stripes(area, stripes.get(..used).unwrap_or_default());
     }
 
     /// Draws a dim line around the time that is left between the end of another place of the
@@ -206,4 +190,42 @@ impl Place {
         let dot = Area::new(x + STEP_WIDTH / 2 - 1 + shift, y, MARK_HEIGHT, MARK_HEIGHT);
         canvas.fill(dot, colour);
     }
+}
+
+/// Draws the repeats of a note as stripes, each with the brightness of its level.
+///
+/// `length` is the pulses of the whole note, `shown` the part of them in the area, and
+/// `column` returns the column of a pulse since the start of the note.
+pub(super) fn slices(
+    canvas: &mut Canvas<'_>,
+    area: Area,
+    (note, repeats): (Note, Repeats),
+    (length, shown): (u16, Range<u16>),
+    hue: Colour,
+    column: impl Fn(u16) -> i16,
+) {
+    let count = u32::from(repeats.count());
+    let time = |index: u8| {
+        let since = u32::from(length) * u32::from(index) / count;
+        u16::try_from(since).unwrap_or(u16::MAX)
+    };
+    let gap = theme::quiet_shade(hue);
+    let mut stripes = [(area.x + area.width, gap); 2 * MOST_REPEATS];
+    let (places, _) = stripes.as_chunks_mut::<2>();
+    let mut used = 0;
+    let is_shown = |index: &u8| time(index + 1) > shown.start && time(*index) < shown.end;
+    let indexes = (0..repeats.count()).filter(is_shown);
+    for (index, [stripe, line]) in indexes.zip(places) {
+        let shade = theme::shade(hue, repeats.level_of(index, note.level()));
+        let next = time(index + 1);
+        if next < shown.end {
+            let next = column(next);
+            (*stripe, *line) = ((next - 1, shade), (next, gap));
+            used += 2;
+        } else {
+            stripe.1 = shade;
+            used += 1;
+        }
+    }
+    canvas.stripes(area, stripes.get(..used).unwrap_or_default());
 }

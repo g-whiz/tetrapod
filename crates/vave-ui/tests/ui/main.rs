@@ -7,6 +7,7 @@ mod hits;
 #[cfg(test)]
 mod holds;
 #[cfg(test)]
+mod large_view;
 mod lights;
 #[cfg(test)]
 mod looks;

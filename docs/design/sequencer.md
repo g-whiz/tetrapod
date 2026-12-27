@@ -225,8 +225,6 @@ The simple sounds of `vave-demo` ignore the end of a note for drums and for chop
 
 For a single drum hit without repeats, the length changes nothing in the sound of the hit itself (OD-168). It still sets when the modulation envelopes are released, and over which time repeats spread once the user adds them. The rejected alternative was to cut the hit at the end of its note, because short notes would then cut off cymbals.
 
-OD-161 still needs a change in `vave-ui`: no step editor has the large view of a held step.
-
 ## 5. Scenes and Launching
 
 A project has 4 scenes (OD-56). For each track, a scene starts a clip, stops the track, or leaves it alone, and it can set the key and mode (OD-32). An empty place leaves the track playing (OD-38), while Bitwig Studio stops it [BITWIG-LAUNCH]. A launch waits for the next multiple of the launch quantization in the song: off, a sixteenth, a quarter, or 1, 2, or 4 bars. The default is 1 bar, as in Bitwig Studio [BITWIG-PANEL].

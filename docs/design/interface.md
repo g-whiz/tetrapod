@@ -520,7 +520,8 @@ These proposals complete the rolls and lengths of OD-160, in the step editors of
 - The course takes the place of the fine offset, which is used the least of these values. Notes still store a fine offset, and no control changes it.
 - The bar of a chop with an envelope covers the length of its note, because the end of the note releases the chop.
 - The bar of a single drum hit or of a chop in shot mode, without repeats, keeps the width of one step, because the length does not end the sound (OD-168 for drum hits). If the note is longer, a dim outline shows the rest of the length.
-- The large view of OD-161 shows the held note with its repeats, their brightness, and its shift. It goes away when the key is released.
+- The large view of OD-161 appears when the timing, the repeats, or the course of the held note changes, in every step editor. It shows the note with its repeats, their brightness, and its shift, and the notes next to it in the same row, all at the times at which they play. A white line marks the step, and a yellow dot marks where the note begins.
+- The large view lies below or above the row of the note, where there is more room, so the row stays visible. It goes away when the key is released, when PRESETS turns to the other page of values, and when another key is pressed. If several notes are held, it shows the one of the rightmost key.
 
 These proposals complete the step editor of a melody (OD-76):
 

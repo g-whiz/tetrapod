@@ -267,6 +267,9 @@ pub struct Interface {
     /// The number of the note in the top row of a melody.
     top: u8,
     value_page: ValuePage,
+    /// Whether the timing or the repeats of the held notes have changed, so that the step
+    /// editor shows one of them large.
+    is_magnified: bool,
     chop_view: View,
     edge: Edge,
     replay: Option<Replay>,
@@ -359,6 +362,7 @@ impl Interface {
             step: notes::step(0),
             top: 72,
             value_page: ValuePage::Sound,
+            is_magnified: false,
             chop_view: View::default(),
             edge: Edge::Start,
             replay: None,
@@ -691,6 +695,11 @@ impl Interface {
             | Action::Fill
             | Action::Throw(..) => None,
         })
+    }
+
+    /// Returns the held note that the step editor shows large, if it does.
+    pub(crate) fn magnified_note(&self) -> Option<NotePlace> {
+        self.held_notes().last().filter(|_| self.is_magnified)
     }
 
     /// Returns the numbers of the lowest and the highest note that the keys play.
@@ -1355,6 +1364,7 @@ impl Interface {
             Knob::Select => return self.turn_select(detents, session),
             Knob::Presets => {
                 if self.held_notes().next().is_some() {
+                    self.is_magnified = false;
                     self.value_page = if detents > 0 {
                         ValuePage::Rhythm
                     } else {
@@ -1539,7 +1549,9 @@ impl Interface {
 
     /// Changes a value of each held note.
     fn change_notes(&mut self, knob: u8, detents: i8, session: &mut Session) {
+        const CONDITION: u8 = 2;
         let page = self.value_page;
+        self.is_magnified |= page == ValuePage::Rhythm && knob != CONDITION;
         let mut result = Ok(());
         for place in self.places_of_held_notes() {
             if let Some(note) = notes::get(session, place) {
@@ -1789,6 +1801,7 @@ impl Interface {
             (clip, tapped.selected, number) == (here.clip, here.step, here.number)
         };
         let first_tap = self.tapped.take_if(is_same);
+        self.is_magnified = false;
         self.finish_tap(session);
         let (step, origin) = if let Some(note) = notes::sounding(session, here) {
             let origin = first_tap.map_or(Origin::Old, |_| Origin::SecondTap);

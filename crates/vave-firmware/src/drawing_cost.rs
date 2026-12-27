@@ -35,11 +35,31 @@ const BLOCKS_OF_LAUNCH: u32 = 502;
 
 const SCENES: [&str; 4] = ["scene 1", "scene 2", "scene 3", "scene 4"];
 /// The white key of the first clip of each track, and the names of its editor.
-const EDITORS: [(u8, &str, &str); 4] = [
-    (0, "drum steps", "drum steps, step held"),
-    (4, "break steps", "break steps, step held"),
-    (8, "bass steps", "bass steps, note held"),
-    (12, "pad steps", "pad steps, note held"),
+const EDITORS: [(u8, &str, &str, &str); 4] = [
+    (
+        0,
+        "drum steps",
+        "drum steps, step held",
+        "drum steps, large view",
+    ),
+    (
+        4,
+        "break steps",
+        "break steps, step held",
+        "break steps, large view",
+    ),
+    (
+        8,
+        "bass steps",
+        "bass steps, note held",
+        "bass steps, large view",
+    ),
+    (
+        12,
+        "pad steps",
+        "pad steps, note held",
+        "pad steps, large view",
+    ),
 ];
 const INSTRUMENTS: [(u8, &str); 4] = [(0, "drums"), (4, "chops"), (8, "bass"), (12, "pads")];
 
@@ -256,7 +276,7 @@ impl Device {
     }
 
     fn show_editors(&mut self, clip: u8) {
-        for (key, steps, held) in EDITORS {
+        for (key, steps, held, large) in EDITORS {
             self.open(key + clip);
             for _ in 0..self.played_page(key / 4) {
                 if key < 8 {
@@ -271,6 +291,9 @@ impl Device {
             self.interface
                 .handle(Event::Turn(Knob::One, 1), self.session, self.now());
             self.measure(held);
+            self.turn(Knob::Presets, 1);
+            self.turn(Knob::One, 1);
+            self.measure(large);
             self.release(white(0));
         }
     }

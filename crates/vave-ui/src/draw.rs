@@ -2,6 +2,7 @@
 
 mod drums;
 mod engines;
+mod large;
 mod note;
 mod plot;
 mod sound;
@@ -16,7 +17,10 @@ use vave_seq::{
     RepeatLevel, TrackIndex, TrackStatus,
 };
 
-use self::note::{MARK_HEIGHT, Place};
+use self::{
+    large::Panel,
+    note::{MARK_HEIGHT, Place},
+};
 use crate::{
     Interface, Miniature, MixerRow, ProjectNumber, Screen, Send, Session, Time, TrackKind,
     canvas::{Area, Canvas, Colour, Icon, SMALL},
@@ -1006,6 +1010,17 @@ fn hits(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, kind:
         .map_or(25, |height| height.min(25));
     let selected_height = (211 - others * row_height).min(36);
     let (top, bottom) = (canvas.top(), canvas.top() + Canvas::HEIGHT);
+    let held = interface.magnified_note();
+    let panel = held.map(|_| {
+        let above = shown.clone().take_while(|sound| *sound != selected);
+        let above = i16::try_from(above.count()).unwrap_or_default();
+        let y = STEPS_TOP + above * row_height;
+        Panel::beside((y, selected_height - 2), (23, 236), 99)
+    });
+    let hue = |_| theme::SELECTED;
+    if let Some((panel, note)) = panel.zip(held).filter(|(panel, _)| panel.hides(canvas)) {
+        return panel.draw(canvas, session, note, (hue, theme::TEXT));
+    }
     let places = shown.scan(STEPS_TOP, |next, sound| {
         let height = if sound == selected {
             selected_height
@@ -1033,6 +1048,9 @@ fn hits(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, kind:
                 hit(canvas, interface, (row, bar), kind, played);
             }
         }
+    }
+    if let Some((panel, note)) = panel.zip(held) {
+        panel.draw(canvas, session, note, (hue, theme::TEXT));
     }
     canvas.spend(u32::from(session.clip(clip).note_count()) * NEXT_PASS_CYCLES);
 }
@@ -1135,7 +1153,14 @@ fn melody(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     let is_drawn_selected =
         |bar: &Bar| bar.is_held || notes::start(bar.note) <= time && time < bar.end;
     let height = i16::from(MELODY_ROWS) * MELODY_ROW_HEIGHT;
-    if canvas.shows(STEPS_TOP - NOTE_FRAME, height + 2 * NOTE_FRAME) {
+    let held = interface.magnified_note();
+    let panel = held.map(|note| {
+        let row = i16::from(interface.top()) - i16::from(note.number.number());
+        let y = STEPS_TOP + row * MELODY_ROW_HEIGHT;
+        Panel::beside((y, MELODY_ROW_HEIGHT - 1), (STEPS_TOP, 209), 93)
+    });
+    let is_hidden = panel.is_some_and(|panel| panel.hides(canvas));
+    if !is_hidden && canvas.shows(STEPS_TOP - NOTE_FRAME, height + 2 * NOTE_FRAME) {
         let (top, bottom) = (canvas.top(), canvas.top() + Canvas::HEIGHT);
         let places = (0..MELODY_ROWS).map(|row| {
             let y = STEPS_TOP + i16::from(row) * MELODY_ROW_HEIGHT;
@@ -1166,6 +1191,11 @@ fn melody(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
             }
             canvas.spend(u32::from(session.clip(clip).note_count()) * NEXT_PASS_CYCLES);
         }
+    }
+
+    if let Some((panel, note)) = panel.zip(held) {
+        let hue = |note: Note| theme::hue_of_pan(note.pan());
+        panel.draw(canvas, session, note, (hue, theme::SELECTED));
     }
 
     if !canvas.shows(MELODY_VALUES - 8, 16) || !canvas.begin_part(walk(session, clip)) {

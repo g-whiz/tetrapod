@@ -327,6 +327,15 @@ fn show_notes(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
         }
         device.save(&format!("{name}-held"))?;
         device.event(Event::Release(key));
+        if track == 2 {
+            continue;
+        }
+        device.event(Event::Turn(Knob::Select, 4 - selected));
+        let key = Key::white(7).map(Control::Key).ok_or("no such key")?;
+        device.event(Event::Press(key));
+        device.event(Event::Turn(Knob::One, -30));
+        device.save(&format!("{name}-early"))?;
+        device.event(Event::Release(key));
     }
     Ok(())
 }

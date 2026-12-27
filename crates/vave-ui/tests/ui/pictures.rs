@@ -99,7 +99,7 @@ fn open_hit(stage: &mut Stage, hit: i8, page: u8) {
     }
 }
 
-const VIEWS: [View; 39] = [
+const VIEWS: [View; 41] = [
     ("overview", |stage| {
         stage.tap(black(6));
         stage.play(2_000);
@@ -236,12 +236,26 @@ const VIEWS: [View; 39] = [
         stage.tap(button(Button::Sel));
         stage.turn(Knob::Select, 1);
     }),
+    ("large drum roll", |stage| {
+        stage.open(0, 0);
+        stage.press(white(0));
+        stage.turn(Knob::Select, 2);
+        stage.turn(Knob::Presets, 1);
+        stage.turn(Knob::Two, 4);
+        stage.turn(Knob::Four, 1);
+    }),
+    ("large note", |stage| {
+        stage.open(2, 0);
+        stage.press(white(0));
+        stage.turn(Knob::Presets, 1);
+        stage.turn(Knob::One, -9);
+    }),
 ];
 
 /// The checksums of the pictures in the next test, in the order of [`VIEWS`]. A change
 /// of what a screen shows changes them. Look at the new picture before a new checksum
 /// goes in here.
-const CHECKSUMS: [u32; 39] = [
+const CHECKSUMS: [u32; 41] = [
     0x2920_897a,
     0x2543_5b6a,
     0x3593_45a3,
@@ -281,6 +295,8 @@ const CHECKSUMS: [u32; 39] = [
     0xab3d_341c,
     0x1bfc_acbc,
     0x3d19_0e10,
+    0x12b4_91ed,
+    0x5421_937d,
 ];
 
 fn checksum(picture: &[[u8; 2]]) -> u32 {

@@ -1,0 +1,160 @@
+//! The large view of a held note, which appears while its timing or its repeats change.
+
+use vave_ui::Knob;
+
+use crate::stage::{Stage, white};
+
+/// The colour of a selected note or key with its 5 bits of red, 6 of green, and 5 of blue.
+const YELLOW: [u8; 2] = [0xfe, 0x27];
+/// The first and the last row of the large view of a hit in the upper half.
+const PANEL: [usize; 2] = [137, 235];
+
+type Picture = Vec<[u8; 2]>;
+
+fn panel(stage: &Stage) -> Picture {
+    let [first, last] = PANEL;
+    stage.drawn_from(0)[first * 240..=last * 240].to_vec()
+}
+
+/// Returns an editor whose key 5 is held, with the second page of the values.
+fn held(on: u8) -> Stage {
+    let mut stage = Stage::new();
+    stage.open(on, 0);
+    stage.press(white(5));
+    stage.turn(Knob::Presets, 1);
+    stage
+}
+
+fn yellow_columns(picture: &Picture, row: usize) -> Vec<usize> {
+    let row = &picture[row * 240..(row + 1) * 240];
+    let columns = (0..240).filter(|column| row[*column] == YELLOW);
+    columns.collect()
+}
+
+#[test]
+fn the_timing_and_the_repeats_of_a_held_step_open_the_large_view() {
+    let stage = held(0);
+    let small = panel(&stage);
+    for (knob, opens) in [
+        (Knob::One, true),
+        (Knob::Two, true),
+        (Knob::Three, false),
+        (Knob::Four, true),
+    ] {
+        let mut stage = stage.fork();
+        stage.turn(knob, 1);
+        assert_eq!(panel(&stage) != small, opens, "{knob:?}");
+    }
+    let mut stage = held(0);
+    stage.turn(Knob::Presets, -1);
+    stage.turn(Knob::One, 1);
+    assert!(panel(&stage) == small, "the level has no large view");
+}
+
+#[test]
+fn the_large_view_goes_away_with_the_key_and_with_the_page_of_values() {
+    let mut stage = held(0);
+    let small = panel(&stage);
+    stage.turn(Knob::One, 9);
+    stage.turn(Knob::Three, 1);
+    stage.turn(Knob::Select, 1);
+    assert!(panel(&stage) != small, "it stays while other values change");
+    stage.turn(Knob::Presets, -1);
+    let [first, last] = PANEL;
+    let is_large = |stage: &Stage| {
+        let without = {
+            let mut stage = stage.fork();
+            stage.release(white(5));
+            stage.drawn_from(0)
+        };
+        panel(stage) != without[first * 240..=last * 240]
+    };
+    assert!(!is_large(&stage));
+    stage.turn(Knob::Presets, 1);
+    assert!(!is_large(&stage), "only a turn opens it");
+    stage.turn(Knob::Two, 1);
+    assert!(is_large(&stage));
+    stage.release(white(5));
+    stage.wait(1_000);
+    stage.press(white(5));
+    assert!(!is_large(&stage), "a new press begins with the small one");
+}
+
+#[test]
+fn the_dot_shows_how_far_the_note_moves_from_its_step() {
+    const DOT: usize = PANEL[0] + 12;
+    for on in [0, 1] {
+        let mut stage = held(on);
+        let mut middles = Vec::new();
+        for detents in [16, -32] {
+            stage.turn(Knob::One, detents);
+            let picture = stage.drawn_from(0);
+            let columns = yellow_columns(&picture, DOT);
+            middles.push(columns[0] + columns[columns.len() - 1]);
+        }
+        let [late, early] = middles[..] else {
+            panic!("two turns");
+        };
+        assert!(late > 2 * 66 && early < 2 * 66, "{late} {early}");
+        assert!(late.abs_diff(2 * 66).abs_diff(early.abs_diff(2 * 66)) < 4);
+    }
+}
+
+#[test]
+fn a_long_note_and_every_shift_fit_into_the_large_view() {
+    for on in [0, 1, 2] {
+        for steps in [0, 1, 15, 100] {
+            let mut stage = held(on);
+            stage.turn(Knob::Select, steps);
+            for (knob, detents) in [(Knob::One, 100), (Knob::Two, 9), (Knob::One, -100)] {
+                stage.turn(knob, detents);
+                let picture = stage.drawn_from(0);
+                for first in [-5, -2] {
+                    assert!(stage.drawn_from(first) == picture, "{on}, {steps}");
+                }
+                let (rows, _) = picture.as_chunks::<240>();
+                let edge = |row: &[[u8; 2]; 240]| row[1] == picture[0] && row[238] == picture[0];
+                assert!(rows.iter().skip(140).step_by(9).all(edge));
+            }
+        }
+    }
+}
+
+#[test]
+fn the_large_view_leaves_the_row_of_the_note_in_sight() {
+    for (on, sounds) in [(0, 8), (1, 16)] {
+        let mut stage = Stage::new();
+        stage.open(on, 0);
+        for _ in 0..sounds {
+            stage.tap(white(0));
+            stage.turn(Knob::Select, 1);
+        }
+        stage.turn(Knob::Select, -100);
+        for sound in 0..sounds {
+            let head = |stage: &Stage| {
+                let picture = stage.drawn_from(0);
+                let rows = (24..240).filter(|row| picture[row * 240 + 7] == YELLOW);
+                rows.collect::<Vec<_>>()
+            };
+            let before = head(&stage);
+            stage.press(white(0));
+            stage.turn(Knob::Presets, 1);
+            stage.turn(Knob::Two, 1);
+            assert_eq!(head(&stage), before, "track {on}, sound {sound}");
+            stage.release(white(0));
+            stage.turn(Knob::Select, 1);
+        }
+    }
+    let mut stage = Stage::new();
+    stage.open(2, 0);
+    for key in 0..16 {
+        stage.press(white(key));
+        stage.turn(Knob::Presets, 1);
+        stage.turn(Knob::Two, 1);
+        let picture = stage.drawn_from(0);
+        let is_key = |row: &usize| picture[row * 240 + 7] == YELLOW;
+        assert!((26..208).filter(is_key).count() >= 10, "key {key}");
+        stage.release(white(key));
+        stage.turn(Knob::Select, 1);
+    }
+}
