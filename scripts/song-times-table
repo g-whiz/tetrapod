@@ -18,7 +18,8 @@ interrupts, which a loop of known length shows. The estimate holds no misses of 
 
 With --emulator, TIMES comes from the emulator, whose instructions take one cycle each.
 The table then compares numbers of instructions, and the program exits 1 when a song
-differs from the estimate by more than 3 percent without the interrupts.
+differs from the estimate by more than 3 percent without the interrupts, or when a larger
+case takes no more instructions than a smaller one of the same kind.
 
 With --model, MODEL holds the same reports from the emulator with a model of the caches.
 The program prints both beside each other.
@@ -125,6 +126,20 @@ def read_cost(path, column):
     return songs
 
 
+def without_growth(cases, of_cases):
+    """Returns each case that takes no more than the next smaller one of its kind."""
+    kinds = {}
+    for (_, name), (_, smallest) in zip(cases, of_cases):
+        match = re.fullmatch(r"again (\w+)\((\d+)([^()]*)\)", name)
+        if match and smallest is not None:
+            kinds.setdefault((match[1], match[3]), []).append((int(match[2]), smallest, name))
+    found = []
+    for sizes in kinds.values():
+        sizes.sort()
+        found += [name for (_, less, _), (_, more, name) in zip(sizes, sizes[1:]) if more <= less]
+    return found
+
+
 def compare(measured_path, model_path):
     """Prints the times of the unit beside those of a model."""
     cases, with_smallest = read_cases()
@@ -206,6 +221,9 @@ def main(argv):
         if of_both is None:
             fail(f"{paths[1]} does not hold song-{song}")
         of_cores = [costs.get(f"song-{song}-cpu{core}") for core in range(2)]
+        # No kernel plays the full load on one core alone.
+        if song != "load" and None in of_cores:
+            fail(f"{paths[1]} does not hold song-{song}-cpu{of_cores.index(None)}")
         for part, row, cost in zip(BUDGETS, rows, (*of_cores, of_both)):
             net = show(song, part, cost and cost["total"], [row], BUDGETS[part])
             if emulated and net is not None and abs(net - 1) > TOLERANCE:
@@ -217,14 +235,19 @@ def main(argv):
         else:
             groups = [(range(0, 4), of_both)]
         for places, cost in groups:
-            for kind in dict.fromkeys(kinds[place] for place in places):
+            of_group = dict.fromkeys(kinds[place] for place in places)
+            for kind in of_group:
                 same = [place for place in places if kinds[place] == kind]
                 name = f"{kind} {'+'.join(str(place + 1) for place in same)}"
                 # A share of one track alone has no line for its only stage.
-                estimate = cost.get(kind, cost["total"])
+                estimate = cost["total"] if len(of_group) == len(cost) == 1 else cost.get(kind)
+                if estimate is None:
+                    fail(f"{paths[1]} does not hold {kind} of song-{song}")
                 show(song, name, estimate, [tracks[place] for place in same])
         for name, row in zip(MIXER, rows[7:]):
-            show(song, name, of_both.get(name), [row])
+            if name not in of_both:
+                fail(f"{paths[1]} does not hold {name} of song-{song}")
+            show(song, name, of_both[name], [row])
 
     print(f"\nthousands of {unit} of each stage of the busy song, run three times in a row")
     print(f"{'stage':<16} {'first':>7} {'second':>7} {'third':>7} {'third/first':>11}")
@@ -241,6 +264,8 @@ def main(argv):
     for (group, name), values in zip(cases, of_cases):
         text = "".join(f" {cycles(value) / 1000:9.2f}" for value in values if value is not None)
         print(f"{group:<10} {name:<56}{text}")
+    if emulated and (same := without_growth(cases, of_cases)):
+        fail(f"no more instructions than a smaller case: {', '.join(same)}")
     if wrong:
         fail(f"more than {TOLERANCE:.0%} from the estimate: {', '.join(wrong)}")
     return 0
