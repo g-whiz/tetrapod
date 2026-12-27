@@ -249,7 +249,7 @@ impl Song {
 
 /// Three late blocks at the start raise the pressure to its highest level. Two notes in every
 /// half second then exceed the threshold of that level, because the last note of each track
-/// always starts. The blocks of the first song take up to 5% more than their plan, and those of
+/// always starts. The blocks of the first song take up to 4.7% more than their plan, and those of
 /// the second one up to 3.5%. With 1% more, a full block of the song would be late.
 ///
 /// Each track has an equalizer that moves and a filter. With cheaper inserts, the second song
@@ -264,7 +264,7 @@ fn a_song_whose_last_notes_exceed_the_budget_leaves_the_highest_level() {
             [Kind::Notes, Kind::Notes],
             [VoiceKind::Synthesizer; 2],
             [synthesizer; 2],
-            1050,
+            1047,
         ),
         (
             [Kind::Chops, Kind::Notes],

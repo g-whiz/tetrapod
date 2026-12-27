@@ -1,12 +1,7 @@
 use vave_dsp::compressor::{Attack, Compressor, Knee, Makeup, Ratio, Release, Threshold};
-use vave_mod::Place;
 
-use crate::{
-    COMPRESSOR, TickBuffer,
-    context::{ParameterTable, TickContext, table_size},
-};
-
-type Table = ParameterTable<{ table_size(&COMPRESSOR) }>;
+use super::InsertValues;
+use crate::TickBuffer;
 
 const THRESHOLD: u8 = 1;
 const RATIO: u8 = 2;
@@ -17,16 +12,13 @@ const MAKEUP: u8 = 6;
 
 #[derive(Clone, Debug)]
 pub(crate) struct CompressorInsert {
-    table: Table,
     compressor: Compressor,
 }
 
 impl CompressorInsert {
-    pub(super) fn new(context: &TickContext<'_>, place: Place) -> Self {
-        let table = Table::new(context.modulation().patch(), place);
-        let (threshold, ratio, knee, attack, release, makeup) = read(&table, context);
+    pub(super) fn new(values: &InsertValues) -> Self {
+        let (threshold, ratio, knee, attack, release, makeup) = read(values);
         Self {
-            table,
             compressor: Compressor::new(threshold, ratio, knee, attack, release, makeup),
         }
     }
@@ -35,8 +27,8 @@ impl CompressorInsert {
         self.compressor.start_from(left, right);
     }
 
-    pub(super) fn set(&mut self, context: &TickContext<'_>) {
-        let (threshold, ratio, knee, attack, release, makeup) = read(&self.table, context);
+    pub(super) fn set(&mut self, values: &InsertValues) {
+        let (threshold, ratio, knee, attack, release, makeup) = read(values);
         self.compressor
             .set(threshold, ratio, knee, attack, release, makeup);
     }
@@ -46,11 +38,8 @@ impl CompressorInsert {
     }
 }
 
-fn read(
-    table: &Table,
-    context: &TickContext<'_>,
-) -> (Threshold, Ratio, Knee, Attack, Release, Makeup) {
-    let value = |number| table.track_value(context.modulation(), number);
+fn read(values: &InsertValues) -> (Threshold, Ratio, Knee, Attack, Release, Makeup) {
+    let value = |number| values.get(number);
     (
         Threshold::limited(value(THRESHOLD)),
         Ratio::limited(value(RATIO)),

@@ -108,7 +108,7 @@ Only the first four take a slot, and the user sets the scope of each slot to tra
 - An envelope always starts with a note and is released with it, because its stages need both events. In a voice that still sounds, it starts from its current level, and otherwise from 0. An envelope of the track follows the voice that started last.
 - The slew is the part of a step in which the value moves from the previous step to the new one, so it follows the rate.
 
-An envelope follower, which follows the loudness of a signal, comes in a later version. Its input can be another track, for sidechaining (OD-44). It is one tick late, because it needs rendered audio, and a follower of another track also depends on the order in which the tracks are rendered.
+An envelope follower, which follows the loudness of a signal, comes in a later version. Its input can be another track, for sidechaining (OD-44). It is at least one tick late, because it needs rendered audio, and one block late if it follows its own track after the inserts, and a follower of another track also depends on the order in which the tracks are rendered.
 
 Later versions can also add these modulators of Bitwig Studio [BITWIG-MOD]: Segments, Curves, ParSeq-8, the attack-hold-decay envelope on release, 4-Stage, Note Counter, Sample and Hold, Quantize, Math, and Expressions for key pressure. An LFO with a scaling source covers Vibrato, and Audio Rate is left out, because control ticks give only 1,379 values per second.
 

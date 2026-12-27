@@ -2,38 +2,30 @@ use vave_dsp::{
     StereoGain,
     distortion::{Distortion, Drive},
 };
-use vave_mod::Place;
 
-use crate::{
-    DISTORTION, TickBuffer,
-    context::{ParameterTable, TickContext, table_size},
-};
-
-type Table = ParameterTable<{ table_size(&DISTORTION) }>;
+use super::InsertValues;
+use crate::TickBuffer;
 
 const DRIVE: u8 = 1;
 const LEVEL: u8 = 2;
 
 #[derive(Clone, Debug)]
 pub(crate) struct DistortionInsert {
-    table: Table,
     distortion: Distortion,
     level: StereoGain,
 }
 
 impl DistortionInsert {
-    pub(super) fn new(context: &TickContext<'_>, place: Place) -> Self {
-        let table = Table::new(context.modulation().patch(), place);
-        let (drive, level) = read(table, context);
+    pub(super) fn new(values: &InsertValues) -> Self {
+        let (drive, level) = read(values);
         Self {
-            table,
             distortion: Distortion::new(drive),
             level: StereoGain::new(level, level),
         }
     }
 
-    pub(super) fn set(&mut self, context: &TickContext<'_>) {
-        let (drive, level) = read(self.table, context);
+    pub(super) fn set(&mut self, values: &InsertValues) {
+        let (drive, level) = read(values);
         self.distortion.set(drive);
         self.level.set(level, level);
     }
@@ -44,7 +36,7 @@ impl DistortionInsert {
     }
 }
 
-fn read(table: Table, context: &TickContext<'_>) -> (Drive, f32) {
-    let value = |number| table.track_value(context.modulation(), number);
+fn read(values: &InsertValues) -> (Drive, f32) {
+    let value = |number| values.get(number);
     (Drive::limited(value(DRIVE)), value(LEVEL))
 }

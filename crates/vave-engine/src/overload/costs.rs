@@ -220,13 +220,13 @@ impl InsertKind {
     /// longest. While an insert changes, the old and the new one both count.
     #[must_use]
     pub const fn cost(self) -> Cycles {
-        Cycles::thousands(match self {
-            Self::Filter => 11,
-            Self::Distortion => 19,
-            Self::EqAtRest => 29,
-            Self::Eq => 42,
-            Self::Compressor | Self::RingModulator => 9,
-            Self::Gate => 6,
+        Cycles::new(match self {
+            Self::Filter => 11_300,
+            Self::Distortion => 19_600,
+            Self::EqAtRest => 29_000,
+            Self::Eq => 42_000,
+            Self::Compressor | Self::RingModulator => 9_400,
+            Self::Gate => 6_600,
         })
     }
 }

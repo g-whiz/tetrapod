@@ -1,10 +1,13 @@
 use vave_dsp::TICK_FRAMES;
 use vave_engine::{
-    KIT, Recording, SAMPLER, SYNTHESIZER, TickBuffer, Track, TrackAudio, TrackReport,
-    channel::Channel, chops::Chops, context::TickContext, kit::Kit, sampler::Sampler,
-    slot::InsertSlot, synthesizer::Synthesizer,
+    COMPRESSOR, DISTORTION, EQ, FILTER, GATE, KIT, RING_MODULATOR, Recording, SAMPLER, SYNTHESIZER,
+    TickBuffer, Track, TrackAudio, TrackReport, channel::Channel, chops::Chops,
+    context::TickContext, kit::Kit, sampler::Sampler, slot::InsertSlot, synthesizer::Synthesizer,
 };
-use vave_mod::{InsertIndex, ModuleDescriptor, Norm, Patch, Place, SlotIndex, TrackModulation};
+use vave_mod::{
+    Access, Amount, Connection, ConnectionIndex, InsertIndex, Modulator, ModulatorKind,
+    ModuleDescriptor, Norm, Patch, PatchChange, Place, Scope, SlotIndex, Source, TrackModulation,
+};
 use vave_seq::{
     ClipIndex, Command, Event, Launch, NoteEnd, NoteStart, TRACKS, TickIndex, TrackIndex,
 };
@@ -193,4 +196,71 @@ fn a_track_plays_its_parts_in_their_order() {
         }
         assert!(loudest.iter().all(|peak| *peak > 0.001), "{loudest:?}");
     }
+}
+
+/// Moves up to 8 parameters of an insert with an LFO that takes only a few ticks for a period.
+fn shake(stage: &mut Stage<'_>, insert: Place, effect: &'static ModuleDescriptor) {
+    stage.change(0, PatchChange::Module(insert, Some(effect)));
+    let slot = SlotIndex::new(0).unwrap();
+    let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Track);
+    stage.change(0, PatchChange::Slot(slot, Some(lfo)));
+    stage.set(0, Place::Slot(slot), 1, Norm::ONE);
+    for place in ConnectionIndex::all() {
+        if stage.patches[0].connection(place).is_some() {
+            stage.change(0, PatchChange::Connection(place, None));
+        }
+    }
+    let targets: Vec<_> = stage.patches[0]
+        .parameters(insert)
+        .filter(|(descriptor, _)| descriptor.access() == Access::Modulated)
+        .map(|(_, parameter)| parameter)
+        .collect();
+    assert!(targets.len() > 1, "{targets:?}");
+    for (place, target) in ConnectionIndex::all().zip(targets).take(8) {
+        let connection = Connection::new(Source::Slot(slot), target, Amount::new(16_000).unwrap());
+        stage.change(0, PatchChange::Connection(place, Some(connection)));
+    }
+}
+
+#[test]
+fn every_insert_gets_the_values_of_its_own_tick() {
+    let mut material = Material::new();
+    let material = material.lend();
+    let effects = [
+        &FILTER,
+        &DISTORTION,
+        &EQ,
+        &COMPRESSOR,
+        &GATE,
+        &RING_MODULATOR,
+    ];
+    let mut wrong = Vec::new();
+    for (number, effect) in effects.into_iter().enumerate() {
+        for insert in InsertIndex::all() {
+            let mut stage = random_song(&material, 3);
+            for other in InsertIndex::all() {
+                stage.change(0, PatchChange::Module(Place::Insert(other), None));
+            }
+            shake(&mut stage, Place::Insert(insert), effect);
+            let mut track = Box::new(Track::new());
+            let mut parts = Parts::new(&stage.patches[0], &stage.chops[0]);
+            let is_right = (0..200).all(|_| {
+                stage.next_block();
+                track.render(&stage.input(0));
+                let expected = parts.render(&stage, 0);
+                stage.finish_block();
+                let sounds = track.audio().channels().into_iter();
+                sounds
+                    .zip(expected.channels())
+                    .all(|(sound, expected)| bits(sound) == bits(expected))
+            });
+            if !is_right {
+                wrong.push((number, insert));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "effects with values of another tick: {wrong:?}"
+    );
 }
