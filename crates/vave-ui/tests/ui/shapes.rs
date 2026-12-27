@@ -1,7 +1,7 @@
 use core::cell::Cell;
 
 use vave_ui::canvas::{
-    Area, Canvas, Colour, Curves, LARGE, Layer, POINTS, Pixels, ROWS, SMALL, WIDTH,
+    Area, Canvas, Colour, Curves, LARGE, Layer, POINTS, Palette, Pixels, ROWS, SMALL, Sprite, WIDTH,
 };
 
 const BACK: Colour = Colour::new(0, 0, 0);
@@ -46,6 +46,60 @@ fn all_shapes(canvas: &mut Canvas<'_>) {
     canvas.fine(Area::new(16 * 180 + 5, 16 * 20 + 9, 16 * 9 + 3, 44), FRONT);
     canvas.text(&SMALL, "Ag#1", (200, 17), FRONT);
     canvas.text(&LARGE, "48", (200, 45), FRONT);
+    canvas.sprite(&ARROW, (-2, 50), false);
+    canvas.sprite(&ARROW, (111, 45), true);
+    let surface: Vec<u8> = (0..50).map(|x| 52 + x % 9).collect();
+    canvas.ground(Area::new(60, 52, 50, 10), &surface, RED, GREEN);
+}
+
+const RED: Colour = Colour::new(255, 0, 0);
+const GREEN: Colour = Colour::new(0, 255, 0);
+
+/// Three rows of five pixels, of which the last one is a half byte.
+static ARROW: Sprite = {
+    static COLOURS: Palette = Palette::new(&[RED, GREEN]);
+    Sprite::new(
+        5,
+        &COLOURS,
+        &[0x12, 0x00, 0x00, 0x11, 0x12, 0x20, 0x10, 0x00, 0x00],
+    )
+};
+
+/// Returns the pixels of a row, with a letter for each colour.
+fn letters(row: &[u16; WIDTH], columns: core::ops::Range<usize>) -> String {
+    let letter = |pixel: &u16| match pixel {
+        0 => '.',
+        0xf800 => 'r',
+        0x07e0 => 'g',
+        _ => '?',
+    };
+    row[columns].iter().map(letter).collect()
+}
+
+#[test]
+fn a_picture_with_colours_can_be_mirrored() {
+    for (is_mirrored, expected) in [
+        (false, ["rg...", ".rrg", "r...."]),
+        (true, ["...gr", "ggrr", "....r"]),
+    ] {
+        let rows = drawn(0, |canvas| canvas.sprite(&ARROW, (3, 7), is_mirrored));
+        let shown = [7, 8, 9].map(|row| letters(&rows[row], 3..8));
+        assert_eq!(shown[0], expected[0]);
+        assert_eq!(shown[2], expected[2]);
+        assert!(rows[6].iter().chain(&rows[10]).all(|pixel| *pixel == 0));
+    }
+}
+
+#[test]
+fn the_ground_reaches_from_its_surface_to_the_lower_edge() {
+    let rows = drawn(0, |canvas| {
+        canvas.ground(Area::new(4, 5, 5, 5), &[6, 7, 9, 8, 12], RED, GREEN);
+    });
+    let shown: Vec<_> = rows[5..11].iter().map(|row| letters(row, 3..10)).collect();
+    let expected = [
+        ".......", ".r.....", ".gr....", ".gg.r..", ".ggrg..", ".......",
+    ];
+    assert_eq!(shown, expected);
 }
 
 #[test]

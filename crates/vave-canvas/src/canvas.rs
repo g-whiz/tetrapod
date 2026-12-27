@@ -219,6 +219,48 @@ impl Icon {
     }
 }
 
+/// The colours of a [`Sprite`], of which each pixel has one.
+#[derive(Debug)]
+pub struct Palette([u16; 16]);
+
+impl Palette {
+    /// Creates a palette. The pixels with the number 1 get the first colour, and those with
+    /// the number 0 are transparent. Colours after the fifteenth are left out.
+    #[must_use]
+    pub const fn new(colours: &[Colour]) -> Self {
+        let mut pixels = [0; 16];
+        let mut number = 1;
+        while number < pixels.len() && number <= colours.len() {
+            pixels[number] = colours[number - 1].to_pixel();
+            number += 1;
+        }
+        Self(pixels)
+    }
+}
+
+/// A picture with 4 bits for each pixel, which are the number of its colour.
+#[derive(Debug)]
+pub struct Sprite {
+    width: usize,
+    palette: &'static Palette,
+    numbers: &'static [u8],
+}
+
+impl Sprite {
+    /// Creates a picture.
+    ///
+    /// A byte holds two pixels, with the left one in the higher bits, and each row
+    /// starts with a new byte.
+    #[must_use]
+    pub const fn new(width: usize, palette: &'static Palette, numbers: &'static [u8]) -> Self {
+        Self {
+            width,
+            palette,
+            numbers,
+        }
+    }
+}
+
 /// A character of a [`Font`].
 #[derive(Debug)]
 pub struct Glyph {
@@ -311,6 +353,8 @@ const COPIED: Effort = (60, 2);
 const EVEN: Effort = (1_500, 10);
 /// Each pixel has a weight of its own.
 const SINGLE: Effort = (200, 45);
+/// Each pixel has a colour of its own.
+const COLOURED: Effort = (100, 12);
 
 /// Eight rows of the display. Each function draws the part of its shape that lies in
 /// them.
@@ -919,6 +963,93 @@ impl<'pixels> Canvas<'pixels> {
                 .flat_map(|byte| [weight(byte >> 4), weight(byte & 15)]);
             for (x, weight) in (x..).zip(weights.take(icon.width)) {
                 self.blend(x, y, colour, weight);
+            }
+        }
+    }
+
+    /// Draws a picture whose upper left corner is at this place. `is_mirrored` turns its left
+    /// side to the right.
+    pub fn sprite(&mut self, sprite: &'static Sprite, (x, y): (i16, i16), is_mirrored: bool) {
+        let bytes = sprite.width.div_ceil(2).max(1);
+        let coordinate = |pixels: usize| i16::try_from(pixels).unwrap_or(i16::MAX);
+        let area = Area::new(
+            x,
+            y,
+            coordinate(sprite.width),
+            coordinate(sprite.numbers.len() / bytes),
+        );
+        if !self.takes(area, COLOURED) {
+            return;
+        }
+        let (rows, columns) = (self.rows_of(area), self.columns_of(x..x + area.width));
+        let place = |coordinate: i16| usize::try_from(coordinate).unwrap_or(0);
+        let pixels = match &mut self.target {
+            Target::Pixels(pixels) => pixels,
+            Target::Keys(keys) => {
+                keys::add_sprite(keys, area, self.top, is_mirrored, sprite.numbers);
+                return;
+            }
+        };
+        let numbers = sprite
+            .numbers
+            .chunks_exact(bytes)
+            .skip(place(rows.start - y));
+        let first = place(rows.start - self.top);
+        for (row, numbers) in pixels.iter_mut().skip(first).take(rows.len()).zip(numbers) {
+            let row = row.get_mut(place(columns.start)..place(columns.end));
+            for (pixel, column) in row.unwrap_or_default().iter_mut().zip(columns.start - x..) {
+                let column = place(column);
+                let column = if is_mirrored {
+                    sprite.width - 1 - column
+                } else {
+                    column
+                };
+                let pair = numbers.get(column / 2).copied().unwrap_or(0);
+                let number = if column.is_multiple_of(2) {
+                    pair >> 4
+                } else {
+                    pair & 15
+                };
+                if number > 0 {
+                    *pixel = sprite.palette.0[usize::from(number)];
+                }
+            }
+        }
+    }
+
+    /// Fills the columns of an area, each from a row of its own down to the lower edge.
+    ///
+    /// `surface` has the upper row of each column. The uppermost pixel gets the colour
+    /// `crest`, and those below it get `colour`. No column begins above the area.
+    pub fn ground(&mut self, area: Area, surface: &[u8], crest: Colour, colour: Colour) {
+        if !self.takes(area, COLOURED) {
+            return;
+        }
+        let columns = self.columns_of(area.x..area.x + area.width);
+        let place = |coordinate: i16| usize::try_from(coordinate).unwrap_or(0);
+        let surface = surface
+            .get(place(columns.start - area.x)..)
+            .unwrap_or_default();
+        let rows = self.rows_of(area);
+        let pixels = match &mut self.target {
+            Target::Pixels(pixels) => pixels,
+            Target::Keys(keys) => {
+                let rows = (self.top, rows.end - self.top);
+                keys::add_ground(keys, columns, rows, surface, (crest, colour));
+                return;
+            }
+        };
+        let (crest, below) = (crest.to_pixel(), colour.to_pixel());
+        let first = place(rows.start - self.top);
+        for (row, pixels) in rows.zip(pixels.iter_mut().skip(first)) {
+            let pixels = pixels.get_mut(place(columns.start)..place(columns.end));
+            for (pixel, surface) in pixels.unwrap_or_default().iter_mut().zip(surface) {
+                let surface = i16::from(*surface);
+                if row > surface {
+                    *pixel = below;
+                } else if row == surface {
+                    *pixel = crest;
+                }
             }
         }
     }
