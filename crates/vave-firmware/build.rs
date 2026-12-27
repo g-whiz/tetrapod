@@ -85,8 +85,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     if env::var_os("CARGO_FEATURE_RECOVERY_TEST").is_some() {
         println!("cargo::rerun-if-changed={RAM_CODE}");
         let script = Path::new(&env::var("OUT_DIR")?).join("ram-code.ld");
-        let names = fs::read_to_string(Path::new(directory).join(RAM_CODE))?;
-        fs::write(&script, ram_code_script(&names)?)?;
+        let list = Path::new(directory).join(RAM_CODE);
+        let names = fs::read_to_string(&list)
+            .map_err(|error| format!("cannot read {}: {error}", list.display()))?;
+        fs::write(&script, ram_code_script(&names)?)
+            .map_err(|error| format!("cannot write {}: {error}", script.display()))?;
         println!(
             "cargo::rustc-link-arg-bin=vave-firmware=-T{}",
             script.display()

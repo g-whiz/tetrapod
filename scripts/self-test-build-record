@@ -10,7 +10,8 @@ show, and checks that check-build-record rejects each one. Among them is code th
 erases flash only long after every check in the emulator has ended. Also checks that
 expand-crate finds the files with unsafe code, and that check-crates rejects crates
 that somebody changed. The test build must be built. Exits 1 when a copy passes, or
-fails for another reason.
+fails for another reason. Lists of functions for RAM that the build script or the linker
+has to refuse are tried too.
 EOT
 }
 
@@ -182,6 +183,32 @@ build
 reject "/out/made.rs" scripts/check-build-record "${image}.record" "${image}.bin"
 restore
 cp -- "${root}/crates/vave-firmware/build.rs" crates/vave-firmware/build.rs
+
+# The list of the functions for RAM, with a name of the firmware, with a letter that the
+# linker script could read as something else, with a name that fits no function, with too
+# much code, and without the file.
+ram_code=crates/vave-firmware/ram-code.txt
+fails_to_build() {
+    if scripts/device-build vave-firmware-test 2>"${work}/errors"; then
+        die "a copy builds, expected \"$1\""
+    fi
+    grep --quiet --fixed-strings -e "$1" "${work}/errors" || die "expected \"$1\":"$'\n'"$(<"${work}/errors")"
+    count=$((count + 1))
+}
+adds_to_ram() {
+    printf '%s\n' "$1" >>"${ram_code}"
+    fails_to_build "$2"
+    cp -- "${root}/${ram_code}" "${ram_code}"
+}
+adds_to_ram '13vave_firmware7service6handle' 'which names no function of the sound engine'
+adds_to_ram '11vave_engine*) } > ram' 'which names no function of the sound engine'
+adds_to_ram '11vave_engine*no_such_function' 'the image holds no other function of this name'
+sed --in-place 's/^const RAM_CODE_BYTES: u32 = .*/const RAM_CODE_BYTES: u32 = 90 * 1024;/' crates/vave-firmware/build.rs
+fails_to_build "the code for RAM is too large"
+cp -- "${root}/crates/vave-firmware/build.rs" crates/vave-firmware/build.rs
+rm -- "${ram_code}"
+fails_to_build "cannot read "
+cp -- "${root}/${ram_code}" "${ram_code}"
 
 # A portable crate, with unsafe code and with a nightly feature that needs none.
 hashes="$(scripts/recovery-hashes)"
