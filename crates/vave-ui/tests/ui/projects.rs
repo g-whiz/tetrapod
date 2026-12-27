@@ -409,11 +409,13 @@ fn a_save_that_fails_opens_nothing() {
     );
 }
 
-/// Returns how much of the display differs from another picture.
-/// Returns how many pixels differ above the breakwater, whose water always moves.
+/// Returns how many pixels differ from an earlier picture of the same screen. The breakwater
+/// of the overview does not count, because its water always moves.
 fn difference(stage: &Stage, other: &[[u8; 2]]) -> usize {
     let present = stage.drawn_from(0);
-    let pairs = present.iter().zip(other).take(240 * 219);
+    let is_overview = stage.interface.screen() == Screen::Overview;
+    let rows = if is_overview { 219 } else { 240 };
+    let pairs = present.iter().zip(other).take(240 * rows);
     pairs.filter(|(new, old)| new != old).count()
 }
 

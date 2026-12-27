@@ -1,4 +1,4 @@
-//! The strip with tetrapods and waves at the lower edge of the overview.
+//! The breakwater with tetrapods and waves at the lower edge of the overview.
 
 use vave_dsp::SteadySine;
 
@@ -8,7 +8,7 @@ use crate::{
     tetrapods, theme,
 };
 
-/// The first row that belongs to the strip.
+/// The first row that belongs to the breakwater.
 pub(crate) const TOP: i16 = 219;
 /// The row under the spray, where the water always covers it.
 const SPRAY_END: i16 = 234;
@@ -34,13 +34,13 @@ const COLUMNS: usize = 240;
 /// The columns that the sound passes in one move, on its way from the left to the right.
 const GROUP: u16 = 16;
 const GROUP_COLUMNS: usize = GROUP as usize;
+const GROUP_WIDTH: i16 = GROUP.cast_signed();
 const GROUPS: usize = COLUMNS / GROUP_COLUMNS;
 
 /// The loudness of the highest waves.
 const FULL: u8 = 128;
-/// The loudness from which on the waves have foam, and from which on a hit throws up spray.
-const FOAM: u8 = 58;
-const HIT: u8 = 64;
+/// The loudness from which on the waves have foam and a hit throws up spray.
+const LOUD: u8 = 64;
 
 /// The hits whose spray is in the air together, and the most drops of one.
 const SPLASHES: usize = 4;
@@ -197,7 +197,7 @@ impl Breakwater {
                 })
                 .filter(|splash| splash.age < SPLASH_MOVES);
         }
-        let is_hit = loudness >= HIT && u16::from(loudness) * 4 > u16::from(before) * 5;
+        let is_hit = loudness >= LOUD && u16::from(loudness) * 4 >= u16::from(before) * 5;
         if is_hit && let Some(free) = self.splashes.iter_mut().find(|splash| splash.is_none()) {
             *free = Some(Splash {
                 age: 0,
@@ -218,12 +218,12 @@ impl Splash {
     /// time counts in 1/400 s, in which the wave passes one column.
     fn drop(self, number: u32) -> Drop {
         let loudness = i32::from(self.loudness);
-        if i32::try_from(number).is_ok_and(|number| number >= 5 + 9 * loudness / 128) {
+        if number >= 5 + 9 * u32::from(self.loudness) / 128 {
             return Drop::default();
         }
-        let word = scattered(self.seed.wrapping_mul(64).wrapping_add(number));
+        let word = vave_mod::hash(self.seed, &[number]);
         let part = |shift: u32, count: u32| ((word >> shift & 0xff) * count) >> 8;
-        let within = |shift: u32, count: u32| i32::try_from(part(shift, count)).unwrap_or(0);
+        let within = |shift: u32, count: u32| part(shift, count).cast_signed();
         let column = 6 + within(0, 228);
         let time = i32::from(self.age) * 16 - column;
         let speed = (35 + within(8, 40)) * (77 + 51 * loudness / 128) / 128;
@@ -241,13 +241,6 @@ impl Splash {
     }
 }
 
-/// Mixes the bits of a number, so that neighbours look unrelated.
-const fn scattered(number: u32) -> u32 {
-    let mixed = (number ^ number >> 15).wrapping_mul(0x2c1b_3c6d);
-    let mixed = (mixed ^ mixed >> 12).wrapping_mul(0x297a_2d39);
-    mixed ^ mixed >> 15
-}
-
 fn between(low: f32, high: f32, part: f32) -> f32 {
     low + (high - low) * part
 }
@@ -261,7 +254,7 @@ pub(crate) fn draw(canvas: &mut Canvas<'_>, breakwater: &Breakwater) {
     for (x, y, sprite, is_mirrored) in &TETRAPODS {
         canvas.sprite(sprite, (*x, *y), *is_mirrored);
     }
-    let is_loud = |loudness: &u8| *loudness > FOAM;
+    let is_loud = |loudness: &u8| *loudness >= LOUD;
     let (mut surface, mut x) = (&breakwater.surface[..], 0);
     for groups in breakwater
         .loudness
@@ -272,9 +265,9 @@ pub(crate) fn draw(canvas: &mut Canvas<'_>, breakwater: &Breakwater) {
         } else {
             theme::WATER_EDGE
         };
-        let columns = surface.len().min(groups.len() * GROUP_COLUMNS);
-        let (part, rest) = surface.split_at(columns);
-        let width = i16::try_from(columns).unwrap_or_default();
+        let width = groups.iter().fold(0, |width, _| width + GROUP_WIDTH);
+        let width = width.min(240 - x);
+        let (part, rest) = surface.split_at(width.unsigned_abs().into());
         let water = Area::new(x, WATER_TOP, width, 240 - WATER_TOP);
         canvas.ground(water, part, crest, theme::WATER);
         (surface, x) = (rest, x + width);
