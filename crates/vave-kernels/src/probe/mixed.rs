@@ -83,24 +83,24 @@ impl Memory {
         } = self;
         match mix {
             Mix::TwoSums => two_sums::<IS_SHIFTED, 0>(),
-            Mix::Loads => loads::<IS_SHIFTED, 0>(words),
+            Mix::Loads => loads::<IS_SHIFTED, 2>(words),
             Mix::LoadsBesideSum => loads_beside_sum::<IS_SHIFTED, 0>(words),
-            Mix::Stores => stores::<IS_SHIFTED, 0>(words),
-            Mix::StoresBesideSum => stores_beside_sum::<IS_SHIFTED, 0>(words),
-            Mix::LoadsAndStores => loads_and_stores::<IS_SHIFTED, 0>(words),
-            Mix::ProductsOfLoads => products_of_loads::<IS_SHIFTED, 0>(words),
-            Mix::WideSum => wide_sum::<IS_SHIFTED, 0>(words),
-            Mix::SumOfHalves => sum_of_halves::<IS_SHIFTED, 0>(halves, others),
+            Mix::Stores => stores::<IS_SHIFTED, 1>(words),
+            Mix::StoresBesideSum => stores_beside_sum::<IS_SHIFTED, 1>(words),
+            Mix::LoadsAndStores => loads_and_stores::<IS_SHIFTED, 1>(words),
+            Mix::ProductsOfLoads => products_of_loads::<IS_SHIFTED, 2>(words),
+            Mix::WideSum => wide_sum::<IS_SHIFTED, 1>(words),
+            Mix::SumOfHalves => sum_of_halves::<IS_SHIFTED, 1>(halves, others),
             Mix::HalvesAdded => add_halves::<IS_SHIFTED, 0>(halves, others, i16::wrapping_add),
             Mix::HalvesAddedWithLimit => {
-                add_halves::<IS_SHIFTED, 0>(halves, others, i16::saturating_add);
+                add_halves::<IS_SHIFTED, 2>(halves, others, i16::saturating_add);
             }
-            Mix::Chase => chase::<IS_SHIFTED, 0>(words),
-            Mix::FloatLoads => float_loads::<IS_SHIFTED, 0>(left),
-            Mix::FloatLoadsBesideProducts => float_loads_beside_products::<IS_SHIFTED, 0>(left),
+            Mix::Chase => chase::<IS_SHIFTED, 2>(words),
+            Mix::FloatLoads => float_loads::<IS_SHIFTED, 1>(left),
+            Mix::FloatLoadsBesideProducts => float_loads_beside_products::<IS_SHIFTED, 1>(left),
             Mix::FloatSum => float_sum::<IS_SHIFTED, 0>(left, right),
-            Mix::FloatSumsApart => float_sums_apart::<IS_SHIFTED, 0>(left, right),
-            Mix::FloatScale => float_scale::<IS_SHIFTED, 0>(left),
+            Mix::FloatSumsApart => float_sums_apart::<IS_SHIFTED, 1>(left, right),
+            Mix::FloatScale => float_scale::<IS_SHIFTED, 1>(left),
         }
     }
 }

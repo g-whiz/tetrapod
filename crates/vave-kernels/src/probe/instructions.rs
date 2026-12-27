@@ -35,23 +35,23 @@ impl Operation {
     pub(super) fn run<const IS_SHIFTED: bool>(self) {
         match self {
             Self::Additions => {
-                whole::<IS_SHIFTED, 0>(|value, step, _| value.wrapping_add(step) ^ step);
+                whole::<IS_SHIFTED, 1>(|value, step, _| value.wrapping_add(step) ^ step);
             }
             Self::FloatAdditions => float::<IS_SHIFTED, 0>(|value, step| value + step),
-            Self::FloatAdditionsApart => apart::<IS_SHIFTED, 0>(),
-            Self::FloatProducts => float::<IS_SHIFTED, 0>(|value, step| value * step),
-            Self::FloatProductsAndSums => float::<IS_SHIFTED, 0>(|value, step| value * step + step),
-            Self::FloatDivisions => float::<IS_SHIFTED, 0>(|value, step| step / value),
+            Self::FloatAdditionsApart => apart::<IS_SHIFTED, 1>(),
+            Self::FloatProducts => float::<IS_SHIFTED, 1>(|value, step| value * step),
+            Self::FloatProductsAndSums => float::<IS_SHIFTED, 1>(|value, step| value * step + step),
+            Self::FloatDivisions => float::<IS_SHIFTED, 1>(|value, step| step / value),
             Self::FloatComparisons => {
-                float::<IS_SHIFTED, 0>(|value, step| (value + step).clamp(-step, step));
+                float::<IS_SHIFTED, 1>(|value, step| (value + step).clamp(-step, step));
             }
             Self::Conversions => convert::<IS_SHIFTED, 0>(),
             Self::Products => {
-                whole::<IS_SHIFTED, 0>(|value, step, _| value.wrapping_mul(step) ^ step)
+                whole::<IS_SHIFTED, 1>(|value, step, _| value.wrapping_mul(step) ^ step);
             }
-            Self::WideProducts => whole::<IS_SHIFTED, 0>(|value, step, _| wide(value, step) ^ step),
+            Self::WideProducts => whole::<IS_SHIFTED, 1>(|value, step, _| wide(value, step) ^ step),
             Self::Divisions => {
-                whole::<IS_SHIFTED, 0>(|value, step, _| (step / (value | 1)).wrapping_add(step));
+                whole::<IS_SHIFTED, 1>(|value, step, _| (step / (value | 1)).wrapping_add(step));
             }
             Self::SteadyBranches => {
                 whole::<IS_SHIFTED, 0>(|value, step, run| branch(value, step, run < RUNS));
@@ -60,9 +60,9 @@ impl Operation {
                 whole::<IS_SHIFTED, 0>(|value, step, _| branch(value, step, value & 1 == 0));
             }
             Self::PlainBranches => {
-                whole::<IS_SHIFTED, 0>(|value, step, _| turn_or_add(value, step))
+                whole::<IS_SHIFTED, 1>(|value, step, _| turn_or_add(value, step));
             }
-            Self::Calls => whole::<IS_SHIFTED, 0>(|value, step, _| add(value, step)),
+            Self::Calls => whole::<IS_SHIFTED, 1>(|value, step, _| add(value, step)),
         }
     }
 }

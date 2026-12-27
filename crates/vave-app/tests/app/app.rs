@@ -181,7 +181,7 @@ fn a_late_block_takes_a_voice_from_the_pads() {
 /// Lets the application measure for `calls`, with a display if `draws`. Returns the 5 values of
 /// each report in one row, after a check of the numbers of the reports.
 fn measure(calls: u32, draws: bool) -> (u32, Vec<u32>) {
-    const REPORTS: u32 = 57;
+    const REPORTS: u32 = 109;
     let mut app = new_app();
     app.play_demo(Time::from_millis(1));
     app.play_demo(Time::from_millis(2));
@@ -212,7 +212,7 @@ const VALUES_OF_CASES: usize = 162;
 #[test]
 fn the_second_demo_measures_songs_and_reports_their_parts_in_turn() {
     const PARTS: usize = 11;
-    let (rounds, values) = measure(1_000, true);
+    let (rounds, values) = measure(1_400, true);
     assert!(rounds >= 2);
     let time_of_reads = |reads: u32| [16 * reads, 16 * reads, reads].map(|part| part * PACE.get());
     let (groups, _) = values[..VALUES_OF_CASES].as_chunks::<3>();
@@ -232,8 +232,8 @@ fn the_second_demo_measures_songs_and_reports_their_parts_in_turn() {
 #[test]
 fn every_case_has_its_own_value_after_those_of_the_songs() {
     const PARTIAL: usize = 16;
-    let (_, values) = measure(1_000, true);
-    let cases = Probes::COUNT + Probes::BESIDE_TRANSFER.len() + PARTIAL;
+    let (_, values) = measure(1_400, true);
+    let cases = 2 * Probes::COUNT + Probes::BESIDE_TRANSFER.len() + PARTIAL;
     let (cases, rest) = values[VALUES_OF_CASES..].split_at(cases);
     assert!(cases.iter().all(|value| *value == 16 * PACE.get()));
     assert!(rest.len() < 5 && rest.iter().all(|value| *value == 0));
@@ -241,7 +241,7 @@ fn every_case_has_its_own_value_after_those_of_the_songs() {
 
 #[test]
 fn a_broken_display_leaves_only_the_cases_beside_a_transfer_without_a_time() {
-    let (rounds, values) = measure(1_600, false);
+    let (rounds, values) = measure(2_200, false);
     assert!(rounds >= 1);
     let first = VALUES_OF_CASES + Probes::COUNT;
     let missing = first..first + Probes::BESIDE_TRANSFER.len();
