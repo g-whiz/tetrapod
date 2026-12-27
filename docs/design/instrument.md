@@ -199,7 +199,7 @@ A pulse uses only the 15 fractions from 1/4 to 1 whose denominator is at most 7,
 
 The alternative was a pattern of 4 sweeps with 1 to 4 lit ones, and a mixture of neighbouring patterns for the levels between them. It has finer steps, but the mixture adds slow changes. At a level of 21/64 it changes the brightness by 41% of its mean, up and down, at 36 Hz, and at 19/64 by 30% at 21 Hz (calculated). The eye sees changes at these rates.
 
-The test build shows lights for a comparison on five buttons. The interface leaves four of them dark, and ENV has the brightness of the comparison also where the interface switches it on:
+The test build shows lights for a comparison on five buttons. The interface leaves FX, LFO, and GLO dark on every screen. Where it switches SEL on, for example in the choice of an engine, SEL is solid and does not blink. ENV has the brightness of the comparison also where the interface switches it on:
 
 | Button | Light |
 | --- | --- |

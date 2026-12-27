@@ -777,7 +777,7 @@ EDIT opens the first page of the selected card. OCT+ and OCT- then turn through 
 | 7 | Voices | Unison | `Voices` | `Unison` | `Detune` | `Spread` |
 | 8 | Voices | The glide | `Glide time` | `Glide curve` | `Glide when` | `Legato`, at present `Retrigger` |
 
-The present code changes `Mix`, `Cutoff`, `Release`, and `Detune` with knobs 1 to 4 on the first screen. A value that has no effect at present is dim, such as `Detune` while `Unison` is off. The value `Connected` of `Glide when` is too wide for its card in the small characters, so the card shows it in narrower ones.
+The present code changes `Mix`, `Release`, `Cutoff`, and `Detune` with knobs 1 to 4 on the first screen. A value that has no effect at present is dim, such as `Detune` while `Unison` is off. The value `Connected` of `Glide when` is too wide for its card in the small characters, so the card shows it in narrower ones.
 
 - `Key track` and the four values of the sub oscillator do not exist yet. Their names and details are proposals in Section 4.4 of `docs/design/engine.md`.
 - While `Sub level` is 0, the other three values of page 3 have no effect and are dim (proposal).
@@ -792,7 +792,7 @@ To move the cutoff with an envelope, the user assigns a modulator to `Cutoff` on
 The present code works as follows, which is a proposal:
 
 - The first turn of ALGORITHM only opens the picker, with the frame on the engine in use. An accidental turn therefore changes nothing. Each further turn moves the frame.
-- Of the four engines, only the first exists. The other three are dim, and SEL does nothing on them (question 32 in Section 6).
+- An engine that does not exist is dim, and SEL does nothing on it (question 32 in Section 6).
 
 Two parts of OD-140 do not work with the present design, and a third is only proposed:
 
@@ -832,7 +832,7 @@ The pages depend on the `Sample` of the hit, which is a drum model, a recording,
 - A hit with a recording or noise also has an FM tone, so the two pages of the tone follow its first page.
 - With `Sample` at `Off`, a hit has only the pages of the tone and the last page.
 - Playing another hit on a page keeps the number of the page. If the other hit has fewer pages, its last page shows. A hit with enough pages then shows the kept number again.
-- Choking works in both directions, as Section 4.3 of `docs/design/engine.md` specifies. A closed hi-hat ends an open one, and an open one ends a closed one (question 54 in Section 6).
+- Choking works in both directions, as Section 4.3 of `docs/design/engine.md` specifies. A closed hi-hat ends an open one, and an open one ends a closed one (question 62 in Section 6).
 
 The hi-hats have no page for `Main level`. They have no tail, so it changes their loudness exactly as `Level` does. Choosing a hi-hat by hand sets `Main level` to its default of 0 dB (Section 4.3.2 of `docs/design/engine.md`), but a stored project can hold another value:
 
