@@ -447,9 +447,9 @@ The calibrated value is the main figure of this section. A case is within the li
 
 On 2026-12-27, a build with simple sounds took about 1.4 to 1.6 times its calibrated value on the unit, probably because of misses of the instruction cache (Section 2.4 of `docs/research/hardware.md`). That is 2.1 to 2.4 times the plain count of the emulator, which takes one cycle for each instruction and which this section does not use. Every statement here and in Section 5.6 that a load or a song fits is an estimate without this effect.
 
-On the same day, the songs of the real engine took 2.0 to 2.8 times their calibrated value on the unit, for the shares of the cores and without the interrupts (Section 2.5.4 of `docs/research/hardware.md`). Most of what is missing is the cache. The unit also showed other costs for a few instructions, such as 1 cycle for a store and 18 for an integer division (Section 2.5.6 there). The calibrated value keeps its table, so that the figures of this document stay comparable.
+On the same day, the songs of the real engine took 2.0 to 2.8 times their calibrated value on the unit, for the shares of the cores and without the interrupts (Section 2.5.4 of `docs/research/hardware.md`). Most of what is missing is the cache. The unit also showed other costs for a few instructions, such as 1 cycle for a store and 19 for an integer division (Section 2.5.6 there). The calibrated value keeps its table, so that the figures of this document stay comparable.
 
-`just song-times-model` therefore adds a model of the caches and of the interrupts, with those costs, and compares it with the answers of a unit. Its values come from small cases and not from a song. For the slowest block of both cores, it is 5 to 7% too low, and up to 10% too low for the share of CPU0 (Section 2.5.5 there).
+`just song-times-model` therefore adds a model of the caches and of the interrupts, with those costs, and compares it with the answers of a unit. Its values come from small cases and not from a song. For the slowest block of both cores, it is within 2% of the unit, and within 7% for the share of a core. Single stages are off by more (Section 2.5.9 there).
 
 This is a proposal for `just device-cost`:
 
@@ -731,18 +731,18 @@ Cache misses, reads of samples from flash, the sequencer, and note effects are n
 
 #### Measurement on the Unit
 
-On 2026-12-27, the unit timed these songs with the engine of the second image, which already ran each insert over a whole block. The code was in flash, and one core rendered both shares (Section 2.5.4 of `docs/research/hardware.md`). No song fits, not even with the free choice of a division:
+On 2026-12-27, the unit timed these songs with the engine of the third image, which is the present one. The code was in flash, and one core rendered both shares (Section 2.5.8 of `docs/research/hardware.md`). No song fits, not even with the free choice of a division:
 
 | Kernel | Both cores, estimate | Both cores, slowest block (measured) | Part of the 1,114 | CPU0, part of the 371 | CPU1, part of the 742 |
 | --- | --- | --- | --- | --- | --- |
-| `song-busy` | 843 | 2,322 | 2.08 | 2.09 | 2.08 |
-| `song-load` | 887 | 2,505 | 2.25 | 2.56 | 2.09 |
-| `song-drums` | 1,011 | 2,878 | 2.58 | 2.34 | 2.70 |
-| `song-slowest` | 1,157 | 3,432 | 3.08 | 2.91 | 3.17 |
+| `song-busy` | 848 | 2,392 | 2.15 | 2.12 | 2.17 |
+| `song-load` | 891 | 2,596 | 2.33 | 2.57 | 2.21 |
+| `song-drums` | 1,016 | 3,005 | 2.70 | 2.42 | 2.84 |
+| `song-slowest` | 1,162 | 3,590 | 3.22 | 3.14 | 3.27 |
 
-- The measured times include the interrupts, which take 17.0% and run on CPU0 only in the final firmware.
-- The other estimates in this section are of the present engine, which needs 6 thousand more for `song-busy` and `song-slowest` than this table (calculated). With the engine before that, which ran all inserts in each tick, the unit took 2,707, 2,862, 3,472, and 4,134 (Section 2.5.1 there).
-- By the model of the cache, misses take half of the slowest block of `song-busy`. Without them, the song would take 0.93 times the cycles of both cores, with the interrupts (calculated). A smaller cost of the misses, for example by hot code in RAM, therefore decides more than the count of instructions.
+- The measured times include the interrupts, which take 16.4% and run on CPU0 only in the final firmware.
+- With an older engine, which ran all inserts in each tick, the unit took 2,707, 2,862, 3,472, and 4,134 (Section 2.5.1 there).
+- By the model of the cache, misses take 47 to 50% of a mean block without the interrupts (Section 2.5.9 there, calculated). For the slowest block of `song-busy`, the first model gave 0.93 times the cycles of both cores without any miss, with the interrupts (Section 2.5.2 there, calculated). A smaller cost of the misses, for example by hot code in RAM, therefore decides more than the count of instructions.
 - The conclusions above and in the tables below about what fits are estimates without misses, and the measurement shows that they do not hold for code that runs from flash. The differences between two variants still show which one needs fewer instructions.
 
 #### Division Between the Cores
@@ -797,13 +797,13 @@ The owner wants proof from anyone who says that code cannot get faster (OD-195).
 
 If the measured time is above the bound, the claim explains the difference. A difference without an explanation means that the limit is not proven. The bound holds for one algorithm only, so the claim also says which other algorithms were considered.
 
-### 5.8. Cases for the Third Image
+### 5.8. Cases of the Third Image and for the Next One
 
 This section lists what is missing for a proven lower bound, and what other projects claim and this one has not confirmed. Section 2.5.6 of `docs/research/hardware.md` has the rates that are known.
 
 The gate accepts unsafe code only in files that the dependency hash covers. A case therefore keeps the hash only if it is safe Rust in `vave-kernels` or `vave-app`. Such a case depends on the compiler to emit the instruction.
 
-These cases exist in the test build, and Section 3.2 of `docs/design/instrument.md` lists them by group. They have not run on the unit:
+These cases exist in the test build, and Section 3.2 of `docs/design/instrument.md` lists them by group. They ran on the unit on 2026-12-27, and Section 2.5.8 of `docs/research/hardware.md` has the answers:
 
 | Case | Question | How |
 | --- | --- | --- |
@@ -815,6 +815,18 @@ These cases exist in the test build, and Section 3.2 of `docs/design/instrument.
 | Sizes near that of the cache | Which rule replaces a line? | 25 to 33 KiB in steps of 1 KiB |
 | What was unexplained | Why do branches, a chain of reads, and the limiter take longer than the model? | A branch without `black_box`, a chain of 8 reads in a pass, and the limiter four times in a row |
 
+The model of the caches gives the totals of the songs within 2%, but a drum kit or a sampler that runs again directly after itself comes out up to 12% too low, and the cause is open (Section 2.5.9 there). These cases for a next image are a proposal, and none exists. All of them keep the hash:
+
+| Case | Question | How |
+| --- | --- | --- |
+| Smallest times of the stages in a row, and of the tracks with fewer parts | Does the difference come from the interrupts? | Keep the smallest time beside the mean. A track without notes or a kit without hits is shorter than the time between two interrupts, so its smallest time has none. |
+| Code and constants missing at once | Does a miss cost more while the other cache waits for the flash? | Functions of which each new line reads one missing line of constants, beside the same functions with constants that are there. The songs hardly do this, but recordings in flash will. |
+| Misses behind stores | Does a missing line wait until the stores to RAM are done? | Functions of which each new line stores 1 to 4 words, beside the same functions without a store |
+| Misses beside a transfer | Do the display and the flash share a bus? | The cases beside a transfer with their smallest times, and with a transfer that lasts longer than the case |
+| Code of the kit alone | Which part of the kit takes longer than the model says? | One hit of each drum model in a row, three times, with the smallest time |
+
+A write-back is no case of its own. The songs change only the RAM, and no source describes the RAM as cached. The case with the stores would show a cost of that kind too.
+
 Three questions of the earlier list cannot be answered without a new hash:
 
 - `rep`: the compiler emits none with the present options. An earlier version of this section counted 39 in the image, but all of them are the data of jump tables that the disassembler reads as instructions. The option `--pi32v2-rep-loops` would turn them on for the whole image, and `scripts/device-toolchain.bash`, where the options are set, is on the dependency list.
@@ -825,22 +837,31 @@ Section 5.9 plans these and the other cases that change the hash.
 
 ### 5.9. Plan for a Session With the Owner
 
-Everything in this section is a proposal, and nothing of it exists. The session answers what needs unsafe code or CPU1. All changes come in one build with those of the branch `feature/engine-in-ram`, so one bootstrap session is enough.
+Everything in this section is a proposal, and nothing of it exists. The session answers what needs unsafe code or CPU1. All changes come in one build with those of the branch `feature/engine-in-ram`.
+
+#### Two Parts of One Visit
+
+The owner comes once, and the visit has two parts:
+
+1. The first part shows that the recovery functions work with the new build while CPU1 is held as today. It consists of the five proofs of Section 7.2 of `docs/design/flash-gate.md` and the attestation. No command that starts CPU1 is sent before the owner has attested the build.
+2. The second part starts CPU1. It begins only after that attestation. If it fails, the attestation of the first part does not cover the start of CPU1, and the commands for it are not sent again before the owner decides.
+
+Both parts use the same build and one flash write. The code that starts CPU1 is in the build from the beginning, but only its commands reach it.
 
 #### Questions and Order
 
-The steps go from the smallest risk to the largest. A step that fails ends the session for the later ones, and the results before it stay valid.
+The steps go from the smallest risk to the largest. A step that fails ends the visit for the later ones, and the results before it stay valid.
 
-| Step | Question | New risk |
-| --- | --- | --- |
-| 1 | The five proofs of Section 7.2 of `docs/design/flash-gate.md`. CPU1 is never started in them. | None beyond that session |
-| 2 | Which read mode and which clock does the flash use? | Two reads of registers of the flash controller |
-| 3 | What do `rep`, `pfetch`, `copex`, dual 16-bit instructions, and one interrupt cost? | Assembly in the main loop |
-| 4 | Do the counters of stalls count misses? | A write to `DBG_CON` |
-| 5 | Does CPU1 start, and which resets stop it? | CPU1 runs |
-| 6 | Do both cores share one instruction cache? | CPU1 runs code from the flash |
+| Step | Part | Question | New risk |
+| --- | --- | --- | --- |
+| 1 | First | The five proofs and the attestation. CPU1 is never started in them. | None beyond a bootstrap session |
+| 2 | Unattended | Which read mode and which clock does the flash use? | Two reads of registers of the flash controller |
+| 3 | Unattended | What do `rep`, `pfetch`, `copex`, dual 16-bit instructions, and one interrupt cost? | Assembly in the main loop |
+| 4 | Unattended | Do the counters of stalls count misses? | A write to `DBG_CON` |
+| 5 | Second | Does CPU1 start, and which resets stop it? | CPU1 runs |
+| 6 | Second | Do both cores share one instruction cache? | CPU1 runs code from the flash |
 
-Steps 2 to 6 start only by a command of the host, and only in a test build. A build that nobody sends a command to behaves like the present one. The commands 5 and 6 store a mark in RAM and reset the chip, as the command for failing starts does today. The next start removes the mark before it acts on it. A start that hangs therefore happens once, and the start after it runs without CPU1.
+Steps 2 to 4 need the attestation but not the owner, so they can run before or after the second part. Steps 2 to 6 start only by a command of the host, and only in a test build. A build that nobody sends a command to behaves like the present one. The commands 5 and 6 store a mark in RAM and reset the chip, as the command for failing starts does today. The next start removes the mark before it acts on it. A start that hangs therefore happens once, and the start after it runs without CPU1.
 
 #### Test of the Shared Cache
 
@@ -860,9 +881,9 @@ These results are possible:
 - If neither becomes slower, each core has its own.
 - If both do, the flash or the bus is the more likely cause, and the row with the same functions tells them apart.
 
-The effect is large enough for a clear answer. 20 KiB are 320 lines. If each missed at 435 cycles, a pass would take 139,000 cycles more (calculated), and the pass alone takes about 5,400 instructions (counted in the emulator).
+The effect is large enough for a clear answer. 20 KiB are 320 lines. If each missed at 484 cycles, a pass would take 155,000 cycles more (calculated), and the pass alone takes about 5,400 instructions (counted in the emulator).
 
-Four projects write that both cores share the caches: felucca-bsp, fm1-base, X0X, and MC-1 ([BSP-SECOND], [BASE-SECOND], [X0X-SECOND], [MC1-SECOND], code, Medium). They conclude it from the registers, of which the chip has one set, and none shows a measurement. The same test with `table(20)` and `table(12)` answers the question for constants.
+Four projects write that both cores share the caches: felucca-bsp, fm1-base, X0X, and MC-1 ([BSP-SECOND], [BASE-SECOND], [X0X-SECOND], [MC1-SECOND], code, Medium). The chip has one set of registers for the caches, and the projects probably conclude it from that (inferred). This project found no measurement of it in them. The same test with `table(20)` and `table(12)` answers the question for constants.
 
 #### What Others Do to Start CPU1
 
@@ -890,10 +911,10 @@ The rules of Section 4.2 apply. These choices complete them:
 | --- | --- | --- |
 | Hold at the start | The recovery core holds CPU1 directly after it has started the watchdog, and before it reads the boot record | A reset may leave CPU1 running. The watchdog then covers a hang in the hold. felucca-bsp also holds CPU1 first thing at a start. What the start-up code and M-Bootloader do before that point stays uncovered. |
 | Place of the start | After the clock switch and `fail_start_if_told()`, before `Board::from_reset()` | The watchdog already runs, and no interrupt or audio does |
-| Stack | 4,096 bytes and 512 for exceptions, in `.bss`, filled with a pattern. The limit registers of CPU1 cover both, less the lowest 256 bytes. | The worker of this session needs far less. The sound engine later needs its own figure from `check-device-stack-depth`. |
+| Stack | 2,816 bytes and 256 for exceptions, in `.bss`, filled with a pattern. The limit registers of CPU1 cover both, less the lowest 256 bytes. | They are the sizes of felucca-bsp and fit into the free RAM (see "RAM" below). The worker of this session needs far less. The sound engine later needs its own figure from `check-device-stack-depth`. |
 | Wait | 20 ms by TIMER4, and a limited number of polls | It is far below the 8 s of the watchdog |
 | Failed start | CPU0 holds CPU1, restores `0x10008`, the entry word, and the limits, stores the reason, and goes on with one core | The recovery functions then work as without CPU1 |
-| Code of the worker | The loop that waits lies in RAM, by the means of `feature/engine-in-ram`. A job runs from the flash. | An idle CPU1 then does not disturb the cache |
+| Code of the worker | The loop that waits lies in RAM, in a section `.data.*` of its own, as the clock switch does. A job runs from the flash. | An idle CPU1 then does not disturb the cache. The list of `feature/engine-in-ram` takes only crates of the sound engine, and its code is copied after the place where CPU1 starts. |
 | Hand-over | One job at a time. Each word has one writer, `csync` stands around each access, and a check word covers the job. | felucca-bsp reports wrong reads on some units |
 | Watchdog | Only CPU0 feeds it. CPU0 waits at most 100 ms for a job, then holds CPU1 and stops the test. | CPU1 must not hide a CPU0 that hangs |
 | Fault on CPU1 | The entry of exceptions reads the number of the core. On CPU1 it stores the program counter and a mark in words of its own, and stops. On CPU0 it stops for good, as today. | If CPU0 takes the exception too, the watchdog resets the chip after at most about 10 s, and the next start runs without CPU1 |
@@ -909,17 +930,25 @@ This is what the recovery functions do when CPU1 fails:
 | CPU1 writes into the RAM of CPU0 | Not covered. The core can lose its record or its request. | It runs in hardware and still resets the chip |
 | The hold does not read back | The core goes on, as today, and now leaves a mark | It runs until the core stops it |
 
-The last two rows are the remaining risk. If the unit then does not reach download mode, REC at power-on does it through M-Bootloader. The slide switch cuts the power, so CPU1 does not run then (inferred, open question 9 of `docs/research/hardware.md`). The owner has to be present for this reason.
+The last two rows are a remaining risk. If the unit then does not reach download mode, REC at power-on does it through M-Bootloader. The slide switch cuts the power, so CPU1 does not run then (inferred, open question 9 of `docs/research/hardware.md`). The owner has to be present for this reason.
 
-Step 5 tests on the unit what no source answers. Each test starts CPU1 with a worker that counts in RAM, resets the chip, and lets the next start read the hold bit and the counter twice before it holds CPU1:
+The flash controller is another remaining risk. A CPU1 that runs wild can probably reach its registers and P33, because no source describes a limit for them on CPU1 (inferred). A write there could erase or change the flash. If that hits the boot area, REC no longer helps. Only the recovery dongle does then, and it is not tested. The worker is short and holds no address of these registers, so this is unlikely, but the loss would be large. MC-1 gives CPU1 narrow limits of the program counter, so that it faults when it leaves its code. The implementation has to check whether the worker can have such limits, around its loop in step 5 and around the program in step 6.
 
-1. The reset by the watchdog
-2. The core reset with the `7D` message, and then download mode
-3. The keep-alive timer, and then download mode
-4. A fault on CPU1 by an illegal instruction
-5. A job that never ends, and then `7D`
+Step 5 tests on the unit what no source answers. Section 4.2 allows download mode only by REC at power-on once CPU1 has run, until a test has shown which resets stop CPU1. The test with the watchdog therefore comes first, because it needs no download mode. The worker counts in RAM:
 
-Only if all five end as the tables say does step 6 follow.
+1. CPU0 stops feeding the watchdog. The next start reads the hold bit twice and the counter twice, before it holds CPU1. This shows whether the reset by the watchdog stops CPU1.
+2. If CPU1 was still running, the owner switches the unit off, holds REC, and switches it on again. The second part ends there.
+3. If it was held, CPU1 runs an illegal instruction. CPU0 has to report the fault and go on.
+4. CPU1 gets a job that never ends. CPU0 has to give up after 100 ms and go on.
+5. In the same start, the host sends `7D`, and the unit has to reach download mode.
+
+The core holds CPU1 before it resets the chip for `7D`, so the last test shows that the recovery works and not what the reset does to CPU1. The keep-alive timer enters download mode through the same function, and the first part has already tested it, so it has no test with CPU1.
+
+Step 6 follows only if the tests 1 and 3 to 5 end as described.
+
+#### RAM
+
+The build of `feature/engine-in-ram` has 3,784 bytes left between its code in RAM, which takes 93,228 bytes, and the stacks (state of commit `e6da813c`). The stacks of 4,608 bytes of an earlier version of this plan do not fit into that. The stacks of felucca-bsp take 3,072 bytes and leave 712 for the worker, the check words, and the times of the handler (calculated). If this is not enough, 1 KiB of code leaves the list `ram-code.txt`.
 
 #### Safety of the Counters of Stalls
 
@@ -938,14 +967,14 @@ The step has these parts:
 3. Run cases with a known number of misses: `lines(4)` after other constants with 64 lines, `whole(8)` after other code with 128 lines, and the loop with none.
 4. Clear the bits before the next message.
 
-If the counter of fetches grows with 128 lines and not with the loop, it counts misses or the time for them. The ratio to the known cost of 435 or 546 cycles tells which.
+If the counter of fetches grows with 128 lines and not with the loop, it counts misses or the time for them. The ratio to the fitted cost of 484 or 746 cycles tells which.
 
 #### Safety of Reading the Flash Controller
 
 The step reads `SFC_CON` at `0x40200` and `SFC_BAUD` at `0x40204` once each, as words, and writes neither. This is known:
 
 - felucca-bsp and the projects that use its driver read `SFC_CON` before each erase and write, while code still runs from the flash ([BSP] `chip/fm1_flash.h`, code, High). Evenkeel reads it at each start ([EVENKEEL] `firmware/main.c`, code, High).
-- Hortator reads `SFC_BAUD` ([HORTATOR-SFC], code, High), and Skiff reads it before its clock switch ([SKIFF-CLOCK], code, High).
+- Hortator reads `SFC_BAUD` ([HORTATOR-SFC], code, High). Skiff reads it for its console and not before its clock switch ([SKIFF-CONSOLE], code, High).
 - No source reports an effect of a read. Bit 31 of `SFC_CON` shows a transfer, and nothing suggests that a read clears it.
 
 The danger is a write by mistake, because a wrong value stops the execution from the flash until the next reset. These checks prevent it:
@@ -958,7 +987,7 @@ Both programs are on no hash, so a review has to look at these changes.
 
 #### Instructions
 
-`rep`, `pfetch`, `copex`, and dual 16-bit instructions come as assembly in one file, with a safe function for each case. This is better than the option `--pi32v2-rep-loops`, which would change the code of the whole image before its effect is known.
+`rep`, `pfetch`, `copex`, and dual 16-bit instructions come as assembly in one file, with a safe function for each case. The option `--pi32v2-rep-loops` stays off. It would change the code of the whole image before its effect is known, and it would also reach six short loops of the recovery core. The cases in assembly measure `rep` instead.
 
 - One `rep` runs at most 32 times, and an interrupt waits until it has finished ([EMU] `docs/isa-notes.md`, measured by that project, Medium). Evenkeel measured 14 cycles for an element of a sum of 16-bit values in a loop of the compiler and 5.5 with `rep`, and wrong sums in runs of more than 16 ([EVENKEEL] `README.md`, 0.9.3, Medium). The two limits differ.
 - Each case therefore compares its result with that of safe code for the counts 1 to 32, with the service interrupt on.
@@ -988,16 +1017,26 @@ These files change the dependency hash, except where the table names the core ha
 
 `stacks.ld`, `image.ld`, `build.rs`, the scripts of the toolchain, and the outside crates stay as they are. These files change too and are on no hash: the cases in `vave-kernels` and `vave-app`, `flash-constants`, the runner, `vave-unit`, and the table of allowed writes in Section 5.2 of `docs/design/clock-and-status.md`, which gets bit 3 of `0x10008`.
 
-The branch `feature/engine-in-ram` changes `recovery-dependencies.txt`, `build.rs`, `main.rs`, and `service.rs`, and adds `ram-code.txt`, `panel_lines.rs`, `ram_code.rs`, and `crates/vave-panel/src/matrix.rs` to the list (state of commit `3d5f6702`). Three files are therefore in both changes: the list, `main.rs`, and `service.rs`. That branch rewrites `service.rs`, so it is merged first, and this work starts from it. CPU1 needs 4,608 bytes of RAM beside the code that it moves there.
+The branch `feature/engine-in-ram` changes `recovery-dependencies.txt`, `build.rs`, `main.rs`, and `service.rs`, and adds `ram-code.txt`, `panel_lines.rs`, `ram_code.rs`, and `crates/vave-panel/src/matrix.rs` to the list (state of commit `e6da813c`, which contains the cases of the third image). Three files are therefore in both changes: the list, `main.rs`, and `service.rs`. That branch rewrites `service.rs`, so it is merged first, and this work starts from it.
 
 #### Before the Session
 
 1. The owner and the coordinator read this plan.
 2. The emulator runs every step, and each failure of the tables: a CPU1 that never answers, one that loops, one that faults, and one that does not hold. The runner can already run code on both cores.
 3. The checks of Section 8.1 of `docs/design/device-access.md` pass, and a review reads every unsafe block.
-4. The rule of Section 4.2 that CPU1 is not started yet stays until the owner lifts it for this build.
+4. The rule of Section 4.2 that CPU1 is not started yet stays until the owner lifts it for this build. The owner does so after the attestation of the first part.
 
-The bootstrap session takes about 30 to 45 minutes by its waits (estimated). Steps 2 to 4 need a few minutes, and steps 5 and 6 about 20 with the resets (estimated).
+The visit takes about 30 minutes with the owner, if nothing fails, and 60 should be reserved (estimated):
+
+| Part | Minutes |
+| --- | --- |
+| REC and the flash of the build | 8 |
+| The five proofs, which took about 13 minutes on 2026-12-24 | 13 |
+| The attestation of the first part | 2 |
+| Step 5 | 5 |
+| Step 6 | 2 |
+
+Steps 2 to 4 need a few minutes without the owner (estimated).
 
 ## 6. What Each Level Shows
 
@@ -1056,7 +1095,7 @@ Unsafe code stays in `vave-firmware`, for CPU1, the mailbox, and the FFT unit. E
 - [MC1-SECOND] MC-1, `docs/DUAL_CORE.md` and `firmware/hal/fm1_cpu1.h`, at 10a2240, read on 2026-12-27, <https://github.com/dspaudio/mc-1>.
 - [PLATE] Dattorro, "Effect Design, Part 1: Reverberator and Other Filters", JAES 45(9), 1997, <https://ccrma.stanford.edu/~dattorro/EffectDesignPart1.pdf>.
 - [RIFF] Microsoft, "New Multimedia Data Types and Data Techniques", 1994-04-15, <https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/WAVE/Docs/RIFFNEW.pdf>.
-- [SKIFF-CLOCK] Skiff, `firmware/hal/fm1_clk320.h` and `firmware/hal/fm1_clk.h`, at 8df2d05, read on 2026-12-27, <https://github.com/illuminus5/skiff>.
+- [SKIFF-CONSOLE] Skiff, `firmware/src/console.c`, at 8df2d05, read on 2026-12-27, <https://github.com/illuminus5/skiff>.
 - [STMLIB] Gillet, stmlib, `dsp/polyblep.h`, 2017, MIT, <https://raw.githubusercontent.com/pichenettes/stmlib/master/dsp/polyblep.h>.
 - [SVF] Simper, "Solving the continuous SVF equations using trapezoidal integration and equivalent currents", 2013, updated 2016, <https://web.archive.org/web/20250105215829/https://cytomic.com/files/dsp/SvfLinearTrapOptimised2.pdf>.
 - [X0X-SECOND] X0X, `docs/plans/2026-10-04-dual-core-and-clock.md` and `firmware/hal/fm1_cpu1.h`, at ce13c53, read on 2026-12-27, <https://github.com/charlesvestal/fm1-x0x>.
