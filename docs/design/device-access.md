@@ -486,6 +486,7 @@ Some code that the core depends on stays outside it, such as the USB driver. The
 - The code of the status message, because the interrupt that polls USB uses its answer buffer.
 - The code that sets the CPU clock (Section 9.3).
 - The linker scripts that place the core and the parameters.
+- The build script of the firmware and the list of the functions that run from RAM.
 - The pins of the toolchain, and the scripts that install it and pass the compiler flags.
 - The scripts that record what a build consists of, check that the hashes cover it, and compare the outside crates with the pinned ones.
 - The dependency list itself and the scripts that compute the hash, so that nobody can shorten it unnoticed.

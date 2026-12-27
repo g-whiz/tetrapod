@@ -304,7 +304,7 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-emulator-runner test-emulator-runner check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-frame-sizes check-device-flash-code check-device-build-record check-device-package check-device-prototype check-device-song-times device-drawing-cost check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test check-device-self-test device-size
+check-device: check-emulator-runner test-emulator-runner check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-frame-sizes check-device-ram-code check-device-flash-code check-device-build-record check-device-package check-device-prototype check-device-song-times device-drawing-cost check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test check-device-self-test device-size
 
 # Check that the release build starts the display with the whole list of commands, shows its screens and lights, obeys the keys, plays the song no louder than a quarter of full scale, answers status requests, that its emulator build also logs, and that its default build holds no address of the log register
 [group('device')]
@@ -353,6 +353,11 @@ check-device-stack-depth: (device-build "vave-firmware") (device-build "vave-fir
 [group('device')]
 check-device-frame-sizes: (device-build "vave-dsp-check")
     @scripts/check-frame-sizes target/device/vave-dsp-check.elf
+
+# Check that the functions of crates/vave-firmware/ram-code.txt run from RAM in the test build, and that nothing else does except the clock switch
+[group('device')]
+check-device-ram-code: (device-build "vave-firmware-test")
+    @scripts/check-ram-code crates/vave-firmware/ram-code.txt target/device/vave-firmware-test.elf
 
 # Check that no firmware image, and not the larger image of the interface, holds the storage routine of the board support crate or a direct constant that reaches the registers of the flash
 [group('device')]

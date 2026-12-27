@@ -437,6 +437,30 @@ assemble_engine "${work}/largest-frame.elf" <<'EOF'
 EOF
 "${root}/scripts/check-frame-sizes" "${work}/largest-frame.elf" >/dev/null
 
+# The list of the functions that run from RAM, with one name too many, with one that stays
+# in flash, and with one too few.
+ram_code="${root}/crates/vave-firmware/ram-code.txt"
+{ cat "${ram_code}"; echo "11vave_engine*no_such_function"; } >"${work}/unknown-function.txt"
+{ cat "${ram_code}"; echo "11vave_engine3kit*3Kit6render"; } >"${work}/function-in-flash.txt"
+sed '$d' "${ram_code}" >"${work}/function-too-few.txt"
+expect_failure "it holds no function for 11vave_engine*no_such_function" \
+    "${root}/scripts/check-ram-code" "${work}/unknown-function.txt" "${images}/vave-firmware-test.elf"
+expect_failure "is not in RAM" \
+    "${root}/scripts/check-ram-code" "${work}/function-in-flash.txt" "${images}/vave-firmware-test.elf"
+expect_failure "no pattern names" \
+    "${root}/scripts/check-ram-code" "${work}/function-too-few.txt" "${images}/vave-firmware-test.elf"
+expect_failure "it has no section for code in RAM" \
+    "${root}/scripts/check-ram-code" "${ram_code}" "${images}/vave-firmware.elf"
+
+# Gives a function of the engine in RAM the name of one of the firmware.
+limiter="$("${toolchain}/llvm/bin/llvm-nm" --format=just-symbols "${images}/vave-firmware-test.elf" |
+    grep '^_R.*8vave_dsp7limiter.*7Limiter7process$')"
+"${toolchain}/llvm/bin/llvm-objcopy" --redefine-sym \
+    "${limiter}=_RNv13vave_firmware8vave_dsp7limiter7Limiter7process" \
+    "${images}/vave-firmware-test.elf" "${work}/firmware-in-ram.elf"
+expect_failure "must stay in flash" \
+    "${root}/scripts/check-ram-code" "${ram_code}" "${work}/firmware-in-ram.elf"
+
 # Gives an image other sizes of its stacks.
 resize_stacks() {
     "${toolchain}/llvm/bin/llvm-objcopy" --strip-symbol="$2" --add-symbol "$2=$3" "${images}/vave-firmware.elf" "$1"

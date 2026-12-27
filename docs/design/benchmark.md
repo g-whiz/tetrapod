@@ -213,7 +213,7 @@ All of the following is merged as one change, so that later kernels need no furt
 
 None of these files names a single kernel. A new kernel changes only `vave-dsp` and `vave-kernels`, which are not on the list.
 
-`docs/design/flash-gate.md` accepts two image names, and the names of the benchmark images have to be added there. A portable crate cannot place a function in RAM, because that attribute counts as unsafe code. The linker script is therefore to place the kernels in flash for one image and in RAM for a second.
+`docs/design/flash-gate.md` accepts two image names, and the names of the benchmark images have to be added there. A portable crate cannot place a function in RAM, because that attribute counts as unsafe code. The linker script is therefore to place the kernels in flash for one image and in RAM for a second, as it does for the engine in the test build (Section 3.5 of `docs/design/device-toolchain.md`).
 
 ### 4.2. CPU1
 
@@ -743,6 +743,27 @@ On 2026-12-27, the unit timed these songs with the code in flash and one core fo
 - By the model of the cache, misses take half of the slowest block of `song-busy`. Without them, the song would take 0.93 times the cycles of both cores, with the interrupts (calculated). A smaller cost of the misses, for example by hot code in RAM, therefore decides more than the count of instructions.
 - The conclusions above and in the tables below about what fits are estimates without misses, and the measurement shows that they do not hold for code that runs from flash. The differences between two variants still show which one needs fewer instructions.
 
+#### Code in RAM
+
+The test build runs 43 functions of the engine from RAM (Section 3.5 of `docs/design/device-toolchain.md`). The model of the cache compares three sizes, each for the slowest block in thousands of cycles, with the interrupts (estimates). The unit has run none of these builds:
+
+| Code in RAM | `song-busy`, CPU0 | CPU1 | Both | `song-load`, both | `song-drums`, both | `song-slowest`, both |
+| --- | --- | --- | --- | --- | --- | --- |
+| None | 744 | 1,464 | 2,208 | 2,453 | 2,771 | 3,419 |
+| 10 KiB, engine | 655 | 1,279 | 1,934 | 2,160 | 2,430 | 2,727 |
+| 10 KiB, with the interrupt | 680 | 1,261 | 1,941 | 2,168 | 2,407 | 2,851 |
+| 30 KiB, engine | 571 | 1,082 | 1,649 | 1,834 | 2,077 | 2,325 |
+| 30 KiB, with the interrupt | 555 | 1,073 | 1,626 | 1,816 | 1,981 | 2,223 |
+| 64 KiB, engine | 443 | 903 | 1,346 | 1,507 | 1,653 | 1,909 |
+| 64 KiB, with the interrupt | 449 | 898 | 1,347 | 1,495 | 1,583 | 1,837 |
+| No misses at all | 327 | 680 | 1,008 | 1,054 | 1,201 | 1,367 |
+
+- The functions were chosen by their misses for each byte, in the model without code in RAM. For 64 KiB, a second choice after the misses that 30 KiB leave replaced 2 functions by 8 smaller ones and changed each sum by at most 1.2%, so the first one was kept.
+- "With the interrupt" gives 8 KiB of the room to the service interrupt and what it calls. This gains nothing in `song-busy` and 4% in the two drum songs at 64 KiB. It was rejected, because the interrupt handles the `7D` message and has to work without the copy in RAM.
+- The service interrupt runs 5,000 times a second and takes 10,900 cycles in this model with all code in the flash, which is 17% of the time. In each run, the driver of the panel waits 10 us for its lines, which is 5.0%, and shifts out the column with 33 writes that each lock the interrupts. All work on the panel without the wait takes 6.1%. Misses take 2,500 cycles, or 3.9%. With the engine in RAM, they fall to 500, because the engine no longer pushes the handler out of the cache. The code of the interrupt in RAM could therefore save at most 0.8% more. Another scan of the panel could save more.
+- No song fits, not even with 64 KiB. `song-busy` needs 1.21 times the cycles of both cores. The model also gives 4 to 6% less than the unit for the sums of both cores in the songs (Section 2.5.2 of `docs/research/hardware.md`).
+- Without any miss, `song-busy` fits on both cores by the model, and `song-drums` and `song-slowest` do not. They need fewer instructions as well.
+
 #### Division Between the Cores
 
 CPU0 renders its two tracks first, and CPU1 its own two and then the mixer. The kits stay on CPU1, because CPU0 has half the cycles. These alternatives were rejected:
@@ -809,9 +830,8 @@ Part A is merged first. It fixes the interfaces and gives each kernel its own so
 
 1. Does the owner accept 40% for rendering on CPU0, and the longer control tick as the first cut? (Owner)
 2. Which resets of the chip stop CPU1, and does the start of this project leave every recovery function working on the unit? `start()` of fm1-rust is not safe after the recovery core, and it reports no fault on CPU1 once the glue has replaced the vector (Section 4.2). A test on the unit decides both, after the start of this project exists.
-3. Can the linker script select the kernels after link-time optimization? If not, wrappers in `vave-firmware` place them in RAM.
-4. How long does the battery last? The long runs take 4 hours, so the exchange run and the multiply run have commands of their own.
-5. Does the distortion need a compensation in the treble? Its antialiasing dampens quiet signals by 0.6 dB at 5 kHz and by 2.4 dB at 10 kHz (calculated). The first listening test decides. (Owner)
+3. How long does the battery last? The long runs take 4 hours, so the exchange run and the multiply run have commands of their own.
+4. Does the distortion need a compensation in the treble? Its antialiasing dampens quiet signals by 0.6 dB at 5 kHz and by 2.4 dB at 10 kHz (calculated). The first listening test decides. (Owner)
 
 ## 9. Security Considerations
 

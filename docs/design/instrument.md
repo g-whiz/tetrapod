@@ -52,7 +52,7 @@ The memory of an `App` lies in a `Storage`, which the firmware keeps in a static
 
 A version of the crate can measure instead of running the interface, without a new bootstrap session. The hashed files leave these choices to it, and Section 3.2 uses them:
 
-- Memory: `vave-app` defines the type `Storage`. All statics of the image together have 476 KiB. A static whose start value is not all zero is stored in the image as a whole, zeros included, and counts for the part from `0x01C40000` on, which has 220 KiB. Large values therefore start uninitialized in a `StaticCell` and are set up at run time.
+- Memory: `vave-app` defines the type `Storage`. All statics of the image together have 476 KiB. A static whose start value is not all zero is stored in the image as a whole, zeros included, and counts for the part from `0x01C40000` on, which has 220 KiB. In the test build, the code in RAM takes up to 64 KiB of both figures (Section 3.5 of `docs/design/device-toolchain.md`). Large values therefore start uninitialized in a `StaticCell` and are set up at run time.
 - Values: the status message carries the blocks since the start and four numbers of 28 bits that `vave-app` chooses.
 - Time: `App::new` takes a function that returns the ticks of the 24 MHz crystal. The present version gives two times in these ticks as the first two values: the longest input, and the longest call of `draw_next` with its transfer to the display, each since the last answer. The other two values are 0.
 
@@ -82,7 +82,7 @@ One core renders both shares, one after the other. The figures therefore leave o
 
 `just check-device-song-times` runs this in the emulator and compares the numbers of instructions with those of `just device-cost`. They differ by at most 2% without the interrupts, and the check allows 3%. `just song-times FILE` prints the table for answers of the unit, and `just song-times-model FILE` compares them with a model of the caches. Section 2.5 of `docs/research/hardware.md` holds the results of 2026-12-27.
 
-The code runs from the flash, and this version cannot place it in RAM for a comparison. That needs unsafe code, because a section is chosen with an unsafe attribute, and the check of the build accepts unsafe code only in files that the dependency hash covers.
+The functions of the engine that cause the most cache misses run from RAM, and the rest runs from the flash (Section 3.5 of `docs/design/device-toolchain.md`). The builds that ran on the unit so far had all code in the flash, except the clock switch.
 
 The recovery core reads every message itself in the service interrupt, before the main loop sees it. The main loop takes at most 64 packets in a pass, so a host that never stops sending does not keep it from the audio.
 

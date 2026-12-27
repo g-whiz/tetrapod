@@ -14,6 +14,7 @@ scripts/check-build-record
 scripts/expand-crate
 scripts/check-crates
 crates/vave-firmware/build.rs
+crates/vave-firmware/ram-code.txt
 crates/vave-firmware/image.ld
 crates/vave-firmware/stacks.ld
 crates/vave-recovery-core/build.rs

@@ -174,7 +174,7 @@ restore
 cp -- "${work}/main.rs" crates/vave-firmware/src/main.rs
 
 # A build script writes the unsafe code.
-sed --in-place 's|^fn main() {|&\n    let made = std::path::Path::new(\&std::env::var("OUT_DIR").unwrap()).join("made.rs");\n    std::fs::write(made, "unsafe { core::ptr::with_exposed_provenance::<u32>(0x01c0_0000).read_volatile() }").unwrap();|' \
+sed --in-place 's|^fn main() .*{$|&\n    let made = std::path::Path::new(\&std::env::var("OUT_DIR").unwrap()).join("made.rs");\n    std::fs::write(made, "unsafe { core::ptr::with_exposed_provenance::<u32>(0x01c0_0000).read_volatile() }").unwrap();|' \
     crates/vave-firmware/build.rs
 hashes="$(scripts/recovery-hashes)"
 call_from_unlisted '#[expect(unsafe_code, clippy::undocumented_unsafe_blocks, reason = "a self-test")]\n    let _ = include!(concat!(env!("OUT_DIR"), "\/made.rs"));'

@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOT'
+usage: check-ram-code NAMES FILE.elf ...
+
+Checks the functions of the sound engine that run from RAM. NAMES holds a pattern
+for each of them, in one line each. Prints how many functions and bytes are in RAM,
+and exits 1 in these cases:
+
+  - A file holds no function for a pattern, or a copy of one outside the section for
+    RAM. A copy in flash would run slowly without any other sign.
+  - The section holds a function that no pattern names, or one of the firmware, of
+    its board support, or of the recovery functions, which must work without RAM.
+EOT
+}
+
+case "${1:-}" in
+    -h | --help)
+        usage
+        exit 0
+        ;;
+esac
+if [[ $# -lt 2 ]]; then
+    usage >&2
+    exit 2
+fi
+
+# shellcheck source=scripts/device-toolchain.bash
+source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
+use_toolchain
+
+mapfile -t patterns < <(grep --invert-match '^#' "$1")
+[[ ${#patterns[@]} -gt 0 ]] || die "$1: rejected, it names no function"
+shift
+other_crates='13vave_firmware|13vave_recovery|3fm1|9wl82_pac'
+
+for file in "$@"; do
+    section="$("${toolchain}/llvm/bin/llvm-readelf" --wide --sections "${file}" |
+        sed -n 's/^ *\[ *[0-9]*\] \.ram_code  *[A-Z]*  *\([0-9a-f]*\) [0-9a-f]* \([0-9a-f]*\) .*/\1 \2/p')"
+    [[ -n "${section}" ]] || die "${file}: rejected, it has no section for code in RAM"
+    start="$((16#${section% *}))"
+    end="$((start + 16#${section#* }))"
+    symbols="$("${toolchain}/llvm/bin/llvm-nm" --defined-only --format=posix "${file}")"
+    found=()
+    functions=0
+    while read -r name kind address _; do
+        [[ "${kind}" == [tT] && "${name}" == _R* ]] || continue
+        address="$((16#${address}))"
+        in_ram=no
+        [[ "${address}" -lt "${start}" || "${address}" -ge "${end}" ]] || in_ram=yes
+        named=no
+        for index in "${!patterns[@]}"; do
+            # The compiler gives a copy of a function a suffix after a dot.
+            # shellcheck disable=SC2053
+            [[ "${name}" == _R*${patterns[index]} || "${name}" == _R*${patterns[index]}.* ]] || continue
+            named=yes
+            found[index]=yes
+            [[ "${in_ram}" == yes ]] || die "${file}: rejected, ${name} is not in RAM"
+        done
+        [[ "${in_ram}" == yes ]] || continue
+        functions="$((functions + 1))"
+        [[ "${named}" == yes ]] || die "${file}: rejected, no pattern names ${name}, which is in RAM"
+        [[ ! "${name}" =~ ${other_crates} ]] || die "${file}: rejected, ${name} must stay in flash"
+    done <<<"${symbols}"
+    for index in "${!patterns[@]}"; do
+        [[ -n "${found[index]:-}" ]] || die "${file}: rejected, it holds no function for ${patterns[index]}"
+    done
+    printf '%s: %s functions with %s bytes run from RAM\n' "${file}" "${functions}" "$((end - start))"
+done

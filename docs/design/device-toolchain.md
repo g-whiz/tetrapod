@@ -117,6 +117,31 @@ Builds in one worktree take a lock and run one at a time. The first three images
 
 The image tool `fm1-cli` of fm1-rust was rejected for raw images, because its command `fm1 package --app-only` also writes a `.fwsc` package, and only `just device-package` may make one. The flash gate uses it as the packager for that reason (Section 4.1 of `docs/design/flash-gate.md`). The bytes from `llvm-objcopy` equalled those from `fm1-cli` for both images of the trial.
 
+### 3.5. Code in RAM
+
+The instruction cache is smaller than the code of the sound engine (Section 5.6 of `docs/design/benchmark.md`), so the test build copies the functions that cause the most misses into RAM at the start. `crates/vave-firmware/ram-code.txt` lists them. The release build never runs these functions, because only a test command starts the songs of the engine, so it leaves them in the flash.
+
+- Each function has a section of its own, whose name ends in the mangled name of the function. `build.rs` turns each line of the list into a pattern for these names and writes a linker script. This works after link-time optimization, and the portable crates need no attribute. A star in a line stands for what changes between builds, such as the hash of a crate.
+- The script puts the functions into the section `.ram_code`, directly behind `.data`, and moves the symbol `__data_end` to its end. The start-up code of `fm1` copies everything from `__data_start` to `__data_end`, so it takes the functions along [BSP-LD]. The link fails if both sections do not lie next to each other in the flash and in RAM.
+- The script comes before that of `fm1`, because the linker gives a section to the first pattern that fits.
+- The code may take 64 KiB. A call reaches 4 MiB in each direction, so calls between RAM and flash need no detour while the code lies high in RAM (calculated). The linker reports an address that is out of reach.
+
+A function that got a new name would stay in flash and only be slow. Two checks prevent this. The link fails if a line of the list fits no function, and `just check-device-ram-code` fails in these cases:
+
+- A function that fits a line, or a copy of it that the compiler made, lies outside the section.
+- The section holds a function that no line names.
+- The section holds a function of `vave-firmware`, `vave-recovery`, or `fm1`.
+
+Neither check sees that the compiler has put a copy of a small function into its caller in flash. Only the model of the cache shows this, with `just song-times-model`.
+
+The recovery functions do not depend on this copy (Section 14 of `docs/design/recovery-core.md`).
+
+Three alternatives were rejected:
+
+- The attribute `link_section` in the portable crates. It counts as unsafe code, which these crates do not hold.
+- A pattern for `.data` in the linker statement `OVERWRITE_SECTIONS`. The linker then computed a wrong address for the copy in the flash, and only a check in the script of `fm1` noticed it.
+- Copy code of this project after the start. It would need unsafe code, and the start-up code copies already.
+
 ## 4. Crates
 
 | Crate | Kind | Content |
