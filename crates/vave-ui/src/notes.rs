@@ -347,6 +347,22 @@ pub(crate) fn stretch(
     })
 }
 
+/// Enters a note in the place of the rest of a longer one that covers its step.
+pub(crate) fn cut_in(session: &mut Session, place: NotePlace) -> Result<(), HistoryError> {
+    let covering = sounding(session, place);
+    add(session, place)?;
+    let Some(note) = covering else {
+        return Ok(());
+    };
+    let pulses = session.clip(place.clip).settings().pulses();
+    let since = start_of(place.step).checked_sub(start(note));
+    let since =
+        since.unwrap_or_else(|| (start_of(place.step) + pulses).saturating_sub(start(note)));
+    NoteLength::new(since).map_or(Ok(()), |length| {
+        put(session, place.clip, note.with_length(length))
+    })
+}
+
 /// Removes the notes of the same number that start while the note at a place
 /// sounds.
 pub(crate) fn remove_covered(session: &mut Session, place: NotePlace) -> Result<(), HistoryError> {

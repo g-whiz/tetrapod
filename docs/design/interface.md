@@ -506,7 +506,7 @@ OD-78 leaves the choice of the knobs open. In every step editor, the screen show
 
 To automate a value, the user opens the page that shows it, holds SEQ, and turns its knob (OD-157). While SEQ is held, the white keys choose the step that the value is written to (proposal). Question 42 in Section 6 asks what the user hears and sees meanwhile.
 
-Pressing a key enters a note if there is none. If the note already existed, a short press removes it when the key is released, unless a knob, including SELECT, was turned in the meantime. For a note that began at an earlier step, the removal waits for a possible second tap, as described below.
+Pressing a key enters a note if there is none. If the note already existed, a short press removes it when the key is released, unless a knob, including SELECT, was turned in the meantime. For a melody note that began at an earlier step, the removal waits for a possible second tap, as described below.
 
 In the step editor of a drum or sampler clip, the key of a step stands for the note of the selected row at that step.
 
@@ -514,8 +514,8 @@ The step editor of a sampler clip works like that of a drum clip, with a row for
 
 These proposals complete the rolls and lengths of OD-160, in the step editors of drums and chops unless they say otherwise:
 
-- While the key of a step is held, turning SELECT forward lengthens its note, and turning it back shortens it, as in a melody. The row does not change then.
-- If a longer note of the selected row covers a step, the key of that step means the longer note, as if the user had pressed its first step (question 49 in Section 6). A single tap removes the note, and a double tap splits it at the step of the key, as in a melody. The light of the key is on, because pressing it means a note that exists.
+- While the key of a step is held, turning SELECT forward lengthens its note, and turning it back shortens it, as in a melody. The owner agreed on 2026-12-27. The row does not change then.
+- If a longer note of the selected row covers a step, a press of its key ends that note there and enters a new one. The owner decided this on 2026-12-27: "Truncates the longer step, and insert a new step". One undo takes both back. The light of such a key is off, because no note begins there.
 - The second page of values, which PRESETS opens while a step is held, has the timing, the repeats, the condition, and the course of the level of the repeats on knobs 1 to 4, in every step editor. Knob 4 has three positions: the repeats get quieter on the left, stay even in the middle, and get louder on the right. The icon shows the course, and it is dim while the note has a single repeat.
 - The course takes the place of the fine offset, which is used the least of these values. Notes still store a fine offset, and no control changes it.
 - The bar of a chop with an envelope covers the length of its note, because the end of the note releases the chop.
@@ -739,7 +739,7 @@ The owner answers these questions, unless one names another way.
 11. What happens when the user holds the key of a clip to edit it, and neither a launch nor a stop is waiting when EDIT is pressed (Section 5.4)? This is so on a stopped unit, where the key starts playback and the clip at once. It is also so when a launch does not wait because the launch quantization is off, or when the bar begins before EDIT is pressed, so that the clip has already started or stopped. If a launch or a stop was already waiting, pressing the key has taken it back. Does EDIT then ask for it again? The same questions apply to GLO, which opens the settings of the clip.
 12. What do EDIT alone and a tap on HOME do on the mixer and the other screens for performing? SELECT chooses a row on the mixer, which has no screen of its own to open. The mixer is on the same level as the overview, so one level up would be the list of projects.
 13. Which green and red do the two buttons of Section 4.1 have? The main colours of the tracks include a red and two greens, and they may stand for nothing else (OD-72).
-14. Does the owner agree that SELECT changes the length of the note while the key of a step is held in the step editors of drum and sampler clips, as Section 5.8 proposes?
+14. Answered by the owner on 2026-12-27: it does (Section 5.8).
 15. May the firmware contain the font Rubik under the SIL Open Font License 1.1 (Section 5.9)?
 16. How does the screen show more than two modulators on one parameter, and what does it show when a connection is refused, for example because all 32 are in use?
 17. Do the white keys play the instrument on the screens of the effects and on the page of a modulator, as Section 5.10 proposes, or do they select the cards of the effects, as in the sketch?
@@ -774,7 +774,7 @@ The owner answers these questions, unless one names another way.
 46. Answered by OD-165 (Section 3.3).
 47. Answered by OD-160 (Section 3.9).
 48. Answered by OD-159 (Section 3.9).
-49. What does the key of a step do in the step editors of drums and chops if a longer note of the selected row covers that step? The project proposes that it means that note, as in a melody (OD-80 and Section 5.8), and `vave-ui` does this. The other way would enter a new note, which ends the longer one when it plays.
+49. Answered by the owner on 2026-12-27 (Section 5.8).
 54. Does an open hi-hat also end a closed one, or does only a closed one end an open one (Section 5.11.4)?
 
 ## 7. Security Considerations

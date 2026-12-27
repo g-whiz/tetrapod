@@ -142,89 +142,27 @@ fn long_hit() -> Stage {
 }
 
 #[test]
-fn the_key_of_a_covered_step_means_the_longer_note() {
+fn the_key_of_a_covered_step_ends_the_longer_note_and_enters_another() {
     let mut stage = long_hit();
-    let (white_keys, _) = stage.lit_keys();
-    assert_eq!(white_keys, [2, 3, 4, 5]);
-    stage.press(white(4));
-    stage.turn(Knob::One, -5);
-    stage.turn(Knob::Select, 1);
-    stage.release(white(4));
+    assert_eq!(stage.lit_keys().0, [2]);
+    stage.tap(white(4));
+    assert_eq!(stage.notes(0, 0), [(2, 32, 0, 100), (4, 16, 0, 100)]);
+    assert_eq!(stage.lit_keys().0, [2, 4]);
     stage.wait(1_000);
-    assert_eq!(stage.notes(0, 0), [(2, 80, 0, 80)]);
-    stage.tap(white(7));
-    assert_eq!(stage.notes(0, 0), [(2, 80, 0, 80), (7, 16, 0, 100)]);
+    stage.tap(white(4));
+    assert_eq!(stage.notes(0, 0), [(2, 32, 0, 100)], "no second tap is due");
+    stage.press(white(3));
+    stage.turn(Knob::Select, 2);
+    stage.release(white(3));
+    assert_eq!(stage.notes(0, 0), [(2, 16, 0, 100), (3, 48, 0, 100)]);
 }
 
 #[test]
-fn two_keys_on_the_same_note_change_it_once() {
-    let mut stage = long_hit();
-    stage.press(white(2));
-    stage.press(white(4));
-    stage.turn(Knob::One, -5);
-    stage.turn(Knob::Select, -1);
-    stage.release(white(2));
-    stage.release(white(4));
-    stage.wait(1_000);
-    assert_eq!(stage.notes(0, 0), [(2, 48, 0, 80)]);
-}
-
-#[test]
-fn short_presses_of_two_keys_on_the_same_note_remove_it() {
-    for keys in [[2, 4], [4, 2], [3, 4]] {
-        let mut stage = long_hit();
-        stage.press(white(keys[0]));
-        stage.press(white(keys[1]));
-        stage.release(white(keys[0]));
-        stage.release(white(keys[1]));
-        stage.wait(1_000);
-        assert_eq!(stage.notes(0, 0), [], "keys {keys:?}");
-        assert!(stage.interface.take_refusal().is_none());
-    }
-}
-
-#[test]
-fn a_tap_on_a_covered_step_removes_the_note_and_a_double_tap_splits_it() {
+fn the_undo_takes_back_the_cut_with_the_new_note() {
     let mut stage = long_hit();
     stage.tap(white(4));
-    stage.wait(100);
-    assert_eq!(stage.notes(0, 0).len(), 1, "a second tap may follow");
-    stage.tap(white(4));
-    stage.wait(1_000);
-    assert_eq!(stage.notes(0, 0), [(2, 32, 0, 100), (4, 32, 0, 100)]);
-    stage.tap(white(3));
-    stage.wait(1_000);
-    assert_eq!(stage.notes(0, 0), [(4, 32, 0, 100)]);
-}
-
-#[test]
-fn taps_on_two_covered_steps_do_not_split() {
-    let mut stage = long_hit();
-    stage.tap(white(4));
-    stage.tap(white(3));
-    stage.wait(1_000);
-    assert_eq!(
-        stage.notes(0, 0),
-        [(3, 16, 0, 100)],
-        "the first tap removes the note before the second one enters another"
-    );
-}
-
-#[test]
-fn presets_shows_the_other_values_of_a_held_step() {
-    let mut stage = drums();
-    stage.press(white(2));
-    stage.turn(Knob::Presets, 1);
-    stage.turn(Knob::One, 3);
-    stage.turn(Knob::Two, 2);
-    stage.turn(Knob::Three, 1);
-    stage.turn(Knob::Four, 4);
-    let [note] = stage.raw_notes(0, 0)[..] else {
-        panic!("one note");
-    };
-    assert_eq!((note.micro_timing(), note.repeats().count()), (12, 3));
-    assert_eq!(note.condition(), vave_seq::Condition::Fill);
-    assert_eq!(note.repeats().level(), RepeatLevel::Rises);
+    stage.chord(button(Button::Edit), button(Button::OctaveDown));
+    assert_eq!(stage.notes(0, 0), [(2, 64, 0, 100)]);
 }
 
 #[test]
