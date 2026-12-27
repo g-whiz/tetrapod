@@ -344,6 +344,31 @@ These limits apply:
 - The shape was chosen with the same figures to which the cost was fitted, and all songs share the same code. Other code can lie outside these errors.
 - One unit and one build were measured, on one core. The work of the other core, the drawing, and DMA to the display are not in the figures.
 
+#### 2.5.3. Prediction for the Next Image
+
+The second image holds the same songs, and an engine that runs each insert over a whole block, so that the parts of a track evict each other less. This prediction was written on 2026-12-27, before the image ran on the unit. A run of it has to test the prediction, so nobody changes the figures afterwards.
+
+The figures are thousands of cycles for the slowest block, and in the last column for the mean of all blocks. The models ran 2 to 3 rounds. "Old engine" is the same image without the change of the inserts. The expected figure is the measured one of the first image times the ratio of the model with 32 KiB for the new engine to the one for the old engine, so that the error of the model for the old engine drops out (calculated):
+
+| Song | Part | Measured, first image | Old engine, 32 KiB and 520 cycles | New engine, 32 KiB and 520 cycles | New engine, 28 KiB and 408 cycles | Expected slowest block | Expected mean |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `song-busy` | CPU0 | 862 | 762 | 717 | 675 | 811 | 591 |
+| `song-busy` | CPU1 | 1,845 | 1,776 | 1,424 | 1,436 | 1,480 | 1,223 |
+| `song-busy` | Both | 2,707 | 2,538 | 2,141 | 2,111 | 2,284 | 1,813 |
+| `song-load` | CPU0 | 1,008 | 996 | 916 | 847 | 926 | 620 |
+| `song-load` | CPU1 | 1,853 | 1,779 | 1,459 | 1,446 | 1,520 | 1,227 |
+| `song-load` | Both | 2,862 | 2,775 | 2,375 | 2,293 | 2,450 | 1,846 |
+| `song-drums` | CPU0 | 987 | 892 | 780 | 774 | 863 | 646 |
+| `song-drums` | CPU1 | 2,484 | 2,464 | 1,908 | 1,887 | 1,923 | 1,535 |
+| `song-drums` | Both | 3,472 | 3,356 | 2,688 | 2,661 | 2,780 | 2,180 |
+| `song-slowest` | CPU0 | 1,239 | 1,156 | 992 | 1,005 | 1,064 | 838 |
+| `song-slowest` | CPU1 | 2,895 | 2,906 | 2,190 | 2,161 | 2,182 | 1,729 |
+| `song-slowest` | Both | 4,134 | 4,062 | 3,182 | 3,169 | 3,239 | 2,562 |
+
+- The kits gain the most, and the tracks with synthesizers less. The mixer runs the same code as before.
+- The change that lets a track fade out before it loads a patch is new in the second image too. It is in both model columns with 32 KiB and not in the measurement, so the expected figures of `song-load` are less certain.
+- By this prediction, no song fits into the time that both cores together may use, which is 1,113.6 thousand cycles.
+
 ## 3. FFT and Other DSP Units
 
 The chip has a fixed-point unit that computes FFTs and vector operations. Community projects have driven it on an FM-1 [EMU-102] [DOCK].
