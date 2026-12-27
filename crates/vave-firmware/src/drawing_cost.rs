@@ -13,6 +13,8 @@ mod panel_lines {
     pub(crate) const fn blank() {}
 }
 
+use core::hint::black_box;
+
 use fm1::{Board, entry};
 use static_cell::ConstStaticCell;
 use vave_demo::{Frame, Memory, Sound};
@@ -40,12 +42,41 @@ const SCENES: [&str; 4] = [
     "part scene 3",
     "part scene 4",
 ];
-/// The white key of the first clip of each track, and the names of its editor.
-const EDITORS: [(u8, &str, &str); 4] = [
-    (0, "screen drum steps", "screen drum steps, step held"),
-    (4, "screen break steps", "screen break steps, step held"),
-    (8, "screen bass steps", "screen bass steps, note held"),
-    (12, "screen pad steps", "screen pad steps, note held"),
+/// The white key of the first clip of each track, and the names of its editor,
+/// of the editor with a held key, and of a look at its lights.
+const EDITORS: [(u8, [&str; 3]); 4] = [
+    (
+        0,
+        [
+            "screen drum steps",
+            "screen drum steps, step held",
+            "screen drum steps, lights",
+        ],
+    ),
+    (
+        4,
+        [
+            "screen break steps",
+            "screen break steps, step held",
+            "screen break steps, lights",
+        ],
+    ),
+    (
+        8,
+        [
+            "screen bass steps",
+            "screen bass steps, note held",
+            "screen bass steps, lights",
+        ],
+    ),
+    (
+        12,
+        [
+            "screen pad steps",
+            "screen pad steps, note held",
+            "screen pad steps, lights",
+        ],
+    ),
 ];
 const INSTRUMENTS: [(u8, &str); 4] = [
     (0, "screen drums"),
@@ -151,7 +182,7 @@ impl Device {
     }
 
     fn show_editors(&mut self, clip: u8) {
-        for (key, steps, held) in EDITORS {
+        for (key, [steps, held, lights]) in EDITORS {
             self.open(key + clip);
             for _ in 0..self.played_page(key / 4) {
                 if key < 8 {
@@ -167,6 +198,7 @@ impl Device {
                 .handle(Event::Turn(Knob::One, 1), self.session, self.now());
             self.measure(held);
             self.release(white(0));
+            self.measure_lights(lights);
         }
     }
 
@@ -246,6 +278,18 @@ impl Device {
         for _ in 0..2 {
             self.release(Some(Control::Button(Button::Save)));
             self.measure_picture();
+        }
+    }
+
+    /// Measures looks at the lights as steps of a picture, because the main loop calls each of
+    /// them between two blocks of audio too.
+    fn measure_lights(&self, name: &str) {
+        write_line(name);
+        for _ in 0..2 {
+            write_line("picture");
+            write_line("start");
+            black_box(self.interface.lights(self.session, self.now()));
+            write_line("drawn");
         }
     }
 

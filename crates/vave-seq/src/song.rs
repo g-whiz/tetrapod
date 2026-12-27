@@ -723,6 +723,31 @@ impl<'a> ClipView<'a> {
         self.sounding_note(step, pitch).map(|(_, _, note)| note)
     }
 
+    /// Returns for each note number whether [`note_at`](Self::note_at) finds a note with it
+    /// on a step. It goes through the notes only once.
+    #[must_use]
+    pub fn sounding(self, step: ClipStep) -> [bool; 128] {
+        let settings = self.settings();
+        let mut latest = [u16::MAX; 128];
+        let mut sounding = [false; 128];
+        for note in self.notes() {
+            let Pitch::Note(number) = note.pitch() else {
+                continue;
+            };
+            let number = usize::from(number.number());
+            let passed = settings.pulses_between(note.step(), step);
+            if let Some(passed) = passed
+                && let Some(latest) = latest.get_mut(number)
+                && let Some(sounds) = sounding.get_mut(number)
+                && passed < *latest
+            {
+                *latest = passed;
+                *sounds = passed < note.length().number();
+            }
+        }
+        sounding
+    }
+
     /// Returns the note of [`note_at`](Self::note_at), after its place in the clip
     /// and the pulses from its step to `step`.
     fn sounding_note(self, step: ClipStep, pitch: Pitch) -> Option<(usize, u16, Note)> {
