@@ -1,0 +1,162 @@
+#!/usr/bin/env -S python3 -I
+import re
+import sys
+from pathlib import Path
+
+USAGE = """usage: song-times-table [--emulator] TIMES COST
+
+Prints what the songs of the real engine take, beside the estimate. TIMES holds the
+answers of vave-unit to at least 54 status requests, after the test command play-demo was
+sent twice. The lines that start with "values =" count, and the last one of each report
+is used. COST holds the output of just device-cost for the same source.
+
+The slowest block is the one with the largest mean over all rounds, so a single
+interrupt more does not change it. The column "net" is the factor without the share of the
+interrupts, which a loop of known length shows. The estimate holds no misses of the caches.
+
+With --emulator, TIMES comes from the emulator, whose instructions take one cycle each.
+The table then compares numbers of instructions, and the program exits 1 when a song
+differs from the estimate by more than 3 percent without the interrupts.
+
+Exits 1 when a report is missing or a file holds something else."""
+
+SONGS = ("busy", "load", "drums", "slowest")
+TRACKS = {
+    "busy": ("Sampler", "Synthesizer", "Synthesizer", "Drums"),
+    "load": ("Sampler", "Synthesizer", "Synthesizer", "Drums"),
+    "drums": ("Synthesizer", "Synthesizer", "Drums", "Drums"),
+    "slowest": ("Synthesizer", "Synthesizer", "Drums", "Drums"),
+}
+MIXER = ("Mix", "Delay", "Reverb", "Limiter")
+PARTS = 11
+LOOP = len(SONGS) * PARTS
+REPORTS = LOOP + 10
+BLOCK_CYCLES = 928_798
+# What each core may use for the sound, and both together.
+BUDGETS = {"CPU0": 371_000, "CPU1": 371_000, "both": 742_000}
+CRYSTAL_MHZ = 24
+FRACTION = 16
+TOLERANCE = 0.03
+
+
+def fail(message):
+    sys.exit(f"song-times-table: rejected, {message}")
+
+
+def read_times(path):
+    """Returns the finished rounds and the values of every report."""
+    reports = {}
+    for line in Path(path).read_text().splitlines():
+        match = re.fullmatch(r"\s*values = (\d+) (\d+) (\d+) (\d+)\s*", line)
+        if match:
+            first, *values = map(int, match.groups())
+            reports[first & 0xFF] = (first >> 8, values)
+    missing = [number for number in range(REPORTS) if number not in reports]
+    if missing:
+        fail(f"{path} lacks the reports {missing}")
+    rounds = min(count for count, _ in reports.values())
+    if rounds == 0:
+        fail(f"{path} holds a report from before the end of the first round")
+    return rounds, [reports[number][1] for number in range(REPORTS)]
+
+
+def read_cost(path, column):
+    """Returns the figures of each song and of its stages."""
+    songs = {}
+    song = None
+    for line in Path(path).read_text().splitlines():
+        match = re.fullmatch(r"(\s*)([\w-]+)((?:\s+\d+)+)", line)
+        if not match:
+            song = None if not line.startswith(" ") else song
+            continue
+        figures = [int(figure) for figure in match[3].split()]
+        if not match[1]:
+            song = songs.setdefault(match[2], {})
+            song["total"] = figures[column]
+        elif song is not None:
+            song[match[2]] = figures[column]
+    return songs
+
+
+def main(argv):
+    emulated = argv[:1] == ["--emulator"]
+    paths = argv[emulated:]
+    if len(paths) != 2 or paths[0] in ("-h", "--help"):
+        print(USAGE)
+        return 0 if paths[:1] in (["-h"], ["--help"]) else 2
+    # The columns of device-cost are the instructions, then low, high, and calibrated.
+    costs = read_cost(paths[1], 0 if emulated else 3)
+    rounds, reports = read_times(paths[0])
+    cycles_per_tick = 10 if emulated else 320 / CRYSTAL_MHZ
+    unit = "instructions" if emulated else "cycles"
+
+    def cycles(value):
+        return value * cycles_per_tick / FRACTION
+
+    loop_mean, loop_smallest, _ = reports[LOOP]
+    interrupts = 1 - loop_smallest / loop_mean
+    print(f"thousands of {unit} for a block of 128 frames, {rounds} rounds")
+    print(f"the interrupts take {interrupts:.1%} of the time")
+    print(
+        f"{'song':<8} {'part':<16} {'estimate':>8} {'mean':>7} {'slowest':>7} {'largest':>7}"
+        f" {'factor':>6} {'net':>6} {'budget':>6} {'of it':>6} {'of block':>8}"
+    )
+    wrong = []
+
+    def show(song, part, estimate, rows, budget=None):
+        mean, slowest, largest = (sum(row[place] for row in rows) for place in range(3))
+        mean, slowest, largest = cycles(mean), cycles(slowest), cycles(largest * FRACTION)
+        text = f"{song:<8} {part:<16} "
+        text += f"{estimate / 1000:8.1f}" if estimate else f"{'-':>8}"
+        text += f" {mean / 1000:7.1f} {slowest / 1000:7.1f} {largest / 1000:7.1f}"
+        net = slowest / estimate * (1 - interrupts) if estimate else None
+        text += f" {slowest / estimate:6.2f} {net:6.2f}" if estimate else f" {'-':>6} {'-':>6}"
+        if budget:
+            text += f" {budget / 1000:6.0f} {slowest / budget:6.2f} {slowest / BLOCK_CYCLES:8.2f}"
+        print(text)
+        return net
+
+    for number, song in enumerate(SONGS):
+        rows = reports[number * PARTS : (number + 1) * PARTS]
+        of_both = costs.get(f"song-{song}")
+        if of_both is None:
+            fail(f"{paths[1]} does not hold song-{song}")
+        of_cores = [costs.get(f"song-{song}-cpu{core}") for core in range(2)]
+        for part, row, cost in zip(BUDGETS, rows, (*of_cores, of_both)):
+            net = show(song, part, cost and cost["total"], [row], BUDGETS[part])
+            if emulated and net is not None and abs(net - 1) > TOLERANCE:
+                wrong.append(f"song-{song} {part}")
+        tracks = rows[3:7]
+        kinds = TRACKS[song]
+        if all(of_cores):
+            groups = [(range(0, 2), of_cores[0]), (range(2, 4), of_cores[1])]
+        else:
+            groups = [(range(0, 4), of_both)]
+        for places, cost in groups:
+            for kind in dict.fromkeys(kinds[place] for place in places):
+                same = [place for place in places if kinds[place] == kind]
+                name = f"{kind} {'+'.join(str(place + 1) for place in same)}"
+                # A share of one track alone has no line for its only stage.
+                estimate = cost.get(kind, cost["total"])
+                show(song, name, estimate, [tracks[place] for place in same])
+        for name, row in zip(MIXER, rows[7:]):
+            show(song, name, of_both.get(name), [row])
+
+    print(f"\nthousands of {unit} of each stage of the busy song, run three times in a row")
+    print(f"{'stage':<16} {'first':>7} {'second':>7} {'third':>7} {'third/first':>11}")
+    names = [f"{kind} {place}" for place, kind in enumerate(TRACKS["busy"], 1)]
+    for name, runs in zip([*names, *MIXER], reports[LOOP + 1 :]):
+        first, second, third = (cycles(run) / 1000 for run in runs)
+        print(f"{name:<16} {first:7.1f} {second:7.1f} {third:7.1f} {third / first:11.2f}")
+    after_loop, directly = (cycles(value) / 1000 for value in reports[-1][:2])
+    print(
+        f"\na block of the busy song after the rest of the main loop: {after_loop:.1f}, "
+        f"the next one directly after it: {directly:.1f}"
+    )
+    if wrong:
+        fail(f"more than {TOLERANCE:.0%} from the estimate: {', '.join(wrong)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

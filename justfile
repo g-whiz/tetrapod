@@ -304,7 +304,7 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-emulator-runner test-emulator-runner check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-frame-sizes check-device-flash-code check-device-build-record check-device-package check-device-prototype device-drawing-cost check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test check-device-self-test device-size
+check-device: check-emulator-runner test-emulator-runner check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-frame-sizes check-device-flash-code check-device-build-record check-device-package check-device-prototype check-device-song-times device-drawing-cost check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test check-device-self-test device-size
 
 # Check that the release build starts the display with the whole list of commands, shows its screens and lights, obeys the keys, plays the song no louder than a quarter of full scale, answers status requests, that its emulator build also logs, and that its default build holds no address of the log register
 [group('device')]
@@ -445,6 +445,19 @@ check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmw
 [group('device')]
 device-cost: (device-build "vave-dsp-check")
     @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin
+
+# Let the test build time the songs of the real engine in the emulator, collect its reports as the host does, and check that the instructions of each song are within 3 % of those of device-cost
+[group('device')]
+check-device-song-times: (device-build "vave-firmware-test") (device-build "vave-dsp-check")
+    @scripts/emulator-runner run -- song-times target/device/vave-firmware-test.bin target/device/song-times.txt
+    @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin >target/device/cost.txt
+    @scripts/song-times-table --emulator target/device/song-times.txt target/device/cost.txt
+
+# Print what the songs of the real engine take on the unit, beside the estimate and the budget. FILE holds the answers to at least 54 status requests, which the test build gives after its second command play-demo
+[group('device')]
+song-times FILE: (device-build "vave-dsp-check")
+    @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin >target/device/cost.txt
+    @scripts/song-times-table "$1" target/device/cost.txt
 
 # Estimate the cycles that each screen of the interface needs, for a whole picture, for a later one, and for the slowest step, from the instructions that the emulator runs. The four scenes of the demo play, then full clips, and then clips with long notes. Fails when a step needs more than 20 % of a block of audio
 [group('device')]

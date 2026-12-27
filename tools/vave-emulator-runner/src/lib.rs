@@ -54,6 +54,7 @@ mod ram_timing;
 mod ram_timing_report;
 mod recovery;
 mod results;
+mod song_times;
 mod unit;
 
 pub use block::{BlockError, check_block};
@@ -71,3 +72,4 @@ pub use ram_timing::{CommandCycles, RamTimingCheck, RamTimingError, check_ram_ti
 pub use ram_timing_report::{TimingReport, report_ram_timing};
 pub use recovery::{RecoveryError, check_recovery};
 pub use results::{ResultsError, check_results};
+pub use song_times::measure_songs;

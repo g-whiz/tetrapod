@@ -13,7 +13,7 @@ use vave_emulator_runner::{
     BlockCost, Cost, CostFigure, ImageCost, Output, Package, RamTimingCheck, Step, StopAt,
     check_block, check_instrument, check_prototype, check_ram_reader, check_ram_timing,
     check_recovery, check_results, compare_cost_table, emulator_package, holds_log_register,
-    largest_stages, measure_cost, measure_drawing, record, report_ram_timing,
+    largest_stages, measure_cost, measure_drawing, measure_songs, record, report_ram_timing,
 };
 use vave_kernels::{BLOCK_FRAMES, RESULTS_END, load::Stage};
 use vave_ram_timing::{CASES, FIRST_COMMAND, IMAGE_START, RESULT_WORDS, RESULTS_START, Results};
@@ -21,6 +21,7 @@ use vave_ram_timing::{CASES, FIRST_COMMAND, IMAGE_START, RESULT_WORDS, RESULTS_S
 const USAGE: &str = "usage: vave-emulator-runner CHECK IMAGE ...
        vave-emulator-runner package PACKAGE OUTPUT
        vave-emulator-runner emulator-package IMAGE OUTPUT
+       vave-emulator-runner song-times IMAGE OUTPUT
        vave-emulator-runner ram-timing-estimate PROGRAM OUTPUT
        vave-emulator-runner ram-timing-executed PROGRAM OUTPUT
        vave-emulator-runner ram-timing-arguments
@@ -68,6 +69,8 @@ application for the application area of the flash and nothing else, and writes
 the application to OUTPUT, which the other checks can boot.
 emulator-package packs IMAGE into a .fwsc file that the web version of the
 emulator opens. Never install it on a unit.
+song-times lets a test build time the songs of the real engine, and writes its
+reports to OUTPUT, one in each line, as vave-unit prints them.
 ram-timing-estimate writes the results that PROGRAM would give if the lowest
 estimate were right, in the form that ram-timing-report reads.
 ram-timing-executed runs the check ram-timing, and writes the address of each
@@ -93,6 +96,7 @@ fn main() -> io::Result<ExitCode> {
         ("emulator-package", [image, output]) => {
             return convert(image, output, |image| Ok((emulator_package(image), None)));
         }
+        ("song-times", [image, output]) => return convert(image, output, song_times),
         ("ram-timing-estimate", [program, output]) => {
             return convert(program, output, |program| {
                 let summary = format!("wrote the lowest estimate to {output}");
@@ -193,6 +197,18 @@ fn unpack(file: &[u8]) -> Converted {
         package.application().len()
     );
     Ok((package.application().to_vec(), Some(summary)))
+}
+
+fn song_times(image: &[u8]) -> Converted {
+    let mut lines = Vec::new();
+    for [first, second, third, fourth] in measure_songs(image)? {
+        writeln!(lines, "values = {first} {second} {third} {fourth}")
+            .map_err(|error| error.to_string())?;
+    }
+    Ok((
+        lines,
+        Some("times the songs and reports every part".to_owned()),
+    ))
 }
 
 fn ram_timing_arguments() -> String {

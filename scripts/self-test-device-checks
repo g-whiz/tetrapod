@@ -580,6 +580,23 @@ done
 expect_failure "no symbols of functions" "${root}/scripts/check-wide-math" "${work}/none.elf"
 expect_failure "only functions that are exceptions" "${root}/scripts/check-wide-math" "${work}/exempt.elf"
 
+# Every part of a song takes 1,000 ticks in these reports, which are 10,000 instructions.
+for number in {0..53}; do
+    printf 'values = %s 16000 16000 1000\n' "$((256 + number))"
+done >"${work}/times.txt"
+head -n 53 "${work}/times.txt" >"${work}/short-times.txt"
+{ cat "${work}/times.txt" && printf 'values = 7 1 1 1\n'; } >"${work}/new-times.txt"
+for song in busy load drums slowest; do
+    printf 'song-%s 10000 1 1 1\n' "${song}" "${song}-cpu0" "${song}-cpu1"
+done >"${work}/cost.txt"
+sed 's/^song-drums 10000/song-drums 9600/' "${work}/cost.txt" >"${work}/other-cost.txt"
+table="${root}/scripts/song-times-table"
+"${table}" --emulator "${work}/times.txt" "${work}/cost.txt" >"${work}/table.txt"
+expect_failure "more than 3% from the estimate: song-drums both" "${table}" --emulator "${work}/times.txt" "${work}/other-cost.txt"
+expect_failure "lacks the reports [53]" "${table}" "${work}/short-times.txt" "${work}/cost.txt"
+expect_failure "from before the end of the first round" "${table}" "${work}/new-times.txt" "${work}/cost.txt"
+expect_failure "does not hold song-busy" "${table}" "${work}/times.txt" "${work}/times.txt"
+
 status=0
 count="${#cases[@]}"
 for case in "${cases[@]}"; do

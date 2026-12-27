@@ -38,7 +38,7 @@ The sounds are those of `vave-demo` (Section 4 of `docs/design/interface-code.md
 | `lights` | Tells which lights are on and which ones pulse, one bit for each key and button. The interface lets none pulse yet. |
 | `draw_next` | Prepares the next part of a waveform, or draws the next step of a picture when it is due, and passes on each region that changed. The next picture is due 40 ms after the end of the last one. When both are due, they take turns, so a knob that turns all the time does not stop the pictures. |
 | `note_block`, `take_load` | Collect and return the figures of the load report (Section 4.1 of `docs/design/clock-and-status.md`) |
-| `play_demo` | Starts a scene as its key does, for the test command `17` |
+| `play_demo` | Starts a scene as its key does, for the test command `17`. The second call starts the measurement of Section 3.2. |
 
 The crate exists so that most changes stay out of the dependency hash. The hash covers `main.rs`, but no safe crate of the workspace except `vave-recovery`, `vave-panel`, and the files `lib.rs`, `lights.rs`, and `limit.rs` of `vave-app`. The service interrupt uses `lights.rs` (Section 5.1). `lib.rs` is covered because it decides which functions the firmware calls. The interface can let a light pulse without a new bootstrap session, because `App::lights` is not covered. Of the crates with sounds and screens, `main.rs` names only `vave-app`, so other sounds and screens need no new bootstrap session, as long as `lib.rs` stays the same.
 
@@ -50,11 +50,39 @@ The memory of an `App` lies in a `Storage`, which the firmware keeps in a static
 
 ### 3.1. Other Contents
 
-A later version of the crate can measure a whole song instead of running the interface, without a new bootstrap session. The hashed files leave these choices to it (proposal):
+A version of the crate can measure instead of running the interface, without a new bootstrap session. The hashed files leave these choices to it, and Section 3.2 uses them:
 
 - Memory: `vave-app` defines the type `Storage`. All statics of the image together have 476 KiB. A static whose start value is not all zero is stored in the image as a whole, zeros included, and counts for the part from `0x01C40000` on, which has 220 KiB. Large values therefore start uninitialized in a `StaticCell` and are set up at run time.
 - Values: the status message carries the blocks since the start and four numbers of 28 bits that `vave-app` chooses.
 - Time: `App::new` takes a function that returns the ticks of the 24 MHz crystal. The present version gives two times in these ticks as the first two values: the longest input, and the longest call of `draw_next` with its transfer to the display, each since the last answer. The other two values are 0.
+
+### 3.2. Measurement of the Real Engine
+
+The second test command `17` since the start replaces the instrument with a measurement, until the next reset. `vave-app` then plays silence, takes no input, draws nothing, and shows no lights. The recovery core, USB, and the status message go on as before. Nothing writes to the flash.
+
+`SongPlayer` of `vave-kernels` plays the songs `song-busy`, `song-load`, `song-drums`, and `song-slowest` (Section 5.6 of `docs/design/benchmark.md`), one block of 128 frames in each call of `advance`. The audio output and the messages get their turn between two blocks. A round consists of these steps:
+
+1. All 8 blocks of each song, with the time of each of the four tracks and of the four stages of the mixer.
+2. The busy song again: the block 1 after the rest of the main loop, and the block 2 directly after it.
+3. One block of the busy song in which each stage runs three times in a row. The code of a stage whose loop fits into the cache is then there from the second run on.
+4. A loop of known length, 32 times. Some runs meet no interrupt, so its smallest and its mean time show what the interrupts take.
+
+The rounds end after 1,000. The four values of the status message are then one of 54 reports, and each answer gives the next one:
+
+| Report | Second value | Third value | Fourth value |
+| --- | --- | --- | --- |
+| 0 to 43: 11 parts of each song, which are the share of CPU0, that of CPU1, both together, and the 8 stages | Mean of all blocks | Mean of the slowest block of the song | Largest single time |
+| 44: the loop | Mean | Smallest | Largest |
+| 45 to 52: the 8 stages in a row | Mean of the first run | Mean of the second one | Mean of the third one |
+| 53: two blocks | Mean of the block after the main loop | Mean of the block directly after it | 0 |
+
+The first value holds the number of the report in its lower 8 bits and the finished rounds above them. Mean times and the smallest one are in sixteenths of a tick of the 24 MHz crystal, and the largest ones in ticks.
+
+One core renders both shares, one after the other. The figures therefore leave out that both cores share the bus and the flash, what the exchange between them takes, and that each core has only its own share in its cache. They include the interrupts, which run only on CPU0 later.
+
+`just check-device-song-times` runs this in the emulator and compares the numbers of instructions with those of `just device-cost`. They differ by at most 2% without the interrupts, and the check allows 3%. `just song-times FILE` prints the table for answers of the unit.
+
+The code runs from the flash, and this version cannot place it in RAM for a comparison. That needs unsafe code, because a section is chosen with an unsafe attribute, and the check of the build accepts unsafe code only in files that the dependency hash covers.
 
 The recovery core reads every message itself in the service interrupt, before the main loop sees it. The main loop takes at most 64 packets in a pass, so a host that never stops sending does not keep it from the audio.
 
