@@ -23,6 +23,7 @@ use core::f32::consts::LN_2;
     reason = "the limited exponent plus 126.5 lies between 0 and 254"
 )]
 #[must_use]
+#[inline(never)]
 pub fn exp2(x: f32) -> f32 {
     let x = if x > -126.0 { x } else { -126.0 };
     let x = if x < 127.0 { x } else { 127.0 };

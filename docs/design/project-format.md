@@ -879,13 +879,13 @@ The kernels `store-usual` and `store-largest` save, check, and load a project of
 
 | Function | Stack in bytes | Usual project, in cycles | Largest project, in cycles |
 | --- | --- | --- | --- |
-| `Store::scan` | 1,088 | 338,921 | 1,222,765 |
+| `Store::scan` | 1,088 | 338,921 | 1,222,898 |
 | `Store::save`, before a write | 2,536 | 553,671 | 1,958,277 |
-| `Store::save`, which returns `AlreadySaved` | 2,536 | 1,787,958 | 7,055,616 |
-| `Save::step`, the longest call | 3,848 | 448,863 | 1,491,176 |
-| `Save::step`, all calls | 3,848 | 7,289,579 | 29,385,248 |
-| `Store::check` | 1,492 | 709,429 | 2,455,142 |
-| `Store::load`, with its check | 2,088 | 1,680,722 | 6,511,341 |
+| `Store::save`, which returns `AlreadySaved` | 2,536 | 1,788,090 | 7,055,608 |
+| `Save::step`, the longest call | 3,848 | 448,730 | 1,491,036 |
+| `Save::step`, all calls | 3,848 | 7,289,584 | 29,385,115 |
+| `Store::check` | 1,492 | 709,429 | 2,455,274 |
+| `Store::load`, with its check | 2,104 | 1,675,982 | 6,533,980 |
 | `Store::delete` | 2,000 | | |
 | `Delete::step` | 2,376 | | |
 

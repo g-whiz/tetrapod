@@ -324,6 +324,7 @@ fn start_hit(hits: &mut [Hit], number: usize, note: NoteStart) {
 
 impl Melodic {
     /// Returns whether the instrument accepted every change.
+    #[inline(never)]
     fn take(&mut self, events: impl Iterator<Item = Event>) -> bool {
         let mut is_accepted = true;
         for event in events {

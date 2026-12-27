@@ -115,14 +115,14 @@ struct Rates {
 }
 
 impl Rates {
-    fn new(constants: &Constants, settings: &Settings) -> Self {
-        let [burst, last_burst] = burst_factors(constants, settings.decay);
+    /// Creates the rates of a new clap, with the smoothing of its tone.
+    ///
+    /// All others are 0 until the first segment [follows](Self::follow) their settings, which
+    /// therefore start as changed.
+    fn new(constants: &Constants, tone_ratio: f32) -> Self {
         Self {
-            factors: [burst, last_burst, tail_factor(settings.tail_decay)],
-            smoothing: [
-                shift_smoothing(constants.tail_hertz, ratio(settings.tone.semitones())),
-                shift_smoothing(constants.low_cut, ratio(settings.low_cut.semitones())),
-            ],
+            factors: [0.0; 3],
+            smoothing: [shift_smoothing(constants.tail_hertz, tone_ratio), 0.0],
         }
     }
 
@@ -214,11 +214,12 @@ impl Clap {
     #[must_use]
     pub fn new(kind: Kind, seed: u32, settings: Settings) -> Self {
         let constants = kind.constants();
+        let tone_ratio = ratio(settings.tone.semitones());
         Self {
             constants,
             settings,
-            changes: Changes::NONE,
-            rates: Rates::new(constants, &settings),
+            changes: Changes(DECAY | TAIL_DECAY | LOW_CUT),
+            rates: Rates::new(constants, tone_ratio),
             segment: Segment::NEW,
             bursts_left: BURSTS - 1,
             wait: frames(settings.spacing),
@@ -229,7 +230,7 @@ impl Clap {
             tail_low: 0.0,
             filter: Filter::new(
                 Output::Band,
-                shifted(constants.hertz, ratio(settings.tone.semitones())),
+                shifted(constants.hertz, tone_ratio),
                 resonance(constants),
             ),
             low: 0.0,
@@ -254,6 +255,7 @@ impl Clap {
     /// Writes the next samples over `output`.
     ///
     /// The function is safe to call in the audio path.
+    #[inline(never)]
     pub fn render(&mut self, output: &mut [f32]) {
         let mut rest = output;
         while !rest.is_empty() {

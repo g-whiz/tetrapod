@@ -18,6 +18,7 @@ use core::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 /// assert!((tan(1.0) - 1.557_407_7).abs() < 0.000_01);
 /// ```
 #[must_use]
+#[inline(never)]
 pub fn tan(x: f32) -> f32 {
     let x = if x > -1.5 { x } else { -1.5 };
     let x = if x < 1.5 { x } else { 1.5 };
