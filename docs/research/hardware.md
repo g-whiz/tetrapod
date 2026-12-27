@@ -309,7 +309,7 @@ The cost of a miss was fitted to the means of `song-busy` and to the runs in a r
 - Lines of 32 bytes and random replacement fit clearly worse in this size.
 - A miss costs 408 to 520 cycles in these four shapes. Section 4.2 gives 411 (1.29 us at 320 MHz, calculated) and 480 from other projects.
 
-The songs that were not fitted show the error of the model. The values are for the slowest block. "Recording" is calculated from the 7 rounds, and "live" is what `just song-times-model` gave in 2 to 3 rounds. The recipe now runs the model of Section 2.5.5:
+The songs that were not fitted show the error of the model. The values are for the slowest block. "Recording" is calculated from the 7 rounds, and "live" is what `just song-times-model` gave in 2 to 3 rounds. The recipe now runs the model of Section 2.5.9:
 
 | Song | Fitted | Unit | Recording | Error | Live | Error |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -392,9 +392,9 @@ The second image ran on the unit on 2026-12-27, for 200 rounds at 320 MHz. It is
 - Against the first image, the slowest block of both cores takes 12 to 17% less.
 - No song fits, as predicted. The slowest block takes 2.1 to 3.1 times the 1,114 thousand cycles of both cores.
 
-#### 2.5.5. Model From the Small Cases
+#### 2.5.5. First Model From the Small Cases
 
-This model replaces the one of Section 2.5.2. The songs of the second image had no part in its fit, so they are its test. It has caches of 32 KiB in 8 ways with lines of 64 bytes, least recently used, one for instructions and one for constants. Everything else comes from the small cases:
+This model replaced the one of Section 2.5.2, and Section 2.5.9 replaces it in turn. Its values stay here because the predictions of Section 2.5.7 come from it. The songs of the second image had no part in its fit, so they are its test. It has caches of 32 KiB in 8 ways with lines of 64 bytes, least recently used, one for instructions and one for constants. Everything else comes from the small cases:
 
 | Part | Value | Evidence |
 | --- | --- | --- |
@@ -404,7 +404,7 @@ This model replaces the one of Section 2.5.2. The songs of the second image had 
 | Missing line of constants behind the one before it | 392 cycles | The same |
 | Instructions of an interrupt | 1.2 times their cost elsewhere | Fitted to the loop |
 | Lines that an interrupt uses besides those that the emulator sees | 32 | Chosen by the cases near the size of the cache |
-| Costs of instructions | Section 2.5.6 | Measured |
+| Costs of instructions | Those of the second image | Measured |
 
 The error of the fit is 11% (root mean square). The number of additional lines is the least certain value. Between 16 and 40, the cases near the size of the cache fit almost equally well, with 21 to 22%. With 64 lines, the songs would come out within 2%, but these cases would fit worse, with 28%. A choice by the songs would take away their use as a test, so 32 stays.
 
@@ -447,40 +447,45 @@ Track 1 is a sampler in the first two songs and a synthesizer in the others. Tra
 - The synthesizers are explained only in part. They come out 6 to 14% too low, also in the runs in a row. A synthesizer track without notes, or without modulation, comes within 3%, so the error grows with the amount of code (calculated). More lines that are pushed out than the model assumes are therefore a more likely cause than the cost of an instruction (inferred).
 - The root mean square of the errors is 6% for the stages of the songs and 7% for the stages in a row.
 
-`just song-times-model FILE` runs the image with this model. It does so for only 2 to 3 rounds, in which an interrupt falls into a short stage by chance. Its totals for both cores are 5 to 7% too low, as in the table. Its single stages scatter much more, with a root mean square of 13%, which is no better than with the old model. The live figures therefore serve for totals only.
+`just song-times-model FILE` ran the image with this model for only 2 to 3 rounds, in which an interrupt falls into a short stage by chance. Its totals for both cores are 5 to 7% too low, as in the table. Its single stages scatter much more, with a root mean square of 13%, which is no better than with the old model. The live figures therefore serve for totals only.
 
 #### 2.5.6. Best Rates That the Core Has Reached
 
-This table is for lower bounds. It holds the lowest cost that a case on the unit has shown. A bound from it is valid only for instructions that this table lists, because the cases of the last table are missing. The cases of the second image ran at 320 MHz from the cache for instructions. Their figures are exact to about 15%, because the interrupts fall into them by chance. The figures of Section 2.2 have no interrupts and are exact to about 1%, for RAM at 48 MHz.
+This table is for lower bounds. It holds the lowest cost that a case on the unit has shown. A bound from it is valid only for instructions that this table lists, because the cases of the last list are missing. The figures at 320 MHz are the smallest times of the third image, with the code in the cache and no interrupt, unless a row says otherwise. A smallest time is exact to one tick or 13 cycles, which is under 1% of most cases. Each case takes about 390 cycles besides its passes, which are taken off (calculated). The figures of Section 2.2 are for RAM at 48 MHz.
 
 | Operation | Best cost in cycles | Where |
 | --- | --- | --- |
 | Integer addition, logic, shift, move | 1, so one instruction for each cycle | Both |
+| Integer operation marked to run with a load | 0 beside the 2 of the load, also if it uses the value that the load before it read | 320 MHz |
 | `f32` addition or multiplication | 2, also when four independent sums take turns, so they are not pipelined | Both |
-| `f32` multiply-add, in a chain | 4 (Section 2.2), 4 to 5.3 at 320 MHz | Both |
+| `f32` multiply-add | 4, also when four chains take turns | Both |
+| `f32` sum of products from RAM, with the multiply-add marked beside a load | About 7 for each element with two loads, against 8 without the mark, and the jump of the loop besides | 320 MHz |
 | `f32` division | 4 | Both |
 | 32-bit product | 2, and 1 more before its value is used | Both |
-| 64-bit product, upper half | About 4.5 | 320 MHz. The table of Section 2.1 gives 2. |
-| Integer division | About 18 | 320 MHz. The table of Section 2.1 gives 10. |
-| Load from RAM of 8, 16, or 32 bits | 2, and 1 more if the next instruction uses the value | 320 MHz. Section 2.2 gives half a cycle for this wait. |
-| Load from RAM of 64 bits | 2, and half a cycle more for the wait, so up to 4 bytes for each cycle | 320 MHz |
-| Store to RAM of 8 to 64 bits | 1, so up to 8 bytes for each cycle | 320 MHz. The table of Section 2.1 gives 1.5 to 2. |
-| Condition over the next instructions | 1, and about 2 more when they run | 320 MHz |
+| 64-bit product, upper half | 2, and 1 more before its value is used | 320 MHz |
+| Load of 32 bits and a 64-bit multiply-accumulate beside it | 3.2 for each value | 320 MHz |
+| Integer division | About 19 | 320 MHz. The table of Section 2.1 gives 10. |
+| Load from RAM of 8, 16, or 32 bits | 2, and 1 more if the next instruction uses the value, so up to 2 bytes for each cycle | 320 MHz. Section 2.2 gives half a cycle for this wait. |
+| Read where each address comes from the one before | 6 with one operation on the value | 320 MHz |
+| Store to RAM of 8, 16, or 32 bits | 1 alone or in twos, so up to 4 bytes for each cycle. About 1.4 for each of 8 in a row | 320 MHz. The table of Section 2.1 gives 1.5 to 2. |
+| Load, operation, and store of the same word in one instruction | 2.5, against 4 in three instructions | 320 MHz |
+| Condition over the next instructions | 1, and 1 to 2 more when they run | 320 MHz |
 | Jump back at the end of a loop | 6 | Both |
 | Jump forward | 9 | Section 2.2 |
-| Missing line of 64 bytes, instructions | 435 in order and 546 after a jump | 320 MHz (fitted) |
-| Missing line of 64 bytes, constants | 392 in order and 355 alone | 320 MHz (fitted) |
+| Jump to an instruction of 4 bytes that does not start at a multiple of 4 | 1 more than the jump | 320 MHz |
+| Missing line of 64 bytes, instructions | 484 in order and 746 after a jump | 320 MHz (fitted, Section 2.5.9) |
+| Missing line of 64 bytes, constants | 473 when most of the line is read | 320 MHz (fitted, Section 2.5.9) |
 
-- No case shows more than one instruction in a cycle. The compiler marks about 4,900 instructions of the image to run in parallel with the next one (counted), and no case times such a pair alone. For pairs of `f32` instructions with a load or a store, Section 2.1 gives the cost of the longer one from another project.
-- Evenkeel gives 6.8 cycles for a load of 16 bits from RAM and 5.2 for a multiply-add in a chain, at 360 MHz ([EVENKEEL] `firmware/main.c`, code, High). The load is not confirmed: the whole pass of the loop with a load of 16 bits, an exclusive or, and a jump took 8.7 to 10.5 cycles on this unit, and the jump alone takes 6.
-- The costs of [ISA-LLVM] agree: 2 for a load, 2 for `f32` additions and products, about 2 more for the block after a condition, and 1.5 for a store, which is a little above this unit.
-- Unexplained cases remain. The loops with branches take 8 to 11% more than the model, a chain of reads 22 to 28% more, and the limiter alone, again after itself, 25% more.
+- The first version of this table, from the second image, gave 4.5 cycles for the 64-bit product. The case waited for the products, and its smallest time was not kept. It also gave 4 bytes for a cycle for loads of 64 bits and 8 for stores. The disassembly shows that the compiler writes each of these as two accesses of 32 bits, so no case has shown the speed of a true 64-bit access.
+- No case shows two integer instructions in a cycle without a load or a store. The loop `TwoSums` takes one cycle for each of its 16 operations.
+- The stores fit a RAM that takes one write in 1.5 cycles and lets the core go on while one write waits (inferred). For n stores in a row, this gives n and half a cycle for each one after the second.
+- Evenkeel gives 6.8 cycles for a load of 16 bits from RAM and 5.2 for a multiply-add in a chain, at 360 MHz ([EVENKEEL] `firmware/main.c`, code, High). This unit confirms neither.
+- The costs of [ISA-LLVM] agree: 2 for a load, 2 for `f32` additions and products, about 2 more for the block after a condition, and 1.5 for a store.
 
-These cases are missing for a proof of a lower bound. The test build now has cases for the first two points, which have not run on the unit. Section 5.8 of `docs/design/benchmark.md` lists them, and Section 5.9 there plans the others:
+These cases are missing for a proof of a lower bound. Section 5.8 of `docs/design/benchmark.md` says which of them a new image can hold, and Section 5.9 there plans the others:
 
-- An integer instruction with a load or a store in one packet.
-- A multiplication or multiply-add in one packet with a load.
 - Two integer instructions without a load or a store in one packet. The compiler marks no such pair in the new cases.
+- True loads and stores of 64 bits.
 - Dual 16-bit instructions, which the compiler does not emit, and a multiply-add of 16 bits with saturation. The authors of fm1-emu give 1.2 cycles for the latter ([EMU] `docs/paper/fm1-paper.tex`, code, Medium).
 - The hardware loop `rep`, which saves the 6 cycles of the jump.
 - `copex`, which felucca-bsp gives about 16 cycles for a sine and a cosine ([BSP] `docs/ACCEL.md`, code, Medium).
@@ -506,6 +511,122 @@ These cases test the assumptions of the model (thousand cycles, with the interru
 | `whole(24), lines(24)` | 48 | About 320 more if code and constants shared one cache of 32 KiB, because all their 768 lines would then miss (calculated) |
 | `Mix(FloatSum)`, `Mix(FloatSumsApart)` | 31, 29 | Whether sums that take turns overlap |
 | `ShiftedOperation` beside `Operation` | Equal, apart from the interrupts | Whether the place of a loop costs anything |
+
+#### 2.5.8. Third Image
+
+The third image ran on the unit on 2026-12-27, for 400 rounds at 320 MHz. It is the silent test build of commit `1590431c`. The interrupts took 16.4% of the time (calculated from the loop). The figures are thousands of cycles (measured):
+
+| Song | CPU0, slowest | CPU1, slowest | Both, slowest | Expected in Section 2.5.7 | Both, mean |
+| --- | --- | --- | --- | --- | --- |
+| `song-busy` | 786 | 1,607 | 2,392 | 2,360 to 2,420 | 1,921 |
+| `song-load` | 953 | 1,643 | 2,596 | 2,580 to 2,640 | 1,955 |
+| `song-drums` | 897 | 2,108 | 3,005 | 2,990 to 3,060 | 2,382 |
+| `song-slowest` | 1,163 | 2,427 | 3,590 | 3,460 to 3,540 | 2,948 |
+
+- Three totals are in the expected range, and `song-slowest` is 1% above it.
+- No song fits. The slowest block takes 2.1 to 3.2 times the 1,114 thousand cycles of both cores (calculated).
+
+One block of `song-busy` ran each stage three times in a row, in thousands of cycles (measured):
+
+| Stage | First run | Second run | Third run |
+| --- | --- | --- | --- |
+| Sampler | 242 | 124 | 109 |
+| First synthesizer | 302 | 223 | 215 |
+| Second synthesizer | 235 | 223 | 215 |
+| Drum kit | 647 | 571 | 563 |
+| Sum of the tracks | 61 | 33 | 31 |
+| Delay | 102 | 63 | 64 |
+| Reverb | 167 | 102 | 98 |
+| Limiter | 24 | 15 | 16 |
+
+The cases answer the questions for which they were made:
+
+- **Places.** Where a loop starts matters by one rule only. A taken jump costs 1 cycle more if it goes to an instruction of 4 bytes that does not start at a multiple of 4. An instruction of 2 bytes there costs nothing. The heads of loops, called functions, and the instruction after a call follow this rule.
+- **Sizes.** Straight code of up to 20 KiB runs again without a miss in its smallest time. At 24 KiB, its mean is 2.6 times its smallest time, and from 28 KiB on the misses take most of the time. Constants of 32 KiB still fit almost without a miss, and those of 33 KiB take 4.5 times as long.
+- **Caches.** 24 KiB of code and 24 KiB of constants in turn took 57 thousand cycles. In one shared cache of 32 KiB, all 768 lines would miss, for about 320 thousand more (calculated). One core therefore has a cache for each. Whether both cores share them is open.
+- **Order.** Code from the last line to the first takes about as long as in order: 78 against 75 thousand cycles for 8 KiB. For constants, both directions are equal within 1%.
+- **Place in a line.** Four reads spread over a missing line of constants take about 400 cycles for the line, one read takes about 460, and a line of which every word is read delays the core by about 200 to 270 (calculated). The core therefore goes on while the rest of the line arrives (inferred). A read from the last word of each line took next to nothing in its smallest time and 6 thousand cycles in the mean, which no rule here explains.
+- **Transfer to the display.** Beside a transfer, the means of `first code(4)`, `first shuffled(4)`, `Copy`, and `again code(16)` were 7.2, 2.6, 1.1, and 0.9 thousand cycles higher. The one interrupt at the end of a transfer can explain this, and so can a shared bus. The smallest times of these cases were not kept, so the two cannot be told apart.
+- **Unexplained cases of the second image.** The limiter alone and the chain of reads are within 2% of the instruction costs in their smallest times, so interrupts raised their means. The loops with branches fit within 3% with the rule for places. They always contain an interrupt, so this is less certain.
+
+#### 2.5.9. Present Model
+
+This model is the one of `just song-times-model`. It keeps the shape of the caches of Section 2.5.5 and gets its values from the third image. The songs had no part in the fit, so they are its test:
+
+| Part | Before | Now | Evidence |
+| --- | --- | --- | --- |
+| Missing line of instructions after a jump | 546 | 746 | Fitted to the smallest times of cases whose misses are certain |
+| Missing line of instructions behind the one before it | 435 | 484 | The same |
+| Missing line of constants | 355 and 392 | 473 | The same |
+| Time of the instructions in an interrupt | 1.2 | 1.2 | Fitted to the loop |
+| Lines that an interrupt uses besides those that the emulator sees | 32 | 0 | The cases that run code of about the size of the cache again |
+| Costs of instructions | Second image | Section 2.5.6 | Measured |
+
+- The fit used the 15 cases that run or read 4 to 8 KiB after other code or constants, or the parts of the sound for the first time. It leaves an error of 2.4% (root mean square). It includes a start of 829 cycles for each case.
+- 11 cases that read constants with gaps were left out. The value for constants misses some of them by far, by up to 136%. The songs load at most 6 lines of constants in a block, so this hardly matters for them.
+- The costs of the instructions give the smallest times of most loops within 2%, after the 390 cycles for each case. These stay unexplained: a sum of two rows of 16 bits (9% too low), the same with a limit (7% too high), a sum of products of 16 bits (13% too high), one of the two places of the `f32` sum of products (9% too high), the oscillator (6% too low), and `exp2` (3% too high).
+- Few cases have many misses after a jump, so 746 is less certain than 484.
+- The 21 cases that run code again and take more than 20 thousand cycles come out 4% too high on average without additional lines for the interrupts, and 28% too high with 32. The additional lines of the first model made up for a miss that was too cheap.
+
+The errors for the slowest block of each song follow. "Recording" is calculated from 10 rounds with the interrupts spread evenly. "Live" is what `just song-times-model` gave on 2026-12-27:
+
+| Song | Way | CPU0 | CPU1 | Both | Track 1 | Track 2 | Track 3 | Track 4 | Sum | Delay | Reverb | Limiter |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `song-busy` | Recording | +1% | +1% | +1% | +8% | -4% | -7% | 0% | +2% | +13% | +7% | +17% |
+| `song-busy` | Live | +2% | -2% | -1% | +8% | -4% | -11% | 0% | +15% | +24% | +12% | +34% |
+| `song-load` | Recording | +4% | +1% | +2% | +9% | +2% | -5% | +1% | +6% | +6% | +10% | +20% |
+| `song-load` | Live | +5% | -1% | +1% | +11% | +2% | -6% | -1% | +30% | +5% | +14% | +59% |
+| `song-drums` | Recording | -1% | +2% | +1% | +3% | -7% | 0% | +2% | +4% | +4% | +6% | +13% |
+| `song-drums` | Live | -1% | +3% | +1% | +4% | -8% | +1% | +3% | +25% | +10% | +10% | +29% |
+| `song-slowest` | Recording | -6% | +1% | -1% | -1% | -12% | -1% | +1% | -6% | +19% | +10% | +24% |
+| `song-slowest` | Live | -7% | +2% | -1% | -3% | -12% | -1% | +1% | +23% | +12% | +10% | +39% |
+
+- The totals of both cores are within 2% of the unit, in both ways. The first model was 5 to 7% too low for the second image. The common cause was the cost of a miss.
+- The totals are better than the stages, because errors cancel. The second synthesizer comes out up to 12% too low. The short stages of the mixer come out too high, and more so in the live run, where an interrupt falls into them by chance in few rounds.
+- The mean of all blocks comes out 1% too low for the first three songs and 4% for `song-slowest` (recording).
+- An interrupt takes 10.5 thousand cycles beside the loop, which keeps its lines in the cache. In a song, it finds 5 to 6 of its lines pushed out. It then takes about 13.5 thousand cycles, or 21% of the time instead of 16.4% (calculated). A calculation that spreads the figure of the loop over a song is 4 to 8% too low for this reason.
+
+What remains open is smaller. It shows in the runs in a row and in the tracks with fewer parts:
+
+- Tracks that run again directly after themselves come out too low: the drum kit by 10 to 12%, a kit without hits by 11%, and a sampler by up to 9%. The delay, the reverb, and the limiter have small loops and are within 4% there.
+- A higher price of a miss does not reduce these errors, and 5% more for the instructions reduces them only from 8.6 to 7.9% (root mean square, calculated).
+- Thirteen other rules of replacement do not help either. Some fit the sizes of code better, with 16% against 21%, but not the songs.
+- Misses of both caches at once are not the cause in the songs, because a block has at most 6 missing lines of constants beside 1,300 to 2,070 of code (calculated).
+- A transfer to the display is not the cause either. The measurement draws nothing while the songs run, and the USB port carries only the status messages.
+- A write-back would need a cache that holds changed lines. The songs write only to RAM, which no source describes as cached, so this is unlikely (inferred). No case tests it.
+
+The likely causes that remain are lines that the unit loses and the model keeps, and pairs of instructions that no small case holds. Section 5.8 of `docs/design/benchmark.md` lists cases that can separate them.
+
+By this model, the mean block splits like this without the interrupts (calculated):
+
+| Part | `song-busy` | `song-slowest` |
+| --- | --- | --- |
+| Missing lines of code | 47%, about 1,300 lines | 50%, about 2,070 lines |
+| `f32` additions, subtractions, and multiplications | 15% | 16% |
+| Loads | 9% | 8% |
+| Jumps, calls, and returns | 11% | 9% |
+| Waits for a value | 4% | 4% |
+
+#### 2.5.10. What Makes Code Fast on This Chip
+
+This list is for everyone who writes code for the audio path. The costs are cycles at 320 MHz with the code in the cache, from Section 2.5.6. It is ordered by what the songs can gain. None of the figures proves a limit.
+
+1. **Use few lines of code.** Half of a block goes into missing lines. A line of 64 bytes costs about 480 cycles behind the one before it and about 750 after a jump, which is as much as 240 or more `f32` additions.
+   - Finish a whole block in one loop before the next loop starts.
+   - Keep the code that repeats well under 24 KiB. Constants have a cache of their own, which holds 32 KiB.
+   - Unroll or inline only if the longer code still fits.
+   - Keep the code of the interrupts short. In a song, each one loads 5 to 6 lines again, 29 to 43 times in a block (calculated).
+2. **Jump less.** The jump at the end of a loop costs 6, a taken jump forward 9, and a call or a return 7 to 8 each. Four values in a pass save 4.5 cycles for each value. A condition over a few instructions without a jump costs 1, and 1 to 2 more when they run.
+3. **Put an integer operation beside a load.** Both take 2 together, and the wait for the value of the load before disappears. The compiler marks such pairs with `#` in the disassembly.
+4. **Do not interleave `f32` sums.** An addition or a multiplication costs 2, a multiply-add 4, and a division 4, and none of them is pipelined. A multiply-add beside a load brings a sum of products from 8 to about 7 cycles for each element. A load, a multiplication, and a store take 6 for each value.
+5. **Sum integer products in 64 bits.** A load with a 64-bit multiply-accumulate takes 3.2 cycles for each value. A load, a 32-bit product, and an addition take 5.2. Two loads of 16 bits, a product, and an addition take 8.
+6. **Avoid integer divisions.** One costs about 19. A product costs 2, and 1 more before its value is used, also for the upper half of 64 bits.
+7. **Spread stores.** One or two in a row cost 1 each, and longer rows about 1.4 each. Changing a word in place with one instruction costs 2.5, against 4 for the load, the operation, and the store.
+8. **Avoid chains of reads.** A read whose address comes from the read before takes 6 for each step.
+9. **Do not copy with `memcpy` in the audio path.** The one of `compiler_builtins` copies a word in each pass, for about 11 cycles. Written-out loads and stores of several words in a pass need about 3 to 4 for each word (calculated, not timed). An unaligned source takes longer (not timed).
+10. **Align the heads of loops last.** A jump to an instruction of 4 bytes that does not start at a multiple of 4 costs 1 more. This is less than 1% of a song (calculated).
+
+The hardware loop `rep` is not measured. Section 5.9 of `docs/design/benchmark.md` plans it.
 
 ## 3. FFT and Other DSP Units
 
@@ -549,7 +670,7 @@ No source shows this unit doing audio processing on the FM-1. fm1-tona drives it
 | Size | 1 MiB of SPI NOR flash, for code, samples, projects, and the unit's own data | [BSP] | Code | High |
 | Chip identifiers | `0x856014` (Puya P25Q80) or `0xB36014` (UC25HQ80, on newer units) | [BSP] `chip/fm1_flash.h` | Code | High |
 | Execution | Code runs in place from a window at `0x02000000`, through the cache | [WIKI-MEM] [OPEN] | Web | High |
-| Cache miss | 355 to 546 cycles at 320 MHz on this unit, or 1.1 to 1.7 us (Section 2.5.5). Other projects: about 1.29 us for a 64-byte line, or roughly 50 MB/s (derived). Another project cites about 480 cycles for 64 bytes of sequential code, which is 1.33 us at 360 MHz (calculated). | [EMU] [MATRYOSHKA-EMU] | Code | Medium |
+| Cache miss | 473 to 746 cycles at 320 MHz on this unit, or 1.5 to 2.3 us (Section 2.5.9). Other projects: about 1.29 us for a 64-byte line, or roughly 50 MB/s (derived). Another project cites about 480 cycles for 64 bytes of sequential code, which is 1.33 us at 360 MHz (calculated). | [EMU] [MATRYOSHKA-EMU] | Code | Medium |
 | Sector erase | 4 KiB in 17 to 18 ms with interrupts off | [WIKI-FLASH] | Web | High |
 | Page program | 1.70 ms with interrupts off | [WIKI-FLASH] | Web | Medium |
 | Sliced erase | 21 to 25 ms per sector, with interrupts off for at most about 1 ms at a time | [WIKI-FLASH] | Web | Medium |
@@ -754,9 +875,9 @@ The other projects therefore show whether a USB host has configured the unit, in
 | USB endpoints | A vendor header allows 5. Community code uses EP0 to EP4. | Consistent if the 5 includes EP0 (inferred) |
 | `f32` multiply-add | 3.0 cycles for a multiply followed by an add, equal to a divide in the same test [MATRYOSHKA], or 4.9 to 5.3 cycles [EVENKEEL] | 4 cycles, which [ISA-PAIRS] measured for a multiply-add and for a multiplication followed by an addition. The loop of [MATRYOSHKA] fits it when the branch costs 6.3 cycles (Section 2.1). The gap to [EVENKEEL] is unexplained. A divide also costs 4 cycles [ISA-PROBE]. This unit gave 4.01 for both (Section 2.2). |
 | Address of Hortator | Version 0.25.0 at codeberg.org/armin/hortator, or version 1.0.1 at github.com/DeadActive/hortator, which the catalogue of fm1-emu also names | Open. Web research found the note on Windows at both addresses. |
-| Integer divide | 10 cycles [ISA-PROBE] [EMU-COST] or 65 to 70 [AUN] | 10 cycles in the estimates, because two separate probes agree (Section 2.1). This unit took about 18 at 320 MHz (Section 2.5.6). The cause of the difference is open, and the time may depend on the operands. |
+| Integer divide | 10 cycles [ISA-PROBE] [EMU-COST] or 65 to 70 [AUN] | 10 cycles in the estimates, because two separate probes agree (Section 2.1). This unit took about 19 at 320 MHz (Section 2.5.6). The cause of the difference is open, and the time may depend on the operands. |
 | Load of 16 bits from RAM | 2 cycles [ISA-LLVM] or 6.8 at 360 MHz [EVENKEEL] | 2 cycles, and 1 of wait, which this unit confirms (Section 2.5.6) |
-| Number of caches | felucca-bsp has one set of registers for both cores ([BSP] `chip/fm1_cache_ram.h`), so both may share the caches | Open. The model of Section 2.5.5 describes one core alone. |
+| Number of caches | felucca-bsp has one set of registers for both cores ([BSP] `chip/fm1_cache_ram.h`), so both may share the caches | Open. The model of Section 2.5.9 describes one core alone. |
 | Taken branch | Section 2.1 | 6 cycles at the end of a loop and 9 forward, which this unit gave in RAM (Section 2.2). A changing direction is open. |
 | Battery voltage | 3.7 V [MAN] or 5.7 V in one press review | 3.7 V. The review looks like an error. |
 
