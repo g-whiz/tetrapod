@@ -206,7 +206,7 @@ pub fn check_prototype(image: &[u8]) -> Result<(), PrototypeError> {
     script.tap(HOME)?;
     script.expect_new_screen("HOME on the overview")?;
     script.turn(SELECT, 1)?;
-    script.tap(EDIT)?;
+    script.tap(SEL)?;
     script.expect_new_screen("another project with unsaved changes")?;
     let level = script.wait(1_000)?;
     expect(level >= LOUD, "the question about unsaved changes", level)?;
@@ -216,8 +216,9 @@ pub fn check_prototype(image: &[u8]) -> Result<(), PrototypeError> {
     let level = script.wait(500)?;
     expect(level <= SILENCE, "the empty project", level)?;
     script.tap(HOME)?;
-    script.turn(SELECT, -1)?;
-    script.tap(EDIT)?;
+    for _ in 0..2 {
+        script.tap(FIRST_KEY)?;
+    }
     script.expect_new_screen("the first project again")?;
     script.tap(CLIP_KEYS[0])?;
     let level = script.wait(1_500)?;

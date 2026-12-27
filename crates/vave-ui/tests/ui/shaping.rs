@@ -151,9 +151,9 @@ fn a_turn_to_the_right_switches_legato_on() {
     assert_eq!(retrigger(&stage), start, "legato is off at first");
     stage.turn(Knob::Four, 1);
     assert_ne!(retrigger(&stage), start);
-    assert!(stage.drawn_from(0) != first);
+    assert!(stage.drawn_from(0) != first, "the picture shows it");
     stage.turn(Knob::Four, -1);
-    assert!(stage.drawn_from(0) == first);
+    assert!(stage.drawn_from(0) == first, "legato is off again");
 }
 
 #[test]

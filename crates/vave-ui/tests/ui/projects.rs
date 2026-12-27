@@ -86,7 +86,8 @@ fn a_white_key_selects_a_project_and_its_second_press_opens_it() {
     by_knob.turn(Knob::Select, 2);
     stage.tap(white(2));
     assert_eq!(stage.interface.screen(), Screen::Projects);
-    assert!(stage.drawn_from(0) == by_knob.drawn_from(0));
+    let is_same = stage.drawn_from(0) == by_knob.drawn_from(0);
+    assert!(is_same, "the key selects as SELECT does");
     stage.tap(white(1));
     stage.tap(white(2));
     assert_eq!(stage.interface.screen(), Screen::Projects, "1 was between");

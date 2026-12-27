@@ -178,7 +178,7 @@ The table holds estimates with the firmware profile, each for the dearest scene 
 | Overview | 9.57 | 1.20 | 14 | 17.0% | 14.3% | 18.3% |
 | Mixer | 4.75 | 0.16 | 4 | 11.4% | 11.4% | not measured |
 | Steps of the drums | 6.43 | 4.37 | 57 | 13.7% | 15.6% | 13.4% |
-| Steps of the break | 9.11 | 4.73 | 57 | 11.1% | 15.1% | 14.8% |
+| Steps of the break | 9.11 | 4.73 | 57 | 11.2% | 15.1% | 14.8% |
 | Steps of the bass | 5.30 | 2.17 | 52 | 10.2% | 12.7% | 17.2% |
 | Steps of the pads | 4.94 | 2.20 | 49 | 10.7% | 12.7% | 17.2% |
 | Grid of the sampler | 6.31 | 0.002 | 0 | 16.2% | not measured | not measured |
@@ -190,10 +190,10 @@ For the screens of the sounds, this table also gives the most steps of a later p
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Steps of a later picture | Slowest step, part of a block |
 | --- | --- | --- | --- | --- |
-| First screen of a synthesizer | 4.53 to 4.93 | 0.002 | 1 | 11.6% |
+| First screen of a synthesizer | 4.53 to 4.95 | 0.002 | 1 | 12.8% |
 | Pages of a synthesizer | 3.58 to 4.70 | 0.95 to 2.66 | 21 to 37 | 9.9 to 15.8% |
-| Choice of an engine | 4.69 | 3.20 | 48 | 13.2% |
-| First screen of the drum kit | 5.54 | 0.002 | 1 | 12.5% |
+| Choice of an engine | 4.70 | 3.20 | 48 | 13.2% |
+| First screen of the drum kit | 5.55 | 0.002 | 1 | 12.5% |
 | Pages of a hit | 4.06 to 5.67 | 1.08 to 2.16 | 21 to 28 | 11.0 to 17.8% |
 
 With one step in each block, a turn of a knob on a page shows within 0.11 s, and a turn in the choice of an engine within 0.14 s (calculated). The slowest turn is the one that switches the unison of a synthesizer, because it changes the whole page. A test limits the steps of a turn on the pages to 38.
