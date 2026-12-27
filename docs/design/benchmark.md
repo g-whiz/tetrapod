@@ -757,7 +757,7 @@ The test build runs 77 functions of the engine from RAM (Section 3.5 of `docs/de
 
 - `song-busy` needs 0.90 times the 1,114 of both cores, 304 of the 371 of CPU0, and 705 of the 742 of CPU1. The totals of the model are 5 to 7% too low for the builds that ran on the unit. With 7% more, both cores together still fit, and CPU1 lacks 12 (calculated). No measurement shows yet that the error is the same with code in RAM.
 - `song-load` needs 1.01 times the 1,114, `song-drums` 1.05 times, and `song-slowest` 1.20 times. `song-slowest` does not fit even without a miss, so it needs fewer instructions.
-- The figures are for one core that does all the work alone. Whether both cores share one cache is open (Section 5.7), and a shared one would add misses.
+- The figures are for one core that does all the work alone. Whether both cores share one cache is open (question 13 in Section 11 of `docs/research/hardware.md`), and a shared one would add misses.
 - The functions were chosen by the cost of their misses for each byte in the slowest block of each song, in rounds, each with a new simulation. Two other starts of this choice left more misses in most songs: with the drum kit first, and with the list for the engine before.
 
 An earlier form of the engine and of the model, with 520 cycles for each miss, compared these variants (estimates):
