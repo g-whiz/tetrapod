@@ -512,9 +512,15 @@ impl<'a> ReferenceKit<'a> {
                 Kernel::Hybrid(hybrid) => hybrid.render(&self.recordings, output),
                 Kernel::Kick(kick) => kick.render(output),
                 Kernel::Snare(snare) => snare.render(output),
-                Kernel::Metal(Kind::Cowbell, metal) => metal.render(&pair[start..], output),
-                Kernel::Metal(Kind::Cymbal, metal) => metal.render(&wide[start..], output),
-                Kernel::Metal(_, metal) => metal.render(&all[start..], output),
+                Kernel::Metal(Kind::Cowbell, metal) => {
+                    metal.render(&pair[start..], &mut [f32::NAN; TICK], output);
+                }
+                Kernel::Metal(Kind::Cymbal, metal) => {
+                    metal.render(&wide[start..], &mut [f32::NAN; TICK], output);
+                }
+                Kernel::Metal(_, metal) => {
+                    metal.render(&all[start..], &mut [f32::NAN; TICK], output);
+                }
                 Kernel::Clap(clap) => clap.render(output),
             }
             playing

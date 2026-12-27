@@ -1,6 +1,8 @@
 //! A distortion, which rounds off the peaks of a signal, and its parameter.
 
-use crate::{Ramp, TICK_FRAMES, decibels_to_gain, parameter::parameter};
+use core::hint::cold_path;
+
+use crate::{StereoGain, TICK_FRAMES, decibels_to_gain, parameter::parameter, ramp::Ramps};
 
 parameter! {
     /// The gain ahead of the curve of a distortion, from 0 to 36 dB.
@@ -39,7 +41,8 @@ const SMALLEST_STEP: f32 = 0.01;
 /// ```
 #[derive(Clone, Debug)]
 pub struct Distortion {
-    gain: Ramp,
+    drive: Drive,
+    gain: Ramps<1, TICK_FRAMES>,
     channels: [Channel; 2],
 }
 
@@ -55,48 +58,120 @@ impl Distortion {
     #[must_use]
     pub fn new(drive: Drive) -> Self {
         Self {
-            gain: Ramp::new(decibels_to_gain(drive.decibels())),
+            drive,
+            gain: Ramps::new([decibels_to_gain(drive.decibels())]),
             channels: [Channel::default(); 2],
         }
     }
 
     /// Changes the drive, which takes effect gradually over the next [`TICK_FRAMES`] frames.
     ///
-    /// The function is safe to call in the audio path. It costs one
-    /// [`decibels_to_gain`] and one division.
+    /// The drive that is already set changes nothing, so a change that has begun goes on. A new
+    /// one costs one [`decibels_to_gain`]. The function is safe to call in the audio path.
     pub fn set(&mut self, drive: Drive) {
-        self.gain
-            .set_target(decibels_to_gain(drive.decibels()), TICK_FRAMES);
+        if drive != self.drive {
+            self.drive = drive;
+            self.gain.set_target([decibels_to_gain(drive.decibels())]);
+        }
     }
 
     /// Distorts one slice of each channel in place. Both have the same length.
     ///
     /// The function is safe to call in the audio path.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
-        let [left_channel, right_channel] = &mut self.channels;
-        for (left, right) in left.iter_mut().zip(right) {
-            let gain = self.gain.advance();
-            *left = left_channel.advance(*left * gain);
-            *right = right_channel.advance(*right * gain);
+        self.process_with_gains([1.0; 2], left, right);
+    }
+
+    /// Distorts one slice of each channel in place, and then applies `level` to them.
+    ///
+    /// The result is the same as that of [`process`](Self::process) and
+    /// [`StereoGain::process`] after it. While `level` rests, the samples are read and written
+    /// only once. The function is safe to call in the audio path.
+    pub fn process_with_level(
+        &mut self,
+        level: &mut StereoGain,
+        left: &mut [f32],
+        right: &mut [f32],
+    ) {
+        if let Some(gains) = level.resting() {
+            self.process_with_gains(gains, left, right);
+        } else {
+            self.process(left, right);
+            level.process(left, right);
+        }
+    }
+
+    fn process_with_gains(&mut self, gains: [f32; 2], left: &mut [f32], right: &mut [f32]) {
+        let frames = left.len().min(right.len());
+        let moving = self.gain.moving_frames(frames);
+        let line = self.gain.line();
+        self.gain.skip(frames);
+        let [target] = self.gain.target();
+        let channels = [left, right].into_iter().zip(&mut self.channels);
+        for ((samples, channel), gain) in channels.zip(gains) {
+            let (moving, rest) = samples[..frames].split_at_mut(moving);
+            if !moving.is_empty() {
+                let mut line = line;
+                channel.run(moving, gain, || line.advance()[0]);
+            }
+            channel.run(rest, gain, || target);
         }
     }
 }
 
 impl Channel {
     #[inline]
-    fn advance(&mut self, input: f32) -> f32 {
-        let before = core::mem::replace(
-            self,
-            Self {
-                input,
-                area: area(input),
-            },
-        );
-        let step = input - before.input;
+    fn run(&mut self, samples: &mut [f32], gain: f32, mut drive: impl FnMut() -> f32) {
+        let mut before = *self;
+        let (pairs, last) = samples.as_chunks_mut::<2>();
+        for [first, second] in pairs {
+            let middle = Self::at(*first * drive());
+            let after = Self::at(*second * drive());
+            let steps = [middle.input - before.input, after.input - middle.input];
+            let sizes = steps.map(f32::abs);
+            let means = if sizes[0].min(sizes[1]) < SMALLEST_STEP {
+                if sizes[0].max(sizes[1]) < SMALLEST_STEP {
+                    [
+                        curve(before.input + 0.5 * steps[0]),
+                        curve(middle.input + 0.5 * steps[1]),
+                    ]
+                } else {
+                    cold_path();
+                    [before.mean(middle), middle.mean(after)]
+                }
+            } else {
+                [
+                    (middle.area - before.area) / steps[0],
+                    (after.area - middle.area) / steps[1],
+                ]
+            };
+            [*first, *second] = means.map(|mean| mean * gain);
+            before = after;
+        }
+        for sample in last {
+            let after = Self::at(*sample * drive());
+            *sample = before.mean(after) * gain;
+            before = after;
+        }
+        *self = before;
+    }
+
+    #[inline]
+    fn at(input: f32) -> Self {
+        Self {
+            input,
+            area: area(input),
+        }
+    }
+
+    /// Returns the mean of the curve on the way to the input of `after`.
+    #[inline]
+    fn mean(self, after: Self) -> f32 {
+        let step = after.input - self.input;
         if step.abs() < SMALLEST_STEP {
-            curve(before.input + 0.5 * step)
+            curve(self.input + 0.5 * step)
         } else {
-            (self.area - before.area) / step
+            (after.area - self.area) / step
         }
     }
 }
@@ -116,10 +191,10 @@ fn curve(x: f32) -> f32 {
 #[inline]
 fn area(x: f32) -> f32 {
     let size = x.abs();
-    if size > KNEE {
-        size - 0.5625
-    } else {
+    let mut area = size - 0.5625;
+    if size <= KNEE {
         let square = x * x;
-        square * (0.5 - square * (1.0 / 27.0))
+        area = square * (0.5 - square * (1.0 / 27.0));
     }
+    area
 }

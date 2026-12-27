@@ -7,6 +7,7 @@
 
 mod last_ticks;
 mod tail;
+mod tick_sum;
 
 use vave_dsp::{FadeOut, TICK_FRAMES};
 use vave_mod::{VOICES, VoiceIndex};
@@ -16,6 +17,7 @@ use crate::overload::{Cycles, TrackPlan, VoiceLoad, VoiceState};
 
 pub(crate) use last_ticks::LastTicks;
 pub use tail::Tail;
+pub(crate) use tick_sum::TickSum;
 
 /// What the voice of a new note did before.
 #[expect(

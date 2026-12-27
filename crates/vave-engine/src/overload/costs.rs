@@ -135,7 +135,7 @@ impl VoiceKind {
     /// | Snares and cymbals of a usual patch | The same, less a quarter of what the kernel `kit-plain` takes less than `kit-models` |
     /// | Bass drums | The kernel `hit-kick-moving` with what a snare takes in a kit beside its model |
     /// | Cymbals | The kernel `kit-models`, less [`KIT`] and 3 snares |
-    /// | Hats and cowbells | A trial of one hit, with what a hi-hat takes more beside a cymbal in the same trial |
+    /// | Hats and cowbells | The kernels `hit-hat-moving` and `hit-cowbell-moving` with the oscillators and with what a snare takes in a kit beside its model |
     ///
     /// The hits do not include [`KIT`]. A single hit costs up to 5 thousand cycles less than
     /// the table says, because the kit then has no silence to write. A second hit with a metal
@@ -144,23 +144,23 @@ impl VoiceKind {
     #[must_use]
     pub const fn cost(self) -> VoiceCost {
         match self {
-            Self::Synthesizer => VoiceCost::thousands(33, 28),
-            Self::PlainSynthesizer => VoiceCost::thousands(28, 24),
+            Self::Synthesizer => VoiceCost::thousands(30, 25),
+            Self::PlainSynthesizer => VoiceCost::thousands(25, 20),
             Self::Chop => VoiceCost::thousands(48, 36),
             Self::ReplacingChop => VoiceCost::thousands(76, 36),
-            Self::PlainChop => VoiceCost::thousands(57, 26),
+            Self::PlainChop => VoiceCost::thousands(57, 25),
             Self::Tone => VoiceCost::thousands(31, 30),
             Self::Recording => VoiceCost::thousands(38, 38),
             Self::LargeRecording => VoiceCost::thousands(36, 36),
             Self::Noise => VoiceCost::thousands(39, 39),
             Self::Kick => VoiceCost::thousands(30, 28),
             Self::Snare => VoiceCost::thousands(33, 32),
-            Self::Hat => VoiceCost::thousands(36, 34),
-            Self::Cymbal => VoiceCost::thousands(57, 57),
-            Self::Cowbell => VoiceCost::thousands(47, 46),
+            Self::Hat => VoiceCost::thousands(36, 32),
+            Self::Cymbal => VoiceCost::thousands(55, 52),
+            Self::Cowbell => VoiceCost::thousands(47, 44),
             Self::Clap => VoiceCost::thousands(27, 26),
             Self::PlainSnare => VoiceCost::thousands(31, 29),
-            Self::PlainCymbal => VoiceCost::thousands(53, 51),
+            Self::PlainCymbal => VoiceCost::thousands(53, 49),
         }
     }
 }
@@ -221,36 +221,36 @@ impl InsertKind {
     #[must_use]
     pub const fn cost(self) -> Cycles {
         Cycles::new(match self {
-            Self::Filter => 11_300,
-            Self::Distortion => 19_600,
-            Self::EqAtRest => 29_000,
-            Self::Eq => 42_000,
+            Self::Filter => 11_200,
+            Self::Distortion => 22_200,
+            Self::EqAtRest => 28_800,
+            Self::Eq => 42_100,
             Self::Compressor | Self::RingModulator => 9_400,
-            Self::Gate => 6_600,
+            Self::Gate => 6_500,
         })
     }
 }
 
 /// The channel of a track and its three slots without inserts, from the kernels `mixer` and
 /// `insert-none`.
-pub const CHANNEL: Cycles = Cycles::new(10_100);
+pub const CHANNEL: Cycles = Cycles::new(9500);
 
 /// The sum of the tracks, both sends, and the master, from the kernels `mixer` and `load`.
-pub const MIXER: Cycles = Cycles::thousands(233);
+pub const MIXER: Cycles = Cycles::thousands(225);
 
 /// The modulation of a synthesizer track with all connections in use and 4 voices, without
 /// the start of a note, from the kernel `synthesizer`.
-pub const SYNTHESIZER_MODULATION: Cycles = Cycles::thousands(43);
+pub const SYNTHESIZER_MODULATION: Cycles = Cycles::thousands(42);
 
 /// The same with the patch of the kernel `synthesizer-plain`.
-pub const PLAIN_SYNTHESIZER_MODULATION: Cycles = Cycles::thousands(21);
+pub const PLAIN_SYNTHESIZER_MODULATION: Cycles = Cycles::thousands(20);
 
 /// The modulation of a break track in the block in which a chop starts, from the kernel
 /// `sampler`. The first block of a new patch takes about 19 thousand cycles more.
-pub const SAMPLER_MODULATION: Cycles = Cycles::thousands(32);
+pub const SAMPLER_MODULATION: Cycles = Cycles::thousands(31);
 
 /// The same with the patch of the kernel `sampler-plain`.
-pub const PLAIN_SAMPLER_MODULATION: Cycles = Cycles::thousands(22);
+pub const PLAIN_SAMPLER_MODULATION: Cycles = Cycles::thousands(21);
 
 /// The modulation of a drum track with the start of 4 hits, from the kernel
 /// `load-track-drums`.

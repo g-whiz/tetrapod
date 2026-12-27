@@ -141,9 +141,34 @@ impl Delay {
     /// line limits the time. One below 72 samples cannot hold the shortest time and
     /// gives silence. The slices have the same length.
     ///
-    /// The function is safe to call in the audio path. Its cost does not depend on
-    /// the parameters.
+    /// The function is safe to call in the audio path. It takes longest while the time moves,
+    /// because each frame then needs weights of its own.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32], line: &mut [i16]) {
+        self.run(None, left, right, line);
+    }
+
+    /// Writes the repeats of `input` over `left` and `right`.
+    ///
+    /// All slices have the same length. Apart from the place of the input, the function does
+    /// the same as [`process`](Self::process). It is safe to call in the audio path.
+    pub fn render(
+        &mut self,
+        input: [&[f32]; 2],
+        left: &mut [f32],
+        right: &mut [f32],
+        line: &mut [i16],
+    ) {
+        self.run(Some(input), left, right, line);
+    }
+
+    /// Computes the repeats of `input`, or of what the outputs hold if there is none.
+    fn run(
+        &mut self,
+        input: Option<[&[f32]; 2]>,
+        left: &mut [f32],
+        right: &mut [f32],
+        line: &mut [i16],
+    ) {
         let (line, _) = line.as_chunks_mut::<2>();
         if line.len() < SHORTEST_LINE {
             left.fill(0.0);
@@ -157,18 +182,18 @@ impl Delay {
         let mut echoes = [[0.0; LATENCY + PASS]; 2];
         let mut window = [[0.0; 2]; WINDOW];
         let length = left.len().min(right.len());
+        let length = input.map_or(length, |[first, second]| {
+            length.min(first.len()).min(second.len())
+        });
         let mut start = 0;
         while start < length {
             let end = length.min(start + 2 * PASS);
-            let (left, right) = (&mut left[start..end], &mut right[start..end]);
-            start = end;
-            let frames = left.len();
+            let frames = end - start;
             let count = pairs(self.is_second, frames);
-            let mut channels = [left, right];
-            for ((halver, input), samples) in
-                self.halvers.iter_mut().zip(&channels).zip(&mut samples)
+            let inputs = input.unwrap_or([&*left, &*right]);
+            for ((halver, input), samples) in self.halvers.iter_mut().zip(inputs).zip(&mut samples)
             {
-                halver.process(self.is_second, 0.5, input, samples);
+                halver.process(self.is_second, 0.5, &input[start..end], samples);
             }
             for (echoes, last) in echoes.iter_mut().zip(&self.echoes) {
                 let [first, second, third, ..] = echoes;
@@ -177,12 +202,14 @@ impl Delay {
             self.repeats
                 .read(line, limit, count, &mut window, &mut echoes);
             self.repeats.write(line, count, &samples, &echoes);
+            let channels = [&mut left[start..end], &mut right[start..end]];
+            start = end;
             for (((doubler, echoes), last), output) in self
                 .doublers
                 .iter_mut()
                 .zip(&echoes)
                 .zip(&mut self.echoes)
-                .zip(&mut channels)
+                .zip(channels)
             {
                 doubler.process(self.is_second, &echoes[LATENCY - 1..], output);
                 if let Some(newest) = echoes.get(count..).and_then(<[_]>::first_chunk) {
@@ -227,12 +254,20 @@ impl Repeats {
         self.unpack(line, oldest, oldest - newest + READ, window);
 
         let outputs = left[LATENCY..].iter_mut().zip(&mut right[LATENCY..]);
+        let [delay, ..] = delays;
+        if delays.iter().take(count).all(|other| *other == delay) {
+            let weights = weights(delay);
+            for ((left, right), frames) in outputs.zip(window.array_windows()).take(count) {
+                [*left, *right] = weigh(frames, &weights);
+            }
+            return;
+        }
         for (number, ((left, right), delay)) in outputs.zip(&delays).take(count).enumerate() {
             let frames = window
                 .get(oldest - age(*delay, number)..)
                 .and_then(<[_]>::first_chunk);
             if let Some(frames) = frames {
-                [*left, *right] = interpolate(frames, *delay);
+                [*left, *right] = weigh(frames, &weights(*delay));
             }
         }
     }
@@ -318,10 +353,10 @@ const fn age(delay: u32, number: usize) -> usize {
     (delay / ONE) as usize + REACH - LATENCY - number
 }
 
-/// Returns the sum of eight frames, the oldest first, with the weights for the part
-/// of `delay` after the point.
+/// Returns the weights of eight frames, the newest first, for the part of `delay` after the
+/// point.
 ///
-/// The weights are those of a linear interpolation plus a correction, which is 0
+/// They are those of a linear interpolation plus a correction, which is 0
 /// at a whole number and does not change the gain at 0 Hz. The constants minimize
 /// the largest error up to 8,000 Hz, with more weight on low frequencies, where a
 /// gain that varies during a glide would be heard first. The gain is at most 0.01
@@ -332,7 +367,7 @@ const fn age(delay: u32, number: usize) -> usize {
     reason = "16 bits fit into an f32 without loss"
 )]
 #[inline]
-fn interpolate(frames: &[[f32; 2]; READ], delay: u32) -> [f32; 2] {
+fn weights(delay: u32) -> [f32; READ] {
     const EVEN: [f32; REACH] = [-0.010_875_73, 0.051_085_16, -0.154_446_42, 0.114_236_99];
     const ODD: [f32; REACH] = [-0.008_023_885, 0.044_235_76, -0.050_413_73, -0.006_505_917];
     let fraction = (delay % ONE) as f32 / ONE as f32;
@@ -347,7 +382,12 @@ fn interpolate(frames: &[[f32; 2]; READ], delay: u32) -> [f32; 2] {
     }
     weights[REACH - 1] += 1.0 - fraction;
     weights[REACH] += fraction;
+    weights
+}
 
+/// Returns the sum of both channels of `frames` with the weights in the opposite order.
+#[inline]
+fn weigh(frames: &[[f32; 2]; READ], weights: &[f32; READ]) -> [f32; 2] {
     let mut sums = [0.0; 2];
     for (weight, frame) in weights.iter().zip(frames.iter().rev()) {
         sums[0] += weight * frame[0];

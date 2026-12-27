@@ -4,7 +4,9 @@
 //! [`ParameterTable`] finds the parameters of a module in it.
 
 use vave_dsp::{drums::metal::Loops, filter::Output};
-use vave_mod::{ModuleDescriptor, ParameterIndex, Patch, Place, TrackModulation, VoiceIndex};
+use vave_mod::{
+    ModuleDescriptor, ParameterIndex, Patch, Place, TrackModulation, VOICES, VoiceIndex,
+};
 
 use crate::Recording;
 
@@ -185,5 +187,16 @@ impl<const COUNT: usize> ParameterTable<COUNT> {
     pub fn voice_value(&self, modulation: &TrackModulation, number: u8, voice: VoiceIndex) -> f32 {
         self.get(number)
             .map_or(0.0, |parameter| modulation.voice_value(parameter, voice))
+    }
+
+    /// Returns the values of a parameter for all voices, or 0 for an undeclared one.
+    ///
+    /// The function is safe to call in the audio path.
+    #[inline]
+    #[must_use]
+    pub fn voice_values(&self, modulation: &TrackModulation, number: u8) -> [f32; VOICES] {
+        self.get(number).map_or([0.0; VOICES], |parameter| {
+            modulation.voice_values(parameter)
+        })
     }
 }

@@ -95,9 +95,10 @@ impl DelaySend {
             .effect
             .get_or_insert_with(|| Effect::new(Delay::new(time, feedback), level));
         effect.kernel.set(time, feedback);
-        self.output.clone_from(input);
         let StereoBlock { left, right } = &mut self.output;
-        effect.kernel.process(left, right, line);
+        effect
+            .kernel
+            .render([&input.left, &input.right], left, right, line);
         effect.level.process(level, &[1.0; TICKS], left, right);
     }
 
@@ -132,9 +133,10 @@ impl ReverbSend {
             .effect
             .get_or_insert_with(|| Effect::new(Reverb::new(decay), level));
         effect.kernel.set(decay);
-        self.output.clone_from(input);
         let StereoBlock { left, right } = &mut self.output;
-        effect.kernel.process(left, right, line);
+        effect
+            .kernel
+            .render([&input.left, &input.right], left, right, line);
         effect.level.process(level, &[1.0; TICKS], left, right);
     }
 

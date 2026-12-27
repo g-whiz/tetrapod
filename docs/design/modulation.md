@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-25 |
+| Date | 2026-12-27 |
 | Applies to | The portable crate `vave-mod`: parameters, modulators, connections, and automation curves |
 
 ## Abstract
@@ -295,6 +295,7 @@ impl TrackModulation {
     pub fn track_values<const COUNT: usize>(&self, first: ParameterIndex) -> Option<&[f32; COUNT]>;
     pub fn modulation(&self, parameter: ParameterIndex) -> f32;
     pub fn voice_value(&self, parameter: ParameterIndex, voice: VoiceIndex) -> f32;
+    pub fn voice_values(&self, parameter: ParameterIndex) -> [f32; VOICES];
     pub fn next_choice(&self, parameter: ParameterIndex) -> Option<u8>;
 }
 pub fn hash(seed: u32, words: &[u32]) -> u32;

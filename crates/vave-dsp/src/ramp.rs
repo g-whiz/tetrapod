@@ -211,9 +211,19 @@ impl<const COUNT: usize, const FRAMES: u16, const GROUP: u16> Ramps<COUNT, FRAME
         self.values_before_end(self.remaining)
     }
 
-    /// Returns how many of the next `limit` frames move. Those after them rest.
+    /// Returns the values at which the ramps come to rest.
+    #[inline]
+    pub(crate) const fn target(&self) -> [f32; COUNT] {
+        self.target
+    }
+
+    /// Returns how many of the next `limit` frames move. Those after them rest. Ramps without
+    /// a step rest from the start.
     #[inline]
     pub(crate) fn moving_frames(&self, limit: usize) -> usize {
+        if self.step.iter().all(|step| *step == 0.0) {
+            return 0;
+        }
         limit.min(self.remaining.into())
     }
 

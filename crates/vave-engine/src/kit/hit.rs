@@ -54,14 +54,22 @@ pub(super) fn seed(seed: u32, count: u32) -> u32 {
 }
 
 /// The square waves of a tick, from which the hits of [`Metal`] play.
+///
+/// Each width is absent if no hit plays from it.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Squares {
-    /// The narrow squares of the first two oscillators, for the cowbell.
-    pub(super) pair: TickBuffer,
-    /// The narrow squares of all oscillators, for the hi-hats.
-    pub(super) all: TickBuffer,
+    pub(super) narrow: Option<Narrow>,
     /// The wide squares of all oscillators, for the cymbal.
-    pub(super) wide: TickBuffer,
+    pub(super) wide: Option<TickBuffer>,
+}
+
+/// The narrow square waves of a tick.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Narrow {
+    /// The squares of the first two oscillators, for the cowbell.
+    pub(super) pair: TickBuffer,
+    /// The squares of all oscillators, for the hi-hats.
+    pub(super) all: TickBuffer,
 }
 
 /// The level below which nobody hears a hit, -80 dB below full scale.
@@ -220,7 +228,7 @@ impl Hit {
         &mut self,
         start: usize,
         recordings: &[Recording<'_>],
-        squares: Option<&Squares>,
+        squares: &Squares,
         memory: &mut TickBuffer,
         output: &mut TickBuffer,
     ) -> bool {
@@ -237,13 +245,15 @@ impl Hit {
             Sound::Kick(kick) => kick.render(output),
             Sound::Snare(snare) => snare.render(output),
             Sound::Metal(metal) => {
-                render_metal(metal, squares.map(|squares| &squares.all), output);
+                let squares = squares.narrow.as_ref().map(|narrow| &narrow.all);
+                render_metal(metal, squares, memory, output);
             }
             Sound::Cymbal(metal) => {
-                render_metal(metal, squares.map(|squares| &squares.wide), output);
+                render_metal(metal, squares.wide.as_ref(), memory, output);
             }
             Sound::Cowbell(metal) => {
-                render_metal(metal, squares.map(|squares| &squares.pair), output);
+                let squares = squares.narrow.as_ref().map(|narrow| &narrow.pair);
+                render_metal(metal, squares, memory, output);
             }
             Sound::Clap(clap) => clap.render(output),
         }
@@ -341,11 +351,16 @@ impl Hit {
 }
 
 /// Renders the frames at the end of a tick. Without the square waves, the hit is silent.
-fn render_metal(metal: &mut Metal, squares: Option<&TickBuffer>, output: &mut [f32]) {
+fn render_metal(
+    metal: &mut Metal,
+    squares: Option<&TickBuffer>,
+    memory: &mut TickBuffer,
+    output: &mut [f32],
+) {
     let has_squares = squares.is_some();
     let squares = squares.unwrap_or(const { &[0.0; TICK_FRAMES as usize] });
     let (_, squares) = squares.split_at(squares.len().saturating_sub(output.len()));
-    metal.render(squares, output);
+    metal.render(squares, memory, output);
     if !has_squares {
         output.fill(0.0);
     }

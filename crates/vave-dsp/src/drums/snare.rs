@@ -327,6 +327,7 @@ impl Snare {
     /// Writes the next samples over `output`.
     ///
     /// The function is safe to call in the audio path.
+    #[inline(never)]
     pub fn render(&mut self, output: &mut [f32]) {
         let mut rest = output;
         while !rest.is_empty() {
