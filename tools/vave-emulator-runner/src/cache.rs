@@ -1,6 +1,6 @@
 //! Models of the caches between the processor and the flash.
 
-use core::str::FromStr;
+use core::{ops::RangeInclusive, str::FromStr};
 
 /// Which line of a full set gives way to a new one.
 #[expect(
@@ -117,14 +117,14 @@ impl Cache {
         }
     }
 
-    /// Uses the bytes from `first` to `last`, and returns how many lines were missing.
-    pub(crate) fn access(&mut self, first: u32, last: u32) -> u32 {
-        let lines = first / self.shape.line..=last / self.shape.line;
-        lines.map(|line| u32::from(!self.finds(line))).sum()
+    /// Returns the numbers of the lines that hold the bytes from `first` to `last`.
+    pub(crate) const fn lines(&self, first: u32, last: u32) -> RangeInclusive<u32> {
+        let size = self.shape.line;
+        first / size..=last / size
     }
 
     /// Returns whether the cache holds a line, and loads it if not.
-    fn finds(&mut self, line: u32) -> bool {
+    pub(crate) fn finds(&mut self, line: u32) -> bool {
         let CacheShape {
             sets,
             ways,
@@ -203,8 +203,16 @@ impl Set {
 mod tests {
     use super::{Cache, CacheShape, Replacement};
 
+    impl Cache {
+        /// Uses the bytes from `first` to `last`, and returns how many lines were missing.
+        fn access(&mut self, first: u32, last: u32) -> usize {
+            let lines = self.lines(first, last);
+            lines.filter(|line| !self.finds(*line)).count()
+        }
+    }
+
     /// Returns the misses of each line in a cache with one set of 4 ways.
-    fn misses(replacement: Replacement, lines: &[u32]) -> Vec<u32> {
+    fn misses(replacement: Replacement, lines: &[u32]) -> Vec<usize> {
         let mut cache = Cache::new(CacheShape::new(1, 4, 256, replacement).unwrap());
         let mut touch = |line: &u32| cache.access(line * 256, line * 256 + 3);
         lines.iter().map(&mut touch).collect()
@@ -223,7 +231,7 @@ mod tests {
     #[test]
     fn a_loop_that_is_too_large_misses_less_with_random_places() {
         let lines: Vec<u32> = (0..500).map(|number| number % 5).collect();
-        let sum = |replacement| misses(replacement, &lines).iter().sum::<u32>();
+        let sum = |replacement| misses(replacement, &lines).iter().sum::<usize>();
         assert_eq!(sum(Replacement::LeastRecent), 500);
         assert!((150..350).contains(&sum(Replacement::Random)));
     }

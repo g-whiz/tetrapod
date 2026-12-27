@@ -3,8 +3,8 @@ mod leaving;
 
 use vave_dsp::drums::metal::Loops;
 use vave_mod::{
-    INSERTS, InsertIndex, ModuleDescriptor, ModuleKind, ParameterIndex, Patch, PatchChange, Place,
-    TrackModulation, VoiceIndex,
+    ModuleDescriptor, ModuleKind, ParameterIndex, Patch, PatchChange, Place, TrackModulation,
+    VoiceIndex,
 };
 use vave_seq::{BlockOutput, Event, NoteStart, TICKS, TickIndex, TrackIndex};
 
@@ -13,7 +13,7 @@ use crate::{
     channel::{Channel, ChannelTick},
     chops::Chops,
     context::TickContext,
-    slot::{InsertSlot, SlotTick},
+    slot::{InsertTick, InsertTicks, Inserts},
     tempo::Tempo,
 };
 use instrument::Instrument;
@@ -196,39 +196,13 @@ struct Chain {
     instrument: Instrument,
     /// The kind of the instrument in the patch, if the engine does not know it.
     unknown: Option<ModuleKind>,
-    slots: [InsertSlot; INSERTS],
+    inserts: Inserts,
     channel: Channel,
     tempo: Tempo,
     /// Present from a load until the old instrument is silent.
     leaving: Option<Leaving>,
     /// Whether the instrument was silent in the last tick.
     is_silent: bool,
-}
-
-/// What the inserts and the channel read in a tick.
-#[derive(Clone, Copy, Debug)]
-struct EffectsTick {
-    slots: [SlotTick; INSERTS],
-    channel: ChannelTick,
-}
-
-impl EffectsTick {
-    const EMPTY: Self = Self {
-        slots: [SlotTick::EMPTY; INSERTS],
-        channel: ChannelTick::EMPTY,
-    };
-}
-
-/// The slots of a track before the first tick.
-const NEW_SLOTS: [InsertSlot; INSERTS] = [new_slot::<0>(), new_slot::<1>(), new_slot::<2>()];
-
-const fn new_slot<const INDEX: u8>() -> InsertSlot {
-    const {
-        match InsertIndex::new(INDEX) {
-            Ok(index) => InsertSlot::new(index),
-            Err(_) => panic!("a track has no such slot"),
-        }
-    }
 }
 
 /// The most memory that a track may take, without the room for the delay lines of insert
@@ -272,7 +246,7 @@ impl Track {
                 modulation: TrackModulation::new(),
                 instrument: Instrument::Empty,
                 unknown: None,
-                slots: NEW_SLOTS,
+                inserts: Inserts::new(),
                 channel: Channel::EMPTY,
                 tempo: Tempo::FIRST,
                 leaving: None,
@@ -294,18 +268,25 @@ impl Track {
             report,
         } = self;
         chain.start_block(input, report);
-        let mut ticks = [const { EffectsTick::EMPTY }; TICKS];
-        for ((tick, mut audio), effects) in audio.ticks_mut().zip(&mut ticks) {
+        let mut inserts = InsertTicks::new();
+        let mut channel = [ChannelTick::EMPTY; TICKS];
+        let effects = inserts.ticks_mut().zip(&mut channel);
+        for ((tick, mut audio), effects) in audio.ticks_mut().zip(effects) {
             if input.events.has_events(input.track, tick) {
                 chain.apply_events(input, tick, report);
             }
             chain.render_instrument(input, tick, &mut audio, effects, report);
         }
-        chain.run_effects(&ticks, audio);
+        chain
+            .inserts
+            .play(&inserts, &mut audio.left, &mut audio.right);
+        for ((_, mut audio), tick) in audio.ticks_mut().zip(&channel) {
+            chain.channel.play(tick, &mut audio);
+        }
         if !audio.finish(report) {
             chain.start_instrument();
             chain.is_silent = true;
-            chain.slots.iter_mut().for_each(InsertSlot::restart);
+            chain.inserts.restart();
         }
         let values = input.shown.iter();
         report.set_shown(values.map(|parameter| chain.modulation.track_value(*parameter)));
@@ -430,9 +411,7 @@ impl Chain {
         match change {
             PatchChange::Module(Place::Channel, _) => self.channel.follow(self.modulation.patch()),
             PatchChange::Module(Place::Insert(index), _) => {
-                if let Some(slot) = self.slots.get_mut(usize::from(index.number())) {
-                    slot.renew();
-                }
+                self.inserts.renew(*index);
             }
             _ => {}
         }
@@ -488,14 +467,14 @@ impl Chain {
         }
     }
 
-    /// Computes a tick of the instrument after its events, and reads in `effects` what the
-    /// inserts and the channel need of the tick.
+    /// Computes a tick of the instrument after its events, and reads what the inserts and the
+    /// channel need of the tick.
     fn render_instrument(
         &mut self,
         input: &TrackInput<'_>,
         tick: TickIndex,
         audio: &mut TickAudio<'_>,
-        effects: &mut EffectsTick,
+        (inserts, channel): (&mut InsertTick, &mut ChannelTick),
         report: &mut TrackReport,
     ) {
         self.modulation.tick(input.events.position(tick));
@@ -514,28 +493,8 @@ impl Chain {
             leaving.tick(left, right);
             self.is_silent |= leaving.is_over();
         }
-        for (slot, tick) in self.slots.iter_mut().zip(&mut effects.slots) {
-            slot.read(&context, report, tick);
-        }
-        effects.channel = self.channel.read(&self.modulation);
+        self.inserts.read(&context, report, inserts);
+        *channel = self.channel.read(&self.modulation);
         self.instrument.finish_tick(&mut self.modulation);
-    }
-
-    /// Sends a block of the instrument through the inserts and the channel.
-    ///
-    /// Each of them processes all ticks before the next one starts, so the code of only one of
-    /// them has to stay in the instruction cache.
-    fn run_effects(&mut self, ticks: &[EffectsTick; TICKS], audio: &mut TrackAudio) {
-        for (index, slot) in self.slots.iter_mut().enumerate() {
-            for (tick, (_, mut audio)) in ticks.iter().zip(audio.ticks_mut()) {
-                if let Some(tick) = tick.slots.get(index) {
-                    let [left, right] = audio.channels();
-                    slot.play(tick, left, right);
-                }
-            }
-        }
-        for (tick, (_, mut audio)) in ticks.iter().zip(audio.ticks_mut()) {
-            self.channel.play(&tick.channel, &mut audio);
-        }
     }
 }

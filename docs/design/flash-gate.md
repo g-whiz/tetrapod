@@ -361,6 +361,12 @@ The exit status of `restart` does not show that the build runs. M-Flasher recogn
 
 `vave-unit wait` runs beside `m-flasher restart` and decides. If the unit answers the status request, it has returned. If it is in download mode, the build has failed, unless REC was held at the restart. The script then waits until M-Flasher lists the unit (Section 5) and reads the records. If neither happens within 60 s, the script stops and says that the owner has to be told.
 
+`vave-unit wait` starts only after M-Flasher has printed `Sent the restart` or has ended. It lists the units in download mode at its start, each with its USB device number, and takes a unit that was not in this list for one that has come back. A unit that gets a new number while M-Flasher still connects would therefore look like a failed start.
+
+An earlier version started both at once. On 2026-12-27, it ended with `the write is verified, but the unit did not leave download mode`, although the new build started seconds later. That the number changed in this moment is inferred from the code and from the output of both programs.
+
+M-Flasher is never ended before it has sent the restart, because the unit would then stay in download mode. It goes on when the script or its terminal ends, and it holds the lock as long as it runs. If it has neither sent the restart nor ended after 30 s, the script stops with `M-Flasher has not sent the restart within 30 s`. It neither restarts the unit nor switches it off, and it says that nothing may be changed and that the owner has to be told. Until M-Flasher ends, every other command answers `another session uses the unit`. The same rules hold for the restarts of `just unit-restart`, `just unit-prove`, and `just unit-timing`.
+
 `just unit-restart` does the same without a write, for a unit in download mode. It switches the 5 V off, waits until M-Flasher lists the unit (Section 5), prints the records before the restart, and refuses while the marker exists. Once it has checked this, it goes on when its SSH connection ends, so that the unit does not stay in download mode. If the unit runs a build of this project, it changes nothing and says `The unit is already running`. If other firmware such as V15 starts, the recipe fails once a write has begun from the Raspberry Pi 2, because a build of this project is then expected. Before the first write it succeeds and names the other firmware.
 
 Two cases of `unit-restart` are open:

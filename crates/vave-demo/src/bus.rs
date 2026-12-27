@@ -14,14 +14,17 @@ const DELAY_FRAMES: f32 = 12_032.0;
 const DELAY_LINE: usize = 12_288;
 const TICK: usize = TICK_FRAMES as usize;
 
-/// The samples that the reverb remembers.
-pub type ReverbLine = [i16; Reverb::LINE_SAMPLES];
-
-/// The lines of the delay and the reverb.
+/// The samples that the delay and the reverb remember.
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "whoever takes the lines uses them as plain memory"
+)]
 #[derive(Debug)]
-pub(crate) struct Lines {
-    delay: [i16; DELAY_LINE],
-    reverb: ReverbLine,
+pub struct Lines {
+    /// The samples of the delay.
+    pub delay: [i16; DELAY_LINE],
+    /// The samples of the reverb.
+    pub reverb: [i16; Reverb::LINE_SAMPLES],
 }
 
 impl Lines {
@@ -50,12 +53,11 @@ pub(crate) struct Bus {
     peaks: [f32; TRACKS],
     main: Stereo,
     sent: [Stereo; 2],
-    delay_line: &'static mut [i16; DELAY_LINE],
-    reverb_line: Option<&'static mut ReverbLine>,
+    lines: Option<&'static mut Lines>,
 }
 
 impl Bus {
-    pub(crate) fn new(Lines { delay, reverb }: &'static mut Lines) -> Self {
+    pub(crate) fn new(lines: &'static mut Lines) -> Self {
         let silent = StereoGain::new(0.0, 0.0);
         Self {
             channels: [silent; TRACKS],
@@ -70,14 +72,13 @@ impl Bus {
             peaks: [0.0; TRACKS],
             main: [[0.0; TICK]; 2],
             sent: [[[0.0; TICK]; 2]; 2],
-            delay_line: delay,
-            reverb_line: Some(reverb),
+            lines: Some(lines),
         }
     }
 
-    /// Gives the memory of the reverb away, which is silent from then on.
-    pub(crate) const fn take_reverb_line(&mut self) -> Option<&'static mut ReverbLine> {
-        self.reverb_line.take()
+    /// Gives the memory of the delay and the reverb away, which are silent from then on.
+    pub(crate) const fn take_lines(&mut self) -> Option<&'static mut Lines> {
+        self.lines.take()
     }
 
     pub(crate) fn set_volume(&mut self, volume: f32) {
@@ -135,14 +136,14 @@ impl Bus {
 
     /// Returns the finished tick, and starts the next one.
     pub(crate) fn finish(&mut self) -> Stereo {
-        let [delayed, echoed] = &mut self.sent;
-        let [left, right] = delayed;
-        self.delay.process(left, right, self.delay_line);
-        let [left, right] = echoed;
-        if let Some(line) = self.reverb_line.as_deref_mut() {
-            self.reverb.process(left, right, line);
+        if let Some(lines) = self.lines.as_deref_mut() {
+            let [delayed, echoed] = &mut self.sent;
+            let [left, right] = delayed;
+            self.delay.process(left, right, &mut lines.delay);
+            let [left, right] = echoed;
+            self.reverb.process(left, right, &mut lines.reverb);
         } else {
-            *echoed = [[0.0; TICK]; 2];
+            self.sent = [[[0.0; TICK]; 2]; 2];
         }
         for sent in &self.sent {
             add(&mut self.main, [&sent[0], &sent[1]]);

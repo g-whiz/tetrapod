@@ -13,14 +13,14 @@ pub(crate) struct FilterInsert {
 }
 
 impl FilterInsert {
-    pub(super) fn new(values: InsertValues<'_>) -> Self {
+    pub(super) fn new(values: &InsertValues) -> Self {
         let (output, cutoff, resonance) = read(values);
         Self {
             filter: Filter::new(output, cutoff, resonance),
         }
     }
 
-    pub(super) fn set(&mut self, values: InsertValues<'_>) {
+    pub(super) fn set(&mut self, values: &InsertValues) {
         let (output, cutoff, resonance) = read(values);
         self.filter.set(output, cutoff, resonance);
     }
@@ -30,7 +30,7 @@ impl FilterInsert {
     }
 }
 
-fn read(values: InsertValues<'_>) -> (Output, Cutoff, Resonance) {
+fn read(values: &InsertValues) -> (Output, Cutoff, Resonance) {
     let value = |number| values.get(number);
     (
         filter_output(value(TYPE)),

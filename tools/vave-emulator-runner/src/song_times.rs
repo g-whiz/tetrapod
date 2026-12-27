@@ -7,20 +7,35 @@ use crate::{
 
 /// The message for the test command `play-demo`.
 const PLAY_DEMO: [u8; 6] = [0xf0, 0x7d, 0x56, 0x42, 0x17, 0xf7];
-/// The reports of the instrument, which come in turn.
-const REPORTS: usize = 54;
+/// The reports of the instrument, which come in turn. Each one has a number and 5 values.
+const REPORTS: usize = 109;
 const START_MILLIS: u64 = 2_000;
 /// The time for several rounds of the measurement.
-const MEASURED_MILLIS: u64 = 3_000;
+const MEASURED_MILLIS: u64 = 1_500;
 
-/// The same with the time of the chip, in which a round takes about 0.7 s.
-const MEASURED_CHIP_MILLIS: u64 = 900;
+/// The same with the time of the chip, in which a round takes about 0.5 s.
+const MEASURED_CHIP_MILLIS: u64 = 1_800;
 const START_CHIP_MILLIS: u64 = 100;
 /// The time for an answer, which waits until the image has played its block.
 const ANSWER_MILLIS: u64 = 30;
 
-/// Lets a test build time the songs of the real engine, and returns the four values of each
-/// report in the ticks of the emulated crystal.
+/// One answer of a build that times the songs. The names are those of the status message, of
+/// which such a build uses every number for its results.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug)]
+pub struct SongReport {
+    /// The mean time, which holds the upper 14 bits of the last value.
+    pub mean: u16,
+    /// The slowest time, which holds the lower 14 bits of the last value.
+    pub slowest: u16,
+    /// The fourth value.
+    pub blocks: u32,
+    /// The number of the report below the finished rounds, and the first three values.
+    pub values: [u32; 4],
+}
+
+/// Lets a test build time the songs of the real engine, and returns the reports, whose
+/// times are in ticks of the emulated crystal.
 ///
 /// The emulator lets every instruction take one cycle of 240 MHz, so a tick stands for 10
 /// instructions and not for a time on the chip.
@@ -29,7 +44,7 @@ const ANSWER_MILLIS: u64 = 30;
 ///
 /// Returns a description of the first thing that is wrong: the image faults or plays a
 /// sample, an answer is missing, or the reports do not come in their order.
-pub fn measure_songs(image: &[u8]) -> Result<Vec<[u32; 4]>, String> {
+pub fn measure_songs(image: &[u8]) -> Result<Vec<SongReport>, String> {
     let mut script = start(image)?;
     play_demo(&mut script);
     wait(&mut script, MEASURED_MILLIS)?;
@@ -43,7 +58,7 @@ pub fn measure_songs(image: &[u8]) -> Result<Vec<[u32; 4]>, String> {
 ///
 /// Returns a description as [`measure_songs`] does, or of an instruction whose cost no
 /// source gives.
-pub fn measure_songs_in_time(image: &[u8], model: ChipModel) -> Result<Vec<[u32; 4]>, String> {
+pub fn measure_songs_in_time(image: &[u8], model: ChipModel) -> Result<Vec<SongReport>, String> {
     let mut script = start(image)?;
     let mut time = ChipTime::new(model);
     let mut wait = |script: &mut Script, millis| {
@@ -85,7 +100,7 @@ fn wait(script: &mut Script, millis: u64) -> Result<(), String> {
 fn collect(
     script: &mut Script,
     mut wait: impl FnMut(&mut Script, u64) -> Result<(), String>,
-) -> Result<Vec<[u32; 4]>, String> {
+) -> Result<Vec<SongReport>, String> {
     let mut reports = Vec::new();
     for number in 0..REPORTS {
         let usb = &mut script.board.bus().soc.usb;
@@ -96,13 +111,18 @@ fn collect(
         let [message] = messages.as_slice() else {
             return Err(format!("expected one status, found {messages:02x?}"));
         };
-        read_status(message)?;
+        let load = read_status(message)?.load;
         let values = values(message);
         let [first, ..] = values;
         if usize::try_from(first & 0xff) != Ok(number) || first >> 8 == 0 {
             return Err(format!("expected the report {number}, found {values:?}"));
         }
-        reports.push(values);
+        reports.push(SongReport {
+            mean: load.mean,
+            slowest: load.slowest,
+            blocks: load.blocks,
+            values,
+        });
     }
     Ok(reports)
 }

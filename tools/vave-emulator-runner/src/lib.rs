@@ -61,7 +61,7 @@ mod unit;
 
 pub use block::{BlockError, check_block};
 pub use cache::{CacheShape, Replacement};
-pub use chip_model::ChipModel;
+pub use chip_model::{ChipModel, InterruptModel, MissCycles};
 pub use cost::{Cost, Meter};
 pub use cost_table::{CostFigure, CostTableError, KernelCycles, compare_cost_table};
 pub use drawing::{ScreenCost, Step, measure_drawing};
@@ -76,4 +76,4 @@ pub use ram_timing::{CommandCycles, RamTimingCheck, RamTimingError, check_ram_ti
 pub use ram_timing_report::{TimingReport, report_ram_timing};
 pub use recovery::{RecoveryError, check_recovery};
 pub use results::{ResultsError, check_results};
-pub use song_times::{measure_songs, measure_songs_in_time};
+pub use song_times::{SongReport, measure_songs, measure_songs_in_time};

@@ -55,14 +55,49 @@ const _: () = {
 };
 
 /// The values of the parameters of an insert effect in a tick, at the places of their numbers.
+///
+/// The later groups are absent for an effect with few parameters, because a track copies the
+/// values in each tick.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct InsertValues<'a>(pub(crate) &'a [f32; INSERT_PARAMETERS]);
+pub(crate) struct InsertValues {
+    first: [f32; GROUP],
+    second: Option<[f32; GROUP]>,
+    third: Option<[f32; GROUP]>,
+}
 
-impl InsertValues<'_> {
+/// The number of values in a group, which the compiler copies without a call.
+const GROUP: usize = INSERT_PARAMETERS / 3;
+
+impl InsertValues {
+    /// The values without an effect.
+    pub(crate) const NONE: Self = Self {
+        first: [0.0; GROUP],
+        second: None,
+        third: None,
+    };
+
+    /// Takes the values of a module with this number of parameters.
+    #[inline]
+    pub(crate) fn read(&mut self, values: &[f32; INSERT_PARAMETERS], count: usize) {
+        let ([first, second, third], []) = values.as_chunks() else {
+            return;
+        };
+        self.first = *first;
+        self.second = (count > GROUP).then_some(*second);
+        self.third = (count > 2 * GROUP).then_some(*third);
+    }
+
     /// Returns the value of the parameter with a number, or 0 if there is none.
     #[inline]
-    pub(crate) fn get(self, number: u8) -> f32 {
-        let value = self.0.get(usize::from(number));
+    pub(crate) fn get(&self, number: u8) -> f32 {
+        let place = usize::from(number);
+        let group = match place / GROUP {
+            0 => Some(&self.first),
+            1 => self.second.as_ref(),
+            2 => self.third.as_ref(),
+            _ => None,
+        };
+        let value = group.and_then(|group| group.get(place % GROUP));
         value.copied().unwrap_or_default()
     }
 }
@@ -87,7 +122,7 @@ impl Insert {
     }
 
     /// Creates the effect of a kind. An unknown kind gives no effect.
-    pub(crate) fn new(kind: Option<ModuleKind>, values: InsertValues<'_>) -> Self {
+    pub(crate) fn new(kind: Option<ModuleKind>, values: &InsertValues) -> Self {
         if kind == Some(FILTER.kind()) {
             Self::Filter(FilterInsert::new(values))
         } else if kind == Some(DISTORTION.kind()) {
@@ -142,7 +177,7 @@ impl Insert {
         }
     }
 
-    pub(crate) fn set(&mut self, values: InsertValues<'_>) {
+    pub(crate) fn set(&mut self, values: &InsertValues) {
         match self {
             Self::Empty => {}
             Self::Filter(filter) => filter.set(values),

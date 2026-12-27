@@ -16,14 +16,14 @@ pub(crate) struct EqInsert {
 }
 
 impl EqInsert {
-    pub(super) fn new(values: InsertValues<'_>) -> Self {
+    pub(super) fn new(values: &InsertValues) -> Self {
         let (low, first, second, high) = read(values);
         Self {
             eq: Eq::new(low, first, second, high),
         }
     }
 
-    pub(super) fn set(&mut self, values: InsertValues<'_>) {
+    pub(super) fn set(&mut self, values: &InsertValues) {
         let (low, first, second, high) = read(values);
         self.eq.set(low, first, second, high);
     }
@@ -33,7 +33,7 @@ impl EqInsert {
     }
 }
 
-fn read(values: InsertValues<'_>) -> (Shelf, Peak, Peak, Shelf) {
+fn read(values: &InsertValues) -> (Shelf, Peak, Peak, Shelf) {
     let value = |number| values.get(number);
     let frequency = |band| BandFrequency::limited(value(band));
     let gain = |band| Gain::limited(value(band + 1));

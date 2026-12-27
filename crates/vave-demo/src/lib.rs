@@ -21,5 +21,5 @@ mod bus;
 mod drums;
 mod sound;
 
-pub use bus::ReverbLine;
+pub use bus::Lines;
 pub use sound::{Frame, Memory, Sound};

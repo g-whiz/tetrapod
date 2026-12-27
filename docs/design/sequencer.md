@@ -151,7 +151,7 @@ Each lane has one phantom step at the end of its clip (OD-41). This proposal giv
 | Hold | Keeps the value of the last automated step | The value of the first automated step applies from the start of the pass |
 | Own value | Glides to the value of the phantom step and reaches it at the end, to within one control tick | As for hold |
 
-- All passes sound the same. In the first pass, the steps before the first automated one therefore also follow the last column. After a jump or a launch with legato, the lane has the value that it would have if the clip had played from its origin.
+- All passes sound the same. In the first pass, the steps before the first automated one therefore also follow the last column. After a jump or a launch from the playing position (Section 5), the lane has the value that it would have if the clip had played from its origin.
 - With one automated step, wrap and hold are constant. An own value glides away from that step and returns to its value at the start of the next pass. With the interpolation `Hold`, wrap keeps the last value up to the first automated step, and an own value is never heard, because it would apply only at the end.
 
 A new module has other parameters than the old one. `Song::change_patch` therefore applies the change to the `Patch` and removes the lanes of the old parameters from every clip of the track, or it refuses the change and does neither.
@@ -177,7 +177,7 @@ The clips share a pool of 64 note chunks (8 notes) and a pool of 64 lane pages (
 | History for the undo (Section 6.3) | 256 x 16 + 64 | 4,160 |
 | Total in RAM, 33.9 KiB | | 34,672 |
 
-The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. The open project shares 56 KiB with a second project of 15,188 bytes (Section 7.1 of `docs/design/architecture.md`), so 7.3 KiB stay free. The look of the project, the chops of a sampler, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
+The sizes are calculated for the 32-bit device, and the crate checks those of its main types at compile time. The open project shares 56 KiB with a second project of 15,188 bytes (Section 7.1 of `docs/design/architecture.md`), so 7.3 KiB stay free. The chops of a sampler, the buffer for loading and saving, and the state of the screen also need room there, and this document assigns none. The second output, in the mailbox, counts as an audio buffer.
 
 These are sizes in RAM and not in flash, where a project is stored in another form. `docs/design/project-format.md` specifies that form, its size, and how a save survives a power cut.
 
@@ -190,7 +190,7 @@ A note starts m x L / 256 pulses after its step, rounded down, for a micro-timin
 - This lies from half a step earlier to just below half a step later. The notes of two steps therefore never change places, and only one step at a time has notes that wait. The player reads the notes of a step half a step before it.
 - The whole note moves. A note that its micro-timing makes late also ends later.
 - An early note on the first step sounds at the end of the pass before. It belongs to the pass of its step, for its condition, its chance, and its random values. An early note with the condition "first pass" thus never sounds at the end of a pass.
-- After a start, a jump, or a launch, also with legato, a note plays at the landing if its time lies before the landing and its step begins at or after it. It keeps its length and the distances of its repeats. After a continue, no such note plays (Section 3.3).
+- After a start, a jump, or a launch, also one from the playing position, a note plays at the landing if its time lies before the landing and its step begins at or after it. It keeps its length and the distances of its repeats. After a continue, no such note plays (Section 3.3).
 - While a launch waits, an early note of the old clip does not play if its step lies at or after the launch (Section 5). If the launch is taken back or moves to a later time, the note plays at once. That is never after its step, because the launch would have come first.
 - The note effects take the values of the lanes at the step of the note, also for an early one. The lanes of the instrument move at the time of the step. An early note therefore starts with the value of the step before, and the value of its own step arrives while it sounds.
 - If a scene changes the key or the mode, an early note takes the new ones when its step begins at or after the change, so a note on the bar fits the new bar. A late note whose step lies before the change also takes the new ones if it plays after the change, like every note that starts from then on.
@@ -202,7 +202,7 @@ A note starts m x L / 256 pulses after its step, rounded down, for a micro-timin
 
 A note with n repeats divides its length into n equal parts, and each part is one repeat, of which the note itself is the first. The length is at most that of the clip.
 
-- The repeats start at the time of the note plus i x length / n, rounded down, for i from 0 to n - 1. They have equal distances, also in a clip that has swung (Section 3.2).
+- The repeats start at the time of the note plus i x length / n, rounded down, for i from 0 to n - 1. They have equal distances, also in a clip that has swung (Section 3.2). The owner wants no spacing that gets tighter or wider (OD-190).
 - Each repeat sounds until the next one starts, and the last one until the end of the note. There is no gap, for any instrument (OD-123): "no gap. gaps either come from an arpegiator's gate param, or from adsr settings". Section 5.4 of `docs/design/engine.md` says how the envelope of the synthesizer starts again with each repeat.
 - With a level that falls, repeat i has 4^(-i / (n - 1)) of the level of the note, and one that rises counts from the other end. The loudest repeat thus has the full level, and the quietest one a quarter of it, whatever n is. The instruments square the level (Section 4.5 of `docs/design/engine.md`), so the quietest repeat has 1/16 of the gain and is 24 dB quieter (calculated). The owner heard 1/8 of the gain and asked for less (OD-122): "not bad. definitely could go a bit quieter". They did not name the quietest level again when they heard it.
 - The steps between are equal in decibels. The owner heard them beside steps that are equal in the level and chose them on 2026-12-25 (OD-122): "The first two rolls sound better." Each repeat then differs as much from the one before it as all others. Steps that are equal in the level would be small at the loud end and large at the quiet one. The share of the level is rounded to 1/256, and its product with the level of the note to the nearest of the 128 steps, and only a note with the level 0 has repeats with the level 0.
@@ -225,12 +225,12 @@ The simple sounds of `vave-demo` ignore the end of a note for drums and for chop
 
 For a single drum hit without repeats, the length changes nothing in the sound of the hit itself (OD-168). It still sets when the modulation envelopes are released, and over which time repeats spread once the user adds them. The rejected alternative was to cut the hit at the end of its note, because short notes would then cut off cymbals.
 
-OD-159 to OD-162 need these changes, all in `vave-ui`:
+OD-159 to OD-162, OD-187, and OD-188 need these changes, all in `vave-ui`:
 
-- The step editor of drums and chops gives each new note the length of a sixteenth and cannot change it. It needs a control for the length (Section 5.8 of `docs/design/interface.md`).
+- The step editor of drums and chops gives each new note the length of a sixteenth and cannot change it. SELECT has to change the length while the step is held (OD-188).
 - It draws a note only on its first step. Neither this editor nor that of a melody draws the repeats, the shift, or the chance of a note.
 - It shows the level by the height of the bar and not by its brightness.
-- It looks only for a note that begins on a step. A step that a longer note covers therefore gets a second note.
+- It looks only for a note that begins on a step. A step that a longer note covers therefore gets a second note, and the longer one keeps its length. OD-187 wants it cut (Section 6.2).
 - No control sets whether the level of the repeats stays, falls, or rises, so the brightness of OD-160 would be the same for all repeats.
 - No step editor has the large view of a held step (OD-161).
 
@@ -242,13 +242,13 @@ A later launch on a track replaces a waiting one. A jump computes the time of a 
 
 A command takes back the launch that waits on a track, and another one takes back everything that waits from scenes, with the key and mode (proposal). Neither brings back an earlier launch that the later one had replaced.
 
-- `CancelLaunch` names a track and leaves the rest of a scene waiting, with its key and mode.
+- `CancelLaunch` names a track and leaves the rest of a scene waiting, with its key and mode. It fits the key of a waiting clip (OD-180), and also that of the playing clip while another one waits, because the playing clip then goes on without a new start (OD-181, the project's reading).
 - `CancelScene` names no scene, because two scenes that were started one after the other can both wait, each on some of the tracks. Taking back only one of them would leave a part of the other. A launch that the user made on one track stays.
 - Once a launch has taken effect, there is nothing to take back, so a late command changes nothing.
 - After a start, and before the next block, the launches still wait. A launch that is taken back then leaves the track with the clip that it played before, which starts again with the song.
 - An early note of the old clip can wait because of a launch that is then taken back. Section 4.1 says when it plays.
 
-The origin of the new clip is the time of the launch. With legato, the clip takes over the origin of the clip that played, or the start of the song if none did, so it begins at the time since that origin, modulo its own length.
+The origin of the new clip is the time of the launch. In a launch from the playing position, the clip instead takes over the origin of the clip that played, or the start of the song if none did, so it begins at the time since that origin, modulo its own length.
 
 While a launch waits for time t, no note of the old clip plays whose step lies at or after t. The time of the step counts before micro-timing and humanize, so such a note does not play early either. The change follows the order of the table in Section 3.5:
 
@@ -284,6 +284,8 @@ The firmware decides what the 27 keys, 14 buttons, and 7 encoders do. The crate 
 - A scene waits while one of its launches or its key and mode wait. The scenes stay over a stop, because the next start goes on with their clips, and `reset` forgets them.
 
 ### 6.2. Splitting a Note
+
+This section describes the double tap in a melody (OD-189). In the step editors of drums and chops, one press on a covered step cuts the longer note there and enters a new one (OD-187). The cut is no split, because the new note does not take over the values of the old one (the project's reading). Two edits `Edit::Note` in one gesture can do this: one shortens the old note, and the other adds the new one (inferred, not built). They lie on different steps, so neither overwrites the other.
 
 `Edit::Split` names a clip, a step, and a pitch. It ends the note with that pitch that sounds on the step there, and a second one begins (proposal). `ClipView::note_at` finds the same note for the screen: the one with the latest start at or before the step, also across the end of the clip, if it still lasts there. An older and longer note does not count, because the player ends it when the same pitch starts again.
 
@@ -653,9 +655,9 @@ impl Sequencer {
 - Output: after `release_all` and after a second stop, with keys held and the arpeggiator on, 100 later blocks start no note. Full tables and dense clips on all tracks lose no end. A busy track leaves the starts of the others unchanged, and a refused note steals none.
 - Automation: with random edits, launches, and tempos, the engine follows the lanes of the song in each tick, and no lane gets more than two segments in a block. After `reset` and any other command in the same block, each parameter is back at its base value. A `load` in any block, also around a launch and a stop, with the lanes of the clip, those of the next one, or none, leaves the values of the lanes as they are without it.
 - Modulation: a held value changes in the tick of its step, also if the note comes earlier or later, a segment reaches its keyframe to within one tick after a tempo change, and a modulator that restarts with the clip has the same phase after a jump as after playing from the start.
-- Phantom step: for each setting and interpolation, every pass gives the same values, and an own value is reached at the end of the clip, both to within one tick. Cases are one automated step, a first automated step after step 1, a jump, and legato into the middle of a segment.
+- Phantom step: for each setting and interpolation, every pass gives the same values, and an own value is reached at the end of the clip, both to within one tick. Cases are one automated step, a first automated step after step 1, a jump, and a launch from the playing position into the middle of a segment.
 - Glide: single notes, chords of different sizes with and without strum, an arpeggio, and a ratchet get the pitches of Section 7.4. A change of tuning moves no sounding note.
-- Launches and landings: no note of the old clip whose step lies at or after the launch plays early. A jump moves a waiting launch. After a start, a jump, and a launch with legato, a note whose early time lies before the landing and whose step does not plays once, at the landing. After a stop and a continue between its early time and its step, it does not play again.
+- Launches and landings: no note of the old clip whose step lies at or after the launch plays early. A jump moves a waiting launch. After a start, a jump, and a launch from the playing position, a note whose early time lies before the landing and whose step does not plays once, at the landing. After a stop and a continue between its early time and its step, it does not play again.
 - Micro-timing and repeats: with random clips, lengths of a step, tempos, launches, and launches that are taken back, every start and every end lies in the frame, and has the level and the count, that a simple model gives. The model lists all notes of a pass with exact fractions and reads no block by block state. With random edits and commands, each start still has one end. With random edits of the notes, new numbers of steps, swings, and undos of swings while a clip plays, a second model gives the starts. It follows each note by a number of its own.
 - Status: in every block of clips with different lengths and step lengths, the step is the one whose notes played last, and the part of the clip that has passed agrees with exact arithmetic. The pulses until a launch lead to the frame in which the clip starts. With random keys, modes, patches, lanes, and launches, a pitch plays the note that the status named before.
 - Launches that are taken back: the track plays on as if there had been no launch, also after a start, between a scene and a launch on one track, and while playback is stopped.

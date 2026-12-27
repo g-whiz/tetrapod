@@ -16,7 +16,7 @@ pub(crate) struct DistortionInsert {
 }
 
 impl DistortionInsert {
-    pub(super) fn new(values: InsertValues<'_>) -> Self {
+    pub(super) fn new(values: &InsertValues) -> Self {
         let (drive, level) = read(values);
         Self {
             distortion: Distortion::new(drive),
@@ -24,7 +24,7 @@ impl DistortionInsert {
         }
     }
 
-    pub(super) fn set(&mut self, values: InsertValues<'_>) {
+    pub(super) fn set(&mut self, values: &InsertValues) {
         let (drive, level) = read(values);
         self.distortion.set(drive);
         self.level.set(level, level);
@@ -36,7 +36,7 @@ impl DistortionInsert {
     }
 }
 
-fn read(values: InsertValues<'_>) -> (Drive, f32) {
+fn read(values: &InsertValues) -> (Drive, f32) {
     let value = |number| values.get(number);
     (Drive::limited(value(DRIVE)), value(LEVEL))
 }

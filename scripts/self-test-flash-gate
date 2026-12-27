@@ -1273,6 +1273,67 @@ case_unit_that_does_not_leave_download_mode() {
     written_but "failed: the write is verified, but the unit did not leave download mode"
 }
 
+# The first look of vave-unit has to come after this change.
+case_unit_that_gets_a_new_number_before_the_restart() {
+    fake restart-delay number
+    unattended 0 flash-gate flash vave-firmware-test
+    contains output "done: the package is written and the unit answers"
+    same "$(count 'm-flasher restart')" 1
+}
+
+hold_restart() {
+    fake holder "${BASHPID}"
+    fake restart-delay held
+}
+
+# M-Flasher still sends the restart after the script and its terminal are gone.
+restart_is_sent_later() {
+    local tries
+    contains output "M-Flasher has not sent the restart within 30 s"
+    contains output "Change nothing, and tell the owner"
+    lacks output "just unit-restart"
+    same "$(count 'm-flasher restart')" 1
+    same "$(<fake/unit)" download
+    : >fake/commands
+    unattended 1 flash-gate restart
+    contains output "another session uses the unit"
+    same "$(count 'm-flasher restart')" 0
+    release_write
+    for ((tries = 0; tries < 200; tries++)); do
+        [[ "$(<fake/unit)" != running ]] || return 0
+        /bin/sleep 0.05
+    done
+    fail "M-Flasher was ended before it sent the restart"
+}
+
+case_restart_that_is_not_sent_in_time_after_a_write() {
+    build_unit_tool
+    build_ram_reader
+    hold_restart
+    written_but "failed: the write is verified, but M-Flasher has not sent the restart within 30 s"
+    same "$(count 'vave-unit wait')" 0
+    restart_is_sent_later
+}
+
+case_restart_that_is_not_sent_in_time() {
+    build_unit_tool
+    build_ram_reader
+    printf 'download\n' >fake/unit
+    hold_restart
+    unattended 1 flash-gate restart
+    same "$(count 'vave-unit wait')" 0
+    restart_is_sent_later
+}
+
+case_timing_waits_for_a_restart_that_is_not_sent() {
+    timing_is_ready
+    printf 'download\n' >fake/unit
+    hold_restart
+    timing_fails "failed: M-Flasher has not sent the restart within 30 s"
+    same "$(count 'ram-timing.bin')" 0
+    release_write
+}
+
 case_restart_that_changes_nothing() {
     fake restart-effect none
     written_but "failed: the write is verified, but the unit did not leave download mode"

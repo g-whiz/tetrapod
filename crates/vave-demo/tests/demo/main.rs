@@ -126,7 +126,7 @@ fn a_changed_chop_sounds_at_its_next_note() {
 }
 
 #[test]
-fn the_song_plays_on_without_the_memory_of_its_reverb() {
+fn the_song_plays_on_without_the_memory_of_its_effects() {
     let mut sound = Sound::new(Box::leak(Box::new(Memory::new())));
     let mut session = Box::new(Session::new());
     session.set_breaks(sound.breaks());
@@ -136,9 +136,11 @@ fn the_song_plays_on_without_the_memory_of_its_reverb() {
     session.command(Command::Launch(TrackIndex::new(3).unwrap(), launch));
     session.command(Command::Start);
     sound.render(&mut session, &mut frames);
-    let line = sound.take_reverb_line().unwrap();
-    line.fill(i16::MAX);
+    let lines = sound.take_lines().unwrap();
+    lines.delay.fill(i16::MAX);
+    lines.reverb.fill(i16::MAX);
     sound.render(&mut session, &mut frames);
     assert!((1..1 << 23).contains(&peak(&frames)));
-    assert!(line.iter().all(|sample| *sample == i16::MAX));
+    let mut samples = lines.delay.iter().chain(&lines.reverb);
+    assert!(samples.all(|sample| *sample == i16::MAX));
 }

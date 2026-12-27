@@ -15,7 +15,7 @@ pub(crate) struct GateInsert {
 }
 
 impl GateInsert {
-    pub(super) fn new(values: InsertValues<'_>) -> Self {
+    pub(super) fn new(values: &InsertValues) -> Self {
         let (threshold, floor, attack, hold, release) = read(values);
         Self {
             gate: Gate::new(threshold, floor, attack, hold, release),
@@ -26,7 +26,7 @@ impl GateInsert {
         self.gate.start_from(left, right);
     }
 
-    pub(super) fn set(&mut self, values: InsertValues<'_>) {
+    pub(super) fn set(&mut self, values: &InsertValues) {
         let (threshold, floor, attack, hold, release) = read(values);
         self.gate.set(threshold, floor, attack, hold, release);
     }
@@ -36,7 +36,7 @@ impl GateInsert {
     }
 }
 
-fn read(values: InsertValues<'_>) -> (Threshold, Floor, Attack, Hold, Release) {
+fn read(values: &InsertValues) -> (Threshold, Floor, Attack, Hold, Release) {
     let value = |number| values.get(number);
     (
         Threshold::limited(value(THRESHOLD)),

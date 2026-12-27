@@ -1,6 +1,7 @@
 use core::cell::Cell;
 
 use vave_app::{App, BLOCK_FRAMES, Block, Input, PacketKind, Storage, Time};
+use vave_kernels::Probes;
 
 const PLAY: u8 = 39;
 /// The ticks of the 24 MHz crystal that a block lasts.
@@ -177,34 +178,73 @@ fn a_late_block_takes_a_voice_from_the_pads() {
     assert!(!is_same);
 }
 
-#[test]
-fn the_second_demo_measures_songs_and_reports_their_parts_in_turn() {
-    const PARTS: usize = 11;
-    const STEPS_OF_A_ROUND: u32 = 4 * 9 + 4;
+/// Lets the application measure for `calls`, with a display if `draws`. Returns the 5 values of
+/// each report in one row, after a check of the numbers of the reports.
+fn measure(calls: u32, draws: bool) -> (u32, Vec<u32>) {
+    const REPORTS: u32 = 57;
     let mut app = new_app();
     app.play_demo(Time::from_millis(1));
     app.play_demo(Time::from_millis(2));
-    for step in 0..2 * STEPS_OF_A_ROUND {
-        app.advance(Time::from_millis(3 + step));
-    }
-    assert_eq!(loudest(&mut app, 100), 0);
-    assert_eq!(draw(&mut app, Time::from_millis(100)), 0);
-
-    let reports: Vec<_> = (0..54).map(|_| app.take_load().values).collect();
-    for (number, values) in (0..).zip(&reports) {
-        assert_eq!((values[0] & 0xff, values[0] >> 8), (number, 2));
-    }
-    let time_of_reads = |reads: u32| [16 * reads, 16 * reads, reads].map(|part| part * PACE.get());
-    let (songs, others) = reports.split_at(4 * PARTS);
-    for song in songs.as_chunks::<PARTS>().0 {
-        for (values, reads) in song.iter().zip([2, 6, 8, 1, 1, 1, 1, 1, 1, 1, 1]) {
-            assert_eq!(values[1..], time_of_reads(reads));
+    for call in 0..calls {
+        let now = Time::from_millis(3 + call);
+        app.advance(now);
+        if draws {
+            app.draw_next(now, |_| {});
         }
     }
-    assert_eq!(others[0][1..], time_of_reads(1));
-    for stage in &others[1..9] {
-        assert_eq!(stage[1..], [16 * PACE.get(); 3]);
+    assert_eq!(loudest(&mut app, 100), 0);
+    let reports: Vec<_> = (0..REPORTS).map(|_| app.take_load()).collect();
+    let rounds = reports[0].values[0] >> 8;
+    let mut values = Vec::new();
+    for (number, report) in (0..).zip(&reports) {
+        let [first, others @ ..] = report.values;
+        assert_eq!((first & 0xff, first >> 8), (number, rounds));
+        values.extend(others);
+        let times = [report.mean_permille, report.slowest_permille].map(u32::from);
+        values.extend([report.blocks, times[0] << 14 | times[1]]);
     }
-    assert_eq!(others[9][1..], [128 * PACE.get(), 128 * PACE.get(), 0]);
     assert_eq!(app.take_load().values[0] & 0xff, 0);
+    (rounds, values)
+}
+
+const VALUES_OF_CASES: usize = 162;
+
+#[test]
+fn the_second_demo_measures_songs_and_reports_their_parts_in_turn() {
+    const PARTS: usize = 11;
+    let (rounds, values) = measure(1_000, true);
+    assert!(rounds >= 2);
+    let time_of_reads = |reads: u32| [16 * reads, 16 * reads, reads].map(|part| part * PACE.get());
+    let (groups, _) = values[..VALUES_OF_CASES].as_chunks::<3>();
+    let (songs, others) = groups.split_at(4 * PARTS);
+    for song in songs.as_chunks::<PARTS>().0 {
+        for (values, reads) in song.iter().zip([2, 6, 8, 1, 1, 1, 1, 1, 1, 1, 1]) {
+            assert_eq!(*values, time_of_reads(reads));
+        }
+    }
+    assert_eq!(others[0], time_of_reads(1));
+    for stage in &others[1..9] {
+        assert_eq!(*stage, [16 * PACE.get(); 3]);
+    }
+    assert_eq!(others[9], [128 * PACE.get(), 128 * PACE.get(), 0]);
+}
+
+#[test]
+fn every_case_has_its_own_value_after_those_of_the_songs() {
+    const PARTIAL: usize = 16;
+    let (_, values) = measure(1_000, true);
+    let cases = Probes::COUNT + Probes::BESIDE_TRANSFER.len() + PARTIAL;
+    let (cases, rest) = values[VALUES_OF_CASES..].split_at(cases);
+    assert!(cases.iter().all(|value| *value == 16 * PACE.get()));
+    assert!(rest.len() < 5 && rest.iter().all(|value| *value == 0));
+}
+
+#[test]
+fn a_broken_display_leaves_only_the_cases_beside_a_transfer_without_a_time() {
+    let (rounds, values) = measure(1_600, false);
+    assert!(rounds >= 1);
+    let first = VALUES_OF_CASES + Probes::COUNT;
+    let missing = first..first + Probes::BESIDE_TRANSFER.len();
+    assert!(values[missing.clone()].iter().all(|value| *value == 0));
+    assert_ne!((values[missing.start - 1], values[missing.end]), (0, 0));
 }

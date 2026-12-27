@@ -68,6 +68,9 @@ struct Sound {
     settings: &'static [(u8, Norm)],
     /// What the modulators move, one after another.
     moved: &'static [(Part, u8)],
+    has_inserts: bool,
+    /// Whether the track gets any note.
+    plays: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -110,6 +113,8 @@ const FULL_SYNTHESIZER: Sound = Sound {
     modulators: &EVERY_MODULATOR,
     settings: SYNTHESIZER_SETTINGS,
     moved: moved![1 3 4 5 6 8 9 19 20 1 3 4 5 6 8 9 10 11 12 13 16 22],
+    has_inserts: true,
+    plays: true,
 };
 
 /// The brightness, the levels, the frequency, and the decay of each hit.
@@ -118,6 +123,8 @@ const FULL_KIT: Sound = Sound {
     modulators: &EVERY_MODULATOR,
     settings: &[],
     moved: moved![1 2 3 4 9 12 17 18 19 20 25 28 33 34 35 36 41 44 49 50 51 52],
+    has_inserts: true,
+    plays: true,
 };
 
 /// The chords of a usual patch: an LFO of the track moves the width of the pulse, and an
@@ -130,6 +137,8 @@ const PLAIN_SYNTHESIZER: Sound = Sound {
     ],
     settings: &[(2, Norm::ONE), (9, Norm::saturating(12_000))],
     moved: &[(Part::Instrument, 3), (Part::Instrument, 8)],
+    has_inserts: true,
+    plays: true,
 };
 
 /// The brightness and the decay of each hit move with LFOs of the track.
@@ -147,6 +156,8 @@ const PLAIN_KIT: Sound = Sound {
         (Part::Instrument, 50),
         (Part::Instrument, 57),
     ],
+    has_inserts: true,
+    plays: true,
 };
 
 /// An LFO of the track moves the pitch, and an envelope of the voice the level.
@@ -158,6 +169,45 @@ const PLAIN_SAMPLER: Sound = Sound {
     ],
     settings: &[],
     moved: &[(Part::Instrument, 1), (Part::Instrument, 4)],
+    has_inserts: true,
+    plays: true,
+};
+
+/// The usual synthesizer with one part less in each step: no inserts, then no modulation
+/// either, and then no notes.
+const BARE_SYNTHESIZERS: [Sound; 3] = {
+    const NO_INSERTS: Sound = Sound {
+        has_inserts: false,
+        ..PLAIN_SYNTHESIZER
+    };
+    const STILL: Sound = Sound {
+        modulators: &[],
+        moved: &[],
+        ..NO_INSERTS
+    };
+    const SILENT: Sound = Sound {
+        plays: false,
+        ..STILL
+    };
+    [NO_INSERTS, STILL, SILENT]
+};
+
+const BARE_SAMPLER: Sound = Sound {
+    has_inserts: false,
+    ..PLAIN_SAMPLER
+};
+
+/// The usual kit without inserts, and then without hits.
+const BARE_KITS: [Sound; 2] = {
+    const NO_INSERTS: Sound = Sound {
+        has_inserts: false,
+        ..PLAIN_KIT
+    };
+    const SILENT: Sound = Sound {
+        plays: false,
+        ..NO_INSERTS
+    };
+    [NO_INSERTS, SILENT]
 };
 
 const ALL_HITS: &[u8] = &[0, 1, 2, 3];
@@ -209,6 +259,23 @@ pub(super) const DRUMS: Song = Song {
     loaded: None,
 };
 
+/// The usual synthesizer beside the same one with fewer parts.
+const SYNTHESIZERS: Song = Song {
+    tracks: [
+        &PLAIN_SYNTHESIZER,
+        &BARE_SYNTHESIZERS[0],
+        &BARE_SYNTHESIZERS[1],
+        &BARE_SYNTHESIZERS[2],
+    ],
+    ..BUSY
+};
+
+/// The usual sampler, and the sampler and the kit with fewer parts.
+const OTHERS: Song = Song {
+    tracks: [&PLAIN_SAMPLER, &BARE_SAMPLER, &BARE_KITS[0], &BARE_KITS[1]],
+    ..BUSY
+};
+
 /// The part of a song that a kernel reports.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Share {
@@ -232,10 +299,16 @@ pub enum PlayedSong {
     Drums,
     /// The largest load of a song.
     Slowest,
+    /// A synthesizer with a usual patch, the same one without inserts, then also without
+    /// modulation, and then also without notes.
+    Synthesizers,
+    /// A sampler with a usual patch, the same one without inserts, a drum kit without
+    /// inserts, and the same one without hits.
+    Others,
 }
 
 impl PlayedSong {
-    /// Every song.
+    /// The songs that kernels play too. The others only show what the parts of a track cost.
     pub const ALL: [Self; 4] = [Self::Busy, Self::Load, Self::Drums, Self::Slowest];
 
     const fn song(self) -> &'static Song {
@@ -244,6 +317,8 @@ impl PlayedSong {
             Self::Load => &LOAD,
             Self::Drums => &DRUMS,
             Self::Slowest => &SLOWEST,
+            Self::Synthesizers => &SYNTHESIZERS,
+            Self::Others => &OTHERS,
         }
     }
 }
@@ -317,6 +392,7 @@ fn set_up(patch: &mut Patch, sound: &Sound) {
         &PatchChange::Module(Place::Instrument, Some(sound.module)),
     );
     change(patch, &PatchChange::Module(Place::Channel, Some(&CHANNEL)));
+    let inserts = inserts.into_iter().filter(|_| sound.has_inserts);
     for (index, module) in InsertIndex::all().zip(inserts) {
         change(
             patch,
@@ -411,7 +487,9 @@ fn start_notes(song: &Song, state: &mut sequencer::State, block: u32) {
         } else {
             [57, 61, 65, 69]
         };
-        let notes: &[u8] = if sound.module == &KIT {
+        let notes: &[u8] = if !sound.plays {
+            &[]
+        } else if sound.module == &KIT {
             song.drums[usize::from(!is_first)]
         } else if sound.module == &SAMPLER {
             &[0]

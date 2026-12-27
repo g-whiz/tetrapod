@@ -15,14 +15,14 @@ pub(crate) struct RingModulatorInsert {
 }
 
 impl RingModulatorInsert {
-    pub(super) fn new(values: InsertValues<'_>) -> Self {
+    pub(super) fn new(values: &InsertValues) -> Self {
         let (frequency, mix) = read(values);
         Self {
             modulator: RingModulator::new(frequency, mix),
         }
     }
 
-    pub(super) fn set(&mut self, values: InsertValues<'_>) {
+    pub(super) fn set(&mut self, values: &InsertValues) {
         let (frequency, mix) = read(values);
         self.modulator.set(frequency, mix);
     }
@@ -32,7 +32,7 @@ impl RingModulatorInsert {
     }
 }
 
-fn read(values: InsertValues<'_>) -> (Frequency, Mix) {
+fn read(values: &InsertValues) -> (Frequency, Mix) {
     let value = |number| values.get(number);
     (
         Frequency::limited(value(FREQUENCY)),
