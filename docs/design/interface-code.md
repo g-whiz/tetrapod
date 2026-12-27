@@ -177,33 +177,35 @@ The table holds estimates with the firmware profile, each for the dearest scene 
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes | Full rolls |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Overview | 5.58 | 1.06 | 17 | 10.6% | 9.1% | 10.9% | not measured |
-| Overview, with the loudest hits in the water | 5.60 | 0.38 | 18 | 11.4% | not measured | not measured | not measured |
-| Mixer | 3.53 | 0.15 | 7 | 9.3% | 9.4% | not measured | not measured |
-| Steps of the drums | 5.47 | 3.80 | 60 | 10.5% | 12.4% | 12.5% | 15.9% |
-| Steps of the break | 5.17 | 2.79 | 64 | 10.6% | 13.0% | 12.3% | 15.9% |
-| Steps of the bass | 4.60 | 2.15 | 52 | 10.9% | 13.5% | 11.6% | 16.5% |
-| Steps of the pads | 4.58 | 2.32 | 52 | 11.7% | 13.5% | 11.7% | 16.5% |
-| Large view of a drum hit | 5.11 | 2.07 | 30 | 11.5% | 13.7% | 13.9% | 15.8% |
-| Large view of a slice of the break | 5.80 | 2.33 | 30 | 10.8% | 14.4% | 12.3% | 16.0% |
-| Large view of a note of the bass | 4.33 | 1.56 | 30 | 11.0% | 13.2% | 13.6% | 16.6% |
-| Large view of a note of the pads | 4.24 | 1.90 | 28 | 11.7% | 14.9% | 13.6% | 16.6% |
-| First page of a note | 3.57 | 0.005 | 0 | 9.9% | 9.7% | 10.2% | 9.2% |
-| Second page of a note | 3.05 | 0.005 | 0 | 8.4% | 8.8% | 9.3% | 10.0% |
-| Grid of the sampler | 4.85 | 0.005 | 0 | 15.3% | not measured | not measured | not measured |
-| Editor of a chop | 5.10 | 4.15, while it scrolls | 156 | 16.0%, while it scrolls | not measured | not measured | not measured |
-| Projects, with four full demos | 7.74 | 0.005 | 0 | 14.4% | not measured | not measured | not measured |
-| Question about unsaved changes | 2.50 | 0.005 | 0 | 10.2% | not measured | not measured | not measured |
+| Overview | 5.61 | 1.07 | 17 | 10.7% | 9.1% | 11.0% | not measured |
+| Overview, with the loudest hits in the water | 5.63 | 0.38 | 18 | 11.5% | not measured | not measured | not measured |
+| Overview, with a low battery | 5.73 | 0.98 | 22 | 9.8% | not measured | not measured | not measured |
+| Mixer | 3.54 | 0.15 | 7 | 9.3% | 9.4% | not measured | not measured |
+| Steps of the drums | 5.48 | 3.81 | 60 | 10.6% | 12.2% | 12.5% | 15.9% |
+| Steps of the break | 5.18 | 2.79 | 64 | 10.6% | 13.0% | 12.3% | 15.9% |
+| Steps of the bass | 4.62 | 2.15 | 52 | 10.9% | 13.4% | 11.6% | 16.5% |
+| Steps of the pads | 4.59 | 2.33 | 52 | 11.8% | 13.5% | 11.8% | 16.5% |
+| Large view of a drum hit | 5.12 | 2.07 | 30 | 11.6% | 13.8% | 12.5% | 16.9% |
+| Large view of a slice of the break | 5.81 | 2.34 | 30 | 10.8% | 14.0% | 12.3% | 16.0% |
+| Large view of a note of the bass | 4.34 | 1.57 | 30 | 11.1% | 13.2% | 13.6% | 16.6% |
+| Large view of a note of the pads | 4.25 | 1.90 | 28 | 11.8% | 13.2% | 13.6% | 16.6% |
+| First page of a note | 3.57 | 0.005 | 0 | 9.9% | 9.7% | 10.2% | 9.1% |
+| Second page of a note | 3.05 | 0.005 | 0 | 8.4% | 8.8% | 9.3% | 10.1% |
+| Grid of the sampler | 4.86 | 0.005 | 0 | 15.3% | not measured | not measured | not measured |
+| Editor of a chop | 5.11 | 4.16, while it scrolls | 156 | 16.0%, while it scrolls | not measured | not measured | not measured |
+| Projects, with four full demos | 7.84 | 0.005 | 0 | 14.7% | not measured | not measured | not measured |
+| Page of the battery | 1.71 | 0.005 | 0 | 5.6% | not measured | not measured | not measured |
+| Question about unsaved changes | 2.51 | 0.005 | 0 | 10.2% | not measured | not measured | not measured |
 
 For the screens of the sounds, this table also gives the most steps of a later picture, which follows a turn of one knob. The last of these steps looks for decoration that moved (Section 3.4) and finds none:
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Steps of a later picture | Slowest step, part of a block |
 | --- | --- | --- | --- | --- |
-| First screen of a synthesizer | 3.39 to 3.78 | 0.005 | 2 | 11.2% |
-| Pages of a synthesizer | 2.49 to 3.68 | 0.71 to 2.26 | 19 to 36 | 7.4 to 15.9% |
-| Choice of an engine | 3.67 | 2.55 | 45 | 12.1% |
-| First screen of the drum kit | 4.25 | 0.005 | 2 | 11.0% |
-| Pages of a hit | 3.12 to 4.71 | 0.99 to 2.06 | 19 to 29 | 8.7 to 17.3% |
+| First screen of a synthesizer | 3.40 to 3.79 | 0.005 | 2 | 11.2% |
+| Pages of a synthesizer | 2.50 to 3.69 | 0.72 to 2.26 | 19 to 36 | 7.4 to 15.9% |
+| Choice of an engine | 3.67 | 2.56 | 45 | 12.1% |
+| First screen of the drum kit | 4.26 | 0.005 | 2 | 11.0% |
+| Pages of a hit | 3.13 to 4.72 | 1.00 to 2.07 | 19 to 29 | 8.7 to 17.4% |
 
 With one step in each block, a turn of a knob on a page shows within 0.10 s, and a turn in the choice of an engine within 0.13 s (calculated). The slowest turn is the one that switches the unison of a synthesizer, because it changes the whole page. A test limits the steps of a turn on the pages to 38.
 
