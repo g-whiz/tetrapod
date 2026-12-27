@@ -38,8 +38,9 @@ fn position(switch: usize) -> (usize, u8) {
     position
 }
 
+/// Returns the column and the row of a contact, which only for PLAY differ from those of the
+/// light that `set` switches on.
 fn contact(switch: usize) -> (usize, u8) {
-    // The green light of PLAY is elsewhere than its contact.
     if switch == PLAY {
         (10, 2)
     } else {
@@ -139,6 +140,7 @@ fn every_switch_reports_its_own_number() {
     }
 }
 
+/// The last two groups are a contact that bounces, and clicks of which the sweeps miss a state.
 #[test]
 fn every_knob_counts_its_own_clicks_in_both_directions() {
     for knob in 0..KNOBS {
@@ -158,8 +160,6 @@ fn every_knob_counts_its_own_clicks_in_both_directions() {
         };
         assert_eq!(sum(&[0, 1, 3, 2, 0]), clicks(1));
         assert_eq!(sum(&[2, 3, 1, 0]), clicks(-1));
-        // A contact that bounces counts nothing, and a click whose states come too fast for
-        // the sweeps counts once.
         assert_eq!(sum(&[1, 0, 1, 0]), clicks(0));
         assert_eq!(sum(&[1, 3, 2, 0, 3, 2, 0, 1, 2, 0]), clicks(3));
     }
@@ -200,6 +200,7 @@ impl Reference {
     }
 }
 
+/// Each contact is mostly open, so that some stay open for eight sweeps.
 #[test]
 fn bouncing_switches_change_as_with_the_filter_of_the_source() {
     let mut inputs = Inputs::default();
@@ -213,7 +214,6 @@ fn bouncing_switches_change_as_with_the_filter_of_the_source() {
             random ^= random << 13;
             random ^= random >> 17;
             random ^= random << 5;
-            // Mostly open, so that some switches stay open for eight sweeps.
             let is_closed = random.is_multiple_of(5);
             let (column, row) = contact(number);
             columns[column] |= u8::from(is_closed) << row;
