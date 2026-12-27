@@ -194,15 +194,14 @@ fn the_second_demo_measures_songs_and_reports_their_parts_in_turn() {
     for (number, values) in (0..).zip(&reports) {
         assert_eq!((values[0] & 0xff, values[0] >> 8), (number, 2));
     }
-    // Every read of the clock comes one pace after the last one, so a time counts the reads.
-    let time = |reads: u32| [16 * reads, 16 * reads, reads].map(|part| part * PACE.get());
+    let time_of_reads = |reads: u32| [16 * reads, 16 * reads, reads].map(|part| part * PACE.get());
     let (songs, others) = reports.split_at(4 * PARTS);
     for song in songs.as_chunks::<PARTS>().0 {
         for (values, reads) in song.iter().zip([2, 6, 8, 1, 1, 1, 1, 1, 1, 1, 1]) {
-            assert_eq!(values[1..], time(reads));
+            assert_eq!(values[1..], time_of_reads(reads));
         }
     }
-    assert_eq!(others[0][1..], time(1));
+    assert_eq!(others[0][1..], time_of_reads(1));
     for stage in &others[1..9] {
         assert_eq!(stage[1..], [16 * PACE.get(); 3]);
     }
