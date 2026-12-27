@@ -73,7 +73,7 @@ expect() {
 expect changed scripts/device-toolchain.bash 's/-verify-machineinstrs/-verify-machineinstrs=0/'
 expect changed scripts/device-pins.bash '2i\# another pin'
 expect changed scripts/recovery-build-inputs '2i\# another selection'
-for script in device-build device-link build-record check-build-record expand-crate check-crates check-ram-code stack-depth-code \
+for script in device-build build-record check-build-record expand-crate check-crates check-ram-code stack-depth-code \
     pi32v2_code.py; do
     expect changed "scripts/${script}" '2i\# another check'
 done

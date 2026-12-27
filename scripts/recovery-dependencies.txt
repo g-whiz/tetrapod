@@ -9,7 +9,6 @@ scripts/device-pins.bash
 scripts/device-toolchain.bash
 scripts/toolchain-install
 scripts/device-build
-scripts/device-link
 scripts/build-record
 scripts/check-build-record
 scripts/check-ram-code

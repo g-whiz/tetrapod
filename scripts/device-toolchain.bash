@@ -75,8 +75,7 @@ print(*(os.path.dirname(package["manifest_path"]) for package in json.load(sys.s
     # Cargo reads configuration files from the current directory and all above it.
     cd /
     export PI32V2_BIN="${toolchain}/llvm/bin"
-    export DEVICE_BOARD="${fm1}" DEVICE_TOOLCHAIN="${toolchain}"
-    export CARGO_TARGET_PI32V2_NONE_LINKER="${scripts}/device-link"
+    export CARGO_TARGET_PI32V2_NONE_LINKER="${fm1}/scripts/pi32v2-ld.sh"
     export CARGO_TARGET_PI32V2_NONE_RUSTFLAGS="-Dwarnings -Dlinker-messages -Cllvm-args=-verify-machineinstrs"
     # shellcheck disable=SC2034
     device_options=(--locked --manifest-path "${root}/Cargo.toml" --profile firmware
