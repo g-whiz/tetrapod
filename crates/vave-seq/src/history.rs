@@ -644,7 +644,7 @@ impl History {
 /// The song has held the result before, so there is always enough. A lane
 /// changes after the values that go and before those that come.
 fn exchange_entries(song: &mut Song, entries: &mut [Entry], oldest: u8, step: Range<u16>) -> bool {
-    let (mut lanes, mut emptied, mut late) = (Bits::NONE, Bits::NONE, Bits::NONE);
+    let [mut lanes, mut emptied, mut late] = [Bits::<8>::NONE; 3];
     let mut counts = NoteCounts::default();
     let mut has_changed = false;
     for offset in step {

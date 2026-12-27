@@ -1,7 +1,8 @@
 use vave_mod::{Amount, Norm};
 use vave_seq::{
     Balance, Chance, ClipId, ClipIndex, ClipStep, Condition, Degree, Edit, FineOffset, Level, Note,
-    NoteLength, NoteNumber, NoteNumbers, PassCycle, Pitch, RepeatLevel, Repeats, Song, TrackIndex,
+    NoteLength, NoteNumber, NoteNumbers, PassCycle, Pitch, RepeatLevel, Repeats, Song, StepLength,
+    TrackIndex,
 };
 
 use crate::random::Random;
@@ -198,4 +199,14 @@ fn a_clip_finds_its_notes_by_their_numbers() {
     wanted.insert(number(5));
     let steps = view.notes_with(wanted).map(|note| note.step().number());
     assert_eq!(steps.collect::<Vec<_>>(), [1, 4, 5]);
+}
+
+#[test]
+fn a_shift_is_rounded_down_to_a_pulse() {
+    for (timing, pulses) in [(0, 0), (4, 3), (-7, -7), (64, 60), (127, 119), (-128, -120)] {
+        let note = plain().with_micro_timing(timing);
+        assert_eq!(note.shift(StepLength::Sixteenth), pulses, "{timing}");
+    }
+    let note = plain().with_micro_timing(-1);
+    assert_eq!(note.shift(StepLength::ThirtySecondTriplet), -1);
 }

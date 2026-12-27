@@ -1,6 +1,9 @@
 use vave_mod::{Amount, Norm};
 
-use crate::{ClipStep, OCTAVE, RangeError};
+use crate::{
+    ClipStep, NOTE_REPEATS, OCTAVE, RangeError, StepLength, bits::Bits,
+    reading::micro_timing_pulses,
+};
 
 /// The number of semitones in an octave, for signed arithmetic.
 pub(crate) const SEMITONES: i32 = 12;
@@ -14,6 +17,11 @@ macro_rules! ranged {
         pub struct $name($number);
 
         impl $name {
+            /// The lowest value.
+            pub const MIN: Self = Self($min);
+            /// The highest value.
+            pub const MAX: Self = Self($max);
+
             /// Creates a value.
             ///
             /// # Errors
@@ -79,8 +87,6 @@ ranged! {
 }
 
 impl NoteNumber {
-    pub(crate) const LOWEST: Self = Self(0);
-
     /// Moves a number by octaves into the range of a note.
     pub(crate) fn folded(number: i32) -> Self {
         const LAST_OCTAVE: i32 = 128 - SEMITONES;
@@ -163,8 +169,14 @@ impl Pitch {
 }
 
 /// A set of note numbers.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct NoteNumbers([u32; 4]);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NoteNumbers(Bits<4>);
+
+impl Default for NoteNumbers {
+    fn default() -> Self {
+        Self(Bits::NONE)
+    }
+}
 
 impl NoteNumbers {
     /// Adds a number.
@@ -173,9 +185,7 @@ impl NoteNumbers {
     }
 
     pub(crate) fn insert_byte(&mut self, number: u8) {
-        if let Some(word) = self.0.get_mut(usize::from(number / 32)) {
-            *word |= 1 << (number % 32);
-        }
+        self.0.insert(number);
     }
 
     /// Returns whether a number is in the set.
@@ -185,20 +195,14 @@ impl NoteNumbers {
     }
 
     pub(crate) fn contains_byte(&self, number: u8) -> bool {
-        let word = self.0.get(usize::from(number / 32));
-        word.is_some_and(|word| word >> (number % 32) & 1 == 1)
+        self.0.contains(number)
     }
 
     /// Returns the lowest and the highest number, or `None` if the set is empty.
     #[must_use]
     pub fn range(&self) -> Option<(NoteNumber, NoteNumber)> {
-        let words = (0_u32..).step_by(32).zip(self.0);
-        let mut words = words.filter(|(_, word)| *word != 0);
-        let first = words.next()?;
-        let last = words.last().unwrap_or(first);
-        let number = |number: u32| u8::try_from(number).ok().map(NoteNumber);
-        let lowest = number(first.0 + first.1.trailing_zeros())?;
-        Some((lowest, number(last.0 + last.1.ilog2())?))
+        let (lowest, highest) = self.0.range()?;
+        Some((NoteNumber(lowest), NoteNumber(highest)))
     }
 }
 
@@ -318,9 +322,9 @@ impl Repeats {
     ///
     /// # Errors
     ///
-    /// Returns [`RangeError`] when `count` lies outside 1 to 8.
+    /// Returns [`RangeError`] when `count` lies outside 1 to [`NOTE_REPEATS`].
     pub const fn new(count: u8, level: RepeatLevel) -> Result<Self, RangeError> {
-        if count < 1 || count > 8 {
+        if count < 1 || count as usize > NOTE_REPEATS {
             return Err(RangeError);
         }
         Ok(Self { count, level })
@@ -573,6 +577,13 @@ impl Note {
     #[must_use]
     pub const fn micro_timing(self) -> i8 {
         self.micro_timing
+    }
+
+    /// Returns how many pulses after its step the note plays in a clip with this step
+    /// length, rounded down. It plays before its step if the result is negative.
+    #[must_use]
+    pub fn shift(self, step_length: StepLength) -> i32 {
+        micro_timing_pulses(self.micro_timing.into(), step_length)
     }
 
     /// Returns the level.

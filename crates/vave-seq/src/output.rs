@@ -56,7 +56,7 @@ pub(crate) struct TrackOutput {
 impl TrackOutput {
     const fn new() -> Self {
         let id = NoteId::new(0);
-        let start = NoteStart::new(Frame::FIRST, id, NoteNumber::LOWEST, TunedPitch::LOWEST, 0);
+        let start = NoteStart::new(Frame::FIRST, id, NoteNumber::MIN, TunedPitch::LOWEST, 0);
         Self {
             lanes: [None; 2],
             clip_start: ClipStart::new(Frame::FIRST, SongPosition::START),
