@@ -1,6 +1,6 @@
 use core::ops::Range;
 
-use crate::canvas::{Area, Colour, ROWS, WIDTH};
+use crate::canvas::{Area, Colour, ROWS, Sprite, WIDTH};
 
 /// The width of a tile in pixels. Its height is that of a strip.
 pub const TILE_WIDTH: usize = 30;
@@ -119,47 +119,52 @@ pub(crate) fn add_lines(
     }
 }
 
-/// Adds a picture to the keys of the tiles that it touches. Its data stays the same as
-/// long as the program runs, so its address stands for its content.
-pub(crate) fn add_picture(keys: &mut Keys, colour: Colour, area: Area, coverage: &'static [u8]) {
-    let address = coverage.as_ptr().addr();
-    let address = u32::try_from(address & 0xffff_ffff).unwrap_or_default();
+/// Adds the same words to the key of each tile that a picture touches.
+fn add_still<const WORDS: usize>(keys: &mut Keys, area: Area, words: [u32; WORDS]) {
     for tile in tiles(area.x, area.x + area.width) {
-        let words = [
-            colour.bits() << 8 | Shape::Picture as u32,
-            pair(area.x, area.y),
-            pair(area.width, area.height),
-            address,
-        ];
         add(keys, tile, words);
     }
 }
 
-/// Adds a picture with its own colours to the keys of the tiles that it touches. As in
-/// [`add_picture`], its address stands for its content.
+/// Returns a word that stands for the content behind a static reference. It stays the same as
+/// long as the program runs, so the address is enough.
+fn address<Content: ?Sized>(content: &'static Content) -> u32 {
+    let address = core::ptr::from_ref(content).addr();
+    u32::try_from(address & 0xffff_ffff).unwrap_or_default()
+}
+
+/// Adds a picture to the keys of the tiles that it touches.
+pub(crate) fn add_picture(keys: &mut Keys, colour: Colour, area: Area, coverage: &'static [u8]) {
+    let words = [
+        colour.bits() << 8 | Shape::Picture as u32,
+        pair(area.x, area.y),
+        pair(area.width, area.height),
+        address(coverage),
+    ];
+    add_still(keys, area, words);
+}
+
+/// Adds a picture with its own colours to the keys of the tiles that it touches.
 pub(crate) fn add_sprite(
     keys: &mut Keys,
     area: Area,
     top: i16,
     is_mirrored: bool,
-    numbers: &'static [u8],
+    sprite: &'static Sprite,
 ) {
-    let address = numbers.as_ptr().addr();
-    let address = u32::try_from(address & 0xffff_ffff).unwrap_or_default();
-    for tile in tiles(area.x, area.x + area.width) {
-        let words = [
-            u32::from(is_mirrored) << 8 | Shape::Sprite as u32,
-            pair(area.x, area.y - top),
-            address,
-        ];
-        add(keys, tile, words);
-    }
+    let words = [
+        u32::from(is_mirrored) << 8 | Shape::Sprite as u32,
+        pair(area.x, area.y - top),
+        address(sprite),
+    ];
+    add_still(keys, area, words);
 }
 
 /// Adds columns that reach down to an edge to the keys of their tiles. `surface` has the upper
 /// row of each column. `top` is the first row of the strip, and `end` the edge below it.
 ///
-/// Beside the end of the columns, only those at which the surface changes in the strip count.
+/// Only the columns at which the surface changes in the strip count, and a surface at or below
+/// `end` is like no column.
 pub(crate) fn add_ground(
     keys: &mut Keys,
     columns: Range<i16>,
@@ -170,17 +175,20 @@ pub(crate) fn add_ground(
     let kind = colour.bits() << 8 | Shape::Ground as u32;
     let first = usize::from(columns.start.unsigned_abs());
     let (mut tile, mut column) = (first / TILE_WIDTH, first % TILE_WIDTH);
-    let mut last = None;
-    for (place, row) in columns.clone().zip(surface) {
-        let row = (i16::from(*row) - top).clamp(-1, end);
-        if last != Some(row) {
-            let ends = [pair(place, columns.end), pair(row, end)];
-            add(keys, tile, [kind, crest.bits(), ends[0], ends[1]]);
+    let mut last = end;
+    let rows = surface
+        .iter()
+        .take(columns.len())
+        .map(|row| (i16::from(*row) - top).clamp(-1, end));
+    for (place, row) in (columns.start..).zip(rows.chain([end])) {
+        if row != last {
+            let words = [kind, crest.bits(), pair(place, row), pair(end, 0)];
+            add(keys, tile, words);
         }
-        last = Some(row);
+        last = row;
         column += 1;
         if column == TILE_WIDTH {
-            (tile, column, last) = (tile + 1, 0, None);
+            (tile, column, last) = (tile + 1, 0, end);
         }
     }
 }
