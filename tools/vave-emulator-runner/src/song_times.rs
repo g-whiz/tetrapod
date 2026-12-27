@@ -8,13 +8,13 @@ use crate::{
 /// The message for the test command `play-demo`.
 const PLAY_DEMO: [u8; 6] = [0xf0, 0x7d, 0x56, 0x42, 0x17, 0xf7];
 /// The reports of the instrument, which come in turn. Each one has a number and 5 values.
-const REPORTS: usize = 57;
+const REPORTS: usize = 109;
 const START_MILLIS: u64 = 2_000;
 /// The time for several rounds of the measurement.
 const MEASURED_MILLIS: u64 = 1_500;
 
 /// The same with the time of the chip, in which a round takes about 0.5 s.
-const MEASURED_CHIP_MILLIS: u64 = 1_700;
+const MEASURED_CHIP_MILLIS: u64 = 1_800;
 const START_CHIP_MILLIS: u64 = 100;
 /// The time for an answer, which waits until the image has played its block.
 const ANSWER_MILLIS: u64 = 30;

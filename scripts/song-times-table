@@ -7,7 +7,7 @@ USAGE = """usage: song-times-table [--emulator] TIMES COST
        song-times-table --model TIMES MODEL
 
 Prints what the songs of the real engine take, beside the estimate. TIMES holds the
-answers of vave-unit to at least 57 status requests, after the test command play-demo was
+answers of vave-unit to at least 109 status requests, after the test command play-demo was
 sent twice, and the last answer with each report is used. COST holds the output of just
 device-cost for the same source. The names of the cases that follow the songs come from
 crates/vave-kernels/src/probe.rs, so its source has to be that of the image too.
@@ -56,23 +56,26 @@ def fail(message):
 
 
 def read_cases():
-    """Returns the group and the name of every value after those of the songs."""
+    """Returns the group and the name of every mean time after those of the songs, and how
+    many of them, which come first, also have a smallest time."""
     source = PROBES.read_text()
     cases = []
-    for group in re.findall(r"const GROUPS: .* = \[(.*)\];", source)[0].split(", "):
+    for group in re.findall(r"\w+", re.search(r"const GROUPS: .* = \[(.*?)\];", source, re.S)[1]):
         body = re.search(rf"const {group}: &\[Probe\] = &\[\n(.*?)\n\];", source, re.S)[1]
         for order, case in re.findall(r"^    (again|first)\((.*)\),$", body, re.M):
             name = re.sub(r"\w+::(?=\w)", "", case)
             name = re.sub(r"^(?:Code|Table|CodeAndTable|Operation|Ram|Sound)\((.*)\)$", r"\1", name)
             cases.append((group.lower(), f"{order} {name}"))
     beside = "loop", "first code(4)", "again code(16)", "first shuffled(4)", "Copy"
+    count = len(cases)
     cases += [("transfer", name) for name in beside]
-    return cases + [("tracks", f"{run} {name}") for song in PARTIAL for name in song for run in ("first", "last")]
+    cases += [("tracks", f"{run} {name}") for song in PARTIAL for name in song for run in ("first", "last")]
+    return cases, count
 
 
-def read_times(path, cases):
+def read_times(path, cases, with_smallest):
     """Returns the finished rounds, the three values of every group of the songs, and the
-    value of every case."""
+    mean and the smallest time of every case, or None where no smallest one is taken."""
     names = "block_mean_permille", "block_slowest_permille", "blocks"
     reports = {}
     held = {}
@@ -88,7 +91,8 @@ def read_times(path, cases):
             first, *values = numbers
             reports[first & 0xFF] = (first >> 8, [*values, blocks, mean << 14 | slowest])
             held = {}
-    count = GROUPS * 3 + len(cases)
+    means = GROUPS * 3 + len(cases)
+    count = means + with_smallest
     missing = [number for number in range(-(-count // PER_REPORT)) if number not in reports]
     if missing:
         fail(f"{path} lacks the reports {missing}")
@@ -99,7 +103,8 @@ def read_times(path, cases):
     if len(reports) * PER_REPORT - count not in range(PER_REPORT) or any(values[count:]):
         fail(f"{path} holds other cases than {PROBES.name}")
     groups = [values[place : place + 3] for place in range(0, GROUPS * 3, 3)]
-    return rounds, groups, values[GROUPS * 3 : count]
+    smallest = values[means:count] + [None] * (len(cases) - with_smallest)
+    return rounds, groups, list(zip(values[GROUPS * 3 : means], smallest))
 
 
 def read_cost(path, column):
@@ -122,9 +127,9 @@ def read_cost(path, column):
 
 def compare(measured_path, model_path):
     """Prints the times of the unit beside those of a model."""
-    cases = read_cases()
-    rounds, measured, of_cases = read_times(measured_path, cases)
-    _, modelled, by_model = read_times(model_path, cases)
+    cases, with_smallest = read_cases()
+    rounds, measured, of_cases = read_times(measured_path, cases, with_smallest)
+    _, modelled, by_model = read_times(model_path, cases, with_smallest)
     shares = [1 - reports[LOOP][1] / reports[LOOP][0] for reports in (measured, modelled)]
     print(f"thousands of cycles, {rounds} measured rounds")
     print(f"the interrupts take {shares[0]:.1%}, and {shares[1]:.1%} in the model")
@@ -146,9 +151,11 @@ def compare(measured_path, model_path):
     for stage, name in enumerate([*names, *MIXER]):
         for run in range(3):
             show(f"run {run + 1}", name, LOOP + 1 + stage, run)
-    print(f"\n{'group':<10} {'case':<56} {'measured':>8} {'model':>7} {'error':>7}")
-    for (group, name), *values in zip(cases, of_cases, by_model):
-        write(f"{group:<10} {name:<56}", *values)
+    print(f"\n{'group':<10} {'case':<60} {'measured':>8} {'model':>7} {'error':>7}")
+    for (group, name), *times in zip(cases, of_cases, by_model):
+        for kind, values in zip(("", " smallest"), zip(*times)):
+            if None not in values:
+                write(f"{group:<10} {name + kind:<60}", *values)
     return 0
 
 
@@ -162,8 +169,8 @@ def main(argv):
         return 0 if paths[:1] in (["-h"], ["--help"]) else 2
     # The columns of device-cost are the instructions, then low, high, and calibrated.
     costs = read_cost(paths[1], 0 if emulated else 3)
-    cases = read_cases()
-    rounds, reports, of_cases = read_times(paths[0], cases)
+    cases, with_smallest = read_cases()
+    rounds, reports, of_cases = read_times(paths[0], cases, with_smallest)
     cycles_per_tick = 10 if emulated else 320 / CRYSTAL_MHZ
     unit = "instructions" if emulated else "cycles"
 
@@ -230,9 +237,10 @@ def main(argv):
         f"\na block of the busy song after the rest of the main loop: {after_loop:.1f}, "
         f"the next one directly after it: {directly:.1f}"
     )
-    print(f"\nthousands of {unit} of each case, with the interrupts")
-    for (group, name), value in zip(cases, of_cases):
-        print(f"{group:<10} {name:<56} {cycles(value) / 1000:9.2f}")
+    print(f"\nthousands of {unit} of each case, with the interrupts, and of its shortest run")
+    for (group, name), values in zip(cases, of_cases):
+        text = "".join(f" {cycles(value) / 1000:9.2f}" for value in values if value is not None)
+        print(f"{group:<10} {name:<56}{text}")
     if wrong:
         fail(f"more than {TOLERANCE:.0%} from the estimate: {', '.join(wrong)}")
     return 0

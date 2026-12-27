@@ -25,6 +25,7 @@ pub(super) struct Reads {
     /// The distance in words.
     stride: usize,
     is_shuffled: bool,
+    is_backwards: bool,
 }
 
 impl Reads {
@@ -45,6 +46,7 @@ impl Reads {
             count,
             stride: bytes / WORD,
             is_shuffled: false,
+            is_backwards: false,
         }
     }
 
@@ -52,6 +54,22 @@ impl Reads {
     pub(super) const fn shuffled(self) -> Self {
         Self {
             is_shuffled: true,
+            ..self
+        }
+    }
+
+    /// The same reads from the last one to the first.
+    pub(super) const fn backwards(self) -> Self {
+        Self {
+            is_backwards: true,
+            ..self
+        }
+    }
+
+    /// The same reads `words` later.
+    pub(super) const fn after_words(self, words: usize) -> Self {
+        Self {
+            start: self.start + words,
             ..self
         }
     }
@@ -71,6 +89,11 @@ impl Reads {
     }
 
     fn read(self, place: usize) -> u32 {
+        let place = if self.is_backwards {
+            self.count - 1 - place
+        } else {
+            place
+        };
         let word = self.start + place * self.stride;
         if let Some(value) = TABLE.get(word) {
             *value

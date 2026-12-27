@@ -586,12 +586,12 @@ song_report() {
     printf 'block_mean_permille = 0\nblock_slowest_permille = %s\nblocks = %s\n' "$3" "$3"
     printf 'values = %s 16000 16000 %s\n' "$(("$1" * 256 + "$2"))" "$3"
 }
-for number in {0..55}; do
+for number in {0..107}; do
     song_report 1 "${number}" 16000
 done >"${work}/short-times.txt"
-{ cat "${work}/short-times.txt" && song_report 1 56 0; } >"${work}/times.txt"
+{ cat "${work}/short-times.txt" && song_report 1 108 0; } >"${work}/times.txt"
 { cat "${work}/times.txt" && song_report 0 7 16000; } >"${work}/new-times.txt"
-{ cat "${work}/times.txt" && song_report 1 56 16000; } >"${work}/more-times.txt"
+{ cat "${work}/times.txt" && song_report 1 108 16000; } >"${work}/more-times.txt"
 for song in busy load drums slowest; do
     printf 'song-%s 10000 1 1 1\n' "${song}" "${song}-cpu0" "${song}-cpu1"
 done >"${work}/cost.txt"
@@ -599,9 +599,9 @@ sed 's/^song-drums 10000/song-drums 9600/' "${work}/cost.txt" >"${work}/other-co
 table="${root}/scripts/song-times-table"
 "${table}" --emulator "${work}/times.txt" "${work}/cost.txt" >"${work}/table.txt"
 "${table}" --model "${work}/times.txt" "${work}/times.txt" >"${work}/table.txt"
-expect_failure "lacks the reports [56]" "${table}" --model "${work}/times.txt" "${work}/short-times.txt"
+expect_failure "lacks the reports [108]" "${table}" --model "${work}/times.txt" "${work}/short-times.txt"
 expect_failure "more than 3% from the estimate: song-drums both" "${table}" --emulator "${work}/times.txt" "${work}/other-cost.txt"
-expect_failure "lacks the reports [56]" "${table}" "${work}/short-times.txt" "${work}/cost.txt"
+expect_failure "lacks the reports [108]" "${table}" "${work}/short-times.txt" "${work}/cost.txt"
 expect_failure "from before the end of the first round" "${table}" "${work}/new-times.txt" "${work}/cost.txt"
 expect_failure "holds other cases than probe.rs" "${table}" "${work}/more-times.txt" "${work}/cost.txt"
 expect_failure "does not hold song-busy" "${table}" "${work}/times.txt" "${work}/times.txt"

@@ -1,5 +1,7 @@
 use core::hint::black_box;
 
+use super::mixed::shift;
+
 const RUNS: u32 = 2_000;
 
 /// An instruction that a loop repeats.
@@ -22,34 +24,53 @@ pub(super) enum Operation {
     Divisions,
     SteadyBranches,
     RandomBranches,
+    /// The random ones without a value that goes through the RAM.
+    PlainBranches,
     Calls,
 }
 
 impl Operation {
-    /// Every loop is a function of its own, so that each one has the registers for itself.
-    pub(super) fn run(self) {
+    /// Every loop is a function of its own, so that each one has the registers for itself. One
+    /// with `IS_SHIFTED` starts at another distance from a multiple of 4 bytes in the flash.
+    pub(super) fn run<const IS_SHIFTED: bool>(self) {
         match self {
-            Self::Additions => whole(|value, step, _| value.wrapping_add(step) ^ step),
-            Self::FloatAdditions => float(|value, step| value + step),
-            Self::FloatAdditionsApart => apart(),
-            Self::FloatProducts => float(|value, step| value * step),
-            Self::FloatProductsAndSums => float(|value, step| value * step + step),
-            Self::FloatDivisions => float(|value, step| step / value),
-            Self::FloatComparisons => float(|value, step| (value + step).clamp(-step, step)),
-            Self::Conversions => convert(),
-            Self::Products => whole(|value, step, _| value.wrapping_mul(step) ^ step),
-            Self::WideProducts => whole(|value, step, _| wide(value, step) ^ step),
-            Self::Divisions => whole(|value, step, _| (step / (value | 1)).wrapping_add(step)),
-            Self::SteadyBranches => whole(|value, step, run| branch(value, step, run < RUNS)),
-            Self::RandomBranches => whole(|value, step, _| branch(value, step, value & 1 == 0)),
-            Self::Calls => whole(|value, step, _| add(value, step)),
+            Self::Additions => {
+                whole::<IS_SHIFTED, 0>(|value, step, _| value.wrapping_add(step) ^ step);
+            }
+            Self::FloatAdditions => float::<IS_SHIFTED, 0>(|value, step| value + step),
+            Self::FloatAdditionsApart => apart::<IS_SHIFTED, 0>(),
+            Self::FloatProducts => float::<IS_SHIFTED, 0>(|value, step| value * step),
+            Self::FloatProductsAndSums => float::<IS_SHIFTED, 0>(|value, step| value * step + step),
+            Self::FloatDivisions => float::<IS_SHIFTED, 0>(|value, step| step / value),
+            Self::FloatComparisons => {
+                float::<IS_SHIFTED, 0>(|value, step| (value + step).clamp(-step, step));
+            }
+            Self::Conversions => convert::<IS_SHIFTED, 0>(),
+            Self::Products => {
+                whole::<IS_SHIFTED, 0>(|value, step, _| value.wrapping_mul(step) ^ step)
+            }
+            Self::WideProducts => whole::<IS_SHIFTED, 0>(|value, step, _| wide(value, step) ^ step),
+            Self::Divisions => {
+                whole::<IS_SHIFTED, 0>(|value, step, _| (step / (value | 1)).wrapping_add(step));
+            }
+            Self::SteadyBranches => {
+                whole::<IS_SHIFTED, 0>(|value, step, run| branch(value, step, run < RUNS));
+            }
+            Self::RandomBranches => {
+                whole::<IS_SHIFTED, 0>(|value, step, _| branch(value, step, value & 1 == 0));
+            }
+            Self::PlainBranches => {
+                whole::<IS_SHIFTED, 0>(|value, step, _| turn_or_add(value, step))
+            }
+            Self::Calls => whole::<IS_SHIFTED, 0>(|value, step, _| add(value, step)),
         }
     }
 }
 
 #[inline(never)]
-fn whole(next: impl Fn(u32, u32, u32) -> u32) {
+fn whole<const IS_SHIFTED: bool, const EXTRA: u8>(next: impl Fn(u32, u32, u32) -> u32) {
     let (mut value, step) = (black_box(1), black_box(0x9e37_79b1));
+    shift::<IS_SHIFTED, EXTRA>();
     for run in 0..RUNS {
         value = next(value, step, run);
     }
@@ -57,8 +78,9 @@ fn whole(next: impl Fn(u32, u32, u32) -> u32) {
 }
 
 #[inline(never)]
-fn float(next: impl Fn(f32, f32) -> f32) {
+fn float<const IS_SHIFTED: bool, const EXTRA: u8>(next: impl Fn(f32, f32) -> f32) {
     let (mut value, step) = (black_box(1.0), black_box(0.999_9));
+    shift::<IS_SHIFTED, EXTRA>();
     for _ in 0..RUNS {
         value = next(value, step);
     }
@@ -66,9 +88,10 @@ fn float(next: impl Fn(f32, f32) -> f32) {
 }
 
 #[inline(never)]
-fn apart() {
+fn apart<const IS_SHIFTED: bool, const EXTRA: u8>() {
     let step = black_box(0.999_9_f32);
     let [mut first, mut second, mut third, mut fourth] = black_box([1.0, 2.0, 3.0, 4.0]);
+    shift::<IS_SHIFTED, EXTRA>();
     for _ in 0..RUNS / 4 {
         first += step;
         second += step;
@@ -84,8 +107,9 @@ fn apart() {
     reason = "the values stay small"
 )]
 #[inline(never)]
-fn convert() {
+fn convert<const IS_SHIFTED: bool, const EXTRA: u8>() {
     let (mut value, step) = (black_box(1_i32), black_box(0.75));
+    shift::<IS_SHIFTED, EXTRA>();
     for _ in 0..RUNS {
         value = (value as f32 + step) as i32 & 0xffff;
     }
@@ -102,6 +126,16 @@ fn wide(value: u32, step: u32) -> u32 {
 fn branch(value: u32, step: u32, condition: bool) -> u32 {
     let mixed = value ^ value >> 15;
     if black_box(condition) {
+        add(mixed, step)
+    } else {
+        turn(mixed, step)
+    }
+}
+
+#[inline]
+fn turn_or_add(value: u32, step: u32) -> u32 {
+    let mixed = value ^ value >> 15;
+    if value & 1 == 0 {
         add(mixed, step)
     } else {
         turn(mixed, step)

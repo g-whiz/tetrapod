@@ -13,6 +13,8 @@ const FRAMES: usize = 128;
 #[derive(Clone, Copy)]
 pub(super) enum Part {
     Limiter,
+    /// The limiter four times over the same frames, which the first run has turned down.
+    LimiterInTurn,
     /// A saw.
     Oscillator,
     /// A low-pass for both channels.
@@ -72,6 +74,11 @@ impl Signal {
         let Self { left, right } = self;
         match (part, &mut state.others) {
             (Part::Limiter, _) => state.limiter.process(left, right),
+            (Part::LimiterInTurn, _) => {
+                for _ in 0..4 {
+                    state.limiter.process(left, right);
+                }
+            }
             (Part::Oscillator, Some((oscillator, _))) => oscillator.render(Shape::Saw, left),
             (Part::Filter, Some((_, filter))) => filter.process(left, right),
             (Part::Exp2, _) => {

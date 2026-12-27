@@ -4,6 +4,7 @@
 
 mod code;
 mod instructions;
+mod mixed;
 mod ram;
 mod sound;
 mod table;
@@ -12,6 +13,7 @@ use core::hint::black_box;
 
 use code::Walk;
 use instructions::Operation;
+use mixed::{Memory, Mix};
 use ram::{Access, Ram};
 use sound::{Part, Parts, Signal};
 use table::Reads;
@@ -34,6 +36,11 @@ enum Work {
     /// Both in turn, for caches that code and constants may share.
     CodeAndTable(Walk, Reads),
     Operation(Operation),
+    /// The same at another distance from a multiple of 4 bytes.
+    ShiftedOperation(Operation),
+    Mix(Mix),
+    /// The same at another distance from a multiple of 4 bytes.
+    ShiftedMix(Mix),
     Ram(Access),
     Sound(Part),
 }
@@ -200,7 +207,109 @@ const SOUND: &[Probe] = &[
     again(Work::Sound(Part::Exp2)),
 ];
 
-const GROUPS: [&[Probe]; 6] = [CODE, JUMPS, TABLE, OPERATIONS, RAM, SOUND];
+/// The operations again at another distance from a multiple of 4 bytes in the flash, and
+/// branches without a value that goes through the RAM.
+const SHIFTED: &[Probe] = &[
+    again(Work::Operation(Operation::PlainBranches)),
+    again(Work::ShiftedOperation(Operation::Additions)),
+    again(Work::ShiftedOperation(Operation::FloatAdditions)),
+    again(Work::ShiftedOperation(Operation::FloatAdditionsApart)),
+    again(Work::ShiftedOperation(Operation::FloatProducts)),
+    again(Work::ShiftedOperation(Operation::FloatProductsAndSums)),
+    again(Work::ShiftedOperation(Operation::FloatDivisions)),
+    again(Work::ShiftedOperation(Operation::FloatComparisons)),
+    again(Work::ShiftedOperation(Operation::Conversions)),
+    again(Work::ShiftedOperation(Operation::Products)),
+    again(Work::ShiftedOperation(Operation::WideProducts)),
+    again(Work::ShiftedOperation(Operation::Divisions)),
+    again(Work::ShiftedOperation(Operation::SteadyBranches)),
+    again(Work::ShiftedOperation(Operation::RandomBranches)),
+    again(Work::ShiftedOperation(Operation::PlainBranches)),
+    again(Work::ShiftedOperation(Operation::Calls)),
+];
+
+/// Instructions beside loads, stores, and each other, each at two distances from a multiple
+/// of 4 bytes in the flash.
+const MIXED: &[Probe] = &[
+    again(Work::Mix(Mix::TwoSums)),
+    again(Work::ShiftedMix(Mix::TwoSums)),
+    again(Work::Mix(Mix::Loads)),
+    again(Work::ShiftedMix(Mix::Loads)),
+    again(Work::Mix(Mix::LoadsBesideSum)),
+    again(Work::ShiftedMix(Mix::LoadsBesideSum)),
+    again(Work::Mix(Mix::Stores)),
+    again(Work::ShiftedMix(Mix::Stores)),
+    again(Work::Mix(Mix::StoresBesideSum)),
+    again(Work::ShiftedMix(Mix::StoresBesideSum)),
+    again(Work::Mix(Mix::LoadsAndStores)),
+    again(Work::ShiftedMix(Mix::LoadsAndStores)),
+    again(Work::Mix(Mix::ProductsOfLoads)),
+    again(Work::ShiftedMix(Mix::ProductsOfLoads)),
+    again(Work::Mix(Mix::WideSum)),
+    again(Work::ShiftedMix(Mix::WideSum)),
+    again(Work::Mix(Mix::SumOfHalves)),
+    again(Work::ShiftedMix(Mix::SumOfHalves)),
+    again(Work::Mix(Mix::HalvesAdded)),
+    again(Work::ShiftedMix(Mix::HalvesAdded)),
+    again(Work::Mix(Mix::HalvesAddedWithLimit)),
+    again(Work::ShiftedMix(Mix::HalvesAddedWithLimit)),
+    again(Work::Mix(Mix::Chase)),
+    again(Work::ShiftedMix(Mix::Chase)),
+    again(Work::Mix(Mix::FloatLoads)),
+    again(Work::ShiftedMix(Mix::FloatLoads)),
+    again(Work::Mix(Mix::FloatLoadsBesideProducts)),
+    again(Work::ShiftedMix(Mix::FloatLoadsBesideProducts)),
+    again(Work::Mix(Mix::FloatSum)),
+    again(Work::ShiftedMix(Mix::FloatSum)),
+    again(Work::Mix(Mix::FloatSumsApart)),
+    again(Work::ShiftedMix(Mix::FloatSumsApart)),
+    again(Work::Mix(Mix::FloatScale)),
+    again(Work::ShiftedMix(Mix::FloatScale)),
+];
+
+/// Missing lines alone and in order, in both directions, and reads of another part of a
+/// missing line than its first one.
+const MISSES: &[Probe] = &[
+    first(entries(8, 1)),
+    first(Work::Code(Walk::entries(8, 1).backwards())),
+    first(Work::Code(Walk::whole(8).backwards())),
+    first(Work::Table(Reads::lines(4).backwards())),
+    first(spread(16, 256)),
+    first(Work::Table(Reads::spread(16, 256).backwards())),
+    first(Work::Table(Reads::spread(16, 256).after_words(8))),
+    first(Work::Table(Reads::spread(16, 256).after_words(15))),
+    first(spread(256, 16)),
+    first(spread(1024, 4)),
+];
+
+/// Sizes near that of the cache, and code and constants that fill both caches.
+const LIMITS: &[Probe] = &[
+    again(code(25)),
+    again(code(26)),
+    again(code(27)),
+    again(code(29)),
+    again(code(30)),
+    again(code(31)),
+    again(table(25)),
+    again(table(26)),
+    again(table(27)),
+    again(table(29)),
+    again(table(30)),
+    again(table(31)),
+    again(table(33)),
+    again(shuffled(30)),
+    again(shuffled(31)),
+    again(shuffled(33)),
+    again(Work::CodeAndTable(Walk::whole(20), Reads::lines(20))),
+    again(Work::CodeAndTable(Walk::whole(24), Reads::lines(24))),
+    again(Work::CodeAndTable(Walk::whole(28), Reads::lines(24))),
+    again(Work::CodeAndTable(Walk::whole(24), Reads::lines(28))),
+    again(Work::Sound(Part::LimiterInTurn)),
+];
+
+const GROUPS: [&[Probe]; 10] = [
+    CODE, JUMPS, TABLE, OPERATIONS, RAM, SOUND, SHIFTED, MIXED, MISSES, LIMITS,
+];
 
 /// The memory of the cases.
 ///
@@ -220,6 +329,7 @@ const GROUPS: [&[Probe]; 6] = [CODE, JUMPS, TABLE, OPERATIONS, RAM, SOUND];
 #[derive(Clone, Debug)]
 pub struct Probes {
     ram: Ram,
+    memory: Memory,
     signal: Signal,
 }
 
@@ -254,6 +364,7 @@ impl Probes {
     pub const fn new() -> Self {
         Self {
             ram: Ram::new(),
+            memory: Memory::new(),
             signal: Signal::new(),
         }
     }
@@ -267,6 +378,7 @@ impl Probes {
         };
         let mut parts = Parts::new();
         self.signal.fill();
+        self.memory.fill();
         if probe.is_first {
             Walk::REST.run();
             Reads::REST.run();
@@ -289,7 +401,10 @@ impl Probes {
                 walk.run();
                 reads.run();
             }
-            Work::Operation(operation) => operation.run(),
+            Work::Operation(operation) => operation.run::<false>(),
+            Work::ShiftedOperation(operation) => operation.run::<true>(),
+            Work::Mix(mix) => self.memory.run::<false>(mix),
+            Work::ShiftedMix(mix) => self.memory.run::<true>(mix),
             Work::Ram(access) => self.ram.run(access),
             Work::Sound(part) => self.signal.run(part, parts),
         }

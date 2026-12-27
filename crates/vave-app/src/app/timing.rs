@@ -28,7 +28,7 @@ const TRACKS: usize = 4;
 const PATIENCE: u32 = 200;
 
 /// The rounds after which the times stay as they are.
-const ROUNDS: u32 = 200;
+const ROUNDS: u32 = 400;
 
 /// The mean times are in sixteenths of a tick.
 const FRACTION: u32 = 16;
@@ -41,7 +41,9 @@ const PAIR_GROUP: usize = REPEATED_GROUP + STAGES;
 const PROBE_VALUES: usize = (PAIR_GROUP + 1) * 3;
 const TRANSFER_VALUES: usize = PROBE_VALUES + Probes::COUNT;
 const PARTIAL_VALUES: usize = TRANSFER_VALUES + Probes::BESIDE_TRANSFER.len();
-const VALUES: usize = PARTIAL_VALUES + PARTIAL.len() * TRACKS * 2;
+/// The numbers of the smallest times of the cases.
+const SMALLEST_VALUES: usize = PARTIAL_VALUES + PARTIAL.len() * TRACKS * 2;
+const VALUES: usize = SMALLEST_VALUES + Probes::COUNT;
 
 /// The values in each report.
 const PER_REPORT: usize = 5;
@@ -154,6 +156,9 @@ struct Results {
     /// A block after the rest of the main loop, and the next one directly after it.
     pair: [Sum; 2],
     probes: [Sum; Probes::COUNT],
+    /// Nothing before the first run. A case that is shorter than the time between two
+    /// interrupts has runs without any.
+    smallest: [Option<u32>; Probes::COUNT],
     /// Some of the cases again during a transfer to the display.
     beside_transfer: [Sum; Probes::BESIDE_TRANSFER.len()],
     /// The first and the last run of each track of the songs with fewer parts.
@@ -171,6 +176,7 @@ impl Results {
         repeated: [[Sum::NONE; REPEATS]; STAGES],
         pair: [Sum::NONE; 2],
         probes: [Sum::NONE; _],
+        smallest: [None; _],
         beside_transfer: [Sum::NONE; _],
         partial: [[[Sum::NONE; 2]; TRACKS]; _],
     };
@@ -199,6 +205,12 @@ impl Results {
                 _ => third,
             };
         }
+        if let Some(smallest) = number
+            .checked_sub(SMALLEST_VALUES)
+            .and_then(|case| self.smallest.get(case))
+        {
+            return smallest.unwrap_or(0) * FRACTION;
+        }
         let others = self.probes.iter().chain(&self.beside_transfer);
         let partial = self.partial.iter().flatten().flatten();
         let mut sums = others.chain(partial).skip(number - PROBE_VALUES);
@@ -222,6 +234,11 @@ impl Results {
         let [first, second] = self.pair.map(Sum::mean);
         [first, second, 0]
     }
+}
+
+/// Returns the smaller one of two times, of which the first may be missing.
+fn smaller(smallest: Option<u32>, ticks: u32) -> Option<u32> {
+    Some(smallest.map_or(ticks, |least| least.min(ticks)))
 }
 
 /// Returns the time from each end to the next one.
@@ -351,6 +368,9 @@ impl SongTimer {
                 if let Some(sum) = self.results.probes.get_mut(number) {
                     sum.add(ticks);
                 }
+                if let Some(smallest) = self.results.smallest.get_mut(number) {
+                    *smallest = smaller(*smallest, ticks);
+                }
                 if number + 1 < Probes::COUNT {
                     Step::Probe(number + 1)
                 } else {
@@ -456,7 +476,7 @@ impl SongTimer {
             let ticks = self.clock.since(start);
             let times = &mut self.results.of_loop;
             times.sum.add(ticks);
-            times.smallest = Some(times.smallest.map_or(ticks, |least| least.min(ticks)));
+            times.smallest = smaller(times.smallest, ticks);
             times.largest = times.largest.max(ticks);
         }
     }
@@ -477,7 +497,8 @@ impl SongTimer {
     /// - The pair: the mean time of both blocks.
     ///
     /// After them comes one mean time for each case, for each one beside a transfer, and for
-    /// the first and the last run of each track with fewer parts.
+    /// the first and the last run of each track with fewer parts. The last values are the
+    /// smallest time of each case in sixteenths.
     pub(super) fn take_report(&mut self, report: LoadReport) -> LoadReport {
         let number = self.next_report;
         self.next_report = (number + 1) % REPORTS;

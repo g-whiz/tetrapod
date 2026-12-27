@@ -14,6 +14,7 @@ pub(super) struct Walk {
     stride: usize,
     /// The parts that run in each leaf.
     chunks: usize,
+    is_backwards: bool,
 }
 
 impl Walk {
@@ -29,6 +30,7 @@ impl Walk {
             leaves,
             stride: 1,
             chunks: CHUNKS,
+            is_backwards: false,
         }
     }
 
@@ -43,9 +45,22 @@ impl Walk {
         Self { chunks, ..self }
     }
 
+    /// The same leaves from the last one to the first.
+    pub(super) const fn backwards(self) -> Self {
+        Self {
+            is_backwards: true,
+            ..self
+        }
+    }
+
     pub(super) fn run(self) {
         let mut value = black_box(1);
         for place in 0..self.leaves {
+            let place = if self.is_backwards {
+                self.leaves - 1 - place
+            } else {
+                place
+            };
             value = call(self.start + place * self.stride, value, self.chunks);
         }
         black_box(value);
