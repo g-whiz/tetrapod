@@ -291,6 +291,9 @@ A new mode of `tools/vave-emulator-runner`, run by `just check-device`, boots th
 | CPU1 keeps the hardware lock at a start after three failed starts | Download mode with reason 2, and CPU1 held |
 | `7D` message when the first two holds of CPU1 are lost | Download mode with reason 1, and CPU1 held |
 | `7D` message when no hold of CPU1 has an effect | Download mode with reason 1 in the same time, with CPU1 still running |
+| CPU1 runs on through a reset by the watchdog, idle, overwriting the boot record, and keeping the hardware lock | Normal start with count 2 and then download mode with reason 1 on `7D`, or download mode with reason 5 when the record is overwritten, and CPU1 held |
+| CPU1 runs an illegal instruction, and only CPU1 takes the exception | No reset for 10 s, and `7D` leads to download mode with reason 1 |
+| The same, and CPU0 takes the exception too | Watchdog reset within the time of Section 5.3 |
 | `7D` message when the first write that stops the watchdog is lost | Download mode with reason 1 |
 | `7D` message when neither reset works | The watchdog resets the chip about 8.2 s after the first request |
 | `7F` message, and messages that differ from `7D` in one byte or in length | No reaction |
@@ -316,7 +319,7 @@ Six more checks apply to every scenario, because the emulator itself accepts the
 
 The runner supplies register `0x100C0`: `0x01` after power-on, and `0x20` after every reset. The unit differs here, because it showed `0x01` after a watchdog reset (Section 4.9 of `docs/research/device-safety.md`). The setting of the exception source in `0x01EEF100` reads as 0. After download mode the runner does not judge the P33 reset cause, because the emulator reports `PR_PWR` there and the chip may not.
 
-No image starts CPU1, so the runner puts a short program into RAM and runs it on the second processor of the emulator, in turns of at most 128 instructions of CPU0. The hold bit stops the program. The run bit always reads 0 and bit 24 always 1, as in every read of a chip that this project found.
+No image starts CPU1, so the runner puts a short program into RAM and runs it on the second processor of the emulator, in turns of at most 128 instructions of CPU0. The hold bit stops the program. Section 5 of `docs/design/device-toolchain.md` describes what the runner assumes about CPU1. The run bit always reads 0 and bit 24 always 1, as in every read of a chip that this project found.
 
 The runner decides about each write to RAM in the two scenarios in which writes to the record can fail. They run without the just-in-time compiler, because compiled code writes to RAM directly.
 
@@ -348,7 +351,8 @@ The allow-list routine comes with the store. The flash routine of `fm1` checks n
 - The need for `csync` before `rti` in the entry of the service interrupt. No check fails without it, because writes arrive at once in the emulator.
 - The effect of the CPU1 hold on the chip. The runner stops CPU1 at the hold bit by its own rule, and it raises no bus fault when a hold cuts off an access. It checks the order of the writes and not whether the chip needs it.
 - The need for `csync` in the hold, and how soon the hold bit reads back. The runner shows a write at once, so it checks only that the core waits.
-- Which resets stop CPU1. The runner holds it after every reset (Section 4.2 of `docs/design/benchmark.md`).
+- Which resets stop CPU1. The runner holds it after every reset by default, and one scenario lets it run on (Section 4.2 of `docs/design/benchmark.md`).
+- Which processor takes the exception for a fault on CPU1. The runner has both cases as options.
 - The wiring of REC. The runner checks the pins and not the key.
 - Which faults raise an exception on the chip, and whether one is taken inside the service interrupt. The runner raises one exception while the main loop runs.
 - The effect of the CPU clock.

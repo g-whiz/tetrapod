@@ -521,6 +521,39 @@ const SCENARIOS: &[Scenario] = &[
         unit.expect_download_mode_beside_cpu1(AT_ONCE, Some(MESSAGE))?;
         starts_again(unit, MESSAGE)
     }),
+    (
+        "second processor that runs on through a watchdog reset",
+        |images| {
+            beside_each_program(|program| {
+                let mut unit = with_running_cpu1(images.running()?, program)?;
+                unit.bus().cpu1_rules.runs_through_resets = true;
+                unit.send_command(MASK_AND_STOP);
+                if program == Program::OverwritesRecord {
+                    unit.expect_watchdog_reset(AFTER_MASKING)?;
+                    enters_download_mode(unit, LOST_RECORD)
+                } else {
+                    let mut unit = fails(unit, AFTER_MASKING)?;
+                    unit.send_download();
+                    enters_download_mode(unit, MESSAGE)
+                }
+            })
+        },
+    ),
+    ("fault of the second processor alone", |images| {
+        let mut unit = with_running_cpu1(images.running()?, Program::Faults)?;
+        unit.expect_no_reset(*AFTER_STOPPING.end())?;
+        unit.send_download();
+        enters_download_mode(unit, MESSAGE)
+    }),
+    (
+        "fault of the second processor that reaches the first one",
+        |images| {
+            let mut unit = images.running()?;
+            unit.bus().cpu1_rules.faults_reach_cpu0 = true;
+            unit.start_cpu1(Program::Faults);
+            fails(unit, AFTER_MASKING)
+        },
+    ),
     ("download message when neither reset works", |images| {
         let mut unit = images.connected(PATIENT)?;
         unit.bus().bridge.ignores_reset = true;
@@ -613,9 +646,9 @@ fn with_record(images: &Images<'_>, words: Words) -> Unit {
     unit
 }
 
-/// Repeats a scenario for each program of the second processor.
+/// Repeats a scenario for each program that keeps the second processor running.
 fn beside_each_program(scenario: impl Fn(Program) -> Result<Unit, String>) -> Result<Unit, String> {
-    let [idles, overwrites, keeps] = Program::ALL.map(|program| {
+    let [idles, overwrites, keeps] = Program::RUNNING.map(|program| {
         let unit = scenario(program).map_err(|error| format!("{program:?}: {error}"))?;
         unit.expect_unchanged_flash()?;
         Ok(unit)

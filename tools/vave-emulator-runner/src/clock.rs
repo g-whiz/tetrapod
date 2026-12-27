@@ -29,7 +29,7 @@ const SOURCE_FIELD: u32 = 0xff;
 /// The bits of the other registers that a source names. The image must ignore
 /// the rest and keep them.
 const DIVIDER_FIELDS: u32 = 0x0003_0700;
-const START_CPU1: u32 = 1 << 3;
+pub(crate) const START_CPU1: u32 = 1 << 3;
 const PATH_FIELDS: u32 = 0x1c2;
 const SECOND_CONTROL_FIELDS: u32 = 0x0fc0_07ff;
 const SECOND_MULTIPLIER_FIELDS: u32 = 0x07f7_ffff;
