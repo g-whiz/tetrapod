@@ -34,11 +34,12 @@ The sounds are those of `vave-demo` (Section 4 of `docs/design/interface-code.md
 | `render` | Fills the next block of 256 frames |
 | `give_way` | Takes a voice away and counts a late block |
 | `take_refusal`, `has_whole_demo` | Tell whether an instrument has refused a setting, and whether the demo song fits and has all of its sounds and breaks. The builds that write to the log of the emulator ask for it. The load report tells it for every build (Section 3.1). |
-| `set_battery` | Takes the battery count and whether a USB host has a connection, once a millisecond before `advance`. The crate only keeps both. The interface is to show them (OD-194). |
+| `set_battery` | Takes the battery count and whether a USB host has a connection, once a millisecond before `advance`. The interface shows them (Section 3.5 of `docs/design/interface-code.md`). |
+| `offer_projects`, `serve_projects` | Give the interface the list of projects, and save and open them. Only `vave-prototype` calls them, because the firmware cannot save. |
 | `take` | Obeys an `Input`, which `Input::from_packet` reads from the packets of the panel |
 | `advance` | Lets the time pass, once a millisecond |
-| `lights` | Tells which lights are on and which ones pulse, one bit for each key and button. The interface lets none pulse yet. |
-| `draw_next` | Prepares the next part of a waveform, or draws the next step of a picture when it is due, and passes on each region that changed. The next picture is due 40 ms after the end of the last one. When both are due, they take turns, so a knob that turns all the time does not stop the pictures. |
+| `lights` | Tells which lights are on and which ones pulse, one bit for each key and button. None of them pulses yet, because the interface shows its slow pulse by switching the light on and off. |
+| `draw_next` | Prepares the next part of a waveform, or draws the next step of a picture when it is due, and passes on each region that changed. The next picture is due 40 ms after the end of the last one. When both are due, they take turns, so a knob that turns all the time does not stop the pictures. In the 40 ms, it moves the water of the overview until all of it is new. The load report counts these steps like those of a picture, and does not count the water as a picture. |
 | `note_block`, `take_load` | Collect and return the figures of the load report (Section 4.1 of `docs/design/clock-and-status.md`) |
 | `play_demo` | Starts a scene as its key does, for the test command `17`. In the test build, the second call starts the measurement of Section 3.2. |
 
@@ -198,7 +199,7 @@ A pulse uses only the 15 fractions from 1/4 to 1 whose denominator is at most 7,
 
 The alternative was a pattern of 4 sweeps with 1 to 4 lit ones, and a mixture of neighbouring patterns for the levels between them. It has finer steps, but the mixture adds slow changes. At a level of 21/64 it changes the brightness by 41% of its mean, up and down, at 36 Hz, and at 19/64 by 30% at 21 Hz (calculated). The eye sees changes at these rates.
 
-The test build shows lights for a comparison on five buttons that the interface leaves dark:
+The test build shows lights for a comparison on five buttons. The interface leaves four of them dark, and ENV has the brightness of the comparison also where the interface switches it on:
 
 | Button | Light |
 | --- | --- |
@@ -308,7 +309,7 @@ Each pass does this:
 1. It reports the path of the main loop to the recovery core, reads the supply flags when they are due, and takes the messages of the host.
 2. If the audio output has room, it hands over the finished block, reports the path of the audio, and renders the next block.
 3. It obeys the panel once a millisecond, with at most 64 packets each time. Every 40 ms it also sets the lights.
-4. If the output had no room, it draws one step of a picture. The passes follow each other without a pause, so a block gets as many steps as its time allows.
+4. If the output had no room, it draws one step of a picture or of the water. The passes follow each other without a pause, so a block gets as many steps as its time allows.
 
 The path of the audio is reported only when the output has accepted a block, and the path of the main loop only once in a pass. A picture or a song that never ends therefore leads to a watchdog reset.
 
@@ -333,7 +334,7 @@ A release build plays with no host. These parts could stop it:
 | --- | --- |
 | No host at the start, or none any more | The service interrupt goes on polling, and a poll without a host counts as progress. The keep-alive timer is off in a release build. The failed-boot counter is cleared 30 s after the start. |
 | The cable is pulled or put in during a song | The song goes on. The interrupt only drops an answer that waits. |
-| A low battery | The firmware does nothing. It shows no warning, and it does not switch off. Whether the unit has a protection of its own is an open question. |
+| A low battery | The interface shows a warning (Section 5.14 of `docs/design/interface.md`). The firmware does not switch off. Whether the unit has a protection of its own is an open question. |
 | The build misbehaves, but its main loop, its audio path, and its USB poll go on | The watchdog does not act, and without the keep-alive timer nothing else ends such a build by itself. The `7D` message over USB and REC at power-on still lead to download mode. The failed-boot counter helps only if the build also resets within 30 s, three times in a row. |
 | Starts that end within 30 s | After three of them in a row, the next start enters download mode, if RAM has kept the boot record. A battery that fails under load can cause this. Switching the unit off for a few seconds does not, because the RAM then lost its records on this unit (question 9 in Section 11 of `docs/research/hardware.md`). Whether a shorter time without power keeps them is not known. |
 
@@ -347,8 +348,8 @@ Host tests cover `vave-app`, with every value of the measurement for a clock tha
 
 - The display gets the six commands of the driver, the whole start-up with its waits, and then a picture. Nothing else comes between them.
 - No command `FA`, `FC`, or `FE` ever goes out. The runner checks this in every scenario.
-- The light of a clip is on, and the light of EDIT is off.
-- In the test build, the light of FX pulses twice in 4.1 s, that of SEL blinks, and those of ENV, LFO, and GLO have their steady brightness. In the release build, all five are dark.
+- The light of a clip is on, and the light of REC is off.
+- In the test build, the light of FX pulses twice in 4.1 s, that of SEL blinks, and those of ENV, LFO, and GLO have their steady brightness. In the release build, ENV is fully lit, because it works on the overview, and the other four are dark.
 - The keys start the song and open screens.
 - No sample is louder than a quarter of full scale, also with MASTER and the levels of all tracks at their ends. The loudest one must then be above an eighth, so that a missing division shows. In the test build every sample is 0.
 - The song goes on when the cable is put in or pulled, and when the battery is empty.
@@ -366,7 +367,7 @@ These checks follow step 4 of the bootstrap session (Section 7.2 of `docs/design
 | Check | What the owner does | What is right | What we do if it is wrong |
 | --- | --- | --- | --- |
 | U1: keys, before any song | On the overview, turn SELECT to the last track and tap EDIT. Hold each of the 27 keys for a second. | The light of the held key comes on, and no other light changes, apart from the test lights (Section 5.1). | Write down which key lit what. A whole column that is wrong means that an edge is too short. Stop, and correct it in a new build with a new session. |
-| U1: buttons | Tap OCT+, OCT-, SEQ, SEQ, and HOME. Then hold FX, SEL, ENV, LFO, GLO, SAVE, ARP, and REC one after another. For each, the agent runs `status` before and while the button is held. PLAY comes last. | The first five change the screen or their light. The other eight change nothing, and the first number of `values` is 0 before and above 0 while the button is held. PLAY starts the song. | As for the keys. |
+| U1: buttons | Tap OCT+, OCT-, SEQ, SEQ, and HOME. Then hold FX, SEL, LFO, GLO, SAVE, ARP, REC, and ENV one after another. For each, the agent runs `status` before and while the button is held. HOME and PLAY come last. | The first five change the screen or their light. GLO shows the battery while it is held, and ENV opens the page with the envelope. The other six change nothing. For all eight, the first number of `values` is 0 before and above 0 while the button is held. PLAY starts the song. | As for the keys. |
 | U1: knobs | On the overview, turn SELECT and the knobs 1 to 4 by five clicks to the right and back. On the last track, tap EDIT and SEQ, and turn PRESETS and ALGORITHM. Turn MASTER while the agent runs `status`. | SELECT moves by one track for each click, and the knobs 1 to 4 return to their old level. PRESETS moves the notes by an octave for each click, and ALGORITHM by one row. MASTER gives a first number above 0. | Count the clicks that were lost or doubled. This does not stop the session. |
 | U2: first run from RAM | Watch the unit. The agent runs `status`, then `test play-demo` twice, and collects for 4 minutes. | `ram_code_refused = no`. After the second command the lights go dark, and the agent gets reports whose numbers go on. | If the status says `yes`, the windows are closed: keep the four `values`, and go on with the proofs. If the unit restarts or does not answer, do not repeat it. The agent reads the records in download mode, and the engine goes back into the flash. |
 | U2: restart without a power cycle | Leave the power switch alone. The agent runs `test stop-masked`, waits for the restart, and repeats the row above. | The same, and the keep-alive answer names the watchdog | As above. A failure only here points to old code in a cache (Section 3.5 of `docs/design/device-toolchain.md`). |
@@ -380,7 +381,7 @@ U3 needs a start after U2, because the measurement takes no input until the next
 1. Does the unit protect its battery when the count falls, and at which count does it stop? The sources that were searched do not say.
 2. How long must the unit be off until RAM loses the boot record?
 3. How long do a block and a step take on the unit? The load report of the test build answers it.
-4. Should the firmware show the battery count, and warn at a low one?
+4. Answered: the interface shows the battery and warns when it is low (OD-194).
 5. What does the first byte `A6` of the command `D0` do, and does this panel need it?
 6. Does the pulse look soft on the unit, and which of the steady lights of the test build flicker (Section 5.1)?
 7. How long are the edges at the shift registers on the unit, and does each column show and read only its own keys and lights (Section 5.2)? Section 8.1 checks the second part.

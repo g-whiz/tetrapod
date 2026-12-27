@@ -9,7 +9,9 @@ use core::{fmt, mem};
 use static_cell::StaticCell;
 use vave_demo::{Memory, Sound};
 use vave_recovery::LoadReport;
-use vave_ui::{Control, Event, Interface, Picture, Region, Session, Time, canvas::Canvas};
+use vave_ui::{
+    Control, Event, Interface, Picture, ProjectMemory, Region, Session, Time, canvas::Canvas,
+};
 
 use crate::{
     Input, PanelLights,
@@ -84,12 +86,14 @@ fn interface(cell: &'static StaticCell<Interface>) -> &'static mut Interface {
     cell.init_with(Interface::new)
 }
 
-/// What the firmware last told of the supply.
-#[expect(dead_code, reason = "the interface does not show the battery yet")]
-#[derive(Clone, Copy, Debug, Default)]
-struct Battery {
-    count: Option<u16>,
-    is_host_connected: bool,
+/// What the steps of the drawing are at.
+#[derive(Clone, Copy, Debug)]
+enum Drawing {
+    Picture,
+    /// The pause after a picture that ended at this time, in which decoration still moves.
+    Decoration(Time),
+    /// The rest of the pause.
+    Nothing(Time),
 }
 
 /// The instrument, which starts with its demo song and does not play yet.
@@ -115,14 +119,12 @@ pub struct App {
     picture: &'static mut Picture,
     interface: &'static mut Interface,
     sound: Sound,
-    /// The end of the last picture, or nothing while one is being drawn.
-    last_picture: Option<Time>,
+    drawing: Drawing,
     /// Whether the last step prepared a waveform.
     has_prepared: bool,
     load: LoadMeter,
     clock: Clock,
     has_refused: bool,
-    battery: Battery,
     plays_demo: bool,
     /// What replaces the instrument once the host has asked for it.
     measurement: Option<SongTimer>,
@@ -148,12 +150,11 @@ impl App {
         }
         Self {
             has_refused: false,
-            battery: Battery::default(),
             session,
             picture: picture(&storage.picture),
             interface: interface(&storage.interface),
             sound,
-            last_picture: None,
+            drawing: Drawing::Picture,
             has_prepared: false,
             load,
             clock: Clock::new(cycles),
@@ -176,12 +177,21 @@ impl App {
     }
 
     /// Takes the last count of the battery, if there is one, and whether a USB host has a
-    /// connection. Nothing shows them yet.
-    pub const fn set_battery(&mut self, count: Option<u16>, is_host_connected: bool) {
-        self.battery = Battery {
-            count,
-            is_host_connected,
-        };
+    /// connection.
+    pub fn set_battery(&mut self, count: Option<u16>, is_host_connected: bool) {
+        self.interface.set_battery(count, is_host_connected);
+    }
+
+    /// Saves the song as the first of the `projects`, which the interface offers from then on.
+    pub fn offer_projects(&mut self, projects: &mut ProjectMemory) {
+        projects.offer(self.interface, self.session);
+        self.interface.set_asks_to_save(true);
+    }
+
+    /// Saves and opens the projects that the interface asks for. A caller that has offered
+    /// `projects` calls this after each input.
+    pub fn serve_projects(&mut self, projects: &mut ProjectMemory) {
+        projects.serve(self.interface, self.session);
     }
 
     /// Starts a scene of the demo song, as its key on the first screen does.
@@ -265,7 +275,8 @@ impl App {
         self.load.advance(now);
     }
 
-    /// Returns the lights of the panel. No light of the interface pulses yet.
+    /// Returns the lights of the panel. The interface switches its slow pulses on and off, so none
+    /// of them has the brightness of a pulse yet.
     #[must_use]
     pub fn lights(&self, now: Time) -> PanelLights {
         if self.measurement.is_some() {
@@ -282,7 +293,8 @@ impl App {
     /// any work.
     ///
     /// While a picture is due, both take turns, so that waveforms that change all the time
-    /// cannot keep the display from changing.
+    /// cannot keep the display from changing. In the pause after a picture, decoration that
+    /// moves by itself goes on.
     ///
     /// While the instrument measures, it only draws when a case needs a transfer, and runs
     /// this case after the first region of the picture.
@@ -302,17 +314,21 @@ impl App {
             }
             return true;
         }
-        let is_due = self
-            .last_picture
-            .is_none_or(|last| now.millis_since(last) >= PICTURE_MILLIS);
+        let is_due = match self.drawing {
+            Drawing::Picture => true,
+            Drawing::Decoration(last) | Drawing::Nothing(last) => {
+                now.millis_since(last) >= PICTURE_MILLIS
+            }
+        };
         let start = self.clock.now();
         let may_prepare = !(is_due && self.has_prepared);
         self.has_prepared = may_prepare && self.interface.prepare(self.session);
         if !self.has_prepared {
-            if !is_due {
-                return false;
+            match self.drawing {
+                Drawing::Decoration(last) if !is_due => self.decorate_step(now, last, show),
+                Drawing::Nothing(_) if !is_due => return false,
+                _ => self.draw_step(now, show),
             }
-            self.draw_step(now, show);
         }
         self.load.add_drawing(self.clock.since(start));
         true
@@ -331,9 +347,19 @@ impl App {
         };
         if self.picture.draw_next(shown, draw, show) {
             self.load.add_picture();
-            self.last_picture = Some(now);
+            self.drawing = Drawing::Decoration(now);
         } else {
-            self.last_picture = None;
+            self.drawing = Drawing::Picture;
+        }
+    }
+
+    fn decorate_step(&mut self, now: Time, last: Time, show: impl FnMut(Region<'_>)) {
+        let shown = self.interface.shown(self.session, now);
+        let draw = |canvas: &mut Canvas<'_>| {
+            self.interface.draw(canvas, self.session, now);
+        };
+        if self.picture.decorate_next(shown, draw, show) {
+            self.drawing = Drawing::Nothing(last);
         }
     }
 

@@ -37,13 +37,13 @@ Section 2 of `docs/design/architecture.md` defines the musical and technical ter
 
 M3 does not depend on M2, so the two can run side by side.
 
-The owner and the agents plan the screens and controls together (OD-48), and `docs/design/interface.md` records the results. This work waits for no milestone and runs beside M3 to M5, because M6 needs its result. Settling the interface modes (OD-34) in the same work is a proposal. The breakwater on the overview and at the start is decided (OD-54), and Section 6 says what each part waits for.
+The owner and the agents plan the screens and controls together (OD-48), and `docs/design/interface.md` records the results. This work waits for no milestone and runs beside M3 to M5, because M6 needs its result. Settling the interface modes (OD-34) in the same work is a proposal. The breakwater on the overview and at the start is decided (OD-54), and Section 6 says what the animation at the start waits for.
 
 The owner judges the interface on the unit and not on the published page (OD-133). The project therefore proposes to build a firmware with the interface for the unit before further work on the page. It takes the drivers for the screen and the controls from M5, and waits for neither the rest of M4 nor the rest of M5.
 
 This firmware needs a new bootstrap session (Section 5.2 of `docs/design/device-access.md`). The owner has to approve the session and be present. A build with sound is an audible build, so the owner has to approve each one in the current session and be present (SAFE-20 in Section 4 of the same document).
 
-The page still has to show filled chops in the sampler (OD-134), and it may use the real recordings for them (OD-137). Section 1 of `docs/design/interface.md` says what has to change before that.
+The sampler of the page shows filled chops (OD-134) and plays the real recordings (OD-137). Section 5.3 of `docs/design/interface-code.md` lists what has to be true before this page is published.
 
 The recovery core, the switch to 320 MHz, and the build gate are built after M2 and tested in the emulator before M4 flashes anything. The clock switch is a separate change that follows the recovery core. The flash allow-list stays empty until the firmware saves something. Sections 8 and 9 of `docs/design/device-access.md` state the requirements, `docs/design/recovery-core.md` specifies the recovery core, `docs/design/clock-and-status.md` the clock switch, and `docs/design/flash-gate.md` the build gate.
 
@@ -129,7 +129,7 @@ Swing, live recording, and the external clock come right after the first playabl
 | USB audio | 4 stereo tracks beside the master |
 | Storage | Saving during playback. Switching projects without stopping the music, for which memory is already reserved (OD-118, and Section 7.1 of `docs/design/architecture.md`). Several projects (OD-58) and the choice at power-on (OD-60) also belong here if the owner refuses the proposal of Section 5. |
 | Analysis screens | A live spectrum and an oscilloscope, each for the master or for one track. They are a wish (OD-156), described below the table. |
-| Breakwater | The animation at the start and the strip on the overview (OD-54). The animation does not depend on playback and waits only for space in flash. The strip waits until the display gets enough time during playback (proposal, Section 5.15 of `docs/design/interface.md`). |
+| Breakwater | The animation at the start (OD-54). It does not depend on playback and waits for the choice of a variant and for space in flash (Section 5.15 of `docs/design/interface.md`). |
 | Experiments | A time-stretch with the FFT unit, after the live spectrum (PROP-11 in Section 5 of `docs/design/architecture.md`) |
 
 On 2026-12-26 the owner wished to "consider how far we can push our synth engines", with "features like from Serum where one can apply warp parameters. For example, one could frequency modulate one oscillator using another with a variable parameter." Serum is a software synthesizer, and a warp changes the waveform of an oscillator while it plays. This is a wish for later and not a decision to build it.

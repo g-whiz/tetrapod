@@ -409,6 +409,13 @@ impl Sequencer {
         self.block_start = self.block_start.plus(BLOCK_FRAMES.into());
     }
 
+    /// Returns the tempo. The function is safe to call in the audio path, and costs less than
+    /// [`status`](Self::status).
+    #[must_use]
+    pub const fn tempo(&self) -> Tempo {
+        self.clock.tempo()
+    }
+
     /// Returns what plays and what waits, as a value that a screen can keep.
     ///
     /// It describes the start of the next block with the clips as the last block
@@ -495,6 +502,13 @@ impl Sequencer {
     #[must_use]
     pub const fn is_running(&self) -> bool {
         !matches!(self.transport, Transport::Stopped)
+    }
+
+    /// Returns the time at the start of the next block, which goes on while the song is
+    /// stopped. The function is safe to call in the audio path.
+    #[must_use]
+    pub const fn time(&self) -> SongTime {
+        self.time
     }
 
     /// Returns the clip that a track plays, or that the next start would play if no

@@ -36,7 +36,27 @@ pub fn block_of(sample: u32) -> (u32, u32) {
     decoder::block_of(sample)
 }
 
-const BLOCK_BYTES: usize = 192;
+/// The number of bytes in a block.
+pub const BLOCK_BYTES: usize = 192;
+
+/// Returns a group of 8 codes as bytes. Each code has 4 bits, of which the lowest one is
+/// left out.
+///
+/// # Examples
+///
+/// ```
+/// use vave_dsp::three_bit::pack;
+///
+/// assert_eq!(pack([0b0010, 0b1110, 0, 0, 0, 0, 0, 0]), [0b11_1001, 0, 0]);
+/// ```
+#[must_use]
+pub fn pack(codes: [u8; 8]) -> [u8; 3] {
+    let codes = codes.into_iter().rev();
+    let group = codes.fold(0, |group, code| (group << 3) | u32::from(code >> 1 & 7));
+    let [low, middle, high, _] = group.to_le_bytes();
+    [low, middle, high]
+}
+
 /// The bytes of a block after its header.
 const CODE_BYTES: u16 = 189;
 

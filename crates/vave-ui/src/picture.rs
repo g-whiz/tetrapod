@@ -1,7 +1,7 @@
 use vave_canvas::{Keys, TILE_WIDTH, TILES};
 
 use crate::{
-    canvas::{Canvas, Pixels, ROWS, WIDTH},
+    canvas::{Canvas, Curves, Pixels, ROWS, WIDTH},
     shown::{Shown, Strips},
 };
 
@@ -14,6 +14,10 @@ const PART: usize = 4;
 /// The estimated cycles after which a step begins no further shape. The shapes that it only
 /// counts come on top.
 const CYCLES: u32 = 80_000;
+/// The estimated cycles to go once through a content beside its shapes.
+const PASS_CYCLES: u32 = 10_000;
+/// The estimated cycles that have to be left before a step goes through the content again.
+const ENOUGH_CYCLES: u32 = 40_000;
 
 /// A rectangle of the display with its new pixels.
 #[derive(Clone, Copy, Debug)]
@@ -60,6 +64,8 @@ impl<'pixels> Region<'pixels> {
 #[derive(Clone, Debug)]
 pub struct Picture {
     pixels: Pixels,
+    /// The curves of what the last step drew from.
+    curves: Curves,
     bytes: [u8; PART * TILE_WIDTH * ROWS * 2],
     /// The key of what each tile shows. A tile without one is drawn when its strip is
     /// looked at again, because its content changed between the search and the drawing.
@@ -68,6 +74,13 @@ pub struct Picture {
     shown: Option<Shown>,
     /// The strips in which a change is still to be looked for.
     waiting: Strips,
+    /// The strips in which decoration has moved.
+    decorated: Strips,
+    /// Whether the last step was in the middle of these.
+    is_decoration: bool,
+    /// The strip and the tile of the decoration at which a picture has interrupted it, so that
+    /// short breaks reach all tiles in turn.
+    interrupted: (usize, usize),
     /// The strip and the tile at which the next step goes on.
     next: (usize, usize),
     /// The new keys of this strip, if a change was found and is not drawn yet.
@@ -91,10 +104,14 @@ impl Picture {
     pub const fn new() -> Self {
         Self {
             pixels: [[0; WIDTH]; ROWS],
+            curves: Curves::new(),
             bytes: [0; PART * TILE_WIDTH * ROWS * 2],
             keys: [[None; TILES]; STRIPS],
             shown: None,
             waiting: Strips::ALL,
+            decorated: Strips::NONE,
+            is_decoration: false,
+            interrupted: (0, 0),
             next: (0, 0),
             found: None,
             searched: [0; TILES],
@@ -108,6 +125,7 @@ impl Picture {
     pub fn forget(&mut self) {
         self.keys = [[None; TILES]; STRIPS];
         self.waiting = Strips::ALL;
+        self.curves.forget();
         self.found = None;
         self.shape = 0;
     }
@@ -115,60 +133,168 @@ impl Picture {
     /// Goes one step on, from the top of the display to the bottom. Returns `true` when
     /// nothing more changed below, and the next step starts at the top.
     ///
-    /// A step either looks for changes in one strip of 8 rows, or it draws one region of
-    /// the changes that were found there and passes it to `show`. When nothing changed
-    /// since the last round, it only compares `shown`. A strip or a region with many shapes
-    /// takes several steps, and begins anew when its content changes meanwhile.
+    /// A step looks for changes in one strip of 8 rows after the other, and draws one region
+    /// of those that it finds, which it passes to `show`. When nothing changed since the last
+    /// round, it only compares `shown`. A strip or a region with many shapes takes several
+    /// steps, and begins anew when its content changes meanwhile.
+    ///
+    /// It leaves out decoration that moves by itself, for which there is
+    /// [`decorate_next`](Self::decorate_next).
     ///
     /// When another screen opens, the step starts at the top, so the display changes once
     /// from the top to the bottom.
     ///
     /// `shown` stands for what `draw` puts on the canvas, which is everything that the
-    /// display shows, starting with [`Canvas::clear`]. A step calls `draw` at most once.
+    /// display shows, starting with [`Canvas::clear`]. A step can call `draw` several times.
     pub fn draw_next(
         &mut self,
         shown: Shown,
         draw: impl Fn(&mut Canvas<'_>),
         show: impl FnOnce(Region<'_>),
     ) -> bool {
+        self.take(shown);
+        self.put_decoration_off();
+        self.go_on(draw, show)
+    }
+
+    /// Goes one step on with the decoration that moves by itself, such as the water on the
+    /// overview. Returns `true` when none is left, or when a picture is not finished.
+    ///
+    /// Decoration must not delay anything else, so a caller uses this function only between
+    /// two pictures, after [`draw_next`](Self::draw_next) has returned `true`. That function can
+    /// be called again at any time. The decoration then stands still, and goes on after the
+    /// next picture.
+    pub fn decorate_next(
+        &mut self,
+        shown: Shown,
+        draw: impl Fn(&mut Canvas<'_>),
+        show: impl FnOnce(Region<'_>),
+    ) -> bool {
+        self.take(shown);
+        if !self.is_decoration && (self.next != (0, 0) || self.has_begun()) {
+            return true;
+        }
+        if self.is_decoration && self.waiting.contains(self.next.0) {
+            self.put_decoration_off();
+        }
+        self.decorated.remove_all(self.waiting);
+        if !self.is_decoration {
+            self.is_decoration = true;
+            self.next = core::mem::take(&mut self.interrupted);
+        }
+        let is_complete = self.go_on(draw, show);
+        self.is_decoration = !is_complete;
+        is_complete
+    }
+
+    /// Notes what the display is to show, and finds the strips that can differ from it.
+    fn take(&mut self, shown: Shown) {
         let old = self.shown.replace(shown);
         if old.is_some_and(|old| shown.is_other_view(&old)) {
-            self.next = (0, 0);
-            self.found = None;
-            self.shape = 0;
+            self.decorated = Strips::NONE;
+            self.is_decoration = false;
+            self.begin_at_the_top();
         }
-        let changed = old.map_or(Strips::ALL, |old| shown.changed_since(&old));
+        let (changed, decorated) = old.map_or((Strips::ALL, Strips::NONE), |old| {
+            (shown.changed_since(&old), shown.decoration_since(&old))
+        });
         self.waiting.add(changed);
-        if changed.contains(self.next.0) {
-            self.shape = 0;
+        self.decorated.add(decorated);
+        if old != Some(shown) {
+            self.curves.forget();
         }
-        match self.found {
-            Some(new) => self.draw_found(new, draw, show),
-            None => self.find_change(draw),
+        if changed.contains(self.next.0) || decorated.contains(self.next.0) {
+            self.shape = 0;
         }
     }
 
-    fn find_change(&mut self, draw: impl Fn(&mut Canvas<'_>)) -> bool {
+    const fn has_begun(&self) -> bool {
+        self.found.is_some() || self.shape > 0
+    }
+
+    const fn begin_at_the_top(&mut self) {
+        self.next = (0, 0);
+        self.found = None;
+        self.shape = 0;
+    }
+
+    /// Stops in the middle of the decoration, if a step has begun it.
+    const fn put_decoration_off(&mut self) {
+        if self.is_decoration {
+            self.decorated.add(Strips::only(self.next.0));
+            self.interrupted = self.next;
+            self.is_decoration = false;
+            self.begin_at_the_top();
+        }
+    }
+
+    /// Returns the next strip to look at, from `first` on. The decoration goes on from the
+    /// top, because it can begin in the middle.
+    fn strip_from(&self, first: usize) -> Option<usize> {
+        if self.is_decoration {
+            let strips = self.decorated;
+            strips.next(first).or_else(|| strips.next(0))
+        } else {
+            self.waiting.next(first)
+        }
+    }
+
+    /// Goes on until the cycles of a step are used up. A picture can interrupt the decoration
+    /// after each step, and the search is lost then. A step of the decoration that has found
+    /// something therefore also draws it.
+    fn go_on(&mut self, draw: impl Fn(&mut Canvas<'_>), show: impl FnOnce(Region<'_>)) -> bool {
+        let mut cycles = CYCLES;
+        let mut show = Some(show);
+        loop {
+            let is_complete = match self.found {
+                Some(new) => {
+                    let Some(show) = show.take() else {
+                        return false;
+                    };
+                    self.draw_found(new, &draw, show, &mut cycles)
+                }
+                None => self.find_change(&draw, &mut cycles),
+            };
+            if is_complete || self.shape > 0 {
+                return is_complete;
+            }
+            if cycles < ENOUGH_CYCLES {
+                if !self.is_decoration || self.found.is_none() || show.is_none() {
+                    return false;
+                }
+                cycles = CYCLES;
+            }
+        }
+    }
+
+    fn find_change(&mut self, draw: &impl Fn(&mut Canvas<'_>), cycles: &mut u32) -> bool {
         if self.shape == 0 {
-            let Some(strip) = self.waiting.next(self.next.0) else {
+            let Some(strip) = self.strip_from(self.next.0) else {
                 self.next = (0, 0);
                 return true;
             };
-            self.next = (strip, 0);
+            if strip != self.next.0 {
+                self.next = (strip, 0);
+            }
             self.waiting.remove(strip);
+            self.decorated.remove(strip);
             self.searched = [0; TILES];
         }
-        let strip = self.next.0;
+        let (strip, first) = self.next;
         let canvas = Canvas::keys(&mut self.searched, top_of(strip).cast_signed());
-        let mut canvas = canvas.limited(self.shape, CYCLES);
+        let mut canvas = canvas
+            .limited(self.shape, *cycles)
+            .with_curves(&mut self.curves);
         draw(&mut canvas);
+        *cycles = canvas.cycles_left().saturating_sub(PASS_CYCLES);
         self.shape = canvas.rest().unwrap_or(0);
         if self.shape > 0 {
             return false;
         }
         let new = self.searched.map(Some);
         let old = self.keys.get(strip);
-        let Some(tile) = old.and_then(|old| changed_tile(old, &new, 0)) else {
+        let tile = |first| old.and_then(|old| changed_tile(old, &new, first));
+        let Some(tile) = tile(first).or_else(|| tile(0)) else {
             return self.leave_strip();
         };
         self.next = (strip, tile);
@@ -176,19 +302,22 @@ impl Picture {
         false
     }
 
+    /// Draws the next region of a strip whose keys are known. The decoration can begin in the
+    /// middle of a strip. What changed before that waits until the other strips had their turn.
     fn draw_found(
         &mut self,
         new: [Option<u32>; TILES],
-        draw: impl Fn(&mut Canvas<'_>),
+        draw: &impl Fn(&mut Canvas<'_>),
         show: impl FnOnce(Region<'_>),
+        cycles: &mut u32,
     ) -> bool {
         let (strip, start) = self.next;
         let Some(old) = self.keys.get_mut(strip) else {
             return self.leave_strip();
         };
         let end = (start..TILES.min(start + PART))
-            .find(|tile| old.get(*tile) == new.get(*tile))
-            .unwrap_or_else(|| TILES.min(start + PART));
+            .rfind(|tile| old.get(*tile) != new.get(*tile))
+            .map_or(start + 1, |last| last + 1);
         let top = top_of(strip);
         let columns = coordinate(start * TILE_WIDTH)..coordinate(end * TILE_WIDTH);
         let mut canvas = Canvas::part(
@@ -196,8 +325,10 @@ impl Picture {
             top.cast_signed(),
             (columns.start.cast_signed(), columns.end.cast_signed()),
         )
-        .limited(self.shape, CYCLES);
+        .limited(self.shape, *cycles)
+        .with_curves(&mut self.curves);
         draw(&mut canvas);
+        *cycles = canvas.cycles_left().saturating_sub(PASS_CYCLES);
         self.shape = canvas.rest().unwrap_or(0);
         if self.shape > 0 {
             return false;
@@ -213,7 +344,7 @@ impl Picture {
             ),
         });
         let next = changed_tile(old, &new, end);
-        let is_current = !self.waiting.contains(strip);
+        let is_current = !self.waiting.contains(strip) && !self.decorated.contains(strip);
         for (old, new) in old.iter_mut().zip(new).take(end).skip(start) {
             *old = new.filter(|_| is_current);
         }
@@ -221,16 +352,17 @@ impl Picture {
             self.next = (strip, tile);
             return false;
         }
+        if self.is_decoration && changed_tile(old, &new, 0).is_some() {
+            self.decorated.add(Strips::only(strip));
+        }
         self.leave_strip()
     }
 
-    const fn leave_strip(&mut self) -> bool {
+    fn leave_strip(&mut self) -> bool {
         self.found = None;
-        self.next = match self.waiting.next(self.next.0 + 1) {
-            Some(strip) => (strip, 0),
-            None => (0, 0),
-        };
-        self.next.0 == 0
+        let next = self.strip_from(self.next.0 + 1);
+        self.next = (next.unwrap_or(0), 0);
+        next.is_none()
     }
 }
 

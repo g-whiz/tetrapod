@@ -8,8 +8,14 @@ use std::{
 
 use vave_demo::{Memory, Sound};
 use vave_mod::Patch;
-use vave_seq::{BlockOutput, TRACKS, TrackIndex};
-use vave_ui::{Button, Control, Event, Interface, Key, Knob, Picture, Session, Time};
+use vave_seq::{
+    Balance, BlockOutput, Chance, ClipId, ClipIndex, ClipStep, Edit, Level, Note, NoteLength,
+    NoteNumber, Pitch, RepeatLevel, Repeats, TRACKS, TrackIndex,
+};
+use vave_ui::{
+    Button, Control, Event, Interface, Key, Knob, Picture, ProjectMemory, RequestOutcome, Screen,
+    Session, Time,
+};
 
 const SIZE: usize = 240;
 
@@ -41,8 +47,18 @@ impl Device {
     fn play(&mut self, blocks: u32) {
         let patches = [const { Patch::new() }; TRACKS];
         let mut output = BlockOutput::new();
-        for _ in 0..blocks {
+        let time = |blocks: u32| self.now + blocks * 128 / 44;
+        for block in 0..blocks {
             self.session.next_block(&patches, &mut output);
+            for (track, peak) in TrackIndex::all().zip([0.35, 0.25, 0.0, 0.0]) {
+                let is_hit = block % 80 == 40 * u32::from(track.number() % 2);
+                let peak = if is_hit { peak } else { 0.0 };
+                self.session.set_peak(track, peak);
+            }
+            if self.interface.screen() == Screen::Overview {
+                let now = Time::from_millis(time(block));
+                self.interface.advance(&mut self.session, now);
+            }
         }
         for (track, peak) in TrackIndex::all().zip([0.7, 0.5, 0.62, 0.3]) {
             self.session.set_peak(track, peak);
@@ -135,8 +151,9 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
         now: 1_000,
         directory: directory.into(),
     };
-    let (_, filled) = Sound::with_demo(Box::leak(Box::new(Memory::new())), &mut device.session);
-    filled?;
+    let sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    let mut projects = ProjectMemory::new();
+    sound.set_up(&mut device.session, &mut device.interface, &mut projects)?;
     let white = |number| Key::white(number).map(Control::Key).ok_or("no such key");
     let black = |number| Key::black(number).map(Control::Key).ok_or("no such key");
     let home = Control::Button(Button::Home);
@@ -172,12 +189,10 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.event(Event::Release(white(7)?));
     device.tap(Control::Button(Button::Seq));
     device.save("track-drums")?;
+    show_kit(&mut device)?;
 
     device.tap(home);
-    device.open(white(5)?);
-    device.save("steps-sampler")?;
-    device.tap(Control::Button(Button::Seq));
-    device.save("track-sampler")?;
+    show_chop_steps(&mut device)?;
 
     device.tap(home);
     device.open(white(8)?);
@@ -190,8 +205,13 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.save("steps-melody-held")?;
     device.event(Event::Release(black(1)?));
     device.tap(Control::Button(Button::Seq));
-    device.event(Event::Press(white(3)?));
     device.save("track-synth")?;
+    device.event(Event::Turn(Knob::Algorithm, 1));
+    device.save("engines")?;
+    device.event(Event::Turn(Knob::Algorithm, 1));
+    device.save("engines-other")?;
+    device.tap(home);
+    show_synthesizer(&mut device)?;
 
     device.tap(home);
     device.open(white(7)?);
@@ -222,5 +242,270 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.open(white(2)?);
     device.event(Event::Turn(Knob::Three, 11));
     device.save("chop-close")?;
+    show_projects(&mut device, &mut projects)?;
+    show_notes(&mut device)?;
+    show_battery(&mut device)
+}
+
+/// A note as step, row, level, steps, repeats, micro-timing, chance, and pan.
+type Sketch = (u8, u8, u8, u16, (u8, RepeatLevel), i8, u8, i8);
+
+const ONCE: (u8, RepeatLevel) = (1, RepeatLevel::Stays);
+
+const HITS: [Sketch; 24] = [
+    (0, 0, 128, 1, ONCE, 0, 100, 0),
+    (3, 0, 80, 1, ONCE, 48, 100, 0),
+    (8, 0, 118, 1, ONCE, 0, 100, 0),
+    (11, 0, 96, 1, ONCE, 48, 50, 0),
+    (4, 1, 128, 1, ONCE, 0, 100, 0),
+    (7, 1, 40, 1, ONCE, 60, 100, 0),
+    (9, 1, 34, 1, ONCE, 0, 100, 0),
+    (10, 1, 70, 1, ONCE, 0, 50, 0),
+    (12, 1, 120, 1, ONCE, 0, 100, 0),
+    (13, 1, 120, 3, (6, RepeatLevel::Rises), 0, 50, 0),
+    (4, 2, 110, 1, ONCE, -60, 100, 0),
+    (12, 2, 110, 1, ONCE, 60, 100, 0),
+    (0, 3, 116, 1, ONCE, 0, 100, 0),
+    (1, 3, 64, 1, ONCE, 0, 100, 0),
+    (2, 3, 64, 1, ONCE, 0, 50, 0),
+    (10, 3, 116, 1, (3, RepeatLevel::Falls), 0, 100, 0),
+    (14, 3, 100, 2, (4, RepeatLevel::Stays), 0, 100, 0),
+    (1, 4, 112, 3, ONCE, 0, 100, 0),
+    (7, 4, 56, 2, ONCE, 70, 100, 0),
+    (0, 5, 120, 8, ONCE, 0, 100, 0),
+    (9, 6, 90, 4, (4, RepeatLevel::Stays), 0, 100, 0),
+    (12, 6, 128, 2, (4, RepeatLevel::Falls), 0, 100, 0),
+    (13, 7, 50, 1, ONCE, 0, 100, 0),
+    (14, 7, 124, 2, (8, RepeatLevel::Falls), 0, 100, 0),
+];
+
+const MELODY: [Sketch; 12] = [
+    (0, 26, 118, 2, ONCE, 0, 100, 0),
+    (3, 26, 50, 1, ONCE, 60, 100, 0),
+    (5, 29, 104, 2, ONCE, 70, 100, 0),
+    (7, 31, 88, 1, ONCE, 0, 100, -44),
+    (8, 33, 124, 4, (8, RepeatLevel::Rises), 0, 100, 0),
+    (13, 31, 96, 1, ONCE, 0, 50, 44),
+    (14, 29, 112, 2, (4, RepeatLevel::Falls), 0, 100, 0),
+    (0, 38, 70, 4, ONCE, -70, 100, -52),
+    (5, 36, 78, 3, ONCE, 0, 100, 52),
+    (9, 36, 120, 3, (6, RepeatLevel::Falls), 50, 50, 0),
+    (12, 38, 100, 1, (2, RepeatLevel::Stays), 0, 100, 0),
+    (13, 35, 110, 3, ONCE, -100, 100, 0),
+];
+
+/// Shows rolls, levels, shifts, and chances in the three step editors.
+fn show_notes(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    device.session = Session::new();
+    device.interface = Interface::new();
+    let clips = [
+        ("notes-drums", 0, &HITS[..]),
+        ("notes-chops", 1, &HITS),
+        ("notes-melody", 2, &MELODY),
+    ];
+    for (name, track, notes) in clips {
+        let clip = ClipId::new(TrackIndex::new(track)?, ClipIndex::new(0)?);
+        for &(step, row, level, steps, (count, course), timing, chance, pan) in notes {
+            let number = Pitch::Note(NoteNumber::new(row)?);
+            let note = Note::new(ClipStep::new(step)?, NoteLength::new(steps * 240)?, number)
+                .with_level(Level::new(level)?)
+                .with_repeats(Repeats::new(count, course)?)
+                .with_micro_timing(timing)
+                .with_chance(Chance::new(chance)?)
+                .with_pan(Balance::new(pan)?);
+            device.session.edit(&Edit::Note(clip, note))?;
+        }
+        device.tap(Control::Button(Button::Home));
+        device.tap(Control::Button(Button::Home));
+        if track == 2 {
+            device.tap(Key::white(6).map(Control::Key).ok_or("no such key")?);
+            device.save("overview-empty")?;
+        }
+        let key = Key::white(4 * track)
+            .map(Control::Key)
+            .ok_or("no such key")?;
+        device.open(key);
+        let selected = if track == 2 { 4 } else { 1 };
+        device.event(Event::Turn(Knob::Select, selected));
+        device.save(name)?;
+        let key = if track == 2 { 2 } else { 13 };
+        if track == 2 {
+            device.event(Event::Turn(Knob::Select, 5));
+        }
+        let key = Key::white(key).map(Control::Key).ok_or("no such key")?;
+        device.event(Event::Press(key));
+        for (knob, detents) in [(Knob::Presets, 1), (Knob::One, 12), (Knob::Four, -2)] {
+            device.event(Event::Turn(knob, detents));
+        }
+        device.save(&format!("{name}-held"))?;
+        device.tap(Control::Button(Button::Edit));
+        device.save(&format!("{name}-page-2"))?;
+        device.tap(Control::Button(Button::OctaveDown));
+        for (knob, detents) in [(Knob::Two, -5), (Knob::Three, 4), (Knob::Four, -5)] {
+            device.event(Event::Turn(knob, detents));
+        }
+        device.save(&format!("{name}-page-1"))?;
+        device.tap(Control::Button(Button::Home));
+        device.event(Event::Release(key));
+        if track == 2 {
+            continue;
+        }
+        device.event(Event::Turn(Knob::Select, 4 - selected));
+        let key = Key::white(7).map(Control::Key).ok_or("no such key")?;
+        device.event(Event::Press(key));
+        device.event(Event::Turn(Knob::Presets, 1));
+        device.event(Event::Turn(Knob::One, -30));
+        device.save(&format!("{name}-early"))?;
+        device.tap(Control::Button(Button::Edit));
+        device.event(Event::Turn(Knob::Two, 3));
+        device.event(Event::Turn(Knob::Four, 1));
+        device.save(&format!("{name}-early-page-2"))?;
+        device.tap(Control::Button(Button::Home));
+        device.event(Event::Release(key));
+    }
+    Ok(())
+}
+
+/// Shows each state of the battery on its page, and on the overview and the list of projects.
+fn show_battery(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    let sound = Sound::new(Box::leak(Box::new(Memory::new())));
+    for (name, count, is_host_connected) in [
+        ("unknown", None, false),
+        ("three", Some(620), false),
+        ("two", Some(575), false),
+        ("one", Some(545), false),
+        ("empty", Some(515), false),
+        ("three-host", Some(620), true),
+        ("one-host", Some(545), true),
+    ] {
+        device.session = Session::new();
+        device.interface = Interface::new();
+        let mut projects = ProjectMemory::new();
+        sound.set_up(&mut device.session, &mut device.interface, &mut projects)?;
+        device.interface.set_battery(count, is_host_connected);
+        for _ in 0..5 {
+            device.play(35);
+        }
+        device.save(&format!("battery-overview-{name}"))?;
+        device.event(Event::Press(Control::Button(Button::Glo)));
+        device.now += 400;
+        let now = Time::from_millis(device.now);
+        device.interface.advance(&mut device.session, now);
+        device.save(&format!("battery-page-{name}"))?;
+        device.event(Event::Release(Control::Button(Button::Glo)));
+        device.tap(Control::Button(Button::Home));
+        device.save(&format!("battery-projects-{name}"))?;
+    }
+    Ok(())
+}
+
+/// Shows both halves of the 16 chops in the step editor of the sampler, and its grid.
+fn show_chop_steps(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    let white = |number| Key::white(number).map(Control::Key).ok_or("no such key");
+    let black = |number| Key::black(number).map(Control::Key).ok_or("no such key");
+    device.open(white(5)?);
+    device.save("steps-sampler")?;
+    device.tap(black(9)?);
+    device.save("steps-sampler-second")?;
+    device.tap(black(8)?);
+    device.tap(Control::Button(Button::Seq));
+    device.save("track-sampler")?;
+    Ok(())
+}
+
+/// Shows the kit, and each page of one hit of each kind.
+fn show_kit(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    let edit = Control::Button(Button::Edit);
+    let home = Control::Button(Button::Home);
+    let hits = [
+        ("kick", 0, 4),
+        ("snare", 1, 4),
+        ("clap", 2, 3),
+        ("hat", 3, 2),
+        ("cymbal", 5, 3),
+        ("bell", 7, 3),
+    ];
+    for (name, hit, pages) in hits {
+        let key = Key::white(hit).map(Control::Key).ok_or("no such key")?;
+        device.tap(key);
+        if hit == 3 {
+            device.event(Event::Turn(Knob::Two, 20));
+            device.save("track-drums-hat")?;
+        }
+        device.tap(edit);
+        for page in 1..=pages {
+            device.save(&format!("sound-{name}-{page}"))?;
+            device.tap(Control::Button(Button::OctaveUp));
+        }
+        device.tap(home);
+    }
+    Ok(())
+}
+
+fn show_synthesizer(device: &mut Device) -> io::Result<()> {
+    device.tap(Control::Button(Button::Edit));
+    let next = Control::Button(Button::OctaveUp);
+    for number in 1..=7 {
+        device.save(&format!("sound-synth-{number}"))?;
+        device.tap(next);
+    }
+    for (page, knob, detents) in [
+        (6, Knob::Two, 1),
+        (6, Knob::One, 3),
+        (7, Knob::One, 50),
+        (7, Knob::Four, 1),
+        (2, Knob::Two, 24),
+        (4, Knob::One, 2),
+        (5, Knob::Two, 12),
+        (1, Knob::One, 1),
+    ] {
+        for _ in 0..7 {
+            device.tap(Control::Button(Button::OctaveDown));
+        }
+        for _ in 1..page {
+            device.tap(next);
+        }
+        device.event(Event::Turn(knob, detents));
+        device.save(&format!("sound-synth-{page}-turned"))?;
+    }
+    device.tap(Control::Button(Button::Home));
+    device.event(Event::Turn(Knob::Select, 1));
+    device.save("track-synth-turned")
+}
+
+fn show_projects(
+    device: &mut Device,
+    projects: &mut ProjectMemory,
+) -> Result<(), Box<dyn core::error::Error>> {
+    let white = |number| Key::white(number).map(Control::Key).ok_or("no such key");
+    let home = Control::Button(Button::Home);
+    let confirm = Control::Button(Button::Sel);
+    for _ in 0..3 {
+        device.tap(home);
+    }
+    device.event(Event::Turn(Knob::Select, 1));
+    device.save("projects-one")?;
+    device.tap(confirm);
+    projects.serve(&mut device.interface, &mut device.session);
+    device.open(white(4)?);
+    for number in [0, 3, 6, 10, 12] {
+        device.tap(white(number)?);
+    }
+    device.tap(home);
+    device.tap(home);
+    device.event(Event::Turn(Knob::Select, 1));
+    device.save("projects-two")?;
+    device.tap(confirm);
+    device.save("save-question")?;
+    device.event(Event::Turn(Knob::Select, 1));
+    device.save("save-question-red")?;
+    device.tap(home);
+    for button in [Button::Play, Button::Save] {
+        device.tap(Control::Button(button));
+    }
+    device
+        .interface
+        .finish_project_request(&mut device.session, RequestOutcome::Failed);
+    device.save("failed-save")?;
     Ok(())
 }

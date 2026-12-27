@@ -76,6 +76,13 @@ impl Strip {
         })
     }
 
+    pub(crate) const fn without_throws(self) -> Self {
+        Self {
+            throws: [false; 2],
+            ..self
+        }
+    }
+
     pub(crate) fn change(&mut self, row: MixerRow, difference: i16) {
         let lowest = match row {
             MixerRow::Pan => -FULL,
@@ -104,6 +111,10 @@ impl Mixer {
         self.0
             .get(usize::from(track.number()))
             .unwrap_or(&self.0[0])
+    }
+
+    pub(crate) fn without_throws(self) -> Self {
+        Self(self.0.map(Strip::without_throws))
     }
 
     pub(crate) fn strip_mut(&mut self, track: TrackIndex) -> Option<&mut Strip> {

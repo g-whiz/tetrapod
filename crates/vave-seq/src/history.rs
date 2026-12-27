@@ -379,16 +379,25 @@ impl History {
     }
 
     fn close_step(&mut self, song: &Song) {
-        let mut step = self.present_step();
-        let has_changed = step.any(|offset| {
-            self.entry(offset)
-                .is_some_and(|entry| is_changed(song, entry))
-        });
-        if !has_changed {
+        if !self.has_present_step_changed(song) {
             self.done -= self.open;
         }
         self.open = 0;
         self.recorded = None;
+    }
+
+    /// Returns whether [`undo`](Self::undo) has a step to take back.
+    #[must_use]
+    pub fn can_undo(&self, song: &Song) -> bool {
+        let mut ended = (0..self.done - self.open).rev();
+        self.knows(song)
+            && (ended.any(|offset| self.is_start(offset)) || self.has_present_step_changed(song))
+    }
+
+    /// Returns whether [`redo`](Self::redo) has a step to do again.
+    #[must_use]
+    pub fn can_redo(&self, song: &Song) -> bool {
+        self.knows(song) && self.undone > 0
     }
 
     /// Takes back the last step, after ending the present one.
@@ -442,14 +451,18 @@ impl History {
     /// Forgets all steps if the song has changed without the history, or if one of
     /// them could bring back a lane for a module that has gone.
     fn follow(&mut self, song: &Song) {
-        let modules = *song.module_changes();
-        if self.song_changes != song.changes()
-            || self.module_changes != modules && self.has_lane_of_changed_track(&modules)
-        {
+        if !self.knows(song) {
             self.clear();
         }
         self.song_changes = song.changes();
-        self.module_changes = modules;
+        self.module_changes = *song.module_changes();
+    }
+
+    /// Returns whether the steps still fit the song.
+    fn knows(&self, song: &Song) -> bool {
+        let modules = song.module_changes();
+        self.song_changes == song.changes()
+            && (self.module_changes == *modules || !self.has_lane_of_changed_track(modules))
     }
 
     fn has_lane_of_changed_track(&self, modules: &[u32; TRACKS]) -> bool {
@@ -464,6 +477,13 @@ impl History {
 
     const fn present_step(&self) -> Range<u16> {
         self.done - self.open..self.done
+    }
+
+    fn has_present_step_changed(&self, song: &Song) -> bool {
+        self.present_step().any(|offset| {
+            self.entry(offset)
+                .is_some_and(|entry| is_changed(song, entry))
+        })
     }
 
     const fn position(&self, offset: u16) -> u8 {
@@ -624,7 +644,7 @@ impl History {
 /// The song has held the result before, so there is always enough. A lane
 /// changes after the values that go and before those that come.
 fn exchange_entries(song: &mut Song, entries: &mut [Entry], oldest: u8, step: Range<u16>) -> bool {
-    let (mut lanes, mut emptied, mut late) = (Bits::NONE, Bits::NONE, Bits::NONE);
+    let [mut lanes, mut emptied, mut late] = [Bits::<8>::NONE; 3];
     let mut counts = NoteCounts::default();
     let mut has_changed = false;
     for offset in step {

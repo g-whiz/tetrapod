@@ -145,12 +145,12 @@ fn edit_ignores_a_clip_key_that_was_pressed_on_another_screen() {
 }
 
 #[test]
-fn edit_with_a_held_sound_stays_on_the_track() {
+fn edit_with_a_held_hit_opens_its_page_and_launches_no_clip() {
     let mut stage = Stage::new();
     stage.tap(button(Button::Edit));
     stage.press(white(2));
     stage.tap(button(Button::Edit));
-    assert_eq!(stage.interface.screen(), Screen::Track);
+    assert_eq!(stage.interface.screen(), Screen::Sound);
     let status = stage.session.status(&stage.patches);
     assert_eq!(status.track(track(0)).clip(), None);
 }
@@ -310,27 +310,10 @@ fn a_knob_scrolls_a_melody_back_to_the_held_note() {
     assert!(roll(&stage) != away, "the knob shows the note again");
 }
 
-const BUTTONS: [Button; 14] = [
-    Button::OctaveDown,
-    Button::OctaveUp,
-    Button::Fx,
-    Button::Sel,
-    Button::Env,
-    Button::Lfo,
-    Button::Edit,
-    Button::Glo,
-    Button::Home,
-    Button::Save,
-    Button::Arp,
-    Button::Seq,
-    Button::Play,
-    Button::Rec,
-];
-
 #[test]
 fn a_button_keeps_a_held_note_whichever_goes_up_first() {
     for on in [0, 1, 2] {
-        for name in BUTTONS {
+        for name in Button::all() {
             for is_key_first in [true, false] {
                 let mut stage = Stage::new();
                 stage.open(on, 0);

@@ -397,8 +397,17 @@ fn drawing_cost(image: &[u8]) -> Result<String, String> {
     let percent = |part: u64, whole: u64| part * 1_000 / whole;
     let tenths = |value: u64| format!("{}.{} %", value / 10, value % 10);
     let mut lines = vec![format!(
-        "calibrated cycles of a picture, without the transfer to the display and without misses of the caches\n{:<42} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>9} {:>9}",
-        "screen", "full", "of 1/30 s", "tiles", "later", "of 1/30 s", "tiles", "step", "of block"
+        "calibrated cycles of a picture, without the transfer to the display and without misses of the caches\n{:<42} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>6} {:>9} {:>9}",
+        "screen",
+        "full",
+        "of 1/30 s",
+        "tiles",
+        "later",
+        "of 1/30 s",
+        "tiles",
+        "steps",
+        "step",
+        "of block"
     )];
     let mut largest = None;
     for screen in &screens {
@@ -407,11 +416,12 @@ fn drawing_cost(image: &[u8]) -> Result<String, String> {
             full_tiles,
             later,
             later_tiles,
+            later_steps,
             step,
         } = Drawn::of(screen)?;
-        largest = largest.max(Some(percent(step, CYCLES_PER_BLOCK)));
+        largest = largest.max(Some(step));
         lines.push(format!(
-            "{:<42} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>9} {:>9}",
+            "{:<42} {:>10} {:>9} {:>6} {:>10} {:>9} {:>6} {:>6} {:>9} {:>9}",
             screen.name,
             full,
             tenths(percent(full, CYCLES_PER_PICTURE)),
@@ -419,17 +429,21 @@ fn drawing_cost(image: &[u8]) -> Result<String, String> {
             later,
             tenths(percent(later, CYCLES_PER_PICTURE)),
             later_tiles,
+            later_steps,
             step,
             tenths(percent(step, CYCLES_PER_BLOCK)),
         ));
     }
     let largest = largest.ok_or("the image has drawn no screen")?;
-    let (largest_text, limit) = (tenths(largest), tenths(STEP_LIMIT));
+    let (largest_text, limit) = (
+        tenths(percent(largest, CYCLES_PER_BLOCK)),
+        tenths(STEP_LIMIT),
+    );
     lines.push(format!(
         "the slowest step needs {largest_text} of a block, and the limit is {limit}"
     ));
     let table = lines.join("\n");
-    if largest > STEP_LIMIT {
+    if largest * 1_000 > STEP_LIMIT * CYCLES_PER_BLOCK {
         return Err(table);
     }
     Ok(table)
@@ -443,6 +457,7 @@ struct Drawn {
     /// The most that any later picture took, or 0 without one.
     later: u64,
     later_tiles: usize,
+    later_steps: usize,
     /// The slowest step of all pictures.
     step: u64,
 }
@@ -474,6 +489,7 @@ impl Drawn {
                 .map(|steps| picture(steps).1)
                 .max()
                 .unwrap_or(0),
+            later_steps: later.iter().map(Vec::len).max().unwrap_or(0),
             step: slowest.ok_or_else(|| missing("step"))?,
         })
     }

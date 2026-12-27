@@ -49,11 +49,12 @@ mkdir -p -- "${page}"
 cp -- "${root}"/crates/vave-web/page/* "${page}/"
 cp -- "${root}/LICENSE" "${page}/gpl-3.0.txt"
 cp -- "${root}/assets/rubik/Rubik.ttf" "${page}/rubik.ttf"
+cp -- "${root}/assets/breaks/breaks.bin" "${page}/"
 cp -- "${root}/target/web/${page_target}/release/vave_web.wasm" "${page}/"
 chmod 0644 -- "${page}"/*
 sed -i "s/@REVISION@/${revision}/g" "${page}/index.html"
 
-check_page_files "${page}" gpl-3.0.txt index.html licences.txt load.js main.js rubik.ttf style.css vave_web.wasm worklet.js
+check_page_files "${page}" breaks.bin gpl-3.0.txt index.html licences.txt load.js main.js rubik.ttf style.css vave_web.wasm worklet.js
 check_page_crates "${page}"
 grep --quiet --fixed-strings "/tree/${revision}\"" "${page}/index.html" || fail "index.html does not link the source of its commit"
 printf 'interface-page: wrote %s for %s\n' "${page}" "${revision}"

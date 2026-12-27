@@ -26,9 +26,11 @@ The font Rubik was shown to the owner, who did not object. That is not a decisio
 
 ## 2. Terminology
 
-- session: The song, the sequencer, and the mixer, which the interface changes.
-- strip: Eight rows of the display, which hold 8 tiles.
-- step: The part of a picture that is drawn at once, at most 4 tiles.
+- session: The open project with its sequencer, which the interface changes.
+- sound: The values that shape an instrument. The drum kit has one sound, and so does each synthesizer.
+- strip: Eight rows of the display, the part in which changes are looked for at once.
+- tile: 30 by 8 pixels, an eighth of a strip.
+- step of a picture: The work of one call of `Picture::draw_next` or `Picture::decorate_next`. Section 3.2 calls it a step.
 - coverage: How much of a pixel a shape covers.
 - page: The files that a browser loads. Section 5 tells the two pages apart.
 
@@ -37,15 +39,16 @@ The font Rubik was shown to the owner, who did not object. That is not a decisio
 | Part | Content |
 | --- | --- |
 | `Interface` | The present screen, the held controls, and the notes that wait for a second tap. It takes an `Event` with its time and changes the session. |
-| `Session` | The song, its history, and the sequencer of `vave-seq`, a mixer, the peaks of the tracks, the breaks, and the 16 chops |
+| `Session` | The song, its history, and the sequencer of `vave-seq`, a mixer, the peaks of the tracks, the breaks, the 16 chops, and the sounds of the drum kit and of the two synthesizers |
 | `Shown` | What the display shows, as numbers: the counts of changes, and the parts that move by themselves |
 | `Picture` | Goes through the strips that can differ and passes on only the regions that changed |
-| `canvas` | The crate `vave-canvas` with the two fonts. It holds the only functions that write pixels: rectangle, rounded rectangle, frame, part of a frame, rectangle with a place in sixteenths of a pixel, lines of a waveform, icon, and text |
-| `Lights` | Which controls are lit |
+| `canvas` | The crate `vave-canvas` with the three fonts. It holds the only functions that write pixels: rectangle, rectangle with vertical stripes, rounded rectangle, frame, part of a frame, rectangle with a place in sixteenths of a pixel, curve, lines of a waveform, icon, and text |
+| `ProjectMemory` | Keeps four projects in RAM and does what the interface asks for (Section 3.3) |
+| `Lights` | Which controls are lit now |
 
-A key that holds a note changes this note only while the editor that it was pressed in stays open. When an editor opens or moves to another page, the keys that are down only sound until they go up. A short press removes a note only if nothing else happened meanwhile. A turn of a knob, a press of any button, or another screen at the release each keep the note, whichever control goes up first. A black key keeps a held step of drums or a break, too, because it has no function in that editor. In a melody each key is a note of its own, so a short press of two keys removes both notes.
+A key that holds a note changes this note only while the editor that it was pressed in stays open. When an editor opens or moves to another page, the keys that are down only sound until they go up. A short press removes a note only if nothing else happened meanwhile. A turn of a knob, a press of any button, or another screen at the release each keep the note, whichever control goes up first. A black key keeps a held step of drums or a break, too. If it chooses another row, the knobs no longer change that step. In a melody each key is a note of its own, so a short press of two keys removes both notes. A tap removes no note that another key still holds.
 
-On the overview, the key of a clip with notes is lit, and that of an empty clip is dark. The key of a clip that plays flashes, and pressing it ends the clip at the next bar. While playback runs, a second press before the bar takes a waiting launch or a waiting end back. These points are proposals:
+On the overview, the key of a clip with notes is lit, and that of an empty clip is dark. Pressing the key of an empty clip selects it and its track. If an empty clip plays or waits, because its last note was removed, its key ends it or takes the launch back, as for a clip with notes. The key of a clip that plays flashes, and pressing it ends the clip at the next bar. While playback runs, a second press before the bar takes a waiting launch or a waiting end back. While another clip of the track waits, the key of the clip that plays takes that launch back. These points are proposals:
 
 - A playing clip flashes with the beat of its clip.
 - A clip that waits for its launch or its end flashes twice as fast, and the display shows it with the same flash.
@@ -55,27 +58,67 @@ These controls lead from screen to screen:
 
 | Control | Function |
 | --- | --- |
-| HOME, tapped | Goes one level up: from the editor of a chop to the grid, and from every other screen to the overview. It does nothing on the overview, because the list of projects does not exist. |
+| HOME, tapped | Goes one level up: from the pages of a note to the step editor, from the editor of a chop, the pages of a sound, and the choice of an engine to the first screen of the track, from the question about unsaved changes to the list of projects, and from every other screen to the overview. On the overview, it opens the list if the caller has offered one (Section 3.3). A tap does nothing on the list. |
 | HOME, held for 350 ms | Leads to the overview |
-| EDIT, when it goes up | Goes one level down, into the clip or chop whose key was held, or else into the selected track or chop. It does nothing where no screen lies below. |
-| EDIT with OCT- or OCT+ | Takes back a step, or does it again. EDIT then opens nothing. |
-| OCT- and OCT+ | Turn the pages of a step editor, and change the octave of a synthesizer on its track |
+| EDIT, when it goes up | Goes one level down, into the clip, chop, or note whose key was held, or else into the selected track, card, hit, or chop. It does nothing on the other screens. On the list of projects, it is kept for the actions of a project, which do not exist yet. |
+| EDIT with OCT- or OCT+ | Undoes a step, or redoes it. EDIT then opens nothing. |
+| SEQ | Opens the step editor of the selected clip, also from the overview, because the screen for the scenes (OD-157) does not exist yet. In a step editor, it leads to the first screen of the track when it goes up. Any other press and any turn in the meantime uses it up, so its release then does nothing. The press that opened the editor does not leave it either. On the pages of a note, it leads back to the steps. |
+| SEQ with OCT- or OCT+ | In the step editor of a melody, changes the octave of the keys. In that of the sampler, shows the other 8 chops. In that of the drums, both buttons are dark while SEQ is down. |
+| ENV | Opens the page of the selected sound with the decay of its loudness: page 3 of a synthesizer, and the first page of a hit (OD-157). It works on the same screens as SEQ. It does nothing for a chop yet, because the page with the shot mode and the fade-out does not exist. On its own page, it leads to the first screen of the track. |
+| OCT- and OCT+ | Turn the pages of a step editor, of a note, and of a sound, and change the octave of a synthesizer on its first screen |
+| ALGORITHM | Opens the choice of an engine from the first screen of a synthesizer, and moves the frame there. In a melody, it scrolls. |
+| GLO, held for 350 ms | Shows the battery page over the present screen until it goes up (Section 3.5). A tap does nothing yet. |
+| SEL | Takes the engine in the frame if it exists, and leads back to the first screen. Section 3.3 gives its functions for the projects. It does nothing on the other screens. |
 
-In a melody, OCT- and OCT+ turn the pages, so PRESETS changes the octave of the keys while no note is held (proposal).
+Section 5.11 of `docs/design/interface.md` describes the first screens of the drum kit and of a synthesizer, the pages of their sounds, and the choice of an engine. In this code, a synthesizer has 7 pages, by OD-176 and OD-178. The cards on the first screen follow the order of the pages: the waves, the loudness, the filter, and the voices. Knobs 1 to 4 change `Mix`, `Release`, `Cutoff`, and `Detune` there. The place of the output and of the pages after it is a proposal:
 
-The undo covers notes, the lengths of clips, and chops. It covers neither the mixer nor launches (proposal). A step lasts while any key is down. With every key up, it lasts while one knob turns without a pause of 1 s. A note that a single tap removes after the wait for a second one is a step of its own. An undo in a step editor opens the clip that it changed, and one in the editor of a chop opens that chop. `Session::edit` goes past the undo and empties it, which the demo song needs.
+| Page | Content | Knobs 1 to 4 | Card |
+| --- | --- | --- | --- |
+| 1 | The two waves | `Osc 1 shape`, `Osc 1 width`, `Osc 2 shape`, `Osc 2 width` | Waves |
+| 2 | Both waves together | `Pitch`, `Interval`, `Mix`, free for a sub oscillator, which the engine does not have | Waves |
+| 3 | The envelope of the loudness, with a loudspeaker as its sign | `Attack`, `Decay`, `Sustain`, `Release` | Loudness |
+| 4 | The filter | `Filter`, `Cutoff`, `Resonance`, free until the engine has a parameter for key tracking | Filter |
+| 5 | The output | `Level`, `Pan`, free, free | Loudness |
+| 6 | Unison | `Voices`, `Unison`, `Detune`, `Spread` | Voices |
+| 7 | The glide, with the pitch and the loudness of two notes | `Glide time`, `Glide curve`, `Glide when`, legato | Voices |
+
+- EDIT opens the first page of the selected card: page 1, 3, 4, or 6. HOME leads back to the card of the page in view.
+- Legato is the opposite of the parameter `Retrigger` (OD-178). It is on when `Retrigger` is off, and the loudness then carries on from one connected note to the next. A turn to the right switches it on. The engine and stored values keep the meaning of `Retrigger`.
+- The screens and the sounds of `vave-demo` have no filter envelope. Such an envelope is to come with the presets, as one of the four modulators of the track.
+
+The function `Interface::light` decides for each of the 14 buttons whether a short press does anything and what its light shows. `press_button` asks it first, so the light and the function cannot disagree. A test compares both on every screen and after random events. The owner decided what the buttons open (OD-157) and what the lights mean (OD-158, Section 3.20 of `docs/design/interface.md`). Section 5.4 of that document proposes the details that OD-158 leaves open, and this table gives those of the code:
+
+| Light | Time | Buttons |
+| --- | --- | --- |
+| Solid | - | Each button that works here, and PLAY/STOP while the song is stopped |
+| Slow pulse | On for 1.6 s of every 2 s | SEQ in a step editor, and ENV on the page that it opens. On the list of projects, the white key of the selected one pulses in the same way (Section 3.3), and so do the black keys of the selected row and set in the step editors of drums and chops. |
+| Flash with the beat | On for the first half of each beat | PLAY/STOP while the song plays |
+
+The times are proposals. No button flashes fast yet, because SAVE and HOME are solid on the question about unsaved changes (OD-172). These rules complete the table:
+
+- A function that needs a hold does not light the button. HOME is therefore dark on the list, although holding it leads to the overview, and EDIT is dark in the editors while no note is held, although it gives the undo.
+- While EDIT is held, OCT- is lit if there is a step to undo, and OCT+ if there is one to redo. HOME is dark then, and so is EDIT while HOME is held.
+- A press of any other button uses up a held HOME, EDIT, or SEQ, also if the pressed button is dark. The held button then does nothing when it goes up, and HOME no longer leads to the overview. A light stands only for what a short press of its own button does, so it does not show this. OCT- and OCT+ still undo and redo while EDIT stays down.
+- A press of a dark button still counts as another control for a held note, which then stays. While GLO is held, the other buttons and the knobs do not count, but the press of GLO itself has kept the notes that were held before it.
+- FX, LFO, ARP, and REC are dark, because their screens and functions do not exist. GLO is dark, because only holding it does anything.
+- All 14 are dark while a request for a project waits, and while GLO is held.
+- PLAY/STOP is green when its light is on, and shows its warm LED when it is off (Section 5 of `docs/design/instrument.md`). The emulator shows only the warm LED, so there the button is lit when its light should be off. `just check-device-prototype` checks which of the other buttons are lit on the overview.
+
+The undo covers notes, the lengths of clips, chops, and the values of the sounds. It covers neither the mixer nor launches (proposal). A step of the undo lasts while any key is down. With every key up, it lasts while one knob turns without a pause of 1 s. A note that a single tap removes after the wait for a second one is a step of its own.
+
+An undo or a redo shows what it changed if the present editor can show it. A step editor opens the clip, and the editor of a chop opens the chop. The screens of a sound show a value only if it belongs to their track. The pages turn to the page with the value, and the first screen of the drum kit selects its hit. `Session::edit` goes past the undo and empties it, which the demo song needs.
 
 `Interface::handle` applies an undo at once, and does not wait for a quiet block. Section 6.3 of `docs/design/sequencer.md` gives the cycles and proposes a queue, which does not exist.
 
 The interface has no clock. Each call gets the time in milliseconds, so a test can state exactly when a key was pressed. A second tap counts within 250 ms, which one constant sets.
 
-The memory holds one strip and a checksum for each tile of 30 by 8 pixels, and no whole picture. A shape is drawn once for each strip that it touches, so every function computes a pixel from its place on the display and never from the strip. A test compares pictures drawn with different strips. It also compares the checksums of 12 pictures with stored ones, so a change of what a screen shows needs new checksums, and somebody looks at the new picture first.
+The memory holds one strip and a checksum for each tile of 30 by 8 pixels, and no whole picture. A shape is drawn once for each strip that it touches, so every function computes a pixel from its place on the display and never from the strip. A test compares pictures drawn with different strips. It also compares the checksums of pictures with stored ones, so a change of what a screen shows needs new checksums, and somebody looks at the new picture first.
 
-All colours are in the module `theme`, with names for their purpose. No other module names a colour value or writes a pixel. Icons and characters are tables with 4 bits of coverage for each pixel. The characters are pictures of Rubik 2.300 in two sizes, under the SIL Open Font License 1.1 [RUBIK].
+All colours are in the module `theme`, with names for their purpose. No other module names a colour value or writes a pixel. Icons and characters are tables with 4 bits of coverage for each pixel. The characters are pictures of Rubik 2.300 in three sizes, under the SIL Open Font License 1.1 [RUBIK].
 
 `just interface-shapes` draws these tables from the font in `assets/rubik/`, which the page uses, too. `just check` compares them with the committed ones. The script pins Pillow 11.3.0, because Pillow 12.0.0 and 13.0.0 contain FreeType 2.14, which gives many characters another width (measured).
 
-The palette takes its dark tones, its track colours, and the ends of its pan scale from Tokyo Night (Apache-2.0) [TOKYO], and its yellow, white, and grey tones from the palette of Radix (MIT) [RADIX].
+The palette takes its dark tones, its track colours, and the ends of its pan scale from Tokyo Night (Apache-2.0) [TOKYO], and its yellow, orange, white, grey, green, and red tones from the palette of Radix (MIT) [RADIX].
 
 ### 3.1. The Sampler
 
@@ -86,73 +129,189 @@ The editor shows the waveform with its start and its end, and above it the whole
 | Control | Function |
 | --- | --- |
 | SELECT | Chooses the start or the end, which is then yellow |
-| Knob 1 | Moves this edge by 8 columns of the display |
-| Knob 2 | Moves this edge by one column |
+| Knob 1 | Moves this edge by 8 steps of knob 2 |
+| Knob 2 | Moves this edge by the samples of one column of the display, rounded up to a whole number |
 | Knob 3 | Zooms around the chosen edge |
 | Knob 4 | Scrolls the waveform, and changes neither the zoom nor the chop |
 | PRESETS | Takes another break, at the same relative place |
 | White keys | Play their chop and show it in the editor |
 
-The steps of knobs 1 and 2 depend on the zoom, so a detent always moves the edge by the same distance on the display. In the closest view, a column is one sample. This and the milliseconds are proposals. A chop keeps at least 256 samples, the smallest length of `vave-engine`.
+The steps of knobs 1 and 2 depend on the zoom. A detent of knob 2 moves the edge by at least one column, and by a little more if a column holds no whole number of samples. In the closest view, a column is one sample. This and the milliseconds are proposals. A chop keeps at least 256 samples, the smallest length of `vave-engine`.
 
 While an edge moves, the interface plays the chop again, at most every 100 ms and once after the last change.
 
-`Interface::prepare` reads the waveforms, 505 samples in each call. The caller calls it in the time that is left until it returns `false`. The editor shows the last finished waveform until the next one is ready. The markers belong to the same view as the waveform, so both move together. A block of samples costs at most 23,284 cycles with the calibrated costs, which is 2.5% of a block of 128 frames.
+`Interface::prepare` reads the waveforms, 505 samples in each call. The caller calls it in the time that is left until it returns `false`. The editor shows the last finished waveform until the next one is ready. The markers belong to the same view as the waveform, so both move together. A block of samples costs at most 23,315 cycles with the calibrated costs, which is 2.5% of a block of 128 frames.
 
 ### 3.2. The Time to Draw
 
-A step either looks for the changes in one strip or draws at most 4 tiles of them. The drawing goes through three stages:
+A step looks for the changes in one strip after the other, and draws at most one region of up to 4 tiles. The drawing goes through three stages:
 
 1. `Shown` is compared with that of the last step. If it is the same, the step ends. Otherwise it names the strips that can differ.
-2. For each of these strips, one step goes through the shapes without drawing, which gives a checksum for each tile.
-3. The next steps draw the tiles with a new checksum and pass them on.
+2. For each of these strips, a step goes through the shapes without drawing, which gives a checksum for each tile.
+3. The tiles with a new checksum are drawn and passed on. A region reaches from the first of them to the last one within 4 tiles.
 
-A strip with many shapes takes several steps in stage 2, and a region in stage 3. A step begins no further shape after an estimated 80,000 cycles, and the next one goes on from there. The estimates are rough constants for each kind of shape and for each note (`Canvas::limited`), so a step may need more than twice as much. The clips are walked in parts of 16 notes, and a later step leaves out the parts that are done. If the content changes meanwhile, the strip or the region begins anew. A region is passed on only when it is complete.
+A step goes on with the next strip while 40,000 of its estimated cycles are left. It ends when it finds a second region.
+
+A strip with many shapes takes several steps in stage 2, and a region in stage 3. A step begins no further shape after an estimated 80,000 cycles, and the next one goes on from there. The estimates are rough constants for each kind of shape and for each note (`Canvas::limited`), so a step may need about twice as much. A selected note in a melody also counts its frame. The clips are walked in the groups of up to 8 notes in which they lie in memory, and a later step leaves out the parts that are done. The steps share the last seven curves (`Canvas::curve`), so a curve is computed once for all its strips and layers. Seven is the number of curves side by side in the lower row of the choice of an engine, and no other screen has more. A test counts the computations for a whole picture of that screen and of the first screen of the pads. Each change of what the interface shows drops them. If the content changes meanwhile, the strip or the region begins anew. A region is passed on only when it is complete.
 
 If the content changes between the stages 2 and 3, the checksum no longer fits the drawn tile. The tile then loses it and is drawn again in the next round.
 
-Every event and every change of the song or the mixer names all strips, even an event that changes nothing on the display. On the overview of the demo, such an event costs 48 to 57 steps for the 30 strips, 2.9 to 3.6 million cycles in all, and sends nothing. Only what moves by itself names fewer. The tests compare this with a search through all strips, on every screen, and a test with random events compares the display with a full drawing. A caller that puts another `Session` in the place of the old one has to call `Picture::forget`, because the counts of changes of two sessions can be equal.
+Every event and every change of the song or the mixer names all strips, even an event that changes nothing on the display. On the overview of the demo, such an event costs 31 or 32 steps for the 30 strips, 1.2 million cycles in all, and sends nothing. Only what moves by itself names fewer. The tests compare this with a search through all strips, on every screen, and a test with random events compares the display with a full drawing. A caller that puts another `Session` in the place of the old one has to call `Picture::forget`, because the counts of changes of two sessions can be equal.
 
 When another screen opens, the drawing starts again at the top. The old screen stays below until the drawing arrives there, so the change is a wipe from the top to the bottom, and no region appears half drawn.
 
-`just device-drawing-cost` estimates the cycles that each screen needs. The image `vave-drawing-cost` opens the overview, the mixer, and the step editors for each of the four scenes of the demo while it plays. It opens the same screens for full clips, which are clips with 128 notes on one page, and for long notes, which are 128 notes that last four pages and lie over each other. Each screen is drawn four times, 46 ms apart, and the step editors show the page that plays. The runner counts the instructions with the calibrated costs of `just device-cost`, so the figures leave out the misses of the caches and the transfer to the display.
+`just device-drawing-cost` estimates the cycles that each screen needs. The image `vave-drawing-cost` plays the demo and draws these screens:
+
+- The overview, the mixer, and the step editors for each of the four scenes, also with the large view of a held step and the two pages of a note. It draws them again for full clips, which are clips with 128 notes on one page. For long notes, which are 128 notes that last four pages and lie over each other, it leaves out the mixer. For full rolls, which are full clips whose notes have 8 repeats that fall in level, an early or late start, and a chance of 50%, it draws only the step editors.
+- The first screen of each track, and the choice of an engine with the frame on each of the four cards.
+- The 7 pages of the bass, and the pages of one hit of each kind: kick, snare, clap, open hi-hat, cymbal, and cowbell. Each page is drawn as a whole, and again after a turn of each knob.
+- The overview with the loudest hits in the water, while nothing else moves, and one move of the water without drawing it.
+- The overview with a low battery, and the battery page with one bar and with three, all with a USB host.
+- The editor of a chop, also while it scrolls, the list of projects, and the question about unsaved changes.
+
+Each screen without another rule in this list is drawn four times, 46 ms apart, and the step editors show the page that plays. In a full clip, a step on which no note begins takes no new one, so the image then holds the first step of the first page. The runner counts the instructions with the calibrated costs of `just device-cost`, so the figures leave out the misses of the caches and the transfer to the display.
 
 CPU0 has about 928,800 cycles in a block of 128 frames (calculated for 320 MHz). A step may need 20% of them, which is a proposal, because the audio needs most of a block. The recipe fails if any step needs more, and `just check-device` runs it.
 
-The table holds estimates with the firmware profile, each for the dearest scene of the demo. A later picture is the dearest of the three after the first one. The last two columns are the slowest step with full clips and with long notes:
+The table holds estimates with the firmware profile, each for the dearest scene of the demo. A later picture is the dearest of the three after the first one. The last three columns are the slowest step with full clips, long notes, and full rolls:
 
-| Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes |
-| --- | --- | --- | --- | --- | --- | --- |
-| Overview | 11.37 | 1.34 | 10 | 16.7% | 17.1% | 16.2% |
-| Mixer | 4.82 | 0.17 | 4 | 11.4% | 11.4% | no estimate |
-| Steps of the drums | 6.58 | 4.45 | 57 | 12.1% | 15.3% | 14.9% |
-| Steps of the break | 8.02 | 4.35 | 57 | 13.2% | 18.8% | 16.8% |
-| Steps of the bass | 5.37 | 2.24 | 52 | 10.3% | 15.4% | 15.4% |
-| Steps of the pads | 4.98 | 2.25 | 49 | 10.7% | 15.4% | 15.4% |
-| Tracks | 4.22 to 5.68 | 0.002 | 0 | 9.7 to 15.3% | no estimate | no estimate |
-| Editor of a chop | 5.76 | 4.93, while it scrolls | 151 | 12.8% | no estimate | no estimate |
+| Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes | Full rolls |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Overview | 5.61 | 1.07 | 17 | 10.7% | 9.1% | 11.0% | not measured |
+| Overview, with the loudest hits in the water | 5.63 | 0.38 | 18 | 11.5% | not measured | not measured | not measured |
+| Overview, with a low battery | 5.73 | 0.98 | 22 | 9.8% | not measured | not measured | not measured |
+| Mixer | 3.54 | 0.15 | 7 | 9.3% | 9.4% | not measured | not measured |
+| Steps of the drums | 5.48 | 3.81 | 60 | 10.6% | 12.2% | 12.5% | 15.9% |
+| Steps of the break | 5.18 | 2.79 | 64 | 10.6% | 13.0% | 12.3% | 15.9% |
+| Steps of the bass | 4.62 | 2.15 | 52 | 10.9% | 13.4% | 11.6% | 16.5% |
+| Steps of the pads | 4.59 | 2.33 | 52 | 11.8% | 13.5% | 11.8% | 16.5% |
+| Large view of a drum hit | 5.12 | 2.07 | 30 | 11.6% | 13.8% | 12.5% | 16.9% |
+| Large view of a slice of the break | 5.81 | 2.34 | 30 | 10.8% | 14.0% | 12.3% | 16.0% |
+| Large view of a note of the bass | 4.34 | 1.57 | 30 | 11.1% | 13.2% | 13.6% | 16.6% |
+| Large view of a note of the pads | 4.25 | 1.90 | 28 | 11.8% | 13.2% | 13.6% | 16.6% |
+| First page of a note | 3.57 | 0.005 | 0 | 9.9% | 9.7% | 10.2% | 9.1% |
+| Second page of a note | 3.05 | 0.005 | 0 | 8.4% | 8.8% | 9.3% | 10.1% |
+| Grid of the sampler | 4.86 | 0.005 | 0 | 15.3% | not measured | not measured | not measured |
+| Editor of a chop | 5.11 | 4.16, while it scrolls | 156 | 16.0%, while it scrolls | not measured | not measured | not measured |
+| Projects, with four full demos | 7.84 | 0.005 | 0 | 14.7% | not measured | not measured | not measured |
+| Battery page | 1.71 | 0.005 | 0 | 5.6% | not measured | not measured | not measured |
+| Question about unsaved changes | 2.51 | 0.005 | 0 | 10.2% | not measured | not measured | not measured |
 
-By the same estimate, before a strip could take several steps, the slowest step needed 25.4% of a block in the demo, 40.3% with full clips, and 97.1% with long notes. The price is work that is done twice: the whole overview of the demo needs about a quarter more cycles than before. With long notes, a picture costs up to 24 million cycles, so it appears late, and the audio does not wait for it.
+For the screens of the sounds, this table also gives the most steps of a later picture, which follows a turn of one knob. The last of these steps looks for decoration that moved (Section 3.4) and finds none:
 
-A change of the screen has 90 to 149 steps in the demo. With one step in each block of 128 frames, it would take 260 to 430 ms (calculated). The firmware has blocks of 256 frames and draws as many steps as the time of a block allows (Section 6 of `docs/design/instrument.md`), and no estimate exists for that. The transfer of a whole picture takes at least 86 ms (Section 4.2 of `docs/design/instrument.md`), and with DMA it runs at the same time. Section 2.4 of `docs/research/hardware.md` has the pictures per second that the unit reached.
+| Screen | Whole picture, million cycles | Later picture, million cycles | Steps of a later picture | Slowest step, part of a block |
+| --- | --- | --- | --- | --- |
+| First screen of a synthesizer | 3.40 to 3.79 | 0.005 | 2 | 11.2% |
+| Pages of a synthesizer | 2.50 to 3.69 | 0.72 to 2.26 | 19 to 36 | 7.4 to 15.9% |
+| Choice of an engine | 3.67 | 2.56 | 45 | 12.1% |
+| First screen of the drum kit | 4.26 | 0.005 | 2 | 11.0% |
+| Pages of a hit | 3.13 to 4.72 | 1.00 to 2.07 | 19 to 29 | 8.7 to 17.4% |
 
-In a step editor, the lit column of the playhead moves by one step, which changes up to 57 tiles. That is about 20 ms of transfer and up to 4.4 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
+With one step in each block, a turn of a knob on a page shows within 0.10 s, and a turn in the choice of an engine within 0.13 s (calculated). The slowest turn is the one that switches the unison of a synthesizer, because it changes the whole page. A test limits the steps of a turn on the pages to 38.
 
-The firmware builds `vave-canvas` at `opt-level = 3` and `vave-ui` at `"s"`. These estimates from the image `vave-drawing-cost` show what this costs in the first scene. They come from an earlier version, in which one step could both look for changes and draw them:
+With full rolls, a picture costs up to 20 million cycles, so it appears late, and the audio does not wait for it.
+
+These parts of `vave-canvas` keep the shapes cheap:
+
+- A table of 2,870 bytes in flash holds the weights of the soft pixels for each radius of a corner up to 20 pixels, so no pixel needs a square root.
+- The checksum of the line around a playing clip takes the places where the line enters and leaves a tile, and not a count of its pixels.
+- A row of one colour is filled in groups of 8 pixels.
+
+A pass through a step editor puts the notes of the clip into the at most two rows that touch the strip, in one walk. Each note is a part of its own, so a step that goes on with a picture leaves out the notes that are done. The repeats of a roll are one shape with stripes, which needs less time than a rectangle for each.
+
+A change of the screen has about 60 to 100 steps in the demo. With one step in each block of 128 frames, it would take 170 to 290 ms (calculated). The firmware has blocks of 256 frames and draws as many steps as the time of a block allows (Section 6 of `docs/design/instrument.md`), and no estimate exists for that. The transfer of a whole picture takes at least 86 ms (Section 4.2 of `docs/design/instrument.md`), and with DMA it runs at the same time. Section 2.4 of `docs/research/hardware.md` has the pictures per second that the unit reached.
+
+In a step editor, the lit column of the playhead moves by one step, which changes up to 64 tiles in the demo. That is 21 ms of transfer (calculated) and up to 3.8 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
+
+The firmware builds `vave-canvas` at `opt-level = 3` and `vave-ui` at `"s"`. The next table compares the levels in the first scene, with a build of `vave-drawing-cost` that draws only overviews. It was made before the overview had the breakwater:
 
 | Level 3 for | Size, bytes | Whole overview, million cycles | Slowest step, part of a block |
 | --- | --- | --- | --- |
-| Neither | 264,584 | 13.91 | 49.7% |
-| `vave-canvas` | 267,588 | 10.97 | 39.6% |
-| Both | 285,816 | 8.83 | 31.3% |
+| Neither | 335,772 | 7.84 | 12.4% |
+| `vave-canvas` | 340,984 | 5.41 | 7.9% |
+| Both | 395,112 | 4.44 | 7.3% |
 
-Most of the gain in `vave-canvas` comes from the soft edges in `Canvas::rounded`, where level 3 puts the small functions for one pixel into the loop.
+Level 3 for `vave-ui` saves another million cycles and costs 54 KB of flash, so the firmware does without it.
+
+### 3.3. The Projects
+
+The list shows the four places as cards. A card shows the 16 clips of its project in small, a row for each track, and the number of the place. An empty place shows a plus sign. The number of the open project is white, and the others are grey. The list has no names, because no screen can enter one yet.
+
+SELECT moves the selection, which starts at the open project, and SEL opens the selected place. The first four white keys stand for the four places. A key selects its place, and the key of the selected place opens it. The light of that key pulses, and the other three are solid, also for empty places. These controls and lights are decided (OD-171).
+
+An empty place opens an empty project. If the selected project is already open, SEL and its key only lead back to the overview. Because the open project is selected at first, one press of its key is enough. Until a project opens, the music goes on.
+
+If the open project has unsaved changes, the interface asks for a save before the other project opens. `Interface::set_asks_to_save` turns the question of Section 4.1 of `docs/design/interface.md` on. By default, there is no question, as OD-59 says. No screen changes the setting, so the prototype and the page of the simulation turn it on.
+
+These points are proposals:
+
+- SELECT moves only between the two buttons, and the green one is selected first. The third choice, to cancel, has no icon, because HOME is enough for the owner. HOME leads to the list.
+- On the question, SEL, SAVE, HOME, and PLAY/STOP work, and holding GLO shows the battery page (Section 3.5). The other buttons and the keys do nothing.
+- SAVE saves the open project on every other screen, but only if it has unsaved changes and the song is stopped (OD-18). Otherwise SAVE is dark and does nothing.
+- The green and the red are `green9` and `red9` of the palette of Radix [RADIX]. The owner agreed to both, although the red is close to the colour of track 1.
+- A change of a note, a chop, a value of a sound, or a value of the mixer, including mute and solo, makes a project unsaved. So does an undo, even one that leads back to what was saved. A launch and a throw do not.
+
+The interface does not store anything itself. `Interface::project_request` returns what the keeper of the projects is to do, which is to save the session in a place or to open the project of a place. The keeper takes as many steps as it needs and then calls `Interface::finish_project_request` with a `RequestOutcome`, which is `Done` or `Failed`. After a failed save, the project stays unsaved and no other one opens. After each failed request, a red crossed-out disk covers the middle of any screen for 1 s, or until a later request succeeds (proposal). Until the call, the interface takes no presses and no turns. The song is stopped before each request that opens a project (OD-118).
+
+`ProjectMemory` is a keeper that holds copies in RAM, about 43.5 KB for four projects, and they are lost at the end of the program. The project store of `vave-project` can take its place. It then has to turn the session into a `Project`, to give the interface a `Miniature` for each place, and to report damaged and refused projects, for which the list has no picture yet (Section 7.8 of `docs/design/project-format.md`). `ProjectMemory` keeps the song, the mixer, the chops, the sounds, the tempo, and the launch quantization. It leaves out the key and the mode, which no screen changes.
+
+An interface has the list only after a call of `Interface::offer_projects`. An image that cannot save leaves this call out, so that HOME does nothing on the overview and SAVE does nothing anywhere. That is the setting of the build for the first firmware on the unit. A Cargo feature is not needed for it.
+
+### 3.4. The Breakwater
+
+The module `breakwater` holds the breakwater on the overview (OD-54, Section 5.15 of `docs/design/interface.md`). It computes the water, and the tetrapods are fixed pictures in the module `tetrapods`. `Canvas::sprite` draws such a picture, with 4 bits for the colour of each pixel, and `Canvas::ground` draws the water below its surface.
+
+`Interface::advance` moves the water at most every 40 ms, and only on the overview. A move takes the newest loudness, passes the older ones on by 16 columns, and computes the surface and the drops once for the three strips that show them. The surface is the sum of two sines, whose height and speed follow the loudness. A hit throws up spray if it is loud and its loudness is at least a quarter above that of the last move. `vave_mod::hash` scatters the drops. At most four hits have spray in the air.
+
+The loudness needs no lock. The sound calls `Session::set_peak` for each track after every 256 frames, which are two blocks, and the interface reads the session between two blocks. Both run in the same loop on one core, so neither interrupts the other. Next to the peak for the meter, `set_peak` keeps a second value of one byte for each track, which falls by half in about 0.1 s at this rate. A caller with another rate changes the fall. A single read therefore still finds a hit that fell between two moves. If another core renders tracks, it can pass these four bytes on in one aligned word that only it writes (proposal). That needs no atomic read-modify-write operation. No source says when the other core sees the word (HW-7 in `docs/rust-coding-standards.md`), and a late value would only move the water late.
+
+The water has the lowest priority of all drawing:
+
+- `Picture::draw_next` leaves out strips in which only the water moved. A picture therefore takes as many steps as without the water, which a test checks.
+- `Picture::decorate_next` draws the water, a step at a time. The caller calls it only between two pictures, while the 40 ms until the next one run. If a picture is due, it comes first, also in the middle of the water. It is late by at most one step and the transfer of its tiles. The water then goes on at the tile where it stopped, and what has changed before that tile waits until the other strips had their turn. A step that finds changed water also draws it, because the next picture discards the search. A single step in each break therefore reaches all the water, which a test checks.
+- If pictures follow each other without a break, the water stands still. The selected track has a frame that reaches into the first strip of the breakwater. A change of the frame counts as a part of the picture and not as water.
+- The sound comes before both, because a step of the water has the same limit as any other step. The table in Section 3.2 has a row for the loudest hits. The computation of a move comes on top, with about 25,000 cycles or 2.7% of a block (estimated by `just device-drawing-cost`).
+
+Only the tiles that differ are sent. Three of the 30 strips hold the water, so a move sends at most 24 tiles, which take 7.7 ms at 12 MHz (calculated). In the demo, a move sends 11 to 13 tiles on average, and one of quiet water about 7 (measured on the host).
+
+### 3.5. The Battery
+
+The module `battery` turns the counts of the battery into the bars of Section 5.14 of `docs/design/interface.md`, and draws the battery indicator in two sizes. The interface reads no hardware. The caller passes the last count, or none, and whether a USB host is connected to `Interface::set_battery`, as often as it likes.
+
+`Interface::advance` takes a reading of this count every 100 ms, which is about how often `fm1` measures it (Section 8 of `docs/research/hardware.md`). The median of the last three readings leaves out a single wrong one. A reading moves the smoothed count by an eighth of the way to this median, so the count follows a jump with a time constant of about 0.8 s (calculated). The interval, the median, and the eighth are proposals. A bar changes after three readings in a row for which the smoothed count is 4 past the threshold. The warning of a low battery is therefore the same as one bar or none, and needs no limits of its own: the second bar goes below 557 and returns at 565.
+
+The first bars wait for three readings, and use their median without smoothing and without the hysteresis. While a count is missing, the bars stay as they are.
+
+The battery page is not a `Screen`. It covers the present one, whose keys can still go up, and `Interface::shows_battery` says whether it shows.
+
+These are the sources of the count:
+
+| Program | Count | USB host |
+| --- | --- | --- |
+| `vave-firmware`, `vave-firmware-test` | The scan of the panel measures the battery | The service interrupt says whether a host has a connection |
+| `vave-prototype` | The scan of the panel measures the voltage that the emulator gives, which is a count of 640 on the page. `just check-device-prototype` sets a lower one and checks that the page changes. | Never, because the image has no USB |
+| `vave-web` | Always 640, the count that the emulator gives, too | Never |
+| `vave-drawing-cost` | 540 for one bar and 640 for three | Always on the measured battery screens |
+| `just interface-screens` | None, 620, 575, 545, and 515, so that each state has pictures | On two of the pictures of each place |
 
 ## 4. The Image `vave-prototype`
 
 The image runs the `App` of `vave-app`, as the firmware does (Section 3 of `docs/design/instrument.md`), and adds the notice on its first screen and lines in the log. One core renders the sound and draws. The main loop hands over a finished block of 256 frames, renders the next one, and uses the time that is left to draw one step of a picture after another. An interrupt scans the panel every 200 us with the same source file as the firmware (Section 5 of `docs/design/instrument.md`). The lights and the handling of a full queue are therefore the same too. When a block comes late, the image writes a line to the log and takes one voice from the pads.
 
-The crate `vave-demo` makes the sounds. The bass and the pads use the synthesizer of `vave-engine`. The drums are placeholders of a sine and noise. Two breaks of 2 bars are computed from such hits at the start, with an echo for the room, and coded with 3 bits for each sample. The sampler of `vave-engine` plays them. The repository and the image therefore hold no recording. The breaks take 49 KB of RAM.
+The crate `vave-demo` makes the sounds. The bass and the pads use the synthesizer of `vave-engine`. The drums are placeholders of a sine and noise. They follow the pages of the drum kit, except for these values, which change only the picture on the page:
+
+| Hit | Values that the placeholder ignores |
+| --- | --- |
+| Kick and tom | `Drive`, `Hold`, `Clk noise` |
+| Snare | `Drive`, `Ratio`, `Balance` |
+| Clap | `Spacing`, `Bst decay`, `Low cut`, `Bst level` |
+| Hi-hats | `Bite`, `Low cut` |
+| Cymbal | `Bite`, `Low cut`, `Tail decay`, `Tail level` |
+| Cowbell | `Bite`, `Low cut`. `Tail decay` and `Tail level` change only the short noise at its start. |
+
+Two breaks of 2 bars are computed from such hits at the start, with an echo for the room, and coded with 3 bits for each sample. The sampler of `vave-engine` plays them, and the image holds no recording. `Sound::with_breaks` takes the breaks of the firmware instead, which the page of Section 5.2 does. The computed breaks take 49 KB of RAM.
+
+With 11 bars of breaks, `fill_with_demo` puts one bar on each of the first 11 chops, the quarters of the first bar on the next 4, and its first half on the last one (proposal). The sampler follows the tempo of the song. The cuts are even divisions, and the owner makes the final ones by hand (OD-91).
 
 The image is for the emulator only. It has no recovery core, starts no watchdog, and does not switch the clock. These things keep it away from the unit:
 
@@ -221,6 +380,7 @@ The emulator was the first plan for this page. It can start the plain image with
 | File | Purpose |
 | --- | --- |
 | `vave_web.wasm` | The interface and the sounds |
+| `breaks.bin` | The breaks of the firmware from `assets/breaks/`, which the module does not contain. A module that gets another file does not start. |
 | `worklet.js` | Runs the module in the audio thread, which paces it, and sends pictures and lights to the page |
 | `main.js` | The controls, the display, and the comparison of the rendered sound with the clock |
 | `load.js` | Says so when `main.js` does not load or cannot run |
@@ -253,7 +413,7 @@ The repository on GitHub needs these two settings, which only a person with acce
 
 These conditions hold for every page that is published:
 
-- It holds no recordings, and nothing that is made from them, such as pictures of waveforms.
+- Of recordings, it holds only `assets/breaks/breaks.bin`, unchanged and as a file of its own (OD-137 in Section 3 of `docs/design/architecture.md`). It holds nothing else that is made from a recording, such as a picture of a waveform. The page and `licences.txt` give the credit and the disclaimer of the licence note in `assets/breaks/`.
 - It holds no code of the manufacturer and no package that a person could install on a device.
 - `licences.txt` names every part that is the work of others, with its licence.
 - It names no person, computer, or directory.
@@ -263,7 +423,7 @@ These conditions hold for every page that is published:
 ## 6. Open Questions
 
 1. How much of one core the interface needs on the unit is not known. The emulator counts one cycle for each instruction, and the chip needs more. In a first test on the unit, the simple sounds took 2.1 to 2.4 times this plain count. They left nearly no time for drawing while a song played (Section 2.4 of `docs/research/hardware.md`).
-2. The projects, the question about unsaved changes, the values of the synthesizer, and the editor of the drum kit are planned and not built. The sampler has no levels, envelopes, or modes on the screen yet.
+2. The names of projects, deleting them, a list of what a hit of the drum kit can play, and three of the four engines of a synthesizer are planned and not built. The sampler has no levels, envelopes, or modes on the screen yet.
 3. The speed of the simulation on a real phone is not measured.
 
 ## 7. Changes for the Real Firmware
@@ -279,11 +439,11 @@ These points came up in the review of the first version. They are recorded here 
 
 The threat is a flash write of this image by mistake, because a unit without the recovery functions may not come back. Section 4 lists what prevents it. An agent that acts against the rules of `docs/design/device-access.md` is out of scope. `vave-ui` holds no unsafe code and has no build script. Its events come from the panel and not from outside the device.
 
-Samples stay out of the repository, and this image has none. An image with samples may not be uploaded either.
+This image has no recordings. The repository holds only those in `assets/breaks/`, and the public firmware contains them (OD-115). A release or an uploaded image still needs the owner's go-ahead.
 
 ## 9. Operational Considerations
 
-- `vave-canvas` and `vave-ui` have no Cargo features. `vave-canvas` uses only `core`. `vave-ui` uses it, `vave-engine`, `vave-mod`, and `vave-seq`. Both run on the host and on the target.
+- `vave-canvas` and `vave-ui` have no Cargo features. `vave-canvas` uses only `core`. `vave-ui` uses it, `vave-dsp`, `vave-engine`, `vave-mod`, and `vave-seq`. Both run on the host and on the target.
 - `vave-firmware` has the feature `emulator-prototype`, which is off by default and builds the binaries `vave-prototype` and `vave-drawing-cost`.
 - `vave-demo` and `vave-web` have no Cargo features. `vave-web` uses the standard library and runs in a browser and on the host.
 - A full song refuses a new note. The interface keeps the song as it is, and a flag tells the caller.

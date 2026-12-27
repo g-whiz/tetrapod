@@ -1,7 +1,7 @@
-use vave_seq::ClipIndex;
+use vave_seq::{ClipIndex, Edit, Launch};
 use vave_ui::{Button, Control, Knob, MixerRow, Screen, Send};
 
-use crate::stage::{Stage, black, button, track, white};
+use crate::stage::{Stage, black, button, clip, track, white};
 
 fn clips(stage: &Stage) -> [Option<u8>; 4] {
     [0, 1, 2, 3].map(|on| {
@@ -131,12 +131,55 @@ fn edit_stops_a_unit_that_the_held_clip_started() {
 }
 
 #[test]
-fn an_empty_clip_opens_and_its_key_alone_does_nothing() {
+fn an_empty_clip_opens_and_its_key_alone_selects_it() {
     let mut stage = Stage::new();
+    let before = stage.drawn_from(0);
     stage.tap(white(5));
     assert!(!stage.session.is_running());
-    stage.open(1, 1);
+    assert_eq!(stage.interface.screen(), Screen::Overview);
+    let is_marked = stage.drawn_from(0) != before;
+    assert!(is_marked, "the display shows the selected clip");
+    stage.tap(button(Button::Seq));
+    stage.tap(white(0));
+    assert_eq!(stage.notes(1, 1).len(), 1);
+    stage.open(1, 2);
     assert_eq!(stage.interface.screen(), Screen::Steps);
+}
+
+#[test]
+fn an_empty_clip_that_is_selected_leaves_what_plays() {
+    let mut stage = Stage::with_demo();
+    stage.session.edit(&Edit::Clear(clip(0, 3))).unwrap();
+    stage.tap(white(0));
+    stage.play(100);
+    stage.tap(white(1));
+    stage.tap(white(3));
+    stage.play(2_000);
+    assert_eq!(clips(&stage)[0], Some(1));
+}
+
+#[test]
+fn the_key_of_the_playing_clip_drops_the_one_that_waits() {
+    let mut stage = Stage::with_demo();
+    stage.tap(white(0));
+    stage.play(100);
+    stage.tap(white(1));
+    stage.tap(white(0));
+    stage.play(2_000);
+    assert_eq!(clips(&stage)[0], Some(0), "it plays on");
+    stage.tap(white(0));
+    stage.play(2_000);
+    assert_eq!(clips(&stage)[0], None, "alone, the key stops it");
+}
+
+#[test]
+fn glo_keeps_the_launch_of_the_held_clip() {
+    let mut stage = Stage::with_demo();
+    stage.tap(white(0));
+    stage.play(100);
+    stage.chord(white(1), button(Button::Glo));
+    stage.play(2_000);
+    assert_eq!(clips(&stage)[0], Some(1));
 }
 
 #[test]
@@ -277,7 +320,33 @@ fn mute_and_solo_stay_and_throws_last_while_held() {
 
 #[test]
 fn no_order_of_events_breaks_the_interface() {
-    let mut stage = Stage::with_demo();
+    let buttons = [
+        Button::OctaveDown,
+        Button::OctaveUp,
+        Button::Edit,
+        Button::Home,
+        Button::Seq,
+        Button::Play,
+        Button::Save,
+    ];
+    disturb(&mut Stage::with_demo(), &buttons, 4_000);
+}
+
+#[test]
+fn no_order_of_events_breaks_the_projects() {
+    let mut stage = Stage::with_projects();
+    stage.interface.set_asks_to_save(true);
+    let others = [Button::Edit, Button::Save, Button::Play];
+    let often = [Button::Home, Button::Sel].into_iter().cycle().take(40);
+    let buttons: Vec<Button> = others.into_iter().chain(often).collect();
+    let questions = disturb(&mut stage, &buttons, 1_500);
+    assert!(questions > 0, "the question never shows");
+}
+
+/// Does random things with the controls, and compares the display with a full drawing.
+/// Returns after how many events the question about unsaved changes shows.
+fn disturb(stage: &mut Stage, buttons: &[Button], events: u32) -> usize {
+    let mut questions = 0;
     let mut random = 7_u32;
     let mut below = |end: u32| {
         random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -286,18 +355,7 @@ fn no_order_of_events_breaks_the_interface() {
     let controls: Vec<Control> = (0..16)
         .map(white)
         .chain((0..11).map(black))
-        .chain(
-            [
-                Button::OctaveDown,
-                Button::OctaveUp,
-                Button::Edit,
-                Button::Home,
-                Button::Seq,
-                Button::Play,
-                Button::Save,
-            ]
-            .map(button),
-        )
+        .chain(buttons.iter().copied().map(button))
         .collect();
     let knobs = [
         Knob::Select,
@@ -308,8 +366,9 @@ fn no_order_of_events_breaks_the_interface() {
         Knob::Three,
         Knob::Four,
     ];
-    for _ in 0..4_000 {
-        let control = controls[below(34) as usize];
+    let count = u32::try_from(controls.len()).unwrap();
+    for _ in 0..events {
+        let control = controls[below(count) as usize];
         match below(8) {
             0..3 => stage.press(control),
             3..6 => stage.release(control),
@@ -319,6 +378,7 @@ fn no_order_of_events_breaks_the_interface() {
             }
             _ => stage.play(below(400)),
         }
+        questions += usize::from(stage.interface.screen() == Screen::SaveQuestion);
         for _ in 0..below(8) {
             stage.draw_step();
         }
@@ -328,6 +388,7 @@ fn no_order_of_events_breaks_the_interface() {
             assert!(stage.drawn_from(0) == stage.display, "a change is missing");
         }
     }
+    questions
 }
 
 #[test]
@@ -346,13 +407,20 @@ fn edit_changes_nothing_that_plays_after_the_launch_came_true() {
 }
 
 #[test]
-fn play_in_a_step_editor_starts_its_clip() {
-    let mut stage = Stage::with_demo();
-    stage.open(0, 3);
-    stage.tap(white(0));
-    stage.tap(button(Button::Play));
-    stage.play(10);
-    assert_eq!(clips(&stage), [Some(3), None, None, None]);
+fn play_in_a_step_editor_or_on_the_pages_of_a_note_starts_the_clip() {
+    for screen in [Screen::Steps, Screen::Note] {
+        let mut stage = Stage::with_demo();
+        stage.open(0, 3);
+        stage.press(white(0));
+        if screen == Screen::Note {
+            stage.tap(button(Button::Edit));
+        }
+        stage.release(white(0));
+        assert_eq!(stage.interface.screen(), screen);
+        stage.tap(button(Button::Play));
+        stage.play(10);
+        assert_eq!(clips(&stage), [Some(3), None, None, None]);
+    }
 }
 
 #[test]
@@ -417,4 +485,35 @@ fn the_fill_key_adds_notes_in_every_bar_of_every_scene_of_the_demo() {
         let without = plain.starts_within(FOUR_BARS).len();
         assert!(after.abs_diff(without) <= 2, "the fill ends");
     }
+}
+
+#[test]
+fn the_key_of_an_empty_clip_that_plays_ends_it() {
+    let mut stage = Stage::new();
+    stage.open(0, 1);
+    stage.tap(button(Button::Play));
+    stage.play(100);
+    stage.tap(button(Button::Home));
+    assert_eq!(clips(&stage)[0], Some(1));
+    stage.tap(white(1));
+    let waiting = |stage: &Stage| {
+        let status = stage.session.status(&stage.patches);
+        status.track(track(0)).waiting()
+    };
+    assert_eq!(waiting(&stage), Launch::Stop);
+    stage.tap(white(1));
+    assert_eq!(
+        waiting(&stage),
+        Launch::Keep,
+        "a second press takes it back"
+    );
+    stage.tap(white(1));
+    stage.play(2_500);
+    assert_eq!(clips(&stage)[0], None);
+    stage.tap(white(1));
+    assert_eq!(
+        waiting(&stage),
+        Launch::Keep,
+        "it only selects the clip then"
+    );
 }

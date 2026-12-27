@@ -8,6 +8,10 @@ use crate::{
     unit::{STATUS, StatusAnswer, read_only_status},
 };
 
+/// The channel of the ADC that measures the battery, and a count of an empty one.
+const BATTERY_CHANNEL: usize = 3;
+const EMPTY_BATTERY: u16 = 500;
+
 const LOG: &[u8] = b"vave-prototype: started\n";
 const INSTRUCTIONS_PER_STEP: u32 = 20_000;
 const PIXELS: usize = 240 * 240;
@@ -26,7 +30,18 @@ pub(crate) const CLIP_KEYS: [u8; 3] = [FIRST_KEY, FIRST_KEY + 2, FIRST_KEY + 14]
 pub(crate) const OVERVIEW_KEY: u8 = FIRST_KEY + 1;
 pub(crate) const MIXER_KEY: u8 = FIRST_KEY + 3;
 pub(crate) const SCENE_KEY: u8 = FIRST_KEY + 15;
+const SEL: u8 = 3;
+pub(crate) const ENV: u8 = 4;
+const GLO: u8 = 7;
+const SEQ: u8 = 11;
+/// The buttons that work on the overview of a song that is stopped and saved, without PLAY. The
+/// green light of PLAY is on then, and the emulator shows only its other light.
+const LIT_BUTTONS: [u8; 4] = [ENV, EDIT, HOME, SEQ];
 const SELECT: u8 = 0;
+
+/// The matrix lights each of its 11 columns in turn, so a lit LED is on for about 9 % of the
+/// time, and this part of it tells a lit one from a dark one.
+const LIT: f32 = 0.03;
 
 /// The loudest sample that counts as silence, of 32,768.
 const SILENCE: u16 = 8;
@@ -44,6 +59,8 @@ pub enum PrototypeError {
     Log(String),
     /// The display did not change after a control was used.
     SameScreen(&'static str),
+    /// Other buttons are lit on the overview than those that work there.
+    Lights(Vec<u8>),
     /// The loudest sample of a part of the script was not what it should be.
     Level(&'static str, u16),
     /// The audio output gave fewer frames than its rate asks for.
@@ -58,6 +75,7 @@ impl fmt::Display for PrototypeError {
             Self::Fault(reason) => write!(f, "the processor faulted: {reason}"),
             Self::Log(log) => write!(f, "expected only the line of the start, {log}"),
             Self::SameScreen(step) => write!(f, "the screen stays the same after: {step}"),
+            Self::Lights(lit) => write!(f, "the lit buttons on the overview are {lit:?}"),
             Self::Level(step, level) => write!(f, "the loudest sample is {level} in: {step}"),
             Self::MissingAudio(step, frames) => {
                 write!(f, "the audio output gave only {frames} frames in: {step}")
@@ -196,6 +214,23 @@ impl Script {
         self.key(id, false)
     }
 
+    /// Checks which of the 14 buttons are lit on the overview.
+    fn expect_lights(&mut self) -> Result<(), PrototypeError> {
+        self.board.bus().soc.periph.led_take();
+        self.wait(100)?;
+        let shares = self.board.bus().soc.periph.led_take();
+        let buttons = (0..FIRST_KEY).zip(shares);
+        let lit: Vec<u8> = buttons
+            .filter(|(_, share)| *share > LIT)
+            .map(|(button, _)| button)
+            .collect();
+        if lit == LIT_BUTTONS {
+            Ok(())
+        } else {
+            Err(PrototypeError::Lights(lit))
+        }
+    }
+
     pub(crate) fn turn(&mut self, enc: u8, clicks: i32) -> Result<(), PrototypeError> {
         self.board
             .bus()
@@ -253,6 +288,18 @@ pub fn check_prototype(image: &[u8]) -> Result<(), PrototypeError> {
     script.expect_new_screen("the start")?;
     script.tap(PLAY)?;
     script.expect_new_screen("a key on the first screen")?;
+    script.expect_lights()?;
+
+    script.key(GLO, true)?;
+    script.wait(400)?;
+    script.expect_new_screen("a held GLO")?;
+    let battery = &mut script.board.bus().soc.periph.adc_value[BATTERY_CHANNEL];
+    let full = core::mem::replace(battery, EMPTY_BATTERY);
+    script.wait(4_000)?;
+    script.expect_new_screen("an empty battery")?;
+    script.board.bus().soc.periph.adc_value[BATTERY_CHANNEL] = full;
+    script.key(GLO, false)?;
+    script.expect_new_screen("the release of GLO")?;
 
     script.tap(CLIP_KEYS[0])?;
     let heard = script.listen(1_500, "a clip of drums")?;
@@ -279,6 +326,27 @@ pub fn check_prototype(image: &[u8]) -> Result<(), PrototypeError> {
         script.tap(HOME)?;
         script.expect_new_screen("HOME")?;
     }
+    script.tap(HOME)?;
+    script.expect_new_screen("HOME on the overview")?;
+    script.turn(SELECT, 1)?;
+    script.tap(SEL)?;
+    script.expect_new_screen("another project with unsaved changes")?;
+    let level = script.wait(1_000)?;
+    expect(level >= LOUD, "the question about unsaved changes", level)?;
+    script.tap(SEL)?;
+    script.expect_new_screen("the answer to save")?;
+    script.wait(9_000)?;
+    let level = script.wait(500)?;
+    expect(level <= SILENCE, "the empty project", level)?;
+    script.tap(HOME)?;
+    for _ in 0..2 {
+        script.tap(FIRST_KEY)?;
+    }
+    script.expect_new_screen("the first project again")?;
+    script.tap(CLIP_KEYS[0])?;
+    let level = script.wait(1_500)?;
+    expect(level >= LOUD, "a clip of the first project", level)?;
+
     script.tap(PLAY)?;
     script.wait(9_000)?;
     let step = "the time after the stop";

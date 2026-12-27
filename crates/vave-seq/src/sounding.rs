@@ -103,7 +103,7 @@ impl SoundingNotes {
             notes: List::new(Note {
                 until: Until::Frame(0),
                 id: NoteId::new(0),
-                number: NoteNumber::LOWEST,
+                number: NoteNumber::MIN,
                 repeating: None,
             }),
             repeating: [Repeating::UNUSED; SOUNDING_NOTES],

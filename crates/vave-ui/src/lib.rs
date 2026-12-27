@@ -11,11 +11,14 @@
 //! only the [`Region`]s that differ from what the display already shows, so no
 //! memory holds a whole picture.
 //!
-//! The crate is portable. It builds on `vave-canvas`, `vave-engine`, `vave-seq`, and
-//! `vave-mod`, uses only
-//! `core`, allocates nothing, and holds no unsafe code. Nothing in it is meant for
-//! the audio path except [`Session::next_block`], [`Session::mixer`], and
-//! [`Session::set_peak`].
+//! An interface has a list of projects only after [`Interface::offer_projects`], so a
+//! device that cannot save leaves that call out. [`ProjectMemory`] keeps projects in RAM.
+//!
+//! The crate is portable. It builds on `vave-canvas`, `vave-dsp`, `vave-engine`, `vave-mod`,
+//! and `vave-seq`, uses only `core`, allocates nothing, and holds no unsafe code. Nothing in
+//! it is meant for the audio path except [`Session::next_block`], [`Session::tempo`],
+//! [`Session::mixer`], [`Session::chops`], [`Session::sounds`] with the functions of
+//! [`Sounds`], and [`Session::set_peak`].
 //!
 //! # Features
 //!
@@ -24,6 +27,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod battery;
+mod breakwater;
 pub mod canvas;
 mod chop;
 mod control;
@@ -32,10 +37,14 @@ mod draw;
 mod interface;
 mod mixer;
 mod notes;
+mod pages;
 mod picture;
+mod projects;
 mod session;
 mod shapes;
 mod shown;
+mod sound;
+mod tetrapods;
 mod theme;
 mod waves;
 
@@ -44,5 +53,7 @@ pub use demo::fill_with_demo;
 pub use interface::{Interface, Screen};
 pub use mixer::{Mixer, MixerRow, Send, Strip};
 pub use picture::{Picture, Region, SIZE};
+pub use projects::{Miniature, ProjectMemory, ProjectNumber, ProjectRequest, RequestOutcome};
 pub use session::{Session, TrackKind};
 pub use shown::Shown;
+pub use sound::{HitIndex, HitKind, KitSound, Sounds, SynthesizerSound};

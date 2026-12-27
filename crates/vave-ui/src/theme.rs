@@ -32,6 +32,22 @@ pub(crate) const QUIET_RAISED: Colour = OTHER_STEP;
 /// The icon of a screen that has no function yet.
 pub(crate) const PLACEHOLDER: Colour = QUIET_TEXT;
 
+/// The button that saves the open project before another one opens.
+pub(crate) const SAVE: Colour = Colour::new(48, 164, 108);
+/// The button that opens another project without saving.
+pub(crate) const DISCARD: Colour = Colour::new(229, 72, 77);
+
+/// The battery indicator with one bar, and of one without a bar.
+pub(crate) const LOW_BATTERY: Colour = Colour::new(247, 107, 21);
+pub(crate) const EMPTY_BATTERY: Colour = DISCARD;
+
+/// The water of the breakwater.
+pub(crate) const WATER: Colour = Colour::new(26, 52, 84);
+/// The surface of quiet water.
+pub(crate) const WATER_EDGE: Colour = Colour::new(96, 132, 166);
+/// The surface of a loud wave, and the spray.
+pub(crate) const FOAM: Colour = Colour::new(206, 224, 236);
+
 /// The white keys at the edge of a melody.
 pub(crate) const WHITE_KEY: Colour = TEXT;
 /// The white keys that the keyboard does not reach.
@@ -49,6 +65,9 @@ pub(crate) const BLACK_KEY_STEP: Colour = QUIET_PANEL;
 pub(crate) const SELECTED_STEP: Colour = RAISED;
 /// The step that plays now.
 pub(crate) const PLAYED_STEP: Colour = Colour::new(105, 110, 119);
+
+/// The line on which a dot shows how early or late a note plays.
+pub(crate) const SHIFT_LINE: Colour = BACKGROUND.mixed(TEXT, 110);
 
 /// A note of full level in the centre, fully on the left, and fully on the right.
 const NOTE_CENTRE: Colour = TEXT;
@@ -99,24 +118,35 @@ pub(crate) fn track(track: TrackIndex) -> &'static TrackShades {
 
 /// Returns the shade of a track's colour that stands for one of its recordings.
 pub(crate) fn recording(shades: &TrackShades, number: u8) -> Colour {
-    match number % 4 {
+    match number % 7 {
         0 => shades.full,
         1 => shades.full.mixed(TEXT, 130),
         2 => shades.full.mixed(PANEL, 110),
-        _ => shades.full.mixed(TEXT, 60),
+        3 => shades.full.mixed(TEXT, 60),
+        4 => shades.full.mixed(PANEL, 150),
+        5 => shades.full.mixed(TEXT, 190),
+        _ => shades.full.mixed(PANEL, 60),
     }
 }
 
-/// Returns the colour of a note in a melody, which is the same on every track.
-///
-/// The hue shows the pan, and the brightness shows the level. The quietest note
-/// stays visible.
-pub(crate) fn note(level: Level, pan: Balance) -> Colour {
+/// Returns the colour of a note in a melody at full level, which is the same on every track
+/// and shows the pan.
+pub(crate) fn hue_of_pan(pan: Balance) -> Colour {
     let side = if pan.number() < 0 {
         NOTE_LEFT
     } else {
         NOTE_RIGHT
     };
-    let hue = NOTE_CENTRE.mixed(side, u16::from(pan.number().unsigned_abs()) * 4);
+    NOTE_CENTRE.mixed(side, u16::from(pan.number().unsigned_abs()) * 4)
+}
+
+/// Returns the shade that shows the level of a note. The quietest one stays visible.
+pub(crate) fn shade(hue: Colour, level: Level) -> Colour {
     BACKGROUND.mixed(hue, 88 + u16::from(level.number()) * 168 / 128)
+}
+
+/// Returns the shade between the repeats of a note, and of the line around the rest of a hit.
+/// It is darker than that of the quietest note.
+pub(crate) const fn quiet_shade(hue: Colour) -> Colour {
+    BACKGROUND.mixed(hue, 72)
 }

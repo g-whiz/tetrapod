@@ -225,15 +225,6 @@ The simple sounds of `vave-demo` ignore the end of a note for drums and for chop
 
 For a single drum hit without repeats, the length changes nothing in the sound of the hit itself (OD-168). It still sets when the modulation envelopes are released, and over which time repeats spread once the user adds them. The rejected alternative was to cut the hit at the end of its note, because short notes would then cut off cymbals.
 
-OD-159 to OD-162, OD-187, and OD-188 need these changes, all in `vave-ui`:
-
-- The step editor of drums and chops gives each new note the length of a sixteenth and cannot change it. SELECT has to change the length while the step is held (OD-188).
-- It draws a note only on its first step. Neither this editor nor that of a melody draws the repeats, the shift, or the chance of a note.
-- It shows the level by the height of the bar and not by its brightness.
-- It looks only for a note that begins on a step. A step that a longer note covers therefore gets a second note, and the longer one keeps its length. OD-187 wants it cut (Section 6.2).
-- No control sets whether the level of the repeats stays, falls, or rises, so the brightness of OD-160 would be the same for all repeats.
-- No step editor has the large view of a held step (OD-161).
-
 ## 5. Scenes and Launching
 
 A project has 4 scenes (OD-56). For each track, a scene starts a clip, stops the track, or leaves it alone, and it can set the key and mode (OD-32). An empty place leaves the track playing (OD-38), while Bitwig Studio stops it [BITWIG-LAUNCH]. A launch waits for the next multiple of the launch quantization in the song: off, a sixteenth, a quarter, or 1, 2, or 4 bars. The default is 1 bar, as in Bitwig Studio [BITWIG-PANEL].
@@ -285,7 +276,7 @@ The firmware decides what the 27 keys, 14 buttons, and 7 encoders do. The crate 
 
 ### 6.2. Splitting a Note
 
-This section describes the double tap in a melody (OD-189). In the step editors of drums and chops, one press on a covered step cuts the longer note there and enters a new one (OD-187). The cut is no split, because the new note does not take over the values of the old one (the project's reading). Two edits `Edit::Note` in one gesture can do this: one shortens the old note, and the other adds the new one (inferred, not built). They lie on different steps, so neither overwrites the other.
+This section describes the double tap in a melody (OD-189). In the step editors of drums and chops, one press on a covered step cuts the longer note there and enters a new one (OD-187). The cut is no split, because the new note does not take over the values of the old one (the project's reading). `vave-ui` does this with two edits `Edit::Note` in one gesture: one shortens the old note, and the other adds the new one. They lie on different steps, so neither overwrites the other.
 
 `Edit::Split` names a clip, a step, and a pitch. It ends the note with that pitch that sounds on the step there, and a second one begins (proposal). `ClipView::note_at` finds the same note for the screen: the one with the latest start at or before the step, also across the end of the clip, if it still lasts there. An older and longer note does not count, because the player ends it when the same pitch starts again.
 
@@ -410,13 +401,13 @@ A new module does this only if a lane depends on it, which means that a clip los
 
 `Song` counts its changes, and the history compares the count. If a change went past the history, it empties itself. This covers a load, which begins with `Edit::Reset`, and any mistake of the firmware. An edit without an effect and a changed value in a patch do not count. `Song` also counts the modules that each track loses or replaces, and after one, the history looks through its entries for a lane. A program that puts another `Project` in the place of the old one calls `clear`. Saving keeps the history.
 
-Edits outside the sequencer are the values and modules of a `Patch`, the chops, and the mixer. The user expects the undo to take back the last change, whatever it was. This document therefore proposes one history in the order of time, and not one for each screen.
+Edits outside the sequencer are the values and modules of a `Patch`, the chops, and the mixer:
 
-For this, `History::record` takes a key of 16 bits and an old value of 12 bytes that the crate cannot read. Undo and redo hand them back to the caller, which exchanges them with the present value. `vave-ui` keeps the chops of the sampler in this way.
-
-The proposal for the first version covers clips, scenes, tunings, the seed, and chops. If the last change was a knob of a filter, the undo then takes back an older change of a clip. The screen has to say what was undone.
-
-Values of a patch come next. The channel of a track is part of its patch, so this includes the mixer. The firmware also has to send the old value to CPU1. Modules need more than 12 bytes and an answer for their lanes.
+- The user expects the undo to take back the last change, whatever it was. This document therefore proposes one history in the order of time, and not one for each screen.
+- For this, `History::record` takes a key of 16 bits and an old value of 12 bytes that the crate cannot read. Undo and redo hand them back to the caller, which exchanges them with the present value. `vave-ui` keeps the chops of the sampler and the values of the drum kit and the synthesizers in this way.
+- The proposal for the first version covers clips, scenes, tunings, the seed, chops, and the values of the instruments. If the last change was a level of the mixer, the undo then takes back an older change of something else. The screen has to say what was undone.
+- The instruments of the firmware read their values from a `Patch`, so the firmware also has to send each old value to CPU1. `vave-ui` keeps them outside of a `Patch`.
+- The other values of a patch come next. The channel of a track is part of its patch, so this includes the mixer. Modules need more than 12 bytes and an answer for their lanes.
 
 ### 6.4. Live Recording
 
@@ -704,9 +695,9 @@ The note effects take a large part of this work, because the notes of several st
 
 The stack frame of `status` has 256 bytes. The deepest path of a split without the history takes 1,100 bytes, and the frame of `next_block` has 724 (read from the code of the same image).
 
-The owner answers the other questions. Questions 2 and 3 concern the undo of Section 6.3. The crate leaves the rules for a gesture and the controls to the interface. If the first undo has to include the knobs of the sound, `record` takes their values, but the code that finds and sends them is still missing:
+The owner answers the other questions. Questions 2 and 3 concern the undo of Section 6.3. The crate leaves the rules for a gesture and the controls to the interface. The code that sends an old value of a `Patch` to CPU1 is still missing.
 
-2. Is it acceptable that the first undo covers only clips, scenes, tunings, the seed, and chops, or does it have to include the knobs of the sound from the start?
+2. Is it acceptable that the first undo covers clips, scenes, tunings, the seed, chops, and the values of the instruments, or does it have to include the mixer from the start?
 3. Is one gesture one step, as Section 6.3 describes it, with a pause of 1 s between two turns of the same knob?
 4. Answered by OD-116, which also gives the controls for undo and redo.
 5. If a chord has more notes than a synthesizer track with several voices can play, which notes are lost? The crate loses the higher ones (Section 3.5), and Section 3 of `docs/design/architecture.md` proposes the rule of OD-117 instead. For a sound with one voice, OD-117 has decided this. The crate plays the lowest note there, so it has to change, and for the last note played it needs the order in which the notes were added, which no project stores. A drum kit loses the hits with the lower numbers. Is that right?

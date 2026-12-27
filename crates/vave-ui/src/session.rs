@@ -2,14 +2,15 @@ use vave_engine::{
     Recording,
     chops::{Chop, ChopLength, Chops},
 };
-use vave_mod::Patch;
+use vave_mod::{Norm, Patch};
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, Changed, ClipId, ClipIndex, ClipPosition, ClipView, Command, Edit,
-    EditError, Frames, History, HistoryError, Launch, Level, LiveNote, NoteNumber, NoteSource,
-    OTHER_BYTES, Other, PULSES_PER_QUARTER, Pitch, Sequencer, Song, Status, TRACKS, TrackIndex,
+    EditError, Frames, History, HistoryError, Launch, LaunchQuantization, Level, LiveNote,
+    NoteNumber, NoteSource, OTHER_BYTES, Other, PULSES_PER_QUARTER, Pitch, Sequencer, Song, Status,
+    TRACKS, Tempo, TrackIndex,
 };
 
-use crate::{Key, Mixer, chop, mixer::FULL};
+use crate::{Key, Mixer, Sounds, Strip, chop, mixer::FULL, sound};
 
 /// Stands for the sound where it makes no difference, such as for the position in a
 /// clip.
@@ -42,6 +43,45 @@ impl TrackKind {
     }
 }
 
+/// What a project keeps of a [`Session`]. No screen changes its key and mode yet, so
+/// these are not a part of it.
+#[derive(Clone, Debug)]
+pub(crate) struct Content {
+    pub(crate) song: Song,
+    mixer: Mixer,
+    chops: Chops,
+    sounds: Sounds,
+    playback: Playback,
+}
+
+/// How a project plays.
+#[derive(Clone, Copy, Debug)]
+struct Playback {
+    tempo: Tempo,
+    quantization: LaunchQuantization,
+}
+
+impl Playback {
+    /// The settings of a new sequencer.
+    const START: Self = Self {
+        tempo: Tempo::DEFAULT,
+        quantization: LaunchQuantization::Bar,
+    };
+}
+
+impl Content {
+    /// Creates an empty project with the settings of a new sequencer.
+    pub(crate) const fn new() -> Self {
+        Self {
+            song: Song::new(),
+            mixer: Mixer::START,
+            chops: Chops::new(),
+            sounds: Sounds::new(),
+            playback: Playback::START,
+        }
+    }
+}
+
 /// An open project: its song, the sequencer that plays it, and its mixer.
 #[derive(Clone, Debug)]
 pub struct Session {
@@ -52,11 +92,16 @@ pub struct Session {
     /// The recordings of the device, which belong to every project.
     breaks: &'static [Recording<'static>],
     chops: Chops,
+    sounds: Sounds,
     block_start: u32,
     /// The loudest sample of each track in its last blocks, from 0 to 128.
     peaks: [u8; TRACKS],
+    /// The same with a faster fall, which leaves room for the next hit.
+    loudness: [u8; TRACKS],
     /// The number of changes of the song and of the mixer.
     changes: u32,
+    /// Whether the project differs from what was saved or opened last.
+    is_unsaved: bool,
 }
 
 impl Default for Session {
@@ -87,9 +132,12 @@ impl Session {
             mixer: Mixer::START,
             breaks: &[],
             chops: Chops::new(),
+            sounds: Sounds::new(),
             block_start: 0,
             peaks: [0; TRACKS],
+            loudness: [0; TRACKS],
             changes: 0,
+            is_unsaved: false,
         }
     }
 
@@ -106,10 +154,42 @@ impl Session {
         &self.mixer
     }
 
-    /// Returns the chops of the sampler, whose recordings are places in the breaks.
+    /// Returns the chops of the sampler, whose recordings are places in the breaks. The
+    /// function is safe to call in the audio path.
     #[must_use]
     pub const fn chops(&self) -> &Chops {
         &self.chops
+    }
+
+    /// Returns the sounds that the screens shape. The function is safe to call in the audio
+    /// path.
+    #[must_use]
+    pub const fn sounds(&self) -> &Sounds {
+        &self.sounds
+    }
+
+    /// Turns a value of the sound of a track by a number of detents.
+    pub(crate) fn turn_sound(
+        &mut self,
+        track: TrackIndex,
+        number: u8,
+        detents: i8,
+    ) -> Result<(), HistoryError> {
+        let Some((parameter, old)) = self.sounds.get(track, number) else {
+            return Ok(());
+        };
+        let new = sound::turned(&parameter, old, detents);
+        if new == old {
+            return Ok(());
+        }
+        self.history.record(
+            &self.song,
+            UndoKey::Sound(track, number).entry(to_bytes(old)),
+        )?;
+        self.sounds.replace(track, number, new);
+        self.is_unsaved = true;
+        self.changes = self.changes.wrapping_add(1);
+        Ok(())
     }
 
     /// Sets the recordings from which the sampler can play chops, and cuts the first one
@@ -120,11 +200,103 @@ impl Session {
         self.breaks = breaks;
         self.history.clear();
         self.changes = self.changes.wrapping_add(1);
+        self.cut_first_break();
+    }
+
+    fn cut_first_break(&mut self) {
         self.chops = Chops::new();
-        if let Some(first) = breaks.first() {
+        if let Some(first) = self.breaks.first() {
             let divided = self.chops.divide(0, first, ChopLength::Eighth);
             debug_assert!(divided.is_ok(), "a break has eighths that are long enough");
         }
+    }
+
+    /// Puts one bar of the breaks on each of the first 11 places, the quarters of the first
+    /// bar on the next 4, and its first half on the last one. Returns `false` and changes
+    /// nothing if the breaks have another number of bars.
+    pub(crate) fn place_bars(&mut self) -> bool {
+        const BARS: usize = 11;
+        let part = |recording: u8, samples: u32, (first, end, count): (u32, u32, u32)| {
+            Chop::new(recording, samples / count * first, samples / count * end)
+        };
+        let breaks = self.breaks;
+        let bars = (0..).zip(breaks).flat_map(|(recording, of)| {
+            let count = u32::from(of.bars());
+            (0..count).map(move |bar| part(recording, of.samples(), (bar, bar + 1, count)))
+        });
+        let Some(first) = breaks.first().filter(|_| bars.clone().count() == BARS) else {
+            return false;
+        };
+        let quarters = 4 * u32::from(first.bars());
+        let parts = [(0, 1), (1, 2), (2, 3), (3, 4), (0, 2)];
+        let parts = parts.map(|(start, end)| part(0, first.samples(), (start, end, quarters)));
+        let mut chops = Chops::new();
+        for (number, chop) in (0..).zip(bars.chain(parts)) {
+            let set = chop.and_then(|chop| chops.set(number, Some(chop)));
+            debug_assert!(set.is_ok(), "a quarter of a bar is long enough");
+        }
+        self.chops = chops;
+        self.history.clear();
+        self.changes = self.changes.wrapping_add(1);
+        self.is_unsaved = true;
+        true
+    }
+
+    /// Writes the project to `content`. Its temporary values leave the stack before the
+    /// caller goes on.
+    #[inline(never)]
+    pub(crate) fn copy_to(&self, content: &mut Content) {
+        let status = self.status(NO_SOUND);
+        content.song.clone_from(&self.song);
+        content.mixer = self.mixer.without_throws();
+        content.chops.clone_from(&self.chops);
+        content.sounds.clone_from(&self.sounds);
+        content.playback = Playback {
+            tempo: status.tempo(),
+            quantization: status.quantization(),
+        };
+    }
+
+    /// Stops playback and replaces the project, by an empty one if there is no content.
+    /// The breaks stay. Its temporary values leave the stack before the caller goes on.
+    #[inline(never)]
+    pub(crate) fn open(&mut self, content: Option<&Content>) {
+        self.sequencer.reset();
+        self.history.clear();
+        let playback = if let Some(content) = content {
+            self.song.clone_from(&content.song);
+            self.mixer = content.mixer;
+            self.chops.clone_from(&content.chops);
+            self.sounds.clone_from(&content.sounds);
+            content.playback
+        } else {
+            let reset = self.song.apply(&Edit::Reset);
+            debug_assert!(reset.is_ok(), "a song can always be emptied");
+            self.mixer = Mixer::START;
+            self.sounds = Sounds::new();
+            if !self.place_bars() {
+                self.cut_first_break();
+            }
+            Playback::START
+        };
+        for setting in [
+            Command::Tempo(playback.tempo),
+            Command::Quantization(playback.quantization),
+        ] {
+            self.sequencer.command(setting);
+        }
+        self.changes = self.changes.wrapping_add(1);
+        self.is_unsaved = false;
+    }
+
+    /// Returns whether the project differs from what was saved or opened last. An undo
+    /// counts as another change.
+    pub(crate) const fn is_unsaved(&self) -> bool {
+        self.is_unsaved
+    }
+
+    pub(crate) const fn set_saved(&mut self) {
+        self.is_unsaved = false;
     }
 
     pub(crate) const fn breaks(&self) -> &'static [Recording<'static>] {
@@ -133,9 +305,10 @@ impl Session {
 
     pub(crate) fn set_chop(&mut self, number: u8, chop: Chop) -> Result<(), HistoryError> {
         if let Some(old) = self.chops.get(number) {
-            let old = Other::new(number.into(), chop::to_bytes(old));
+            let old = UndoKey::Chop(number).entry(chop::to_bytes(old));
             self.history.record(&self.song, old)?;
         }
+        self.is_unsaved = true;
         self.changes = self.changes.wrapping_add(1);
         let set = self.chops.set(number, Some(chop));
         debug_assert!(set.is_ok(), "the interface shows only chops that exist");
@@ -145,12 +318,23 @@ impl Session {
     /// Changes the song as a part of the present step of the undo.
     pub(crate) fn change(&mut self, edit: &Edit) -> Result<(), HistoryError> {
         self.changes = self.changes.wrapping_add(1);
-        self.history.apply(&mut self.song, edit)
+        self.history.apply(&mut self.song, edit)?;
+        self.is_unsaved = true;
+        Ok(())
     }
 
     /// Lets the next change begin another step of the undo.
     pub(crate) fn end_step(&mut self) {
         self.history.end_step(&self.song);
+    }
+
+    /// Returns whether an undo, or a redo, has a step to go to.
+    pub(crate) fn can_go_back(&self, is_redo: bool) -> bool {
+        if is_redo {
+            self.history.can_redo(&self.song)
+        } else {
+            self.history.can_undo(&self.song)
+        }
     }
 
     /// Takes back the last step. Returns what it changed, or `None` if there is none.
@@ -160,9 +344,12 @@ impl Session {
             history,
             song,
             chops,
+            sounds,
             ..
         } = self;
-        history.undo(song, |other| exchange_chop(chops, other))
+        let changed = history.undo(song, |other| exchange(chops, sounds, other));
+        self.is_unsaved |= changed.is_some();
+        changed
     }
 
     /// Does the last step again that was taken back.
@@ -172,13 +359,19 @@ impl Session {
             history,
             song,
             chops,
+            sounds,
             ..
         } = self;
-        history.redo(song, |other| exchange_chop(chops, other))
+        let changed = history.redo(song, |other| exchange(chops, sounds, other));
+        self.is_unsaved |= changed.is_some();
+        changed
     }
 
     /// Reports the loudest sample of a track in a block, of which 1.0 is full
-    /// scale. The meter of the track falls slowly afterwards.
+    /// scale. The meter of the track falls slowly afterwards, and the water of the overview
+    /// comes to rest.
+    ///
+    /// Both fall a little with each call. They are made for a call after every 256 frames.
     pub fn set_peak(&mut self, track: TrackIndex, peak: f32) {
         #[expect(
             clippy::cast_possible_truncation,
@@ -188,6 +381,9 @@ impl Session {
         let steps = (peak.clamp(0.0, 1.0) * f32::from(FULL)) as u8;
         if let Some(shown) = self.peaks.get_mut(usize::from(track.number())) {
             *shown = shown.saturating_sub(1).max(steps);
+        }
+        if let Some(loudness) = self.loudness.get_mut(usize::from(track.number())) {
+            *loudness = loudness.saturating_sub(1 + *loudness / 32).max(steps);
         }
     }
 
@@ -201,6 +397,12 @@ impl Session {
     #[must_use]
     pub const fn is_running(&self) -> bool {
         self.sequencer.is_running()
+    }
+
+    /// Returns the tempo of the song. The function is safe to call in the audio path.
+    #[must_use]
+    pub const fn tempo(&self) -> Tempo {
+        self.sequencer.tempo()
     }
 
     /// Returns what plays and what waits. `patches` holds the sound of each track, as
@@ -231,7 +433,9 @@ impl Session {
     /// Returns the reason for a refusal, which leaves the song as it was.
     pub fn edit(&mut self, edit: &Edit) -> Result<(), EditError> {
         self.changes = self.changes.wrapping_add(1);
-        self.song.apply(edit)
+        self.song.apply(edit)?;
+        self.is_unsaved = true;
+        Ok(())
     }
 
     pub(crate) fn kind(track: TrackIndex) -> TrackKind {
@@ -264,15 +468,21 @@ impl Session {
     /// Returns whether the flash of a clip that plays is on, which is the first half of
     /// each beat.
     pub(crate) fn is_beat_on(&self, clip: ClipId, position: ClipPosition) -> bool {
-        let length = self.clip(clip).settings().step_length().pulses();
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "the part of a step that has passed is shorter than a quarter note"
-        )]
-        let passed = (position.progress().to_f32() * f32::from(length)) as u16;
-        let pulses = u16::from(position.step().number()) * length + passed;
-        pulses % PULSES_PER_QUARTER < PULSES_PER_QUARTER / 2
+        let all = u32::from(self.clip(clip).settings().pulses());
+        let (progress, whole) = (position.progress().steps(), Norm::ONE.steps());
+        let pulses = u32::from(progress) * all + u32::from(whole) / 2;
+        let pulses = pulses.checked_div(whole.into()).unwrap_or_default();
+        let beat = u32::from(PULSES_PER_QUARTER);
+        pulses % beat < beat / 2
+    }
+
+    /// Returns the pulses since the last beat, or `None` while the song is stopped.
+    pub(crate) const fn beat(&self) -> Option<u16> {
+        if self.is_running() {
+            Some(self.sequencer.time().pulse())
+        } else {
+            None
+        }
     }
 
     /// Returns a number that changes with each change of the song or of the mixer.
@@ -280,9 +490,14 @@ impl Session {
         self.changes
     }
 
-    pub(crate) const fn mixer_mut(&mut self) -> &mut Mixer {
+    /// Changes the channel of a track. A throw is not a part of the project.
+    pub(crate) fn change_strip(&mut self, track: TrackIndex, change: impl FnOnce(&mut Strip)) {
         self.changes = self.changes.wrapping_add(1);
-        &mut self.mixer
+        if let Some(strip) = self.mixer.strip_mut(track) {
+            let before = strip.without_throws();
+            change(strip);
+            self.is_unsaved |= strip.without_throws() != before;
+        }
     }
 
     pub(crate) fn peak(&self, track: TrackIndex) -> u8 {
@@ -290,11 +505,17 @@ impl Session {
         peak.copied().unwrap_or_default()
     }
 
-    /// Starts a note that ends when the key goes up. A full inbox ends the notes of
+    /// Returns how loud the loudest track is, from 0 to 128. After a hit, it falls by half in
+    /// about 0.1 s, if the peaks come after every 256 frames.
+    pub(crate) fn loudness(&self) -> u8 {
+        self.loudness.into_iter().max().unwrap_or(0)
+    }
+
+    /// Starts a note at full level that ends when the key goes up. A full inbox ends the notes of
     /// the track instead, so that none can hang.
-    pub(crate) fn play(&mut self, track: TrackIndex, key: Key, number: NoteNumber, level: Level) {
+    pub(crate) fn play(&mut self, track: TrackIndex, key: Key, number: NoteNumber) {
         let source = NoteSource::Key(key.number());
-        let note = LiveNote::new(source, Pitch::Note(number), level);
+        let note = LiveNote::new(source, Pitch::Note(number), Level::FULL);
         let arrival = Frames::new(self.block_start);
         if self.sequencer.note_on(track, note, arrival).is_err() {
             self.sequencer.release_all(track);
@@ -310,11 +531,53 @@ impl Session {
     }
 }
 
-/// Puts back what the undo kept of a chop, and returns what it replaces.
-fn exchange_chop(chops: &mut Chops, other: Other) -> [u8; OTHER_BYTES] {
-    let number = u8::try_from(other.key()).unwrap_or(u8::MAX);
-    let present = chops.get(number).map_or(other.value(), chop::to_bytes);
-    let set = chops.set(number, chop::from_bytes(other.value()));
-    debug_assert!(set.is_ok(), "the undo keeps only chops that existed");
-    present
+/// What a key of the undo names beside the song.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UndoKey {
+    Chop(u8),
+    /// The value with this number in the sound of a track.
+    Sound(TrackIndex, u8),
+}
+
+impl UndoKey {
+    fn entry(self, value: [u8; OTHER_BYTES]) -> Other {
+        let key = match self {
+            Self::Chop(number) => [0, number],
+            Self::Sound(track, number) => [track.number() + 1, number],
+        };
+        Other::new(u16::from_be_bytes(key), value)
+    }
+
+    pub(crate) fn from_number(key: u16) -> Option<Self> {
+        let [track, number] = key.to_be_bytes();
+        Some(match track.checked_sub(1) {
+            None => Self::Chop(number),
+            Some(track) => Self::Sound(TrackIndex::new(track).ok()?, number),
+        })
+    }
+}
+
+fn to_bytes(value: Norm) -> [u8; OTHER_BYTES] {
+    let mut bytes = [0; OTHER_BYTES];
+    [bytes[0], bytes[1]] = value.steps().to_le_bytes();
+    bytes
+}
+
+/// Puts back what the undo kept, and returns what it replaces.
+fn exchange(chops: &mut Chops, sounds: &mut Sounds, other: Other) -> [u8; OTHER_BYTES] {
+    let old = match UndoKey::from_number(other.key()) {
+        Some(UndoKey::Chop(number)) => {
+            let present = chops.get(number).map(chop::to_bytes);
+            let set = chops.set(number, chop::from_bytes(other.value()));
+            present.filter(|_| set.is_ok())
+        }
+        Some(UndoKey::Sound(track, number)) => {
+            let [low, high, ..] = other.value();
+            let value = Norm::saturating(u16::from_le_bytes([low, high]));
+            sounds.replace(track, number, value).map(to_bytes)
+        }
+        None => None,
+    };
+    debug_assert!(old.is_some(), "the undo keeps only what existed");
+    old.unwrap_or(other.value())
 }

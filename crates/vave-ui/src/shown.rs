@@ -1,7 +1,8 @@
-use vave_seq::{ClipId, ClipIndex, Launch, TRACKS, TrackIndex};
+use vave_seq::{ClipId, ClipIndex, Launch, TRACKS, TrackIndex, TrackStatus};
 
 use crate::{
     Interface, Screen, Session, Time,
+    breakwater::{self, Breakwater},
     canvas::{Canvas, ROWS, WIDTH},
     draw,
     interface::is_wait_on,
@@ -16,6 +17,7 @@ const STRIPS: usize = WIDTH / ROWS;
 pub(crate) struct Strips(u32);
 
 impl Strips {
+    pub(crate) const NONE: Self = Self(0);
     pub(crate) const ALL: Self = Self((1 << STRIPS) - 1);
 
     /// Returns the strips that hold a row from `first` up to `end`.
@@ -26,12 +28,20 @@ impl Strips {
             .fold(Self::default(), |all, (strip, _)| Self(all.0 | 1 << strip))
     }
 
+    pub(crate) const fn only(strip: usize) -> Self {
+        Self(1 << strip)
+    }
+
     pub(crate) const fn add(&mut self, others: Self) {
         self.0 |= others.0;
     }
 
     pub(crate) const fn remove(&mut self, strip: usize) {
         self.0 &= !(1 << strip);
+    }
+
+    pub(crate) const fn remove_all(&mut self, others: Self) {
+        self.0 &= !others.0;
     }
 
     pub(crate) const fn contains(self, strip: usize) -> bool {
@@ -69,12 +79,15 @@ enum Moving {
     Played(Option<u8>, u8),
 }
 
-/// A screen, with the clip and the page that a step editor shows.
+/// A screen, with the clip and the page that a step editor shows, or the page of a sound or a
+/// note.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct View {
     screen: Screen,
     track: Option<TrackIndex>,
     page: Option<(ClipIndex, u8)>,
+    /// Whether the battery page covers the screen.
+    is_covered: bool,
 }
 
 /// Stands for everything that the display shows.
@@ -87,6 +100,8 @@ pub struct Shown {
     changes: [u32; 2],
     view: Option<View>,
     moving: Moving,
+    /// The number of moves of the water on this screen.
+    water: u32,
 }
 
 impl Shown {
@@ -98,6 +113,7 @@ impl Shown {
             changes: [number, u32::MAX],
             view: None,
             moving: Moving::Nothing,
+            water: 0,
         }
     }
 
@@ -108,8 +124,10 @@ impl Shown {
         changes: [u32; 2],
     ) -> Self {
         let moving = match interface.screen() {
+            _ if interface.shows_battery() => Moving::Nothing,
             Screen::Overview => {
-                Moving::Tracks(each_track(|track| shown_track(session, track, now)))
+                let status = session.status(NO_SOUND);
+                Moving::Tracks(each_track(|track| shown_track(status.track(track), now)))
             }
             Screen::Mixer => Moving::Meters(each_track(|track| draw::lit_rows(session, track))),
             Screen::Steps => Moving::Played(
@@ -121,20 +139,50 @@ impl Shown {
             | Screen::FirstFree
             | Screen::SecondFree
             | Screen::Track
-            | Screen::Chop => Moving::Nothing,
+            | Screen::Note
+            | Screen::Chop
+            | Screen::Sound
+            | Screen::Engines
+            | Screen::Projects
+            | Screen::SaveQuestion => Moving::Nothing,
         };
         let screen = interface.screen();
-        let is_editor = screen == Screen::Steps;
         let view = View {
             screen,
-            track: (is_editor || matches!(screen, Screen::Track | Screen::Chop))
-                .then(|| interface.track()),
-            page: is_editor.then(|| (interface.clip().clip(), interface.page())),
+            track: matches!(
+                screen,
+                Screen::Steps
+                    | Screen::Sound
+                    | Screen::Track
+                    | Screen::Note
+                    | Screen::Chop
+                    | Screen::Engines
+            )
+            .then(|| interface.track()),
+            page: match screen {
+                Screen::Sound => Some(interface.sound_page(session)),
+                Screen::Note => Some(interface.value_page() as u8),
+                Screen::Steps => Some(interface.page()),
+                Screen::Overview
+                | Screen::Mixer
+                | Screen::Effects
+                | Screen::Macros
+                | Screen::FirstFree
+                | Screen::SecondFree
+                | Screen::Track
+                | Screen::Chop
+                | Screen::Engines
+                | Screen::Projects
+                | Screen::SaveQuestion => None,
+            }
+            .map(|page| (interface.clip().clip(), page)),
+            is_covered: interface.shows_battery(),
         };
         Self {
             changes,
             view: Some(view),
             moving,
+            water: interface.shown_breakwater().map_or(0, Breakwater::moves),
         }
     }
 
@@ -144,7 +192,17 @@ impl Shown {
         self.view != old.view
     }
 
-    /// Returns the strips that can look different from those of `old`.
+    /// Returns the strips in which decoration has moved since `old`.
+    pub(crate) fn decoration_since(&self, old: &Self) -> Strips {
+        if self.water == old.water {
+            Strips::NONE
+        } else {
+            Strips::of_rows(breakwater::TOP, 240)
+        }
+    }
+
+    /// Returns the strips that can look different from those of `old`, apart from
+    /// decoration that moves by itself.
     pub(crate) fn changed_since(&self, old: &Self) -> Strips {
         if self.changes != old.changes || self.is_other_view(old) {
             return Strips::ALL;
@@ -172,7 +230,9 @@ impl Shown {
                 }
                 strips.add(Strips::of_rows(0, draw::PAGES_END));
             }
-            _ => return Strips::ALL,
+            (Moving::Nothing | Moving::Tracks(_) | Moving::Meters(_) | Moving::Played(..), _) => {
+                return Strips::ALL;
+            }
         }
         strips
     }
@@ -186,8 +246,7 @@ fn each_track<T: Copy + Default>(value: impl Fn(TrackIndex) -> T) -> [T; TRACKS]
     values
 }
 
-fn shown_track(session: &Session, track: TrackIndex, now: Time) -> ShownTrack {
-    let status = session.status(NO_SOUND).track(track);
+fn shown_track(status: TrackStatus, now: Time) -> ShownTrack {
     let playing = status.clip().zip(status.position());
     ShownTrack {
         playing: playing.map(|(clip, position)| (clip, draw::line_length(position))),

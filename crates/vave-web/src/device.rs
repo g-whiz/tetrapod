@@ -1,6 +1,7 @@
 use vave_demo::{Frame, Memory, Sound};
 use vave_ui::{
-    Control, Event, Interface, Knob, Picture, Region, SIZE, Session, Time, canvas::Canvas,
+    Control, Event, Interface, Knob, Picture, ProjectMemory, Region, SIZE, Session, Time,
+    canvas::Canvas,
 };
 
 /// The number of frames in a block of sound.
@@ -14,26 +15,32 @@ const SAMPLE_RATE: u64 = 44_100;
 const STEPS: usize = 16;
 /// The number of times that the waveforms read samples after each block.
 const READS: usize = 8;
+/// The count of the simulated battery, which shows three bars.
+const BATTERY: u16 = 640;
 /// The shortest time between the starts of two pictures.
 const PICTURE_MILLIS: u32 = 33;
 
-/// The simulated device with the demo project.
+/// The simulated device with the demo as the first of four projects. They last as long as
+/// the device.
 ///
 /// # Examples
 ///
 /// ```
 /// use vave_web::Device;
 ///
-/// let mut device = Device::new();
+/// let breaks = include_bytes!("../../../assets/breaks/breaks.bin");
+/// let mut device = Device::with_breaks(breaks.to_vec()).ok_or("another file")?;
 /// // The first white key launches the first clip.
 /// device.press(0);
 /// let is_loud = |samples: &[f32]| samples.iter().any(|sample| sample.abs() > 0.01);
 /// assert!((0..400).any(|_| is_loud(device.render().as_flattened())));
+/// # Ok::<(), &str>(())
 /// ```
 #[derive(Debug)]
 pub struct Device {
     session: Box<Session>,
     interface: Interface,
+    projects: Box<ProjectMemory>,
     sound: Sound,
     frames: u64,
     samples: [[f32; FRAMES]; 2],
@@ -46,25 +53,29 @@ pub struct Device {
     pictures: u32,
 }
 
-impl Default for Device {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Device {
-    /// Creates a stopped device with the demo project.
+    /// Creates a stopped device with the demo project and the breaks of the firmware.
     ///
-    /// Its sounds keep their memory until the program ends.
+    /// `data` is the content of the file with the breaks, which this crate does not hold.
+    /// Returns `None` if it is another one. The device keeps its memory until the program
+    /// ends.
     #[must_use]
-    pub fn new() -> Self {
-        let mut session = Box::new(Session::new());
+    pub fn with_breaks(data: Vec<u8>) -> Option<Self> {
         let memory = Box::leak(Box::new(Memory::new()));
-        let (sound, filled) = Sound::with_demo(memory, &mut session);
-        debug_assert!(filled.is_ok(), "the demo project fits into a song");
+        Sound::with_breaks(memory, data.leak()).map(Self::with_sound)
+    }
+
+    fn with_sound(sound: Sound) -> Self {
+        let mut session = Box::new(Session::new());
+        let mut interface = Interface::new();
+        interface.set_battery(Some(BATTERY), false);
+        let mut projects = Box::new(ProjectMemory::new());
+        let is_filled = sound.set_up(&mut session, &mut interface, &mut projects);
+        debug_assert!(is_filled.is_ok(), "the demo project fits into a song");
         Self {
             session,
-            interface: Interface::new(),
+            interface,
+            projects,
             sound,
             frames: 0,
             samples: [[0.0; FRAMES]; 2],
@@ -121,7 +132,9 @@ impl Device {
             self.interface.prepare(&self.session);
         }
         for _ in 0..STEPS {
-            self.draw_step(now);
+            if self.draw_step(now) {
+                break;
+            }
         }
         &self.samples
     }
@@ -150,6 +163,7 @@ impl Device {
     fn handle(&mut self, event: Event) {
         let now = self.now();
         self.interface.handle(event, &mut self.session, now);
+        self.projects.serve(&mut self.interface, &mut self.session);
     }
 
     fn now(&self) -> Time {
@@ -161,25 +175,31 @@ impl Device {
         Time::from_millis(millis)
     }
 
-    fn draw_step(&mut self, now: Time) {
-        if !self.is_drawing {
-            if now.millis_since(self.picture_start) < PICTURE_MILLIS {
-                return;
-            }
+    /// Draws a part of the picture, or of the decoration between two pictures. Returns whether
+    /// nothing is left until the next picture.
+    fn draw_step(&mut self, now: Time) -> bool {
+        if !self.is_drawing && now.millis_since(self.picture_start) >= PICTURE_MILLIS {
             self.is_drawing = true;
             self.picture_start = now;
         }
         let draw = |canvas: &mut Canvas<'_>| self.interface.draw(canvas, &self.session, now);
         let shown = self.interface.shown(&self.session, now);
-        let is_complete = self.picture.draw_next(shown, draw, |region| {
+        let show = |region: Region<'_>| {
             show(region, &mut self.pixels);
             self.has_changed = true;
-        });
-        if is_complete {
+        };
+        let is_complete = if self.is_drawing {
+            self.picture.draw_next(shown, draw, show)
+        } else {
+            self.picture.decorate_next(shown, draw, show)
+        };
+        if is_complete && self.is_drawing {
             self.is_drawing = false;
             let is_new = core::mem::take(&mut self.has_changed);
             self.pictures = self.pictures.wrapping_add(is_new.into());
+            return false;
         }
+        is_complete
     }
 }
 

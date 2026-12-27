@@ -3,7 +3,8 @@ use core::{error::Error, fmt, iter::zip, ops::RangeInclusive};
 use crate::{
     machine::{NOMINAL_MHZ, power_on},
     prototype::{
-        CLIP_KEYS, EDIT, HOME, MIXER_KEY, OVERVIEW_KEY, PrototypeError, SCENE_KEY, Script, expect,
+        CLIP_KEYS, EDIT, ENV, HOME, MIXER_KEY, OVERVIEW_KEY, PrototypeError, SCENE_KEY, Script,
+        expect,
     },
     unit::{BATTERY_CHANNEL, StatusAnswer},
 };
@@ -22,11 +23,14 @@ const MASTER_AT_END: u16 = 1_023;
 /// The loudest sample that counts as silence, of 32,768.
 const SILENCE: u16 = 2;
 
+/// A button whose light no build switches on.
+const REC: u8 = 13;
+
 /// The buttons whose light a test build lets pulse, and blink slowly.
 const PULSING: u8 = 2;
 const BLINKING: u8 = 3;
 /// The buttons whose light a test build dims, and which part of the sweeps shows each one.
-const STEADY_LIGHTS: [(u8, f32); 3] = [(4, 1.0 / 7.0), (5, 1.0 / 4.0), (7, 2.0 / 7.0)];
+const STEADY_LIGHTS: [(u8, f32); 3] = [(ENV, 1.0 / 7.0), (5, 1.0 / 4.0), (7, 2.0 / 7.0)];
 /// The length of a look at the lights in milliseconds, which is about 20 sweeps.
 const LOOK: u64 = 44;
 /// The looks in two pulses of 2,048 ms.
@@ -256,7 +260,7 @@ fn expect_in_time(status: &StatusAnswer) -> Result<(), InstrumentError> {
     Ok(())
 }
 
-/// Checks that the light of a clip is on, and that of EDIT is off.
+/// Checks that the light of a clip is on, and that of REC is off.
 fn expect_lights(
     script: &mut Script,
     clip: usize,
@@ -265,7 +269,7 @@ fn expect_lights(
     script.board.bus().soc.periph.led_take();
     script.wait(100)?;
     let lit = script.board.bus().soc.periph.led_take();
-    if lit[usize::from(CLIP_KEYS[clip])] > 0.0 && lit[usize::from(EDIT)] == 0.0 {
+    if lit[usize::from(CLIP_KEYS[clip])] > 0.0 && lit[usize::from(REC)] == 0.0 {
         Ok(())
     } else {
         Err(InstrumentError::Light(name))
@@ -286,11 +290,18 @@ fn look_at_lights(script: &mut Script) -> Result<Vec<[f32; 41]>, InstrumentError
     Ok(looks)
 }
 
+/// Checks that the light of ENV, which the interface switches on, has its full brightness, and
+/// that the others are dark.
 fn expect_no_test_lights(looks: &[[f32; 41]]) -> Result<(), InstrumentError> {
     let mut buttons = [PULSING, BLINKING]
         .into_iter()
         .chain(STEADY_LIGHTS.map(|(button, _)| button));
-    if buttons.all(|button| looks.iter().all(|look| look[usize::from(button)] == 0.0)) {
+    let is_right = |button: u8| {
+        let wanted = if button == ENV { 1.0 } else { 0.0 };
+        let mut parts = looks.iter().map(|look| look[usize::from(button)]);
+        parts.all(|part| (part - wanted).abs() <= LOOK_ERROR)
+    };
+    if buttons.all(is_right) {
         Ok(())
     } else {
         Err(InstrumentError::Light("a light of the test build"))

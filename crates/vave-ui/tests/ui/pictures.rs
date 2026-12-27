@@ -3,8 +3,8 @@ use core::cell::Cell;
 use vave_seq::{
     ClipSettings, ClipStep, Edit, Note, NoteLength, NoteNumber, Pitch, StepCount, StepLength,
 };
-use vave_ui::canvas::{Area, Canvas, Colour, Pixels, ROWS, SMALL, WIDTH};
-use vave_ui::{Button, Knob, Picture, Screen, Shown};
+use vave_ui::canvas::{Area, Canvas, Colour, Layer, Palette, Pixels, ROWS, SMALL, Sprite, WIDTH};
+use vave_ui::{Button, Knob, Picture, ProjectNumber, Screen, Shown};
 
 use crate::stage::{Stage, black, button, clip, track, white};
 
@@ -79,22 +79,287 @@ fn a_louder_note_in_a_melody_is_brighter_and_its_pan_changes_the_hue() {
 /// The name of a screen, and how to open it.
 type View = (&'static str, fn(&mut Stage));
 
-/// The checksums of the pictures in the next test, in the order of its views. A change
+/// Opens a page of the first synthesizer, counted from 1.
+fn open_page(stage: &mut Stage, page: u8) {
+    stage.turn(Knob::Select, 2);
+    stage.tap(button(Button::Edit));
+    stage.tap(button(Button::Edit));
+    for _ in 1..page {
+        stage.tap(button(Button::OctaveUp));
+    }
+}
+
+/// Selects a hit of the drum kit, and opens one of its pages.
+fn open_hit(stage: &mut Stage, hit: i8, page: u8) {
+    stage.tap(button(Button::Edit));
+    stage.turn(Knob::Select, hit);
+    stage.tap(button(Button::Edit));
+    for _ in 1..page {
+        stage.tap(button(Button::OctaveUp));
+    }
+}
+
+/// Gives the battery a count for long enough to show it.
+fn charge(stage: &mut Stage, count: u16, is_host_connected: bool) {
+    stage.interface.set_battery(Some(count), is_host_connected);
+    for _ in 0..3 {
+        stage.wait(100);
+    }
+}
+
+const VIEWS: [View; 49] = [
+    ("overview with a low battery and a host", |stage| {
+        charge(stage, 540, true);
+        stage.turn(Knob::Select, 1);
+    }),
+    ("projects with an empty battery", |stage| {
+        charge(stage, 500, false);
+        stage
+            .interface
+            .offer_projects(&[None; 4], ProjectNumber::default());
+        stage.tap(button(Button::Home));
+    }),
+    ("battery with a host", |stage| {
+        charge(stage, 620, true);
+        stage.press(button(Button::Glo));
+        stage.wait(350);
+    }),
+    ("battery before a reading", |stage| {
+        stage.press(button(Button::Glo));
+        stage.wait(350);
+    }),
+    ("overview with a loud hit", |stage| {
+        for _ in 0..20 {
+            stage.session.set_peak(track(1), 0.5);
+            stage.play(40);
+        }
+    }),
+    ("overview", |stage| {
+        stage.tap(black(6));
+        stage.play(2_000);
+        stage.tap(black(7));
+    }),
+    ("mixer", |stage| {
+        stage.tap(black(1));
+        stage.tap(white(0));
+        stage.tap(white(5));
+        stage.turn(Knob::Select, 1);
+        stage.turn(Knob::Three, -20);
+    }),
+    ("effects", |stage| stage.tap(black(2))),
+    ("kit", |stage| stage.tap(button(Button::Edit))),
+    ("synthesizer", |stage| {
+        stage.turn(Knob::Select, 2);
+        stage.tap(button(Button::Edit));
+    }),
+    ("page 1 of a synthesizer", |stage| open_page(stage, 1)),
+    ("page 2 of a synthesizer", |stage| open_page(stage, 2)),
+    ("page 3 of a synthesizer", |stage| open_page(stage, 3)),
+    ("page 4 of a synthesizer", |stage| open_page(stage, 4)),
+    ("page 5 of a synthesizer", |stage| open_page(stage, 5)),
+    ("page 6 of a synthesizer", |stage| open_page(stage, 6)),
+    ("page 7 of a synthesizer", |stage| open_page(stage, 7)),
+    ("high-pass filter", |stage| {
+        open_page(stage, 4);
+        stage.turn(Knob::One, 2);
+    }),
+    ("unison", |stage| {
+        open_page(stage, 6);
+        stage.turn(Knob::One, 3);
+        stage.turn(Knob::Two, 1);
+    }),
+    ("glide", |stage| {
+        open_page(stage, 7);
+        stage.turn(Knob::One, 60);
+        stage.turn(Knob::Two, 1);
+        stage.turn(Knob::Three, 1);
+    }),
+    ("legato", |stage| {
+        open_page(stage, 7);
+        stage.turn(Knob::One, 60);
+        stage.turn(Knob::Four, 1);
+    }),
+    ("engines", |stage| {
+        stage.turn(Knob::Select, 2);
+        stage.tap(button(Button::Edit));
+        stage.turn(Knob::Algorithm, 1);
+    }),
+    ("third engine", |stage| {
+        stage.turn(Knob::Select, 3);
+        stage.tap(button(Button::Edit));
+        stage.turn(Knob::Algorithm, 1);
+        stage.turn(Knob::Algorithm, 2);
+    }),
+    ("tone of a kick", |stage| open_hit(stage, 0, 1)),
+    ("driven tone of a tom", |stage| {
+        open_hit(stage, 6, 1);
+        stage.turn(Knob::Three, 30);
+    }),
+    ("sweep of a kick", |stage| {
+        open_hit(stage, 0, 2);
+        stage.turn(Knob::Three, 60);
+    }),
+    ("click of a kick", |stage| open_hit(stage, 0, 3)),
+    ("place of a kick", |stage| open_hit(stage, 0, 4)),
+    ("tones of a snare", |stage| {
+        open_hit(stage, 1, 2);
+        stage.turn(Knob::Four, 15);
+    }),
+    ("closed hi-hat", |stage| open_hit(stage, 3, 1)),
+    ("place of an open hi-hat", |stage| {
+        open_hit(stage, 4, 2);
+        stage.turn(Knob::Two, -20);
+    }),
+    ("cowbell", |stage| {
+        open_hit(stage, 7, 1);
+        stage.turn(Knob::One, 40);
+        stage.turn(Knob::Four, 20);
+    }),
+    ("clap", |stage| open_hit(stage, 2, 1)),
+    ("tail of a cymbal", |stage| open_hit(stage, 5, 2)),
+    ("drum steps", |stage| {
+        stage.open(0, 0);
+        stage.press(white(0));
+    }),
+    ("chops", |stage| {
+        stage.open(1, 3);
+        for chop in 0..16 {
+            stage.tap(white(chop));
+            stage.turn(Knob::Select, 1);
+        }
+    }),
+    ("melody", |stage| stage.open(3, 0)),
+    ("low melody", |stage| {
+        stage.open(2, 0);
+        stage.press(white(0));
+        stage.turn(Knob::Select, 20);
+        stage.turn(Knob::Algorithm, i8::MIN);
+    }),
+    ("sampler", |stage| {
+        stage.turn(Knob::Select, 1);
+        stage.tap(button(Button::Edit));
+        stage.tap(white(5));
+    }),
+    ("chop", |stage| {
+        stage.turn(Knob::Select, 1);
+        stage.tap(button(Button::Edit));
+        stage.chord(white(2), button(Button::Edit));
+    }),
+    ("close chop", |stage| {
+        stage.turn(Knob::Select, 1);
+        stage.tap(button(Button::Edit));
+        stage.chord(white(2), button(Button::Edit));
+        stage.turn(Knob::Presets, 1);
+        stage.turn(Knob::Select, 1);
+        stage.turn(Knob::Three, 9);
+    }),
+    ("projects", |stage| {
+        stage.tap(button(Button::Home));
+        stage.turn(Knob::Select, 1);
+    }),
+    ("save question", |stage| {
+        stage.turn(Knob::One, 1);
+        stage.tap(button(Button::Home));
+        stage.turn(Knob::Select, 1);
+        stage.tap(button(Button::Sel));
+    }),
+    ("red button", |stage| {
+        stage.turn(Knob::One, 1);
+        stage.tap(button(Button::Home));
+        stage.turn(Knob::Select, 1);
+        stage.tap(button(Button::Sel));
+        stage.turn(Knob::Select, 1);
+    }),
+    ("large drum roll", |stage| {
+        stage.open(0, 0);
+        stage.press(white(0));
+        stage.turn(Knob::Select, 2);
+        stage.turn(Knob::Presets, 1);
+        stage.turn(Knob::Two, 4);
+        stage.turn(Knob::Four, 1);
+    }),
+    ("large note", |stage| {
+        stage.open(2, 0);
+        stage.press(white(0));
+        stage.turn(Knob::Presets, 1);
+        stage.turn(Knob::One, -9);
+    }),
+    ("values of a note", |stage| {
+        stage.open(2, 0);
+        stage.press(white(0));
+        for (knob, detents) in [(Knob::Two, 9), (Knob::Three, -5), (Knob::Four, -7)] {
+            stage.turn(knob, detents);
+        }
+        stage.tap(button(Button::Edit));
+    }),
+    ("repeats of a note", |stage| {
+        stage.open(0, 0);
+        stage.press(white(0));
+        stage.turn(Knob::Presets, 1);
+        for (knob, detents) in [(Knob::One, -9), (Knob::Two, 4), (Knob::Four, 1)] {
+            stage.turn(knob, detents);
+        }
+        stage.tap(button(Button::Edit));
+    }),
+    ("empty clip", |stage| {
+        stage.session.edit(&Edit::Clear(clip(1, 2))).unwrap();
+        stage.tap(white(6));
+    }),
+];
+
+/// The checksums of the pictures in the next test, in the order of [`VIEWS`]. A change
 /// of what a screen shows changes them. Look at the new picture before a new checksum
 /// goes in here.
-const CHECKSUMS: [u32; 12] = [
-    0x2920_897a,
+const CHECKSUMS: [u32; 49] = [
+    0x4e6d_ad81,
+    0x59b3_e5f4,
+    0xc54d_47bc,
+    0xc642_60bd,
+    0x21e5_16db,
+    0x07b9_51f3,
     0x2543_5b6a,
-    0x3593_45a3,
-    0xd3ce_25e6,
-    0xfc93_7574,
-    0x25fb_eac3,
-    0xa054_7e2b,
-    0x7993_4028,
+    0x5ca0_1843,
+    0x4156_1cb8,
+    0x23ec_f63a,
+    0x3221_789f,
+    0xeb0a_88f0,
+    0x8ffa_a5ef,
+    0xb643_94d4,
+    0x1961_8221,
+    0x0b04_ce8b,
+    0xddf4_4006,
+    0x128c_ac15,
+    0xf2e2_aa61,
+    0x3665_5ac2,
+    0x471d_2da7,
+    0x16c0_702d,
+    0x154b_06ec,
+    0x240d_ed0c,
+    0x2801_e1ee,
+    0xdcd1_3482,
+    0xfdda_9d1f,
+    0x53ba_f250,
+    0xff1c_d3c0,
+    0x46fc_ae30,
+    0x185f_66cf,
+    0x16ee_2b2c,
+    0xb3b7_ac9f,
+    0x274b_08de,
+    0x8116_ac05,
+    0x7576_4b80,
+    0x27ac_1a20,
     0xc5b6_2a29,
     0xa24f_fecc,
     0xa137_96af,
     0x2a81_6ade,
+    0xab3d_341c,
+    0x1bfc_acbc,
+    0x3d19_0e10,
+    0x12b4_91ed,
+    0x5421_937d,
+    0x3ae5_3fbf,
+    0x295b_8372,
+    0x799e_41f0,
 ];
 
 fn checksum(picture: &[[u8; 2]]) -> u32 {
@@ -109,66 +374,10 @@ fn checksum(picture: &[[u8; 2]]) -> u32 {
 /// was looked at.
 #[test]
 fn no_screen_depends_on_where_its_strips_start() {
-    let views: [View; 12] = [
-        ("overview", |stage| {
-            stage.tap(black(6));
-            stage.play(2_000);
-            stage.tap(black(7));
-        }),
-        ("mixer", |stage| {
-            stage.tap(black(1));
-            stage.tap(white(0));
-            stage.tap(white(5));
-            stage.turn(Knob::Select, 1);
-            stage.turn(Knob::Three, -20);
-        }),
-        ("effects", |stage| stage.tap(black(2))),
-        ("kit", |stage| stage.tap(button(Button::Edit))),
-        ("synthesizer", |stage| {
-            stage.turn(Knob::Select, 2);
-            stage.tap(button(Button::Edit));
-            stage.press(white(3));
-        }),
-        ("drum steps", |stage| {
-            stage.open(0, 0);
-            stage.press(white(0));
-        }),
-        ("chops", |stage| {
-            stage.open(1, 3);
-            for chop in 0..16 {
-                stage.tap(white(chop));
-                stage.turn(Knob::Select, 1);
-            }
-        }),
-        ("melody", |stage| stage.open(3, 0)),
-        ("low melody", |stage| {
-            stage.open(2, 0);
-            stage.press(white(0));
-            stage.turn(Knob::Select, 20);
-            stage.turn(Knob::Algorithm, i8::MIN);
-        }),
-        ("sampler", |stage| {
-            stage.turn(Knob::Select, 1);
-            stage.tap(button(Button::Edit));
-            stage.tap(white(5));
-        }),
-        ("chop", |stage| {
-            stage.turn(Knob::Select, 1);
-            stage.tap(button(Button::Edit));
-            stage.chord(white(2), button(Button::Edit));
-        }),
-        ("close chop", |stage| {
-            stage.turn(Knob::Select, 1);
-            stage.tap(button(Button::Edit));
-            stage.chord(white(2), button(Button::Edit));
-            stage.turn(Knob::Presets, 1);
-            stage.turn(Knob::Select, 1);
-            stage.turn(Knob::Three, 9);
-        }),
-    ];
     let mut pictures = Vec::new();
-    for (name, open) in views {
-        let mut stage = Stage::with_demo();
+    for (name, open) in VIEWS {
+        let mut stage = Stage::with_projects();
+        stage.interface.set_asks_to_save(true);
         open(&mut stage);
         stage.draw();
         let picture = stage.drawn_from(0);
@@ -182,7 +391,42 @@ fn no_screen_depends_on_where_its_strips_start() {
         pictures.push(picture);
     }
     let checksums: Vec<u32> = pictures.iter().map(|picture| checksum(picture)).collect();
-    assert_eq!(checksums, CHECKSUMS);
+    assert!(checksums == CHECKSUMS, "{checksums:#010x?}");
+}
+
+/// A firmware with one step in each block of 128 frames has 38 of them in 0.11 s.
+#[test]
+fn a_turn_on_a_page_of_a_sound_takes_few_steps() {
+    const MOST: usize = 38;
+    let steps = |stage: &mut Stage| {
+        stage.read_waveforms();
+        1 + core::iter::from_fn(|| (!stage.draw_step().0).then_some(())).count()
+    };
+    let synthesizer = (1..8).map(|page| (None, page));
+    let hits = (0..8).flat_map(|hit| (1..5).map(move |page| (Some(hit), page)));
+    let mut slow = Vec::new();
+    for (hit, page) in synthesizer.chain(hits) {
+        let mut stage = Stage::with_demo();
+        match hit {
+            Some(hit) => open_hit(&mut stage, hit, page),
+            None => open_page(&mut stage, page),
+        }
+        let opened = steps(&mut stage);
+        let turns = [
+            (Knob::One, 3),
+            (Knob::Two, 9),
+            (Knob::Three, -5),
+            (Knob::Four, 12),
+        ];
+        let turns = turns.map(|(knob, detents)| {
+            stage.turn(knob, detents);
+            steps(&mut stage)
+        });
+        if turns.into_iter().any(|steps| steps > MOST) {
+            slow.push((hit, page, opened, turns));
+        }
+    }
+    assert!(slow.is_empty(), "{slow:?}");
 }
 
 #[test]
@@ -234,7 +478,7 @@ fn a_melody_scrolls_by_a_row_an_octave_or_to_its_highest_note() {
     stage.open(2, 0);
     stage.tap(white(0));
     let row = first_marked(&stage).unwrap();
-    stage.turn(Knob::Presets, -1);
+    stage.chord(button(Button::Seq), button(Button::OctaveDown));
     assert_eq!(first_marked(&stage), Some(row - 12 * 13));
     stage.turn(Knob::Algorithm, 3);
     assert_eq!(first_marked(&stage), Some(row - 9 * 13));
@@ -291,6 +535,11 @@ fn a_change_of_any_channel_or_of_the_order_of_pixels_is_sent() {
     }
 }
 
+static TILE: Sprite = {
+    static COLOURS: Palette = Palette::new(&[Colour::new(99, 0, 0), Colour::new(0, 99, 0)]);
+    Sprite::new(4, &COLOURS, &[0x12, 0x01, 0x11, 0x02])
+};
+
 /// A shape with random numbers: its kind, its area, its corner, a part, and its colour.
 #[derive(Clone, Copy)]
 struct RandomShape([i16; 8]);
@@ -310,6 +559,40 @@ impl RandomShape {
                 Area::new(x * 16 + part, y * 16 + radius, width * 5, height * 5),
                 colour,
             ),
+            5..=8 => {
+                let row = |column: i16| {
+                    let way = (column - part).max(0) * radius;
+                    y * 16 + way.min(height * 16)
+                };
+                let layer = match kind {
+                    5 => {
+                        let lines = (0..width).map(|column| (row(column), (y + height) * 16));
+                        return canvas.lines(area, lines, colour);
+                    }
+                    6 => Layer::Below(colour),
+                    7 => Layer::BothSides(colour),
+                    _ => Layer::Line(20, colour),
+                };
+                canvas.curve(area, &[layer], 100, |rows| {
+                    for (row_of, column) in rows.iter_mut().zip(-1..) {
+                        *row_of = row(column);
+                    }
+                });
+            }
+            9 => {
+                let ends = [x + part % width, x + width, x + width + radius];
+                let shades = [colour, Colour::new(9, 9, 200), Colour::new(200, 9, 9)];
+                let stripes: Vec<_> = ends.into_iter().zip(shades).collect();
+                canvas.stripes(area, &stripes);
+            }
+            10 => canvas.sprite(&TILE, (x, y), radius % 2 == 1),
+            11 => {
+                let row = |column: i16| y + ((column - part).max(0) * radius).min(height);
+                let crest = Colour::new(9, shade, 200);
+                let row = |column: i16| u8::try_from(row(column).clamp(0, 255)).unwrap();
+                let surface: Vec<u8> = (0..width).map(row).collect();
+                canvas.ground(area, &surface, crest, colour);
+            }
             _ => canvas.text(
                 &SMALL,
                 ["1", "R108", "C#2"][usize::from(shade / 100)],
@@ -329,7 +612,7 @@ fn every_change_of_any_shape_reaches_the_display() {
         random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         i16::try_from((random >> 8) % u32::from(end.unsigned_abs())).unwrap()
     };
-    let ends = [6, 260, 260, 120, 120, 14, 210, 5];
+    let ends = [13, 260, 260, 120, 120, 14, 210, 5];
     let offsets = [0, -10, -10, 1, 1, 0, 0, 0];
     let mut shapes = [RandomShape([0; 8]); 9];
     let mut picture = Picture::new();
@@ -392,11 +675,12 @@ fn a_playing_clip_redraws_only_what_moves() {
 
 /// Compares the strips that are named from what a screen shows with a search through all
 /// of them, on every screen and with clips that play, wait, and change. Each step names
-/// the screen that it opens and tells whether something moves there by itself.
+/// the screen that it opens and tells whether something moves there by itself, apart from the
+/// water of the overview.
 #[test]
 fn no_strip_with_a_change_is_left_out() {
     type Case = (Screen, bool, fn(&mut Stage));
-    let steps: [Case; 16] = [
+    let steps: [Case; 20] = [
         (Screen::Overview, true, |stage| stage.tap(black(6))),
         (Screen::Overview, true, |stage| stage.tap(white(1))),
         (Screen::Overview, true, |stage| stage.tap(white(6))),
@@ -427,8 +711,22 @@ fn no_strip_with_a_change_is_left_out() {
             stage.chord(white(3), button(Button::Edit));
         }),
         (Screen::Chop, false, |stage| stage.turn(Knob::Four, 2)),
+        (Screen::Projects, false, |stage| {
+            stage.tap(button(Button::Home));
+            stage.tap(button(Button::Home));
+            stage.turn(Knob::One, 1);
+            stage.tap(button(Button::Home));
+        }),
+        (Screen::Projects, false, |stage| stage.turn(Knob::Select, 1)),
+        (Screen::SaveQuestion, false, |stage| {
+            stage.tap(button(Button::Sel));
+        }),
+        (Screen::Overview, false, |stage| {
+            stage.tap(button(Button::Save));
+        }),
     ];
-    let mut stage = Stage::with_demo();
+    let mut stage = Stage::with_projects();
+    stage.interface.set_asks_to_save(true);
     let mut searched = Picture::new();
     let mut number = 0;
     for (place, (screen, is_moving, step)) in steps.into_iter().enumerate() {
@@ -445,9 +743,16 @@ fn no_strip_with_a_change_is_left_out() {
             }
             stage.read_waveforms();
             let expected = stage.draw_searched(&mut searched, number);
+            let above_the_water = ..216 * 240;
+            let before = stage.display[above_the_water].to_vec();
             assert_eq!(stage.draw(), expected, "step {place}, round {round}");
+            let is_moved = if screen == Screen::Overview {
+                stage.display[above_the_water] != before
+            } else {
+                expected > 0
+            };
             if round > 0 {
-                moved += usize::from(expected > 0);
+                moved += usize::from(is_moved);
             }
             stage.play(41);
         }
@@ -480,7 +785,8 @@ fn the_playhead_leaves_no_trace_when_it_changes_the_page() {
     }
 }
 
-/// A step draws the shapes at most once, and sends at most a limited part of a strip.
+/// The shapes that a step only counts take time too, so it goes through them a few times at
+/// most. It sends at most one limited part of a strip.
 #[test]
 fn a_step_does_a_limited_amount_of_work() {
     let mut stage = Stage::with_demo();
@@ -493,21 +799,26 @@ fn a_step_does_a_limited_amount_of_work() {
         let mut is_complete = false;
         while !is_complete {
             let before = calls.get();
+            let mut regions = 0;
             is_complete = picture.draw_next(
                 stage.interface.shown(&stage.session, now),
                 |canvas| {
                     calls.set(calls.get() + 1);
                     stage.interface.draw(canvas, &stage.session, now);
                 },
-                |region| assert!(region.width() <= WIDEST, "{} pixels", region.width()),
+                |region| {
+                    regions += 1;
+                    assert!(region.width() <= WIDEST, "{} pixels", region.width());
+                },
             );
-            assert!(calls.get() - before <= 1);
+            assert!(calls.get() - before <= 5, "{} calls", calls.get() - before);
+            assert!(regions <= 1, "{regions} regions");
             steps += 1;
         }
         (steps, calls.get())
     };
     let (steps, calls) = round(&stage);
-    assert_eq!(steps, calls);
+    assert!(steps < calls, "{steps} steps and {calls} calls");
     for _ in 0..3 {
         assert_eq!(round(&stage), (1, 0), "nothing changed");
     }
