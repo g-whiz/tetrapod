@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-25 |
+| Date | 2026-12-27 |
 | Applies to | The clock switch and the status message in `vave-firmware`, and their emulator tests |
 
 ## Abstract

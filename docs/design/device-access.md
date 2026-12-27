@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-25 |
+| Date | 2026-12-27 |
 | Applies to | Every agent and person that connects to, reads, or flashes the unit |
 
 ## Abstract

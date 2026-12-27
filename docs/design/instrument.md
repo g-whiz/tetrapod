@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-26 |
+| Date | 2026-12-27 |
 | Applies to | The crates `vave-app` and `vave-panel`, and the display, the panel, and the main loop of `vave-firmware` |
 
 ## Abstract
@@ -86,7 +86,7 @@ Only the images that call `App::play_demo` hold the measurement, and of the imag
 | Misses | The starts of 8 functions, whole functions, and 4 KiB of constants, from the last to the first. Constants with a distance of 256 bytes in both directions, and from the word 8 or 15 of a line on. All 4 KiB of the constants with a distance of 16 and 4 bytes. Each case comes after other code or constants. | Whether a miss alone costs more than one in order, and whether the place in the line matters |
 | Limits | 25 to 33 KiB of code or constants, 20 to 28 KiB of both in turn, and the limiter four times in a row | Which sizes still fit into the cache |
 
-Each group starts with the loop, whose mean shows what the interrupts take then. A case runs once before its time is taken. The cases with other code or other constants before them run that instead. The functions of 1 KiB are exactly this long on the device and lie one after another. The two places of a loop differ in their distance from a multiple of 4 bytes. This depends on the lengths of the functions, which only the disassembly shows, and it was checked there for the build of 2026-12-27. The compiler writes the loop `FloatSum` in 46 bytes at one place and in 36 at the other, so its two times also differ by that.
+The groups from `Code` to `Sound` start with the loop, whose mean shows what the interrupts take then. The other four groups hold no such loop. A case runs once before its time is taken. The cases with other code or other constants before them run that instead. The functions of 1 KiB are exactly this long on the device and lie one after another. The two places of a loop differ in their distance from a multiple of 4 bytes. This depends on the lengths of the functions, which only the disassembly shows, and it was checked there for the build of 2026-12-27. The compiler writes the loop `FloatSum` in 46 bytes at one place and in 36 at the other, so its two times also differ by that.
 
 The smallest time of a case that is shorter than the 200 us between two interrupts is one without any. That is exact to one tick, which is 13 cycles.
 
@@ -169,7 +169,7 @@ A byte that takes longer than 50 ms ends the start-up, and the driver of `fm1` h
 
 ## 5. The Service Interrupt
 
-TIMER2 is the only periodic interrupt. It comes every 200 us and reads one column of the panel. Every fifth time it also polls USB, calls the recovery core, and sends answers, as Section 7 of `docs/design/recovery-core.md` specifies. The interval of the core is therefore 1 ms.
+TIMER2 is the only periodic interrupt. It comes every 200 us and reads one column of the panel. Every fifth time it also polls USB, calls the recovery core, and sends answers, as Section 5.2 of `docs/design/recovery-core.md` specifies. The interval of the core is therefore 1 ms.
 
 `fm1` recommends 10,000 scans a second. The firmware makes 5,000, because each one waits 10 us for the selected column to settle [BSP-PANEL]. A sweep over all columns takes 2.2 ms.
 

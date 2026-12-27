@@ -455,7 +455,7 @@ This is a proposal for `just device-cost`:
 
 - It prints a second figure for each kernel, with the misses of this model. The present figures stay beside it.
 - The figure of a kernel depends on where the linker places its code. It is therefore given for the image that is built, and a later build can differ.
-- The new figure becomes the main one when its largest error for the share of a core in the songs is at most 5%. It is 10% now, so a decision takes the measured times of the unit.
+- The new figure becomes the main one when its largest error for the share of a core in the songs is at most 5%. It is 7% now (Section 2.5.9 of `docs/research/hardware.md`), so a decision takes the measured times of the unit.
 
 The high value takes 10 cycles for each conditional branch that is taken. The low value takes 7.5 for a forward branch and 6.3 for a backward one, which is what regular loops on an FM-1 pay for each pass [MATRYOSHKA]. A regular loop is therefore not nearly free. The unit gave 6 cycles for each pass of the shortest loop. A branch that changes its direction irregularly costs no more than a regular one (Section 2.2.2 of `docs/research/hardware.md`).
 
@@ -647,7 +647,7 @@ On the unit, level 3 took 10% off the slowest block of the full load and 13% off
 
 A profile sets the level for each package, so the EQ and the filter would need a crate of their own. The attribute that sets it for a function is unstable, and marking the functions for size made the slowest load slower than at `"s"`, probably because the compiler no longer inlined small functions into them.
 
-The profile of the firmware sets `opt-level = 3` for `vave-dsp`, `vave-mod`, and `vave-engine`, and `"s"` for the rest. With the voices of the engine, the slowest load does not fit into both cores at `"s"`, and no saving in single kernels came close to the difference. The setting has these effects (calibrated estimates in thousands of cycles, and sizes from the linked images):
+The profile of the firmware builds the sound engine at `opt-level = 3` and the crates that the table in Section 3.3 of `docs/design/device-toolchain.md` names at `"s"`. With the voices of the engine, the slowest load does not fit into both cores at `"s"`, and no saving in single kernels came close to the difference. The setting has these effects (calibrated estimates in thousands of cycles, and sizes from the linked images):
 
 | Item | All at `"s"` | Engine at 3 |
 | --- | --- | --- |
@@ -829,7 +829,7 @@ A write-back is no case of its own. The songs change only the RAM, and no source
 
 Three questions of the earlier list cannot be answered without a new hash:
 
-- `rep`: the compiler emits none with the present options. An earlier version of this section counted 39 in the image, but all of them are the data of jump tables that the disassembler reads as instructions. The option `--pi32v2-rep-loops` would turn them on for the whole image, and `scripts/device-toolchain.bash`, where the options are set, is on the dependency list.
+- `rep`: the compiler emits none with the present options. A disassembly of the image shows 39 of them, and all are the data of jump tables that the disassembler reads as instructions. The option `--pi32v2-rep-loops` would turn them on for the whole image, and `scripts/device-toolchain.bash`, where the options are set, is on the dependency list.
 - Dual 16-bit instructions: the compiler emits none. A sum of products of 16 bits becomes two loads, a product, and an addition, and a sum with a limit becomes an addition and `sat16`.
 - Two integer instructions without a load or a store: the compiler marks no such pair in the loop `TwoSums`.
 
@@ -948,7 +948,7 @@ Step 6 follows only if the tests 1 and 3 to 5 end as described.
 
 #### RAM
 
-The build of `feature/engine-in-ram` has 3,784 bytes left between its code in RAM, which takes 93,228 bytes, and the stacks (state of commit `e6da813c`). The stacks of 4,608 bytes of an earlier version of this plan do not fit into that. The stacks of felucca-bsp take 3,072 bytes and leave 712 for the worker, the check words, and the times of the handler (calculated). If this is not enough, 1 KiB of code leaves the list `ram-code.txt`.
+The build of `feature/engine-in-ram` has 3,784 bytes left between its code in RAM, which takes 93,228 bytes, and the stacks (state of commit `e6da813c`). The stacks of felucca-bsp take 3,072 bytes and leave 712 for the worker, the check words, and the times of the handler (calculated). If this is not enough, 1 KiB of code leaves the list `ram-code.txt`.
 
 #### Safety of the Counters of Stalls
 

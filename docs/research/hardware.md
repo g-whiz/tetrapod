@@ -476,7 +476,7 @@ This table is for lower bounds. It holds the lowest cost that a case on the unit
 | Missing line of 64 bytes, instructions | 484 in order and 746 after a jump | 320 MHz (fitted, Section 2.5.9) |
 | Missing line of 64 bytes, constants | 473 when most of the line is read | 320 MHz (fitted, Section 2.5.9) |
 
-- The first version of this table, from the second image, gave 4.5 cycles for the 64-bit product. The case waited for the products, and its smallest time was not kept. It also gave 4 bytes for a cycle for loads of 64 bits and 8 for stores. The disassembly shows that the compiler writes each of these as two accesses of 32 bits, so no case has shown the speed of a true 64-bit access.
+- The compiler writes each load and store of 64 bits as two accesses of 32 bits, so no case has shown the speed of a true 64-bit access.
 - No case shows two integer instructions in a cycle without a load or a store. The loop `TwoSums` takes one cycle for each of its 16 operations.
 - The stores fit a RAM that takes one write in 1.5 cycles and lets the core go on while one write waits (inferred). For n stores in a row, this gives n and half a cycle for each one after the second.
 - Evenkeel gives 6.8 cycles for a load of 16 bits from RAM and 5.2 for a multiply-add in a chain, at 360 MHz ([EVENKEEL] `firmware/main.c`, code, High). This unit confirms neither.
