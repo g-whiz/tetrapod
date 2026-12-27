@@ -449,15 +449,20 @@ EOF
 "${root}/scripts/check-frame-sizes" "${work}/largest-frame.elf" >/dev/null
 
 # The list of the functions that run from RAM, with one name too many, with one that stays
-# in flash, and with one too few.
+# in flash, and with one too few. A function of the application gets the name of one of the
+# engine, because the list cannot move it.
 ram_code="${root}/crates/vave-firmware/ram-code.txt"
 { cat "${ram_code}"; echo "11vave_engine*no_such_function"; } >"${work}/unknown-function.txt"
-{ cat "${ram_code}"; echo "11vave_engine3kit*3Kit6render"; } >"${work}/function-in-flash.txt"
+{ cat "${ram_code}"; echo "11vave_engine*8in_flash"; } >"${work}/function-in-flash.txt"
 sed '$d' "${ram_code}" >"${work}/function-too-few.txt"
 expect_failure "it holds no function for 11vave_engine*no_such_function" \
     "${root}/scripts/check-ram-code" "${work}/unknown-function.txt" "${images}/vave-firmware-test.elf"
+picture="$("${toolchain}/llvm/bin/llvm-nm" --format=just-symbols "${images}/vave-firmware-test.elf" |
+    grep '^_R.*8vave_app3app7picture$')"
+"${toolchain}/llvm/bin/llvm-objcopy" --redefine-sym "${picture}=_RNvCs1_11vave_engine8in_flash" \
+    "${images}/vave-firmware-test.elf" "${work}/function-in-flash.elf"
 expect_failure "is not in RAM" \
-    "${root}/scripts/check-ram-code" "${work}/function-in-flash.txt" "${images}/vave-firmware-test.elf"
+    "${root}/scripts/check-ram-code" "${work}/function-in-flash.txt" "${work}/function-in-flash.elf"
 expect_failure "no pattern names" \
     "${root}/scripts/check-ram-code" "${work}/function-too-few.txt" "${images}/vave-firmware-test.elf"
 expect_failure "it has no section for code in RAM" \
@@ -513,16 +518,26 @@ copy="$("${toolchain}/llvm/bin/llvm-nm" --format=just-symbols "${images}/vave-fi
 "${toolchain}/llvm/bin/llvm-objcopy" --add-symbol "${copy}=.text:0x0,function" "${work}/no-copy.elf" "${work}/late-copy.elf"
 expect_failure "in RAM, which may not be there yet" \
     "${root}/scripts/check-ram-code" "${ram_code}" "${work}/late-copy.elf"
-# Lets an entry of an interrupt lie in a function of the engine in flash that ends with a jump
-# to one in RAM, and in which no call leads there.
+# Lets a function of the application start with a jump into RAM, which is right after the
+# copy, and then lets an entry of an interrupt lie there. No call leads into RAM on that way.
+# The list cannot name this function, so it always stays in flash.
 tail="$("${toolchain}/llvm/bin/llvm-nm" --format=posix "${images}/vave-firmware-test.elf" |
-    sed -n 's/^_R.*8vave_dsp5noise.*5Noise3set [tT] \([0-9a-f]*\) .*/\1/p')"
-text="$("${toolchain}/llvm/bin/llvm-readelf" --wide --sections "${images}/vave-firmware-test.elf" |
-    sed -n 's/^ *\[ *[0-9]*\] \.text  *[A-Z]*  *\([0-9a-f]*\) .*/\1/p')"
-[[ -n "${tail}" && -n "${text}" ]] || die "the test build has no function that ends with a jump into RAM"
-printf -v tail '0x%x' "$((16#${tail} - 16#${text}))"
+    sed -n 's/^_R.*8vave_app3app7picture [tT] \([0-9a-f]*\) .*/\1/p')"
+section="$("${toolchain}/llvm/bin/llvm-readelf" --wide --sections "${images}/vave-firmware-test.elf" |
+    sed -n 's/^ *\[ *[0-9]*\] \.text  *[A-Z]*  *\([0-9a-f]*\) \([0-9a-f]*\) .*/\1 \2/p')"
+[[ "${tail}" =~ ^[0-9a-f]+$ && -n "${section}" ]] || die "the test build has not one function that draws a picture"
+tail="$((16#${tail} - 16#${section% *}))"
+assemble "${work}/picture-jump.o" <<EOF
+1:
+goto 1b + $((16#${place} - 16#${section% *} - tail))
+EOF
+"${toolchain}/llvm/bin/llvm-objcopy" --output-target=binary "${work}/picture-jump.o" "${work}/picture-jump.code"
+cp -- "${images}/vave-firmware-test.elf" "${work}/picture-jump.elf"
+dd if="${work}/picture-jump.code" of="${work}/picture-jump.elf" bs=1 conv=notrunc status=none seek="$((tail + 16#${section#* }))"
+"${root}/scripts/check-ram-code" "${ram_code}" "${work}/picture-jump.elf" >/dev/null
+printf -v tail '0x%x' "${tail}"
 for entry in vave_service_entry fm1_timer5_isr vave_exception_entry; do
-    "${toolchain}/llvm/bin/llvm-objcopy" --strip-symbol="${entry}" "${images}/vave-firmware-test.elf" "${work}/no-${entry}.elf"
+    "${toolchain}/llvm/bin/llvm-objcopy" --strip-symbol="${entry}" "${work}/picture-jump.elf" "${work}/no-${entry}.elf"
     expect_failure "it does not hold ${entry}" \
         "${root}/scripts/check-ram-code" "${ram_code}" "${work}/no-${entry}.elf"
     "${toolchain}/llvm/bin/llvm-objcopy" --add-symbol "${entry}=.text:${tail},function" "${work}/no-${entry}.elf" "${work}/tail-${entry}.elf"
