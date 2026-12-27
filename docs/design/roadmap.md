@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-26 |
+| Date | 2026-12-27 |
 | Applies to | The order of the work, from the repository to the full feature set |
 
 ## Abstract
@@ -78,6 +78,8 @@ The timing program has answered parts of these questions before M4, on CPU0, in 
 
 Question 9 is a point for a later session on the unit, because no image measures it yet. An image without the interface and the sequencer gives only an upper limit, so M5 has to repeat the measurement.
 
+The owner also wants the real sound engine measured on the unit, to see how much processor time has to be saved, and tests that make the emulator more accurate (OD-167). The first comparison of both is in Section 2.4 of `docs/research/hardware.md`. This measurement belongs to M4 and comes before new sound features are promised (proposal).
+
 If the answers show that the plan does not fit, sound design depth comes first (OD-5). The first step is then a control tick of 64 frames (OD-51), which removes no feature, the second is one drum track instead of two (OD-52), and the third is fewer voices. Section 5.3 of `docs/design/benchmark.md` gives the whole order.
 
 ## 5. First Playable Version
@@ -111,7 +113,7 @@ Swing, live recording, and the external clock come right after the first playabl
 | Note effects | The core effects of OD-25, with the tunings of OD-30 and OD-31, for the synthesizer. The rhythm effects of OD-33 for the drum kit and the sampler. Bouncing repeats come later than the core effects (OD-26). The proposed order of the core effects is the one in which OD-25 lists them. |
 | Presets | 12 user presets that projects share (OD-150), factory presets (OD-152), and their screens. They need the looks and the project store of M6, a format of their own, and a wider flash allow-list (Section 8 of `docs/design/tetra.md`). |
 | Arrangement | 4 clips per track (OD-37) and 4 scenes (OD-56). Key and mode per scene need the scenes, so they arrive here and not with the note effects (OD-32). A scene has no tuning, because tuning is only a note effect of each track (OD-45). |
-| Sampler | The sampler engines and features of OD-144. Section 4.2.7 of `docs/design/engine.md` describes them and says under which condition they fit. The proposed order is the larger record of a stored chop (Section 5.4 of `docs/design/project-format.md`), then the reader with reverse, both loops, and the speed limit, then the movable start and Crunch, then Stretch (OD-141), Freeze, the keys mode, and Cycle. Section 8 of `docs/design/project-format.md` says why the record comes first. Shot mode with its fade-out (OD-153, Section 4.2.8 of `docs/design/engine.md`) also needs this record, and its place in the order is open. |
+| Sampler | The sampler engines and features of OD-144. Section 4.2.7 of `docs/design/engine.md` describes them and says under which condition they fit. The proposed order is the larger record of a stored chop (Section 5.4 of `docs/design/project-format.md`), then the reader with reverse, both loops, and the speed limit, then the movable start and Crunch, then Stretch (OD-141), Freeze, the keys mode, and Cycle. Section 8 of `docs/design/project-format.md` says why the record comes first. Shot mode with its fade-out (OD-153, Section 4.2.8 of `docs/design/engine.md`), an attack and a release for each chop (OD-164), and a speed, pitch, level, and pan for each chop (OD-163) also need this record. Their place in the order is open. |
 | Insert effects | Compressor, gate, multiband EQ, and ring modulation |
 | Sends | One free effect for each of the two sends, with delay and reverb at the start (OD-113). The free effects replace the fixed delay and the fixed reverb of the engine and the stored format. The format should change before its version 1 is fixed (proposal, Section 8 of `docs/design/project-format.md`). |
 | Filters | Acid or dirty, then comb, formant, and phaser (owner's order) |

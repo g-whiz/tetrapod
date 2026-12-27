@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-25 |
+| Date | 2026-12-27 |
 | Applies to | The M-VAVE FM-1, for the design of the firmware and of the hardware crates |
 
 ## Abstract
@@ -14,7 +14,7 @@ The FM-1 is built on a JieLi AC791N system on chip with two 32-bit cores, 578 KB
 
 This document covers the hardware. `docs/research/device-safety.md` covers flashing and recovery, and `docs/research/feasibility.md` covers what the hardware can carry.
 
-This project has read the flash of one unit (Section 4.2), timed instructions on it (Section 2.2), measured the clock of its own firmware (Section 2.3), and read the battery count (Section 8). Every other figure in this document comes from a source, and "measured" means that the source says it measured. The research was done on 2026-12-22, and Section 2.1 on 2026-12-23. It has two parts. The first read web pages, mostly through a tool that summarizes them. The second read the repositories of the main projects, and its result is used wherever the two disagree.
+This project has read the flash of one unit (Section 4.2), timed instructions on it (Section 2.2), measured the clock of its own firmware (Section 2.3), compared the time for its sound with the emulator (Section 2.4), and read the battery count (Section 8). Every other figure in this document comes from a source, and "measured" means that the source says it measured. The research was done on 2026-12-22, and Section 2.1 on 2026-12-23. It has two parts. The first read web pages, mostly through a tool that summarizes them. The second read the repositories of the main projects, and its result is used wherever the two disagree.
 
 The Evidence column uses these words:
 
@@ -231,6 +231,25 @@ This project measured the clock on 2026-12-24, in the session of Section 4.9 of 
 - The firmware switches only if it finds the clock registers as the V15 bootloader leaves them, apart from reserved bits. M-Bootloader 3.1 therefore hands over that state, which means 360 MHz (inferred). The speed before the switch was not measured.
 
 One unit was measured, with the test build.
+
+### 2.4. Sound and Display Compared With the Emulator
+
+On 2026-12-27, this project ran the silent test build of commit `520f8086` on its unit. The branch of that commit is not merged. The build computes the simple sounds of `vave-demo`. The firmware timed its own blocks of 256 frames, and its status message gave the mean of each interval of about 5 s. While the song played, the means were 90 to 105% of the time of a block.
+
+The table compares the unit with two figures from a profile of the same build in the emulator, made by this project. The plain count takes one cycle for each instruction. The calibrated estimate uses the costs of single instructions from Section 2.2, as the estimates in Section 5.5 of `docs/design/benchmark.md` do. All shares are of the time of a block:
+
+| State of the song | On the unit (measured) | Plain count | Calibrated estimate | Unit divided by plain count (calculated) | Unit divided by calibrated estimate (calculated) |
+| --- | --- | --- | --- | --- | --- |
+| Stopped | 67% | 28% | 43% | 2.4 | 1.6 |
+| Scene 15 | 93% | 43% | 63% | 2.2 | 1.5 |
+| Scene 17 | Up to 105% | 49% | 73% | Up to 2.1 | Up to 1.4 |
+
+- The scenes were matched to the intervals by the times in a video. The row of scene 15 holds the interval that fits it best.
+- While the song was stopped, about 451,000 cycles of a block are missing from the calibrated estimate (calculated for 320 MHz). Misses of the instruction cache are the likely cause (inferred).
+- The display fell from 25 pictures per second while the song was stopped to between 0 and 2 while it played. The main loop draws only when no block is due, so nearly no time was left for drawing.
+- Blocks came late in the intervals whose mean was above 100%.
+
+One build ran on one unit. The full sound engine with a song has not been measured, and its factors can differ. The clock was not recorded with these figures.
 
 ## 3. FFT and Other DSP Units
 

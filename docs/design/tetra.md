@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-26 |
+| Date | 2026-12-27 |
 | Applies to | The mascot Tetra, the looks that stand in place of names, and the presets of the instruments |
 
 ## Abstract
@@ -195,7 +195,7 @@ The largest preset of each instrument therefore fits in 1 KiB. The present inser
 
 Two limits apply:
 
-- A sector of 4 KiB holds 4 presets of 1 KiB only if nothing else is in it. If each sector gets a header and a confirmation on pages of their own, as in the project store, they take 512 bytes. Each preset then has 896 bytes. The sampler with note effects of the largest size leaves only 2 of them free.
+- A sector of 4 KiB holds 4 presets of 1 KiB only if nothing else is in it. If each sector gets a header and a confirmation on pages of their own, as in the project store, they take 512 bytes. Each preset then has 896 bytes. The sampler with note effects of the largest size leaves only 2 of them free, or 8 without `Speed`, `Attack`, and `Release`, which Section 5.4 of `docs/design/project-format.md` proposes to remove.
 - A new parameter of an instrument adds 2 bytes. The planned engines of the sampler (OD-144) add some. A sampler with all 128 values that the project format allows would take 1,048 bytes without look and macros, and would not fit in 1 KiB.
 
 The build should check the largest preset of the catalogue, as `Catalogue::new` does for projects.

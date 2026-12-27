@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-25 |
+| Date | 2026-12-27 |
 | Applies to | Milestone M4: the first DSP code of `vave-dsp`, the benchmark image, and the decisions that its results settle |
 
 ## Abstract
@@ -443,6 +443,8 @@ The measurement covers one address and one pair of instructions, so it does not 
 
 The calibrated value is the main figure of this section. A case is within the limits by the estimate if the calibrated value plus 3% stays below the limit of each core. The 3% are the largest error of a load, rounded up. They cover only the error of the model for a whole load, in RAM at 48 MHz on one core. The error for the part of each core was not measured. Cache misses, the work of the other core, flash reads, envelopes, and note effects are not in the 3%, and all of them together have to fit into the cycles that are left. No row below shows that a load fits. Only the benchmark image at 320 MHz can show that.
 
+On 2026-12-27, a build with simple sounds took about 1.4 to 1.6 times its calibrated value on the unit, probably because of misses of the instruction cache (Section 2.4 of `docs/research/hardware.md`). That is 2.1 to 2.4 times the plain count of the emulator, which takes one cycle for each instruction and which this section does not use. Every statement here and in Section 5.6 that a load or a song fits is an estimate without this effect.
+
 The high value takes 10 cycles for each conditional branch that is taken. The low value takes 7.5 for a forward branch and 6.3 for a backward one, which is what regular loops on an FM-1 pay for each pass [MATRYOSHKA]. A regular loop is therefore not nearly free. The unit gave 6 cycles for each pass of the shortest loop. A branch that changes its direction irregularly costs no more than a regular one (Section 2.2.2 of `docs/research/hardware.md`).
 
 The tables show the slowest block of each load in thousands of cycles, with the whole image at `opt-level = "s"`, and with `opt-level = 3` for the sound engine. The profile of the firmware uses the second setting, as the end of this section explains. CPU1 may use 742, CPU0 371, and both together 1,114. "Left" is the limit less the calibrated value plus 3%, so a negative number is over the limit. "Other core" is what the work of the other core adds, at 0.1 cycle for each instruction [MATRYOSHKA-EMU]. The instructions are counted by `just device-cost`:
@@ -704,7 +706,7 @@ CPU1 may use 742, CPU0 371, and both together 1,114. The columns "Left" include 
 | `song-slowest` with a break track in place of one synthesizer (calculated) | 395 | 712 | 1,107 | -35 | 9 | - | - |
 | `song-slowest` with a control tick of 64 frames, OD-51 (calculated) | 409 | 658 | 1,067 | -50 | 65 | - | - |
 
-- `song-busy` fits on both cores by the estimate, also with the work of the other core. If the master chain gets its EQ and compressor, 83 of the 148 are left on CPU1 after the work of the other core. The table below shows what other inserts leave.
+- `song-busy` fits on both cores by the estimate, also with the work of the other core, but the estimate leaves out the slowdown that Section 5.5 reports. If the master chain gets its EQ and compressor, 83 of the 148 are left on CPU1 after the work of the other core. The table below shows what other inserts leave.
 - The load of a whole patch adds 43 to its block, which is the difference between `song-load` and `song-busy`. The value for CPU0 is calculated from it. The song still fits, also with the load on CPU1, where 103 are then left (calculated). The loaded patch has the same kinds of inserts, so no slot crossfades.
 - A crossfade of all three slots at the load takes 71 more in a trial with an earlier build. CPU0 then lacks 36 and the work of the other core, and CPU1 has 30 left, which is about the work of the other core (calculated). A patch with other kinds of inserts costs about as much, so its load does not fit on CPU0.
 - `song-drums` is ordinary music, because two drum tracks are allowed. It fits on CPU1, also with the work of the other core. On CPU0, its two synthesizers are 3 over the limit, and 21 with the work of the other core. This holds for a block in which all voices are taken over at once. The budget of Section 10.1 of `docs/design/engine.md` has to end voices there.
@@ -712,7 +714,7 @@ CPU1 may use 742, CPU0 371, and both together 1,114. The columns "Left" include 
 - A busy load in which every parameter moves has no kernel. It lies between the two.
 - No song changes a module in a slot. The block in which one insert changes takes up to 47 more than the block before, for a change from a distortion to an EQ (Section 8.1 of `docs/design/engine.md`).
 
-Cache misses, reads of samples from flash, the sequencer, and note effects are not in these figures (Section 5.5). A block runs code from 1,200 lines of 64 bytes in `song-slowest` and 1,212 in `song-busy`. That is twice what the cache of 512 lines holds. The hand-made load runs 627. If each line of `song-busy` missed once, this would add 582 to 873 thousand cycles (calculated), so the estimate does not show that the busy song fits. Only the unit can show it.
+Cache misses, reads of samples from flash, the sequencer, and note effects are not in these figures (Section 5.5). A block runs code from 1,200 lines of 64 bytes in `song-slowest` and 1,212 in `song-busy`. That is twice what the cache of 512 lines holds. The hand-made load runs 627. If each line of `song-busy` missed once, this would add 582 to 873 thousand cycles (calculated), so the calibrated value does not show that the busy song fits. Only the unit can show it. Section 5.5 says how far a build with simple sounds exceeded its calibrated value there.
 
 #### Division Between the Cores
 
