@@ -570,3 +570,23 @@ fn only_a_synthesizer_has_engines_to_choose_from() {
     stage.turn(Knob::Algorithm, 1);
     assert_eq!(stage.interface.screen(), Screen::Sound);
 }
+
+#[test]
+fn the_fonts_have_every_character_of_the_labels() {
+    for (on, choices) in [(0, 8), (2, 1), (3, 1)] {
+        for choice in 0..choices {
+            let mut stage = first_screen(on);
+            stage.turn(Knob::Select, choice);
+            stage.tap(button(Button::Edit));
+            for _ in 0..7 {
+                for knob in KNOBS {
+                    for detents in [-127, -127].into_iter().chain([1; 40]).chain([127, 127]) {
+                        stage.turn(knob, detents);
+                        stage.draw();
+                    }
+                }
+                stage.tap(button(Button::OctaveUp));
+            }
+        }
+    }
+}

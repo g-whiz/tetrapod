@@ -702,7 +702,7 @@ FONT_DOC = """///
 FONTS = [
     ("SMALL", "The characters from the space to the tilde for all labels and values.", 13, 600, range(32, 127)),
     ("NARROW", "The letters from the large A to the small z for a name that is too wide in the small size.", 10, 600, range(65, 123)),
-    ("LARGE", "The characters from the plus sign to the small z in a large size.", 22, 500, range(43, 123)),
+    ("LARGE", "The characters from the exclamation mark to the small z in a large size.", 22, 500, range(33, 123)),
 ]
 
 

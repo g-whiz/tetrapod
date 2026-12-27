@@ -1065,8 +1065,18 @@ impl<'pixels> Canvas<'pixels> {
     }
 
     /// Writes a text from `x` on to the right. The row `y` is the middle of its
-    /// capitals.
+    /// capitals. The font needs every character of the text, because the text would say
+    /// something else without the missing ones.
+    ///
+    /// # Panics
+    ///
+    /// Panics in a debug build if the font lacks a character.
     pub fn text(&mut self, font: &Font, text: &str, (x, y): (i16, i16), colour: Colour) {
+        debug_assert_eq!(
+            font.glyphs_of(text).count(),
+            text.len(),
+            "the font lacks a character of {text:?}"
+        );
         let mut x = x;
         for glyph in font.glyphs_of(text) {
             self.icon(&glyph.shape, (x, y), colour);

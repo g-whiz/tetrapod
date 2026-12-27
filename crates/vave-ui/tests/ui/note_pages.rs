@@ -1,9 +1,13 @@
 //! The pages with all values of a note.
 
+use std::collections::HashSet;
+
 use vave_seq::RepeatLevel;
 use vave_ui::{Button, Knob, Screen};
 
 use crate::stage::{Stage, black, button, white};
+
+const KNOBS: [Knob; 4] = [Knob::One, Knob::Two, Knob::Three, Knob::Four];
 
 /// Returns the pages of a note that begins on the second page of a clip.
 fn opened(on: u8) -> Stage {
@@ -118,4 +122,25 @@ fn the_keys_are_dark() {
     stage.press(white(2));
     stage.press(black(2));
     assert_eq!(stage.lit_keys(), (vec![], vec![]));
+}
+
+/// Turns a knob through its range, and returns how many pictures differ.
+fn pictures_of_range(stage: &mut Stage, knob: Knob) -> usize {
+    stage.turn(knob, -127);
+    let mut pictures = HashSet::new();
+    for _ in 0..48 {
+        stage.draw();
+        pictures.insert(stage.drawn_from(0));
+        stage.turn(knob, 1);
+    }
+    pictures.len()
+}
+
+#[test]
+fn every_value_of_a_note_has_a_picture_of_its_own() {
+    let mut stage = opened(2);
+    let sound = KNOBS.map(|knob| pictures_of_range(&mut stage, knob));
+    stage.tap(button(Button::OctaveUp));
+    let rhythm = KNOBS.map(|knob| pictures_of_range(&mut stage, knob));
+    assert_eq!((sound, rhythm), ([32, 33, 33, 21], [33, 8, 9, 3]));
 }
