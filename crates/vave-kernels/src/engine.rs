@@ -159,7 +159,7 @@ pub(crate) const KERNELS: &[Kernel] = &[
     Kernel::from_state(
         "song-load",
         |memory, emit| song::run(memory, &song::LOAD, Share::Both, emit),
-        (80, 0xb451_8fda_4f45_1a1b),
+        (80, 0xe4c5_e7bf_1c7b_2e07),
     ),
     Kernel::from_state(
         "song-drums",
