@@ -376,6 +376,23 @@ assemble_calls "${work}/one-formatter.elf" <<'EOF'
 table:
     .long "<Plain as core::fmt::Display>::fmt"
 EOF
+# Holds a part of the measurement, but no function that its call can lead to.
+assemble_calls "${work}/no-measurement.elf" <<'EOF'
+    [--sp] = rets
+    call 1f
+    pc = [sp++]
+    .globl "<vave_app::app::measurement::Measurement>::step"
+    .type "<vave_app::app::measurement::Measurement>::step",@function
+"<vave_app::app::measurement::Measurement>::step":
+1:
+    [--sp] = rets
+    call r4
+    pc = [sp++]
+    .globl "vave_kernels::probe::add_up"
+    .type "vave_kernels::probe::add_up",@function
+"vave_kernels::probe::add_up":
+    rts
+EOF
 assemble_calls "${work}/register-stack.elf" <<'EOF'
     sp = r4
     rts
@@ -552,6 +569,7 @@ expect_depth_failure "other holds the instruction 'sp = r4'" register-stack.elf
 expect_depth_failure "can call itself" recursion.elf
 expect_depth_failure "core::fmt::write at" formatter.elf
 expect_depth_failure "core::fmt::write can call 1 functions through an address, and the list says 8: <Plain as" one-formatter.elf
+expect_depth_failure "Measurement>::step can call 0 functions through an address, and the list says 1: none" no-measurement.elf
 expect_depth_failure "other leaves with the wrong stack" left-over.elf
 expect_depth_failure "with two depths of the stack" loop.elf
 expect_depth_failure "of the 2048 bytes of the main stack, and 1024 must stay unused" small-main.elf

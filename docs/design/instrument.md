@@ -60,6 +60,8 @@ A version of the crate can measure instead of running the interface, without a n
 
 The second test command `17` since the start replaces the instrument with a measurement, until the next reset. `vave-app` then plays silence, takes no input, and shows no lights. It draws only for the cases beside a transfer in step 6. The recovery core, USB, and the status message go on as before. Nothing writes to the flash.
 
+Only the images that call `App::play_demo` hold the measurement, and of the images for the unit only the test build does. An `App` reaches the measurement through addresses that `play_demo` sets, and its memory is a static of its own, so the linker leaves both out of the release build. That image has 282,708 bytes, and the test build has 578,488. Their static RAM is 191,684 and 436,292 bytes (measured with `just device-size`). The memory is lent once, so only one `App` of a program can measure.
+
 `SongPlayer` of `vave-kernels` plays the songs `song-busy`, `song-load`, `song-drums`, and `song-slowest` (Section 5.6 of `docs/design/benchmark.md`), one block of 128 frames in each call of `advance`. `Probes` of the same crate runs small cases, of which none uses the engine, so their times stay comparable when the engine changes. The audio output and the messages get their turn between two steps. A round consists of these steps:
 
 1. All 8 blocks of each song, with the time of each of the four tracks and of the four stages of the mixer.
@@ -256,7 +258,7 @@ The test build enters download mode after 300 s without a keep-alive message, so
 
 ## 8. Checks
 
-Host tests cover `vave-app`, with samples above full scale for its limit and every brightness of a pulse, and `vave-panel`. One of them compares the start-up with a second copy of the published list.
+Host tests cover `vave-app`, with every value of the measurement for a clock that they set, and with samples above full scale for its limit and every brightness of a pulse, and `vave-panel`. One of them compares the start-up with a second copy of the published list.
 
 `just check-device-sound` and `just check-device-silence` run a script on an image in the emulator. They check this:
 
