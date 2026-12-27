@@ -1,7 +1,5 @@
 //! The screens that shape the sounds of the synthesizers and of the drum kit.
 
-use vave_mod::Patch;
-use vave_seq::{BlockOutput, Event, TickIndex};
 use vave_ui::{Button, HitIndex, Knob, Screen};
 
 use crate::stage::{Stage, black, button, track, white};
@@ -452,43 +450,6 @@ fn a_kit_has_eight_hits() {
     assert_eq!(HitIndex::all().count(), 8);
     assert_eq!(HitIndex::new(7).map(HitIndex::number), Some(7));
     assert_eq!(HitIndex::new(8), None);
-}
-
-#[test]
-fn the_second_eight_white_keys_play_the_hits_quietly() {
-    let mut stage = first_screen(0);
-    for hit in 0..8 {
-        stage.press(white(hit + 8));
-        assert_eq!(stage.starts_within(10), [(0, hit)]);
-        stage.release(white(hit + 8));
-        assert_eq!(
-            turned_kit_values(&mut stage)[3],
-            Some(100 * u16::from(hit) + 10)
-        );
-    }
-    let level = |key: u8| {
-        let mut stage = first_screen(0);
-        stage.press(white(key));
-        let mut output = Box::new(BlockOutput::new());
-        let mut levels = Vec::new();
-        for _ in 0..4 {
-            stage
-                .session
-                .next_block(&[const { Patch::new() }; 4], &mut output);
-            for tick in TickIndex::all() {
-                levels.extend(
-                    output
-                        .events(track(0), tick)
-                        .filter_map(|event| match event {
-                            Event::NoteStart(start) => Some(start.level().number()),
-                            _ => None,
-                        }),
-                );
-            }
-        }
-        levels
-    };
-    assert_eq!((level(3), level(11)), (vec![128], vec![64]));
 }
 
 #[test]

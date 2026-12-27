@@ -38,6 +38,16 @@ fn the_keys_of_each_track_play_its_sounds_until_they_go_up() {
     let mut stage = stage_on_track(0);
     stage.tap(black(4));
     assert_eq!(stage.starts_within(100), [], "no hit is on a black key");
+    stage.press(white(7));
+    for key in 8..16 {
+        stage.press(white(key));
+    }
+    assert_eq!(
+        stage.starts_within(100),
+        [(0, 7)],
+        "and none on keys 9 to 16"
+    );
+    assert_eq!(stage.lit_keys(), (vec![7], vec![]));
 }
 
 #[test]

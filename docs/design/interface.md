@@ -360,7 +360,7 @@ This table gives the functions that change with the screen. A cell or a part of 
 | Pages of a synthesizer | Play the instrument | Play notes (Section 5.6) | - | Change the values of the page (Section 5.11.1) | General function of PRESETS. ALGORITHM: - |
 | Picker | - | - | - | - | ALGORITHM moves through the four engines. SEL confirms, and HOME cancels (OD-140). |
 | Choice of the instrument of a track | - | - | - | - | ALGORITHM moves through the instruments. SEL confirms, and HOME cancels, as in the picker (OD-157). |
-| First screen of a drum track | Play the 8 hits, each on two keys (Section 5.11.3) | Section 5.6 | Chooses the hit, and EDIT opens it (OD-109) | Change the pitch of the kit and three values of the selected hit (Section 5.11.3) | General function of PRESETS. ALGORITHM: - |
+| First screen of a drum track | 1 to 8 play the hits (Section 5.11.3) | Section 5.6 | Chooses the hit, and EDIT opens it (OD-109) | Change the pitch of the kit and three values of the selected hit (Section 5.11.3) | General function of PRESETS. ALGORITHM: - |
 | Pages of a hit | Play the 8 hits, as on the first screen | Section 5.6 | - | Change the values of the page (Section 5.11.4). Those of the first page of a hi-hat are decided (OD-139). | General function of PRESETS. ALGORITHM: - |
 | Grid of the sampler | Highlight and play the 16 chops (OD-68) | Question 4 in Section 6 | - | - | General function |
 | Sound page of the sampler | Highlight and play the 16 chops | Question 4 in Section 6 | - | Change the speed, the pitch, the level, and the pan (Section 5.13). That they share the page is decided (OD-163). | General function |
@@ -667,7 +667,7 @@ Two parts of OD-140 do not work with the present design, and a third is only pro
 
 #### 5.11.3. First Screen of the Drum Kit
 
-The screen shows the 8 hits. Hits 1 to 8 are on the first 8 white keys, and the other 8 white keys play the same hits more quietly. The present code plays them at half the level, which gives a quarter of the gain and makes them 12 dB quieter (question 33 in Section 6). Playing a hit also selects it.
+The screen shows the 8 hits. Hits 1 to 8 are on the first 8 white keys. The other 8 white keys do nothing and are dark, by the owner's decision of 2026-12-27: "No, they should just not do anything". Playing a hit also selects it (proposal).
 
 Knob 1 changes `Pitch`, which all hits share. Knobs 2 to 4 change `Pan`, `Choke`, and `Level` of the selected hit, as on its last page (Section 5.11.4).
 
@@ -775,7 +775,7 @@ The owner answers these questions, unless one names another way.
 30. Does the first screen of a synthesizer show four cards or one picture of the whole sound (Section 5.11.1)? With the cards, which value of each card do knobs 1 to 4 change?
 31. May the filter envelope of a synthesizer take one of the four modulators of the track (Section 5.11.1)? If so, which one does it take, does a new synthesizer already have it, and what do pages 3 and 4 show when other modulators use all four places?
 32. How does the choice of an engine work in detail (OD-140)? Open are the basic sound of each engine, what happens to connections and lanes, and what the picker shows for the engines that do not exist yet. The first playable version has only one (OD-57).
-33. Are hits 1 to 8 on the first 8 white keys, with the same hits more quietly on the other 8 (Section 5.11.3)? How much quieter are they, and does pressing a key also select its hit, as in the grid of the sampler?
+33. Does pressing the key of a hit also select it, as in the grid of the sampler (Section 5.11.3)? The part about keys 9 to 16 was answered on 2026-12-27.
 34. Does the owner agree with the functions of knobs 1 to 4 on the first screen of a drum track (Section 5.11.3)?
 35. Does the owner agree with the pages of the synthesizer and of the hits, apart from the decided first page of a hi-hat (Sections 5.11.1 and 5.11.4)?
 36. Does the user have to confirm a new `Sample` on the last page of a hit? Otherwise, each entry that the knob passes on the way sets the values of the hit to defaults (Section 4.3.2 of `docs/design/engine.md`), and the user loses the old settings.

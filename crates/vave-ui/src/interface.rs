@@ -29,13 +29,6 @@ pub(crate) const ENGINE_IN_USE: u8 = 0;
 /// The rows of the step editor of drums and chops.
 pub(crate) const SOUNDS_IN_VIEW: u8 = 8;
 
-/// The level of the hits on the second eight white keys. Their gain is a quarter of the full
-/// one, which is 12 dB less.
-const QUIET_LEVEL: Level = match Level::new(64) {
-    Ok(level) => level,
-    Err(_) => Level::FULL,
-};
-
 /// A press shorter than this many milliseconds is a tap.
 const TAP_MILLIS: u32 = 350;
 /// After a tap on a note that began at an earlier step, a second tap can follow for
@@ -839,6 +832,10 @@ impl Interface {
 
     fn is_lit(&self, key: Key, session: &Session, status: &Status, now: Time) -> bool {
         let is_down = self.hold(key).is_some();
+        let plays = || {
+            self.hold(key)
+                .is_some_and(|hold| matches!(hold.action, Action::Sound(_)))
+        };
         match (key.place(), self.screen) {
             (Place::Black(number), screen) if screen.is_for_performing() => {
                 let screen_of_key = Screen::PERFORMING.get(usize::from(number));
@@ -865,6 +862,7 @@ impl Interface {
             (Place::White(number), Screen::Projects) => {
                 self.light_of_project(number).is_on(session.beat(), now)
             }
+            (_, Screen::Track | Screen::Sound | Screen::Chop) => plays(),
             (place, Screen::Steps) => match (Session::kind(self.track), place) {
                 (TrackKind::Synthesizer, _) => {
                     let number = self.number_of(key);
@@ -889,10 +887,7 @@ impl Interface {
                 | Screen::Macros
                 | Screen::FirstFree
                 | Screen::SecondFree
-                | Screen::Track
                 | Screen::Note
-                | Screen::Chop
-                | Screen::Sound
                 | Screen::Engines
                 | Screen::Projects
                 | Screen::SaveQuestion,
@@ -1726,26 +1721,21 @@ impl Interface {
     }
 
     fn press_instrument_key(&mut self, key: Key, session: &mut Session) -> Action {
-        let mut level = Level::FULL;
-        let number = match (Session::kind(self.track), key.place()) {
+        let kind = Session::kind(self.track);
+        let number = match (kind, key.place()) {
             (TrackKind::Synthesizer, _) => self.number_of(key),
-            (TrackKind::Drums, Place::White(number)) => {
-                if number >= HITS {
-                    level = QUIET_LEVEL;
-                }
-                self.select_sound(number % HITS);
-                NoteNumber::new(number % HITS).ok()
-            }
-            (TrackKind::Sampler, Place::White(sound)) => {
+            (TrackKind::Drums | TrackKind::Sampler, Place::White(sound))
+                if sound < kind.sounds() =>
+            {
                 self.select_sound(sound);
                 NoteNumber::new(sound).ok()
             }
-            (TrackKind::Drums | TrackKind::Sampler, Place::Black(_)) => None,
+            (TrackKind::Drums | TrackKind::Sampler, _) => None,
         };
         let Some(number) = number else {
             return Action::Nothing;
         };
-        session.play(self.track, key, number, level);
+        session.play(self.track, key, number, Level::FULL);
         Action::Sound(self.track)
     }
 
