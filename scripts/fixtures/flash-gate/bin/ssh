@@ -76,6 +76,11 @@ case "${command}" in
             other-*) printf 'x' >>"${FAKE_DIRECTORY}/$(value ssh-restart good | cut -c 7-)" ;;
         esac
         ;;
+    *" unit "*)
+        case "$(value ssh-unit good)" in
+            other-*) printf 'x' >>"${FAKE_DIRECTORY}/$(value ssh-unit good | cut -c 7-)" ;;
+        esac
+        ;;
     *" power "*) [[ "$(value ssh-power good)" == good ]] || exit 255 ;;
     *" forget "*) [[ "$(value ssh-forget good)" == good ]] || exit 255 ;;
     *" failures "*) [[ "$(value ssh-failures good)" == good ]] || exit 255 ;;

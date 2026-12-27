@@ -34,7 +34,10 @@ case "$1" in
             /bin/sleep 0.05
         done
         case "$(<"${FAKE}/unit")" in
-            running) printf 'state = running\n' ;;
+            running)
+                printf 'state = running\n'
+                [[ -z "$(value after-wait "")" ]] || printf 'exit 1\n' >"${FAKE_DIRECTORY}/vave-unit"
+                ;;
             download) exit 10 ;;
             stock) exit 8 ;;
             *) exit 3 ;;
@@ -63,6 +66,11 @@ case "$1" in
             printf 'vave-unit: the unit did not answer in time\n' >&2
             exit 5
         }
+        if [[ ! -e "${FAKE}/set/restarts" && -s "${FAKE}/set/first-exchanges" ]]; then
+            read -r failure others <"${FAKE}/set/first-exchanges"
+            printf '%s\n' "${others}" >"${FAKE}/set/first-exchanges"
+            [[ -z "${failure}" ]] || exit "${failure}"
+        fi
         printf 'time = 1\nanswer = received\n'
         if [[ -e "${FAKE}/set/restarts" ]]; then
             restarts="$(value restarts once)"

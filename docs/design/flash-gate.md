@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-25 |
+| Date | 2026-12-27 |
 | Applies to | The programs that package a build, check it, write it to the unit, and talk to the unit |
 
 ## Abstract
@@ -204,7 +204,7 @@ The gate accepts the first part alone or both parts. It refuses an incomplete pa
 The owner writes the file by running `just flash-attest`, which collects every value that a program can supply:
 
 - The SHA-256 of the backups comes from the Raspberry Pi 2, which compares the two files first.
-- The flash chip and the version of M-Bootloader come from the output of `m-flasher info`, so nobody types them. If one unit is in download mode, the recipe waits until M-Flasher lists it (Section 5), switches the 5 V off, stores the records of the unit (Section 10), runs that command, and stores its output in `host_directory`. It first builds `vave-unit` and the RAM reader and copies them to the Raspberry Pi 2. If the records cannot be read, it says so and goes on. Otherwise it uses the stored output, and it refuses if there is none.
+- The flash chip and the version of M-Bootloader come from the output of `m-flasher info`, so nobody types them. If one unit is in download mode, the recipe waits until M-Flasher lists it (Section 5), switches the 5 V off, stores the records of the unit (Section 10), runs that command, and stores its output in `host_directory`. It first builds `vave-unit` and the RAM reader and copies them to the Raspberry Pi 2. If the records cannot be read, it says so and goes on. Otherwise it uses the stored output, and it refuses if there is none. If the connection ends meanwhile, it writes no attestation and says that the 5 V may be off and that the same command can be repeated.
 - The owner types the date `rec_at_power_on`. If the current attestation names the same chip and the same M-Bootloader, its date is used.
 - The two hashes, the features, and the five dates of the second part come from the proofs of Section 7.2. The recipe refuses if a proof is missing, if a function has failed with these hashes, or if the proofs differ in their commit or their hashes. It also needs a clean worktree, builds the current commit, and refuses with `the current commit has another recovery core than the bootstrap session` if the hashes differ.
 
@@ -363,9 +363,7 @@ The exit status of `restart` does not show that the build runs. M-Flasher recogn
 
 `vave-unit wait` starts only after M-Flasher has printed `Sent the restart` or has ended. It lists the units in download mode at its start, each with its USB device number, and takes a unit that was not in this list for one that has come back. A unit that gets a new number while M-Flasher still connects would therefore look like a failed start.
 
-An earlier version started both at once. On 2026-12-27, it ended with `the write is verified, but the unit did not leave download mode`, although the new build started seconds later. That the number changed in this moment is inferred from the code and from the output of both programs. The present version wrote another build on the same day without such a message.
-
-M-Flasher is never ended before it has sent the restart, because the unit would then stay in download mode. It goes on when the script or its terminal ends, and it holds the lock as long as it runs. If it has neither sent the restart nor ended after 30 s, the script stops with `M-Flasher has not sent the restart within 30 s`. It neither restarts the unit nor switches it off, and it says that nothing may be changed and that the owner has to be told. Until M-Flasher ends, every other command answers `another session uses the unit`. The same rules hold for the restarts of `just unit-restart`, `just unit-prove`, and `just unit-timing`.
+M-Flasher is never ended before it has sent the restart, because the unit would then stay in download mode. It goes on when the script or its terminal ends, and it holds the lock as long as it runs. If it has neither sent the restart nor ended after 30 s, the script stops with `M-Flasher has not sent the restart within 30 s`. It neither restarts the unit nor switches it off, and it says that nothing may be changed and that the owner has to be told. Until M-Flasher ends, every other command answers `another session uses the unit`. The same rules hold for the restarts of `just unit-restart` and `just unit-prove`, and for the restart of `just unit-timing` before its program runs. After that program, `just unit-timing` asks for the power switch (Section 8 of `docs/design/ram-timing.md`).
 
 `just unit-restart` does the same without a write, for a unit in download mode. It switches the 5 V off, waits until M-Flasher lists the unit (Section 5), prints the records before the restart, and refuses while the marker exists. Once it has checked this, it goes on when its SSH connection ends, so that the unit does not stay in download mode. If the unit runs a build of this project, it changes nothing and says `The unit is already running`. If other firmware such as V15 starts, the recipe fails once a write has begun from the Raspberry Pi 2, because a build of this project is then expected. Before the first write it succeeds and names the other firmware.
 
@@ -388,7 +386,7 @@ After a second failure `flash-repeat` refuses, and only the owner removes the ma
 
 ## 9. Host Tool
 
-`vave-unit` runs on the Raspberry Pi 2, because the unit is connected there. `just unit COMMAND` copies it there, calls it over `ssh`, and exits with its exit status. The tool uses the raw MIDI device of the kernel through the standard library. The account on the Raspberry Pi 2 is in the groups `audio` and `plugdev` and has access to that device.
+`vave-unit` runs on the Raspberry Pi 2, because the unit is connected there. `just unit COMMAND` copies it there, calls it over `ssh`, and exits with its exit status. On the Raspberry Pi 2, the command runs from a copy of its own, whose SHA-256 it compares first, so another command that replaces the program does not change it. The tool uses the raw MIDI device of the kernel through the standard library. The account on the Raspberry Pi 2 is in the groups `audio` and `plugdev` and has access to that device.
 
 The tool shares the messages, the test commands, and the three record formats with the firmware through `vave-recovery`. The emulator runner keeps copies of its own, so an error in the shared definitions does not pass its checks. `SysExReader` of that crate holds only six bytes, so the tool has a reader of its own for the longer answers.
 
@@ -408,7 +406,7 @@ The tool empties its input before each request, because an old answer can wait t
 
 `vave-unit keep-alive` ends when the unit leaves. After each answer it also asks for the status. If the uptime is more than 5 s shorter than the time since the last answer allows, the unit started again between two messages, and the program ends with status 7. A unit that does not answer the status request is taken as running.
 
-A restarted test build then waits for messages again, and would enter download mode after 300 s. `just unit keep-alive` and the `tmux` session therefore wait with `vave-unit wait`, and send messages again once the unit answers. They end when the unit is in download mode, runs other firmware, or stays away for 60 s. They also go over only 3 restarts, because a build that crashes after more than 30 s would otherwise restart for ever and nobody would notice. After each restart, the first answer names the cause of the reset. When the unit leaves once more, they end with an error, and a test build enters download mode 300 s after its next start. Restarts on purpose count too.
+A restarted test build then waits for messages again, and would enter download mode after 300 s. `just unit keep-alive` and the `tmux` session therefore wait with `vave-unit wait`, and send messages again once the unit answers. They end when the unit is in download mode, runs other firmware, or stays away for 60 s. They also go over only 3 restarts, because a build that crashes after more than 30 s would otherwise restart for ever and nobody would notice. After each restart, the first answer names the cause of the reset. If that first exchange fails with a missing or damaged answer or a port in use, they try it up to 3 times, 1 s apart (a choice of this project). When they end with an error, they say so and name the status of `vave-unit`. When the unit leaves once more, they end with an error, and a test build enters download mode 300 s after its next start. Restarts on purpose count too.
 
 `keep-alive` opens the device only while it uses it, because the kernel lets one program at a time read it. Another command that finds the device in use tries again for 5 s.
 
@@ -422,7 +420,7 @@ Each line of the output has the form `name = value`, and errors go to the standa
 
 | Command | Lines |
 | --- | --- |
-| `status` | `time`, `clock` (`switched` or `found-switched`), `clock_mhz`, `battery` (0 to 1,023), `external_power`, `charger_enabled`, `charge_full`, `test_build` (`yes` or `no`), and `uptime_s` |
+| `status` | `time`, `clock` (`switched` or `found-switched`), `clock_mhz`, `battery` (0 to 1,023), `external_power`, `charger_enabled`, `charge_full`, `test_build` (`yes`, `no`, or `unknown` for a build that tells no load), and `uptime_s`. A build that tells its load adds `block_mean_permille`, `block_slowest_permille`, `late_blocks`, `pictures_per_s`, `display` (`yes` or `no`), `blocks`, and `values` with four numbers. |
 | `keep-alive` | One block for each message, with an empty line after it: `time`, `answer` (`received`, `none`, `damaged`, `busy`, or `unchanged` if nothing differs from the block before), and after `received` also `reset_cause`, `system_reset_cause`, `boot_count`, `boot_reason`, and `boot_record_written`. The causes and the reason have a second line whose name ends in `_text`. |
 | `wait` | `state` (`running` or `download-mode`), and after `running` also the lines of `status` |
 | `prove NAME` | `moment = before` and the lines of a keep-alive answer, `sent`, `waiting`, or `action`, the times `answered_after_ms`, `left_after_ms`, or `arrived_after_ms`, and at the end `state = download-mode`, or for `watchdog` `moment = after` and the lines of the new answer |
@@ -481,7 +479,7 @@ An agent may run the program (proposal, Section 6.1 of `docs/design/device-acces
 m-flasher run-ram /tmp/unit/ram-reader.bin --addr 0x01C30000 --read 0x01C7F000:268 -o /tmp/unit/records.bin
 ```
 
-The address lies above both places of the flash loader. At `0x01C28000`, `m-flasher restart` could overwrite the reader while the ROM still calls its handler [MF-JL]. The scripts read the records before any command that starts the flash loader, because no measurement shows that the loader leaves this RAM alone. A read that takes longer than 60 s ends (a choice of this project), and the script goes on without the records. `just unit-timing` leaves the records out in one case (Section 8 of `docs/design/ram-timing.md`).
+The address lies above both places of the flash loader. At `0x01C28000`, `m-flasher restart` could overwrite the reader while the ROM still calls its handler [MF-JL]. The scripts read the records before any command that starts the flash loader, because no measurement shows that the loader leaves this RAM alone. A read that takes longer than 60 s ends (a choice of this project), and the script goes on without the records. `just unit-timing` and `just unit-restart` leave the records out while a timing program may still answer in the RAM of the unit, and a flash write and `just flash-attest` refuse then (Section 8 of `docs/design/ram-timing.md`).
 
 `unit-restart`, `unit-timing`, and `flash-attest` copy the programs that they need into the directory of the attempt and compare their SHA-256 there, because another command can replace them in `host_directory` at any time.
 

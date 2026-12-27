@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-24 |
+| Date | 2026-12-27 |
 | Applies to | The crate `vave-ram-timing`, its checks, and the recipe `unit-timing` |
 
 ## Abstract
@@ -30,7 +30,7 @@ The present program has the same cases and newer kernels. A replaced drum hit no
 
 - case: One thing that the program times. The table `vave_ram_timing::CASES` lists them, and each has a command of its own.
 - sample: One timed run of a case. A case takes at most 32 samples.
-- level: `3`, which builds everything as in the firmware, with the sound engine at `opt-level = 3` and the rest at `"s"`, or `s`, which builds everything at `"s"`. The estimates of the loads mean the same by 3. The first version of the program had everything at 3. Each level is a program of its own.
+- level: `3`, which builds every crate at the level that it has in the firmware (Section 3.3 of `docs/design/device-toolchain.md`), or `s`, which builds everything at `"s"`. The estimates of the loads mean the same by 3. The first version of the program had everything at 3. Each level is a program of its own.
 - counter: The cycle counter of CPU0 at `0x01EEE218`.
 - timer: TIMER4, which counts a quarter of the 24 MHz crystal here, so 6 MHz.
 - estimate: The low, the high, and the calibrated cost that the emulator runner computes for the same program, as `just device-cost` does (Section 5.5 of `docs/design/benchmark.md`).
@@ -141,11 +141,13 @@ An address that the code computes from harmless constants, on a path that no emu
 1. Refuse if the worktree has changes. Export the commit to an empty directory, build the program there, and run both checks of Section 7 on it.
 2. Build and check the RAM reader (Section 10 of `docs/design/flash-gate.md`). Copy it and the program to the Raspberry Pi 2 with the scripts that they need, and compare the SHA-256 of each there with the one here. Compare M-Flasher with the settings too.
 3. Take the lock of the flash tool. Refuse while a flash write is incomplete, while the unit holds the build of a bootstrap session, and while a failure of a recovery function is stored. Switch the 5 V of the USB ports off.
-4. If the unit is in download mode, store its records, and then restart it. An upload over a timing program of an earlier run, whose handler still answers commands, would hang the unit. The recipe therefore notes each run on the Raspberry Pi 2 until the firmware has answered after it. While such a note exists, it leaves the records out.
+4. If the unit is in download mode, store its records, and then restart it. An upload over a timing program of an earlier run, whose handler still answers commands, would hang the unit. The recipe therefore notes each run on the Raspberry Pi 2 until the firmware has answered after it. While such a note exists, it leaves the records out. `just unit-restart` does the same, and it removes the note once the firmware has answered. `just flash`, `just flash-bootstrap`, and `just flash-attest` refuse meanwhile if the unit is in download mode, and name `just unit-restart`, because M-Flasher would upload its own loader.
 5. End the `tmux` session that sends keep-alive messages. Send the `7D` message, and wait until a unit is in download mode. Refuse if there is more than one, and name `just unit-restart`.
 6. Run `m-flasher run-ram` with one `--call` for each command and one `--read` for the results, for at most 120 s.
 7. Restart the unit, and wait until its firmware answers. If step 5 ended a session with keep-alive messages, start it again.
 8. Copy the results to `target/timing/`, which git ignores, and print the report.
+
+If the results cannot be copied, the recipe names their file on the Raspberry Pi 2.
 
 No step writes flash. `flash-unit` has no path from this action to the command `firmware` or `restore` of M-Flasher. V15 may write to its own data when it starts, as after every start.
 
@@ -153,7 +155,7 @@ The recipe asks no question, because the owner's permission covers the program. 
 
 If the program hangs or the chip faults, there are two outcomes:
 
-- The unit does not answer. pi32v2-isa reports this after a trap in a program that the ROM called, and uses a power cycle [ISA-HWTEST]. The recipe says so. A person switches the unit off and on without holding a button. The ROM then loads the bootloader from flash as at every start. The flash is unchanged, so the unit starts as before.
+- The unit does not answer. pi32v2-isa reports this after a trap in a program that the ROM called, and uses a power cycle [ISA-HWTEST]. The recipe says so. It says the same if M-Flasher has not sent the restart after 30 s, and adds that M-Flasher still runs. A person switches the unit off and on without holding a button. The ROM then loads the bootloader from flash as at every start. The flash is unchanged, so the unit starts as before.
 - The unit restarts by itself, for example through a watchdog, and starts its installed firmware. The recipe then reports that there are no results.
 
 ## 9. Report and Its Limits
