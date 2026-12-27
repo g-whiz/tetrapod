@@ -582,6 +582,59 @@ impl<'pixels> Canvas<'pixels> {
         }
     }
 
+    /// Fills a rectangle with vertical stripes from the left to the right. Each one ends
+    /// before its column, and the last one at the right edge or before it.
+    ///
+    /// This is one shape, so it takes less time than a [`fill`](Self::fill) for each stripe.
+    pub fn stripes(&mut self, area: Area, stripes: &[(i16, Colour)]) {
+        const STRIPE: u32 = 250;
+        let count = u32::try_from(stripes.len()).unwrap_or(u32::MAX);
+        if !self.takes(area, COPIED) {
+            return;
+        }
+        self.spend(count.saturating_mul(STRIPE));
+        let mut left = area.x;
+        let rows = self.rows_of(area);
+        let first = Area::new(area.x, rows.start, area.width, 1);
+        for (end, colour) in stripes {
+            match &mut self.target {
+                Target::Pixels(_) => {
+                    self.fill_pixels(
+                        Area {
+                            x: left,
+                            width: end - left,
+                            ..first
+                        },
+                        *colour,
+                    );
+                }
+                Target::Keys(keys) => {
+                    let area = Area {
+                        x: left,
+                        width: end - left,
+                        ..area
+                    };
+                    keys::add_area(keys, self.top, (Shape::Rounded, *colour), area, (1, 0, 0));
+                }
+            }
+            left = *end;
+        }
+        let place = |coordinate: i16| usize::try_from(coordinate).unwrap_or(0);
+        let columns = self.columns_of(area.x..left);
+        let columns = place(columns.start)..place(columns.end);
+        let rows = place(rows.start - self.top)..place(rows.end - self.top);
+        if let Target::Pixels(pixels) = &mut self.target
+            && let Some([first, others @ ..]) = pixels.get_mut(rows)
+            && let Some(first) = first.get(columns.clone())
+        {
+            for row in others {
+                if let Some(row) = row.get_mut(columns.clone()) {
+                    row.copy_from_slice(first);
+                }
+            }
+        }
+    }
+
     fn fill_pixels(&mut self, area: Area, colour: Colour) {
         let rows = self.rows_of(area);
         let columns = self.columns_of(area.x..area.x + area.width);

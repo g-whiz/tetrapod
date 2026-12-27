@@ -8,7 +8,10 @@ use std::{
 
 use vave_demo::{Memory, Sound};
 use vave_mod::Patch;
-use vave_seq::{BlockOutput, TRACKS, TrackIndex};
+use vave_seq::{
+    Balance, BlockOutput, Chance, ClipId, ClipIndex, ClipStep, Edit, Level, Note, NoteLength,
+    NoteNumber, Pitch, RepeatLevel, Repeats, TRACKS, TrackIndex,
+};
 use vave_ui::{
     Button, Control, Event, Interface, Key, Knob, Picture, ProjectMemory, RequestOutcome, Session,
     Time,
@@ -232,7 +235,89 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.open(white(2)?);
     device.event(Event::Turn(Knob::Three, 11));
     device.save("chop-close")?;
-    show_projects(&mut device, &mut projects)
+    show_projects(&mut device, &mut projects)?;
+    show_notes(&mut device)
+}
+
+/// A note as step, row, level, steps, repeats, micro-timing, chance, and pan.
+type Sketch = (u8, u8, u8, u16, (u8, RepeatLevel), i8, u8, i8);
+
+const ONCE: (u8, RepeatLevel) = (1, RepeatLevel::Stays);
+
+const HITS: [Sketch; 24] = [
+    (0, 0, 128, 1, ONCE, 0, 100, 0),
+    (3, 0, 80, 1, ONCE, 48, 100, 0),
+    (8, 0, 118, 1, ONCE, 0, 100, 0),
+    (11, 0, 96, 1, ONCE, 48, 50, 0),
+    (4, 1, 128, 1, ONCE, 0, 100, 0),
+    (7, 1, 40, 1, ONCE, 60, 100, 0),
+    (9, 1, 34, 1, ONCE, 0, 100, 0),
+    (10, 1, 70, 1, ONCE, 0, 50, 0),
+    (12, 1, 120, 1, ONCE, 0, 100, 0),
+    (13, 1, 120, 3, (6, RepeatLevel::Rises), 0, 50, 0),
+    (4, 2, 110, 1, ONCE, -60, 100, 0),
+    (12, 2, 110, 1, ONCE, 60, 100, 0),
+    (0, 3, 116, 1, ONCE, 0, 100, 0),
+    (1, 3, 64, 1, ONCE, 0, 100, 0),
+    (2, 3, 64, 1, ONCE, 0, 50, 0),
+    (10, 3, 116, 1, (3, RepeatLevel::Falls), 0, 100, 0),
+    (14, 3, 100, 2, (4, RepeatLevel::Stays), 0, 100, 0),
+    (1, 4, 112, 3, ONCE, 0, 100, 0),
+    (7, 4, 56, 2, ONCE, 70, 100, 0),
+    (0, 5, 120, 8, ONCE, 0, 100, 0),
+    (9, 6, 90, 4, (4, RepeatLevel::Stays), 0, 100, 0),
+    (12, 6, 128, 2, (4, RepeatLevel::Falls), 0, 100, 0),
+    (13, 7, 50, 1, ONCE, 0, 100, 0),
+    (14, 7, 124, 2, (8, RepeatLevel::Falls), 0, 100, 0),
+];
+
+const MELODY: [Sketch; 12] = [
+    (0, 26, 118, 2, ONCE, 0, 100, 0),
+    (3, 26, 50, 1, ONCE, 60, 100, 0),
+    (5, 29, 104, 2, ONCE, 70, 100, 0),
+    (7, 31, 88, 1, ONCE, 0, 100, -44),
+    (8, 33, 124, 4, (8, RepeatLevel::Rises), 0, 100, 0),
+    (13, 31, 96, 1, ONCE, 0, 50, 44),
+    (14, 29, 112, 2, (4, RepeatLevel::Falls), 0, 100, 0),
+    (0, 38, 70, 4, ONCE, -70, 100, -52),
+    (5, 36, 78, 3, ONCE, 0, 100, 52),
+    (9, 36, 120, 3, (6, RepeatLevel::Falls), 50, 50, 0),
+    (12, 38, 100, 1, (2, RepeatLevel::Stays), 0, 100, 0),
+    (13, 35, 110, 3, ONCE, -100, 100, 0),
+];
+
+/// Shows rolls, levels, shifts, and chances in the three step editors.
+fn show_notes(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    device.session = Session::new();
+    device.interface = Interface::new();
+    let clips = [
+        ("notes-drums", 0, &HITS[..]),
+        ("notes-chops", 1, &HITS),
+        ("notes-melody", 2, &MELODY),
+    ];
+    for (name, track, notes) in clips {
+        let clip = ClipId::new(TrackIndex::new(track)?, ClipIndex::new(0)?);
+        for &(step, row, level, steps, (count, course), timing, chance, pan) in notes {
+            let number = Pitch::Note(NoteNumber::new(row)?);
+            let note = Note::new(ClipStep::new(step)?, NoteLength::new(steps * 240)?, number)
+                .with_level(Level::new(level)?)
+                .with_repeats(Repeats::new(count, course)?)
+                .with_micro_timing(timing)
+                .with_chance(Chance::new(chance)?)
+                .with_pan(Balance::new(pan)?);
+            device.session.edit(&Edit::Note(clip, note))?;
+        }
+        device.tap(Control::Button(Button::Home));
+        device.tap(Control::Button(Button::Home));
+        let key = Key::white(4 * track)
+            .map(Control::Key)
+            .ok_or("no such key")?;
+        device.open(key);
+        let selected = if track == 2 { 4 } else { 1 };
+        device.event(Event::Turn(Knob::Select, selected));
+        device.save(name)?;
+    }
+    Ok(())
 }
 
 /// Shows the kit, and each page of one hit of each kind.

@@ -13,6 +13,7 @@ mod looks;
 #[cfg(test)]
 mod melodies;
 #[cfg(test)]
+mod note_looks;
 mod performing;
 #[cfg(test)]
 mod pictures;

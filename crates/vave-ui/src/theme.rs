@@ -55,6 +55,9 @@ pub(crate) const SELECTED_STEP: Colour = RAISED;
 /// The step that plays now.
 pub(crate) const PLAYED_STEP: Colour = Colour::new(105, 110, 119);
 
+/// The line on which a dot shows how early or late a note plays.
+pub(crate) const SHIFT_LINE: Colour = BACKGROUND.mixed(TEXT, 110);
+
 /// A note of full level in the centre, fully on the left, and fully on the right.
 const NOTE_CENTRE: Colour = TEXT;
 const NOTE_LEFT: Colour = Colour::new(122, 162, 247);
@@ -115,16 +118,24 @@ pub(crate) fn recording(shades: &TrackShades, number: u8) -> Colour {
     }
 }
 
-/// Returns the colour of a note in a melody, which is the same on every track.
-///
-/// The hue shows the pan, and the brightness shows the level. The quietest note
-/// stays visible.
-pub(crate) fn note(level: Level, pan: Balance) -> Colour {
+/// Returns the colour of a note in a melody at full level, which is the same on every track
+/// and shows the pan.
+pub(crate) fn hue_of_pan(pan: Balance) -> Colour {
     let side = if pan.number() < 0 {
         NOTE_LEFT
     } else {
         NOTE_RIGHT
     };
-    let hue = NOTE_CENTRE.mixed(side, u16::from(pan.number().unsigned_abs()) * 4);
+    NOTE_CENTRE.mixed(side, u16::from(pan.number().unsigned_abs()) * 4)
+}
+
+/// Returns the shade that shows the level of a note. The quietest one stays visible.
+pub(crate) fn shade(hue: Colour, level: Level) -> Colour {
     BACKGROUND.mixed(hue, 88 + u16::from(level.number()) * 168 / 128)
+}
+
+/// Returns the shade between the repeats of a note, and of the line around the rest of a hit.
+/// It is darker than that of the quietest note.
+pub(crate) const fn quiet_shade(hue: Colour) -> Colour {
+    BACKGROUND.mixed(hue, 72)
 }

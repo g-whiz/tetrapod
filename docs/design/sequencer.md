@@ -228,8 +228,6 @@ For a single drum hit without repeats, the length changes nothing in the sound o
 OD-159 to OD-162 need these changes, all in `vave-ui`:
 
 - The step editor of drums and chops gives each new note the length of a sixteenth and cannot change it. It needs a control for the length (Section 5.8 of `docs/design/interface.md`).
-- It draws a note only on its first step. Neither this editor nor that of a melody draws the repeats, the shift, or the chance of a note.
-- It shows the level by the height of the bar and not by its brightness.
 - It looks only for a note that begins on a step. A step that a longer note covers therefore gets a second note.
 - No control sets whether the level of the repeats stays, falls, or rises, so the brightness of OD-160 would be the same for all repeats.
 - No step editor has the large view of a held step (OD-161).

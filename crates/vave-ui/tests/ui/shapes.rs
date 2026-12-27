@@ -57,6 +57,32 @@ fn a_shape_does_not_depend_on_where_the_strips_begin() {
 }
 
 #[test]
+fn stripes_look_like_a_fill_for_each_of_them() {
+    let grey = Colour::new(90, 90, 90);
+    for x in [-7, 20, 215] {
+        let stripes = [
+            (x + 5, FRONT),
+            (x + 6, grey),
+            (x + 21, FRONT),
+            (x + 30, grey),
+        ];
+        let together = drawn(-3, |canvas| {
+            canvas.stripes(Area::new(x, 4, 40, 15), &stripes);
+        });
+        let one_by_one = drawn(-3, |canvas| {
+            let mut left = x;
+            for (end, colour) in stripes {
+                canvas.fill(Area::new(left, 4, end - left, 15), colour);
+                left = end;
+            }
+        });
+        assert!(together == one_by_one, "stripes from column {x}");
+    }
+    let nothing = drawn(0, |canvas| canvas.stripes(Area::new(9, 9, 9, 9), &[]));
+    assert!(nothing.iter().flatten().all(|pixel| *pixel == 0));
+}
+
+#[test]
 fn a_rounded_shape_is_symmetric_and_fills_its_area() {
     let rows = drawn(0, |canvas| {
         canvas.rounded(Area::new(10, 4, 40, 30), 9, FRONT);

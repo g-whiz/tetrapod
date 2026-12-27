@@ -13,8 +13,8 @@ use static_cell::{ConstStaticCell, StaticCell};
 use vave_demo::{Frame, Memory, Sound};
 use vave_kernels::drawing_log::{DRAWN, END, PART, PICTURE, SCREEN, START, TILE};
 use vave_seq::{
-    BLOCK_FRAMES, BlockOutput, ClipId, ClipIndex, ClipSettings, ClipStep, Edit, Note, NoteLength,
-    NoteNumber, Pitch, StepCount, StepLength, TrackIndex,
+    BLOCK_FRAMES, BlockOutput, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, Edit, Note,
+    NoteLength, NoteNumber, Pitch, RepeatLevel, Repeats, StepCount, StepLength, TrackIndex,
 };
 use vave_ui::{
     Button, Control, Event, Interface, Key, Knob, Miniature, Picture, ProjectNumber, Session, Time,
@@ -155,7 +155,7 @@ impl Device {
         self.tap(home);
         self.tap(home);
         self.show_projects();
-        if self.fill_clips(1).is_none() {
+        if self.fill_clips(1, Some).is_none() {
             write_line("the notes do not fit");
             return;
         }
@@ -165,12 +165,19 @@ impl Device {
         self.show_performance();
         self.show_editors(0);
         self.tap(home);
-        if self.fill_clips(64).is_none() {
+        if self.fill_clips(64, Some).is_none() {
             write_line("the long notes do not fit");
             return;
         }
         name(PART, "long notes");
         self.measure("overview");
+        self.show_editors(0);
+        self.tap(home);
+        if self.fill_clips(1, roll).is_none() {
+            write_line("the rolls do not fit");
+            return;
+        }
+        name(PART, "full rolls");
         self.show_editors(0);
     }
 
@@ -310,7 +317,7 @@ impl Device {
 
     /// Replaces the song by one with full first clips. All notes start on the first page,
     /// last `steps` steps, and are in rows that the editors show together.
-    fn fill_clips(&mut self, steps: u8) -> Option<()> {
+    fn fill_clips(&mut self, steps: u8, change: fn(Note) -> Option<Note>) -> Option<()> {
         let length = NoteLength::new(240 * u16::from(steps)).ok()?;
         let steps = StepCount::new(steps.max(16)).ok()?;
         let settings = ClipSettings::new(steps, StepLength::Sixteenth);
@@ -322,7 +329,7 @@ impl Device {
                 for row in 0..8 {
                     let number = Pitch::Note(NoteNumber::new(lowest + row).ok()?);
                     let note = Note::new(ClipStep::new(step).ok()?, length, number);
-                    self.session.edit(&Edit::Note(clip, note)).ok()?;
+                    self.session.edit(&Edit::Note(clip, change(note)?)).ok()?;
                 }
             }
         }
@@ -412,6 +419,13 @@ impl Device {
         self.play(4);
         self.release(control);
     }
+}
+
+/// Gives a note every sign that a step editor can draw.
+fn roll(note: Note) -> Option<Note> {
+    let repeats = Repeats::new(8, RepeatLevel::Falls).ok()?;
+    let note = note.with_repeats(repeats).with_micro_timing(100);
+    Some(note.with_chance(Chance::new(50).ok()?))
 }
 
 fn white(number: u8) -> Option<Control> {

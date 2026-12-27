@@ -342,7 +342,8 @@ impl Repeats {
     /// level `level`.
     ///
     /// Only a note without a level has repeats without one.
-    pub(crate) fn level_of(self, index: u8, level: Level) -> Level {
+    #[must_use]
+    pub fn level_of(self, index: u8, level: Level) -> Level {
         let from_loudest = match self.level {
             RepeatLevel::Stays => return level,
             RepeatLevel::Falls => index,

@@ -162,7 +162,7 @@ When another screen opens, the drawing starts again at the top. The old screen s
 
 `just device-drawing-cost` estimates the cycles that each screen needs. The image `vave-drawing-cost` plays the demo and draws these screens:
 
-- The overview, the mixer, and the step editors for each of the four scenes. It draws them again for full clips, which are clips with 128 notes on one page. For long notes, which are 128 notes that last four pages and lie over each other, it leaves out the mixer.
+- The overview, the mixer, and the step editors for each of the four scenes. It draws them again for full clips, which are clips with 128 notes on one page. For long notes, which are 128 notes that last four pages and lie over each other, it leaves out the mixer. For full rolls, which are full clips whose notes have 8 repeats that fall in level, an early or late start, and a chance of 50%, it draws only the step editors.
 - The first screen of each track, and the choice of an engine with the frame on each of the four cards.
 - The 7 pages of the bass, and the pages of one hit of each kind: kick, snare, clap, open hi-hat, cymbal, and cowbell. Each page is drawn as a whole, and again after a turn of each knob.
 - The editor of a chop, also while it scrolls, the list of projects, and the question about unsaved changes.
@@ -171,20 +171,20 @@ Each screen without another rule in this list is drawn four times, 46 ms apart, 
 
 CPU0 has about 928,800 cycles in a block of 128 frames (calculated for 320 MHz). A step may need 20% of them, which is a proposal, because the audio needs most of a block. The recipe fails if any step needs more, and `just check-device` runs it.
 
-The table holds estimates with the firmware profile, each for the dearest scene of the demo. A later picture is the dearest of the three after the first one. The last two columns are the slowest step with full clips and with long notes:
+The table holds estimates with the firmware profile, each for the dearest scene of the demo. A later picture is the dearest of the three after the first one. The last three columns are the slowest step with full clips, long notes, and full rolls:
 
-| Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes |
-| --- | --- | --- | --- | --- | --- | --- |
-| Overview | 9.57 | 1.20 | 14 | 17.0% | 14.3% | 18.3% |
-| Mixer | 4.75 | 0.16 | 4 | 11.4% | 11.4% | not measured |
-| Steps of the drums | 6.43 | 4.37 | 57 | 13.7% | 15.6% | 13.4% |
-| Steps of the break | 9.11 | 4.73 | 57 | 11.2% | 15.1% | 14.8% |
-| Steps of the bass | 5.30 | 2.17 | 52 | 10.2% | 12.7% | 17.2% |
-| Steps of the pads | 4.94 | 2.20 | 49 | 10.7% | 12.7% | 17.2% |
-| Grid of the sampler | 6.31 | 0.002 | 0 | 16.2% | not measured | not measured |
-| Editor of a chop | 5.83 | 4.79, while it scrolls | 156 | 17.5%, while it scrolls | not measured | not measured |
-| Projects, with four full demos | 10.53 | 0.002 | 0 | 16.2% | not measured | not measured |
-| Question about unsaved changes | 3.29 | 0.002 | 0 | 11.2% | not measured | not measured |
+| Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes | Full rolls |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Overview | 9.74 | 1.21 | 14 | 17.1% | 15.0% | 18.3% | not measured |
+| Mixer | 4.75 | 0.16 | 4 | 11.4% | 11.4% | not measured | not measured |
+| Steps of the drums | 6.34 | 4.21 | 57 | 11.4% | 14.2% | 14.9% | 14.7% |
+| Steps of the break | 6.42 | 3.32 | 57 | 12.5% | 15.8% | 15.2% | 15.8% |
+| Steps of the bass | 5.30 | 2.29 | 52 | 12.5% | 15.2% | 13.6% | 17.0% |
+| Steps of the pads | 5.40 | 2.45 | 49 | 11.6% | 15.3% | 13.6% | 17.0% |
+| Grid of the sampler | 6.31 | 0.002 | 0 | 16.2% | not measured | not measured | not measured |
+| Editor of a chop | 5.83 | 4.79, while it scrolls | 156 | 17.5%, while it scrolls | not measured | not measured | not measured |
+| Projects, with four full demos | 10.53 | 0.002 | 0 | 16.2% | not measured | not measured | not measured |
+| Question about unsaved changes | 3.29 | 0.002 | 0 | 11.2% | not measured | not measured | not measured |
 
 For the screens of the sounds, this table also gives the most steps of a later picture, which follows a turn of one knob:
 
@@ -198,11 +198,13 @@ For the screens of the sounds, this table also gives the most steps of a later p
 
 With one step in each block, a turn of a knob on a page shows within 0.11 s, and a turn in the choice of an engine within 0.14 s (calculated). The slowest turn is the one that switches the unison of a synthesizer, because it changes the whole page. A test limits the steps of a turn on the pages to 38.
 
-If each strip took a single step, the slowest one would need 25.4% of a block in the demo, 40.3% with full clips, and 97.1% with long notes. The price of several steps is work that is done twice: the whole overview of the demo needs about 30% more cycles. With long notes, a picture costs up to 36 million cycles, so it appears late, and the audio does not wait for it.
+If each strip took a single step, the slowest one of an earlier version would have needed 25.4% of a block in the demo, 40.3% with full clips, and 97.1% with long notes. The price of several steps is work that is done twice: the whole overview of the demo needs about 30% more cycles. With full rolls, a picture costs up to 23 million cycles, so it appears late, and the audio does not wait for it.
+
+A pass through a step editor puts the notes of the clip into the at most two rows that touch the strip, in one walk. Each note is a part of its own, so a step that goes on with a picture leaves out the notes that are done. The repeats of a roll are one shape with stripes, which needs less time than a rectangle for each.
 
 A change of the screen has about 60 to 150 steps in the demo. It takes 170 to 440 ms if the firmware does one step in each block, and half of that with two (calculated). The transfer of a whole picture takes about 77 ms (Section 6 of `docs/research/hardware.md`), and with DMA it runs at the same time. No unit has run this.
 
-In a step editor, the lit column of the playhead moves by one step, which changes up to 57 tiles. That is 18 ms of transfer and up to 4.7 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
+In a step editor, the lit column of the playhead moves by one step, which changes up to 57 tiles. That is 18 ms of transfer and up to 4.2 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
 
 The firmware builds `vave-canvas` at `opt-level = 3` and `vave-ui` at `"s"`. The next table compares the levels in the first scene. For this comparison, one step both looked for the changes in a strip and drew them, so its slowest steps are longer than those of the tables above:
 
