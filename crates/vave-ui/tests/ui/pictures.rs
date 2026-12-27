@@ -286,7 +286,7 @@ const CHECKSUMS: [u32; 41] = [
     0xb3b7_ac9f,
     0x274b_08de,
     0x8116_ac05,
-    0x77aa_cef7,
+    0x7576_4b80,
     0x27ac_1a20,
     0xc5b6_2a29,
     0xa24f_fecc,

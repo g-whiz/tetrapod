@@ -365,8 +365,8 @@ This table gives the functions that change with the screen. A cell or a part of 
 | Sound page of the sampler | Highlight and play the 16 chops | Question 4 in Section 6 | - | Change the speed, the pitch, the level, and the pan (Section 5.13). That they share the page is decided (OD-163). | General function |
 | Envelope page of a chop | Highlight and play the 16 chops | Question 4 in Section 6 | - | Change the values of the page (Section 5.13) | General function |
 | Editor of a chop | - | - | Chooses the start or the end | 1 moves it in coarse steps, and 2 in fine steps. 3 zooms the waveform. 4 scrolls it, and changes neither the zoom nor the start or the end (OD-69). | PRESETS changes the break (OD-69) |
-| Step editor of a drum clip | The 16 steps in view (OD-74) | Question 4 in Section 6 | Chooses the hit (OD-74). While a step is held, changes the length of its note (Section 5.8). | Change the values of the held note (OD-78 and Section 5.8) | General function |
-| Step editor of a sampler clip | The 16 steps in view | Question 4 in Section 6 | Chooses the chop. While a step is held, changes the length of its note (Section 5.8). | Change the values of the held note (OD-78 and Section 5.8) | General function |
+| Step editor of a drum clip | The 16 steps in view (OD-74) | 1 to 8 choose the hit (Section 5.8). | Chooses the hit (OD-74). While a step is held, changes the length of its note (Section 5.8). | Change the values of the held note (OD-78 and Section 5.8) | General function |
+| Step editor of a sampler clip | The 16 steps in view | 1 to 8 choose the chop, and 9 and 10 the set of 8 (Section 5.8). | Chooses the chop. While a step is held, changes the length of its note (Section 5.8). | Change the values of the held note (OD-78 and Section 5.8) | General function |
 | Step editor of a melody | Enter notes at the selected step (OD-76) | Enter notes, as the white keys do (OD-76) | Moves the selected step. OD-76 suggests a knob, and SELECT is the proposed one. | Change the values of the held note (OD-78 and Section 5.8) | ALGORITHM scrolls the view up and down |
 | Effects of a track | Play the instrument | Section 5.6 | Chooses the card, and EDIT opens it (OD-109) | - | General function |
 | Page of an insert | Play the instrument | Section 5.6 | - | Change the values of the insert (Section 5.10.1) | General function |
@@ -490,7 +490,7 @@ The black keys do the same on every screen for performing:
 
 A launch or a stop that comes from a scene and still waits makes the light of its clip flash fast on the overview, as in Section 5.4. A scene stops a track by the launch quantization, because OD-131 covers only the key of a clip.
 
-Inside a synthesizer track, including the step editor of its clips, the black keys play notes. To switch the screen from there, the user holds HOME, which leads to the overview (OD-110), and then presses a screen key.
+Inside a synthesizer track, including the step editor of its clips, the black keys play notes. In the step editors of drums and chops, they choose the row (Section 5.8). To switch the screen from any of these screens, the user holds HOME, which leads to the overview (OD-110), and then presses a screen key.
 
 ### 5.7. Mixer
 
@@ -510,7 +510,16 @@ Pressing a key enters a note if there is none. If the note already existed, a sh
 
 In the step editor of a drum or sampler clip, the key of a step stands for the note of the selected row at that step.
 
-The step editor of a sampler clip works like that of a drum clip, with a row for each chop. It shows only the rows of the chops that the clip uses and the row of the selected chop, because 16 rows would be small.
+The step editor of a sampler clip works like that of a drum clip, with a row for each chop. It shows chops 1 to 8 or chops 9 to 16, also those that the clip does not use, because 16 rows would be small.
+
+The owner decided on 2026-12-27 what the black keys do in these two editors:
+
+- Keys 1 to 8 from the left choose a row: the hit of that number, or the chop at that place in the set of 8 in view.
+- In a sampler clip, keys 9 and 10 choose the first and the second set of 8 chops. The place in the set stays (proposal).
+- The other keys do nothing and are dark.
+- The light of each key that works is solid, and that of the selected row pulses slowly. The key of the set in view pulses too (proposal).
+- SELECT goes through all 16 chops, and the view follows into the other set (proposal).
+- If a step is held while another row is chosen, its note stays, and the knobs no longer change it (proposal).
 
 These proposals complete the rolls and lengths of OD-160, in the step editors of drums and chops unless they say otherwise:
 
@@ -729,7 +738,7 @@ The owner answers these questions, unless one names another way.
 1. Which control changes the octave of the keys in the step editor of a melody, and on other screens with pages where the keys play the instrument? OCT+ and OCT- turn the pages there (OD-112). Section 5.4 proposes to hold HOME and press OCT- or OCT+.
 2. Does the overview take up the breakwater of OD-54?
 3. Which screens do the screen keys open besides the overview and the mixer? Section 5.6 proposes two more and leaves two free.
-4. What do the black keys do in the grid of the sampler, and what in the step editors of drum and sampler clips?
+4. What do the black keys do in the grid of the sampler and on its other pages? The part about the step editors was answered on 2026-12-27 (Section 5.8).
 5. How many changes does the undo take back (OD-116)? Today `vave-seq` holds up to 256 entries in 4 KiB of RAM (Section 6.3 of `docs/design/sequencer.md`), and the oldest ones make room for new ones.
 6. Which controls edit a scene? SEQ on the overview opens the scenes (OD-157), and Section 5.6 proposes how to start one.
 7. Which modes of OD-34 remain once the levels are fixed, which performance effects are there, and do they get one of the six screens of Section 5.6? The first two parts are question 14 in Section 10 of `docs/design/architecture.md`. The owner has put off the performance effects.

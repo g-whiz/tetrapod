@@ -93,6 +93,30 @@ fn the_mixer_lights_mutes_solos_and_throws() {
 }
 
 #[test]
+fn a_step_editor_pulses_the_black_key_of_the_selected_sound() {
+    for (on, turns, pulsing, solid) in [
+        (0, 3, vec![3], vec![0, 1, 2, 4, 5, 6, 7]),
+        (1, 3, vec![3, 8], vec![0, 1, 2, 4, 5, 6, 7, 9]),
+        (1, 12, vec![4, 9], vec![0, 1, 2, 3, 5, 6, 7, 8]),
+    ] {
+        let mut stage = Stage::new();
+        stage.open(on, 0);
+        stage.turn(Knob::Select, turns);
+        let mut seen: Vec<Vec<u8>> = Vec::new();
+        for _ in 0..25 {
+            stage.wait(100);
+            seen.push(stage.lit_keys().1);
+        }
+        let is_lit = |key: u8| seen.iter().filter(|lit| lit.contains(&key)).count();
+        let always: Vec<u8> = (0..11).filter(|key| is_lit(*key) == 25).collect();
+        let sometimes: Vec<u8> = (0..11)
+            .filter(|key| (1..25).contains(&is_lit(*key)))
+            .collect();
+        assert_eq!((sometimes, always), (pulsing, solid), "track {on}, {turns}");
+    }
+}
+
+#[test]
 fn a_step_editor_lights_the_steps_of_the_selected_sound() {
     let mut stage = Stage::new();
     stage.open(0, 0);
@@ -100,11 +124,11 @@ fn a_step_editor_lights_the_steps_of_the_selected_sound() {
     stage.tap(white(4));
     stage.turn(Knob::Select, 1);
     stage.tap(white(6));
-    assert_eq!(stage.lit_keys(), (vec![6], vec![]));
+    assert_eq!(stage.lit_keys().0, [6]);
     stage.turn(Knob::Select, -1);
-    assert_eq!(stage.lit_keys(), (vec![4], vec![]));
+    assert_eq!(stage.lit_keys().0, [4]);
     stage.tap(button(Button::OctaveUp));
-    assert_eq!(stage.lit_keys(), (vec![], vec![]));
+    assert_eq!(stage.lit_keys().0, []);
     assert_eq!(octave_lights(&stage), (true, true));
     for _ in 0..2 {
         stage.tap(button(Button::OctaveUp));

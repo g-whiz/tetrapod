@@ -26,6 +26,9 @@ use crate::{
 pub(crate) const ENGINES: u8 = 4;
 pub(crate) const ENGINE_IN_USE: u8 = 0;
 
+/// The rows of the step editor of drums and chops.
+pub(crate) const SOUNDS_IN_VIEW: u8 = 8;
+
 /// The level of the hits on the second eight white keys. Their gain is a quarter of the full
 /// one, which is 12 dB less.
 const QUIET_LEVEL: Level = match Level::new(64) {
@@ -838,7 +841,7 @@ impl Interface {
                     let is_played = position.is_some_and(|position| position.step() == step);
                     is_set != is_played
                 }
-                (_, Place::Black(_)) => false,
+                (_, Place::Black(number)) => self.light_of_sound(number).is_on(session.beat(), now),
             },
             (
                 _,
@@ -855,6 +858,45 @@ impl Interface {
                 | Screen::Projects
                 | Screen::SaveQuestion,
             ) => is_down,
+        }
+    }
+
+    /// Returns the sound that a black key chooses in a step editor: one of the 8 in view, or
+    /// for a sampler the same place in the first or the second 8.
+    fn sound_of_key(&self, number: u8) -> Option<u8> {
+        let (set, place) = (self.sound() / SOUNDS_IN_VIEW, self.sound() % SOUNDS_IN_VIEW);
+        let sound = match number {
+            ..SOUNDS_IN_VIEW => set * SOUNDS_IN_VIEW + number,
+            _ => (number - SOUNDS_IN_VIEW) * SOUNDS_IN_VIEW + place,
+        };
+        let has_key = number < SOUNDS_IN_VIEW || Session::kind(self.track) == TrackKind::Sampler;
+        (has_key && sound < Session::kind(self.track).sounds()).then_some(sound)
+    }
+
+    /// Returns the light of a black key in the step editor of drums or chops. The keys of the
+    /// selected sound and of the 8 in view pulse.
+    fn light_of_sound(&self, number: u8) -> Light {
+        match self.sound_of_key(number) {
+            None => Light::Off,
+            Some(sound) if sound == self.sound() => Light::Pulse,
+            Some(_) => Light::Solid,
+        }
+    }
+
+    /// Chooses the sound of a black key in the step editor of drums or chops.
+    fn press_sound_key(&mut self, number: u8, session: &mut Session) {
+        self.keep_held_notes();
+        if let Some(sound) = self.sound_of_key(number) {
+            self.show_sound(sound, session);
+        }
+    }
+
+    /// Selects the row of a sound in a step editor. The held notes belong to another row, so
+    /// a turn must not change them any more.
+    fn show_sound(&mut self, sound: u8, session: &mut Session) {
+        if sound != self.sound() {
+            self.let_go_of_notes(session);
+            self.select_sound(sound);
         }
     }
 
@@ -900,8 +942,8 @@ impl Interface {
             (_, Screen::Steps) => match (Session::kind(self.track), place) {
                 (TrackKind::Synthesizer, _) => self.press_melody_key(key, session),
                 (_, Place::White(number)) => self.press_step_key(key, number, session),
-                (_, Place::Black(_)) => {
-                    self.keep_held_notes();
+                (_, Place::Black(number)) => {
+                    self.press_sound_key(number, session);
                     Action::Nothing
                 }
             },

@@ -40,15 +40,49 @@ fn a_long_press_keeps_an_existing_step() {
 }
 
 #[test]
-fn select_chooses_the_hit_and_black_keys_do_nothing() {
+fn select_and_the_first_8_black_keys_choose_the_hit() {
     let mut stage = drums();
     stage.turn(Knob::Select, 2);
     stage.tap(white(0));
     stage.turn(Knob::Select, 100);
     stage.tap(white(1));
     stage.tap(black(3));
-    assert_eq!(stage.notes(0, 0), [(0, 16, 2, 100), (1, 16, 7, 100)]);
+    stage.tap(white(2));
+    for key in 8..11 {
+        stage.tap(black(key));
+    }
+    stage.tap(white(3));
+    let notes = [
+        (0, 16, 2, 100),
+        (1, 16, 7, 100),
+        (2, 16, 3, 100),
+        (3, 16, 3, 100),
+    ];
+    assert_eq!(stage.notes(0, 0), notes);
     assert_eq!(stage.interface.screen(), Screen::Steps);
+}
+
+#[test]
+fn the_black_keys_choose_a_chop_and_the_set_of_8_that_is_in_view() {
+    let mut stage = Stage::new();
+    stage.open(1, 0);
+    let mut chosen = Vec::new();
+    for (step, key) in (0..).zip([5, 9, 2, 9, 10, 8, 8]) {
+        stage.tap(black(key));
+        stage.tap(white(step));
+        chosen.push(stage.notes(1, 0).last().unwrap().2);
+    }
+    assert_eq!(chosen, [5, 13, 10, 10, 10, 2, 2]);
+}
+
+#[test]
+fn another_row_ends_the_hold_of_a_step() {
+    let mut stage = drums();
+    stage.press(white(4));
+    stage.tap(black(1));
+    stage.turn(Knob::One, -20);
+    stage.release(white(4));
+    assert_eq!(stage.notes(0, 0), [(4, 16, 0, 100)]);
 }
 
 #[test]

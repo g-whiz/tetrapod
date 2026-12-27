@@ -25,7 +25,7 @@ use crate::{
     Interface, Miniature, MixerRow, ProjectNumber, Screen, Send, Session, Time, TrackKind,
     canvas::{Area, Canvas, Colour, Icon, SMALL},
     chop::Edge,
-    interface::{MELODY_ROWS, is_wait_on},
+    interface::{MELODY_ROWS, SOUNDS_IN_VIEW, is_wait_on},
     mixer::FULL,
     notes::{self, Bar, Lane, NumberRange, PAGE_STEPS, PAGES, ValuePage},
     projects::PICTURE_COLUMNS,
@@ -995,26 +995,13 @@ fn hits(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, kind:
     if canvas.is_full() || !canvas.shows(STEPS_TOP - 2, 240 - STEPS_TOP) {
         return;
     }
-    let sounds = (kind == TrackKind::Sampler).then(|| {
-        canvas.spend(u32::from(session.clip(clip).note_count()) * ROW_CYCLES);
-        session.clip(clip).numbers()
-    });
-    let shown = (0..kind.sounds()).filter(|sound| {
-        let is_used =
-            |sounds: NoteNumbers| NoteNumber::new(*sound).is_ok_and(|sound| sounds.contains(sound));
-        *sound == selected || sounds.is_none_or(is_used)
-    });
-    let others = i16::try_from(shown.clone().count()).unwrap_or(i16::MAX) - 1;
-    let row_height = 180_i16
-        .checked_div(others)
-        .map_or(25, |height| height.min(25));
-    let selected_height = (211 - others * row_height).min(36);
+    let first = selected / SOUNDS_IN_VIEW * SOUNDS_IN_VIEW;
+    let shown = first..first + SOUNDS_IN_VIEW;
+    let (row_height, selected_height) = (25, 36);
     let (top, bottom) = (canvas.top(), canvas.top() + Canvas::HEIGHT);
     let held = interface.magnified_note();
     let panel = held.map(|_| {
-        let above = shown.clone().take_while(|sound| *sound != selected);
-        let above = i16::try_from(above.count()).unwrap_or_default();
-        let y = STEPS_TOP + above * row_height;
+        let y = STEPS_TOP + i16::from(selected - first) * row_height;
         Panel::beside((y, selected_height - 2), (23, 236), 99)
     });
     let hue = |_| theme::SELECTED;

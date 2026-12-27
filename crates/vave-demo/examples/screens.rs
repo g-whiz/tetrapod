@@ -184,6 +184,9 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.tap(home);
     device.open(white(5)?);
     device.save("steps-sampler")?;
+    device.tap(black(9)?);
+    device.save("steps-sampler-second")?;
+    device.tap(black(8)?);
     device.tap(Control::Button(Button::Seq));
     device.save("track-sampler")?;
 

@@ -18,7 +18,7 @@ pub(super) const MARK_HEIGHT: i16 = 3;
 
 const MOST_REPEATS: usize = 8;
 
-/// The part that a chance below 100% cuts off, for tall and for low notes.
+/// The part that a chance below 100% cuts off.
 pub(super) static CORNER: Icon = Icon::new(
     0,
     0,
@@ -28,7 +28,6 @@ pub(super) static CORNER: Icon = Icon::new(
         0x00, 0x00, 0x0f,
     ],
 );
-static SMALL_CORNER: Icon = Icon::new(0, 0, 4, &[0xff, 0xff, 0x0f, 0xff, 0x00, 0xff, 0x00, 0x0f]);
 
 /// The place of a note on the page in view.
 #[derive(Clone, Copy, Debug)]
@@ -125,12 +124,7 @@ impl Place {
             );
         }
         if self.note.chance().number() < 100 && self.end <= self.end_of_page() {
-            let (corner, size) = if height < 8 {
-                (&SMALL_CORNER, 4)
-            } else {
-                (&CORNER, 6)
-            };
-            canvas.icon(corner, (right - size, y), theme::INK);
+            canvas.icon(&CORNER, (right - 6, y), theme::INK);
         }
     }
 

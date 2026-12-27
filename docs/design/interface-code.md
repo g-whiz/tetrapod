@@ -89,7 +89,7 @@ The function `Interface::light` decides for each of the 14 buttons whether a sho
 | Light | Time | Buttons |
 | --- | --- | --- |
 | Solid | - | Each button that works here, and PLAY/STOP while the song is stopped |
-| Slow pulse | On for 1.6 s of every 2 s | SEQ in a step editor, and ENV on the page that it opens. On the list of projects, the white key of the selected one pulses in the same way (Section 3.3). |
+| Slow pulse | On for 1.6 s of every 2 s | SEQ in a step editor, and ENV on the page that it opens. On the list of projects, the white key of the selected one pulses in the same way (Section 3.3), and so do the black keys of the selected row and set in the step editors of drums and chops. |
 | Flash with the beat | On for the first half of each beat | PLAY/STOP while the song plays |
 
 The times are proposals. No button flashes fast yet, because SAVE and HOME are solid on the question about unsaved changes (the owner's decision). These rules complete the table:
