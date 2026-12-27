@@ -69,10 +69,20 @@ const MELODY_ROW_HEIGHT: i16 = 13;
 const MELODY_VALUES: i16 = 223;
 /// The width of the frame around a selected note.
 const NOTE_FRAME: i16 = 3;
-/// The width and the height of the card of a track on the overview.
+/// The width and the height of a card where four of them fill the display.
 const CARD_SIZE: i16 = 114;
+/// The width and the height of the card of a track on the overview.
+const TRACK_SIZE: (i16, i16) = (CARD_SIZE, CARD_SIZE);
+/// The places of the icon, the level, and the first clip on the card of a track.
+const TRACK_ICON: (i16, i16) = (9, 7);
+const TRACK_LEVEL: (i16, i16) = (35, 14);
+const TRACK_CLIPS: (i16, i16) = (8, 30);
+/// The width of the level on the card of a track.
+const TRACK_LEVEL_WIDTH: i16 = 70;
 /// The width and the height of a clip on the overview.
 const CLIP_SIZE: (i16, i16) = (47, 36);
+/// The distance between two clips on the overview.
+const CLIP_GAP: i16 = 4;
 /// The row under the meters of the mixer, and their height.
 const METER_BOTTOM: i16 = 137;
 const METER_HEIGHT: i16 = 96;
@@ -177,8 +187,16 @@ const fn track_icon(kind: TrackKind) -> &'static Icon {
     }
 }
 
-/// Returns the left column and the upper row of one of four large cards, such as that of
-/// a track on the overview.
+/// Returns the card of a track on the overview.
+fn track_area(track: TrackIndex) -> Area {
+    let number = i16::from(track.number());
+    let (width, height) = TRACK_SIZE;
+    let x = GAP + number % 2 * (width + GAP);
+    let y = GAP + number / 2 * (height + GAP);
+    Area::new(x, y, width, height)
+}
+
+/// Returns the left column and the upper row of one of four cards that fill the display.
 fn card_place(number: u8) -> (i16, i16) {
     let number = i16::from(number);
     let place = |number: i16| GAP + number * (CARD_SIZE + GAP);
@@ -191,17 +209,24 @@ fn overview(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, n
     canvas.spend(STATUS_CYCLES);
     let status = session.status(NO_SOUND);
     for track in TrackIndex::all() {
-        let (x, y) = card_place(track.number());
-        if !canvas.touches(Area::new(x - 2, y - 2, CARD_SIZE + 4, CARD_SIZE + 4)) {
+        let area = track_area(track);
+        if !canvas.touches(area.inset(-2)) {
             continue;
         }
         let colour = theme::track(track).full;
         let is_selected = track == interface.track();
-        let area = Area::new(x, y, CARD_SIZE, CARD_SIZE);
         card(canvas, area, PANEL_RADIUS, is_selected, theme::PANEL);
-        canvas.icon(track_icon(Session::kind(track)), (x + 9, y + 7), colour);
+        let icon = (area.x + TRACK_ICON.0, area.y + TRACK_ICON.1);
+        canvas.icon(track_icon(Session::kind(track)), icon, colour);
         let level = session.mixer().strip(track).value(MixerRow::Level);
-        slider(canvas, (x + 35, y + 14, 70), level, theme::RAISED, colour);
+        let (x, y) = (area.x + TRACK_LEVEL.0, area.y + TRACK_LEVEL.1);
+        slider(
+            canvas,
+            (x, y, TRACK_LEVEL_WIDTH),
+            level,
+            theme::RAISED,
+            colour,
+        );
         for clip in ClipIndex::all() {
             let area = clip_area(ClipId::new(track, clip));
             let clip = ClipId::new(track, clip);
@@ -340,10 +365,12 @@ fn slider(
 
 /// Returns the place of a clip on the overview.
 pub(crate) fn clip_area(clip: ClipId) -> Area {
-    let (x, y) = card_place(clip.track().number());
+    let card = track_area(clip.track());
     let place = i16::from(clip.clip().number());
-    let (x, y) = (x + 8 + place % 2 * 51, y + 30 + place / 2 * 40);
-    Area::new(x, y, CLIP_SIZE.0, CLIP_SIZE.1)
+    let (width, height) = CLIP_SIZE;
+    let x = card.x + TRACK_CLIPS.0 + place % 2 * (width + CLIP_GAP);
+    let y = card.y + TRACK_CLIPS.1 + place / 2 * (height + CLIP_GAP);
+    Area::new(x, y, width, height)
 }
 
 /// Returns how many pixels of the line around a clip are drawn.
