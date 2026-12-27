@@ -304,6 +304,45 @@ fn save_is_lit_with_unsaved_changes_while_the_song_is_stopped() {
 }
 
 #[test]
+fn a_turn_that_changes_nothing_leaves_the_project_saved() {
+    let save = button(Button::Save);
+    for on in [0, 2] {
+        let mut stage = device();
+        stage.open(on, 0);
+        stage.press(white(1));
+        stage.turn(Knob::One, 127);
+        stage.release(white(1));
+        stage.tap(save);
+        stage.press(white(1));
+        stage.turn(Knob::One, 1);
+        assert!(!stage.is_lit(save), "the level was already full");
+        stage.turn(Knob::One, -1);
+        assert!(stage.is_lit(save));
+    }
+}
+
+#[test]
+fn seq_pulses_in_the_step_editor_and_on_the_pages_below_it() {
+    let mut stage = device();
+    let seq = button(Button::Seq);
+    let is_dark = |stage: &mut Stage| {
+        (0..20).any(|_| {
+            stage.wait(100);
+            !stage.is_lit(seq)
+        })
+    };
+    assert!(!is_dark(&mut stage), "on the overview");
+    stage.open(0, 0);
+    assert!(is_dark(&mut stage), "in the step editor");
+    if !stage.is_lit(white(5)) {
+        stage.tap(white(5));
+    }
+    stage.chord(white(5), button(Button::Edit));
+    assert_eq!(stage.interface.screen(), Screen::Note);
+    assert!(is_dark(&mut stage), "on the pages of a note");
+}
+
+#[test]
 fn a_device_without_projects_lights_neither_home_nor_save() {
     let mut stage = Stage::with_demo();
     assert!(!stage.is_lit(button(Button::Home)));

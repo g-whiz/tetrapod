@@ -42,6 +42,7 @@ The font Rubik was shown to the owner, who did not object. That is not a decisio
 | `Session` | The song, its history, and the sequencer of `vave-seq`, a mixer, the peaks of the tracks, the breaks, the 16 chops, and the sounds of the drum kit and of the two synthesizers |
 | `Shown` | What the display shows, as numbers: the counts of changes, and the parts that move by themselves |
 | `Picture` | Goes through the strips that can differ and passes on only the regions that changed |
+| `Schedule` | Decides whether the next step of the display belongs to a picture, to the decoration, or to nothing. `vave-app` and `vave-web` both use it. |
 | `canvas` | The crate `vave-canvas` with the three fonts. It holds the only functions that write pixels: rectangle, rectangle with vertical stripes, rounded rectangle, frame, part of a frame, rectangle with a place in sixteenths of a pixel, curve, lines of a waveform, icon, and text |
 | `ProjectMemory` | Keeps four projects in RAM and does what the interface asks for (Section 3.3) |
 | `Lights` | Which controls are lit now |
@@ -91,7 +92,7 @@ The function `Interface::light` decides for each of the 14 buttons whether a sho
 | Light | Time | Buttons |
 | --- | --- | --- |
 | Solid | - | Each button that works here, and PLAY/STOP while the song is stopped |
-| Slow pulse | On for 1.6 s of every 2 s | SEQ in a step editor, and ENV on the page that it opens. On the list of projects, the white key of the selected one pulses in the same way (Section 3.3), and so do the black keys of the selected row and set in the step editors of drums and chops. |
+| Slow pulse | On for 1.6 s of every 2 s | SEQ in a step editor and on the pages of a note, and ENV on the page that it opens. On the list of projects, the white key of the selected one pulses in the same way (Section 3.3), and so do the black keys of the selected row and set in the step editors of drums and chops. |
 | Flash with the beat | On for the first half of each beat | PLAY/STOP while the song plays |
 
 The times are proposals. No button flashes fast yet, because SAVE and HOME are solid on the question about unsaved changes (OD-172). These rules complete the table:

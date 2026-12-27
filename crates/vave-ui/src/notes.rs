@@ -305,6 +305,9 @@ pub(crate) fn add(session: &mut Session, place: NotePlace) -> Result<(), History
 /// Replaces the note at its place. The length of the clip stays, also if the note goes on
 /// after its end.
 pub(crate) fn put(session: &mut Session, clip: ClipId, note: Note) -> Result<(), HistoryError> {
+    if session.clip(clip).notes().any(|old| old == note) {
+        return Ok(());
+    }
     session.change(&Edit::Note(clip, note))
 }
 

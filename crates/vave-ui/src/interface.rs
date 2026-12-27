@@ -875,7 +875,7 @@ impl Interface {
             Button::Seq | Button::Env | Button::OctaveDown | Button::OctaveUp if is_question => {
                 Light::Off
             }
-            Button::Seq if self.screen == Screen::Steps => Light::Pulse,
+            Button::Seq if matches!(self.screen, Screen::Steps | Screen::Note) => Light::Pulse,
             Button::Play | Button::Seq => Light::Solid,
             Button::Env => match self.envelope_page(session) {
                 None => Light::Off,
@@ -1177,7 +1177,7 @@ impl Interface {
             return;
         }
         match button {
-            Button::Seq if light == Light::Pulse => self.seq = Seq::Down,
+            Button::Seq if self.screen == Screen::Steps => self.seq = Seq::Down,
             Button::Seq => {
                 self.seq = Seq::Used;
                 if self.screen == Screen::Note {
