@@ -107,11 +107,14 @@ fn boot_count() -> Option<u32> {
 pub(crate) mod retained {
     use core::ptr::with_exposed_provenance_mut;
 
-    use vave_recovery::{CodeWindows, FailingStarts, Record, interface};
+    #[cfg(target_os = "none")]
+    use vave_recovery::CodeWindows;
+    use vave_recovery::{FailingStarts, Record, interface};
 
     pub(super) const BOOT_RECORD: Words<{ Record::WORDS }> = Words(interface::BOOT_RECORD_ADDRESS);
     pub(super) const FAILING_STARTS: Words<{ FailingStarts::WORDS }> =
         Words(FailingStarts::ADDRESS);
+    #[cfg(target_os = "none")]
     pub(crate) const CODE_WINDOWS: Words<{ CodeWindows::WORDS }> = Words(CodeWindows::ADDRESS);
 
     /// Words at a fixed address. The constants above are the only values.

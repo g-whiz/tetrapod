@@ -23,6 +23,13 @@ pub(crate) struct Loaded(());
 ///
 /// `check-ram-code` finds the function by its name.
 #[inline(never)]
+#[cfg_attr(
+    not(all(target_os = "none", feature = "recovery-test")),
+    expect(
+        clippy::unnecessary_wraps,
+        reason = "only the test build for the device can be refused"
+    )
+)]
 pub(crate) fn load() -> Result<Loaded, CodeWindows> {
     #[cfg(all(target_os = "none", feature = "recovery-test"))]
     {

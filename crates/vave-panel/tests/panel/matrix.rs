@@ -182,14 +182,13 @@ fn every_knob_counts_its_own_clicks_in_both_directions() {
 /// Returns the clicks of the last knob at each of some states, which last some sweeps each.
 fn clicks(inputs: &mut Inputs, states: &[(u8, usize)]) -> Vec<i8> {
     let mut columns = [0; COLUMNS];
-    let sweeps = states
+    states
         .iter()
         .map(|(state, sweeps)| {
             turn(&mut columns, 6, *state);
             (0..*sweeps).map(|_| inputs.sweep(&columns).turns[6]).sum()
         })
-        .collect();
-    sweeps
+        .collect()
 }
 
 /// The pause counts from the sweep after the last change.

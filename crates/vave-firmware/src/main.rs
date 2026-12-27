@@ -236,7 +236,10 @@ impl Device {
                 };
                 self.status.take(message, || LoadReport {
                     has_display: self.display.is_some(),
-                    ..self.app.as_mut().map(App::take_load).unwrap_or_default()
+                    ..self
+                        .app
+                        .as_mut()
+                        .map_or_else(LoadReport::default, App::take_load)
                 });
                 #[cfg(feature = "recovery-test")]
                 {
