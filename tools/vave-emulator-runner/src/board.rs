@@ -350,11 +350,12 @@ impl Board {
         self.steps_singly = true;
         let stop = self.advance(1);
         self.steps_singly = false;
+        let is_interrupted = !self.cpu.user;
         let reads = self.bus.flash_reads.take().unwrap_or_default();
         self.meter_step(stop?, &mut time.meter)?;
         if let Some(address) = self.stepped {
             let in_flash = is_in_flash(address).then_some((address, time.meter.end() - 1));
-            let passed = time.pass(in_flash, &reads);
+            let passed = time.pass(in_flash, &reads, is_interrupted);
             self.bus.soc.add_ticks(passed);
         }
         self.bus.flash_reads = Some(reads);

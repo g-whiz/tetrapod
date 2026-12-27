@@ -9,18 +9,26 @@ use std::collections::{HashMap, HashSet, hash_map::Entry};
 use fm1_isa::pi32v2_table::{Kind, decode};
 
 /// The cost of a class in tenths of a cycle: the lowest and the highest figure of
-/// the sources, and the calibrated one.
+/// the sources, the calibrated one, and the one of the model of the chip.
 ///
 /// The calibrated figure is the one that single instructions gave on an FM-1, with
 /// code and data in RAM at 48 MHz. It is that of pi32v2-isa where nothing was
 /// measured, because the measured ones agree with that source, except for branches
 /// and the wait after a load.
-type Costs = [u64; 3];
+///
+/// The figure of the model is the calibrated one, except where small cases gave another
+/// one on an FM-1 at 320 MHz with their code in the cache.
+type Costs = [u64; 4];
 
 const LOW: usize = 0;
 const CALIBRATED: usize = 2;
+const CHIP: usize = 3;
 
 const TENTHS: u64 = 10;
+
+/// What a condition costs besides on the chip when it holds, so that the instructions that
+/// depend on it run, in tenths of a cycle.
+const CONDITION_MET: u64 = 20;
 
 /// The bytes that a miss of the instruction cache fetches.
 const CACHE_LINE: u32 = 64;
@@ -38,40 +46,40 @@ macro_rules! classes {
 }
 
 classes! {
-    Simple = [10, 10, 10],
+    Simple = [10, 10, 10, 10],
     /// Marked to run at the same time as the load or store that follows.
-    Parallel = [0, 10, 0],
+    Parallel = [0, 10, 0, 0],
     /// What a marked instruction costs besides, if neither follows.
-    Unpaired = [10, 0, 10],
-    LongConstant = [15, 16, 15],
-    Load = [19, 20, 20],
-    LoadPair = [38, 40, 40],
-    Store = [15, 21, 20],
-    StorePair = [30, 42, 40],
+    Unpaired = [10, 0, 10, 10],
+    LongConstant = [15, 16, 15, 15],
+    Load = [19, 20, 20, 20],
+    LoadPair = [38, 40, 40, 40],
+    Store = [15, 21, 20, 10],
+    StorePair = [30, 42, 40, 40],
     /// A load and a store in one instruction.
-    Modify = [35, 41, 40],
-    Multiply = [20, 29, 20],
-    WideMultiply = [20, 48, 20],
-    Divide = [100, 101, 100],
+    Modify = [35, 41, 40, 40],
+    Multiply = [20, 29, 20, 20],
+    WideMultiply = [20, 48, 20, 45],
+    Divide = [100, 101, 100, 180],
     /// An addition, a subtraction, or a multiplication of `f32`.
-    Float = [20, 21, 20],
+    Float = [20, 21, 20, 20],
     /// A conversion, a minimum, or a maximum of `f32`.
-    FloatOther = [10, 17, 10],
-    FloatMultiplyAdd = [40, 40, 40],
-    FloatDivide = [40, 40, 40],
+    FloatOther = [10, 17, 10, 10],
+    FloatMultiplyAdd = [40, 40, 40, 40],
+    FloatDivide = [40, 40, 40, 40],
     /// A condition for the next instructions, without a jump.
-    Predicate = [10, 20, 10],
-    NotTaken = [10, 13, 10],
+    Predicate = [10, 20, 10, 10],
+    NotTaken = [10, 13, 10, 10],
     /// The low figure is what a loop pays for each pass, with its counter.
-    TakenBackward = [63, 100, 60],
-    TakenForward = [75, 100, 90],
-    Goto = [71, 78, 75],
-    Call = [75, 75, 75],
+    TakenBackward = [63, 100, 60, 60],
+    TakenForward = [75, 100, 90, 90],
+    Goto = [71, 78, 75, 75],
+    Call = [75, 75, 75, 75],
     /// The jump of a return.
-    Return = [75, 75, 75],
+    Return = [75, 75, 75, 75],
     /// A push or a pop without its registers.
-    Stack = [15, 19, 15],
-    StackRegister = [15, 15, 15],
+    Stack = [15, 19, 15, 15],
+    StackRegister = [15, 15, 15, 15],
 }
 
 /// When a result can be used: this many cycles after the end of its instruction
@@ -377,7 +385,7 @@ impl Cost {
     /// Takes back the shorter of two classes that run at the same time.
     fn overlap(&mut self, first: Class, second: Class) -> Costs {
         let (first, second) = (COSTS[first as usize], COSTS[second as usize]);
-        let shorter = [0, 1, 2].map(|figure| first[figure].min(second[figure]));
+        let shorter = [0, 1, 2, 3].map(|figure| first[figure].min(second[figure]));
         for (sum, shared) in self.shared.iter_mut().zip(shorter) {
             *sum += shared;
         }
@@ -433,6 +441,7 @@ pub struct Meter {
     cost: Cost,
     published: Timeline,
     calibrated: Timeline,
+    chip: Timeline,
     decoded: HashMap<u32, Instruction, BuildHasherDefault<AddressHasher>>,
     paired: Option<Class>,
     code_lines: HashSet<u32>,
@@ -494,6 +503,7 @@ impl Meter {
         let jumps = next != end;
         self.cost.waits += self.published.wait(instruction);
         self.cost.calibrated_waits += self.calibrated.wait(instruction);
+        self.chip.wait(instruction);
         self.cost.instructions += 1;
         let cost = &mut self.cost;
         let mut taken = Costs::default();
@@ -533,8 +543,12 @@ impl Meter {
                 }
             }
         }
+        if matches!(instruction.kind, InstructionKind::Plain(Class::Predicate)) && !jumps {
+            taken[CHIP] += CONDITION_MET;
+        }
         let delays = instruction.delays;
         self.published.finish(taken[LOW], instruction, delays);
+        self.chip.finish(taken[CHIP], instruction, delays);
         let calibrated_delays = match instruction.kind {
             InstructionKind::Plain(Class::Load | Class::LoadPair) => [0, delays[1]],
             InstructionKind::Plain(_)
@@ -555,9 +569,10 @@ impl Meter {
         core::mem::take(&mut self.cost)
     }
 
-    /// Returns the calibrated estimate since the start, in tenths of a cycle.
-    pub(crate) const fn calibrated_tenths(&self) -> u64 {
-        self.calibrated.now
+    /// Returns the time of the instructions since the start by the model of the chip, in
+    /// tenths of a cycle.
+    pub(crate) const fn chip_tenths(&self) -> u64 {
+        self.chip.now
     }
 
     /// Returns the first address after the last instruction.

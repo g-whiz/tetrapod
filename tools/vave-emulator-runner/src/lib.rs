@@ -61,7 +61,7 @@ mod unit;
 
 pub use block::{BlockError, check_block};
 pub use cache::{CacheShape, Replacement};
-pub use chip_model::ChipModel;
+pub use chip_model::{ChipModel, InterruptModel, MissCycles};
 pub use cost::{Cost, Meter};
 pub use cost_table::{CostFigure, CostTableError, KernelCycles, compare_cost_table};
 pub use drawing::{ScreenCost, Step, measure_drawing};
