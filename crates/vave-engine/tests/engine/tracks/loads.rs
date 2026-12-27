@@ -1,6 +1,6 @@
 use vave_dsp::{FadeOut, StereoGain, TICK_FRAMES, drums::metal::Loops};
 use vave_engine::{
-    CHANNEL, DISTORTION, FILTER, Fault, KIT, Recording, SAMPLER, SYNTHESIZER, Track,
+    CHANNEL, DISTORTION, Engine, FILTER, Fault, KIT, Recording, SAMPLER, SYNTHESIZER, Track,
 };
 use vave_mod::{
     Amount, Connection, ConnectionIndex, Curve, Descriptor, InsertIndex, Interpolation, LaneIndex,
@@ -411,7 +411,8 @@ fn loads_in_each_block(may_load: impl Fn(&[Track; TRACKS]) -> bool) -> Vec<usize
     let mut material = Material::new();
     let material = material.lend();
     let mut stage = Stage::new(&material);
-    let mut tracks = Box::new([const { Track::new() }; TRACKS]);
+    let mut engine = Box::new(Engine::new());
+    let tracks = engine.split().0;
     for number in 0..TRACKS {
         stage.equip(number, &SYNTHESIZER);
         stage.load(number);
@@ -427,24 +428,26 @@ fn loads_in_each_block(may_load: impl Fn(&[Track; TRACKS]) -> bool) -> Vec<usize
             track.render(&stage.input(number).with_shown(&pans[number..=number]));
         }
         stage.finish_block();
-        tracks.each_ref().map(|track| track.report().shown()[0])
+        tracks
+            .each_ref()
+            .map(|track| track.report().shown()[0].to_bits())
     };
     for number in [0, 1] {
         stage.press(number, 0, 0, (40, 128));
     }
-    let mut old = [0.0; TRACKS];
+    let mut old = [0; TRACKS];
     for _ in 0..9 {
-        old = render(&mut stage, &mut tracks);
+        old = render(&mut stage, tracks);
     }
     let mut waiting = 0..TRACKS;
     let loads = (0..20).map(|_| {
-        if may_load(&tracks)
+        if may_load(tracks)
             && let Some(number) = waiting.next()
         {
             stage.load(number);
             stage.set(number, Place::Channel, PAN, Norm::ONE);
         }
-        let new = render(&mut stage, &mut tracks);
+        let new = render(&mut stage, tracks);
         let count = new.iter().zip(&old).filter(|(new, old)| new != old).count();
         old = new;
         count
