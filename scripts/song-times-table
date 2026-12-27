@@ -76,7 +76,13 @@ def read_cases():
 
 def read_times(path, cases, with_smallest):
     """Returns the finished rounds, the three values of every group of the songs, and the
-    mean and the smallest time of every case, or None where no smallest one is taken."""
+    mean and the smallest time of every case, or None where no smallest one is taken.
+
+    An answer from before the measurement gives other values in the same lines. One whose
+    number belongs to no report shows that every answer up to it is such an answer."""
+    means = GROUPS * 3 + len(cases)
+    count = means + with_smallest
+    expected = -(-count // PER_REPORT)
     names = "block_mean_permille", "block_slowest_permille", "blocks"
     reports = {}
     held = {}
@@ -90,18 +96,22 @@ def read_times(path, cases, with_smallest):
         elif match[1] == "values" and len(numbers) == 4 and len(held) == len(names):
             mean, slowest, blocks = (held[name] for name in names)
             first, *values = numbers
-            reports[first & 0xFF] = (first >> 8, [*values, blocks, mean << 14 | slowest])
             held = {}
-    means = GROUPS * 3 + len(cases)
-    count = means + with_smallest
-    missing = [number for number in range(-(-count // PER_REPORT)) if number not in reports]
+            number = first & 0xFF
+            if number < expected:
+                reports[number] = (first >> 8, [*values, blocks, mean << 14 | slowest])
+            elif len(reports) == expected:
+                fail(f"{path} holds other cases than {PROBES.name}")
+            else:
+                reports = {}
+    missing = [number for number in range(expected) if number not in reports]
     if missing:
         fail(f"{path} lacks the reports {missing}")
     rounds = min(count for count, _ in reports.values())
     if rounds == 0:
         fail(f"{path} holds a report from before the end of the first round")
-    values = [value for number in range(len(reports)) for value in reports[number][1]]
-    if len(reports) * PER_REPORT - count not in range(PER_REPORT) or any(values[count:]):
+    values = [value for number in range(expected) for value in reports[number][1]]
+    if any(values[count:]):
         fail(f"{path} holds other cases than {PROBES.name}")
     groups = [values[place : place + 3] for place in range(0, GROUPS * 3, 3)]
     smallest = values[means:count] + [None] * (len(cases) - with_smallest)
