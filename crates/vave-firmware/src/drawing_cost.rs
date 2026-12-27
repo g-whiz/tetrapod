@@ -263,8 +263,7 @@ impl Device {
                 self.turn(knob, detents);
                 self.measure_picture();
             }
-            let lights = self.interface.lights(self.session, self.now());
-            if !lights.is_on(next) {
+            if !self.is_lit(Button::OctaveUp) {
                 break;
             }
             self.tap(next);
@@ -292,6 +291,8 @@ impl Device {
         self.measure("mixer");
     }
 
+    /// Shows the step editors with a held note. In a full clip, a step on which no note begins
+    /// takes none, so the note of the first step is held then.
     fn show_editors(&mut self, clip: u8) {
         for (key, [steps, held, large, values, repeats]) in EDITORS {
             self.open(key + clip);
@@ -305,6 +306,13 @@ impl Device {
             }
             self.measure(steps);
             self.press(white(0));
+            if !self.is_lit(Button::Edit) {
+                self.release(white(0));
+                while self.is_lit(Button::OctaveDown) {
+                    self.tap(Control::Button(Button::OctaveDown));
+                }
+                self.press(white(0));
+            }
             self.interface
                 .handle(Event::Turn(Knob::One, 1), self.session, self.now());
             self.measure(held);
@@ -318,6 +326,11 @@ impl Device {
             self.tap(Control::Button(Button::Home));
             self.release(white(0));
         }
+    }
+
+    fn is_lit(&self, button: Button) -> bool {
+        let lights = self.interface.lights(self.session, self.now());
+        lights.is_on(Control::Button(button))
     }
 
     fn turn(&mut self, knob: Knob, detents: i8) {

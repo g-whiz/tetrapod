@@ -166,7 +166,7 @@ When another screen opens, the drawing starts again at the top. The old screen s
 - The 7 pages of the bass, and the pages of one hit of each kind: kick, snare, clap, open hi-hat, cymbal, and cowbell. Each page is drawn as a whole, and again after a turn of each knob.
 - The editor of a chop, also while it scrolls, the list of projects, and the question about unsaved changes.
 
-Each screen without another rule in this list is drawn four times, 46 ms apart, and the step editors show the page that plays. The runner counts the instructions with the calibrated costs of `just device-cost`, so the figures leave out the misses of the caches and the transfer to the display.
+Each screen without another rule in this list is drawn four times, 46 ms apart, and the step editors show the page that plays. In a full clip, a step on which no note begins takes no new one, so the image then holds the first step of the first page. The runner counts the instructions with the calibrated costs of `just device-cost`, so the figures leave out the misses of the caches and the transfer to the display.
 
 CPU0 has about 928,800 cycles in a block of 128 frames (calculated for 320 MHz). A step may need 20% of them, which is a proposal, because the audio needs most of a block. The recipe fails if any step needs more, and `just check-device` runs it.
 
@@ -174,16 +174,18 @@ The table holds estimates with the firmware profile, each for the dearest scene 
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes | Full rolls |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Overview | 9.50 | 1.31 | 14 | 17.1% | 14.2% | 18.4% | not measured |
-| Mixer | 4.78 | 0.20 | 8 | 11.4% | 11.4% | not measured | not measured |
-| Steps of the drums | 6.38 | 3.15 | 54 | 11.5% | 13.9% | 14.3% | 14.8% |
-| Steps of the break | 6.47 | 3.16 | 43 | 12.5% | 15.9% | 15.2% | 15.9% |
-| Steps of the bass | 5.36 | 2.44 | 49 | 12.6% | 15.3% | 15.3% | 17.2% |
-| Steps of the pads | 5.45 | 2.50 | 49 | 11.7% | 15.3% | 15.3% | 17.1% |
-| Large view of a drum hit | 6.34 | 2.28 | 30 | 12.6% | 14.1% | 14.4% | 14.6% |
-| Large view of a slice of the break | 7.04 | 2.57 | 28 | 12.0% | 13.1% | 14.7% | 14.2% |
-| Large view of a note of the bass | 5.62 | 1.84 | 30 | 12.6% | 15.0% | 15.0% | 17.1% |
-| Large view of a note of the pads | 5.65 | 1.69 | 25 | 11.9% | 16.9% | 16.0% | 17.1% |
+| Overview | 9.88 | 1.61 | 14 | 18.0% | 13.8% | 14.1% | not measured |
+| Mixer | 4.77 | 0.19 | 7 | 11.4% | 11.4% | not measured | not measured |
+| Steps of the drums | 6.34 | 4.21 | 60 | 11.4% | 14.1% | 15.3% | 14.7% |
+| Steps of the break | 5.84 | 3.06 | 64 | 12.0% | 14.9% | 14.3% | 14.9% |
+| Steps of the bass | 5.37 | 2.33 | 52 | 12.6% | 15.2% | 13.6% | 17.1% |
+| Steps of the pads | 5.39 | 2.50 | 52 | 12.1% | 15.3% | 13.6% | 17.1% |
+| Large view of a drum hit | 6.29 | 2.26 | 30 | 12.5% | 13.9% | 13.9% | 14.4% |
+| Large view of a slice of the break | 6.49 | 2.53 | 30 | 11.6% | 14.4% | 13.6% | 14.9% |
+| Large view of a note of the bass | 5.63 | 1.74 | 30 | 12.6% | 14.9% | 13.5% | 17.1% |
+| Large view of a note of the pads | 5.61 | 2.09 | 28 | 11.9% | 16.6% | 13.9% | 17.1% |
+| First page of a note | 5.06 | 0.002 | 0 | 12.1% | 10.9% | 11.5% | 10.9% |
+| Second page of a note | 4.13 | 0.002 | 0 | 11.9% | 10.8% | 11.3% | 11.0% |
 | Grid of the sampler | 6.31 | 0.002 | 0 | 16.2% | not measured | not measured | not measured |
 | Editor of a chop | 5.83 | 4.79, while it scrolls | 156 | 17.5%, while it scrolls | not measured | not measured | not measured |
 | Projects, with four full demos | 10.53 | 0.002 | 0 | 16.2% | not measured | not measured | not measured |
