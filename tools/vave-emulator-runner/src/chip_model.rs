@@ -225,6 +225,25 @@ mod tests {
     }
 
     #[test]
+    fn only_the_instructions_of_an_interrupt_take_longer() {
+        /// `r3 ^= r6`, which takes a cycle.
+        const OPERATION: u64 = 0x196b;
+        const RUNS: u32 = 400;
+        let interrupt = InterruptModel {
+            tenths: 20,
+            lines: 0,
+        };
+        let mut time = with(None, interrupt);
+        for (is_interrupted, tenths) in [(false, 10), (true, 20), (false, 10)] {
+            for _ in 0..RUNS {
+                time.meter.add(0x100, 0x102, || OPERATION).unwrap();
+            }
+            let expected = u64::from(RUNS) * tenths * 3 / 40 - 1;
+            assert_eq!(time.pass(None, &[], is_interrupted), expected);
+        }
+    }
+
+    #[test]
     fn an_interrupt_uses_more_lines_once() {
         let mut time = with(
             None,

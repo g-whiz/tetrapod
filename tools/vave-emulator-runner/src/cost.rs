@@ -18,11 +18,24 @@ use fm1_isa::pi32v2_table::{Kind, decode};
 ///
 /// The figure of the model is the calibrated one, except where small cases gave another
 /// one on an FM-1 at 320 MHz with their code in the cache.
-type Costs = [u64; 4];
+type Costs = [u64; Figure::ALL.len()];
 
-const LOW: usize = 0;
-const CALIBRATED: usize = 2;
-const CHIP: usize = 3;
+/// The place of each figure in [`Costs`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Figure {
+    Low,
+    High,
+    Calibrated,
+    Chip,
+}
+
+impl Figure {
+    const ALL: [Self; 4] = [Self::Low, Self::High, Self::Calibrated, Self::Chip];
+
+    const fn of(self, costs: Costs) -> u64 {
+        costs[self as usize]
+    }
+}
 
 const TENTHS: u64 = 10;
 
@@ -319,7 +332,7 @@ impl Cost {
     /// other core are not in them.
     #[must_use]
     pub fn cycles(&self) -> [u64; 2] {
-        [0, 1].map(|bound| self.sum(bound, self.waits))
+        [Figure::Low, Figure::High].map(|figure| self.sum(figure, self.waits))
     }
 
     /// Returns the calibrated estimate in cycles, which leaves out the same as
@@ -330,14 +343,14 @@ impl Cost {
     /// use the loaded value without the wait that the sources give.
     #[must_use]
     pub fn calibrated_cycles(&self) -> u64 {
-        self.sum(CALIBRATED, self.calibrated_waits)
+        self.sum(Figure::Calibrated, self.calibrated_waits)
     }
 
-    fn sum(&self, figure: usize, waits: u64) -> u64 {
+    fn sum(&self, figure: Figure, waits: u64) -> u64 {
         let sum: u64 = zip(self.classes, COSTS)
-            .map(|(count, costs)| count * costs[figure])
+            .map(|(count, costs)| count * figure.of(*costs))
             .sum();
-        (sum + waits - self.shared[figure]) / TENTHS
+        (sum + waits - figure.of(self.shared)) / TENTHS
     }
 
     /// Returns the cycles of the lowest estimate that jumps take: branches, calls,
@@ -355,7 +368,7 @@ impl Cost {
         ];
         let sum: u64 = classes
             .into_iter()
-            .map(|class| self.count(class) * COSTS[class as usize][LOW])
+            .map(|class| self.count(class) * Figure::Low.of(COSTS[class as usize]))
             .sum();
         sum / TENTHS
     }
@@ -388,9 +401,7 @@ impl Cost {
         self.instructions += other.instructions;
         self.waits += other.waits;
         self.calibrated_waits += other.calibrated_waits;
-        for (sum, shared) in self.shared.iter_mut().zip(other.shared) {
-            *sum += shared;
-        }
+        self.shared = sum(self.shared, other.shared);
         for (sum, count) in self.classes.iter_mut().zip(other.classes) {
             *sum += count;
         }
@@ -401,15 +412,71 @@ impl Cost {
         COSTS[class as usize].map(|cost| count * cost)
     }
 
-    /// Takes back the shorter of two classes that run at the same time.
-    fn overlap(&mut self, first: Class, second: Class) -> Costs {
-        let (first, second) = (COSTS[first as usize], COSTS[second as usize]);
-        let shorter = [0, 1, 2, 3].map(|figure| first[figure].min(second[figure]));
-        for (sum, shared) in self.shared.iter_mut().zip(shorter) {
-            *sum += shared;
-        }
-        shorter
+    /// Counts an instruction that ran after one of the class `paired` in the same cycle, if
+    /// there was one, and returns what it takes besides.
+    fn charge_instruction(
+        &mut self,
+        instruction: &Instruction,
+        jump: Option<Direction>,
+        paired: Option<Class>,
+    ) -> Costs {
+        let class = match instruction.kind {
+            InstructionKind::Plain(class) => {
+                let costs = self.charge(class, 1);
+                let shared = paired.map_or(Costs::default(), |first| shared(first, class));
+                self.shared = sum(self.shared, shared);
+                return difference(costs, shared);
+            }
+            InstructionKind::Push | InstructionKind::Pop => {
+                let registers = self.charge(Class::StackRegister, instruction.stacked);
+                let costs = sum(self.charge(Class::Stack, 1), registers);
+                return match jump {
+                    Some(_) => sum(costs, self.charge(Class::Return, 1)),
+                    None => costs,
+                };
+            }
+            InstructionKind::Branch => match jump {
+                None => Class::NotTaken,
+                Some(Direction::Backward) => Class::TakenBackward,
+                Some(Direction::Forward) => Class::TakenForward,
+            },
+            InstructionKind::Goto => Class::Goto,
+            InstructionKind::Call => Class::Call,
+            InstructionKind::Return => Class::Return,
+        };
+        self.charge(class, 1)
     }
+}
+
+/// Where an instruction jumped to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Direction {
+    Backward,
+    Forward,
+}
+
+fn sum(costs: Costs, others: Costs) -> Costs {
+    Figure::ALL.map(|figure| figure.of(costs) + figure.of(others))
+}
+
+fn difference(costs: Costs, others: Costs) -> Costs {
+    Figure::ALL.map(|figure| figure.of(costs) - figure.of(others))
+}
+
+/// Returns the time in which two paired instructions run at once, which is that of the shorter
+/// one. The sources tell nothing of a product of 64 bits beside an access to the RAM, so only
+/// the figure of the chip has a time for this pair.
+fn shared(first: Class, second: Class) -> Costs {
+    let accesses_memory = matches!(second, Class::Load | Class::Store);
+    Figure::ALL.map(|figure| {
+        let is_known = first != Class::WideMultiply || figure == Figure::Chip;
+        if accesses_memory && is_known {
+            let costs = [first, second].map(|class| figure.of(COSTS[class as usize]));
+            costs[0].min(costs[1])
+        } else {
+            0
+        }
+    })
 }
 
 /// When each register can be used, by one of the figures.
@@ -570,54 +637,29 @@ impl Meter {
         self.cost.calibrated_waits += self.calibrated.wait(instruction);
         self.chip.start(instruction, address);
         self.cost.instructions += 1;
-        let cost = &mut self.cost;
-        let mut taken = Costs::default();
-        let mut charge = |class, count| {
-            for (sum, cost) in taken.iter_mut().zip(cost.charge(class, count)) {
-                *sum += cost;
-            }
-        };
-        let paired = match self.paired.take() {
+        let (unpaired, paired) = match self.paired.take() {
             Some(Class::Parallel) if !instruction.kind.accesses_memory() => {
-                charge(Class::Unpaired, 1);
-                None
+                (self.cost.charge(Class::Unpaired, 1), None)
             }
-            other => other.filter(|class| *class != Class::Parallel),
+            other => (
+                Costs::default(),
+                other.filter(|class| *class != Class::Parallel),
+            ),
         };
-        match instruction.kind {
-            InstructionKind::Plain(class) => {
-                charge(class, 1);
-                match (paired, class) {
-                    (Some(first @ Class::WideMultiply), Class::Load | Class::Store) => {
-                        let shorter = COSTS[first as usize][CHIP].min(COSTS[class as usize][CHIP]);
-                        taken[CHIP] -= shorter;
-                    }
-                    (Some(first), Class::Load | Class::Store) => {
-                        for (sum, shared) in taken.iter_mut().zip(cost.overlap(first, class)) {
-                            *sum -= shared;
-                        }
-                    }
-                    _ => {}
-                }
-                self.paired = instruction.is_paired.then_some(class);
-            }
-            InstructionKind::Branch if !jumps => charge(Class::NotTaken, 1),
-            InstructionKind::Branch if next <= address => charge(Class::TakenBackward, 1),
-            InstructionKind::Branch => charge(Class::TakenForward, 1),
-            InstructionKind::Goto => charge(Class::Goto, 1),
-            InstructionKind::Call => charge(Class::Call, 1),
-            InstructionKind::Return => charge(Class::Return, 1),
-            InstructionKind::Push | InstructionKind::Pop => {
-                charge(Class::Stack, 1);
-                charge(Class::StackRegister, instruction.stacked);
-                if jumps {
-                    charge(Class::Return, 1);
-                }
-            }
+        let direction = jumps.then_some(if next <= address {
+            Direction::Backward
+        } else {
+            Direction::Forward
+        });
+        let costs = self.cost.charge_instruction(instruction, direction, paired);
+        let taken = sum(unpaired, costs);
+        if let InstructionKind::Plain(class) = instruction.kind {
+            self.paired = instruction.is_paired.then_some(class);
         }
         let delays = instruction.delays;
-        self.published.finish(taken[LOW], instruction, delays);
-        self.chip.finish(taken[CHIP], instruction, jumps);
+        self.published
+            .finish(Figure::Low.of(taken), instruction, delays);
+        self.chip.finish(Figure::Chip.of(taken), instruction, jumps);
         let calibrated_delays = match instruction.kind {
             InstructionKind::Plain(Class::Load | Class::LoadPair) => [0, delays[1]],
             InstructionKind::Plain(_)
@@ -629,7 +671,7 @@ impl Meter {
             | InstructionKind::Pop => delays,
         };
         self.calibrated
-            .finish(taken[CALIBRATED], instruction, calibrated_delays);
+            .finish(Figure::Calibrated.of(taken), instruction, calibrated_delays);
         Ok(())
     }
 
