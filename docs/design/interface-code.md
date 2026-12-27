@@ -134,7 +134,7 @@ The table holds estimates with the firmware profile, each for the dearest scene 
 
 By the same estimate, before a strip could take several steps, the slowest step needed 25.4% of a block in the demo, 40.3% with full clips, and 97.1% with long notes. The price is work that is done twice: the whole overview of the demo needs about a quarter more cycles than before. With long notes, a picture costs up to 24 million cycles, so it appears late, and the audio does not wait for it.
 
-A change of the screen has 90 to 149 steps in the demo. With one step in each block of 128 frames, it would take 260 to 430 ms (calculated). The firmware has blocks of 256 frames and draws as many steps as the time of a block allows (Section 6 of `docs/design/instrument.md`), and no estimate exists for that. The transfer of a whole picture takes at least 86 ms (Section 4.2 of `docs/design/instrument.md`), and with DMA it runs at the same time. No unit has run this.
+A change of the screen has 90 to 149 steps in the demo. With one step in each block of 128 frames, it would take 260 to 430 ms (calculated). The firmware has blocks of 256 frames and draws as many steps as the time of a block allows (Section 6 of `docs/design/instrument.md`), and no estimate exists for that. The transfer of a whole picture takes at least 86 ms (Section 4.2 of `docs/design/instrument.md`), and with DMA it runs at the same time. Section 2.4 of `docs/research/hardware.md` has the pictures per second that the unit reached.
 
 In a step editor, the lit column of the playhead moves by one step, which changes up to 57 tiles. That is about 20 ms of transfer and up to 4.4 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
 
@@ -150,7 +150,7 @@ Most of the gain in `vave-canvas` comes from the soft edges in `Canvas::rounded`
 
 ## 4. The Image `vave-prototype`
 
-One core renders the sound and draws. The main loop hands over a finished block of 256 frames, renders the next one, and uses the time that is left to draw one step of a picture after another. An interrupt scans the panel every 200 us with the same source file as the firmware (Section 5 of `docs/design/instrument.md`). The lights and the handling of a full queue are therefore the same too. When a block comes late, the image writes a line to the log and takes one voice from the pads.
+The image runs the `App` of `vave-app`, as the firmware does (Section 3 of `docs/design/instrument.md`), and adds the notice on its first screen and lines in the log. One core renders the sound and draws. The main loop hands over a finished block of 256 frames, renders the next one, and uses the time that is left to draw one step of a picture after another. An interrupt scans the panel every 200 us with the same source file as the firmware (Section 5 of `docs/design/instrument.md`). The lights and the handling of a full queue are therefore the same too. When a block comes late, the image writes a line to the log and takes one voice from the pads.
 
 The crate `vave-demo` makes the sounds. The bass and the pads use the synthesizer of `vave-engine`. The drums are placeholders of a sine and noise. Two breaks of 2 bars are computed from such hits at the start, with an echo for the room, and coded with 3 bits for each sample. The sampler of `vave-engine` plays them. The repository and the image therefore hold no recording. The breaks take 49 KB of RAM.
 

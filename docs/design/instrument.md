@@ -33,6 +33,7 @@ The sounds are those of `vave-demo` (Section 4 of `docs/design/interface-code.md
 | --- | --- |
 | `render` | Fills the next block of 256 frames |
 | `give_way` | Takes a voice away and counts a late block |
+| `take_refusal`, `has_whole_demo` | Tell whether an instrument has refused a setting, and whether the whole demo song fits. Only `vave-prototype` asks, for its log. |
 | `take` | Obeys an `Input`, which `Input::from_packet` reads from the packets of the panel |
 | `advance` | Lets the time pass, once a millisecond |
 | `lights` | Tells which lights are on and which ones pulse, one bit for each key and button. The interface lets none pulse yet. |

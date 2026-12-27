@@ -147,6 +147,11 @@ impl App {
         self.has_whole_demo
     }
 
+    /// Returns whether an instrument has refused a setting since the last call.
+    pub const fn take_refusal(&mut self) -> bool {
+        self.sound.take_refusal()
+    }
+
     /// Starts a scene of the demo song, as its key on the first screen does. The second
     /// call replaces the instrument for good with a measurement: it plays silence, takes no
     /// input, and times the songs of `vave-kernels` with the real engine, and small pieces of
