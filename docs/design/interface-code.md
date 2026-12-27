@@ -60,7 +60,7 @@ These controls lead from screen to screen:
 | --- | --- |
 | HOME, tapped | Goes one level up: from the editor of a chop, the pages of a sound, and the choice of an engine to the first screen of the track, from the question about unsaved changes to the list of projects, and from every other screen to the overview. On the overview, it opens the list if the caller has offered one (Section 3.3). A tap does nothing on the list. |
 | HOME, held for 350 ms | Leads to the overview |
-| EDIT, when it goes up | Goes one level down, into the clip or chop whose key was held, or else into the selected track, card, hit, chop, or project. It does nothing where no screen lies below. |
+| EDIT, when it goes up | Goes one level down, into the clip or chop whose key was held, or else into the selected track, card, hit, or chop. It does nothing on the other screens. On the list of projects, it is kept for the actions of a project, which do not exist yet. |
 | EDIT with OCT- or OCT+ | Undoes a step, or redoes it. EDIT then opens nothing. |
 | SEQ | Opens the step editor of the selected clip, also from the overview, because the screen for the scenes (OD-157) does not exist yet. In a step editor, it leads to the first screen of the track. |
 | ENV | Opens the page of the selected sound with the decay of its loudness: page 5 of a synthesizer, and the first page of a hit (OD-157). It works on the same screens as SEQ. It does nothing for a chop yet, because the page with the shot mode and the fade-out does not exist. On its own page, it leads to the first screen of the track. |
@@ -75,11 +75,10 @@ The function `Interface::light` decides for each of the 14 buttons whether a sho
 | Light | Time | Buttons |
 | --- | --- | --- |
 | Solid | - | Each button that works here, and PLAY/STOP while the song is stopped |
-| Slow pulse | On for 1.6 s of every 2 s | SEQ in a step editor, and ENV on the page that it opens |
+| Slow pulse | On for 1.6 s of every 2 s | SEQ in a step editor, and ENV on the page that it opens. On the list of projects, the white key of the selected one pulses in the same way (Section 3.3). |
 | Flash with the beat | On for the first half of each beat | PLAY/STOP while the song plays |
-| Fast flash | Twice as fast as the beat, or on for 125 ms of every 250 ms while the song is stopped | SAVE and HOME on the question about unsaved changes |
 
-The times are proposals. These rules complete the table:
+The times are proposals. No button flashes fast yet, because SAVE and HOME are solid on the question about unsaved changes (the owner's decision). These rules complete the table:
 
 - A function that needs a hold does not light the button. HOME is therefore dark on the list, although holding it leads to the overview, and EDIT is dark in the editors, although it gives the undo.
 - While EDIT is held, OCT- is lit if there is a step to undo, and OCT+ if there is one to redo. HOME is dark then, and so is EDIT while HOME is held.
@@ -205,16 +204,18 @@ Most of the gain in `vave-canvas` comes from the soft edges in `Canvas::rounded`
 
 The list shows the four places as cards. A card shows the 16 clips of its project in small, a row for each track, and the number of the place. An empty place shows a plus sign. The number of the open project is white, and the others are grey. The list has no names, because no screen can enter one yet.
 
-SELECT moves the selection, which starts at the open project. SEL or EDIT opens the selected place, and an empty place opens an empty project. If the selected project is already open, they only lead back to the overview. Until then, the music goes on.
+SELECT moves the selection, which starts at the open project, and SEL opens the selected place. The first four white keys stand for the four places. A key selects its place, and the key of the selected place opens it. The light of that key pulses, and the other three are solid, also for empty places. The owner decided on these controls and lights on 2026-12-27.
+
+An empty place opens an empty project. If the selected project is already open, SEL and its key only lead back to the overview. Because the open project is selected at first, one press of its key is enough. Until a project opens, the music goes on.
 
 If the open project has unsaved changes, the interface asks for a save before the other project opens. `Interface::set_asks_to_save` turns the question of Section 4.1 of `docs/design/interface.md` on. By default, there is no question, as OD-59 says. No screen changes the setting, so the prototype and the page of the simulation turn it on.
 
 These points are proposals:
 
-- SELECT moves only between the two buttons, and the green one is selected first. The third choice, to cancel, has no icon. HOME makes it and leads to the list.
-- On the question, SEL, SAVE, HOME, and PLAY/STOP work, and the other buttons do nothing.
+- SELECT moves only between the two buttons, and the green one is selected first. The third choice, to cancel, has no icon, because HOME is enough for the owner. HOME leads to the list.
+- On the question, SEL, SAVE, HOME, and PLAY/STOP work, and the other buttons and the keys do nothing.
 - SAVE saves the open project on every other screen, but only if it has unsaved changes and the song is stopped (OD-18). Otherwise SAVE is dark and does nothing.
-- The green and the red are `green9` and `red9` of the palette of Radix [RADIX]. This red is close to the colour of track 1, which question 13 in Section 6 of `docs/design/interface.md` leaves to the owner.
+- The green and the red are `green9` and `red9` of the palette of Radix [RADIX]. The owner agreed to both, although the red is close to the colour of track 1.
 - A change of a note, a chop, a value of a sound, or a value of the mixer, including mute and solo, makes a project unsaved. So does an undo, even one that leads back to what was saved. A launch and a throw do not.
 
 The interface does not store anything itself. `Interface::project_request` returns what the keeper of the projects is to do, which is to save the session in a place or to open the project of a place. The keeper takes as many steps as it needs and then calls `Interface::finish_project_request` with a `RequestOutcome`, which is `Done` or `Failed`. After a failed save, the project stays unsaved and no other one opens. After each failed request, a red crossed-out disk covers the middle of any screen for 1 s, or until a later request succeeds (proposal). Until the call, the interface takes no presses and no turns. The song is stopped before each request that opens a project (OD-118).

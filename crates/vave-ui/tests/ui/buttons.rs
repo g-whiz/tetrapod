@@ -308,6 +308,7 @@ fn a_hold_works_without_a_light() {
     stage.tap(button(Button::Home));
     assert_eq!(stage.interface.screen(), Screen::Projects);
     assert!(!stage.is_lit(button(Button::Home)));
+    assert!(!stage.is_lit(button(Button::Edit)));
     stage.press(button(Button::Home));
     stage.wait(400);
     stage.release(button(Button::Home));
@@ -345,25 +346,18 @@ fn rhythm(stage: &mut Stage, control: Control, millis: u32) -> (usize, u32) {
 }
 
 #[test]
-fn the_flashes_differ_in_their_pace() {
+fn a_light_is_solid_flashes_with_the_beat_or_pulses() {
     let mut stage = device();
     stage.now = 0;
     ask(&mut stage);
     assert_eq!(rhythm(&mut stage, button(Button::Sel), 4_000), (0, 100));
     assert_eq!(rhythm(&mut stage, button(Button::Play), 4_000), (0, 100));
-    for name in [Button::Save, Button::Home] {
-        let (starts, on) = rhythm(&mut stage, button(name), 4_000);
-        assert_eq!(starts, 16, "{name:?}");
-        assert!((45..=55).contains(&on), "{name:?}: {on} %");
-    }
 
     stage.tap(button(Button::Play));
     stage.play(20);
     let beat = rhythm(&mut stage, button(Button::Play), 4_000);
-    let fast = rhythm(&mut stage, button(Button::Save), 4_000);
     assert!((10..=17).contains(&beat.0), "{beat:?}");
     assert!((40..=60).contains(&beat.1), "{beat:?}");
-    assert!(fast.0.abs_diff(2 * beat.0) <= 2, "{fast:?} and {beat:?}");
 
     stage.tap(button(Button::Home));
     stage.tap(button(Button::Seq));

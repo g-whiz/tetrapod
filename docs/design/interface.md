@@ -676,7 +676,7 @@ The pages depend on the `Sample` of the hit, which is a drum model, a recording,
 - A hit with a recording or noise also has an FM tone, so the two pages of the tone follow its first page.
 - With `Sample` at `Off`, a hit has only the pages of the tone and the last page.
 - Playing another hit on a page keeps the number of the page. If the other hit has fewer pages, its last page shows. A hit with enough pages then shows the kept number again.
-- Choking works in both directions, as Section 4.3 of `docs/design/engine.md` specifies. A closed hi-hat ends an open one, and an open one ends a closed one (question 50 in Section 6).
+- Choking works in both directions, as Section 4.3 of `docs/design/engine.md` specifies. A closed hi-hat ends an open one, and an open one ends a closed one (question 54 in Section 6).
 
 The hi-hats have no page for `Main level`. They have no tail, so it changes their loudness exactly as `Level` does. Choosing a hi-hat by hand sets `Main level` to its default of 0 dB (Section 4.3.2 of `docs/design/engine.md`), but a stored project can hold another value:
 
@@ -771,7 +771,7 @@ The owner answers these questions, unless one names another way.
 47. Answered by OD-160 (Section 3.9).
 48. Answered by OD-159 (Section 3.9).
 49. What does the key of a step do in the step editors of drums and chops if a longer note of the selected row covers that step? It could mean that note, as in a melody (OD-80), or enter a new one, which ends the longer note when it plays.
-50. Does an open hi-hat also end a closed one, or does only a closed one end an open one (Section 5.11.4)?
+54. Does an open hi-hat also end a closed one, or does only a closed one end an open one (Section 5.11.4)?
 
 ## 7. Security Considerations
 

@@ -66,7 +66,7 @@ fn a_tap_on_home_shows_the_list_while_the_music_goes_on() {
 
 #[test]
 fn the_open_project_is_selected_and_choosing_it_only_leads_back() {
-    for control in [sel(), button(Button::Edit)] {
+    for control in [sel(), white(0)] {
         let mut stage = Stage::with_projects();
         add_note(&mut stage);
         stage.tap(white(0));
@@ -76,6 +76,76 @@ fn the_open_project_is_selected_and_choosing_it_only_leads_back() {
         assert!(stage.session.is_running());
         assert!(has_notes(&stage));
     }
+}
+
+#[test]
+fn a_white_key_selects_a_project_and_its_second_press_opens_it() {
+    let mut stage = Stage::with_projects();
+    stage.tap(home());
+    let mut by_knob = stage.fork();
+    by_knob.turn(Knob::Select, 2);
+    stage.tap(white(2));
+    assert_eq!(stage.interface.screen(), Screen::Projects);
+    assert!(stage.drawn_from(0) == by_knob.drawn_from(0));
+    stage.tap(white(1));
+    stage.tap(white(2));
+    assert_eq!(stage.interface.screen(), Screen::Projects, "1 was between");
+    assert!(has_notes(&stage));
+    stage.tap(white(2));
+    assert_eq!(stage.interface.screen(), Screen::Overview);
+    assert!(!has_notes(&stage));
+}
+
+#[test]
+fn a_white_key_asks_about_unsaved_changes_as_sel_does() {
+    let mut stage = Stage::with_projects();
+    stage.interface.set_asks_to_save(true);
+    add_note(&mut stage);
+    stage.tap(home());
+    stage.tap(white(3));
+    stage.tap(white(3));
+    assert_eq!(stage.interface.screen(), Screen::SaveQuestion);
+    stage.tap(white(3));
+    assert_eq!(stage.interface.screen(), Screen::SaveQuestion);
+    assert!(!stage.is_lit(white(3)));
+}
+
+#[test]
+fn the_key_of_the_selected_project_pulses_and_the_other_three_are_solid() {
+    let mut stage = Stage::with_projects();
+    stage.tap(home());
+    for selected in [0, 3] {
+        stage.tap(white(selected));
+        if stage.interface.screen() == Screen::Overview {
+            stage.tap(home());
+        }
+        let mut dark = [0; 16];
+        for _ in 0..200 {
+            for (key, dark) in (0..).zip(&mut dark) {
+                *dark += u32::from(!stage.is_lit(white(key)));
+            }
+            stage.now += 20;
+        }
+        for (key, dark) in (0..).zip(dark) {
+            let expected = match key {
+                4.. => 200,
+                _ if key == selected => 40,
+                _ => 0,
+            };
+            assert_eq!(dark, expected, "key {key}");
+        }
+    }
+}
+
+#[test]
+fn edit_opens_no_project() {
+    let mut stage = Stage::with_projects();
+    stage.tap(home());
+    stage.turn(Knob::Select, 1);
+    assert!(!stage.is_lit(button(Button::Edit)));
+    stage.tap(button(Button::Edit));
+    assert_eq!(stage.interface.screen(), Screen::Projects);
+    assert!(has_notes(&stage));
 }
 
 #[test]
@@ -240,18 +310,14 @@ fn no_other_button_leaves_the_question() {
 }
 
 #[test]
-fn the_question_lights_sel_and_flashes_save_and_home() {
+fn the_question_lights_sel_save_and_home_without_flashing() {
     let mut stage = asked();
-    let mut seen = Vec::new();
-    for _ in 0..8 {
-        let lights = stage.interface.lights(&stage.session, stage.time());
-        assert!(lights.is_on(sel()));
-        let is_on = lights.is_on(button(Button::Save));
-        assert_eq!(is_on, lights.is_on(home()));
-        seen.push(is_on);
+    for _ in 0..40 {
+        for control in [sel(), button(Button::Save), home()] {
+            assert!(stage.is_lit(control), "{control:?}");
+        }
         stage.play(45);
     }
-    assert!(seen.contains(&true) && seen.contains(&false));
 }
 
 #[test]

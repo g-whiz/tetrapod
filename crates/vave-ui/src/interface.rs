@@ -728,7 +728,6 @@ impl Interface {
         let is_question = self.screen == Screen::SaveQuestion;
         match button {
             Button::Play if session.is_running() => Light::Beat,
-            Button::Home | Button::Save if is_question => Light::Fast,
             Button::Home => Light::solid_if(match self.screen {
                 Screen::Overview => self.projects.is_some(),
                 Screen::Projects => false,
@@ -745,7 +744,8 @@ impl Interface {
                 | Screen::SaveQuestion => true,
             }),
             Button::Save => Light::solid_if(
-                self.projects.is_some() && session.is_unsaved() && !session.is_running(),
+                is_question
+                    || self.projects.is_some() && session.is_unsaved() && !session.is_running(),
             ),
             Button::Sel => Light::solid_if(match self.screen {
                 Screen::Projects | Screen::SaveQuestion => true,
@@ -812,6 +812,9 @@ impl Interface {
                     _ => strip.throws[Send::Reverb as usize],
                 }
             }
+            (Place::White(number), Screen::Projects) => {
+                self.light_of_project(number).is_on(session.beat(), now)
+            }
             (place, Screen::Steps) => match (Session::kind(self.track), place) {
                 (TrackKind::Synthesizer, _) => {
                     let number = self.number_of(key);
@@ -846,6 +849,21 @@ impl Interface {
         }
     }
 
+    /// Returns the light of a white key on the list of projects. The key of the selected one
+    /// pulses.
+    fn light_of_project(&self, number: u8) -> Light {
+        let Some(project) = ProjectNumber::new(number) else {
+            return Light::Off;
+        };
+        if self.project_request().is_some() {
+            Light::Off
+        } else if self.selected_project() == Some(project) {
+            Light::Pulse
+        } else {
+            Light::Solid
+        }
+    }
+
     fn press_key(&mut self, key: Key, session: &mut Session, now: Time) {
         let place = key.place();
         if let Place::Black(number) = place
@@ -864,6 +882,10 @@ impl Interface {
                 clip_of_key(number).map_or(Action::Nothing, |clip| self.launch(clip, session))
             }
             (Place::White(number), Screen::Mixer) => press_mixer_key(number, session),
+            (Place::White(number), Screen::Projects) => {
+                self.press_project_key(number, session);
+                Action::Nothing
+            }
             (_, Screen::Track | Screen::Sound) => self.press_instrument_key(key, session),
             (_, Screen::Chop) => self.press_chop_key(key, session),
             (_, Screen::Steps) => match (Session::kind(self.track), place) {
@@ -1063,8 +1085,8 @@ impl Interface {
         }
         let mut holds = self.present_holds();
         let is_free = holds.all(|hold| matches!(hold.action, Action::Nothing | Action::Fill));
-        let has_selection = matches!(self.screen, Screen::Overview | Screen::Projects);
-        (self.shows_sound() || is_free && (has_selection || self.shows_chops()))
+        let is_overview = self.screen == Screen::Overview;
+        (self.shows_sound() || is_free && (is_overview || self.shows_chops()))
             .then_some(Target::Selection)
     }
 
@@ -1133,7 +1155,6 @@ impl Interface {
                 };
                 self.show(Screen::Sound, session);
             }
-            Target::Selection if self.screen == Screen::Projects => self.choose_project(session),
             Target::Selection => {}
         }
     }
@@ -1172,6 +1193,19 @@ impl Interface {
             && self.screen == Screen::Projects
         {
             projects.present = Miniature::of(session.song());
+        }
+    }
+
+    /// Selects a project, or opens it if it is the selected one.
+    fn press_project_key(&mut self, number: u8, session: &mut Session) {
+        let (Some(number), Some(projects)) = (ProjectNumber::new(number), &mut self.projects)
+        else {
+            return;
+        };
+        if projects.selected == number {
+            self.choose_project(session);
+        } else {
+            projects.selected = number;
         }
     }
 

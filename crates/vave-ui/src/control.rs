@@ -200,8 +200,8 @@ impl Time {
     }
 }
 
-/// What the light of a button tells. A short press of a button without a light does
-/// nothing.
+/// What the light of a button tells, or that of a key on the list of projects. A short press
+/// without a light does nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Light {
     /// The button does nothing here.
@@ -212,8 +212,6 @@ pub(crate) enum Light {
     Pulse,
     /// The song plays, and the light follows its beat.
     Beat,
-    /// The button waits for the user.
-    Fast,
 }
 
 impl Light {
@@ -221,17 +219,13 @@ impl Light {
     /// milliseconds.
     const PULSE_MILLIS: u32 = 2_000;
     const PULSE_ON_MILLIS: u32 = 1_600;
-    /// The same for the fast flash while the song is stopped. This is twice as fast as a
-    /// beat at 120 BPM.
-    const FAST_MILLIS: u32 = 250;
-    const FAST_ON_MILLIS: u32 = 125;
 
     pub(crate) const fn solid_if(works: bool) -> Self {
         if works { Self::Solid } else { Self::Off }
     }
 
     /// Returns whether the light is on now. `beat` holds the pulses since the last beat while
-    /// the song plays, and the fast flash is then twice as fast as the beat.
+    /// the song plays.
     pub(crate) const fn is_on(self, beat: Option<u16>, now: Time) -> bool {
         const HALF_BEAT: u16 = PULSES_PER_QUARTER / 2;
         match (self, beat) {
@@ -239,8 +233,6 @@ impl Light {
             (Self::Solid, _) | (Self::Beat, None) => true,
             (Self::Pulse, _) => now.0 % Self::PULSE_MILLIS < Self::PULSE_ON_MILLIS,
             (Self::Beat, Some(pulses)) => pulses < HALF_BEAT,
-            (Self::Fast, Some(pulses)) => pulses % HALF_BEAT < HALF_BEAT / 2,
-            (Self::Fast, None) => now.0 % Self::FAST_MILLIS < Self::FAST_ON_MILLIS,
         }
     }
 }

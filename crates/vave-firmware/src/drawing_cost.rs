@@ -186,7 +186,7 @@ impl Device {
         self.tap(Control::Button(Button::Home));
         self.measure("projects");
         self.turn(Knob::Select, 1);
-        self.tap(Control::Button(Button::Edit));
+        self.tap(Control::Button(Button::Sel));
         self.measure("save question");
         renew(self.interface);
     }
