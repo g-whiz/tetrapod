@@ -12,8 +12,8 @@ use fm1::{Board, entry};
 use static_cell::ConstStaticCell;
 use vave_demo::{Frame, Memory, Sound};
 use vave_seq::{
-    BLOCK_FRAMES, BlockOutput, ClipId, ClipIndex, ClipSettings, ClipStep, ClipSwing, Edit, Note,
-    NoteLength, NoteNumber, Pitch, StepCount, StepLength, TrackIndex,
+    BLOCK_FRAMES, BlockOutput, ClipId, ClipIndex, ClipSettings, ClipStep, Edit, Note, NoteLength,
+    NoteNumber, Pitch, StepCount, StepLength, TrackIndex,
 };
 use vave_ui::{Button, Control, Event, Interface, Key, Knob, Picture, Session, Time};
 
@@ -208,7 +208,7 @@ impl Device {
     fn fill_clips(&mut self, steps: u8) -> Option<()> {
         let length = NoteLength::new(240 * u16::from(steps)).ok()?;
         let steps = StepCount::new(steps.max(16)).ok()?;
-        let settings = ClipSettings::new(steps, StepLength::Sixteenth, ClipSwing::Follows);
+        let settings = ClipSettings::new(steps, StepLength::Sixteenth);
         self.session.edit(&Edit::Reset).ok()?;
         for (track, lowest) in TrackIndex::all().zip([0, 0, 29, 53]) {
             let clip = ClipId::new(track, ClipIndex::new(0).ok()?);
