@@ -188,20 +188,22 @@ impl Device {
     }
 
     fn draw_step(&mut self, now: Time) {
-        if !self.is_drawing {
-            if now.millis_since(self.picture_start) < PICTURE_MILLIS {
-                return;
-            }
+        if !self.is_drawing && now.millis_since(self.picture_start) >= PICTURE_MILLIS {
             self.is_drawing = true;
             self.picture_start = now;
         }
         let draw = |canvas: &mut Canvas<'_>| self.interface.draw(canvas, &self.session, now);
         let shown = self.interface.shown(&self.session, now);
-        let is_complete = self.picture.draw_next(shown, draw, |region| {
+        let show = |region: Region<'_>| {
             show(region, &mut self.pixels);
             self.has_changed = true;
-        });
-        if is_complete {
+        };
+        let is_complete = if self.is_drawing {
+            self.picture.draw_next(shown, draw, show)
+        } else {
+            self.picture.decorate_next(shown, draw, show)
+        };
+        if is_complete && self.is_drawing {
             self.is_drawing = false;
             let is_new = core::mem::take(&mut self.has_changed);
             self.pictures = self.pictures.wrapping_add(is_new.into());

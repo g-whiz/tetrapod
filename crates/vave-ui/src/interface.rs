@@ -9,6 +9,7 @@ use vave_seq::{
 use crate::{
     Button, Control, Event, Key, Knob, Lights, Miniature, MixerRow, ProjectNumber, ProjectRequest,
     Send, Session, Shown, Time, TrackKind,
+    breakwater::Breakwater,
     canvas::Canvas,
     chop::{self, Edge, View},
     control::{Light, Place},
@@ -287,6 +288,7 @@ pub struct Interface {
     asks_to_save: bool,
     /// The number of events, each of which can change what the display shows.
     events: u32,
+    breakwater: Breakwater,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -393,6 +395,7 @@ impl Interface {
             failure: None,
             asks_to_save: false,
             events: 0,
+            breakwater: Breakwater::new(),
         }
     }
 
@@ -485,6 +488,9 @@ impl Interface {
     /// Nothing does while a request for a project waits. Also takes the sign of a failed
     /// request away after a second.
     pub fn advance(&mut self, session: &mut Session, now: Time) {
+        if self.screen == Screen::Overview {
+            self.breakwater.advance(session.loudness(), now);
+        }
         if let Some(failure) = &mut self.failure
             && now.millis_since(*failure.since.get_or_insert(now)) >= FAILURE_MILLIS
         {
@@ -584,6 +590,11 @@ impl Interface {
     #[must_use]
     pub fn shown(&self, session: &Session, now: Time) -> Shown {
         Shown::new(self, session, now, [self.events, session.changes()])
+    }
+
+    /// Returns the breakwater if the present screen shows it.
+    pub(crate) fn shown_breakwater(&self) -> Option<&Breakwater> {
+        (self.screen == Screen::Overview).then_some(&self.breakwater)
     }
 
     /// Returns whether a place of the list holds a project, its picture, and whether it is

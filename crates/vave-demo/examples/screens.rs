@@ -13,8 +13,8 @@ use vave_seq::{
     NoteNumber, Pitch, RepeatLevel, Repeats, TRACKS, TrackIndex,
 };
 use vave_ui::{
-    Button, Control, Event, Interface, Key, Knob, Picture, ProjectMemory, RequestOutcome, Session,
-    Time,
+    Button, Control, Event, Interface, Key, Knob, Picture, ProjectMemory, RequestOutcome, Screen,
+    Session, Time,
 };
 
 const SIZE: usize = 240;
@@ -47,8 +47,18 @@ impl Device {
     fn play(&mut self, blocks: u32) {
         let patches = [const { Patch::new() }; TRACKS];
         let mut output = BlockOutput::new();
-        for _ in 0..blocks {
+        let time = |blocks: u32| self.now + blocks * 128 / 44;
+        for block in 0..blocks {
             self.session.next_block(&patches, &mut output);
+            for (track, peak) in TrackIndex::all().zip([0.35, 0.25, 0.0, 0.0]) {
+                let is_hit = block % 80 == 40 * u32::from(track.number() % 2);
+                let peak = if is_hit { peak } else { 0.0 };
+                self.session.set_peak(track, peak);
+            }
+            if self.interface.screen() == Screen::Overview {
+                let now = Time::from_millis(time(block));
+                self.interface.advance(&mut self.session, now);
+            }
         }
         for (track, peak) in TrackIndex::all().zip([0.7, 0.5, 0.62, 0.3]) {
             self.session.set_peak(track, peak);

@@ -27,7 +27,7 @@ use fm1::{
 use static_cell::{ConstStaticCell, StaticCell};
 use vave_demo::{Memory, Sound};
 use vave_ui::{
-    Interface, Picture, ProjectMemory, Session, Shown, Time,
+    Interface, Picture, ProjectMemory, Region, Session, Shown, Time,
     canvas::{Canvas, Colour, SMALL},
 };
 
@@ -93,6 +93,7 @@ fn set_up(board: Board) -> Device {
         stream,
         shows_notice: true,
         last_picture: None,
+        is_decorated: false,
         last_input: Time::from_millis(0),
     }
 }
@@ -114,6 +115,8 @@ struct Device {
     shows_notice: bool,
     /// The end of the last picture, or nothing while one is being drawn.
     last_picture: Option<Time>,
+    /// Whether the decoration has moved since the last picture.
+    is_decorated: bool,
     last_input: Time,
 }
 
@@ -138,9 +141,12 @@ impl Device {
                     continue;
                 }
                 if self.picture_is_due() {
-                    self.draw_step();
-                } else {
+                    self.last_picture = self.draw_step(false).then(service::now);
+                    self.is_decorated = false;
+                } else if self.is_decorated {
                     sleep();
+                } else {
+                    self.is_decorated = self.draw_step(true);
                 }
                 continue;
             }
@@ -178,7 +184,9 @@ impl Device {
         service::set_lights(self.interface.lights(self.session, now));
     }
 
-    fn draw_step(&mut self) {
+    /// Draws a part of the picture, or of the decoration between two pictures. Returns
+    /// whether nothing is left.
+    fn draw_step(&mut self, is_decoration: bool) -> bool {
         let now = service::now();
         let draw = |canvas: &mut Canvas<'_>| {
             if self.shows_notice {
@@ -194,17 +202,22 @@ impl Device {
         } else {
             self.interface.shown(self.session, now)
         };
-        let is_complete = self.picture.draw_next(shown, draw, |region| {
+        let show = |region: Region<'_>| {
             let (width, height) = (region.width(), Canvas::HEIGHT.unsigned_abs());
             let written =
                 display.write_rect_buffered(region.x(), region.y(), width, height, region.bytes());
             is_lost |= written.is_err();
-        });
-        self.last_picture = is_complete.then_some(now);
+        };
+        let is_complete = if is_decoration {
+            self.picture.decorate_next(shown, draw, show)
+        } else {
+            self.picture.draw_next(shown, draw, show)
+        };
         if self.display.flush().is_err() || is_lost {
             self.picture.forget();
             emulator_log::write_line("vave-prototype: the display does not answer");
         }
+        is_complete
     }
 }
 

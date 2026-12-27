@@ -8,8 +8,8 @@ use vave_seq::{
 };
 use vave_ui::canvas::{Canvas, Pixels, ROWS, WIDTH};
 use vave_ui::{
-    Button, Control, Event, Interface, Key, Knob, Picture, ProjectMemory, Screen, Session, Shown,
-    Time,
+    Button, Control, Event, Interface, Key, Knob, Picture, ProjectMemory, Region, Screen, Session,
+    Shown, Time,
 };
 
 /// The step, the length in sixteenths of a step, the number, and the level of a note.
@@ -302,13 +302,20 @@ impl Stage {
         while self.interface.prepare(&self.session) {}
     }
 
-    /// Finishes the picture that was begun, or draws a whole one, and returns how many
-    /// pixels the display was sent.
+    /// Finishes the picture that was begun, or draws a whole one, with the decoration.
+    /// Returns how many pixels the display was sent.
     pub(crate) fn draw(&mut self) -> usize {
         self.read_waveforms();
         let mut sent = 0;
         loop {
             let (is_complete, pixels) = self.draw_step();
+            sent += pixels;
+            if is_complete {
+                break;
+            }
+        }
+        loop {
+            let (is_complete, pixels) = self.decorate_step();
             sent += pixels;
             if is_complete {
                 return sent;
@@ -319,25 +326,36 @@ impl Stage {
     /// Goes one step on in the picture. Returns whether it was the last one, and how many
     /// pixels the display was sent.
     pub(crate) fn draw_step(&mut self) -> (bool, usize) {
+        self.step(false)
+    }
+
+    /// Goes one step on with the decoration, and returns the same.
+    pub(crate) fn decorate_step(&mut self) -> (bool, usize) {
+        self.step(true)
+    }
+
+    fn step(&mut self, is_decoration: bool) -> (bool, usize) {
         let now = self.time();
         let mut sent = 0;
         let shown = self.interface.shown(&self.session, now);
-        let is_complete = self.picture.draw_next(
-            shown,
-            |canvas| self.interface.draw(canvas, &self.session, now),
-            |region| {
-                let width = usize::from(region.width());
-                let (pixels, []) = region.bytes().as_chunks::<2>() else {
-                    panic!("a region ends in the middle of a pixel");
-                };
-                assert_eq!(pixels.len(), width * 8);
-                for (row, pixels) in pixels.chunks(width).enumerate() {
-                    let start = (usize::from(region.y()) + row) * 240 + usize::from(region.x());
-                    self.display[start..start + width].copy_from_slice(pixels);
-                }
-                sent = pixels.len();
-            },
-        );
+        let draw = |canvas: &mut Canvas<'_>| self.interface.draw(canvas, &self.session, now);
+        let show = |region: Region<'_>| {
+            let width = usize::from(region.width());
+            let (pixels, []) = region.bytes().as_chunks::<2>() else {
+                panic!("a region ends in the middle of a pixel");
+            };
+            assert_eq!(pixels.len(), width * 8);
+            for (row, pixels) in pixels.chunks(width).enumerate() {
+                let start = (usize::from(region.y()) + row) * 240 + usize::from(region.x());
+                self.display[start..start + width].copy_from_slice(pixels);
+            }
+            sent = pixels.len();
+        };
+        let is_complete = if is_decoration {
+            self.picture.decorate_next(shown, draw, show)
+        } else {
+            self.picture.draw_next(shown, draw, show)
+        };
         (is_complete, sent)
     }
 

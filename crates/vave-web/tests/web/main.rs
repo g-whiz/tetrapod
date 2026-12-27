@@ -51,8 +51,14 @@ fn flashes(device: &mut Device) -> bool {
 #[test]
 fn a_new_device_is_silent_and_shows_its_first_picture() {
     let mut device = device();
-    assert_eq!(run(&mut device, 500), 0.0);
+    assert_eq!(run(&mut device, 100), 0.0);
     assert_eq!(device.pictures(), 1);
+    assert_eq!(run(&mut device, 1_600), 0.0);
+    let moves = device.pictures() - 1;
+    assert!(
+        (8..=11).contains(&moves),
+        "only the water moves, {moves} times"
+    );
     assert_eq!(device.pixels().len(), PICTURE_BYTES);
     let (pixels, _) = device.pixels().as_chunks::<4>();
     assert!(pixels.iter().all(|[.., opacity]| *opacity == u8::MAX));
@@ -119,16 +125,19 @@ fn another_project_opens_after_the_question_and_the_first_one_comes_back() {
 
 #[test]
 fn numbers_without_a_control_do_nothing() {
-    let mut device = device();
+    let (mut device, mut untouched) = (device(), device());
     run(&mut device, 100);
-    let lights = device.lights();
+    run(&mut untouched, 100);
     for number in [41, 64, u8::MAX] {
         device.press(number);
         device.release(number);
         device.turn(number, 1);
     }
-    run(&mut device, 100);
-    assert_eq!((device.lights(), device.pictures()), (lights, 1));
+    run(&mut device, 500);
+    run(&mut untouched, 500);
+    assert_eq!(device.lights(), untouched.lights());
+    assert_eq!(device.pictures(), untouched.pictures());
+    assert!(device.pixels() == untouched.pixels());
 }
 
 #[test]

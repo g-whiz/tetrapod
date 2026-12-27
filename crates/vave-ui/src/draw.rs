@@ -26,6 +26,7 @@ use self::{
 };
 use crate::{
     Interface, Miniature, MixerRow, ProjectNumber, Screen, Send, Session, Time, TrackKind,
+    breakwater,
     canvas::{Area, Canvas, Colour, Icon, SMALL},
     chop::Edge,
     interface::{MELODY_ROWS, SOUNDS_IN_VIEW, is_wait_on},
@@ -79,7 +80,7 @@ const NOTE_FRAME: i16 = 3;
 /// The width and the height of a card where four of them fill the display.
 const CARD_SIZE: i16 = 114;
 /// The width and the height of the card of a track on the overview.
-const TRACK_SIZE: (i16, i16) = (CARD_SIZE, CARD_SIZE);
+const TRACK_SIZE: (i16, i16) = (CARD_SIZE, 104);
 /// The places of the icon, the level, and the first clip on the card of a track.
 const TRACK_ICON: (i16, i16) = (9, 7);
 const TRACK_LEVEL: (i16, i16) = (35, 14);
@@ -87,7 +88,7 @@ const TRACK_CLIPS: (i16, i16) = (8, 30);
 /// The width of the level on the card of a track.
 const TRACK_LEVEL_WIDTH: i16 = 70;
 /// The width and the height of a clip on the overview.
-const CLIP_SIZE: (i16, i16) = (47, 36);
+const CLIP_SIZE: (i16, i16) = (47, 31);
 /// The distance between two clips on the overview.
 const CLIP_GAP: i16 = 4;
 /// The row under the meters of the mixer, and their height.
@@ -213,8 +214,10 @@ fn card_place(number: u8) -> (i16, i16) {
 fn overview(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, now: Time) {
     /// The estimated cycles to ask what plays.
     const STATUS_CYCLES: u32 = 8_000;
-    canvas.spend(STATUS_CYCLES);
-    let status = session.status(NO_SOUND);
+    if let Some(breakwater) = interface.shown_breakwater() {
+        breakwater::draw(canvas, breakwater);
+    }
+    let mut status = None;
     for track in TrackIndex::all() {
         let area = track_area(track);
         if !canvas.touches(area.inset(-2)) {
@@ -238,6 +241,10 @@ fn overview(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, n
             let area = clip_area(ClipId::new(track, clip));
             let clip = ClipId::new(track, clip);
             if canvas.touches(area) {
+                let status = *status.get_or_insert_with(|| {
+                    canvas.spend(STATUS_CYCLES);
+                    session.status(NO_SOUND)
+                });
                 clip_square(canvas, session, clip, status.track(track), now);
                 if is_selected && clip == interface.clip() && !session.has_notes(clip) {
                     selected_empty_clip(canvas, area);
@@ -424,6 +431,11 @@ fn selected_empty_clip(canvas: &mut Canvas<'_>, area: Area) {
     }
 }
 
+/// Returns the part of the square of a clip that holds its notes.
+const fn notes_area(clip: Area) -> Area {
+    Area::new(clip.x + 7, clip.y + 6, clip.width - 14, clip.height - 12)
+}
+
 fn clip_square(
     canvas: &mut Canvas<'_>,
     session: &Session,
@@ -441,7 +453,7 @@ fn clip_square(
         canvas.frame(area, CLIP_RADIUS, 2, shades.rest);
         canvas.frame_part(area, (CLIP_RADIUS, 2), theme::TEXT, line_length(position));
         canvas.rounded(area.inset(4), CLIP_RADIUS - 3, inside);
-        small_notes(canvas, session, clip, area.inset(7), theme::INK);
+        small_notes(canvas, session, clip, notes_area(area), theme::INK);
     } else if session.has_notes(clip) {
         let back = if is_waiting && is_wait_on(status, now) {
             shades.waiting
@@ -450,14 +462,14 @@ fn clip_square(
         };
         canvas.rounded(area, CLIP_RADIUS, back);
         if !is_waiting {
-            small_notes(canvas, session, clip, area.inset(7), shades.full);
+            small_notes(canvas, session, clip, notes_area(area), shades.full);
         }
     } else {
         canvas.rounded(area, CLIP_RADIUS, theme::EMPTY_OUTLINE);
         canvas.rounded(area.inset(1), CLIP_RADIUS - 1, theme::BACKGROUND);
     }
     if is_waiting {
-        canvas.icon(&shapes::PLAY, (area.x + 12, area.y + 6), theme::TEXT);
+        canvas.icon(&shapes::PLAY, (area.x + 12, area.y + 4), theme::TEXT);
     }
 }
 

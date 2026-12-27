@@ -74,6 +74,13 @@ pub struct Picture {
     shown: Option<Shown>,
     /// The strips in which a change is still to be looked for.
     waiting: Strips,
+    /// The strips in which decoration has moved.
+    decorated: Strips,
+    /// Whether the last step was in the middle of these.
+    is_decoration: bool,
+    /// The strip of the decoration at which a picture has interrupted it, so that short
+    /// breaks reach all strips in turn.
+    interrupted: usize,
     /// The strip and the tile at which the next step goes on.
     next: (usize, usize),
     /// The new keys of this strip, if a change was found and is not drawn yet.
@@ -102,6 +109,9 @@ impl Picture {
             keys: [[None; TILES]; STRIPS],
             shown: None,
             waiting: Strips::ALL,
+            decorated: Strips::NONE,
+            is_decoration: false,
+            interrupted: 0,
             next: (0, 0),
             found: None,
             searched: [0; TILES],
@@ -128,6 +138,9 @@ impl Picture {
     /// round, it only compares `shown`. A strip or a region with many shapes takes several
     /// steps, and begins anew when its content changes meanwhile.
     ///
+    /// It leaves out decoration that moves by itself, for which there is
+    /// [`decorate_next`](Self::decorate_next).
+    ///
     /// When another screen opens, the step starts at the top, so the display changes once
     /// from the top to the bottom.
     ///
@@ -139,20 +152,94 @@ impl Picture {
         draw: impl Fn(&mut Canvas<'_>),
         show: impl FnOnce(Region<'_>),
     ) -> bool {
+        self.take(shown);
+        self.put_decoration_off();
+        self.go_on(draw, show)
+    }
+
+    /// Goes one step on with the decoration that moves by itself, such as the water on the
+    /// overview. Returns `true` when none is left, or when a picture is not finished.
+    ///
+    /// Decoration must not delay anything else, so a caller uses this function only between
+    /// two pictures, after [`draw_next`](Self::draw_next) has returned `true`. That function can
+    /// be called again at any time. The decoration then stands still, and goes on after the
+    /// next picture.
+    pub fn decorate_next(
+        &mut self,
+        shown: Shown,
+        draw: impl Fn(&mut Canvas<'_>),
+        show: impl FnOnce(Region<'_>),
+    ) -> bool {
+        self.take(shown);
+        if !self.is_decoration && (self.next != (0, 0) || self.has_begun()) {
+            return true;
+        }
+        if self.is_decoration && self.waiting.contains(self.next.0) {
+            self.put_decoration_off();
+        }
+        self.decorated.remove_all(self.waiting);
+        if !self.is_decoration {
+            self.is_decoration = true;
+            self.next = (core::mem::take(&mut self.interrupted), 0);
+        }
+        let is_complete = self.go_on(draw, show);
+        self.is_decoration = !is_complete;
+        is_complete
+    }
+
+    /// Notes what the display is to show, and finds the strips that can differ from it.
+    fn take(&mut self, shown: Shown) {
         let old = self.shown.replace(shown);
         if old.is_some_and(|old| shown.is_other_view(&old)) {
-            self.next = (0, 0);
-            self.found = None;
-            self.shape = 0;
+            self.decorated = Strips::NONE;
+            self.is_decoration = false;
+            self.begin_at_the_top();
         }
-        let changed = old.map_or(Strips::ALL, |old| shown.changed_since(&old));
+        let (changed, decorated) = old.map_or((Strips::ALL, Strips::NONE), |old| {
+            (shown.changed_since(&old), shown.decoration_since(&old))
+        });
         self.waiting.add(changed);
+        self.decorated.add(decorated);
         if old != Some(shown) {
             self.curves.forget();
         }
-        if changed.contains(self.next.0) {
+        if changed.contains(self.next.0) || decorated.contains(self.next.0) {
             self.shape = 0;
         }
+    }
+
+    const fn has_begun(&self) -> bool {
+        self.found.is_some() || self.shape > 0
+    }
+
+    const fn begin_at_the_top(&mut self) {
+        self.next = (0, 0);
+        self.found = None;
+        self.shape = 0;
+    }
+
+    /// Stops in the middle of the decoration, if a step has begun it.
+    const fn put_decoration_off(&mut self) {
+        if self.is_decoration {
+            self.decorated.add(Strips::only(self.next.0));
+            self.interrupted = self.next.0;
+            self.is_decoration = false;
+            self.begin_at_the_top();
+        }
+    }
+
+    /// Returns the next strip to look at, from `first` on. The decoration goes on from the
+    /// top, because it can begin in the middle.
+    fn strip_from(&self, first: usize) -> Option<usize> {
+        if self.is_decoration {
+            let strips = self.decorated;
+            strips.next(first).or_else(|| strips.next(0))
+        } else {
+            self.waiting.next(first)
+        }
+    }
+
+    fn go_on(&mut self, draw: impl Fn(&mut Canvas<'_>), show: impl FnOnce(Region<'_>)) -> bool {
         let mut cycles = CYCLES;
         let mut show = Some(show);
         loop {
@@ -173,12 +260,13 @@ impl Picture {
 
     fn find_change(&mut self, draw: &impl Fn(&mut Canvas<'_>), cycles: &mut u32) -> bool {
         if self.shape == 0 {
-            let Some(strip) = self.waiting.next(self.next.0) else {
+            let Some(strip) = self.strip_from(self.next.0) else {
                 self.next = (0, 0);
                 return true;
             };
             self.next = (strip, 0);
             self.waiting.remove(strip);
+            self.decorated.remove(strip);
             self.searched = [0; TILES];
         }
         let strip = self.next.0;
@@ -242,7 +330,7 @@ impl Picture {
             ),
         });
         let next = changed_tile(old, &new, end);
-        let is_current = !self.waiting.contains(strip);
+        let is_current = !self.waiting.contains(strip) && !self.decorated.contains(strip);
         for (old, new) in old.iter_mut().zip(new).take(end).skip(start) {
             *old = new.filter(|_| is_current);
         }
@@ -253,13 +341,11 @@ impl Picture {
         self.leave_strip()
     }
 
-    const fn leave_strip(&mut self) -> bool {
+    fn leave_strip(&mut self) -> bool {
         self.found = None;
-        self.next = match self.waiting.next(self.next.0 + 1) {
-            Some(strip) => (strip, 0),
-            None => (0, 0),
-        };
-        self.next.0 == 0
+        let next = self.strip_from(self.next.0 + 1);
+        self.next = (next.unwrap_or(0), 0);
+        next.is_none()
     }
 }
 

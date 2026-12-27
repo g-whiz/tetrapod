@@ -3,7 +3,7 @@ use core::cell::Cell;
 use vave_seq::{
     ClipSettings, ClipStep, Edit, Note, NoteLength, NoteNumber, Pitch, StepCount, StepLength,
 };
-use vave_ui::canvas::{Area, Canvas, Colour, Layer, Pixels, ROWS, SMALL, WIDTH};
+use vave_ui::canvas::{Area, Canvas, Colour, Layer, Palette, Pixels, ROWS, SMALL, Sprite, WIDTH};
 use vave_ui::{Button, Knob, Picture, Screen, Shown};
 
 use crate::stage::{Stage, black, button, clip, track, white};
@@ -99,7 +99,13 @@ fn open_hit(stage: &mut Stage, hit: i8, page: u8) {
     }
 }
 
-const VIEWS: [View; 44] = [
+const VIEWS: [View; 45] = [
+    ("overview with a loud hit", |stage| {
+        for _ in 0..20 {
+            stage.session.set_peak(track(1), 0.5);
+            stage.play(40);
+        }
+    }),
     ("overview", |stage| {
         stage.tap(black(6));
         stage.play(2_000);
@@ -276,8 +282,9 @@ const VIEWS: [View; 44] = [
 /// The checksums of the pictures in the next test, in the order of [`VIEWS`]. A change
 /// of what a screen shows changes them. Look at the new picture before a new checksum
 /// goes in here.
-const CHECKSUMS: [u32; 44] = [
-    0x2920_897a,
+const CHECKSUMS: [u32; 45] = [
+    0x8392_a051,
+    0x07b9_51f3,
     0x2543_5b6a,
     0x5ca0_1843,
     0x4156_1cb8,
@@ -320,7 +327,7 @@ const CHECKSUMS: [u32; 44] = [
     0x5421_937d,
     0x3ae5_3fbf,
     0x295b_8372,
-    0xf181_3d71,
+    0x799e_41f0,
 ];
 
 fn checksum(picture: &[[u8; 2]]) -> u32 {
@@ -496,6 +503,11 @@ fn a_change_of_any_channel_or_of_the_order_of_pixels_is_sent() {
     }
 }
 
+static TILE: Sprite = {
+    static COLOURS: Palette = Palette::new(&[Colour::new(99, 0, 0), Colour::new(0, 99, 0)]);
+    Sprite::new(4, &COLOURS, &[0x12, 0x01, 0x11, 0x02])
+};
+
 /// A shape with random numbers: its kind, its area, its corner, a part, and its colour.
 #[derive(Clone, Copy)]
 struct RandomShape([i16; 8]);
@@ -541,6 +553,14 @@ impl RandomShape {
                 let stripes: Vec<_> = ends.into_iter().zip(shades).collect();
                 canvas.stripes(area, &stripes);
             }
+            10 => canvas.sprite(&TILE, (x, y), radius % 2 == 1),
+            11 => {
+                let row = |column: i16| y + ((column - part).max(0) * radius).min(height);
+                let crest = Colour::new(9, shade, 200);
+                let row = |column: i16| u8::try_from(row(column).clamp(0, 255)).unwrap();
+                let surface: Vec<u8> = (0..width).map(row).collect();
+                canvas.ground(area, &surface, crest, colour);
+            }
             _ => canvas.text(
                 &SMALL,
                 ["1", "R108", "C#2"][usize::from(shade / 100)],
@@ -560,7 +580,7 @@ fn every_change_of_any_shape_reaches_the_display() {
         random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         i16::try_from((random >> 8) % u32::from(end.unsigned_abs())).unwrap()
     };
-    let ends = [11, 260, 260, 120, 120, 14, 210, 5];
+    let ends = [13, 260, 260, 120, 120, 14, 210, 5];
     let offsets = [0, -10, -10, 1, 1, 0, 0, 0];
     let mut shapes = [RandomShape([0; 8]); 9];
     let mut picture = Picture::new();
@@ -668,7 +688,7 @@ fn no_strip_with_a_change_is_left_out() {
         (Screen::SaveQuestion, false, |stage| {
             stage.tap(button(Button::Sel));
         }),
-        (Screen::Overview, false, |stage| {
+        (Screen::Overview, true, |stage| {
             stage.tap(button(Button::Save));
         }),
     ];

@@ -96,6 +96,8 @@ pub struct Session {
     block_start: u32,
     /// The loudest sample of each track in its last blocks, from 0 to 128.
     peaks: [u8; TRACKS],
+    /// The same with a faster fall, which leaves room for the next hit.
+    loudness: [u8; TRACKS],
     /// The number of changes of the song and of the mixer.
     changes: u32,
     /// Whether the project differs from what was saved or opened last.
@@ -133,6 +135,7 @@ impl Session {
             sounds: Sounds::new(),
             block_start: 0,
             peaks: [0; TRACKS],
+            loudness: [0; TRACKS],
             changes: 0,
             is_unsaved: false,
         }
@@ -376,6 +379,9 @@ impl Session {
         if let Some(shown) = self.peaks.get_mut(usize::from(track.number())) {
             *shown = shown.saturating_sub(1).max(steps);
         }
+        if let Some(loudness) = self.loudness.get_mut(usize::from(track.number())) {
+            *loudness = loudness.saturating_sub(1 + *loudness / 32).max(steps);
+        }
     }
 
     /// Returns the song.
@@ -494,6 +500,12 @@ impl Session {
     pub(crate) fn peak(&self, track: TrackIndex) -> u8 {
         let peak = self.peaks.get(usize::from(track.number()));
         peak.copied().unwrap_or_default()
+    }
+
+    /// Returns how loud the loudest track is, from 0 to 128. After a hit, it falls by half in
+    /// about 0.1 s.
+    pub(crate) fn loudness(&self) -> u8 {
+        self.loudness.into_iter().max().unwrap_or(0)
     }
 
     /// Starts a note at full level that ends when the key goes up. A full inbox ends the notes of

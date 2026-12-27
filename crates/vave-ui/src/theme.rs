@@ -37,6 +37,13 @@ pub(crate) const SAVE: Colour = Colour::new(48, 164, 108);
 /// The button that opens another project without saving.
 pub(crate) const DISCARD: Colour = Colour::new(229, 72, 77);
 
+/// The water of the breakwater.
+pub(crate) const WATER: Colour = Colour::new(26, 52, 84);
+/// The surface of quiet water.
+pub(crate) const WATER_EDGE: Colour = Colour::new(96, 132, 166);
+/// The surface of a loud wave, and the spray.
+pub(crate) const FOAM: Colour = Colour::new(206, 224, 236);
+
 /// The white keys at the edge of a melody.
 pub(crate) const WHITE_KEY: Colour = TEXT;
 /// The white keys that the keyboard does not reach.

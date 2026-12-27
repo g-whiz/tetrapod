@@ -27,6 +27,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod breakwater;
 pub mod canvas;
 mod chop;
 mod control;
@@ -42,6 +43,7 @@ mod session;
 mod shapes;
 mod shown;
 mod sound;
+mod tetrapods;
 mod theme;
 mod waves;
 
