@@ -84,6 +84,8 @@ pub(crate) const ACCESS_TOGGLE: u32 = 0xe7;
 const LOCKED_REGISTERS: Range<u32> = 0x01ee_e248..0x01ee_e400;
 const WRITE_LIMIT: u32 = 0x01ee_e348;
 const TOP_LIMIT: u32 = 1 << 2;
+/// The last address of each of the two windows for code. The register after it holds the first.
+const LAST_CODE_ADDRESSES: [u32; 2] = [0x01ee_e380, 0x01ee_e388];
 
 /// The words of a boot record.
 pub(crate) type Words = [u32; 5];
@@ -310,6 +312,15 @@ impl BoardBus {
     /// Protects the top of RAM, as firmware that guards its vectors does.
     pub(crate) fn set_write_limit(&mut self) {
         self.soc.write32(WRITE_LIMIT, TOP_LIMIT);
+    }
+
+    /// Lets the processor run code only from the flash.
+    pub(crate) fn close_code_windows(&mut self) {
+        for last in LAST_CODE_ADDRESSES {
+            self.soc.write32(last + 4, FLASH_WINDOW);
+            self.soc
+                .write32(last, FLASH_WINDOW + FLASH_WINDOW_BYTES - 1);
+        }
     }
 
     /// Starts the second processor. Its start leaves the debug registers locked, as
