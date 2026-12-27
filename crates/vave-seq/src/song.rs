@@ -641,8 +641,10 @@ impl<'a> ClipView<'a> {
     }
 
     /// Returns the notes in no particular order, also those after the last step.
+    /// The upper limit of the size hint is their number.
     pub fn notes(self) -> impl Iterator<Item = Note> + use<'a> {
-        self.note_groups().flatten().copied()
+        let count = usize::from(self.clip.note_count);
+        self.note_groups().flatten().copied().take(count)
     }
 
     /// Returns the same notes in the groups in which they lie in memory, which a loop

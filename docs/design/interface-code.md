@@ -123,20 +123,20 @@ The table holds estimates with the firmware profile, each for the dearest scene 
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| Overview | 13.13 | 1.57 | 10 | 18.6% | 19.0% | 18.0% |
+| Overview | 11.36 | 1.33 | 10 | 16.7% | 17.1% | 16.2% |
 | Mixer | 4.82 | 0.17 | 4 | 11.4% | 11.4% | no estimate |
-| Steps of the drums | 6.87 | 4.71 | 57 | 12.5% | 15.7% | 15.3% |
-| Steps of the break | 8.30 | 4.53 | 57 | 13.7% | 19.2% | 17.2% |
-| Steps of the bass | 5.66 | 2.43 | 52 | 10.7% | 15.6% | 15.6% |
-| Steps of the pads | 5.28 | 2.44 | 49 | 11.2% | 15.6% | 15.6% |
+| Steps of the drums | 6.58 | 4.44 | 57 | 12.1% | 15.3% | 14.9% |
+| Steps of the break | 8.02 | 4.35 | 57 | 13.2% | 18.8% | 16.8% |
+| Steps of the bass | 5.37 | 2.24 | 52 | 10.3% | 15.4% | 15.4% |
+| Steps of the pads | 4.98 | 2.25 | 49 | 10.7% | 15.4% | 15.4% |
 | Tracks | 4.22 to 5.68 | 0.002 | 0 | 9.7 to 15.3% | no estimate | no estimate |
 | Editor of a chop | 5.77 | 4.94, while it scrolls | 151 | 12.8% | no estimate | no estimate |
 
-By the same estimate, before a strip could take several steps, the slowest step needed 25.4% of a block in the demo, 40.3% with full clips, and 97.1% with long notes. The price is work that is done twice: the whole overview of the demo needs about a quarter more cycles than before. With long notes, a picture costs up to 27 million cycles, so it appears late, and the audio does not wait for it.
+By the same estimate, before a strip could take several steps, the slowest step needed 25.4% of a block in the demo, 40.3% with full clips, and 97.1% with long notes. The price is work that is done twice: the whole overview of the demo needs about a quarter more cycles than before. With long notes, a picture costs up to 24 million cycles, so it appears late, and the audio does not wait for it.
 
 A change of the screen has 90 to 149 steps in the demo. With one step in each block of 128 frames, it would take 260 to 430 ms (calculated). The firmware has blocks of 256 frames and draws as many steps as the time of a block allows (Section 6 of `docs/design/instrument.md`), and no estimate exists for that. The transfer of a whole picture takes at least 86 ms (Section 4.2 of `docs/design/instrument.md`), and with DMA it runs at the same time. No unit has run this.
 
-In a step editor, the lit column of the playhead moves by one step, which changes up to 57 tiles. That is about 20 ms of transfer and up to 4.7 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
+In a step editor, the lit column of the playhead moves by one step, which changes up to 57 tiles. That is about 20 ms of transfer and up to 4.4 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
 
 The firmware builds `vave-canvas` at `opt-level = 3` and `vave-ui` at `"s"`. These estimates from the image `vave-drawing-cost` show what this costs in the first scene. They come from an earlier version, in which one step could both look for changes and draw them:
 
