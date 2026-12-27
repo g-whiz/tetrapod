@@ -306,6 +306,21 @@ fn kind_of(patch: &Patch) -> Option<ModuleKind> {
     module.map(ModuleDescriptor::kind)
 }
 
+fn start_note(
+    instrument: &mut Instrument,
+    start: NoteStart,
+    recordings: &[Recording<'_>],
+    modulation: &mut TrackModulation,
+    report: &mut TrackReport,
+) {
+    if instrument
+        .note_on(start, recordings, modulation)
+        .has_lost_note()
+    {
+        report.record(Fault::DroppedNote);
+    }
+}
+
 impl Chain {
     /// Does what comes before the events of a block.
     fn start_block(&mut self, input: &TrackInput<'_>, report: &mut TrackReport) {
@@ -350,16 +365,18 @@ impl Chain {
 
     /// Gives what has waited for the end of a fade to the new instrument.
     fn release(&mut self, recordings: &[Recording<'_>], report: &mut TrackReport) {
-        let Some(leaving) = self.leaving.take() else {
+        let Some(leaving) = &self.leaving else {
             return;
         };
-        leaving.release_segments(&mut self.modulation);
+        let (instrument, modulation) = (&mut self.instrument, &mut self.modulation);
+        leaving.release_segments(modulation);
         for (start, end) in leaving.notes() {
-            self.start_note(start, recordings, report);
+            start_note(instrument, start, recordings, modulation, report);
             if let Some(end) = end {
-                self.instrument.note_off(end, &mut self.modulation);
+                instrument.note_off(end, modulation);
             }
         }
+        self.leaving = None;
     }
 
     fn change_patch(&mut self, change: &PatchChange, report: &mut TrackReport) {
@@ -422,21 +439,8 @@ impl Chain {
                         report.record(Fault::DroppedNote);
                     }
                 }
-                None => self.start_note(start, recordings, report),
+                None => start_note(&mut self.instrument, start, recordings, modulation, report),
             },
-        }
-    }
-
-    fn start_note(
-        &mut self,
-        start: NoteStart,
-        recordings: &[Recording<'_>],
-        report: &mut TrackReport,
-    ) {
-        let instrument = &mut self.instrument;
-        let placement = instrument.note_on(start, recordings, &mut self.modulation);
-        if placement.has_lost_note() {
-            report.record(Fault::DroppedNote);
         }
     }
 

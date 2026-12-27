@@ -81,9 +81,9 @@ impl Leaving {
 
     /// Gives the lanes to a modulation that has just loaded its patch.
     pub(super) fn release_segments(&self, modulation: &mut TrackModulation) {
-        for (lane, segment) in LaneIndex::all().zip(self.segments) {
+        for (lane, segment) in LaneIndex::all().zip(&self.segments) {
             if segment.is_some() {
-                modulation.set_segment(lane, segment);
+                modulation.set_segment(lane, *segment);
             }
         }
     }
