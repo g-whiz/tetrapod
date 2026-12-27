@@ -144,10 +144,7 @@ impl Device {
         while let Some(packet) = scanner::INPUTS.pop() {
             match Input::from_packet(packet) {
                 Some(Input::Event(_)) if self.notice.is_some() => self.notice = None,
-                Some(input) => {
-                    self.app.take(input, now);
-                    self.app.serve_projects(self.projects);
-                }
+                Some(input) => self.take_input(input, now),
                 None => {}
             }
         }
@@ -155,6 +152,13 @@ impl Device {
             self.last_lights = now;
             scanner::set_lights(self.app.lights(now));
         }
+    }
+
+    /// Stays a function of its own, because the self-test of the checks replaces it.
+    #[inline(never)]
+    fn take_input(&mut self, input: Input, now: Time) {
+        self.app.take(input, now);
+        self.app.serve_projects(self.projects);
     }
 
     /// Draws the next part of the notice or of the picture. Returns whether there was
