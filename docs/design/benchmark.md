@@ -731,7 +731,7 @@ Cache misses, reads of samples from flash, the sequencer, and note effects are n
 
 #### Measurement on the Unit
 
-On 2026-12-27, the unit timed these songs with the present engine, which runs each insert over a whole block. The code was in flash, and one core rendered both shares (Section 2.5.4 of `docs/research/hardware.md`). No song fits, not even with the free choice of a division:
+On 2026-12-27, the unit timed these songs with the engine of the second image, which already ran each insert over a whole block. The code was in flash, and one core rendered both shares (Section 2.5.4 of `docs/research/hardware.md`). No song fits, not even with the free choice of a division:
 
 | Kernel | Both cores, estimate | Both cores, slowest block (measured) | Part of the 1,114 | CPU0, part of the 371 | CPU1, part of the 742 |
 | --- | --- | --- | --- | --- | --- |
@@ -741,7 +741,7 @@ On 2026-12-27, the unit timed these songs with the present engine, which runs ea
 | `song-slowest` | 1,157 | 3,432 | 3.08 | 2.91 | 3.17 |
 
 - The measured times include the interrupts, which take 17.0% and run on CPU0 only in the final firmware.
-- The other estimates in this section are from before the engine ran each insert over a whole block, so they differ by 11 to 12 thousand from this table. With the engine of that time, the unit took 2,707, 2,862, 3,472, and 4,134 (Section 2.5.1 there).
+- The other estimates in this section are of the present engine, which needs 6 thousand more for `song-busy` and `song-slowest` than this table (calculated). With the engine before that, which ran all inserts in each tick, the unit took 2,707, 2,862, 3,472, and 4,134 (Section 2.5.1 there).
 - By the model of the cache, misses take half of the slowest block of `song-busy`. Without them, the song would take 0.93 times the cycles of both cores, with the interrupts (calculated). A smaller cost of the misses, for example by hot code in RAM, therefore decides more than the count of instructions.
 - The conclusions above and in the tables below about what fits are estimates without misses, and the measurement shows that they do not hold for code that runs from flash. The differences between two variants still show which one needs fewer instructions.
 
@@ -799,46 +799,205 @@ If the measured time is above the bound, the claim explains the difference. A di
 
 ### 5.8. Cases for the Third Image
 
-This list is a proposal. It holds what is missing for a proven lower bound, and what other projects claim and this one has not confirmed. Section 2.5.6 of `docs/research/hardware.md` has the rates that are known.
+This section lists what is missing for a proven lower bound, and what other projects claim and this one has not confirmed. Section 2.5.6 of `docs/research/hardware.md` has the rates that are known.
 
-The gate accepts unsafe code only in files that the dependency hash covers. A case therefore keeps the hash only if it is safe Rust in `vave-kernels` or `vave-app`. Such a case depends on the compiler to emit the instruction, so a check of the disassembly has to come with it.
+The gate accepts unsafe code only in files that the dependency hash covers. A case therefore keeps the hash only if it is safe Rust in `vave-kernels` or `vave-app`. Such a case depends on the compiler to emit the instruction.
 
-Three cases come first, in this order:
-
-1. Whether both cores share one instruction cache, because every projection for the use of both cores depends on it. The cases `code(20)` and `code(12)` run on one core alone, and then on both cores at once with different code on each. Together, two runs of 20 KiB do not fit into 32 KiB, and two of 12 KiB do. If only `code(20)` becomes much slower on both cores, they share the cache. If neither does, each core has its own. If both do, the flash or the bus is a more likely cause, and `code(12)` alone shows that.
-2. Misses alone against misses in order.
-3. The counters of stalls against a known number of misses.
-
-The first and the third one need a new bootstrap session.
-
-These cases keep the hash:
+These cases exist in the test build, and Section 3.2 of `docs/design/instrument.md` lists them by group. They have not run on the unit:
 
 | Case | Question | How |
 | --- | --- | --- |
-| Parallel pairs | What do two integer instructions, or one with a load or a store, cost together? | Loops in which the compiler marks pairs, which it does about 4,900 times in the present image |
-| Multiply-add | What does it cost in a chain, in four chains that take turns, and beside a load? | A dot product and a filter over a buffer in RAM |
-| `rep` | How many cycles does a pass save, and up to which count? | Short loops of a fixed count. The compiler emitted 39 of them in the present image. |
-| RAM | What do chains and pairs of loads and stores cost beside arithmetic? | Loops over a buffer, unrolled 8 times |
-| Misses alone and in order | Are there two costs? | Jumps and reads with a distance of 128 bytes and more, in both directions, with every line certain to miss |
-| Constants and code together | Do both stay in the cache at 24 KiB each? | The cases of the second image with more sizes |
-| Sizes near that of the cache | Which rule replaces a line, and how many lines does an interrupt use? | 25 to 31 KiB in steps of 1 KiB, and 7 to 12 ways, with the number of interrupts in each run |
-| What is unexplained | Why do branches, a chain of reads, and the limiter take longer than the model? | The same loops without `black_box`, and the limiter in parts |
+| Pairs | What does an integer instruction or a product cost beside a load or a store? | Loops of `Mix`, with 4 or 8 operations written out in each pass. The compiler marks 7 pairs in a pass of 8 loads with a sum. |
+| Multiply-add | What does it cost in a chain, and in four chains that take turns? | `FloatSum` and `FloatSumsApart` over a buffer in RAM |
+| Places | Does it matter where a loop starts? | Each loop of the second image and of `Mix` twice, at two places whose distance from a multiple of 4 bytes differs |
+| Misses alone and in order | Are there two costs? | Functions and reads in both directions after other code or constants, and reads that start at another word of a line |
+| Constants and code together | Do both stay in the cache? | 20 to 28 KiB of each in turn |
+| Sizes near that of the cache | Which rule replaces a line? | 25 to 33 KiB in steps of 1 KiB |
+| What was unexplained | Why do branches, a chain of reads, and the limiter take longer than the model? | A branch without `black_box`, a chain of 8 reads in a pass, and the limiter four times in a row |
 
-These cases change the hash and need a new bootstrap session:
+Three questions of the earlier list cannot be answered without a new hash:
 
-| Case | Question | Why it changes the hash |
+- `rep`: the compiler emits none with the present options. An earlier version of this section counted 39 in the image, but all of them are the data of jump tables that the disassembler reads as instructions. The option `--pi32v2-rep-loops` would turn them on for the whole image, and `scripts/device-toolchain.bash`, where the options are set, is on the dependency list.
+- Dual 16-bit instructions: the compiler emits none. A sum of products of 16 bits becomes two loads, a product, and an addition, and a sum with a limit becomes an addition and `sat16`.
+- Two integer instructions without a load or a store: the compiler marks no such pair in the loop `TwoSums`.
+
+Section 5.9 plans these and the other cases that change the hash.
+
+### 5.9. Plan for a Session With the Owner
+
+Everything in this section is a proposal, and nothing of it exists. The session answers what needs unsafe code or CPU1. All changes come in one build with those of the branch `feature/engine-in-ram`, so one bootstrap session is enough.
+
+#### Questions and Order
+
+The steps go from the smallest risk to the largest. A step that fails ends the session for the later ones, and the results before it stay valid.
+
+| Step | Question | New risk |
 | --- | --- | --- |
-| `SFC_CON` and `SFC_BAUD`, read once | Which read mode and which clock does the flash use? | The read needs unsafe code. `check-flash-code` also refuses an image that names these addresses, so it needs an exception for two reads, with a review. |
-| Counters of stalls | Do they count misses? A case with a known number of misses answers it. | They need unsafe code and a write to `DBG_CON`. The bits may arm fault exceptions, so a study of the risk comes first. |
-| Both cores | Do they share the caches? | CPU1 has to be started, which is not safe yet (Section 4.2). Besides the first case above, `code(20)` on CPU0 is timed while CPU1 is held, waits in RAM, and reads RAM. |
-| One interrupt | What does it cost cold and warm, and which part costs what? | `service.rs` is on the dependency list |
-| `pfetch` | Does it load a line ahead, and what does it cost? | It needs assembly |
-| `copex` | Does a sine take 16 cycles? | It needs assembly |
-| Dual 16-bit instructions | What do they cost? | It needs assembly, unless the compiler emits them. Whether it does was not checked. |
+| 1 | The five proofs of Section 7.2 of `docs/design/flash-gate.md`. CPU1 is never started in them. | None beyond that session |
+| 2 | Which read mode and which clock does the flash use? | Two reads of registers of the flash controller |
+| 3 | What do `rep`, `pfetch`, `copex`, dual 16-bit instructions, and one interrupt cost? | Assembly in the main loop |
+| 4 | Do the counters of stalls count misses? | A write to `DBG_CON` |
+| 5 | Does CPU1 start, and which resets stop it? | CPU1 runs |
+| 6 | Do both cores share one instruction cache? | CPU1 runs code from the flash |
 
-- The timing program can time `pfetch` with constants, `copex`, dual 16-bit instructions, and the counters without a write to the flash (`docs/design/ram-timing.md`). It runs at 48 MHz from RAM, so it cannot show misses of its own code. Its use needs a unit without the build of a bootstrap session.
-- Any change of a register of the flash controller needs the owner and a safety study of its own. No case changes one.
-- All cases that change the hash should come in one build, so that one session is enough.
+Steps 2 to 6 start only by a command of the host, and only in a test build. A build that nobody sends a command to behaves like the present one. The commands 5 and 6 store a mark in RAM and reset the chip, as the command for failing starts does today. The next start removes the mark before it acts on it. A start that hangs therefore happens once, and the start after it runs without CPU1.
+
+#### Test of the Shared Cache
+
+The case `code(20)` runs 20 functions of 1 KiB, and `code(12)` runs 12. CPU1 takes the functions after those of CPU0, so the 40 functions that the image already has suffice. CPU0 measures with TIMER4, and CPU1 counts its passes in the same time.
+
+| CPU1 | CPU0 runs 20 KiB | CPU0 runs 12 KiB | What it shows |
+| --- | --- | --- | --- |
+| Held | Yes | Yes | The value to compare with |
+| Waits in RAM | Yes | Yes | What the second core costs on the bus |
+| Reads RAM | Yes | - | The same with traffic |
+| The same functions | Yes | - | A shared cache serves both cores from the same lines |
+| Other functions, as many as CPU0 | Yes | Yes | The answer |
+
+These results are possible:
+
+- Two runs of 20 KiB do not fit into 32 KiB together, and two of 12 KiB do. If only the larger runs become much slower, the cores share the cache.
+- If neither becomes slower, each core has its own.
+- If both do, the flash or the bus is the more likely cause, and the row with the same functions tells them apart.
+
+The effect is large enough for a clear answer. 20 KiB are 320 lines. If each missed at 435 cycles, a pass would take 139,000 cycles more (calculated), and the pass alone takes about 5,400 instructions (counted in the emulator).
+
+Four projects write that both cores share the caches: felucca-bsp, fm1-base, X0X, and MC-1 ([BSP-SECOND], [BASE-SECOND], [X0X-SECOND], [MC1-SECOND], code, Medium). They conclude it from the registers, of which the chip has one set, and none shows a measurement. The same test with `table(20)` and `table(12)` answers the question for constants.
+
+#### What Others Do to Start CPU1
+
+| Point | felucca-bsp, from Melodee, also used by fm1-base and Evenkeel | fm1-rust | MC-1 |
+| --- | --- | --- | --- |
+| When | At power-on, before the audio and the timers, with interrupts off | At the reset entry and then at the start | At the start |
+| Entry | Its address in `0x01C7FFF8`. The ROM of the chip jumps there. | The same | The same |
+| Registers | Bit 3 of `0x10008` set during the start, limits of the program counter open, all interrupts of CPU1 off, then bit 3 of `0x01EEE004` set and bit 1 cleared | The same | The same |
+| Wait for the answer | 20 ms | 20 ms and 1,000,000 polls | Limited |
+| Stack | 2,816 bytes, and 256 bytes for exceptions | Own stacks | 4,096 bytes, 512 for exceptions, and 3 guards of 32 bytes |
+| Limit of the stack | `0x01EEF2D8` to `0x01EEF2E4`, 256 bytes above its end | Yes | Guards that CPU0 reads |
+| Longest job | 8 ms | - | 0.5 ms |
+| Fault on CPU1 | CPU1 stores it and stops. CPU0 holds CPU1 and restarts the chip, or goes on alone if the application chose that. | A reply that no longer matches | CPU0 holds CPU1 and goes on alone until the next reset |
+| Wrong reads | A check word for each job. Some units read shared RAM wrongly on CPU1. | A question and an answer at the start | A sequence number and a result |
+
+The sources are [BSP-SECOND], [BSP-CPU1], [BASE-SECOND], and [MC1-SECOND]. Melodee and X0X found that only a start at power-on works ([BSP-SECOND], comment, Medium). This agrees with the five failed attempts of Section 4.2.
+
+A comment of felucca-bsp also reports that CPU0 can take the exception of a fault on CPU1. The handler there waits up to 200 us for CPU1 to store its fault, because it once blamed CPU0 for it.
+
+#### Safe Start of CPU1
+
+The rules of Section 4.2 apply. These choices complete them:
+
+| Point | Choice | Reason |
+| --- | --- | --- |
+| Hold at the start | The recovery core holds CPU1 directly after it has started the watchdog, and before it reads the boot record | A reset may leave CPU1 running. The watchdog then covers a hang in the hold. felucca-bsp also holds CPU1 first thing at a start. What the start-up code and M-Bootloader do before that point stays uncovered. |
+| Place of the start | After the clock switch and `fail_start_if_told()`, before `Board::from_reset()` | The watchdog already runs, and no interrupt or audio does |
+| Stack | 4,096 bytes and 512 for exceptions, in `.bss`, filled with a pattern. The limit registers of CPU1 cover both, less the lowest 256 bytes. | The worker of this session needs far less. The sound engine later needs its own figure from `check-device-stack-depth`. |
+| Wait | 20 ms by TIMER4, and a limited number of polls | It is far below the 8 s of the watchdog |
+| Failed start | CPU0 holds CPU1, restores `0x10008`, the entry word, and the limits, stores the reason, and goes on with one core | The recovery functions then work as without CPU1 |
+| Code of the worker | The loop that waits lies in RAM, by the means of `feature/engine-in-ram`. A job runs from the flash. | An idle CPU1 then does not disturb the cache |
+| Hand-over | One job at a time. Each word has one writer, `csync` stands around each access, and a check word covers the job. | felucca-bsp reports wrong reads on some units |
+| Watchdog | Only CPU0 feeds it. CPU0 waits at most 100 ms for a job, then holds CPU1 and stops the test. | CPU1 must not hide a CPU0 that hangs |
+| Fault on CPU1 | The entry of exceptions reads the number of the core. On CPU1 it stores the program counter and a mark in words of its own, and stops. On CPU0 it stops for good, as today. | If CPU0 takes the exception too, the watchdog resets the chip after at most about 10 s, and the next start runs without CPU1 |
+
+This is what the recovery functions do when CPU1 fails:
+
+| Failure | `7D` and the keep-alive timer | Watchdog |
+| --- | --- | --- |
+| CPU1 loops for ever | They run in the service interrupt of CPU0 and do not need CPU1. The core holds CPU1 with three attempts and then enters download mode. | CPU0 stops waiting after 100 ms, so it goes on feeding |
+| CPU1 faults alone | The same | The same |
+| Both cores take the fault | They no longer run | It resets the chip |
+| CPU1 keeps the hardware lock | The core uses no lock. The worker takes none either, and a review and the disassembly check this. | CPU0 could wait for it in `fm1`. The watchdog then resets the chip. |
+| CPU1 writes into the RAM of CPU0 | Not covered. The core can lose its record or its request. | It runs in hardware and still resets the chip |
+| The hold does not read back | The core goes on, as today, and now leaves a mark | It runs until the core stops it |
+
+The last two rows are the remaining risk. If the unit then does not reach download mode, REC at power-on does it through M-Bootloader. The slide switch cuts the power, so CPU1 does not run then (inferred, open question 9 of `docs/research/hardware.md`). The owner has to be present for this reason.
+
+Step 5 tests on the unit what no source answers. Each test starts CPU1 with a worker that counts in RAM, resets the chip, and lets the next start read the hold bit and the counter twice before it holds CPU1:
+
+1. The reset by the watchdog
+2. The core reset with the `7D` message, and then download mode
+3. The keep-alive timer, and then download mode
+4. A fault on CPU1 by an illegal instruction
+5. A job that never ends, and then `7D`
+
+Only if all five end as the tables say does step 6 follow.
+
+#### Safety of the Counters of Stalls
+
+The step sets bits 0 to 2 of `DBG_CON` at `0x01EEE344`. This is known:
+
+- The chip maker's names for them are `if_inv_en`, `of_inv_en`, and `ex_inv_en`. They may let an invalid fetch, operand, or execution raise an exception ([BSP] `chip/fm1_perf.h`, code, Medium).
+- An FM-1 ran with the bits set at 360 MHz and counted 360,031 cycles in a millisecond [BSP-18]. The timing program set them on this unit in the ROM at 48 MHz, and no fault followed.
+- Bit 18 of the same register arms the exception of the program-counter limits again ([EMU] `crates/fm1-soc`, code, High). A write must therefore keep it 0.
+
+The worst case is an exception that the chip ignores today. The entry of the glue then stops CPU0, and the watchdog resets the chip after at most about 10 s. The register does not lie in the flash or in P33. No source says whether each reset clears it, so the next start reads and reports it.
+
+The step has these parts:
+
+1. Mask interrupts, and open the access with `0xE7` in `0x01EEE240` only if it is closed. The write toggles it, and the recovery core uses the same register.
+2. Set the three bits, read them back, and restore the access and the interrupts.
+3. Run cases with a known number of misses: `lines(4)` after other constants with 64 lines, `whole(8)` after other code with 128 lines, and the loop with none.
+4. Clear the bits before the next message.
+
+If the counter of fetches grows with 128 lines and not with the loop, it counts misses or the time for them. The ratio to the known cost of 435 or 546 cycles tells which.
+
+#### Safety of Reading the Flash Controller
+
+The step reads `SFC_CON` at `0x40200` and `SFC_BAUD` at `0x40204` once each, as words, and writes neither. This is known:
+
+- felucca-bsp and the projects that use its driver read `SFC_CON` before each erase and write, while code still runs from the flash ([BSP] `chip/fm1_flash.h`, code, High). Evenkeel reads it at each start ([EVENKEEL] `firmware/main.c`, code, High).
+- Hortator reads `SFC_BAUD` ([HORTATOR-SFC], code, High), and Skiff reads it before its clock switch ([SKIFF-CLOCK], code, High).
+- No source reports an effect of a read. Bit 31 of `SFC_CON` shows a transfer, and nothing suggests that a read clears it.
+
+The danger is a write by mistake, because a wrong value stops the execution from the flash until the next reset. These checks prevent it:
+
+- One function with two volatile reads holds both addresses, in a file on the dependency list, and it takes no parameter.
+- `flash-constants` allows exactly these two constants in exactly this function, and only when the next instruction that uses the register is a load. Every other place stays an error, and its self-test gets a case for each.
+- The runner fails on every write to `0x40200..0x40400`, as it already does for `0x40200`.
+
+Both programs are on no hash, so a review has to look at these changes.
+
+#### Instructions
+
+`rep`, `pfetch`, `copex`, and dual 16-bit instructions come as assembly in one file, with a safe function for each case. This is better than the option `--pi32v2-rep-loops`, which would change the code of the whole image before its effect is known.
+
+- One `rep` runs at most 32 times, and an interrupt waits until it has finished ([EMU] `docs/isa-notes.md`, measured by that project, Medium). Evenkeel measured 14 cycles for an element of a sum of 16-bit values in a loop of the compiler and 5.5 with `rep`, and wrong sums in runs of more than 16 ([EVENKEEL] `README.md`, 0.9.3, Medium). The two limits differ.
+- Each case therefore compares its result with that of safe code for the counts 1 to 32, with the service interrupt on.
+- A `rep` of 32 passes with 16 cycles each delays an interrupt by 512 cycles or 1.6 us (calculated), which is little beside its period of 200 us.
+
+The cost of one interrupt needs a time at the start and at the end of the handler in `service.rs`. A sum and a largest value for each of its three parts are enough: the scan of the panel, the USB poll, and the core.
+
+#### Hashed Files
+
+These files change the dependency hash, except where the table names the core hash. A new file with unsafe code has to be on the list too.
+
+| File | Change | Step |
+| --- | --- | --- |
+| `scripts/recovery-dependencies.txt` | The new files | All |
+| `crates/vave-firmware/src/main.rs` | The new modules, and the start of CPU1 at its place | All |
+| `crates/vave-firmware/src/flash_reading.rs` (new) | Two reads | 2 |
+| `crates/vave-firmware/src/instruction_cases.rs` (new) | The assembly | 3 |
+| `crates/vave-firmware/src/service.rs` | The times of the handler | 3 |
+| `crates/vave-firmware/src/stall_counters.rs` (new) | `DBG_CON` and the counters | 4 |
+| `crates/vave-firmware/src/second_core.rs` (new) | Entry, stacks, start, worker, and hold of CPU1 | 5, 6 |
+| `crates/vave-firmware/src/vector.rs` | The entry of exceptions for each core | 5 |
+| `crates/vave-firmware/src/test_commands.rs` | The new commands and the mark in RAM | 2 to 6 |
+| `crates/vave-recovery/src/message.rs` | The numbers of the new commands. The core is built from this crate, so the core hash may change too. | 2 to 6 |
+| `crates/vave-recovery/src/record.rs` | The mark of a failed hold. Core hash too. | 5 |
+| `crates/vave-recovery-core/src/main.rs`, `cpu.rs`, `download.rs` | The hold at the start, and the mark. Core hash. | 5 |
+| `crates/vave-app/src/lib.rs` | The functions that `vave-app` gets for the cases | 2 to 6 |
+
+`stacks.ld`, `image.ld`, `build.rs`, the scripts of the toolchain, and the outside crates stay as they are. These files change too and are on no hash: the cases in `vave-kernels` and `vave-app`, `flash-constants`, the runner, `vave-unit`, and the table of allowed writes in Section 5.2 of `docs/design/clock-and-status.md`, which gets bit 3 of `0x10008`.
+
+The branch `feature/engine-in-ram` changes `recovery-dependencies.txt`, `build.rs`, `main.rs`, and `service.rs`, and adds `ram-code.txt`, `panel_lines.rs`, `ram_code.rs`, and `crates/vave-panel/src/matrix.rs` to the list (state of commit `3d5f6702`). Three files are therefore in both changes: the list, `main.rs`, and `service.rs`. That branch rewrites `service.rs`, so it is merged first, and this work starts from it. CPU1 needs 4,608 bytes of RAM beside the code that it moves there.
+
+#### Before the Session
+
+1. The owner and the coordinator read this plan.
+2. The emulator runs every step, and each failure of the tables: a CPU1 that never answers, one that loops, one that faults, and one that does not hold. The runner can already run code on both cores.
+3. The checks of Section 8.1 of `docs/design/device-access.md` pass, and a review reads every unsafe block.
+4. The rule of Section 4.2 that CPU1 is not started yet stays until the owner lifts it for this build.
+
+The bootstrap session takes about 30 to 45 minutes by its waits (estimated). Steps 2 to 4 need a few minutes, and steps 5 and 6 about 20 with the resets (estimated).
 
 ## 6. What Each Level Shows
 
@@ -878,16 +1037,26 @@ Unsafe code stays in `vave-firmware`, for CPU1, the mailbox, and the FFT unit. E
 
 - All pages were read on 2026-12-22 unless an entry says otherwise.
 - [ADAA] Parker, Zavalishin, Le Bivic, "Reducing the aliasing of nonlinear waveshaping using continuous-time convolution", DAFx-16, 2016, <https://dafx16.vut.cz/dafxpapers/20-DAFx-16_paper_41-PN.pdf>.
+- [BASE-SECOND] fm1-base, `docs/SECOND-CORE.md` and `device/cpu2.c`, at a40f9e8, read on 2026-12-27, <https://github.com/charlesvestal/fm1-base>.
 - [BLEP] Valimaki, Pekonen, Nam, "Perceptually informed synthesis of bandlimited classical waveforms using integrated polynomial interpolation", JASA 131(1), 2012, <https://doi.org/10.1121/1.3651227>. Not accessible, so its text was not read.
 - [BSP-CPU1] fm1-rust, `fm1/src/cpu1.rs`, `fm1/src/cpu1/boot.rs`, `fm1/README.md`, and the example `rticx-cpu1-audio`, at d498a7d, <https://github.com/fm1-rust/fm1-rust>.
+- [BSP] felucca-bsp, at 5e54988, read on 2026-12-27, <https://github.com/hugelton/felucca-bsp>.
+- [BSP-18] felucca-bsp, issue 18, read on 2026-12-27, <https://github.com/hugelton/felucca-bsp/issues/18>.
+- [BSP-SECOND] felucca-bsp, `chip/fm1_cpu1.h`, `chip/fm1_cpu1.S`, `chip/fm1_cpu1_stop.h`, and `chip/fm1_irq.h`, at 5e54988, read on 2026-12-27, <https://github.com/hugelton/felucca-bsp>.
 - [COMP] Giannoulis, Massberg, Reiss, "Digital Dynamic Range Compressor Design - A Tutorial and Analysis", JAES 60(6), 2012, <https://web.archive.org/web/20240119011141/https://www.eecs.qmul.ac.uk/~josh/documents/2012/GiannoulisMassbergReiss-dynamicrangecompression-JAES2012.pdf>.
 - [COOKBOOK] Bristow-Johnson, "Audio EQ Cookbook", W3C Note, 2021-06-08, <https://www.w3.org/TR/audio-eq-cookbook/>.
+- [EMU] fm1-emu, `docs/isa-notes.md` and `crates/fm1-soc/src/lib.rs`, at 80943d6, read on 2026-12-27, <https://github.com/joakimeriksson/fm1-emu>.
+- [EVENKEEL] Evenkeel, `README.md` and `firmware/main.c`, at 0d94e78, read on 2026-12-27, <https://github.com/BestChickCorea/evenkeel-fm1>.
 - [FM] Chowning, "The Synthesis of Complex Audio Spectra by Means of Frequency Modulation", JAES 21(7), 1973, <https://web.eecs.umich.edu/~fessler/course/100/misc/chowning-73-tso.pdf>.
+- [HORTATOR-SFC] Hortator, `firmware/hal/fm1_ble_hal.h`, read on 2026-12-27, <https://github.com/DeadActive/hortator>.
 - [IMA] IMA, "Recommended Practices for Enhancing Digital Audio Compatibility in Multimedia Systems", 1992-10-21, <http://www.cs.columbia.edu/~hgs/audio/dvi/IMA_ADPCM.pdf>.
 - [ISA-APP4] pi32v2-isa, `hw/fm1-2026-10-24-app4/README.md`, at 705af5e, <https://github.com/jvitkauskas/pi32v2-isa>.
 - [MATRYOSHKA] matryoshka, `docs/measurements/2026-11-16-fpu.md`, 2026-11-16, at b890d2e, read on 2026-12-23, <https://github.com/glvno/matryoshka>.
 - [MATRYOSHKA-EMU] matryoshka, "The timing model" in `docs/EMULATOR.md`, and `tools/emu/timing.txt`, at b890d2e, read on 2026-12-23, <https://github.com/glvno/matryoshka>.
+- [MC1-SECOND] MC-1, `docs/DUAL_CORE.md` and `firmware/hal/fm1_cpu1.h`, at 10a2240, read on 2026-12-27, <https://github.com/dspaudio/mc-1>.
 - [PLATE] Dattorro, "Effect Design, Part 1: Reverberator and Other Filters", JAES 45(9), 1997, <https://ccrma.stanford.edu/~dattorro/EffectDesignPart1.pdf>.
 - [RIFF] Microsoft, "New Multimedia Data Types and Data Techniques", 1994-04-15, <https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/WAVE/Docs/RIFFNEW.pdf>.
+- [SKIFF-CLOCK] Skiff, `firmware/hal/fm1_clk320.h` and `firmware/hal/fm1_clk.h`, at 8df2d05, read on 2026-12-27, <https://github.com/illuminus5/skiff>.
 - [STMLIB] Gillet, stmlib, `dsp/polyblep.h`, 2017, MIT, <https://raw.githubusercontent.com/pichenettes/stmlib/master/dsp/polyblep.h>.
 - [SVF] Simper, "Solving the continuous SVF equations using trapezoidal integration and equivalent currents", 2013, updated 2016, <https://web.archive.org/web/20250105215829/https://cytomic.com/files/dsp/SvfLinearTrapOptimised2.pdf>.
+- [X0X-SECOND] X0X, `docs/plans/2026-10-04-dual-core-and-clock.md` and `firmware/hal/fm1_cpu1.h`, at ce13c53, read on 2026-12-27, <https://github.com/charlesvestal/fm1-x0x>.

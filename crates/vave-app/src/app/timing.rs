@@ -237,8 +237,8 @@ impl Results {
 }
 
 /// Returns the smaller one of two times, of which the first may be missing.
-fn smaller(smallest: Option<u32>, ticks: u32) -> Option<u32> {
-    Some(smallest.map_or(ticks, |least| least.min(ticks)))
+fn smaller(smallest: Option<u32>, ticks: u32) -> u32 {
+    smallest.map_or(ticks, |least| least.min(ticks))
 }
 
 /// Returns the time from each end to the next one.
@@ -369,7 +369,7 @@ impl SongTimer {
                     sum.add(ticks);
                 }
                 if let Some(smallest) = self.results.smallest.get_mut(number) {
-                    *smallest = smaller(*smallest, ticks);
+                    *smallest = Some(smaller(*smallest, ticks));
                 }
                 if number + 1 < Probes::COUNT {
                     Step::Probe(number + 1)
@@ -476,7 +476,7 @@ impl SongTimer {
             let ticks = self.clock.since(start);
             let times = &mut self.results.of_loop;
             times.sum.add(ticks);
-            times.smallest = smaller(times.smallest, ticks);
+            times.smallest = Some(smaller(times.smallest, ticks));
             times.largest = times.largest.max(ticks);
         }
     }

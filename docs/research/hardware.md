@@ -476,15 +476,36 @@ This table is for lower bounds. It holds the lowest cost that a case on the unit
 - The costs of [ISA-LLVM] agree: 2 for a load, 2 for `f32` additions and products, about 2 more for the block after a condition, and 1.5 for a store, which is a little above this unit.
 - Unexplained cases remain. The loops with branches take 8 to 11% more than the model, a chain of reads 22 to 28% more, and the limiter alone, again after itself, 25% more.
 
-These cases are missing for a proof of a lower bound. Section 5.8 of `docs/design/benchmark.md` lists how the next image can time them:
+These cases are missing for a proof of a lower bound. The test build now has cases for the first two points, which have not run on the unit. Section 5.8 of `docs/design/benchmark.md` lists them, and Section 5.9 there plans the others:
 
-- Two integer instructions, or an integer instruction with a load or a store, in one packet.
+- An integer instruction with a load or a store in one packet.
 - A multiplication or multiply-add in one packet with a load.
-- Dual 16-bit instructions, and a multiply-add of 16 bits with saturation. The authors of fm1-emu give 1.2 cycles for the latter ([EMU] `docs/paper/fm1-paper.tex`, code, Medium).
+- Two integer instructions without a load or a store in one packet. The compiler marks no such pair in the new cases.
+- Dual 16-bit instructions, which the compiler does not emit, and a multiply-add of 16 bits with saturation. The authors of fm1-emu give 1.2 cycles for the latter ([EMU] `docs/paper/fm1-paper.tex`, code, Medium).
 - The hardware loop `rep`, which saves the 6 cycles of the jump.
 - `copex`, which felucca-bsp gives about 16 cycles for a sine and a cosine ([BSP] `docs/ACCEL.md`, code, Medium).
 - `pfetch`, of which the authors of fm1-emu say that it halves a miss if it comes a microsecond before the use (same paper, Medium).
 - What the second core costs, on the bus, the flash, and the caches.
+
+#### 2.5.7. Expected Values of the Third Image
+
+The model of Section 2.5.5 ran the image with 180 cases and the engine of `main` for 2 to 8 rounds. These values were written before the image ran on the unit. The totals of this model were 5 to 7% too low for the second image, so the unit should take that much more:
+
+| Slowest block, thousand cycles | CPU0 | CPU1 | Both | Expected on the unit, both |
+| --- | --- | --- | --- | --- |
+| `song-busy` | 728 | 1,518 | 2,246 | 2,360 to 2,420 |
+| `song-load` | 896 | 1,534 | 2,452 | 2,580 to 2,640 |
+| `song-drums` | 833 | 2,011 | 2,844 | 2,990 to 3,060 |
+| `song-slowest` | 1,008 | 2,283 | 3,291 | 3,460 to 3,540 |
+
+These cases test the assumptions of the model (thousand cycles, with the interrupts):
+
+| Case | Model | What another value shows |
+| --- | --- | --- |
+| `code(26)`, `code(29)`, `code(31)` | 69, 198, 269 | Which rule replaces a line, and how many lines an interrupt uses |
+| `whole(24), lines(24)` | 48 | About 320 more if code and constants shared one cache of 32 KiB, because all their 768 lines would then miss (calculated) |
+| `Mix(FloatSum)`, `Mix(FloatSumsApart)` | 31, 29 | Whether sums that take turns overlap |
+| `ShiftedOperation` beside `Operation` | Equal, apart from the interrupts | Whether the place of a loop costs anything |
 
 ## 3. FFT and Other DSP Units
 
