@@ -13,7 +13,7 @@ const START_MILLIS: u64 = 2_000;
 /// The time for several rounds of the measurement.
 const MEASURED_MILLIS: u64 = 1_500;
 
-/// The same with the time of the chip, in which a round takes about 1.2 s.
+/// The same with the time of the chip, in which a round takes about 0.5 s.
 const MEASURED_CHIP_MILLIS: u64 = 1_700;
 const START_CHIP_MILLIS: u64 = 100;
 /// The time for an answer, which waits until the image has played its block.

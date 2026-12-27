@@ -83,7 +83,7 @@ Each group starts with the loop, whose mean shows what the interrupts take then.
 
 The linker script of `fm1` gives the program 585,440 bytes of flash, so the code of the cases has 40 KiB and the constants have 36 KiB. Larger ones do not fit. No case makes traffic on the USB port, because only the host can do this.
 
-The rounds end after 200, and the values then stay as they are. Each status message holds one of 57 reports with five values, and each answer gives the next one:
+The rounds end after 200, which takes about 2 minutes by the model of the chip (calculated from rounds of 0.5 s), and the values then stay as they are. The command `keep-alive` of `vave-unit` asks for a status too and so takes a report each time. A collection without gaps therefore starts after it has ended. Each status message holds one of 57 reports with five values, and each answer gives the next one:
 
 | Number of the status message | Content |
 | --- | --- |
