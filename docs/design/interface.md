@@ -886,14 +886,19 @@ The battery is drawn large on the page of the FM-1, which belongs to the setting
 
 Section 5.4 says when a press counts as held, and what GLO does while the key of a clip is held.
 
-The list of projects also always shows the battery indicator. The other screens show it only when the battery is low.
+The list of projects also always shows the battery indicator, in small where the four cards meet. The overview shows it in the same place between the tracks, but only when the battery is low. Whether it always shows there is open (question 59 in Section 6). The other screens do not show it, because their shapes leave no free place that is common to all. Holding GLO shows it from each of them.
+
+While GLO is held, the other buttons, the knobs, and the lights of the buttons are off. The keys work until the page appears and do nothing while it shows. A key that was already down keeps its note until it goes up.
+
+The page, the sign, and the way over the held GLO exist in the simulation and the emulator (Section 3.5 of `docs/design/interface-code.md`). The settings that a tap opens do not exist, and nor does anything that this section says about saving.
 
 The owner wants to follow other custom firmware here and not to measure first (OD-194). Section 8 of `docs/research/hardware.md` says what those projects do and cites them. The form is a proposal that uses their values:
 
 - Three bars, from counts of 531, 561, and 591 on. A bar changes only when the count is 4 past its threshold.
 - The count is smoothed first, so that single readings do not move the bars.
 - A low battery is shown at one bar, with the values of fm1-rust: after three readings below 557, and until three are at or above 565.
-- When the last bar goes, below 527, the sign becomes more urgent.
+- One bar is orange. When the last bar goes, below 527, the sign is empty and red.
+- Before the first readings, the page shows a grey battery without bars, and the other two places show nothing.
 - No percentage, because the count does not say how much charge is left.
 - A bolt beside the bars while a USB host is connected.
 
@@ -1021,7 +1026,7 @@ The owner answers these questions, unless one names another way.
 56. When one press cuts a longer note (OD-187), does a roll keep its speed and lose the later repeats, as Section 5.8 proposes, or keep its number of repeats and play faster, as after a split?
 57. Does the owner agree that the condition of a note is on knob 3 of its second page, and that no control changes its fine offset (Section 5.8)?
 58. What happens to the lanes of a clip that is copied to another track (OD-183)? The other track can have other inserts or another synthesizer engine, so a lane may have no parameter to move there. `vave-seq` has no edit that copies a clip.
-59. Does the owner agree with the details of the held GLO, the other places, and the form of the battery indicator in Section 5.14 (OD-194)? Is a bolt useful that shows a connected computer and not the charging? Do the question to save and the limit under which no save starts suit the owner?
+59. Does the owner agree with the details of the held GLO, the other places, and the form of the battery indicator in Section 5.14 (OD-194)? Does the overview always show the sign, or only when the battery is low, as it does now? Do the step editors and the other screens need it, too? Is a bolt useful that shows a connected computer and not the charging? Do the question to save and the limit under which no save starts suit the owner?
 60. Do the black keys play notes on the first screen, the pages, the effects, and the modulators of a synthesizer track, as Section 5.6 proposes? They then give up the screen keys, the scenes, and the fill there. OD-76 decides this only for the step editor of a melody.
 61. Does the animation at the start use the calm or the lively variant (OD-54), and do the details of Section 5.15 suit the owner?
 62. Does an open hi-hat also end a closed one, or does only a closed one end an open one (Section 5.11.4)?
