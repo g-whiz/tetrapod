@@ -10,7 +10,8 @@ use static_cell::StaticCell;
 use vave_demo::{Memory, Sound};
 use vave_recovery::LoadReport;
 use vave_ui::{
-    Control, Event, Interface, Picture, ProjectMemory, Region, Session, Time, canvas::Canvas,
+    Control, Event, Interface, Picture, ProjectMemory, Region, Schedule, Session, Time, Turn,
+    canvas::Canvas,
 };
 
 use crate::{
@@ -31,8 +32,6 @@ pub type Block = [[i32; 2]; BLOCK_FRAMES];
 
 /// The number of the key that starts the scene.
 const DEMO_SCENE_KEY: u8 = 15;
-/// The pause after a picture.
-const PICTURE_MILLIS: u32 = 40;
 
 /// Everything that an [`App`] keeps outside of the stack.
 ///
@@ -86,16 +85,6 @@ fn interface(cell: &'static StaticCell<Interface>) -> &'static mut Interface {
     cell.init_with(Interface::new)
 }
 
-/// What the steps of the drawing are at.
-#[derive(Clone, Copy, Debug)]
-enum Drawing {
-    Picture,
-    /// The pause after a picture that ended at this time, in which decoration still moves.
-    Decoration(Time),
-    /// The rest of the pause.
-    Nothing(Time),
-}
-
 /// The instrument, which starts with its demo song and does not play yet.
 ///
 /// # Examples
@@ -119,7 +108,7 @@ pub struct App {
     picture: &'static mut Picture,
     interface: &'static mut Interface,
     sound: Sound,
-    drawing: Drawing,
+    schedule: Schedule,
     /// Whether the last step prepared a waveform.
     has_prepared: bool,
     load: LoadMeter,
@@ -154,7 +143,7 @@ impl App {
             picture: picture(&storage.picture),
             interface: interface(&storage.interface),
             sound,
-            drawing: Drawing::Picture,
+            schedule: Schedule::new(),
             has_prepared: false,
             load,
             clock: Clock::new(cycles),
@@ -304,7 +293,11 @@ impl App {
                 return false;
             }
             let mut has_shown = false;
-            self.draw_step(now, |region| {
+            let shown = self.interface.shown(self.session, now);
+            let draw = |canvas: &mut Canvas<'_>| {
+                self.interface.draw(canvas, self.session, now);
+            };
+            self.picture.draw_next(shown, draw, |region| {
                 show(region);
                 has_shown = true;
             });
@@ -314,21 +307,15 @@ impl App {
             }
             return true;
         }
-        let is_due = match self.drawing {
-            Drawing::Picture => true,
-            Drawing::Decoration(last) | Drawing::Nothing(last) => {
-                now.millis_since(last) >= PICTURE_MILLIS
-            }
-        };
+        let turn = self.schedule.turn(now);
         let start = self.clock.now();
-        let may_prepare = !(is_due && self.has_prepared);
+        let may_prepare = !(turn == Turn::Picture && self.has_prepared);
         self.has_prepared = may_prepare && self.interface.prepare(self.session);
         if !self.has_prepared {
-            match self.drawing {
-                Drawing::Decoration(last) if !is_due => self.decorate_step(now, last, show),
-                Drawing::Nothing(_) if !is_due => return false,
-                _ => self.draw_step(now, show),
+            if turn == Turn::Nothing {
+                return false;
             }
+            self.draw_step(now, show);
         }
         self.load.add_drawing(self.clock.since(start));
         true
@@ -345,21 +332,9 @@ impl App {
         let draw = |canvas: &mut Canvas<'_>| {
             self.interface.draw(canvas, self.session, now);
         };
-        if self.picture.draw_next(shown, draw, show) {
+        let picture = &mut *self.picture;
+        if self.schedule.step(now, picture, shown, draw, show) {
             self.load.add_picture();
-            self.drawing = Drawing::Decoration(now);
-        } else {
-            self.drawing = Drawing::Picture;
-        }
-    }
-
-    fn decorate_step(&mut self, now: Time, last: Time, show: impl FnMut(Region<'_>)) {
-        let shown = self.interface.shown(self.session, now);
-        let draw = |canvas: &mut Canvas<'_>| {
-            self.interface.draw(canvas, self.session, now);
-        };
-        if self.picture.decorate_next(shown, draw, show) {
-            self.drawing = Drawing::Nothing(last);
         }
     }
 

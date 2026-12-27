@@ -1,7 +1,7 @@
 use vave_demo::{Frame, Memory, Sound};
 use vave_ui::{
-    Control, Event, Interface, Knob, Picture, ProjectMemory, Region, SIZE, Session, Time,
-    canvas::Canvas,
+    Control, Event, Interface, Knob, Picture, ProjectMemory, Region, SIZE, Schedule, Session, Time,
+    Turn, canvas::Canvas,
 };
 
 /// The number of frames in a block of sound.
@@ -17,8 +17,6 @@ const STEPS: usize = 16;
 const READS: usize = 8;
 /// The count of the simulated battery, which shows three bars.
 const BATTERY: u16 = 640;
-/// The shortest time between the starts of two pictures.
-const PICTURE_MILLIS: u32 = 33;
 
 /// The simulated device with the demo as the first of four projects. They last as long as
 /// the device.
@@ -46,9 +44,7 @@ pub struct Device {
     samples: [[f32; FRAMES]; 2],
     picture: Picture,
     pixels: Vec<u8>,
-    /// The start of the picture that is being drawn, or of the last one.
-    picture_start: Time,
-    is_drawing: bool,
+    schedule: Schedule,
     has_changed: bool,
     pictures: u32,
 }
@@ -81,8 +77,7 @@ impl Device {
             samples: [[0.0; FRAMES]; 2],
             picture: Picture::new(),
             pixels: vec![u8::MAX; PICTURE_BYTES],
-            picture_start: Time::from_millis(0),
-            is_drawing: true,
+            schedule: Schedule::new(),
             has_changed: false,
             pictures: 0,
         }
@@ -178,9 +173,8 @@ impl Device {
     /// Draws a part of the picture, or of the decoration between two pictures. Returns whether
     /// nothing is left until the next picture.
     fn draw_step(&mut self, now: Time) -> bool {
-        if !self.is_drawing && now.millis_since(self.picture_start) >= PICTURE_MILLIS {
-            self.is_drawing = true;
-            self.picture_start = now;
+        if self.schedule.turn(now) == Turn::Nothing {
+            return true;
         }
         let draw = |canvas: &mut Canvas<'_>| self.interface.draw(canvas, &self.session, now);
         let shown = self.interface.shown(&self.session, now);
@@ -188,18 +182,12 @@ impl Device {
             show(region, &mut self.pixels);
             self.has_changed = true;
         };
-        let is_complete = if self.is_drawing {
-            self.picture.draw_next(shown, draw, show)
-        } else {
-            self.picture.decorate_next(shown, draw, show)
-        };
-        if is_complete && self.is_drawing {
-            self.is_drawing = false;
+        let picture = &mut self.picture;
+        if self.schedule.step(now, picture, shown, draw, show) {
             let is_new = core::mem::take(&mut self.has_changed);
             self.pictures = self.pictures.wrapping_add(is_new.into());
-            return false;
         }
-        is_complete
+        false
     }
 }
 
