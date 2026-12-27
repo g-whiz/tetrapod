@@ -47,6 +47,12 @@ impl Sum {
         self.0
     }
 
+    /// Returns whether both sums are the same, bit for bit.
+    #[inline]
+    pub(crate) const fn has_bits_of(self, other: Self) -> bool {
+        self.0.to_bits() == other.0.to_bits()
+    }
+
     /// Returns the sum limited to the range from 0 to 1, and 0 for a NaN.
     #[must_use]
     #[inline]

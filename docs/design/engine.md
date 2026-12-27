@@ -60,7 +60,7 @@ Section 2 of `docs/design/architecture.md` defines block, control tick, track, i
 2. For a note end or a note start, choose the voice (Section 5), call `note_off`, `end_voice`, or `note_on`, and store the frame in the voice. No sound is computed yet.
 3. Call `TrackModulation::tick` with the position at the end of the tick.
 4. Read the values and render the instrument into one tick of stereo sound.
-5. Read the values that the inserts and the channel need of this tick.
+5. Read the values that the inserts and the channel need of this tick. The modules of the inserts are looked up only when a patch is loaded or the module of an insert changes.
 6. End each voice in `vave-mod` whose envelope has finished.
 
 After the last tick, each insert processes the whole block in the order of the slots, and then the channel applies its level and pan to it. The kernels still work tick by tick, so the result has the same bits as that of one tick after another. The code of one insert then stays in the instruction cache for four ticks. If all inserts and the instrument took turns in each tick, they would evict each other, and the flash would deliver their code up to four times in a block. A first model of a cache of 32 KiB estimates that this order saves 14% of the slowest block of `song-busy` on both cores together, and 16% of that of `song-drums`. It includes the interrupts and takes 520 cycles for a missing line. The unit confirms the size of the saving. The slowest block of `song-busy` fell from 2,707 to 2,322 thousand cycles there, which is 14%, and that of `song-drums` from 3,472 to 2,878, which is 17% (measured on 2026-12-27, Section 2.5 of `docs/research/hardware.md`). By the present model, which `just song-times-model` runs, a missing line of code costs 746 cycles after a jump and 484 behind the line before it (Section 2.5.9 there).
@@ -254,10 +254,10 @@ A break at 22.05 kHz with its original pitch has a speed of 0.5, so its shortest
 
 | Stage | Kernel `sampler`, first block | Kernel `sampler-tail`, block with a replaced chop | `load-track-breaks`, slowest block without its inserts |
 | --- | --- | --- | --- |
-| Modulation | 48,639 | 30,309 | 36,620 |
+| Modulation | 50,007 | 31,050 | 31,563 |
 | Sampler | 47,849 | 74,862 | 55,235 |
 
-The first tick of a new patch costs more modulation than any later one, but the block with a replaced chop is the slowest one. There, a chop replaces another one at the largest speed, whose tail lasts for the whole block, and its first sample lies 504 samples into a block of the format, which the decoder has to pass first. In the kernel `sampler`, the replaced chop ends within that block, so its sampler takes only 61,774. In the next block, the tail costs 27,200 beside the new chop. All 32 connections are used, and all parameters that a modulator can move change in each tick. The hand-made track plays 4 bits, and its decoder is cheaper for each frame. Its sampler takes about 20,000 cycles less than the replaced chop of the kernel, and the figures of the full load do not include this difference. The fastest block of the kernel `sampler` takes 61,057 cycles for both parts.
+The first tick of a new patch costs more modulation than any later one, but the block with a replaced chop is the slowest one. There, a chop replaces another one at the largest speed, whose tail lasts for the whole block, and its first sample lies 504 samples into a block of the format, which the decoder has to pass first. In the kernel `sampler`, the replaced chop ends within that block, so its sampler takes only 61,774. In the next block, the tail costs 27,200 beside the new chop. All 32 connections are used, and all parameters that a modulator can move change in each tick. The hand-made track plays 4 bits, and its decoder is cheaper for each frame. Its sampler takes about 20,000 cycles less than the replaced chop of the kernel, and the figures of the full load do not include this difference. The fastest block of the kernel `sampler` takes 61,735 cycles for both parts.
 
 By the call graph of the image, the kernels use at most 1,828 bytes of stack, through the tail of a replaced chop. The function that renders a block has a frame of 944 bytes.
 
@@ -689,12 +689,12 @@ The module `synthesizer` follows these rules, which are proposals:
 
 | 4 voices, slowest block | Kernel `synthesizer` | `load-track-synthesizer`, without its inserts |
 | --- | --- | --- |
-| Modulation | 56,957 | 54,689 |
-| Synthesizer | 104,729 | 60,250 |
+| Modulation | 53,029 | 45,163 |
+| Synthesizer | 104,239 | 60,250 |
 
-The slowest block of the kernel is the one in which 4 new notes take over all voices, and no other block needs more for either stage. The kernel first renders a block that it does not report, because the first tick of a new patch costs more modulation than any later one. The kernel does more than the load on purpose. All 32 connections are used, and each parameter that a modulator can move changes in each tick, so every gain, the mix, and the envelope settings move. The load has no amplitude envelope, no glide, no mix, and no gains for the level and the pan of a note. The full load therefore counts too little for a synthesizer until step 17 replaces its hand-made tracks (inferred). The fastest block of the kernel takes 138,669 cycles for both parts. The kernel `synthesizer-unison`, which plays one note on all voices, takes 50,510 and 103,677 in its slowest block.
+The slowest block of the kernel is the one in which 4 new notes take over all voices, and no other block needs more for either stage. The kernel first renders a block that it does not report, because the first tick of a new patch costs more modulation than any later one. The kernel does more than the load on purpose. All 32 connections are used, and each parameter that a modulator can move changes in each tick, so every gain, the mix, and the envelope settings move. The load has no amplitude envelope, no glide, no mix, and no gains for the level and the pan of a note. The full load therefore counts too little for a synthesizer until step 17 replaces its hand-made tracks (inferred). The fastest block of the kernel takes 133,651 cycles for both parts. The kernel `synthesizer-unison`, which plays one note on all voices, takes 47,274 and 103,187 in its slowest block.
 
-The kernel `synthesizer-plain` plays the same chords with a usual patch, in which an envelope for each voice opens the filter and an LFO moves the width of the pulse. Its slowest block takes 34,039 cycles for the modulation and 83,007 for the synthesizer. The frequency of an oscillator and the coefficient of a filter are calculated only when the pitch or the cutoff has changed. This saved about 1,800 cycles in that block of an earlier build, and cost about 150 where everything moves. Reading the parameters that no voice modulates only once for all voices was rejected. It saved less than 50 cycles there and cost 2,400 in the slowest block of the kernel `synthesizer`.
+The kernel `synthesizer-plain` plays the same chords with a usual patch, in which an envelope for each voice opens the filter and an LFO moves the width of the pulse. Its slowest block takes 33,058 cycles for the modulation and 82,517 for the synthesizer. The frequency of an oscillator and the coefficient of a filter are calculated only when the pitch or the cutoff has changed. This saved about 1,800 cycles in that block of an earlier build, and cost about 150 where everything moves. Reading the parameters that no voice modulates only once for all voices was rejected. It saved less than 50 cycles there and cost 2,400 in the slowest block of the kernel `synthesizer`.
 
 By the call graph of the image, the kernels use at most 1,748 bytes of stack, through the filter of a voice. The function that renders a block has a frame of 888 bytes.
 
@@ -1280,7 +1280,7 @@ When a module enters the patch, the engine takes the `ParameterIndex` of each of
 
 ### 8.1. Insert Slots
 
-`Insert` is an enum with the variants `Empty`, `Filter`, `Distortion`, `Eq`, `Compressor`, `Gate`, and `RingModulator`. Chorus and the other filters (OD-8) become further variants. `InsertSlot` holds the present insert and the one that leaves, and `Inserts` runs the three slots of a track in order. `Inserts::read` takes the values from the modulation in each tick, and `Inserts::play` processes the block later, for one slot after another. The track and the kernels `insert-*` both use them, so the estimates below hold for the track. `InsertSlot::process` does both for one slot and one tick, and only tests use it.
+`Insert` is an enum with the variants `Empty`, `Filter`, `Distortion`, `Eq`, `Compressor`, `Gate`, and `RingModulator`. Chorus and the other filters (OD-8) become further variants. `InsertSlot` holds the present insert and the one that leaves, and `Inserts` runs the three slots of a track in order. `Inserts::follow` finds the modules in the patch when one of them changes or a patch is loaded. `Inserts::read` takes the values from the modulation in each tick, and `Inserts::play` processes the block later, for one slot after another. The track and the kernels `insert-*` use the same three functions, so the estimates below hold for the track. `InsertSlot::process` does all of it for one slot and one tick, and only tests use it.
 
 Every insert is a type with the same three functions, and nothing outside the module `insert` tells one kind from another. `InsertValues` holds a copy of the values of one tick, because the next tick of the modulation overwrites them before the insert plays. It copies them in groups of 4, and only the groups that the insert has. `Insert` passes `new` on without the kind:
 
@@ -1305,7 +1305,7 @@ A new insert needs its table, its type, and a variant with its arms in `Insert`.
 - A new value of a parameter moves over a tick and starts no crossfade, whether a knob, a lane, or a modulator causes it. The `Type` of the filter is the exception, because the kernel fades from one output to the other over 256 frames. A crossfade of the slot for `Type` was rejected. With the filter of the click test, it clicks 0 to 4 dB less, but it needs a second filter, and it adds 18,000 cycles in place of 10,400 for the length of the fade. Other filters turn this around: of 792 cases at a high resonance, 12 miss the limit of -48.5 dB with the fade in the kernel, and 159 with the crossfade of the slot (measured in a review).
 - A module of an unknown kind acts as none and counts one `UnknownModule` when it enters the slot.
 
-A slot takes 444 bytes on the device with both states and the crossfade, of the 512 that Section 11 allows. The EQ is the largest insert.
+A slot takes 452 bytes on the device with both states and the crossfade, of the 512 that Section 11 allows. The EQ is the largest insert.
 
 `just device-cost` estimates these costs of the slots in one block, by the calibrated value at `opt-level = 3`. One slot holds the insert, and the other two are empty. The input is noise, and for the distortion quiet noise, which costs it the most. "Still" means that no parameter moves, and "moving" that every parameter that a modulator can move changes in each tick:
 
@@ -1319,7 +1319,7 @@ A slot takes 444 bytes on the device with both states and the crossfade, of the 
 | Gate | 8,452 | 8,452 | 18,564 | 20,986 |
 | Ring modulator | 9,936 | 11,234 | 20,048 | 22,376 |
 
-All these figures come from an earlier build. The kernels `insert-*` gave the empty slots, the moving cases, and the EQ at rest, and trial kernels the other cases at rest. In the present image, these kernels take 2,063 for the slots without an insert and 30,969 for the EQ at rest. A moving distortion takes 24,211, which is 2,989 more than the table says. Its code is made for sounds in which the driven input changes by at least 0.01 from one frame to the next, and a quiet input takes longer. The slots of each other moving case take between 485 less and 709 more than the table. The code around the kernels shifts the figures by a few hundred cycles. The costs add up: distortion, compressor, and EQ need 55,778 still and 71,868 moving, and three EQs 88,328 and 127,652 (calculated). Section 5.6 of `docs/design/benchmark.md` says which mixes fit into a song.
+All these figures come from an earlier build. The kernels `insert-*` gave the empty slots, the moving cases, and the EQ at rest, and trial kernels the other cases at rest. In the present image, these kernels take 1,707 for the slots without an insert and 30,477 for the EQ at rest. A moving distortion takes 23,719, which is 2,497 more than the table says. Its code is made for sounds in which the driven input changes by at least 0.01 from one frame to the next, and a quiet input takes longer. The slots of each other moving case take between 977 less and 360 more than the table. The code around the kernels shifts the figures by a few hundred cycles. The costs add up: distortion, compressor, and EQ need 55,778 still and 71,868 moving, and three EQs 88,328 and 127,652 (calculated). Section 5.6 of `docs/design/benchmark.md` says which mixes fit into a song.
 
 - EQ: a moving parameter of any band makes the kernel compute all four bands again, twice in each tick, and once more at its start. A filter that follows an envelope is therefore cheaper as a `Filter` than as a band of the EQ.
 - Compressor and gate: a moving parameter costs nothing in the kernel, because both compute their settings in each tick in any case.
@@ -1476,16 +1476,16 @@ The kernel `mixer` plays 8 blocks of noise on four tracks. Level, pan, and sends
 
 | Stage | At `"s"` | Hand-made stage of the full load | At 3 | Hand-made stage at 3 |
 | --- | --- | --- | --- | --- |
-| Four channels, with the peaks | 40,480 | 19,512 | 29,348 | 15,968 |
+| Four channels, with the peaks | 40,480 | 19,512 | 29,732 | 15,968 |
 | `Sum` | 40,028 | 16,732 | 41,110 | 16,730 |
 | `DelaySend` | 84,868 | 76,430 | 50,219 | 41,396 |
 | `ReverbSend` | 115,620 | 101,496 | 86,243 | 79,332 |
 | `Master` | 16,315 | 9,896 | 13,838 | 8,175 |
-| All | 297,311 | 224,066 | 220,758 | 161,601 |
+| All | 297,311 | 224,066 | 221,142 | 161,601 |
 
 The hand-made stages belong to `vave-kernels`, which stays at `"s"`.
 
-With the real stages, the slowest block of the full load therefore costs at most about 73,000 cycles more at `"s"` and 59,000 more at 3 (calculated from the table, and not from a load with these stages). That is the worst case of the kernel, in which all gains, the decay, and all levels move, and it adds up stages that need the most in different blocks. `Sum` uses a shorter loop for each bus whose gains rest, adds without a product while no track is muted, and clears a bus to which no track goes.
+With the real stages, the slowest block of the full load therefore costs at most about 73,000 cycles more at `"s"` and 60,000 more at 3 (calculated from the table, and not from a load with these stages). That is the worst case of the kernel, in which all gains, the decay, and all levels move, and it adds up stages that need the most in different blocks. `Sum` uses a shorter loop for each bus whose gains rest, adds without a product while no track is muted, and clears a bus to which no track goes.
 
 These changes saved cycles without a change of any bit of the output. The figures are for the slowest block of an earlier version of the kernel, in which no mute moved, so they are lower than those of the first table:
 
@@ -1651,7 +1651,7 @@ The last new note of each track always starts, even if it does not fit. What hap
 
 Of voices that started on the same frame, the one on the first track goes first, and within a track the one with the lowest index. New notes on the same frame go in the order in which they start. The choice is therefore always the same.
 
-The rules lead to two results that the words of the owner do not name. In some blocks with a cut, a voice stays although a newer one goes, and in others a new note never starts. A simulation played random songs on the two tracks of one core, with notes of random length and chords of up to 4, at pressure 0 and by the table of costs, before some figures of it rose by up to 3. It counts a skipped note as newer than every voice that stays. It charged each track 62 for its channel and inserts, against the 65 of the examples below (measured on the host):
+The rules lead to two results that the words of the owner do not name. In some blocks with a cut, a voice stays although a newer one goes, and in others a new note never starts. A simulation played random songs on the two tracks of one core, with notes of random length and chords of up to 4, at pressure 0 and by the table of costs, before some figures of it changed by up to 9. It counts a skipped note as newer than every voice that stays. It charged each track 62 for its channel and inserts, against the 65 of the examples below (measured on the host):
 
 | Core and tracks | Blocks with a cut in which an older voice stays or a new note is skipped | Blocks with a cut in which a new note is skipped |
 | --- | --- | --- |
@@ -1835,7 +1835,7 @@ All percentages are of the 371 and 742 thousand cycles of the core, and not of t
 
 - The pressure rises by 1 after a block that takes more than 100% of the limit, at most once per 8 blocks. A block that takes exactly the limit is not late. A lower threshold would be wrong. The budget fills up to 97% by design, so a correct plan would raise the pressure.
 - It falls by 1 after one second of calm blocks. A block within the limit is calm if it took no more than the last column says, which lies 5% above the level. It is also calm if its plan exceeded the budget of the level, because the level then has nothing left to take away.
-- The second case is needed because the last new note of each track always starts. Two synthesizers with all connections in use, and an EQ and a filter that move on each track, then take up to 77% of CPU0 at pressure 3, which is above the 75% of the table. Without this case, three late blocks at the start would leave such a song at pressure 3 for good, almost without voices.
+- The second case is needed because the last new note of each track always starts. Two synthesizers with all connections in use, and an EQ and a filter that move on each track, then take up to 76% of CPU0 at pressure 3, which is above the 75% of the table. Without this case, three late blocks at the start would leave such a song at pressure 3 for good, almost without voices.
 - Every song within the limit comes back to pressure 0 from each level if its blocks take at most 9% more than their plans. A block of such a song is always calm: a plan within the budget of pressure 1 takes at most 95% of the limit with this error and the reserve, and the other levels have more room (calculated). A single spike then lowers the budget for one second for each level.
 - A fixed threshold of 70% was rejected. A song that fills the budget of pressure 1 takes about 90% and would never come below it.
 - A song that is late at one level and fits well at the next goes back and forth between the two. It then has about one late block in each second. If this happens on the unit, the time until the fall has to grow with each return.
@@ -1864,22 +1864,22 @@ The table takes a block of each planned load with division A and pressure 0 in w
 
 | Load | Left on CPU0 | Fewer voices | Left on CPU1 | Fewer voices |
 | --- | --- | --- | --- | --- |
-| `song-busy` with a usual patch | 12 | 0 of 5 | 26 | 0 of 8 |
-| `song-busy` with every parameter moving | -40 | 2 of 5 | -69 | 2 of 8 |
-| `song-breaks` | -59 | 3 of 5 | -142 | 4 of 8 |
-| `song-slowest` | -114 | 5 of 8 | -142 | 4 of 8 |
-| `song-synthesizers` | -114 | 5 of 8 | 3 | 0 of 8 |
+| `song-busy` with a usual patch | 12 | 0 of 5 | 25 | 0 of 8 |
+| `song-busy` with every parameter moving | -37 | 2 of 5 | -56 | 2 of 8 |
+| `song-breaks` | -56 | 3 of 5 | -123 | 3 of 8 |
+| `song-slowest` | -106 | 5 of 8 | -123 | 3 of 8 |
+| `song-synthesizers` | -106 | 5 of 8 | 12 | 0 of 8 |
 
 The kernels `song-*` play the real tracks. The table of costs gives more than they take. The sums take the notes that these kernels start (calculated from the table):
 
 | Kernel | By the table, CPU0 | By the kernel, CPU0 | By the table, CPU1 | By the kernel, CPU1 |
 | --- | --- | --- | --- | --- |
-| `song-busy` | 328 | 247 | 645 | 517 |
-| `song-slowest` | 454 | 424 | 807 | 657 |
+| `song-busy` | 328 | 244 | 646 | 514 |
+| `song-slowest` | 446 | 409 | 789 | 648 |
 
 One entry explains a part of the difference on CPU1. `MIXER` includes the EQ and the compressor of the master chain, which take 32 and which the engine does not have yet. The plan can therefore end voices in blocks that would fit by the kernels.
 
-`song-busy` with a usual patch therefore loses no voice, even in the block in which its kit replaces a cymbal and three snares and all other voices start. Four cymbals with a usual patch would take 66 more, which is 40 more than CPU1 has left, so voices would end in that block (calculated from the table).
+`song-busy` with a usual patch therefore loses no voice, even in the block in which its kit replaces a cymbal and three snares and all other voices start. Four cymbals with a usual patch would take 66 more, which is 41 more than CPU1 has left, so voices would end in that block (calculated from the table).
 
 With 44% of a block for CPU0 in place of 40%, 36 more are left there. On CPU0, `song-busy` with every parameter moving then loses 1 voice, `song-breaks` 2, and `song-slowest` 4.
 
@@ -1889,12 +1889,12 @@ An ordinary song has fewer voices than `song-busy` and does not start all of the
 
 Stealing frees only voices. On CPU1, 225 for the mixer and 130 for the channels of two tracks with two distortions and a filter each are fixed, which is 48% of its limit. On CPU0, 130 are fixed, which is 35%. These costs also stay:
 
-- The modulation. If all connections are used, two synthesizer tracks take 84 for it.
+- The modulation. If all connections are used, two synthesizer tracks take 76 for it.
 - A change of an insert, in which the old and the new one both run. The dearest one, from an EQ to a new one, takes 79 in one slot, against 44 after it (Section 8.1). A movement of the reverb decay also stays.
 - The sequencer, whose cost on the unit is unknown, and cache misses.
 - Dear inserts, such as several EQs on one track.
 
-One new voice on each track, with all connections in use, brings CPU0 to 274 and, with two synthesizers there, CPU1 to 499. This exceeds the budgets of pressure 3 on both cores. The plan then starts these notes, ends every other voice, and exceeds the budget. If blocks are still late at that point, only a limit on the modules of a project or a longer control tick helps (OD-51).
+One new voice on each track, with all connections in use, brings CPU0 to 266 and, with two synthesizers there, CPU1 to 491. This exceeds the budgets of pressure 3 on both cores. The plan then starts these notes, ends every other voice, and exceeds the budget. If blocks are still late at that point, only a limit on the modules of a project or a longer control tick helps (OD-51).
 
 ### 10.2. Errors
 
@@ -1919,7 +1919,7 @@ The limits below divide the 32 KiB of a track (Section 7.1 of `docs/design/archi
 
 | Part | Limit in bytes | Basis |
 | --- | --- | --- |
-| `TrackModulation` | 6,144 | 5,732 with 4 voices (Section 6 of `docs/design/modulation.md`) |
+| `TrackModulation` | 6,144 | 5,808 with 4 voices (Section 6 of `docs/design/modulation.md`) |
 | Two instruments | 5,632 | 2 x 2,816. The kit is the largest one, as described below. |
 | Three insert slots, two states each | 1,536 | 6 x 256. The EQ, the largest kernel, has 204. |
 | Output block with the send levels | 1,088 | 2 x 128 x 4, and 2 levels per tick |
@@ -1933,11 +1933,11 @@ These sizes were measured with `size_of` on a target with addresses of 32 bits:
 
 | Type | Bytes |
 | --- | --- |
-| `Engine` | 51,356 |
-| `Track` | 11,364, of the 15,360 that the limits allow without the reserved rows |
-| `TrackModulation` | 5,732 |
+| `Engine` | 51,756 |
+| `Track` | 11,464, of the 15,360 that the limits allow without the reserved rows |
+| `TrackModulation` | 5,808 |
 | `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,476, and 860 |
-| `InsertSlot` | 444 |
+| `InsertSlot` | 452 |
 | `TrackAudio` | 1,056 |
 | `TrackReport`, `Channel` | 64 and 104 |
 | `Mixer`, without the lines of the delay and the reverb | 5,900 |
@@ -2220,7 +2220,8 @@ impl InsertTicks {
 impl Inserts {
     pub const fn new() -> Self;
     pub fn renew(&mut self, index: InsertIndex);
-    pub fn read(&mut self, context: &TickContext<'_>, report: &mut TrackReport, tick: &mut InsertTick);
+    pub fn follow(&mut self, patch: &Patch, report: &mut TrackReport);
+    pub fn read(&mut self, context: &TickContext<'_>, tick: &mut InsertTick);
     pub fn play(&mut self, ticks: &InsertTicks, left: &mut [TickBuffer; TICKS], right: &mut [TickBuffer; TICKS]);
 }
 impl Kit {

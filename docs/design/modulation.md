@@ -171,13 +171,13 @@ The sizes in this table are those that the pinned compiler gives for the device:
 | Base values, values after the curve, map to targets | 240 x (2 + 4 + 1) | 1,680 |
 | Values per voice | 19 x 4 x 4 | 304 |
 | Step values, slots, connections, lanes, segments | 4 x (32 + 2) + 32 x 8 + 8 x (4 + 16) | 552 |
-| Active targets with their curves, starts, and first connections, targets per voice, other connections, prepared lanes | 35 x 32 + 19 x 32 + 32 x 8 + 8 x 20 | 2,144 |
+| Active targets with their curves, starts, and first connections, the sources of each, targets per voice, other connections, prepared lanes | 35 x 32 + 35 x 2 + 19 x 32 + 32 x 8 + 8 x 20 | 2,214 |
 | Modulator state per voice, prepared slots with the state of the track | 4 x 4 x 16 + 4 x 56 | 480 |
 | Source values of the track, source and note values of 4 voices | 16 x 4 + 19 x 4 x 4 | 368 |
-| Modules, starts of notes, lists of targets, places of the voices, times, and the seed | 40 + 4 x 12 + 72 + 8 + 36 | 204 |
-| `TrackModulation` | 17% of the 32 KiB of a track | 5,732 |
+| Modules, starts of notes, lists of targets, places of the voices, times, the seed, and what has changed | 40 + 4 x 12 + 72 + 8 + 42 | 210 |
+| `TrackModulation` | 18% of the 32 KiB of a track | 5,808 |
 | Ramps of the engine for the values per voice | 19 x 4 x 12 | 912 |
-| Total | 20% of the 32 KiB of a track | 6,644 |
+| Total | 21% of the 32 KiB of a track | 6,720 |
 
 The ramps belong to `vave-engine` and are not part of `TrackModulation`, but they use the same 32 KiB. The table leaves out the ramps for the parameters of the inserts and the channel, because their number is known only with those effects.
 
@@ -194,20 +194,21 @@ The voices that sound have the first places in every table. A tick therefore cho
 A tick leaves out work whose inputs have not changed:
 
 - The settings of a modulator, such as its step per tick, are computed again only after one of its parameters has moved.
-- The value of a parameter that only a note moves is computed again only after a note has started or the base value or the lane has moved.
+- A target is computed again only after one of its sources, its base value, or its lane has a new value. A target per voice is also computed again after a note has started, and after what moves it for the whole track has changed. An envelope that holds its sustain and a step that lasts several ticks therefore cost nothing further on. An LFO per voice counts as changed in each tick.
+- Without a lane, the tick skips the lanes.
 - The macros are read again only after one of them has moved.
 
 This saves nothing in a tick in which all of these inputs move. The figures for the modulators hold for parameters that do not move.
 
 | Item, per tick | Instructions, once per track | Instructions, per voice |
 | --- | --- | --- |
-| LFO, envelope, steps, random | 200, 159, 161, 200 | 73, 55, 37, 66 |
-| Common phase of a slot per voice, for the same four | 149, 130, 149, 149 | None |
-| Connection without a scaling source | 11 | 10 |
-| Target with the curve `Linear` | 19 | 10 |
-| Target with the curve `Exponential` | 52 | 44 |
-| `Smooth` lane to a parameter that only it moves | 70 | None |
-| Track without any of these | 217 | None |
+| LFO, envelope, steps, random | 201, 161, 163, 202 | 74, 34, 38, 68 |
+| Common phase of a slot per voice, for the same four | 154, 301, 320, 320 | None |
+| Connection without a scaling source | 12 | 10 |
+| Target with the curve `Linear`, computed again | 42 | 11 |
+| Target with the curve `Exponential`, computed again | 75 | 46 |
+| `Smooth` lane to a parameter that only it moves | 76 | None |
+| Track without any of these | 155 | None |
 
 The figures per voice are averages over 4 voices.
 
@@ -215,19 +216,19 @@ A full track uses all 4 slots with one of each modulator, all per voice, all 32 
 
 | Work | Instructions |
 | --- | --- |
-| Full track without voices, per tick | 2,115 |
-| Each voice of it, per tick, as an average over 4 voices | 823 |
-| 4 full tracks with 13 voices (2 x 4 drum, 1 break, 4 synthesizer), as in the full load, per tick | 19,707 |
-| The same for the 4 ticks of a block | 78,829 |
-| First tick of a full track with 4 voices after a change to modules, slots, or connections | 37,302 |
-| `load` of a full patch and the start of 4 notes, with the first tick after them | 61,802 |
-| New clip with 8 other lanes and segments on one track, in addition to the tick | 8,444 |
+| Full track without voices, per tick | 2,209 |
+| Each voice of it, per tick, as an average over 4 voices | 607 |
+| 4 full tracks with 13 voices (2 x 4 drum, 1 break, 4 synthesizer), as in the full load, per tick | 17,243 |
+| The same for the 4 ticks of a block | 68,972 |
+| First tick of a full track with 4 voices after a change to modules, slots, or connections | 38,834 |
+| `load` of a full patch and the start of 4 notes, with the first tick after them | 64,112 |
+| New clip with 8 other lanes and segments on one track, in addition to the tick | 8,610 |
 
-A track with fewer than 4 voices takes more than 823 instructions for each of them, because the voices share the start of each loop (inferred). In the full load it is 865 (calculated).
+A track with fewer than 4 voices takes more than 607 instructions for each of them, because the voices share the start of each loop (inferred). In the full load it is 647 (calculated).
 
 Room for more voices would cost memory and almost no time. A trial with room for 8 took the same time as one with room for 4 in a track on which 4 sound, because a silent voice costs nothing.
 
-An instruction takes 2.3 cycles on average, because calls, branches, and loads are expensive. The calibrated estimate, whose error and limits are in Section 5.5 of `docs/design/benchmark.md`, gives 184,000 cycles per block for the full load. That is 20% of a block at 320 MHz and 25% of the budget of PROP-5. Cache misses add to it. With `opt-level = 3` for the sound engine, as in the firmware, the estimate is 163,000 cycles.
+An instruction takes 2.3 cycles on average, because calls, branches, and loads are expensive. The calibrated estimate, whose error and limits are in Section 5.5 of `docs/design/benchmark.md`, gives 155,000 cycles per block for the full load. That is 17% of a block at 320 MHz and 21% of the budget of PROP-5. Cache misses add to it. With `opt-level = 3` for the sound engine, as in the firmware, the estimate is 133,000 cycles.
 
 In a trial that left out no work, the same load with one more voice took 227,000 to 262,000 cycles at `"s"` and 184,000 to 213,000 at 3 by the low and the high value. These figures are the ones to plan with, because connections and lanes may move the parameters of every slot.
 

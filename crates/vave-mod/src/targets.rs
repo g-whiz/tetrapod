@@ -244,10 +244,9 @@ pub(crate) struct VoiceTarget {
     start: Sum,
     pub(crate) parameter: ParameterIndex,
     links: Links,
-    /// Whether nothing but a note moves it.
-    follows_note: bool,
-    /// Whether its start has changed since the last tick.
-    is_new: bool,
+    /// The sources that the links read, as in [`Targets`], but without the values that a note
+    /// adds.
+    sources: u16,
 }
 
 impl VoiceTarget {
@@ -256,14 +255,13 @@ impl VoiceTarget {
         start: Sum::new(0.0),
         parameter: ParameterIndex::FIRST,
         links: Links::NONE,
-        follows_note: false,
-        is_new: true,
+        sources: SourceIndex::NEW_START,
     };
 
     #[inline]
     const fn set_start(&mut self, start: Sum) {
         self.start = start;
-        self.is_new = true;
+        self.sources |= SourceIndex::NEW_START;
     }
 
     /// Writes the value for each voice that sounds over `values`, which has a place
@@ -284,6 +282,16 @@ impl VoiceTarget {
             link.add_each(sums, sources);
         }
         self.curve.apply_each(sums.iter().copied(), values);
+    }
+}
+
+/// Sets where the sum of the target at `index` starts for the whole track, and marks it in the
+/// list of the sources.
+#[inline]
+fn set_start(list: &mut [Target], list_sources: &mut [u16], index: usize, start: Sum) {
+    if let Some((target, sources)) = list.get_mut(index).zip(list_sources.get_mut(index)) {
+        target.start = start;
+        *sources |= SourceIndex::NEW_START;
     }
 }
 
@@ -375,15 +383,19 @@ pub(crate) struct Targets {
     /// The linked targets in ascending order of their parameters, and then those
     /// that differ only between voices.
     list: [Target; TARGETS],
+    /// For each target, the sources that its links read, one bit for each, with
+    /// [`SourceIndex::NEW_START`] if the start has changed since the last evaluation.
+    list_sources: [u16; TARGETS],
     pub(crate) voice_list: [VoiceTarget; VOICE_TARGETS],
     links: [Link; CONNECTIONS],
-    pub(crate) lanes: [Option<LaneTarget>; LANES],
+    lanes: [Option<LaneTarget>; LANES],
+    pub(crate) has_lanes: bool,
     pub(crate) slots: [SlotTargets; SLOTS],
     /// The targets that are no parameters of slots.
     pub(crate) sounds: SlotTargets,
     pub(crate) macros: [Sum; MACROS],
     /// The sources that a connection reads for each voice, one bit for each.
-    pub(crate) voice_sources: u32,
+    pub(crate) voice_sources: u16,
 }
 
 impl Targets {
@@ -391,9 +403,11 @@ impl Targets {
         linked: ParameterSet::EMPTY,
         by_parameter: [Entry::NONE; PARAMETERS],
         list: [Target::UNUSED; TARGETS],
+        list_sources: [SourceIndex::NEW_START; TARGETS],
         voice_list: [VoiceTarget::UNUSED; VOICE_TARGETS],
         links: [Link::UNUSED; CONNECTIONS],
         lanes: [None; LANES],
+        has_lanes: false,
         slots: [SlotTargets::EMPTY; SLOTS],
         sounds: SlotTargets::EMPTY,
         macros: [Sum::new(0.0); MACROS],
@@ -401,15 +415,28 @@ impl Targets {
     };
 
     /// Computes targets that connections move for the whole track, and hands the
-    /// sums on to the voices.
+    /// sums on to the voices. Returns whether it has computed any.
+    ///
+    /// `changed` has one bit for each source that may have changed since the targets were
+    /// computed. The others keep their values.
     #[inline]
     pub(crate) fn evaluate_track(
         &mut self,
         targets: Span,
+        changed: u16,
         sources: &Sources,
         values: &mut [f32; PARAMETERS],
-    ) {
-        for target in self.list.get(targets.range()).unwrap_or_default() {
+    ) -> bool {
+        let changed = changed | SourceIndex::NEW_START;
+        let mut has_new = false;
+        let list = self.list.get(targets.range()).unwrap_or_default();
+        let list_sources = self.list_sources.get_mut(targets.range());
+        for (target, read) in list.iter().zip(list_sources.unwrap_or_default()) {
+            if *read & changed == 0 {
+                continue;
+            }
+            *read &= !SourceIndex::NEW_START;
+            has_new = true;
             let sum = target.links.add(&self.links, target.start, sources);
             if let Some(value) = values.get_mut(target.parameter.position()) {
                 *value = target.curve.apply(sum);
@@ -419,14 +446,18 @@ impl Targets {
                 target.set_start(sum);
             }
         }
+        has_new
     }
 
-    /// Computes targets for each voice that sounds. The value of a parameter that
-    /// only a note moves stays as it is, unless `notes_are_new`.
+    /// Computes targets for each voice that sounds.
+    ///
+    /// Unless `notes_are_new`, those keep their values whose sources have no bit in
+    /// `changed`, as in [`evaluate_track`](Self::evaluate_track).
     #[inline]
     pub(crate) fn evaluate_voices(
         &mut self,
         targets: Span,
+        changed: u16,
         notes_are_new: bool,
         voices: &mut Voices,
     ) {
@@ -434,13 +465,14 @@ impl Targets {
         if count == 0 {
             return;
         }
+        let changed = changed | SourceIndex::NEW_START;
         let rows = voices.values.get_mut(targets.range()).unwrap_or_default();
         let list = self.voice_list.get_mut(targets.range()).unwrap_or_default();
         for (target, values) in list.iter_mut().zip(rows) {
-            if target.follows_note && !target.is_new && !notes_are_new {
+            if target.sources & changed == 0 && !notes_are_new {
                 continue;
             }
-            target.is_new = false;
+            target.sources &= !SourceIndex::NEW_START;
             let values = values.get_mut(..count).unwrap_or_default();
             target.evaluate(&self.links, &voices.sources, values);
         }
@@ -483,6 +515,7 @@ impl Targets {
                 *entry = target;
             }
         }
+        self.has_lanes = self.lanes.iter().any(Option::is_some);
         before.map(|parameter| {
             let has_lane = |parameter| {
                 let mut lanes = self.lanes.iter().flatten();
@@ -535,19 +568,26 @@ impl Targets {
                 Sum::from(patch.base(lane.parameter))
             };
             if let LaneRole::Linked(index) = lane.role {
-                if let Some(target) = self.list.get_mut(usize::from(index)) {
-                    target.start = value;
+                let index = usize::from(index);
+                let target = self.list.get(index);
+                if target.is_some_and(|target| !target.start.has_bits_of(value)) {
+                    set_start(&mut self.list, &mut self.list_sources, index, value);
                 }
                 continue;
             }
+            let mut is_new = false;
             if let Some(entry) = values.get_mut(lane.parameter.position()) {
-                *entry = lane.curve.apply(value);
+                let new = lane.curve.apply(value);
+                is_new = entry.to_bits() != new.to_bits();
+                *entry = new;
             }
             let row = match lane.role {
                 LaneRole::Alone | LaneRole::Linked(_) => continue,
                 LaneRole::Voices(row) => row,
                 LaneRole::Slot(slot, row) => {
-                    moved.insert(slot);
+                    if is_new {
+                        moved.insert(slot);
+                    }
                     row
                 }
                 LaneRole::Macro(number) => {
@@ -559,7 +599,9 @@ impl Targets {
                 }
             };
             let row = row.position();
-            if let Some(target) = row.and_then(|row| self.voice_list.get_mut(row)) {
+            if let Some(target) = row.and_then(|row| self.voice_list.get_mut(row))
+                && !target.start.has_bits_of(value)
+            {
                 target.set_start(value);
             }
         }
@@ -576,7 +618,7 @@ impl Targets {
     /// Returns whether a connection with an amount other than 0 moves a parameter for the
     /// whole track and reads one of `sources` or is scaled by one. `sources` has one bit for
     /// each source.
-    pub(crate) fn reads(&self, parameter: ParameterIndex, sources: u32) -> bool {
+    pub(crate) fn reads(&self, parameter: ParameterIndex, sources: u16) -> bool {
         let reads = |link: &Link| {
             link.amount != 0.0 && (link.source.bit() | link.scaling.bit()) & sources != 0
         };
@@ -589,15 +631,15 @@ impl Targets {
     /// Returns the target of a parameter, if a connection or a note moves it.
     #[inline]
     pub(crate) fn of(&self, parameter: ParameterIndex) -> Option<&Target> {
-        let index = self.by_parameter.get(parameter.position())?.position()?;
-        self.list.get(index)
+        self.list.get(self.index_of(parameter)?)
     }
 
     /// Sets where the sum of a parameter starts, for the track and for its voices.
     pub(crate) fn set_start(&mut self, parameter: ParameterIndex, start: Sum) {
-        if let Some(target) = self.entry(parameter) {
-            target.start = start;
-            let row = target.voice_row.position();
+        if let Some(index) = self.index_of(parameter) {
+            set_start(&mut self.list, &mut self.list_sources, index, start);
+            let row = self.list.get(index).map(|target| target.voice_row);
+            let row = row.and_then(Entry::position);
             if let Some(target) = row.and_then(|row| self.voice_list.get_mut(row)) {
                 target.set_start(start);
             }
@@ -609,8 +651,22 @@ impl Targets {
     }
 
     fn entry(&mut self, parameter: ParameterIndex) -> Option<&mut Target> {
-        let index = self.by_parameter.get(parameter.position())?.position()?;
+        let index = self.index_of(parameter)?;
         self.list.get_mut(index)
+    }
+
+    /// Returns the position of the target of a parameter in both lists, if it has one.
+    #[inline]
+    fn index_of(&self, parameter: ParameterIndex) -> Option<usize> {
+        self.by_parameter.get(parameter.position())?.position()
+    }
+
+    /// Adds bits to the sources of the target with this position.
+    #[inline]
+    fn add_sources(&mut self, index: usize, sources: u16) {
+        if let Some(entry) = self.list_sources.get_mut(index) {
+            *entry |= sources;
+        }
     }
 
     fn list_targets(&mut self, patch: &Patch) {
@@ -640,6 +696,7 @@ impl Targets {
 
         let mut linked_count = 0;
         self.list.fill(Target::UNUSED);
+        self.list_sources.fill(SourceIndex::NEW_START);
         let parameters = linked.iter().chain(voiced.without(&linked).iter());
         for ((index, target), parameter) in self.list.iter_mut().enumerate().zip(parameters) {
             *target = Target {
@@ -703,19 +760,19 @@ impl Targets {
             if let Some(target) = parameter.and_then(|parameter| self.voice_target(parameter)) {
                 target.links.first = Link::of_note(value);
                 target.links.count = 1;
-                target.follows_note = true;
             }
         }
         self.voice_sources = 0;
         for (connection, scope) in connections() {
             let link = Link::new(connection);
+            let sources = (link.source.bit() | link.scaling.bit()) & !SourceIndex::NEW_START;
             if scope == Scope::Voice {
-                self.voice_sources |= link.source.bit() | link.scaling.bit();
-            }
-            if scope == Scope::Voice
-                && let Some(target) = self.voice_target(connection.target())
-            {
-                target.follows_note = false;
+                self.voice_sources |= sources;
+                if let Some(target) = self.voice_target(connection.target()) {
+                    target.sources |= sources;
+                }
+            } else if let Some(index) = self.index_of(connection.target()) {
+                self.add_sources(index, sources);
             }
             if let Some(mut links) = self.links_of(connection, scope).copied() {
                 links.push(link, &mut self.links);
