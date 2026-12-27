@@ -397,14 +397,50 @@ The core has a cycle counter at `0x01EEE218`, and counters of stalls for fetches
 
 With no debugger, all feedback comes through USB, the screen, the LEDs, and the audio output.
 
-Firmware reads the battery as a raw ADC count on PB1. fm1-rust samples it about ten times per second and gives no voltage for it ([RUST-BSP] `fm1/src/panel/controls.rs`, code, High). What a count means in volts is open [WIKI-PWR].
+Firmware reads the battery as a raw ADC count on PB1. fm1-rust samples it about ten times per second and gives no voltage for it ([RUST-BSP] `fm1/src/panel/controls.rs`, code, High). The wiki leaves open what a count means in volts [WIKI-PWR].
 
-On this unit, the count was 620 at the start of the session of Section 4.9 of `docs/research/device-safety.md` and 617 about 65 minutes later (measured by this project on 2026-12-24). The unit charged during some pauses in that time, so the two counts do not show how long the battery lasts.
+fm1-base measured it with a meter on the battery of one FM-1 ([BASE-VOLTS], measured by that project, Medium):
 
-No source confirms a signal that shows charging:
+- One count is 6.61 mV. Ten readings from 3.65 to 4.14 V lie within 5 mV of this scale.
+- The count reads about 6.5 to 8 counts too high while the unit charges.
+- Below 522 counts (3.45 V), the reading of that unit stopped falling, although the battery went on down.
 
+Nobody has checked the scale on this unit. Other firmware shows 0 to 3 bars, with these thresholds:
+
+| Count | Bars from here on | Volts by the scale of fm1-base (calculated) |
+| --- | --- | --- |
+| 531 | 1 | 3.51 |
+| 561 | 2 | 3.71 |
+| 591 | 3 | 3.91 |
+
+- fm1-base calls them the thresholds of the stock firmware, and changes a bar only when the count is 4 past its threshold ([BASE-BATT], code, Medium). This project has not checked them in the stock firmware.
+- X0X, Felucca, Elixir, Hortator, Skiff, Loom, Sloop, and Ravel use the same thresholds ([X0X-BATT] [FELUCCA-BATT] [ELIXIR-BATT] [HORTATOR-BATT] [SKIFF-BATT] [LOOM-BATT] [SLOOP-BATT] [RAVEL-BATT], code, High). Evenkeel names them too, and calculates a percentage from them ([EVENKEEL-BATT], code, High). Several of these projects name each other as the source, so they are not independent.
+- fm1-rust warns of a low battery after three readings below 557, and ends the warning after three at or above 565 ([RUST-BATT], code, High). These counts are the threshold of 561 with the 4 counts of fm1-base.
+
+On this unit, the count was 620 at the start of the session of Section 4.9 of `docs/research/device-safety.md` and 617 about 65 minutes later (measured by this project on 2026-12-24). The unit charged during some pauses in that time, so the two counts do not show how long the battery lasts. By the scale of fm1-base, 620 is about 4.10 V, and 565, the limit of the flash gate, is about 3.73 V (calculated).
+
+With the 5 V off and the timing image running, the count fell from 597 to 578 in 3 h 42 min (measured by this project on 2026-12-27). That is about 5 counts per hour (calculated). It is one part of the discharge curve and does not show how long a full battery lasts.
+
+When the 5 V came on, the count rose almost at once (measured by this project on 2026-12-27):
+
+| Time | Count |
+| --- | --- |
+| About 11 minutes before the 5 V came on | 575 |
+| About 5 s after | 581 |
+| A few seconds later | 582 |
+| 40 s after | 583 |
+
+This agrees with the 6.5 to 8 counts of fm1-base. The voltage of a battery is higher while current flows into it, so the rise does not show how much charge went in (inferred).
+
+The chip has no known signal that shows charging:
+
+- fm1-base found that the 5 V detector and the charger registers read 0 with USB power connected. A dump of the whole P33 block was the same with and without it. By that source, the charger is a separate chip with its own LED ([BASE-BATT], measured by that project, Medium).
+- fm1-rust reports a test of one FM-1 with the same result: the flags stayed clear, and connecting and disconnecting USB changed nothing visible ([RUST-BATT], measured by that project, Medium).
+- On this unit, the three flags of the status message, `external_power`, `charger_enabled`, and `charge_full`, stayed at `no` throughout this measurement, although the 5 V was on (measured by this project on 2026-12-27). They therefore do not show the charging.
 - fm1-rust reads whether 5 V is present and the flags of the charger inside the chip. It warns that a separate charger on the board may work independently of these flags ([RUST-BSP] `fm1/src/power.rs`, code, High).
 - Stock V13 reads bit 1 of `0x51004` around each battery reading. The wiki reports that FM-1-RE takes it for a charger or USB flag, and calls that a guess ([WIKI-PWR], code, Low).
+
+The other projects therefore show whether a USB host has configured the unit, in place of the level. Felucca, Skiff, Loom, Ravel, and Evenkeel show a bolt, Sloop and Hortator let the bars move, and Elixir shows the word USB. fm1-base notes that this state "says data, not charge" ([BASE-PLAT], code, High).
 
 ## 9. Hazards for Audio Code
 
@@ -440,7 +476,7 @@ No source confirms a signal that shows charging:
 
 ## 11. Open Questions
 
-Questions 1 to 9 and 12 need the unit. The first five shape the design.
+Questions 1 to 9 need the unit. The first five shape the design.
 
 1. Which panel revision does this unit have? The clock that M-Bootloader 3.1 sets, which was also part of this question, is in Section 2.3.
 2. Does its CPU1 misread shared RAM in a long two-core memory test?
@@ -453,7 +489,7 @@ Questions 1 to 9 and 12 need the unit. The first five shape the design.
 9. Does the slide switch cut the chip's power? The RAM lost its records while the unit was off for a few seconds (Section 4.9 of `docs/research/device-safety.md`), which suggests that it does (inferred).
 10. Are the two addresses given for Hortator the same project?
 11. Is a blank `key_mac` normal on an FM-1, or did this unit lose its content (Section 4.2)? Backups of other units would show it.
-12. Which signal shows that the battery is charging (Section 8)? A comparison of the readings with the 5 V of the USB port on and off would show it.
+12. Answered: no signal is known that shows the chip whether the battery charges (Section 8).
 
 ## 12. References
 
@@ -461,20 +497,27 @@ Pages were read on 2026-12-22 unless an entry says otherwise. A date in an entry
 
 - [AROUM] fm1-custom-fw, undated, <https://github.com/aroum/fm1-custom-fw/blob/main/REVERSE_ENGINEERING.md>.
 - [AUN] aun issue 538, 2026-12-13, <https://github.com/toyoshim-i/aun/issues/538>.
+- [BASE-BATT] fm1-base, `plat_battery` and `plat_battery_charging`, at a40f9e8, read on 2026-12-27, <https://github.com/charlesvestal/fm1-base/blob/a40f9e8d9f907b8fb741e09f60bc1379c7a21ae1/device/plat_fm1.c>.
+- [BASE-PLAT] fm1-base, comment of `plat_battery_charging`, at a40f9e8, read on 2026-12-27, <https://github.com/charlesvestal/fm1-base/blob/a40f9e8d9f907b8fb741e09f60bc1379c7a21ae1/include/plat.h>.
+- [BASE-VOLTS] fm1-base, battery voltage, at a40f9e8, read on 2026-12-27, <https://github.com/charlesvestal/fm1-base/blob/a40f9e8d9f907b8fb741e09f60bc1379c7a21ae1/device/batt_volts.h>.
 - [BASE-BLE] fm1-base, `docs/bt/BLE-HW-FACTS.md`, main, <https://github.com/charlesvestal/fm1-base>.
 - [BSP] felucca-bsp, main at c72d40e, <https://github.com/hugelton/felucca-bsp>.
 - [BSP-CPU] felucca-bsp, `docs/CPU.md`, main, <https://raw.githubusercontent.com/hugelton/felucca-bsp/main/docs/CPU.md>.
 - [DOCK] fm1-dock, `probes/hwdsp.c`, undated, <https://raw.githubusercontent.com/joakimeriksson/fm1-dock/main/probes/hwdsp.c>.
 - [DOCK-3] fm1-dock pull request 3, 2026-10-25, <https://github.com/joakimeriksson/fm1-dock/pull/3>.
 - [DS11] JieLi, AC7911B datasheet V1.4, 2025-01-13, <https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK/raw/release/AC79NN_SDK_V1.2.0/doc/datasheet/AC791N%E8%A7%84%E6%A0%BC%E4%B9%A6/datasheet/AC7911B_Datasheet_V1.4.pdf>.
+- [ELIXIR-BATT] Elixir, at da9417e, read on 2026-12-27, <https://github.com/dmajka/elixir/blob/da9417eca9453e227a42b40f313aef5e5c097767/firmware/src/master.c>.
 - [EMU] fm1-emu, master, <https://github.com/joakimeriksson/fm1-emu>.
 - [EMU-COST] fm1-emu, comment of `op_cost8` in `crates/fm1-core/src/lib.rs`, at c782d1e, read on 2026-12-23, <https://github.com/joakimeriksson/fm1-emu>.
 - [EMU-102] fm1-emu pull request 102, merged 2026-10-28, <https://github.com/joakimeriksson/fm1-emu/pull/102>.
 - [EVENKEEL] Evenkeel, 2026-12-04, <https://github.com/BestChickCorea/evenkeel-fm1>.
+- [EVENKEEL-BATT] Evenkeel, and the bolt in its `README.md`, at 0d94e78, read on 2026-12-27, <https://github.com/BestChickCorea/evenkeel-fm1/blob/0d94e7830dd6727c1de5042b1d83c391a13abce1/firmware/main.c>.
+- [FELUCCA-BATT] Felucca, at b8e9fde, read on 2026-12-27, <https://github.com/hugelton/Felucca/blob/b8e9fde1197b7491d96a0f1cd992a5b0729f3ff4/firmware/src/ui_draw.c>.
 - [FELUCCA-NOTE] Article by Felucca's author, undated, <https://note.com/kurogedelix/n/n225a8e2374cd?hl=en>.
 - [FOMA] foma, undated, <https://github.com/konsumer/foma>.
 - [H1] h1, main, <https://github.com/jakehandy/h1>.
 - [HORTATOR] Hortator 0.25.0, 2026-10-27, <https://codeberg.org/armin/hortator>.
+- [HORTATOR-BATT] Hortator, at 44c9ad4, read on 2026-12-27, <https://github.com/DeadActive/hortator/blob/44c9ad4aa57bebf63f412bd552e57143c30b4065/firmware/src/ui_draw.c>.
 - [ISA] pi32v2-isa, main, <https://github.com/jvitkauskas/pi32v2-isa>.
 - [ISA-PROBE] pi32v2-isa, exception and timing probe, 2026-11-15, <https://raw.githubusercontent.com/jvitkauskas/pi32v2-isa/main/hw/fm1-2026-11-15-excprobe/README.md>.
 - [ISA-GAPS] pi32v2-isa, `docs/GAPS.md`, at 705af5e, read on 2026-12-23, <https://github.com/jvitkauskas/pi32v2-isa>.
@@ -490,17 +533,23 @@ Pages were read on 2026-12-22 unless an entry says otherwise. A date in an entry
 - [JL-WDT] JieLi, exceptions and watchdog, V1.1.0, <https://doc.zh-jieli.com/AC79/zh-cn/release_v1.1.0/module_example/system/exception.html>.
 - [JLDOC] JieLi, AC79 overview, V1.0.3, <https://doc.zh-jieli.com/AC79/zh-cn/release_v1.0.3/getting_started/overview/index.html>.
 - [JLSDK] JieLi SDK V1.0.3, third-party mirror, <https://raw.githubusercontent.com/jeffreywugz/fw-AC79_AIoT_SDK/release/AC79NN_SDK_V1.0.3/>.
+- [LOOM-BATT] Loom, at 3442741, read on 2026-12-27, <https://github.com/Co-oscillator/Loom-FM-1/blob/3442741e86fd0e75b20339af80ee9fb589405140/firmware/src/ui_draw.c>.
 - [LUNAR] Lunar Modulator, handoff notes, undated, <https://raw.githubusercontent.com/ip2k/lunar-modulator/main/HANDOFF.md>.
 - [MAN] M-VAVE, FM-1 manual, undated, <https://m.media-amazon.com/images/I/A1WOydif9HL.pdf>.
 - [MATRYOSHKA] matryoshka, `docs/measurements/2026-11-16-fpu.md`, 2026-11-16, at b890d2e, read on 2026-12-23, <https://github.com/glvno/matryoshka>.
 - [MATRYOSHKA-EMU] matryoshka, "The timing model" in `docs/EMULATOR.md`, and `tools/emu/timing.txt`, at b890d2e, read on 2026-12-23, <https://github.com/glvno/matryoshka>.
 - [MBOOT] M-Bootloader specification, 2026-12-21, <https://raw.githubusercontent.com/jvitkauskas/m-bootloader/main/docs/SPEC.md>.
 - [OPEN] M-VAVE, FM1 Open SDK, main, <https://github.com/m-vave/fm1_open>.
+- [RAVEL-BATT] Ravel, at 62626d9, read on 2026-12-27, <https://github.com/De-Pattern/Ravel_FM1/blob/62626d9dcf279014827601eaf54f19a744738cf7/firmware/fm1/src/plat_fm1.c>.
+- [RUST-BATT] fm1-rust, "Battery and charging", at 75345c6, read on 2026-12-27, <https://github.com/fm1-rust/fm1-rust/blob/75345c6dc8616fd2a6e00dc426d9a11ee349c64d/fm1/README.md>.
 - [RUST-BSP] fm1-rust, `fm1/README.md`, main at d498a7d, <https://github.com/fm1-rust/fm1-rust>.
 - [RUST-DMA] fm1-rust, USB DMA notes, main, <https://raw.githubusercontent.com/fm1-rust/fm1-rust/main/docs/usb-dma/README.md>.
 - [SKIFF] Skiff releases, note for 2.7.1, 2026-11, <https://github.com/illuminus5/skiff/releases>.
+- [SKIFF-BATT] Skiff, at 8df2d05, read on 2026-12-27, <https://github.com/illuminus5/skiff/blob/8df2d05dd7ded400a22a272ad514db3619814a8b/firmware/src/ui_draw.c>.
+- [SLOOP-BATT] Sloop, at bac9c05, read on 2026-12-27, <https://github.com/isod89/sloop-fm1/blob/bac9c05ea7627449405aa10e48da21d75b6c8c56/firmware/src/ui_draw.c>.
 - [TONA] fm1-tona, `hwdsp.rs`, 2026-12-21, <https://raw.githubusercontent.com/domenukk/fm1-tona/main/crates/tona-core/src/hwdsp.rs>.
 - [UNBRICKER] M-Unbricker, main, <https://github.com/jvitkauskas/m-unbricker>.
+- [X0X-BATT] X0X, at ce13c53, read on 2026-12-27, <https://github.com/charlesvestal/fm1-x0x/blob/ce13c53c5c6d0effcdc4b87c4f4c41eed73d713b/firmware/src/app/plat_fm1.c>.
 
 The community wiki at <https://fm1-dev.github.io/wiki/> is dated 2026. Its source is <https://github.com/fm1-dev/wiki>. These tags name its pages:
 

@@ -3,14 +3,18 @@ mod leaving;
 
 use vave_dsp::drums::metal::Loops;
 use vave_mod::{
-    INSERTS, InsertIndex, ModuleDescriptor, ModuleKind, ParameterIndex, Patch, PatchChange, Place,
-    TrackModulation, VoiceIndex,
+    ModuleDescriptor, ModuleKind, ParameterIndex, Patch, PatchChange, Place, TrackModulation,
+    VoiceIndex,
 };
-use vave_seq::{BlockOutput, Event, NoteStart, TickIndex, TrackIndex};
+use vave_seq::{BlockOutput, Event, NoteStart, TICKS, TickIndex, TrackIndex};
 
 use crate::{
-    Fault, PATCH_CHANGES, Recording, TickAudio, TrackAudio, TrackReport, channel::Channel,
-    chops::Chops, context::TickContext, slot::InsertSlot, tempo::Tempo,
+    Fault, PATCH_CHANGES, Recording, TickAudio, TrackAudio, TrackReport,
+    channel::{Channel, ChannelTick},
+    chops::Chops,
+    context::TickContext,
+    slot::{InsertTick, InsertTicks, Inserts},
+    tempo::Tempo,
 };
 use instrument::Instrument;
 use leaving::Leaving;
@@ -192,25 +196,13 @@ struct Chain {
     instrument: Instrument,
     /// The kind of the instrument in the patch, if the engine does not know it.
     unknown: Option<ModuleKind>,
-    slots: [InsertSlot; INSERTS],
+    inserts: Inserts,
     channel: Channel,
     tempo: Tempo,
     /// Present from a load until the old instrument is silent.
     leaving: Option<Leaving>,
     /// Whether the instrument was silent in the last tick.
     is_silent: bool,
-}
-
-/// The slots of a track before the first tick.
-const NEW_SLOTS: [InsertSlot; INSERTS] = [new_slot::<0>(), new_slot::<1>(), new_slot::<2>()];
-
-const fn new_slot<const INDEX: u8>() -> InsertSlot {
-    const {
-        match InsertIndex::new(INDEX) {
-            Ok(index) => InsertSlot::new(index),
-            Err(_) => panic!("a track has no such slot"),
-        }
-    }
 }
 
 /// The most memory that a track may take, without the room for the delay lines of insert
@@ -254,7 +246,7 @@ impl Track {
                 modulation: TrackModulation::new(),
                 instrument: Instrument::Empty,
                 unknown: None,
-                slots: NEW_SLOTS,
+                inserts: Inserts::new(),
                 channel: Channel::EMPTY,
                 tempo: Tempo::FIRST,
                 leaving: None,
@@ -276,16 +268,25 @@ impl Track {
             report,
         } = self;
         chain.start_block(input, report);
-        for (tick, mut audio) in audio.ticks_mut() {
-            for event in input.events.events(input.track, tick) {
-                chain.apply(event, input.recordings, report);
+        let mut inserts = InsertTicks::new();
+        let mut channel = [ChannelTick::EMPTY; TICKS];
+        let effects = inserts.ticks_mut().zip(&mut channel);
+        for ((tick, mut audio), effects) in audio.ticks_mut().zip(effects) {
+            if input.events.has_events(input.track, tick) {
+                chain.apply_events(input, tick, report);
             }
-            chain.render_tick(input, tick, &mut audio, report);
+            chain.render_instrument(input, tick, &mut audio, effects, report);
+        }
+        chain
+            .inserts
+            .play(&inserts, &mut audio.left, &mut audio.right);
+        for ((_, mut audio), tick) in audio.ticks_mut().zip(&channel) {
+            chain.channel.play(tick, &mut audio);
         }
         if !audio.finish(report) {
             chain.start_instrument();
             chain.is_silent = true;
-            chain.slots.iter_mut().for_each(InsertSlot::restart);
+            chain.inserts.restart();
         }
         let values = input.shown.iter();
         report.set_shown(values.map(|parameter| chain.modulation.track_value(*parameter)));
@@ -410,9 +411,7 @@ impl Chain {
         match change {
             PatchChange::Module(Place::Channel, _) => self.channel.follow(self.modulation.patch()),
             PatchChange::Module(Place::Insert(index), _) => {
-                if let Some(slot) = self.slots.get_mut(usize::from(index.number())) {
-                    slot.renew();
-                }
+                self.inserts.renew(*index);
             }
             _ => {}
         }
@@ -425,6 +424,16 @@ impl Chain {
         }
         let patch = self.modulation.patch();
         self.instrument.replace(kind_of(patch), patch);
+    }
+
+    /// Does what the events of a tick ask for.
+    ///
+    /// The function stays a call, because few ticks have events and its code is large.
+    #[inline(never)]
+    fn apply_events(&mut self, input: &TrackInput<'_>, tick: TickIndex, report: &mut TrackReport) {
+        for event in input.events.events(input.track, tick) {
+            self.apply(event, input.recordings, report);
+        }
     }
 
     fn apply(&mut self, event: Event, recordings: &[Recording<'_>], report: &mut TrackReport) {
@@ -458,12 +467,14 @@ impl Chain {
         }
     }
 
-    /// Computes a tick after its events.
-    fn render_tick(
+    /// Computes a tick of the instrument after its events, and reads what the inserts and the
+    /// channel need of the tick.
+    fn render_instrument(
         &mut self,
         input: &TrackInput<'_>,
         tick: TickIndex,
         audio: &mut TickAudio<'_>,
+        (inserts, channel): (&mut InsertTick, &mut ChannelTick),
         report: &mut TrackReport,
     ) {
         self.modulation.tick(input.events.position(tick));
@@ -482,10 +493,8 @@ impl Chain {
             leaving.tick(left, right);
             self.is_silent |= leaving.is_over();
         }
-        for slot in &mut self.slots {
-            slot.process(&context, report, left, right);
-        }
-        self.channel.process(&self.modulation, audio);
+        self.inserts.read(&context, report, inserts);
+        *channel = self.channel.read(&self.modulation);
         self.instrument.finish_tick(&mut self.modulation);
     }
 }

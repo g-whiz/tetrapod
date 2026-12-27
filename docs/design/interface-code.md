@@ -69,7 +69,7 @@ These controls lead from screen to screen:
 | ALGORITHM | Opens the choice of an engine from the first screen of a synthesizer, and moves the frame there. In a melody, it scrolls. |
 | SEL | Takes the engine in the frame if it exists, and leads back to the first screen. Section 3.3 gives its functions for the projects. It does nothing on the other screens. |
 
-Section 5.11 of `docs/design/interface.md` describes the first screens of the drum kit and of a synthesizer, the pages of their sounds, and the choice of an engine. In this code, a synthesizer has 7 pages, by the owner's comments of 2026-12-27. The cards on the first screen follow the order of the pages: the waves, the loudness, the filter, and the voices. Knobs 1 to 4 change `Mix`, `Release`, `Cutoff`, and `Detune` there. The place of the output and of the pages after it is a proposal:
+Section 5.11 of `docs/design/interface.md` describes the first screens of the drum kit and of a synthesizer, the pages of their sounds, and the choice of an engine. In this code, a synthesizer has 7 pages, by OD-176 and OD-178. The cards on the first screen follow the order of the pages: the waves, the loudness, the filter, and the voices. Knobs 1 to 4 change `Mix`, `Release`, `Cutoff`, and `Detune` there. The place of the output and of the pages after it is a proposal:
 
 | Page | Content | Knobs 1 to 4 | Card |
 | --- | --- | --- | --- |
@@ -82,7 +82,7 @@ Section 5.11 of `docs/design/interface.md` describes the first screens of the dr
 | 7 | The glide, with the pitch and the loudness of two notes | `Glide time`, `Glide curve`, `Glide when`, legato | Voices |
 
 - EDIT opens the first page of the selected card: page 1, 3, 4, or 6. HOME leads back to the card of the page in view.
-- Legato is the opposite of the parameter `Retrigger` (the owner's decision). It is on when `Retrigger` is off, and the loudness then carries on from one connected note to the next. A turn to the right switches it on. The engine and stored values keep the meaning of `Retrigger`.
+- Legato is the opposite of the parameter `Retrigger` (OD-178). It is on when `Retrigger` is off, and the loudness then carries on from one connected note to the next. A turn to the right switches it on. The engine and stored values keep the meaning of `Retrigger`.
 - The screens and the sounds of `vave-demo` have no filter envelope. Such an envelope is to come with the presets, as one of the four modulators of the track.
 
 The function `Interface::light` decides for each of the 14 buttons whether a short press does anything and what its light shows. `press_button` asks it first, so the light and the function cannot disagree. A test compares both on every screen and after random events. The owner decided what the buttons open (OD-157) and what the lights mean (OD-158, Section 3.20 of `docs/design/interface.md`). Section 5.4 of that document proposes the details that OD-158 leaves open, and this table gives those of the code:
@@ -93,7 +93,7 @@ The function `Interface::light` decides for each of the 14 buttons whether a sho
 | Slow pulse | On for 1.6 s of every 2 s | SEQ in a step editor, and ENV on the page that it opens. On the list of projects, the white key of the selected one pulses in the same way (Section 3.3), and so do the black keys of the selected row and set in the step editors of drums and chops. |
 | Flash with the beat | On for the first half of each beat | PLAY/STOP while the song plays |
 
-The times are proposals. No button flashes fast yet, because SAVE and HOME are solid on the question about unsaved changes (the owner's decision). These rules complete the table:
+The times are proposals. No button flashes fast yet, because SAVE and HOME are solid on the question about unsaved changes (OD-172). These rules complete the table:
 
 - A function that needs a hold does not light the button. HOME is therefore dark on the list, although holding it leads to the overview, and EDIT is dark in the editors while no note is held, although it gives the undo.
 - While EDIT is held, OCT- is lit if there is a step to undo, and OCT+ if there is one to redo. HOME is dark then, and so is EDIT while HOME is held.
@@ -225,7 +225,7 @@ Most of the gain in `vave-canvas` comes from the soft edges in `Canvas::rounded`
 
 The list shows the four places as cards. A card shows the 16 clips of its project in small, a row for each track, and the number of the place. An empty place shows a plus sign. The number of the open project is white, and the others are grey. The list has no names, because no screen can enter one yet.
 
-SELECT moves the selection, which starts at the open project, and SEL opens the selected place. The first four white keys stand for the four places. A key selects its place, and the key of the selected place opens it. The light of that key pulses, and the other three are solid, also for empty places. The owner decided on these controls and lights on 2026-12-27.
+SELECT moves the selection, which starts at the open project, and SEL opens the selected place. The first four white keys stand for the four places. A key selects its place, and the key of the selected place opens it. The light of that key pulses, and the other three are solid, also for empty places. These controls and lights are decided (OD-171).
 
 An empty place opens an empty project. If the selected project is already open, SEL and its key only lead back to the overview. Because the open project is selected at first, one press of its key is enough. Until a project opens, the music goes on.
 

@@ -1,14 +1,15 @@
 //! The slot for an insert effect, which changes its effect while the track plays.
 
-use core::mem;
+use core::{array, mem, slice};
 
 use vave_dsp::Crossfade;
-use vave_mod::{InsertIndex, ModuleDescriptor, ModuleKind, Place};
+use vave_mod::{INSERT_PARAMETERS, INSERTS, InsertIndex, ModuleDescriptor, ModuleKind, Place};
+use vave_seq::TICKS;
 
 use crate::{
     Fault, INSERT_SLOT_BYTES, TickBuffer, TrackReport,
     context::TickContext,
-    insert::{Insert, ON},
+    insert::{Insert, InsertValues, ON},
 };
 
 /// One of the places of a track for an insert effect.
@@ -50,6 +51,8 @@ pub struct InsertSlot {
     /// The kind of the module in the patch, if the engine does not know it.
     unknown: Option<ModuleKind>,
     module: Module,
+    /// Whether a module has entered the patch since the last tick.
+    is_renewed: bool,
 }
 
 /// What the slot knows about the module in the patch, beside its kind.
@@ -71,6 +74,24 @@ struct Leaving {
     fade: Crossfade,
 }
 
+/// What a slot reads of the patch and of the modulation in a tick.
+#[derive(Clone, Copy, Debug)]
+struct SlotTick {
+    /// The kind of the effect that the patch asks for, or `None` for no effect.
+    wanted: Option<ModuleKind>,
+    is_renewed: bool,
+    values: InsertValues,
+}
+
+impl SlotTick {
+    /// No effect.
+    const EMPTY: Self = Self {
+        wanted: None,
+        is_renewed: false,
+        values: InsertValues::NONE,
+    };
+}
+
 const _: () = assert!(
     size_of::<InsertSlot>() <= INSERT_SLOT_BYTES,
     "a slot keeps to its share of the memory of a track"
@@ -87,6 +108,7 @@ impl InsertSlot {
             leaving: None,
             unknown: None,
             module: Module::First,
+            is_renewed: false,
         }
     }
 
@@ -123,10 +145,8 @@ impl InsertSlot {
     /// assert!(last[1] < 0.2, "the first tick of the change is almost the old sound");
     /// # Ok::<(), Box<dyn core::error::Error>>(())
     /// ```
-    pub fn renew(&mut self) {
-        if self.module != Module::First {
-            self.module = Module::New;
-        }
+    pub const fn renew(&mut self) {
+        self.is_renewed = true;
     }
 
     /// Forgets every effect and takes that of the patch in the next tick, like a new slot.
@@ -151,13 +171,42 @@ impl InsertSlot {
         left: &mut TickBuffer,
         right: &mut TickBuffer,
     ) {
-        let wanted = self.wanted(context, report);
-        let is_same = self.present.is(wanted) && (wanted.is_none() || self.module == Module::Known);
+        let mut tick = SlotTick::EMPTY;
+        self.read(context, report, &mut tick);
+        self.play(&tick, left, right);
+    }
+
+    /// Reads what the slot needs of a tick, for a later call of [`play`](Self::play).
+    #[inline]
+    fn read(&mut self, context: &TickContext<'_>, report: &mut TrackReport, tick: &mut SlotTick) {
+        tick.is_renewed = mem::take(&mut self.is_renewed);
+        tick.wanted = self.wanted(context, report).map(|(module, values)| {
+            tick.values.read(values, module.parameters().len());
+            module.kind()
+        });
+    }
+
+    /// Sends a tick of both channels through the effect.
+    fn play(&mut self, tick: &SlotTick, left: &mut TickBuffer, right: &mut TickBuffer) {
+        let SlotTick {
+            wanted,
+            is_renewed,
+            values,
+        } = tick;
+        if wanted.is_none() && self.leaving.is_none() && self.present.is(None) {
+            self.module = Module::Known;
+            return;
+        }
+        if *is_renewed && self.module != Module::First {
+            self.module = Module::New;
+        }
+        let is_same =
+            self.present.is(*wanted) && (wanted.is_none() || self.module == Module::Known);
         if is_same {
             self.module = Module::Known;
-            self.present.set(context);
+            self.present.set(values);
         } else if self.leaving.is_none() {
-            let mut next = Insert::new(wanted, context, Place::Insert(self.index));
+            let mut next = Insert::new(*wanted, values);
             next.start_from(left, right);
             let warm_up = next.warm_up_ticks();
             let last = mem::replace(&mut self.present, next);
@@ -194,14 +243,16 @@ impl InsertSlot {
         }
     }
 
-    /// Returns the kind of the effect that the patch asks for, or `None` for no effect.
-    fn wanted(
+    /// Returns the kind of the effect that the patch asks for with the values of its
+    /// parameters, or `None` for no effect.
+    fn wanted<'a>(
         &mut self,
-        context: &TickContext<'_>,
+        context: &TickContext<'a>,
         report: &mut TrackReport,
-    ) -> Option<ModuleKind> {
+    ) -> Option<(&'static ModuleDescriptor, &'a [f32; INSERT_PARAMETERS])> {
         let (patch, place) = (context.modulation().patch(), Place::Insert(self.index));
-        let kind = patch.module(place).map(ModuleDescriptor::kind);
+        let module = patch.module(place);
+        let kind = module.map(ModuleDescriptor::kind);
         let unknown = kind.filter(|kind| !Insert::is_known(*kind));
         if unknown.is_some() && unknown != self.unknown {
             report.record(Fault::UnknownModule);
@@ -210,10 +261,149 @@ impl InsertSlot {
         if unknown.is_some() {
             return None;
         }
-        let is_on = context
-            .modulation()
-            .track_value(patch.parameter(place, ON)?)
-            < 0.5;
-        is_on.then_some(kind).flatten()
+        let switch = patch.parameter(place, ON)?;
+        let is_on = context.modulation().track_value(switch) < 0.5;
+        let module = module.filter(|_| is_on)?;
+        Some((module, context.modulation().track_values(switch)?))
+    }
+}
+
+/// The insert slots of a track, which process a block in the order of their numbers.
+///
+/// A track reads the values of every tick while its modulation runs, and then sends the whole
+/// block through one slot after another. Only the code of one effect then has to stay in the
+/// instruction cache. The result is the same as that of [`InsertSlot::process`] for each slot
+/// in each tick.
+///
+/// # Examples
+///
+/// ```
+/// use vave_engine::{
+///     DISTORTION, TrackReport, context::TickContext, slot::{InsertTicks, Inserts},
+/// };
+/// use vave_mod::{InsertIndex, Norm, PatchChange, Place, SongPosition, TrackModulation};
+///
+/// let place = Place::Insert(InsertIndex::new(2)?);
+/// let mut modulation = TrackModulation::new();
+/// modulation.apply(&PatchChange::Module(place, Some(&DISTORTION)))?;
+/// let drive = modulation.patch().parameter(place, 1).ok_or("no drive")?;
+/// modulation.apply(&PatchChange::Base(drive, Norm::ONE))?;
+///
+/// let (mut inserts, mut report) = (Inserts::new(), TrackReport::new());
+/// let mut ticks = InsertTicks::new();
+/// for tick in ticks.ticks_mut() {
+///     modulation.tick(SongPosition::START);
+///     inserts.read(&TickContext::new(&modulation, &[], 0.0), &mut report, tick);
+/// }
+/// let (mut left, mut right) = ([[0.1; 32]; 4], [[-0.1; 32]; 4]);
+/// inserts.play(&ticks, &mut left, &mut right);
+/// assert_eq!((left[3][31], right[3][31]), (1.0, -1.0));
+/// # Ok::<(), Box<dyn core::error::Error>>(())
+/// ```
+#[derive(Clone, Debug)]
+pub struct Inserts([InsertSlot; INSERTS]);
+
+/// What the insert slots of a track read in each tick of a block.
+#[derive(Clone, Copy, Debug)]
+pub struct InsertTicks([InsertTick; TICKS]);
+
+/// What the insert slots of a track read in one tick.
+#[derive(Clone, Copy, Debug)]
+pub struct InsertTick([SlotTick; INSERTS]);
+
+impl InsertTicks {
+    /// Creates a block that has read nothing, in which the inserts leave the sound as it is.
+    #[inline]
+    #[must_use]
+    pub fn new() -> Self {
+        Self(array::from_fn(|_| {
+            InsertTick([const { SlotTick::EMPTY }; INSERTS])
+        }))
+    }
+
+    /// Returns the ticks in their order.
+    #[inline]
+    pub fn ticks_mut(&mut self) -> slice::IterMut<'_, InsertTick> {
+        self.0.iter_mut()
+    }
+}
+
+impl Default for InsertTicks {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The slots of a track before the first tick.
+const NEW_SLOTS: [InsertSlot; INSERTS] = [new_slot::<0>(), new_slot::<1>(), new_slot::<2>()];
+
+const fn new_slot<const INDEX: u8>() -> InsertSlot {
+    const {
+        match InsertIndex::new(INDEX) {
+            Ok(index) => InsertSlot::new(index),
+            Err(_) => panic!("a track has no such slot"),
+        }
+    }
+}
+
+impl Default for Inserts {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Inserts {
+    /// Creates slots that take the effects of the patch in their first tick.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self(NEW_SLOTS)
+    }
+
+    /// Makes a slot change to a new effect, as [`InsertSlot::renew`] does.
+    pub fn renew(&mut self, index: InsertIndex) {
+        if let Some(slot) = self.0.get_mut(usize::from(index.number())) {
+            slot.renew();
+        }
+    }
+
+    /// Forgets every effect and takes those of the patch in the next tick, like new slots.
+    pub(crate) fn restart(&mut self) {
+        self.0.iter_mut().for_each(InsertSlot::restart);
+    }
+
+    /// Reads what the slots need of the present tick of the modulation in `context`.
+    ///
+    /// A module of a kind that the engine does not know counts one [`Fault::UnknownModule`].
+    /// The function is safe to call in the audio path.
+    #[inline]
+    pub fn read(
+        &mut self,
+        context: &TickContext<'_>,
+        report: &mut TrackReport,
+        tick: &mut InsertTick,
+    ) {
+        for (slot, tick) in self.0.iter_mut().zip(&mut tick.0) {
+            slot.read(context, report, tick);
+        }
+    }
+
+    /// Sends a block of both channels through the slots, with the values that
+    /// [`read`](Self::read) found for each tick.
+    ///
+    /// The samples have to be finite. The function is safe to call in the audio path.
+    pub fn play(
+        &mut self,
+        ticks: &InsertTicks,
+        left: &mut [TickBuffer; TICKS],
+        right: &mut [TickBuffer; TICKS],
+    ) {
+        for (index, slot) in self.0.iter_mut().enumerate() {
+            let channels = left.iter_mut().zip(&mut *right);
+            for (InsertTick(tick), (left, right)) in ticks.0.iter().zip(channels) {
+                if let Some(tick) = tick.get(index) {
+                    slot.play(tick, left, right);
+                }
+            }
+        }
     }
 }

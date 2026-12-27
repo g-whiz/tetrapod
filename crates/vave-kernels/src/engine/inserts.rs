@@ -1,20 +1,24 @@
 use core::{hint::black_box, iter};
 
 use vave_engine::{
-    COMPRESSOR, DISTORTION, EQ, FILTER, GATE, RING_MODULATOR, TrackReport, context::TickContext,
-    slot::InsertSlot,
+    COMPRESSOR, DISTORTION, EQ, FILTER, GATE, RING_MODULATOR, TrackReport,
+    context::TickContext,
+    slot::{InsertTicks, Inserts},
 };
 use vave_mod::{
     Access, Amount, Connection, ConnectionIndex, Descriptor, INSERTS, InsertIndex, Modulator,
     ModulatorKind, ModuleDescriptor, Norm, PatchChange, Place, Scope, SlotIndex, SongPosition,
     Source, TrackModulation,
 };
-use vave_seq::TickIndex;
+use vave_seq::TICKS;
 
-use super::{BLOCK, TICK};
+use super::TICK;
 use crate::{Digest, Event, Memory, bits, load::Stage, random::Random};
 
 const BLOCKS: usize = 24;
+
+/// The ticks of one channel in a block.
+type Channel = [[f32; TICK]; TICKS];
 
 /// The setting of each parameter of an insert at rest, at which an equalizer changes the
 /// signal.
@@ -35,18 +39,18 @@ const CHANGES: [(usize, [Option<&ModuleDescriptor>; INSERTS]); 6] = [
 #[derive(Clone, Debug)]
 pub(crate) struct State {
     modulation: TrackModulation,
-    slots: [Option<InsertSlot>; INSERTS],
-    left: [f32; BLOCK],
-    right: [f32; BLOCK],
+    inserts: Option<Inserts>,
+    left: Channel,
+    right: Channel,
 }
 
 impl State {
     pub(crate) const fn new() -> Self {
         Self {
             modulation: TrackModulation::new(),
-            slots: [const { None }; INSERTS],
-            left: [0.0; BLOCK],
-            right: [0.0; BLOCK],
+            inserts: None,
+            left: [[0.0; TICK]; TICKS],
+            right: [[0.0; TICK]; TICKS],
         }
     }
 }
@@ -112,7 +116,7 @@ pub(super) fn run_single(memory: &mut Memory, single: &Single, emit: &mut dyn Fn
     }
     let mut random = Random::new();
     for block in 0..3 {
-        for (left, right) in state.left.iter_mut().zip(&mut state.right) {
+        for (left, right) in samples_mut(&mut state.left).zip(samples_mut(&mut state.right)) {
             (*left, *right) = (
                 single.level * random.sample(),
                 single.level * random.sample(),
@@ -129,9 +133,7 @@ pub(super) fn run_single(memory: &mut Memory, single: &Single, emit: &mut dyn Fn
 /// Returns empty slots, and a modulation whose slots all hold LFOs of the track.
 fn start(memory: &mut Memory) -> &mut State {
     let state: &mut State = memory.start().state;
-    for (slot, index) in state.slots.iter_mut().zip(InsertIndex::all()) {
-        *slot = Some(InsertSlot::new(index));
-    }
+    state.inserts = Some(Inserts::new());
     let lfo = Modulator::new(ModulatorKind::Lfo, Scope::Track);
     for slot in SlotIndex::all() {
         change(&mut state.modulation, &PatchChange::Slot(slot, Some(lfo)));
@@ -146,10 +148,12 @@ pub(super) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
         for (start, modules) in &CHANGES {
             if *start == block {
                 load(&mut state.modulation, *modules);
-                state.slots.iter_mut().flatten().for_each(InsertSlot::renew);
+                if let Some(inserts) = &mut state.inserts {
+                    InsertIndex::all().for_each(|index| inserts.renew(index));
+                }
             }
         }
-        for (left, right) in state.left.iter_mut().zip(&mut state.right) {
+        for (left, right) in samples_mut(&mut state.left).zip(samples_mut(&mut state.right)) {
             (*left, *right) = (random.sample(), random.sample());
         }
         process(state, emit);
@@ -200,25 +204,36 @@ fn load(modulation: &mut TrackModulation, modules: [Option<&'static ModuleDescri
     }
 }
 
+fn samples_mut(channel: &mut Channel) -> impl Iterator<Item = &mut f32> {
+    channel.as_flattened_mut().iter_mut()
+}
+
+/// Reads all ticks and then plays them, as a track does.
 #[inline(never)]
 fn process(state: &mut State, emit: &mut dyn FnMut(Event)) {
+    let Some(inserts) = &mut state.inserts else {
+        return;
+    };
     let modulation = &mut state.modulation;
     let mut report = TrackReport::new();
-    let (lefts, _) = state.left.as_chunks_mut::<TICK>();
-    let (rights, _) = state.right.as_chunks_mut::<TICK>();
+    let mut ticks = InsertTicks::new();
     emit(Event::BlockStart);
-    for (_, (left, right)) in TickIndex::all().zip(lefts.iter_mut().zip(rights)) {
+    for (tick, number) in ticks.ticks_mut().zip(1..) {
         modulation.tick(SongPosition::START);
         emit(Event::StageEnd(Stage::Modulation));
         let context = TickContext::new(modulation, &[], 0.0);
-        for slot in state.slots.iter_mut().flatten() {
-            slot.process(&context, &mut report, left, right);
+        inserts.read(&context, &mut report, tick);
+        if number < TICKS {
+            emit(Event::StageEnd(Stage::Distortion));
         }
-        emit(Event::StageEnd(Stage::Distortion));
     }
+    inserts.play(&ticks, &mut state.left, &mut state.right);
+    emit(Event::StageEnd(Stage::Distortion));
     let mut digest = Digest::new();
-    for sample in state.left.iter().chain(&state.right) {
-        digest.add(bits(*sample));
+    for channel in [&state.left, &state.right] {
+        for sample in channel.as_flattened() {
+            digest.add(bits(*sample));
+        }
     }
     emit(Event::Result(digest.value()));
 }
