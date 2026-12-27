@@ -20,8 +20,6 @@ use leaving::Leaving;
 /// The caller owns the patches and the recordings and lends them. The builder functions add
 /// what not every track or block needs.
 ///
-/// # Changes of the patch
-///
 /// The track plays a copy of the patch that the caller lends in each block. It copies the
 /// whole patch at a load, and otherwise follows the single changes of
 /// [`with_changes`](Self::with_changes) and [`Event::Patch`]. A load happens in two cases:
@@ -129,8 +127,8 @@ impl<'a> TrackInput<'a> {
     /// Lets the track take the whole patch, and ends all of its notes.
     ///
     /// The patch arrives before the events of this block, or two blocks later if the
-    /// instrument sounds. The type describes [what happens until
-    /// then](Self#changes-of-the-patch). The first tick with a new patch takes long, so a
+    /// instrument sounds. The documentation of [`TrackInput`] describes what happens until
+    /// then. The first tick with a new patch takes long, so a
     /// caller does this for one track in a block at most. The automation lanes stop, until
     /// [`Sequencer::resend_lanes`](vave_seq::Sequencer::resend_lanes) sends them again. The
     /// caller also resends them when it changes the kind of the instrument.
