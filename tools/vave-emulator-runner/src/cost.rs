@@ -30,6 +30,18 @@ const TENTHS: u64 = 10;
 /// depend on it run, in tenths of a cycle.
 const CONDITION_MET: u64 = 20;
 
+/// The same for a comparison of `f32`.
+const FLOAT_CONDITION_MET: u64 = 10;
+
+/// What a jump costs besides on the chip when it goes to an instruction of more than
+/// 2 bytes that does not start at a multiple of 4, in tenths of a cycle.
+const JUMP_TO_SPLIT_WORD: u64 = 10;
+
+/// How long the RAM of the chip takes for a store, and how much of that can still be open
+/// when the next instruction starts, in tenths of a cycle.
+const STORE_TIME: u64 = 15;
+const OPEN_STORES: u64 = 10;
+
 /// The bytes that a miss of the instruction cache fetches.
 const CACHE_LINE: u32 = 64;
 
@@ -57,10 +69,10 @@ classes! {
     Store = [15, 21, 20, 10],
     StorePair = [30, 42, 40, 40],
     /// A load and a store in one instruction.
-    Modify = [35, 41, 40, 40],
+    Modify = [35, 41, 40, 25],
     Multiply = [20, 29, 20, 20],
-    WideMultiply = [20, 48, 20, 45],
-    Divide = [100, 101, 100, 180],
+    WideMultiply = [20, 48, 20, 20],
+    Divide = [100, 101, 100, 190],
     /// An addition, a subtraction, or a multiplication of `f32`.
     Float = [20, 21, 20, 20],
     /// A conversion, a minimum, or a maximum of `f32`.
@@ -73,10 +85,10 @@ classes! {
     /// The low figure is what a loop pays for each pass, with its counter.
     TakenBackward = [63, 100, 60, 60],
     TakenForward = [75, 100, 90, 90],
-    Goto = [71, 78, 75, 75],
-    Call = [75, 75, 75, 75],
+    Goto = [71, 78, 75, 82],
+    Call = [75, 75, 75, 82],
     /// The jump of a return.
-    Return = [75, 75, 75, 75],
+    Return = [75, 75, 75, 82],
     /// A push or a pop without its registers.
     Stack = [15, 19, 15, 15],
     StackRegister = [15, 15, 15, 15],
@@ -98,6 +110,7 @@ struct Instruction {
     delays: Delays,
     /// Whether a load or a store that follows runs at the same time.
     is_paired: bool,
+    is_float_condition: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -119,6 +132,10 @@ impl InstructionKind {
                 | Self::Push
                 | Self::Pop
         )
+    }
+
+    const fn is_store(self) -> bool {
+        matches!(self, Self::Plain(Class::Store | Class::StorePair))
     }
 }
 
@@ -144,8 +161,10 @@ impl Instruction {
                             | Class::Float
                             | Class::FloatOther
                             | Class::FloatMultiplyAdd
+                            | Class::WideMultiply
                     )
                 ),
+            is_float_condition: name.starts_with("iff"),
         };
         if name.contains("rets") || name.contains("pc") {
             instruction.stacked += 1;
@@ -424,6 +443,52 @@ impl Timeline {
     }
 }
 
+/// The [`Timeline`] by the figure of the chip, with what depends on the order of the
+/// instructions there.
+#[derive(Debug, Default)]
+struct ChipTimeline {
+    timeline: Timeline,
+    /// Whether the last instruction jumped.
+    has_jumped: bool,
+    /// When the RAM has taken all stores.
+    stored: u64,
+}
+
+impl ChipTimeline {
+    /// Waits until the instruction at `address` can start.
+    fn start(&mut self, instruction: &Instruction, address: u32) {
+        if !matches!(instruction.kind, InstructionKind::Plain(Class::Parallel)) {
+            self.timeline.wait(instruction);
+        }
+        if self.has_jumped && !address.is_multiple_of(4) && instruction.length > 2 {
+            self.timeline.now += JUMP_TO_SPLIT_WORD;
+        }
+    }
+
+    fn finish(&mut self, mut taken: u64, instruction: &Instruction, jumps: bool) {
+        let start = self.timeline.now;
+        let mut delays = instruction.delays;
+        match instruction.kind {
+            InstructionKind::Plain(Class::Predicate) if !jumps => {
+                taken += if instruction.is_float_condition {
+                    FLOAT_CONDITION_MET
+                } else {
+                    CONDITION_MET
+                };
+            }
+            InstructionKind::Plain(Class::WideMultiply) => delays = [1, 3],
+            _ => {}
+        }
+        self.has_jumped = jumps && !matches!(instruction.kind, InstructionKind::Plain(_));
+        self.timeline.finish(taken, instruction, delays);
+        if instruction.kind.is_store() {
+            self.stored = self.stored.max(start) + STORE_TIME;
+            let earliest = self.stored.saturating_sub(OPEN_STORES);
+            self.timeline.now = self.timeline.now.max(earliest);
+        }
+    }
+}
+
 /// Adds up the cost of the instructions of a run in their order.
 ///
 /// ```
@@ -441,7 +506,7 @@ pub struct Meter {
     cost: Cost,
     published: Timeline,
     calibrated: Timeline,
-    chip: Timeline,
+    chip: ChipTimeline,
     decoded: HashMap<u32, Instruction, BuildHasherDefault<AddressHasher>>,
     paired: Option<Class>,
     code_lines: HashSet<u32>,
@@ -503,7 +568,7 @@ impl Meter {
         let jumps = next != end;
         self.cost.waits += self.published.wait(instruction);
         self.cost.calibrated_waits += self.calibrated.wait(instruction);
-        self.chip.wait(instruction);
+        self.chip.start(instruction, address);
         self.cost.instructions += 1;
         let cost = &mut self.cost;
         let mut taken = Costs::default();
@@ -522,10 +587,17 @@ impl Meter {
         match instruction.kind {
             InstructionKind::Plain(class) => {
                 charge(class, 1);
-                if let (Some(float), Class::Load | Class::Store) = (paired, class) {
-                    for (sum, shared) in taken.iter_mut().zip(cost.overlap(float, class)) {
-                        *sum -= shared;
+                match (paired, class) {
+                    (Some(first @ Class::WideMultiply), Class::Load | Class::Store) => {
+                        let shorter = COSTS[first as usize][CHIP].min(COSTS[class as usize][CHIP]);
+                        taken[CHIP] -= shorter;
                     }
+                    (Some(first), Class::Load | Class::Store) => {
+                        for (sum, shared) in taken.iter_mut().zip(cost.overlap(first, class)) {
+                            *sum -= shared;
+                        }
+                    }
+                    _ => {}
                 }
                 self.paired = instruction.is_paired.then_some(class);
             }
@@ -543,12 +615,9 @@ impl Meter {
                 }
             }
         }
-        if matches!(instruction.kind, InstructionKind::Plain(Class::Predicate)) && !jumps {
-            taken[CHIP] += CONDITION_MET;
-        }
         let delays = instruction.delays;
         self.published.finish(taken[LOW], instruction, delays);
-        self.chip.finish(taken[CHIP], instruction, delays);
+        self.chip.finish(taken[CHIP], instruction, jumps);
         let calibrated_delays = match instruction.kind {
             InstructionKind::Plain(Class::Load | Class::LoadPair) => [0, delays[1]],
             InstructionKind::Plain(_)
@@ -572,7 +641,7 @@ impl Meter {
     /// Returns the time of the instructions since the start by the model of the chip, in
     /// tenths of a cycle.
     pub(crate) const fn chip_tenths(&self) -> u64 {
-        self.chip.now
+        self.chip.timeline.now
     }
 
     /// Returns the first address after the last instruction.
@@ -596,5 +665,91 @@ impl Meter {
     pub fn forget_code_lines(&mut self) {
         self.code_lines.clear();
         self.last_line = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Meter;
+
+    /// Returns what a pass of a loop takes on the chip, in tenths of a cycle.
+    ///
+    /// `code` holds the instructions, of which the last one jumps to the first one.
+    fn pass(start: u32, code: &[Code]) -> u64 {
+        const PASSES: u64 = 10;
+        let mut meter = Meter::default();
+        let mut before = 0;
+        for run in 0..=PASSES {
+            let mut address = start;
+            for (place, (window, length)) in code.iter().enumerate() {
+                let is_last = place + 1 == code.len();
+                let next = if is_last { start } else { address + length };
+                meter.add(address, next, || *window).unwrap();
+                address = next;
+            }
+            if run == 0 {
+                before = meter.chip_tenths();
+            }
+        }
+        (meter.chip_tenths() - before) / PASSES
+    }
+
+    /// An instruction with its length in bytes.
+    type Code = (u64, u32);
+
+    /// `r6 = [r5+0]`
+    const LOAD: Code = (0x6056, 2);
+    /// `r3 ^= r6`
+    const OPERATION: Code = (0x196b, 2);
+    /// `r3 ^= r6  #`
+    const MARKED_OPERATION: Code = (0xd96b, 2);
+    /// `[r5+0] = r2`
+    const STORE: Code = (0x60d2, 2);
+    /// `if (--r1 != 0) goto`
+    const JUMP: Code = (0xfffc_ea01, 4);
+
+    #[test]
+    fn a_jump_to_a_split_word_takes_one_cycle_more() {
+        /// `r0 = r2 + r0 (f)`
+        const ADDITION: Code = (0x0020_e53f, 4);
+        assert_eq!(pass(0x100, &[ADDITION, JUMP]), 80);
+        assert_eq!(pass(0x102, &[ADDITION, JUMP]), 90);
+        assert_eq!(pass(0x102, &[OPERATION, JUMP]), 70);
+    }
+
+    #[test]
+    fn a_marked_operation_beside_a_load_takes_no_time() {
+        let marked = [LOAD, MARKED_OPERATION, LOAD, OPERATION, JUMP];
+        assert_eq!(pass(0x100, &marked), 20 + 20 + 10 + 10 + 60);
+    }
+
+    #[test]
+    fn a_wide_product_beside_a_load_takes_the_time_of_the_longer_one() {
+        /// `r7 = [r6+0]`
+        const FACTOR: Code = (0x6067, 2);
+        /// `r3_r2 += r7 * r7 (u)  #`
+        const MARKED_PRODUCT: Code = (0x2770_f1fc, 4);
+        /// `r3_r2 += r7 * r7 (u)`
+        const PRODUCT: Code = (0x2770_e1fc, 4);
+        let sum = [FACTOR, MARKED_PRODUCT, FACTOR, PRODUCT, JUMP];
+        assert_eq!(pass(0x100, &sum), 20 + 10 + 20 + 10 + 20 + 60);
+    }
+
+    #[test]
+    fn stores_in_a_row_wait_for_the_ram() {
+        assert_eq!(pass(0x100, &[STORE, JUMP]), 10 + 60);
+        assert_eq!(pass(0x100, &[STORE, STORE, JUMP]), 20 + 60);
+        let mut eight = [STORE; 9];
+        eight[8] = JUMP;
+        assert_eq!(pass(0x100, &eight), 110 + 60);
+    }
+
+    #[test]
+    fn a_condition_of_floats_costs_one_cycle_more_when_it_holds() {
+        /// `iff (r0 < r2) {`
+        const CONDITION: Code = (0x0280_e990, 4);
+        /// `r0 = r2`
+        const MOVE: Code = (0x1620, 2);
+        assert_eq!(pass(0x100, &[CONDITION, MOVE, JUMP]), 10 + 10 + 10 + 60);
     }
 }

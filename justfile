@@ -466,7 +466,7 @@ song-times FILE: (device-build "vave-dsp-check")
 
 # Print what the songs of the real engine take on the unit, beside a model of the chip with its caches, which takes some minutes. FILE holds the answers as for song-times, and the source has to be that of the image that gave them. CODE and DATA describe the caches as SIZE:WAYS:LINE:RULE:MISS, with KiB, bytes, lru, tree, fifo or random, and the cycles of a miss, alone and behind the line before. INTERRUPT gives the time of the instructions in an interrupt in tenths, and the lines that it uses beyond those that the emulator sees
 [group('device')]
-song-times-model FILE CODE="32:8:64:lru:546/435" DATA="32:8:64:lru:355/392" INTERRUPT="12:32": (device-build "vave-firmware-test")
+song-times-model FILE CODE="32:8:64:lru:746/484" DATA="32:8:64:lru:473/473" INTERRUPT="12:0": (device-build "vave-firmware-test")
     @scripts/emulator-runner run -- song-times-with-caches target/device/vave-firmware-test.bin target/device/song-times-model.txt "$2" "$3" "$4"
     @scripts/song-times-table --model "$1" target/device/song-times-model.txt
 
