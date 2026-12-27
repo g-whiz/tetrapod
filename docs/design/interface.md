@@ -386,7 +386,7 @@ The name of a button says what it opens, on every screen (OD-157). What this is 
 | --- | --- |
 | HOME | A tap goes up one level, and in the overview it opens the list of projects. Holding it leads to the overview (OD-110). In the picker, it cancels (OD-140). Held with OCT- or OCT+, it changes the octave on screens with pages (proposal, described below). |
 | EDIT | When released, opens whatever is selected (OD-109) or held (OD-66). Held with OCT- or OCT+, it undoes or redoes one step (OD-116). |
-| SEQ | Opens the steps of the clip. On the overview, it opens the scenes. Held while a knob turns, it automates the value of the knob (OD-157). |
+| SEQ | Opens the steps of the clip. On the overview, it opens the scenes. Held while a knob turns, it automates the value of the knob (OD-157). In a step editor, OCT- and OCT+ change the octave of the keys or the set of chops while it is held (Section 5.8). |
 | ENV | Opens how a sound changes over time (OD-157): the envelope of the synthesizer, the decay of a drum hit, or the shot mode, the fade-out, the attack, and the release of a chop (OD-164) |
 | LFO | Leads to the modulators (OD-157). Tapping it opens the view of the 16 modulators, from the overview (OD-106) or from inside a track (Section 5.10.2). Holding it shows this view on the overview (OD-104), and assigns a modulator on a screen with parameters (OD-108). |
 | FX | Opens the effects of the track (Section 5.10.1). In the mixer, it opens the two sends (OD-157). |
@@ -397,14 +397,14 @@ The name of a button says what it opens, on every screen (OD-157). What this is 
 | OCT-, OCT+ | Turn the pages on every screen that has pages (OD-112), which are 16 steps each in a step editor (OD-75). In the grid of the sampler, OCT+ opens the sound page (OD-163). On the other screens, they change the octave. While EDIT is held, they undo and redo (OD-116). |
 | PLAY/STOP, REC | Section 6.4 of `docs/design/sequencer.md` proposes what REC does, and what PLAY/STOP does during a count-in. There is no other proposal yet. |
 
-Where OCT- and OCT+ turn the pages, holding HOME and pressing one of them changes the octave of the keys (proposal, question 1 in Section 6). Holding HOME also leads to the overview (OD-110). The unit therefore waits for a short time before it goes there. If OCT- or OCT+ is pressed within this time, HOME neither leads to the overview nor counts as a tap.
+Where OCT- and OCT+ turn the pages of a sound, holding HOME and pressing one of them changes the octave of the keys (proposal, question 1 in Section 6). In the step editor of a melody, SEQ takes the place of HOME (Section 5.8). Holding HOME also leads to the overview (OD-110). The unit therefore waits for a short time before it goes there. If OCT- or OCT+ is pressed within this time, HOME neither leads to the overview nor counts as a tap.
 
 These proposals complete the functions of OD-157:
 
 - SAVE saves the project when it is released after a short press. If it is held for a short time, the screen for saving a preset opens, and the release does nothing more. HOME uses the same time.
 - GLO has no function when it is held. Pressed alone, it opens the settings of the project. Pressed while a clip is held, it opens those of the clip.
 - If the held thing has no function for a button, the button acts as if nothing were held. This matters on screens where the keys play notes.
-- SEQ acts when it is released. If a knob was turned in the meantime, the release opens nothing.
+- In a step editor, SEQ leads to the first screen of the track when it is released, because holding it has functions there (Section 5.8). If a knob was turned or another key or button was pressed in the meantime, the release does nothing. Once SEQ automates values on other screens, it is to act on its release there too.
 - On the overview and the mixer, holding SEQ automates nothing, because no lane reaches the values of the mixer (OD-14).
 - On the overview, ENV, FX, ARP, and a held SAVE act on the selected track.
 - ENV opens page 5 of a synthesizer (Section 5.11.1) and the first page of a hit (Section 5.11.4), because these pages hold the envelope and the decay. The shot mode, the fade-out, the attack, and the release of a chop get a page of their own, because the editor of a chop shows only the start, the end, and the waveform (OD-69).
@@ -518,6 +518,7 @@ The owner decided on 2026-12-27 what the black keys do in these two editors:
 - In a sampler clip, keys 9 and 10 choose the first and the second set of 8 chops. The place in the set stays (proposal).
 - The other keys do nothing and are dark.
 - The light of each key that works is solid, and that of the selected row pulses slowly. The key of the set in view pulses too (proposal).
+- Holding SEQ and pressing OCT- or OCT+ also shows the first or the second set of chops, at the same place in the set.
 - SELECT goes through all 16 chops, and the view follows into the other set (proposal).
 - If a step is held while another row is chosen, its note stays, and the knobs no longer change it (proposal).
 
@@ -538,6 +539,7 @@ These proposals complete the step editor of a melody (OD-76):
 - On the key of a note that began at an earlier step (OD-80), a single tap removes the note, and a double tap splits it at the selected step (Section 4.6). After the first tap, the unit waits about 250 ms for a second one before it removes the note.
 - Both parts of a split note keep its values. If there is no room for another note, nothing changes.
 - A note that starts at the selected step cannot be split, so a tap removes it at once.
+- Holding SEQ and pressing OCT- or OCT+ moves the keys by an octave (the owner's decision of 2026-12-27).
 - The view follows the selected step. When OCT+ or OCT- moves the view by 16 steps, the selected step therefore moves with it.
 
 Live recording is another way to enter a melody, and it comes later. Section 6 of `docs/design/sequencer.md` describes both ways, and Sections 5 and 6 of `docs/design/roadmap.md` give their order.
@@ -735,7 +737,7 @@ At present, all six parameters of the sampler belong to the whole track (Section
 
 The owner answers these questions, unless one names another way.
 
-1. Which control changes the octave of the keys in the step editor of a melody, and on other screens with pages where the keys play the instrument? OCT+ and OCT- turn the pages there (OD-112). Section 5.4 proposes to hold HOME and press OCT- or OCT+.
+1. Which control changes the octave of the keys on the pages of a synthesizer? OCT+ and OCT- turn the pages there (OD-112). Section 5.4 proposes to hold HOME and press OCT- or OCT+. For the step editor of a melody, the owner answered on 2026-12-27 (Section 5.8).
 2. Does the overview take up the breakwater of OD-54?
 3. Which screens do the screen keys open besides the overview and the mixer? Section 5.6 proposes two more and leaves two free.
 4. What do the black keys do in the grid of the sampler and on its other pages? The part about the step editors was answered on 2026-12-27 (Section 5.8).

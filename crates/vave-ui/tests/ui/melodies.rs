@@ -206,9 +206,10 @@ fn a_split_without_room_for_another_note_leaves_the_note_whole() {
 }
 
 #[test]
-fn presets_moves_the_keys_by_12_notes_and_the_octave_buttons_do_on_the_track() {
+fn seq_with_an_octave_button_moves_the_keys_by_12_notes() {
     let mut stage = melody();
-    stage.turn(Knob::Presets, 1);
+    stage.chord(button(Button::Seq), button(Button::OctaveUp));
+    assert_eq!(stage.interface.screen(), Screen::Steps);
     stage.tap(white(0));
     stage.tap(button(Button::Seq));
     for _ in 0..9 {
@@ -218,6 +219,19 @@ fn presets_moves_the_keys_by_12_notes_and_the_octave_buttons_do_on_the_track() {
     stage.tap(white(0));
     let numbers: Vec<_> = stage.notes(2, 0).iter().map(|note| note.2).collect();
     assert_eq!(numbers, [17, LOWEST + 12]);
+}
+
+#[test]
+fn seq_can_open_the_editor_and_move_the_keys_in_one_hold() {
+    let mut stage = Stage::new();
+    stage.turn(Knob::Select, 2);
+    stage.press(button(Button::Seq));
+    assert_eq!(stage.interface.screen(), Screen::Steps);
+    stage.tap(button(Button::OctaveUp));
+    stage.release(button(Button::Seq));
+    assert_eq!(stage.interface.screen(), Screen::Steps);
+    stage.tap(white(0));
+    assert_eq!(stage.notes(2, 0)[0].2, LOWEST + 12);
 }
 
 #[test]

@@ -76,6 +76,52 @@ fn the_black_keys_choose_a_chop_and_the_set_of_8_that_is_in_view() {
 }
 
 #[test]
+fn seq_with_an_octave_button_shows_the_other_8_chops() {
+    let mut stage = Stage::new();
+    stage.open(1, 0);
+    stage.tap(black(2));
+    let (seq, up, down) = (
+        button(Button::Seq),
+        button(Button::OctaveUp),
+        button(Button::OctaveDown),
+    );
+    stage.press(seq);
+    assert_eq!([down, up].map(|name| stage.is_lit(name)), [false, true]);
+    stage.tap(up);
+    assert_eq!([down, up].map(|name| stage.is_lit(name)), [true, false]);
+    stage.tap(up);
+    stage.release(seq);
+    assert_eq!(stage.interface.screen(), Screen::Steps);
+    stage.tap(white(0));
+    stage.chord(seq, down);
+    stage.tap(white(1));
+    assert_eq!(stage.notes(1, 0), [(0, 16, 10, 100), (1, 16, 2, 100)]);
+    stage.tap(seq);
+    assert_eq!(stage.interface.screen(), Screen::Track);
+}
+
+#[test]
+fn seq_leaves_the_editor_when_it_goes_up_unless_it_was_used() {
+    let uses: [fn(&mut Stage); 4] = [
+        |stage| stage.turn(Knob::One, 1),
+        |stage| stage.tap(white(3)),
+        |stage| stage.tap(button(Button::Play)),
+        |stage| stage.tap(button(Button::OctaveUp)),
+    ];
+    let mut stage = drums();
+    stage.press(button(Button::Seq));
+    assert_eq!(stage.interface.screen(), Screen::Steps);
+    for use_it in uses {
+        let mut stage = stage.fork();
+        use_it(&mut stage);
+        stage.release(button(Button::Seq));
+        assert_eq!(stage.interface.screen(), Screen::Steps);
+    }
+    stage.release(button(Button::Seq));
+    assert_eq!(stage.interface.screen(), Screen::Track);
+}
+
+#[test]
 fn another_row_ends_the_hold_of_a_step() {
     let mut stage = drums();
     stage.press(white(4));

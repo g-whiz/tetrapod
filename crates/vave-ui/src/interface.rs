@@ -279,6 +279,7 @@ pub struct Interface {
     tapped: Option<TappedNote>,
     home: Home,
     edit: EditButton,
+    seq: Seq,
     /// The knob that turned last with every key up, since when nothing else happened.
     turned: Option<(Knob, Time)>,
     /// The last edit that the song refused, for a caller that reports it.
@@ -309,6 +310,15 @@ enum EditButton {
     Used,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Seq {
+    Up,
+    /// The release leaves the step editor.
+    Down,
+    /// It has opened the step editor, or another control used it, so its release does nothing.
+    Used,
+}
+
 /// What EDIT opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Target {
@@ -329,6 +339,8 @@ enum OctaveMove {
     Steps(i8),
     /// Moves the keys by an octave.
     Octave,
+    /// Selects this chop, which is in the other set of 8.
+    Chop(u8),
     /// Shows this page of a sound.
     SoundPage(u8),
 }
@@ -372,6 +384,7 @@ impl Interface {
             tapped: None,
             home: Home::Up,
             edit: EditButton::Up,
+            seq: Seq::Up,
             turned: None,
             refusal: None,
             projects: None,
@@ -527,6 +540,9 @@ impl Interface {
         }
         self.events = self.events.wrapping_add(1);
         self.begin_gesture(event, session, now);
+        if self.seq == Seq::Down && !matches!(event, Event::Release(_)) {
+            self.seq = Seq::Used;
+        }
         match event {
             Event::Press(Control::Key(key)) => self.press_key(key, session, now),
             Event::Release(Control::Key(key)) => self.release_key(key, session, now),
@@ -542,6 +558,11 @@ impl Interface {
                 if let EditButton::Down(target) = core::mem::replace(&mut self.edit, EditButton::Up)
                 {
                     self.open(target, session);
+                }
+            }
+            Event::Release(Control::Button(Button::Seq)) => {
+                if core::mem::replace(&mut self.seq, Seq::Up) == Seq::Down {
+                    self.show(Screen::Track, session);
                 }
             }
             Event::Release(Control::Button(_)) => {}
@@ -983,6 +1004,7 @@ impl Interface {
             Control::Key(key) => self.release_key(key, session, now),
             Control::Button(Button::Home) => self.home = Home::Up,
             Control::Button(Button::Edit) => self.edit = EditButton::Up,
+            Control::Button(Button::Seq) => self.seq = Seq::Up,
             Control::Button(_) => {}
         }
     }
@@ -1041,8 +1063,8 @@ impl Interface {
 
     /// Does what the light of a button promises.
     ///
-    /// Any press also uses up what is held: a held note stays, and a held HOME or EDIT does
-    /// nothing when it goes up. HOME and EDIT go down where they are dark, too, because
+    /// Any press also uses up what is held: a held note stays, and a held HOME, EDIT, or SEQ
+    /// does nothing when it goes up. HOME and EDIT go down where they are dark, too, because
     /// holding them has a function of its own.
     fn press_button(&mut self, button: Button, session: &mut Session, now: Time) {
         self.keep_held_notes();
@@ -1066,10 +1088,12 @@ impl Interface {
             return;
         }
         match button {
-            Button::Seq | Button::Env if light == Light::Pulse => {
-                self.show(Screen::Track, session);
+            Button::Seq if light == Light::Pulse => self.seq = Seq::Down,
+            Button::Seq => {
+                self.seq = Seq::Used;
+                self.open_steps(self.clip(), session);
             }
-            Button::Seq => self.open_steps(self.clip(), session),
+            Button::Env if light == Light::Pulse => self.show(Screen::Track, session),
             Button::Env => {
                 if let Some(page) = self.envelope_page(session) {
                     self.show_page(page);
@@ -1317,7 +1341,17 @@ impl Interface {
             let page = page.checked_add_signed(direction)?;
             (usize::from(page) < count).then_some(page)
         };
+        let octave =
+            || ((self.octave() + direction).abs() <= FURTHEST_OCTAVE).then_some(OctaveMove::Octave);
         match (self.screen, Session::kind(self.track)) {
+            (Screen::Steps, TrackKind::Synthesizer) if self.seq != Seq::Up => octave(),
+            (Screen::Steps, kind) if self.seq != Seq::Up => {
+                let sound = SOUNDS_IN_VIEW.cast_signed() * direction;
+                let sound = self.sound().checked_add_signed(sound);
+                sound
+                    .filter(|sound| *sound < kind.sounds())
+                    .map(OctaveMove::Chop)
+            }
             (Screen::Steps, TrackKind::Drums | TrackKind::Sampler) => {
                 page_beside(self.page, PAGES.into()).map(OctaveMove::StepPage)
             }
@@ -1327,9 +1361,7 @@ impl Interface {
                     .filter(|_| self.step_after(steps) != self.step)
                     .map(|_| OctaveMove::Steps(steps))
             }
-            (Screen::Track, TrackKind::Synthesizer) => {
-                ((self.octave() + direction).abs() <= FURTHEST_OCTAVE).then_some(OctaveMove::Octave)
-            }
+            (Screen::Track, TrackKind::Synthesizer) => octave(),
             (Screen::Sound, _) => {
                 let count = self.sound_pages(session).len();
                 page_beside(self.sound_page(session), count).map(OctaveMove::SoundPage)
@@ -1359,7 +1391,11 @@ impl Interface {
                 self.page = page;
             }
             Some(OctaveMove::Steps(steps)) => self.turn_step(steps, session),
-            Some(OctaveMove::Octave) => self.change_octave(direction),
+            Some(OctaveMove::Octave) => {
+                self.finish_tap(session);
+                self.change_octave(direction);
+            }
+            Some(OctaveMove::Chop(number)) => self.show_sound(number, session),
             Some(OctaveMove::SoundPage(page)) => self.show_page(page),
         }
     }
@@ -1410,9 +1446,6 @@ impl Interface {
                     };
                 } else if self.screen == Screen::Chop {
                     self.change_break(detents, session, now);
-                } else if self.shows_melody() {
-                    self.finish_tap(session);
-                    self.change_octave(detents);
                 }
                 return;
             }

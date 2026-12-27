@@ -170,7 +170,7 @@ fn screens() -> Vec<Stage> {
 #[test]
 fn a_button_is_lit_exactly_where_a_short_press_does_something() {
     type Way = (&'static str, fn(&mut Stage));
-    let ways: [Way; 6] = [
+    let ways: [Way; 7] = [
         ("new", |_| {}),
         ("playing", |stage| {
             stage.tap(button(Button::Play));
@@ -182,6 +182,7 @@ fn a_button_is_lit_exactly_where_a_short_press_does_something() {
         ("a key is down", |stage| stage.press(white(1))),
         ("EDIT is down", |stage| stage.press(button(Button::Edit))),
         ("HOME is down", |stage| stage.press(button(Button::Home))),
+        ("SEQ is down", |stage| stage.press(button(Button::Seq))),
     ];
     let screens = screens();
     let mut seen: Vec<Screen> = Vec::new();
