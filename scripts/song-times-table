@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 USAGE = """usage: song-times-table [--emulator] TIMES COST
+       song-times-table --model TIMES MODEL
 
 Prints what the songs of the real engine take, beside the estimate. TIMES holds the
 answers of vave-unit to at least 54 status requests, after the test command play-demo was
@@ -17,6 +18,9 @@ interrupts, which a loop of known length shows. The estimate holds no misses of 
 With --emulator, TIMES comes from the emulator, whose instructions take one cycle each.
 The table then compares numbers of instructions, and the program exits 1 when a song
 differs from the estimate by more than 3 percent without the interrupts.
+
+With --model, MODEL holds the same reports from the emulator with a model of the caches.
+The program prints both beside each other.
 
 Exits 1 when a report is missing or a file holds something else."""
 
@@ -78,7 +82,33 @@ def read_cost(path, column):
     return songs
 
 
+def compare(measured_path, model_path):
+    """Prints the times of the unit beside those of a model."""
+    rounds, measured = read_times(measured_path)
+    _, modelled = read_times(model_path)
+    shares = [1 - reports[LOOP][1] / reports[LOOP][0] for reports in (measured, modelled)]
+    print(f"thousands of cycles, {rounds} measured rounds")
+    print(f"the interrupts take {shares[0]:.1%}, and {shares[1]:.1%} in the model")
+    print(f"{'song':<10} {'part':<14} {'measured':>8} {'model':>7} {'error':>7}")
+
+    def show(name, part, place, value):
+        times = [reports[place][value] / FRACTION * 320 / CRYSTAL_MHZ / 1000 for reports in (measured, modelled)]
+        print(f"{name:<10} {part:<14} {times[0]:8.1f} {times[1]:7.1f} {times[1] / times[0] - 1:+7.1%}")
+
+    for number, song in enumerate(SONGS):
+        names = [f"{kind} {place}" for place, kind in enumerate(TRACKS[song], 1)]
+        for part, name in enumerate([*BUDGETS, *names, *MIXER]):
+            show(song, name, number * PARTS + part, 1)
+    names = [f"{kind} {place}" for place, kind in enumerate(TRACKS["busy"], 1)]
+    for stage, name in enumerate([*names, *MIXER]):
+        for run in range(3):
+            show(f"run {run + 1}", name, LOOP + 1 + stage, run)
+    return 0
+
+
 def main(argv):
+    if argv[:1] == ["--model"] and len(argv) == 3:
+        return compare(*argv[1:])
     emulated = argv[:1] == ["--emulator"]
     paths = argv[emulated:]
     if len(paths) != 2 or paths[0] in ("-h", "--help"):

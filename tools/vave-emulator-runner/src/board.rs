@@ -9,7 +9,8 @@ use fm1_soc::{
 };
 
 use crate::{
-    bus::{BoardBus, State},
+    bus::{BoardBus, State, is_in_flash},
+    chip_model::ChipTime,
     cost::Meter,
     cpu1::{Cpu1, Program},
     machine::{ENTRY_OFFSET, FLASH_WINDOW},
@@ -318,7 +319,12 @@ impl Board {
         self.steps_singly = true;
         let stop = self.advance(1);
         self.steps_singly = false;
-        match (stop?, self.stepped) {
+        self.meter_step(stop?, meter)
+    }
+
+    /// Adds the cost of the last single step to `meter`.
+    fn meter_step(&mut self, stop: Stop, meter: &mut Meter) -> Result<(), String> {
+        match (stop, self.stepped) {
             (Stop::Budget, None) => Ok(()),
             (Stop::Budget, Some(address)) => meter.add(address, self.cpu.pc, || {
                 (0..3).fold(0, |window, place| {
@@ -330,6 +336,29 @@ impl Board {
                 Err("the image reset the chip".to_owned())
             }
         }
+    }
+
+    /// Runs one instruction like [`step`](Self::step), and lets the time pass that it takes
+    /// by the model `time`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description as [`step`](Self::step) does.
+    pub(crate) fn step_in_time(&mut self, time: &mut ChipTime) -> Result<(), String> {
+        self.bus.flash_reads.get_or_insert_default().clear();
+        self.stepped = None;
+        self.steps_singly = true;
+        let stop = self.advance(1);
+        self.steps_singly = false;
+        let reads = self.bus.flash_reads.take().unwrap_or_default();
+        self.meter_step(stop?, &mut time.meter)?;
+        if let Some(address) = self.stepped {
+            let in_flash = is_in_flash(address).then_some((address, time.meter.end() - 1));
+            let passed = time.pass(in_flash, &reads);
+            self.bus.soc.add_ticks(passed);
+        }
+        self.bus.flash_reads = Some(reads);
+        Ok(())
     }
 
     /// Returns the pointer of the main stack, or `None` during an interrupt, which has a

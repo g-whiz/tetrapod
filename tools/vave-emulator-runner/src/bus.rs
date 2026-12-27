@@ -12,6 +12,7 @@ use crate::{
     cpu1::{CPU1_CONTROL, CPU1_HOLD, CPU1_RUN, Cpu1, Program, visible_control},
     hold::{ENABLED_FAULTS, FAULTS_ENABLE, HoldWatch},
     host_reads::{ENDPOINT_ACCESS, HostReads},
+    machine::{FLASH_WINDOW, FLASH_WINDOW_BYTES},
     panel::{PanelLog, Transfer},
 };
 
@@ -149,9 +150,25 @@ pub(crate) struct BoardBus {
     wrong_mode_since: Option<u64>,
     system_reset_cause: u8,
     misuse: Option<String>,
+    /// The first and the last address of each read of a constant in flash, if wanted.
+    pub(crate) flash_reads: Option<Vec<(u32, u32)>>,
+}
+
+/// Returns whether an address lies in the window through which programs see the flash.
+pub(crate) const fn is_in_flash(address: u32) -> bool {
+    address >= FLASH_WINDOW && address - FLASH_WINDOW < FLASH_WINDOW_BYTES
 }
 
 impl BoardBus {
+    #[inline]
+    fn note_flash_read(&mut self, address: u32, bytes: u32) {
+        if let Some(reads) = &mut self.flash_reads
+            && is_in_flash(address)
+        {
+            reads.push((address, address + bytes - 1));
+        }
+    }
+
     pub(crate) fn new(mut soc: Soc) -> Self {
         let mut clock = ClockWatch::default();
         clock.reset(&mut soc);
@@ -177,6 +194,7 @@ impl BoardBus {
             wrong_mode_since: None,
             system_reset_cause: SYSTEM_POWER_ON,
             misuse: None,
+            flash_reads: None,
         }
     }
 
@@ -468,14 +486,17 @@ fn usb_crc(data: &[u8]) -> u16 {
 impl Bus for BoardBus {
     fn read8(&mut self, address: u32) -> u8 {
         self.clock.note_read(address);
+        self.note_flash_read(address, 1);
         self.soc.read8(address)
     }
     fn read16(&mut self, address: u32) -> u16 {
         self.clock.note_read(address);
+        self.note_flash_read(address, 2);
         self.soc.read16(address)
     }
     fn read32(&mut self, address: u32) -> u32 {
         self.clock.note_read(address);
+        self.note_flash_read(address, 4);
         match address {
             ADC_CONTROL if self.adc_is_stuck => self.soc.read32(address) & !ADC_DONE,
             DISPLAY_CONTROL if self.display_is_stuck() => self.soc.read32(address) & !TRANSFER_DONE,

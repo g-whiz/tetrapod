@@ -1,4 +1,5 @@
 use crate::{
+    chip_model::{ChipModel, ChipTime},
     machine::power_on,
     prototype::Script,
     unit::{STATUS, read_status},
@@ -12,6 +13,12 @@ const START_MILLIS: u64 = 2_000;
 /// The time for several rounds of the measurement.
 const MEASURED_MILLIS: u64 = 3_000;
 
+/// The same with the time of the chip, in which a round takes about 0.7 s.
+const MEASURED_CHIP_MILLIS: u64 = 900;
+const START_CHIP_MILLIS: u64 = 100;
+/// The time for an answer, which waits until the image has played its block.
+const ANSWER_MILLIS: u64 = 30;
+
 /// Lets a test build time the songs of the real engine, and returns the four values of each
 /// report in the ticks of the emulated crystal.
 ///
@@ -23,25 +30,68 @@ const MEASURED_MILLIS: u64 = 3_000;
 /// Returns a description of the first thing that is wrong: the image faults or plays a
 /// sample, an answer is missing, or the reports do not come in their order.
 pub fn measure_songs(image: &[u8]) -> Result<Vec<[u32; 4]>, String> {
+    let mut script = start(image)?;
+    play_demo(&mut script);
+    wait(&mut script, MEASURED_MILLIS)?;
+    collect(&mut script, wait)
+}
+
+/// Does the same as [`measure_songs`] in the time that the chip needs by a model, so a tick
+/// stands for 1/24 us as on the chip.
+///
+/// # Errors
+///
+/// Returns a description as [`measure_songs`] does, or of an instruction whose cost no
+/// source gives.
+pub fn measure_songs_in_time(image: &[u8], model: ChipModel) -> Result<Vec<[u32; 4]>, String> {
+    let mut script = start(image)?;
+    let mut time = ChipTime::new(model);
+    let mut wait = |script: &mut Script, millis| {
+        let end = script.board.soc().periph.ms() + millis;
+        while script.board.soc().periph.ms() < end {
+            script.board.step_in_time(&mut time)?;
+        }
+        Ok(())
+    };
+    wait(&mut script, START_CHIP_MILLIS)?;
+    play_demo(&mut script);
+    wait(&mut script, MEASURED_CHIP_MILLIS)?;
+    collect(&mut script, wait)
+}
+
+/// Returns a board on which the image has started and plays the demonstration.
+fn start(image: &[u8]) -> Result<Script, String> {
     let mut script = Script::new(power_on(image), b"");
     script.board.bus().soc.usb_plug();
-    let wait = |millis, script: &mut Script| match script.wait(millis) {
+    wait(&mut script, START_MILLIS)?;
+    play_demo(&mut script);
+    wait(&mut script, 100)?;
+    Ok(script)
+}
+
+fn play_demo(script: &mut Script) {
+    script.board.bus().soc.usb.midi_send(&PLAY_DEMO);
+}
+
+fn wait(script: &mut Script, millis: u64) -> Result<(), String> {
+    match script.wait(millis) {
         Ok(0) => Ok(()),
         Ok(level) => Err(format!("the image played a sample of {level}")),
         Err(error) => Err(error.to_string()),
-    };
-    wait(START_MILLIS, &mut script)?;
-    for _ in 0..2 {
-        script.board.bus().soc.usb.midi_send(&PLAY_DEMO);
-        wait(100, &mut script)?;
     }
-    wait(MEASURED_MILLIS, &mut script)?;
+}
+
+/// Asks for every report, and lets time pass with `wait`.
+fn collect(
+    script: &mut Script,
+    mut wait: impl FnMut(&mut Script, u64) -> Result<(), String>,
+) -> Result<Vec<[u32; 4]>, String> {
     let mut reports = Vec::new();
     for number in 0..REPORTS {
         let usb = &mut script.board.bus().soc.usb;
         usb.midi_take();
         usb.midi_send(&STATUS);
-        wait(50, &mut script)?;
+        wait(script, ANSWER_MILLIS)?;
         let messages = script.board.bus().soc.usb.midi_take();
         let [message] = messages.as_slice() else {
             return Err(format!("expected one status, found {messages:02x?}"));

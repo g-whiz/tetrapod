@@ -459,6 +459,12 @@ song-times FILE: (device-build "vave-dsp-check")
     @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin >target/device/cost.txt
     @scripts/song-times-table "$1" target/device/cost.txt
 
+# Print what the songs of the real engine take on the unit, beside a model of the chip with its caches, which takes some minutes. FILE holds the answers as for song-times, and the source has to be that of the image that gave them. CODE and DATA describe the caches as SIZE:WAYS:LINE:RULE:MISS, with KiB, bytes, lru, tree, fifo or random, and the cycles of a miss
+[group('device')]
+song-times-model FILE CODE="32:8:64:lru:520" DATA="32:8:64:lru:520": (device-build "vave-firmware-test")
+    @scripts/emulator-runner run -- song-times-with-caches target/device/vave-firmware-test.bin target/device/song-times-model.txt "$2" "$3"
+    @scripts/song-times-table --model "$1" target/device/song-times-model.txt
+
 # Estimate the cycles that each screen of the interface needs, for a whole picture, for a later one, and for the slowest step, from the instructions that the emulator runs. The four scenes of the demo play, then full clips, and then clips with long notes. Fails when a step needs more than 20 % of a block of audio
 [group('device')]
 device-drawing-cost: (device-build "vave-drawing-cost")

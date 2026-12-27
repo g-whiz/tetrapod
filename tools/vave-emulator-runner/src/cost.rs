@@ -437,6 +437,8 @@ pub struct Meter {
     paired: Option<Class>,
     code_lines: HashSet<u32>,
     last_line: Option<u32>,
+    /// The first address after the last instruction.
+    end: u32,
 }
 
 /// Spreads the addresses of the instructions of one image, which an attacker does not choose.
@@ -483,6 +485,7 @@ impl Meter {
             ),
         };
         let end = address + instruction.length;
+        self.end = end;
         let last_line = (end - 1) / CACHE_LINE;
         if self.last_line != Some(address / CACHE_LINE) || last_line != address / CACHE_LINE {
             self.code_lines.extend(address / CACHE_LINE..=last_line);
@@ -550,6 +553,16 @@ impl Meter {
     /// Returns the cost since the last call.
     pub fn take(&mut self) -> Cost {
         core::mem::take(&mut self.cost)
+    }
+
+    /// Returns the calibrated estimate since the start, in tenths of a cycle.
+    pub(crate) const fn calibrated_tenths(&self) -> u64 {
+        self.calibrated.now
+    }
+
+    /// Returns the first address after the last instruction.
+    pub(crate) const fn end(&self) -> u32 {
+        self.end
     }
 
     /// Returns the address of each instruction that ran, in no order.

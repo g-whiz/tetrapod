@@ -10,10 +10,11 @@ use std::{
 };
 
 use vave_emulator_runner::{
-    BlockCost, Cost, CostFigure, ImageCost, Output, Package, RamTimingCheck, Step, StopAt,
-    check_block, check_instrument, check_prototype, check_ram_reader, check_ram_timing,
-    check_recovery, check_results, compare_cost_table, emulator_package, holds_log_register,
-    largest_stages, measure_cost, measure_drawing, measure_songs, record, report_ram_timing,
+    BlockCost, CacheShape, ChipModel, Cost, CostFigure, ImageCost, Output, Package, RamTimingCheck,
+    Step, StopAt, check_block, check_instrument, check_prototype, check_ram_reader,
+    check_ram_timing, check_recovery, check_results, compare_cost_table, emulator_package,
+    holds_log_register, largest_stages, measure_cost, measure_drawing, measure_songs,
+    measure_songs_in_time, record, report_ram_timing,
 };
 use vave_kernels::{BLOCK_FRAMES, RESULTS_END, load::Stage};
 use vave_ram_timing::{CASES, FIRST_COMMAND, IMAGE_START, RESULT_WORDS, RESULTS_START, Results};
@@ -22,6 +23,7 @@ const USAGE: &str = "usage: vave-emulator-runner CHECK IMAGE ...
        vave-emulator-runner package PACKAGE OUTPUT
        vave-emulator-runner emulator-package IMAGE OUTPUT
        vave-emulator-runner song-times IMAGE OUTPUT
+       vave-emulator-runner song-times-with-caches IMAGE OUTPUT CODE DATA
        vave-emulator-runner ram-timing-estimate PROGRAM OUTPUT
        vave-emulator-runner ram-timing-executed PROGRAM OUTPUT
        vave-emulator-runner ram-timing-arguments
@@ -71,6 +73,11 @@ emulator-package packs IMAGE into a .fwsc file that the web version of the
 emulator opens. Never install it on a unit.
 song-times lets a test build time the songs of the real engine, and writes its
 reports to OUTPUT, one in each line, as vave-unit prints them.
+song-times-with-caches does the same in the time that the chip needs by a model
+of its caches. CODE and DATA describe the caches for the instructions and for the
+constants as SIZE:WAYS:LINE:RULE:MISS, with the size in KiB, the bytes of a line,
+the rule lru, tree, fifo, or random, and the cycles of a miss. DATA can be
+shared:MISS for constants in the cache of the instructions.
 ram-timing-estimate writes the results that PROGRAM would give if the lowest
 estimate were right, in the form that ram-timing-report reads.
 ram-timing-executed runs the check ram-timing, and writes the address of each
@@ -96,7 +103,14 @@ fn main() -> io::Result<ExitCode> {
         ("emulator-package", [image, output]) => {
             return convert(image, output, |image| Ok((emulator_package(image), None)));
         }
-        ("song-times", [image, output]) => return convert(image, output, song_times),
+        ("song-times", [image, output]) => {
+            return convert(image, output, |image| song_times(measure_songs(image)?));
+        }
+        ("song-times-with-caches", [image, output, code, data]) => {
+            return convert(image, output, |image| {
+                song_times(measure_songs_in_time(image, chip_model(code, data)?)?)
+            });
+        }
         ("ram-timing-estimate", [program, output]) => {
             return convert(program, output, |program| {
                 let summary = format!("wrote the lowest estimate to {output}");
@@ -199,9 +213,31 @@ fn unpack(file: &[u8]) -> Converted {
     Ok((package.application().to_vec(), Some(summary)))
 }
 
-fn song_times(image: &[u8]) -> Converted {
+/// Reads the shape of a cache, unless it is shared, and the cycles of a miss.
+fn cache(text: &str) -> Result<(Option<CacheShape>, u32), String> {
+    let (shape, cycles) = text
+        .rsplit_once(':')
+        .ok_or_else(|| format!("expected the cycles of a miss after the last colon of {text}"))?;
+    let cycles = cycles.parse::<u32>().map_err(|error| error.to_string())?;
+    let shape = (shape != "shared").then(|| shape.parse()).transpose()?;
+    Ok((shape, cycles))
+}
+
+fn chip_model(code: &str, data: &str) -> Result<ChipModel, String> {
+    let (Some(code), code_cycles) = cache(code)? else {
+        return Err("the cache for the instructions needs a shape".to_owned());
+    };
+    let (data, data_cycles) = cache(data)?;
+    Ok(ChipModel {
+        code,
+        data,
+        miss_cycles: [code_cycles, data_cycles],
+    })
+}
+
+fn song_times(reports: Vec<[u32; 4]>) -> Converted {
     let mut lines = Vec::new();
-    for [first, second, third, fourth] in measure_songs(image)? {
+    for [first, second, third, fourth] in reports {
         writeln!(lines, "values = {first} {second} {third} {fourth}")
             .map_err(|error| error.to_string())?;
     }
