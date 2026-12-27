@@ -14,9 +14,7 @@ mod gate;
 mod ring_modulator;
 
 use vave_dsp::Crossfade;
-use vave_mod::{
-    INSERT_PARAMETERS, ModuleDescriptor, ModuleKind, ParameterIndex, TICK_FRAMES, TrackModulation,
-};
+use vave_mod::{INSERT_PARAMETERS, ModuleDescriptor, ModuleKind, TICK_FRAMES};
 
 use crate::{COMPRESSOR, DISTORTION, EQ, FILTER, GATE, RING_MODULATOR, TickBuffer};
 use compressor::CompressorInsert;
@@ -57,24 +55,49 @@ const _: () = {
 };
 
 /// The values of the parameters of an insert effect in a tick, at the places of their numbers.
+///
+/// The later groups are absent for an effect with few parameters, because a track copies the
+/// values in each tick.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct InsertValues([f32; INSERT_PARAMETERS]);
+pub(crate) struct InsertValues {
+    first: [f32; GROUP],
+    second: Option<[f32; GROUP]>,
+    third: Option<[f32; GROUP]>,
+}
+
+/// The number of values in a group, which the compiler copies without a call.
+const GROUP: usize = INSERT_PARAMETERS / 3;
 
 impl InsertValues {
-    pub(crate) const ZERO: Self = Self([0.0; INSERT_PARAMETERS]);
+    /// The values without an effect.
+    pub(crate) const NONE: Self = Self {
+        first: [0.0; GROUP],
+        second: None,
+        third: None,
+    };
 
-    /// Takes the values of the module whose first parameter is `first`.
-    pub(crate) fn read(&mut self, modulation: &TrackModulation, first: ParameterIndex) {
-        let values = modulation.track_values::<INSERT_PARAMETERS>(first);
-        for (target, value) in self.0.iter_mut().zip(values.into_iter().flatten()) {
-            *target = *value;
-        }
+    /// Takes the values of a module with this number of parameters.
+    #[inline]
+    pub(crate) fn read(&mut self, values: &[f32; INSERT_PARAMETERS], count: usize) {
+        let ([first, second, third], []) = values.as_chunks() else {
+            return;
+        };
+        self.first = *first;
+        self.second = (count > GROUP).then_some(*second);
+        self.third = (count > 2 * GROUP).then_some(*third);
     }
 
     /// Returns the value of the parameter with a number, or 0 if there is none.
     #[inline]
     pub(crate) fn get(&self, number: u8) -> f32 {
-        let value = self.0.get(usize::from(number));
+        let place = usize::from(number);
+        let group = match place / GROUP {
+            0 => Some(&self.first),
+            1 => self.second.as_ref(),
+            2 => self.third.as_ref(),
+            _ => None,
+        };
+        let value = group.and_then(|group| group.get(place % GROUP));
         value.copied().unwrap_or_default()
     }
 }
