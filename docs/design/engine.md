@@ -1387,16 +1387,16 @@ The kernel `mixer` plays 8 blocks of noise on four tracks. Level, pan, and sends
 
 | Stage | At `"s"` | Hand-made stage of the full load | At 3 | Hand-made stage at 3 |
 | --- | --- | --- | --- | --- |
-| Four channels, with the peaks | 34,220 | 19,672 | 26,064 | 16,432 |
-| `Sum` | 38,586 | 16,732 | 41,121 | 16,732 |
-| `DelaySend` | 84,879 | 76,559 | 55,054 | 49,610 |
-| `ReverbSend` | 115,660 | 101,441 | 90,187 | 80,390 |
-| `Master` | 16,360 | 9,072 | 13,915 | 7,831 |
-| All | 289,705 | 223,476 | 226,341 | 170,995 |
+| Four channels, with the peaks | 40,480 | 19,512 | 30,168 | 16,432 |
+| `Sum` | 40,028 | 16,732 | 41,121 | 16,732 |
+| `DelaySend` | 84,868 | 76,430 | 55,054 | 49,610 |
+| `ReverbSend` | 115,620 | 101,496 | 90,187 | 80,390 |
+| `Master` | 16,315 | 9,896 | 13,915 | 7,831 |
+| All | 297,311 | 224,066 | 230,445 | 170,995 |
 
 The hand-made stages belong to `vave-kernels`, which stays at `"s"`.
 
-With the real stages, the slowest block of the full load therefore costs at most about 66,000 cycles more at `"s"` and 55,000 more at 3 (calculated from the table, and not from a load with these stages). That is the worst case of the kernel, in which all gains, the decay, and all levels move, and it adds up stages that need the most in different blocks. `Sum` uses a shorter loop for each bus whose gains rest, adds without a product while no track is muted, and clears a bus to which no track goes.
+With the real stages, the slowest block of the full load therefore costs at most about 73,000 cycles more at `"s"` and 59,000 more at 3 (calculated from the table, and not from a load with these stages). That is the worst case of the kernel, in which all gains, the decay, and all levels move, and it adds up stages that need the most in different blocks. `Sum` uses a shorter loop for each bus whose gains rest, adds without a product while no track is muted, and clears a bus to which no track goes.
 
 These changes saved cycles without a change of any bit of the output. The figures are for the slowest block of an earlier version of the kernel, in which no mute moved, so they are lower than those of the first table:
 
@@ -1557,7 +1557,7 @@ The last new note of each track always starts, even if it does not fit. What hap
 
 Of voices that started on the same frame, the one on the first track goes first, and within a track the one with the lowest index. New notes on the same frame go in the order in which they start. The choice is therefore always the same.
 
-The rules lead to two results that the words of the owner do not name. In some blocks with a cut, a voice stays although a newer one goes, and in others a new note never starts. A simulation played random songs on the two tracks of one core, with notes of random length and chords of up to 4, at pressure 0 and by the table of costs, before some figures of it rose by up to 1. It counts a skipped note as newer than every voice that stays. It charged each track 62 for its channel and inserts, against the 58 of the examples below (measured on the host):
+The rules lead to two results that the words of the owner do not name. In some blocks with a cut, a voice stays although a newer one goes, and in others a new note never starts. A simulation played random songs on the two tracks of one core, with notes of random length and chords of up to 4, at pressure 0 and by the table of costs, before some figures of it rose by up to 1. It counts a skipped note as newer than every voice that stays. It charged each track 62 for its channel and inserts, against the 59 of the examples below (measured on the host):
 
 | Core and tracks | Blocks with a cut in which an older voice stays or a new note is skipped | Blocks with a cut in which a new note is skipped |
 | --- | --- | --- |
@@ -1770,22 +1770,22 @@ The table takes a block of each planned load with division A and pressure 0 in w
 
 | Load | Left on CPU0 | Fewer voices | Left on CPU1 | Fewer voices |
 | --- | --- | --- | --- | --- |
-| `song-busy` with a usual patch | 12 | 0 of 5 | 19 | 0 of 8 |
-| `song-busy` with every parameter moving | -40 | 2 of 5 | -75 | 2 of 8 |
-| `song-breaks` | -59 | 3 of 5 | -134 | 3 of 8 |
-| `song-slowest` | -126 | 5 of 8 | -134 | 3 of 8 |
-| `song-synthesizers` | -126 | 5 of 8 | -17 | 2 of 8 |
+| `song-busy` with a usual patch | 10 | 0 of 5 | 17 | 0 of 8 |
+| `song-busy` with every parameter moving | -42 | 2 of 5 | -77 | 2 of 8 |
+| `song-breaks` | -61 | 3 of 5 | -136 | 3 of 8 |
+| `song-slowest` | -128 | 5 of 8 | -136 | 3 of 8 |
+| `song-synthesizers` | -128 | 5 of 8 | -19 | 2 of 8 |
 
 The kernels `song-*` play the real tracks. The table of costs gives more than they take. The sums take the notes that these kernels start (calculated from the table):
 
 | Kernel | By the table, CPU0 | By the kernel, CPU0 | By the table, CPU1 | By the kernel, CPU1 |
 | --- | --- | --- | --- | --- |
-| `song-busy` | 328 | 281 | 652 | 577 |
-| `song-slowest` | 466 | 463 | 799 | 712 |
+| `song-busy` | 330 | 282 | 654 | 578 |
+| `song-slowest` | 468 | 464 | 801 | 713 |
 
 One entry explains a part of the difference on CPU1. `MIXER` includes the EQ and the compressor of the master chain, which take 32 and which the engine does not have yet. The plan can therefore end voices in blocks that would fit by the kernels.
 
-`song-busy` with a usual patch therefore loses no voice, even in the block in which its kit replaces a cymbal and three snares and all other voices start. Four cymbals with a usual patch would take 66 more, which is 47 more than CPU1 has left, so voices would end in that block (calculated from the table).
+`song-busy` with a usual patch therefore loses no voice, even in the block in which its kit replaces a cymbal and three snares and all other voices start. Four cymbals with a usual patch would take 66 more, which is 49 more than CPU1 has left, so voices would end in that block (calculated from the table).
 
 With 44% of a block for CPU0 in place of 40%, 36 more are left there. On CPU0, `song-busy` with every parameter moving then loses 1 voice, `song-breaks` 2, and `song-slowest` 4.
 
@@ -1793,7 +1793,7 @@ An ordinary song has fewer voices than `song-busy` and does not start all of the
 
 #### What It Cannot Solve
 
-Stealing frees only voices. On CPU1, 233 for the mixer and 116 for the channels of two tracks with two distortions and a filter each are fixed, which is 47% of its limit. On CPU0, 116 are fixed, which is 31%. These costs also stay:
+Stealing frees only voices. On CPU1, 233 for the mixer and 118 for the channels of two tracks with two distortions and a filter each are fixed, which is 47% of its limit. On CPU0, 118 are fixed, which is 32%. These costs also stay:
 
 - The modulation. If all connections are used, two synthesizer tracks take 86 for it.
 - A change of an insert, in which the old and the new one both run. The dearest one, from an EQ to a new one, takes 79 in one slot, against 44 after it (Section 8.1). A movement of the reverb decay also stays.
@@ -1839,16 +1839,16 @@ These sizes were measured with `size_of` on a target with addresses of 32 bits:
 
 | Type | Bytes |
 | --- | --- |
-| `Engine` | 50,700 |
-| `Track` | 11,200, of the 15,360 that the limits allow without the reserved rows |
+| `Engine` | 51,884 |
+| `Track` | 11,496, of the 15,360 that the limits allow without the reserved rows |
 | `TrackModulation` | 5,732 |
 | `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,476, and 860 |
 | `InsertSlot` | 488 |
 | `TrackAudio` | 1,056 |
-| `TrackReport`, `Channel` | 64 and 80 |
+| `TrackReport`, `Channel` | 64 and 104 |
 | `Mixer`, without the lines of the delay and the reverb | 5,900 |
 
-A track has one instrument, because the old one fades out before the new one starts (Section 9). The second instrument of the table is therefore free.
+A track has one instrument, because the old one fades out before the new one starts (Section 9). The second instrument of the table is therefore free. The fade and what waits for its end take 272 bytes of the track (calculated).
 
 The largest parts of the kit are the last two ticks of its 4 voices, with 1,024 bytes, and the state of 4 hits, with 372 each. The largest model, `Metal`, takes 328 bytes. A hit shares its memory between a model and the parts of a hybrid hit, because it never has both, and the noise shares the memory of the decoder. The kit needs no `ParameterTable`, because its parameters follow each other in the patch.
 
@@ -1887,9 +1887,9 @@ The limits leave room for what exists. These depths include every function below
 | The function of the kernel `synthesizer` that makes a synthesizer in its place | 112 |
 | `Instrument::replace`, which starts a new instrument in its place | 164 |
 | `ReverbSend::run` | 1,792 |
-| `Track::render`, with the frame of the kernels `song-*`, into which the compiler puts it | 3,840, through `Kit::render` |
+| `Track::render`, with the frame of the kernels `song-*`, into which the compiler puts it | 3,832, through `Kit::render` |
 
-The largest frames of the engine in these songs are those of `Kit::render` with 2,012 bytes and `Track::render` with 1,220. All stay below 2 KiB, and `Kit::render` by only 36 bytes. A larger model has to come with a smaller frame there.
+The largest frames of the engine in these songs are those of `Kit::render` with 2,012 bytes and `Track::render` with 1,212. All stay below 2 KiB, and `Kit::render` by only 36 bytes. A larger model has to come with a smaller frame there.
 
 `Synthesizer::new` returns the synthesizer by value, and a function that stores the result has a frame of 2,544 bytes, which is above the limit of 2 KiB. Only tests on the host use it. A track therefore starts from the constant `Synthesizer::EMPTY`, which then follows the patch. `Sampler::new` also returns by value, but `Instrument::replace` has a frame of only 116 bytes. Rust does not promise that a constant reaches its place without a copy, so a new compiler can change these figures.
 
@@ -2281,7 +2281,7 @@ Questions for a measurement or a later design:
 | 9 | Does the analogue output of the unit block a DC offset? No source of this project says so. | Nothing relies on it |
 | 10 | Does the DC blocker ahead of the limiter (Section 8.2.4) suit the owner? | The DC blocker at 5 Hz |
 | 18 | How far does the time of a block on the unit lie above its plan, with cache misses and flash reads? Above 9%, the pressure can stay too high (Section 10.1). | The costs of the table, and the pressure as it is |
-| 19 | Do inserts of the same kind crossfade at a `load`? Without this, an EQ that gets 18 dB at the low shelf in one tick clicks at -22.6 dB under a tone that goes on (measured in simulation). With it, the block of the load takes 71 thousand cycles more in a trial with a distortion, a filter, and a distortion, and CPU0 has 22 left for this in `song-load` (Section 5.6 of `docs/design/benchmark.md`). The old instrument has faded out before the new values arrive (Section 9), so no tone of it goes on through the jump. What the insert still holds does, and so do notes that start in the same tick. | No crossfade |
+| 19 | Do inserts of the same kind crossfade at a `load`? Without this, an EQ that gets 18 dB at the low shelf in one tick clicks at -22.6 dB under a tone that goes on (measured in simulation). With it, the block of the load takes 71 thousand cycles more in a trial with a distortion, a filter, and a distortion, and CPU0 has 20 left for this in `song-load` (Section 5.6 of `docs/design/benchmark.md`). The old instrument has faded out before the new values arrive (Section 9), so no tone of it goes on through the jump. What the insert still holds does, and so do notes that start in the same tick. | No crossfade |
 
 ## 17. Security Considerations
 
