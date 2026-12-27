@@ -8,6 +8,9 @@ use crate::{Frequency, SAMPLE_RATE, parameter::parameter};
 
 const TURN: f32 = 4_294_967_296.0;
 
+/// The number of samples that an oscillator computes at once where its wave has no step.
+const GROUP: u32 = 4;
+
 parameter! {
     /// The part of a cycle for which a pulse is high, from 0.05 to 0.95.
     ///
@@ -129,6 +132,18 @@ impl Oscillator {
         self.run(shape, output, |output, sample| *output += sample);
     }
 
+    /// Moves `output` by `amount` of the way to the next samples. An amount of 0 leaves it as it
+    /// is, and one of 1 replaces it.
+    ///
+    /// The result is the same as that of [`render`](Self::render) into a second buffer and
+    /// [`Ramp::blend`](crate::Ramp::blend) with a ramp that rests. The function is safe to
+    /// call in the audio path.
+    pub fn blend(&mut self, shape: Shape, amount: f32, output: &mut [f32]) {
+        self.run(shape, output, |output, sample| {
+            *output += amount * (sample - *output);
+        });
+    }
+
     #[inline]
     fn run(&mut self, shape: Shape, output: &mut [f32], put: impl Fn(&mut f32, f32)) {
         if self.shape != Some(shape) {
@@ -137,34 +152,75 @@ impl Oscillator {
             self.shape = Some(shape);
         }
         match shape {
-            Shape::Saw => self.run_with(output, put, Self::advance_saw),
-            Shape::Pulse(width) => {
-                let end = to_phase(width.value());
-                let mut level = pulse(self.phase, end);
-                self.run_with(output, put, |oscillator| {
-                    oscillator.advance_pulse(end, &mut level)
-                });
-            }
+            Shape::Saw => self.run_saw(output, put),
+            Shape::Pulse(width) => self.run_pulse(to_phase(width.value()), output, put),
         }
     }
 
+    /// Returns the lowest phase from which the next [`GROUP`] samples can pass the end of a
+    /// turn. From every phase below it, none of them does.
     #[inline]
-    fn run_with(
-        &mut self,
-        output: &mut [f32],
-        put: impl Fn(&mut f32, f32),
-        mut advance: impl FnMut(&mut Self) -> f32,
-    ) {
-        let (groups, rest) = output.as_chunks_mut::<4>();
-        for [first, second, third, fourth] in groups {
-            put(first, advance(self));
-            put(second, advance(self));
-            put(third, advance(self));
-            put(fourth, advance(self));
+    fn wrap_limit(&self) -> u32 {
+        let distance = self.increment.checked_mul(GROUP);
+        distance.map_or(0, |distance| u32::MAX - distance)
+    }
+
+    #[inline]
+    fn run_saw(&mut self, output: &mut [f32], put: impl Fn(&mut f32, f32)) {
+        let wrap_limit = self.wrap_limit();
+        let mut this = *self;
+        let (groups, rest) = output.as_chunks_mut();
+        for group in groups {
+            if this.phase < wrap_limit {
+                let [first, second, third, fourth]: &mut [f32; GROUP as usize] = group;
+                let mut next = || {
+                    this.phase += this.increment;
+                    saw(this.phase)
+                };
+                put(first, this.held);
+                put(second, next());
+                put(third, next());
+                put(fourth, next());
+                this.held = next();
+            } else {
+                cold_path();
+                for sample in group {
+                    put(sample, this.advance_saw());
+                }
+            }
         }
         for sample in rest {
-            put(sample, advance(self));
+            put(sample, this.advance_saw());
         }
+        *self = this;
+    }
+
+    /// Plays a pulse that falls at `end`.
+    #[inline]
+    fn run_pulse(&mut self, end: u32, output: &mut [f32], put: impl Fn(&mut f32, f32)) {
+        let wrap_limit = self.wrap_limit();
+        let mut this = *self;
+        let mut level = pulse(this.phase, end);
+        let (groups, rest) = output.as_chunks_mut();
+        for group in groups {
+            if this.phase < wrap_limit && this.phase.wrapping_sub(end) < wrap_limit {
+                let [first, others @ ..]: &mut [f32; GROUP as usize] = group;
+                put(first, mem::replace(&mut this.held, level));
+                for sample in others {
+                    put(sample, level);
+                }
+                this.phase += GROUP * this.increment;
+            } else {
+                cold_path();
+                for sample in group {
+                    put(sample, this.advance_pulse(end, &mut level));
+                }
+            }
+        }
+        for sample in rest {
+            put(sample, this.advance_pulse(end, &mut level));
+        }
+        *self = this;
     }
 
     #[inline]

@@ -1,7 +1,7 @@
 use core::{f64::consts::PI, ops::Range};
 
 use vave_dsp::{
-    Frequency,
+    Frequency, Ramp,
     oscillator::{Oscillator, Shape, Width},
 };
 
@@ -211,6 +211,47 @@ fn a_phase_starts_the_same_wave_at_a_later_place() {
         Oscillator::with_phase(frequency, 1 << 30).render(shape, &mut late);
         for (early, late) in early[17..].iter().zip(&late[1..]) {
             assert!((early - late).abs() < 1e-3, "{early} {late}");
+        }
+    }
+}
+
+fn bits(samples: &[f32]) -> Vec<u32> {
+    samples.iter().map(|sample| sample.to_bits()).collect()
+}
+
+#[test]
+fn a_long_run_gives_the_same_bits_as_single_samples() {
+    for hertz in [
+        1.0, 27.5, 997.3, 5512.5, 11_024.0, 11_025.0, 11_026.0, 14_700.0, 20_000.0,
+    ] {
+        for shape in [Shape::Saw, pulse(0.05), pulse(0.5), pulse(0.95)] {
+            for phase in [0, 1 << 30, u32::MAX - 7] {
+                let mut together = Oscillator::with_phase(frequency(hertz), phase);
+                let mut single = together;
+                let (mut run, mut samples) = ([0.0; 1001], [0.0; 1001]);
+                together.render(shape, &mut run);
+                for sample in samples.chunks_mut(1) {
+                    single.render(shape, sample);
+                }
+                assert_eq!(bits(&run), bits(&samples), "{shape:?} at {hertz} Hz");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_blend_gives_the_same_bits_as_a_second_signal() {
+    for shape in [Shape::Saw, pulse(0.3)] {
+        for amount in [0.0, 0.3, 1.0] {
+            let mut first = [0.0; 101];
+            Oscillator::new(frequency(311.1)).render(Shape::Saw, &mut first);
+            let mut expected = first;
+            let mut oscillator = Oscillator::new(frequency(HERTZ));
+            let mut second = [0.0; 101];
+            oscillator.clone().render(shape, &mut second);
+            Ramp::new(amount).blend(&mut expected, &second);
+            oscillator.blend(shape, amount, &mut first);
+            assert_eq!(bits(&first), bits(&expected), "{shape:?} by {amount}");
         }
     }
 }

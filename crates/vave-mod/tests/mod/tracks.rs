@@ -139,6 +139,30 @@ fn the_values_of_a_note_need_no_connection() {
 }
 
 #[test]
+fn the_values_of_all_voices_are_those_of_each_voice() {
+    let mut track = Track::new();
+    let random = track.probe(Source::NoteRandom, FIRST_VOICE_PARAMETER);
+    let parameters = [track.instrument(0), track.instrument(PAN), random];
+    let check = |track: &mut Track| {
+        track.tick();
+        for parameter in parameters {
+            let values = track.modulation.voice_values(parameter);
+            for (voice, value) in (0..).zip(values) {
+                let voice = voice_index(voice);
+                assert_close(track.modulation.voice_value(parameter, voice), value, 0.0);
+            }
+        }
+    };
+    for (voice, steps) in [(3, 4096), (0, -4096), (2, 8192), (1, 2048)] {
+        let note = NoteValues::new(u32::from(voice), 60.0, Norm::ONE).with_pan(amount(steps));
+        track.modulation.note_on(voice_index(voice), &note);
+        check(&mut track);
+    }
+    track.modulation.end_voice(voice_index(0));
+    check(&mut track);
+}
+
+#[test]
 fn a_parameter_that_only_a_note_moves_follows_its_base_its_lane_and_the_next_note() {
     let mut track = Track::new();
     let pan = track.instrument(PAN);

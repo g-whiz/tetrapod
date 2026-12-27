@@ -110,6 +110,14 @@ impl StereoGain {
         mix(output, other, || gains);
     }
 
+    /// Returns the gains, if they stay as they are until the next call of [`set`](Self::set).
+    ///
+    /// A caller can then use them in a loop of its own in place of
+    /// [`process`](Self::process).
+    pub(crate) fn resting(&self) -> Option<[f32; 2]> {
+        (self.0.moving_frames(1) == 0).then(|| self.0.values())
+    }
+
     /// Returns the gains of the last frame.
     pub(crate) fn present(&self) -> [f32; 2] {
         self.0.values()

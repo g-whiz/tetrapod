@@ -297,7 +297,11 @@ fn model(sound: &Sound, values: &[(u8, f32)], frames: usize) -> Vec<f32> {
                 oscillators.render(loops, &mut pair, &mut all);
             }
             let squares = if kind == Kind::Cowbell { pair } else { all };
-            Metal::new(kind, seed, metal).render(&squares, &mut output);
+            Metal::new(kind, seed, metal).render(
+                &squares,
+                &mut [f32::NAN; super::stage::TICK],
+                &mut output,
+            );
         }
         Sound::Clap(kind, mut clap) => {
             clap.tail = parameter!(Amount, 1);

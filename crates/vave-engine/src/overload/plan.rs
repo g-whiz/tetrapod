@@ -125,7 +125,7 @@ impl<const TRACKS: usize> CorePlan<TRACKS> {
 /// let enough = Cycles::new(1_000_000);
 /// assert_eq!(plan(&[pad, bass], enough).tracks(), [TrackPlan::NOTHING; 2]);
 ///
-/// let two_voices = cost.start().plus(cost.start()).plus(Cycles::new(20_000));
+/// let two_voices = cost.start().plus(cost.start()).plus(Cycles::new(15_000));
 /// let [pad, bass] = plan(&[pad, bass], two_voices).tracks();
 /// assert!(pad.ends(VoiceIndex::new(0)?) && !pad.ends(VoiceIndex::new(1)?));
 /// assert_eq!(bass, TrackPlan::NOTHING);

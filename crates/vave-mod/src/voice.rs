@@ -146,6 +146,12 @@ impl Voices {
         self.columns[voice.position() % VOICES]
     }
 
+    /// Returns the columns of all voices.
+    #[inline]
+    pub(crate) const fn columns(&self) -> [Column; VOICES] {
+        self.columns
+    }
+
     /// Returns the column of a voice if it sounds.
     pub(crate) fn sounding(&self, voice: VoiceIndex) -> Option<Column> {
         let column = self.column(voice);

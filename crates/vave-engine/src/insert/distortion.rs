@@ -31,8 +31,8 @@ impl DistortionInsert {
     }
 
     pub(super) fn process(&mut self, left: &mut TickBuffer, right: &mut TickBuffer) {
-        self.distortion.process(left, right);
-        self.level.process(left, right);
+        self.distortion
+            .process_with_level(&mut self.level, left, right);
     }
 }
 

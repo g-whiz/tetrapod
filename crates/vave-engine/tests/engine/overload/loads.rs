@@ -146,7 +146,7 @@ fn the_planned_loads_lose_this_many_voices() {
             [3, 4, 2],
         ),
         ("slowest", slow(), [kit(), kit()], [5, 4, 4]),
-        ("synthesizers", slow(), slow(), [5, 2, 4]),
+        ("synthesizers", slow(), slow(), [5, 0, 4]),
     ] {
         let lost = [
             left_and_lost(&first, Cycles::ZERO, cpu0),

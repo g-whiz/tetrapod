@@ -68,3 +68,26 @@ pub(crate) fn each_with(output: &mut [f32], input: &[f32], mut put: impl FnMut(&
         put(sample, *input);
     }
 }
+
+/// Calls `put` with each sample of `output` and those of both inputs, up to the end of the
+/// shortest one.
+#[inline]
+pub(crate) fn each_with_both(
+    output: &mut [f32],
+    [first, second]: [&[f32]; 2],
+    mut put: impl FnMut(&mut f32, f32, f32),
+) {
+    let frames = output.len().min(first.len()).min(second.len());
+    let (groups, rest) = output[..frames].as_chunks_mut::<4>();
+    let (firsts, first) = first[..frames].as_chunks::<4>();
+    let (seconds, second) = second[..frames].as_chunks::<4>();
+    for (([a, b, c, d], [e, f, g, h]), [i, j, k, l]) in groups.iter_mut().zip(firsts).zip(seconds) {
+        put(a, *e, *i);
+        put(b, *f, *j);
+        put(c, *g, *k);
+        put(d, *h, *l);
+    }
+    for ((sample, first), second) in rest.iter_mut().zip(first).zip(second) {
+        put(sample, *first, *second);
+    }
+}

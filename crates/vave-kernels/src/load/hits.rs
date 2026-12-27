@@ -163,6 +163,7 @@ fn play(preset: &Preset, semitones: f32, drive: &mut dyn FnMut(&mut StagedProces
             (moved.tone, moved.low_cut) = (tone, tone);
             let steps = [settings, if is_moving { moved } else { settings }];
             let squares: [f32; TICK] = array::from_fn(|place| if place < 16 { 1.0 } else { 0.0 });
+            let mut memory = [0.0; TICK];
             let start = |settings| Metal::new(kind, 1, settings);
             play_hit(
                 drive,
@@ -171,7 +172,7 @@ fn play(preset: &Preset, semitones: f32, drive: &mut dyn FnMut(&mut StagedProces
                 start,
                 Metal::set,
                 |metal, output| {
-                    metal.render(black_box(&squares), output);
+                    metal.render(black_box(&squares), &mut memory, output);
                 },
             );
         }
@@ -194,7 +195,7 @@ fn play_hit<H, S: Copy>(
     settings: [S; 2],
     start: impl Fn(S) -> H,
     set: impl Fn(&mut H, S),
-    render_hit: impl Fn(&mut H, &mut [f32]),
+    mut render_hit: impl FnMut(&mut H, &mut [f32]),
 ) {
     let mut hit = start(settings[0]);
     render(drive, |output, tick| {

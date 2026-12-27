@@ -4,7 +4,7 @@ use vave_dsp::{
     filter::{Cutoff, Output, Resonance},
     oscillator::Width,
 };
-use vave_mod::{TrackModulation, VoiceIndex};
+use vave_mod::{TrackModulation, VOICES, VoiceIndex};
 
 use super::Table;
 use crate::context::filter_output;
@@ -100,18 +100,46 @@ pub(super) struct Values {
     pub(super) pan: f32,
 }
 
-impl Values {
-    pub(super) fn read(table: &Table, modulation: &TrackModulation, voice: VoiceIndex) -> Self {
-        let value = |number| table.voice_value(modulation, number, voice);
-        let pitch = value(number::PITCH);
+/// The parameters of all voices in a tick, before their limits.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct VoiceValues {
+    widths: [[f32; VOICES]; 2],
+    pitch: [f32; VOICES],
+    interval: [f32; VOICES],
+    mix: [f32; VOICES],
+    cutoff: [f32; VOICES],
+    resonance: [f32; VOICES],
+    level: [f32; VOICES],
+    pan: [f32; VOICES],
+}
+
+impl VoiceValues {
+    pub(super) fn read(table: &Table, modulation: &TrackModulation) -> Self {
+        let values = |number| table.voice_values(modulation, number);
         Self {
-            widths: number::WIDTHS.map(|number| Width::limited(value(number))),
-            intervals: [pitch, pitch + value(number::INTERVAL)],
-            mix: value(number::MIX),
-            cutoff: Cutoff::limited(value(number::CUTOFF)),
-            resonance: Resonance::limited(value(number::RESONANCE)),
-            level: value(number::LEVEL),
-            pan: value(number::PAN),
+            widths: number::WIDTHS.map(values),
+            pitch: values(number::PITCH),
+            interval: values(number::INTERVAL),
+            mix: values(number::MIX),
+            cutoff: values(number::CUTOFF),
+            resonance: values(number::RESONANCE),
+            level: values(number::LEVEL),
+            pan: values(number::PAN),
+        }
+    }
+
+    pub(super) fn of(&self, voice: VoiceIndex) -> Values {
+        let of_voice = |values: &[f32; VOICES]| values[usize::from(voice.number()) % VOICES];
+        let pitch = of_voice(&self.pitch);
+        let [first, second] = &self.widths;
+        Values {
+            widths: [first, second].map(|width| Width::limited(of_voice(width))),
+            intervals: [pitch, pitch + of_voice(&self.interval)],
+            mix: of_voice(&self.mix),
+            cutoff: Cutoff::limited(of_voice(&self.cutoff)),
+            resonance: Resonance::limited(of_voice(&self.resonance)),
+            level: of_voice(&self.level),
+            pan: of_voice(&self.pan),
         }
     }
 }

@@ -128,10 +128,11 @@ impl TrackAudio {
 fn peak(samples: &[f32]) -> f32 {
     let size = |sample: f32| sample.abs().to_bits();
     let mut largest = 0;
-    let (groups, rest) = samples.as_chunks::<4>();
-    for [a, b, c, d] in groups {
-        largest = largest.max(size(*a)).max(size(*b));
-        largest = largest.max(size(*c)).max(size(*d));
+    let (groups, rest) = samples.as_chunks::<8>();
+    for group in groups {
+        largest = group
+            .iter()
+            .fold(largest, |largest, sample| largest.max(size(*sample)));
     }
     for sample in rest {
         largest = largest.max(size(*sample));

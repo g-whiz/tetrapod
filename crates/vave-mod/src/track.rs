@@ -505,6 +505,24 @@ impl TrackModulation {
         own().unwrap_or_else(|| self.track_value(parameter))
     }
 
+    /// Returns what [`voice_value`](Self::voice_value) gives for each voice, in the order of
+    /// their numbers.
+    ///
+    /// An instrument that reads a parameter for several voices finds its place once. The
+    /// function is safe to call in the audio path.
+    #[must_use]
+    #[inline]
+    pub fn voice_values(&self, parameter: ParameterIndex) -> [f32; VOICES] {
+        let row = self.targets.of(parameter).and_then(|target| {
+            let row = target.voice_row.position()?;
+            self.voices.values.get(row)
+        });
+        match row {
+            Some(row) => self.voices.columns().map(|column| row[column.position()]),
+            None => [self.track_value(parameter); VOICES],
+        }
+    }
+
     /// Returns the entry of a list that a parameter selects after the next
     /// [`tick`](Self::tick), or `None` if the parameter selects none.
     ///
