@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOT'
+usage: propose-ram-code start FILE.elf
+       propose-ram-code list FILE.elf RECORDING BYTES
+
+list prints the functions of the sound engine that should run from RAM, as lines for
+crates/vave-firmware/ram-code.txt that take at most BYTES. RECORDING is what the
+test build FILE.elf ran while it timed the songs of the engine.
+start prints the address at which this build starts a block, which the program that
+writes RECORDING needs.
+scripts/ram-code-choice --help describes the form of RECORDING and the choice.
+EOT
+}
+
+case "$#:${1:-}" in
+    1:-h | 1:--help)
+        usage
+        exit 0
+        ;;
+    2:start | 4:list) ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
+
+# shellcheck source=scripts/device-toolchain.bash
+source "$(dirname "${BASH_SOURCE[0]}")/device-toolchain.bash"
+use_toolchain
+
+nm="${toolchain}/llvm/bin/llvm-nm"
+case "$1" in
+    start) exec "${scripts}/ram-code-choice" --start "${nm}" "$2" ;;
+    list) exec "${scripts}/ram-code-choice" "${nm}" "$2" "$3" "$4" ;;
+esac

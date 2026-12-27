@@ -451,6 +451,16 @@ check-device-self-test: (device-build "vave-firmware") (device-build "vave-firmw
 device-cost: (device-build "vave-dsp-check")
     @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin
 
+# Print the address at which the test build starts a block of its songs, which a recording for ram-code-propose needs
+[group('device')]
+ram-code-block-start: (device-build "vave-firmware-test")
+    @scripts/propose-ram-code start target/device/vave-firmware-test.elf
+
+# Propose the lines of crates/vave-firmware/ram-code.txt that save the most missing lines of the cache in at most BYTES of RAM. RECORDING holds the lines of code that the present test build ran while it timed its songs, in the form that scripts/ram-code-choice --help describes. Best start from a test build whose list holds only its comments
+[group('device')]
+ram-code-propose RECORDING BYTES="93228": (device-build "vave-firmware-test")
+    @scripts/propose-ram-code list target/device/vave-firmware-test.elf "$1" "$2"
+
 # Let the test build time the songs of the real engine in the emulator, collect its reports as the host does, and check that the instructions of each song are within 3 % of those of device-cost
 [group('device')]
 check-device-song-times: (device-build "vave-firmware-test") (device-build "vave-dsp-check")

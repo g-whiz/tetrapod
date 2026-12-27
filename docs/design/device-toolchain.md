@@ -126,7 +126,7 @@ The instruction cache is smaller than the code of the sound engine (Section 5.6 
 - `ram_code::load` of `vave-firmware` copies the section once the watchdog, the clock switch, the service interrupt, and the display have started, and before the first call of the engine. It then compares the copy with the flash. If they differ, the main loop stops, and the watchdog resets the unit (Section 14 of `docs/design/recovery-core.md`). `load` returns a token, and the function that sets the engine up takes it, so the compiler rejects an engine that starts without the copy.
 - `load` first reads the two windows of addresses from which CPU0 may run code. felucca-bsp gives their registers, `0x01EEE380` to `0x01EEE38C`, and says that a fetch outside both raises an exception (`chip/fm1_guard.h` at 5e54988, code, Medium). Another FM-1 had both windows open over `0x00000000..0x07FFFFFF` in a program that the ROM had started, as the comment of fm1-emu says. No source says what M-Bootloader 3.1 leaves. The build writes none of these registers and stores what it found in a record in RAM (Section 10 of `docs/design/recovery-core.md`). If neither window holds the whole section, `load` copies nothing, and the image runs without the instrument (Section 5.4 of `docs/design/instrument.md`).
 - The script comes before that of `fm1`, because the linker gives a section to the first pattern that fits.
-- The code may take 92 KiB, and uses 93,228 bytes. The test build then has 3,784 bytes left between this code and its stacks. It also holds 17 KiB of buffers for the measurement, which the planned firmware does not have (Section 7.1 of `docs/design/architecture.md`). A call reaches 4 MiB in each direction, so calls between RAM and flash need no detour while the code lies high in RAM (calculated). The linker reports an address that is out of reach.
+- The code may take 92 KiB, and uses 92,972 bytes. The test build then has 4,040 bytes left between this code and its stacks. It also holds 17 KiB of buffers for the measurement, which the planned firmware does not have (Section 7.1 of `docs/design/architecture.md`). A call reaches 4 MiB in each direction, so calls between RAM and flash need no detour while the code lies high in RAM (calculated). The linker reports an address that is out of reach.
 
 A function that got a new name would stay in flash and only be slow. Two checks prevent this. The link fails if a line of the list fits no function, and `just check-device-ram-code` fails in these cases:
 
@@ -137,6 +137,15 @@ A function that got a new name would stay in flash and only be slow. Two checks 
 - `load`, the service interrupt, the interrupt of TIMER5 that `fm1` installs, or the exception handler can reach a function in the section. The first three run while the copy may be incomplete.
 
 A path includes calls, jumps, and functions that end with a jump into another one.
+
+The list has to be chosen again when functions of the engine are split, renamed, or get another size:
+
+1. Build the test build with a list that holds only its comments. A line for a function that is gone would stop the link.
+2. Record the lines of code that this build runs while it times its songs. `just ram-code-block-start` prints the address that a recording needs, and `scripts/ram-code-choice --help` describes its form. The emulator runner cannot write a recording yet. A copy of it with one more command wrote the one for the present list.
+3. Run `just ram-code-propose RECORDING BYTES`, which prints the lines for `ram-code.txt`.
+4. Run `just check-device-ram-code`, and `just song-times-model` for the gain.
+
+The program sends the recording through the model of the instruction cache. In ten steps, it adds the functions that save the most cycles for each byte in the slowest block of each song. The code between two blocks also goes through the cache. A line of the list is the name of a function with stars for what the compiler can change. A large function can be missing in a proposal although it runs often, because it stays in the cache once the rest is in RAM.
 
 Neither check sees that the compiler has put a copy of a small function into its caller in flash. Only the model of the cache shows this, with `just song-times-model`.
 
