@@ -125,6 +125,8 @@ jobs:
         run: just toolchain-install
       - name: Run just check-device
         run: just check-device
+      - name: Build the page of the emulator and check its files
+        run: just emulator-page-build
       - name: Report the image sizes
         run: |
           {

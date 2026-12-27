@@ -1,0 +1,8 @@
+diff --git a/crates/fm1-live/src/panel.rs b/crates/fm1-live/src/panel.rs
+--- a/crates/fm1-live/src/panel.rs
++++ b/crates/fm1-live/src/panel.rs
+@@ -337,3 +337,3 @@ pub fn base(theme: &Theme) -> Vec<u32> {
+     rrect(&mut b, 1136.0, 304.0, 108.0, 68.0, 9.0, theme.tray, theme.tray);
+-    text(&mut b, 640.0, 552.0 - 2.0, "FM-1  FELUCCA", 1, theme.brand);
++    text(&mut b, 640.0, 552.0 - 2.0, "", 1, theme.brand);
+     // the buttons' and keys' shadows
