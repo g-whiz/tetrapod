@@ -63,7 +63,7 @@ Section 2 of `docs/design/architecture.md` defines block, control tick, track, i
 5. Read the values that the inserts and the channel need of this tick.
 6. End each voice in `vave-mod` whose envelope has finished.
 
-After the last tick, each insert processes the whole block in the order of the slots, and then the channel applies its level and pan to it. The kernels still work tick by tick, so the result has the same bits as that of one tick after another. The code of one insert then stays in the instruction cache for four ticks. If all inserts and the instrument took turns in each tick, they would evict each other, and the flash would deliver their code up to four times in a block.
+After the last tick, each insert processes the whole block in the order of the slots, and then the channel applies its level and pan to it. The kernels still work tick by tick, so the result has the same bits as that of one tick after another. The code of one insert then stays in the instruction cache for four ticks. If all inserts and the instrument took turns in each tick, they would evict each other, and the flash would deliver their code up to four times in a block. By an estimate with a model of a cache of 32 KiB in which a missing line costs 520 cycles, this order saves 14% of the slowest block of `song-busy` on both cores together, and 16% of that of `song-drums`. The model includes the interrupts. No measurement on the unit confirms the saving yet.
 
 The private type `Chain` in the module `track` holds these steps. `Chain::start_block` does what comes before the first tick, and `Chain::apply` handles one event. The plan of Section 10.1 fits into these two places. The first can end voices before the events, and the second can refuse a new note and count it as dropped. Neither does so yet, and `TrackInput` has no field for a plan.
 
@@ -1213,7 +1213,7 @@ When a module enters the patch, the engine takes the `ParameterIndex` of each of
 
 `Insert` is an enum with the variants `Empty`, `Filter`, `Distortion`, `Eq`, `Compressor`, `Gate`, and `RingModulator`. Chorus and the other filters (OD-8) become further variants. `InsertSlot` holds the present insert and the one that leaves, and the track runs its three slots in order. `InsertSlot::process` computes one tick at once. The track uses its two halves: `read` takes the values from the modulation in each tick, and `play` processes the sound later, for one slot after another.
 
-Every insert is a type with the same three functions, and nothing outside the module `insert` tells one kind from another. `InsertValues` holds the values of one tick by the number of the parameter, and `Insert` passes `new` on without the kind:
+Every insert is a type with the same three functions, and nothing outside the module `insert` tells one kind from another. `InsertValues` borrows the values of one tick, at the places of their numbers, and `Insert` passes `new` on without the kind:
 
 | Function | Task |
 | --- | --- |
@@ -1250,7 +1250,7 @@ A slot takes 444 bytes on the device with both states and the crossfade, of the 
 | Gate | 8,452 | 8,452 | 18,564 | 20,986 |
 | Ring modulator | 9,936 | 11,234 | 20,048 | 22,376 |
 
-The kernels `insert-*` of the image give the moving cases and the EQ at rest. The other cases at rest come from trial kernels in an earlier build, with the modulation of the present one. The code around the kernels shifts the figures by a few hundred cycles. The costs add up: distortion, compressor, and EQ need 55,778 still and 71,868 moving, and three EQs 88,328 and 127,652 (calculated). Section 5.6 of `docs/design/benchmark.md` says which mixes fit into a song.
+These figures come from an earlier build. With inserts that borrow their values, each row with movement takes 0.1 to 0.6 thousand cycles less. The kernels `insert-*` of the image give the moving cases and the EQ at rest. The other cases at rest come from trial kernels in an earlier build, with the modulation of the present one. The code around the kernels shifts the figures by a few hundred cycles. The costs add up: distortion, compressor, and EQ need 55,778 still and 71,868 moving, and three EQs 88,328 and 127,652 (calculated). Section 5.6 of `docs/design/benchmark.md` says which mixes fit into a song.
 
 - EQ: a moving parameter of any band makes the kernel compute all four bands again, twice in each tick, and once more at its start. A filter that follows an envelope is therefore cheaper as a `Filter` than as a band of the EQ.
 - Compressor and gate: a moving parameter costs nothing in the kernel, because both compute their settings in each tick in any case.
@@ -1908,15 +1908,15 @@ The limits leave room for what exists. These depths include every function below
 | `TrackModulation::tick` | 592 |
 | `Synthesizer::render` | 668 |
 | `Sampler::render` | 624 |
-| `Kit::render`, the deepest of the three | 2,404, through `Metal::render` |
-| `InsertSlot::play` | 1,388, through the EQ |
+| `Kit::render`, the deepest of the three | 2,620, through `Metal::render` |
+| `InsertSlot::run` | 1,204, through the EQ |
 | `Chain::apply_events` | 1,476 |
 | The function of the kernel `synthesizer` that makes a synthesizer in its place | 112 |
 | `Instrument::replace`, which starts a new instrument in its place | 164 |
 | `ReverbSend::run` | 1,792 |
-| `Track::render` | 3,724, through `Kit::render` |
+| `Track::render`, with the frame of the kernels `song-*`, into which the compiler puts it | 3,692, through `Kit::render` |
 
-The largest frames of the engine in these songs are those of `Kit::render` with 1,796 bytes and `Track::render` with 1,320. All stay below 2 KiB, and `Kit::render` by 252 bytes. A larger model has to come with a smaller frame there.
+The largest frames of the engine in these songs are those of `Kit::render` with 2,012 bytes and `Track::render` with 1,072. All stay below 2 KiB, and `Kit::render` by only 36 bytes. A larger model has to come with a smaller frame there.
 
 `Synthesizer::new` returns the synthesizer by value, and a function that stores the result has a frame of 2,544 bytes, which is above the limit of 2 KiB. Only tests on the host use it. A track therefore starts from the constant `Synthesizer::EMPTY`, which then follows the patch. `Sampler::new` also returns by value, but `Instrument::replace` has a frame of only 116 bytes. Rust does not promise that a constant reaches its place without a copy, so a new compiler can change these figures.
 

@@ -14,9 +14,7 @@ mod gate;
 mod ring_modulator;
 
 use vave_dsp::Crossfade;
-use vave_mod::{
-    INSERT_PARAMETERS, ModuleDescriptor, ModuleKind, ParameterIndex, TICK_FRAMES, TrackModulation,
-};
+use vave_mod::{INSERT_PARAMETERS, ModuleDescriptor, ModuleKind, TICK_FRAMES};
 
 use crate::{COMPRESSOR, DISTORTION, EQ, FILTER, GATE, RING_MODULATOR, TickBuffer};
 use compressor::CompressorInsert;
@@ -58,22 +56,12 @@ const _: () = {
 
 /// The values of the parameters of an insert effect in a tick, at the places of their numbers.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct InsertValues([f32; INSERT_PARAMETERS]);
+pub(crate) struct InsertValues<'a>(pub(crate) &'a [f32; INSERT_PARAMETERS]);
 
-impl InsertValues {
-    pub(crate) const ZERO: Self = Self([0.0; INSERT_PARAMETERS]);
-
-    /// Takes the values of the module whose first parameter is `first`.
-    pub(crate) fn read(&mut self, modulation: &TrackModulation, first: ParameterIndex) {
-        let values = modulation.track_values::<INSERT_PARAMETERS>(first);
-        for (target, value) in self.0.iter_mut().zip(values.into_iter().flatten()) {
-            *target = *value;
-        }
-    }
-
+impl InsertValues<'_> {
     /// Returns the value of the parameter with a number, or 0 if there is none.
     #[inline]
-    pub(crate) fn get(&self, number: u8) -> f32 {
+    pub(crate) fn get(self, number: u8) -> f32 {
         let value = self.0.get(usize::from(number));
         value.copied().unwrap_or_default()
     }
@@ -99,7 +87,7 @@ impl Insert {
     }
 
     /// Creates the effect of a kind. An unknown kind gives no effect.
-    pub(crate) fn new(kind: Option<ModuleKind>, values: &InsertValues) -> Self {
+    pub(crate) fn new(kind: Option<ModuleKind>, values: InsertValues<'_>) -> Self {
         if kind == Some(FILTER.kind()) {
             Self::Filter(FilterInsert::new(values))
         } else if kind == Some(DISTORTION.kind()) {
@@ -154,7 +142,7 @@ impl Insert {
         }
     }
 
-    pub(crate) fn set(&mut self, values: &InsertValues) {
+    pub(crate) fn set(&mut self, values: InsertValues<'_>) {
         match self {
             Self::Empty => {}
             Self::Filter(filter) => filter.set(values),

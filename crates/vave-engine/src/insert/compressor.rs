@@ -16,7 +16,7 @@ pub(crate) struct CompressorInsert {
 }
 
 impl CompressorInsert {
-    pub(super) fn new(values: &InsertValues) -> Self {
+    pub(super) fn new(values: InsertValues<'_>) -> Self {
         let (threshold, ratio, knee, attack, release, makeup) = read(values);
         Self {
             compressor: Compressor::new(threshold, ratio, knee, attack, release, makeup),
@@ -27,7 +27,7 @@ impl CompressorInsert {
         self.compressor.start_from(left, right);
     }
 
-    pub(super) fn set(&mut self, values: &InsertValues) {
+    pub(super) fn set(&mut self, values: InsertValues<'_>) {
         let (threshold, ratio, knee, attack, release, makeup) = read(values);
         self.compressor
             .set(threshold, ratio, knee, attack, release, makeup);
@@ -38,7 +38,7 @@ impl CompressorInsert {
     }
 }
 
-fn read(values: &InsertValues) -> (Threshold, Ratio, Knee, Attack, Release, Makeup) {
+fn read(values: InsertValues<'_>) -> (Threshold, Ratio, Knee, Attack, Release, Makeup) {
     let value = |number| values.get(number);
     (
         Threshold::limited(value(THRESHOLD)),
