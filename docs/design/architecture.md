@@ -452,7 +452,7 @@ The owner wants the 16 KiB that a fifth project would have taken to be used else
 The decision waits until the size of the image is known (question 15 in Section 10). These are the options:
 
 - Smaller drum hits: they shrink from 80 to 64 KiB.
-- A smaller limit for the code: it falls from 528 to 512 KiB, and the image has to stay below that. The drawings of Tetra add an estimated 6.9 KB to the code (Section 9 of `docs/design/tetra.md`), and the pictures of the breakwater add 17.2 KiB (Section 5.15 of `docs/design/interface.md`).
+- A smaller limit for the code: it falls from 528 to 512 KiB, and the image has to stay below that. The drawings of Tetra add an estimated 6.9 KB to the code (Section 9 of `docs/design/tetra.md`), and the pictures of the breakwater add 17.0 KiB (Section 5.15 of `docs/design/interface.md`).
 - Fewer presets: each sector of 4 KiB that is given up removes 4 presets (calculated), so this frees all 16 KiB only if no preset is left. The owner would have to change OD-150.
 
 The 80 KiB for drum hits in the next paragraph hold this set (proposal, sizes calculated for 4-bit blocks of 256 bytes):

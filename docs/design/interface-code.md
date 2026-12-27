@@ -30,7 +30,7 @@ The font Rubik was shown to the owner, who did not object. That is not a decisio
 - sound: The values that shape an instrument. The drum kit has one sound, and so does each synthesizer.
 - strip: Eight rows of the display, the part in which changes are looked for at once.
 - tile: 30 by 8 pixels, an eighth of a strip.
-- step of a picture: The work of one call of `Picture::draw_next`. Section 3.2 calls it a step.
+- step of a picture: The work of one call of `Picture::draw_next` or `Picture::decorate_next`. Section 3.2 calls it a step.
 - coverage: How much of a pixel a shape covers.
 - page: The files that a browser loads. Section 5 tells the two pages apart.
 
@@ -155,7 +155,7 @@ A strip with many shapes takes several steps in stage 2, and a region in stage 3
 
 If the content changes between the stages 2 and 3, the checksum no longer fits the drawn tile. The tile then loses it and is drawn again in the next round.
 
-Every event and every change of the song or the mixer names all strips, even an event that changes nothing on the display. On the overview of the demo, such an event costs 28 or 29 steps for the 30 strips, 1.1 to 1.2 million cycles in all, and sends nothing. Only what moves by itself names fewer. The tests compare this with a search through all strips, on every screen, and a test with random events compares the display with a full drawing. A caller that puts another `Session` in the place of the old one has to call `Picture::forget`, because the counts of changes of two sessions can be equal.
+Every event and every change of the song or the mixer names all strips, even an event that changes nothing on the display. On the overview of the demo, such an event costs 31 or 32 steps for the 30 strips, 1.2 million cycles in all, and sends nothing. Only what moves by itself names fewer. The tests compare this with a search through all strips, on every screen, and a test with random events compares the display with a full drawing. A caller that puts another `Session` in the place of the old one has to call `Picture::forget`, because the counts of changes of two sessions can be equal.
 
 When another screen opens, the drawing starts again at the top. The old screen stays below until the drawing arrives there, so the change is a wipe from the top to the bottom, and no region appears half drawn.
 
@@ -164,6 +164,7 @@ When another screen opens, the drawing starts again at the top. The old screen s
 - The overview, the mixer, and the step editors for each of the four scenes, also with the large view of a held step and the two pages of a note. It draws them again for full clips, which are clips with 128 notes on one page. For long notes, which are 128 notes that last four pages and lie over each other, it leaves out the mixer. For full rolls, which are full clips whose notes have 8 repeats that fall in level, an early or late start, and a chance of 50%, it draws only the step editors.
 - The first screen of each track, and the choice of an engine with the frame on each of the four cards.
 - The 7 pages of the bass, and the pages of one hit of each kind: kick, snare, clap, open hi-hat, cymbal, and cowbell. Each page is drawn as a whole, and again after a turn of each knob.
+- The overview with the loudest hits in the water, while nothing else moves, and one move of the water without drawing it.
 - The editor of a chop, also while it scrolls, the list of projects, and the question about unsaved changes.
 
 Each screen without another rule in this list is drawn four times, 46 ms apart, and the step editors show the page that plays. In a full clip, a step on which no note begins takes no new one, so the image then holds the first step of the first page. The runner counts the instructions with the calibrated costs of `just device-cost`, so the figures leave out the misses of the caches and the transfer to the display.
@@ -174,32 +175,33 @@ The table holds estimates with the firmware profile, each for the dearest scene 
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Most tiles of a later picture | Slowest step, part of a block | Full clips | Long notes | Full rolls |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Overview | 5.47 | 0.84 | 8 | 8.6% | 9.3% | 8.8% | not measured |
-| Mixer | 3.52 | 0.15 | 7 | 9.3% | 9.4% | not measured | not measured |
-| Steps of the drums | 5.46 | 3.79 | 60 | 10.5% | 12.4% | 12.5% | 15.9% |
-| Steps of the break | 5.16 | 2.77 | 64 | 10.6% | 13.0% | 12.3% | 15.9% |
+| Overview | 5.58 | 1.06 | 18 | 9.2% | 9.1% | 9.5% | not measured |
+| Overview, with the loudest hits in the water | 5.61 | 0.41 | 20 | 10.1% | not measured | not measured | not measured |
+| Mixer | 3.53 | 0.15 | 7 | 9.3% | 9.4% | not measured | not measured |
+| Steps of the drums | 5.47 | 3.79 | 60 | 10.5% | 12.4% | 12.5% | 15.9% |
+| Steps of the break | 5.17 | 2.78 | 64 | 10.6% | 13.0% | 12.3% | 15.9% |
 | Steps of the bass | 4.60 | 2.14 | 52 | 10.9% | 13.5% | 11.6% | 16.5% |
-| Steps of the pads | 4.57 | 2.31 | 52 | 11.8% | 13.5% | 11.8% | 16.5% |
-| Large view of a drum hit | 5.10 | 2.05 | 30 | 11.5% | 13.7% | 13.9% | 15.8% |
-| Large view of a slice of the break | 5.79 | 2.32 | 30 | 10.8% | 14.4% | 12.3% | 16.0% |
-| Large view of a note of the bass | 4.32 | 1.55 | 30 | 11.1% | 13.2% | 13.6% | 16.6% |
+| Steps of the pads | 4.57 | 2.32 | 52 | 11.7% | 13.5% | 11.7% | 16.5% |
+| Large view of a drum hit | 5.11 | 2.06 | 30 | 11.5% | 13.7% | 13.9% | 15.8% |
+| Large view of a slice of the break | 5.80 | 2.32 | 30 | 10.8% | 14.4% | 12.3% | 16.0% |
+| Large view of a note of the bass | 4.32 | 1.55 | 30 | 11.0% | 13.2% | 13.6% | 16.6% |
 | Large view of a note of the pads | 4.24 | 1.89 | 28 | 11.7% | 14.9% | 13.6% | 16.6% |
-| First page of a note | 3.56 | 0.003 | 0 | 9.9% | 9.7% | 10.2% | 9.1% |
-| Second page of a note | 3.04 | 0.003 | 0 | 8.4% | 8.8% | 9.3% | 10.1% |
-| Grid of the sampler | 4.84 | 0.002 | 0 | 15.3% | not measured | not measured | not measured |
-| Editor of a chop | 5.09 | 4.14, while it scrolls | 156 | 16.0%, while it scrolls | not measured | not measured | not measured |
-| Projects, with four full demos | 7.71 | 0.002 | 0 | 14.3% | not measured | not measured | not measured |
-| Question about unsaved changes | 2.49 | 0.002 | 0 | 10.2% | not measured | not measured | not measured |
+| First page of a note | 3.56 | 0.005 | 0 | 9.9% | 9.7% | 10.2% | 9.1% |
+| Second page of a note | 3.05 | 0.005 | 0 | 8.4% | 8.8% | 9.3% | 10.0% |
+| Grid of the sampler | 4.85 | 0.005 | 0 | 15.3% | not measured | not measured | not measured |
+| Editor of a chop | 5.10 | 4.15, while it scrolls | 156 | 16.0%, while it scrolls | not measured | not measured | not measured |
+| Projects, with four full demos | 7.73 | 0.005 | 0 | 14.4% | not measured | not measured | not measured |
+| Question about unsaved changes | 2.50 | 0.005 | 0 | 10.2% | not measured | not measured | not measured |
 
-For the screens of the sounds, this table also gives the most steps of a later picture, which follows a turn of one knob:
+For the screens of the sounds, this table also gives the most steps of a later picture, which follows a turn of one knob. The last of these steps looks for decoration that moved (Section 3.4) and finds none:
 
 | Screen | Whole picture, million cycles | Later picture, million cycles | Steps of a later picture | Slowest step, part of a block |
 | --- | --- | --- | --- | --- |
-| First screen of a synthesizer | 3.38 to 3.77 | 0.002 | 1 | 11.2% |
-| Pages of a synthesizer | 2.48 to 3.67 | 0.71 to 2.25 | 18 to 35 | 7.4 to 15.9% |
-| Choice of an engine | 3.66 | 2.54 | 44 | 12.1% |
-| First screen of the drum kit | 4.24 | 0.002 | 1 | 11.0% |
-| Pages of a hit | 3.12 to 4.70 | 0.99 to 2.05 | 18 to 28 | 8.7 to 17.3% |
+| First screen of a synthesizer | 3.39 to 3.78 | 0.005 | 2 | 11.2% |
+| Pages of a synthesizer | 2.49 to 3.68 | 0.71 to 2.26 | 19 to 36 | 7.4 to 15.9% |
+| Choice of an engine | 3.67 | 2.55 | 45 | 12.1% |
+| First screen of the drum kit | 4.25 | 0.005 | 2 | 11.0% |
+| Pages of a hit | 3.12 to 4.71 | 0.99 to 2.06 | 19 to 29 | 8.7 to 17.3% |
 
 With one step in each block, a turn of a knob on a page shows within 0.10 s, and a turn in the choice of an engine within 0.13 s (calculated). The slowest turn is the one that switches the unison of a synthesizer, because it changes the whole page. A test limits the steps of a turn on the pages to 38.
 
@@ -217,7 +219,7 @@ A change of the screen has about 60 to 100 steps in the demo. It takes 170 to 29
 
 In a step editor, the lit column of the playhead moves by one step, which changes up to 64 tiles in the demo. That is 21 ms of transfer (calculated) and up to 3.8 million cycles for each step of the clip, which lasts 125 ms at 120 BPM.
 
-The firmware builds `vave-canvas` at `opt-level = 3` and `vave-ui` at `"s"`. The next table compares the levels in the first scene, with a build of `vave-drawing-cost` that draws only overviews:
+The firmware builds `vave-canvas` at `opt-level = 3` and `vave-ui` at `"s"`. The next table compares the levels in the first scene, with a build of `vave-drawing-cost` that draws only overviews. It was made before the overview had the breakwater:
 
 | Level 3 for | Size, bytes | Whole overview, million cycles | Slowest step, part of a block |
 | --- | --- | --- | --- |
@@ -250,6 +252,23 @@ The interface does not store anything itself. `Interface::project_request` retur
 `ProjectMemory` is a keeper that holds copies in RAM, about 43.5 KB for four projects, and they are lost at the end of the program. The project store of `vave-project` can take its place. It then has to turn the session into a `Project`, to give the interface a `Miniature` for each place, and to report damaged and refused projects, for which the list has no picture yet (Section 7.8 of `docs/design/project-format.md`). `ProjectMemory` keeps the song, the mixer, the chops, the sounds, the tempo, and the launch quantization. It leaves out the key and the mode, which no screen changes.
 
 An interface has the list only after a call of `Interface::offer_projects`. An image that cannot save leaves this call out, so that HOME does nothing on the overview and SAVE does nothing anywhere. That is the setting of the build for the first firmware on the unit. A Cargo feature is not needed for it.
+
+### 3.4. The Breakwater
+
+The module `breakwater` holds the strip of OD-54 (Section 5.15 of `docs/design/interface.md`). It computes the water, and the tetrapods are fixed pictures in the module `tetrapods`. `Canvas::sprite` draws such a picture, with 4 bits for the colour of each pixel, and `Canvas::ground` draws the water below its surface.
+
+`Interface::advance` moves the water at most every 40 ms, and only on the overview. A move takes the newest loudness, passes the older ones on by 16 columns, and computes the surface and the drops once for all strips. The surface is the sum of two sines, whose height and speed follow the loudness. A hit throws up spray if it is loud and rises at least a quarter above the loudness of the last move. At most four hits have spray in the air.
+
+The loudness needs no lock. The sound calls `Session::set_peak` for each track after a block, and the interface reads the session between two blocks. Both run in the same loop on one core, so neither interrupts the other. Next to the peak for the meter, `set_peak` keeps a second value of one byte for each track, which falls by half in about 0.1 s. A single read therefore still finds a hit that fell between two moves. If another core renders tracks, it can pass these four bytes on in one aligned word that only it writes (proposal). That needs no atomic read-modify-write operation. No source says when the other core sees the word (HW-7 in `docs/rust-coding-standards.md`), and a late value would only move the water late.
+
+The water has the lowest priority of all drawing:
+
+- `Picture::draw_next` leaves out strips in which only the water moved. A picture therefore takes as many steps as without the water, which a test checks.
+- `Picture::decorate_next` draws the water, a step at a time. The caller calls it only between two pictures, while the 40 ms until the next one run. If a picture is due, it comes first, also in the middle of the water. It is late by at most one step and the transfer of its tiles. The water then goes on where it stopped.
+- If pictures follow each other without a break, the water stands still. The selected track has a frame that reaches into the first strip of the breakwater. A change of the frame counts as a part of the picture and not as water.
+- The sound comes before both, because a step of the water has the same limit as any other step. With the loudest hits, the slowest step of the overview takes 10.1% of a block, and all steps for one move of the water take 0.41 million cycles together. The computation of a move takes another 22,686 cycles, or 2.4% of a block.
+
+Only the tiles that differ are sent. Three of the 30 strips hold the water, so a move sends at most 24 tiles, which take 7.7 ms at 12 MHz (calculated). In the demo, a move sends 13 to 15 tiles on average, and one of quiet water about 7 (measured on the host).
 
 ## 4. The Image `vave-prototype`
 

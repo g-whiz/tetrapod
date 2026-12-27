@@ -923,8 +923,11 @@ The strip and the large breakwater at the start are decided (OD-54). The rest of
 
 The strip on the overview:
 
-- The waves follow the loudness of the sound, and spray rises on loud hits, by the principle of Section 3.19.
-- Each square of a track gives up 10 of its 114 rows for the strip.
+- The waves follow the loudness of the sound, and spray rises on loud hits, by the principle of Section 3.19. The sound enters at the left edge and crosses the strip in 0.6 s.
+- The waves are highest when the loudest track reaches half of full scale, because a track of the demo seldom gets louder.
+- Without sound, the water moves calmly and only every 160 ms.
+- The eight tetrapods stand still. They are five fixed pictures of 28 x 17 pixels in seven greys, and three of the eight are mirrored.
+- Each square of a track gives up 10 of its 114 rows for the strip, and each square of a clip gives up 5 of its 36.
 
 The animation at the start:
 
@@ -933,7 +936,7 @@ The animation at the start:
 - A calm and a lively variant exist as sketches (question 61 in Section 6).
 - Tetra sits on the breakwater with its basic look (OD-196) and has the same size as the other tetrapods (OD-54). In the sketches, each of them is 64 pixels wide. The drawing of Tetra is 64 x 69 pixels, so the whole figure fits, which needs at least 48 pixels (Section 7 of `docs/design/tetra.md`).
 
-If the time for drawing is short, the water stops first, because the sound and the rest of the screen matter more.
+If the time for drawing is short, the water stops first, because the sound and the rest of the screen matter more. The strip exists, and Section 3.4 of `docs/design/interface-code.md` says how it keeps this order.
 
 These figures are calculated from the sketches, for 25 pictures per second and a screen bus of 12 MHz:
 
@@ -945,13 +948,13 @@ These figures are calculated from the sketches, for 25 pictures per second and a
 
 A picture may take 40 ms at this rate, so the longest transfer of the lively start leaves about 5 ms. The figures leave out the time for drawing.
 
-The strip has not run on the unit. The display of a test build reached only 0 to 2 pictures per second there during playback (measured by this project on 2026-12-27, Section 2.4 of `docs/research/hardware.md`). The strip therefore waits until the display gets enough time during playback.
+The strip has not run on the unit. The display of a test build reached only 0 to 2 pictures per second there during playback (measured by this project on 2026-12-27, Section 2.4 of `docs/research/hardware.md`). As long as this is so, the water has few steps there and moves in jumps.
 
-The slowest step of drawing the overview takes 8.6% of a block on CPU0 in the demo and 9.3% with full clips, and the proposed limit is 20% (Section 3.2 of `docs/design/interface-code.md`). These figures are estimates from the emulator and do not include the strip. In the sketches, the strip changes at most 536 pixels in a picture. Even if one step drew all of them at 45 cycles each, the figure with which the drawing plans a soft pixel, they would add 2.6% (calculated).
+The slowest step of drawing the overview with the strip takes 9.2% of a block on CPU0 in the demo, and 10.1% with the loudest hits. The proposed limit is 20% (Section 3.2 of `docs/design/interface-code.md`). These figures are estimates from the emulator.
 
 The animation at the start does not depend on playback. It waits only for space in flash.
 
-The pictures take 17,617 bytes of flash (calculated from the sketches), which is 17.2 KiB: 16,185 for the start and 1,432 for the strip. They count towards the 528 KiB for code and tables, because the rows of the flash plan already fill the whole area (Section 7.2 of `docs/design/architecture.md`). Whether they fit there is open until the size of the image is known (question 15 in Section 10 of the same document). If they do not, the strip alone needs only 1.4 KiB.
+The pictures of the start take 16,185 bytes of flash (calculated from the sketches), and those of the strip 1,222, because the rows that the water always covers are left out. Together, this is 17.0 KiB. They count towards the 528 KiB for code and tables, because the rows of the flash plan already fill the whole area (Section 7.2 of `docs/design/architecture.md`). Whether they fit there is open until the size of the image is known (question 15 in Section 10 of the same document). If they do not, the strip alone needs only 1.2 KiB for its pictures. With its pictures, its code, and its measurement, the image `vave-drawing-cost` grew by 4,940 bytes.
 
 ## 6. Open Questions
 
