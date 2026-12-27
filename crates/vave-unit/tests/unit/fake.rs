@@ -17,7 +17,6 @@ pub(crate) const STATUS_WITH_LOAD: [u8; 44] = [
     1, 0, 2, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 1, 0, 127, 127, 127, 127, 0xf7,
 ];
 pub(crate) const LOAD_TEXT: &str = "\
-test_build = no
 block_mean_permille = 400
 block_slowest_permille = 800
 late_blocks = 2
@@ -39,6 +38,7 @@ battery = 612
 external_power = yes
 charger_enabled = no
 charge_full = no
+test_build = unknown
 uptime_s = 16513
 ";
 
