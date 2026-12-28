@@ -938,8 +938,8 @@ A CPU1 that runs on through a reset meets the programs that run next. They use t
 | `0x01C0A800..0x01C16800` | Its updater and the unpacking of its first stage | Sourced [MBOOT-SPEC], High |
 | `0x01C20000..0x01C28000` and `0x01C28000..0x01C30000` | The two places of the flash loader | Sourced [MBOOT-SPEC], High |
 | `0x01C30000` | The RAM reader | Section 10 of `docs/design/flash-gate.md` |
-| `0x01C00000..0x01C5EE40` | `.bss` of the test build, which the start-up code clears | Measured in the linked file of `feature/engine-in-ram` on 2026-12-27 |
-| `0x01C5EE40..0x01C75F00` | Its `.data` and its code in RAM, which the start-up code copies | The same |
+| `0x01C00000..0x01C5BB84` | `.bss` of the test build, which the start-up code clears | Measured in the linked file on 2026-12-28 |
+| `0x01C5BBA0..0x01C72E60` | Its `.data`, which the start-up code copies, and its code in RAM, which the glue copies. The code of the real worker is at the start of `.data`, which ends at `0x01C5C34C`. | The same |
 | From `0x01C7FD80` | The request for download mode, the boot parameters, and the vectors | Sourced [MBOOT-SPEC], High |
 
 A worker with its stack or its mailbox in `.bss` could therefore write into M-Bootloader or into the flash loader after a reset, and the flash loader could then write wrong data into the flash. Two workers avoid this:
@@ -975,7 +975,7 @@ Step 7 comes last, because its fault may stop both cores. Step 5 comes before st
 
 Step 9 also ends a session that stops early, and the proof `rec` and the attestation come after the steps or before them. The switch probably cuts the power, because the records in RAM were lost after a few seconds without it (inferred, Section 4.9 of `docs/research/device-safety.md`).
 
-Steps 5 to 8 need step 4. If CPU1 can run on through a reset, the real worker has no safe place, and the session ends. The stacks and the hand-over words of the real worker lie above the place of the interrupt stack, in RAM that no program of the table above uses. The code of the worker lies above `0x01C5EE40`, which only the start-up code of the same build uses. An unplanned reset would therefore not make the worker write into M-Bootloader or into the flash loader (calculated from the addresses). In step 8, the jobs also write to the memory of the engine in `.bss`, so this holds only for steps 5 and 7.
+Steps 5 to 8 need step 4. If CPU1 can run on through a reset, the real worker has no safe place, and the session ends. The stacks and the hand-over words of the real worker lie above the place of the interrupt stack, in RAM that no program of the table above uses. The code of the worker lies above `0x01C5BBA0`, which only the start-up code of the same build uses. An unplanned reset would therefore not make the worker write into M-Bootloader or into the flash loader (calculated from the addresses). In step 8, the jobs also write to the memory of the engine in `.bss`, so this holds only for steps 5 and 7.
 
 Three results could look better than they are, and the steps exclude them:
 
@@ -1021,7 +1021,7 @@ The counter of the small worker alone could mislead. If CPU1 stopped long before
 | --- | --- | --- | --- |
 | Set, twice | Stands still | At least 7 s after the last feed | CPU1 ran until the reset and was held when the core started |
 | Set, twice | Stands still | Between the last feed and that time | CPU1 stopped before the reset, so the test shows nothing |
-| Set, twice | Stands still | Lower than the last feed | CPU1 ran on past the reset, and something held it later. It counts only if the core found a cleared TIMER4. |
+| Set, twice | Stands still | Lower than the last feed | CPU1 ran on past the reset and something held it later, or it was held before the reset. It counts only if the core found a cleared TIMER4. |
 | Clear | Moves | - | The reset does not stop CPU1 |
 | Clear | Stands still, or the two reads differ | - | Unexplained |
 
@@ -1075,7 +1075,7 @@ These limits act without a person:
 | --- | --- | --- |
 | CPU0 works, and CPU1 runs on | A job of steps 7 and 8 ends with a hold when CPU0 has waited 100 ms. In step 5, which has no such hold, the host sends `7D`. | 100 ms, or about 15 s in step 5 |
 | The same, and the host has stopped or is gone | The keep-alive timer. The core holds CPU1 and enters download mode. After a stop, the scripts send no keep-alive messages, so that this limit acts. | 300 s after the last message |
-| CPU0 hangs | The watchdog, which only CPU0 feeds. The next start holds CPU1 before anything else of this project. | About 10.7 s, and the time in M-Bootloader |
+| CPU0 hangs | The watchdog, which only CPU0 feeds. The next start holds CPU1 before anything else of this project. After a panic of CPU0, the panic handler holds it at once. | About 10.7 s, and the time in M-Bootloader |
 | The hold fails | None. The core tries it three times, goes on, and leaves a mark, and nothing is written then. | Until the owner comes, or until the battery is empty |
 | CPU1 feeds the watchdog or changes the state of the core | None | The same |
 | The unit hangs in the ROM or in M-Bootloader | None. The core stops the watchdog before download mode. | The same |
@@ -1240,20 +1240,21 @@ The recovery core also changes, with the files `main.rs`, `cpu.rs`, `download.rs
 1. A skeptic runs the finished build in the emulator.
 2. The checks of Section 8.1 of `docs/design/device-access.md` pass, among them `just flash-check vave-firmware-test`.
 
-The emulator runs every step and the failures that the tables name (Section 12 of `docs/design/recovery-core.md`).
+The emulator runs every step and the failures that the tables name (Section 11.1 of `docs/design/recovery-core.md`).
 
-The session takes about 45 minutes with the owner if nothing fails, and 75 should be reserved (estimated):
+One session covers the code in RAM, the new scan of the panel, and CPU1. These parts take about 60 minutes if nothing fails (estimated):
 
-| Part | Minutes |
-| --- | --- |
-| REC and the flash of the build | 8 |
-| The five proofs, which took about 13 minutes on 2026-12-24, and the attestation | 15 |
-| Steps 1, 3, and 4, with six resets by the watchdog and a wait of 30 s before each step | 5 |
-| Steps 5 to 7, with a restart from download mode | 5 |
-| Step 8 | 8 |
-| Step 9 | 2 |
-
-The cases A and B need a few minutes without the owner (estimated).
+| Part | Minutes | Needs the owner |
+| --- | --- | --- |
+| The flash of the build | 8 | No, in the session without the owner |
+| The proofs `watchdog`, `failed-starts`, `usb-recovery`, and `keep-alive` | 10 | No |
+| The songs from RAM, before and after a reset by the watchdog (check U2 in Section 8.1 of `docs/design/instrument.md`) | 12 | No |
+| The cases A and B | 3 | No |
+| Steps 1, 3, and 4, with six resets by the watchdog and a wait of 30 s before each step | 5 | No, in the session without the owner |
+| Steps 5, 8, and 7, with a restart from download mode | 13 | The same |
+| The proof `rec` | 2 | Yes |
+| The checks U1 and U3 of the panel | 10 | Yes |
+| Step 9 and the attestation | 5 | Yes |
 
 ## 6. What Each Level Shows
 

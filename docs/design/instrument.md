@@ -370,9 +370,9 @@ The tests of the runner plant a fault in each byte of the start-up, in its waits
 
 The emulator does not show the picture as a real panel does, the colours of the lights, or the speed of the chip.
 
-### 8.1. Checks With the Owner at the Unit
+### 8.1. Checks on the Unit
 
-These checks follow step 4 of the bootstrap session (Section 7.2 of `docs/design/flash-gate.md`), before its step 5. The agent runs the commands with `just unit`. None of these checks starts CPU1. Section 5.9 of `docs/design/benchmark.md` plans that for a later visit.
+These checks belong to the bootstrap session of the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`). They follow the proofs that need no person, and none of them starts CPU1. The agent runs the commands with `just unit`. U2 and U4 need no person and come before the steps of that test. In a session without the owner, the agent then sees only the answers and not the lights. U1 and U3 wait for the owner. In a session with the owner, U1 comes first.
 
 | Check | What the owner does | What is right | What we do if it is wrong |
 | --- | --- | --- | --- |
