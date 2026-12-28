@@ -232,7 +232,7 @@ None of the existing functions for these resets stops the watchdog. In `fm1`, `e
 
 The panic handler of the firmware masks interrupts, switches the lights of the panel off, and stops. The service interrupt then no longer runs, so the watchdog resets the chip. `fm1` can also panic inside its USB poll, and the same path covers that. The core has a panic handler of its own that does the same.
 
-The processor takes an exception, such as an illegal instruction, through vector 1. Both cores share this vector. The glue installs an entry there that masks interrupts and reads the number of its core. On CPU0 it clears the four light bits (Section 5.3 of `docs/design/instrument.md`) and stops. On CPU1 it stores the causes and the address in the mailbox at `0x01C7F700` and stops. The entry uses no stack, because the stack pointer may be the fault.
+The processor takes an exception, such as an illegal instruction, through vector 1. Both cores share this vector. The glue installs an entry there that masks interrupts. In the test build, which alone starts CPU1, it then reads the number of its core. On CPU0 it clears the four light bits (Section 5.3 of `docs/design/instrument.md`) and stops. On CPU1 it stores the causes and the address in the mailbox at `0x01C7F700` and stops. The entry uses no stack, because the stack pointer may be the fault.
 
 The glue installs the entry with the highest priority, directly after `Board::from_reset()`, which clears the interrupt configuration. It first clears the causes that the bootloader may have left, as felucca-bsp does [BSP-IRQ].
 

@@ -1122,7 +1122,7 @@ The sources are [BSP-SECOND], [BSP-CPU1], [BASE-SECOND], and [MC1-SECOND]. Melod
 
 The code in RAM of the test build ends below `0x01C76000`, and the build reserves 4,096 bytes behind it. The stacks of the real worker do not use this reserve. They lie at `0x01C7C000`, above everything that the linker assigns, where 11,264 bytes for the main program are free without moving the code.
 
-The code for the test does not fit into the flash region of the release build with the measurement of Section 5.8. The test build therefore gets a larger limit for its code and constants (Section 5 of `docs/design/device-toolchain.md`).
+With the measurement of Section 5.8, the code for the test fits into a package only because the test build optimizes three crates for size, none of which is timed (Section 3.3 of `docs/design/device-toolchain.md`). About 3 KB remain free.
 
 #### Safety of the Counters of Stalls
 

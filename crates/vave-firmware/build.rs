@@ -7,8 +7,8 @@ use std::{env, fs, path::Path};
 
 /// The end of the application area in the flash window. The linker script of `fm1`
 /// leaves the last third of this area out by default, and the image with the
-/// results of all kernels needs it. So does the test build, which measures the sound engine
-/// and both processors. The release build keeps the smaller limit.
+/// results of all kernels needs it. The firmware keeps the smaller limit, which the packager
+/// has too.
 const APPLICATION_END: u32 = 0x020D_8000;
 
 /// The names of the functions that run from RAM.
@@ -106,15 +106,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     println!("cargo::rustc-link-arg-bins=-Tfm1.ld");
     println!("cargo::rustc-link-arg-bins=-T{directory}/stacks.ld");
-    let mut large_images = vec!["vave-dsp-check"];
-    if env::var_os("CARGO_FEATURE_RECOVERY_TEST").is_some() {
-        large_images.push("vave-firmware");
-    }
-    for image in large_images {
-        println!(
-            "cargo::rustc-link-arg-bin={image}=--defsym=__fm1_assets_xip_end={APPLICATION_END:#x}"
-        );
-    }
+    println!(
+        "cargo::rustc-link-arg-bin=vave-dsp-check=--defsym=__fm1_assets_xip_end={APPLICATION_END:#x}"
+    );
     for script in ["../vave-recovery-core/layout.ld", "image.ld"] {
         println!("cargo::rerun-if-changed={script}");
         println!("cargo::rustc-link-arg-bin=vave-firmware=-T{directory}/{script}");

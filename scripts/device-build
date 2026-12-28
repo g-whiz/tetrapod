@@ -31,7 +31,14 @@ case "${1:-}" in
         exit 0
         ;;
     vave-firmware) selection=(--bin vave-firmware) ;;
-    vave-firmware-test) selection=(--bin vave-firmware --features recovery-test) ;;
+    vave-firmware-test)
+        selection=(--bin vave-firmware --features recovery-test)
+        # This image also holds the timed songs, the kernels, and the test of the second core.
+        # A package holds no more than the linker allows, so what is not timed is built for size.
+        for crate in vave-app vave-demo vave-panel; do
+            selection+=(--config "profile.firmware.package.${crate}.opt-level=\"s\"")
+        done
+        ;;
     vave-firmware-emulator) selection=(--bin vave-firmware --features emulator-log) ;;
     vave-dsp-check) selection=(--bin vave-dsp-check --features emulator-log) ;;
     vave-prototype)
