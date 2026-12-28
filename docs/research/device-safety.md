@@ -14,7 +14,7 @@ This document records what published sources say about updating, backing up, and
 
 This document states facts and their sources. `docs/design/device-access.md` states what an agent may do.
 
-This project has backed up one unit (Section 4.5) and installed M-Bootloader on it (Section 4.6). It has started two programs in the RAM of the unit (Sections 4.7 and 4.8), and it has flashed test builds of its own firmware (Sections 4.9 and 4.10). It has not had to recover a unit from a broken application. Section 1 of `docs/research/hardware.md` explains the evidence words and the confidence levels.
+This project has backed up one unit (Section 4.5) and installed M-Bootloader on it (Section 4.6). It has started two programs in the RAM of the unit (Sections 4.7 and 4.8), and it has flashed test builds of its own firmware (Sections 4.9 to 4.11). It has not had to recover a unit from a broken application. Section 1 of `docs/research/hardware.md` explains the evidence words and the confidence levels.
 
 ## 2. How the Unit Starts
 
@@ -287,6 +287,26 @@ M-Flasher wrote the 143 sectors of `0x04000..0x93000` and verified them, and the
 - The windows for code were `0x00000000..=0x07FFFFFF`, so the processor may run the code in RAM.
 - The checks U1 to U4 of Section 8.1 of `docs/design/instrument.md` went as described there. After the image had stopped, all lights were dark until the next start.
 - Steps 1 and 3 of the test of CPU1 passed. Step 4 ended as undecided, because the program expected a reset to clear TIMER4, and the reset keeps the count. The session then stopped, and steps 5 to 9 did not run. Section 2.6 of `docs/research/hardware.md` has the values, by which CPU1 stopped at the reset.
+
+### 4.11. Second Session of 2026-12-28 on This Unit
+
+This project made these measurements on 2026-12-28 between about 22:00 and 22:30 UTC, on the same unit with M-Bootloader 3.1 and the same tools. The image was the silent test build of commit `b549b84f`, which has a corrected criterion for step 4 and spreads the load of a patch over two blocks. The owner was at the unit for the whole session and began it with `just flash-bootstrap`. The write covered `0x04000..0x91000`.
+
+All five proofs succeeded. `vave-unit prove` measured these times from the trigger:
+
+| Function | Result |
+| --- | --- |
+| `watchdog` | Answered again after 11,012 ms, with a count of starts of 1 |
+| `failed-starts` | In download mode after 34,336 ms, with reason 2 |
+| `usb-recovery` | Left USB after 253 ms, and in download mode after 867 ms, with reason 1 |
+| `keep-alive` | Left USB after 300,192 ms, and in download mode after 300,902 ms, with reason 3 |
+| `rec` | In download mode |
+
+- Steps 1, 3, 4, 5 with 6, 8, 7, and 9 of the test of CPU1 all passed. Sections 2.5.13 and 2.6 of `docs/research/hardware.md` have the values.
+- CPU1 was held at each start whose record was read, and no hold failed.
+- The windows for code and the measured clock of 319.9 to 320.2 MHz were as before.
+- The records of step 4 of the session before were still in RAM when the proofs of this session read them. The RAM had therefore kept them over about 12 hours, the write of the new build, and the restarts, so the unit had not lost its power (inferred).
+- The owner then wrote the attestation for this build, with both parts.
 
 ## 5. Recovery
 
