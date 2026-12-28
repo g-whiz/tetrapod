@@ -251,7 +251,7 @@ No source settles how the chip treats CPU1 in some cases. The runner therefore h
 | Restored windows stop CPU1 | CPU1 runs on | CPU1 stops when the image restores the limits of the program counter |
 | CPU1 stops after a number of instructions | It never stops | It stops for good |
 | The bootloader holds CPU1 | It does not | It holds a CPU1 that ran on through a reset, some instructions later |
-| Work of CPU1 shares the RAM | CPU1 writes only to its own places | It may also write below `0x01C77000`, for step 8 |
+| Work of CPU1 shares the RAM | CPU1 writes only to its own places | It may also write below `0x01C77000` and to the main stack of CPU0, for step 8, whose jobs lie on that stack |
 
 CPU1 takes an exception through the vector at `0x01C7FE04`, which both processors share, with its cause in `0x01EEF2D4`. No instruction after the faulting one runs. If the vector is empty, the runner fails. The scenarios of the recovery core use the options.
 

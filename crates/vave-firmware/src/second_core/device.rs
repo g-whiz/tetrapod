@@ -373,13 +373,9 @@ pub(super) fn finished() -> u32 {
 #[unsafe(no_mangle)]
 #[unsafe(link_section = ".cpu1.text.vave_second_core_main")]
 extern "C" fn vave_second_core_main() -> ! {
-    let bounds = [STACK_END - 4, STACK + GUARD_BYTES];
-    for (word, bound) in Word::CPU1_STACKS.into_iter().zip([
-        SUPERVISOR_STACK_END - 1,
-        bounds[1],
-        SUPERVISOR_STACK_END - 1,
-        bounds[1],
-    ]) {
+    let [last, first] = [SUPERVISOR_STACK_END - 1, STACK + GUARD_BYTES];
+    let bounds = [last, first, last, first];
+    for (word, bound) in Word::CPU1_STACKS.into_iter().zip(bounds) {
         word.write(bound as u32);
     }
     let checks = Word::CPU1_CHECKS.read() & !OTHER_CHECKS;

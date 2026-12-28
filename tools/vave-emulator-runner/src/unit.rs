@@ -27,6 +27,9 @@ const SLOW_MHZ: u32 = 24;
 /// The time in milliseconds after which the main loop runs, because the display has been
 /// set up and the breaks of the sampler have been computed.
 const MAIN_LOOP_START: u64 = 1_500;
+/// While both processors compute songs, a pass of the main loop takes two blocks, so an answer
+/// about a step may take this many milliseconds.
+const STEP_ANSWER_LIMIT: u32 = 60;
 const INSTRUCTIONS_PER_STEP: u32 = 2_400;
 
 const RECORD_MARKER: u32 = u32::from_le_bytes(*b"VBBR");
@@ -763,8 +766,11 @@ impl Unit {
         for (request, answer) in [(5, 6), (7, 8)] {
             self.expect_silent_host_side()?;
             self.send_command(request);
-            self.expect_no_reset(20)?;
-            let messages = self.take_messages();
+            let mut messages = Vec::new();
+            for _ in 0..STEP_ANSWER_LIMIT {
+                self.expect_no_reset(1)?;
+                messages.extend(self.take_messages());
+            }
             let [message] = messages.as_slice() else {
                 return Err(format!("expected one answer, found {messages:02x?}"));
             };

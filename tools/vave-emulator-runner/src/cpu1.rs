@@ -62,7 +62,8 @@ pub(crate) struct Rules {
     pub(crate) stops_after: Option<u64>,
     /// The bootloader holds a processor that ran on through a reset, a little later.
     pub(crate) bootloader_holds: bool,
-    /// The pieces of work of the processor may write to the memory of the image.
+    /// The pieces of work of the processor may write to the memory of the image and to the stack
+    /// of its main loop.
     pub(crate) work_shares_ram: bool,
 }
 
@@ -79,6 +80,9 @@ const WORKER: [Range<u32>; 3] = [
 ];
 /// The memory of the image below the stacks of the first processor.
 const IMAGE_RAM: Range<u32> = 0x01c0_0000..0x01c7_7000;
+/// The stack of the main loop, which waits while a piece of work that lies there runs. That of
+/// its interrupts lies directly below.
+const MAIN_STACK: Range<u32> = 0x01c7_8000..0x01c7_c000;
 /// The last address of the first window of the program counter.
 const WINDOW_END: u32 = 0x01ee_e380;
 /// How long the bootloader needs until it holds the processor.
@@ -162,7 +166,7 @@ impl Cpu1 {
             allowed.extend(WORKER);
         }
         if rules.work_shares_ram {
-            allowed.push(IMAGE_RAM);
+            allowed.extend([IMAGE_RAM, MAIN_STACK]);
         }
         Self {
             cpu,
@@ -501,8 +505,8 @@ mod tests {
     }
 
     /// The flash controller, SPI0, the clock, the power domain, the reset of the cores, the
-    /// control of the processor, the debug registers, the interrupts of the first processor, its
-    /// stacks, the records, the vectors, and the request for the ROM.
+    /// control of the processor, the debug registers, the interrupts of the first processor, the
+    /// stack of its interrupts, the records, the vectors, and the request for the ROM.
     const FORBIDDEN: [u32; 27] = [
         0x0004_0200,
         0x0004_0204,
@@ -522,7 +526,7 @@ mod tests {
         0x01ee_e380,
         INTERRUPT_CONFIGURATION,
         0x01c7_7000,
-        0x01c7_bffc,
+        0x01c7_7ffc,
         0x01c7_c000,
         0x01c7_f000,
         0x01c7_f0e0,
@@ -550,7 +554,10 @@ mod tests {
             assert_eq!(store_from(WORKER, Rules::default(), address), None);
             assert!(store_from(SMALL_PROGRAM, Rules::default(), address).is_some());
         }
-        assert_eq!(store_from(WORKER, sharing, 0x01c0_0800), None);
+        for address in [0x01c0_0800, 0x01c7_8000, 0x01c7_bffc] {
+            assert_eq!(store_from(WORKER, sharing, address), None);
+            assert!(store_from(WORKER, Rules::default(), address).is_some());
+        }
         for address in FORBIDDEN {
             for (entry, rules) in [(SMALL_PROGRAM, Rules::default()), (WORKER, sharing)] {
                 let error = store_from(entry, rules, address).unwrap();

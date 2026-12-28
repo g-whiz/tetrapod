@@ -313,7 +313,7 @@ A new mode of `tools/vave-emulator-runner`, run by `just check-device`, boots th
 | `7D` message beside the endless work of step 5 | Download mode with reason 1, a record of a CPU1 that ran, and a counter that stands still |
 | Endless work without a `7D` message | CPU0 holds CPU1 |
 | Illegal instruction in step 7 that only CPU1 takes, that both take, or that raises nothing | The fault in the result, directly or after a reset, or a failed step |
-| Step 8, whole, with a CPU1 that stops in it, with another setting of the flash controller, and with a command that stops the main loop | Equal blocks, a work that is late, no start of CPU1, and a reset that leaves CPU1 held |
+| Step 8 to its end, with a CPU1 that stops in it, with a `7D` message, with another setting of the flash controller, and with a command that stops the main loop | Equal blocks on one core and on both, a job after its deadline, download mode with reason 1, no measurement, and a watchdog reset |
 | Every scenario | No change to flash |
 
 In these tests, download mode means that the core first requests the core reset and, 100 ms later, the reset through `PR_PWR`. The emulator ignores the core reset, so the runner records the write to its register. At that write it checks the state that the ROM would find:
