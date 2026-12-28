@@ -269,7 +269,7 @@ A firmware that always uses CPU1 has this order at a start:
 7. The entry of exceptions again
 8. The first job, only if the field `supply_setup` of the board reports success
 
-No source shows which resets stop CPU1. A CPU1 that runs on after a reset could overwrite RAM while the ROM or the next image uses it. Once an image that starts CPU1 has run, download mode is therefore entered only by switching the unit off and on with REC held, until a test on the unit has shown which resets stop CPU1. Step 6 of Section 5.9 is the only exception. That section plans the test in a visit of its own, with a worker that uses only RAM that no loader uses.
+A CPU1 that runs on after a reset could overwrite RAM while the ROM or the next image uses it. On this unit, a reset by the watchdog stopped CPU1, and the `7D` message held a CPU1 at work and then reached download mode (Section 2.6 of `docs/research/hardware.md`). Both ways may therefore be used after an image has started CPU1, if no hold has failed (proposal). A core reset without a hold was not tested, so the core still holds CPU1 first. After a failed hold, download mode is entered only by switching the unit off and on with REC held.
 
 It is unknown whether CPU1 starts under M-Bootloader 3.1 at 320 MHz, whether each core has its own caches, and whether the memory order between the cores suffices. If CPU1 does not start, the image runs the cases of CPU0 and reports the reason.
 
@@ -782,7 +782,7 @@ The test build runs 78 functions of the engine from RAM (Section 3.5 of `docs/de
 - Before the kit was split into smaller functions, the same build with 74 functions in 92,972 bytes took 875, 977, 1,016, and 1,219 for both cores, and 274, 371, 342, and 459 for CPU0.
 - With the engine before the faster loops and the list for it, the same build took 1,014, 1,110, 1,164, and 1,320 for both cores.
 - For the third image, the model is within 1.5% of the unit for both cores. For one core it is off by up to 7%, which is CPU0 in `song-slowest`, and single stages by more: the second synthesizer comes out up to 12% too low, and the short stages of the mixer too high, by up to 59% (Section 2.5.9 there). For the code in RAM, it is within 4% for both cores, and up to 8% too low for CPU0 (Section 2.5.11 there).
-- The figures are for one core that does all the work alone. Whether both cores share one cache is open (question 13 in Section 11 of `docs/research/hardware.md`), and a shared one would add misses.
+- The figures are for one core that does all the work alone. The cores share the cache for code, so code that both run from the flash adds misses. With the busiest code in RAM, the songs did not become slower through this (Section 2.5.13 of `docs/research/hardware.md`).
 - `just ram-code-propose` chose the functions (Section 3.5 of `docs/design/device-toolchain.md`), from a build without code in RAM. The same program took another list from a build that already had code in RAM. The songs then took from 1.7% less to 4.4% more, so the list is good but not proven to be the best one.
 
 ##### Load of a Patch Over Two Blocks
@@ -809,7 +809,7 @@ The model gives these figures for the slowest blocks before and after, with 20 s
 - The figures of one build depend on where the linker puts the code. Two images that differ only in the trial gave figures for the other songs that are up to 5 apart, so the changes of up to 2 on CPU1 say nothing.
 - A load of another kind of instrument still copies an empty one. This takes about 28 more, 7 for the copy and 21 for its 44 lines of constants (calculated), so it fits too.
 - The function that starts the patch after the fade would save about 12 in RAM, for 1,692 bytes. The preparation of the targets would save 8 in the block at the end of the fade, for 4,370 bytes (estimates from the misses). No room is left for them.
-- No such build has run on the unit. For the build before, the model was 0.2% too low for CPU0 in `song-load`, and 2% to 4% in the other songs.
+- On the unit, CPU0 took 279, 288, 347, and 455 for the slowest blocks of the four songs, while CPU1 worked beside it (Section 2.5.13 of `docs/research/hardware.md`). The model is 1% too low for `song-load` and 4% to 5% for the others (calculated). For one core that does everything, it is 3% to 4% too low.
 
 ##### Earlier Lists
 
@@ -860,7 +860,20 @@ CPU0 renders its two tracks first, and CPU1 its own two and then the mixer. The 
 - The sends run on CPU0. The reverb can start only after all tracks and their sum, so CPU0 would wait. A send that plays one block later would avoid the wait and add 2.9 ms to the effect.
 - The voices of a track are divided. The cores would have to exchange data within each tick (Section 14.1 of `docs/design/engine.md`).
 
-A later session on the unit measures how much CPU0 has left (Section 4 of `docs/design/roadmap.md`). The 371 are 40% of a block and an assumption. With 44% (408), `song-busy` leaves 157 on CPU0, and `song-slowest` still lacks 13.
+On the unit, both cores together took these times for the slowest block, in thousands of cycles. The times are measured (Section 2.5.13 of `docs/research/hardware.md`), and the parts are calculated. The time of CPU1 is that of the whole block on both cores, because CPU1 finishes last:
+
+| Song | CPU0 | Part of the 371 | CPU1 | Part of the 742 | Part of a block |
+| --- | --- | --- | --- | --- | --- |
+| `song-busy` | 279 | 0.75 | 553 | 0.74 | 0.59 |
+| `song-load` | 288 | 0.78 | 550 | 0.74 | 0.59 |
+| `song-drums` | 347 | 0.94 | 616 | 0.83 | 0.66 |
+| `song-slowest` | 455 | 1.22 | 672 | 0.91 | 0.72 |
+
+- The first three songs fit on both cores. `song-slowest` fits on CPU1 and is 83 over the limit of CPU0, although it finishes within a block.
+- The estimate adds 12 to 35 for the work of the other core. The unit shows no such cost with the busiest code in RAM.
+- The division stays (proposal). CPU1 finishes last in every song, so work that moves from CPU0 to CPU1 makes the block longer. CPU1 has 70 left in `song-slowest`, which is less than the 83 that CPU0 lacks. The EQ and the compressor of the master chain, about 33 by the estimate, would still fit there.
+- The 371 are 40% of a block and an assumption. With 50% (464), all four songs fit, and `song-slowest` leaves 10. One drawing step of at most 20% of a block and the interrupts in the rest of the time still fit beside it, with about 270 left for the sequencer and the output (calculated). The 20% are an estimate without cache misses (Section 3.2 of `docs/design/interface-code.md`). The code that draws runs from the flash and shares the cache with CPU1, so it can slow both cores. This is therefore a proposal for question 1 in Section 8, and it needs a measurement of the sequencer, the interface, and the engine in one image. None of the figures here holds the sequencer or the drawing (question 9 in Section 4 of `docs/design/roadmap.md`).
+- With the limit of 371, `song-slowest` has to lose 18% of its work on CPU0, by the order of Section 5.3 or by the plan of Section 10.1 of `docs/design/engine.md`.
 
 #### Which Inserts Fit
 
@@ -944,7 +957,23 @@ Section 5.9 plans these and the other cases that change the hash.
 
 ### 5.9. Plan for the Test of CPU1
 
-This session answers what needs unsafe code or CPU1. What it does on the unit is a plan, and every threshold in it is a proposal.
+This section describes the test that answers what needs unsafe code or CPU1. Every threshold in it is a proposal.
+
+#### Answers of the Unit
+
+The steps have run on the unit, and Sections 4.10 and 4.11 of `docs/research/device-safety.md` describe the sessions. The other parts of this section give the design and its reasons. The answers have their figures in `docs/research/hardware.md`:
+
+| Question | Answer | Section there |
+| --- | --- | --- |
+| Does CPU1 start, and does the hold stop it? | Yes | 2.6 |
+| Does a reset by the watchdog stop CPU1? | Yes | 2.6 |
+| Does a core reset without a hold stop it? | Not tested | - |
+| Do the unit and the `7D` message work beside a CPU1 that never ends its job? | Yes | 2.6 |
+| Which core takes the exception for an illegal instruction on CPU1? | CPU1 alone | 2.6 |
+| How long do the songs take on both cores? | 0.59 to 0.72 of a block for the slowest one | 2.5.13 |
+| Does CPU1 read shared RAM wrongly? | Not in 20 rounds of the songs. The exchange run of Section 5.2 has not answered it for a long time. | 2.5.13 |
+| Do both cores share the caches? | The one for code yes, the one for constants probably (inferred) | 2.5.13 |
+| What do the instructions, the interrupt, and the counters of stalls show? | Cases A and B | 2.5.12 |
 
 #### A Bootstrap Session
 
@@ -954,7 +983,7 @@ On 2026-12-27, the owner decided that the start of CPU1 does not wait for a reco
 
 The build holds the code for CPU1 from the beginning, but only its commands reach it. The attestation does not cover the start of CPU1. If a step with CPU1 fails, its command is not sent again before the owner decides.
 
-The owner may be at the unit, or away in the one session that Section 5.2 of `docs/design/device-access.md` describes. "Without the Owner" below says what is different then.
+The owner has to be at the unit. The one session without the owner, which Section 5.2 of `docs/design/device-access.md` describes, was the exception, and "Without the Owner" below says what was different in it.
 
 #### Memory That CPU1 May Use
 
@@ -1087,7 +1116,7 @@ The rules of Section 4.2 apply. These choices complete them:
 
 A fault of CPU1 may raise the exception on CPU0 too. A comment of felucca-bsp says so for the errors of the debug unit, because CPU1 enables no interrupt ([BSP-SECOND], comment, Medium). The handler there reads the cause at `0x01EEE244`, waits up to 200 us until CPU1 has stored its fault, holds CPU1, and returns. The causes of illegal instructions are separate for each core, at `0x01EEF0D4` for CPU0 and `0x01EEF2D4` for CPU1 ([BSP-SECOND], code, Medium). No source says which core takes the exception for an illegal instruction on CPU1.
 
-The entry of this build reads the number of its core. On CPU1 it stores the cause, the program counter, and a mark in the mailbox, and stops. On CPU0 it stops for good. The watchdog then resets the chip after at most about 10 s, and step 7 accepts this result. The alternative is an entry on CPU0 that holds CPU1 and returns, as in felucca-bsp. It is rejected for now, because it would change the last resort of the recovery functions before anything is known about the fault. The sound engine needs it later if it is to go on with one core.
+The entry of this build reads the number of its core. On CPU1 it stores the cause, the program counter, and a mark in the mailbox, and stops. On CPU0 it stops for good. The watchdog then resets the chip after at most about 10 s, and step 7 accepts this result. The alternative is an entry on CPU0 that holds CPU1 and returns, as in felucca-bsp. It is rejected for now, because it would change the last resort of the recovery functions. On this unit, CPU1 alone took the exception for an illegal instruction, so CPU0 can go on with one core after such a fault without it. For faults that both cores share, the question stays open.
 
 #### Failures
 
@@ -1318,8 +1347,8 @@ Part A is merged first. It fixes the interfaces and gives each kernel its own so
 
 ## 8. Open Questions
 
-1. Does the owner accept 40% for rendering on CPU0, and the longer control tick as the first cut? (Owner)
-2. Which resets of the chip stop CPU1, and does the start of this project leave every recovery function working on the unit? `start()` of fm1-rust is not safe after the recovery core, and it reports no fault on CPU1 once the glue has replaced the vector (Section 4.2). The session of Section 5.9 decides both.
+1. Does the owner accept 40% for rendering on CPU0, or the 50% that Section 5.6 proposes, and the longer control tick as the first cut? (Owner)
+2. Does a core reset stop a CPU1 that nobody holds? A reset by the watchdog does, and the recovery functions work beside a running CPU1 (Section 5.9).
 3. How long does the battery last? The long runs take 4 hours, so the exchange run and the multiply run have commands of their own.
 4. Does the distortion need a compensation in the treble? Its antialiasing dampens quiet signals by 0.6 dB at 5 kHz and by 2.4 dB at 10 kHz (calculated). The first listening test decides. (Owner)
 
@@ -1327,7 +1356,7 @@ Part A is merged first. It fixes the interfaces and gives each kernel its own so
 
 The threat is a faulty build, and physical access is out of scope. USB messages and sample data are untrusted input. Commands carry no address, length, or other data, so they cannot make the image read or write flash. Records hold no identifier of the unit.
 
-Unsafe code stays in `vave-firmware`, for CPU1, the mailbox, and the FFT unit. Each register needs a source (HW-2). The FFT unit writes to RAM by address, so its driver uses only fixed buffers. If both cores hang, the watchdog resets the unit. The recovery core holds CPU1 before it asks for download mode, and goes on if the hold does not read back. CPU1 can still defeat this, for example when it feeds the watchdog through P33, reports progress for CPU0, or overwrites the request after a failed hold. The rules of Section 4.2 forbid each of these, but nothing in the hardware enforces them, because CPU1 can write to all RAM that CPU0 uses. It is not known which resets stop CPU1. CPU1 can probably also write to the flash controller, which Section 5.9 describes as the remaining risk for the owner.
+Unsafe code stays in `vave-firmware`, for CPU1, the mailbox, and the FFT unit. Each register needs a source (HW-2). The FFT unit writes to RAM by address, so its driver uses only fixed buffers. If both cores hang, the watchdog resets the unit. The recovery core holds CPU1 before it asks for download mode, and goes on if the hold does not read back. CPU1 can still defeat this, for example when it feeds the watchdog through P33, reports progress for CPU0, or overwrites the request after a failed hold. The rules of Section 4.2 forbid each of these, but nothing in the hardware enforces them, because CPU1 can write to all RAM that CPU0 uses. A reset by the watchdog stops CPU1 on this unit, and a core reset without a hold is untested. CPU1 can probably also write to the flash controller, which Section 5.9 describes as the remaining risk for the owner.
 
 ## 10. References
 

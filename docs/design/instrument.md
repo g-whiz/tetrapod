@@ -372,7 +372,7 @@ The emulator does not show the picture as a real panel does, the colours of the 
 
 ### 8.1. Checks on the Unit
 
-These checks belong to the bootstrap session of the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`). They follow the proofs that need no person, and none of them starts CPU1. In the session of 2026-12-28, all four went as described (Section 4.10 of `docs/research/device-safety.md`), and U4 gave 3.8%. The agent runs the commands with `just unit`. U2 and U4 need no person and come before the steps of that test. In a session without the owner, the agent then sees only the answers and not the lights. U1 and U3 wait for the owner. In a session with the owner, U1 comes first.
+These checks belong to the bootstrap session of the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`). They follow the proofs that need no person, and none of them starts CPU1. In the first session of 2026-12-28, all four went as described (Section 4.10 of `docs/research/device-safety.md`), and U4 gave 3.8%. In the second one (Section 4.11 there), the firmware reported that it may run the code in RAM, and no result of the other checks was recorded. The agent runs the commands with `just unit`. U2 and U4 need no person and come before the steps of that test. In a session without the owner, the agent then sees only the answers and not the lights. U1 and U3 wait for the owner. In a session with the owner, U1 comes first.
 
 | Check | What the owner does | What is right | What we do if it is wrong |
 | --- | --- | --- | --- |

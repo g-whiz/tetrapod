@@ -125,7 +125,7 @@ On 2026-12-28 the owner asked the coordinating agent: "Can you relax the rules a
 - If the unit does not come back, or if a proof or a step does not pass, the session stops. Nothing more is sent, nothing is repeated, and the unit stays as it is until the owner is there. Section 5.9 of `docs/design/benchmark.md` says for each step what state it can leave.
 - `rec`, step 9, and the second part of the attestation stay with the owner. Until then, unattended flashing of other builds does not start again.
 
-The permission was used on 2026-12-28, so every later bootstrap session needs the owner again. Section 7.4 of `docs/design/flash-gate.md` describes the commands.
+The permission was used on 2026-12-28, so every later bootstrap session needs the owner again. The second session of that day had the owner at the unit (Section 4.11 of `docs/research/device-safety.md`). Section 7.4 of `docs/design/flash-gate.md` describes the commands.
 
 If a function fails, the session ends. The failure is stored for the two hashes of that build, the attestation does not get them, and the corrected build needs a new bootstrap session. An unclear result counts as a failure.
 
