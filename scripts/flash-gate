@@ -471,6 +471,8 @@ flasher_command() {
         command+=("${copied[vave-unit]}" "${copied[ram-reader.bin]}")
     fi
     "${runner}" "${command[@]}" || status=$?
+    [[ "${status}" -ne 255 || "$1" != step* ]] \
+        || fail "the connection ended, but the step goes on alone on the recovery computer. Do not repeat it. First read step.txt in the newest directory of runs there whose name begins with step-"
     [[ "${status}" -ne 255 ]] \
         || fail "the connection ended, but what runs on the recovery computer goes on alone, and its result counts. Repeat the same command in a few minutes"
     return "${status}"

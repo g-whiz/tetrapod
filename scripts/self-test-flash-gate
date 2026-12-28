@@ -3397,6 +3397,15 @@ case_unattended_step_that_stops() {
     contains output "refused: step 1 has not passed in this session, and it comes before step 3"
 }
 
+case_unattended_step_goes_on_without_the_connection() {
+    unattended_is_ready
+    fake ssh-prove "loses the output"
+    unattended 1 flash-gate step-unattended 1
+    contains output "failed: the connection ended, but the step goes on alone on the recovery computer. Do not repeat it. First read step.txt in the newest directory of runs there whose name begins with step-"
+    lacks output "few minutes"
+    [[ -s "${FAKE_DIRECTORY}/step-1" ]] || fail "the step has not passed"
+}
+
 case_unattended_step_whose_times_are_incomplete() {
     local number
     unattended_is_ready
@@ -3488,9 +3497,12 @@ case_unattended_session_allows_only_the_timing_commands() {
     unattended_is_ready
     build_unit_tool
     unattended 0 flash-gate unit test play-demo
+    unattended 0 flash-gate unit test stop-masked
     unattended 1 flash-gate unit test panic
-    contains output "refused: an unattended session allows only the test commands play-demo and time-instructions"
-    same "$(count 'vave-unit test')" 1
+    contains output "refused: an unattended session allows only the test commands play-demo, stop-masked, and time-instructions"
+    same "$(count 'vave-unit test')" 2
+    printf 'commit = of the session\n' >"${FAKE_DIRECTORY}/proof-rec"
+    unattended 0 flash-gate unit test panic
 }
 
 case_unattended_wait_for_a_unit_that_stays_away() {

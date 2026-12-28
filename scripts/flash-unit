@@ -1576,10 +1576,11 @@ main() {
         4:unit | 5:unit)
             directory="$2"
             check_no_stop
-            if is_unattended && [[ "$4" == test ]]; then
+            # The function rec needs a person, so after its proof the owner is there.
+            if is_unattended && [[ "$4" == test && ! -s "${directory}/proof-rec" ]]; then
                 check_proofs
-                [[ "$5" == play-demo || "$5" == time-instructions ]] \
-                    || refuse "an unattended session allows only the test commands play-demo and time-instructions"
+                [[ "$5" =~ ^(play-demo|stop-masked|time-instructions)$ ]] \
+                    || refuse "an unattended session allows only the test commands play-demo, stop-masked, and time-instructions"
             fi
             # Another call can replace the program at any time, also while this one runs it
             # again after a restart of the unit.

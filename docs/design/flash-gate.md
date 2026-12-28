@@ -350,6 +350,7 @@ Before it sends anything, `flash-unit` checks these conditions:
 - Step 9 sends no command. The owner switches the unit off for at least 10 s when the program asks for it, and the program checks the next start.
 - If the unit does not answer for 60 s, or is in download mode without a request, the step is stopped and undecided. An error of the computer or a lost device counts as no answer, and every other error after the command as undecided. The command sends nothing more and prints what the owner has to do.
 - After step 8, `vave-unit` collects the 20 reports by their numbers, with at most 60 requests. If some are still missing, it ends with status 17. The step has then passed and leaves no stop, but its result is not stored, so the same command carries it out again.
+- If the connection ends, the step goes on alone. Nobody repeats it before reading `step.txt` in the directory of the attempt.
 
 No step writes to the flash or stores a proof.
 
@@ -367,12 +368,12 @@ Section 5.2 of `docs/design/device-access.md` permits one bootstrap session with
 The recipes know from the stored session that nobody is there. In such a session, these rules apply:
 
 - `just unit-step-unattended NUMBER` carries out steps 1, 3, 4, 5, 8, and 7, with the conditions of Section 7.3. Its argument takes the place of the typed number. It refuses if the build comes from any other session.
-- `just unit test NAME` allows only `time-instructions` and `play-demo`, after the four proofs.
+- `just unit test NAME` allows only `play-demo`, `stop-masked`, and `time-instructions`, after the four proofs. `stop-masked` causes the same reset as the proof `watchdog`. After the proof `rec`, for which the owner has come back, it allows every test command.
 - The write, the four proofs, and `unit-restart` store the stop as a step does. A unit that has not come back 60 s after a restart leaves it too.
 - `unit-restart` starts the unit only if the boot record holds reason 1 or 3 and no failed hold. Another reason means that a recovery function acted without a request.
 - After a stop, nobody sends keep-alive messages, so the unit enters download mode after 300 s if CPU0 still works.
 
-The commands come in this order. After the last proof, `just unit keep-alive` runs beside them and has to end before the first step. The agent repeats `just unit status` until each measurement has given all of its reports (Section 3.2 of `docs/design/instrument.md`). The reports of `time-instructions` hide those of the songs until the next start, so the unit restarts between the two:
+The commands come in this order. The songs run from RAM twice, before and after a reset by the watchdog (check U2 in Section 8.1 of `docs/design/instrument.md`). While they run for about 4 minutes, `just unit keep-alive` sends messages. It takes reports too, so it has to end before the agent collects them with `just unit status`, 109 for the songs and 7 for `time-instructions` (Section 3.2 there). The reports of `time-instructions` hide those of the songs until the next start, so these come first:
 
 ```sh
 just flash-check vave-firmware-test
@@ -382,12 +383,17 @@ just unit-prove watchdog
 just unit-prove failed-starts
 just unit-prove usb-recovery
 just unit-prove keep-alive
-just unit test time-instructions
 just unit status
-just unit download-mode
-just unit-restart
 just unit test play-demo
 just unit test play-demo
+just unit status
+just unit test stop-masked
+just unit wait
+just unit status
+just unit test play-demo
+just unit test play-demo
+just unit status
+just unit test time-instructions
 just unit status
 just unit-step-unattended 1
 just unit-step-unattended 3
