@@ -48,21 +48,13 @@ impl ParameterSet {
         self
     }
 
-    fn contains(&self, parameter: ParameterIndex) -> bool {
-        let position = parameter.position();
-        let word = self.0.get(position / 32);
-        word.is_some_and(|word| word >> (position % 32) & 1 != 0)
-    }
-
-    /// Returns the parameters in ascending order.
-    pub(crate) fn iter(self) -> impl Iterator<Item = ParameterIndex> {
-        (0..).step_by(32).zip(self.0).flat_map(|(first, mut word)| {
-            core::iter::from_fn(move || {
-                let bit = u16::try_from(word.trailing_zeros()).ok()?;
-                word = word.checked_sub(1)? & word;
-                ParameterIndex::new(first + bit).ok()
-            })
-        })
+    /// Removes the first parameter and returns it.
+    #[inline(never)]
+    pub(crate) fn take_first(&mut self) -> Option<ParameterIndex> {
+        let (place, word) = (0..).zip(&mut self.0).find(|(_, word)| **word != 0)?;
+        let bit = u16::try_from(word.trailing_zeros()).ok()?;
+        *word &= word.wrapping_sub(1);
+        ParameterIndex::new(32 * place + bit).ok()
     }
 }
 
@@ -502,30 +494,37 @@ impl Targets {
     /// track.
     pub(crate) fn resolve_lanes(&mut self, patch: &Patch) -> [Option<ParameterIndex>; LANES] {
         let before = self.lanes.map(|lane| lane.map(|lane| lane.parameter));
+        if !self.has_lanes && patch.lanes().iter().all(Option::is_none) {
+            return before;
+        }
         for parameter in before.into_iter().flatten() {
             self.set_start(parameter, Sum::from(patch.base(parameter)));
         }
         for (index, lane) in patch.lanes().iter().enumerate() {
-            let target = lane.map(|lane| LaneTarget {
-                curve: prepared_curve(patch, lane.parameter()),
-                parameter: lane.parameter(),
-                role: self.role(lane.parameter()),
-            });
+            let target = lane.map(|lane| self.lane_target(patch, lane.parameter()));
             if let Some(entry) = self.lanes.get_mut(index) {
                 *entry = target;
             }
         }
         self.has_lanes = self.lanes.iter().any(Option::is_some);
-        before.map(|parameter| {
-            let has_lane = |parameter| {
-                let mut lanes = self.lanes.iter().flatten();
-                lanes.any(|lane| lane.parameter == parameter)
-            };
-            parameter.filter(|parameter| {
-                let is_linked = self.of(*parameter).is_some_and(|it| !it.links.is_empty());
-                !is_linked && !has_lane(*parameter)
-            })
-        })
+        before.map(|parameter| parameter.filter(|parameter| self.is_at_rest(*parameter)))
+    }
+
+    #[inline(never)]
+    fn lane_target(&self, patch: &Patch, parameter: ParameterIndex) -> LaneTarget {
+        LaneTarget {
+            curve: prepared_curve(patch, parameter),
+            parameter,
+            role: self.role(parameter),
+        }
+    }
+
+    /// Returns whether neither a lane nor a connection moves a parameter for the whole track.
+    #[inline(never)]
+    fn is_at_rest(&self, parameter: ParameterIndex) -> bool {
+        let is_linked = self.of(parameter).is_some_and(|it| !it.links.is_empty());
+        let mut lanes = self.lanes.iter().flatten();
+        !is_linked && !lanes.any(|lane| lane.parameter == parameter)
     }
 
     fn role(&self, parameter: ParameterIndex) -> LaneRole {
@@ -662,19 +661,8 @@ impl Targets {
     }
 
     /// Adds bits to the sources of the target with this position.
-    #[inline]
-    fn add_sources(&mut self, index: usize, sources: u16) {
-        if let Some(entry) = self.list_sources.get_mut(index) {
-            *entry |= sources;
-        }
-    }
-
     fn list_targets(&mut self, patch: &Patch) {
-        for target in &self.list {
-            if let Some(entry) = self.by_parameter.get_mut(target.parameter.position()) {
-                *entry = Entry::NONE;
-            }
-        }
+        self.detach();
         let connections = patch.connections();
         let mut scopes = [Scope::Track; CONNECTIONS];
         let (mut linked, mut voiced) = (ParameterSet::EMPTY, ParameterSet::EMPTY);
@@ -694,53 +682,81 @@ impl Targets {
         }
         self.linked = linked;
 
-        let mut linked_count = 0;
-        self.list.fill(Target::UNUSED);
-        self.list_sources.fill(SourceIndex::NEW_START);
-        let parameters = linked.iter().chain(voiced.without(&linked).iter());
-        for ((index, target), parameter) in self.list.iter_mut().enumerate().zip(parameters) {
+        let linked_count = self.add_targets(patch, linked, 0);
+        let count = self.add_targets(patch, voiced.without(&linked), linked_count);
+        let rows = self.add_rows(voiced);
+        self.list_links(patch, &scopes, count, rows);
+        self.divide_by_slot(linked_count, rows);
+    }
+
+    /// Adds a target for each parameter behind the first `count` of them, and returns their
+    /// new number.
+    #[inline(never)]
+    fn add_targets(
+        &mut self,
+        patch: &Patch,
+        mut parameters: ParameterSet,
+        mut count: usize,
+    ) -> usize {
+        while let Some(parameter) = parameters.take_first() {
+            let Some(target) = self.list.get_mut(count) else {
+                break;
+            };
             *target = Target {
                 curve: prepared_curve(patch, parameter),
                 start: Sum::from(patch.base(parameter)),
                 parameter,
                 ..Target::UNUSED
             };
-            if let Some(entry) = self.by_parameter.get_mut(parameter.position()) {
-                *entry = Entry::new(index);
+            if let Some(sources) = self.list_sources.get_mut(count) {
+                *sources = SourceIndex::NEW_START;
             }
-            linked_count += usize::from(linked.contains(parameter));
+            if let Some(entry) = self.by_parameter.get_mut(parameter.position()) {
+                *entry = Entry::new(count);
+            }
+            count += 1;
         }
+        count
+    }
+
+    /// Gives the targets that differ between voices their rows, and returns how many there
+    /// are.
+    fn add_rows(&mut self, mut voiced: ParameterSet) -> usize {
         let mut rows = 0;
-        for parameter in voiced.iter() {
-            let Some(target) = self.entry(parameter) else {
+        while let Some(parameter) = voiced.take_first() {
+            let Some(row) = self.voice_list.get_mut(rows) else {
+                break;
+            };
+            let index = self.by_parameter.get(parameter.position());
+            let index = index.and_then(|index| index.position());
+            let Some(target) = index.and_then(|index| self.list.get_mut(index)) else {
                 continue;
             };
             target.voice_row = Entry::new(rows);
-            let row = VoiceTarget {
+            *row = VoiceTarget {
                 curve: target.curve,
                 start: target.start,
                 parameter,
                 ..VoiceTarget::UNUSED
             };
-            if let Some(entry) = self.voice_list.get_mut(rows) {
-                *entry = row;
-                rows += 1;
-            }
+            rows += 1;
         }
-        self.list_links(patch, &scopes, rows);
-        self.divide_by_slot(linked_count, rows);
+        rows
     }
 
     /// Lists the links by target, first those of the track and then those of the
     /// voices.
-    fn list_links(&mut self, patch: &Patch, scopes: &[Scope; CONNECTIONS], rows: usize) {
-        let connections = patch.connections().iter().zip(scopes);
-        let connections = || {
-            let used = connections.clone();
-            used.filter_map(|(connection, scope)| Some(((*connection)?, *scope)))
-        };
-        for (connection, scope) in connections() {
-            if let Some(links) = self.links_of(connection, scope) {
+    fn list_links(
+        &mut self,
+        patch: &Patch,
+        scopes: &[Scope; CONNECTIONS],
+        count: usize,
+        rows: usize,
+    ) {
+        for (connection, scope) in patch.connections().iter().zip(scopes) {
+            if let Some(connection) = connection
+                && let Some(links) = self.links_of(*connection, *scope)
+            {
                 links.count += 1;
             }
         }
@@ -750,7 +766,7 @@ impl Targets {
             }
         }
         let mut next = 0;
-        for target in &mut self.list {
+        for target in self.list.iter_mut().take(count) {
             target.links.reserve(&mut next);
         }
         for target in self.voice_list.iter_mut().take(rows) {
@@ -763,24 +779,40 @@ impl Targets {
             }
         }
         self.voice_sources = 0;
-        for (connection, scope) in connections() {
-            let link = Link::new(connection);
-            let sources = (link.source.bit() | link.scaling.bit()) & !SourceIndex::NEW_START;
-            if scope == Scope::Voice {
-                self.voice_sources |= sources;
-                if let Some(target) = self.voice_target(connection.target()) {
-                    target.sources |= sources;
-                }
-            } else if let Some(index) = self.index_of(connection.target()) {
-                self.add_sources(index, sources);
-            }
-            if let Some(mut links) = self.links_of(connection, scope).copied() {
-                links.push(link, &mut self.links);
-                if let Some(entry) = self.links_of(connection, scope) {
-                    *entry = links;
-                }
+        for (connection, scope) in patch.connections().iter().zip(scopes) {
+            if let Some(connection) = connection {
+                self.add_link(*connection, *scope);
             }
         }
+    }
+
+    #[inline(never)]
+    fn add_link(&mut self, connection: Connection, scope: Scope) {
+        let link = Link::new(connection);
+        let sources = (link.source.bit() | link.scaling.bit()) & !SourceIndex::NEW_START;
+        let Some(index) = self.index_of(connection.target()) else {
+            return;
+        };
+        let Some((target, list_sources)) = self
+            .list
+            .get_mut(index)
+            .zip(self.list_sources.get_mut(index))
+        else {
+            return;
+        };
+        let links = if scope == Scope::Voice {
+            let row = target.voice_row.position();
+            let Some(target) = row.and_then(|row| self.voice_list.get_mut(row)) else {
+                return;
+            };
+            self.voice_sources |= sources;
+            target.sources |= sources;
+            &mut target.links
+        } else {
+            *list_sources |= sources;
+            &mut target.links
+        };
+        links.push(link, &mut self.links);
     }
 
     fn voice_target(&mut self, parameter: ParameterIndex) -> Option<&mut VoiceTarget> {

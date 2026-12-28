@@ -221,7 +221,7 @@ A full track uses all 4 slots with one of each modulator, all per voice, all 32 
 | 4 full tracks with 13 voices (2 x 4 drum, 1 break, 4 synthesizer), as in the full load, per tick | 17,243 |
 | The same for the 4 ticks of a block | 68,972 |
 | First tick of a full track with 4 voices after a change to modules, slots, or connections | 38,834 |
-| `load` of a full patch and the start of 4 notes, with the first tick after them | 64,112 |
+| `load` of a full patch and the start of 4 notes, with the first tick after them, before the load got smaller loops | 64,112 |
 | New clip with 8 other lanes and segments on one track, in addition to the tick | 8,610 |
 
 A track with fewer than 4 voices takes more than 607 instructions for each of them, because the voices share the start of each loop (inferred). In the full load it is 647 (calculated).
@@ -285,6 +285,7 @@ impl Patch {
 impl TrackModulation {
     pub fn apply(&mut self, change: &PatchChange) -> Result<(), PatchError>;
     pub fn load(&mut self, patch: &Patch);
+    pub fn prepare(&mut self);
     pub fn note_on(&mut self, voice: VoiceIndex, note: &NoteValues);
     pub fn note_off(&mut self, voice: VoiceIndex);
     pub fn end_voice(&mut self, voice: VoiceIndex);
@@ -312,6 +313,8 @@ CPU0 owns the `Patch`, and changing a module removes the connections and lanes t
 
 `load` replaces the whole copy, for a new project or another sound. The track then goes on as a new one that got the same patch through single changes. Only the song position and the start of the clip stay, because the clip plays on. The segments are gone, so the firmware also calls `Sequencer::resend_lanes`, as Section 10 of `docs/design/sequencer.md` describes.
 
+The first tick after a `load` lists the targets anew and connects the lanes. `prepare` does this ahead of the tick and changes no later value, so a track can spread the work of a load over two blocks (Section 9 of `docs/design/engine.md`).
+
 Note effects run on CPU0, which knows their base values and lanes. CPU1 therefore returns only the sum of their modulation (`modulation`) with the finished block, and `vave-seq` combines it with its own values. This sum is at least one block old. That is a proposed answer to question 11 in Section 10 of `docs/design/architecture.md`.
 
 ## 9. Host Tests
@@ -323,7 +326,7 @@ Note effects run on CPU0, which knows their base values and lanes. CPU1 therefor
 - A lane meets each keyframe to 1/32,768. For random keyframes, it stays between its neighbours, and the end of a pass joins the next one.
 - A keyframe inside a tick takes effect in that tick. A change of tempo in the middle of a segment gives no step, and the segment ends on time.
 - A lane can wrap around, hold its last value, or reach a value of its own at the end of the clip, also with keyframes inside ticks.
-- After `load`, a track that has played gives the same bits as a new one with the same patch, position, and start of the clip.
+- After `load`, a track that has played gives the same bits as a new one with the same patch, position, and start of the clip, with and without a call of `prepare`.
 - A value is the limited sum of the base value and `modulation`.
 - Notes and clips that start at a jump, and voices that sound during one, have the phases that Section 5 states.
 - The same patch, seed, and events give the same bits in two runs and for any voice allocation in which each note takes an idle voice. `vave-dsp-check` compares the host with target code.

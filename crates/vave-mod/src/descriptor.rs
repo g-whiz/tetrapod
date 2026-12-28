@@ -300,10 +300,19 @@ impl core::error::Error for DescriptorError {}
 /// assert_eq!(filter.parameters().len(), 1);
 /// # Ok::<(), vave_mod::DescriptorError>(())
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct ModuleDescriptor {
     kind: ModuleKind,
     parameters: &'static [Descriptor],
+}
+
+impl PartialEq for ModuleDescriptor {
+    /// Compares the tables entry by entry only if they lie at different places.
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind
+            && (core::ptr::eq(self.parameters, other.parameters)
+                || self.parameters == other.parameters)
+    }
 }
 
 impl ModuleDescriptor {

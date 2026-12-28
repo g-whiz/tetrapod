@@ -221,7 +221,7 @@ impl core::error::Error for PatchError {}
 /// assert!(patch.apply(&change).is_err());
 /// # Ok::<(), Box<dyn core::error::Error>>(())
 /// ```
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct Patch {
     bases: [Norm; PARAMETERS],
     steps: [[Amount; STEPS]; SLOTS],
@@ -234,6 +234,27 @@ pub struct Patch {
     channel: Option<&'static ModuleDescriptor>,
     note_targets: [Option<ParameterIndex>; NOTE_VALUES],
     seed: u32,
+}
+
+impl Clone for Patch {
+    fn clone(&self) -> Self {
+        Self { ..*self }
+    }
+
+    /// Copies the fields one by one, without a whole patch on the stack.
+    fn clone_from(&mut self, source: &Self) {
+        self.bases = source.bases;
+        self.steps = source.steps;
+        self.connections = source.connections;
+        self.lanes = source.lanes;
+        self.slots = source.slots;
+        self.instrument = source.instrument;
+        self.inserts = source.inserts;
+        self.note_effects = source.note_effects;
+        self.channel = source.channel;
+        self.note_targets = source.note_targets;
+        self.seed = source.seed;
+    }
 }
 
 impl Default for Patch {
@@ -464,6 +485,21 @@ impl Patch {
     /// `NoteValue::ALL`.
     pub(crate) const fn note_targets(&self) -> &[Option<ParameterIndex>; NOTE_VALUES] {
         &self.note_targets
+    }
+
+    /// Sets the values of a place to those that the user has given them, and to 0 for
+    /// the parameters that no module declares.
+    pub(crate) fn rest_values(&self, place: Place, values: &mut [f32; PARAMETERS]) {
+        let module = self.module(place).map(ModuleDescriptor::parameters);
+        let descriptors = module.unwrap_or_default();
+        let positions = place.positions();
+        let bases = self.bases.get(positions.clone()).unwrap_or_default();
+        let values = values.get_mut(positions).unwrap_or_default();
+        let (declared, others) = values.split_at_mut(descriptors.len().min(values.len()));
+        for ((value, base), descriptor) in declared.iter_mut().zip(bases).zip(descriptors) {
+            *value = descriptor.curve().apply(Sum::from(*base));
+        }
+        others.fill(0.0);
     }
 
     pub(crate) fn resting_value(&self, parameter: ParameterIndex) -> f32 {

@@ -203,3 +203,17 @@ fn the_choices_of_the_modulators_keep_their_order() {
         assert_eq!(choices.collect::<Vec<_>>(), expected, "{kind:?}");
     }
 }
+
+#[test]
+fn tables_with_the_same_entries_at_different_places_are_equal() {
+    let table = |default| {
+        let curve = Curve::Linear { min: 0.0, max: 1.0 };
+        let descriptor = Descriptor::new(0, "Mix", Unit::Percent, curve, default);
+        let table: &'static [Descriptor] = Box::leak(Box::new([descriptor]));
+        ModuleDescriptor::new(ModuleKind::new(7), table).unwrap()
+    };
+    let (one, same, other) = (table(Norm::ZERO), table(Norm::ZERO), table(Norm::ONE));
+    assert!(!core::ptr::eq(one.parameters(), same.parameters()));
+    assert_eq!(one, same);
+    assert_ne!(one, other);
+}
