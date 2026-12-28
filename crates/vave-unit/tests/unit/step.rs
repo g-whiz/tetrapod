@@ -255,6 +255,26 @@ fn step_8_prints_the_reports_after_its_end() {
     assert_eq!(reports(&output), (0..20).collect());
 }
 
+#[test]
+fn step_8_prints_the_times_also_when_it_fails() {
+    for (outcome, reason) in [
+        (StepOutcome::WrongResult, "did not compute the same"),
+        (StepOutcome::Late, "did not finish its work in time"),
+    ] {
+        let (fake, _) = fake(Unit::ending(outcome));
+        let (result, output) = fake.run(&["step", "8"]);
+        let failure = result.expect_err("the step fails");
+        assert_eq!(failure.exit_code(), 15);
+        assert!(failure.to_string().contains(reason), "{failure}");
+        assert_eq!(reports(&output), (0..20).collect());
+
+        let mut unit = Unit::ending(outcome);
+        unit.loses = |answer| answer.is_multiple_of(2);
+        let (lossy, _) = self::fake(unit);
+        fails(&lossy, "8", 15, reason);
+    }
+}
+
 /// Returns the numbers of the reports that the output holds.
 fn reports(output: &str) -> BTreeSet<u32> {
     let numbers = output.lines().filter_map(|line| {

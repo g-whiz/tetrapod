@@ -147,6 +147,12 @@ impl<C: Computer> Run<'_, C> {
             (Step::EndlessWork, Some(StepOutcome::Runs)) => self.leave_beside_work(answer),
             (Step::BothCores, Some(StepOutcome::Passed)) => self.print_reports(),
             (_, Some(StepOutcome::Passed)) => Ok(()),
+            (Step::BothCores, Some(outcome @ (StepOutcome::WrongResult | StepOutcome::Late))) => {
+                match self.print_reports() {
+                    Ok(()) | Err(Error::TimesIncomplete) => Err(wrong(outcome_text(outcome))),
+                    Err(error) => Err(error),
+                }
+            }
             (_, Some(outcome)) => Err(wrong(outcome_text(outcome))),
             (_, None) => Err(wrong("the unit has no result")),
         }
@@ -394,7 +400,7 @@ pub(crate) const fn outcome_text(outcome: StepOutcome) -> &'static str {
         StepOutcome::HoldLost => "the hold of CPU1 did not read back",
         StepOutcome::MovedAfterHold => "CPU1 ran on after its hold",
         StepOutcome::RamLost => "the RAM did not keep its contents over the reset",
-        StepOutcome::TimerKept => "undecided, because the reset did not clear TIMER4",
+        StepOutcome::TimerKept => "undecided, because the reset neither cleared nor stopped TIMER4",
         StepOutcome::RanOn => "the reset left CPU1 running",
         StepOutcome::HeldLater => {
             "CPU1 ran on past the reset and something held it later, or it was held before the reset"
@@ -403,7 +409,7 @@ pub(crate) const fn outcome_text(outcome: StepOutcome) -> &'static str {
         StepOutcome::Unexplained => "undecided, because no explanation fits what the start found",
         StepOutcome::StackDamaged => "CPU1 wrote below its stack",
         StepOutcome::Late => "CPU1 did not finish its work in time",
-        StepOutcome::NoFault => "CPU1 stored no fault, and no reset came",
+        StepOutcome::NoFault => "CPU1 stored no fault",
         StepOutcome::NoMessage => "the message for download mode did not come in time",
         StepOutcome::WrongResult => "both cores together did not compute the same as one alone",
     }

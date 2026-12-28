@@ -2132,6 +2132,26 @@ case_step_that_stops() {
     same "$(count 'm-flasher run-ram')" 0
 }
 
+# The owner may do something else for more than 300 s between two steps.
+case_step_that_finds_download_mode_stops_nothing() {
+    prove_is_ready
+    printf 'step.txt\n' >"${FAKE_DIRECTORY}/step-3"
+    fake step-exit 10
+    attended 1 4 -- flash-gate step 4
+    contains output "refused: the unit is in download mode, so step 4 was not sent. To start the unit: just unit-restart"
+    same "$(find "${FAKE_DIRECTORY}" -name stopped -o -name step-4)" ""
+    fake step-exit 0
+    attended 0 4 -- flash-gate step 4
+    contains output "step 4 has passed"
+}
+
+case_step_9_runs_without_the_5_v() {
+    prove_is_ready
+    printf 'on\n' >fake/power
+    attended 0 9 -- flash-gate step 9
+    in_order "uhubctl off" "vave-unit step 9"
+}
+
 case_step_5_checks_the_hold_and_restarts() {
     take_step 0 5
     in_order "uhubctl off" "vave-unit step 5" "0x01C7F000:332" "0x01C7F700:12" "sleep 2" "0x01C7F700:12" "m-flasher restart" "vave-unit wait"
@@ -3445,6 +3465,34 @@ case_unattended_step_5_without_a_proof_of_the_hold() {
     unattended 1 flash-gate step-unattended 5
     same "$(count 'm-flasher restart')" 0
     has_stopped "failed: the second processor still runs"
+}
+
+case_unattended_step_that_finds_download_mode() {
+    unattended_is_ready
+    fake step-exit 10
+    unattended 1 flash-gate step-unattended 1
+    has_stopped "failed: step 1 ended with status 10, so the test stops"
+}
+
+# The unit answers, or it has reached download mode because nobody sent it a message.
+case_new_session_after_a_stop() {
+    local state
+    for state in download running; do
+        unattended_is_ready
+        printf 'step.txt\n' >"${FAKE_DIRECTORY}/step-1"
+        printf 'step.txt\n' >"${FAKE_DIRECTORY}/step-3"
+        printf 'name = session\nreason = a step failed\n' >"${stop}"
+        printf '%s\n' "${state}" >fake/unit
+        attended 1 @digits yes yes yes -- flash-gate bootstrap
+        contains output "refused: the session has stopped"
+        lift_the_stop
+        attended 0 @digits yes yes yes -- flash-gate bootstrap
+        same "$(<fake/unit)" running
+        same "$(find "${FAKE_DIRECTORY}" -maxdepth 1 -name 'proof-*' -o -maxdepth 1 -name 'step-?' -o -maxdepth 1 -name stopped)" ""
+        lacks "${FAKE_DIRECTORY}/bootstrap" "unattended = "
+        attended 1 1 -- flash-gate step 1
+        contains output "refused: watchdog is not proven in this session, so run: just unit-prove watchdog"
+    done
 }
 
 case_steps_need_their_order() {

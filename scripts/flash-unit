@@ -481,6 +481,15 @@ read_records_before() {
     fi
 }
 
+# Reads them after a return to download mode, whose first upload can fail.
+read_records_after() {
+    read_records after
+    if [[ ! -s "${attempt}/records-after.txt" ]]; then
+        sleep 1
+        read_records after
+    fi
+}
+
 # A second processor that still runs could write into the RAM that the loader of M-Flasher
 # uses. After the message for download mode, only a record of that very moment shows that it
 # is held. A record from before that says only whether a hold has failed.
@@ -1261,11 +1270,7 @@ prove() {
     if [[ "${units}" -gt 0 ]]; then
         await_flasher
         check_one_unit
-        read_records after
-        if [[ ! -s "${attempt}/records-after.txt" ]]; then
-            sleep 1
-            read_records after
-        fi
+        read_records_after
     fi
     [[ "${status}" -eq 0 ]] || end_session "${reason:-the unit did not do what it must do}"
     if [[ "${name}" != watchdog ]]; then
@@ -1320,7 +1325,7 @@ check_hold() {
     local text="${attempt}/records-after.txt"
     await_flasher
     check_one_unit
-    read_records after
+    read_records_after
     [[ -s "${text}" ]] || stop_step "the boot record could not be read"
     [[ "$(value_in boot_reason "${text}")" == 1 ]] || stop_step "the boot record gives another reason"
     [[ "$(value_in boot_found_cpu1_running "${text}")" == yes ]] \
@@ -1383,7 +1388,9 @@ check_proofs() {
 
 run_step() {
     local number="$1" status
-    [[ "${number}" != 5 ]] || keep_power_off
+    # Step 9 needs a unit that loses its power, which it got only from its battery whenever
+    # that was seen.
+    [[ "${number}" != [59] ]] || keep_power_off
     # The step goes on when the connection to this computer ends.
     trap '' PIPE
     set +e
@@ -1394,6 +1401,12 @@ run_step() {
     if [[ "${status}" -eq 17 ]]; then
         end_guard
         refuse "step ${number} has passed, but its times are incomplete, so repeat it"
+    fi
+    # Before its command, a step finds a unit in download mode that got no message for 300 s
+    # while the owner did something else. After the command, the status is another one.
+    if [[ "${status}" -eq 10 ]] && ! is_unattended; then
+        end_guard
+        refuse "the unit is in download mode, so step ${number} was not sent. To start the unit: just unit-restart"
     fi
     [[ "${status}" -eq 0 ]] || fail "step ${number} ended with status ${status}, so the test stops"
     if [[ "${number}" == 5 ]]; then
