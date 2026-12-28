@@ -48,20 +48,22 @@ printf '\n%s\n' "WARNING: the recovery function may really be broken. A build wi
     "This also deletes every proof of that build, so the bootstrap session starts again." \
     "The stop of a session is no failure of a function. Lifting it deletes no" \
     "proof, and the next command may send messages to the unit again." >&3
-ask "Type the code of the failure to clear:"
+ask "Type the code of the failure to clear, or of the stop to lift:"
 code="${answer}"
 [[ "${code}" =~ ^[0-9a-f]{8}$ && $'\n'"${stored}"$'\n' == *$'\n'"code = ${code}"$'\n'* ]] \
-    || refuse "this is not the code of a stored failure"
+    || refuse "this is not the code of a stored failure or stop"
 entry="${stored#*"code = ${code}"}"
 entry="${entry%%$'\n'"code = "*}"
 if [[ $'\n'"${entry}"$'\n' == *$'\nname = session\n'* ]]; then
+    done_text="lifted the stop"
     ask_yes "I am at the unit, and I know in what state it is."
 else
+    done_text="cleared the failure"
     ask_yes "I know that the recovery function did not really fail."
 fi
 status=0
 next="$(remote_unit forget "${settings[host_directory]}" "${code}")" || status=$?
 [[ "${status}" -ne 255 ]] \
-    || fail "the connection failed or ended, so nobody knows whether the failure is cleared. Run the same command again, and it shows what is still stored"
-[[ "${status}" -eq 0 ]] || refuse "the recovery computer did not clear the failure"
-printf 'flash-forget-failure: cleared the failure %s. %s\n' "${code}" "${next}"
+    || fail "the connection failed or ended, so nobody knows whether the entry is still there. Run the same command again, and it shows what is still stored"
+[[ "${status}" -eq 0 ]] || refuse "the recovery computer did not remove the entry"
+printf 'flash-forget-failure: %s %s. %s\n' "${done_text}" "${code}" "${next}"

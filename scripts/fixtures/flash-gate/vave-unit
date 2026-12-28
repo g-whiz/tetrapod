@@ -40,6 +40,7 @@ case "$1" in
         fi
         ;;
     wait)
+        [[ "$(value wait-exit 0)" -eq 0 ]] || exit "$(value wait-exit 0)"
         # Like the real one, it takes another device number for a return to download mode.
         number="$(cat "${FAKE}/device-number" 2>/dev/null || true)"
         for ((tries = 0; tries < 100; tries++)); do

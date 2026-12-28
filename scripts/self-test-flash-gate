@@ -3066,8 +3066,8 @@ case_forget_keeps_the_failure_of_another_build() {
 
 case_forget_needs_the_code_and_a_yes() {
     has_failed
-    forget_refuses "this is not the code of a stored failure" 00000000 yes
-    forget_refuses "this is not the code of a stored failure" yes yes
+    forget_refuses "this is not the code of a stored failure or stop" 00000000 yes
+    forget_refuses "this is not the code of a stored failure or stop" yes yes
     forget_refuses "the owner did not confirm" "${code}" no
     attended 2 -- flash-forget-failure now
     attended 0 -- flash-forget-failure --help
@@ -3096,7 +3096,7 @@ case_forget_changes_nothing_during_a_check() {
     exec 9>>"${FAKE_DIRECTORY}/lock"
     flock 9
     forget_refuses "another session uses the unit" "${code}" yes
-    contains output "refused: the recovery computer did not clear the failure"
+    contains output "refused: the recovery computer did not remove the entry"
     exec 9>&-
 }
 
@@ -3104,7 +3104,7 @@ case_forget_without_an_answer() {
     has_failed
     fake ssh-forget dropped
     attended 1 "${code}" yes -- flash-forget-failure
-    contains output "failed: the connection failed or ended, so nobody knows whether the failure is cleared"
+    contains output "failed: the connection failed or ended, so nobody knows whether the entry is still there"
     lacks output "refused: "
 }
 
@@ -3203,6 +3203,7 @@ has_stopped() {
     contains output "$1"
     contains output "The session stops here. Send nothing more to the unit, repeat nothing"
     [[ -e "${stop}" ]] || fail "no stop is stored"
+    contains "${marker}" "attempts = stopped"
     build_unit_tool
     build_ram_reader
     approve
@@ -3224,8 +3225,10 @@ has_stopped() {
 lift_the_stop() {
     attended 0 "$(hash_of "${stop}" | cut -c 1-8)" yes -- flash-forget-failure
     contains output "I am at the unit, and I know in what state it is."
+    contains output "lifted the stop "
     contains output "The proofs of the session stay."
     [[ ! -e "${stop}" ]] || fail "the stop is still there"
+    [[ ! -e "${marker}" ]] || lacks "${marker}" "session = stopped"
 }
 
 case_unattended_session_from_the_flash_to_the_attestation() {
@@ -3329,8 +3332,15 @@ case_unattended_flash_needs_readable_records() {
     printf 'download\n' >fake/unit
     fake run-ram fails
     unattended 1 flash-gate bootstrap-unattended "${approved}"
-    contains output "refused: the records of the unit could not be read, so nobody knows whether the second processor is held"
+    contains output "refused: the unit has no boot record that can be read, so nobody knows whether the second processor is held"
     nothing_written
+    fake run-ram good
+    fake boot-reason lost
+    unattended 1 flash-gate bootstrap-unattended "${approved}"
+    contains output "refused: the unit has no boot record that can be read, so nobody knows whether the second processor is held"
+    nothing_written
+    rm fake/set/boot-reason
+    unattended 0 flash-gate bootstrap-unattended "${approved}"
 }
 
 case_unattended_write_that_fails_is_not_repeated() {
@@ -3340,7 +3350,10 @@ case_unattended_write_that_fails_is_not_repeated() {
     unattended 1 flash-gate bootstrap-unattended "${approved}"
     contains output "failed: the write is not verified"
     contains output "The session stops here."
+    contains output "Only the owner goes on, first with just flash-forget-failure, and then with just flash-repeat."
+    lacks output "may be written once more"
     contains "${stop}" "reason = the write is not verified"
+    lacks "${marker}" "session = stopped"
     unattended 1 flash-gate bootstrap-unattended "${approved}"
     contains output "refused: an earlier write is incomplete"
     unattended 1 flash-gate repeat
@@ -3379,7 +3392,8 @@ case_unattended_proof_that_could_not_be_made() {
     unattended_is_ready
     fake prove-exit 5
     unattended 1 flash-gate prove watchdog
-    has_stopped "failed: the check of watchdog could not be made"
+    has_stopped "failed: the check of watchdog could not be made, and nothing was triggered"
+    lacks "${stop}" "can be repeated"
     [[ -z "$(find "${FAKE_DIRECTORY}" -name 'failed-*')" ]] || fail "a failure is stored"
 }
 
@@ -3556,6 +3570,7 @@ case_unattended_session_allows_only_the_timing_commands() {
 }
 
 case_unattended_wait_for_a_unit_that_stays_away() {
+    local status
     unattended_is_ready
     build_unit_tool
     touch fake/restarted
@@ -3563,6 +3578,13 @@ case_unattended_wait_for_a_unit_that_stays_away() {
     printf 'download\n' >fake/unit
     unattended 10 flash-gate unit wait
     [[ ! -e "${stop}" ]] || fail "a stop is stored"
+    # The answer could not be printed, several units, and a port in use.
+    for status in 1 4 9; do
+        fake wait-exit "${status}"
+        unattended "${status}" flash-gate unit wait
+        [[ ! -e "${stop}" ]] || fail "a stop is stored"
+    done
+    rm fake/set/wait-exit
     printf 'gone\n' >fake/unit
     unattended 1 flash-gate unit wait
     has_stopped "failed: the unit has not returned, and vave-unit ended with status 3"
@@ -3587,6 +3609,101 @@ case_unattended_restart_after_failed_starts() {
     unattended 1 flash-gate restart
     same "$(count 'm-flasher restart')" 0
     has_stopped "failed: the boot record does not show an expected way into download mode"
+}
+
+# The owner has switched the unit off, and its RAM has lost the record.
+case_unattended_restart_after_the_owner_has_lifted_the_stop() {
+    unattended_is_ready
+    build_unit_tool
+    build_ram_reader
+    printf 'download\n' >fake/unit
+    fake boot-reason lost
+    unattended 1 flash-gate restart
+    contains output "failed: the boot record does not show an expected way into download mode"
+    lift_the_stop
+    unattended 0 flash-gate restart
+    contains output "the unit answers"
+    same "$(find "${FAKE_DIRECTORY}" -maxdepth 1 -name 'stop*')" ""
+    # The next one is without the owner again.
+    printf 'download\n' >fake/unit
+    unattended 1 flash-gate restart
+    contains output "failed: the boot record does not show an expected way into download mode"
+    lift_the_stop
+    printf 'commit = of the session\n' >"${FAKE_DIRECTORY}/proof-rec"
+    rm "${FAKE_DIRECTORY}/stop-lifted"
+    rm -f fake/restarted
+    unattended 0 flash-gate restart
+}
+
+case_attest_reads_nothing_after_a_stop() {
+    unattended_is_ready
+    printf 'name = session\nreason = a step failed\n' >"${stop}"
+    printf 'download\n' >fake/unit
+    attended 1 no yes yes -- flash-attest
+    contains output "refused: the session has stopped"
+    same "$(count 'm-flasher run-ram')$(count 'm-flasher info')" 00
+}
+
+# Every version of flash-unit reads these lines, and refuses when a repeated write is
+# incomplete.
+case_stop_looks_like_a_repeated_write_to_older_versions() {
+    local name
+    unattended_is_ready
+    fake step-exit 16
+    unattended 1 flash-gate step-unattended 1
+    for name in run package_sha256 attempts boot_id log_start undervoltage; do
+        grep --quiet "^${name} = ." "${marker}" || fail "the marker has no ${name}"
+    done
+    lacks "${marker}" "attempts = 1"
+    # One of them lifted the stop and left the marker.
+    rm "${stop}"
+    fake step-exit 0
+    unattended 0 flash-gate step-unattended 1
+    [[ ! -e "${marker}" ]] || fail "the marker is still there"
+}
+
+case_step_numbers_are_checked_on_the_recovery_computer() {
+    local arguments
+    unattended_is_ready
+    printf 'name = session\nreason = a step failed\n' >"${stop}"
+    for arguments in step-unattended:9 step-unattended:2 step:2 step:6 step:x; do
+        bash repository/scripts/flash-unit "${arguments%:*}" "${FAKE_DIRECTORY}" "${PWD}/unit/m-flasher" \
+            "$(hash_of unit/m-flasher)" 1-1 2 "${arguments#*:}" >output 2>&1 && fail "it ended well"
+        contains output "refused: this command has no step ${arguments#*:}"
+    done
+    [[ -e "${stop}" ]] || fail "the stop is gone"
+    same "$(count 'vave-unit step')" 0
+}
+
+# A command that still holds a lock can stop the session, so the lock comes first.
+case_messages_wait_for_the_lock_before_they_look_for_a_stop() {
+    unattended_is_ready
+    build_unit_tool
+    printf 'name = session\nreason = a step failed\n' >"${stop}"
+    exec 9>>"${FAKE_DIRECTORY}/lock" 8>>"${FAKE_DIRECTORY}/keep-alive-lock"
+    flock 9
+    flock 8
+    unattended 1 flash-gate unit test play-demo
+    contains output "refused: another session uses the unit"
+    unattended 1 flash-gate unit download-mode
+    contains output "refused: another session uses the unit"
+    unattended 1 flash-gate unit keep-alive
+    contains output "refused: another program sends keep-alive messages already"
+    exec 9>&- 8>&-
+    unattended 1 flash-gate unit test play-demo
+    contains output "refused: the session has stopped"
+    unattended 1 flash-gate unit keep-alive
+    contains output "refused: the session has stopped"
+}
+
+case_refusal_without_the_connection_keeps_its_reason() {
+    unattended_is_ready
+    printf 'step.txt\n' >"${FAKE_DIRECTORY}/step-4"
+    fake usb-units 2
+    # The reader is gone before the script says why it refuses.
+    bash repository/scripts/flash-unit step-unattended "${FAKE_DIRECTORY}" "${PWD}/unit/m-flasher" \
+        "$(hash_of unit/m-flasher)" 1-1 2 5 2>&1 | true || true
+    contains "${stop}" "reason = found 2 units in download mode, expected 1"
 }
 
 case_unattended_stop_that_cannot_be_stored() {

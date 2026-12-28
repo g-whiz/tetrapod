@@ -30,11 +30,12 @@ vave-firmware-test.
   bootstrap-unattended
              the same without the owner, for the one session that they permitted.
              The package must have the SHA-256 that check has printed for this
-             commit, and the unit must have told its battery count in the last 10
+             commit in this worktree, and the unit must have told its battery count in the last 10
              minutes. No answer replaces either.
   repeat     write the package of an incomplete write once more, with the same
              permission or answers as before. After a restart of the recovery
-             computer it needs the owner at a terminal.
+             computer, or a write of bootstrap-unattended, it needs the owner at a
+             terminal, who lifts the stop first.
   power      switch the 5 V of the USB ports on, to charge the unit, or off
   unit       run a command of vave-unit there: status, keep-alive, wait, test
              NAME, download-mode, or records FILE, where FILE is a path on that

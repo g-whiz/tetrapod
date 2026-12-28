@@ -344,6 +344,8 @@ Before it sends anything, `flash-unit` checks these conditions:
 
 `flash-unit` then stores the stop, which is the file `stopped` in `host_directory`, before anything reaches the unit. Only a step that passes removes it. Every other end leaves it, also a lost connection, a full disk, or an end of the script that nobody expected. There is one exception. If the unit is in download mode before the command, as after a pause of 300 s, nothing was sent. In a session with the owner, the step then refuses and removes the stop. While it exists, every write, every restart, every proof, every step but 9, and every message refuses. The reason is that CPU1 may still run. The owner lifts it with `just flash-forget-failure`, which deletes no proof then, or with step 9.
 
+The recovery computer runs the `flash-unit` of the calling worktree, and an older one does not know the file `stopped`. A stop therefore also creates a write marker (Section 8.3) with the line `session = stopped`, which has the form of a repeated write that failed. Every version refuses a write, a repetition, a restart, a proof, `flash-attest`, `test`, and `download-mode` while it exists. The marker of a real write stays as it is, and the marker of a stop goes with the stop. If an older `flash-forget-failure` has lifted the stop, the next command of the present version removes the marker. An older version still sends `status`, `wait`, and `keep-alive` during a stop.
+
 `flash-unit` then runs `vave-unit step NUMBER`, which waits until the count of starts is 0, sends the command, sends keep-alive messages meanwhile, and judges the result. It also asks before the command, during step 5, and after each step whether a hold of CPU1 has failed, and a failed hold stops the step. It keeps the output in the directory of the attempt.
 
 - After step 5, the same command carries out step 6. `vave-unit` sends the `7D` message while CPU1 works. `flash-unit` then reads the records, and reads the counter at `0x01C7F700` twice, 2 s apart. If the records cannot be read, it tries once more. The step passes only with reason 1, a CPU1 that ran before the hold, no failed hold, and two equal readings. After that, the command restarts the unit.
@@ -365,7 +367,7 @@ Section 5.2 of `docs/design/device-access.md` permits one bootstrap session with
 - The argument takes the place of the answers. It is the whole SHA-256 that `just flash-check vave-firmware-test` printed for the same commit in the same worktree, and the recipe refuses any other package. It does not ask whether only the USB cable is connected, so the agent has to know that from the owner.
 - The unit must have told a battery count of at least 565 in the last 10 minutes. No answer replaces it.
 - It writes only the test build. The image is fixed, and `flash-unit` refuses another kind too.
-- It refuses if the boot record cannot be read, because nobody would then know whether CPU1 is held.
+- If the unit is in download mode already, it refuses without a valid boot record that names no failed hold, because nobody would then know whether CPU1 is held.
 - The output and the stored session say that the session ran unattended, with the date of the permission.
 - The file `unattended-2026-12-28` in `host_directory` marks the permission as used before the write begins, so a second session refuses. `just flash-repeat` stays possible after an incomplete write only if the owner lifts the stop.
 
@@ -373,8 +375,9 @@ The recipes know from the stored session that nobody is there. In such a session
 
 - `just unit-step-unattended NUMBER` carries out steps 1, 3, 4, 5, 8, and 7, with the conditions of Section 7.3. Its argument takes the place of the typed number. It refuses if the build comes from any other session.
 - `just unit test NAME` allows only `play-demo`, `stop-masked`, and `time-instructions`, after the four proofs. `stop-masked` causes the same reset as the proof `watchdog`. After the proof `rec`, for which the owner has come back, it allows every test command.
-- The write, the four proofs, and `unit-restart` store the stop as a step does. A unit that has not come back 60 s after a restart leaves it too.
-- `unit-restart` starts the unit only if the boot record holds reason 1 or 3 and no failed hold. Another reason means that a recovery function acted without a request.
+- The write, the four proofs, and `unit-restart` store the stop as a step does. A unit that has not come back or answers wrongly 60 s after a restart leaves it too. A port in use, several units, or an error of the computer in `just unit wait` leaves none.
+- A proof that triggered nothing leaves the stop as well, so nobody repeats it.
+- `unit-restart` starts the unit only if the boot record holds reason 1 or 3 and no failed hold. Another reason means that a recovery function acted without a request. This rule does not apply to the first start after the owner has lifted a stop, or once `rec` is proven. The owner is then there, and the RAM can have lost the record while the unit was off.
 - After a stop, nobody sends keep-alive messages, so the unit enters download mode after 300 s if CPU0 still works.
 
 The commands come in this order. The songs run from RAM twice, before and after a reset by the watchdog (check U2 in Section 8.1 of `docs/design/instrument.md`). While they run for about 4 minutes, `just unit keep-alive` sends messages. It takes reports too, so it has to end before the agent collects them with `just unit status`, 109 for the songs and 7 for `time-instructions` (Section 3.2 there). The reports of `time-instructions` hide those of the songs until the next start, so these come first:
