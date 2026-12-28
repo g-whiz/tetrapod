@@ -86,14 +86,19 @@ pub(crate) fn carry_out<C: Computer>(
     }
 }
 
-/// Asks for the state before the command. A lost answer gets another try, and only a unit that
-/// answers everything else is a build without the steps.
+/// Asks for the state before the command. A lost or damaged answer gets another try, and only a
+/// unit that answers everything else is a build without the steps.
 fn ask_before<C: Computer>(computer: &C) -> Result<SecondCoreAnswer, Error> {
+    let mut is_damaged = false;
     for _ in 0..TRIES {
         match Connection::open(computer, Firmware::Own)?.ask_second_core() {
             Err(Error::NoAnswer) => {}
+            Err(Error::DamagedAnswer) => is_damaged = true,
             found => return found,
         }
+    }
+    if is_damaged {
+        return Err(Error::DamagedAnswer);
     }
     let knows_steps = Connection::open(computer, Firmware::Own)?.knows_second_core()?;
     ask::<_, Status>(computer)?;

@@ -43,6 +43,8 @@ struct Unit {
     answers: u32,
     /// Which answers about the second processor get lost, by their number and their half.
     loses_half: fn(u32, usize) -> bool,
+    /// Which of them arrive damaged.
+    damages_half: fn(u32) -> bool,
     halves: u32,
 }
 
@@ -64,6 +66,7 @@ impl Unit {
             loses: |_| false,
             answers: 0,
             loses_half: |_, _| false,
+            damages_half: |_| false,
             halves: 0,
         }
     }
@@ -131,7 +134,11 @@ fn fake(unit: Unit) -> (Fake, Shared) {
             {
                 report.values[0] += 1;
             }
-            world.answer_after(3, &state.answer.to_message(half == 1));
+            let mut answer = state.answer.to_message(half == 1);
+            if (state.damages_half)(state.halves) {
+                answer[7] = 0x7f;
+            }
+            world.answer_after(3, &answer);
         } else if message == DOWNLOAD_MODE {
             if state.leaves {
                 world.after(40, |world| world.names.clear());
@@ -348,6 +355,32 @@ fn a_lost_answer_before_the_command_is_not_taken_for_a_build_without_steps() {
         .expect("the third try is answered");
 
     unit.loses_half = |_, half| half == 1;
+    let (fake, _) = fake(unit);
+    fails(&fake, "3", 5, "the unit did not answer");
+    assert!(fake.sent().iter().all(|message| message[4] < FIRST_COMMAND));
+}
+
+#[test]
+fn a_damaged_answer_before_the_command_gets_another_try() {
+    let mut unit = Unit::ending(StepOutcome::Passed);
+    unit.damages_half = |number| number < 5;
+    fake(unit)
+        .0
+        .run(&["step", "3"])
+        .0
+        .expect("the third try is answered well");
+
+    unit.damages_half = |_| true;
+    let (fake, _) = fake(unit);
+    fails(&fake, "3", 6, "the answer of the unit is damaged");
+    assert!(fake.sent().iter().all(|message| message[4] < FIRST_COMMAND));
+}
+
+#[test]
+fn a_unit_that_falls_silent_is_not_taken_for_a_build_without_steps() {
+    let mut unit = Unit::ending(StepOutcome::Passed);
+    unit.has_steps = false;
+    unit.loses = |number| number > 1;
     let (fake, _) = fake(unit);
     fails(&fake, "3", 5, "the unit did not answer");
     assert!(fake.sent().iter().all(|message| message[4] < FIRST_COMMAND));
