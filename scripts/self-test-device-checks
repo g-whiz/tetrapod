@@ -94,7 +94,7 @@ replace() {
 head -c 1000 "${release}" >"${work}/truncated.bin"
 # Asks the ROM for something else, and leaves out the wait after the hold of the second
 # processor: `r0 = 10` before the call of the wait becomes `r0 = 0`.
-replace '\x40[\x2a]\xbf\xea\x95\xff' '\x40\x20\xbf\xea\x95\xff' "${test}" "${work}/no-wait.bin"
+replace '\x40[\x2a]\x80\xea\x9f\x00' '\x40\x20\x80\xea\x9f\x00' "${test}" "${work}/no-wait.bin"
 replace usb_update_mode usb_update_modf "${work}/no-wait.bin" "${work}/text.bin"
 for image in "${release}" "${test}" "${core}"; do
     replace VBRC VBRX "${image}" "${work}/marker-${image##*/}"
@@ -480,13 +480,14 @@ assemble_reader "${work}/flash-other-register.elf" <<<"${flash_reads/r1 = \[r2+0
 assemble_reader "${work}/flash-other-address.elf" <<<"${flash_reads/0x40204/0x40208}"
 
 # Links an image with a table of jumps, whose words are given. As an instruction, each would
-# call an address outside the image.
+# call an address outside the image. The assembler drops a label with the compiler's name.
 assemble_table() {
     {
-        printf '    .globl other\n    .type other,@function\nother:\n    rts\n    .zero 0xbe\n.Ljta0:\n'
+        printf '    .globl other\n    .type other,@function\nother:\n    rts\n    .zero 0xbe\ntable:\n'
         printf '    .long %s\n' "${@:2}"
     } | assemble "$1.o"
     link_at 0x0204ea00 "$1"
+    "${toolchain}/llvm/bin/llvm-objcopy" --redefine-sym table=.Ljta0 "$1"
 }
 assemble_table "${work}/jump-table.elf" 0x0204eaac 0x0204eaac
 assemble_table "${work}/jump-table-end.elf" 0x0204eaac 0x0304eaac

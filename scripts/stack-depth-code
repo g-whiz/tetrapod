@@ -207,7 +207,9 @@ class Image:
             section, (_, _, end) = self.section(address), self.function(address)
             found = disassemble(self.directory, self.elf, address, end, "--disassemble-all", f"--section={section}")
             for place, instruction, after in found:
-                self.decoded.setdefault(place, (LABEL.sub("", instruction), after))
+                # An instruction without a name looks like a label.
+                text = instruction if instruction == "<unknown>" else LABEL.sub("", instruction)
+                self.decoded.setdefault(place, (text, after))
                 self.before.setdefault(after, place)
             if address not in self.decoded:
                 raise Rejection(f"it has no instruction at {address:#x}")
