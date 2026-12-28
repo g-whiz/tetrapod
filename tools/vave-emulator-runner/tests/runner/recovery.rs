@@ -30,6 +30,7 @@ fn an_image_without_a_recovery_core_fails_every_scenario() {
         "three failed starts",
         "REC held",
         "second processor that cannot be held",
+        "steps 1 to 4 with the second processor",
         "clock left at 360 MHz",
         "battery counts",
         "silence when the demo song ends in a panic",
@@ -40,7 +41,7 @@ fn an_image_without_a_recovery_core_fails_every_scenario() {
             "{failures:?}"
         );
     }
-    assert_eq!(failures.len(), 120, "{failures:?}");
+    assert_eq!(failures.len(), 139, "{failures:?}");
 }
 
 #[test]

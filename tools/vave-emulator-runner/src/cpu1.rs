@@ -1,10 +1,12 @@
 //! The second processor, with programs that the scenarios run on it, and a start by the
 //! image.
 
-use fm1_core::{Bus as _, Cpu};
+use core::ops::Range;
+
+use fm1_core::{Bus, Cpu};
 use fm1_soc::{Soc, machine::Core1Bus};
 
-use crate::bus::RECORD_ADDRESS;
+use crate::{bus::RECORD_ADDRESS, cpu1_bus::WatchedBus};
 
 /// The control register, in which one bit holds the processor and another one
 /// runs it.
@@ -35,6 +37,10 @@ const HIGHEST_PRIORITY: u8 = 7;
 /// What the image may do with the second processor, and how the chip treats it where no
 /// source settles the behaviour. By default, the image must not start it, a reset holds it,
 /// and its faults stay its own.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each rule holds or not, independent of the others"
+)]
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Rules {
     /// The image may start the processor, once after each reset.
@@ -43,7 +49,40 @@ pub(crate) struct Rules {
     pub(crate) runs_through_resets: bool,
     /// A fault of the second processor raises an exception on the first one too.
     pub(crate) faults_reach_cpu0: bool,
+    /// The second processor goes on after an instruction that the chip should refuse.
+    pub(crate) misses_faults: bool,
+    /// The start has no effect.
+    pub(crate) never_starts: bool,
+    /// The hold reads back, but the processor runs on.
+    pub(crate) ignores_hold: bool,
+    /// The processor stops when the image restores the windows of the program counter, which
+    /// it has opened for the start.
+    pub(crate) stops_with_windows: bool,
+    /// The processor stops for good after this many instructions.
+    pub(crate) stops_after: Option<u64>,
+    /// The bootloader holds a processor that ran on through a reset, a little later.
+    pub(crate) bootloader_holds: bool,
+    /// The pieces of work of the processor may write to the memory of the image.
+    pub(crate) work_shares_ram: bool,
 }
+
+/// The place of the small program, which only raises a counter.
+const SMALL_PROGRAM: u32 = 0x01c7_f600;
+/// The counter with the time, and the words about a fault, which every program may write.
+const MAILBOX: [Range<u32>; 2] = [0x01c7_f700..0x01c7_f708, 0x01c7_f710..0x01c7_f720];
+/// What the program that waits for work may write besides: its stacks without the guard
+/// below them, two words for the first processor, and the checks of its stack pointer.
+const WORKER: [Range<u32>; 3] = [
+    0x01c7_c100..0x01c7_ef00,
+    0x01c7_ef20..0x01c7_ef28,
+    0x01ee_f2d0..0x01ee_f2e8,
+];
+/// The memory of the image below the stacks of the first processor.
+const IMAGE_RAM: Range<u32> = 0x01c0_0000..0x01c7_7000;
+/// The last address of the first window of the program counter.
+const WINDOW_END: u32 = 0x01ee_e380;
+/// How long the bootloader needs until it holds the processor.
+const BOOTLOADER_INSTRUCTIONS: u32 = 2_000;
 
 /// What the second processor does. No program ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,7 +123,14 @@ impl Program {
 }
 
 /// The second processor after its start.
-pub(crate) struct Cpu1(Cpu);
+pub(crate) struct Cpu1 {
+    cpu: Cpu,
+    /// Where it may write, or nothing for a [`Program`], which may write anywhere.
+    allowed: Option<Vec<Range<u32>>>,
+    /// The instructions that it has run.
+    ran: u64,
+    has_stopped: bool,
+}
 
 impl Cpu1 {
     /// The word that [`Program::OverwritesRecord`] writes.
@@ -95,19 +141,46 @@ impl Cpu1 {
         for (address, byte) in (PROGRAM_ADDRESS..).zip(program.code()) {
             soc.write8(address, *byte);
         }
-        let mut cpu1 = Self::at(soc, PROGRAM_ADDRESS);
-        cpu1.0.regs[0] = RECORD_ADDRESS;
-        cpu1.0.regs[1] = Self::WORD;
+        let mut cpu1 = Self {
+            allowed: None,
+            ..Self::at(soc, PROGRAM_ADDRESS, Rules::default())
+        };
+        cpu1.cpu.regs[0] = RECORD_ADDRESS;
+        cpu1.cpu.regs[1] = Self::WORD;
         soc.write32(CPU1_CONTROL, 0);
         cpu1
     }
 
-    /// Returns the processor as the ROM hands it to the code at `entry`.
-    pub(crate) fn at(soc: &mut Soc, entry: u32) -> Self {
+    /// Returns the processor as the ROM hands it to the code of the image at `entry`, which may
+    /// write only to the places that its task needs.
+    pub(crate) fn at(soc: &mut Soc, entry: u32, rules: Rules) -> Self {
         let mut cpu = Cpu::new(entry);
         cpu.core_id = 1;
         soc.cpu1_running = true;
-        Self(cpu)
+        let mut allowed = MAILBOX.to_vec();
+        if entry != SMALL_PROGRAM {
+            allowed.extend(WORKER);
+        }
+        if rules.work_shares_ram {
+            allowed.push(IMAGE_RAM);
+        }
+        Self {
+            cpu,
+            allowed: Some(allowed),
+            ran: 0,
+            has_stopped: false,
+        }
+    }
+
+    /// Lets the bootloader hold a processor that ran on through a reset, after a while.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description as [`run`](Self::run) does.
+    pub(crate) fn hold_in_bootloader(&mut self, soc: &mut Soc, rules: Rules) -> Result<(), String> {
+        self.run(soc, BOOTLOADER_INSTRUCTIONS, rules)?;
+        soc.write32(CPU1_CONTROL, CPU1_HOLD);
+        Ok(())
     }
 
     /// Lets the processor run on after a reset, which the emulator ends with a held one.
@@ -121,15 +194,30 @@ impl Cpu1 {
     }
 
     /// Runs as many instructions as the first processor has run, unless the
-    /// hold bit is set.
+    /// hold bit is set. No instruction of a program of the image runs compiled, because that
+    /// code would write to the RAM without the bus.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description of what the processor could not do, or of a write to a place
+    /// that its program has no business with.
     pub(crate) fn run(
         &mut self,
         soc: &mut Soc,
         instructions: u32,
         rules: Rules,
     ) -> Result<(), String> {
+        self.has_stopped |= rules.stops_with_windows && soc.read32(WINDOW_END) != u32::MAX
+            || rules.stops_after.is_some_and(|count| self.ran >= count);
+        if self.has_stopped {
+            return Ok(());
+        }
         let mut left = instructions;
-        while left > 0 && !Self::is_held(soc) && !soc.reset_due() && !soc.cpu1_idle {
+        while left > 0
+            && (rules.ignores_hold || !Self::is_held(soc))
+            && !soc.reset_due()
+            && !soc.cpu1_idle
+        {
             let causes = core::mem::take(&mut soc.emu_cause);
             let was_pending = soc.periph.exc_pending;
             let mut bus = Core1Bus {
@@ -139,9 +227,12 @@ impl Cpu1 {
                 spent: 0,
             };
             let ran = self.advance(&mut bus, left)?;
+            self.ran += u64::from(ran);
             left = left.saturating_sub(ran);
             let raised = core::mem::replace(&mut soc.emu_cause, causes);
-            if raised != 0 {
+            if raised != 0 && rules.misses_faults {
+                soc.periph.exc_pending = was_pending;
+            } else if raised != 0 {
                 if !rules.faults_reach_cpu0 {
                     soc.periph.exc_pending = was_pending;
                 }
@@ -156,7 +247,22 @@ impl Cpu1 {
 
     /// Runs at least one instruction, and stops after one that raises an exception.
     fn advance(&mut self, bus: &mut Core1Bus<'_>, left: u32) -> Result<u32, String> {
-        let Self(cpu) = self;
+        let Self { cpu, allowed, .. } = self;
+        let Some(allowed) = allowed else {
+            return Self::advance_on(cpu, bus, left);
+        };
+        let mut watched = WatchedBus::new(bus, allowed);
+        let ran = Self::advance_on(cpu, &mut watched, left)?;
+        if let Some(address) = watched.forbidden_write() {
+            return Err(format!(
+                "the second processor wrote to {address:#010x} before pc {:#010x}, which its program must not touch",
+                cpu.pc
+            ));
+        }
+        Ok(ran)
+    }
+
+    fn advance_on(cpu: &mut Cpu, bus: &mut impl Bus, left: u32) -> Result<u32, String> {
         let ran = match cpu.run_fast(bus, left) {
             Ok((0, _)) => cpu.step(bus).map(|()| 1),
             Ok((ran, _)) => Ok(ran),
@@ -168,7 +274,7 @@ impl Cpu1 {
     /// Takes the exception with these causes. The processor takes it even with its interrupts
     /// off, because no source says that the chip would not.
     fn fault(&mut self, soc: &mut Soc, causes: u32) -> Result<(), String> {
-        let Self(cpu) = self;
+        let cpu = &mut self.cpu;
         let handler = soc.read32(EXCEPTION_VECTOR);
         if handler == 0 {
             return Err(format!(
@@ -190,7 +296,7 @@ mod tests {
 
     use super::{
         CPU1_CONTROL, CPU1_HOLD, CPU1_RUN, Cpu1, ENTRY_WORD, EXCEPTION_CAUSES, EXCEPTION_VECTOR,
-        PROGRAM_ADDRESS, Program, Rules,
+        PROGRAM_ADDRESS, Program, Rules, SMALL_PROGRAM,
     };
     use crate::{
         board::Board,
@@ -211,8 +317,19 @@ mod tests {
 
     const MAY_START: Rules = Rules {
         image_may_start: true,
+        ..NO_RULES
+    };
+    const NO_RULES: Rules = Rules {
+        image_may_start: false,
         runs_through_resets: false,
         faults_reach_cpu0: false,
+        misses_faults: false,
+        never_starts: false,
+        ignores_hold: false,
+        stops_with_windows: false,
+        stops_after: None,
+        bootloader_holds: false,
+        work_shares_ram: false,
     };
 
     /// `r0 = address; r1 = value; [r0+0] = r1`
@@ -370,5 +487,84 @@ mod tests {
         let mut cpu1 = Cpu1::start(&mut soc, Program::Faults);
         let error = cpu1.run(&mut soc, 100, Rules::default()).unwrap_err();
         assert!(error.contains("vector of exceptions"), "{error}");
+    }
+
+    /// Lets a program of the image at `entry` store one word, and returns the error.
+    fn store_from(entry: u32, rules: Rules, address: u32) -> Option<String> {
+        let mut soc = Soc::new(RAM_BYTES, Vec::new());
+        for (place, byte) in (entry..).zip([store(address, MARK), ENDLESS_LOOP.into()].concat()) {
+            soc.write8(place, byte);
+        }
+        soc.write32(CPU1_CONTROL, 0);
+        let mut cpu1 = Cpu1::at(&mut soc, entry, rules);
+        cpu1.run(&mut soc, 100, rules).err()
+    }
+
+    /// The flash controller, SPI0, the clock, the power domain, the reset of the cores, the
+    /// control of the processor, the debug registers, the interrupts of the first processor, its
+    /// stacks, the records, the vectors, and the request for the ROM.
+    const FORBIDDEN: [u32; 27] = [
+        0x0004_0200,
+        0x0004_0204,
+        0x0004_03fc,
+        0x0001_1c00,
+        0x0001_1cfc,
+        0x0001_19a0,
+        0x0001_000c,
+        0x0001_0008,
+        0x0001_0000,
+        0x0005_1000,
+        0x0001_1200,
+        0x0001_0800,
+        CPU1_CONTROL,
+        0x01ee_e240,
+        0x01ee_e344,
+        0x01ee_e380,
+        INTERRUPT_CONFIGURATION,
+        0x01c7_7000,
+        0x01c7_bffc,
+        0x01c7_c000,
+        0x01c7_f000,
+        0x01c7_f0e0,
+        0x01c7_f600,
+        0x01c7_fd80,
+        0x01c7_fe04,
+        0x01c7_fff8,
+        0x0200_0000,
+    ];
+
+    #[test]
+    fn a_program_of_the_image_writes_only_to_its_own_places() {
+        const WORKER: u32 = 0x01c5_0000;
+        let sharing = Rules {
+            work_shares_ram: true,
+            ..Rules::default()
+        };
+        let own = [0x01c7_f700, 0x01c7_f704, 0x01c7_f710, 0x01c7_f71c];
+        let of_worker = [0x01c7_c100, 0x01c7_eefc, 0x01c7_ef20, 0x01ee_f2d8];
+        for address in own {
+            assert_eq!(store_from(SMALL_PROGRAM, Rules::default(), address), None);
+            assert_eq!(store_from(WORKER, Rules::default(), address), None);
+        }
+        for address in of_worker {
+            assert_eq!(store_from(WORKER, Rules::default(), address), None);
+            assert!(store_from(SMALL_PROGRAM, Rules::default(), address).is_some());
+        }
+        assert_eq!(store_from(WORKER, sharing, 0x01c0_0800), None);
+        for address in FORBIDDEN {
+            for (entry, rules) in [(SMALL_PROGRAM, Rules::default()), (WORKER, sharing)] {
+                let error = store_from(entry, rules, address).unwrap();
+                assert!(error.contains(&format!("{address:#010x}")), "{error}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_program_stops_when_its_rule_says_so() {
+        let rules = Rules {
+            stops_after: Some(0),
+            ..Rules::default()
+        };
+        assert_eq!(store_from(SMALL_PROGRAM, rules, 0x0004_0200), None);
     }
 }

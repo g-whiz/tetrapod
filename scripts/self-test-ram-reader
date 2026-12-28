@@ -77,7 +77,7 @@ reject_code '{pc, r7-r4} = [sp++]' 'rts' "it returns with the wrong stack"
 reject_code 'call r2' 'call r4' "it calls another function"
 reject_code 'r0 = 1' $'{pc, r7-r4} = [sp++]\nr0 = 1\ncsync' "that no path reaches"
 
-reject_run 'r3 = READ_RAM' 'r3 = 0xFD07' "a read of 268 bytes"
+reject_run 'r3 = READ_RAM' 'r3 = 0xFD07' "a read of 332 bytes"
 reject_run 'if (r2 != r3) goto leave_to_rom' '' "the command 0x0000"
 reject_run 'if (r0 >= r3) goto leave_to_rom' '' "an address below the window"
 reject_run 'if (r1 == 0) goto leave_to_rom' '' "a length of zero"

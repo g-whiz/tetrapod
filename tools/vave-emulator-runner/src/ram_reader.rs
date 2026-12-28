@@ -119,7 +119,7 @@ const REFUSED_READS: [(&str, u32, u16); 11] = [
 ];
 
 const SWEPT_LENGTHS: [u16; 14] = [
-    0, 1, 2, 3, 268, 511, 512, 513, 1024, 1025, 2047, 2048, 2049, 0xffff,
+    0, 1, 2, 3, 332, 511, 512, 513, 1024, 1025, 2047, 2048, 2049, 0xffff,
 ];
 
 /// Calls the RAM reader `image` as the mask ROM does in download mode, sends it
@@ -145,7 +145,7 @@ pub fn check_ram_reader(image: &[u8]) -> Result<u32, RamReaderError> {
 
     for (start, send) in ["the start", "a second start"].into_iter().zip(SEND) {
         rom.install(send).map_err(named(start.to_owned()))?;
-        for length in [268, 0x800, 268] {
+        for length in [332, 0x800, 332] {
             expect_read(&mut rom, WINDOW.start, length)
                 .map_err(named(format!("a read of {length} bytes")))?;
         }

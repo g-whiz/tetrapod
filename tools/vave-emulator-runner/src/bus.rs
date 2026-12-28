@@ -19,6 +19,8 @@ use crate::{
     panel::{MemoryPart, PanelLog, Transfer},
 };
 
+const FLASH_CONTROL: u32 = 0x4_0200;
+const FLASH_CLOCK: u32 = 0x4_0204;
 const COPY_CONTROL: u32 = 0x4_1300;
 const COPY_TASK: u32 = 0x4_1304;
 const COPY_START: u32 = 1 << 1;
@@ -155,6 +157,9 @@ pub(crate) struct BoardBus {
     audio_memory: Range<u32>,
     /// How many writes of the bit that holds the second processor are still lost.
     pub(crate) lost_holds: u32,
+    /// The control register and the clock register of the flash controller, which the emulator
+    /// leaves out.
+    pub(crate) flash_setting: [u32; 2],
     pub(crate) cpu1_rules: Rules,
     cpu1_release: Release,
     hold: HoldWatch,
@@ -199,6 +204,7 @@ impl BoardBus {
             display_transfers: 0,
             audio_memory: 0..0,
             lost_holds: 0,
+            flash_setting: [0x0090_0000, 1],
             cpu1_rules: Rules::default(),
             cpu1_release: Release::default(),
             hold: HoldWatch::default(),
@@ -361,6 +367,11 @@ impl BoardBus {
     /// Returns whether a write of the control register is a start that the image may make.
     fn is_release(&mut self, value: u32) -> bool {
         self.cpu1_rules.image_may_start && value & CPU1_HOLD == 0 && Cpu1::is_held(&mut self.soc)
+    }
+
+    /// Returns whether a write of the control register is a hold that has no effect.
+    fn loses_hold(&mut self, value: u32) -> bool {
+        self.lost_holds > 0 && value & CPU1_HOLD != 0 && !Cpu1::is_held(&mut self.soc)
     }
 
     /// Judges the start of the second processor by the image.
@@ -576,6 +587,8 @@ impl Bus for BoardBus {
             COPY_TASK => self.copy_task,
             ACCESS_KEY => self.access_is_open.into(),
             SYSTEM_RESET_CAUSE => self.system_reset_cause.into(),
+            FLASH_CONTROL => self.flash_setting[0],
+            FLASH_CLOCK => self.flash_setting[1],
             INTERRUPT_CONFIGURATION => self.soc.read32(address) & !EXCEPTION_SETTING,
             CPU1_CONTROL => {
                 self.hold.note_read(&mut self.soc, self.access_is_open);
@@ -623,7 +636,7 @@ impl Bus for BoardBus {
             ENDPOINT_ACCESS => self.host_reads.write(&mut self.soc, value),
             COPY_CONTROL | COPY_TASK => self.write_copy_unit(address, value),
             ACCESS_KEY => self.access_is_open ^= value == ACCESS_TOGGLE,
-            CPU1_CONTROL if value & CPU1_HOLD != 0 && self.lost_holds > 0 => self.lost_holds -= 1,
+            CPU1_CONTROL if self.loses_hold(value) => self.lost_holds -= 1,
             CORE_RESET => self.write_core_reset(value),
             EXCEPTION_CAUSES => {
                 let causes = self.soc.read32(address);

@@ -40,6 +40,7 @@ mod clock_and_status;
 mod cost;
 mod cost_table;
 mod cpu1;
+mod cpu1_bus;
 mod download_mode;
 mod drawing;
 mod emulator_package;
@@ -56,6 +57,7 @@ mod ram_timing;
 mod ram_timing_report;
 mod recovery;
 mod results;
+mod second_core;
 mod song_times;
 mod unit;
 

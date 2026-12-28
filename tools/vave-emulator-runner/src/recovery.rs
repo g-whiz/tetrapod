@@ -25,6 +25,7 @@ use crate::{
     cpu1::Program,
     instrument::LOUD,
     prototype::{FIRST_KEY, SCENE_KEY},
+    second_core,
     unit::{Answer, Unit, WATCHDOG_RESET, record_words},
 };
 
@@ -66,7 +67,7 @@ pub(crate) const PATIENT: Parameters = Parameters {
     clear_needs_exchange: true,
 };
 /// Clears the counter after one second and an exchange.
-const QUICK_TO_CLEAR: Parameters = Parameters {
+pub(crate) const QUICK_TO_CLEAR: Parameters = Parameters {
     clear_after_s: 1,
     ..PATIENT
 };
@@ -462,6 +463,7 @@ const SCENARIOS: &[Scenario] = &[
         beside_each_program(|program| {
             let mut unit = images.test(PATIENT);
             unit.start_cpu1(program);
+            unit.expect_hold_at_start();
             unit.press_rec_at(0);
             unit.release_rec_at(1_200);
             unit.expect_download_mode(1_000..=1_100, Some(REC))?;
@@ -479,6 +481,7 @@ const SCENARIOS: &[Scenario] = &[
                 unit.expect_watchdog_reset(AFTER_MASKING)?;
                 unit.fill_retained_ram(0x6c07_8965);
                 unit.start_cpu1(program);
+                unit.expect_hold_at_start();
                 enters_download_mode(unit, LOST_RECORD)
             })
         },
@@ -500,6 +503,7 @@ const SCENARIOS: &[Scenario] = &[
         |images| {
             let mut unit = with_record(images, record_words(3, NO_REASON));
             unit.start_cpu1(Program::KeepsLock);
+            unit.expect_hold_at_start();
             enters_download_mode(unit, FAILED_STARTS)
         },
     ),
@@ -677,7 +681,7 @@ pub(crate) fn starts_normally(mut unit: Unit) -> Result<Unit, String> {
 
 /// Expects a normal start after download mode, whatever cause of the reset the
 /// power domain names.
-fn starts_again(mut unit: Unit, reason: u32) -> Result<Unit, String> {
+pub(crate) fn starts_again(mut unit: Unit, reason: u32) -> Result<Unit, String> {
     unit.connect()?;
     let found = unit.exchange()?;
     let expected = Answer {
@@ -703,7 +707,7 @@ fn starts_after_losing(images: &Images<'_>, write: (u16, u8)) -> Result<Unit, St
     fails(unit, AFTER_MASKING)
 }
 
-fn enters_download_mode(mut unit: Unit, reason: u32) -> Result<Unit, String> {
+pub(crate) fn enters_download_mode(mut unit: Unit, reason: u32) -> Result<Unit, String> {
     unit.expect_download_mode(AT_ONCE, Some(reason))?;
     starts_again(unit, reason)
 }
@@ -907,7 +911,12 @@ pub fn check_recovery(release: &[u8], test: &[u8]) -> Result<usize, RecoveryErro
         return Err(RecoveryError::ClockTicks);
     }
     let images = Images { release, test };
-    let scenarios: Vec<Scenario> = [SCENARIOS, clock_and_status::SCENARIOS].concat();
+    let scenarios: Vec<Scenario> = [
+        SCENARIOS,
+        clock_and_status::SCENARIOS,
+        second_core::SCENARIOS,
+    ]
+    .concat();
     let next = AtomicUsize::new(0);
     let failures = Mutex::new(Vec::new());
     let workers = thread::available_parallelism().map_or(1, usize::from);

@@ -276,8 +276,10 @@ impl Board {
             if core::mem::take(&mut bus.soc.cpu1_release) && !bus.cpu1_rules.image_may_start {
                 return Err("the image started the second processor".to_owned());
             }
-            if let Some(entry) = bus.take_cpu1_start() {
-                *cpu1 = Some(Cpu1::at(&mut bus.soc, entry));
+            if let Some(entry) = bus.take_cpu1_start()
+                && !bus.cpu1_rules.never_starts
+            {
+                *cpu1 = Some(Cpu1::at(&mut bus.soc, entry, bus.cpu1_rules));
             }
             if let Some(cpu1) = cpu1 {
                 cpu1.run(&mut bus.soc, ran, bus.cpu1_rules)?;
@@ -379,15 +381,26 @@ impl Board {
 
     /// Carries out the reset that is due. RAM keeps its contents. The second processor is
     /// held again, unless the rules let it run on.
-    pub(crate) fn reset(&mut self) {
+    ///
+    /// # Errors
+    ///
+    /// Returns a description of what a second processor that runs on could not do.
+    pub(crate) fn reset(&mut self) -> Result<(), String> {
         let runs_on = self.bus.cpu1_rules.runs_through_resets && !Cpu1::is_held(&mut self.bus.soc);
         self.bus.soc.chip_reset(&mut self.cpu);
         self.bus.reset();
         if runs_on {
             Cpu1::run_on(&mut self.bus.soc);
+            let rules = self.bus.cpu1_rules;
+            if let Some(cpu1) = &mut self.cpu1
+                && rules.bootloader_holds
+            {
+                cpu1.hold_in_bootloader(&mut self.bus.soc, rules)?;
+            }
         } else {
             self.cpu1 = None;
         }
         self.ticked = false;
+        Ok(())
     }
 }
