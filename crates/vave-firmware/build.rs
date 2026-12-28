@@ -15,9 +15,8 @@ const APPLICATION_END: u32 = 0x020D_8000;
 const RAM_CODE: &str = "ram-code.txt";
 /// The most bytes that these functions may take.
 const RAM_CODE_BYTES: u32 = 92 * 1024;
-/// What they have to leave free below the stacks, for the second core: 3 KiB for its two
-/// stacks and 1 KiB for its data.
-const SECOND_CORE_BYTES: u32 = 4 * 1024;
+/// What they have to leave free below the stacks of the first core.
+const RESERVED_BYTES: u32 = 4 * 1024;
 /// The crates whose functions may run from RAM, as their names appear in those of
 /// functions. The recovery functions must not depend on a copy in RAM, so nothing
 /// that the start or an interrupt calls belongs here.
@@ -69,7 +68,7 @@ __ram_code_start = ADDR(.ram_code);
 __ram_code_end = ADDR(.ram_code) + SIZEOF(.ram_code);
 __ram_code_load = LOADADDR(.ram_code);
 ASSERT(SIZEOF(.ram_code) <= {RAM_CODE_BYTES}, \"the code for RAM is too large\")
-ASSERT(__ram_code_end + {SECOND_CORE_BYTES} <= __interrupt_stack_end, \"the code for RAM leaves no room for the second core\")
+ASSERT(__ram_code_end + {RESERVED_BYTES} <= __interrupt_stack_end, \"the code for RAM leaves no room for the second core\")
 ASSERT(ADDR(.ram_code) >= __data_end, \"the start-up code would copy a part of the code for RAM\")
 ASSERT((__ram_code_load & 3) == 0, \"the code for RAM does not start at a word in the flash\")
 "

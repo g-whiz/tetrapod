@@ -295,7 +295,7 @@ pub enum StepOutcome {
     TimerKept,
     /// The reset left the processor running.
     RanOn,
-    /// Something held the processor only some time after the reset.
+    /// Something held the processor only some time after the reset, or before it.
     HeldLater,
     /// The processor stopped before the reset, so the step shows nothing about it.
     StoppedBefore,

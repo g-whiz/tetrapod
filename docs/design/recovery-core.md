@@ -230,7 +230,7 @@ None of the existing functions for these resets stops the watchdog. In `fm1`, `e
 
 ## 9. Panic and Exceptions
 
-The panic handler of the firmware masks interrupts, switches the lights of the panel off, and stops. The service interrupt then no longer runs, so the watchdog resets the chip. `fm1` can also panic inside its USB poll, and the same path covers that. The core has a panic handler of its own that does the same.
+The panic handler of the firmware masks interrupts, switches the lights of the panel off, and stops. The service interrupt then no longer runs, so the watchdog resets the chip. `fm1` can also panic inside its USB poll, and the same path covers that. The core has a panic handler of its own that does the same, without the lights. In the test build, the panic handler of the firmware also holds CPU1 through the core, because CPU1 could otherwise run on until the reset. If CPU1 itself panics, it only stops, and it touches no light. The entry for exceptions and the command `13` hold nothing. A fault of CPU1 can reach CPU0 too, and a hold could then stop CPU1 before it has stored the fault that step 7 looks for.
 
 The processor takes an exception, such as an illegal instruction, through vector 1. Both cores share this vector. The glue installs an entry there that masks interrupts. In the test build, which alone starts CPU1, it then reads the number of its core. On CPU0 it clears the four light bits (Section 5.3 of `docs/design/instrument.md`) and stops. On CPU1 it stores the causes and the address in the mailbox at `0x01C7F700` and stops. The entry uses no stack, because the stack pointer may be the fault.
 
@@ -320,6 +320,7 @@ A new mode of `tools/vave-emulator-runner`, run by `just check-device`, boots th
 | CPU1 runs on through the reset of step 4, is held by the bootloader, or stops before the reset | Its own outcome for each, and no pass |
 | `7D` message beside the endless work of step 5 | Download mode with reason 1, a record of a CPU1 that ran, and a counter that stands still |
 | Endless work without a `7D` message | CPU0 holds CPU1 |
+| Command `14` beside the endless work of step 5 | CPU1 held within 1 s, and then a watchdog reset |
 | Illegal instruction in step 7 that only CPU1 takes, that both take, or that raises nothing | The fault in the result, directly or after a reset, or a failed step |
 | Step 8 to its end, with a CPU1 that stops in it, with a `7D` message, with another pause, read mode, or divider of the flash controller, and with a command that stops the main loop | Equal blocks on one core and on both, a job after its deadline, download mode with reason 1, no measurement, and a watchdog reset |
 | Every scenario | No change to flash |

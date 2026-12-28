@@ -62,8 +62,8 @@ pub(crate) struct Rules {
     pub(crate) stops_after: Option<u64>,
     /// The bootloader holds a processor that ran on through a reset, a little later.
     pub(crate) bootloader_holds: bool,
-    /// The pieces of work of the processor may write to the memory of the image and to the stack
-    /// of its main loop.
+    /// The pieces of work of the processor may write to the memory of the image whose start value
+    /// is zero, which holds the engine, and to the stack of its main loop.
     pub(crate) work_shares_ram: bool,
 }
 
@@ -78,8 +78,9 @@ const WORKER: [Range<u32>; 3] = [
     0x01c7_ef20..0x01c7_ef28,
     0x01ee_f2d0..0x01ee_f2e8,
 ];
-/// The memory of the image below the stacks of the first processor.
-const IMAGE_RAM: Range<u32> = 0x01c0_0000..0x01c7_7000;
+/// The memory of the image whose start value is zero begins here, and it ends below the code of
+/// the program that waits for work, which the linker puts first behind it.
+const IMAGE_RAM: u32 = 0x01c0_0000;
 /// The stack of the main loop, which waits while a piece of work that lies there runs. That of
 /// its interrupts lies directly below.
 const MAIN_STACK: Range<u32> = 0x01c7_8000..0x01c7_c000;
@@ -166,7 +167,7 @@ impl Cpu1 {
             allowed.extend(WORKER);
         }
         if rules.work_shares_ram {
-            allowed.extend([IMAGE_RAM, MAIN_STACK]);
+            allowed.extend([IMAGE_RAM..entry, MAIN_STACK]);
         }
         Self {
             cpu,
@@ -554,9 +555,12 @@ mod tests {
             assert_eq!(store_from(WORKER, Rules::default(), address), None);
             assert!(store_from(SMALL_PROGRAM, Rules::default(), address).is_some());
         }
-        for address in [0x01c0_0800, 0x01c7_8000, 0x01c7_bffc] {
+        for address in [0x01c0_0800, WORKER - 4, 0x01c7_8000, 0x01c7_bffc] {
             assert_eq!(store_from(WORKER, sharing, address), None);
             assert!(store_from(WORKER, Rules::default(), address).is_some());
+        }
+        for address in [WORKER, WORKER + 0x1000] {
+            assert!(store_from(WORKER, sharing, address).is_some());
         }
         for address in FORBIDDEN {
             for (entry, rules) in [(SMALL_PROGRAM, Rules::default()), (WORKER, sharing)] {

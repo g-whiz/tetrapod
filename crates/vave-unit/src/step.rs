@@ -396,7 +396,9 @@ pub(crate) const fn outcome_text(outcome: StepOutcome) -> &'static str {
         StepOutcome::RamLost => "the RAM did not keep its contents over the reset",
         StepOutcome::TimerKept => "undecided, because the reset did not clear TIMER4",
         StepOutcome::RanOn => "the reset left CPU1 running",
-        StepOutcome::HeldLater => "CPU1 ran on past the reset, and something held it later",
+        StepOutcome::HeldLater => {
+            "CPU1 ran on past the reset and something held it later, or it was held before the reset"
+        }
         StepOutcome::StoppedBefore => "undecided, because CPU1 stopped before the reset",
         StepOutcome::Unexplained => "undecided, because no explanation fits what the start found",
         StepOutcome::StackDamaged => "CPU1 wrote below its stack",

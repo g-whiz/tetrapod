@@ -213,7 +213,7 @@ impl Unit {
         self.board.bus()
     }
 
-    const fn soc(&mut self) -> &mut Soc {
+    pub(crate) const fn soc(&mut self) -> &mut Soc {
         &mut self.bus().soc
     }
 

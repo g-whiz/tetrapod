@@ -4,9 +4,9 @@
 use core::ops::RangeInclusive;
 
 use crate::{
-    cpu1::Rules,
+    cpu1::{Cpu1, Rules},
     recovery::{
-        AFTER_MASKING, AT_ONCE, Images, MASK_AND_STOP, MESSAGE, NO_REASON, QUICK_TO_CLEAR,
+        AFTER_MASKING, AT_ONCE, Images, MASK_AND_STOP, MESSAGE, NO_REASON, PANIC, QUICK_TO_CLEAR,
         Scenario, enters_download_mode, starts_again,
     },
     unit::{StepReport, Unit},
@@ -190,6 +190,20 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         unit.send_download();
         enters_download_mode(unit, MESSAGE)
     }),
+    (
+        "panic of the first processor beside endless work",
+        |images| {
+            let mut unit = with_endless_work(images)?;
+            unit.send_command(PANIC);
+            unit.expect_no_reset(1_000)?;
+            if !Cpu1::is_held(unit.soc()) {
+                return Err("the second processor runs on after the panic".to_owned());
+            }
+            unit.expect_watchdog_reset(6_700..=7_100)?;
+            unit.connect()?;
+            Ok(unit)
+        },
+    ),
     ("fault of the second processor in step 7", |images| {
         let mut unit = prepared(images, RULES)?;
         begin(&mut unit, Step::Fault)?;
