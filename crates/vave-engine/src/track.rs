@@ -36,10 +36,10 @@ use leaving::Leaving;
 /// that it does not click. The insert effects and the channel go on. During the fade, these
 /// rules hold:
 ///
-/// - The track keeps its copy of the old patch and ignores single changes. In the first block
-///   after the fade, it copies the patch that the caller lends in that block. The caller
-///   therefore changes its patch at any time and in any way, also without a further
-///   [`with_load`](Self::with_load), and is heard after the fade.
+/// - The track keeps its copy of the old patch and ignores single changes. At the end of the
+///   fade, it copies the lent patch, and does so again in the next block if the patch that the
+///   caller lends there differs. The caller therefore changes its patch at any time and in any
+///   way, also without a further [`with_load`](Self::with_load), and is heard after the fade.
 /// - Another load does not lengthen the fade.
 /// - New notes wait and start together in the first frame after the fade. If more notes come
 ///   than a track has voices, the later ones are lost, and each counts as a
@@ -135,10 +135,11 @@ impl<'a> TrackInput<'a> {
     /// then. The automation lanes stop, until
     /// [`Sequencer::resend_lanes`](vave_seq::Sequencer::resend_lanes) sends them again.
     ///
-    /// The first tick with a new patch takes long, so during playback only one track loads in
-    /// a block. A caller keeps to this if it asks for one load in a block at most, and for
-    /// none while [`Track::is_load_pending`] is true for another track. Otherwise a silent
-    /// track could load in the same block as one that has faded out.
+    /// A load takes long, so during playback only one track loads in a block. A track that fades
+    /// out does most of the work at the end of the fade, and the rest in the next block. A
+    /// caller keeps to this if it asks for one load in a block at most, and for none while
+    /// [`Track::is_load_pending`] is true for another track. Otherwise a silent track could load
+    /// in the same block as one that has faded out.
     ///
     /// A change of the kind of the instrument is a load too, so the caller also resends the
     /// lanes for it and counts it as one.
@@ -290,6 +291,10 @@ impl Track {
         }
         let values = input.shown.iter();
         report.set_shown(values.map(|parameter| chain.modulation.track_value(*parameter)));
+        if chain.leaving.is_some() && chain.is_silent {
+            chain.replace(input.patch);
+            chain.modulation.prepare();
+        }
     }
 
     /// Returns the last block after the channel, for the mixer.
@@ -358,16 +363,31 @@ impl Chain {
         }
     }
 
+    /// Plays the patch from this block on. After a fade, the track has it already, unless the
+    /// caller has changed it since.
+    ///
+    /// The function stays a call, because few blocks need its code.
+    #[inline(never)]
     fn load(&mut self, patch: &Patch, report: &mut TrackReport) {
-        self.modulation.load(patch);
+        if self.leaving.is_none() || self.modulation.patch() != patch {
+            self.replace(patch);
+        }
         self.channel.follow(patch);
         self.inserts.follow(patch, report);
-        self.start_instrument();
         let unknown = kind_of(patch).filter(|kind| !Instrument::is_known(*kind));
         if unknown.is_some() && unknown != self.unknown {
             report.record(Fault::UnknownModule);
         }
         self.unknown = unknown;
+    }
+
+    /// Copies the patch and starts its instrument, both of which wait for the end of a fade.
+    ///
+    /// The function stays a call, because few blocks need its code.
+    #[inline(never)]
+    fn replace(&mut self, patch: &Patch) {
+        self.modulation.load(patch);
+        self.start_instrument();
     }
 
     fn change(&mut self, changes: &[PatchChange], report: &mut TrackReport) {
