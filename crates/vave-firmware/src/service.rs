@@ -2,9 +2,9 @@
 //! USB and calls the recovery core after every fifth one.
 
 use core::sync::atomic::{AtomicBool, Ordering};
-#[cfg(feature = "recovery-test")]
-use {core::sync::atomic::AtomicU32, fm1::time::cycles};
 
+#[cfg(feature = "recovery-test")]
+use fm1::time::cycles;
 use fm1::{
     panel::Play,
     time::{Alarm, Timer2},
@@ -18,6 +18,9 @@ use crate::{
     status,
     vector::{self, HandlerCell},
 };
+
+#[cfg(feature = "recovery-test")]
+use crate::interrupt_times::note;
 
 const SCANS_PER_POLL: u32 = 5;
 
@@ -39,65 +42,6 @@ static HAS_HOST: AtomicBool = AtomicBool::new(false);
 /// Returns whether a USB host has a connection.
 pub(crate) fn has_host() -> bool {
     HAS_HOST.load(Ordering::Relaxed)
-}
-
-/// The parts of the interrupt whose times a test build notes: the scan of the panel, the USB
-/// device, and the recovery core.
-#[cfg(feature = "recovery-test")]
-pub(crate) const PARTS: usize = 3;
-
-/// The times of one part since the start. Only the interrupt writes them.
-#[cfg(feature = "recovery-test")]
-struct PartTimes {
-    ticks: AtomicU32,
-    count: AtomicU32,
-    largest: AtomicU32,
-}
-
-#[cfg(feature = "recovery-test")]
-static TIMES: [PartTimes; PARTS] = [const {
-    PartTimes {
-        ticks: AtomicU32::new(0),
-        count: AtomicU32::new(0),
-        largest: AtomicU32::new(0),
-    }
-}; PARTS];
-
-#[cfg(feature = "recovery-test")]
-impl PartTimes {
-    /// Notes the time since `start` and returns the present one.
-    fn add(&self, start: u32) -> u32 {
-        let now = cycles();
-        let ticks = now.wrapping_sub(start);
-        // After some minutes the sum is full, and the mean time stays as it is.
-        if let Some(sum) = self.ticks.load(Ordering::Relaxed).checked_add(ticks) {
-            self.ticks.store(sum, Ordering::Relaxed);
-            let count = self.count.load(Ordering::Relaxed);
-            self.count.store(count + 1, Ordering::Relaxed);
-        }
-        let largest = self.largest.load(Ordering::Relaxed).max(ticks);
-        self.largest.store(largest, Ordering::Relaxed);
-        now
-    }
-}
-
-#[cfg(feature = "recovery-test")]
-fn note(part: usize, start: u32) -> u32 {
-    TIMES.get(part).map_or(start, |times| times.add(start))
-}
-
-/// Returns the mean time of a part in sixteenths of a tick, and its largest one in ticks.
-#[cfg(feature = "recovery-test")]
-pub(crate) fn times(part: usize) -> [u32; 2] {
-    let Some(times) = TIMES.get(part) else {
-        return [0; 2];
-    };
-    let (ticks, count) = (
-        times.ticks.load(Ordering::Relaxed),
-        times.count.load(Ordering::Relaxed).max(1),
-    );
-    let mean = ticks / count * 16 + ticks % count * 16 / count;
-    [mean, times.largest.load(Ordering::Relaxed)]
 }
 
 struct Service {

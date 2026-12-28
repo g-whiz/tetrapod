@@ -16,9 +16,9 @@ pub(crate) const CLOCK_TICKS: u32 = 2458;
 const CLOCK_TICKS_AT_1_MHZ: u32 = 32_768 * 24;
 
 const MARKER: u32 = u32::from_le_bytes(*b"VBRC");
-const INTERFACE_VERSION: u32 = 1;
+const INTERFACE_VERSION: u32 = 2;
 const STATE_BYTES: u32 = 128;
-const ENTRY_POINTS: usize = 6;
+const ENTRY_POINTS: usize = 10;
 const TABLE_WORDS: usize = 3 + ENTRY_POINTS;
 
 /// The parameters of the recovery core.

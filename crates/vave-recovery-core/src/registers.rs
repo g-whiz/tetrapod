@@ -21,6 +21,7 @@ pub(crate) const PORT_A_PULL_DOWN: Word = Word::new(0x5_0014);
 pub(crate) const USB_PADS: Word = Word::new(0x5_1000);
 pub(crate) const CPU1_CONTROL: Word = Word::new(0x01ee_e004);
 pub(crate) const ACCESS_KEY: Word = Word::new(0x01ee_e240);
+pub(crate) const FAULTS: Word = Word::new(0x01ee_e244);
 pub(crate) const FAULTS_CLEAR: Word = Word::new(0x01ee_e248);
 pub(crate) const FAULTS_ENABLE: Word = Word::new(0x01ee_e340);
 pub(crate) const WRITE_LIMIT: Word = Word::new(0x01ee_e348);

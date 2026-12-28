@@ -8,7 +8,7 @@ use vave_app::Misses;
 use vave_recovery::LoadReport;
 
 use crate::{
-    service::{self, PARTS},
+    interrupt_times::{PARTS, times},
     stall_counters::{self, COUNTERS},
 };
 
@@ -165,7 +165,7 @@ impl InstructionCases {
         }
         if number < SETTINGS {
             let place = number - INTERRUPT;
-            let [mean, largest] = service::times(place / 2);
+            let [mean, largest] = times(place / 2);
             return if place.is_multiple_of(2) {
                 mean
             } else {

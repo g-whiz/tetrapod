@@ -18,10 +18,6 @@ pub(super) fn release(_: usize, _: impl Fn() -> bool) -> Result<(), StepOutcome>
     Err(StepOutcome::NoAnswer)
 }
 
-pub(super) const fn hold() -> bool {
-    true
-}
-
 pub(super) const fn hold_beside_interrupts() -> bool {
     true
 }

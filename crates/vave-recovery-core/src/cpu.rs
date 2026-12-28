@@ -3,8 +3,8 @@
 use vave_recovery::{Hold, SecondCoreStart};
 
 use crate::registers::{
-    ACCESS_KEY, CPU1_CONTROL, FAULTS_CLEAR, FAULTS_ENABLE, MAILBOX_COUNTER, SECOND_CORE_START,
-    TIMER4_CONTROL, TIMER4_COUNT, WRITE_LIMIT,
+    ACCESS_KEY, CPU1_CONTROL, FAULTS, FAULTS_CLEAR, FAULTS_ENABLE, MAILBOX_COUNTER,
+    SECOND_CORE_START, TIMER4_CONTROL, TIMER4_COUNT, WRITE_LIMIT,
 };
 
 const CPU1_HOLD: u32 = 1 << 1;
@@ -40,11 +40,23 @@ pub(crate) fn synchronize() {
     }
 }
 
-fn set_debug_access(open: bool) {
+/// Opens or closes the access to the debug registers, and returns whether it was open.
+pub(crate) fn set_debug_access(open: bool) -> bool {
     // A write toggles the access, so a redundant one would undo it.
-    if (ACCESS_KEY.read() & 1 != 0) != open {
+    let was_open = ACCESS_KEY.read() & 1 != 0;
+    if was_open != open {
         ACCESS_KEY.write(ACCESS_TOGGLE);
     }
+    synchronize();
+    was_open
+}
+
+pub(crate) fn shared_faults() -> u32 {
+    FAULTS.read()
+}
+
+pub(crate) fn clear_shared_faults(faults: u32) {
+    FAULTS_CLEAR.write(faults);
     synchronize();
 }
 
@@ -63,8 +75,7 @@ pub(crate) fn hold_cpu1() -> Hold {
         return Hold::default();
     }
     // The hold can cut off a bus access of CPU1, which would raise a fault.
-    let access = ACCESS_KEY.read() & 1 != 0;
-    set_debug_access(true);
+    let access = set_debug_access(true);
     let enabled = FAULTS_ENABLE.read();
     FAULTS_ENABLE.write(enabled & !BUS_FAULTS);
     synchronize();
@@ -78,8 +89,7 @@ pub(crate) fn hold_cpu1() -> Hold {
             break;
         }
     }
-    FAULTS_CLEAR.write(BUS_FAULTS);
-    synchronize();
+    clear_shared_faults(BUS_FAULTS);
     FAULTS_ENABLE.write(enabled);
     synchronize();
     set_debug_access(access);

@@ -68,6 +68,10 @@ static RECOVERY_TABLE: Table = Table {
     tick,
     answer,
     answer_sent,
+    hold_second_core,
+    set_debug_access,
+    shared_faults,
+    clear_shared_faults,
 };
 
 #[expect(
@@ -238,6 +242,22 @@ unsafe extern "C" fn answer_sent(state: *mut c_void) {
     // SAFETY: The interface forbids that this call interrupts another one that
     // uses the supervisor.
     unsafe { supervisor(state) }.note_answer_sent();
+}
+
+extern "C" fn hold_second_core() -> u32 {
+    (!cpu::hold_cpu1().has_failed).into()
+}
+
+extern "C" fn set_debug_access(open: u32) -> u32 {
+    cpu::set_debug_access(open != 0).into()
+}
+
+extern "C" fn shared_faults() -> u32 {
+    cpu::shared_faults()
+}
+
+extern "C" fn clear_shared_faults(faults: u32) {
+    cpu::clear_shared_faults(faults);
 }
 
 #[cfg(target_os = "none")]

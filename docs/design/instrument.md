@@ -372,7 +372,7 @@ The emulator does not show the picture as a real panel does, the colours of the 
 
 ### 8.1. Checks With the Owner at the Unit
 
-These checks follow step 4 of the bootstrap session (Section 7.2 of `docs/design/flash-gate.md`), before its step 5. The agent runs the commands with `just unit`. No command of this build starts CPU1. Section 5.9 of `docs/design/benchmark.md` plans that for a later visit.
+These checks follow step 4 of the bootstrap session (Section 7.2 of `docs/design/flash-gate.md`), before its step 5. The agent runs the commands with `just unit`. None of these checks starts CPU1. Section 5.9 of `docs/design/benchmark.md` plans that for a later visit.
 
 | Check | What the owner does | What is right | What we do if it is wrong |
 | --- | --- | --- | --- |

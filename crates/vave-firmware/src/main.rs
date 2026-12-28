@@ -56,6 +56,8 @@ mod emulator_log;
 mod flash_reading;
 #[cfg(feature = "recovery-test")]
 mod instruction_cases;
+#[cfg(feature = "recovery-test")]
+mod interrupt_times;
 mod panel_lines;
 mod panel_setup;
 mod ram_code;

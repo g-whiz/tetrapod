@@ -6,7 +6,7 @@ use vave_recovery::{
     STATUS_VERSION, SecondCoreAnswer, StatusReport, Step, SupplyFlags, TestCommand, interface,
 };
 
-const KEEP_ALIVE_VERSION: u8 = interface::VERSION.to_le_bytes()[0];
+const KEEP_ALIVE_VERSION: u8 = interface::ANSWER_VERSION.to_le_bytes()[0];
 /// The version whose answer ends after the uptime, which older builds send.
 const STATUS_VERSION_WITHOUT_LOAD: u8 = 1;
 const FAILED_START_LIMIT: u8 = Record::FAILED_START_LIMIT.to_le_bytes()[0];

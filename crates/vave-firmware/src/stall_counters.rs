@@ -2,6 +2,9 @@
 
 use vave_app::Misses;
 
+#[cfg(target_os = "none")]
+use crate::recovery;
+
 /// The waits for code, for reads, and for writes, and all cycles.
 pub(crate) const COUNTERS: usize = 4;
 
@@ -20,8 +23,6 @@ pub(crate) fn count(work: Misses) -> ([u32; 2], [u32; COUNTERS]) {
     };
 
     const COUNTS: [usize; COUNTERS] = [0x01ee_e200, 0x01ee_e208, 0x01ee_e210, 0x01ee_e218];
-    const ACCESS_KEY: usize = 0x01ee_e240;
-    const ACCESS_TOGGLE: u32 = 0xe7;
     const CONTROL: usize = 0x01ee_e344;
     const COUNT: u32 = 0b111;
     /// This bit would arm the exception for code outside of its windows again.
@@ -34,8 +35,8 @@ pub(crate) fn count(work: Misses) -> ([u32; 2], [u32; COUNTERS]) {
     }
 
     fn write(address: usize, value: u32) {
-        // SAFETY: Each caller passes the access key or the setting of the counters, and
-        // neither changes memory. The instruction only orders the write.
+        // SAFETY: Each caller passes the setting of the counters, which changes no
+        // memory. The instruction only orders the write.
         unsafe {
             with_exposed_provenance_mut::<u32>(address).write_volatile(value);
             asm!("csync");
@@ -43,13 +44,10 @@ pub(crate) fn count(work: Misses) -> ([u32; 2], [u32; COUNTERS]) {
     }
 
     // SAFETY: The instructions only change the interrupt state. The main loop runs with
-    // interrupts on, and the end of this function restores that. The recovery core uses the
-    // same key in an interrupt, so none may come between.
+    // interrupts on, and the end of this function restores that. The recovery core changes
+    // the same access in an interrupt, so none may come between.
     unsafe { asm!("cli", "csync") };
-    let is_closed = read(ACCESS_KEY) & 1 == 0;
-    if is_closed {
-        write(ACCESS_KEY, ACCESS_TOGGLE);
-    }
+    let access = recovery::set_debug_access(true);
     let before = read(CONTROL);
     write(CONTROL, (before | COUNT) & !ARM);
     let meanwhile = read(CONTROL);
@@ -61,9 +59,7 @@ pub(crate) fn count(work: Misses) -> ([u32; 2], [u32; COUNTERS]) {
         }
     });
     write(CONTROL, before & !ARM);
-    if is_closed {
-        write(ACCESS_KEY, ACCESS_TOGGLE);
-    }
+    recovery::set_debug_access(access);
     // SAFETY: As above.
     unsafe { asm!("sti", "csync") };
     ([before, meanwhile], counts)

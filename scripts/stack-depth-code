@@ -34,7 +34,18 @@ FRAME_LIMIT = 2048
 ENGINE = re.compile(r"<*vave_(dsp|mod|seq|engine)::")
 CORE = ".recovery_core"
 # The places of the functions in the table at the start of the recovery core.
-CORE_FUNCTIONS = {12: "start", 16: "progress", 20: "receive", 24: "tick", 28: "answer", 32: "answer_sent"}
+CORE_FUNCTIONS = {
+    12: "start",
+    16: "progress",
+    20: "receive",
+    24: "tick",
+    28: "answer",
+    32: "answer_sent",
+    36: "hold_second_core",
+    40: "set_debug_access",
+    44: "shared_faults",
+    48: "clear_shared_faults",
+}
 # Every call through the address in a register, by the function that holds it. All of
 # them lead into the recovery core, through its table. A new one needs a look at where
 # its address comes from before it comes into this list.
@@ -42,6 +53,14 @@ CORE_CALLS = {
     "vave_firmware::run": ["start"],
     "vave_firmware::recovery::report": ["progress"],
     "vave_firmware::service::handle": ["answer", "answer_sent", "receive", "tick"],
+}
+# The same for an image that holds the program of the second processor.
+SECOND_CORE_CALLS = {
+    "vave_exception_entry": ["shared_faults"],
+    "vave_firmware::recovery::hold_second_core": ["hold_second_core"],
+    "vave_firmware::recovery::set_debug_access": ["set_debug_access"],
+    "vave_firmware::recovery::shared_faults": ["shared_faults"],
+    "vave_firmware::recovery::clear_shared_faults": ["clear_shared_faults"],
 }
 WRITER = r"<.+ as core::fmt::Write>::write_(str|char)"
 # The calls through an address in a register that vave-app makes to read the clock, and
@@ -248,6 +267,7 @@ class Walk:
         self.active = []
         self.core_calls = {}
         names = set(image.names.values())
+        self.listed_calls = CORE_CALLS | (SECOND_CORE_CALLS if SECOND_ENTRY in names else {})
         self.held_calls = {name: image.held(pattern) for name, (pattern, _) in HELD_CALLS.items() if name in names}
 
     def register_call(self, address, register):
@@ -259,7 +279,7 @@ class Walk:
         name = self.image.function(address)[0]
         _, load = self.image.loaded(address, rf"{register} = \[r\d+\+(\d+)\]")
         callee = CORE_FUNCTIONS.get(int(load[0])) if load else None
-        if callee not in CORE_CALLS.get(name, []) or callee not in self.image.core:
+        if callee not in self.listed_calls.get(name, []) or callee not in self.image.core:
             raise Rejection(f"{name} calls an address in a register at {address:#x}, and the list has no such call")
         self.core_calls[address] = (name, callee)
         return self.image.core[callee]
@@ -275,7 +295,7 @@ class Walk:
 
     def check_list(self):
         found = collections.Counter(self.core_calls.values())
-        listed = collections.Counter((name, callee) for name, callees in CORE_CALLS.items() for callee in callees)
+        listed = collections.Counter((name, callee) for name, callees in self.listed_calls.items() for callee in callees)
         for name, callee in sorted(found.keys() | listed.keys()):
             count, expected = found[name, callee], listed[name, callee]
             if count != expected:

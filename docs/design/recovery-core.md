@@ -57,6 +57,14 @@ The block starts with a table: a marker, the interface version, the size of the 
 | `tick` | Service interrupt | Decides on feeding, the counter, and the keep-alive timer |
 | `answer` | Service interrupt | Writes a pending answer (Section 7.2) into the caller's buffer |
 | `answer_sent` | Service interrupt | Notes that the USB driver has accepted the whole answer |
+| `hold_second_core` | The steps of the test of CPU1, with interrupts masked | Holds CPU1 as step 2 of Section 8 does, and returns whether the hold bit reads back |
+| `set_debug_access` | The start of CPU1 and the counters of the waits, with interrupts masked | Opens or closes the access to the debug registers, and returns whether it was open |
+| `shared_faults` | The start of CPU1, and the exception handler on CPU1 | Returns the faults that both cores share, without a stack |
+| `clear_shared_faults` | The start of CPU1 | Clears these faults |
+
+The last four take no state. They are in the block because the emulator writes its log at `0x01EEE244`, where the chip holds the shared faults. The search of Section 5 of `docs/design/device-toolchain.md` therefore refuses an image that holds an address in the 16 bytes from `0x01EEE240` outside the block. The firmware reaches these registers only through the block, and it has no second version of the hold.
+
+The table has version 2. The answer to the keep-alive message has a version of its own, which is still 1, so the host tool also understands the builds from before.
 
 The block has no static data, and its linker script fails the build if it finds any. The firmware reserves the state in its own RAM and passes a pointer to it with each call. `progress` only stores one flag, because the service interrupt can interrupt it.
 
@@ -186,7 +194,7 @@ The answer is `F0 7D 56 42 02 vv cc dd nn rr ss F7`:
 
 | Byte | Content |
 | --- | --- |
-| `vv` | Interface version |
+| `vv` | Version of the answer, 1 |
 | `cc` | Reset cause: bits 0 to 6 of P33 register `0x12`. Bit 0 is power-on, bit 2 the watchdog, and bit 6 a reset through `PR_PWR` [BSP-SYS]. |
 | `dd` | System reset cause: bits 0 to 6 of register `0x100C0`. On another unit, bit 0 was set after power-on and bit 5 after a core reset [RIG]. |
 | `nn` | Count in the boot record |
@@ -394,6 +402,7 @@ These need a test on the unit. Section 4.9 of `docs/research/device-safety.md` h
 | `0x51000` | USB0 pads, set to `0x0C` to disconnect, which clears the D+ pull-up in bit 6 | [BSP-USB0], [BSP-USB] |
 | `0x01EEE004` | CPU1 control: hold bit 1, run bit 3 | [BSP-HOLD], [ISA-APP4] |
 | `0x01EEE240`, `0x01EEE348` | Access key and write limit of CPU0 | [BSP-HOLD], [BSP-FLASH] |
+| `0x01EEE244` | Faults that both cores share, only read | [BSP-IRQ] |
 | `0x01EEE248`, `0x01EEE340` | Clearing and enabling of bus faults, for the CPU1 hold | [BSP-HOLD] |
 
 The access key register toggles, so the core writes `0xE7` only while bit 0 reads 0 [BSP-SYS].

@@ -1030,7 +1030,7 @@ The rules of Section 4.2 apply. These choices complete them:
 | Place of the start | After the clock switch and `fail_start_if_told()`, before `Board::from_reset()` | The watchdog already runs, and no interrupt or audio does |
 | Exceptions | The glue installs its entry in vector 1 before the start of CPU1, and again after `Board::from_reset()`, which clears the configuration of the interrupts | Without the first one, a fault of CPU1 runs into the entry of the bootloader (Section 9 of `docs/design/recovery-core.md`) |
 | Mark of a command | Three words: a marker, the number of the step, and a check word. The next start removes the mark before it acts on it. | Random RAM must not start CPU1, and a start that hangs happens only once |
-| Stacks | 11,264 bytes and 768 for the start and for exceptions, for the real worker only. The limit registers of CPU1 cover both, less the lowest 256 bytes. | The songs need 3,024 bytes (calculated by `just check-device-stack-depth`). The RAM there is free. |
+| Stacks | 11,264 bytes and 768 for the start and for exceptions, for the real worker only. The limit registers of CPU1 cover both, less the lowest 256 bytes. | The songs need 3,020 bytes (calculated by `just check-device-stack-depth`). The RAM there is free. |
 | Fill pattern | The firmware fills the stacks before the start, because nothing clears this RAM. CPU0 checks the pattern after each job. | A stack that is too small damages other data without a fault |
 | Wait | 20 ms by TIMER4, and a limited number of polls | It is far below the 8 s of the watchdog |
 | After each start | CPU0 restores bit 3 of `0x10008`, the entry word at `0x01C7FFF8`, and the limits of the program counter, after a success too. If CPU1 does not answer or a new fault is there, it also holds CPU1, stores the reason, and goes on with one core. | felucca-bsp, fm1-rust, and MC-1 restore the first and the last after a success, and fm1-rust also the entry word (code, High). An open gate or an old entry word could start CPU1 again. |
@@ -1167,7 +1167,7 @@ Both programs are on no hash, so a review has to look at their changes.
 - Each case therefore compares its result with that of safe code for the counts 1 to 32, with the service interrupt on.
 - A `rep` of 32 passes with 16 cycles each delays an interrupt by 512 cycles or 1.6 us (calculated), which is little beside its period of 200 us.
 
-The cost of one interrupt comes from times inside the handler in `service.rs`. The report holds the mean and the largest value of each of its three parts: the scan of the panel, the USB poll, and the core.
+The cost of one interrupt comes from times inside the handler of the service interrupt. The report holds the mean and the largest value of each of its three parts: the scan of the panel, the USB poll, and the core.
 
 #### Hashed Files
 
@@ -1182,7 +1182,7 @@ These files of the test change the dependency hash. All of them are in `scripts/
 | `crates/vave-firmware/src/second_core.rs` | The steps, without unsafe code | 1 to 8 |
 | `crates/vave-firmware/src/second_core/device.rs` | Start and hold of CPU1, and the entry, the stacks, and the jobs of the real worker | 3 to 8 |
 | `crates/vave-firmware/src/vector.rs` | The entry of exceptions for each core | 3 to 8 |
-| `crates/vave-firmware/src/instruction_cases.rs`, `service.rs` | The assembly, and the times of the handler | A |
+| `crates/vave-firmware/src/instruction_cases.rs`, `interrupt_times.rs`, `service.rs` | The assembly, and the times of the handler | A |
 | `crates/vave-firmware/src/stall_counters.rs` | `DBG_CON` and the counters | B |
 | `crates/vave-firmware/src/test_commands.rs` | A command for each step | All |
 | `crates/vave-recovery/src/` | The commands, the records, and the decision tables of steps 3 and 4 | All |

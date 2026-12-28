@@ -19,7 +19,8 @@ use vave_recovery::{
 };
 
 use crate::{
-    flash_reading::read_flash_setting, ram_code, retained, small_worker, stop::halt_masked,
+    flash_reading::read_flash_setting, ram_code, recovery::hold_second_core, retained,
+    small_worker, stop::halt_masked,
 };
 
 pub(crate) use device::synchronize;
@@ -185,13 +186,13 @@ fn run_small_worker(step: Step) -> (StepOutcome, [u32; 2]) {
     }
     // The start has restored everything by now, also the windows that could stop CPU1.
     if !moves() {
-        device::hold();
+        hold_second_core();
         return (StepOutcome::StoppedByItself, [counter(), 0]);
     }
     if step == Step::Reset {
         await_reset(step, &[cycles()]);
     }
-    if !device::hold() {
+    if !hold_second_core() {
         return (StepOutcome::HoldLost, [counter(), 0]);
     }
     let held = counter();

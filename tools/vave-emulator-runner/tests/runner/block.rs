@@ -11,11 +11,11 @@ fn bytes(words: &[u32]) -> Vec<u8> {
     words.iter().flat_map(|word| word.to_le_bytes()).collect()
 }
 
-fn table() -> [u32; 9] {
-    let entry = |index: u32| 0x0200_0424 + 2 * index;
+fn table() -> [u32; 13] {
+    let entry = |index: u32| 0x0200_0434 + 2 * index;
     [
         u32::from_le_bytes(*b"VBRC"),
-        1,
+        2,
         128,
         entry(0),
         entry(1),
@@ -23,10 +23,14 @@ fn table() -> [u32; 9] {
         entry(3),
         entry(4),
         entry(5),
+        entry(6),
+        entry(7),
+        entry(8),
+        entry(9),
     ]
 }
 
-fn core(table: [u32; 9]) -> Vec<u8> {
+fn core(table: [u32; 13]) -> Vec<u8> {
     let mut core = bytes(&table);
     core.extend([0x5a; 100]);
     core
@@ -40,7 +44,7 @@ fn image(core: &[u8], parameters: [u32; 3]) -> Vec<u8> {
     image
 }
 
-fn table_error(table: [u32; 9]) -> String {
+fn table_error(table: [u32; 13]) -> String {
     let core = core(table);
     match check_block(&image(&core, RELEASE), &image(&core, TEST), &core).unwrap_err() {
         BlockError::Table { reason } => reason,

@@ -16,7 +16,10 @@ use vave_app::Job;
 use vave_recovery::{Mailbox, StepOutcome, TICKS_PER_MS};
 
 use super::wait;
-use crate::vector;
+use crate::{
+    recovery::{clear_shared_faults, hold_second_core, set_debug_access, shared_faults},
+    vector,
+};
 
 /// The RAM of the program that waits for work: its stack, one that only the start uses,
 /// and its mailbox. The linker assigns nothing here, and no program that runs after a
@@ -47,9 +50,6 @@ impl Word {
     const TIMER4_COUNT: Self = Self(0x1_0804);
     const BUS_DIVIDERS: Self = Self(0x1_0008);
     const CPU1_CONTROL: Self = Self(0x01ee_e004);
-    const ACCESS_KEY: Self = Self(0x01ee_e240);
-    const FAULTS_CLEAR: Self = Self(0x01ee_e248);
-    const FAULTS_ENABLE: Self = Self(0x01ee_e340);
     /// The last and the first address of each window in which code may run.
     const WINDOWS: [Self; 4] = [
         Self(0x01ee_e380),
@@ -97,9 +97,6 @@ const CPU1_INTERRUPT_WORDS: usize = 32;
 const START_CPU1: u32 = 1 << 3;
 const HOLD: u32 = 1 << 1;
 const RUN: u32 = 1 << 3;
-const HOLD_ATTEMPTS: usize = 3;
-const ACCESS_TOGGLE: u32 = 0xe7;
-const BUS_FAULTS: u32 = 0x003f_0030;
 const STACK_CHECK: u32 = 1 << 3;
 /// The checks that felucca-bsp switches off on CPU1: that for divisions by 0, and five
 /// that it does not name.
@@ -116,29 +113,6 @@ pub(crate) fn synchronize() {
     unsafe { asm!("csync") };
 }
 
-fn set_debug_access(open: bool) {
-    // A write toggles the access, so a redundant one would undo it.
-    if (Word::ACCESS_KEY.read() & 1 != 0) != open {
-        Word::ACCESS_KEY.write(ACCESS_TOGGLE);
-    }
-    synchronize();
-}
-
-/// Returns the faults of the debug unit, whose register is the word after the access key.
-fn faults() -> u32 {
-    let faults;
-    // SAFETY: The load reads an aligned register and changes nothing.
-    unsafe {
-        asm!(
-            "{faults} = [{key}+4]",
-            key = in(reg) Word::ACCESS_KEY.0,
-            faults = out(reg) faults,
-            options(nostack),
-        );
-    }
-    faults
-}
-
 /// Lets the ROM start CPU1 at `entry`, waits until it answers, and restores everything
 /// that the start needed. Holds CPU1 again when it does not answer or a new fault is
 /// there.
@@ -150,14 +124,13 @@ pub(super) fn release(entry: usize, has_answered: impl Fn() -> bool) -> Result<(
         Word::CPU1_INTERRUPTS.at(index).write(0);
     }
     Word::CPU1_INTERRUPTS_CLEAR.write(0xff);
-    let access = Word::ACCESS_KEY.read() & 1 != 0;
-    set_debug_access(true);
+    let access = set_debug_access(true);
     let windows = Word::WINDOWS.map(Word::read);
     // The ROM lies outside the usual windows.
     for (word, bound) in Word::WINDOWS.into_iter().zip([u32::MAX, 0, u32::MAX, 0]) {
         word.write(bound);
     }
-    let old_faults = faults();
+    let old_faults = shared_faults();
     let old_entry = Word::ENTRY.read();
     let dividers = Word::BUS_DIVIDERS.read();
     Word::ENTRY.write(entry as u32);
@@ -170,8 +143,8 @@ pub(super) fn release(entry: usize, has_answered: impl Fn() -> bool) -> Result<(
 
     // The ROM may have closed the access.
     set_debug_access(true);
-    let new_faults = faults() & !old_faults;
-    Word::FAULTS_CLEAR.write(new_faults);
+    let new_faults = shared_faults() & !old_faults;
+    clear_shared_faults(new_faults);
     Word::BUS_DIVIDERS.write(dividers);
     Word::ENTRY.write(old_entry);
     for (word, bound) in Word::WINDOWS.into_iter().zip(windows) {
@@ -186,44 +159,11 @@ pub(super) fn release(entry: usize, has_answered: impl Fn() -> bool) -> Result<(
     } else {
         StepOutcome::NoAnswer
     };
-    Err(if hold() {
+    Err(if hold_second_core() {
         outcome
     } else {
         StepOutcome::HoldLost
     })
-}
-
-fn is_held() -> bool {
-    Word::CPU1_CONTROL.read() & HOLD != 0
-}
-
-/// Holds CPU1 unless it is held already, and returns whether the hold reads back. The caller
-/// has masked interrupts.
-pub(super) fn hold() -> bool {
-    if is_held() {
-        return true;
-    }
-    // The hold can cut off a bus access of CPU1, which would raise a fault.
-    let access = Word::ACCESS_KEY.read() & 1 != 0;
-    set_debug_access(true);
-    let enabled = Word::FAULTS_ENABLE.read();
-    Word::FAULTS_ENABLE.write(enabled & !BUS_FAULTS);
-    synchronize();
-    for _ in 0..HOLD_ATTEMPTS {
-        Word::CPU1_CONTROL.write(Word::CPU1_CONTROL.read() | HOLD);
-        Word::CPU1_CONTROL.write(Word::CPU1_CONTROL.read() & !RUN);
-        synchronize();
-        wait(TICKS_PER_MS / 100, || false);
-        if is_held() {
-            break;
-        }
-    }
-    Word::FAULTS_CLEAR.write(BUS_FAULTS);
-    synchronize();
-    Word::FAULTS_ENABLE.write(enabled);
-    synchronize();
-    set_debug_access(access);
-    is_held()
 }
 
 /// Holds CPU1 from the main loop, whose interrupts are on. The recovery core uses the same
@@ -232,7 +172,7 @@ pub(super) fn hold_beside_interrupts() -> bool {
     // SAFETY: The instructions only change the interrupt state, and the second one restores
     // it. The main loop never runs with interrupts masked.
     unsafe { asm!("cli", "csync") };
-    let is_held = hold();
+    let is_held = hold_second_core();
     // SAFETY: As above.
     unsafe { asm!("sti", "csync") };
     is_held
