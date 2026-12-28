@@ -13,6 +13,8 @@ mod panel_lines {
     pub(crate) const fn blank() {}
 }
 
+use core::hint::black_box;
+
 use fm1::{Board, entry};
 use static_cell::{ConstStaticCell, StaticCell};
 use vave_demo::{Frame, Memory, Sound};
@@ -40,9 +42,9 @@ const BLOCKS_BETWEEN: u32 = 8;
 const BLOCKS_OF_LAUNCH: u32 = 502;
 
 const SCENES: [&str; 4] = ["scene 1", "scene 2", "scene 3", "scene 4"];
-/// The white key of the first clip of each track, and the names of its editor and of the pages
-/// of its notes.
-const EDITORS: [(u8, [&str; 5]); 4] = [
+/// The white key of the first clip of each track, and the names of its editor, of the pages
+/// of its notes, and of a look at its lights.
+const EDITORS: [(u8, [&str; 6]); 4] = [
     (
         0,
         [
@@ -51,6 +53,7 @@ const EDITORS: [(u8, [&str; 5]); 4] = [
             "drum steps, large view",
             "drum note, page 1",
             "drum note, page 2",
+            "drum steps, lights",
         ],
     ),
     (
@@ -61,6 +64,7 @@ const EDITORS: [(u8, [&str; 5]); 4] = [
             "break steps, large view",
             "break note, page 1",
             "break note, page 2",
+            "break steps, lights",
         ],
     ),
     (
@@ -71,6 +75,7 @@ const EDITORS: [(u8, [&str; 5]); 4] = [
             "bass steps, large view",
             "bass note, page 1",
             "bass note, page 2",
+            "bass steps, lights",
         ],
     ),
     (
@@ -81,6 +86,7 @@ const EDITORS: [(u8, [&str; 5]); 4] = [
             "pad steps, large view",
             "pad note, page 1",
             "pad note, page 2",
+            "pad steps, lights",
         ],
     ),
 ];
@@ -359,7 +365,7 @@ impl Device {
     /// Shows the step editors with a held note. In a full clip, a step on which no note begins
     /// takes none, so the note of the first step is held then.
     fn show_editors(&mut self, clip: u8) {
-        for (key, [steps, held, large, values, repeats]) in EDITORS {
+        for (key, [steps, held, large, values, repeats, lights]) in EDITORS {
             self.open(key + clip);
             for _ in 0..self.played_page(key / 4) {
                 if key < 8 {
@@ -390,6 +396,7 @@ impl Device {
             self.measure(values);
             self.tap(Control::Button(Button::Home));
             self.release(white(0));
+            self.measure_lights(lights);
         }
     }
 
@@ -474,6 +481,18 @@ impl Device {
         for _ in 0..2 {
             self.release(Some(Control::Button(Button::Save)));
             self.measure_picture();
+        }
+    }
+
+    /// Measures looks at the lights as steps of a picture, because the main loop calls each of
+    /// them between two blocks of audio too.
+    fn measure_lights(&self, name: &str) {
+        self::name(SCREEN, name);
+        for _ in 0..2 {
+            write_line(PICTURE);
+            write_line(START);
+            black_box(self.interface.lights(self.session, self.now()));
+            write_line(DRAWN);
         }
     }
 

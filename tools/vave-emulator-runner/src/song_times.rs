@@ -73,12 +73,18 @@ impl fmt::Display for SongReport {
 ///
 /// # Errors
 ///
-/// Returns a description of the first thing that is wrong: the image faults or plays a
-/// sample, an answer is missing, or the reports do not come in their order.
+/// Returns a description of the first thing that is wrong: the image faults, plays a
+/// sample, or shows a light while it measures, an answer is missing, or the reports do not come in their order.
 pub fn measure_songs(image: &[u8]) -> Result<Vec<SongReport>, String> {
     let mut script = start(image)?;
     play_demo(&mut script);
     wait(&mut script, MEASURED_MILLIS)?;
+    script.board.bus().soc.periph.led_take();
+    wait(&mut script, 100)?;
+    let lights = script.board.bus().soc.periph.led_take();
+    if lights.iter().any(|light| *light > 0.0) {
+        return Err(format!("the panel is not dark: {lights:?}"));
+    }
     collect(&mut script, wait)
 }
 

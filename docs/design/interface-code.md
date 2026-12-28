@@ -169,6 +169,7 @@ When another screen opens, the drawing starts again at the top. The old screen s
 - The overview with the loudest hits in the water, while nothing else moves, and one move of the water without drawing it.
 - The overview with a low battery, and the battery page with one bar and with three, all with a USB host.
 - The editor of a chop, also while it scrolls, the list of projects, and the question about unsaved changes.
+- The lights of each step editor, which are no drawing but run between two blocks of audio too (Section 6 of `docs/design/instrument.md`).
 
 Each screen without another rule in this list is drawn four times, 46 ms apart, and the step editors show the page that plays. In a full clip, a step on which no note begins takes no new one, so the image then holds the first step of the first page. The runner counts the instructions with the calibrated costs of `just device-cost`, so the figures leave out the misses of the caches and the transfer to the display.
 

@@ -1003,6 +1003,7 @@ start_firmware() {
     if [[ "${units}" -gt 0 ]]; then
         await_flasher
         send_restart || return 2
+        logs+=("${attempt}/restart.txt")
     fi
     for ((tries = 0; tries < firmware_limit; tries++)); do
         status=0
@@ -1039,7 +1040,12 @@ timing() {
     fi
     start_firmware || started=$?
     [[ "${started}" -ne 2 ]] || fail "${restart_is_open}"
-    [[ "${started}" -eq 0 ]] || refuse "the unit does not answer, so nothing was sent to it"
+    if [[ "${started}" -ne 0 ]]; then
+        [[ "${units}" -gt 0 ]] || refuse "the unit does not answer, so nothing was sent to it"
+        count_usb_units
+        [[ "${units}" -eq 0 ]] || in_download_mode=yes
+        fail "the unit does not answer after a restart from download mode, and the timing program was not sent"
+    fi
     rm -f -- "${directory}/timing-program"
     ! tmux has-session -t =vave-keep-alive 2>/dev/null 9>&- || sender=yes
     stop_keep_alive

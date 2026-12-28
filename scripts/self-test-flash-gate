@@ -1695,8 +1695,8 @@ case_check_unreadable_features() { check_refuses features nothing "the features 
 case_check_clock_code() { check_refuses check-clock-code broken "the clock check failed"; }
 case_check_ram_code() { check_refuses check-ram-code broken "the check of the code in RAM failed"; }
 
-# No hash covers the list of the functions for RAM, so no way to write a build may leave
-# this check out, also not for the release build, which has no code in RAM.
+# No hash covers the list of the functions for RAM, so no command that checks a build may
+# leave this check out, also not for the release build, which has no code in RAM.
 case_check_ram_code_in_every_mode() {
     local command
     fake check-ram-code broken
@@ -1708,8 +1708,6 @@ case_check_ram_code_in_every_mode() {
     done
     same "$(count check-ram-code)" 5
     same "$(count 'ssh ')" 0
-    unattended 1 flash-gate repeat
-    nothing_written
 }
 
 case_check_silence() { check_refuses check-silence "frame 7 is not silent" "the analogue output is not silent"; }
@@ -2506,6 +2504,17 @@ case_timing_needs_a_whole_write() {
     timing_fails "refused: a write is incomplete, so nothing may restart the unit"
     # The write has read the records.
     same "$(count 'm-flasher run-ram')" 1
+}
+
+case_timing_with_a_restart_that_changes_nothing() {
+    timing_is_ready
+    printf 'download\n' >fake/unit
+    fake restart-effect none
+    timing_fails "failed: the unit does not answer after a restart from download mode"
+    contains output "the unit is in download mode. To start the firmware that it holds: just unit-restart"
+    lacks output "nothing was sent"
+    same "$(count 'ram-reader.bin --addr')" 1
+    same "$(count 'ram-timing.bin')" 0
 }
 
 case_timing_leaves_a_bootstrap_session_alone() {

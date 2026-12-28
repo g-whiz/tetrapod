@@ -61,7 +61,7 @@ pub(crate) const fn windows() -> CodeWindows {
 mod section {
     #![expect(
         unsafe_code,
-        reason = "the section lies outside of what Rust sees as memory"
+        reason = "the copy of the section, the registers of the windows, and the barrier have no safe interface"
     )]
 
     use core::{

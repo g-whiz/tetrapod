@@ -135,9 +135,10 @@ mod registers {
         }
 
         pub(super) fn write(&self, value: u32) {
-            // SAFETY: As for `read`. The functions above change only pins that `Controls` of
-            // the board support crate has set up as outputs for the panel, and the converter,
-            // so no memory is written.
+            // SAFETY: The constants are aligned registers of the ports and the converter, so no
+            // memory is written. `blank` can come before the pins are outputs, and then only
+            // clears levels that no pin shows yet. The scanner, which owns the pins and the
+            // converter, calls all other functions.
             unsafe { with_exposed_provenance_mut::<u32>(self.0).write_volatile(value) };
         }
 

@@ -86,7 +86,11 @@ def read_cases():
 
 def read_values(path, count, source):
     """Returns the finished rounds and the `count` values of the reports, whose number and
-    order `source` sets."""
+    order `source` sets.
+
+    An answer from before the measurement gives other values in the same lines. One whose
+    number belongs to no report shows that every answer up to it is such an answer."""
+    expected = -(-count // PER_REPORT)
     names = "block_mean_permille", "block_slowest_permille", "blocks"
     reports = {}
     held = {}
@@ -100,16 +104,22 @@ def read_values(path, count, source):
         elif match[1] == "values" and len(numbers) == 4 and len(held) == len(names):
             mean, slowest, blocks = (held[name] for name in names)
             first, *values = numbers
-            reports[first & 0xFF] = (first >> 8, [*values, blocks, mean << 14 | slowest])
             held = {}
-    missing = [number for number in range(-(-count // PER_REPORT)) if number not in reports]
+            number = first & 0xFF
+            if number < expected:
+                reports[number] = (first >> 8, [*values, blocks, mean << 14 | slowest])
+            elif len(reports) == expected:
+                fail(f"{path} holds other cases than {source}")
+            else:
+                reports = {}
+    missing = [number for number in range(expected) if number not in reports]
     if missing:
         fail(f"{path} lacks the reports {missing}")
     rounds = min(count for count, _ in reports.values())
     if rounds == 0:
         fail(f"{path} holds a report from before the end of the first round")
-    values = [value for number in range(len(reports)) for value in reports[number][1]]
-    if len(reports) * PER_REPORT - count not in range(PER_REPORT) or any(values[count:]):
+    values = [value for number in range(expected) for value in reports[number][1]]
+    if any(values[count:]):
         fail(f"{path} holds other cases than {source}")
     return rounds, values
 

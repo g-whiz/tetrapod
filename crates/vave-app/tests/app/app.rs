@@ -162,7 +162,7 @@ fn the_projects_are_offered_and_saved() {
     app.offer_projects(&mut projects);
     let is_same = picture(&mut app, start) == picture(&mut without_list, start);
     assert!(is_same);
-    let can_save = |app: &App| app.lights(start).on[1] & 1 << (SAVE - 32) != 0;
+    let can_save = |app: &App| app.lights(start).unwrap().on[1] & 1 << (SAVE - 32) != 0;
     for app in [&mut app, &mut without_list] {
         app.take(
             Input::from_packet([PacketKind::Turn as u8, 3, 1, 0]).unwrap(),
@@ -214,7 +214,7 @@ fn a_knob_that_turns_all_the_time_does_not_stop_the_pictures() {
 #[test]
 fn the_light_of_play_is_on_without_the_song_and_flashes_with_it() {
     let mut app = new_app();
-    let is_on = |app: &App| app.lights(Time::from_millis(0)).on[1] & 1 << (PLAY - 32) != 0;
+    let is_on = |app: &App| app.lights(Time::from_millis(0)).unwrap().on[1] & 1 << (PLAY - 32) != 0;
     assert!(is_on(&app));
     tap(&mut app, PLAY, Time::from_millis(0));
     let mut changes = 0;

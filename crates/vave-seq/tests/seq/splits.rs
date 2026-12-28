@@ -1,7 +1,7 @@
 use vave_seq::{
     Balance, CLIP_NOTES, Chance, ClipId, ClipSettings, ClipStep, Command, Condition, Degree, Edit,
-    EditError, FineOffset, Level, Note, NoteLength, Pitch, RepeatLevel, Repeats, Song, StepCount,
-    StepLength,
+    EditError, FineOffset, Level, Note, NoteLength, NoteNumber, Pitch, RepeatLevel, Repeats, Song,
+    StepCount, StepLength,
 };
 
 use crate::{
@@ -234,6 +234,35 @@ fn a_later_note_with_the_same_pitch_ends_a_longer_one_also_for_a_split() {
     let edit = Edit::Split(id(0, 0), step(5), long.pitch());
     assert_eq!(song.apply(&edit), Err(EditError::NoNote));
     assert!(song.clip(id(0, 0)).notes().eq([long, short]));
+}
+
+#[test]
+fn the_numbers_that_sound_on_a_step_are_those_of_the_notes_found_there() {
+    let mut random = Random::new(7);
+    for steps in [16, 23, 64] {
+        let mut song = Song::new();
+        let steps = StepCount::new(steps).unwrap();
+        let settings = ClipSettings::new(steps, StepLength::Sixteenth);
+        song.apply(&Edit::Settings(id(0, 0), settings)).unwrap();
+        let degree = Pitch::Degree(Degree::new(60).unwrap());
+        let of_scale = Note::new(step(0), length(BAR), degree);
+        song.apply(&Edit::Note(id(0, 0), of_scale)).unwrap();
+        for _ in 1..CLIP_NOTES {
+            let [start, bars, number] = [64, 4, 8].map(|end| random.below(end));
+            let pulses = 60 + u16::try_from(bars).unwrap() * BAR / 2;
+            let number = 60 + u8::try_from(number).unwrap();
+            let note = note(u8::try_from(start).unwrap(), pulses, number);
+            song.apply(&Edit::Note(id(0, 0), note)).unwrap();
+        }
+        let clip = song.clip(id(0, 0));
+        for at in ClipStep::all() {
+            let expected = core::array::from_fn(|number| {
+                let number = NoteNumber::new(number.try_into().unwrap()).unwrap();
+                clip.note_at(at, Pitch::Note(number)).is_some()
+            });
+            assert_eq!(clip.sounding(at), expected, "{at:?}");
+        }
+    }
 }
 
 /// Returns when the first track sounds from the second pass on, as frames
