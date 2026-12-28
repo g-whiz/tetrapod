@@ -623,6 +623,11 @@ flash IMAGE:
 flash-bootstrap:
     @scripts/flash-gate bootstrap
 
+# Check the test build and write it to the unit in the one bootstrap session that the owner permitted without being there. PACKAGE_SHA256 is what flash-check printed for this commit. The unit must have told a battery count of at least 565 in the last 10 minutes, and no answer replaces that
+[group('unit')]
+flash-bootstrap-unattended PACKAGE_SHA256:
+    @scripts/flash-gate bootstrap-unattended "$1"
+
 # Write the package of a failed or interrupted write once more, after reading why it failed. Needs the same permission or answers as the first write
 [group('unit')]
 flash-repeat:
@@ -658,10 +663,15 @@ unit-restart: unit-build ram-reader-build
 unit-prove NAME:
     @scripts/flash-gate prove "$1"
 
-# Carry out one step of the test of the second processor with the test build on the unit: 1, 3, 4, 5, 7, 8, or 9. Only the owner may do it, at a terminal and beside the unit. Step 5 also checks the hold in download mode, and step 8 stores its times on the recovery computer
+# Carry out one step of the test of the second processor in a bootstrap session: 1, 3, 4, 5, 8, and 7, in this order, or 9 at any time. Only the owner may do it, at a terminal and beside the unit, after unit-prove has proven every function but rec. Step 5 also checks the hold in download mode, and step 8 stores its times on the recovery computer. A step that does not pass stops the session
 [group('unit')]
-unit-step NUMBER: unit-build ram-reader-build
+unit-step NUMBER:
     @scripts/flash-gate step "$1"
+
+# Carry out one step of the test of the second processor without the owner, only with the build of an unattended session and after watchdog, failed-starts, usb-recovery, and keep-alive are proven. The order is 1, 3, 4, 5, 8, 7. A step that does not pass stops the session, and nothing is sent to the unit until the owner lifts the stop
+[group('unit')]
+unit-step-unattended NUMBER:
+    @scripts/flash-gate step-unattended "$1"
 
 # Build and check the timing program with the optimization level s or 3 from a clean commit, run it in the RAM of the unit in download mode, start the firmware of the unit again, and print each measured cost beside the published one and the estimate. It writes no flash. If the unit hangs, a person has to switch it off and on
 [group('unit')]

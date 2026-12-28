@@ -64,7 +64,7 @@ case "$1" in
             reason=2
             [[ ! -e "${FAKE}/by-message" ]] || reason=1
             printf '%s = %s\n' boot_record valid boot_count "$(value boot-count 0)" boot_reason "$(value boot-reason "${reason}")" \
-                boot_hold_failed "$(value hold-failed no)" boot_found_cpu1_running "$(value found-running yes)" step_mark none
+                boot_hold_failed "$(value hold-failed no)" boot_found_cpu1_running "$(value found-running yes)" step_mark "$(value step-mark none)"
         fi
         ;;
     prove)

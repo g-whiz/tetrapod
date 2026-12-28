@@ -7,12 +7,14 @@ usage() {
 usage: flash-gate check IMAGE
        flash-gate flash IMAGE
        flash-gate bootstrap
+       flash-gate bootstrap-unattended PACKAGE_SHA256
        flash-gate repeat
        flash-gate power on|off
        flash-gate unit COMMAND [ARGUMENT]
        flash-gate restart
        flash-gate prove NAME
        flash-gate step NUMBER
+       flash-gate step-unattended NUMBER
        flash-gate timing LEVEL
 
 Checks a build of this project and writes it to the unit, through the recovery
@@ -25,6 +27,11 @@ vave-firmware-test.
              attestation, and write it. An audible build needs the owner at a terminal.
   bootstrap  the same for the test build, without comparing it with the
              attestation. Always needs the owner at a terminal.
+  bootstrap-unattended
+             the same without the owner, for the one session that they permitted.
+             The package must have the SHA-256 that check has printed for this
+             commit, and the unit must have told its battery count in the last 10
+             minutes. No answer replaces either.
   repeat     write the package of an incomplete write once more, with the same
              permission or answers as before. After a restart of the recovery
              computer it needs the owner at a terminal.
@@ -35,9 +42,16 @@ vave-firmware-test.
              The recipe unit-build must have built it. Exits with its status.
   restart    restart the unit from download mode and wait until it answers. The
              recipes unit-build and ram-reader-build must have run.
-  step       carry out the step NUMBER of the test of the second processor: 1, 3,
-             4, 5, 7, 8, or 9. Needs the owner at a terminal. Step 5 holds step 6,
-             the check of the hold in download mode. The unit must run a test build.
+  step       in a bootstrap session, carry out the step NUMBER of the test of the
+             second processor, with the programs that bootstrap has copied. Needs
+             the owner at a terminal. Every recovery function but rec has to be
+             proven, and the order is 1, 3, 4, 5, 8, 7. Step 5 holds step 6, the
+             check of the hold in download mode. Step 9 may come at any time. A step
+             that does not pass stops the session, and then no command reaches the
+             unit any more, except step 9.
+  step-unattended
+             the same without the owner and without step 9, only for the build of an
+             unattended session
   prove      in a bootstrap session, trigger the recovery function NAME, check
              what the unit did, and store the result there for flash-attest.
              Uses only the programs that bootstrap has copied there.
@@ -74,9 +88,14 @@ case "$#:${action}" in
         image="$2"
         ;;
     1:bootstrap) image=vave-firmware-test ;;
+    2:bootstrap-unattended)
+        [[ "$2" =~ ^[0-9a-f]{64}$ ]] || wrong_usage
+        image=vave-firmware-test
+        ;;
     1:repeat | 1:restart) ;;
     2:prove) [[ "$2" =~ ^(watchdog|failed-starts|usb-recovery|keep-alive|rec)$ ]] || wrong_usage ;;
     2:step) [[ "$2" =~ ^[1345789]$ ]] || wrong_usage ;;
+    2:step-unattended) [[ "$2" =~ ^[134578]$ ]] || wrong_usage ;;
     2:timing) [[ "$2" == s || "$2" == 3 ]] || wrong_usage ;;
     2:power) [[ "$2" == on || "$2" == off ]] || wrong_usage ;;
     2:unit) [[ "$2" =~ ^(status|keep-alive|wait|download-mode)$ ]] || wrong_usage ;;
@@ -273,12 +292,16 @@ check_permission() {
 # The owner's answers count only for this run. Sets owner to yes after a write
 # that the owner approved. With restarted, the recovery computer has restarted
 # since the first write, so it cannot show whether the supply held.
+# In the unattended session, the SHA-256 has taken the place of the answers.
 confirm_write() {
     local -a question=(write "${commit}" "${kind}" "${features}" "0x04000..${written_end}" "${package_sha256}")
     local -a battery=()
     owner=yes
     [[ "$1" != battery ]] || battery=(battery "${battery_message}")
-    if [[ "${mode}" == bootstrap ]]; then
+    if [[ "${mode}" == unattended ]]; then
+        owner=no
+        [[ "$1" == no-battery ]] || refuse "${battery_message}"
+    elif [[ "${mode}" == bootstrap ]]; then
         "${scripts}/flash-confirm" "${question[@]}" "${battery[@]}" \
             || refuse "a bootstrap session needs the owner at a terminal"
     elif [[ "${kind}" == audible ]]; then
@@ -385,6 +408,8 @@ flash() {
     check_build
     check_permission
     make_package
+    [[ "${mode}" != unattended || "${package_sha256}" == "${approved_sha256}" ]] \
+        || refuse "the package of this commit has another SHA-256 than the argument: ${package_sha256}"
     check_image
     collect_programs
     check_commit
@@ -426,8 +451,8 @@ step_command() {
     flasher_command step "${number}"
 }
 
-# Runs a command of flash-unit that needs M-Flasher and restarts the unit. A proof
-# uses the programs of the bootstrap session, so no other commit can give one.
+# Runs a command of flash-unit that needs M-Flasher and restarts the unit. A proof or a
+# step uses the programs of the bootstrap session, so no other commit can give one.
 flasher_command() {
     local status=0 runner=remote_unit directory
     local -a command
@@ -435,7 +460,7 @@ flasher_command() {
     directory="${settings[host_directory]}"
     command=("$1" "${directory}" "${settings[host_m_flasher]}" "${settings[m_flasher_sha256]}"
         "${settings[uhubctl_location]}" "${settings[uhubctl_port]}" "${@:2}")
-    if [[ "$1" == prove ]]; then
+    if [[ "$1" =~ ^(prove|step|step-unattended)$ ]]; then
         attempt="$(remote_unit session "${directory}")" || refuse "the recovery computer refused the check"
         check_attempt
         runner=remote
@@ -513,11 +538,13 @@ repeat() {
     commit="${earlier[commit]:-}" kind="${earlier[kind]:-}" mode="${earlier[mode]:-}"
     written_end="${earlier[written_end]:-}" package_sha256="${earlier[package_sha256]:-}"
     core_hash="${earlier[core_hash]:-}" dependency_hash="${earlier[dependency_hash]:-}" features="${earlier[features]:-}"
-    [[ "${commit}" =~ ^[0-9a-f]{40}$ && "${kind}" =~ ^(test|audible)$ && "${mode}" =~ ^(normal|bootstrap)$ \
+    [[ "${commit}" =~ ^[0-9a-f]{40}$ && "${kind}" =~ ^(test|audible)$ && "${mode}" =~ ^(normal|bootstrap|unattended)$ \
         && "${written_end}" =~ ^0x[0-9A-F]{5}$ && "${package_sha256}" =~ ^[0-9a-f]{64}$ \
         && "${core_hash}" =~ ^[0-9a-f]{64}$ && "${dependency_hash}" =~ ^[0-9a-f]{64}$ \
         && "${features}" =~ ^${features_form}$ ]] \
         || refuse "the earlier run cannot be read"
+    # The permission for a session without the owner covers no repetition.
+    [[ "${mode}" != unattended ]] || mode=bootstrap
     check_permission
     if [[ "${boot}" == same ]]; then
         confirm_write no-battery
@@ -550,6 +577,10 @@ case "${action}" in
         mode=bootstrap
         flash
         ;;
+    bootstrap-unattended)
+        mode=unattended approved_sha256="$2"
+        flash
+        ;;
     repeat) repeat ;;
     power)
         read_settings
@@ -561,7 +592,7 @@ case "${action}" in
         [[ "${status}" -eq 0 ]] || refuse "the 5 V was not switched $2"
         ;;
     unit) unit_command "${@:2}" ;;
-    restart | prove) flasher_command "$@" ;;
+    restart | prove | step-unattended) flasher_command "$@" ;;
     step) step_command "$2" ;;
     timing) timing "$2" ;;
 esac
