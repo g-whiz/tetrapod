@@ -333,12 +333,16 @@ The chip can get a multiply with a 64-bit result wrong (Section 9 of `docs/resea
 
 `just check` stays limited to the host, so it needs no device toolchain. `just check-device` runs Clippy, rustdoc, `check-feature-docs`, `cargo-deny`, and the tests on the runner, builds the six images, runs the checks of Sections 6 and 7, of Section 11 of `docs/design/recovery-core.md`, of Section 5 of `docs/design/clock-and-status.md`, of the RAM reader (Section 5), of the timing program (Section 7 of `docs/design/ram-timing.md`), of the stacks (Section 5), of the interface (Section 4 of `docs/design/interface-code.md`), of the time to draw it (Section 5), and of Section 4 of `docs/design/flash-gate.md` with their self-tests, and reports the image sizes. `AGENTS.md` says when it is required.
 
+`just check-device` has two parts. `just check-device-tests` runs the checks and tests of the runner and the self-tests of the device checks, and `just check-device-images` runs everything else. CI runs the parts in two jobs beside each other, `device-tests` and `device`, because one job came close to its limit of 60 minutes on a slow machine.
+
 The CI job `device` does the following:
 
 1. Restore the downloaded archives from a cache whose key is derived from the pin file.
 2. Run `just toolchain-install`, which checks each archive against its committed hash before it unpacks it.
-3. Run `just check-device`.
+3. Run `just check-device-images`.
 4. Write the size of each image to the job summary, because code size is a constraint (Section 7.2 of `docs/design/architecture.md`).
+
+The job `device-tests` has the first two steps too, and then runs `just check-device-tests`.
 
 The cache holds only the archives. A cached copy of the unpacked toolchain would be used without a check against the hashes.
 

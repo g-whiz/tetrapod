@@ -304,7 +304,15 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-emulator-runner test-emulator-runner check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-frame-sizes check-device-ram-code check-device-flash-code check-device-build-record check-device-package check-device-prototype check-device-song-times check-device-core-times device-drawing-cost check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test ram-code-propose-self-test check-device-self-test device-size
+check-device: check-device-tests check-device-images
+
+# Run the part of check-device that tests the emulator runner and the checks themselves, which CI runs beside the other part
+[group('device')]
+check-device-tests: check-emulator-runner test-emulator-runner check-device-ram-reader-self-test check-device-ram-timing-self-test ram-code-propose-self-test check-device-self-test
+
+# Run the part of check-device that checks the images, the RAM reader, and the timing program, and reports the image sizes
+[group('device')]
+check-device-images: check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-frame-sizes check-device-ram-code check-device-flash-code check-device-build-record check-device-package check-device-prototype check-device-song-times check-device-core-times device-drawing-cost check-device-ram-reader check-device-ram-timing device-size
 
 # Check that the release build starts the display with the whole list of commands, shows its screens and lights, obeys the keys, plays the song no louder than a quarter of full scale, answers status requests, that its emulator build also logs, and that its default build holds no address of the log register
 [group('device')]
@@ -623,12 +631,12 @@ flash IMAGE:
 flash-bootstrap:
     @scripts/flash-gate bootstrap
 
-# Check the test build and write it to the unit in the one bootstrap session that the owner permitted without being there. PACKAGE_SHA256 is what flash-check printed for this commit. The unit must have told a battery count of at least 565 in the last 10 minutes, and no answer replaces that
+# Check the test build and write it to the unit in the one bootstrap session that the owner permitted without being there. PACKAGE_SHA256 is what flash-check printed for this commit in this worktree. The unit must have told a battery count of at least 565 in the last 10 minutes, and no answer replaces that
 [group('unit')]
 flash-bootstrap-unattended PACKAGE_SHA256:
     @scripts/flash-gate bootstrap-unattended "$1"
 
-# Write the package of a failed or interrupted write once more, after reading why it failed. Needs the same permission or answers as the first write
+# Write the package of a failed or interrupted write once more, after reading why it failed. Needs the same permission or answers as the first write, and after a write without the owner their answers at a terminal, once they have lifted the stop
 [group('unit')]
 flash-repeat:
     @scripts/flash-gate repeat
@@ -638,7 +646,7 @@ flash-repeat:
 flash-attest: unit-build ram-reader-build
     @scripts/flash-attest
 
-# Clear a stored failure of a recovery function, which only the owner may do, at a terminal. It also deletes every proof of that build, so the bootstrap session starts again
+# Clear a stored failure of a recovery function, or lift the stop of a session, which only the owner may do, at a terminal. Clearing a failure also deletes every proof of that build, so the bootstrap session starts again. Lifting a stop deletes no proof
 [group('unit')]
 flash-forget-failure:
     @scripts/flash-forget-failure
