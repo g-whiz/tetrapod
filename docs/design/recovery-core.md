@@ -372,16 +372,16 @@ The allow-list routine comes with the store. The flash routine of `fm1` checks n
 - Whether RAM keeps its contents over a watchdog reset, and the state of the write limit.
 - The memory-copy unit and the CRC that the USB unit stores after received data. The driver of `fm1` needs both, and the emulator has neither, so the runner supplies them (Section 5 of `docs/design/device-toolchain.md`). A copy that fails or takes time does not occur in the tests.
 - The need for `csync` before `rti` in the entry of the service interrupt. No check fails without it, because writes arrive at once in the emulator.
-- The effect of the CPU1 hold on a CPU1 that accesses more than its mailbox. The runner stops CPU1 at the hold bit by its own rule, and it raises no bus fault when a hold cuts off an access. It checks the order of the writes and not whether the chip needs it.
+- The effect of the CPU1 hold on a CPU1 that accesses more than its mailbox. The runner stops CPU1 at the hold bit by its own rule, and it raises no bus fault when a hold cuts off an access. It checks the order of the writes and not whether the chip needs it. On the unit, holds worked after an endless loop, after the songs, and after a fault.
 - The need for `csync` in the hold, and how soon the hold bit reads back. The runner shows a write at once, so it checks only that the core waits.
-- Which resets stop CPU1. The runner holds it after every reset by default, and one scenario lets it run on (Section 4.2 of `docs/design/benchmark.md`).
-- Which processor takes the exception for a fault on CPU1. The runner has both cases as options.
-- Whether CPU1 starts at all, how both cores share the caches and the bus, and whether their memory order suffices.
+- Which resets stop CPU1. On the unit, a reset by the watchdog does (Section 2.6 of `docs/research/hardware.md`). The runner holds it after every reset by default, and one scenario lets it run on (Section 4.2 of `docs/design/benchmark.md`).
+- Which processor takes the exception for a fault on CPU1. For an illegal instruction on the unit, it is CPU1 alone (Section 2.6 of `docs/research/hardware.md`). The runner has both cases as options.
+- How both cores share the caches and the bus, and whether their memory order suffices. Section 2.5.13 of `docs/research/hardware.md` has what the unit showed.
 - The wiring of REC. The runner checks the pins and not the key.
 - Which faults raise an exception on the chip, and whether one is taken inside the service interrupt. The runner raises one exception while the main loop runs.
 - The effect of the CPU clock.
 
-These need a test on the unit. Section 4.9 of `docs/research/device-safety.md` holds what the first bootstrap session showed about download mode, the reset causes, and the boot record.
+These need a test on the unit. Sections 4.9 to 4.11 of `docs/research/device-safety.md` hold what the bootstrap sessions showed about download mode, the reset causes, the boot record, and CPU1.
 
 ## 12. Registers
 

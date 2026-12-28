@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-27 |
+| Date | 2026-12-28 |
 | Applies to | The order of the work, from the repository to the full feature set |
 
 ## Abstract
@@ -65,18 +65,20 @@ From M4 on, the unit is connected to the recovery computer, which is the Raspber
 8. What do a modulator, the common phase of a slot per voice, a connection, and a target or lane cost per control tick (proposal)? Section 6 of `docs/design/modulation.md` gives only counted instructions.
 9. How much of a block can CPU0 give to rendering? The division between the cores assumes 40% (Section 5.6 of `docs/design/benchmark.md`).
 
-The timing program has answered parts of these questions before M4, on CPU0, in RAM, and at 48 MHz (Section 2.2 of `docs/research/hardware.md`). No question has its full answer:
+The timing program has answered parts of these questions before M4, on CPU0, in RAM, and at 48 MHz (Section 2.2 of `docs/research/hardware.md`). The test build has answered others with the songs of the real engine, on both cores and at 320 MHz (Sections 2.5.11 to 2.5.13 there). No question has its full answer:
 
 | Question | Measured | Missing |
 | --- | --- | --- |
-| 1 | The oscillator, the filter, and the EQ alone, and the compressor as a part of the loads | CPU1, 320 MHz, and the cache |
-| 2 | The full load, the busy load, and one track of each instrument with its 3 inserts, all on one core | The split between both cores, 320 MHz, the cache, and samples in flash |
+| 1 | The oscillator, the filter, and the EQ alone, and the compressor as a part of the loads | Each kernel alone on CPU1, at 320 MHz, and with the cache |
+| 2 | The full load, the busy load, and one track of each instrument with its 3 inserts, all on one core. Four songs of the real engine on both cores at 320 MHz. | The full load on both cores at 320 MHz, and samples in flash |
+| 3 | Both cores rendered the songs for 20 rounds at 320 MHz without a wrong block | The exchange run of 60 minutes, and 360 MHz |
 | 8 | The modulation of a full load, and one track with 8 voices | The cost of each modulator, connection, and target |
-| 3 to 7, and 9 | Nothing | Everything |
+| 4 to 7 | Nothing | Everything |
+| 9 | The share of the interrupts, and the time of CPU0 for its tracks | The sequencer, the interface, and the engine in one image |
 
 `docs/design/benchmark.md` proposes how each question is measured, and which result leads to which decision. The first bootstrap session did not wait for the benchmark, which needs a session of its own (proposal).
 
-Question 9 is a point for a later session on the unit, because no image measures it yet. An image without the interface and the sequencer gives only an upper limit, so M5 has to repeat the measurement.
+The rest of question 9 is a point for a later session on the unit, because no image measures it yet. An image without the interface and the sequencer gives only an upper limit, so M5 has to repeat the measurement.
 
 The owner also wants the real sound engine measured on the unit, to see how much processor time has to be saved, and tests that make the emulator more accurate (OD-167). The first comparison of both is in Section 2.4 of `docs/research/hardware.md`. This measurement belongs to M4 and comes before new sound features are promised (proposal).
 

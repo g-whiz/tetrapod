@@ -243,7 +243,7 @@ For the recovery scenarios the bus also imitates the waiting time and the faults
 
 At each reset, the runner stops TIMER4 and keeps its count, as the unit does (Section 2.6 of `docs/research/hardware.md`). fm1-emu would clear the count.
 
-No source settles how the chip treats CPU1 in some cases. The runner therefore has options, which are all off by default:
+No source settles how the chip treats CPU1 in some cases, and the unit has answered a few of them as in the column "Off" (Section 2.6 of `docs/research/hardware.md`). The runner has options, which are all off by default:
 
 | Option | Off | On |
 | --- | --- | --- |

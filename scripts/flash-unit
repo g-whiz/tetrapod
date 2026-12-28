@@ -100,8 +100,8 @@ DIRECTORY holds:
   stopped          why a step of the test of the second processor or a command of
                    an unattended session has stopped, or that one runs. While it
                    exists, nothing is written or sent to the unit, except by step 9.
-  stop-lifted      exists after the owner has lifted a stop, until the unit has
-                   started again
+  stop-lifted      exists after the owner has lifted a stop, until the firmware of
+                   the unit has answered
   timing-program   exists while a timing program can be in the RAM of the unit
   info.txt         what M-Flasher printed about the unit
   lock             lets one session use the unit
@@ -184,12 +184,20 @@ store_stop() {
 # Every version refuses to write, restart, or trigger anything while a repeated write is
 # incomplete, so a stop looks like one to it. The marker of a real write stays.
 block_older_versions() {
+    [[ -e "${directory}/write-marker" || -L "${directory}/write-marker" ]] || write_stop_marker
+}
+
+write_stop_marker() {
     local file="${directory}/write-marker"
-    [[ ! -e "${file}" && ! -L "${file}" ]] || return 0
     printf '%s = %s\n' run none package_sha256 none attempts stopped boot_id none log_start none undervoltage no \
         session stopped >"${file}.part" \
         && sync -- "${file}.part" \
         && mv -- "${file}.part" "${file}"
+}
+
+# The owner is there until the unit runs again, so the next restart needs them or a guard.
+note_start() {
+    rm -f -- "${directory}/stop-lifted"
 }
 
 remove_stop() {
@@ -207,7 +215,7 @@ begin_guard() {
         stop=""
         refuse "a stop could not be stored, so nothing was sent to the unit"
     fi
-    rm -f -- "${directory}/stop-lifted"
+    note_start
 }
 
 end_guard() {
@@ -217,7 +225,7 @@ end_guard() {
 
 keep_stop() {
     [[ -n "${stop}" ]] || return 0
-    store_stop "$1" || true
+    store_stop "$1" || say "WARNING: the reason of the stop, or its marker for older versions of flash-unit, could not be stored"
     in_download_mode=""
     say "The session stops here. Send nothing more to the unit, repeat nothing, and leave it as it is until the owner is there. Tell the owner."
 }
@@ -823,6 +831,20 @@ send_keep_alive() {
     return "${status}"
 }
 
+# The messages go on for hours, so the first answer counts and not the end.
+keep_alive_until_the_end() {
+    local line status
+    set +e
+    send_keep_alive "$1" | while IFS= read -r line; do
+        [[ "${line}" != "answer = received" ]] || note_start
+        # Without a reader, the messages have to end too.
+        printf '%s\n' "${line}" || exit 1
+    done
+    status="${PIPESTATUS[0]}"
+    set -e
+    return "${status}"
+}
+
 start_keep_alive() {
     local output="${attempt}/keep-alive.txt" line tries
     exec 8>&-
@@ -975,7 +997,13 @@ write() {
         print_failure_steps
         fail "${reason}"
     fi
-    rm -- "${directory}/write-marker"
+    # An older version has to see the stop also when this script is killed before the restart.
+    if [[ -z "${stop}" ]]; then
+        rm -- "${directory}/write-marker"
+    elif ! write_stop_marker; then
+        say "WARNING: older versions of flash-unit do not see that the session is under way"
+        rm -- "${directory}/write-marker"
+    fi
     writing=""
     in_download_mode=yes
     sync -- "${directory}"
@@ -1112,7 +1140,8 @@ restart() {
     take_programs vave-unit "$2" ram-reader.bin "$3"
     count_usb_units
     if [[ "${units}" -eq 0 ]] && unit_tool status >/dev/null 2>&7; then
-        rm -f -- "${directory}/timing-program" "${directory}/stop-lifted"
+        rm -f -- "${directory}/timing-program"
+        note_start
         say "The unit is already running"
         return
     fi
@@ -1130,7 +1159,7 @@ restart() {
     [[ -z "${stop}" ]] || check_expected_end
     restart_unit ""
     end_guard
-    rm -f -- "${directory}/stop-lifted"
+    note_start
     say "the unit answers"
 }
 
@@ -1390,6 +1419,7 @@ carry_out_step() {
     if [[ "${number}" == 9 ]]; then
         run_step 9
         remove_stop
+        note_start
         return
     fi
     [[ "${presence}" == owner ]] || is_unattended \
@@ -1465,6 +1495,7 @@ wait_unattended() {
         begin_guard
         fail "the unit has not returned, and vave-unit ended with status ${status}"
     fi
+    [[ "${status}" -ne 0 ]] || note_start
     return "${status}"
 }
 
@@ -1507,8 +1538,8 @@ forget() {
     local file failed="" other
     take_lock
     if [[ -e "${directory}/stopped" && "$(failure_code "${directory}/stopped")" == "$1" ]]; then
-        remove_stop
         : >"${directory}/stop-lifted"
+        remove_stop
         printf 'The proofs of the session stay. If the unit is in download mode, the next step is: just unit-restart\n'
         return
     fi
@@ -1655,13 +1686,16 @@ main() {
                     refuse "a write is incomplete, so the unit gets no message that restarts it"
                 fi
             elif [[ "$4" == keep-alive ]]; then
-                send_keep_alive "${private}/vave-unit"
+                keep_alive_until_the_end "${private}/vave-unit"
                 return
             elif [[ "$4" == wait ]] && is_unattended; then
                 wait_unattended "${private}/vave-unit"
                 return
             fi
             "${private}/vave-unit" "${@:4}"
+            case "$4" in
+                status | wait | test) note_start ;;
+            esac
             ;;
         2:keep-alive) send_keep_alive "$2" ;;
         3:hash-backups)
