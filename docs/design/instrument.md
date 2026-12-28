@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-27 |
+| Date | 2026-12-28 |
 | Applies to | The crates `vave-app` and `vave-panel`, and the display, the panel, and the main loop of `vave-firmware` |
 
 ## Abstract
@@ -58,7 +58,7 @@ A version of the crate can measure instead of running the interface, without a n
 - Memory: `vave-app` defines the type `Storage`. All statics of the image together have 476 KiB. A static whose start value is not all zero is stored in the image as a whole, zeros included, and counts for the part from `0x01C40000` on, which has 220 KiB. Large values therefore start uninitialized in a `StaticCell` and are set up at run time. A value that the compiler does not build in place is first built on the stack or copied from a constant in flash. `just check-device-stack-depth` finds the first kind and `just device-size` the second.
 - Other uses of this memory: the measurement of Section 3.2 takes the memory of the delay and the reverb from the demo sounds, which it replaces for good, and it plays the songs with the sequencer of the session, which loses its project. In the test build, the code in RAM takes up to 92 KiB of both figures (Section 3.5 of `docs/design/device-toolchain.md`).
 - Values: the status message carries the blocks since the start and four numbers of 28 bits that `vave-app` chooses. `vave-app` also fills the numbers of the blocks and both times, so a measurement can use them for its results.
-- Time: `App::new` takes a function that returns the ticks of the 24 MHz crystal. The present version gives two times in these ticks as the first two values: the longest input, and the longest call of `draw_next` with its transfer to the display, each since the last answer. The third value tells what has gone wrong since the start: bit 0 means that the demo song is not whole, and bit 1 that an instrument has refused a setting. The checks of the instrument in the emulator accept only 0. The fourth value is 0.
+- Time: `App::new` takes a function that returns the ticks of the 24 MHz crystal. The present version gives two times in these ticks as the first two values: the longest input, and the longest call of `draw_next` with its transfer to the display, each since the last answer. The third value tells what has gone wrong since the start: bit 0 means that the demo song is not whole, and bit 1 that an instrument has refused a setting. The checks of the instrument in the emulator accept only 0. The fourth value is the setting of the counters of stalls that the last reset has left, in a test build outside of a measurement (Section 5.9 of `docs/design/benchmark.md`). It is 0 in every other case.
 
 ### 3.2. Measurement of the Real Engine
 
@@ -128,9 +128,9 @@ Two other measurements of the test build use the same five places of the status 
 | Measurement | Start | Reports | Values in their order |
 | --- | --- | --- | --- |
 | Both cores | Step 8 of the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`) | 20 | For each song, three values as above for the block on one core, the block on both, the share of CPU0, that of CPU1, and the mixer. For each of four kinds of work of CPU1 and four of CPU0, the mean time of a run on CPU0 and the runs of CPU1 meanwhile, both in units of 1/256. The four times without CPU1. The blocks that differ between the two ways. |
-| Instructions | The test command `1E` | 6 | The smallest ticks of 9 cases. The wrong results. For the scan of the panel, the USB poll, and the core, the mean and the largest time in an interrupt. The control register of the counters of stalls before and meanwhile. The four counters for three kinds of work. |
+| Instructions | The test command `1E` | 7 | The smallest ticks of 9 cases. The wrong results. For the scan of the panel, the USB poll, the core, and the blanking of the lights, the mean and the largest time in an interrupt. The control register of the counters of stalls before and meanwhile. The four counters for three kinds of work. |
 
-`just core-times FILE` and `just instruction-times FILE` print them as tables. The test build runs only one measurement of songs in a start.
+`just core-times FILE` and `just instruction-times FILE` print them as tables. `just check-device-core-times` lets `vave-unit` collect both from the test build in the emulator and prints the same tables. It fails if a report is missing or a result is wrong. Its times are numbers of instructions. The test build runs only one measurement of songs in a start.
 
 The functions of the engine that cause the most cache misses run from RAM, and the rest runs from the flash (Section 3.5 of `docs/design/device-toolchain.md`).
 

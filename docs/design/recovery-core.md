@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-27 |
+| Date | 2026-12-28 |
 | Applies to | The crates `vave-recovery` and `vave-recovery-core`, their glue in `vave-firmware`, and their emulator tests |
 
 ## Abstract
@@ -58,7 +58,7 @@ The block starts with a table: a marker, the interface version, the size of the 
 | `answer` | Service interrupt | Writes a pending answer (Section 7.2) into the caller's buffer |
 | `answer_sent` | Service interrupt | Notes that the USB driver has accepted the whole answer |
 | `hold_second_core` | The steps of the test of CPU1, with interrupts masked | Holds CPU1 as step 2 of Section 8 does, and returns whether the hold bit reads back |
-| `set_debug_access` | The start of CPU1 and the counters of the waits, with interrupts masked | Opens or closes the access to the debug registers, and returns whether it was open |
+| `set_debug_access` | The start of CPU1 and the counters of stalls, with interrupts masked | Opens or closes the access to the debug registers, and returns whether it was open |
 | `shared_faults` | The start of CPU1, and the exception handler on CPU1 | Returns the faults that both cores share, without a stack |
 | `clear_shared_faults` | The start of CPU1 | Clears these faults |
 
@@ -321,7 +321,7 @@ A new mode of `tools/vave-emulator-runner`, run by `just check-device`, boots th
 | `7D` message beside the endless work of step 5 | Download mode with reason 1, a record of a CPU1 that ran, and a counter that stands still |
 | Endless work without a `7D` message | CPU0 holds CPU1 |
 | Illegal instruction in step 7 that only CPU1 takes, that both take, or that raises nothing | The fault in the result, directly or after a reset, or a failed step |
-| Step 8 to its end, with a CPU1 that stops in it, with a `7D` message, with another setting of the flash controller, and with a command that stops the main loop | Equal blocks on one core and on both, a job after its deadline, download mode with reason 1, no measurement, and a watchdog reset |
+| Step 8 to its end, with a CPU1 that stops in it, with a `7D` message, with another pause, read mode, or divider of the flash controller, and with a command that stops the main loop | Equal blocks on one core and on both, a job after its deadline, download mode with reason 1, no measurement, and a watchdog reset |
 | Every scenario | No change to flash |
 
 In these tests, download mode means that the core first requests the core reset and, 100 ms later, the reset through `PR_PWR`. The emulator ignores the core reset, so the runner records the write to its register. At that write it checks the state that the ROM would find:
@@ -398,12 +398,12 @@ These need a test on the unit. Section 4.9 of `docs/research/device-safety.md` h
 | `0x11800`, `0x11804` | USB0 control, both set to 0 to disconnect | [BSP-USB0] |
 | `0x12E00` | ALNK0 control, run bit 11 | [BSP-AUDIO] |
 | `0x50000` | GPIO bank A | [MBOOT-SPEC] |
-| `0x01EEE380` to `0x01EEE38C` | Windows of the addresses from which CPU0 may run code, only read | [BSP-GUARD] |
+| `0x01EEE380` to `0x01EEE38C` | Windows of the addresses from which code may run. The glue reads them. The start of CPU1 in a test build opens them and then restores them. | [BSP-GUARD] |
 | `0x51000` | USB0 pads, set to `0x0C` to disconnect, which clears the D+ pull-up in bit 6 | [BSP-USB0], [BSP-USB] |
 | `0x01EEE004` | CPU1 control: hold bit 1, run bit 3 | [BSP-HOLD], [ISA-APP4] |
 | `0x01EEE240`, `0x01EEE348` | Access key and write limit of CPU0 | [BSP-HOLD], [BSP-FLASH] |
 | `0x01EEE244` | Faults that both cores share, only read | [BSP-IRQ] |
-| `0x01EEE248`, `0x01EEE340` | Clearing and enabling of bus faults, for the CPU1 hold | [BSP-HOLD] |
+| `0x01EEE248`, `0x01EEE340` | Clearing and enabling of bus faults, for the CPU1 hold. The glue also clears the shared faults after a start of CPU1. | [BSP-HOLD] |
 
 The access key register toggles, so the core writes `0xE7` only while bit 0 reads 0 [BSP-SYS].
 

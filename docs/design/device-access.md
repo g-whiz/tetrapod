@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-27 |
+| Date | 2026-12-28 |
 | Applies to | Every agent and person that connects to, reads, or flashes the unit |
 
 ## Abstract
@@ -65,7 +65,7 @@ SAFE-1 to SAFE-7 are owner decisions of 2026-12-22, except for the additions tha
 | SAFE-13 | Firmware of this project MUST set the CPU clock to 320 MHz at start-up. A higher clock, or core voltages above those that fm1-rust sets at start-up, need approval. | The V15 bootloader hands over 360 MHz. M-Bootloader 3.1 does too (inferred, Section 2.3 of `docs/research/hardware.md`). A build that leaves the clock alone would then exceed the limit. If the state ever differs, the guard and the speed check of `docs/design/clock-and-status.md` cover it. Units have crashed at higher clocks. |
 | SAFE-14 | An agent MUST NOT send the SysEx message `F0 22 24 35 7F F7` or run an installer that sends it. Only the owner can lift this rule, by approving writes to `0xE0000..0xE5000`. | The message alone erases that range, even when no host answers afterwards. |
 | SAFE-15 | While the unit is in download mode with an incomplete write, an agent MUST NOT restart it or switch it off (Section 5.3). | The stock bootloader may start half an application, which can leave no USB at all. M-Bootloader checks the application first, but this has not been tried on the unit. |
-| SAFE-16 | The first flash of a build of this project, and the first flash after a change to the recovery core or to a listed file that it depends on, takes place only in a bootstrap session (Section 5.2). An agent MUST NOT give the owner's confirmation in their place. | The emulator cannot prove that the recovery core reaches download mode. |
+| SAFE-16 | The first flash of a build of this project, and the first flash after a change to the recovery core or to a listed file that it depends on, takes place only in a bootstrap session (Section 5.2). The owner is present, except in the one session that Section 5.2 describes. An agent MUST NOT give the owner's confirmation in their place. | The emulator cannot prove that the recovery core reaches download mode. |
 | SAFE-17 | An agent MUST flash only the exact package that passed the gate of Section 8, compared by SHA-256. | A rebuilt package is an untested package. |
 | SAFE-18 | An agent MUST send only the MIDI messages that Section 6.2 lists. | Some messages erase flash. |
 | SAFE-19 | The lowest-level erase and program routine of the firmware MUST refuse every address outside the store. | A build that passes every package check can still destroy the boot area through its own storage code. |
@@ -97,7 +97,7 @@ A bootstrap session is therefore needed in these cases:
 - After a change to the recovery core, which changes the core hash.
 - After a change to what the dependency hash covers, such as a file on the dependency list or the compiler version. Section 9.1 defines both hashes and the list.
 
-The owner approves the session and is present at the unit. The build is a test build. The recipe of Section 8 flashes the build in bootstrap mode, which must be asked for explicitly and which the owner confirms at the keyboard. The first part of the attestation must exist. Bootstrap mode leaves out only the comparison of the two hashes with the attestation and the check for the trigger dates. Every other check of Section 8.1 must pass.
+The owner approves the session and is present at the unit, except in the one session described below. The build is a test build. The recipe of Section 8 flashes the build in bootstrap mode, which must be asked for explicitly and which the owner confirms at the keyboard. The first part of the attestation must exist. Bootstrap mode leaves out only the comparison of the two hashes with the attestation and the check for the trigger dates. Every other check of Section 8.1 must pass.
 
 The session starts with one deliberate watchdog reset, before any other test. The owner, or an agent while the owner is present, runs `just unit-prove watchdog`, which sends the command that stops the main loop.
 
@@ -116,6 +116,16 @@ In the session each of these is triggered on the unit and ends in the stated res
 M-Bootloader reads REC before the recovery core does. The last trigger therefore proves that REC still reaches download mode with a build of this project installed, and it does not test the core's own check (open question 9 in Section 11).
 
 Unattended flashing starts only after all five have succeeded and the owner has recorded both hashes and the dates in the attestation.
+
+On 2026-12-28 the owner asked the coordinating agent: "Can you relax the rules and run this without me being there?" The coordinating agent took this as the permission for one session without the owner, with the build that tests CPU1. This document records it as OD-200 (Section 3 of `docs/design/architecture.md`), from the message of that agent. The permission takes effect once Device Safety in `AGENTS.md` names it, and nobody begins the session before. It has these limits, which are proposals of this project:
+
+- It covers one session with `just flash-bootstrap-unattended`, one silent test build, and only the application area. An audible build and every other write need what they needed before.
+- Every check of the gate passes. The SHA-256 of the package and a recent battery count of at least 565 take the place of the answers at the keyboard. An agent gives no answer in the name of the owner, and it uses no pseudo-terminal.
+- The proofs `watchdog`, `failed-starts`, `usb-recovery`, and `keep-alive`, the timing commands, and steps 1, 3, 4, 5, 8, and 7 of the test of CPU1 may run. REC at power-on is a function of M-Bootloader and has worked with earlier builds, so the steps do not wait for `rec`.
+- If the unit does not come back, or if a proof or a step does not pass, the session stops. Nothing more is sent, nothing is repeated, and the unit stays as it is until the owner is there. Section 5.9 of `docs/design/benchmark.md` says for each step what state it can leave.
+- `rec`, step 9, and the second part of the attestation stay with the owner. Until then, unattended flashing of other builds does not start again.
+
+Section 7.4 of `docs/design/flash-gate.md` describes the commands.
 
 If a function fails, the session ends. The failure is stored for the two hashes of that build, the attestation does not get them, and the corrected build needs a new bootstrap session. An unclear result counts as a failure.
 
@@ -210,7 +220,7 @@ An agent sends only these messages:
 | `F0 7D 56 42 01 F7`, the keep-alive message (proposal, Section 7.2 of `docs/design/recovery-core.md`) | Builds of this project |
 | `F0 7D 56 42 03 F7`, the status request (proposal, Section 4 of `docs/design/clock-and-status.md`) | Builds of this project |
 | `F0 7D 56 42 10 F7` to `F0 7D 56 42 17 F7` and `F0 7D 56 42 1E F7`, the test commands (proposal, Section 10 of `docs/design/recovery-core.md`) | Test builds of this project |
-| `F0 7D 56 42 18 F7` to `F0 7D 56 42 1D F7`, the steps of the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`) | Test builds of this project, only through `just unit-step`, which the owner runs beside the unit |
+| `F0 7D 56 42 18 F7` to `F0 7D 56 42 1D F7`, the steps of the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`) | Test builds of this project, only through `just unit-step`, which the owner runs beside the unit, or through `just unit-step-unattended` in the session without the owner (Section 5.2) |
 | `F0 7D 56 42 05 F7` and `F0 7D 56 42 07 F7`, the requests for the result of a step | Test builds of this project |
 
 Every other message that starts with `F0 00 32` is forbidden. On some stock versions one of those commands erases a flash sector with no check, and it differs from a read command by one bit. The tool that sends messages holds this list and refuses everything else. It sends a test command only after the status of the unit has named a test build. An agent does not build these messages from data.

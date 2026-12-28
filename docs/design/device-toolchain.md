@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-27 |
+| Date | 2026-12-28 |
 | Applies to | The pinned compiler, the emulator checks, and the crates that they build |
 
 ## Abstract
@@ -236,6 +236,8 @@ The USB driver of `fm1` needs two parts of the chip that the emulator leaves out
 
 - The memory-copy unit at `0x41300`. A copy is done at once and never fails.
 - The CRC that the USB unit stores after received data. The runner adds it when the driver copies a receive buffer.
+
+fm1-emu does not know two instructions of the test build: the sum of two products `r1_r0 += r2.h,r2.l *|* r3.h,r3.l (ssat)`, and `r1_r0 = copex(r1_r0) (16)`. The runner computes them itself, only in the form with these registers. It gives the results that the test build expects, so a run says nothing about how the chip carries them out.
 
 For the recovery scenarios the bus also imitates the waiting time and the faults of the bridge to the power domain, the access key, the write limit, and the core reset (Section 11.1 of `docs/design/recovery-core.md`).
 

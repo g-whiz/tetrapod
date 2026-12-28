@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-27 |
+| Date | 2026-12-28 |
 | Applies to | The M-VAVE FM-1, for the design of the firmware and of the hardware crates |
 
 ## Abstract
@@ -108,7 +108,7 @@ The cost of a branch does not depend on the directions that it took before, so n
 
 One point is open. Two independent additions took 2 cycles [ISA-PROBE]. The compiler of [ISA-LLVM] can mark an instruction to run in parallel with a 16-bit load or store, and its authors measured a gain of about 4%.
 
-The hardware loop `rep` has no branch. One `rep` runs its body at most 32 times, and no interrupt is taken inside it [ISA-PROBE].
+The hardware loop `rep` has no branch. One `rep` runs its body at most 32 times, and no interrupt is taken inside it [ISA-PROBE]. With a count of 32 or more in a register, code has to jump back to the `rep` (Section 5.9 of `docs/design/benchmark.md`).
 
 The chip maker gives about 2.41 CoreMark/MHz and describes its runs as dual-core, at 320 MHz [JL-BENCH] (web, Medium).
 
@@ -675,7 +675,7 @@ No source shows this unit doing audio processing on the FM-1. fm1-tona drives it
 | Page program | 1.70 ms with interrupts off | [WIKI-FLASH] | Web | Medium |
 | Sliced erase | 21 to 25 ms per sector, with interrupts off for at most about 1 ms at a time | [WIKI-FLASH] | Web | Medium |
 
-The flash controller has its registers from `0x40200` on. No firmware of this project reads or writes them, so the read mode and the clock of the flash on this unit are not known. Sources state this:
+The flash controller has its registers from `0x40200` on. No firmware of this project writes them. The test build reads `SFC_CON` and `SFC_BAUD` in the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`). Until that test has run on the unit, the read mode and the clock of its flash are not known. Sources state this:
 
 - `SFC_CON` at `0x40200` holds the read mode in bits 11 to 8, and `SFC_BAUD` at `0x40204` the divider ([BSP] `chip/fm1_flash.h`, code, High). M-Bootloader writes the mode words `0x00280381` for quad output, `0x00260581` for quad input and output, and `0x00260781` for the continuous form ([MBOOT] section 3.6, web, Medium). It says that the stock configuration reads with quad output and that the other modes are not verified on hardware.
 - Skiff sets `SFC_BAUD` to 1 for its switch to 320 MHz, which gives 80 MHz. It also sets bits 23 to 20 of `SFC_CON` to 9, for a chip select that is high for 45 ns ([SKIFF-CLOCK], code, High). The switch of this project changes neither register. If the divider was 2 before, the flash clock fell from 90 to 80 MHz with it (inferred).

@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-27 |
+| Date | 2026-12-28 |
 | Applies to | The firmware as a whole: its features, crates, data flow, and resource budgets |
 
 ## Abstract
@@ -42,7 +42,7 @@ The facts behind this design are in `docs/research/hardware.md` and `docs/resear
 
 ## 3. Owner Decisions
 
-The owner made these decisions on 2026-12-22, unless this paragraph gives another date. OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-32, and OD-43 date from 2026-12-23. OD-66 to OD-83, OD-90 to OD-99, OD-104 to OD-119, OD-121 to OD-123, and the present forms of OD-6, OD-18, OD-48, OD-59, and OD-60 date from 2026-12-24. OD-130 to OD-144 and the present forms of OD-11 and OD-120 date from 2026-12-25. OD-145 to OD-158 and the present form of OD-69 date from 2026-12-26. OD-159 to OD-198 and the present forms of OD-54, OD-61, OD-146, OD-148, and OD-157 date from 2026-12-27.
+The owner made these decisions on 2026-12-22, unless this paragraph gives another date. OD-36 to OD-65 and the present forms of OD-4, OD-13, OD-17, OD-32, and OD-43 date from 2026-12-23. OD-66 to OD-83, OD-90 to OD-99, OD-104 to OD-119, OD-121 to OD-123, and the present forms of OD-6, OD-18, OD-48, OD-59, and OD-60 date from 2026-12-24. OD-130 to OD-144 and the present forms of OD-11 and OD-120 date from 2026-12-25. OD-145 to OD-158 and the present form of OD-69 date from 2026-12-26. OD-159 to OD-198 and the present forms of OD-54, OD-61, OD-146, OD-148, and OD-157 date from 2026-12-27. OD-200 dates from 2026-12-28.
 
 | Decision | Subject | Content |
 | --- | --- | --- |
@@ -229,6 +229,7 @@ The owner made these decisions on 2026-12-22, unless this paragraph gives anothe
 | OD-197 | Looks of the seven breaks | They stay as drawn, with their hair. The owner agreed to keep the "tetras for the breaks as is". Section 6 of `docs/design/tetra.md` lists them. |
 | OD-198 | List of the functions for RAM | The list leaves the files that the dependency hash covers, so that agents can test new versions without a new bootstrap session each time. Every flash checks it automatically instead. The owner decided this on 2026-12-27, on a proposal of an agent. It takes effect with the next bootstrap session, whose attestation covers the new hash. Section 3.5 of `docs/design/device-toolchain.md` gives the limits of the list. |
 | OD-199 | Start of CPU1 without a recovery dongle | The test of CPU1 on the unit does not wait for a tested recovery dongle, and the owner accepts the remaining risk: "No. Test the second core now. I doubt it'll be a problem. Worst case, I'll need to buy a new fm-1, and then I'll be more careful". The owner decided this on 2026-12-27, against the recommendation of an agent. Section 5.9 of `docs/design/benchmark.md` holds the steps and their stop conditions. |
+| OD-200 | One bootstrap session without the owner | The session with the build that tests CPU1 may run while the owner is away: "Can you relax the rules and run this without me being there?" The owner asked this on 2026-12-28, and the coordinating agent passed it on. The limits of this session and the condition for it are proposals (Section 5.2 of `docs/design/device-access.md`). |
 
 The owner was also offered four as the number of connections, inserts, and drum hits, and did not choose it. The 32 connections (OD-43), 3 inserts (OD-6), and 8 configurable hits (OD-12) therefore stay. On 2026-12-24, the owner asked to consider a fourth insert if computing power is left (Section 6 of `docs/design/roadmap.md`).
 

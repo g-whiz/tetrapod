@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-27 |
+| Date | 2026-12-28 |
 | Applies to | The programs that package a build, check it, write it to the unit, and talk to the unit |
 
 ## Abstract
@@ -39,13 +39,13 @@ Section 3 of `docs/design/device-access.md` defines the unit, download mode, the
 | `scripts/flash-gate` | Shell | Development computer | Runs the checks in order, copies the files to the Raspberry Pi 2, and starts the write |
 | `scripts/flash-confirm` | Shell | Development computer | Asks the owner at the keyboard (Section 7) |
 | `scripts/flash-attest` | Shell | Development computer | Writes the attestation from the results on the Raspberry Pi 2 and the owner's answers (Section 6.2) |
-| `scripts/flash-forget-failure` | Shell | Development computer | Clears a stored failure of a recovery function for the owner (Section 7.2) |
-| `scripts/flash-unit` | Shell | Raspberry Pi 2 | Checks that computer, runs M-Flasher (Section 8), proves the recovery functions (Section 7.2), and runs the timing program (Section 8 of `docs/design/ram-timing.md`) |
+| `scripts/flash-forget-failure` | Shell | Development computer | Clears a stored failure of a recovery function, or the stop of a session, for the owner (Sections 7.2 and 7.3) |
+| `scripts/flash-unit` | Shell | Raspberry Pi 2 | Checks that computer, runs M-Flasher (Section 8), proves the recovery functions (Section 7.2), carries out the steps of the test of CPU1 (Section 7.3), and runs the timing program (Section 8 of `docs/design/ram-timing.md`) |
 | Check `package` of `tools/vave-emulator-runner` | Rust | Development computer | Parses the package and extracts the application |
 | `crates/vave-unit` | Rust | Raspberry Pi 2 | Sends messages, and decodes answers and records (Section 9) |
 | `tools/ram-reader/` | Assembly | The unit, from RAM | Answers reads of the records (Section 10) |
 
-`scripts/flash-common.bash` holds what `flash-gate`, `flash-confirm`, `flash-attest`, and `flash-forget-failure` share. The scripts call the Raspberry Pi 2 the recovery computer. The recipes are `flash-check IMAGE`, `flash IMAGE`, `flash-bootstrap`, `flash-repeat`, `flash-attest`, `flash-forget-failure`, `unit-power on|off`, `unit COMMAND`, `unit-restart`, `unit-prove NAME`, and `unit-timing LEVEL`.
+`scripts/flash-common.bash` holds what `flash-gate`, `flash-confirm`, `flash-attest`, and `flash-forget-failure` share. The scripts call the Raspberry Pi 2 the recovery computer. The recipes are `flash-check IMAGE`, `flash IMAGE`, `flash-bootstrap`, `flash-bootstrap-unattended PACKAGE_SHA256`, `flash-repeat`, `flash-attest`, `flash-forget-failure`, `unit-power on|off`, `unit COMMAND`, `unit-restart`, `unit-prove NAME`, `unit-step NUMBER`, `unit-step-unattended NUMBER`, and `unit-timing LEVEL`.
 
 `flash-check` makes only the checks of the build and the package, and it prints the two hashes of the recovery core and the features. It contacts neither the Raspberry Pi 2 nor the unit, and it reads neither the settings nor the attestation, so that it also works before a bootstrap session.
 
@@ -162,7 +162,7 @@ The lint does not report unsafe code that a macro of an outside crate brings int
 
 The build script of `vave-firmware` writes the names of the features into the image, as `VBFL` and up to 92 characters from `0x02000320` on. `check-build-record` compares them with the record. Because the package holds the bytes of the linked file (Section 4.3), a package tells its features too.
 
-`check-flash-code` is a further net and no proof. It finds the storage routine of `fm1` and direct constants: an address of a register of SPI0 (`0x11C00..0x11D00`) or of the flash controller (`0x40200..0x40400`) in an instruction or in an aligned word, if it is divisible by 4, and a direct call or jump out of the image. It does not find an address that code computes, also not from a base and an offset. The table of a jump can hold such a word by chance, as the disassembly of a build of `vave-prototype` showed. The check then rejects an image without flash code, and it has no exception for that. No source gives the addresses of the functions of the ROM that write flash, so it cannot look for them, and it finds only a direct call.
+`check-flash-code` is a further net and no proof. Section 5.9 of `docs/design/benchmark.md` gives the one exception for registers: `read_flash_setting` of the test build may load `0x40200` and `0x40204`. The check finds the storage routine of `fm1` and direct constants: an address of a register of SPI0 (`0x11C00..0x11D00`) or of the flash controller (`0x40200..0x40400`) in an instruction or in an aligned word, if it is divisible by 4, and a direct call or jump out of the image. It does not find an address that code computes, also not from a base and an offset. The table of a jump can hold such a word by chance, as the disassembly of a build of `vave-prototype` showed. The leading words of such a table that are addresses in the image therefore do not count as instructions. No source gives the addresses of the functions of the ROM that write flash, so it cannot look for them, and it finds only a direct call.
 
 These gaps remain:
 
@@ -225,7 +225,7 @@ The file is a plain file. File ownership cannot protect it, because the agents' 
 
 ### 7.1. Questions
 
-`just flash IMAGE` is the normal mode, and `just flash-bootstrap` is the bootstrap mode, which takes only the test build. It leaves out the row "Proven recovery core", as Section 5.2 of `docs/design/device-access.md` allows, and nothing else. A build with a feature that no session has seen gets its entry in this way, so the owner sees the names of the features before the answer.
+`just flash IMAGE` is the normal mode, and `just flash-bootstrap` is the bootstrap mode, which takes only the test build. It leaves out the row "Proven recovery core", as Section 5.2 of `docs/design/device-access.md` allows, and nothing else. `just flash-bootstrap-unattended` is the same mode without a person (Section 7.4). A build with a feature that no session has seen gets its entry in this way, so the owner sees the names of the features before the answer.
 
 After the checks on the development computer, `flash-confirm` shows the commit, the kind of build, the features, the written range, and the SHA-256 of the package. The owner then answers in this order, and any other answer refuses:
 
@@ -261,6 +261,7 @@ The script discards what was typed before a question appears. No option or envir
 - The count of 1 after the reset shows that the RAM kept the record. The core enters download mode at once if a watchdog reset leaves no valid record.
 - The output of the watchdog step holds both reset causes and the count, before and after the reset. Section 4.9 of `docs/research/device-safety.md` holds the first measurements.
 - `watchdog` comes first, and the other names refuse without its proof.
+- `watchdog`, `failed-starts`, `usb-recovery`, and `keep-alive` need no person. `rec` does.
 - Every name refuses unless the last write was a verified write of a bootstrap session. Any later write ends this as soon as it starts, and a new bootstrap session deletes the proofs of the one before.
 - The recipe switches the 5 V off, ends the `tmux` session that sends keep-alive messages, and refuses while a write is incomplete. It also refuses while `just unit keep-alive` runs elsewhere. If the connection of that command has ended, its program ends by itself within 60 s.
 - The recipe builds and copies nothing. It runs `flash-unit`, `vave-unit`, and the RAM reader from the run directory of the bootstrap session on the Raspberry Pi 2. `just flash-bootstrap` copied them there after its checks, and the file `bootstrap` holds the SHA-256 of each. The recipe compares all three before it triggers anything, and it refuses if one has changed.
@@ -286,7 +287,7 @@ Only the owner can clear a stored failure, by running `just flash-forget-failure
 2. The owner types the code of one failure, which is the start of the SHA-256 of its file, and then `yes`.
 3. It deletes the failure, all proofs of the same build, and the note that this build is on the unit in a bootstrap session. The whole session then starts again with `just flash-bootstrap`.
 
-The session has these steps. The owner does steps 1 to 4, 9, and 10, and an agent may run the others:
+The session has these steps. The owner does steps 1 to 4, 9, and 10, and an agent may run the others. Section 7.4 describes the one session without the owner:
 
 1. Switch the unit off. Hold REC, switch the unit on, and keep REC held for about 3 s. The screen stays dark, and the unit is now in download mode.
 2. Run `just flash-attest` in a plain terminal window, and answer its questions in this order. It ends with a line that starts with `flash-attest: wrote`.
@@ -332,15 +333,71 @@ The unit charges only while the 5 V of the USB ports is on. Steps 2, 3, and 5 to
 
 ### 7.3. Steps of the Test of CPU1
 
-`just unit-step NUMBER` carries out one step of Section 5.9 of `docs/design/benchmark.md`, with the numbers 1, 3, 4, 5, 7, 8, and 9. The owner runs it in a plain terminal window beside the unit and types the number of the step again. Without a terminal, or inside `tmux`, it refuses.
+`just unit-step NUMBER` carries out one step of Section 5.9 of `docs/design/benchmark.md`, with the numbers 1, 3, 4, 5, 8, 7, and 9. The owner runs it in a plain terminal window beside the unit and types the number of the step again. Without a terminal, or inside `tmux`, it refuses.
 
-`flash-unit` then runs `vave-unit step NUMBER`, which waits until the count of starts is 0, sends the command, sends keep-alive messages meanwhile, and judges the result. It keeps the output in the directory of the attempt.
+Before it sends anything, `flash-unit` checks these conditions:
+
+- The unit holds the build of a bootstrap session, and the programs of that session are unchanged (Section 7.2). A step uses these programs and not those of the worktree.
+- `watchdog`, `failed-starts`, `usb-recovery`, and `keep-alive` are proven in this session, and no failure of a recovery function is stored. `rec` and the attestation may be missing.
+- The step before it has passed in this session. The order is 1, 3, 4, 5, 8, 7. A new bootstrap session deletes these results. A step that has passed is not carried out again.
+- No stop exists.
+
+`flash-unit` then stores the stop, which is the file `stopped` in `host_directory`, before anything reaches the unit. Only a step that passes removes it. Every other end leaves it, also a lost connection, a full disk, or an end of the script that nobody expected. While it exists, every write, every restart, every proof, every step but 9, and every message refuses. The reason is that CPU1 may still run. The owner lifts it with `just flash-forget-failure`, which deletes no proof then, or with step 9.
+
+`flash-unit` then runs `vave-unit step NUMBER`, which waits until the count of starts is 0, sends the command, sends keep-alive messages meanwhile, and judges the result. It also asks before the command, during step 5, and after each step whether a hold of CPU1 has failed, and a failed hold stops the step. It keeps the output in the directory of the attempt.
 
 - After step 5, the same command carries out step 6. `vave-unit` sends the `7D` message while CPU1 works. `flash-unit` then reads the records, and reads the counter at `0x01C7F700` twice, 2 s apart. The step passes only with reason 1, a CPU1 that ran before the hold, no failed hold, and two equal readings. After that, the command restarts the unit.
 - Step 9 sends no command. The owner switches the unit off for at least 10 s when the program asks for it, and the program checks the next start.
-- If the unit does not answer for 60 s, or is in download mode without a request, the step is stopped and undecided. The command sends nothing more and prints what the owner has to do.
+- If the unit does not answer for 60 s, or is in download mode without a request, the step is stopped and undecided. An error of the computer or a lost device counts as no answer, and every other error after the command as undecided. The command sends nothing more and prints what the owner has to do.
+- After step 8, `vave-unit` collects the 20 reports by their numbers, with at most 60 requests. If some are still missing, it ends with status 17. The step has then passed and leaves no stop, but its result is not stored, so the same command carries it out again.
 
 No step writes to the flash or stores a proof.
+
+### 7.4. Session Without the Owner
+
+Section 5.2 of `docs/design/device-access.md` permits one bootstrap session without the owner and gives its limits. `just flash-bootstrap-unattended PACKAGE_SHA256` begins it. The recipe makes every check of `just flash-bootstrap` and differs in these points:
+
+- The argument takes the place of the answers. It is the whole SHA-256 that `just flash-check vave-firmware-test` printed for the same commit, and the recipe refuses any other package. It does not ask whether only the USB cable is connected, so the agent has to know that from the owner.
+- The unit must have told a battery count of at least 565 in the last 10 minutes. No answer replaces it.
+- It writes only the test build. The image is fixed, and `flash-unit` refuses another kind too.
+- It refuses if the boot record cannot be read, because nobody would then know whether CPU1 is held.
+- The output and the stored session say that the session ran unattended, with the date of the permission.
+- The file `unattended-2026-12-28` in `host_directory` marks the permission as used before the write begins, so a second session refuses. `just flash-repeat` stays possible after an incomplete write only if the owner lifts the stop.
+
+The recipes know from the stored session that nobody is there. In such a session, these rules apply:
+
+- `just unit-step-unattended NUMBER` carries out steps 1, 3, 4, 5, 8, and 7, with the conditions of Section 7.3. Its argument takes the place of the typed number. It refuses if the build comes from any other session.
+- `just unit test NAME` allows only `time-instructions` and `play-demo`, after the four proofs.
+- The write, the four proofs, and `unit-restart` store the stop as a step does. A unit that has not come back 60 s after a restart leaves it too.
+- `unit-restart` starts the unit only if the boot record holds reason 1 or 3 and no failed hold. Another reason means that a recovery function acted without a request.
+- After a stop, nobody sends keep-alive messages, so the unit enters download mode after 300 s if CPU0 still works.
+
+The commands come in this order. After the last proof, `just unit keep-alive` runs beside them and has to end before the first step. The agent repeats `just unit status` until each measurement has given all of its reports (Section 3.2 of `docs/design/instrument.md`). The reports of `time-instructions` hide those of the songs until the next start, so the unit restarts between the two:
+
+```sh
+just flash-check vave-firmware-test
+just unit status
+just flash-bootstrap-unattended PACKAGE_SHA256
+just unit-prove watchdog
+just unit-prove failed-starts
+just unit-prove usb-recovery
+just unit-prove keep-alive
+just unit test time-instructions
+just unit status
+just unit download-mode
+just unit-restart
+just unit test play-demo
+just unit test play-demo
+just unit status
+just unit-step-unattended 1
+just unit-step-unattended 3
+just unit-step-unattended 4
+just unit-step-unattended 5
+just unit-step-unattended 8
+just unit-step-unattended 7
+```
+
+The owner ends the session with `just unit-prove rec`, `just unit-step 9`, and `just flash-attest`, in this order. An agent writes no attestation, and until then no later build is flashed unattended.
 
 ## 8. Write
 
@@ -462,7 +519,7 @@ Each line of the output has the form `name = value`, and errors go to the standa
 | 5 | No answer in time |
 | 6 | An answer with impossible content |
 | 7 | The unit disappeared during the command, or started again during `keep-alive` |
-| 8 | The unit does not run firmware of this project, or for `test` and `prove`, no build whose status names a test build |
+| 8 | The unit does not run firmware of this project, or for `test` and `prove`, no build whose status names a test build. For `step`, also a test build without the test of CPU1. |
 | 9 | Another program uses the unit |
 | 10 | The unit is in download mode, for `wait` and `prove` |
 | 11 | `prove` did not see what the unit must do. This includes a count that does not return to 0 before the trigger. Every other error of `prove`, except 13, means that it had not triggered the function. |
@@ -470,7 +527,8 @@ Each line of the output has the form `name = value`, and errors go to the standa
 | 13 | The unit started normally during `prove rec`, so REC was not held |
 | 14 | The boot record holds a reason that starts without REC could give too, so `prove rec` did not begin (Section 7.2) |
 | 15 | A step of the test of CPU1 ended with a finding that stops the test |
-| 16 | A step is undecided, because the unit did not answer for 60 s or was in download mode without a request |
+| 16 | A step is undecided, because the unit did not answer for 60 s, was in download mode without a request, or because another error came after the command |
+| 17 | A step has passed, but not all of its times arrived |
 
 `keep-alive` ends only with an error, normally with 3 or 7 when the unit leaves.
 
@@ -519,6 +577,8 @@ A flash write in the same session should work afterwards, because the loader ins
 - One case runs the whole session of Section 7.2, from the first attestation to the first unattended write. `unit-prove` must store a proof only with the exit status of `vave-unit` and the reason in the boot record. A failure or an unclear end must block the rest of the session, the attestation, and another write of that recovery core, and a check that could not be made must store nothing. Two starts without REC must store nothing either, and the third must count as a failure. For `rec`, only an unchanged or lost boot record may give a proof. Other programs in the worktree must have no effect, and a changed program of the session must refuse. A check has to go on after its connection has ended, and it must trigger nothing if the failure cannot be stored.
 - `flash-attest` has to write the file only after the last `yes`, and to replace one only after another. Without a terminal, inside `tmux`, with two different backups, with a missing proof, with proofs of another build, or with a wrong value it has to refuse.
 - `flash-forget-failure` has to delete the failure and every proof of its build, and nothing of another build. Without a terminal, inside `tmux` or `herdr`, with a wrong code, without the `yes`, or during a check it has to change nothing.
+- A step has to refuse without the four proofs, out of order, with a stored failure, and while a stop exists. A step that does not pass has to leave the stop, and then no write, restart, proof, or message may reach the unit. Times that are incomplete leave none.
+- `flash-bootstrap-unattended` has to refuse a wrong SHA-256, a missing, old, or low battery count, an audible build, and a second session. A failed proof has to end the session, and after a stop every further command has to refuse.
 - `unit-timing` has to run only a program that passed its checks, and never the command `firmware` of M-Flasher. It has to refuse while the unit holds the build of a bootstrap session, and while a failure of a recovery function is stored. After a hang it has to ask for the power switch, and otherwise the unit has to run its firmware again. Keep-alive messages that were sent before have to go on.
 - Keep-alive messages have to end after 3 restarts, also for a build that is back on USB before the next message.
 - `flash-confirm` has to refuse with no terminal, inside `tmux`, with piped answers, and with a wrong digit. A pseudo-terminal supplies the good case.
