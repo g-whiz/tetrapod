@@ -60,6 +60,8 @@ struct State {
     received: Vec<u8>,
     /// What the emulator refused, which no command of the program can report.
     failure: Option<String>,
+    /// How long the program has slept since then. Without this time, its limits would never end.
+    slept: Duration,
 }
 
 impl Host {
@@ -82,6 +84,7 @@ impl Host {
             sent: Vec::new(),
             received: Vec::new(),
             failure: None,
+            slept: Duration::ZERO,
         }))))
     }
 
@@ -125,13 +128,15 @@ impl Computer for Host {
     }
 
     fn elapsed(&self) -> Duration {
-        Duration::from_millis(self.0.borrow().unit.ms())
+        let state = self.0.borrow();
+        Duration::from_millis(state.unit.ms()) + state.slept
     }
 
     fn sleep(&self, time: Duration) {
         let state = &mut *self.0.borrow_mut();
         let millis = u64::try_from(time.as_millis()).unwrap_or(u64::MAX);
         if state.failure.is_some() {
+            state.slept += time;
             return;
         }
         if let Err(failure) = state.unit.run_through_resets(millis) {

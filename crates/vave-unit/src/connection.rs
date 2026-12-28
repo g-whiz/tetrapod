@@ -100,6 +100,15 @@ impl<'computer, C: Computer> Connection<'computer, C> {
         SecondCoreAnswer::from_messages([first, second]).ok_or(Error::DamagedAnswer)
     }
 
+    /// Asks for the first half alone, and returns whether it came.
+    pub(crate) fn knows_second_core(&mut self) -> Result<bool, Error> {
+        match self.ask::<Half<0>>() {
+            Ok(_) => Ok(true),
+            Err(Error::NoAnswer) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     pub(crate) fn send(&mut self, message: [u8; MESSAGE_BYTES]) -> Result<(), Error> {
         let start = self.computer.elapsed();
         let mut rest: &[u8] = &message;

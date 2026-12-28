@@ -41,6 +41,9 @@ struct Unit {
     next_report: u8,
     loses: fn(u32) -> bool,
     answers: u32,
+    /// Which answers about the second processor get lost, by their number and their half.
+    loses_half: fn(u32, usize) -> bool,
+    halves: u32,
 }
 
 impl Unit {
@@ -60,6 +63,8 @@ impl Unit {
             next_report: 7,
             loses: |_| false,
             answers: 0,
+            loses_half: |_, _| false,
+            halves: 0,
         }
     }
 }
@@ -116,7 +121,8 @@ fn fake(unit: Unit) -> (Fake, Shared) {
             answer[8] = state.count;
             world.answer_after(3, &answer);
         } else if let Some(half) = HALVES.iter().position(|request| *request == message) {
-            if !state.has_steps {
+            state.halves += 1;
+            if !state.has_steps || (state.loses_half)(state.halves, half) {
                 return;
             }
             if half == 0
@@ -328,6 +334,22 @@ fn a_build_without_steps_gets_no_command() {
     unit.has_steps = false;
     let (fake, _) = fake(unit);
     fails(&fake, "3", 8, "this test build has no steps");
+    assert!(fake.sent().iter().all(|message| message[4] < FIRST_COMMAND));
+}
+
+#[test]
+fn a_lost_answer_before_the_command_is_not_taken_for_a_build_without_steps() {
+    let mut unit = Unit::ending(StepOutcome::Passed);
+    unit.loses_half = |number, _| number == 1 || number == 3;
+    fake(unit)
+        .0
+        .run(&["step", "3"])
+        .0
+        .expect("the third try is answered");
+
+    unit.loses_half = |_, half| half == 1;
+    let (fake, _) = fake(unit);
+    fails(&fake, "3", 5, "the unit did not answer");
     assert!(fake.sent().iter().all(|message| message[4] < FIRST_COMMAND));
 }
 

@@ -18,6 +18,8 @@ use crate::{
 const POLL: Duration = Duration::from_secs(1);
 /// Without an answer for this time, the unit counts as stopped.
 const SILENCE_LIMIT: Duration = Duration::from_secs(60);
+/// How often a unit is asked before the command.
+const TRIES: usize = 3;
 /// Every step but the last ends in this time. It has at most two resets of about 10 s.
 const STEP_LIMIT: Duration = Duration::from_secs(90);
 /// The rounds of the measurement take a few minutes.
@@ -77,17 +79,29 @@ pub(crate) fn carry_out<C: Computer>(
     match task {
         Task::Step(step) => {
             cleared(computer)?;
-            let answer = Connection::open(computer, Firmware::Own)?
-                .ask_second_core()
-                .map_err(|error| match error {
-                    Error::NoAnswer => Error::NoSteps,
-                    other => other,
-                })?;
-            check_hold(answer)?;
+            check_hold(ask_before(computer)?)?;
             run.step(step)
         }
         Task::PowerOn => run.power_on(),
     }
+}
+
+/// Asks for the state before the command. A lost answer gets another try, and only a unit that
+/// answers everything else is a build without the steps.
+fn ask_before<C: Computer>(computer: &C) -> Result<SecondCoreAnswer, Error> {
+    for _ in 0..TRIES {
+        match Connection::open(computer, Firmware::Own)?.ask_second_core() {
+            Err(Error::NoAnswer) => {}
+            found => return found,
+        }
+    }
+    let knows_steps = Connection::open(computer, Firmware::Own)?.knows_second_core()?;
+    ask::<_, Status>(computer)?;
+    Err(if knows_steps {
+        Error::NoAnswer
+    } else {
+        Error::NoSteps
+    })
 }
 
 fn wrong(reason: impl Into<String>) -> Error {
