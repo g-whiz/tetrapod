@@ -218,13 +218,13 @@ fails_to_build "the code for RAM leaves no room for the second core"
 cp -- "${root}/crates/vave-firmware/build.rs" crates/vave-firmware/build.rs
 printf '%s\n' '11vave_engine*' '8vave_dsp*' '8vave_mod*' '8vave_seq*' >"${ram_code}"
 fails_to_build "the code for RAM is too large"
-# These lines link, and they also fit functions of other crates that work on types of the
-# engine.
-for name in '8vave_seq*' '8vave_mod*'; do
-    printf '%s\n' "${name}" >"${ram_code}"
-    fails_to_build "the engine does not define"
-done
 cp -- "${root}/${ram_code}" "${ram_code}"
+# Functions of another crate that work on types of the engine. They are small and join the
+# list that ships, because a list without it leaves so much code in the flash that the jumps
+# between the flash and the RAM become too long to link.
+for name in '8vave_seq5event7NoteEnd*14slice_contains*' '8vave_seq6tuning12TuningOffset*17equal_same_length*'; do
+    adds_to_ram "${name}" "the engine does not define"
+done
 # The default method of a trait of another crate, whose name starts with the type of the
 # engine that has it.
 demo=crates/vave-demo/src/sound.rs
