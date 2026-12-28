@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-27 |
+| Date | 2026-12-28 |
 | Applies to | The crates `vave-canvas`, `vave-ui`, `vave-demo`, and `vave-web`, the image `vave-prototype`, and the two pages |
 
 ## Abstract
@@ -64,9 +64,10 @@ These controls lead from screen to screen:
 | EDIT, when it goes up | Goes one level down, into the clip, chop, or note whose key was held, or else into the selected track, card, hit, or chop. It does nothing on the other screens. On the list of projects, it is kept for the actions of a project, which do not exist yet. |
 | EDIT with OCT- or OCT+ | Undoes a step, or redoes it. EDIT then opens nothing. |
 | SEQ | Opens the step editor of the selected clip, also from the overview, because the screen for the scenes (OD-157) does not exist yet. In a step editor, it leads to the first screen of the track when it goes up. Any other press and any turn in the meantime uses it up, so its release then does nothing. The press that opened the editor does not leave it either. On the pages of a note, it leads back to the steps. |
-| SEQ with OCT- or OCT+ | In the step editor of a melody, changes the octave of the keys. In that of the sampler, shows the other 8 chops. In that of the drums, both buttons are dark while SEQ is down. |
+| SEQ with OCT- or OCT+ | In the step editor of a melody, changes the octave of the keys, as OCT- and OCT+ do alone. In that of the sampler, shows the other 8 chops. In that of the drums, both buttons are dark while SEQ is down. |
 | ENV | Opens the page of the selected sound with the decay of its loudness: page 3 of a synthesizer, and the first page of a hit (OD-157). It works on the same screens as SEQ. It does nothing for a chop yet, because the page with the shot mode and the fade-out does not exist. On its own page, it leads to the first screen of the track. |
-| OCT- and OCT+ | Turn the pages of a step editor, of a note, and of a sound, and change the octave of a synthesizer on its first screen |
+| OCT- and OCT+ | Turn the pages of a note, of a sound, and of the step editors of drums and chops. Change the octave of a synthesizer on its first screen and in the step editor of a melody. |
+| PRESETS | In the step editor of a melody, turns the pages of 16 steps (OD-201). While a note is held in any step editor, turns between the two pages of its values. In the editor of a chop, takes another break. |
 | ALGORITHM | Opens the choice of an engine from the first screen of a synthesizer, and moves the frame there. In a melody, it scrolls. |
 | GLO, held for 350 ms | Shows the battery page over the present screen until it goes up (Section 3.5). A tap does nothing yet. |
 | SEL | Takes the engine in the frame if it exists, and leads back to the first screen. Section 3.3 gives its functions for the projects. It does nothing on the other screens. |

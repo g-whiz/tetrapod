@@ -379,8 +379,12 @@ impl Device {
             self.press(white(0));
             if !self.is_lit(Button::Edit) {
                 self.release(white(0));
-                while self.is_lit(Button::OctaveDown) {
-                    self.tap(Control::Button(Button::OctaveDown));
+                if key < 8 {
+                    while self.is_lit(Button::OctaveDown) {
+                        self.tap(Control::Button(Button::OctaveDown));
+                    }
+                } else {
+                    self.turn(Knob::Presets, -4);
                 }
                 self.press(white(0));
             }

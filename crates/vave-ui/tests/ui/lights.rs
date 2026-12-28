@@ -1,7 +1,7 @@
 //! Which controls are lit on each screen.
 
 use vave_seq::{ClipSettings, Edit, StepCount, StepLength};
-use vave_ui::{Button, Control, Knob};
+use vave_ui::{Button, Control, Knob, Screen};
 
 use crate::stage::{Stage, black, button, clip, white};
 
@@ -152,7 +152,7 @@ fn the_step_that_plays_inverts_its_light() {
 fn a_melody_lights_the_notes_at_the_selected_step() {
     let mut stage = Stage::new();
     stage.open(2, 0);
-    assert_eq!(octave_lights(&stage), (false, true), "pages follow");
+    assert_eq!(octave_lights(&stage), (true, true));
     stage.press(white(0));
     stage.press(black(3));
     stage.turn(Knob::Select, 1);
@@ -161,15 +161,26 @@ fn a_melody_lights_the_notes_at_the_selected_step() {
     assert_eq!(stage.lit_keys(), (vec![0], vec![3]));
     stage.turn(Knob::Select, 1);
     assert_eq!(stage.lit_keys(), (vec![], vec![]));
-    stage.tap(button(Button::Seq));
-    assert_eq!(octave_lights(&stage), (true, true));
-    stage.tap(button(Button::OctaveDown));
-    assert_eq!(octave_lights(&stage), (false, true), "the lowest octave");
-    for _ in 0..6 {
-        assert!(stage.is_lit(button(Button::OctaveUp)));
-        stage.tap(button(Button::OctaveUp));
+}
+
+#[test]
+fn the_octave_lights_go_out_at_the_ends_of_the_range_of_the_keys() {
+    for screen in [Screen::Steps, Screen::Track] {
+        let mut stage = Stage::new();
+        stage.open(2, 0);
+        if screen == Screen::Track {
+            stage.tap(button(Button::Seq));
+        }
+        assert_eq!(stage.interface.screen(), screen);
+        assert_eq!(octave_lights(&stage), (true, true));
+        stage.tap(button(Button::OctaveDown));
+        assert_eq!(octave_lights(&stage), (false, true), "the lowest octave");
+        for _ in 0..6 {
+            assert!(stage.is_lit(button(Button::OctaveUp)));
+            stage.tap(button(Button::OctaveUp));
+        }
+        assert_eq!(octave_lights(&stage), (true, false), "the highest octave");
     }
-    assert_eq!(octave_lights(&stage), (true, false), "the highest octave");
 }
 
 #[test]

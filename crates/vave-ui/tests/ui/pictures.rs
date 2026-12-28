@@ -478,7 +478,7 @@ fn a_melody_scrolls_by_a_row_an_octave_or_to_its_highest_note() {
     stage.open(2, 0);
     stage.tap(white(0));
     let row = first_marked(&stage).unwrap();
-    stage.chord(button(Button::Seq), button(Button::OctaveDown));
+    stage.tap(button(Button::OctaveDown));
     assert_eq!(first_marked(&stage), Some(row - 12 * 13));
     stage.turn(Knob::Algorithm, 3);
     assert_eq!(first_marked(&stage), Some(row - 9 * 13));

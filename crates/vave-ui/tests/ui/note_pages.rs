@@ -13,7 +13,7 @@ const KNOBS: [Knob; 4] = [Knob::One, Knob::Two, Knob::Three, Knob::Four];
 fn opened(on: u8) -> Stage {
     let mut stage = Stage::new();
     stage.open(on, 0);
-    stage.tap(button(Button::OctaveUp));
+    stage.show_next_steps(on);
     stage.chord(white(5), button(Button::Edit));
     assert_eq!(stage.interface.screen(), Screen::Note);
     stage

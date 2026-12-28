@@ -350,8 +350,6 @@ enum Target {
 enum OctaveMove {
     /// Shows this page of a clip of drums or of the sampler.
     StepPage(u8),
-    /// Moves the selected step of a melody by a number of steps.
-    Steps(i8),
     /// Moves the keys by an octave.
     Octave,
     /// Selects this chop, which is in the other set of 8.
@@ -1488,7 +1486,7 @@ impl Interface {
         let octave =
             || ((self.octave() + direction).abs() <= FURTHEST_OCTAVE).then_some(OctaveMove::Octave);
         match (self.screen, Session::kind(self.track)) {
-            (Screen::Steps, TrackKind::Synthesizer) if self.seq != Seq::Up => octave(),
+            (Screen::Steps | Screen::Track, TrackKind::Synthesizer) => octave(),
             (Screen::Steps, kind) if self.seq != Seq::Up => {
                 let sound = SOUNDS_IN_VIEW.cast_signed() * direction;
                 let sound = self.sound().checked_add_signed(sound);
@@ -1499,13 +1497,6 @@ impl Interface {
             (Screen::Steps, TrackKind::Drums | TrackKind::Sampler) => {
                 page_beside(self.page, PAGES.into()).map(OctaveMove::StepPage)
             }
-            (Screen::Steps, TrackKind::Synthesizer) => {
-                let steps = steps_of_page(direction);
-                page_beside(self.page, PAGES.into())
-                    .filter(|_| self.step_after(steps, session) != self.step)
-                    .map(|_| OctaveMove::Steps(steps))
-            }
-            (Screen::Track, TrackKind::Synthesizer) => octave(),
             (Screen::Sound, _) => {
                 let count = self.sound_pages(session).len();
                 page_beside(self.sound_page(session), count).map(OctaveMove::SoundPage)
@@ -1542,7 +1533,6 @@ impl Interface {
                 self.let_go_of_notes(session);
                 self.page = page;
             }
-            Some(OctaveMove::Steps(steps)) => self.turn_step(steps, session),
             Some(OctaveMove::Octave) => {
                 self.finish_tap(session);
                 self.change_octave(direction);
@@ -1597,6 +1587,8 @@ impl Interface {
                     } else {
                         ValuePage::Sound
                     };
+                } else if self.shows_melody() {
+                    self.turn_page(detents, session);
                 } else if self.screen == Screen::Chop {
                     self.change_break(detents, session, now);
                 }
@@ -1757,6 +1749,13 @@ impl Interface {
         self.page = step.number() / PAGE_STEPS;
         self.stretch_held_notes(difference, session);
         self.show_selected_notes(session);
+    }
+
+    /// Shows another page of a melody, with the selected step at the same place in it.
+    fn turn_page(&mut self, detents: i8, session: &mut Session) {
+        let page = moved(self.page, detents, PAGES.into());
+        let pages = page.cast_signed() - self.page.cast_signed();
+        self.turn_step(pages * PAGE_STEPS.cast_signed(), session);
     }
 
     /// Lets each held note last for more steps, or for fewer if `steps` is negative.
@@ -2295,11 +2294,6 @@ impl Interface {
             self.show_note(first);
         }
     }
-}
-
-/// Returns the detents that move a melody by a page.
-const fn steps_of_page(direction: i8) -> i8 {
-    PAGE_STEPS.cast_signed() * direction
 }
 
 /// Returns a number moved by `detents` within `0..count`.
