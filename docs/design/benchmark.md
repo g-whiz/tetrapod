@@ -971,7 +971,7 @@ The steps have run on the unit, and Sections 4.10 and 4.11 of `docs/research/dev
 | Do the unit and the `7D` message work beside a CPU1 that never ends its job? | Yes | 2.6 |
 | Which core takes the exception for an illegal instruction on CPU1? | CPU1 alone | 2.6 |
 | How long do the songs take on both cores? | 0.59 to 0.72 of a block for the slowest one | 2.5.13 |
-| Does CPU1 read shared RAM wrongly? | Not in 20 rounds of the songs. The exchange run of Section 5.2 has not answered it for a long time. | 2.5.13 |
+| Does CPU1 read shared RAM wrongly? | Not in 20 rounds of the songs. The exchange run of 60 minutes (Section 5.2) has to show it for a longer time. | 2.5.13 |
 | Do both cores share the caches? | The one for code yes, the one for constants probably (inferred) | 2.5.13 |
 | What do the instructions, the interrupt, and the counters of stalls show? | Cases A and B | 2.5.12 |
 
@@ -1348,7 +1348,7 @@ Part A is merged first. It fixes the interfaces and gives each kernel its own so
 ## 8. Open Questions
 
 1. Does the owner accept 40% for rendering on CPU0, or the 50% that Section 5.6 proposes, and the longer control tick as the first cut? (Owner)
-2. Does a core reset stop a CPU1 that nobody holds? A reset by the watchdog does, and the recovery functions work beside a running CPU1 (Section 5.9).
+2. Does a core reset stop a CPU1 that nobody holds? A reset by the watchdog does. The watchdog and the `7D` message work while CPU1 runs, and the keep-alive timer was not tried then (Section 5.9).
 3. How long does the battery last? The long runs take 4 hours, so the exchange run and the multiply run have commands of their own.
 4. Does the distortion need a compensation in the treble? Its antialiasing dampens quiet signals by 0.6 dB at 5 kHz and by 2.4 dB at 10 kHz (calculated). The first listening test decides. (Owner)
 
