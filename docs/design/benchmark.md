@@ -411,7 +411,7 @@ A scene can change the clips of all 4 tracks (OD-37, OD-38) in one tick, which p
 
 The estimates are calibrated values of the kernels `mod-load`, `mod-load-scene`, `mod-dense`, and `mod-dense-scene` at `opt-level = "s"`. They leave out the start of notes in that tick. At `opt-level = 3`, the four estimates are 14 to 28% lower.
 
-The kernel `mod-patch` loads a whole patch on one track and starts 4 notes in every block. A block of it takes 204,000 cycles by the calibrated estimate at `"s"` and 115,000 at 3. Without the change and the notes, the same track takes 42,000 and 36,000. The load therefore adds 79,000 to 162,000 cycles. In a trial with a module in every place and 8 new segments, a reviewer of this project found 77,000 to 169,000. The upper figure is 18% of a block at `"s"`, which is why the firmware loads one track per block (Section 9 of `docs/design/engine.md`).
+The kernel `mod-patch` loads a whole patch on one track and starts 4 notes in every block. A block of it took 204,000 cycles by the calibrated estimate at `"s"` and 115,000 at 3. Without the change and the notes, the same track takes 42,000 and 36,000. The load therefore added 79,000 to 162,000 cycles. With the smaller loops of Section 5.6, a block takes 98,000 at 3. In a trial with a module in every place and 8 new segments, a reviewer of this project found 77,000 to 169,000. The upper figure is 18% of a block at `"s"`, which is why the firmware loads one track per block (Section 9 of `docs/design/engine.md`).
 
 An earlier version of this rule allowed the modulation 225,000 cycles, which is 1 cycle for each instruction. The sources show that this is too low, so the rule now judges the modulation only as a part of the full load:
 
@@ -724,7 +724,7 @@ CPU1 may use 742, CPU0 371, and both together 1,114. The columns "Left" include 
 | Load | CPU0 | CPU1 | Both | Left on CPU0 | Left on CPU1 | Other core, on CPU0 | Other core, on CPU1 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `song-busy` | 244 | 514 | 759 | 120 | 213 | 12 | 27 |
-| `song-load`, with the load on CPU0 | 290 | 514 | 805 | 72 | 213 | 13 | 27 |
+| `song-load`, with the load on CPU0 | 248 | 514 | 764 | 115 | 213 | 13 | 27 |
 | `song-drums` | 309 | 602 | 912 | 53 | 122 | 16 | 32 |
 | `song-slowest` | 409 | 648 | 1,058 | -50 | 75 | 20 | 35 |
 | 4 synthesizers with the conditions of `song-slowest` (calculated) | 409 | 587 | 996 | -50 | 138 | - | - |
@@ -732,9 +732,9 @@ CPU1 may use 742, CPU0 371, and both together 1,114. The columns "Left" include 
 | `song-slowest` with a control tick of 64 frames, OD-51 (calculated) | 361 | 601 | 962 | -1 | 124 | - | - |
 
 - `song-busy` fits on both cores by the estimate, also with the work of the other core, but the estimate leaves out the slowdown that Section 5.5 reports. If the master chain gets its EQ and compressor, 151 of the 213 are left on CPU1 after the work of the other core. The table below shows what other inserts leave.
-- The load of a whole patch adds 46 to its block, which is the difference between `song-load` and `song-busy`. The value for CPU0 is calculated from it. By the estimate, and without this slowdown, the song still fits, also with the load on CPU1, where 165 are then left (calculated). The loaded patch has the same kinds of inserts, so no slot crossfades.
-- The fade of the old instrument does not meet the load, because it ends in the block before. A trial let the fade begin in the block of the second beat, so that the chord waited and started with the load two blocks later. Its slowest block took 26 less on CPU0 than that of the same build with the load on the beat.
-- A crossfade of all three slots at the load takes 71 more in a trial with an earlier build. CPU0 then lacks 1 and the work of the other core, and CPU1 has 92 left, of which the work of the other core takes 27 (calculated). A patch with other kinds of inserts costs about as much, so its load fits on CPU1 and not on CPU0.
+- The load of a whole patch adds 4 to the slowest block, which is the difference between `song-load` and `song-busy`. It was 46 before most of the load moved to the end of the fade. The value for CPU0 is calculated from it. By the estimate, and without this slowdown, the song still fits, also with the load on CPU1, where 208 are then left (calculated). The loaded patch has the same kinds of inserts, so no slot crossfades.
+- The end of the fade meets the first part of the load, in the block before the beat. This block takes 30 more than the same one of `song-busy`, by the counted instructions of the scratch build of this change, and stays far below that of the beat.
+- A crossfade of all three slots at the load takes 71 more in a trial with an earlier build. CPU0 then has 42 left, of which the work of the other core takes 13, and CPU1 has 135 left, of which it takes 27 (calculated). A patch with other kinds of inserts costs about as much, so by the estimate its load fits on both.
 - `song-drums` is ordinary music, because two drum tracks are allowed. It fits on both cores by the estimate, also with the work of the other core and in a block in which all voices are taken over at once. CPU0 then has 37 left, which leaves out the same slowdown.
 - `song-slowest` does not fit. CPU0 lacks 50, and CPU1 has 75 left, of which the work of the other core takes 35. No division makes it fit, because both cores together have 24 left, and the work of the other core takes 55 on both. The longer control tick halves the modulation, which saves about 95 (calculated), and CPU0 is still over its limit. The voices have to be cut, by step 3 of Section 5.3 or by the budget of Section 10.1 of `docs/design/engine.md`.
 - A busy load in which every parameter moves has no kernel. It lies between the two.
@@ -760,7 +760,7 @@ On 2026-12-27, the unit timed these songs with the engine of the third image, wh
 
 #### Code in RAM
 
-The test build runs 81 functions of the engine from RAM (Section 3.5 of `docs/design/device-toolchain.md`), and it has the panel scan of Section 5.2 of `docs/design/instrument.md`. The model of Section 2.5.9 of `docs/research/hardware.md` gives these figures for the slowest block, in thousands of cycles, with the interrupts (estimates). The engine of the first row is that of the third image, and the other rows have the present one, with the faster loops of this section and the smaller functions of the drum kit:
+The test build runs 78 functions of the engine from RAM (Section 3.5 of `docs/design/device-toolchain.md`), and it has the panel scan of Section 5.2 of `docs/design/instrument.md`. The model of Section 2.5.9 of `docs/research/hardware.md` gives these figures for the slowest block, in thousands of cycles, with the interrupts (estimates). The engine of the first row is that of the third image, and the other rows have the faster loops of this section, the smaller functions of the drum kit, and an earlier list of 81 functions. They come from before the load of a patch was spread over two blocks:
 
 | Build | Part | `song-busy` | `song-load` | `song-drums` | `song-slowest` | Limit |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -778,12 +778,40 @@ The test build runs 81 functions of the engine from RAM (Section 3.5 of `docs/de
 | | Both | 791 | 838 | 947 | 1,121 | 1,114 |
 
 - By the model, `song-busy` fits, with 0.74 times the 1,114 of both cores and the same part of each limit. `song-drums` fits too, with 0.87 times the 1,114, 0.91 times the limit of CPU0, and 0.84 times that of CPU1.
-- `song-load` needs 0.84 times the 1,114, but its share of CPU0 needs 1.01 times the 371. This is closer than the error of the model. `song-slowest` needs 1.04 times the 1,114 and 1.24 times what CPU0 has. Its share of CPU0 does not fit even without a miss.
+- `song-load` needed 0.84 times the 1,114, but its share of CPU0 needed 1.01 times the 371. This is closer than the error of the model, and the unit then took 1.10 times. The next part describes the change that makes it fit. `song-slowest` needs 1.04 times the 1,114 and 1.24 times what CPU0 has. Its share of CPU0 does not fit even without a miss.
 - Before the kit was split into smaller functions, the same build with 74 functions in 92,972 bytes took 875, 977, 1,016, and 1,219 for both cores, and 274, 371, 342, and 459 for CPU0.
 - With the engine before the faster loops and the list for it, the same build took 1,014, 1,110, 1,164, and 1,320 for both cores.
 - For the third image, the model is within 1.5% of the unit for both cores. For one core it is off by up to 7%, which is CPU0 in `song-slowest`, and single stages by more: the second synthesizer comes out up to 12% too low, and the short stages of the mixer too high, by up to 59% (Section 2.5.9 there). For the code in RAM, it is within 4% for both cores, and up to 8% too low for CPU0 (Section 2.5.11 there).
 - The figures are for one core that does all the work alone. Whether both cores share one cache is open (question 13 in Section 11 of `docs/research/hardware.md`), and a shared one would add misses.
 - `just ram-code-propose` chose the functions (Section 3.5 of `docs/design/device-toolchain.md`), from a build without code in RAM. The same program took another list from a build that already had code in RAM. The songs then took from 1.7% less to 4.4% more, so the list is good but not proven to be the best one.
+
+##### Load of a Patch Over Two Blocks
+
+On 2026-12-28, `song-load` was the only song beside `song-slowest` that did not fit on CPU0: its slowest block took 408 on the unit (Section 2.5.11 of `docs/research/hardware.md`). 120 of them came from the synthesizer that loads its patch. About 70 of this were missing lines. The model traced 49 to the control tick, which held the preparation of the targets, and 28 to the code of the track, against 4 and 11 in `song-busy`. These changes keep every bit of the sound:
+
+- The track does most of the load at the end of the fade, one block earlier (Section 9 of `docs/design/engine.md`).
+- The preparation of the targets is loops over what is in use, without copies that the compiler had unrolled. Its code went from 15,062 to 4,370 bytes. The test build got 7,840 bytes smaller.
+- The values at rest are computed for each module and not for each of the 240 parameters.
+- An instrument of the same kind is cleared in place. A copy of an empty one takes 2,796 bytes from the flash.
+- The list for the code in RAM is new. It has 78 functions with 94,036 bytes in place of 81 with 92,948, now with the code of the track and the control tick, and without a filter, the start of a synthesizer voice, the sum of the mixer, and the end of a tick of the sampler. `just ram-code-propose` chose it, and then functions that mostly the load needs made room for the control tick.
+
+The model gives these figures for the slowest blocks before and after, with 20 s of the time of the chip and with the interrupts (estimates):
+
+| Song | CPU0 before | CPU0 after | CPU1 before | CPU1 after | Both before | Both after |
+| --- | --- | --- | --- | --- | --- | --- |
+| `song-busy` | 282 | 268 | 543 | 539 | 821 | 806 |
+| `song-load` | 407 | 285 | 548 | 544 | 955 | 829 |
+| `song-load`, a trial with the load one block later | 381 | 281 | 544 | 546 | 897 | 827 |
+| `song-drums` | 344 | 331 | 628 | 629 | 972 | 960 |
+| `song-slowest` | 453 | 435 | 685 | 686 | 1,138 | 1,121 |
+
+- `song-load` fits on CPU0, with 0.77 times the 371. In the trial, the end of the fade meets the second beat, so the earlier work does not only move the slowest block to another one.
+- The figures of one build depend on where the linker puts the code. Two images that differ only in the trial gave figures for the other songs that are up to 5 apart, so the changes of up to 2 on CPU1 say nothing.
+- A load of another kind of instrument still copies an empty one. This takes about 28 more, 7 for the copy and 21 for its 44 lines of constants (calculated), so it fits too.
+- The function that starts the patch after the fade would save about 12 in RAM, for 1,692 bytes. The preparation of the targets would save 8 in the block at the end of the fade, for 4,370 bytes (estimates from the misses). No room is left for them.
+- No such build has run on the unit. For the build before, the model was 0.2% too low for CPU0 in `song-load`, and 2% to 4% in the other songs.
+
+##### Earlier Lists
 
 An earlier form of the engine and of the model, with 520 cycles for each miss, compared these variants (estimates):
 
@@ -811,7 +839,7 @@ The interrupts stay in the flash. The figures of this part and of the traced mis
 - If all functions with a missing line in an interrupt had no miss, the songs would take 851, 911, 980, and 1,140 thousand cycles, or 2.7, 6.8, 3.5, and 6.5% less. This is an upper bound for code in RAM, because these functions include the main loop.
 - Blank uses 6 lines and Read 17. The poll of USB, once in a millisecond, uses about 69. Together with the end of a sweep, the usual interrupts touch 96 lines, or 6 KiB, and the functions that hold them have about 10.5 KiB. Only 4,352 bytes are left in RAM, and CPU1 needs them.
 - The rule for the recovery forbids it in any case. The poll handles the `7D` message, and the scan runs in the same interrupt, so a bad copy of either would stop the recovery.
-- Fewer lines would have to come from the poll, which is mostly the USB driver of `fm1`. The bound above also holds for this. Even at the bound, `song-slowest` would not fit. `song-load` would get room on CPU0, with 337 of the 371, which is the only case for a smaller poll.
+- Fewer lines would have to come from the poll, which is mostly the USB driver of `fm1`. The bound above also holds for this. Even at the bound, `song-slowest` would not fit. `song-load` would have got room on CPU0, with 337 of the 371. It has this room now without a smaller poll.
 
 The misses that stay were traced in the slowest block of `song-busy`, line by line, with the same caches:
 
