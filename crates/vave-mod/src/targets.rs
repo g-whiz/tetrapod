@@ -660,7 +660,7 @@ impl Targets {
         self.by_parameter.get(parameter.position())?.position()
     }
 
-    /// Adds bits to the sources of the target with this position.
+    /// Lists the targets of the patch with their connections, in place of the old ones.
     fn list_targets(&mut self, patch: &Patch) {
         self.detach();
         let connections = patch.connections();

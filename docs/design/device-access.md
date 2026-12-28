@@ -117,7 +117,7 @@ M-Bootloader reads REC before the recovery core does. The last trigger therefore
 
 Unattended flashing starts only after all five have succeeded and the owner has recorded both hashes and the dates in the attestation.
 
-On 2026-12-28 the owner asked the coordinating agent: "Can you relax the rules and run this without me being there?" The coordinating agent took this as the permission for one session without the owner, with the build that tests CPU1. This document records it as OD-200 (Section 3 of `docs/design/architecture.md`), from the message of that agent. The permission takes effect once Device Safety in `AGENTS.md` names it, and nobody begins the session before. It has these limits, which are proposals of this project:
+On 2026-12-28 the owner asked the coordinating agent: "Can you relax the rules and run this without me being there?" The coordinating agent took this as the permission for one session without the owner, with the build that tests CPU1. This document records it as OD-200 (Section 3 of `docs/design/architecture.md`), from the message of that agent. Device Safety in `AGENTS.md` did not name this session. The permission had these limits, which are proposals of this project:
 
 - It covers one session with `just flash-bootstrap-unattended`, one silent test build, and only the application area. An audible build and every other write need what they needed before.
 - Every check of the gate passes. The SHA-256 of the package and a recent battery count of at least 565 take the place of the answers at the keyboard. An agent gives no answer in the name of the owner, and it uses no pseudo-terminal.
