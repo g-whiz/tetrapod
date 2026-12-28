@@ -407,6 +407,78 @@ assemble_calls "${work}/loop.elf" <<'EOF'
     rts
 EOF
 
+# Links an image with the start of the second processor, whose lines after its interrupt
+# setting are on standard input, and a function that runs the illegal instruction.
+assemble_second_core() {
+    local lines
+    lines="$(cat)"
+    assemble_calls "$1" <<EOF
+    rts
+    .globl vave_second_core_entry
+    .type vave_second_core_entry,@function
+vave_second_core_entry:
+    cli
+    r0 = 0
+    icfg = r0
+${lines}
+    .globl vave_second_core_main
+    .type vave_second_core_main,@function
+vave_second_core_main:
+    sp += -20
+1:
+    goto 1b
+    .globl $2
+    .type $2,@function
+$2:
+    .long 0x1e01e800
+    goto 1b
+EOF
+}
+second_stacks='    usp = 0x01c7ec00
+    sp = 0x01c7ef00
+    ssp = 0x01c7ef00'
+assemble_second_core "${work}/second-core.elf" vave_second_core_fault <<EOF
+${second_stacks}
+    reti = vave_second_core_main
+    rti
+EOF
+assemble_second_core "${work}/second-illegal.elf" other_fault <<EOF
+${second_stacks}
+    reti = vave_second_core_main
+    rti
+EOF
+assemble_second_core "${work}/second-target.elf" vave_second_core_fault <<EOF
+${second_stacks}
+    reti = other
+    rti
+EOF
+assemble_second_core "${work}/second-stack.elf" vave_second_core_fault <<EOF
+${second_stacks/ec00/ed00}
+    reti = vave_second_core_main
+    rti
+EOF
+
+# Links an image whose reader of the flash settings holds the lines on standard input.
+assemble_reader() {
+    local name=_RNvNtCsabc_13vave_firmware13flash_reading18read_flash_setting
+    {
+        printf '    .globl %s\n    .type %s,@function\n%s:\n' "${2:-${name}}" "${2:-${name}}" "${2:-${name}}"
+        cat
+        printf '    rts\n'
+    } | assemble "$1.o"
+    link_at 0x02000120 "$1"
+}
+flash_reads='    r2 = 0x40200
+    r0 = [r2+0]
+    r2 = 0x40204
+    r1 = [r2+0]'
+assemble_reader "${work}/flash-reads.elf" <<<"${flash_reads}"
+assemble_reader "${work}/flash-reads-elsewhere.elf" other <<<"${flash_reads}"
+assemble_reader "${work}/flash-reads-twice.elf" <<<"${flash_reads}"$'\n'"${flash_reads}"
+assemble_reader "${work}/flash-write.elf" <<<"${flash_reads/r1 = \[r2+0\]/[r2+0] = r1}"
+assemble_reader "${work}/flash-other-register.elf" <<<"${flash_reads/r1 = \[r2+0\]/r1 = [r3+0]}"
+assemble_reader "${work}/flash-other-address.elf" <<<"${flash_reads/0x40204/0x40208}"
+
 # Links an image with one function of the engine, which holds the lines on standard input.
 assemble_engine() {
     {
@@ -646,6 +718,12 @@ for register in "${registers[@]}"; do
         "${root}/scripts/check-flash-code" "${work}/word-${register}.elf"
 done
 "${root}/scripts/check-flash-code" "${work}/other-constants.elf" >/dev/null
+"${root}/scripts/check-flash-code" "${work}/flash-reads.elf" >/dev/null
+for file in elsewhere:0x40200 twice:0x40200 write:0x40204 other-register:0x40204 other-address:0x40208; do
+    path="${work}/flash-reads-${file%:*}.elf"
+    [[ -f "${path}" ]] || path="${work}/flash-${file%:*}.elf"
+    expect_failure "holds ${file#*:}, a register of the flash controller" "${root}/scripts/check-flash-code" "${path}"
+done
 expect_failure "it holds no instruction" "${root}/scripts/check-flash-code" "${work}/data-only.elf"
 expect_failure "other at 0x0 jumps to 0x1f00006, which is outside the image" "${root}/scripts/check-flash-code" "${work}/far-call.elf"
 expect_failure "other at 0x0 jumps to 0x100004, which is outside the image" "${root}/scripts/check-flash-code" "${work}/far-jump.elf"
@@ -656,6 +734,10 @@ expect_depth_failure() {
 }
 expect_depth_failure "of the recovery core 0 times, and the list says" plain-calls.elf
 expect_depth_failure "of the recovery core 0 times, and the list says" zeros.elf
+expect_depth_failure "of the recovery core 0 times, and the list says" second-core.elf
+expect_depth_failure "other_fault holds the instruction '<unknown>'" second-illegal.elf
+expect_depth_failure "in place of 'reti = " second-target.elf
+expect_depth_failure "in place of 'usp = " second-stack.elf
 expect_depth_failure "the list has no such call" register-call.elf
 expect_depth_failure "other jumps to an address in a register" register-jump.elf
 expect_depth_failure "other holds the instruction 'sp = r4'" register-stack.elf

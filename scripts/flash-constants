@@ -19,6 +19,10 @@ in an aligned word of the image, and a call or a jump to an address outside the
 sections, such as a function of the ROM. DISASSEMBLY is the output with -d,
 SECTIONS that with -h. Prints each one and exits 1 when there is one.
 
+One function of a test build may read the control register and the clock register of the
+flash controller. There, each address may stand once, and only directly before a load
+through the register that holds it.
+
 Finds nothing that code computes, not even a register from a base and an offset,
 and no address of the ROM in a register, because no source gives these addresses."""
 
@@ -32,6 +36,13 @@ JUMP = re.compile(r"\b(call|goto) (-?\d+)\b(?: <)?")
 SECTION = re.compile(r"\s*\d+ .*\s([0-9a-f]{8}) ([0-9a-f]{8}) [0-9a-f]{8} \S")
 
 
+# The function that reads the settings of the flash controller, and the registers with them.
+READER = re.compile(r"_RNvNt(?:Cs\w+_)13vave_firmware13flash_reading18read_flash_setting")
+READ = (0x40200, 0x40204)
+FLASH_WINDOW = 0x02000000
+CONSTANT = re.compile(r"(r\d+) = (\d+|0x[0-9A-Fa-f]+)")
+
+
 def register(value):
     """The name of the range, if value is the address of a register, which has 32 bits."""
     return next((name for (start, end), name in REGISTERS if start <= value < end and value % 4 == 0), None)
@@ -40,6 +51,7 @@ def register(value):
 def findings(disassembly, sections, image):
     function = "no function"
     instructions = 0
+    lines = []
     for line in disassembly:
         if found := FUNCTION.match(line):
             function = found[1]
@@ -51,7 +63,19 @@ def findings(disassembly, sections, image):
             end = place + len(bytes.fromhex(code))
         except ValueError:
             continue
+        lines.append((function, place, end, text.strip()))
+    allowed = {}
+    for (function, place, end, text), (_, _, _, following) in zip(lines, lines[1:]):
+        held = CONSTANT.fullmatch(text)
+        if not held or not READER.fullmatch(function):
+            continue
+        value = int(held[2], 0)
+        if value in READ and value not in allowed and re.fullmatch(rf"r\d+ = \[{held[1]}\+0\]", following):
+            allowed[value] = place, end
+    for function, place, end, text in lines:
         instructions += 1
+        if (place, end) in allowed.values():
+            continue
         jumps = [int(offset) for _, offset in JUMP.findall(text)]
         for offset in jumps:
             if not any(start <= end + offset < start + size for start, size in sections):
@@ -61,7 +85,12 @@ def findings(disassembly, sections, image):
                 yield f"{function} at {place:#x} holds {int(number, 0):#x}, a register of {name}"
     if instructions == 0:
         yield "it holds no instruction"
-    for (word,) in struct.iter_unpack("<I", image[: len(image) & ~3]):
+    # The image begins with its first section in flash. Those in RAM have lower addresses.
+    base = min((start for start, _ in sections if start >= FLASH_WINDOW), default=0)
+    for number, (word,) in enumerate(struct.iter_unpack("<I", image[: len(image) & ~3])):
+        address = base + 4 * number
+        if any(place <= address < end for place, end in allowed.values()):
+            continue
         if name := register(word):
             yield f"a word of the image holds {word:#x}, a register of {name}"
 

@@ -76,11 +76,18 @@ mod device {
         ptr::with_exposed_provenance_mut,
     };
 
+    use vave_recovery::Mailbox;
+
     use crate::panel_lines::{PORT_A_ADDRESS, PORT_A_LIGHTS, PORT_H_ADDRESS, PORT_H_LIGHTS};
 
     const VECTORS: usize = 0x01c7_fe00;
     const CONFIGURATION: usize = 0x01ee_f100;
     const EXCEPTION_CAUSES: usize = 0x01ee_f0d4;
+    /// The same causes of the second processor.
+    const SECOND_CAUSES: usize = 0x01ee_f2d4;
+    /// The key of the debug registers. The word after it holds the causes that both
+    /// processors share.
+    const ACCESS_KEY: usize = 0x01ee_e240;
 
     // The return from an interrupt differs from the return of a function, and
     // the interrupted code expects the registers that a function may change to
@@ -104,6 +111,7 @@ mod device {
     // An exception may come from a bad stack pointer, so its entry uses no
     // stack. Nothing feeds the watchdog any more, so it resets the chip. The
     // lights go off first, because a lit one would get its full current until then.
+    // The second processor only stores what it knows and stops, and the first one goes on.
     global_asm!(
         ".section .text.vave_exception_entry,\"ax\",@progbits",
         ".p2align 1",
@@ -111,6 +119,23 @@ mod device {
         "vave_exception_entry:",
         "cli",
         "csync",
+        "r0 = cnum",
+        "if (r0 == 0) goto 2f",
+        "r0 = {fault}",
+        "r1 = {causes}",
+        "r1 = [r1+0]",
+        "[r0+4] = r1",
+        "r1 = reti",
+        "[r0+8] = r1",
+        "r1 = {access_key}",
+        "r1 = [r1+4]",
+        "[r0+12] = r1",
+        "csync",
+        "r1 = {marker}",
+        "[r0+0] = r1",
+        "csync",
+        "3: goto 3b",
+        "2:",
         "r0 = {port_a}",
         "r1 = [r0+0]",
         "r2 = {dark_a}",
@@ -123,6 +148,10 @@ mod device {
         "[r0+0] = r1",
         "csync",
         "1: goto 1b",
+        fault = const Mailbox::FAULT,
+        causes = const SECOND_CAUSES,
+        access_key = const ACCESS_KEY,
+        marker = const Mailbox::FAULT_MARKER,
         port_a = const PORT_A_ADDRESS,
         dark_a = const !PORT_A_LIGHTS,
         port_h = const PORT_H_ADDRESS,

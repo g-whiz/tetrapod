@@ -42,7 +42,9 @@
 //! - `recovery-test`: Makes a test build. It takes messages that make the image
 //!   fail on purpose, gives the recovery core the limits of a test build, and
 //!   replaces every sample of the audio output with silence. It also lights five
-//!   buttons, to compare a pulse, a blink, and steady dim lights. It turns on the
+//!   buttons, to compare a pulse, a blink, and steady dim lights. It carries out the steps
+//!   of the test of the second processor, which no other build starts, and times single
+//!   instructions and the parts of the service interrupt. It turns on the
 //!   feature `measurement` of `vave-app`. Off by default.
 
 #![cfg_attr(target_os = "none", no_std, no_main, feature(asm_experimental_arch))]
@@ -50,12 +52,23 @@
 mod clock;
 #[cfg(feature = "emulator-log")]
 mod emulator_log;
+#[cfg(feature = "recovery-test")]
+mod flash_reading;
+#[cfg(feature = "recovery-test")]
+mod instruction_cases;
 mod panel_lines;
 mod panel_setup;
 mod ram_code;
 mod recovery;
+mod retained;
 mod scanner;
+#[cfg(feature = "recovery-test")]
+mod second_core;
 mod service;
+#[cfg(feature = "recovery-test")]
+mod small_worker;
+#[cfg(feature = "recovery-test")]
+mod stall_counters;
 mod status;
 mod stop;
 #[cfg(feature = "recovery-test")]
@@ -73,6 +86,8 @@ use fm1::{
 use static_cell::ConstStaticCell;
 use vave_app::{App, BLOCK_FRAMES, Block, Input, LoadReport, REGION_HEIGHT, Storage, Time};
 use vave_recovery::{Path, SysExReader, sysex_bytes};
+#[cfg(feature = "recovery-test")]
+use {fm1::power::SupplySetup, vave_app::BothCores, vave_recovery::STATUS_MESSAGE};
 
 use crate::{service::handle as handle_service, status::Status};
 
@@ -115,9 +130,9 @@ fn run() -> ! {
     // and TIMER4. No peripheral that needs a clock is in use yet.
     let clock = unsafe { clock::set_up() };
     #[cfg(feature = "recovery-test")]
-    test_commands::store_second_core();
-    #[cfg(feature = "recovery-test")]
     let without_usb = test_commands::fail_start_if_told();
+    #[cfg(feature = "recovery-test")]
+    let second_core = second_core::run_step_if_told();
     // SAFETY: The start-up code has set up RAM and runs on CPU0 with interrupts
     // masked. The recovery core has used the timer, the bridge to the power
     // domain, and the pins of one key, all of which the board sets up again, and
@@ -134,6 +149,8 @@ fn run() -> ! {
     // Nothing in the image uses the memory-copy unit but the driver.
     unsafe { service::start(board.timer2, usb, board.panel, core) };
 
+    #[cfg(feature = "recovery-test")]
+    let has_supplies = matches!(board.supply_setup, SupplySetup::Complete { .. });
     let display = panel_setup::start(board.display);
 
     #[cfg(feature = "emulator-log")]
@@ -145,7 +162,12 @@ fn run() -> ! {
     };
     let status = Status::new(clock, power, refused);
     match board.audio.into_stream_with_frames() {
-        Ok(stream) => Device::new(app, stream, status, display).run(),
+        Ok(stream) => {
+            let mut device = Device::new(app, stream, status, display);
+            #[cfg(feature = "recovery-test")]
+            device.take_second_core(second_core, has_supplies);
+            device.run()
+        }
         Err(error) => report(error),
     }
     stop::halt()
@@ -177,6 +199,10 @@ struct Device {
     last_interrupt: (Time, u32),
     #[cfg(feature = "recovery-test")]
     commands: test_commands::TestCommands,
+    #[cfg(feature = "recovery-test")]
+    second_core: Option<second_core::SecondCore>,
+    #[cfg(feature = "recovery-test")]
+    instructions: instruction_cases::InstructionCases,
 }
 
 impl Device {
@@ -198,7 +224,42 @@ impl Device {
             last_interrupt: (now(), cycles()),
             #[cfg(feature = "recovery-test")]
             commands: test_commands::TestCommands::new(),
+            #[cfg(feature = "recovery-test")]
+            second_core: None,
+            #[cfg(feature = "recovery-test")]
+            instructions: instruction_cases::InstructionCases::new(),
         }
+    }
+
+    /// Takes over the second processor, if a step of its test goes on, and replaces the
+    /// instrument with the measurement of both processors if this is the step.
+    #[cfg(feature = "recovery-test")]
+    fn take_second_core(
+        &mut self,
+        mut second_core: Option<second_core::SecondCore>,
+        has_supplies: bool,
+    ) {
+        if let (Some(core), Some(app)) = (&mut second_core, &mut self.app)
+            && core.may_measure(has_supplies)
+        {
+            app.begin_split();
+        }
+        self.second_core = second_core;
+    }
+
+    /// Goes on with a step of the test of the second processor or with the times of the
+    /// instructions.
+    #[cfg(feature = "recovery-test")]
+    fn test(&mut self) {
+        if let Some(core) = &mut self.second_core {
+            core.run();
+            if let Some(app) = &mut self.app
+                && let BothCores::Ended { wrong_blocks } = app.step_split(core)
+            {
+                core.note_end(wrong_blocks);
+            }
+        }
+        self.instructions.run();
     }
 
     /// Plays after a muted start.
@@ -214,6 +275,8 @@ impl Device {
             self.take_messages();
             let has_played = self.play();
             self.take_inputs();
+            #[cfg(feature = "recovery-test")]
+            self.test();
             if !has_played {
                 self.draw();
             }
@@ -243,16 +306,30 @@ impl Device {
                 let Some(message) = self.reader.push(byte) else {
                     continue;
                 };
-                self.status.take(message, || LoadReport {
-                    has_display: self.display.is_some(),
-                    ..self
+                self.status.take(message, || {
+                    let load = self
                         .app
                         .as_mut()
-                        .map_or_else(LoadReport::default, App::take_load)
+                        .map_or_else(LoadReport::default, App::take_load);
+                    #[cfg(feature = "recovery-test")]
+                    let load = self.instructions.take_report(load);
+                    LoadReport {
+                        has_display: self.display.is_some(),
+                        ..load
+                    }
                 });
                 #[cfg(feature = "recovery-test")]
                 {
+                    Status::take_second_core(message);
+                    if message == STATUS_MESSAGE
+                        && let Some(core) = &mut self.second_core
+                    {
+                        core.note_status();
+                    }
                     self.commands.take(message);
+                    if self.commands.take_instructions() {
+                        self.instructions.start();
+                    }
                     if self.commands.take_demo()
                         && let Some(app) = &mut self.app
                     {

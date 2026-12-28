@@ -33,8 +33,8 @@ pub(crate) struct Loaded(());
 pub(crate) fn load() -> Result<Loaded, CodeWindows> {
     #[cfg(all(target_os = "none", feature = "recovery-test"))]
     {
-        let found = section::windows();
-        crate::test_commands::retained::CODE_WINDOWS.write(found.to_words());
+        let found = windows();
+        crate::retained::CODE_WINDOWS.write(found.to_words());
         if !found.allow_code() {
             return Err(found);
         }
@@ -43,6 +43,18 @@ pub(crate) fn load() -> Result<Loaded, CodeWindows> {
         }
     }
     Ok(Loaded(()))
+}
+
+#[cfg(all(target_os = "none", feature = "recovery-test"))]
+pub(crate) use section::windows;
+
+/// Stands for windows that hold nothing.
+#[cfg(all(not(target_os = "none"), feature = "recovery-test"))]
+pub(crate) const fn windows() -> CodeWindows {
+    CodeWindows {
+        windows: [[0; 2]; 2],
+        code: [0; 2],
+    }
 }
 
 #[cfg(all(target_os = "none", feature = "recovery-test"))]
@@ -69,7 +81,9 @@ mod section {
         safe static __ram_code_load: [u32; 0];
     }
 
-    pub(super) fn windows() -> CodeWindows {
+    /// Returns the windows of addresses from which the processor may run code, and where the
+    /// functions in RAM lie.
+    pub(crate) fn windows() -> CodeWindows {
         // SAFETY: Each address is an aligned register of the processor, and reading it
         // changes nothing.
         let read = |address| unsafe { with_exposed_provenance::<u32>(address).read_volatile() };

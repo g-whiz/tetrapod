@@ -12,9 +12,12 @@ use vave_recovery::{
     SupplyFlags, status_answer,
 };
 
+#[cfg(feature = "recovery-test")]
+use vave_recovery::SECOND_CORE_MESSAGES;
+
 use crate::{
     clock::{Clock, TIMED_ADDITIONS},
-    scanner,
+    retained, scanner,
 };
 
 /// The answer that waits for the service interrupt.
@@ -127,6 +130,19 @@ impl Status {
         }
     }
 
+    /// Answers a request for one half of what the test of the second processor has shown.
+    #[cfg(feature = "recovery-test")]
+    pub(crate) fn take_second_core(message: [u8; MESSAGE_BYTES]) {
+        let half = SECOND_CORE_MESSAGES
+            .iter()
+            .position(|request| *request == message);
+        if let Some(half) = half
+            && !ANSWER.is_full()
+        {
+            ANSWER.put(crate::second_core::answer().to_message(half == 1));
+        }
+    }
+
     fn report(&self) -> StatusReport {
         StatusReport {
             has_switched_clock: self.clock.switched,
@@ -139,6 +155,7 @@ impl Status {
             }),
             is_test_build: cfg!(feature = "recovery-test"),
             has_refused_ram_code: self.refused.is_some(),
+            has_failed_hold: retained::boot_record().is_some_and(|record| record.hold().has_failed),
             uptime_s: self.seconds,
         }
     }

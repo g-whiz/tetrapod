@@ -28,6 +28,13 @@ crates/vave-firmware/src/scanner.rs
 crates/vave-firmware/src/panel_lines.rs
 crates/vave-firmware/src/panel_setup.rs
 crates/vave-firmware/src/ram_code.rs
+crates/vave-firmware/src/retained.rs
+crates/vave-firmware/src/second_core.rs
+crates/vave-firmware/src/second_core/device.rs
+crates/vave-firmware/src/small_worker.rs
+crates/vave-firmware/src/flash_reading.rs
+crates/vave-firmware/src/instruction_cases.rs
+crates/vave-firmware/src/stall_counters.rs
 crates/vave-firmware/src/recovery.rs
 crates/vave-firmware/src/service.rs
 crates/vave-firmware/src/status.rs
@@ -53,5 +60,6 @@ crates/vave-recovery/src/progress.rs
 crates/vave-recovery/src/rec_hold.rs
 crates/vave-recovery/src/record.rs
 crates/vave-recovery/src/second_core.rs
+crates/vave-recovery/src/second_core_answer.rs
 crates/vave-recovery/src/supervisor.rs
 crates/vave-recovery/src/sysex.rs

@@ -64,6 +64,24 @@ EXCEPTION_ENTRY = "vave_exception_entry"
 SERVICE_ENTRY = "vave_service_entry"
 # The interrupt of the 100 Hz clock, which the board support crate starts.
 TICK_ENTRY = "fm1_timer5_isr"
+# The start of the program on the second processor, which returns from an interrupt that
+# never was to reach the other stack pointer, and the program. The addresses are those of
+# its two stacks. Its guard covers the lowest 256 bytes of the first one.
+SECOND_ENTRY = "vave_second_core_entry"
+SECOND_MAIN = "vave_second_core_main"
+SECOND_STACK = (0x01C7C100, 0x01C7EC00)
+SECOND_START_STACK = 0x01C7EF00
+SECOND_START = [
+    "cli",
+    "r0 = 0",
+    "icfg = r0",
+    f"usp = {SECOND_STACK[1]}",
+    f"sp = {SECOND_START_STACK}",
+    f"ssp = {SECOND_START_STACK}",
+]
+# The function that runs an illegal instruction on purpose, and this instruction.
+FAULT = "vave_second_core_fault"
+ILLEGAL = 0x1E01E800
 RAM_CODE = ".ram_code"
 # The function that copies the code for RAM. The code is there once it returns.
 RAM_CODE_COPY = "vave_firmware::ram_code::load"
@@ -296,7 +314,13 @@ class Walk:
                 continue
             depths[address] = depth
             self.visit(address, name)
+            if name == SECOND_ENTRY:
+                self.second_start(address, start)
+                return Depth(0, [(name, 0)], False, False)
             code, after = image.decode(address)
+            if name == FAULT and address == start and image.word(address) == ILLEGAL:
+                paths.append((address + 4, depth))
+                continue
             onward = ends.get(address, after)
             jump, push, pop = JUMP.fullmatch(code), PUSH.fullmatch(code), POP.fullmatch(code)
             move, reset, table = MOVE.fullmatch(code), SET.fullmatch(code), TABLE.fullmatch(code)
@@ -354,6 +378,16 @@ class Walk:
             else:
                 paths.append((onward, depth))
         return Depth(largest, below or [(name, 0)], returns, interrupt)
+
+    def second_start(self, address, start):
+        """Checks every instruction of the start of the second processor."""
+        image = self.image
+        expected = [*SECOND_START, f"reti = {image.symbols.get(SECOND_MAIN)}", "rti"]
+        for wanted in expected:
+            code, after = image.decode(address)
+            if address < start or code != wanted:
+                raise Rejection(f"{SECOND_ENTRY} holds {code!r} at {address:#x} in place of {wanted!r}")
+            address = after
 
     def block(self, address, after, depth, onward, paths, ends):
         """Adds both parts of a condition that covers the next instructions. Its last
@@ -488,6 +522,8 @@ def check(directory, elf):
         ("main stack", symbols["__stack_top"] - symbols["__sstack_top"], [main]),
         ("stack of the interrupts", symbols["__sstack_top"] - symbols["__interrupt_stack_end"], interrupts),
     ]
+    if SECOND_ENTRY in symbols:
+        stacks.append(("stack of the second processor", SECOND_STACK[1] - SECOND_STACK[0], [depths[symbols[SECOND_MAIN]]]))
     lines = []
     for name, size, parts in stacks:
         used = sum(depth.bytes for depth in parts)
