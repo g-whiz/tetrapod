@@ -213,8 +213,8 @@ adds_to_ram '11vave_engine*no_such_function' 'the image holds no other function 
 sed --in-place 's/^const RAM_CODE_BYTES: u32 = .*/const RAM_CODE_BYTES: u32 = 64 * 1024;/' crates/vave-firmware/build.rs
 fails_to_build "the code for RAM is too large"
 cp -- "${root}/crates/vave-firmware/build.rs" crates/vave-firmware/build.rs
-sed --in-place 's/^const SECOND_CORE_BYTES: u32 = .*/const SECOND_CORE_BYTES: u32 = 64 * 1024;/' crates/vave-firmware/build.rs
-fails_to_build "the code for RAM leaves no room for the second core"
+sed --in-place 's/^const RESERVED_BYTES: u32 = .*/const RESERVED_BYTES: u32 = 64 * 1024;/' crates/vave-firmware/build.rs
+fails_to_build "the code for RAM leaves no reserve below the stacks"
 cp -- "${root}/crates/vave-firmware/build.rs" crates/vave-firmware/build.rs
 printf '%s\n' '11vave_engine*' '8vave_dsp*' '8vave_mod*' '8vave_seq*' >"${ram_code}"
 fails_to_build "the code for RAM is too large"

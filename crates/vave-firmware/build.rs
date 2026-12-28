@@ -68,7 +68,7 @@ __ram_code_start = ADDR(.ram_code);
 __ram_code_end = ADDR(.ram_code) + SIZEOF(.ram_code);
 __ram_code_load = LOADADDR(.ram_code);
 ASSERT(SIZEOF(.ram_code) <= {RAM_CODE_BYTES}, \"the code for RAM is too large\")
-ASSERT(__ram_code_end + {RESERVED_BYTES} <= __interrupt_stack_end, \"the code for RAM leaves no room for the second core\")
+ASSERT(__ram_code_end + {RESERVED_BYTES} <= __interrupt_stack_end, \"the code for RAM leaves no reserve below the stacks\")
 ASSERT(ADDR(.ram_code) >= __data_end, \"the start-up code would copy a part of the code for RAM\")
 ASSERT((__ram_code_load & 3) == 0, \"the code for RAM does not start at a word in the flash\")
 "
