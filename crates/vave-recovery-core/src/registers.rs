@@ -1,6 +1,6 @@
 use core::ptr::with_exposed_provenance_mut;
 
-use vave_recovery::{Record, interface::BOOT_RECORD_ADDRESS};
+use vave_recovery::{Mailbox, Record, SecondCoreStart, interface::BOOT_RECORD_ADDRESS};
 
 pub(crate) const CORE_RESET: Word = Word::new(0x1_0000);
 pub(crate) const SYSTEM_RESET_CAUSE: Word = Word::new(0x1_00c0);
@@ -26,6 +26,9 @@ pub(crate) const FAULTS_ENABLE: Word = Word::new(0x01ee_e340);
 pub(crate) const WRITE_LIMIT: Word = Word::new(0x01ee_e348);
 
 pub(crate) const BOOT_RECORD: [Word; Record::WORDS] = Word::array(BOOT_RECORD_ADDRESS);
+pub(crate) const SECOND_CORE_START: [Word; SecondCoreStart::WORDS] =
+    Word::array(SecondCoreStart::ADDRESS);
+pub(crate) const MAILBOX_COUNTER: Word = Word::new(Mailbox::COUNTER);
 pub(crate) const ROM_REQUEST: [Word; 4] = Word::array(0x01c7_fd80);
 
 /// A word at a fixed address outside the memory that Rust manages: a register,

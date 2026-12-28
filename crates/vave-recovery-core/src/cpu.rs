@@ -1,6 +1,11 @@
 //! The instructions and the control registers of CPU0 that the core needs.
 
-use crate::registers::{ACCESS_KEY, CPU1_CONTROL, FAULTS_CLEAR, FAULTS_ENABLE, WRITE_LIMIT};
+use vave_recovery::{Hold, SecondCoreStart};
+
+use crate::registers::{
+    ACCESS_KEY, CPU1_CONTROL, FAULTS_CLEAR, FAULTS_ENABLE, MAILBOX_COUNTER, SECOND_CORE_START,
+    TIMER4_CONTROL, TIMER4_COUNT, WRITE_LIMIT,
+};
 
 const CPU1_HOLD: u32 = 1 << 1;
 const CPU1_RUN: u32 = 1 << 3;
@@ -47,14 +52,15 @@ fn cpu1_is_held() -> bool {
     CPU1_CONTROL.read() & CPU1_HOLD != 0
 }
 
-/// Holds CPU1, unless it is held already, as it is until something starts it.
+/// Holds CPU1, unless it is held already, as it is until something starts it. Returns
+/// whether it ran and whether the hold failed.
 ///
 /// The run bit cannot decide this, because on the chip it reads 0 even while CPU1
 /// runs. The caller goes on when the hold does not read back, because a request
 /// for download mode beside a running CPU1 is better than none.
-pub(crate) fn hold_cpu1() {
+pub(crate) fn hold_cpu1() -> Hold {
     if cpu1_is_held() {
-        return;
+        return Hold::default();
     }
     // The hold can cut off a bus access of CPU1, which would raise a fault.
     let access = ACCESS_KEY.read() & 1 != 0;
@@ -77,6 +83,32 @@ pub(crate) fn hold_cpu1() {
     FAULTS_ENABLE.write(enabled);
     synchronize();
     set_debug_access(access);
+    Hold {
+        has_failed: !cpu1_is_held(),
+        found_running: true,
+    }
+}
+
+/// What the start finds of TIMER4, which the core restarts.
+pub(crate) fn timer_before_start() -> [u32; 2] {
+    [TIMER4_CONTROL.read(), TIMER4_COUNT.read()]
+}
+
+/// Looks at CPU1 twice, with 1 ms of the running timer between, and stores what it found.
+pub(crate) fn record_cpu1(timer: [u32; 2]) {
+    let look = || (CPU1_CONTROL.read(), MAILBOX_COUNTER.read());
+    let first = look();
+    crate::timer::wait_us(1_000);
+    let second = look();
+    let found = SecondCoreStart {
+        controls: [first.0, second.0],
+        counters: [first.1, second.1],
+        timer,
+    };
+    for (word, value) in SECOND_CORE_START.into_iter().zip(found.to_words()) {
+        word.write(value);
+    }
+    synchronize();
 }
 
 /// Lets CPU0 write to all of its RAM.

@@ -1,3 +1,5 @@
+use core::ops::Range;
+
 use crate::record::{CHECKSUM_SEED, update_checksum};
 
 const MARKER: u32 = u32::from_le_bytes(*b"VBPC");
@@ -44,9 +46,15 @@ impl CodeWindows {
     #[must_use]
     pub fn allow_code(&self) -> bool {
         let [start, end] = self.code;
+        self.allow(start..end)
+    }
+
+    /// Returns whether one window holds all of `code`.
+    #[must_use]
+    pub fn allow(&self, code: Range<u32>) -> bool {
         self.windows
             .iter()
-            .any(|[first, last]| *first <= start && end.saturating_sub(1) <= *last)
+            .any(|[first, last]| *first <= code.start && code.end.saturating_sub(1) <= *last)
     }
 
     /// Reads the record, and returns `None` for any words that are not one.

@@ -1,5 +1,5 @@
 use crate::{
-    LoadReport,
+    LoadReport, Step,
     sysex::{MESSAGE_BYTES, MESSAGE_HEADER, join, join_pair, split},
 };
 
@@ -31,6 +31,7 @@ const EXTERNAL_POWER: u8 = 1;
 const CHARGER_ENABLED: u8 = 1 << 1;
 const CHARGE_FULL: u8 = 1 << 2;
 const RAM_CODE_REFUSED: u8 = 1 << 3;
+const HOLD_FAILED: u8 = 1 << 4;
 const TEST_BUILD: u8 = 1 << 5;
 const SUPPLY_READ: u8 = 1 << 6;
 
@@ -55,6 +56,10 @@ pub struct SupplyFlags {
     clippy::exhaustive_structs,
     reason = "the firmware fills every field, and another set needs another version"
 )]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each one is a flag of the message, and none depends on another one"
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StatusReport {
     /// Whether the firmware switched the clock. It found the clock switched otherwise.
@@ -70,6 +75,9 @@ pub struct StatusReport {
     /// Whether the firmware runs without its sounds, because the processor may not run code
     /// from their place in RAM.
     pub has_refused_ram_code: bool,
+    /// Whether the boot record says that a hold of the second processor has failed, so it may
+    /// still run.
+    pub has_failed_hold: bool,
     /// The seconds since the main loop started.
     pub uptime_s: u32,
 }
@@ -96,6 +104,7 @@ impl StatusReport {
     ///     supply: None,
     ///     is_test_build: false,
     ///     has_refused_ram_code: false,
+    ///     has_failed_hold: false,
     ///     uptime_s: 200,
     /// };
     /// assert_eq!(report.to_bytes(), [1, 25, 1, 4, 100, 0, 0, 1, 72]);
@@ -123,7 +132,8 @@ impl StatusReport {
             battery_low,
             supply
                 | flag(self.is_test_build, TEST_BUILD)
-                | flag(self.has_refused_ram_code, RAM_CODE_REFUSED),
+                | flag(self.has_refused_ram_code, RAM_CODE_REFUSED)
+                | flag(self.has_failed_hold, HOLD_FAILED),
             uptime_high,
             uptime_middle,
             uptime_low,
@@ -158,6 +168,7 @@ impl StatusReport {
             }),
             is_test_build: is_set(TEST_BUILD),
             has_refused_ram_code: is_set(RAM_CODE_REFUSED),
+            has_failed_hold: is_set(HOLD_FAILED),
             uptime_s: join([0, uptime_high, uptime_middle, uptime_low]),
         };
         (report.to_bytes() == bytes).then_some(report)
@@ -185,6 +196,9 @@ pub fn status_answer(report: StatusReport, load: LoadReport) -> [u8; STATUS_BYTE
 }
 
 /// A command that only a test build obeys, most of them by failing on purpose.
+///
+/// The commands of the steps for the second processor work only while the count of starts is
+/// 0, and every one of them first lets the watchdog reset the chip.
 #[expect(
     clippy::exhaustive_enums,
     reason = "a test build obeys every command, and a host names each"
@@ -207,6 +221,10 @@ pub enum TestCommand {
     FailStartsWithoutUsb,
     /// Plays the demo song, which breaks nothing.
     PlayDemo,
+    /// Carries out a step of the test of the second processor.
+    SecondCore(Step),
+    /// Times single instructions, the interrupt, and the counters of the processor.
+    TimeInstructions,
 }
 
 impl TestCommand {
@@ -214,7 +232,7 @@ impl TestCommand {
     pub const HOLD_SECONDS: u32 = 4;
 
     /// Every command.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 15] = [
         Self::StopMainLoop,
         Self::HoldMainLoop,
         Self::StopAudio,
@@ -223,6 +241,13 @@ impl TestCommand {
         Self::FailStartsStopped,
         Self::FailStartsWithoutUsb,
         Self::PlayDemo,
+        Self::SecondCore(Step::Retention),
+        Self::SecondCore(Step::Hold),
+        Self::SecondCore(Step::Reset),
+        Self::SecondCore(Step::EndlessWork),
+        Self::SecondCore(Step::Fault),
+        Self::SecondCore(Step::BothCores),
+        Self::TimeInstructions,
     ];
 
     /// Returns the message that carries the command.
@@ -247,6 +272,13 @@ impl TestCommand {
             Self::FailStartsStopped => 0x15,
             Self::FailStartsWithoutUsb => 0x16,
             Self::PlayDemo => 0x17,
+            Self::SecondCore(Step::Retention) => 0x18,
+            Self::SecondCore(Step::Hold) => 0x19,
+            Self::SecondCore(Step::Reset) => 0x1a,
+            Self::SecondCore(Step::EndlessWork) => 0x1b,
+            Self::SecondCore(Step::Fault) => 0x1c,
+            Self::SecondCore(Step::BothCores) => 0x1d,
+            Self::TimeInstructions => 0x1e,
         })
     }
 
@@ -259,7 +291,7 @@ impl TestCommand {
     }
 }
 
-const fn own_message(command: u8) -> [u8; MESSAGE_BYTES] {
+pub(crate) const fn own_message(command: u8) -> [u8; MESSAGE_BYTES] {
     let [start, manufacturer, v, b] = MESSAGE_HEADER;
     [start, manufacturer, v, b, command, 0xf7]
 }

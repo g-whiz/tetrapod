@@ -1,9 +1,23 @@
-use vave_recovery::{Reason, Record, StartDecision};
+use vave_recovery::{Hold, Reason, Record, StartDecision};
 
 use crate::random::Random;
 
 const POWER_ON: u8 = 1;
 const WATCHDOG: u8 = 1 << 2;
+
+const fn hold(has_failed: bool, found_running: bool) -> Hold {
+    Hold {
+        has_failed,
+        found_running,
+    }
+}
+
+const HOLDS: [Hold; 4] = [
+    hold(false, false),
+    hold(true, false),
+    hold(false, true),
+    hold(true, true),
+];
 
 fn started(record: Record) -> Record {
     match StartDecision::new(Some(record), WATCHDOG) {
@@ -16,6 +30,7 @@ fn every_record() -> impl Iterator<Item = Record> {
     let fresh = [Record::default()].into_iter();
     fresh
         .chain(Reason::ALL.map(Record::entering_download_mode))
+        .flat_map(|record| HOLDS.map(|hold| record.with_hold(hold)))
         .flat_map(|record| {
             let one = started(record);
             let two = started(one);
@@ -43,6 +58,17 @@ fn a_start_after_download_mode_runs_and_still_tells_the_reason() {
         let next = started(Record::entering_download_mode(reason));
         assert_eq!((next.count(), next.reason()), (1, reason.number()));
         assert_eq!(next.cleared().reason(), reason.number());
+    }
+}
+
+#[test]
+fn a_failed_hold_stays_in_the_record() {
+    for hold in HOLDS {
+        for reason in Reason::ALL {
+            let next = started(Record::entering_download_mode(reason).with_hold(hold));
+            assert_eq!((next.hold(), next.cleared().hold()), (hold, hold));
+            assert_eq!(next.reason(), reason.number());
+        }
     }
 }
 

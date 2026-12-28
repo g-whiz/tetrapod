@@ -1,6 +1,9 @@
 const MARKER: u32 = u32::from_le_bytes(*b"VBBR");
 const LAYOUT_VERSION: u32 = 1;
 const WATCHDOG_RESET: u8 = 1 << 2;
+/// The bits of the word of the reason that tell about the second processor.
+const HOLD_FAILED: u32 = 1 << 16;
+const FOUND_RUNNING: u32 = 1 << 17;
 
 /// Why the core last entered download mode, the state in which the ROM of the
 /// chip accepts firmware over USB.
@@ -90,8 +93,22 @@ impl StartDecision {
     }
 }
 
-/// The number of starts that have not proved themselves, and the reason for the
-/// last recovery action.
+/// What the core has found out about the second processor.
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "a new field is a new layout, which both sides must notice"
+)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Hold {
+    /// A hold did not read back at some time since the RAM lost its contents, so the
+    /// processor may still run.
+    pub has_failed: bool,
+    /// The processor was not held when the core last entered download mode.
+    pub found_running: bool,
+}
+
+/// The number of starts that have not proved themselves, the reason for the
+/// last recovery action, and what became of the second processor.
 ///
 /// It is kept in RAM that holds random contents after power-on, so
 /// [`from_words`](Self::from_words) takes nothing for granted.
@@ -99,6 +116,7 @@ impl StartDecision {
 pub struct Record {
     count: u32,
     reason: u32,
+    hold: Hold,
 }
 
 impl Record {
@@ -111,6 +129,10 @@ impl Record {
     const FRESH: Self = Self {
         count: 0,
         reason: 0,
+        hold: Hold {
+            has_failed: false,
+            found_running: false,
+        },
     };
 
     /// Returns the record that the core writes before it enters download mode.
@@ -118,23 +140,40 @@ impl Record {
     #[must_use]
     pub const fn entering_download_mode(reason: Reason) -> Self {
         Self {
-            count: 0,
             reason: reason.number(),
+            ..Self::FRESH
         }
+    }
+
+    /// Returns the same record with what is known about the second processor.
+    #[must_use]
+    pub const fn with_hold(self, hold: Hold) -> Self {
+        Self { hold, ..self }
     }
 
     /// Reads a record, and returns `None` for any words that are not one.
     #[must_use]
     pub fn from_words(words: [u32; Self::WORDS]) -> Option<Self> {
         let [_, _, count, reason, _] = words;
-        let record = Self { count, reason };
+        let record = Self {
+            count,
+            reason: reason & !(HOLD_FAILED | FOUND_RUNNING),
+            hold: Hold {
+                has_failed: reason & HOLD_FAILED != 0,
+                found_running: reason & FOUND_RUNNING != 0,
+            },
+        };
         (count <= Self::FAILED_START_LIMIT && record.to_words() == words).then_some(record)
     }
 
     /// Returns the words of the record, the last of which is the checksum of the others.
     #[must_use]
     pub fn to_words(self) -> [u32; Self::WORDS] {
-        let body = [MARKER, LAYOUT_VERSION, self.count, self.reason];
+        let flag = |is_set: bool, bit: u32| if is_set { bit } else { 0 };
+        let reason = self.reason
+            | flag(self.hold.has_failed, HOLD_FAILED)
+            | flag(self.hold.found_running, FOUND_RUNNING);
+        let body = [MARKER, LAYOUT_VERSION, self.count, reason];
         let checksum = body.into_iter().fold(CHECKSUM_SEED, update_checksum);
         let [marker, version, count, reason] = body;
         [marker, version, count, reason, checksum]
@@ -151,6 +190,12 @@ impl Record {
     #[must_use]
     pub const fn reason(self) -> u32 {
         self.reason
+    }
+
+    /// Returns what the core has found out about the second processor.
+    #[must_use]
+    pub const fn hold(self) -> Hold {
+        self.hold
     }
 
     /// Returns the same record with count 0.

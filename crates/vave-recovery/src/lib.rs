@@ -8,7 +8,8 @@
 //! firmware runs, [`StartDecision`] the one at a start, and [`RecHold`] reads the
 //! key. The module [`interface`] holds what the recovery core and the firmware
 //! that embeds it must agree on. The messages, [`StatusReport`], [`LoadReport`], [`ClockRecord`],
-//! [`CodeWindows`], [`SecondCore`], and [`FailingStarts`] are what the firmware and a host must agree on.
+//! [`CodeWindows`], [`FailingStarts`], [`SecondCoreStart`], [`StepReport`], and
+//! [`SecondCoreAnswer`] are what the firmware and a host must agree on.
 //!
 //! ```
 //! use vave_recovery::{Parameters, Reason, Record, Supervisor};
@@ -41,6 +42,7 @@ mod progress;
 mod rec_hold;
 mod record;
 mod second_core;
+mod second_core_answer;
 mod supervisor;
 mod sysex;
 
@@ -57,8 +59,12 @@ pub use packet_queue::PacketQueue;
 pub use parameters::Parameters;
 pub use progress::{Path, Progress, Reports};
 pub use rec_hold::{Contact, HoldState, RecHold};
-pub use record::{Reason, Record, StartDecision};
-pub use second_core::SecondCore;
+pub use record::{Hold, Reason, Record, StartDecision};
+pub use second_core::{
+    Mailbox, Phase, SecondCoreStart, Step, StepMark, StepOutcome, StepReport, judge_hold,
+    judge_reset,
+};
+pub use second_core_answer::{SECOND_CORE_ANSWERS, SECOND_CORE_MESSAGES, SecondCoreAnswer};
 pub use supervisor::{ANSWER_BYTES, Bridge, Duties, Supervisor};
 pub use sysex::{MESSAGE_BYTES, MESSAGE_HEADER, SysExReader, sysex_bytes};
 

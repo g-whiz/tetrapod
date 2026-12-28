@@ -26,7 +26,7 @@ mod timer;
 use core::ffi::c_void;
 
 use vave_recovery::{
-    ANSWER_BYTES, Bridge, Parameters, Path, Progress, Reason, StartDecision, Supervisor,
+    ANSWER_BYTES, Bridge, Hold, Parameters, Path, Progress, Reason, StartDecision, Supervisor,
     interface::{MARKER, STATE_BYTES, Table, VERSION},
 };
 
@@ -75,15 +75,22 @@ static RECOVERY_TABLE: Table = Table {
     reason = "the firmware passes the memory of the state as an address"
 )]
 unsafe extern "C" fn start(state: *mut c_void) {
+    let old_timer = cpu::timer_before_start();
     timer::start();
     let reset_cause = p33::reset_cause();
     if p33::start_watchdog().is_err() {
         download::enter(Reason::Watchdog);
     }
 
+    // The limit could cover the record.
     cpu::release_write_limit();
+    cpu::record_cpu1(old_timer);
+    let has_failed_hold = cpu::hold_cpu1().has_failed;
     let record = match StartDecision::new(boot_record::read(), reset_cause) {
-        StartDecision::Run(record) => record,
+        StartDecision::Run(record) => record.with_hold(Hold {
+            has_failed: record.hold().has_failed || has_failed_hold,
+            ..record.hold()
+        }),
         StartDecision::EnterDownloadMode(reason) => download::enter(reason),
     };
     let written = boot_record::write(record);
