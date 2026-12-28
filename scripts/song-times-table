@@ -30,7 +30,7 @@ With --cores, TIMES holds the output of step 8 of the test of the second process
 program prints what one core alone and both together take for each song, and how long
 work from the flash takes on CPU0 beside work of CPU1.
 
-With --instructions, TIMES holds the answers to at least 6 status requests, some seconds
+With --instructions, TIMES holds the answers to at least 7 status requests, some seconds
 after the test command time-instructions. The program prints the times of the instructions,
 the parts of the interrupt, and what the counters of stalls count.
 
@@ -260,7 +260,7 @@ def show_instructions(path):
         ("pfetch", 32),
         ("64 bytes of flash after pfetch", 32),
     )
-    parts = "scan of the panel", "USB", "recovery core"
+    parts = "scan of the panel", "USB", "recovery core", "blanking of the lights"
     counters = "code", "reads", "writes", "cycles"
     kinds = "additions", "64 lines of constants", "128 lines of code"
     wrong_place = len(cases)

@@ -92,7 +92,7 @@ pub(crate) const AT_ONCE: RangeInclusive<u64> = 30..=60;
 
 pub(crate) struct Images<'a> {
     pub(crate) release: &'a [u8],
-    test: &'a [u8],
+    pub(crate) test: &'a [u8],
 }
 
 impl Images<'_> {

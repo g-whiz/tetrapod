@@ -14,6 +14,7 @@ use crate::{
     cost::Meter,
     cpu1::{Cpu1, Program},
     machine::{ENTRY_OFFSET, FLASH_WINDOW},
+    special,
 };
 
 const ERASED: u8 = 0xff;
@@ -247,13 +248,17 @@ impl Board {
                 } else {
                     left
                 };
-                cpu.run_fast(bus, turn)
-                    .map_err(|error| fault(error, cpu.pc, bus))?
+                cpu.run_fast(bus, turn).unwrap_or((0, false))
             };
             *ticked = due;
             if ran == 0 {
                 *stepped = Some(cpu.pc);
-                cpu.step(bus).map_err(|error| fault(error, cpu.pc, bus))?;
+                if let Err(error) = cpu.step(bus) {
+                    let [low, high] = [0, 2].map(|place| bus.read16(cpu.pc + place));
+                    if !special::execute(cpu, u32::from(high) << 16 | u32::from(low)) {
+                        return Err(fault(error, cpu.pc, bus));
+                    }
+                }
                 ran = 1;
             }
             left = left.saturating_sub(ran);

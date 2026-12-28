@@ -380,7 +380,7 @@ impl Unit {
         }
     }
 
-    fn ms(&self) -> u64 {
+    pub(crate) fn ms(&self) -> u64 {
         self.board.soc().periph.cycles / (self.mhz * 1000)
     }
 
@@ -457,6 +457,13 @@ impl Unit {
             }
         }
         Ok(None)
+    }
+
+    /// Runs for `ms`, also over the resets of the chip.
+    pub(crate) fn run_through_resets(&mut self, ms: u64) -> Result<(), String> {
+        let end = self.ms() + ms;
+        while self.run_until(end)?.is_some() {}
+        Ok(())
     }
 
     /// Runs for `ms` and fails if the unit resets.

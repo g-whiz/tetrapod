@@ -48,7 +48,7 @@ const SONG_SECONDS: u32 = 60;
 const AFTER_THE_STEP: RangeInclusive<u64> = 7_700..=8_100;
 
 /// What a build may do whose steps start the second processor.
-const RULES: Rules = Rules {
+pub(crate) const RULES: Rules = Rules {
     image_may_start: true,
     runs_through_resets: false,
     faults_reach_cpu0: false,
@@ -256,13 +256,14 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         Ok(unit)
     }),
     (
-        "flash controller with another setting before step 8",
+        "flash controller with another pause, read mode, or divider before step 8",
         |images| {
             let mut unit = prepared(images, RULES)?;
-            unit.bus().flash_setting = [0x0080_0000, 1];
-            begin(&mut unit, Step::BothCores)?;
-            let report = report_after_start(&mut unit)?;
-            expect(report, Step::BothCores, WRONG_SETTING)?;
+            for setting in [[0x0080_0300, 1], [0x0090_0000, 1], [0x0090_0300, 2]] {
+                unit.bus().flash_setting = setting;
+                let report = carry_out(&mut unit, Step::BothCores, 1)?;
+                expect(report, Step::BothCores, WRONG_SETTING)?;
+            }
             Ok(unit)
         },
     ),
@@ -322,8 +323,14 @@ fn carry_out(unit: &mut Unit, step: Step, resets: u32) -> Result<StepReport, Str
     Ok(report)
 }
 
+/// Checks the report of a step that did not enter download mode, which alone may leave the
+/// mark of a failed hold.
 fn expect(report: StepReport, step: Step, outcome: u8) -> Result<(), String> {
-    if report.has_report && report.step == step as u8 && report.outcome == outcome {
+    if report.has_report
+        && !report.has_failed_hold
+        && report.step == step as u8
+        && report.outcome == outcome
+    {
         Ok(())
     } else {
         Err(format!(

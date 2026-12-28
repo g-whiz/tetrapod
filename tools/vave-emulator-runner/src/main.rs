@@ -15,7 +15,7 @@ use vave_emulator_runner::{
     check_instrument, check_prototype, check_ram_reader, check_ram_timing, check_recovery,
     check_results, compare_cost_table, emulator_package, holds_log_register, largest_stages,
     measure_cost, measure_drawing, measure_songs, measure_songs_in_time, record, record_songs,
-    report_ram_timing,
+    report_ram_timing, step_8, time_instructions,
 };
 use vave_kernels::{BLOCK_FRAMES, RESULTS_END, load::Stage};
 use vave_ram_timing::{CASES, FIRST_COMMAND, IMAGE_START, RESULT_WORDS, RESULTS_START, Results};
@@ -24,6 +24,8 @@ const USAGE: &str = "usage: vave-emulator-runner CHECK IMAGE ...
        vave-emulator-runner package PACKAGE OUTPUT
        vave-emulator-runner emulator-package IMAGE OUTPUT
        vave-emulator-runner song-times IMAGE OUTPUT
+       vave-emulator-runner step-8 IMAGE OUTPUT
+       vave-emulator-runner time-instructions IMAGE OUTPUT
        vave-emulator-runner song-times-with-caches IMAGE OUTPUT CODE DATA INTERRUPT
        vave-emulator-runner record-songs IMAGE OUTPUT CODE DATA INTERRUPT START
        vave-emulator-runner ram-timing-estimate PROGRAM OUTPUT
@@ -75,7 +77,10 @@ emulator-package packs IMAGE into a .fwsc file that the web version of the
 emulator opens. Never install it on a unit.
 song-times lets a test build time the songs of the real engine, and writes its
 reports to OUTPUT, one in each line, as vave-unit prints them.
-song-times-with-caches does the same in the time that the chip needs by a model
+step-8 lets the host tool carry out step 8 of the test of the second processor with
+a test build and writes what it prints to OUTPUT. time-instructions does the same
+for the times of the instructions.
+song-times-with-caches does the same as song-times in the time that the chip needs by a model
 of its caches. CODE and DATA describe the caches for the instructions and for the
 constants as SIZE:WAYS:LINE:RULE:MISS, with the size in KiB, the bytes of a line,
 the rule lru, tree, fifo, or random, and the cycles of a miss. MISS can be
@@ -113,6 +118,12 @@ fn main() -> io::Result<ExitCode> {
         ("song-times", [image, output]) => {
             return convert(image, output, |image| song_times(measure_songs(image)?));
         }
+        ("step-8", [image, output]) => {
+            return convert(image, output, |image| Ok((step_8(image)?, None)));
+        }
+        ("time-instructions", [image, output]) => {
+            return convert(image, output, |image| Ok((time_instructions(image)?, None)));
+        }
         ("song-times-with-caches", [image, output, code, data, interrupt]) => {
             return convert(image, output, |image| {
                 song_times(measure_songs_in_time(
@@ -144,6 +155,8 @@ fn main() -> io::Result<ExitCode> {
             "package"
             | "emulator-package"
             | "song-times"
+            | "step-8"
+            | "time-instructions"
             | "song-times-with-caches"
             | "record-songs"
             | "ram-timing-estimate"

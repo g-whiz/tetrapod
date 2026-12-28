@@ -206,7 +206,7 @@ impl BoardBus {
             display_transfers: 0,
             audio_memory: 0..0,
             lost_holds: 0,
-            flash_setting: [0x0090_0000, 1],
+            flash_setting: [0x0090_0300, 1],
             cpu1_rules: Rules::default(),
             cpu1_release: Release::default(),
             hold: HoldWatch::default(),

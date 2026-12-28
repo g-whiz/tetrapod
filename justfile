@@ -304,7 +304,7 @@ device-build IMAGE:
 
 # Run every device check in the emulator, which needs the toolchain that toolchain-install installs
 [group('device')]
-check-device: check-emulator-runner test-emulator-runner check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-frame-sizes check-device-ram-code check-device-flash-code check-device-build-record check-device-package check-device-prototype check-device-song-times device-drawing-cost check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test ram-code-propose-self-test check-device-self-test device-size
+check-device: check-emulator-runner test-emulator-runner check-device-sound check-device-silence check-device-dsp check-device-cost-table check-device-recovery check-device-recovery-block check-device-clock-code check-device-stack-depth check-device-frame-sizes check-device-ram-code check-device-flash-code check-device-build-record check-device-package check-device-prototype check-device-song-times check-device-core-times device-drawing-cost check-device-ram-reader check-device-ram-reader-self-test check-device-ram-timing check-device-ram-timing-self-test ram-code-propose-self-test check-device-self-test device-size
 
 # Check that the release build starts the display with the whole list of commands, shows its screens and lights, obeys the keys, plays the song no louder than a quarter of full scale, answers status requests, that its emulator build also logs, and that its default build holds no address of the log register
 [group('device')]
@@ -473,6 +473,14 @@ check-device-song-times: (device-build "vave-firmware-test") (device-build "vave
     @scripts/emulator-runner run -- cost target/device/vave-dsp-check.bin >target/device/cost.txt
     @scripts/song-times-table --emulator target/device/song-times.txt target/device/cost.txt
 
+# Let the host tool collect the times of both cores and those of the single instructions from the test build in the emulator, and check that core-times and instruction-times read them and that every result is right. The times are numbers of instructions
+[group('device')]
+check-device-core-times: (device-build "vave-firmware-test")
+    @scripts/emulator-runner run -- step-8 target/device/vave-firmware-test.bin target/device/step-8.txt
+    @scripts/song-times-table --cores target/device/step-8.txt
+    @scripts/emulator-runner run -- time-instructions target/device/vave-firmware-test.bin target/device/instruction-times.txt
+    @scripts/song-times-table --instructions target/device/instruction-times.txt
+
 # Print what the songs of the real engine and the small cases take on the unit, beside the estimate and the budget of the songs. FILE holds the answers to at least 109 status requests, which the test build gives after its second command play-demo
 [group('device')]
 song-times FILE: (device-build "vave-dsp-check")
@@ -490,7 +498,7 @@ song-times-model FILE CODE="32:8:64:lru:746/484" DATA="32:8:64:lru:473/473" INTE
 core-times FILE:
     @scripts/song-times-table --cores "$1"
 
-# Print the times of single instructions, of the interrupt, and what the counters of stalls count. FILE holds the answers to at least 6 status requests, some seconds after just unit test time-instructions
+# Print the times of single instructions, of the interrupt, and what the counters of stalls count. FILE holds the answers to at least 7 status requests, some seconds after just unit test time-instructions
 [group('device')]
 instruction-times FILE:
     @scripts/song-times-table --instructions "$1"

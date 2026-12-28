@@ -741,6 +741,17 @@ for file in elsewhere:0x40200 twice:0x40200 write:0x40204 other-register:0x40204
 done
 expect_failure "it holds no instruction" "${root}/scripts/check-flash-code" "${work}/data-only.elf"
 expect_failure "other at 0x0 jumps to 0x1f00006, which is outside the image" "${root}/scripts/check-flash-code" "${work}/far-call.elf"
+# A section without a type lies at address 0 in the list, and it is not in the image.
+printf '%s\n' "  6 .text 00000100 02001400 02001400 TEXT" "  7 .bss 00000040 01c00000 01c00000 BSS" \
+    " 12 .comment 00000122 00000000 00000000 " " 15 .strtab 0001f37b 00000000 00000000 " >"${work}/sections.txt"
+printf '%s\n' "02001400 <other>:" $' 2001400: 80 ea ee 03  \t\tcall -33559552 ' >"${work}/low-call.txt"
+: >"${work}/empty.bin"
+status=0
+found="$("${root}/scripts/flash-constants" "${work}/low-call.txt" "${work}/sections.txt" "${work}/empty.bin")" || status=$?
+if [[ ${status} -ne 1 || "${found}" != "other at 0x2001400 jumps to 0x4, which is outside the image" ]]; then
+    printf 'self-test-device-checks: flash-constants exited %s for a jump to a low address:\n%s\n' "${status}" "${found}" >&2
+    exit 1
+fi
 expect_failure "other at 0x0 jumps to 0x100004, which is outside the image" "${root}/scripts/check-flash-code" "${work}/far-jump.elf"
 expect_failure "other at 0x2000120 jumps to 0x876e6, which is outside the image" "${root}/scripts/check-flash-code" "${work}/low-call.elf"
 
@@ -867,6 +878,22 @@ write("new-times.txt", times, rounds=0)
 write("more-times.txt", [*times, 16_000])
 
 
+def write_steps(name, count, unit, wrong_place):
+    values = [(place + 1) * unit for place in range(count)]
+    values[wrong_place] = 0
+    padding = [0] * (-count % 5)
+    write(f"{name}.txt", [*values, *padding])
+    write(f"short-{name}.txt", values[: count // 5 * 5 - 5])
+    values[wrong_place] = 3
+    write(f"wrong-{name}.txt", [*values, *padding])
+
+
+# Of the values for both cores, the last one is the number of wrong blocks. The wrong results
+# of the instructions follow their nine times.
+write_steps("cores", 97, 12_288, 96)
+write_steps("instructions", 32, 384, 9)
+
+
 def before_the_measurement(*firsts):
     lines = "block_mean_permille = 1\nblock_slowest_permille = 1\nblocks = 1\nvalues = {} 0 0 0\n"
     return "".join(lines.format(first) for first in firsts)
@@ -920,6 +947,29 @@ expect_lines "${work}/table.txt" \
     "run 2 Mix 50.00 55.00 +10.0%" \
     "code again code(40) smallest 66.01 72.61 +10.0%" \
     "tracks last kit, no hits 13.50 14.85 +10.0%"
+"${table}" --cores "${work}/cores.txt" >"${work}/table.txt"
+expect_lines "${work}/table.txt" \
+    "thousands of cycles for a block of 128 frames, 2 rounds, 0 wrong blocks" \
+    "busy one core 10.2 20.5 491.5 0.02" \
+    "busy both cores 41.0 51.2 983.0 0.06 0.40" \
+    "drums CPU1 409.6 419.8 6881.3 0.45" \
+    "constants 12 KiB held 61.44 0.00 1.00" \
+    "constants 12 KiB other 58.24 4416.00 0.95"
+"${table}" --instructions "${work}/instructions.txt" >"${work}/table.txt"
+expect_lines "${work}/table.txt" \
+    "smallest cycles for each element, 2 rounds, 0 wrong results" \
+    "nothing 10.00" \
+    "copex 60.00" \
+    "pfetch 1280.00" \
+    "scan of the panel 3520 61440" \
+    "blanking of the lights 5440 92160" \
+    "the control of the counters held 0x0001c80, and 0x0001e00 while they counted" \
+    "additions 8064 8448 8832 9216" \
+    "128 lines of code 11136 11520 11904 12288"
+expect_failure "both cores computed 3 blocks in another way than one" "${table}" --cores "${work}/wrong-cores.txt"
+expect_failure "3 results are wrong" "${table}" --instructions "${work}/wrong-instructions.txt"
+expect_failure "lacks the reports [18, 19]" "${table}" --cores "${work}/short-cores.txt"
+expect_failure "lacks the reports [5, 6]" "${table}" --instructions "${work}/short-instructions.txt"
 sed '/^song-busy-cpu1 /d' "${work}/cost.txt" >"${work}/one-core.txt"
 sed '/^song-busy-cpu1 /,/^song/{/^  Drums /d}' "${work}/cost.txt" >"${work}/no-stage.txt"
 sed '/^song-busy /,/^song/{/^  Reverb /d}' "${work}/cost.txt" >"${work}/no-mixer.txt"
