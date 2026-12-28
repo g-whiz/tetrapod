@@ -25,7 +25,8 @@ use super::{
     kit::{CYMBAL, SNARE, SOUNDS},
 };
 use crate::{
-    Digest, Event, LINE_SAMPLES, Memory, bits, dsp::THREE_BIT_SAMPLES, load::Stage, memory::Lent,
+    Cores, Digest, Event, Job, LINE_SAMPLES, Memory, bits, dsp::THREE_BIT_SAMPLES, load::Stage,
+    memory::Lent, two_cores::Work,
 };
 
 /// The number of tracks that CPU0 renders, which are the first ones.
@@ -732,6 +733,13 @@ impl<'a> SongPlayer<'a> {
         share: Share,
         emit: &mut (impl FnMut(Event) + ?Sized),
     ) {
+        let loads = self.prepare(song, sequencer, block);
+        self.render(loads, share, 1, emit);
+        self.check_faults();
+    }
+
+    /// Does what comes before the tracks of a block, and returns which of them load a patch.
+    fn prepare(&mut self, song: &Song, sequencer: SongSequencer<'_>, block: u32) -> [bool; TRACKS] {
         if block.is_multiple_of(super::BLOCKS_PER_CHORD) {
             start_notes(song, sequencer.sequencer, block);
         }
@@ -747,7 +755,10 @@ impl<'a> SongPlayer<'a> {
         if let Some(track) = song.loaded.and_then(|track| loads.get_mut(track)) {
             *track = block + FADE_BLOCKS == super::BLOCKS_PER_CHORD;
         }
-        self.render(loads, share, 1, emit);
+        loads
+    }
+
+    fn check_faults(&self) {
         for track in &self.tracks {
             let faults = [
                 Fault::DroppedNote,
@@ -779,22 +790,70 @@ impl<'a> SongPlayer<'a> {
         if share != Share::Cpu1 {
             self.render_tracks(0..CPU0_TRACKS, loads, times, emit);
         }
-        let mut digest = Digest::new();
         if share == Share::Cpu0 {
+            let mut digest = Digest::new();
             for track in self.tracks.iter().take(CPU0_TRACKS) {
                 for sample in track.audio().channels().into_iter().flatten() {
                     digest.add(bits(*sample));
                 }
             }
+            emit(Event::Result(digest.value()));
         } else {
             self.render_tracks(CPU0_TRACKS..TRACKS, loads, times, emit);
-            self.mix(times, emit);
-            let output = &self.state.output;
-            for sample in output.left().iter().chain(output.right()) {
-                digest.add(bits(*sample));
-            }
+            self.mix_work().run(times, emit);
+            emit(Event::Result(self.digest()));
         }
-        emit(Event::Result(digest.value()));
+    }
+
+    /// Plays the block `number` of `song` with the first two tracks here and the others on the
+    /// second processor, which then runs the mixer too. The result is the same as that of
+    /// [`play_block`](Self::play_block). Returns nothing when the second processor does not
+    /// finish.
+    pub fn play_split_block(
+        &mut self,
+        song: PlayedSong,
+        sequencer: SongSequencer<'_>,
+        number: u32,
+        cores: &mut impl Cores,
+        now: &mut impl FnMut() -> u32,
+    ) -> Option<SplitTimes> {
+        let loads = self.prepare(song.song(), sequencer, number);
+        let start = now();
+        let mut here = 0;
+        let shared = Shared {
+            events: self.events,
+            patches: &self.state.patches,
+            chops: &self.state.chops,
+            recording: self.recording,
+            loops: self.loops,
+            loads,
+        };
+        let [first, second, third, fourth] = &mut self.tracks;
+        let mut there = Job::new(Work::Tracks(TracksWork {
+            tracks: [third, fourth],
+            shared,
+        }));
+        let render_here = || {
+            shared.render(0, first, 1, &mut |_| {});
+            shared.render(1, second, 1, &mut |_| {});
+            here = now().wrapping_sub(start);
+        };
+        if !cores.join(render_here, &mut there) {
+            return None;
+        }
+        let tracks = there.ticks();
+        let mut mix = Job::new(Work::Mix(self.mix_work()));
+        if !cores.join(|| {}, &mut mix) {
+            return None;
+        }
+        let mix = mix.ticks();
+        Some(SplitTimes {
+            total: now().wrapping_sub(start),
+            here,
+            there: tracks,
+            mix,
+            digest: self.digest(),
+        })
     }
 
     fn render_tracks(
@@ -804,43 +863,130 @@ impl<'a> SongPlayer<'a> {
         times: usize,
         emit: &mut (impl FnMut(Event) + ?Sized),
     ) {
-        let SongState { patches, chops, .. } = &mut *self.state;
-        let recordings = [self.recording];
-        let tracks = TrackIndex::all().zip(&mut self.tracks).zip(patches);
-        for ((index, track), patch) in tracks {
-            let number = usize::from(index.number());
-            if !wanted.contains(&number) {
-                continue;
-            }
-            let input = TrackInput::new(index, self.events, patch, &recordings)
-                .with_chops(chops)
-                .with_loops(self.loops);
-            let input = if loads[number] {
-                input.with_load()
-            } else {
-                input
-            };
-            for _ in 0..times {
-                track.render(&input);
-                emit(Event::StageEnd(stage(patch)));
+        let shared = Shared {
+            events: self.events,
+            patches: &self.state.patches,
+            chops: &self.state.chops,
+            recording: self.recording,
+            loops: self.loops,
+            loads,
+        };
+        for (number, track) in self.tracks.iter_mut().enumerate() {
+            if wanted.contains(&number) {
+                shared.render(number, track, times, emit);
             }
         }
     }
 
-    fn mix(&mut self, times: usize, emit: &mut (impl FnMut(Event) + ?Sized)) {
-        let output = &mut self.state.output;
-        let events = &*self.events;
+    fn mix_work(&mut self) -> MixWork<'_> {
+        let (delay_line, reverb_line) = &mut self.lines;
+        MixWork {
+            tracks: self.tracks.each_ref().map(|track| &**track),
+            mixer: self.mixer,
+            events: self.events,
+            lines: (delay_line, reverb_line),
+            output: &mut self.state.output,
+        }
+    }
+
+    fn digest(&self) -> u32 {
+        let mut digest = Digest::new();
+        let output = &self.state.output;
+        for sample in output.left().iter().chain(output.right()) {
+            digest.add(bits(*sample));
+        }
+        digest.value()
+    }
+}
+
+/// The times of a block that both processors render.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct SplitTimes {
+    /// From the start of the block to the end of the mixer.
+    pub total: u32,
+    /// The first two tracks.
+    pub here: u32,
+    /// The other tracks, on the second processor.
+    pub there: u32,
+    /// The mixer, on the second processor.
+    pub mix: u32,
+    /// The digest of the output.
+    pub digest: u32,
+}
+
+/// What every track of a block reads and none changes.
+#[derive(Clone, Copy)]
+struct Shared<'a> {
+    events: &'a BlockOutput,
+    patches: &'a [Patch; TRACKS],
+    chops: &'a Chops,
+    recording: Recording<'static>,
+    loops: Loops<'a>,
+    loads: [bool; TRACKS],
+}
+
+impl Shared<'_> {
+    fn render(
+        &self,
+        number: usize,
+        track: &mut Track,
+        times: usize,
+        emit: &mut (impl FnMut(Event) + ?Sized),
+    ) {
+        let recordings = [self.recording];
+        let (Some(index), Some(patch)) = (TrackIndex::all().nth(number), self.patches.get(number))
+        else {
+            return;
+        };
+        let input = TrackInput::new(index, self.events, patch, &recordings)
+            .with_chops(self.chops)
+            .with_loops(self.loops);
+        let input = if self.loads.get(number) == Some(&true) {
+            input.with_load()
+        } else {
+            input
+        };
+        for _ in 0..times {
+            track.render(&input);
+            emit(Event::StageEnd(stage(patch)));
+        }
+    }
+}
+
+/// The tracks that the second processor renders.
+pub(crate) struct TracksWork<'a> {
+    tracks: [&'a mut Track; TRACKS - CPU0_TRACKS],
+    shared: Shared<'a>,
+}
+
+impl TracksWork<'_> {
+    pub(crate) fn run(&mut self) {
+        for (number, track) in (CPU0_TRACKS..).zip(&mut self.tracks) {
+            self.shared.render(number, track, 1, &mut |_| {});
+        }
+    }
+}
+
+/// The whole mixer with its effects.
+pub(crate) struct MixWork<'a> {
+    tracks: [&'a Track; TRACKS],
+    mixer: &'a mut Mixer,
+    events: &'a BlockOutput,
+    lines: (&'a mut [i16; DELAY_SAMPLES], &'a mut [i16; LINE_SAMPLES]),
+    output: &'a mut StereoBlock,
+}
+
+impl MixWork<'_> {
+    pub(crate) fn run(&mut self, times: usize, emit: &mut (impl FnMut(Event) + ?Sized)) {
         let (sum, delay, reverb, master) = self.mixer.split();
         let (delay_line, reverb_line) = &mut self.lines;
         for _ in 0..times {
-            sum.run(
-                self.tracks.each_ref().map(|track| track.audio()),
-                &Performance::NONE,
-            );
+            sum.run(self.tracks.map(Track::audio), &Performance::NONE);
             emit(Event::StageEnd(Stage::Mix));
         }
         for _ in 0..times {
-            delay.run(sum.delay(), events, delay_line);
+            delay.run(sum.delay(), self.events, delay_line);
             emit(Event::StageEnd(Stage::Delay));
         }
         for _ in 0..times {
@@ -848,7 +994,7 @@ impl<'a> SongPlayer<'a> {
             emit(Event::StageEnd(Stage::Reverb));
         }
         for _ in 0..times {
-            master.run(sum.dry(), delay.output(), reverb.output(), output);
+            master.run(sum.dry(), delay.output(), reverb.output(), self.output);
             emit(Event::StageEnd(Stage::Limiter));
         }
     }

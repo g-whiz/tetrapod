@@ -80,6 +80,14 @@ impl Reads {
         }
     }
 
+    /// As many reads up to the end of the table.
+    pub(super) const fn at_end(self) -> Self {
+        Self {
+            start: WORDS - self.count * self.stride,
+            ..self
+        }
+    }
+
     pub(super) fn run(self) {
         let mut sum = 0;
         let mut place = 0;

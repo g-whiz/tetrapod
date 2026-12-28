@@ -54,12 +54,14 @@ mod random;
 pub mod record;
 mod sequencer;
 pub mod timing;
+mod two_cores;
 
 pub use blocks::{BLOCK_FRAMES, BlockKernel, LINE_SAMPLES, Process};
 pub use digest::Digest;
-pub use engine::song::{PlayedSong, SongPlayer, SongSequencer, SongState};
+pub use engine::song::{PlayedSong, SongPlayer, SongSequencer, SongState, SplitTimes};
 pub use memory::{EngineMemory, Memory};
-pub use probe::Probes;
+pub use probe::{Beside, Misses, Probes};
+pub use two_cores::{Cores, Job};
 pub use vave_engine::{Track, mixer::Mixer};
 pub use vave_seq::BlockOutput;
 

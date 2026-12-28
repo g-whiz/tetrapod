@@ -3,6 +3,9 @@
 #[cfg(test)]
 mod app;
 #[cfg(test)]
+#[cfg(feature = "measurement")]
+mod both_cores;
+#[cfg(test)]
 mod input;
 #[cfg(test)]
 mod lights;

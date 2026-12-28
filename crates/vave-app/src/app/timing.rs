@@ -1,3 +1,5 @@
+mod both_cores;
+
 use core::{fmt, hint::black_box, iter::zip};
 
 use static_cell::{ConstStaticCell, StaticCell};
@@ -10,6 +12,8 @@ use vave_recovery::LoadReport;
 use vave_ui::Session;
 
 use crate::clock::Clock;
+
+pub(super) use both_cores::SplitTimer;
 
 const BLOCKS: usize = SongPlayer::BLOCKS as usize;
 const SONGS: usize = PlayedSong::ALL.len();
@@ -49,7 +53,7 @@ const SMALLEST_VALUES: usize = PARTIAL_VALUES + PARTIAL.len() * TRACKS * 2;
 const VALUES: usize = SMALLEST_VALUES + Probes::COUNT;
 
 /// The values in each report.
-const PER_REPORT: usize = 5;
+const PER_REPORT: usize = LoadReport::VALUES;
 const REPORTS: usize = VALUES.div_ceil(PER_REPORT);
 
 /// The additions of the loop, which take less than the time between two interrupts, so some
@@ -97,6 +101,26 @@ fn events(cell: &'static StaticCell<BlockOutput>) -> &'static mut BlockOutput {
 #[inline(never)]
 fn state(cell: &'static StaticCell<SongState>) -> &'static mut SongState {
     cell.init_with(SongState::new)
+}
+
+/// Sets up the player of the songs, which takes the memory of the delay and the reverb from
+/// `sound`: for the reverb of the songs and for the loops of the metal oscillators. Returns
+/// nothing when this program has already set one up, or when the recording of the sampler is
+/// refused, which does not happen.
+#[inline(never)]
+fn set_up(sound: &mut Sound) -> Option<(SongPlayer<'static>, &'static mut Probes)> {
+    let probes = MEMORY.probes.try_take()?;
+    let lines = sound.take_lines()?;
+    let loops = lines.delay.first_chunk_mut()?;
+    loops.fill(0);
+    lines.reverb.fill(0);
+    let tracks = MEMORY.tracks.each_ref().map(track);
+    let mixer = mixer(&MEMORY.mixer);
+    let events = events(&MEMORY.events);
+    let state = state(&MEMORY.state);
+    let lines = (MEMORY.delay.take(), &mut lines.reverb);
+    let player = SongPlayer::new(tracks, mixer, events, state, loops, lines)?;
+    Some((player, probes))
 }
 
 /// Makes the sequencer of the instrument new. The project is lost with it.
@@ -333,23 +357,10 @@ impl fmt::Debug for SongTimer {
 }
 
 impl SongTimer {
-    /// Sets the measurement up, which takes the memory of the delay and the reverb from
-    /// `sound`: for the reverb of the songs and for the loops of the metal oscillators.
-    /// Returns nothing when this program has already set one up, or when the recording of the
-    /// sampler is refused, which does not happen.
+    /// Sets the measurement up. Returns nothing when this program has already set one up.
     #[inline(never)]
     pub(super) fn start(sound: &mut Sound, clock: Clock) -> Option<Self> {
-        let probes = MEMORY.probes.try_take()?;
-        let lines = sound.take_lines()?;
-        let loops = lines.delay.first_chunk_mut()?;
-        loops.fill(0);
-        lines.reverb.fill(0);
-        let tracks = MEMORY.tracks.each_ref().map(track);
-        let mixer = mixer(&MEMORY.mixer);
-        let events = events(&MEMORY.events);
-        let state = state(&MEMORY.state);
-        let lines = (MEMORY.delay.take(), &mut lines.reverb);
-        let player = SongPlayer::new(tracks, mixer, events, state, loops, lines)?;
+        let (player, probes) = set_up(sound)?;
         Some(Self {
             player,
             probes,
@@ -390,10 +401,8 @@ impl SongTimer {
 
     /// Returns `report` with the next five values, and starts again after the last ones.
     ///
-    /// The first of the four numbers of `report` holds the number of the report in its lower
-    /// 8 bits, and above them the finished rounds. The values are in the other three, in the
-    /// blocks, and in the mean and the slowest time, which hold 14 bits each with the higher
-    /// ones first. Mean times are in sixteenths of a tick, and single ones in ticks.
+    /// The form is that of [`LoadReport::with_values`]. Mean times are in sixteenths of a
+    /// tick, and single ones in ticks.
     ///
     /// Three values belong to each of these:
     ///
@@ -409,16 +418,9 @@ impl SongTimer {
     pub(super) fn take_report(&mut self, report: LoadReport) -> LoadReport {
         let number = self.next_report;
         self.next_report = (number + 1) % REPORTS;
-        let [first, second, third, blocks, times] =
-            core::array::from_fn(|place| self.results.value(number * PER_REPORT + place));
-        let number = u32::try_from(number).unwrap_or(u32::MAX);
-        LoadReport {
-            mean_permille: half(times >> HALF_BITS),
-            slowest_permille: half(times),
-            blocks,
-            values: [self.rounds << 8 | number, first, second, third],
-            ..report
-        }
+        pack(report, self.rounds, number, |place| {
+            self.results.value(place)
+        })
     }
 
     fn take_step(&mut self, session: &mut Session) {
@@ -562,11 +564,15 @@ impl SongTimer {
     }
 }
 
-const HALF_BITS: u32 = 14;
-
-/// Returns the lower half of a value of 28 bits.
-const fn half(value: u32) -> u16 {
-    (value & ((1 << HALF_BITS) - 1)) as u16
+/// Returns `report` with the values of the report `number`.
+fn pack(
+    report: LoadReport,
+    rounds: u32,
+    number: usize,
+    value: impl Fn(usize) -> u32,
+) -> LoadReport {
+    let values = core::array::from_fn(|place| value(number * PER_REPORT + place));
+    report.with_values(rounds, u8::try_from(number).unwrap_or(u8::MAX), values)
 }
 
 /// Notes the ticks at which the stages of a block end.
