@@ -221,8 +221,10 @@ class Code:
 
     def addresses(self, reached):
         """Yields the targets of the tables of addresses that lie between the
-        instructions, and marks their places."""
+        instructions, and marks their places. Two distances in a table of jumps can look
+        like an address."""
         covered = {place for start in reached for place in range(start, self.decoded[start][1])}
+        covered |= self.tables
         for start, end in self.ranges:
             for place in range((start + 3) & ~3, end - 3, 4):
                 if covered.isdisjoint(range(place, place + 4)):
