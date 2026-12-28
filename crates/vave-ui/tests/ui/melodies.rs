@@ -8,6 +8,14 @@ use crate::stage::{Stage, black, button, clip, white};
 /// The number of the leftmost key on track 2, whose octave starts lower.
 const LOWEST: u8 = 29;
 
+/// The clicks of a turn of PRESETS, and the step on which it ends after a start on step 3.
+const PAGE_TURNS: [(i8, u8); 5] = [(-1, 3), (1, 19), (1, 35), (5, 51), (-2, 19)];
+
+/// The number of a white key on track 2, for the lowest five of them.
+fn number_of_white(key: u8) -> u8 {
+    LOWEST + [0, 2, 4, 6, 7][usize::from(key)]
+}
+
 fn melody() -> Stage {
     let mut stage = Stage::new();
     stage.open(2, 0);
@@ -340,17 +348,123 @@ fn a_note_keeps_at_least_a_step_and_ends_with_the_last_step() {
 }
 
 #[test]
-fn the_octave_buttons_move_the_selected_step_by_a_page() {
+fn presets_moves_the_selected_step_by_a_page_for_each_click() {
     let mut stage = melody();
     stage.turn(Knob::Select, 3);
-    stage.tap(button(Button::OctaveDown));
-    stage.tap(white(0));
-    for _ in 0..5 {
-        stage.tap(button(Button::OctaveUp));
+    for (key, (detents, _)) in (0..).zip(PAGE_TURNS) {
+        stage.turn(Knob::Presets, detents);
+        stage.tap(white(key));
     }
+    let mut expected: Vec<_> = (0..)
+        .zip(PAGE_TURNS)
+        .map(|(key, (_, step))| (step, number_of_white(key)))
+        .collect();
+    expected.sort_unstable();
+    let notes = stage.notes(2, 0).into_iter();
+    let notes: Vec<_> = notes.map(|note| (note.0, note.2)).collect();
+    assert_eq!(notes, expected, "the octave stays");
+}
+
+#[test]
+fn presets_turns_no_page_while_a_note_is_held() {
+    let mut stage = melody();
+    stage.press(white(0));
+    stage.turn(Knob::Presets, 1);
+    stage.turn(Knob::Two, 2);
+    stage.release(white(0));
     stage.tap(white(1));
-    let steps: Vec<_> = stage.notes(2, 0).iter().map(|note| note.0).collect();
-    assert_eq!(steps, [3, 3 + 48]);
+    let notes = stage.notes(2, 0);
+    let steps: Vec<_> = notes.iter().map(|note| note.0).collect();
+    assert_eq!(steps, [0, 0]);
+    assert_eq!(stage.raw_notes(2, 0)[0].repeats().count(), 3);
+}
+
+/// Returns the notes that a key starts while it is down, and checks that none sounds after it.
+fn played(stage: &mut Stage, key: Control) -> Vec<(u8, u8)> {
+    stage.press(key);
+    let starts = stage.starts_within(50);
+    stage.release(key);
+    stage.play(50);
+    assert_eq!(stage.sounding(), []);
+    starts
+}
+
+#[test]
+fn the_octave_buttons_move_the_notes_that_are_entered_and_played() {
+    let mut stage = melody();
+    assert_eq!(played(&mut stage, white(0)), [(2, LOWEST)]);
+    stage.tap(button(Button::OctaveUp));
+    assert_eq!(played(&mut stage, white(0)), [(2, LOWEST + 12)]);
+    let numbers = |stage: &Stage| {
+        let notes = stage.notes(2, 0).into_iter();
+        notes.map(|note| note.2).collect::<Vec<_>>()
+    };
+    assert_eq!(numbers(&stage), [LOWEST, LOWEST + 12]);
+
+    stage.tap(button(Button::Seq));
+    assert_eq!(stage.interface.screen(), Screen::Track);
+    assert_eq!(played(&mut stage, white(0)), [(2, LOWEST + 12)]);
+    stage.tap(button(Button::OctaveUp));
+    assert_eq!(played(&mut stage, white(0)), [(2, LOWEST + 24)]);
+
+    stage.tap(button(Button::Seq));
+    assert_eq!(played(&mut stage, white(0)), [(2, LOWEST + 24)]);
+    stage.open(3, 0);
+    stage.tap(button(Button::OctaveUp));
+    assert_eq!(played(&mut stage, white(0)), [(3, 53 + 12)]);
+    stage.open(2, 0);
+    stage.turn(Knob::Select, 1);
+    assert_eq!(played(&mut stage, white(0)), [(2, LOWEST + 24)]);
+    stage.tap(button(Button::OctaveDown));
+    assert_eq!(played(&mut stage, white(0)), [(2, LOWEST + 12)]);
+    let all = [12, 24, 0, 12, 24].map(|above| LOWEST + above);
+    let mut seen = numbers(&stage);
+    seen.rotate_left(3);
+    assert_eq!(seen, all);
+}
+
+#[test]
+fn a_key_that_is_down_while_the_octave_changes_leaves_no_note_sounding() {
+    for screen in [Screen::Steps, Screen::Track] {
+        for way in [Button::OctaveDown, Button::OctaveUp] {
+            for leaves in [false, true] {
+                let mut stage = melody();
+                if screen == Screen::Track {
+                    stage.tap(button(Button::Seq));
+                }
+                assert_eq!(stage.interface.screen(), screen);
+                stage.press(white(0));
+                stage.play(50);
+                stage.tap(button(way));
+                stage.play(50);
+                assert_eq!(stage.sounding(), [(2, LOWEST)]);
+                if leaves {
+                    stage.tap(button(Button::Home));
+                }
+                stage.release(white(0));
+                stage.play(50);
+                assert_eq!(stage.sounding(), [], "{screen:?}, {way:?}, {leaves}");
+            }
+        }
+    }
+}
+
+#[test]
+fn two_keys_with_the_same_note_in_two_octaves_leave_no_note_sounding() {
+    let same_note_above = white(7);
+    for order in [[same_note_above, white(0)], [white(0), same_note_above]] {
+        let mut stage = melody();
+        stage.press(same_note_above);
+        stage.play(50);
+        stage.tap(button(Button::OctaveUp));
+        stage.press(white(0));
+        stage.play(50);
+        for key in order {
+            stage.release(key);
+        }
+        stage.play(50);
+        assert_eq!(stage.sounding(), []);
+    }
 }
 
 #[test]

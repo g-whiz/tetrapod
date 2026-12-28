@@ -18,8 +18,16 @@ const HIGHEST: u16 = 8_192;
 /// halves its samples in place of quartering them exceeds the highest one.
 const LOUDEST_PART: u16 = HIGHEST / 2 + 1;
 /// The numbers of knobs 1 to 4 in the emulator, which set the levels of the tracks.
-const LEVEL_KNOBS: [u8; 4] = [3, 4, 5, 6];
+const LEVEL_KNOBS: [u8; 4] = [2, 3, 4, 5];
 const MASTER_AT_END: u16 = 1_023;
+/// The columns of the display.
+const DISPLAY_WIDTH: usize = 240;
+/// The left column and a middle row of the level of each track on the overview.
+const LEVELS: [(usize, usize); 4] = [(39, 19), (157, 19), (39, 127), (157, 127)];
+/// A column of a level that is filled at each value above 0, and one that is filled only at
+/// the end of the range, both counted from its left column.
+const FILLED: usize = 3;
+const FILLED_AT_END: usize = 67;
 /// The loudest sample that counts as silence, of 32,768.
 const SILENCE: u16 = 2;
 
@@ -73,6 +81,8 @@ pub enum InstrumentError {
     Display(String),
     /// An image that must be silent played this sample, of 32,768.
     NotSilent(u16),
+    /// After the turn of a knob to its end, counted from 0, these levels were at their ends.
+    Levels(usize, [bool; 4]),
     /// A light was not what it should be.
     Light(&'static str),
     /// The answer to the status request was not what it should be.
@@ -87,6 +97,11 @@ impl fmt::Display for InstrumentError {
             Self::NotSilent(level) => write!(
                 f,
                 "the audio output is not silent, the loudest sample is {level} of 32,768"
+            ),
+            Self::Levels(knob, at_end) => write!(
+                f,
+                "after the turn of knob {} to its end, these levels of tracks 1 to 4 are at their ends: {at_end:?}",
+                knob + 1
             ),
             Self::Light(light) => write!(f, "the light is wrong: {light}"),
         }
@@ -187,8 +202,12 @@ pub fn check_instrument(
     }
 
     script.board.bus().soc.periph.adc_value[MASTER_CHANNEL] = MASTER_AT_END;
-    for knob in LEVEL_KNOBS {
+    for (number, knob) in LEVEL_KNOBS.into_iter().enumerate() {
         script.turn(knob, 127)?;
+        let at_end = levels_at_end(&mut script);
+        if at_end != [0, 1, 2, 3].map(|track| track <= number) {
+            return Err(InstrumentError::Levels(number, at_end));
+        }
     }
     let level = script.wait(6_000)?;
     match output {
@@ -217,6 +236,15 @@ pub fn check_instrument(
         loudest,
         status,
         stacks: script.board.used_stacks(),
+    })
+}
+
+/// Returns which tracks have their level at its end on the overview.
+fn levels_at_end(script: &mut Script) -> [bool; 4] {
+    let display = &script.board.soc().lcd.fb;
+    LEVELS.map(|(x, y)| {
+        let pixel = |column: usize| display.get(y * DISPLAY_WIDTH + x + column);
+        pixel(FILLED).is_some() && pixel(FILLED) == pixel(FILLED_AT_END)
     })
 }
 

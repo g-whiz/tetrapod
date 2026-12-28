@@ -21,7 +21,6 @@ const FRAMES_PER_MILLI: u32 = 44;
 const GAP_FRAMES: usize = 128;
 
 /// The numbers of the controls in the emulator.
-const OCTAVE_UP: u8 = 1;
 pub(crate) const EDIT: u8 = 6;
 pub(crate) const HOME: u8 = 8;
 pub(crate) const PLAY: u8 = 12;
@@ -38,6 +37,7 @@ const SEQ: u8 = 11;
 /// green light of PLAY is on then, and the emulator shows only its other light.
 const LIT_BUTTONS: [u8; 4] = [ENV, EDIT, HOME, SEQ];
 const SELECT: u8 = 0;
+const PRESETS: u8 = 6;
 
 /// The matrix lights each of its 11 columns in turn, so a lit LED is on for about 9 % of the
 /// time, and this part of it tells a lit one from a dark one.
@@ -319,7 +319,7 @@ pub fn check_prototype(image: &[u8]) -> Result<(), PrototypeError> {
         script.key(clip_key, true)?;
         script.turn(SELECT, 2)?;
         script.key(clip_key, false)?;
-        script.tap(OCTAVE_UP)?;
+        script.turn(PRESETS, 1)?;
         script
             .listen(3_000, "the whole song")?
             .expect_song(LOUD, "the whole song")?;

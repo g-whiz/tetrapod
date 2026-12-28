@@ -1,7 +1,7 @@
 //! Which controls are lit on each screen.
 
 use vave_seq::{ClipSettings, Edit, StepCount, StepLength};
-use vave_ui::{Button, Control, Knob};
+use vave_ui::{Button, Control, Knob, Screen};
 
 use crate::stage::{Stage, black, button, clip, white};
 
@@ -120,20 +120,49 @@ fn a_step_editor_pulses_the_black_key_of_the_selected_sound() {
 fn a_step_editor_lights_the_steps_of_the_selected_sound() {
     let mut stage = Stage::new();
     stage.open(0, 0);
-    assert_eq!(octave_lights(&stage), (false, true));
     stage.tap(white(4));
     stage.turn(Knob::Select, 1);
     stage.tap(white(6));
     assert_eq!(stage.lit_keys().0, [6]);
     stage.turn(Knob::Select, -1);
     assert_eq!(stage.lit_keys().0, [4]);
-    stage.tap(button(Button::OctaveUp));
+    stage.turn(Knob::Presets, 1);
     assert_eq!(stage.lit_keys().0, []);
-    assert_eq!(octave_lights(&stage), (true, true));
-    for _ in 0..2 {
-        stage.tap(button(Button::OctaveUp));
+}
+
+#[test]
+fn the_octave_lights_show_the_set_of_chops_and_stay_dark_for_drums() {
+    for page in 0..4 {
+        for (on, sets) in [
+            (0, [(false, false); 2]),
+            (1, [(false, true), (true, false)]),
+        ] {
+            let mut stage = Stage::new();
+            stage.open(on, 0);
+            stage.turn(Knob::Presets, page);
+            assert_eq!(octave_lights(&stage), sets[0], "track {on}, page {page}");
+            stage.tap(button(Button::OctaveUp));
+            assert_eq!(octave_lights(&stage), sets[1], "track {on}, page {page}");
+            stage.tap(button(Button::OctaveDown));
+            assert_eq!(octave_lights(&stage), sets[0], "track {on}, page {page}");
+        }
     }
-    assert_eq!(octave_lights(&stage), (true, false));
+}
+
+#[test]
+fn edit_lights_the_octave_buttons_for_the_undo_in_every_step_editor() {
+    for on in 0..4 {
+        let mut stage = Stage::new();
+        stage.open(on, 0);
+        stage.tap(white(0));
+        stage.press(button(Button::Edit));
+        assert_eq!(octave_lights(&stage), (true, false), "track {on}");
+        stage.tap(button(Button::OctaveDown));
+        assert_eq!(stage.notes(on, 0), [], "track {on}");
+        assert_eq!(octave_lights(&stage), (false, true), "track {on}");
+        stage.tap(button(Button::OctaveUp));
+        assert_eq!(stage.notes(on, 0).len(), 1, "track {on}");
+    }
 }
 
 #[test]
@@ -152,7 +181,7 @@ fn the_step_that_plays_inverts_its_light() {
 fn a_melody_lights_the_notes_at_the_selected_step() {
     let mut stage = Stage::new();
     stage.open(2, 0);
-    assert_eq!(octave_lights(&stage), (false, true), "pages follow");
+    assert_eq!(octave_lights(&stage), (true, true));
     stage.press(white(0));
     stage.press(black(3));
     stage.turn(Knob::Select, 1);
@@ -161,15 +190,26 @@ fn a_melody_lights_the_notes_at_the_selected_step() {
     assert_eq!(stage.lit_keys(), (vec![0], vec![3]));
     stage.turn(Knob::Select, 1);
     assert_eq!(stage.lit_keys(), (vec![], vec![]));
-    stage.tap(button(Button::Seq));
-    assert_eq!(octave_lights(&stage), (true, true));
-    stage.tap(button(Button::OctaveDown));
-    assert_eq!(octave_lights(&stage), (false, true), "the lowest octave");
-    for _ in 0..6 {
-        assert!(stage.is_lit(button(Button::OctaveUp)));
-        stage.tap(button(Button::OctaveUp));
+}
+
+#[test]
+fn the_octave_lights_go_out_at_the_ends_of_the_range_of_the_keys() {
+    for screen in [Screen::Steps, Screen::Track] {
+        let mut stage = Stage::new();
+        stage.open(2, 0);
+        if screen == Screen::Track {
+            stage.tap(button(Button::Seq));
+        }
+        assert_eq!(stage.interface.screen(), screen);
+        assert_eq!(octave_lights(&stage), (true, true));
+        stage.tap(button(Button::OctaveDown));
+        assert_eq!(octave_lights(&stage), (false, true), "the lowest octave");
+        for _ in 0..6 {
+            assert!(stage.is_lit(button(Button::OctaveUp)));
+            stage.tap(button(Button::OctaveUp));
+        }
+        assert_eq!(octave_lights(&stage), (true, false), "the highest octave");
     }
-    assert_eq!(octave_lights(&stage), (true, false), "the highest octave");
 }
 
 #[test]

@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-27 |
+| Date | 2026-12-28 |
 | Applies to | The screens of the firmware, and what the keys, buttons, and knobs do on them |
 
 ## Abstract
@@ -145,16 +145,17 @@ If no project is saved, the list of projects does not appear after switch-on, an
 
 The step editor of a drum clip shows all 8 hits of the kit, each as a row. SELECT chooses a hit, and the 16 white keys insert it at the steps in view (OD-74). Eight of the black keys choose a hit too, and the other three do nothing (OD-184).
 
-The step editor of a sampler clip has a row for each of the 16 chops, in two sets of 8. The screen shows one set at a time, and there are two ways to change it (OD-185):
+The step editor of a sampler clip has a row for each of the 16 chops, in two sets of 8. The screen shows one set at a time, and there are three ways to change it:
 
-- Two of the black keys jump to the first and the second set.
-- Holding SEQ and pressing OCT- or OCT+ moves between the sets.
+- Two of the black keys jump to the first and the second set (OD-185).
+- OCT- and OCT+ move between the sets (OD-202).
+- Holding SEQ and pressing OCT- or OCT+ does the same (OD-185).
 
 Eight other black keys choose a chop of the set in view, and the last one does nothing (the project's reading of OD-185).
 
 In the step editors of drums and chops, a step can lie under a longer note of the selected row. One press of its key then ends the longer note there and enters a new note (OD-187). Turning SELECT while a step is held changes the length of its note (OD-188).
 
-In the step editor of a melody, all 27 keys are piano keys. Pressing keys enters notes at the selected step. A key that is held while the step advances makes its note last through these steps. The owner suggested a knob for advancing the step (OD-76). Holding SEQ and pressing OCT- or OCT+ moves the keys by an octave (OD-186).
+In the step editor of a melody, all 27 keys are piano keys. Pressing keys enters notes at the selected step. A key that is held while the step advances makes its note last through these steps. The owner suggested a knob for advancing the step (OD-76). OCT- and OCT+ move the keys by an octave (OD-201), also while SEQ is held (OD-186).
 
 Values such as the level and the pan belong to each note and not to the step. To change them, the user holds the note, which can be new or already at the selected step, and turns a knob (OD-78). In every step editor, knobs 1 to 4 change the level, the pan, the instrument value, and the chance. Holding the note and pressing EDIT opens full pages for it (OD-190).
 
@@ -162,7 +163,7 @@ Section 3.7 describes the colours of the notes in a melody. If a note began at a
 
 To set an automation value at a step, the user first holds SEQ and turns the knob of the value on any page of the sound. This opens the curve of the value. There, holding the white key of a step and turning the knob sets the value at that step (OD-191).
 
-In the step editor of any clip, OCT+ moves the view 16 steps to the right, and OCT- moves it 16 steps to the left (OD-75). This also holds for a melody, because these buttons turn the pages on every screen that has pages (OD-112).
+In every step editor, PRESETS moves the view by 16 steps for each click, and a turn to the right moves it to the right (OD-201, OD-202). While a note is held, PRESETS turns to the second page of its values instead (Section 5.8). In the step editor of a drum clip, OCT- and OCT+ do nothing (OD-202).
 
 A roll has the same meaning, look, and controls in the step editors of drums, chops, and melodies (OD-160):
 
@@ -215,7 +216,7 @@ A modulator is assigned on the screen that shows the parameter. The user holds L
 
 ### 3.13. Pages
 
-If a screen has several pages, OCT+ moves forward to the next one, and OCT- moves back (OD-112). In a step editor, a page is 16 steps (OD-75).
+If a screen has several pages, OCT+ moves forward to the next one, and OCT- moves back (OD-112). The step editors are an exception. A page there is 16 steps (OD-75), and PRESETS turns the pages (OD-201, OD-202).
 
 ### 3.14. Sends
 
@@ -278,7 +279,7 @@ The light of each of the 14 buttons has one of five states, and each state has t
 | Flashes fast | The unit waits for the user or for the next bar |
 
 - SAVE is lit only while the project has unsaved changes.
-- OCT- and OCT+ are dark where there is no further page.
+- OCT- and OCT+ are dark where there is no further page, octave, or set of chops, and in the step editor of a drum clip (OD-202).
 - The lights of the piano keys are an exception. They show what is there, such as clips, steps, and notes (OD-130, OD-132). Only in the list of projects are the keys of empty places lit too (OD-171).
 
 fm1-rust, the board support code, only switches a light on or off [BSP-PANEL]. A test build therefore dimmed lights by switching them quickly, and the owner saw it on the unit (OD-166):
@@ -431,9 +432,9 @@ This table gives the functions that change with the screen. A cell or a part of 
 | Sound page of the sampler | Highlight and play the 16 chops | Section 5.6 | - | Change the speed, the pitch, the level, and the pan (Section 5.13). That they share the page is decided (OD-163). | General function |
 | Envelope page of a chop | Highlight and play the 16 chops | Section 5.6 | - | Change the values of the page (Section 5.13) | General function |
 | Editor of a chop | - | - | Chooses the start or the end | 1 moves it in coarse steps, and 2 in fine steps. 3 zooms the waveform. 4 scrolls it, and changes neither the zoom nor the start or the end (OD-69). | PRESETS changes the break (OD-69) |
-| Step editor of a drum clip | The 16 steps in view (OD-74) | 1 to 8 choose the hit (OD-184, Section 5.8) | Chooses the hit (OD-74). While a step is held, changes the length of its note (OD-188). | Change the values of the held note (OD-190) | General function |
-| Step editor of a sampler clip | The 16 steps in view | 1 to 8 choose the chop, and 9 and 10 the set of 8 (OD-185, Section 5.8) | Chooses the chop. While a step is held, changes the length of its note (OD-188). | Change the values of the held note (OD-190) | General function |
-| Step editor of a melody | Enter notes at the selected step (OD-76) | Enter notes, as the white keys do (OD-76) | Moves the selected step. OD-76 suggests a knob, and SELECT is the proposed one. | Change the values of the held note (OD-190) | ALGORITHM scrolls the view up and down |
+| Step editor of a drum clip | The 16 steps in view (OD-74) | 1 to 8 choose the hit (OD-184, Section 5.8) | Chooses the hit (OD-74). While a step is held, changes the length of its note (OD-188). | Change the values of the held note (OD-190) | PRESETS turns the pages of 16 steps (OD-202), or the pages of values while a step is held (Section 5.8). ALGORITHM has its general function. |
+| Step editor of a sampler clip | The 16 steps in view | 1 to 8 choose the chop, and 9 and 10 the set of 8 (OD-185, Section 5.8) | Chooses the chop. While a step is held, changes the length of its note (OD-188). | Change the values of the held note (OD-190) | PRESETS turns the pages of 16 steps (OD-202), or the pages of values while a step is held (Section 5.8). ALGORITHM has its general function. |
+| Step editor of a melody | Enter notes at the selected step (OD-76) | Enter notes, as the white keys do (OD-76) | Moves the selected step. OD-76 suggests a knob, and SELECT is the proposed one. | Change the values of the held note (OD-190) | PRESETS turns the pages of 16 steps (OD-201), or the pages of values while a note is held (Section 5.8). ALGORITHM scrolls the view up and down. |
 | Curve of an automated value | The steps. While one is held, the knob of the value sets it there (OD-191). | - | - | The knob of the value sets it at the held step (OD-191) | - |
 | Effects of a track | Play the instrument | Section 5.6 | Chooses the card, and EDIT opens it (OD-109) | - | General function |
 | Page of an insert | Play the instrument | Section 5.6 | - | Change the values of the insert (Section 5.10.1) | General function |
@@ -448,7 +449,7 @@ This table gives the functions that change with the screen. A cell or a part of 
 | Sends | - | - | - | - | ALGORITHM changes the effect (Section 5.7). PRESETS: - |
 | Scenes, settings of a clip, and settings of the project and the device | - | - | - | - | - |
 
-The general function of PRESETS is to change the content: a preset, a break, or a sample. For a preset, it opens the presets of the instrument of the track (Section 5.12). That of ALGORITHM is to change the kind: the instrument of a track, the engine of a synthesizer, or the type of an effect. While LFO is held on a screen with parameters, ALGORITHM chooses the modulator instead (OD-108).
+The general function of PRESETS is to change the content: a preset, a break, or a sample. For a preset, it opens the presets of the instrument of the track (Section 5.12). In the step editors, PRESETS turns the pages instead (OD-201, OD-202). The general function of ALGORITHM is to change the kind: the instrument of a track, the engine of a synthesizer, or the type of an effect. While LFO is held on a screen with parameters, ALGORITHM chooses the modulator instead (OD-108).
 
 The name of a button says what it opens, on every screen (OD-157). What this is in detail depends on the screen for SEQ, ENV, FX, LFO, SEL, OCT-, and OCT+. Tapping a button opens its page or does its action, as the next table shows. Holding some of the buttons gives a second function.
 
@@ -456,7 +457,7 @@ The name of a button says what it opens, on every screen (OD-157). What this is 
 | --- | --- |
 | HOME | A tap goes up one level, and in the overview it opens the list of projects. Holding it leads to the overview (OD-110). In the picker (OD-140) and in the question about unsaved changes (OD-172), it cancels. |
 | EDIT | When released, opens whatever is selected (OD-109) or held (OD-66). In the list of projects, it opens the project actions and not the project (the project's reading of OD-173). Held with OCT- or OCT+, it undoes or redoes one step (OD-116). |
-| SEQ | Opens the steps of the clip. On the overview, it opens the scenes. Held while a knob turns, it opens the curve of the knob's value on every page of the sound (OD-157, OD-191). Held with OCT- or OCT+, it changes the octave in the step editor of a melody (OD-186), and the set of 8 chops in that of a sampler clip (OD-185). |
+| SEQ | Opens the steps of the clip. On the overview, it opens the scenes. Held while a knob turns, it opens the curve of the knob's value on every page of the sound (OD-157, OD-191). Held with OCT- or OCT+, it changes the octave in the step editor of a melody (OD-186), as these buttons do there without SEQ (OD-201), and the set of 8 chops in that of a sampler clip (OD-185, OD-202). |
 | ENV | Opens how a sound changes over time (OD-157): the envelope of the synthesizer, the decay of a drum hit, or the shot mode, the fade-out, the attack, and the release of a chop (OD-164) |
 | LFO | Leads to the modulators (OD-157). Tapping it opens the view of the 16 modulators, from the overview (OD-106) or from inside a track (Section 5.10.2). Holding it shows this view on the overview (OD-104), and assigns a modulator on a screen with parameters (OD-108). |
 | FX | Opens the effects of the track (Section 5.10.1). In the mixer, it opens the two sends (OD-157). |
@@ -464,10 +465,10 @@ The name of a button says what it opens, on every screen (OD-157). What this is 
 | GLO | A tap opens everything about the project: the tempo, the key, and the seed, then the settings of the device (OD-157). Holding it shows the battery page until it is released (suggested in OD-194, details in Section 5.14). |
 | SAVE | Saves the project (OD-157). The owner objected to a second function that only a hold reaches (OD-193), and question 54 in Section 6 asks how a preset is saved instead. |
 | SEL | Confirms, also in the picker (OD-140). In the list of projects, it opens the selected one (OD-171). In the view of the 16 modulators, it opens the selected one (OD-106). |
-| OCT-, OCT+ | Turn the pages on every screen that has pages (OD-112), which are 16 steps each in a step editor (OD-75). In the grid of the sampler, OCT+ opens the sound page (OD-163). On the other screens, they change the octave. While EDIT is held, they undo and redo (OD-116). While SEQ is held, they change the octave or the set of chops (OD-185, OD-186). |
+| OCT-, OCT+ | Turn the pages on every screen that has pages (OD-112), except in the step editors. In that of a melody, they change the octave (OD-201). In that of a sampler clip, they change the set of 8 chops, and in that of a drum clip they do nothing (OD-202). In the grid of the sampler, OCT+ opens the sound page (OD-163). On the other screens, they change the octave. While EDIT is held, they undo and redo (OD-116). |
 | PLAY/STOP, REC | Section 6.4 of `docs/design/sequencer.md` proposes what REC does, and what PLAY/STOP does during a count-in. There is no other proposal yet. |
 
-On the other screens where OCT- and OCT+ turn the pages and the keys play the instrument, holding SEQ and pressing one of them also changes the octave (proposal, question 1 in Section 6). The octave then has the same control everywhere.
+On the other screens where OCT- and OCT+ turn the pages and the keys play the instrument, holding SEQ and pressing one of them also changes the octave (proposal, question 1 in Section 6). The step editor of a melody has this control too (OD-186).
 
 If a button was held and used for something else, its release does nothing. This holds for EDIT (OD-116) and for LFO (OD-104 and Section 5.10.3). For SEQ it is a proposal: after a knob was turned, or another key or button was pressed, the release opens nothing.
 
@@ -492,7 +493,7 @@ These proposals complete the lights of Section 3.20:
 - The light of a button also pulses on the screens below its own, such as that of FX on the page of an insert.
 - The function that can be "on" is so far only that of ARP, whose light pulses while a note effect of the track is on.
 - PLAY/STOP is solid while the song is stopped and flashes with the beat while it plays. Section 6.4 of `docs/design/sequencer.md` gives the light of REC.
-- OCT- and OCT+ are solid where they change the octave, and dark at the end of its range. While EDIT is held, they are solid if there is a step to undo or to redo. While SEQ is held, they are solid if there is another octave or set of chops.
+- OCT- and OCT+ are solid where they change the octave or the set of chops, and dark at the end of the range. While EDIT is held, they are solid if there is a step to undo or to redo.
 - SEL is solid where it confirms a choice.
 - In the question about unsaved changes, SAVE and HOME are solid (OD-172), and so is SEL.
 - A fast flash is twice as fast as the beat, for the buttons as for the keys of the clips.
@@ -642,7 +643,7 @@ The black keys choose the row in these two editors (OD-184, OD-185):
 - In a sampler clip, keys 9 and 10 choose the first and the second set of 8 chops. The place in the set stays (proposal).
 - The other keys do nothing and are dark.
 - The light of each key that works is solid, and that of the selected row pulses slowly. The key of the set in view pulses too (proposal).
-- Holding SEQ and pressing OCT- or OCT+ also shows the first or the second set of chops, at the same place in the set.
+- OCT- and OCT+ also show the first and the second set of chops (OD-202), at the same place in the set.
 - If a step is held while another row is chosen, its note stays, and the knobs no longer change it (proposal).
 
 These proposals complete the rolls and lengths of OD-160, in the step editors of drums and chops unless they say otherwise:
@@ -666,8 +667,9 @@ These proposals complete the step editor of a melody (OD-76):
 - On the key of a note that began at an earlier step (OD-80), a single tap removes the note, and a double tap splits it at the selected step. The double tap is decided (OD-189). After the first tap, the unit waits about 250 ms for a second one before it removes the note.
 - Both parts of a split note keep its values. If there is no room for another note, nothing changes.
 - A note that starts at the selected step cannot be split, so a tap removes it at once.
-- Holding SEQ and pressing OCT- or OCT+ moves the keys by an octave (OD-186).
-- The view follows the selected step. When OCT+ or OCT- moves the view by 16 steps, the selected step therefore moves with it.
+- OCT- and OCT+ move the keys by an octave (OD-201), and the rows in view move with them. The range ends three octaves above and three below the middle position of the keys. Each track keeps its octave when the user leaves the editor.
+- A note whose key is down while the octave changes keeps its pitch, and it ends when the key goes up.
+- The view follows the selected step. When PRESETS moves the view by 16 steps (OD-201), the selected step therefore moves with it.
 
 Live recording is another way to enter a melody, and it comes later. Section 6 of `docs/design/sequencer.md` describes both ways, and Sections 5 and 6 of `docs/design/roadmap.md` give their order.
 
@@ -966,7 +968,7 @@ The pictures of the start take 16,185 bytes of flash (calculated from the sketch
 
 The owner answers these questions, unless one names another way.
 
-1. Does holding SEQ and pressing OCT- or OCT+ also change the octave on the other screens with pages where the keys play the instrument, as Section 5.4 proposes? OD-186 answers this for the step editor of a melody.
+1. Does holding SEQ and pressing OCT- or OCT+ also change the octave on the other screens with pages where the keys play the instrument, as Section 5.4 proposes? OD-186 and OD-201 answer this for the step editor of a melody.
 2. Answered by OD-54 (Section 3.23). Question 61 asks about the animation at the start.
 3. Which screens do the screen keys open besides the overview and the mixer? Section 5.6 proposes two more and leaves two free.
 4. Do the black keys have their general functions in the grid of the sampler and on its two pages, as Section 5.6 proposes? OD-184 and OD-185 answer this for the step editors.

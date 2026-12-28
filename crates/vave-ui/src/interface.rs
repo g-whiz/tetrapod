@@ -348,10 +348,6 @@ enum Target {
 /// Where an octave button leads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OctaveMove {
-    /// Shows this page of a clip of drums or of the sampler.
-    StepPage(u8),
-    /// Moves the selected step of a melody by a number of steps.
-    Steps(i8),
     /// Moves the keys by an octave.
     Octave,
     /// Selects this chop, which is in the other set of 8.
@@ -1481,34 +1477,22 @@ impl Interface {
 
     /// Returns where an octave button leads, or `None` if it does nothing here.
     fn octave_move(&self, direction: i8, session: &Session) -> Option<OctaveMove> {
-        let page_beside = |page: u8, count: usize| {
-            let page = page.checked_add_signed(direction)?;
-            (usize::from(page) < count).then_some(page)
-        };
-        let octave =
-            || ((self.octave() + direction).abs() <= FURTHEST_OCTAVE).then_some(OctaveMove::Octave);
         match (self.screen, Session::kind(self.track)) {
-            (Screen::Steps, TrackKind::Synthesizer) if self.seq != Seq::Up => octave(),
-            (Screen::Steps, kind) if self.seq != Seq::Up => {
+            (Screen::Steps | Screen::Track, TrackKind::Synthesizer) => {
+                let octave = self.octave() + direction;
+                (octave.abs() <= FURTHEST_OCTAVE).then_some(OctaveMove::Octave)
+            }
+            (Screen::Steps, kind) => {
                 let sound = SOUNDS_IN_VIEW.cast_signed() * direction;
                 let sound = self.sound().checked_add_signed(sound);
                 sound
                     .filter(|sound| *sound < kind.sounds())
                     .map(OctaveMove::Chop)
             }
-            (Screen::Steps, TrackKind::Drums | TrackKind::Sampler) => {
-                page_beside(self.page, PAGES.into()).map(OctaveMove::StepPage)
-            }
-            (Screen::Steps, TrackKind::Synthesizer) => {
-                let steps = steps_of_page(direction);
-                page_beside(self.page, PAGES.into())
-                    .filter(|_| self.step_after(steps, session) != self.step)
-                    .map(|_| OctaveMove::Steps(steps))
-            }
-            (Screen::Track, TrackKind::Synthesizer) => octave(),
             (Screen::Sound, _) => {
                 let count = self.sound_pages(session).len();
-                page_beside(self.sound_page(session), count).map(OctaveMove::SoundPage)
+                let page = self.sound_page(session).checked_add_signed(direction)?;
+                (usize::from(page) < count).then_some(OctaveMove::SoundPage(page))
             }
             (Screen::Note, _) => {
                 let page = match self.value_page {
@@ -1538,11 +1522,6 @@ impl Interface {
     fn press_octave(&mut self, direction: i8, session: &mut Session) {
         match self.octave_move(direction, session) {
             None => {}
-            Some(OctaveMove::StepPage(page)) => {
-                self.let_go_of_notes(session);
-                self.page = page;
-            }
-            Some(OctaveMove::Steps(steps)) => self.turn_step(steps, session),
             Some(OctaveMove::Octave) => {
                 self.finish_tap(session);
                 self.change_octave(direction);
@@ -1597,6 +1576,8 @@ impl Interface {
                     } else {
                         ValuePage::Sound
                     };
+                } else if self.screen == Screen::Steps {
+                    self.turn_page(detents, session);
                 } else if self.screen == Screen::Chop {
                     self.change_break(detents, session, now);
                 }
@@ -1655,8 +1636,8 @@ impl Interface {
 
     /// Ends the hold of every note, whose key then only sounds until it goes up.
     ///
-    /// An editor that opens or moves to another page no longer shows the held notes, so
-    /// a turn must not change them.
+    /// An editor that opens or selects another row no longer shows the held notes, so a turn
+    /// must not change them.
     fn let_go_of_notes(&mut self, session: &mut Session) {
         let mut result = Ok(());
         for hold in self.holds.iter().flatten() {
@@ -1757,6 +1738,18 @@ impl Interface {
         self.page = step.number() / PAGE_STEPS;
         self.stretch_held_notes(difference, session);
         self.show_selected_notes(session);
+    }
+
+    /// Shows another page of a step editor. The selected step of a melody keeps its place in
+    /// the page.
+    fn turn_page(&mut self, detents: i8, session: &mut Session) {
+        let page = moved(self.page, detents, PAGES.into());
+        if self.shows_melody() {
+            let pages = page.cast_signed() - self.page.cast_signed();
+            self.turn_step(pages * PAGE_STEPS.cast_signed(), session);
+        } else {
+            self.page = page;
+        }
     }
 
     /// Lets each held note last for more steps, or for fewer if `steps` is negative.
@@ -2295,11 +2288,6 @@ impl Interface {
             self.show_note(first);
         }
     }
-}
-
-/// Returns the detents that move a melody by a page.
-const fn steps_of_page(direction: i8) -> i8 {
-    PAGE_STEPS.cast_signed() * direction
 }
 
 /// Returns a number moved by `detents` within `0..count`.

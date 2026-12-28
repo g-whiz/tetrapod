@@ -110,7 +110,7 @@ fn the_editor_opens_the_clip_that_a_scene_launched() {
     stage.tap(button(Button::Edit));
     stage.tap(button(Button::Seq));
     let before = (stage.notes(0, 0), stage.notes(0, 1));
-    stage.tap(button(Button::OctaveUp));
+    stage.turn(Knob::Presets, 1);
     stage.tap(white(15));
     assert_eq!(stage.notes(0, 0), before.0);
     assert_eq!(stage.notes(0, 1).len(), before.1.len() + 1);
@@ -129,7 +129,7 @@ fn a_clip_launched_while_the_overview_is_held_stays_selected() {
     stage.tap(black(0));
     stage.tap(button(Button::Seq));
     let before = stage.notes(0, 1).len();
-    stage.tap(button(Button::OctaveUp));
+    stage.turn(Knob::Presets, 1);
     stage.tap(white(15));
     assert_eq!(stage.notes(0, 1).len(), before + 1);
 }
@@ -171,9 +171,7 @@ fn a_longer_clip_keeps_its_length_until_its_last_note_leaves() {
     stage.tap(white(1));
     stage.tap(white(1));
     assert_eq!(steps(&stage, 0), 48);
-    for _ in 0..3 {
-        stage.tap(button(Button::OctaveUp));
-    }
+    stage.turn(Knob::Presets, 3);
     stage.tap(white(0));
     assert_eq!(steps(&stage, 0), 64);
     stage.tap(white(0));
@@ -277,22 +275,38 @@ fn a_short_press_removes_no_note_that_no_longer_shows() {
 }
 
 #[test]
-fn a_knob_changes_no_step_on_another_page() {
-    for on in [0, 1] {
+fn a_knob_changes_no_step_of_the_other_8_chops() {
+    for (on, level) in [(0, 60), (1, 80)] {
         let mut stage = Stage::new();
         stage.open(on, 0);
         stage.press(white(0));
         stage.tap(button(Button::OctaveDown));
         stage.turn(Knob::One, -5);
-        let changed = [(0, 16, 0, 80)];
-        assert_eq!(stage.notes(on, 0), changed, "the first page still shows");
+        assert_eq!(stage.notes(on, 0), [(0, 16, 0, 80)], "the row still shows");
         stage.tap(button(Button::OctaveUp));
         stage.turn(Knob::One, -5);
-        stage.tap(button(Button::OctaveDown));
-        stage.turn(Knob::One, -5);
-        assert_eq!(stage.notes(on, 0), changed);
+        assert_eq!(stage.notes(on, 0), [(0, 16, 0, level)], "track {on}");
         stage.release(white(0));
-        assert_eq!(stage.notes(on, 0), changed);
+        assert_eq!(stage.notes(on, 0), [(0, 16, 0, level)], "track {on}");
+    }
+}
+
+#[test]
+fn presets_turns_the_values_and_not_the_page_while_a_step_is_held() {
+    for on in [0, 1] {
+        let mut stage = Stage::new();
+        stage.open(on, 0);
+        stage.press(white(0));
+        stage.turn(Knob::Presets, 1);
+        stage.turn(Knob::Two, 2);
+        stage.release(white(0));
+        stage.tap(white(1));
+        let steps: Vec<_> = stage.notes(on, 0).iter().map(|note| note.0).collect();
+        assert_eq!(steps, [0, 1], "track {on}");
+        let [first, _] = stage.raw_notes(on, 0)[..] else {
+            panic!("two notes");
+        };
+        assert_eq!(first.repeats().count(), 3, "track {on}");
     }
 }
 

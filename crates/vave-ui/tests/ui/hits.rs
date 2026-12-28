@@ -79,7 +79,7 @@ fn the_black_keys_choose_a_chop_and_the_set_of_8_that_is_in_view() {
 }
 
 #[test]
-fn seq_with_an_octave_button_shows_the_other_8_chops() {
+fn an_octave_button_shows_the_other_8_chops_also_with_seq() {
     let mut stage = Stage::new();
     stage.open(1, 0);
     stage.tap(black(2));
@@ -98,7 +98,12 @@ fn seq_with_an_octave_button_shows_the_other_8_chops() {
     stage.tap(white(0));
     stage.chord(seq, down);
     stage.tap(white(1));
-    assert_eq!(stage.notes(1, 0), [(0, 16, 10, 100), (1, 16, 2, 100)]);
+    for (step, name) in [(2, up), (3, up), (4, down), (5, down)] {
+        stage.tap(name);
+        stage.tap(white(step));
+    }
+    let chops: Vec<_> = stage.notes(1, 0).iter().map(|note| note.2).collect();
+    assert_eq!(chops, [10, 2, 10, 10, 2, 2]);
     stage.tap(seq);
     assert_eq!(stage.interface.screen(), Screen::Track);
 }
@@ -135,14 +140,38 @@ fn another_row_ends_the_hold_of_a_step() {
 }
 
 #[test]
-fn the_octave_buttons_move_the_view_by_16_steps() {
+fn the_octave_buttons_do_nothing_in_the_editor_of_drums() {
     let mut stage = drums();
-    let (up, down) = (button(Button::OctaveUp), button(Button::OctaveDown));
-    stage.tap(up);
-    stage.tap(white(3));
-    for _ in 0..5 {
-        stage.tap(up);
+    let before = stage.drawn_from(0);
+    for name in [Button::OctaveUp, Button::OctaveDown] {
+        stage.tap(button(name));
+        stage.chord(button(Button::Seq), button(name));
+        assert!(stage.drawn_from(0) == before, "{name:?}");
     }
+    stage.tap(white(0));
+    assert_eq!(stage.notes(0, 0), [(0, 16, 0, 100)]);
+}
+
+#[test]
+fn presets_moves_the_view_by_16_steps_for_each_click() {
+    for on in [0, 1] {
+        let mut stage = Stage::new();
+        stage.open(on, 0);
+        for (key, detents) in (0..).zip([-1, 1, 1, 5, -2]) {
+            stage.turn(Knob::Presets, detents);
+            stage.tap(white(key));
+        }
+        let steps: Vec<_> = stage.notes(on, 0).iter().map(|note| note.0).collect();
+        assert_eq!(steps, [0, 17, 20, 34, 51], "track {on}");
+    }
+}
+
+#[test]
+fn a_clip_is_as_long_as_the_pages_of_its_notes() {
+    let mut stage = drums();
+    stage.turn(Knob::Presets, 1);
+    stage.tap(white(3));
+    stage.turn(Knob::Presets, 5);
     stage.tap(white(15));
     let steps = |stage: &Stage| {
         let view = stage.session.song().clip(clip(0, 0));
@@ -151,9 +180,7 @@ fn the_octave_buttons_move_the_view_by_16_steps() {
     assert_eq!(steps(&stage), 64);
     stage.tap(white(15));
     assert_eq!(steps(&stage), 32, "the clip is as long as its notes need");
-    for _ in 0..5 {
-        stage.tap(down);
-    }
+    stage.turn(Knob::Presets, -5);
     stage.tap(white(0));
     assert_eq!(stage.notes(0, 0), [(0, 16, 0, 100), (19, 16, 0, 100)]);
 }
@@ -309,12 +336,10 @@ fn a_full_song_refuses_steps_and_stays_whole() {
                 refused += u32::from(stage.interface.take_refusal().is_some());
             }
             if page < 3 {
-                stage.tap(button(Button::OctaveUp));
+                stage.turn(Knob::Presets, 1);
             }
         }
-        for _ in 0..3 {
-            stage.tap(button(Button::OctaveDown));
-        }
+        stage.turn(Knob::Presets, -3);
         stage.turn(Knob::Select, 1);
         assert_eq!(hit >= 2, refused > 0, "two hits fill a clip");
     }
@@ -383,9 +408,9 @@ fn the_length_of_a_step_never_changes_that_of_its_clip() {
             (15, 16, 0, 100),
             "it ends with the clip"
         );
-        stage.tap(button(Button::OctaveUp));
+        stage.turn(Knob::Presets, 1);
         stage.tap(white(3));
-        stage.tap(button(Button::OctaveDown));
+        stage.turn(Knob::Presets, -1);
         assert_eq!(length(&stage), 32);
         stage.press(white(12));
         stage.turn(Knob::Select, 100);
