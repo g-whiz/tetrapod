@@ -149,7 +149,13 @@ emulate() {
 prepare_export() {
     (use_packager) || refuse "the pinned toolchain cannot be used"
     mkdir -p -- "${root}/target/flash"
-    work="$(mktemp -d "${root}/target/flash/XXXXXX")"
+    exec 7<"${root}/target/flash"
+    flock 7
+    # The path of the source enters the names of the symbols and so the order of the
+    # functions. Only the same path gives the same package for the same commit.
+    work="${root}/target/flash/run"
+    rm -rf -- "${work:?}"
+    mkdir -- "${work}"
     # No package stays behind that someone could flash without the checks.
     trap 'rm -rf -- "${work:?}"' EXIT
     export_commit "${work}/source"

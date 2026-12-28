@@ -1655,6 +1655,8 @@ leave_another_build() {
 
 case_build_that_was_interrupted_is_not_used() {
     leave_another_build
+    mkdir -p repository/target/flash/run/source/target/device
+    printf 'another build\n' >repository/target/flash/run/source/target/device/vave-firmware-test.elf
     unattended 0 flash-gate flash vave-firmware-test
     builds_only_from_the_commit 2
     in_order "check-build-record record of vave-firmware-test raw vave-firmware-test" "check-flash-code linked vave-firmware-test"

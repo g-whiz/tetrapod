@@ -14,7 +14,7 @@ The flash gate turns a linked build into a package, checks that package, and wri
 
 Everything in this document is a proposal, except where it cites an owner decision. `docs/design/device-access.md` holds the requirements: Section 5 the conditions, Section 6 the permissions, Section 8 the checks, and Section 9 the recovery functions. This document says how the programs of Section 3 meet them.
 
-One run builds, checks, and writes. It exports the current commit with `git archive` into a new directory below `target/flash/`. Everything is built there with empty target directories, and the scripts of the export run the checks, so a stale result cannot let a package through. A run shares these things with earlier ones: the pinned device toolchain, the crates that `toolchain-install` fetched (Section 5.1), the Rust release and the Cargo settings of the user, which build `vave-unit` and the emulator runner, and a recent battery count.
+One run builds, checks, and writes. It exports the current commit with `git archive` into the directory `target/flash/run/`, which it empties first and which only one run can use at a time. The path is always the same, because Cargo puts it into the names of the symbols, and the order of the functions follows from these names. Two runs of one worktree on one commit therefore give the same package, and a run in another directory gives another one (measured on 2026-12-28). Everything is built there with empty target directories, and the scripts of the export run the checks, so a stale result cannot let a package through. A run shares these things with earlier ones: the pinned device toolchain, the crates that `toolchain-install` fetched (Section 5.1), the Rust release and the Cargo settings of the user, which build `vave-unit` and the emulator runner, and a recent battery count.
 
 This needs about 1.5 minutes more than a build in the worktree. A build there is not safe, because Cargo compares the times of files and keeps two target directories for the image and for the lint. This project tried it on 2026-12-24: flash code in `tone.rs`, a build that was interrupted before the lint, and the old file put back with its old time. The next build in the worktree kept the image with the flash code, and its record showed none.
 
@@ -358,7 +358,7 @@ No step writes to the flash or stores a proof.
 
 Section 5.2 of `docs/design/device-access.md` permits one bootstrap session without the owner and gives its limits. `just flash-bootstrap-unattended PACKAGE_SHA256` begins it. The recipe makes every check of `just flash-bootstrap` and differs in these points:
 
-- The argument takes the place of the answers. It is the whole SHA-256 that `just flash-check vave-firmware-test` printed for the same commit, and the recipe refuses any other package. It does not ask whether only the USB cable is connected, so the agent has to know that from the owner.
+- The argument takes the place of the answers. It is the whole SHA-256 that `just flash-check vave-firmware-test` printed for the same commit in the same worktree, and the recipe refuses any other package. It does not ask whether only the USB cable is connected, so the agent has to know that from the owner.
 - The unit must have told a battery count of at least 565 in the last 10 minutes. No answer replaces it.
 - It writes only the test build. The image is fixed, and `flash-unit` refuses another kind too.
 - It refuses if the boot record cannot be read, because nobody would then know whether CPU1 is held.
