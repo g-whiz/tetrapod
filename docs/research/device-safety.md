@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-24 |
+| Date | 2026-12-28 |
 | Applies to | Every action that reads, writes, or restarts an FM-1 |
 
 ## Abstract
@@ -14,7 +14,7 @@ This document records what published sources say about updating, backing up, and
 
 This document states facts and their sources. `docs/design/device-access.md` states what an agent may do.
 
-This project has backed up one unit (Section 4.5) and installed M-Bootloader on it (Section 4.6). It has started two programs in the RAM of the unit (Sections 4.7 and 4.8), and it has flashed a test build of its own firmware (Section 4.9). It has not had to recover a unit from a broken application. Section 1 of `docs/research/hardware.md` explains the evidence words and the confidence levels.
+This project has backed up one unit (Section 4.5) and installed M-Bootloader on it (Section 4.6). It has started two programs in the RAM of the unit (Sections 4.7 and 4.8), and it has flashed test builds of its own firmware (Sections 4.9 and 4.10). It has not had to recover a unit from a broken application. Section 1 of `docs/research/hardware.md` explains the evidence words and the confidence levels.
 
 ## 2. How the Unit Starts
 
@@ -230,7 +230,7 @@ The session took two attempts, each with a `just flash-bootstrap` of its own, be
 | First | `76106efb` | 21:42 UTC | Stock V15 | A false failure of `failed-starts` |
 | Second | `0bd3c531` | About 22:37 UTC | The build of the first attempt | All five functions proven |
 
-The first write installed the 5 sectors of `0x04000..0x09000`. M-Flasher verified it by CRC32, and the firmware answered after the restart that followed each write. The patched M-Flasher therefore writes an application of 20 KiB correctly. A larger one has not been tried.
+The first write installed the 5 sectors of `0x04000..0x09000`. M-Flasher verified it by CRC32, and the firmware answered after the restart that followed each write. The patched M-Flasher therefore writes an application of 20 KiB correctly. Section 4.10 has a larger one.
 
 #### Recovery Functions
 
@@ -265,6 +265,28 @@ The step `failed-starts` ended with `found 0 units in download mode, expected 1`
 #### Restart With REC Held
 
 After the proof of `rec`, the script restarted the unit about 4 s after it had been switched on. The owner still held REC, as the owner confirmed, so the unit entered download mode again. `just unit-restart` with REC released started the firmware.
+
+### 4.10. Session of 2026-12-28 on This Unit
+
+This project made these measurements on 2026-12-28 between about 08:35 and 10:15 UTC, on the same unit with M-Bootloader 3.1 and the same tools. The image was the silent test build of commit `5882dd4d`, with code in RAM and the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`). An agent began the session without the owner, who came later for `rec` and the checks of the lights and the keys. The 5 V of the USB ports was off during the write, the proofs, and the switching off.
+
+M-Flasher wrote the 143 sectors of `0x04000..0x93000` and verified them, and the firmware answered after the restart. This is the largest application that the packager accepts.
+
+`vave-unit prove` measured these times from the trigger, or from the start of the step for `rec`:
+
+| Function | Result |
+| --- | --- |
+| `watchdog` | Answered again after 10,941 ms |
+| `failed-starts` | In download mode after 34,647 ms, with reason 2 |
+| `usb-recovery` | Left USB after 406 ms, and in download mode after 970 ms, with reason 1 |
+| `keep-alive` | Left USB after 300,111 ms, and in download mode after 300,873 ms, with reason 3 |
+| `rec` | Switched off after 5.3 s, and in download mode after 12.9 s, with the records lost |
+
+- After the unit had been switched off, the next start of the firmware showed power-on in P33 register `0x12` (`0x01`) and in the system reset cause (`0x01`), although download mode lay between. Its count of starts was 1.
+- After a reset by the watchdog, P33 named the watchdog (`0x04`), and the system reset cause read `0x01`. After a core reset, the system reset cause read `0x20`, and P33 kept the cause from before.
+- The windows for code were `0x00000000..=0x07FFFFFF`, so the processor may run the code in RAM.
+- The checks U1 to U4 of Section 8.1 of `docs/design/instrument.md` went as described there. After the image had stopped, all lights were dark until the next start.
+- Steps 1 and 3 of the test of CPU1 passed. Step 4 ended as undecided, because the program expected a reset to clear TIMER4, and the reset keeps the count. The session then stopped, and steps 5 to 9 did not run. Section 2.6 of `docs/research/hardware.md` has the values, by which CPU1 stopped at the reset.
 
 ## 5. Recovery
 

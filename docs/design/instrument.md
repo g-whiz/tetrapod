@@ -121,7 +121,7 @@ Mean times and the smallest ones are in sixteenths of a tick of the 24 MHz cryst
 
 One core renders both shares, one after the other. The figures therefore leave out that both cores share the bus and the flash, what the exchange between them takes, and that each core has only its own share in its cache. They include the interrupts, which run only on CPU0 later.
 
-`just check-device-song-times` runs this in the emulator and compares the numbers of instructions with those of `just device-cost`. They differ by at most 2% without the interrupts, and the check allows 3%. `just song-times FILE` prints the table for answers of the unit, and `just song-times-model FILE` compares them, with every case, with a model of the caches. Both need the source of the image that gave the answers, because the list of the cases comes from there. Section 2.5 of `docs/research/hardware.md` holds the results of 2026-12-27, which are of three older images, the last of them with the same cases (commit `1590431c`). Those images timed both blocks of step 2 directly after another block, so no result shows yet what the rest of the main loop changes.
+`just check-device-song-times` runs this in the emulator and compares the numbers of instructions with those of `just device-cost`. They differ by at most 2% without the interrupts, and the check allows 3%. `just song-times FILE` prints the table for answers of the unit, and `just song-times-model FILE` compares them, with every case, with a model of the caches. Both need the source of the image that gave the answers, because the list of the cases comes from there. Section 2.5 of `docs/research/hardware.md` holds the results of four images.
 
 Two other measurements of the test build use the same five places of the status message:
 
@@ -240,7 +240,7 @@ The model of the cache (Section 2.5.9 of `docs/research/hardware.md`) gives this
 | Scan of `fm1` with its wait, engine in flash | 13,100 to 13,400 | 20.9 to 21.2% | 16.5% |
 | Present scan, engine in RAM | 2,490 to 2,790 | 3.9 to 4.3% | 4.2% |
 
-The model counts an access to a port like one to the RAM, and the figures of felucca-bsp are longer. The 240 reads and writes of a sweep take 17.8 us by those figures, or 0.81% of a core. The share beside the loop on the unit can therefore be up to about 5.0% (calculated).
+The model counts an access to a port like one to the RAM, and the figures of felucca-bsp are longer. The 240 reads and writes of a sweep take 17.8 us by those figures, or 0.81% of a core. The share beside the loop on the unit was expected to be up to about 5.0% (calculated), and it was 3.8% (Section 2.5.11 of `docs/research/hardware.md`).
 
 A later change can switch some rows of a column off earlier, to dim single lights within the slot. It would set further alarms between Read and Blank, and leave the two interrupts as they are.
 
@@ -372,7 +372,7 @@ The emulator does not show the picture as a real panel does, the colours of the 
 
 ### 8.1. Checks on the Unit
 
-These checks belong to the bootstrap session of the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`). They follow the proofs that need no person, and none of them starts CPU1. The agent runs the commands with `just unit`. U2 and U4 need no person and come before the steps of that test. In a session without the owner, the agent then sees only the answers and not the lights. U1 and U3 wait for the owner. In a session with the owner, U1 comes first.
+These checks belong to the bootstrap session of the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`). They follow the proofs that need no person, and none of them starts CPU1. In the session of 2026-12-28, all four went as described (Section 4.10 of `docs/research/device-safety.md`), and U4 gave 3.8%. The agent runs the commands with `just unit`. U2 and U4 need no person and come before the steps of that test. In a session without the owner, the agent then sees only the answers and not the lights. U1 and U3 wait for the owner. In a session with the owner, U1 comes first.
 
 | Check | What the owner does | What is right | What we do if it is wrong |
 | --- | --- | --- | --- |
