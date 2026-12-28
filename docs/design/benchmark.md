@@ -777,11 +777,11 @@ The test build runs 81 functions of the engine from RAM (Section 3.5 of `docs/de
 | | CPU1 | 535 | 536 | 623 | 685 | 742 |
 | | Both | 791 | 838 | 947 | 1,121 | 1,114 |
 
-- `song-busy` fits, with 0.74 times the 1,114 of both cores and the same part of each limit. `song-drums` fits too, with 0.87 times the 1,114, 0.91 times the limit of CPU0, and 0.84 times that of CPU1.
+- By the model, `song-busy` fits, with 0.74 times the 1,114 of both cores and the same part of each limit. `song-drums` fits too, with 0.87 times the 1,114, 0.91 times the limit of CPU0, and 0.84 times that of CPU1.
 - `song-load` needs 0.84 times the 1,114, but its share of CPU0 needs 1.01 times the 371. This is closer than the error of the model. `song-slowest` needs 1.04 times the 1,114 and 1.24 times what CPU0 has. Its share of CPU0 does not fit even without a miss.
 - Before the kit was split into smaller functions, the same build with 74 functions in 92,972 bytes took 875, 977, 1,016, and 1,219 for both cores, and 274, 371, 342, and 459 for CPU0.
 - With the engine before the faster loops and the list for it, the same build took 1,014, 1,110, 1,164, and 1,320 for both cores.
-- For the third image, the model is within 1.5% of the unit for both cores. For one core it is off by up to 7%, which is CPU0 in `song-slowest`, and single stages by more: the second synthesizer comes out up to 12% too low, and the short stages of the mixer too high, by up to 59% (Section 2.5.9 there). No unit has run code in RAM, so the error there is not known.
+- For the third image, the model is within 1.5% of the unit for both cores. For one core it is off by up to 7%, which is CPU0 in `song-slowest`, and single stages by more: the second synthesizer comes out up to 12% too low, and the short stages of the mixer too high, by up to 59% (Section 2.5.9 there). For the code in RAM, it is within 4% for both cores, and up to 8% too low for CPU0 (Section 2.5.11 there).
 - The figures are for one core that does all the work alone. Whether both cores share one cache is open (question 13 in Section 11 of `docs/research/hardware.md`), and a shared one would add misses.
 - `just ram-code-propose` chose the functions (Section 3.5 of `docs/design/device-toolchain.md`), from a build without code in RAM. The same program took another list from a build that already had code in RAM. The songs then took from 1.7% less to 4.4% more, so the list is good but not proven to be the best one.
 
@@ -946,12 +946,12 @@ A worker with its stack or its mailbox in `.bss` could therefore write into M-Bo
 
 | Worker | Steps | Place | Content |
 | --- | --- | --- | --- |
-| Small | 3 and 4 | Code at `0x01C7F600`, mailbox at `0x01C7F700`, both in RAM that no program of the table uses | A loop in assembly without a stack, a call, or an interrupt. Each pass raises a counter and stores it and the present value of TIMER4 into the mailbox. |
+| Small | 3 and 4 | Code at `0x01C7F600`, mailbox at `0x01C7F700`, both in RAM that no program of the table uses | A loop in assembly without a stack, a call, or an interrupt. Each pass raises a counter and stores it, the present count of TIMER4, and then the control register of TIMER4 into the mailbox. |
 | Real | 5 to 8 | Code in `.cpu1.text`, which `fm1.ld` places in `.data` [BSP-CPU1]. Stacks at `0x01C7C000..0x01C7EF00` and its hand-over words directly behind them. | The loop that waits, and the jobs |
 
 The linker assigns no RAM from `0x01C7C000` up, and the records of the project end at `0x01C7F14C`. The RAM reader answers only `0x01C7F000..0x01C7F800`. The small worker lies in this window, so the reader needs no change. An address from `0x01C7F800` up would need one.
 
-On another FM-1 under M-Bootloader 1.2, every sampled word of `0x01C7F000..0x01C7F800` survived a core reset ([ISA-APP], measured by others). On this unit, only the first 268 bytes were read after a reset (Section 8 of `docs/research/device-safety.md`). Step 1 therefore shows first that the place of the small worker survives a reset by the watchdog.
+On another FM-1 under M-Bootloader 1.2, every sampled word of `0x01C7F000..0x01C7F800` survived a core reset ([ISA-APP], measured by others). Step 1 shows first that the place of the small worker survives a reset by the watchdog. On this unit it did (Section 2.6 of `docs/research/hardware.md`).
 
 #### Questions and Order
 
@@ -965,9 +965,9 @@ The order is 1, 3, 4, 5 with 6, 8, and 7. Each step has a command and a start of
 | 4 | The same without the hold | The first row of the table below | Any other row of that table |
 | 5 | The real worker gets a job that never ends. CPU0 gives up after 100 ms, reports it, and goes on without a hold. | The unit answers for 14 s, the uptime never goes back, the fill pattern of the stacks is intact, and the counter still moves at the end | One of these is not true |
 | 6 | The same command of the host sends `7D` while the job runs. In download mode, it reads the records, and the counter of the job twice, 2 s apart. | Reason 1, a hold bit that was clear before the hold and set after it, and two equal values | Anything else |
-| 7, after 8 | The real worker runs an illegal instruction | CPU0 goes on and reports the fault, or the watchdog resets the chip and the next start reports it | No stored fault |
-| 8 | The songs on one core and on both, and then the test of the shared cache | All 20 reports arrive, without a finding of the last column | A wrong result, a job after its deadline, a damaged fill pattern, or other settings of the flash controller or the supplies |
-| 9 | The owner switches the unit off for at least 10 s and on again | P33 register `0x12` names power-on, the count is 1, and neither the marker of the mailbox nor a result is left | Any other start |
+| 7, after 8 | The real worker runs an illegal instruction | CPU0 goes on and reports the fault, or the watchdog resets the chip and the next start reports it | No stored fault. If the fourth value is 1, the watchdog has reset the chip, so CPU0 alone took the exception. That answers the question of this step and needs no new build. |
+| 8 | The songs on one core and on both, and then the test of the shared cache | All 20 reports arrive, without a finding of the last column | A wrong result or a job after its deadline, after which the host still collects the 20 reports. Also a damaged fill pattern, or other settings of the flash controller or the supplies |
+| 9 | With the 5 V of the USB ports off, the owner switches the unit off for at least 10 s and on again | P33 register `0x12` names power-on, the count is 1, and neither the marker of the mailbox nor a result is left | Any other start |
 
 No step has the number 2. Step 3 reports a failure of the hold before any reset. Each of steps 1, 3, and 4 needs two resets by the watchdog, the first of which begins the step.
 
@@ -998,8 +998,8 @@ All steps start only by a command of the host, and only in a test build. A build
 
 - `just unit-step NUMBER` carries out one step, and `just unit-step-unattended NUMBER` does so without the owner. Both keep the order and refuse a step before its predecessor has passed (Section 7.3 of `docs/design/flash-gate.md`).
 - A step waits until the count of starts is 0. Then the host sends the command and prints the result. The firmware refuses the command while the count is not 0, because a planned reset would add to earlier ones, and the third one ends in download mode. The `7D` message of step 6 needs no count, so step 6 follows at once.
-- The command sends keep-alive messages while it runs. Between two steps, less than 300 s may pass, or the core enters download mode.
-- One rule holds for every step. If no answer comes for 60 s, or the unit is in download mode without a request, the step is stopped and undecided. The host sends nothing more, and it leaves a stop that refuses every later write, restart, and step. The owner switches the unit off for at least 10 s and starts it with REC held. The command prints this.
+- The command sends keep-alive messages while it runs. Between two steps, less than 300 s may pass, or the core enters download mode. With the owner, the next step then refuses without a stop, and `just unit-restart` starts the unit again.
+- One rule holds for every step after its command. If no answer comes for 60 s, or the unit is in download mode without a request, the step is stopped and undecided. The host sends nothing more, and it leaves a stop that refuses every later write, restart, and step. The owner switches the unit off for at least 10 s and starts it with REC held. The command prints this.
 - A hold of CPU1 that failed also stops the session. The host asks for it before the command, during step 5, and after each step.
 - `just unit-step` refuses to run without a terminal, inside `tmux`, and with piped input, as `flash-confirm` does. The owner types the number of the step.
 - After a `7D` message, the gate writes to the flash only if the boot record is valid, holds reason 1, and has no mark of a failed hold.
@@ -1010,22 +1010,34 @@ The recovery core does this for the test:
 
 | What | Reason |
 | --- | --- |
-| It reads the control and the count of TIMER4 before it starts this timer. | Step 4 compares times of TIMER4, so it has to know whether the reset clears the timer. Otherwise step 4 is undecided. |
+| It reads the control and the count of TIMER4 before it starts this timer. | On this unit, a reset stops the timer and keeps its count (Section 2.6 of `docs/research/hardware.md`). The count then shows when the reset came, and step 4 compares the times of CPU1 with it. |
 | Directly after it has started TIMER4 and the watchdog, it reads the hold bit and the counter, waits 1 ms, and reads both again. It stores the four values, and holds CPU1 only then. | A single value cannot tell a CPU1 that stands still from one that runs |
 | On the way to download mode, it holds CPU1 before its wait of 30 ms, and it stores whether the hold bit was set before. | CPU1 could write during the wait, and a hold that found nothing to hold proves nothing |
 | A hold that fails sets a mark in the boot record and in the status answer. | The core goes on after a failed hold, and the gate has to learn of it |
 
-The counter of the small worker alone could mislead. If CPU1 stopped long before the reset, its counter also stands still, and the test would seem to pass. The worker therefore stores TIMER4 in each pass, and CPU0 stores the value of its last feed. TIMER4 counts 24 MHz and wraps after 179 s (calculated). Step 4 has these results:
+The counter of the small worker alone could mislead. If CPU1 stopped long before the reset, its counter also stands still, and the test would seem to pass. The worker therefore stores TIMER4 in each pass, and CPU0 stores the value of its last feed. TIMER4 counts 24 MHz and wraps after 179 s (calculated).
 
-| Hold bit | Counter | Last TIMER4 of CPU1 | Meaning |
-| --- | --- | --- | --- |
-| Set, twice | Stands still | At least 7 s after the last feed | CPU1 ran until the reset and was held when the core started |
-| Set, twice | Stands still | Between the last feed and that time | CPU1 stopped before the reset, so the test shows nothing |
-| Set, twice | Stands still | Lower than the last feed | CPU1 ran on past the reset and something held it later, or it was held before the reset. It counts only if the core found a cleared TIMER4. |
-| Clear | Moves | - | The reset does not stop CPU1 |
-| Clear | Stands still, or the two reads differ | - | Unexplained |
+The firmware judges the values in this order. The first row that fits counts:
 
-The first result does not say whether the reset or M-Bootloader held CPU1, because M-Bootloader runs in between. It also says nothing about the core reset that leads to download mode. For that way, the proof is the hold itself, in steps 3 and 6. Several projects hold CPU1 first thing at a start because a reset may leave it running ([BSP-SECOND], [BASE-SECOND], [X0X-SECOND], comments, Medium). None gives a measurement.
+| Hold bit | Counter | TIMER4 at the start | Last values of CPU1 | Meaning |
+| --- | --- | --- | --- | --- |
+| Clear | Moves | - | - | The reset does not stop CPU1 |
+| Clear or not equal | Any other case | - | - | Unexplained |
+| Set, twice | Moves | - | - | Unexplained |
+| Set, twice | Stands still | - | A control register of 0 | CPU1 ran on past the reset, and something held it later |
+| Set, twice | Stands still | Runs, with an old count | - | Undecided |
+| Set, twice | Stands still | Stopped, less than 7 s after the last feed or before the last count of CPU1 | - | Unexplained |
+| Set, twice | Stands still | Stopped, with an old count | At most 24 ticks below that count | Passed. CPU1 ran until the reset and was held when the core started. |
+| Set, twice | Stands still | Stopped, with an old count | More than 24 ticks below it | Undecided, because CPU1 stopped before the reset |
+| Set, twice | Stands still | A count below 7 s, which a reset has cleared | At least 7 s after the last feed | Passed, as above |
+| Set, twice | Stands still | The same | From the last feed up to that time | Undecided, as above |
+| Set, twice | Stands still | The same | Lower than the last feed | CPU1 ran on past the reset, or it was held before the reset |
+
+- The bound of 24 ticks is 1 us. A pass of the worker took 1.8 ticks before it also stored the control register, so its last values are a few ticks old at most. A stop by chance in the last microsecond of 8 s is unlikely.
+- The last count can be equal to the count that stayed, also when CPU1 stopped at the reset. TIMER4 takes 13 cycles for a tick, and a pass that reads it after its last tick stores the same number. For a pass of 24 cycles, this happens in up to 28% of all resets (calculated). A count alone would therefore not tell this case from a CPU1 that went on. The control register does, because a reset sets it to 0.
+- On this unit, the worker without the control register gave a last count one tick below the one that stayed. The last three rows are for a chip that clears the count.
+
+A pass does not say whether the reset or M-Bootloader held CPU1, because M-Bootloader runs in between. It also says nothing about the core reset that leads to download mode. For that way, the proof is the hold itself, in steps 3 and 6. Several projects hold CPU1 first thing at a start because a reset may leave it running ([BSP-SECOND], [BASE-SECOND], [X0X-SECOND], comments, Medium). None gives a measurement.
 
 #### Safe Start of CPU1
 
@@ -1121,7 +1133,7 @@ Step 8 plays the four songs of Section 5.8 twice in each of 20 rounds: on CPU0 a
 
 Step 8 runs only under these conditions:
 
-- `SFC_BAUD` holds the divider and `SFC_CON` the read mode and the chip-select-high field that belong to the clock after the switch. The field is expected to be 9 (Section 3.1 of `docs/design/clock-and-status.md`), and the divider 1 as in felucca-bsp ([BSP] `chip/fm1_clock.h`, code, Medium). The read mode has to be 3, 5, or 7, which are those of the three mode words of M-Bootloader (Section 4.2 of `docs/research/hardware.md`). With two cores, the flash is read more densely than ever before on this unit, so an unexpected setting ends the step.
+- `SFC_BAUD` holds the divider and `SFC_CON` the read mode and the chip-select-high field that belong to the clock after the switch. The field is expected to be 9 (Section 3.1 of `docs/design/clock-and-status.md`), and the divider 1 as in felucca-bsp ([BSP] `chip/fm1_clock.h`, code, Medium). The read mode has to be 3, 5, or 7, which are those of the three mode words of M-Bootloader. This unit has 9, 1, and 3 (Section 4.2 of `docs/research/hardware.md`). With two cores, the flash is read more densely than ever before on this unit, so an unexpected setting ends the step.
 - `Board::from_reset()` has reported success in `supply_setup`. A job from the flash loads both cores at once.
 
 The case `code(20)` runs 20 functions of 1 KiB, and `code(12)` runs 12. CPU1 takes the functions after those of CPU0, so the 40 functions that the image already has suffice. CPU0 measures with TIMER4, and CPU1 counts its passes in the same time.

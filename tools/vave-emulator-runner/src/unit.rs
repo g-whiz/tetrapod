@@ -47,6 +47,7 @@ const SECOND_CORE_HELD: u32 = 0x0100_0002;
 const RETAINED_WORDS: core::ops::Range<u32> = 0x01c7_c000 / 4..0x01c7_fd00 / 4;
 
 pub(crate) const TIMER4_CONTROL: u32 = 0x1_0800;
+pub(crate) const TIMER4_COUNT: u32 = 0x1_0804;
 /// The core waits for 100 ms before it tries the second reset.
 const SECOND_RESET: RangeInclusive<u64> = 99..=102;
 

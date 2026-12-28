@@ -1,12 +1,15 @@
 use vave_recovery::{
-    CodeWindows, FailingStarts, Mailbox, Phase, Record, SecondCoreAnswer, SecondCoreStart, Step,
-    StepMark, StepOutcome, StepReport, interface::BOOT_RECORD_ADDRESS, judge_hold, judge_reset,
+    CodeWindows, FailingStarts, LastPass, Mailbox, Phase, Record, SecondCoreAnswer,
+    SecondCoreStart, Step, StepMark, StepOutcome, StepReport, interface::BOOT_RECORD_ADDRESS,
+    judge_hold, judge_reset,
 };
 
 const HELD: u32 = 0x0100_0002;
 const RELEASED: u32 = 0x0100_0000;
 const SECOND: u32 = 24_000_000;
 const FED: u32 = SECOND / 2;
+/// The control register of TIMER4 while it counts.
+const RUNNING: u32 = 9;
 
 /// What a start finds after a reset that held the processor and cleared the timer.
 const FOUND: SecondCoreStart = SecondCoreStart {
@@ -143,17 +146,12 @@ fn a_reset_passes_only_when_the_program_ran_until_it() {
         counters,
         ..FOUND
     };
-    let kept = SecondCoreStart {
-        timer: [9, FED + 9 * SECOND],
-        ..FOUND
-    };
     for (found, ran, outcome) in [
         (FOUND, until, StepOutcome::Passed),
         (FOUND, FED + 7 * SECOND, StepOutcome::Passed),
         (FOUND, FED + 7 * SECOND - 1, StepOutcome::StoppedBefore),
         (FOUND, FED, StepOutcome::StoppedBefore),
         (FOUND, FED - 1, StepOutcome::HeldLater),
-        (kept, until, StepOutcome::TimerKept),
         (with([RELEASED; 2], [500, 501]), until, StepOutcome::RanOn),
         (
             with([RELEASED; 2], [500; 2]),
@@ -167,6 +165,62 @@ fn a_reset_passes_only_when_the_program_ran_until_it() {
             StepOutcome::Unexplained,
         ),
     ] {
-        assert_eq!(judge_reset(found, FED, ran), outcome, "{found:?} {ran}");
+        let last = LastPass {
+            count: ran,
+            control: RUNNING,
+        };
+        assert_eq!(judge_reset(found, FED, last), outcome, "{found:?} {ran}");
+    }
+}
+
+#[test]
+fn a_reset_that_keeps_the_count_passes_only_when_the_program_stopped_with_the_timer() {
+    let fed = 41_558;
+    let kept = 199_669_164;
+    let found = SecondCoreStart {
+        controls: [HELD; 2],
+        counters: [110_904_383; 2],
+        timer: [0, kept],
+    };
+    let with = |timer| SecondCoreStart { timer, ..found };
+    let moving = SecondCoreStart {
+        counters: [110_904_383, 110_904_384],
+        ..found
+    };
+    let released = SecondCoreStart {
+        controls: [RELEASED; 2],
+        ..moving
+    };
+    for (found, count, control, outcome) in [
+        (found, kept - 1, RUNNING, StepOutcome::Passed),
+        (found, kept, RUNNING, StepOutcome::Passed),
+        (found, kept - 24, RUNNING, StepOutcome::Passed),
+        (found, kept - 25, RUNNING, StepOutcome::StoppedBefore),
+        (found, fed - 1, RUNNING, StepOutcome::StoppedBefore),
+        (found, kept, 0, StepOutcome::HeldLater),
+        (found, kept + 1, RUNNING, StepOutcome::Unexplained),
+        (
+            with([RUNNING, kept]),
+            kept - 1,
+            RUNNING,
+            StepOutcome::TimerKept,
+        ),
+        (
+            with([0, fed + 7 * SECOND]),
+            fed + 7 * SECOND,
+            RUNNING,
+            StepOutcome::Passed,
+        ),
+        (
+            with([0, fed + 7 * SECOND - 1]),
+            fed + 7 * SECOND - 1,
+            RUNNING,
+            StepOutcome::Unexplained,
+        ),
+        (moving, kept - 1, RUNNING, StepOutcome::Unexplained),
+        (released, kept, 0, StepOutcome::RanOn),
+    ] {
+        let last = LastPass { count, control };
+        assert_eq!(judge_reset(found, fed, last), outcome, "{found:?} {last:?}");
     }
 }

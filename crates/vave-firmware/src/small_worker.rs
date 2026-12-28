@@ -41,7 +41,7 @@ mod code {
     use super::WORDS;
 
     // It uses no stack, calls nothing, and takes no interrupt. Each pass raises the counter
-    // and stores the present value of TIMER4 behind it.
+    // and stores the present count of TIMER4, and then its control register, behind it.
     global_asm!(
         ".section .text.vave_small_worker,\"ax\",@progbits",
         ".p2align 2",
@@ -57,14 +57,17 @@ mod code {
         "1:",
         "r2 += 1",
         "[r0+0] = r2",
-        "r3 = [r1+0]",
+        "r3 = [r1+4]",
         "[r0+4] = r3",
+        "r3 = [r1+0]",
+        "[r0+{control}] = r3",
         "csync",
         "goto 1b",
         ".org vave_small_worker + 4 * {words}",
         ".size vave_small_worker, . - vave_small_worker",
         counter = const vave_recovery::Mailbox::COUNTER,
-        timer = const 0x1_0804,
+        control = const vave_recovery::Mailbox::TIMER_CONTROL - vave_recovery::Mailbox::COUNTER,
+        timer = const 0x1_0800,
         words = const WORDS,
     );
 

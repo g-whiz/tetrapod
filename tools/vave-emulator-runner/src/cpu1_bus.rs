@@ -5,20 +5,28 @@ use core::ops::Range;
 use fm1_core::{Bus, JitMem};
 use fm1_soc::machine::Core1Bus;
 
+use crate::unit::{TIMER4_CONTROL, TIMER4_COUNT};
+
 /// Passes everything on except a write outside of the allowed places. It notes the first one of
-/// these, and none of them arrives. Compiled code would write to the RAM without the bus, so
+/// these, and none of them arrives. It shows the count of a stopped TIMER4. Compiled code would write to the RAM without the bus, so
 /// it allows none.
 pub(crate) struct WatchedBus<'bus, 'soc> {
     bus: &'bus mut Core1Bus<'soc>,
     allowed: &'bus [Range<u32>],
+    stopped_count: u32,
     forbidden: Option<u32>,
 }
 
 impl<'bus, 'soc> WatchedBus<'bus, 'soc> {
-    pub(crate) const fn new(bus: &'bus mut Core1Bus<'soc>, allowed: &'bus [Range<u32>]) -> Self {
+    pub(crate) const fn new(
+        bus: &'bus mut Core1Bus<'soc>,
+        allowed: &'bus [Range<u32>],
+        stopped_count: u32,
+    ) -> Self {
         Self {
             bus,
             allowed,
+            stopped_count,
             forbidden: None,
         }
     }
@@ -44,6 +52,9 @@ impl Bus for WatchedBus<'_, '_> {
         self.bus.read16(address)
     }
     fn read32(&mut self, address: u32) -> u32 {
+        if address == TIMER4_COUNT && self.bus.read32(TIMER4_CONTROL) == 0 {
+            return self.stopped_count;
+        }
         self.bus.read32(address)
     }
     fn fetch32(&mut self, address: u32) -> u32 {

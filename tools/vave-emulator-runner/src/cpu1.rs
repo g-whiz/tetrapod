@@ -69,8 +69,8 @@ pub(crate) struct Rules {
 
 /// The place of the small program, which only raises a counter.
 const SMALL_PROGRAM: u32 = 0x01c7_f600;
-/// The counter with the time, and the words about a fault, which every program may write.
-const MAILBOX: [Range<u32>; 2] = [0x01c7_f700..0x01c7_f708, 0x01c7_f710..0x01c7_f720];
+/// The counter with the time, the control register of TIMER4, and the words about a fault, which every program may write.
+const MAILBOX: [Range<u32>; 2] = [0x01c7_f700..0x01c7_f708, 0x01c7_f70c..0x01c7_f720];
 /// What the program that waits for work may write besides: its stacks without the guard
 /// below them, two words for the first processor, and the checks of its stack pointer.
 const WORKER: [Range<u32>; 3] = [
@@ -135,6 +135,8 @@ pub(crate) struct Cpu1 {
     /// The instructions that it has run.
     ran: u64,
     has_stopped: bool,
+    /// What TIMER4 shows it until something starts the timer again after a reset.
+    pub(crate) stopped_count: u32,
 }
 
 impl Cpu1 {
@@ -174,6 +176,7 @@ impl Cpu1 {
             allowed: Some(allowed),
             ran: 0,
             has_stopped: false,
+            stopped_count: 0,
         }
     }
 
@@ -252,11 +255,16 @@ impl Cpu1 {
 
     /// Runs at least one instruction, and stops after one that raises an exception.
     fn advance(&mut self, bus: &mut Core1Bus<'_>, left: u32) -> Result<u32, String> {
-        let Self { cpu, allowed, .. } = self;
+        let Self {
+            cpu,
+            allowed,
+            stopped_count,
+            ..
+        } = self;
         let Some(allowed) = allowed else {
             return Self::advance_on(cpu, bus, left);
         };
-        let mut watched = WatchedBus::new(bus, allowed);
+        let mut watched = WatchedBus::new(bus, allowed, *stopped_count);
         let ran = Self::advance_on(cpu, &mut watched, left)?;
         if let Some(address) = watched.forbidden_write() {
             return Err(format!(

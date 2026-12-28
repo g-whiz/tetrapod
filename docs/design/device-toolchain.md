@@ -241,6 +241,8 @@ fm1-emu does not know two instructions of the test build: the sum of two product
 
 For the recovery scenarios the bus also imitates the waiting time and the faults of the bridge to the power domain, the access key, the write limit, and the core reset (Section 11.1 of `docs/design/recovery-core.md`).
 
+At each reset, the runner stops TIMER4 and keeps its count, as the unit does (Section 2.6 of `docs/research/hardware.md`). fm1-emu would clear the count.
+
 No source settles how the chip treats CPU1 in some cases. The runner therefore has options, which are all off by default:
 
 | Option | Off | On |
@@ -258,7 +260,7 @@ No source settles how the chip treats CPU1 in some cases. The runner therefore h
 
 CPU1 takes an exception through the vector at `0x01C7FE04`, which both processors share, with its cause in `0x01EEF2D4`. No instruction after the faulting one runs. If the vector is empty, the runner fails. The scenarios of the recovery core use the options.
 
-The runner judges every write of CPU1. A program of the image may write only to the mailbox at `0x01C7F700..0x01C7F708` and `0x01C7F710..0x01C7F720`. The real worker may also write to its stacks at `0x01C7C100..0x01C7EF00`, to two words behind them, and to the registers that check its stack pointer. Any other write fails the run, among them each write to the flash controller, the clock, the power domain, and the records. CPU1 runs without the just-in-time compiler, because compiled code writes to RAM directly. A test of the runner covers each forbidden range.
+The runner judges every write of CPU1. A program of the image may write only to the mailbox at `0x01C7F700..0x01C7F708` and `0x01C7F70C..0x01C7F720`. The real worker may also write to its stacks at `0x01C7C100..0x01C7EF00`, to two words behind them, and to the registers that check its stack pointer. Any other write fails the run, among them each write to the flash controller, the clock, the power domain, and the records. CPU1 runs without the just-in-time compiler, because compiled code writes to RAM directly. A test of the runner covers each forbidden range.
 
 For the clock switch, the runner also supplies the clock registers of the V15 bootloader and the expected ticks for its emulated clock, for the sound check and the silence check too (Sections 3.4 and 5.1 of `docs/design/clock-and-status.md`).
 

@@ -14,8 +14,8 @@ mod device;
 use fm1::time::cycles;
 use vave_app::{Cores, Job};
 use vave_recovery::{
-    Mailbox, Phase, SecondCoreAnswer, SecondCoreStart, Step, StepMark, StepOutcome, StepReport,
-    TICKS_PER_MS, judge_hold, judge_reset,
+    LastPass, Mailbox, Phase, SecondCoreAnswer, SecondCoreStart, Step, StepMark, StepOutcome,
+    StepReport, TICKS_PER_MS, judge_hold, judge_reset,
 };
 
 use crate::{
@@ -216,22 +216,23 @@ fn run_small_worker(step: Step) -> (StepOutcome, [u32; 2]) {
 }
 
 fn check_reset(step: Step) {
-    let [ran] = retained::MAILBOX_TIME.read();
+    let [count] = retained::MAILBOX_TIME.read();
+    let [control] = retained::MAILBOX_TIMER_CONTROL.read();
     let Some([left, ..]) = left_values(step) else {
         report(step, StepOutcome::RamLost, &[]);
         return;
     };
     let Some(found) = found_at_start() else {
-        report(step, StepOutcome::Unexplained, &[left, ran]);
+        report(step, StepOutcome::Unexplained, &[left, count]);
         return;
     };
     let outcome = if step == Step::Hold {
         judge_hold(found, left)
     } else {
-        judge_reset(found, left, ran)
+        judge_reset(found, left, LastPass { count, control })
     };
     let [first, second] = found.counters;
-    report(step, outcome, &[left, ran, first, second]);
+    report(step, outcome, &[left, count, first, second, control]);
 }
 
 fn has_fault() -> bool {
@@ -257,7 +258,7 @@ fn begin_work(step: Step) -> Option<SecondCore> {
     device::prepare_stacks();
     let started = device::release(device::worker_entry(), device::is_ready);
     if let Err(outcome) = started {
-        report(step, outcome, &[]);
+        report(step, outcome, &fault_values(false));
         return None;
     }
     let mut core = SecondCore {
@@ -271,7 +272,7 @@ fn begin_work(step: Step) -> Option<SecondCore> {
     // everything.
     core.submit(device::Work::Nothing);
     if !wait(LOOK_TICKS, || core.is_done()) {
-        report(step, hold_stopped(), &[]);
+        report(step, hold_stopped(), &fault_values(false));
         return None;
     }
     Some(core)
@@ -341,7 +342,7 @@ impl SecondCore {
             self.since = Some(cycles());
             self.submit(device::Work::Endless);
             if wait(WORK_TICKS, || self.is_done()) || !moves() {
-                self.give_up(StepOutcome::StoppedByItself, &[]);
+                self.give_up(StepOutcome::StoppedByItself, &fault_values(false));
             } else {
                 report(self.step, StepOutcome::Runs, &[counter()]);
             }

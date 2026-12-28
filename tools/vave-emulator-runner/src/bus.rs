@@ -17,6 +17,7 @@ use crate::{
     host_reads::{ENDPOINT_ACCESS, HostReads},
     machine::{FLASH_WINDOW, FLASH_WINDOW_BYTES},
     panel::{MemoryPart, PanelLog, Transfer},
+    unit::{TIMER4_CONTROL, TIMER4_COUNT},
 };
 
 const FLASH_CONTROL: u32 = 0x4_0200;
@@ -143,7 +144,8 @@ enum Release {
 /// Most debug registers take a write only while the access key is open. The
 /// emulator ignores the reset of the cores, so the bus notes the first request
 /// for one with the state at that moment. It supplies the system reset cause, and
-/// the setting of the exception source reads as 0, as on the chip.
+/// the setting of the exception source reads as 0, as on the chip. The emulator also clears the
+/// count of TIMER4 at a reset, which the chip keeps.
 pub(crate) struct BoardBus {
     pub(crate) soc: Soc,
     pub(crate) bridge: Bridge,
@@ -173,6 +175,8 @@ pub(crate) struct BoardBus {
     watchdog_stopped_early: bool,
     wrong_mode_since: Option<u64>,
     system_reset_cause: u8,
+    /// What TIMER4 shows until something starts it again.
+    stopped_count: u32,
     misuse: Option<String>,
     /// The first and the last address of each read of a constant in flash, if wanted.
     pub(crate) flash_reads: Option<Vec<(u32, u32)>>,
@@ -220,13 +224,15 @@ impl BoardBus {
             watchdog_stopped_early: false,
             wrong_mode_since: None,
             system_reset_cause: SYSTEM_POWER_ON,
+            stopped_count: 0,
             misuse: None,
             flash_reads: None,
         }
     }
 
-    /// Forgets what a reset of the chip ends.
-    pub(crate) fn reset(&mut self) {
+    /// Forgets what a reset of the chip ends. TIMER4 stands at `timer4_count` from then on.
+    pub(crate) fn reset(&mut self, timer4_count: u32) {
+        self.stopped_count = timer4_count;
         (self.copy_control, self.copy_task) = (0, 0);
         self.access_is_open = false;
         self.hold = HoldWatch::default();
@@ -599,6 +605,7 @@ impl Bus for BoardBus {
             COPY_TASK => self.copy_task,
             ACCESS_KEY => self.access_is_open.into(),
             SYSTEM_RESET_CAUSE => self.system_reset_cause.into(),
+            TIMER4_COUNT if self.soc.read32(TIMER4_CONTROL) == 0 => self.stopped_count,
             FLASH_CONTROL => self.flash_setting[0],
             FLASH_CLOCK => self.flash_setting[1],
             INTERRUPT_CONFIGURATION => self.soc.read32(address) & !EXCEPTION_SETTING,

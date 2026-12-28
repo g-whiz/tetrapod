@@ -61,7 +61,7 @@ pub use progress::{Path, Progress, Reports};
 pub use rec_hold::{Contact, HoldState, RecHold};
 pub use record::{Hold, Reason, Record, StartDecision};
 pub use second_core::{
-    Mailbox, Phase, SecondCoreStart, Step, StepMark, StepOutcome, StepReport, judge_hold,
+    LastPass, Mailbox, Phase, SecondCoreStart, Step, StepMark, StepOutcome, StepReport, judge_hold,
     judge_reset,
 };
 pub use second_core_answer::{SECOND_CORE_ANSWERS, SECOND_CORE_MESSAGES, SecondCoreAnswer};

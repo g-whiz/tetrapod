@@ -15,6 +15,7 @@ use crate::{
     cpu1::{Cpu1, Program},
     machine::{ENTRY_OFFSET, FLASH_WINDOW},
     special,
+    unit::TIMER4_COUNT,
 };
 
 const ERASED: u8 = 0xff;
@@ -384,23 +385,25 @@ impl Board {
         self.cpu.user.then_some(self.cpu.sp)
     }
 
-    /// Carries out the reset that is due. RAM keeps its contents. The second processor is
-    /// held again, unless the rules let it run on.
+    /// Carries out the reset that is due. RAM keeps its contents, and TIMER4 stops and keeps its
+    /// count. The second processor is held again, unless the rules let it run on.
     ///
     /// # Errors
     ///
     /// Returns a description of what a second processor that runs on could not do.
     pub(crate) fn reset(&mut self) -> Result<(), String> {
         let runs_on = self.bus.cpu1_rules.runs_through_resets && !Cpu1::is_held(&mut self.bus.soc);
+        let count = self.bus.read32(TIMER4_COUNT);
         self.bus.soc.chip_reset(&mut self.cpu);
-        self.bus.reset();
+        self.bus.reset(count);
         if runs_on {
             Cpu1::run_on(&mut self.bus.soc);
             let rules = self.bus.cpu1_rules;
-            if let Some(cpu1) = &mut self.cpu1
-                && rules.bootloader_holds
-            {
-                cpu1.hold_in_bootloader(&mut self.bus.soc, rules)?;
+            if let Some(cpu1) = &mut self.cpu1 {
+                cpu1.stopped_count = count;
+                if rules.bootloader_holds {
+                    cpu1.hold_in_bootloader(&mut self.bus.soc, rules)?;
+                }
             }
         } else {
             self.cpu1 = None;

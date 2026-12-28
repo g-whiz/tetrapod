@@ -48,6 +48,10 @@ impl Mailbox {
     /// mailbox until the RAM loses its contents.
     pub const MARKER_PLACE: usize = Self::COUNTER + 8;
 
+    /// The address of the control register of TIMER4 at the last pass of the small program,
+    /// which reads it after the value of [`TIME`](Self::TIME).
+    pub const TIMER_CONTROL: usize = Self::COUNTER + 12;
+
     /// The address of four words about a fault of the processor:
     /// [`FAULT_MARKER`](Self::FAULT_MARKER), the causes at `0x01eef2d4`, the address at which
     /// the processor would go on, and the causes at `0x01eee244`.
@@ -291,7 +295,7 @@ pub enum StepOutcome {
     MovedAfterHold,
     /// The RAM did not keep the pattern over the reset.
     RamLost,
-    /// The reset did not clear TIMER4, so the times of the program show nothing.
+    /// The reset neither cleared nor stopped TIMER4, so the times of the program show nothing.
     TimerKept,
     /// The reset left the processor running.
     RanOn,
@@ -305,7 +309,7 @@ pub enum StepOutcome {
     StackDamaged,
     /// The processor did not finish its work in time.
     Late,
-    /// The processor stored no fault, and no reset came.
+    /// The processor stored no fault.
     NoFault,
     /// The host did not ask for download mode in time, so the firmware held the processor.
     NoMessage,
@@ -412,6 +416,25 @@ impl StepReport {
 /// reset has cleared.
 const WATCHDOG_TICKS: u32 = 7 * TICKS_PER_S;
 
+/// The most ticks between the last pass of the small program and the reset that stopped it. A
+/// pass took 1.8 ticks on the chip before it also stored the control register. This is 1 us,
+/// which leaves room for slower passes and is short against the time that the watchdog waits.
+const LAST_PASS_TICKS: u32 = TICKS_PER_S / 1_000_000;
+
+/// What the small program stored in its last pass.
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "a new field is a new layout, which both sides must notice"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LastPass {
+    /// The count of TIMER4.
+    pub count: u32,
+    /// The control register of TIMER4, read after the count. It is 0 once a reset has stopped
+    /// the timer.
+    pub control: u32,
+}
+
 /// Returns how [`Step::Hold`] ended, when the counter of the mailbox had the value `held`
 /// after the hold and before the reset.
 #[must_use]
@@ -425,32 +448,58 @@ pub fn judge_hold(found: SecondCoreStart, held: u32) -> StepOutcome {
 }
 
 /// Returns how [`Step::Reset`] ended, when the watchdog got its last feed at the count `fed`
-/// of TIMER4 and the program last ran at the count `ran`.
+/// of TIMER4 and the program stored `last` in its last pass.
+///
+/// A reset can stop TIMER4 and keep its count, which then shows the time of the reset. A
+/// program that went on after it finds a control register of 0. The count alone does not show
+/// this, because the last pass before the reset can store the same one.
 ///
 /// # Examples
 ///
 /// ```
-/// use vave_recovery::{SecondCoreStart, StepOutcome, judge_reset};
+/// use vave_recovery::{LastPass, SecondCoreStart, StepOutcome, judge_reset};
 ///
+/// let (fed, second) = (1_000_000, 24_000_000);
 /// let found = SecondCoreStart {
 ///     controls: [0x0100_0002; 2],
 ///     counters: [5000; 2],
-///     timer: [0, 9000],
+///     timer: [0, fed + 8 * second],
 /// };
-/// let (fed, second) = (1_000_000, 24_000_000);
-/// assert_eq!(judge_reset(found, fed, fed + 8 * second), StepOutcome::Passed);
-/// assert_eq!(judge_reset(found, fed, fed + 2 * second), StepOutcome::StoppedBefore);
+/// let judge = |count| judge_reset(found, fed, LastPass { count, control: 9 });
+/// assert_eq!(judge(fed + 8 * second - 1), StepOutcome::Passed);
+/// assert_eq!(judge(fed + 2 * second), StepOutcome::StoppedBefore);
 /// ```
 #[must_use]
-pub fn judge_reset(found: SecondCoreStart, fed: u32, ran: u32) -> StepOutcome {
+pub fn judge_reset(found: SecondCoreStart, fed: u32, last: LastPass) -> StepOutcome {
     let [first, second] = found.counters;
     let [first_control, second_control] = found.controls.map(|control| control & HOLD != 0);
     match (first_control, second_control, first == second) {
         (false, false, false) => StepOutcome::RanOn,
-        (true, true, true) if !found.has_cleared_timer() => StepOutcome::TimerKept,
-        (true, true, true) if ran < fed => StepOutcome::HeldLater,
-        (true, true, true) if ran - fed >= WATCHDOG_TICKS => StepOutcome::Passed,
-        (true, true, true) => StepOutcome::StoppedBefore,
+        (true, true, true) if last.control == 0 => StepOutcome::HeldLater,
+        (true, true, true) if found.has_cleared_timer() => judge_new_count(fed, last.count),
+        (true, true, true) => judge_kept_count(found.timer, fed, last.count),
+        _ => StepOutcome::Unexplained,
+    }
+}
+
+/// Judges the count of the last pass when the reset has cleared the timer, so that a program
+/// that went on would have stored a small one.
+const fn judge_new_count(fed: u32, ran: u32) -> StepOutcome {
+    match ran.checked_sub(fed) {
+        None => StepOutcome::HeldLater,
+        Some(WATCHDOG_TICKS..) => StepOutcome::Passed,
+        Some(_) => StepOutcome::StoppedBefore,
+    }
+}
+
+/// Judges the count of the last pass when the start has found an old count in the timer.
+const fn judge_kept_count([control, kept]: [u32; 2], fed: u32, ran: u32) -> StepOutcome {
+    if control != 0 {
+        return StepOutcome::TimerKept;
+    }
+    match (kept.checked_sub(fed), kept.checked_sub(ran)) {
+        (Some(WATCHDOG_TICKS..), Some(..=LAST_PASS_TICKS)) => StepOutcome::Passed,
+        (Some(WATCHDOG_TICKS..), Some(_)) => StepOutcome::StoppedBefore,
         _ => StepOutcome::Unexplained,
     }
 }

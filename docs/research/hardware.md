@@ -626,7 +626,84 @@ This list is for everyone who writes code for the audio path. The costs are cycl
 9. **Do not copy with `memcpy` in the audio path.** The one of `compiler_builtins` copies a word in each pass, for about 11 cycles. Written-out loads and stores of several words in a pass need about 3 to 4 for each word (calculated, not timed). An unaligned source takes longer (not timed).
 10. **Align the heads of loops last.** A jump to an instruction of 4 bytes that does not start at a multiple of 4 costs 1 more. This is less than 1% of a song (calculated).
 
-The hardware loop `rep` is not measured. Section 5.9 of `docs/design/benchmark.md` plans it.
+11. **Use the hardware loop `rep` for short sums of integers.** The compiler does not write it by itself. It halves the time of a sum of 16-bit values, and with the instruction for two products it takes less than a fifth of the time for a sum of products (Section 2.5.12).
+12. **Put the code that misses most into RAM.** With 91 KiB of the engine there, the songs take about a third of the time that they took from the flash (Section 2.5.11). A part of this gain comes from a faster engine and shorter interrupts.
+
+#### 2.5.11. Fourth Image, With Code in RAM
+
+The fourth image ran on the unit on 2026-12-28, twice for 400 rounds at 320 MHz, before and after a reset by the watchdog. It is the silent test build of commit `5882dd4d`, which runs 81 functions of the engine from RAM and has the shorter interrupt of the panel (Section 5.6 of `docs/design/benchmark.md`). The figures are thousands of cycles of the first run (measured). One core rendered both shares, so the figures leave out what CPU1 adds.
+
+| Song | CPU0, slowest | CPU1, slowest | Both, slowest | Both, slowest, third image | Both, mean |
+| --- | --- | --- | --- | --- | --- |
+| `song-busy` | 290 | 547 | 832 | 2,392 | 764 |
+| `song-load` | 408 | 556 | 964 | 2,596 | 783 |
+| `song-drums` | 357 | 632 | 988 | 3,005 | 917 |
+| `song-slowest` | 462 | 692 | 1,155 | 3,590 | 1,062 |
+| Limit | 371 | 742 | 1,114 | 1,114 | |
+
+- `song-busy` and `song-drums` fit on both cores. `song-drums` needs 0.96 times the limit of CPU0 (calculated).
+- `song-load` needs 0.87 times what both cores have, but 1.10 times the limit of CPU0. `song-slowest` needs 1.04 times what both cores have and 1.25 times the limit of CPU0 (calculated).
+- The second run gave the same figures within 0.1% for the slowest blocks of both cores, so no old code stayed in a cache after the reset by the watchdog (inferred).
+- The model of Section 2.5.9 predicted both cores within 4%. For CPU0 it was 5% to 8% too low in three songs and right in `song-slowest` (calculated from Section 5.6 of `docs/design/benchmark.md`).
+- The interrupts took 3.8% of the time beside the loop, against 16.4% in the third image. The model gave 4.2%.
+- One block of `song-busy` ran each stage three times in a row. The third run took 0.98 to 1.00 times the first one, and 0.85 times for the sampler. In the third image, the third run of the sampler took 0.45 times the first one, and that of the kit 0.87 times. Few misses are left (inferred).
+- The first block after the rest of the main loop took 741, and the next one 727.
+
+#### 2.5.12. Single Instructions, the Interrupt, and the Counters of Stalls
+
+The same image timed single instructions on 2026-12-28, for 64 rounds with the interrupts on (measured). The figures are the smallest cycles for each element of 32, with the loop of 16 repeats around them, which takes 0.5. No result was wrong, also for the counts 1 to 32.
+
+| Work | Code of the compiler | With the instruction |
+| --- | --- | --- |
+| Sum of 16-bit values | 11.3 | 5.2 with `rep` |
+| Sums of 16-bit products for two channels | 47.0 | 8.4 with `rep` and the instruction for two products |
+| Cosine and sine of an angle | - | 32.1 with `copex`, and the conversion of the angle |
+
+The test build is optimized for size in this place, so the compiler can do better at another level.
+
+The three cases with `pfetch` show nothing. A read of a line that should have missed took 10 cycles, so at least one round found all lines in the cache, and the report keeps only the smallest time. The 46 cycles for each `pfetch` are therefore those for a line that is probably there already (inferred).
+
+The interrupts have these parts (measured):
+
+| Part | Runs | Mean cycles | Largest |
+| --- | --- | --- | --- |
+| Scan of the panel | Every 200 us | 1,384 | 20,493 |
+| Blanking of the lights | Every 200 us | 102 | 2,400 |
+| USB | Every 1 ms | 3,522 | 25,573 |
+| Recovery core | Every 1 ms | 960 | 8,493 |
+
+Together they take 3.7% of the core (calculated), which agrees with the 3.8% beside the loop.
+
+The counters of stalls counted cycles of waiting and not misses (inferred from the counts). The bits 0 to 2 of `DBG_CON` were clear before and set meanwhile, and no fault followed:
+
+| Work, with interrupts masked | Counter of code | Counter of reads | Counter of writes | All cycles |
+| --- | --- | --- | --- | --- |
+| Additions | 694 | 12 | 1 | 96,754 |
+| 64 missing lines of constants | 965 | 28,225 | 4 | 31,075 |
+| 128 missing lines of code | 65,049 | 24 | 4 | 67,474 |
+
+That is 441 cycles for each line of constants and 508 for each line of code (calculated). The model of Section 2.5.9 has 473 and 484.
+
+### 2.6. CPU1, TIMER4, and RAM at a Reset
+
+This project measured these values on 2026-12-28 with the test build of commit `5882dd4d`, in the session of Section 4.10 of `docs/research/device-safety.md`. The recovery core reads the registers at each start before it changes them.
+
+| Last reset | Control register of TIMER4 | Count of TIMER4 |
+| --- | --- | --- |
+| By the watchdog, in the proof `failed-starts` | 0 | 198,950,726 |
+| By the watchdog, step 1 | 0 | 197,065,089 |
+| By the watchdog, step 3 | 0 | 197,932,354 |
+| By the watchdog, step 4 | 0 | 199,669,164 |
+| Core reset into download mode, and then the restart by M-Flasher | 0 | 720,443 and 720,951 |
+
+- **TIMER4 stops at a reset and keeps its count.** This holds for a reset by the watchdog and for a core reset. The last two counts are 30.0 ms, which is the wait of the recovery core before it asks for download mode (calculated). Neither the ROM nor M-Bootloader changed the count.
+- **The watchdog waited 8.32 s** after its last feed in step 4 (calculated from the counts).
+- **CPU1 works on this unit.** A loop of 24 cycles in RAM made 110,904,383 passes in the 199,627,605 ticks between the last feed and the stop of TIMER4, which is 24.000 cycles for each pass (calculated).
+- **CPU1 stopped together with TIMER4.** The loop stored the count of TIMER4 in each pass, which takes 1.8 ticks. Its last value was one tick below the count that stayed. Its counter then stood still, and the hold bit was set. The values do not show whether the watchdog itself stopped both or something directly after it (inferred).
+- **The hold works.** In step 3, the counter stood at 156 directly after the hold, 10 ms later, and after the reset. The hold only writes when the bit is clear, so the bit read as clear while CPU1 ran (inferred).
+- The control register of CPU1 read `0x01000002` at every start of this session whose record was read.
+- The 512 bytes from `0x01C7F600` kept their contents over a reset by the watchdog.
+
 
 ## 3. FFT and Other DSP Units
 
@@ -675,13 +752,13 @@ No source shows this unit doing audio processing on the FM-1. fm1-tona drives it
 | Page program | 1.70 ms with interrupts off | [WIKI-FLASH] | Web | Medium |
 | Sliced erase | 21 to 25 ms per sector, with interrupts off for at most about 1 ms at a time | [WIKI-FLASH] | Web | Medium |
 
-The flash controller has its registers from `0x40200` on. No firmware of this project writes them. The test build reads `SFC_CON` and `SFC_BAUD` in the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`). Until that test has run on the unit, the read mode and the clock of its flash are not known. Sources state this:
+The flash controller has its registers from `0x40200` on. No firmware of this project writes them. The test build reads `SFC_CON` and `SFC_BAUD` in the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`). On this unit, `SFC_CON` read `0x809803B5` and `SFC_BAUD` read 1 on 2026-12-28 (measured by this project). That is quad output, a pause field of 9, and the smallest divider. Sources state this:
 
 - `SFC_CON` at `0x40200` holds the read mode in bits 11 to 8, and `SFC_BAUD` at `0x40204` the divider ([BSP] `chip/fm1_flash.h`, code, High). M-Bootloader writes the mode words `0x00280381` for quad output, `0x00260581` for quad input and output, and `0x00260781` for the continuous form ([MBOOT] section 3.6, web, Medium). It says that the stock configuration reads with quad output and that the other modes are not verified on hardware.
 - Skiff sets `SFC_BAUD` to 1 for its switch to 320 MHz, which gives 80 MHz. It also sets bits 23 to 20 of `SFC_CON` to 9, for a chip select that is high for 45 ns ([SKIFF-CLOCK], code, High). The switch of this project changes neither register. If the divider was 2 before, the flash clock fell from 90 to 80 MHz with it (inferred).
 - The chip maker recommends 60 to 80 MHz for the flash clock [JL-CLOCK] (web, High).
 
-With quad output at 80 MHz, the 64 bytes of a line take 128 clocks, which are 512 cycles of the core. With the command, the address, and 9 clocks between two reads, they take 177 clocks or 708 cycles (calculated). The misses of this unit cost less than either. The core may go on before the whole line has arrived, or the flash clock may be higher (inferred). Reading both registers would settle the clock.
+With quad output at 80 MHz, the 64 bytes of a line take 128 clocks, which are 512 cycles of the core. With the command, the address, and 9 clocks between two reads, they take 177 clocks or 708 cycles (calculated). The misses of this unit cost less than either. The core may go on before the whole line has arrived (inferred). A divider of 1 stands for 80 MHz by the source for Skiff above, and nobody has measured the clock.
 
 Execution from flash stops while the flash is erased or programmed, so all code that runs during that time must be in RAM [BSP].
 
@@ -796,9 +873,9 @@ The core has a cycle counter at `0x01EEE218`, and counters of stalls for fetches
 
 The state of knowledge about these counters is this:
 
-- The same three bits start the cycle counter and the counters of stalls. Nobody has tested whether the counters of stalls count cache misses, and nobody knows whether the bits are safe while an application runs ([WIKI-PERF], web, Medium).
+- The same three bits start the cycle counter and the counters of stalls. The wiki does not know whether the counters of stalls count cache misses, or whether the bits are safe while an application runs ([WIKI-PERF], web, Medium).
 - An issue of felucca-bsp reports 360,031 counts in a millisecond at 360 MHz and still calls the safety of the bits open ([BSP-18], web, Medium).
-- A case with a known number of misses would show whether they count misses (proposal, Section 5.8 of `docs/design/benchmark.md`).
+- On this unit, the bits were set for less than 1 ms at a time in the test build, without a fault. The counters count the cycles of waiting (Section 2.5.12).
 
 With no debugger, all feedback comes through USB, the screen, the LEDs, and the audio output.
 
@@ -898,9 +975,9 @@ Questions 1 to 9 and 13 to 16 need the unit. The first five shape the design.
 11. Is a blank `key_mac` normal on an FM-1, or did this unit lose its content (Section 4.2)? Backups of other units would show it.
 12. Answered: no signal is known that shows the chip whether the battery charges (Section 8).
 13. Do both cores share one instruction cache and one data cache? If they do, each core has less of it than Section 2.5 assumes.
-14. Which read mode and which clock does the flash of this unit use (Section 4.2)?
-15. Do the counters of stalls count cache misses, and are their bits safe in an application (Section 8)?
-16. What does a single interrupt cost? The interrupts take 17.0% at 5,000 each second, which is about 10,900 cycles for each one (calculated). The parts are not known.
+14. Which clock does the flash of this unit use? The read mode and the divider are known (Section 4.2).
+15. Are the bits of the counters of stalls safe in an application for a longer time (Section 2.5.12)?
+16. What does `pfetch` cost and save? The cases of Section 2.5.12 do not show it.
 
 ## 12. References
 
