@@ -3,7 +3,10 @@
 use core::{array, mem, slice};
 
 use vave_dsp::Crossfade;
-use vave_mod::{INSERT_PARAMETERS, INSERTS, InsertIndex, ModuleDescriptor, ModuleKind, Place};
+use vave_mod::{
+    INSERTS, InsertIndex, ModuleDescriptor, ModuleKind, ParameterIndex, Patch, Place,
+    TrackModulation,
+};
 use vave_seq::TICKS;
 
 use crate::{
@@ -51,6 +54,8 @@ pub struct InsertSlot {
     /// The kind of the module in the patch, if the engine does not know it.
     unknown: Option<ModuleKind>,
     module: Module,
+    /// The module that the patch had at the last [`follow`](Self::follow).
+    found: SlotModule,
     /// Whether a module has entered the patch since the last tick.
     is_renewed: bool,
 }
@@ -65,6 +70,11 @@ enum Module {
     /// The module entered the patch after the present effect began.
     New,
 }
+
+/// The module of a slot that the engine knows, with its first parameter, which switches it
+/// off.
+#[derive(Clone, Copy, Debug)]
+struct SlotModule(Option<(&'static ModuleDescriptor, ParameterIndex)>);
 
 #[derive(Clone, Debug)]
 struct Leaving {
@@ -108,6 +118,7 @@ impl InsertSlot {
             leaving: None,
             unknown: None,
             module: Module::First,
+            found: SlotModule(None),
             is_renewed: false,
         }
     }
@@ -155,6 +166,7 @@ impl InsertSlot {
     pub(crate) const fn restart(&mut self) {
         *self = Self {
             unknown: self.unknown,
+            found: self.found,
             ..Self::new(self.index)
         };
     }
@@ -172,18 +184,23 @@ impl InsertSlot {
         right: &mut TickBuffer,
     ) {
         let mut tick = SlotTick::EMPTY;
-        self.read(context, report, &mut tick);
+        self.follow(context.modulation().patch(), report);
+        self.read(context.modulation(), &mut tick);
         self.play(&tick, left, right);
     }
 
     /// Reads what the slot needs of a tick, for a later call of [`play`](Self::play).
     #[inline]
-    fn read(&mut self, context: &TickContext<'_>, report: &mut TrackReport, tick: &mut SlotTick) {
+    fn read(&mut self, modulation: &TrackModulation, tick: &mut SlotTick) {
         tick.is_renewed = mem::take(&mut self.is_renewed);
-        tick.wanted = self.wanted(context, report).map(|(module, values)| {
+        tick.wanted = None;
+        if let Some((module, switch)) = self.found.0
+            && modulation.track_value(switch) < 0.5
+            && let Some(values) = modulation.track_values(switch)
+        {
             tick.values.read(values, module.parameters().len());
-            module.kind()
-        });
+            tick.wanted = Some(module.kind());
+        }
     }
 
     /// Sends a tick of both channels through the effect.
@@ -243,14 +260,12 @@ impl InsertSlot {
         }
     }
 
-    /// Returns the kind of the effect that the patch asks for with the values of its
-    /// parameters, or `None` for no effect.
-    fn wanted<'a>(
-        &mut self,
-        context: &TickContext<'a>,
-        report: &mut TrackReport,
-    ) -> Option<(&'static ModuleDescriptor, &'a [f32; INSERT_PARAMETERS])> {
-        let (patch, place) = (context.modulation().patch(), Place::Insert(self.index));
+    /// Finds the module of the slot in the patch, and counts one that the engine does not know.
+    ///
+    /// The function stays a call, so that the three slots share its code.
+    #[inline(never)]
+    fn follow(&mut self, patch: &Patch, report: &mut TrackReport) {
+        let place = Place::Insert(self.index);
         let module = patch.module(place);
         let kind = module.map(ModuleDescriptor::kind);
         let unknown = kind.filter(|kind| !Insert::is_known(*kind));
@@ -258,13 +273,8 @@ impl InsertSlot {
             report.record(Fault::UnknownModule);
         }
         self.unknown = unknown;
-        if unknown.is_some() {
-            return None;
-        }
-        let switch = patch.parameter(place, ON)?;
-        let is_on = context.modulation().track_value(switch) < 0.5;
-        let module = module.filter(|_| is_on)?;
-        Some((module, context.modulation().track_values(switch)?))
+        let known = module.filter(|_| unknown.is_none());
+        self.found = SlotModule(known.zip(patch.parameter(place, ON)));
     }
 }
 
@@ -290,10 +300,11 @@ impl InsertSlot {
 /// modulation.apply(&PatchChange::Base(drive, Norm::ONE))?;
 ///
 /// let (mut inserts, mut report) = (Inserts::new(), TrackReport::new());
+/// inserts.follow(modulation.patch(), &mut report);
 /// let mut ticks = InsertTicks::new();
 /// for tick in ticks.ticks_mut() {
 ///     modulation.tick(SongPosition::START);
-///     inserts.read(&TickContext::new(&modulation, &[], 0.0), &mut report, tick);
+///     inserts.read(&TickContext::new(&modulation, &[], 0.0), tick);
 /// }
 /// let (mut left, mut right) = ([[0.1; 32]; 4], [[-0.1; 32]; 4]);
 /// inserts.play(&ticks, &mut left, &mut right);
@@ -371,19 +382,26 @@ impl Inserts {
         self.0.iter_mut().for_each(InsertSlot::restart);
     }
 
+    /// Finds the modules of the slots in the patch.
+    ///
+    /// A caller uses this after a module of an insert has changed, or after another patch was
+    /// loaded. New values and connections need no call. A module of a kind that the engine does
+    /// not know counts one [`Fault::UnknownModule`]. The function is safe to call in the audio
+    /// path.
+    pub fn follow(&mut self, patch: &Patch, report: &mut TrackReport) {
+        for slot in &mut self.0 {
+            slot.follow(patch, report);
+        }
+    }
+
     /// Reads what the slots need of the present tick of the modulation in `context`.
     ///
-    /// A module of a kind that the engine does not know counts one [`Fault::UnknownModule`].
-    /// The function is safe to call in the audio path.
+    /// The modules are those of the last call of [`follow`](Self::follow). The function is safe
+    /// to call in the audio path.
     #[inline]
-    pub fn read(
-        &mut self,
-        context: &TickContext<'_>,
-        report: &mut TrackReport,
-        tick: &mut InsertTick,
-    ) {
+    pub fn read(&mut self, context: &TickContext<'_>, tick: &mut InsertTick) {
         for (slot, tick) in self.0.iter_mut().zip(&mut tick.0) {
-            slot.read(context, report, tick);
+            slot.read(context.modulation(), tick);
         }
     }
 

@@ -1,9 +1,9 @@
-use core::slice;
+use core::{mem, slice};
 
 use crate::{
-    Curve, LANES, LaneIndex, MacroIndex, Modulator, NoteValues, ParameterIndex, Patch, PatchChange,
-    PatchError, Place, SLOT_PARAMETERS, SLOTS, Scope, Segment, SlotIndex, SongPosition, Source,
-    Sum, VOICES, VoiceIndex,
+    Curve, LANES, LaneIndex, MacroIndex, Modulator, ModulatorKind, NoteValues, ParameterIndex,
+    Patch, PatchChange, PatchError, Place, SLOT_PARAMETERS, SLOTS, Scope, Segment, SlotIndex,
+    SongPosition, Source, Sum, VOICES, VoiceIndex,
     counts::PARAMETERS,
     cycles::Cycles,
     hash::RandomStream,
@@ -17,7 +17,7 @@ use crate::{
 const NOTE_STREAM: u8 = u8::MAX;
 
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(size_of::<TrackModulation>() == 5732);
+const _: () = assert!(size_of::<TrackModulation>() == 5808);
 
 /// Evaluates the parameters of a track, its modulators, and its lanes at each
 /// control tick.
@@ -60,6 +60,8 @@ pub struct TrackModulation {
     values: [f32; PARAMETERS],
     segments: [Option<Segment>; LANES],
     moved: Moved,
+    /// The sources that have changed since the end of the last tick, one bit for each.
+    changed: u16,
     slots: [Slot; SLOTS],
     sources: Sources,
     voices: Voices,
@@ -91,7 +93,7 @@ impl Slot {
         restart: Restart::Never,
         random: RandomStream::new(0, 0),
         settings: Settings::NONE,
-        state: State::new(crate::ModulatorKind::Lfo),
+        state: State::new(ModulatorKind::Lfo),
     };
 }
 
@@ -116,6 +118,7 @@ impl TrackModulation {
             values: [0.0; PARAMETERS],
             segments: [None; LANES],
             moved: Moved::NOTHING,
+            changed: 0,
             slots: [Slot::EMPTY; SLOTS],
             sources: Sources::INITIAL,
             voices: Voices::IDLE,
@@ -233,7 +236,7 @@ impl TrackModulation {
     /// keeps its phase over the jump. One that never restarts takes its phase from
     /// the new position.
     pub fn set_position(&mut self, position: SongPosition) {
-        let previous = core::mem::replace(&mut self.position, position.0);
+        let previous = mem::replace(&mut self.position, position.0);
         let notes = self.voices.notes.iter_mut().chain([&mut self.latest_note]);
         let starts = notes.map(|note| &mut note.position);
         for start in starts.chain([&mut self.clip_start]) {
@@ -256,7 +259,7 @@ impl TrackModulation {
         };
         self.latest = Some(voice);
         self.latest_note = start;
-        self.sources.set_note(sources);
+        self.changed |= self.sources.set_note(sources);
 
         let sounding = self.voices.sounding(voice);
         let column = sounding.unwrap_or_else(|| self.voices.start(voice));
@@ -376,12 +379,14 @@ impl TrackModulation {
         if self.has_new_lanes {
             self.resolve_lanes();
         }
-        self.targets.evaluate_lanes(
-            &self.patch,
-            &mut self.segments,
-            &mut self.values,
-            &mut self.moved,
-        );
+        if self.targets.has_lanes {
+            self.targets.evaluate_lanes(
+                &self.patch,
+                &mut self.segments,
+                &mut self.values,
+                &mut self.moved,
+            );
+        }
         if self.moved.macros {
             self.read_macros();
         }
@@ -391,6 +396,7 @@ impl TrackModulation {
         }
         self.evaluate(self.targets.sounds);
         self.moved = Moved::NOTHING;
+        self.changed = 0;
     }
 
     /// Returns the value of a parameter after its curve, without what differs
@@ -561,6 +567,10 @@ impl TrackModulation {
         if !matches!(curve, Curve::Choices(_)) {
             return None;
         }
+        let has_no_lanes = self.is_sorted && !self.has_new_lanes && !self.targets.has_lanes;
+        if has_no_lanes && self.targets.of(parameter).is_none() {
+            return Some(self.track_value(parameter) as u8);
+        }
         let mut lanes = self.patch.lanes().iter().zip(&self.segments);
         let segment = lanes
             .find(|(lane, _)| lane.is_some_and(|lane| lane.parameter() == parameter))
@@ -598,7 +608,7 @@ impl TrackModulation {
     }
 
     fn reset_slot(&mut self, index: SlotIndex, modulator: Option<Modulator>) {
-        self.sources.set(SourceIndex::of(Source::Slot(index)), 0.0);
+        self.changed |= self.sources.set(SourceIndex::of(Source::Slot(index)), 0.0);
         if let Some(slot) = self.slots.get_mut(index.position()) {
             *slot = Slot::EMPTY;
         }
@@ -661,7 +671,7 @@ impl TrackModulation {
     #[inline]
     fn set_source(&mut self, source: Source, value: f32) {
         let source = SourceIndex::of(source);
-        self.sources.set(source, value);
+        self.changed |= self.sources.set(source, value);
         if self.targets.voice_sources & source.bit() != 0
             && let Some(row) = self.voices.sources.of_mut(source)
         {
@@ -669,16 +679,24 @@ impl TrackModulation {
         }
     }
 
+    /// Computes the targets whose sources have changed since the last tick, and returns
+    /// whether one of them moves for the whole track.
     #[inline]
-    fn evaluate(&mut self, targets: SlotTargets) {
-        if !targets.track.is_empty() {
-            self.targets
-                .evaluate_track(targets.track, &self.sources, &mut self.values);
-        }
+    fn evaluate(&mut self, targets: SlotTargets) -> bool {
+        let changed = self.changed;
+        let has_new = !targets.track.is_empty()
+            && self
+                .targets
+                .evaluate_track(targets.track, changed, &self.sources, &mut self.values);
         if !targets.voice.is_empty() {
-            self.targets
-                .evaluate_voices(targets.voice, self.moved.notes, &mut self.voices);
+            self.targets.evaluate_voices(
+                targets.voice,
+                changed,
+                self.moved.notes,
+                &mut self.voices,
+            );
         }
+        has_new
     }
 
     /// Computes the parameters of a slot and then its output. `latest` is the
@@ -690,11 +708,11 @@ impl TrackModulation {
             return;
         };
         let targets = self.targets.slots[place];
-        self.evaluate(targets);
+        let has_new = self.evaluate(targets);
         let slot = &mut self.slots[place];
         let kind = modulator.kind();
         let values = slot_values(&self.values, index);
-        if !targets.track.is_empty() || self.moved.contains(index) {
+        if has_new || self.moved.contains(index) {
             slot.settings = Settings::new(kind, values);
             slot.random = RandomStream::new(self.patch.seed(), index.number());
         }
@@ -726,6 +744,7 @@ impl TrackModulation {
         let Some(outputs) = voices.sources.of_mut(source) else {
             return;
         };
+        let before = *outputs;
         let columns = states.iter_mut().zip(&voices.notes).zip(&mut *outputs);
         if targets.voice.is_empty() {
             slot.settings
@@ -750,9 +769,14 @@ impl TrackModulation {
                 );
             }
         }
+        let is_steady =
+            kind != ModulatorKind::Lfo && before.map(f32::to_bits) == outputs.map(f32::to_bits);
+        if !is_steady {
+            self.changed |= source.bit();
+        }
         if let Some(column) = latest {
-            let output = voices.sources.of(source)[column.position()];
-            self.sources.set(source, output);
+            let output = outputs[column.position()];
+            self.changed |= self.sources.set(source, output);
         }
     }
 }

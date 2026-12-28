@@ -361,6 +361,7 @@ impl Chain {
     fn load(&mut self, patch: &Patch, report: &mut TrackReport) {
         self.modulation.load(patch);
         self.channel.follow(patch);
+        self.inserts.follow(patch, report);
         self.start_instrument();
         let unknown = kind_of(patch).filter(|kind| !Instrument::is_known(*kind));
         if unknown.is_some() && unknown != self.unknown {
@@ -408,9 +409,11 @@ impl Chain {
             report.record(Fault::RefusedChange);
             return;
         }
+        let patch = self.modulation.patch();
         match change {
-            PatchChange::Module(Place::Channel, _) => self.channel.follow(self.modulation.patch()),
+            PatchChange::Module(Place::Channel, _) => self.channel.follow(patch),
             PatchChange::Module(Place::Insert(index), _) => {
+                self.inserts.follow(patch, report);
                 self.inserts.renew(*index);
             }
             _ => {}
@@ -492,7 +495,7 @@ impl Chain {
             leaving.tick(left, right);
             self.is_silent |= leaving.is_over();
         }
-        self.inserts.read(&context, report, inserts);
+        self.inserts.read(&context, inserts);
         *channel = self.channel.read(&self.modulation);
         self.instrument.finish_tick(&mut self.modulation);
     }

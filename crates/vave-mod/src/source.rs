@@ -11,7 +11,7 @@ const ONE: usize = NOTE + NOTE_VALUES;
 /// The place of the first value that a note adds to a parameter.
 const OFFSET: usize = SOURCES;
 
-const _: () = assert!(ONE < SOURCES && SOURCES <= 32);
+const _: () = assert!(ONE < SOURCES && SOURCES <= 16);
 
 /// The place of a source in [`Sources`] and in [`VoiceSources`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,11 +31,15 @@ impl SourceIndex {
         [Self::at(OFFSET), Self::at(OFFSET + 1), Self::at(OFFSET + 2)];
 
     /// The outputs of all modulators, one [`bit`](Self::bit) for each.
-    pub(crate) const SLOT_BITS: u32 = (1 << SLOTS) - 1;
+    pub(crate) const SLOT_BITS: u16 = (1 << SLOTS) - 1;
 
     /// The values of a note, which change only when one starts, one [`bit`](Self::bit) for
     /// each.
-    pub(crate) const NOTE_BITS: u32 = ((1 << NOTE_VALUES) - 1) << NOTE;
+    pub(crate) const NOTE_BITS: u16 = ((1 << NOTE_VALUES) - 1) << NOTE;
+
+    /// The [`bit`](Self::bit) of the number 1. The number never changes, so the bit is free to
+    /// say that a target has a new start.
+    pub(crate) const NEW_START: u16 = 1 << ONE;
 
     #[inline]
     pub(crate) fn of(source: Source) -> Self {
@@ -53,8 +57,8 @@ impl SourceIndex {
         Self(position as u8)
     }
 
-    pub(crate) const fn bit(self) -> u32 {
-        1 << (self.0 % 32)
+    pub(crate) const fn bit(self) -> u16 {
+        1 << (self.0 % 16)
     }
 }
 
@@ -77,15 +81,21 @@ impl Sources {
         self.0[source.0 as usize % SOURCES]
     }
 
+    /// Sets a source, and returns its [`bit`](SourceIndex::bit) if the value has changed, or 0.
     #[inline]
-    pub(crate) const fn set(&mut self, source: SourceIndex, value: f32) {
-        self.0[source.0 as usize % SOURCES] = value;
+    pub(crate) const fn set(&mut self, source: SourceIndex, value: f32) -> u16 {
+        let entry = &mut self.0[source.0 as usize % SOURCES];
+        let has_changed = entry.to_bits() != value.to_bits();
+        *entry = value;
+        if has_changed { source.bit() } else { 0 }
     }
 
-    pub(crate) fn set_note(&mut self, values: [f32; NOTE_VALUES]) {
-        for (source, value) in SourceIndex::NOTE.into_iter().zip(values) {
-            self.set(source, value);
-        }
+    /// Sets the values of a note, and returns the bits of those that have changed.
+    pub(crate) fn set_note(&mut self, values: [f32; NOTE_VALUES]) -> u16 {
+        let values = SourceIndex::NOTE.into_iter().zip(values);
+        values.fold(0, |changed, (source, value)| {
+            changed | self.set(source, value)
+        })
     }
 }
 

@@ -101,6 +101,7 @@ pub(super) const ONE_RING_MODULATOR: Single = Single::moving(&RING_MODULATOR);
 pub(super) fn run_single(memory: &mut Memory, single: &Single, emit: &mut dyn FnMut(Event)) {
     let state = start(memory);
     load(&mut state.modulation, [single.module, None, None]);
+    follow(state);
     if !single.moves {
         for index in ConnectionIndex::all() {
             change(&mut state.modulation, &PatchChange::Connection(index, None));
@@ -151,6 +152,7 @@ pub(super) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
                 if let Some(inserts) = &mut state.inserts {
                     InsertIndex::all().for_each(|index| inserts.renew(index));
                 }
+                follow(state);
             }
         }
         for (left, right) in samples_mut(&mut state.left).zip(samples_mut(&mut state.right)) {
@@ -204,6 +206,13 @@ fn load(modulation: &mut TrackModulation, modules: [Option<&'static ModuleDescri
     }
 }
 
+/// Tells the slots which modules the patch has.
+fn follow(state: &mut State) {
+    if let Some(inserts) = &mut state.inserts {
+        inserts.follow(state.modulation.patch(), &mut TrackReport::new());
+    }
+}
+
 fn samples_mut(channel: &mut Channel) -> impl Iterator<Item = &mut f32> {
     channel.as_flattened_mut().iter_mut()
 }
@@ -215,14 +224,13 @@ fn process(state: &mut State, emit: &mut dyn FnMut(Event)) {
         return;
     };
     let modulation = &mut state.modulation;
-    let mut report = TrackReport::new();
     let mut ticks = InsertTicks::new();
     emit(Event::BlockStart);
     for (tick, number) in ticks.ticks_mut().zip(1..) {
         modulation.tick(SongPosition::START);
         emit(Event::StageEnd(Stage::Modulation));
         let context = TickContext::new(modulation, &[], 0.0);
-        inserts.read(&context, &mut report, tick);
+        inserts.read(&context, tick);
         if number < TICKS {
             emit(Event::StageEnd(Stage::Distortion));
         }

@@ -34,20 +34,43 @@ fn random_segment(random: &mut Random) -> Option<Segment> {
 
 #[test]
 fn the_next_choice_is_the_one_of_the_next_tick() {
+    for has_other_lane in [true, false] {
+        follow_choices(has_other_lane);
+    }
+}
+
+fn follow_choices(has_other_lane: bool) {
     let mut random = Random::new(5);
     let mut track = track();
     let slices = track.instrument(1);
-    track.automate(3, track.instrument(0));
+    let without_lane = track.modulation.patch().clone();
+    track.automate(5, slices);
+    let with_lane = track.modulation.patch().clone();
+    if has_other_lane {
+        track.automate(3, track.instrument(0));
+    }
     let mut seen = [false; NAMES.len()];
     for tick in 0..20_000 {
-        match random.word() >> 29 {
+        match random.below(9) {
             0 => track.set(Place::Instrument, 1, random.norm()),
             1 => track
                 .modulation
                 .set_segment(lane_index(5), random_segment(&mut random)),
             2 => track.modulation.set_segment(lane_index(5), None),
-            3 => track.automate(5, slices),
+            3 => {
+                track.automate(5, slices);
+                let segment = random_segment(&mut random);
+                track.modulation.set_segment(lane_index(5), segment);
+            }
             4 => track.apply(PatchChange::Lane(lane_index(5), None)),
+            5 if !has_other_lane => {
+                let patches = [&with_lane, &without_lane];
+                track.modulation.load(patches[random.below(2) as usize]);
+                if random.below(2) == 0 {
+                    let segment = random_segment(&mut random);
+                    track.modulation.set_segment(lane_index(5), segment);
+                }
+            }
             _ => track
                 .modulation
                 .set_segment(lane_index(3), random_segment(&mut random)),

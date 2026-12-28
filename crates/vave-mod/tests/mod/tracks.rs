@@ -1,7 +1,8 @@
 use vave_mod::{
-    Amount, ClipTime, Connection, Curve, Descriptor, Interpolation, Keyframe, Lane, ModulatorKind,
-    Norm, NoteValues, ParameterIndex, Patch, PatchChange, Place, SLOTS, Scope, Segment, SlotIndex,
-    SongPosition, Source, StepIndex, Sum, TICK_SECONDS, Unit, VOICES, VoiceIndex,
+    Amount, ClipTime, Connection, ConnectionIndex, Curve, Descriptor, Interpolation, Keyframe,
+    Lane, ModulatorKind, Norm, NoteValues, ParameterIndex, Patch, PatchChange, Place, SLOTS, Scope,
+    Segment, SlotIndex, SongPosition, Source, StepIndex, Sum, TICK_SECONDS, Unit, VOICES,
+    VoiceIndex,
 };
 
 use crate::{
@@ -1069,6 +1070,146 @@ fn new_lanes_give_the_values_of_a_track_that_prepares_everything_again() {
                     assert_eq!(actual, expected, "{parameter:?}");
                 }
             }
+        }
+    }
+}
+
+/// Returns a random change of the patch of `track` with the one that takes it back.
+fn random_change(track: &Track, random: &mut Random) -> [PatchChange; 2] {
+    let patch = track.modulation.patch();
+    let slot = SlotIndex::new(random.byte_below(SLOTS)).unwrap();
+    let place = [Place::Instrument, Place::Channel, Place::Slot(slot)];
+    let place = place[usize::from(random.byte_below(3))];
+    let numbers = place_parameters(patch, place);
+    let number = numbers[usize::from(random.byte_below(numbers.len()))];
+    let parameter = track.parameter(place, number);
+    match random.below(4) {
+        0 => {
+            let index = ConnectionIndex::all()
+                .nth(random.below(32) as usize)
+                .unwrap();
+            let old = patch.connection(index);
+            let new = old
+                .filter(|_| random.below(2) == 0)
+                .map(|old| Connection::new(old.source(), old.target(), random.amount()));
+            [new, old].map(|connection| PatchChange::Connection(index, connection))
+        }
+        1 => {
+            let step = StepIndex::all().nth(random.below(16) as usize).unwrap();
+            let old = patch.steps(slot)[usize::from(step.number())];
+            [random.amount(), old].map(|value| PatchChange::Step(slot, step, value))
+        }
+        _ => [random.norm(), patch.base(parameter)].map(|base| PatchChange::Base(parameter, base)),
+    }
+}
+
+/// Changes a track at random: its patch, also back again, its notes, its lanes, its clip, and
+/// its position.
+fn disturb(track: &mut Track, saved: &Patch, back: &mut Vec<PatchChange>, random: &mut Random) {
+    match random.below(12) {
+        0 | 1 => {
+            let [change, reverse] = random_change(track, random);
+            back.push(reverse);
+            track.modulation.apply(&change).unwrap_or_default();
+        }
+        2 | 3 => {
+            if let Some(change) = back.pop() {
+                track.modulation.apply(&change).unwrap_or_default();
+            }
+        }
+        4 | 5 => {
+            let voice = voice_index(random.byte_below(VOICES));
+            let (count, key) = (random.below(40), random.byte_below(128));
+            let note = NoteValues::new(count, f32::from(key), random.norm())
+                .with_pan(random.amount())
+                .with_engine_value(random.amount());
+            track.modulation.note_on(voice, &note);
+        }
+        6 => {
+            let voice = voice_index(random.byte_below(VOICES));
+            track.modulation.note_off(voice);
+        }
+        7 => {
+            let voice = voice_index(random.byte_below(VOICES));
+            track.modulation.end_voice(voice);
+        }
+        8 => {
+            let change = random_change(track, random)[0];
+            if let PatchChange::Base(parameter, _) = change {
+                let lane = PatchChange::Lane(
+                    lane_index(random.byte_below(8)),
+                    (random.below(4) == 0).then(|| Lane::new(parameter)),
+                );
+                track.modulation.apply(&lane).unwrap_or_default();
+            }
+            let segment = (random.below(3) > 0).then(|| constant(random.norm()));
+            let lane = lane_index(random.byte_below(8));
+            track.modulation.set_segment(lane, segment);
+        }
+        9 => track.modulation.start_clip(track.position),
+        10 if random.below(4) == 0 => {
+            back.clear();
+            track.modulation.load(saved);
+        }
+        10 => {
+            let project = random.below(3);
+            track.apply(PatchChange::Seed { project, track: 0 });
+        }
+        _ => {
+            track.position = track.position.advanced(random.word() >> 4);
+            track.modulation.set_position(track.position);
+        }
+    }
+}
+
+#[test]
+fn a_target_that_is_left_out_has_the_bits_of_one_that_is_computed_again() {
+    let mut random = Random::new(0x5e1f_c0de);
+    for round in 0..16 {
+        let mut track = random_track(&mut random);
+        if round % 2 == 0 {
+            for lane in 0..8 {
+                track.apply(PatchChange::Lane(lane_index(lane), None));
+            }
+        }
+        let saved = track.modulation.patch().clone();
+        let module = saved.module(Place::NoteEffects);
+        let everything = PatchChange::Module(Place::NoteEffects, module);
+        let mut prepared = track.modulation.clone();
+        let mut back = Vec::new();
+        for tick in 0..250 {
+            if random.below(3) == 0 {
+                for _ in 0..=random.below(3) {
+                    let mut twin = Track {
+                        modulation: prepared,
+                        position: track.position,
+                    };
+                    let (mut twin_back, state) = (back.clone(), random.word());
+                    disturb(&mut twin, &saved, &mut twin_back, &mut Random::new(state));
+                    disturb(&mut track, &saved, &mut back, &mut Random::new(state));
+                    prepared = twin.modulation;
+                }
+            }
+            prepared.apply(&everything).unwrap();
+            for parameter in ParameterIndex::all() {
+                let [choice, expected] =
+                    [&track.modulation, &prepared].map(|track| track.next_choice(parameter));
+                assert_eq!(
+                    choice, expected,
+                    "{parameter:?} before tick {tick} of round {round}"
+                );
+            }
+            track.tick();
+            prepared.tick(track.position);
+            let twin = Track {
+                modulation: prepared,
+                position: track.position,
+            };
+            assert!(
+                all_values(&track) == all_values(&twin),
+                "tick {tick} of round {round}"
+            );
+            prepared = twin.modulation;
         }
     }
 }

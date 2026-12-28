@@ -6,13 +6,17 @@ use vave_engine::{
 };
 use vave_mod::{
     Access, Amount, Connection, ConnectionIndex, InsertIndex, Modulator, ModulatorKind,
-    ModuleDescriptor, Norm, Patch, PatchChange, Place, Scope, SlotIndex, Source, TrackModulation,
+    ModuleDescriptor, Norm, ParameterIndex, Patch, PatchChange, Place, Scope, SlotIndex, Source,
+    TrackModulation,
 };
 use vave_seq::{
     ClipIndex, Command, Event, Launch, NoteEnd, NoteStart, TRACKS, TickIndex, TrackIndex,
 };
 
-use crate::song::{Material, Stage, bits, random_song, track};
+use crate::{
+    random::Random,
+    song::{Material, Stage, bits, random_song, track},
+};
 
 enum Instrument {
     Sampler(Box<Sampler>),
@@ -29,6 +33,9 @@ struct Parts {
     report: TrackReport,
     /// The first tempo that the test measures, because that of the songs is steady.
     tempo: Option<f32>,
+    /// Whether every parameter gets its base value again before each tick, so that nothing
+    /// can count as unchanged.
+    sets_everything: bool,
 }
 
 impl Parts {
@@ -53,6 +60,7 @@ impl Parts {
             channel: Channel::new(patch),
             report: TrackReport::new(),
             tempo: None,
+            sets_everything: false,
         }
     }
 
@@ -74,6 +82,16 @@ impl Parts {
         }
     }
 
+    fn set_everything(&mut self) {
+        let patch = self.modulation.patch().clone();
+        for parameter in ParameterIndex::all() {
+            if patch.descriptor(parameter).is_some() {
+                let change = PatchChange::Base(parameter, patch.base(parameter));
+                self.modulation.apply(&change).unwrap();
+            }
+        }
+    }
+
     fn render(&mut self, stage: &Stage<'_>, number: usize) -> TrackAudio {
         let mut audio = TrackAudio::SILENT;
         let tempo = *self.tempo.get_or_insert_with(|| tempo(stage));
@@ -87,6 +105,9 @@ impl Parts {
                     Event::ClipStart(start) => self.modulation.start_clip(start.origin()),
                     Event::Segment(lane, segment) => self.modulation.set_segment(lane, segment),
                 }
+            }
+            if self.sets_everything {
+                self.set_everything();
             }
             self.modulation.tick(stage.events.position(tick));
             let context = TickContext::new(&self.modulation, stage.recordings(), tempo)
@@ -195,6 +216,92 @@ fn a_track_plays_its_parts_in_their_order() {
             stage.finish_block();
         }
         assert!(loudest.iter().all(|peak| *peak > 0.001), "{loudest:?}");
+    }
+}
+
+/// Returns a random change of the inserts, the channel, or the sound of a patch.
+fn random_change(patch: &Patch, random: &mut Random) -> PatchChange {
+    let insert = InsertIndex::new(random.byte_below(3)).unwrap();
+    let place = [Place::Instrument, Place::Channel, Place::Insert(insert)];
+    let place = place[usize::from(random.byte_below(3))];
+    if let Place::Insert(_) = place
+        && random.below(2) == 0
+    {
+        let modules = [
+            None,
+            Some(&FILTER),
+            Some(&DISTORTION),
+            Some(&EQ),
+            Some(&COMPRESSOR),
+            Some(&GATE),
+            Some(&RING_MODULATOR),
+        ];
+        return PatchChange::Module(place, modules[usize::from(random.byte_below(7))]);
+    }
+    let parameters: Vec<_> = patch.parameters(place).collect();
+    if parameters.is_empty() {
+        return PatchChange::Module(place, Some(&GATE));
+    }
+    let count = u32::try_from(parameters.len()).unwrap();
+    let (_, parameter) = parameters[random.below(count) as usize];
+    let value = u16::try_from(random.below(32_769)).unwrap();
+    PatchChange::Base(parameter, Norm::saturating(value))
+}
+
+#[test]
+fn a_track_plays_its_parts_while_its_patch_changes_and_returns() {
+    let mut material = Material::new();
+    let material = material.lend();
+    for seed in 1..=2 {
+        let mut stage = random_song(&material, seed);
+        let mut random = Random::new(seed ^ 0x0dd5);
+        let first: Vec<_> = stage.patches.to_vec();
+        let mut tracks = [const { None::<Box<Track>> }; TRACKS].map(|_| Box::new(Track::new()));
+        let mut parts: Vec<_> = (0..TRACKS)
+            .map(|number| Parts::new(&stage.patches[number], &stage.chops[number]))
+            .collect();
+        for parts in &mut parts {
+            parts.sets_everything = true;
+        }
+        for block in 0..400 {
+            for number in 0..TRACKS {
+                if block % 5 != 1 {
+                    continue;
+                }
+                let patch = &stage.patches[number];
+                let change = match random_change(patch, &mut random) {
+                    PatchChange::Base(parameter, _) if block % 10 == 1 => {
+                        PatchChange::Base(parameter, first[number].base(parameter))
+                    }
+                    change => change,
+                };
+                stage.change(number, change);
+                parts[number].modulation.apply(&change).unwrap();
+                if let PatchChange::Module(Place::Insert(insert), _) = change {
+                    parts[number].slots[usize::from(insert.number())].renew();
+                }
+            }
+            stage.next_block();
+            for number in 0..TRACKS {
+                tracks[number].render(&stage.input(number));
+                let expected = parts[number].render(&stage, number);
+                let sounds = tracks[number].audio().channels().into_iter();
+                for (sound, expected) in sounds.zip(expected.channels()) {
+                    assert!(
+                        bits(sound) == bits(expected),
+                        "track {number} in block {block} with the seed {seed}"
+                    );
+                }
+                if block % 5 == 1 {
+                    assert_eq!(
+                        format!("{:?}", tracks[number].audio()),
+                        format!("{expected:?}"),
+                        "track {number} in block {block} with the seed {seed}"
+                    );
+                }
+            }
+            stage.finish_block();
+        }
     }
 }
 
