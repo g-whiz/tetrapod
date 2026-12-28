@@ -195,15 +195,6 @@ impl Stage {
         self.chord(white(4 * on + place), button(Button::Edit));
     }
 
-    /// Shows the next 16 steps in the step editor of a track.
-    pub(crate) fn show_next_steps(&mut self, on: u8) {
-        if on < 2 {
-            self.tap(button(Button::OctaveUp));
-        } else {
-            self.turn(Knob::Presets, 1);
-        }
-    }
-
     /// Plays blocks for at least this many milliseconds.
     pub(crate) fn play(&mut self, millis: u32) {
         self.play_blocks(millis);

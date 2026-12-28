@@ -689,9 +689,7 @@ fn no_strip_with_a_change_is_left_out() {
             stage.tap(button(Button::Home));
         }),
         (Screen::Steps, true, |stage| stage.open(0, 1)),
-        (Screen::Steps, true, |stage| {
-            stage.tap(button(Button::OctaveUp));
-        }),
+        (Screen::Steps, true, |stage| stage.turn(Knob::Presets, 1)),
         (Screen::Steps, true, |stage| stage.open(1, 2)),
         (Screen::Steps, true, |stage| stage.open(2, 0)),
         (Screen::Steps, true, |stage| stage.turn(Knob::Select, 16)),

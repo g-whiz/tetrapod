@@ -199,7 +199,7 @@ fn a_roll_goes_on_from_one_page_to_the_next() {
             let picture = stage.drawn_from(0);
             brightness(picture[(editor.y + 4) * 240 + 31 + 5])
         };
-        stage.show_next_steps(editor.track);
+        stage.turn(vave_ui::Knob::Presets, 1);
         let quietest = last_repeat(&stage);
         let first_page = editor.draw(change, &[]);
         assert!(quietest < editor.shade(&first_page, 5), "{editor:?}");

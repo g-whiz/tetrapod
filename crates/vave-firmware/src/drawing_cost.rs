@@ -368,24 +368,13 @@ impl Device {
         for (key, [steps, held, large, values, repeats, lights]) in EDITORS {
             self.open(key + clip);
             for _ in 0..self.played_page(key / 4) {
-                if key < 8 {
-                    self.tap(Control::Button(Button::OctaveUp));
-                } else {
-                    let turn = Event::Turn(Knob::Select, 16);
-                    self.interface.handle(turn, self.session, self.now());
-                }
+                self.turn(Knob::Presets, 1);
             }
             self.measure(steps);
             self.press(white(0));
             if !self.is_lit(Button::Edit) {
                 self.release(white(0));
-                if key < 8 {
-                    while self.is_lit(Button::OctaveDown) {
-                        self.tap(Control::Button(Button::OctaveDown));
-                    }
-                } else {
-                    self.turn(Knob::Presets, -4);
-                }
+                self.turn(Knob::Presets, -4);
                 self.press(white(0));
             }
             self.interface

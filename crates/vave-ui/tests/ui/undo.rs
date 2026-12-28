@@ -190,7 +190,7 @@ fn a_note_beyond_the_end_is_refused_with_the_length_that_it_needs() {
         assert_eq!(stage.notes(0, clip).len(), usize::from(count));
     }
     let before = stage.notes(0, 1);
-    stage.tap(button(Button::OctaveUp));
+    stage.turn(Knob::Presets, 1);
     stage.tap(white(0));
     assert_eq!(
         stage.interface.take_refusal(),
