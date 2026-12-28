@@ -330,6 +330,18 @@ Between the steps the unit gets no keep-alive messages except those that `unit-p
 
 The unit charges only while the 5 V of the USB ports is on. Steps 2, 3, and 5 to 9 switch it off, and no step switches it on, so the unit runs on its battery from step 2 on. To charge the unit during a pause or after step 10, run `just unit-power on`. The next step that needs the 5 V off switches it off again.
 
+### 7.3. Steps of the Test of CPU1
+
+`just unit-step NUMBER` carries out one step of Section 5.9 of `docs/design/benchmark.md`, with the numbers 1, 3, 4, 5, 7, 8, and 9. The owner runs it in a plain terminal window beside the unit and types the number of the step again. Without a terminal, or inside `tmux`, it refuses.
+
+`flash-unit` then runs `vave-unit step NUMBER`, which waits until the count of starts is 0, sends the command, sends keep-alive messages meanwhile, and judges the result. It keeps the output in the directory of the attempt.
+
+- After step 5, the same command carries out step 6. `vave-unit` sends the `7D` message while CPU1 works. `flash-unit` then reads the records, and reads the counter at `0x01C7F700` twice, 2 s apart. The step passes only with reason 1, a CPU1 that ran before the hold, no failed hold, and two equal readings. After that, the command restarts the unit.
+- Step 9 sends no command. The owner switches the unit off for at least 10 s when the program asks for it, and the program checks the next start.
+- If the unit does not answer for 60 s, or is in download mode without a request, the step is stopped and undecided. The command sends nothing more and prints what the owner has to do.
+
+No step writes to the flash or stores a proof.
+
 ## 8. Write
 
 ### 8.1. Handover
@@ -347,8 +359,8 @@ The polling ends after 20 minutes, which is far longer than a write takes (a cho
 `flash-unit` holds a lock, so that only one session uses the unit, and it refuses if the write marker exists. M-Flasher inherits the lock, so the lock holds while M-Flasher runs, even if the script dies. Its steps are:
 
 1. Check the terminal, `tmux`, and the hashes of the package, of M-Flasher, and of both backups. Switch the 5 V of the USB ports off with `uhubctl`, check that it is off, and wait 15 s. The count of undervoltage events starts at the last line that the kernel log holds at the end of the wait. From then on, any undervoltage event in the kernel log refuses, and so does any of bits 0 to 3 that is set in the value from `vcgencmd get_throttled`. A log that no longer reaches back to that line refuses too.
-2. Check the battery count or the owner's answer. If the unit is already in download mode, the last stored count applies, and the script waits until M-Flasher lists the unit (Section 5) and then reads and stores the records (Section 10). If they cannot be read, it says so and goes on. If the unit is not in download mode, `vave-unit` asks for the count. In both modes, the script then ends the `tmux` session `vave-keep-alive`, and it takes the lock of the keep-alive program or refuses, so that no message for the old build reaches the new one. Only then does `vave-unit` send the `7D` message. The unit has 20 s to appear on USB in download mode (a choice of this project).
-3. Wait until M-Flasher lists the unit (Section 5), in addition to the 20 s. Then count the units in download mode.
+2. Check the battery count or the owner's answer. If the unit is already in download mode, the last stored count applies, and the script waits until M-Flasher lists the unit (Section 5) and then reads and stores the records (Section 10). If they cannot be read, it says so and goes on. If they say that a hold of CPU1 has failed, it refuses. If the unit is not in download mode, `vave-unit` asks for the count. In both modes, the script then ends the `tmux` session `vave-keep-alive`, and it takes the lock of the keep-alive program or refuses, so that no message for the old build reaches the new one. Only then does `vave-unit` send the `7D` message. The unit has 20 s to appear on USB in download mode (a choice of this project).
+3. Wait until M-Flasher lists the unit (Section 5), in addition to the 20 s. Then count the units in download mode. If the script sent the `7D` message, it reads the records now. It refuses unless the boot record is valid, holds reason 1, and has no mark of a failed hold, because a CPU1 that runs could disturb the write. The message tells the owner to switch the unit off for at least 10 s and to start it with REC held.
 4. Run `m-flasher firmware PACKAGE` without `--yes`, with standard input from `/dev/null` and the output in a file. M-Flasher prints its plan, reads no `yes`, and writes nothing [MF-CLI].
 5. Check the output. The plan itself does not name the flash chip. The chip is in the earlier lines `Flash chip ...` and `flash`, and M-Bootloader is in the line `bootloader`, and all three must equal the attested values. The title names the identity of the requested build, its range is the one from the development computer, every listed sector lies in it, and it lists no resource. The script holds a list of the lines that M-Flasher 0.13.0 prints before the plan and in it, and any other line refuses, also in the error output. The only accepted warning says that the installed firmware keeps its data in other places, which can appear over V15.
 6. Check the hashes, the 5 V, the undervoltage conditions of step 1, and the number of units again, this time without the wait. Look for the mark of Section 8.1, and create the write marker with the SHA-256 of the package.
@@ -395,7 +407,7 @@ After a second failure `flash-repeat` refuses, and only the owner removes the ma
 
 `vave-unit` runs on the Raspberry Pi 2, because the unit is connected there. `just unit COMMAND` copies it there, calls it over `ssh`, and exits with its exit status. On the Raspberry Pi 2, the command runs from a copy of its own, whose SHA-256 it compares first, so another command that replaces the program does not change it. The tool uses the raw MIDI device of the kernel through the standard library. The account on the Raspberry Pi 2 is in the groups `audio` and `plugdev` and has access to that device.
 
-The tool shares the messages, the test commands, and the four record formats with the firmware through `vave-recovery`. The emulator runner keeps copies of its own, so an error in the shared definitions does not pass its checks. `SysExReader` of that crate holds only six bytes, so the tool has a reader of its own for the longer answers.
+The tool shares the messages, the test commands, and the record formats with the firmware through `vave-recovery`. The emulator runner keeps copies of its own, so an error in the shared definitions does not pass its checks. `SysExReader` of that crate holds only six bytes, so the tool has a reader of its own for the longer answers.
 
 | Command | Effect |
 | --- | --- |
@@ -405,6 +417,7 @@ The tool shares the messages, the test commands, and the four record formats wit
 | `test NAME` | Sends one test command, once the status of the unit has named a test build |
 | `prove NAME` | Triggers one recovery function and checks what the unit does (Section 7.2) |
 | `download-mode` | Sends the `7D` message |
+| `step NUMBER` | Carries out one step of the test of CPU1 and judges it (Section 7.3) |
 | `records FILE` | Decodes the output of the RAM reader |
 
 The tool holds the messages of Section 6.2 of `docs/design/device-access.md` that it needs as constants, and no command takes free bytes. It refuses unless exactly one MIDI device is named `vave-breaker` or has `FM-1` in its name. The name is the USB product name in sysfs. A unit with another name than `vave-breaker` gets only the `7D` message, because Section 6.2 of that document allows the others only for builds of this project.
@@ -432,7 +445,8 @@ Each line of the output has the form `name = value`, and errors go to the standa
 | `wait` | `state` (`running` or `download-mode`), and after `running` also the lines of `status` |
 | `prove NAME` | `moment = before` and the lines of a keep-alive answer, `sent`, `waiting`, or `action`, the times `answered_after_ms`, `left_after_ms`, or `arrived_after_ms`, and at the end `state = download-mode`, or for `watchdog` `moment = after` and the lines of the new answer |
 | `test NAME`, `download-mode` | `sent`, with the name of the test or `download-mode` |
-| `records FILE` | `boot_record`, `clock_record`, `code_record`, `second_core_record`, and `test_record` (`valid` or `unknown`), each followed by its content if it is valid. That of `code_record` is `code_in_ram`, `code_window_0`, `code_window_1`, and `code_allowed`. That of `second_core_record` is `second_core_control` and `second_core_held`. |
+| `step NUMBER` | `sent`, the lines of `second_core_record` and `step_record` at the end, and for step 8 also 45 answers with the lines of `status` |
+| `records FILE` | `boot_record`, `clock_record`, `code_record`, `second_core_record`, `test_record`, and `step_record` (`valid` or `unknown`), each followed by its content if it is valid, and `step_mark`. That of `boot_record` includes `boot_hold_failed` and `boot_found_cpu1_running`. That of `code_record` is `code_in_ram`, `code_window_0`, `code_window_1`, and `code_allowed`. That of `second_core_record` is `second_core_control`, `second_core_held`, `second_core_counter`, and `timer4_before`. That of `step_record` is `step`, `step_outcome`, `step_outcome_text`, and `step_values`. |
 
 `status` replaces the file `vave-breaker/status` below `XDG_STATE_HOME`, or below `~/.local/state` if that variable holds no absolute path. The file has the same lines as the output. A failed request leaves the old file, so a script compares its `time` with the clock.
 
@@ -441,7 +455,7 @@ Each line of the output has the form `name = value`, and errors go to the standa
 | Status | Meaning |
 | --- | --- |
 | 0 | Done. For `wait`, the unit answered. For `records`, the file was decoded, also if no record is valid. |
-| 1 | A file, the output, or the computer failed, or the dump does not have 268 bytes |
+| 1 | A file, the output, or the computer failed, or the dump does not have 332 bytes |
 | 2 | Wrong arguments |
 | 3 | No unit found |
 | 4 | More than one unit found |
@@ -455,6 +469,8 @@ Each line of the output has the form `name = value`, and errors go to the standa
 | 12 | Nobody switched the unit off for `prove rec` |
 | 13 | The unit started normally during `prove rec`, so REC was not held |
 | 14 | The boot record holds a reason that starts without REC could give too, so `prove rec` did not begin (Section 7.2) |
+| 15 | A step of the test of CPU1 ended with a finding that stops the test |
+| 16 | A step is undecided, because the unit did not answer for 60 s or was in download mode without a request |
 
 `keep-alive` ends only with an error, normally with 3 or 7 when the unit leaves.
 
@@ -480,10 +496,10 @@ Outside its own image the program writes only to the place for the handler and t
 
 pi32v2-isa has a similar program under MIT-0, and that project read RAM with it on one FM-1 [ISA-RUNNER]. Its code is not copied, because OD-3 (Section 3 of `docs/design/architecture.md`) does not name that licence.
 
-An agent may run the program (proposal, Section 6.1 of `docs/design/device-access.md`), because it only reads and is gone after a restart. This command reads the boot record, the clock record, and the three records of a test build:
+An agent may run the program (proposal, Section 6.1 of `docs/design/device-access.md`), because it only reads and is gone after a restart. This command reads the boot record, the clock record, and the records of the core and of a test build:
 
 ```sh
-m-flasher run-ram /tmp/unit/ram-reader.bin --addr 0x01C30000 --read 0x01C7F000:268 -o /tmp/unit/records.bin
+m-flasher run-ram /tmp/unit/ram-reader.bin --addr 0x01C30000 --read 0x01C7F000:332 -o /tmp/unit/records.bin
 ```
 
 The address lies above both places of the flash loader. At `0x01C28000`, `m-flasher restart` could overwrite the reader while the ROM still calls its handler [MF-JL]. The scripts read the records before any command that starts the flash loader, because no measurement shows that the loader leaves this RAM alone. A read that takes longer than 60 s ends (a choice of this project), and the script goes on without the records. `just unit-timing` and `just unit-restart` leave the records out while a timing program may still answer in the RAM of the unit, and a flash write and `just flash-attest` refuse then (Section 8 of `docs/design/ram-timing.md`).

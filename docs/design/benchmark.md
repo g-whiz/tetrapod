@@ -227,7 +227,7 @@ None of these files names a single kernel. A new kernel changes only `vave-dsp` 
 
 ### 4.2. CPU1
 
-Starting CPU1 is not yet safe, and no image that starts it is flashed until the points below are settled. fm1-rust offers a start in its feature `cpu1-probe` [BSP-CPU1]. This project does not enable it and needs a start of its own.
+Only the steps of Section 5.9 start CPU1, in the test build and on request. fm1-rust offers a start in its feature `cpu1-probe` [BSP-CPU1]. This project does not enable it and has a start of its own.
 
 A study tried the feature in a copy of the firmware. Its results are of four kinds. "Emulator" means run in the emulator with code on both cores, "read" means read in the source, "measured by others" means on another FM-1, and "inferred" means concluded from the rest. Nothing was tried on the unit.
 
@@ -239,7 +239,7 @@ A study tried the feature in a copy of the firmware. Its results are of four kin
 | `start()` puts its own entry into exception vector 1, which both cores share. The glue later replaces it. | Read, emulator |
 | A fault on CPU1 is then silent. CPU1 stops in the entry of the glue, CPU0 runs on for the 12 s of the test, and `healthy()` still answers yes. | Emulator |
 | `stop()` puts the old vector back, which removes the exception entry of the glue. It loops forever if the hold does not read back. | Read |
-| `start()` sets bit 3 of `0x10008` and then restores the old value. Section 5.2 of `docs/design/clock-and-status.md` does not allow this write yet. | Read |
+| `start()` sets bit 3 of `0x10008` and then restores the old value. Section 5.2 of `docs/design/clock-and-status.md` allows this write for the start of CPU1. | Read |
 | The run bit of CPU1 reads 0 while CPU1 runs, so the recovery core did not hold it. The core now decides by the hold bit (Section 8 of `docs/design/recovery-core.md`). | Measured by others, emulator |
 | With that change, the `7D` message reaches the request for download mode while CPU1 is idle, overwrites the boot record, or keeps the hardware lock. | Emulator |
 | If CPU0 hangs while CPU1 feeds the watchdog through P33, no reset came within the 30 s of the test. | Emulator |
@@ -248,7 +248,7 @@ A study tried the feature in a copy of the firmware. Its results are of four kin
 | These three are not all the ways in which CPU1 can defeat the recovery functions, because it can write to all RAM that CPU0 uses. | Inferred |
 | CPU1 started in nine of nine boots, with a software reset between them. In two other runs, CPU1 was stopped and released again within a boot. All five recorded tries failed and ended in a watchdog reset. | Measured by others [ISA-APP4] |
 
-The start of this project is to be adapted from `boot.rs` of fm1-rust. That file names no licence of its own. The `Cargo.toml` of the crate says `MIT AND MPL-2.0 AND Apache-2.0`, and its `LICENSE` file holds only the MIT licence, so the licence of the file is first clarified with its authors. These rules apply to it:
+The start of this project is written from the register sequence in `boot.rs` of fm1-rust, and copies no code. That file names no licence of its own. The `Cargo.toml` of the crate says `MIT AND MPL-2.0 AND Apache-2.0`, and its `LICENSE` file holds only the MIT licence, so the licence of the file would have to be clarified before a copy. These rules apply to the start:
 
 - It has no code ahead of the recovery core, no wait without a limit, and no `stop()`. A start that fails holds CPU1 with a limited number of attempts and goes on with one core.
 - It neither resets nor stops TIMER4.
@@ -256,9 +256,9 @@ The start of this project is to be adapted from `boot.rs` of fm1-rust. That file
 - CPU0 has a deadline for every job (Section 4.4). It reports audio progress only after it has checked itself that a job is finished.
 - The worker polls with interrupts masked. It uses no P33 access, no atomic read-modify-write operation, and no critical section. The last two can take the hardware lock, and CPU0 could then wait for it.
 - CPU1 never calls `recovery::report()`, and never writes the state of the recovery core, the boot record, or the request at `0x01C7FD80`.
-- A hold that fails leaves a mark in the boot record and in the status answer. Today the host cannot see that a hold failed. The core also has to hold CPU1 before it waits 30 ms on the way to download mode, and today it does so after the wait. The recovery core needs both changes before the first image that starts CPU1.
+- A hold that fails leaves a mark in the boot record and in the status answer. The core holds CPU1 before it waits 30 ms on the way to download mode.
 
-The order at a start is:
+A firmware that always uses CPU1 has this order at a start:
 
 1. The recovery core
 2. The clock switch
@@ -918,13 +918,15 @@ Section 5.9 plans these and the other cases that change the hash. The next visit
 
 ### 5.9. Plan for a Session With the Owner
 
-Everything in this section is a proposal, and no firmware for it exists. The session answers what needs unsafe code or CPU1.
+The firmware for this session exists, and it has run only in the emulator. The session answers what needs unsafe code or CPU1. What it does on the unit is a plan, and every threshold in it is a proposal.
 
 #### A Visit of Its Own
 
-CPU1 is not part of the next visit of the owner. That visit covers only the code in RAM, the new scan of the panel, and the battery. The build of this section follows later, with a bootstrap session of its own. Nobody builds it before this plan has passed a second adversarial review, and nobody flashes it before its programs have passed one too.
+The next visit of the owner covers only the code in RAM, the new scan of the panel, and the battery. This session follows it with a build of its own. That build changes both recovery hashes, so it needs a bootstrap session.
 
-The build holds the code for CPU1 from the beginning, but only its commands reach it. The attestation of step 0 does not cover the start of CPU1. If a step with CPU1 fails, its commands are not sent again before the owner decides.
+On 2026-12-27, the owner decided that the start of CPU1 does not wait for a recovery dongle and accepted the risk below (OD-199 in Section 3 of `docs/design/architecture.md`).
+
+The build holds the code for CPU1 from the beginning, but only its commands reach it. The attestation of step 0 does not cover the start of CPU1. If a step with CPU1 fails, its command is not sent again before the owner decides.
 
 #### Memory That CPU1 May Use
 
@@ -944,35 +946,42 @@ A worker with its stack or its mailbox in `.bss` could therefore write into M-Bo
 
 | Worker | Steps | Place | Content |
 | --- | --- | --- | --- |
-| Small | 2 to 4 | Code at `0x01C7F600`, mailbox at `0x01C7F700`, both in RAM that no program of the table uses | A loop in assembly without a stack, a call, or an interrupt. Each pass raises a counter and stores it and the present value of TIMER4 into the mailbox. |
-| Real | 5 to 8 | Code in `.cpu1.text`, which `fm1.ld` places in `.data`, and stacks and mailbox in `.cpu1.scratch`, which `fm1.ld` places behind the code in RAM [BSP-CPU1] | The loop that waits, and the jobs |
+| Small | 3 and 4 | Code at `0x01C7F600`, mailbox at `0x01C7F700`, both in RAM that no program of the table uses | A loop in assembly without a stack, a call, or an interrupt. Each pass raises a counter and stores it and the present value of TIMER4 into the mailbox. |
+| Real | 5 to 8 | Code in `.cpu1.text`, which `fm1.ld` places in `.data` [BSP-CPU1]. Stacks at `0x01C7C000..0x01C7EF00` and its hand-over words directly behind them. | The loop that waits, and the jobs |
 
-The linker assigns no RAM from `0x01C7C000` up, and the records of the project end at `0x01C7F10C`. The RAM reader answers only `0x01C7F000..0x01C7F800`. The small worker lies in this window, so the reader needs no change. An address from `0x01C7F800` up would need one.
+The linker assigns no RAM from `0x01C7C000` up, and the records of the project end at `0x01C7F14C`. The RAM reader answers only `0x01C7F000..0x01C7F800`. The small worker lies in this window, so the reader needs no change. An address from `0x01C7F800` up would need one.
 
 On another FM-1 under M-Bootloader 1.2, every sampled word of `0x01C7F000..0x01C7F800` survived a core reset ([ISA-APP], measured by others). On this unit, only the first 268 bytes were read after a reset (Section 8 of `docs/research/device-safety.md`). Step 1 therefore shows first that the place of the small worker survives a reset by the watchdog.
 
 #### Questions and Order
 
-Each step has a command and a start of its own, except step 6, which needs the start of step 5. CPU1 is released at most once in a boot, because a second release failed in all five recorded tries ([ISA-APP4], measured by others).
+Each step has a command and a start of its own. CPU1 is released at most once in a boot, because a second release failed in all five recorded tries ([ISA-APP4], measured by others).
 
 | Step | What happens | Goes on if | Stops if |
 | --- | --- | --- | --- |
 | 0 | The five proofs and the attestation, without CPU1 | All five succeed | One fails. The attestation is not written. |
-| 1 | The core reports the hold bit that it found. The firmware reads `SFC_CON` and `SFC_BAUD` once each. It fills `0x01C7F600..0x01C7F800` with a pattern and lets the watchdog reset the chip, and the next start compares the pattern. | The hold bit was set, the pattern is intact, and the flash registers hold the values that "Test of the Shared Cache" expects | The hold bit was clear, or the pattern is lost. Other values of the flash registers rule out step 8 only. |
-| 2 | CPU0 starts the small worker, sees its counter move, holds it, and watches the counter for 10 ms. No reset takes part. | The hold bit reads 1 and the counter stands still | CPU1 does not start, or the hold does not read back, or the counter moves after the hold |
-| 3 | CPU0 starts the small worker, holds it, and stops feeding the watchdog | The next start finds the hold bit set and the counter as it was | Any other result |
-| 4 | The same with the small worker still running | The first row of the table below | Any other row of that table |
-| 5 | The real worker gets a job that never ends. CPU0 gives up after 100 ms, reports it, and goes on without a hold. | The status answers for 2 s, the fill pattern of the stacks is intact, and no reset comes | CPU0 stops, the pattern is damaged, or the unit resets |
-| 6 | In the same start, the host sends `7D`, while the job still runs | Download mode, reason 1, and a record without a failed hold | No download mode, or a record that names a failed hold |
-| 7 | The real worker runs an illegal instruction | CPU0 goes on and reports the fault, or the watchdog resets the chip within 10 s and the next start reports it | No reset within 15 s, or no stored fault |
-| 8 | The test of the shared cache | - | A wrong result, a job after its deadline, or a damaged fill pattern |
-| 9 | The owner switches the unit off for 10 s and on again | A normal start with count 1 and no mark | Any other start |
+| 1 | The firmware fills `0x01C7F600..0x01C7F800` with a pattern and lets the watchdog reset the chip. The next start compares the pattern and reads `SFC_CON` and `SFC_BAUD` once each. The core reports the hold bit and the state of TIMER4 that it found. | The hold bit was set and the pattern is intact | The hold bit was clear, or the pattern is lost. Other values of the flash registers rule out step 8 only. |
+| 3 | CPU0 starts the small worker, restores all registers of the start, sees the counter move, holds CPU1, and watches the counter for 10 ms. Then it stops feeding the watchdog. | The next start finds the hold bit set and the counter as it was | The worker does not start, stops before the hold, or runs on after it. Then no reset follows. Any other finding of the next start stops the test too. |
+| 4 | The same without the hold | The first row of the table below | Any other row of that table |
+| 5 | The real worker gets a job that never ends. CPU0 gives up after 100 ms, reports it, and goes on without a hold. | The unit answers for 14 s, the uptime never goes back, the fill pattern of the stacks is intact, and the counter still moves at the end | One of these is not true |
+| 6 | The same command of the host sends `7D` while the job runs. In download mode, it reads the records, and the counter of the job twice, 2 s apart. | Reason 1, a hold bit that was clear before the hold and set after it, and two equal values | Anything else |
+| 7 | The real worker runs an illegal instruction | CPU0 goes on and reports the fault, or the watchdog resets the chip and the next start reports it | No stored fault |
+| 8 | The songs on one core and on both, and then the test of the shared cache | - | A wrong result, a job after its deadline, a damaged fill pattern, or other settings of the flash controller or the supplies |
+| 9 | The owner switches the unit off for at least 10 s and on again | P33 register `0x12` names power-on, the count is 1, and neither the marker of the mailbox nor a result is left | Any other start |
+
+Step 2 of an earlier version, a hold without a reset, is a part of step 3. No answer is lost, because step 3 reports a failure of the hold before any reset. Each of steps 1, 3, and 4 needs two resets by the watchdog, the first of which begins the step.
 
 Step 9 also ends a visit that stops early. The switch probably cuts the power, because the records in RAM were lost after a few seconds without it (inferred, Section 4.9 of `docs/research/device-safety.md`).
 
-Steps 5 to 8 need step 4. If CPU1 can run on through a reset, the real worker has no safe place, and the visit ends. In step 5, the worker and its mailbox lie above `0x01C5EE40`, which no program of the table above uses except the start-up code of the same build. An unplanned reset would therefore not make it write into M-Bootloader or into the flash loader (calculated from the addresses).
+Steps 5 to 8 need step 4. If CPU1 can run on through a reset, the real worker has no safe place, and the visit ends. The stacks and the hand-over words of the real worker lie above the place of the interrupt stack, in RAM that no program of the table above uses. The code of the worker lies above `0x01C5EE40`, which only the start-up code of the same build uses. An unplanned reset would therefore not make the worker write into M-Bootloader or into the flash loader (calculated from the addresses). In step 8, the jobs also write to the memory of the engine in `.bss`, so this holds only for steps 5 and 7.
 
-Step 5 leaves CPU1 running on purpose. If CPU0 held it there, step 6 would find a held CPU1, and nothing would test the hold on the way to download mode. If no `7D` message comes within 10 s, CPU0 holds CPU1 itself. Step 6 is the only exception to the rule of Section 4.2 that download mode is entered only with REC once CPU1 has run. After a record without a failed hold, `m-flasher restart` starts the unit again. In every other case, the owner switches it off and on with REC held.
+Three results could look better than they are, and the steps exclude them:
+
+- The restored limits of the program counter could stop CPU1, and the hold would get the credit. CPU0 therefore checks after all restores, directly before the hold, that the counter still moves. Before a start it checks that a window for code covers `0x01C7F600..0x01C7F700`.
+- A main loop that hangs resets the chip only after about 10.7 s (measured, Section 4.9 of `docs/research/device-safety.md`). Step 5 therefore watches for 14 s.
+- CPU0 could have held CPU1 before the `7D` message came, and the way to download mode would then find nothing to hold. The core therefore stores the hold bit that it found. CPU0 holds CPU1 by itself only 30 s after the first status answer.
+
+Step 5 leaves CPU1 running on purpose. Step 6 is the only exception to the rule of Section 4.2 that download mode is entered only with REC once CPU1 has run. After it, `m-flasher restart` starts the unit again.
 
 Two groups of cases do not involve CPU1 and need the attestation of step 0 but not the owner:
 
@@ -985,32 +994,34 @@ All steps start only by a command of the host, and only in a test build. A build
 
 #### Rules for the Host
 
-- The host sends keep-alive messages during the whole visit. Without them, the core enters download mode after 300 s, which could happen while CPU1 runs.
-- Before each command, the count of starts has to be 0. Otherwise a planned reset adds to earlier ones, and the third one ends in download mode. The firmware refuses the command while the count is not 0, as it does for the command for failing starts.
-- If the unit is in download mode without a request, nobody runs a command of M-Flasher. The owner first switches it off, holds REC, and switches it on. CPU1 may still run in the first case, and M-Flasher loads its programs into RAM.
-- `vave-unit` refuses the commands for CPU1 without a terminal, inside `tmux`, and with piped input, as `flash-confirm` does. The owner types the number of the step.
+- `just unit-step NUMBER` carries out one step. It waits until the count of starts is 0, sends the command, and prints the result. The firmware refuses the command while the count is not 0, because a planned reset would add to earlier ones, and the third one ends in download mode. The `7D` message of step 6 needs no count, so step 6 follows at once.
+- The command sends keep-alive messages while it runs. Between two steps, less than 300 s may pass, or the core enters download mode.
+- One rule holds for every step. If no answer comes for 60 s, or the unit is in download mode without a request, the step is stopped and undecided. The host sends nothing more, and the owner switches the unit off for at least 10 s and starts it with REC held. The command prints this.
+- The command refuses to run without a terminal, inside `tmux`, and with piped input, as `flash-confirm` does. The owner types the number of the step.
+- After a `7D` message, the gate writes to the flash only if the boot record is valid, holds reason 1, and has no mark of a failed hold.
 
 #### What the Core Records
 
-The recovery core changes in three places, and both hashes change with it:
+The recovery core does this for the test:
 
-| Change | Reason |
+| What | Reason |
 | --- | --- |
-| Directly after it has started TIMER4 and the watchdog, the core reads the hold bit and the counter, waits 1 ms, and reads both again. It stores the four values, and holds CPU1 only then. | A single value cannot tell a CPU1 that stands still from one that runs |
-| `download::enter` holds CPU1 before its wait of 30 ms. Today it does so after the wait, and CPU1 could write during it. | Read in `crates/vave-recovery-core/src/download.rs` |
-| A hold that fails sets a mark in the boot record and in the status answer. The gate reads it with the RAM reader and refuses each flash write until the owner has switched the unit off and on with REC held. | Today the core goes on and nobody learns of it |
+| It reads the control and the count of TIMER4 before it starts this timer. | Step 4 compares times of TIMER4, so it has to know whether the reset clears the timer. Otherwise step 4 is undecided. |
+| Directly after it has started TIMER4 and the watchdog, it reads the hold bit and the counter, waits 1 ms, and reads both again. It stores the four values, and holds CPU1 only then. | A single value cannot tell a CPU1 that stands still from one that runs |
+| On the way to download mode, it holds CPU1 before its wait of 30 ms, and it stores whether the hold bit was set before. | CPU1 could write during the wait, and a hold that found nothing to hold proves nothing |
+| A hold that fails sets a mark in the boot record and in the status answer. | The core goes on after a failed hold, and the gate has to learn of it |
 
 The counter of the small worker alone could mislead. If CPU1 stopped long before the reset, its counter also stands still, and the test would seem to pass. The worker therefore stores TIMER4 in each pass, and CPU0 stores the value of its last feed. TIMER4 counts 24 MHz and wraps after 179 s (calculated). Step 4 has these results:
 
 | Hold bit | Counter | Last TIMER4 of CPU1 | Meaning |
 | --- | --- | --- | --- |
 | Set, twice | Stands still | At least 7 s after the last feed | CPU1 ran until the reset and was held when the core started |
-| Set, twice | Stands still | Earlier | CPU1 stopped before the reset, so the test shows nothing |
-| Set, twice | Stands still | Lower than the last feed | CPU1 ran on past the reset, and something held it later. This assumes that the reset clears TIMER4 (inferred). |
+| Set, twice | Stands still | Between the last feed and that time | CPU1 stopped before the reset, so the test shows nothing |
+| Set, twice | Stands still | Lower than the last feed | CPU1 ran on past the reset, and something held it later. It counts only if the core found a cleared TIMER4. |
 | Clear | Moves | - | The reset does not stop CPU1 |
 | Clear | Stands still, or the two reads differ | - | Unexplained |
 
-The first result does not say whether the reset or M-Bootloader held CPU1, because M-Bootloader runs in between. It also says nothing about the core reset that leads to download mode. For that way, the proof is the hold itself, in steps 2 and 6. Several projects hold CPU1 first thing at a start because a reset may leave it running ([BSP-SECOND], [BASE-SECOND], [X0X-SECOND], comments, Medium). None gives a measurement.
+The first result does not say whether the reset or M-Bootloader held CPU1, because M-Bootloader runs in between. It also says nothing about the core reset that leads to download mode. For that way, the proof is the hold itself, in steps 3 and 6. Several projects hold CPU1 first thing at a start because a reset may leave it running ([BSP-SECOND], [BASE-SECOND], [X0X-SECOND], comments, Medium). None gives a measurement.
 
 #### Safe Start of CPU1
 
@@ -1021,10 +1032,10 @@ The rules of Section 4.2 apply. These choices complete them:
 | Place of the start | After the clock switch and `fail_start_if_told()`, before `Board::from_reset()` | The watchdog already runs, and no interrupt or audio does |
 | Exceptions | The glue installs its entry in vector 1 before the start of CPU1, and again after `Board::from_reset()`, which clears the configuration of the interrupts | Without the first one, a fault of CPU1 runs into the entry of the bootloader (Section 9 of `docs/design/recovery-core.md`) |
 | Mark of a command | Three words: a marker, the number of the step, and a check word. The next start removes the mark before it acts on it. | Random RAM must not start CPU1, and a start that hangs happens only once |
-| Stacks | 2,816 bytes and 256 for exceptions, in `.cpu1.scratch`, for the real worker only. The limit registers of CPU1 cover both, less the lowest 256 bytes. | They are the sizes of felucca-bsp. The sound engine later needs its own figure from `check-device-stack-depth`. |
-| Fill pattern | The firmware fills the stacks before the start, because nothing clears `.cpu1.scratch`. CPU0 checks the pattern after each job. | A stack that is too small damages other data without a fault |
+| Stacks | 11,264 bytes and 768 for the start and for exceptions, for the real worker only. The limit registers of CPU1 cover both, less the lowest 256 bytes. | The songs need 3,024 bytes (calculated by `just check-device-stack-depth`). The RAM there is free. |
+| Fill pattern | The firmware fills the stacks before the start, because nothing clears this RAM. CPU0 checks the pattern after each job. | A stack that is too small damages other data without a fault |
 | Wait | 20 ms by TIMER4, and a limited number of polls | It is far below the 8 s of the watchdog |
-| After each start | CPU0 restores bit 3 of `0x10008`, the entry word at `0x01C7FFF8`, and the limits of the program counter, after a success too. After a failure it also holds CPU1, stores the reason, and goes on with one core. | felucca-bsp, fm1-rust, and MC-1 restore the first and the last after a success, and fm1-rust also the entry word (code, High). An open gate or an old entry word could start CPU1 again. |
+| After each start | CPU0 restores bit 3 of `0x10008`, the entry word at `0x01C7FFF8`, and the limits of the program counter, after a success too. If CPU1 does not answer or a new fault is there, it also holds CPU1, stores the reason, and goes on with one core. | felucca-bsp, fm1-rust, and MC-1 restore the first and the last after a success, and fm1-rust also the entry word (code, High). An open gate or an old entry word could start CPU1 again. |
 | Hand-over | One job at a time. Each word has one writer, `csync` stands around each access, and a check word covers the job. | felucca-bsp reports wrong reads on some units |
 | Watchdog | Only CPU0 feeds it. CPU0 waits at most 100 ms for a job. After that it holds CPU1, except in step 5. | CPU1 must not hide a CPU0 that hangs |
 
@@ -1032,7 +1043,7 @@ The rules of Section 4.2 apply. These choices complete them:
 
 A fault of CPU1 may raise the exception on CPU0 too. A comment of felucca-bsp says so for the errors of the debug unit, because CPU1 enables no interrupt ([BSP-SECOND], comment, Medium). The handler there reads the cause at `0x01EEE244`, waits up to 200 us until CPU1 has stored its fault, holds CPU1, and returns. The causes of illegal instructions are separate for each core, at `0x01EEF0D4` for CPU0 and `0x01EEF2D4` for CPU1 ([BSP-SECOND], code, Medium). No source says which core takes the exception for an illegal instruction on CPU1.
 
-For this visit, the entry reads the number of its core. On CPU1 it stores the cause, the program counter, and a mark in the mailbox, and stops. On CPU0 it stops for good, as today. The watchdog then resets the chip after at most about 10 s, and step 7 accepts this result. The alternative is an entry on CPU0 that holds CPU1 and returns, as in felucca-bsp. It is rejected for now, because it would change the last resort of the recovery functions before anything is known about the fault. The sound engine needs it later if it is to go on with one core.
+The entry of this build reads the number of its core. On CPU1 it stores the cause, the program counter, and a mark in the mailbox, and stops. On CPU0 it stops for good. The watchdog then resets the chip after at most about 10 s, and step 7 accepts this result. The alternative is an entry on CPU0 that holds CPU1 and returns, as in felucca-bsp. It is rejected for now, because it would change the last resort of the recovery functions before anything is known about the fault. The sound engine needs it later if it is to go on with one core.
 
 #### Failures
 
@@ -1043,7 +1054,7 @@ For this visit, the entry reads the number of its core. On CPU1 it stores the ca
 | Both cores take the fault | They no longer run | It resets the chip |
 | CPU1 keeps the hardware lock | The core uses no lock. The worker takes none either, and a review and the disassembly check this. | CPU0 could wait for it in `fm1`. The watchdog then resets the chip. |
 | CPU1 writes into the RAM of CPU0 | Not covered. The core can lose its record or its request. | Not covered either. If CPU1 changes the marks of progress or the state of the core, or feeds the watchdog itself, the feeding goes on and no reset comes (Section 4.2). |
-| The hold does not read back | The core goes on, as today, and leaves a mark. The gate then refuses to write. | It runs until the core stops it |
+| The hold does not read back | The core goes on and leaves a mark. The gate then refuses to write. | It runs until the core stops it |
 
 In the last two rows, only the owner can help, by switching the unit off and on with REC held. The owner therefore has to be present for steps 1 to 9.
 
@@ -1053,12 +1064,18 @@ A CPU1 that runs out of control can probably write to the registers of the flash
 
 - CPU1 could change or erase a part of the flash by accident. If it hits the application, the unit stays repairable through REC and M-Bootloader.
 - If it hits the boot area, REC no longer works, and nothing that this project has tested brings the unit back.
-- This is unlikely. The workers are short, they hold no address of these registers, and a review reads every instruction of them. The danger is a jump to a wrong address, as after a damaged stack or a wrong read. The small worker has no stack and makes no call.
-- The project has one unit and no spare, so the damage would be large although it is unlikely.
+- This is unlikely. Both workers are short, and they hold no address of these registers. The emulator fails on every write of CPU1 outside the places that its program needs, and `check-stack-depth` compares the instructions of the start with a fixed list. The danger is a jump to a wrong address, as after a damaged stack or a wrong read. The small worker has no stack and makes no call.
+- The project has one unit and no spare. The owner accepted this: "Worst case, I'll need to buy a new fm-1".
 
-A tested recovery dongle would change this. It puts the chip into download mode at power-on without the boot area, so the backup could be written back (Section 7.2 of `docs/design/device-access.md`). A damaged boot area would then mean a repair and not the loss of the unit. The author of the tool reports one repaired unit, and this project has not tried it. The recommendation is to build and test the dongle before step 2. The owner decides whether the visit waits for it.
+A tested recovery dongle would reduce the damage. It puts the chip into download mode at power-on without the boot area, so the backup could be written back (Section 7.2 of `docs/design/device-access.md`). A damaged boot area would then mean a repair and not the loss of the unit. The author of the tool reports one repaired unit, and this project has not tried it. The visit does not wait for it (OD-199).
 
 The limits of the program counter do not reduce this risk. The sources show only one pair of windows, in the four registers from `0x01EEE380` to `0x01EEE38C` ([BSP] `chip/fm1_guard.h`, code, Medium). felucca-bsp has to open them before the ROM can start CPU1, so the windows probably apply to both cores (inferred). Windows that are narrow enough for the worker would stop CPU0.
+
+#### Songs on Both Cores
+
+Step 8 plays the four songs of Section 5.8 twice in each of 20 rounds: on CPU0 alone, and with the first two tracks on CPU0 and the other two and the mixer on CPU1. The mixer waits for the tracks of both cores. For each song, the report holds the times of the whole block both ways, of both shares, and of the mixer. A digest of each block has to be the same both ways, so a wrong read of shared RAM shows up as a wrong block.
+
+`just core-times FILE` prints the table from the output of the step.
 
 #### Test of the Shared Cache
 
@@ -1071,10 +1088,10 @@ The case `code(20)` runs 20 functions of 1 KiB, and `code(12)` runs 12. CPU1 tak
 
 | CPU1 | CPU0 runs 20 KiB | CPU0 runs 12 KiB | What it shows |
 | --- | --- | --- | --- |
-| Not started | Yes | Yes | The value to compare with |
+| Held, at the end | Yes | Yes | The value to compare with |
 | Waits in RAM | Yes | Yes | What the second core costs on the bus |
-| Reads RAM | Yes | - | The same with traffic |
-| The same functions | Yes | - | A shared cache serves both cores from the same lines |
+| Reads RAM | Yes | Yes | The same with traffic |
+| The same functions | Yes | Yes | A shared cache serves both cores from the same lines |
 | Other functions, as many as CPU0 | Yes | Yes | The answer |
 
 These results are possible:
@@ -1105,9 +1122,9 @@ The sources are [BSP-SECOND], [BSP-CPU1], [BASE-SECOND], and [MC1-SECOND]. Melod
 
 #### RAM
 
-The code in RAM of `feature/engine-in-ram` ends at `0x01C75F00`, and the stack of the interrupts begins at `0x01C77000`. That leaves 4,352 bytes (measured in the linked file on 2026-12-27). `build.rs` of that branch reserves 4,096 of them for CPU1 and fails if the code grows into them.
+The code in RAM of the test build ends below `0x01C76000`, and the build reserves 4,096 bytes behind it. The stacks of the real worker do not use this reserve. They lie at `0x01C7C000`, above everything that the linker assigns, where 11,264 bytes for the main program are free without moving the code.
 
-The stacks of felucca-bsp take 3,072 bytes. In `.bss` they would move the code up by as much and break this check, because only 256 bytes are spare (calculated). They go into `.cpu1.scratch`, which `fm1.ld` places behind the code in RAM, inside the reserve. This leaves 1,024 bytes of the reserve for the mailbox, the check words, and the state of the worker (calculated). The section is neither loaded nor cleared, so the firmware fills it itself.
+The code for the test does not fit into the flash region of the release build with the measurement of Section 5.8. The test build therefore gets a larger limit for its code and constants (Section 5 of `docs/design/device-toolchain.md`).
 
 #### Safety of the Counters of Stalls
 
@@ -1140,63 +1157,58 @@ The danger is a write by mistake, because a wrong value stops the execution from
 
 - One function with two volatile reads holds both addresses, in a file on the dependency list, and it takes no parameter.
 - `flash-constants` allows exactly these two constants in exactly this function, and only when the next instruction that uses the register is a load. Every other place stays an error, and its self-test gets a case for each.
-- The runner fails on every write to `0x40200..0x40400`, as it already does for `0x40200`.
+- The runner fails on every write to `0x40200..0x40400`, from both cores.
 
-Both programs are on no hash, so a review has to look at these changes.
+Both programs are on no hash, so a review has to look at their changes.
 
 #### Instructions
 
-`rep`, `pfetch`, `copex`, and dual 16-bit instructions come as assembly in one file, with a safe function for each case. The option `--pi32v2-rep-loops` stays off. It would change the code of the whole image before its effect is known, and it would also reach six short loops of the recovery core. The cases in assembly measure `rep` instead.
+`rep`, `pfetch`, `copex`, and dual 16-bit instructions come as assembly in one file, with a safe function for each case. The option `--pi32v2-rep-loops` stays off. It would change the code of the whole image before its effect is known, and it would also reach six short loops of the recovery core. The cases in assembly measure `rep` instead. The assembler of the pinned toolchain warns that the results of `copex` are unpredictable, which is true of two modes that no case uses ([BSP] `docs/ACCEL.md`, Medium). The case compares three results with known values.
 
 - One `rep` runs at most 32 times, and an interrupt waits until it has finished ([EMU] `docs/isa-notes.md`, measured by that project, Medium). Evenkeel measured 14 cycles for an element of a sum of 16-bit values in a loop of the compiler and 5.5 with `rep`, and wrong sums in runs of more than 16 ([EVENKEEL] `README.md`, 0.9.3, Medium). The two limits differ.
 - Each case therefore compares its result with that of safe code for the counts 1 to 32, with the service interrupt on.
 - A `rep` of 32 passes with 16 cycles each delays an interrupt by 512 cycles or 1.6 us (calculated), which is little beside its period of 200 us.
 
-The cost of one interrupt needs a time at the start and at the end of the handler in `service.rs`. A sum and a largest value for each of its three parts are enough: the scan of the panel, the USB poll, and the core.
+The cost of one interrupt comes from times inside the handler in `service.rs`. The report holds the mean and the largest value of each of its three parts: the scan of the panel, the USB poll, and the core.
 
 #### Hashed Files
 
-These files change the dependency hash, except where the table names the core hash. A new file with unsafe code has to be on the list too.
+These files of the test change the dependency hash. All of them are in `scripts/recovery-dependencies.txt`.
 
-| File | Change | Step |
+| File | Content | Step |
 | --- | --- | --- |
-| `scripts/recovery-dependencies.txt` | The new files | All |
-| `crates/vave-firmware/src/main.rs` | The new modules, and the start of CPU1 at its place | All |
-| `crates/vave-firmware/src/flash_reading.rs` (new) | Two reads | 1 |
-| `crates/vave-firmware/src/small_worker.rs` (new) | The loop in assembly, its copy into retained RAM, and its mailbox | 1 to 4 |
-| `crates/vave-firmware/src/second_core.rs` (new) | Start and hold of CPU1, and the entry, stacks, and jobs of the real worker | 2 to 8 |
-| `crates/vave-firmware/src/vector.rs` | The entry of exceptions for each core, installed twice | 2 to 8 |
-| `crates/vave-firmware/src/instruction_cases.rs` (new) | The assembly | A |
-| `crates/vave-firmware/src/service.rs` | The times of the handler | A |
-| `crates/vave-firmware/src/stall_counters.rs` (new) | `DBG_CON` and the counters | B |
-| `crates/vave-firmware/src/test_commands.rs` | A command for each step, and the mark in RAM | All |
-| `crates/vave-recovery/src/message.rs` | The numbers of the new commands. The core is built from this crate, so the core hash may change too. | All |
-| `crates/vave-recovery/src/record.rs` | The four values from the start, and the mark of a failed hold. Core hash too. | 1 to 8 |
-| `crates/vave-recovery-core/src/main.rs`, `cpu.rs`, `download.rs` | The four reads and the hold at the start, the earlier hold before download mode, and the mark. Core hash. | 1 to 8 |
-| `crates/vave-app/src/lib.rs` | The functions that `vave-app` gets for the cases | 8, A, B |
+| `crates/vave-firmware/src/main.rs` | The place of the start, and the calls in the main loop | All |
+| `crates/vave-firmware/src/retained.rs` | Every access of the glue to RAM that keeps its contents over a reset | All |
+| `crates/vave-firmware/src/flash_reading.rs` | Two reads | 1, 8 |
+| `crates/vave-firmware/src/small_worker.rs` | The loop in assembly and its copy into retained RAM | 3, 4 |
+| `crates/vave-firmware/src/second_core.rs` | The steps, without unsafe code | 1 to 8 |
+| `crates/vave-firmware/src/second_core/device.rs` | Start and hold of CPU1, and the entry, the stacks, and the jobs of the real worker | 3 to 8 |
+| `crates/vave-firmware/src/vector.rs` | The entry of exceptions for each core | 3 to 8 |
+| `crates/vave-firmware/src/instruction_cases.rs`, `service.rs` | The assembly, and the times of the handler | A |
+| `crates/vave-firmware/src/stall_counters.rs` | `DBG_CON` and the counters | B |
+| `crates/vave-firmware/src/test_commands.rs` | A command for each step | All |
+| `crates/vave-recovery/src/` | The commands, the records, and the decision tables of steps 3 and 4 | All |
 
-`stacks.ld`, `image.ld`, `build.rs`, the scripts of the toolchain, and the outside crates stay as they are. These files change too and are on no hash: the cases in `vave-kernels` and `vave-app`, `flash-constants`, the runner, `vave-unit`, `flash-gate`, and the table of allowed writes in Section 5.2 of `docs/design/clock-and-status.md`, which gets bit 3 of `0x10008`.
-
-The branch `feature/engine-in-ram` changes `recovery-dependencies.txt`, `main.rs`, and `service.rs` too. It belongs to the next visit, so it is merged first, and this work starts from it.
+The recovery core also changes, with the files `main.rs`, `cpu.rs`, `download.rs`, and `registers.rs`. These files are on no hash: the cases in `vave-kernels` and `vave-app`, `flash-constants`, `stack-depth-code`, the runner, `vave-unit`, and the scripts of the gate.
 
 #### Before the Session
 
-1. This plan passes a second adversarial review, and the owner and the coordinator read it.
-2. The firmware is written, and its programs pass a review of the same kind. That review reads every unsafe block and every instruction of both workers.
-3. The emulator runs every step, and each failure of the tables: a CPU1 that never answers, one that loops, one that faults on one core and on both, one that does not hold, and one that runs on through a reset. The runner has these options (Section 5 of `docs/design/device-toolchain.md`).
-4. The checks of Section 8.1 of `docs/design/device-access.md` pass.
-5. The owner decides about the recovery dongle.
-6. The rule of Section 4.2 that CPU1 is not started yet stays until the owner lifts it for this build. The owner does so after the attestation of step 0.
+1. A skeptic runs the finished build in the emulator.
+2. The checks of Section 8.1 of `docs/design/device-access.md` pass, among them `just flash-check vave-firmware-test`.
+3. The next visit of the owner, with the code in RAM, has succeeded.
 
-The visit takes about 40 minutes with the owner if nothing fails, and 75 should be reserved (estimated):
+The emulator runs every step and the failures that the tables name (Section 12 of `docs/design/recovery-core.md`).
+
+The visit takes about 45 minutes with the owner if nothing fails, and 75 should be reserved (estimated):
 
 | Part | Minutes |
 | --- | --- |
 | REC and the flash of the build | 8 |
 | The five proofs, which took about 13 minutes on 2026-12-24, and the attestation | 15 |
-| Steps 1 to 4, with four resets by the watchdog | 6 |
-| Steps 5 to 7, with a restart from download mode | 6 |
-| Steps 8 and 9 | 4 |
+| Steps 1, 3, and 4, with six resets by the watchdog and a wait of 30 s before each step | 5 |
+| Steps 5 to 7, with a restart from download mode | 5 |
+| Step 8 | 8 |
+| Step 9 | 2 |
 
 The cases A and B need a few minutes without the owner (estimated).
 
@@ -1205,7 +1217,7 @@ The cases A and B need a few minutes without the owner (estimated).
 | Level | Shows | Does not show |
 | --- | --- | --- |
 | Host | Section 3.3, the statistics, and the record format | Target code |
-| Emulator | Equal digests, all commands and records, slices within the limits, silence, no flash write, and recovery during a run | Speed, caches, misread RAM, the multiply fault, and exact FFT results. Its times are never reported as results (RT-10), and the figures of Section 5.5 are estimates. The runner can run a program on CPU1. It rejects an image that starts CPU1 unless a check allows the start, and no check of an image does. |
+| Emulator | Equal digests, all commands and records, slices within the limits, silence, no flash write, and recovery during a run | Speed, caches, misread RAM, the multiply fault, and exact FFT results. Its times are never reported as results (RT-10), and the figures of Section 5.5 are estimates. The runner can run a program on CPU1. It rejects an image that starts CPU1 unless a check allows the start, and only the scenarios of the test of CPU1 do. |
 | Unit | Times, both cores under load, flash speed, and the arithmetic of the chip | Other units |
 
 ## 7. Parts for Parallel Work

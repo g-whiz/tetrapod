@@ -209,7 +209,9 @@ An agent sends only these messages:
 | Note, controller, and clock messages | Builds of this project |
 | `F0 7D 56 42 01 F7`, the keep-alive message (proposal, Section 7.2 of `docs/design/recovery-core.md`) | Builds of this project |
 | `F0 7D 56 42 03 F7`, the status request (proposal, Section 4 of `docs/design/clock-and-status.md`) | Builds of this project |
-| `F0 7D 56 42 10 F7` to `F0 7D 56 42 17 F7`, the test commands (proposal, Section 10 of `docs/design/recovery-core.md`) | Test builds of this project |
+| `F0 7D 56 42 10 F7` to `F0 7D 56 42 17 F7` and `F0 7D 56 42 1E F7`, the test commands (proposal, Section 10 of `docs/design/recovery-core.md`) | Test builds of this project |
+| `F0 7D 56 42 18 F7` to `F0 7D 56 42 1D F7`, the steps of the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`) | Test builds of this project, only through `just unit-step`, which the owner runs beside the unit |
+| `F0 7D 56 42 05 F7` and `F0 7D 56 42 07 F7`, the requests for the result of a step | Test builds of this project |
 
 Every other message that starts with `F0 00 32` is forbidden. On some stock versions one of those commands erases a flash sector with no check, and it differs from a read command by one bit. The tool that sends messages holds this list and refuses everything else. It sends a test command only after the status of the unit has named a test build. An agent does not build these messages from data.
 

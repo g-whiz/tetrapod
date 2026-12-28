@@ -93,7 +93,7 @@ The groups from `Code` to `Sound` start with the loop, whose mean shows what the
 
 The interrupts of the panel take turns after 10 us and after 190 us (Section 5.2). The smallest time of a case that is shorter than 190 us less the interrupt that reads the rows is therefore one without any. That is exact to one tick, which is 13 cycles.
 
-The linker script of `fm1` gives the program 585,440 bytes of flash, so the code of the cases has 40 KiB and the constants have 36 KiB. Larger ones do not fit. No case makes traffic on the USB port, because only the host can do this.
+The code of the cases has 40 KiB and the constants have 36 KiB. No case makes traffic on the USB port, because only the host can do this.
 
 The rounds end after 400, which takes about 4 minutes by the model of the chip (calculated from rounds of 0.55 s), and the values then stay as they are. The command `keep-alive` of `vave-unit` asks for a status too and so takes a report each time. A collection without gaps therefore starts after it has ended. Each status message holds one of 109 reports with five values, and each answer gives the next one:
 
@@ -122,6 +122,15 @@ Mean times and the smallest ones are in sixteenths of a tick of the 24 MHz cryst
 One core renders both shares, one after the other. The figures therefore leave out that both cores share the bus and the flash, what the exchange between them takes, and that each core has only its own share in its cache. They include the interrupts, which run only on CPU0 later.
 
 `just check-device-song-times` runs this in the emulator and compares the numbers of instructions with those of `just device-cost`. They differ by at most 2% without the interrupts, and the check allows 3%. `just song-times FILE` prints the table for answers of the unit, and `just song-times-model FILE` compares them, with every case, with a model of the caches. Both need the source of the image that gave the answers, because the list of the cases comes from there. Section 2.5 of `docs/research/hardware.md` holds the results of 2026-12-27, which are of three older images, the last of them with the same cases (commit `1590431c`). Those images timed both blocks of step 2 directly after another block, so no result shows yet what the rest of the main loop changes.
+
+Two other measurements of the test build use the same five places of the status message:
+
+| Measurement | Start | Reports | Values in their order |
+| --- | --- | --- | --- |
+| Both cores | Step 8 of the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`) | 20 | For each song, three values as above for the block on one core, the block on both, the share of CPU0, that of CPU1, and the mixer. For each of four kinds of work of CPU1 and four of CPU0, the mean time of a run on CPU0 and the runs of CPU1 meanwhile, both in units of 1/256. The four times without CPU1. The blocks that differ between the two ways. |
+| Instructions | The test command `1E` | 6 | The smallest ticks of 9 cases. The wrong results. For the scan of the panel, the USB poll, and the core, the mean and the largest time in an interrupt. The control register of the counters of stalls before and meanwhile. The four counters for three kinds of work. |
+
+`just core-times FILE` and `just instruction-times FILE` print them as tables. The test build runs only one measurement of songs in a start.
 
 The functions of the engine that cause the most cache misses run from RAM, and the rest runs from the flash (Section 3.5 of `docs/design/device-toolchain.md`).
 

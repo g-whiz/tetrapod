@@ -200,21 +200,21 @@ When `keep_alive_s` is not 0, the timer starts at the first `tick`, and each kee
 The core performs these steps, from the start sequence or from the service interrupt:
 
 1. Mask interrupts, and start TIMER4 again, because the waits below need it and faulty firmware may have stopped it. Each wait also ends after a fixed number of polls.
-2. Disconnect from USB with the register sequence of `fm1` [BSP-USB0], and wait 30 ms so that the host notices the device leaving. `fm1` does both before its update reset [BSP-FLASH], and felucca-bsp's test firmware disconnects too [BSP-HWTEST].
-3. Hold CPU1 unless it is held already, with the register sequence of `fm1` [BSP-HOLD] and at most three attempts. The core goes on whatever the result.
+2. Hold CPU1 unless it is held already, with the register sequence of `fm1` [BSP-HOLD] and at most three attempts. The core goes on whatever the result. The hold comes before the first long wait, in which CPU1 could still write.
+3. Disconnect from USB with the register sequence of `fm1` [BSP-USB0], and wait 30 ms so that the host notices the device leaving. `fm1` does both before its update reset [BSP-FLASH], and felucca-bsp's test firmware disconnects too [BSP-HWTEST].
 4. Stop the audio output: clear bit 11 of the control register of ALNK0, the audio interface, at `0x12E00`.
 5. Release the write limit of CPU0, as `fm1` and felucca-bsp do before they write to this RAM [BSP-FLASH] [BSP-SYS].
-6. Write the boot record with count 0 and the reason.
+6. Write the boot record with count 0, the reason, and what the hold of step 2 found. Bit 16 of the reason word says that a hold has failed, and stays set from an earlier record. Bit 17 says that CPU1 ran before the hold.
 7. Write the 16 bytes `usb_update_mode\0` at `0x01C7FD80`.
 8. End any open transfer on the P33 bridge, and stop the watchdog. It runs until here, so it still covers a hang in the steps before, unless it could not be started. The core reads register `0x80` back and makes up to three attempts, because P33 keeps its voltage settings over the reset into download mode [MBOOT-SPEC], and a running watchdog could then reset the chip out of it. The core goes on whatever the result.
 9. Set bit 4 of register `0x10000`, the core reset.
 10. If the core still runs after 100 ms, set bit 4 of `PR_PWR`, P33 register `0xA0`. After another 100 ms, start the watchdog again and wait for it.
 
-Step 3 reads the hold bit, bit 1 of `0x01EEE004`, and not the run bit, bit 3. On another FM-1 the register read `0x01000002` before CPU1 was started and `0x01000000` in all 15 samples with a live worker [ISA-APP4]. The value `0x01000008` in the same records is the one that the start wrote. The register was not read again at that point, so no source shows a run bit that reads 1. Bit 24 reads 1 in both states and tells nothing. felucca-bsp also reports that the run bit reads 0 while CPU1 works [BSP-ACCESS]. A core that trusts the run bit would therefore leave a running CPU1 alone.
+Step 2 reads the hold bit, bit 1 of `0x01EEE004`, and not the run bit, bit 3. On another FM-1 the register read `0x01000002` before CPU1 was started and `0x01000000` in all 15 samples with a live worker [ISA-APP4]. The value `0x01000008` in the same records is the one that the start wrote. The register was not read again at that point, so no source shows a run bit that reads 1. Bit 24 reads 1 in both states and tells nothing. felucca-bsp also reports that the run bit reads 0 while CPU1 works [BSP-ACCESS]. A core that trusts the run bit would therefore leave a running CPU1 alone.
 
 In an image that never starts CPU1, the hold bit is expected to be set already, and the step then writes nothing. On another FM-1 the register read `0x01000002` when the application was entered, under the stock bootloader of firmware 015 and under M-Bootloader 2.3 [ISA-RECORDS]. M-Bootloader 3.1, which is on the unit, was not measured. If the bit read 0 in such an image, the core would set it. felucca-bsp runs its version of the sequence first thing at a start and calls it harmless when CPU1 never ran [BSP-STOP]. Nothing of this was measured on the unit.
 
-If the hold does not read back after three attempts of 10 us each, the core still writes the request and resets the chip, with CPU1 possibly running. CPU1 could then overwrite the record or the request. `fm1` waits for good in that case [BSP-CPU1], which would keep the core from asking for download mode at all. The watchdog runs until step 8 and covers a hang in the hold itself. The exception is an entry with the reason `Watchdog`, 6, where the watchdog could not be started, so nothing covers a hang there.
+If the hold does not read back after three attempts of 10 us each, the core still writes the request and resets the chip, with CPU1 possibly running. CPU1 could then overwrite the record or the request. The mark in the boot record and in the status message tells the host, and the flash gate then refuses to write (Section 8.2 of `docs/design/flash-gate.md`). `fm1` waits for good in that case [BSP-CPU1], which would keep the core from asking for download mode at all. The watchdog runs until step 8 and covers a hang in the hold itself. The exception is an entry with the reason `Watchdog`, 6, where the watchdog could not be started, so nothing covers a hang there.
 
 The core reset comes first because the measurements that were found are for this reset. On another unit, RAM at the address of the boot record kept its contents over this reset (Section 8 of `docs/research/device-safety.md`). The specification of M-Bootloader reports that it reaches download mode and that the ROM checks the text whatever wrote it [MBOOT-SPEC]. For `PR_PWR` the evidence is the boot guard of felucca-bsp's test firmware, which put units into download mode [WIKI-DEBUG] and resets through `PR_PWR` in the version that was read [BSP-SYS]. On the unit, these steps reached download mode, but the results do not show which of the two resets acted (Section 4.9 of `docs/research/device-safety.md`).
 
@@ -224,7 +224,7 @@ None of the existing functions for these resets stops the watchdog. In `fm1`, `e
 
 The panic handler of the firmware masks interrupts, switches the lights of the panel off, and stops. The service interrupt then no longer runs, so the watchdog resets the chip. `fm1` can also panic inside its USB poll, and the same path covers that. The core has a panic handler of its own that does the same.
 
-The processor takes an exception, such as an illegal instruction, through vector 1. The glue installs an entry there that masks interrupts, clears the four light bits (Section 5.3 of `docs/design/instrument.md`), and stops. The entry uses no stack, because the stack pointer may be the fault.
+The processor takes an exception, such as an illegal instruction, through vector 1. Both cores share this vector. The glue installs an entry there that masks interrupts and reads the number of its core. On CPU0 it clears the four light bits (Section 5.3 of `docs/design/instrument.md`) and stops. On CPU1 it stores the causes and the address in the mailbox at `0x01C7F700` and stops. The entry uses no stack, because the stack pointer may be the fault.
 
 The glue installs the entry with the highest priority, directly after `Board::from_reset()`, which clears the interrupt configuration. It first clears the causes that the bootloader may have left, as felucca-bsp does [BSP-IRQ].
 
@@ -250,14 +250,20 @@ The main loop reads the commands from the queue of Section 5.2, and the core doe
 | `15` | Make the next three starts fail by stopping |
 | `16` | Make the next three starts fail by running without a USB device |
 | `17` | Play the demo song, which breaks nothing |
+| `18` to `1D` | Steps 1, 3, 4, 5, 7, and 8 of the test of CPU1 (Section 5.9 of `docs/design/benchmark.md`) |
+| `1E` | Time single instructions, the interrupt, and the counters of stalls, which breaks nothing |
 
 Commands `15` and `16` need state that survives a reset. The test code owns a second small record at `0x01C7F100..0x01C7F10C`, clear of the boot record and of the clock record (Section 3.6 of `docs/design/clock-and-status.md`), with its own marker and check word. On either command it sets the number of starts to fail to 3, masks interrupts, and stops. At each start the test code runs directly after the clock switch, before `Board::from_reset()`. If the number is above 0, it lowers the number and fails the start in the chosen way.
 
 The test build has a third record of 8 words at `0x01C7F0C0..0x01C7F0E0`, which it writes before it copies code into RAM (Section 3.5 of `docs/design/device-toolchain.md`). It holds the marker `VBPC`, the first and the last word of the place of that code with the end left out, the first and last address of both windows for code, and a check word.
 
-It has a fourth record of 3 words at `0x01C7F0E0..0x01C7F0EC`, with the marker `VBSC`, the control register of CPU1 at `0x01EEE004`, and a check word. The glue reads the register once at each start, after the clock switch and before the start can be told to fail, and it writes nothing to it. The word shows whether the reset before that start left CPU1 held (Section 8 says how to read it). The core reads none of these records.
+The core itself writes a record of 8 words at `0x01C7F0E0..0x01C7F100`, with the marker `VBSC` and a check word. It holds the control register of CPU1 at `0x01EEE004` and the counter of the mailbox at `0x01C7F700`, both read twice with 1 ms between, and the control and count of TIMER4 from before the core started it. The core takes these values before its own hold at a start, so they show what the reset before that start did to CPU1 (Section 8 says how to read the register).
 
-The glue ignores both commands unless the count in the boot record is 0. Otherwise the core would reach its limit early, and a failure would be left over for the next build.
+The test of CPU1 has two more records. The mark of 3 words at `0x01C7F110..0x01C7F11C` tells the next start which step to carry out, and that start removes it before it acts. The result of 11 words at `0x01C7F120..0x01C7F14C` holds the step, its outcome, 8 values, and a check word. Of all these records, the core reads only the boot record.
+
+A test build answers the requests `05` and `07` with the commands `06` and `08`. Each answer is as long as the status message. Together they hold the record of the core, the result of the last step, whether the marker of the mailbox is there, and whether a hold has failed.
+
+The glue ignores the commands `15`, `16`, and `18` to `1D` unless the count in the boot record is 0. Otherwise the core would reach its limit early, and a failure would be left over for the next build.
 
 ## 11. Checks
 
@@ -300,6 +306,14 @@ A new mode of `tools/vave-emulator-runner`, run by `just check-device`, boots th
 | No keep-alive message for `keep_alive_s`, and messages in time | Download mode with reason 3, and only the answer |
 | REC held for 1 s, and REC tapped | Download mode with reason 4, and a normal start |
 | Release build with no host for longer than every time limit, and with a host that sends no keep-alive message | No reset |
+| Steps 1, 3, and 4 of the test of CPU1, one after the other | Six watchdog resets, and each step passes |
+| A step before the count of starts is cleared, and RAM that is lost over the reset of step 1 | No step, and no pass |
+| CPU1 never answers, stops when its windows are restored, runs on after a hold, or shows no hold, one run each in step 3 | Its own outcome for each, and no pass |
+| CPU1 runs on through the reset of step 4, is held by the bootloader, or stops before the reset | Its own outcome for each, and no pass |
+| `7D` message beside the endless work of step 5 | Download mode with reason 1, a record of a CPU1 that ran, and a counter that stands still |
+| Endless work without a `7D` message | CPU0 holds CPU1 |
+| Illegal instruction in step 7 that only CPU1 takes, that both take, or that raises nothing | The fault in the result, directly or after a reset, or a failed step |
+| Step 8, whole, with a CPU1 that stops in it, with another setting of the flash controller, and with a command that stops the main loop | Equal blocks, a work that is late, no start of CPU1, and a reset that leaves CPU1 held |
 | Every scenario | No change to flash |
 
 In these tests, download mode means that the core first requests the core reset and, 100 ms later, the reset through `PR_PWR`. The emulator ignores the core reset, so the runner records the write to its register. At that write it checks the state that the ROM would find:
@@ -319,7 +333,7 @@ Six more checks apply to every scenario, because the emulator itself accepts the
 
 The runner supplies register `0x100C0`: `0x01` after power-on, and `0x20` after every reset. The unit differs here, because it showed `0x01` after a watchdog reset (Section 4.9 of `docs/research/device-safety.md`). The setting of the exception source in `0x01EEF100` reads as 0. After download mode the runner does not judge the P33 reset cause, because the emulator reports `PR_PWR` there and the chip may not.
 
-No image starts CPU1, so the runner puts a short program into RAM and runs it on the second processor of the emulator, in turns of at most 128 instructions of CPU0. The hold bit stops the program. Section 5 of `docs/design/device-toolchain.md` describes what the runner assumes about CPU1. The run bit always reads 0 and bit 24 always 1, as in every read of a chip that this project found.
+Only the steps of the test start CPU1. For the other scenarios, the runner puts a short program into RAM and runs it on the second processor of the emulator, in turns of at most 128 instructions of CPU0. The hold bit stops the program. Section 5 of `docs/design/device-toolchain.md` describes what the runner assumes about CPU1. The run bit always reads 0 and bit 24 always 1, as in every read of a chip that this project found.
 
 The runner decides about each write to RAM in the two scenarios in which writes to the record can fail. They run without the just-in-time compiler, because compiled code writes to RAM directly.
 
@@ -353,6 +367,7 @@ The allow-list routine comes with the store. The flash routine of `fm1` checks n
 - The need for `csync` in the hold, and how soon the hold bit reads back. The runner shows a write at once, so it checks only that the core waits.
 - Which resets stop CPU1. The runner holds it after every reset by default, and one scenario lets it run on (Section 4.2 of `docs/design/benchmark.md`).
 - Which processor takes the exception for a fault on CPU1. The runner has both cases as options.
+- Whether CPU1 starts at all, how both cores share the caches and the bus, and whether their memory order suffices.
 - The wiring of REC. The runner checks the pins and not the key.
 - Which faults raise an exception on the chip, and whether one is taken inside the service interrupt. The runner raises one exception while the main loop runs.
 - The effect of the CPU clock.

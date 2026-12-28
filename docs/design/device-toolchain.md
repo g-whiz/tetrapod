@@ -208,7 +208,7 @@ The time limit does not apply to the sound check, the silence check, the check o
 
 The images have one stack for the main code and one for the interrupts directly below it (Section 7.1 of `docs/design/architecture.md`). They replace the two stacks of 8 KiB that the linker script of `fm1` sets [BSP-LD]. If the main code needs more than its stack, the next interrupt overwrites the variables of the function that runs. This gives wrong results without a fault, and only if an interrupt comes at the wrong moment, so an unrelated change to the code can hide or show it. A comparison of results is therefore no reliable test for it.
 
-The linker script of `fm1` gives an image at most 585,440 bytes, or 884,448 bytes of the application area if the image sets the symbol `__fm1_assets_xip_end` [BSP-LD]. Only `vave-dsp-check` sets it. It holds every kernel, needs more than the first limit since the sound engine is built at `opt-level = 3`, and never leaves the emulator. Its file has 751,260 bytes with the kernels of the whole engine. The firmware images keep the first limit.
+The linker script of `fm1` gives an image at most 585,440 bytes, or 884,448 bytes of the application area if the image sets the symbol `__fm1_assets_xip_end` [BSP-LD]. `vave-dsp-check` and the test build set it. The test build sets it to `0x020D8000`, because the timed songs, the kernels, and the test of CPU1 do not fit into the first limit. `vave-dsp-check` holds every kernel, needs more than the first limit since the sound engine is built at `opt-level = 3`, and never leaves the emulator. Its file has 751,260 bytes with the kernels of the whole engine. The release build keeps the first limit.
 
 The runner accepts an image that keeps the stack pointers it found at power-on, or one whose stacks lie where `crates/vave-firmware/stacks.ld` puts them. It rejects every other place, because it cannot tell which bytes to check there. It checks the stacks in two ways:
 
@@ -220,13 +220,14 @@ A frame that skips the last 1,024 bytes without a write to them is therefore cer
 `just check-device-stack-depth` looks at the release build and the test build without running them. It follows every path through the code and through the recovery core in it, and adds up the frames of all functions that can be active at the same time. It fails in these cases:
 
 - Less than 1,024 bytes of a stack would stay unused. On the stack of the interrupts, all interrupt entries count together, because interrupts of different priorities can nest. The check knows these entries by their return from an interrupt.
+- The program of CPU1 needs more than its stack of 11,264 bytes, less the guard of 256 bytes. Its entry follows the same rules as the other two.
 - The entry for exceptions, `vave_exception_entry`, is missing or uses the stack. It never returns, and the stack pointer may be the fault that it handles.
 - A function can call itself, or does not leave the stack as it found it.
 - A call or a jump leads to an address in a register that the check cannot find, and `scripts/stack-depth-code` does not list the call.
 
 The labels of the interface use the formatting code of `core`, which calls functions through their addresses. The check lists the functions of `core` that do this. For each of their calls it takes the deepest formatter or writer whose address is anywhere in the image. In the same way, it lists the function of `vave-app` that calls the clock through its address. The list also holds the number of functions that each call can lead to, which the check prints. It rejects an image with another number, because a pattern can miss a function whose name has changed.
 
-The largest sums are 13,268 bytes for the main stack, in the test build, and 824 bytes for that of the interrupts, in both builds (calculated by the check). The sum for the main stack comes from the start of the measurement, which builds the patches and the chops of its songs on the stack. In the release build it is 11,612 bytes and comes from the start, which sets up the working memory of `vave-demo`. The main loop of the release build takes at most 7,004 bytes, with the 1,556 bytes of `run`, which calls it. `just check-device-sound` and `just check-device-silence` print how much of each stack their run in the emulator used. `vave-dsp-check` is not part of this check.
+In the test build, the largest sums are 15,304 bytes for the main stack, 820 bytes for that of the interrupts, and 3,024 bytes for that of CPU1 (calculated by the check). The sum for the main stack comes from the measurement of the songs. In the release build it is 11,612 bytes and comes from the start, which sets up the working memory of `vave-demo`. The main loop of the release build takes at most 7,004 bytes, with the 1,556 bytes of `run`, which calls it. `just check-device-sound` and `just check-device-silence` print how much of each stack their run in the emulator used. `vave-dsp-check` is not part of this check.
 
 `just check-device-frame-sizes` looks at `vave-dsp-check` and fails if a function of `vave-dsp`, `vave-mod`, `vave-seq`, or `vave-engine` has a frame above 2,048 bytes, which is the limit of Section 11.1 of `docs/design/engine.md`. It follows the paths through each function as `just check-device-stack-depth` does, and a frame is the most that the function itself takes on one of them. A function that ends with a jump into another one also gets the frame of that one, if it is larger. The check does not see the functions of the engine that the compiler puts into those of a kernel.
 
@@ -237,15 +238,24 @@ The USB driver of `fm1` needs two parts of the chip that the emulator leaves out
 
 For the recovery scenarios the bus also imitates the waiting time and the faults of the bridge to the power domain, the access key, the write limit, and the core reset (Section 11.1 of `docs/design/recovery-core.md`).
 
-No source settles how the chip treats CPU1 in some cases. The runner therefore has three options, which are all off by default:
+No source settles how the chip treats CPU1 in some cases. The runner therefore has options, which are all off by default:
 
 | Option | Off | On |
 | --- | --- | --- |
 | The image may start CPU1 | The runner rejects the image | CPU1 begins at the address in `0x01C7FFF8` when the image clears the hold bit after it has set the run bit, while bit 3 of `0x10008` is set. A start without one of these, or a second one after the same reset, is a failure. |
 | CPU1 runs through resets | Each reset holds CPU1 | A CPU1 that is not held goes on with its registers |
 | Faults of CPU1 reach CPU0 | Only CPU1 takes the exception | CPU0 takes it too, if it has enabled it |
+| CPU1 misses its faults | CPU1 takes the exception | CPU1 goes on after the instruction |
+| CPU1 never starts | A start works | A start has no effect |
+| CPU1 ignores the hold | The hold bit stops CPU1 | The bit reads back, and CPU1 runs on |
+| Restored windows stop CPU1 | CPU1 runs on | CPU1 stops when the image restores the limits of the program counter |
+| CPU1 stops after a number of instructions | It never stops | It stops for good |
+| The bootloader holds CPU1 | It does not | It holds a CPU1 that ran on through a reset, some instructions later |
+| Work of CPU1 shares the RAM | CPU1 writes only to its own places | It may also write below `0x01C77000`, for step 8 |
 
-CPU1 takes an exception through the vector at `0x01C7FE04`, which both processors share, with its cause in `0x01EEF2D4`. No instruction after the faulting one runs. If the vector is empty, the runner fails. The recovery scenarios use the last two options, and only tests of the runner use the first, because no image starts CPU1.
+CPU1 takes an exception through the vector at `0x01C7FE04`, which both processors share, with its cause in `0x01EEF2D4`. No instruction after the faulting one runs. If the vector is empty, the runner fails. The scenarios of the recovery core use the options.
+
+The runner judges every write of CPU1. A program of the image may write only to the mailbox at `0x01C7F700..0x01C7F708` and `0x01C7F710..0x01C7F720`. The real worker may also write to its stacks at `0x01C7C100..0x01C7EF00`, to two words behind them, and to the registers that check its stack pointer. Any other write fails the run, among them each write to the flash controller, the clock, the power domain, and the records. CPU1 runs without the just-in-time compiler, because compiled code writes to RAM directly. A test of the runner covers each forbidden range.
 
 For the clock switch, the runner also supplies the clock registers of the V15 bootloader and the expected ticks for its emulated clock, for the sound check and the silence check too (Sections 3.4 and 5.1 of `docs/design/clock-and-status.md`).
 
@@ -337,7 +347,7 @@ The other jobs do not depend on the device toolchain, so a fault in a community 
 - A muted start on the unit. The evidence for it is the source of `fm1` and the recording from the emulator (Section 6).
 - Speed. `just device-cost` gives an estimate from the costs that other projects and this one measured for single instructions, and only the unit shows the true cost.
 - The clock. SAFE-13 of `docs/design/device-access.md` requires 320 MHz in firmware that is flashed. No call in fm1-rust that sets the CPU clock was found, so `vave-firmware` has code of its own for it, which `docs/design/clock-and-status.md` specifies. `vave-dsp-check` leaves the clock alone. The emulator runs at a fixed rate whatever the clock registers say, so its checks can show the register writes but not the clock of the chip.
-- Parts that no image uses: a start of CPU1, atomics between the cores, flash storage, the screen, and the controls apart from REC. The firmware scans the controls, but only for the battery count.
+- Parts that no image uses: flash storage, the screen, and the controls apart from REC. The firmware scans the controls, but only for the battery count.
 - What Section 11.4 of `docs/design/recovery-core.md` lists for the recovery core and USB.
 
 A build that passes `check-device` therefore meets none of the conditions for flashing in Section 5 of `docs/design/device-access.md`.
