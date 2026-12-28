@@ -292,6 +292,8 @@ pub struct Interface {
     events: u32,
     breakwater: Breakwater,
     battery: Battery,
+    /// The tracks that stay silent, because the processor that rendered them is lost.
+    lost: [bool; TRACKS],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -408,6 +410,7 @@ impl Interface {
             events: 0,
             breakwater: Breakwater::new(),
             battery: Battery::default(),
+            lost: [false; TRACKS],
         }
     }
 
@@ -434,6 +437,19 @@ impl Interface {
         if self.battery.set_host_connected(is_host_connected) {
             self.events = self.events.wrapping_add(1);
         }
+    }
+
+    /// Marks a track on the overview whose sound has failed for good.
+    pub fn set_lost(&mut self, track: TrackIndex) {
+        if let Some(is_lost) = self.lost.get_mut(usize::from(track.number()))
+            && !core::mem::replace(is_lost, true)
+        {
+            self.events = self.events.wrapping_add(1);
+        }
+    }
+
+    pub(crate) fn is_lost(&self, track: TrackIndex) -> bool {
+        self.lost.get(usize::from(track.number())) == Some(&true)
     }
 
     /// Returns why the song refused a change since the last call, if it did.

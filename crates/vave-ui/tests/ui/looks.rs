@@ -258,3 +258,22 @@ fn the_bar_of_the_level_is_as_long_as_the_level() {
     stage.turn(Knob::One, i8::MIN);
     assert_eq!(length(&stage), 0);
 }
+
+#[test]
+fn a_lost_track_is_red_on_the_overview() {
+    /// The brightest red of the palette as the display gets it.
+    const LOST: [u8; 2] = [0b11100_010, 0b010_01001];
+
+    let mut stage = Stage::with_demo();
+    let mut count = |stage: &mut Stage| {
+        stage.draw();
+        stage.display.iter().filter(|pixel| **pixel == LOST).count()
+    };
+    assert_eq!(count(&mut stage), 0);
+    stage.interface.set_lost(track(2));
+    let one = count(&mut stage);
+    assert!(one > 100, "{one} pixels");
+    stage.interface.set_lost(track(2));
+    stage.interface.set_lost(track(3));
+    assert!(count(&mut stage) > one);
+}

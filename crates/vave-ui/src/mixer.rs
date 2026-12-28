@@ -64,6 +64,24 @@ impl Strip {
         self.values[row as usize]
     }
 
+    /// Returns whether the track is muted.
+    #[must_use]
+    pub const fn is_muted(&self) -> bool {
+        self.is_muted
+    }
+
+    /// Returns whether the track is solo.
+    #[must_use]
+    pub const fn is_solo(&self) -> bool {
+        self.is_solo
+    }
+
+    /// Returns whether a held key sends all of the track to an effect.
+    #[must_use]
+    pub const fn is_thrown(&self, send: Send) -> bool {
+        self.throws[send as usize]
+    }
+
     /// Returns what the track sends to an effect, from 0 to 128. A throw sends all.
     #[must_use]
     pub const fn send(&self, send: Send) -> i16 {
@@ -96,6 +114,13 @@ impl Strip {
 /// The levels, places, and sends of all tracks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Mixer([Strip; TRACKS]);
+
+impl Default for Mixer {
+    /// Returns the mixer of a new session.
+    fn default() -> Self {
+        Self::START
+    }
+}
 
 impl Mixer {
     pub(crate) const START: Self = Self([

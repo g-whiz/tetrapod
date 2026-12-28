@@ -231,7 +231,11 @@ fn overview(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, n
         if !canvas.touches(area.inset(-2)) {
             continue;
         }
-        let colour = theme::track(track).full;
+        let colour = if interface.is_lost(track) {
+            theme::LOST
+        } else {
+            theme::track(track).full
+        };
         let is_selected = track == interface.track();
         card(canvas, area, PANEL_RADIUS, is_selected, theme::PANEL);
         let icon = (area.x + TRACK_ICON.0, area.y + TRACK_ICON.1);
