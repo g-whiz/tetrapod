@@ -82,6 +82,17 @@ impl Status {
         self.report.uptime_s
     }
 
+    /// Returns the number of the report in an answer of a build that measures something.
+    pub(crate) const fn report_number(self) -> Option<u8> {
+        match self.load {
+            Some(LoadReport {
+                values: [numbers, ..],
+                ..
+            }) => Some(numbers.to_le_bytes()[0]),
+            None => None,
+        }
+    }
+
     /// Returns whether the firmware says that it obeys test commands. Builds of the first
     /// version never say so.
     pub(crate) const fn is_test_build(self) -> bool {

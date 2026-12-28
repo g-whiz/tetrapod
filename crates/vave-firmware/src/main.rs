@@ -134,6 +134,8 @@ fn run() -> ! {
     let without_usb = test_commands::fail_start_if_told();
     #[cfg(feature = "recovery-test")]
     let second_core = second_core::run_step_if_told();
+    #[cfg(feature = "recovery-test")]
+    let counter_setting = stall_counters::setting_at_start();
     // SAFETY: The start-up code has set up RAM and runs on CPU0 with interrupts
     // masked. The recovery core has used the timer, the bridge to the power
     // domain, and the pins of one key, all of which the board sets up again, and
@@ -166,7 +168,12 @@ fn run() -> ! {
         Ok(stream) => {
             let mut device = Device::new(app, stream, status, display);
             #[cfg(feature = "recovery-test")]
-            device.take_second_core(second_core, has_supplies);
+            {
+                if let Some(app) = &mut device.app {
+                    app.note_counter_setting(counter_setting);
+                }
+                device.take_second_core(second_core, has_supplies);
+            }
             device.run()
         }
         Err(error) => report(error),

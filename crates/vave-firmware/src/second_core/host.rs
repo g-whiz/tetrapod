@@ -5,11 +5,10 @@ use core::ops::Range;
 use vave_app::Job;
 use vave_recovery::StepOutcome;
 
-pub(super) enum Work<'job, 'data> {
+pub(super) enum Work {
     Nothing,
     Endless,
     Fault,
-    Job(&'job mut Job<'data>),
 }
 
 pub(crate) const fn synchronize() {}
@@ -40,10 +39,12 @@ pub(super) const fn is_ready() -> bool {
     false
 }
 
-pub(super) fn submit(_: u32, work: Work<'_, '_>) {
-    if let Work::Job(job) = work {
-        job.run(|| 0);
-    }
+pub(super) const fn submit(_: u32, _: Work) {}
+
+pub(super) fn run_beside(_: u32, job: &mut Job<'_>, here: impl FnOnce(), _: impl FnOnce()) -> bool {
+    job.run(|| 0);
+    here();
+    true
 }
 
 pub(super) const fn finished() -> u32 {

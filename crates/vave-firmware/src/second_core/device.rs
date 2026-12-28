@@ -15,9 +15,11 @@ use core::{
 use vave_app::Job;
 use vave_recovery::{Mailbox, StepOutcome, TICKS_PER_MS};
 
-use super::wait;
+use super::{WORK_TICKS, wait};
 use crate::{
+    ram_code,
     recovery::{clear_shared_faults, hold_second_core, set_debug_access, shared_faults},
+    stop::halt_masked,
     vector,
 };
 
@@ -51,12 +53,15 @@ impl Word {
     const BUS_DIVIDERS: Self = Self(0x1_0008);
     const CPU1_CONTROL: Self = Self(0x01ee_e004);
     /// The last and the first address of each window in which code may run.
-    const WINDOWS: [Self; 4] = [
-        Self(0x01ee_e380),
-        Self(0x01ee_e384),
-        Self(0x01ee_e388),
-        Self(0x01ee_e38c),
-    ];
+    const WINDOWS: [Self; 4] = {
+        let [[first, last], [second_first, second_last]] = ram_code::WINDOWS;
+        [
+            Self(last),
+            Self(first),
+            Self(second_last),
+            Self(second_first),
+        ]
+    };
     const CPU1_INTERRUPTS: Self = Self(0x01ee_f300);
     const CPU1_INTERRUPTS_CLEAR: Self = Self(0x01ee_f3a4);
     const CPU1_CHECKS: Self = Self(0x01ee_f2d0);
@@ -228,13 +233,12 @@ pub(super) fn worker_code() -> Range<u32> {
     entry.min(main) as u32..entry.max(main) as u32 + WORKER_BYTES
 }
 
-/// A piece of work for CPU1.
-pub(super) enum Work<'job, 'data> {
+/// A piece of work for CPU1 that borrows nothing.
+pub(super) enum Work {
     Nothing,
     /// Raises the counter of the mailbox and never ends.
     Endless,
     Fault,
-    Job(&'job mut Job<'data>),
 }
 
 /// More than the program takes, which lies behind one of the two addresses.
@@ -278,18 +282,40 @@ pub(super) fn is_ready() -> bool {
     Word::READY.read() == Mailbox::MARKER
 }
 
-/// Hands a piece of work over. The caller waits until [`finished`] returns `request`, or
-/// holds CPU1, before anything that a job borrows is used again.
-pub(super) fn submit(request: u32, work: Work<'_, '_>) {
-    let (kind, job) = match work {
-        Work::Nothing => (NOTHING, 0),
-        Work::Endless => (ENDLESS, 0),
-        Work::Fault => (FAULT, 0),
-        Work::Job(job) => (
-            JOB,
-            ptr::from_mut(needs_send(job)).expose_provenance() as u32,
-        ),
+/// Hands a piece of work over. [`finished`] returns `request` once it is done.
+pub(super) fn submit(request: u32, work: Work) {
+    let kind = match work {
+        Work::Nothing => NOTHING,
+        Work::Endless => ENDLESS,
+        Work::Fault => FAULT,
     };
+    write_request(request, kind, 0);
+}
+
+/// Runs `here` on CPU0 and `job` on CPU1. Returns only when CPU1 no longer uses what the
+/// job borrows: with `true` if it has finished, and with `false` if it was late and is
+/// held. If it is late and the hold fails, this calls `note_loss` and stops the image.
+pub(super) fn run_beside(
+    request: u32,
+    job: &mut Job<'_>,
+    here: impl FnOnce(),
+    note_loss: impl FnOnce(),
+) -> bool {
+    let address = ptr::from_mut(needs_send(job)).expose_provenance() as u32;
+    write_request(request, JOB, address);
+    here();
+    if wait(WORK_TICKS, || finished() == request) {
+        return true;
+    }
+    if !hold_beside_interrupts() {
+        note_loss();
+        halt_masked();
+    }
+    false
+}
+
+/// Only [`run_beside`] may name a job, because it waits for the end of the borrow.
+fn write_request(request: u32, kind: u32, job: u32) {
     Word::KIND.write(kind);
     Word::JOB.write(job);
     Word::CHECK.write(check_word(request, kind, job));
@@ -341,7 +367,7 @@ extern "C" fn vave_second_core_main() -> ! {
             FAULT => unsafe { vave_second_core_fault() },
             JOB => {
                 let job = with_exposed_provenance_mut::<Job<'_>>(job as usize);
-                // SAFETY: The check word shows that CPU0 has handed this job over. It
+                // SAFETY: The check word shows that `run_beside` has handed this job over. It
                 // borrows the job until this piece of work is done or CPU1 is held, and a
                 // job may go to another processor.
                 unsafe { &mut *job }.run(cycles);

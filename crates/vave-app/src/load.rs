@@ -27,6 +27,7 @@ pub(crate) struct LoadMeter {
     pictures: u8,
     report: LoadReport,
     faults: u32,
+    counter_setting: u32,
 }
 
 impl LoadMeter {
@@ -61,6 +62,12 @@ impl LoadMeter {
         self.faults |= 1 << fault as u32;
     }
 
+    /// Notes the fourth value of every later report.
+    #[cfg(feature = "measurement")]
+    pub(crate) const fn note_counter_setting(&mut self, setting: u32) {
+        self.counter_setting = setting;
+    }
+
     pub(crate) const fn has_fault(&self, fault: Fault) -> bool {
         self.faults & 1 << fault as u32 != 0
     }
@@ -84,8 +91,9 @@ impl LoadMeter {
     /// Returns the report, and forgets the slowest block and the longest parts.
     pub(crate) const fn take_report(&mut self) -> LoadReport {
         let mut report = self.report;
-        let [_, _, faults, _] = &mut report.values;
+        let [_, _, faults, counter_setting] = &mut report.values;
         *faults = self.faults;
+        *counter_setting = self.counter_setting;
         self.report.slowest_permille = 0;
         self.report.values = [0; 4];
         report

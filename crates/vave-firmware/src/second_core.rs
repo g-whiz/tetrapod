@@ -104,8 +104,9 @@ fn left_values(step: Step) -> Option<[u32; StepReport::VALUES]> {
     (report.step == step && report.outcome == StepOutcome::AwaitsReset).then_some(report.values)
 }
 
-fn found_at_start() -> SecondCoreStart {
-    SecondCoreStart::from_words(retained::SECOND_CORE_START.read()).unwrap_or_default()
+/// Returns what the recovery core found at the start, or nothing if the record is damaged.
+fn found_at_start() -> Option<SecondCoreStart> {
+    SecondCoreStart::from_words(retained::SECOND_CORE_START.read())
 }
 
 fn has_window_for_small_worker() -> bool {
@@ -148,13 +149,16 @@ pub(crate) fn run_step_if_told() -> Option<SecondCore> {
 }
 
 fn check_retention() {
-    let found = found_at_start();
+    let record = found_at_start();
+    let found = record.unwrap_or_default();
     let words = retained::MAILBOX.read();
     let wrong = words.iter().zip(pattern()).filter(|(a, b)| **a != *b);
     let count = u32::try_from(wrong.count()).unwrap_or(u32::MAX);
     let flash = read_flash_setting();
     let [control, ticks] = found.timer;
-    let outcome = if !found.is_held() {
+    let outcome = if record.is_none() {
+        StepOutcome::Unexplained
+    } else if !found.is_held() {
         StepOutcome::RanOn
     } else if count > 0 || left_values(Step::Retention).is_none() {
         StepOutcome::RamLost
@@ -174,6 +178,16 @@ fn check_retention() {
     report(Step::Retention, outcome, &values);
 }
 
+/// Holds a CPU1 that stopped by itself, and returns how that ended. The caller has masked
+/// interrupts.
+fn hold_stopped() -> StepOutcome {
+    if hold_second_core() {
+        StepOutcome::StoppedByItself
+    } else {
+        StepOutcome::HoldLost
+    }
+}
+
 /// Starts the small program and stops the chip in the way that `step` asks for. Returns only
 /// when something is not as it should be, and then no reset follows.
 fn run_small_worker(step: Step) -> (StepOutcome, [u32; 2]) {
@@ -186,8 +200,7 @@ fn run_small_worker(step: Step) -> (StepOutcome, [u32; 2]) {
     }
     // The start has restored everything by now, also the windows that could stop CPU1.
     if !moves() {
-        hold_second_core();
-        return (StepOutcome::StoppedByItself, [counter(), 0]);
+        return (hold_stopped(), [counter(), 0]);
     }
     if step == Step::Reset {
         await_reset(step, &[cycles()]);
@@ -203,10 +216,13 @@ fn run_small_worker(step: Step) -> (StepOutcome, [u32; 2]) {
 }
 
 fn check_reset(step: Step) {
-    let found = found_at_start();
     let [ran] = retained::MAILBOX_TIME.read();
     let Some([left, ..]) = left_values(step) else {
         report(step, StepOutcome::RamLost, &[]);
+        return;
+    };
+    let Some(found) = found_at_start() else {
+        report(step, StepOutcome::Unexplained, &[left, ran]);
         return;
     };
     let outcome = if step == Step::Hold {
@@ -255,7 +271,8 @@ fn begin_work(step: Step) -> Option<SecondCore> {
     // everything.
     core.submit(device::Work::Nothing);
     if !wait(LOOK_TICKS, || core.is_done()) {
-        core.give_up(StepOutcome::StoppedByItself, &[]);
+        report(step, hold_stopped(), &[]);
+        return None;
     }
     Some(core)
 }
@@ -274,7 +291,7 @@ pub(crate) struct SecondCore {
 }
 
 impl SecondCore {
-    fn submit(&mut self, work: device::Work<'_, '_>) {
+    fn submit(&mut self, work: device::Work) {
         self.requests = self.requests.wrapping_add(1);
         device::submit(self.requests, work);
     }
@@ -395,10 +412,12 @@ impl Cores for SecondCore {
         if self.is_over {
             return false;
         }
-        self.submit(device::Work::Job(there));
-        here();
-        if !wait(WORK_TICKS, || self.is_done()) {
-            self.give_up(StepOutcome::Late, &fault_values(false));
+        self.requests = self.requests.wrapping_add(1);
+        let step = self.step;
+        let report = |outcome| report(step, outcome, &fault_values(false));
+        if !device::run_beside(self.requests, there, here, || report(StepOutcome::HoldLost)) {
+            self.is_over = true;
+            report(StepOutcome::Late);
             return false;
         }
         if !device::stack_is_whole() {

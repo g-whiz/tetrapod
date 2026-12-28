@@ -78,8 +78,9 @@ Exit status:
   5   the unit did not answer in time
   6   the answer of the unit is damaged
   7   the unit disappeared during the command, or started again during keep-alive
-  8   the unit runs other firmware than vave-breaker, or for test and prove, no
-      test build that says so in its status
+  8   the unit runs other firmware than vave-breaker, or for test, prove, and
+      step, no test build that says so in its status, or for step, one that
+      has no steps
   9   another program uses the unit
   10  the unit is in download mode, for wait, prove, and step
   11  prove did not see what the unit must do. Except for 13, every other
@@ -89,8 +90,10 @@ Exit status:
   14  the boot record could not show whether REC works, so prove
       usb-recovery or keep-alive before rec
   15  the step did not end as the test needs it, so the test stops
-  16  the unit stopped answering during a step, or it is in download mode without
-      a request. The message says what to do
+  16  the unit stopped answering during a step, it is in download mode without a
+      request, or the computer failed after the command. The message says what
+      to do
+  17  step 8 passed, but not all of its times arrived, so it can be repeated
 ";
 
 /// How a command that worked ended.

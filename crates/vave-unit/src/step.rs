@@ -25,9 +25,12 @@ const MEASUREMENT_LIMIT: Duration = Duration::from_mins(20);
 /// A main loop that hangs leads to a reset after about 10.7 s, so a shorter look would miss it.
 const WATCH_TIME: Duration = Duration::from_secs(14);
 const ARRIVAL_LIMIT: Duration = Duration::from_secs(20);
-/// The status answers after the measurement, which hold each of its 20 reports once the last
-/// four cases have been timed.
-const REPORT_ANSWERS: u32 = 45;
+/// The reports of the measurement. Each status answer holds the next one.
+const REPORTS: usize = 20;
+/// The status answers after which the reports count as lost.
+const REPORT_ANSWERS: usize = 3 * REPORTS;
+/// The time after the measurement in which the unit times its last four cases alone.
+const LAST_CASES_TIME: Duration = Duration::from_secs(5);
 const OFF_TIME: Duration = Duration::from_secs(10);
 /// The uptime has whole seconds, and an answer takes time.
 const TOLERANCE: Duration = Duration::from_secs(3);
@@ -55,8 +58,8 @@ impl Task {
 
 /// Carries out the task, and returns only if the unit did what the test needs to go on.
 ///
-/// From the first command to the unit on, an answer that stays away and download mode without
-/// a request end in [`Error::Undecided`].
+/// From the first command to the unit on, an answer that stays away, download mode without a
+/// request, and a failure of the computer end in [`Error::Undecided`].
 pub(crate) fn carry_out<C: Computer>(
     task: Task,
     computer: &C,
@@ -74,6 +77,13 @@ pub(crate) fn carry_out<C: Computer>(
     match task {
         Task::Step(step) => {
             cleared(computer)?;
+            let answer = Connection::open(computer, Firmware::Own)?
+                .ask_second_core()
+                .map_err(|error| match error {
+                    Error::NoAnswer => Error::NoSteps,
+                    other => other,
+                })?;
+            check_hold(answer)?;
             run.step(step)
         }
         Task::PowerOn => run.power_on(),
@@ -82,6 +92,30 @@ pub(crate) fn carry_out<C: Computer>(
 
 fn wrong(reason: impl Into<String>) -> Error {
     Error::StepFailed(reason.into())
+}
+
+/// Checks that the last way into download mode has held CPU1.
+fn check_hold(answer: SecondCoreAnswer) -> Result<(), Error> {
+    if answer.has_failed_hold {
+        Err(wrong("the boot record names a hold of CPU1 that failed"))
+    } else {
+        Ok(())
+    }
+}
+
+/// Returns the error of a command after which nobody knows what the unit does.
+fn undecided(error: Error) -> Error {
+    match error {
+        Error::StepFailed(_) | Error::Undecided(_) | Error::TimesIncomplete => error,
+        other => Error::Undecided(format!("the command was sent, and then: {other}")),
+    }
+}
+
+/// The answers of one look at the unit.
+struct Look {
+    uptime: Duration,
+    status: Status,
+    answer: SecondCoreAnswer,
 }
 
 struct Run<'a, C: Computer> {
@@ -94,11 +128,20 @@ struct Run<'a, C: Computer> {
 impl<C: Computer> Run<'_, C> {
     fn step(&mut self, step: Step) -> Result<(), Error> {
         let command = TestCommand::SecondCore(step);
+        let mut connection = Connection::open(self.computer, Firmware::Own)?;
         self.start = self.computer.elapsed();
-        Connection::open(self.computer, Firmware::Own)?.send(command.message())?;
-        self.report(format_args!("sent = {}\n", test_command_name(command)))?;
+        connection.send(command.message()).map_err(undecided)?;
+        drop(connection);
+        self.report(format_args!("sent = {}\n", test_command_name(command)))
+            .and_then(|()| self.finish(step))
+            .map_err(undecided)
+    }
+
+    /// Waits for the end of the step whose command the unit has got.
+    fn finish(&mut self, step: Step) -> Result<(), Error> {
         let answer = self.wait_for_end(step)?;
         self.report(Shown(answer))?;
+        check_hold(answer)?;
         let outcome = answer.report.map(|report| report.outcome);
         match (step, outcome) {
             (Step::EndlessWork, Some(StepOutcome::Runs)) => self.leave_beside_work(answer),
@@ -119,7 +162,7 @@ impl<C: Computer> Run<'_, C> {
         };
         while self.since_start() < limit {
             self.computer.sleep(POLL);
-            let (uptime, answer) = self.exchange()?;
+            let Look { uptime, answer, .. } = self.exchange()?;
             if uptime > self.since_start() {
                 continue;
             }
@@ -142,35 +185,51 @@ impl<C: Computer> Run<'_, C> {
 
     /// Asks for the uptime and the result until both come, and keeps the unit out of download
     /// mode meanwhile.
-    fn exchange(&self) -> Result<(Duration, SecondCoreAnswer), Error> {
+    ///
+    /// A device can refuse to open while the computer still sets it up, so a failure of the
+    /// computer counts only once it lasts.
+    fn exchange(&self) -> Result<Look, Error> {
         let last = self.computer.elapsed();
         loop {
-            if downloads(self.computer)? > 0 {
-                return Err(Error::Undecided("it is in download mode without a request"));
-            }
-            match self.try_exchange() {
-                Ok(answers) => return Ok(answers),
+            let found = match downloads(self.computer) {
+                Ok(0) => self.try_exchange(),
+                Ok(_) => {
+                    return Err(Error::Undecided(
+                        "it is in download mode without a request".into(),
+                    ));
+                }
+                Err(error) => Err(error),
+            };
+            let failure = match found {
+                Ok(look) => return Ok(look),
                 Err(
-                    Error::NoAnswer
+                    failure @ (Error::NoAnswer
                     | Error::DamagedAnswer
                     | Error::NoUnit
                     | Error::Disappeared(_)
-                    | Error::Busy,
-                ) => {}
+                    | Error::Computer { .. }
+                    | Error::Busy),
+                ) => failure,
                 Err(error) => return Err(error),
-            }
+            };
             if self.computer.elapsed().saturating_sub(last) >= SILENCE_LIMIT {
-                return Err(Error::Undecided("it has not answered for 60 s"));
+                return Err(Error::Undecided(format!(
+                    "it has not answered for 60 s, at last because {failure}"
+                )));
             }
             self.computer.sleep(POLL);
         }
     }
 
-    fn try_exchange(&self) -> Result<(Duration, SecondCoreAnswer), Error> {
+    fn try_exchange(&self) -> Result<Look, Error> {
         ask::<_, KeepAlive>(self.computer)?;
         let status: Status = ask(self.computer)?;
         let answer = Connection::open(self.computer, Firmware::Own)?.ask_second_core()?;
-        Ok((Duration::from_secs(status.uptime_s().into()), answer))
+        Ok(Look {
+            uptime: Duration::from_secs(status.uptime_s().into()),
+            status,
+            answer,
+        })
     }
 
     /// Watches the unit beside the endless work, and then asks for download mode while the
@@ -180,7 +239,8 @@ impl<C: Computer> Run<'_, C> {
         let mut last = (begun, None, counter(first));
         loop {
             self.computer.sleep(POLL);
-            let (uptime, answer) = self.exchange()?;
+            let Look { uptime, answer, .. } = self.exchange()?;
+            check_hold(answer)?;
             let now = self.computer.elapsed();
             let (then, earlier, count) = last;
             let expected = earlier.map(|earlier: Duration| earlier + now.saturating_sub(then));
@@ -209,17 +269,26 @@ impl<C: Computer> Run<'_, C> {
             }
             self.computer.sleep(POLL / 10);
         }
-        Err(Error::Undecided("it did not reach download mode"))
+        Err(Error::Undecided("it did not reach download mode".into()))
     }
 
-    /// Prints the answers that hold the times.
+    /// Prints the answers that hold the times, until each report has come. Each request takes
+    /// one report, so a lost answer comes again only after all others.
     fn print_reports(&mut self) -> Result<(), Error> {
+        self.computer.sleep(LAST_CASES_TIME);
+        let mut missing = [true; REPORTS];
         for _ in 0..REPORT_ANSWERS {
-            self.exchange()?;
-            let status: Status = ask(self.computer)?;
+            let Look { status, .. } = self.exchange()?;
             self.report(status)?;
+            let number = status.report_number().map(usize::from);
+            if let Some(place) = number.and_then(|number| missing.get_mut(number)) {
+                *place = false;
+            }
+            if !missing.contains(&true) {
+                return Ok(());
+            }
         }
-        Ok(())
+        Err(Error::TimesIncomplete)
     }
 
     fn power_on(&mut self) -> Result<(), Error> {
@@ -238,10 +307,12 @@ impl<C: Computer> Run<'_, C> {
         let left = self.since_start();
         while !is_connected(self.computer)? {
             if downloads(self.computer)? > 0 {
-                return Err(Error::Undecided("it is in download mode without a request"));
+                return Err(Error::Undecided(
+                    "it is in download mode without a request".into(),
+                ));
             }
             if self.since_start() >= left + SWITCH_ON_LIMIT {
-                return Err(Error::Undecided("it did not come back on USB"));
+                return Err(Error::Undecided("it did not come back on USB".into()));
             }
             self.computer.sleep(POLL / 10);
         }
@@ -252,9 +323,10 @@ impl<C: Computer> Run<'_, C> {
                 "the unit was off for less than 10 s, so repeat this step",
             ));
         }
-        let (_, answer) = self.exchange()?;
+        let Look { answer, .. } = self.exchange()?;
         let state: KeepAlive = ask(self.computer)?;
         self.report(format_args!("{state}{}", Shown(answer)))?;
+        check_hold(answer)?;
         if !state.is_power_on() {
             Err(wrong("the reset cause does not name power-on"))
         } else if answer.has_mailbox || answer.report.is_some() {

@@ -222,8 +222,8 @@ fn repeat<T: PartialEq + Copy>(mut run: impl FnMut() -> T, expected: T) -> (u32,
     (cycles().wrapping_sub(start), is_right)
 }
 
-/// Returns pairs of 16-bit values whose products need 29 bits, so that no sum of 32 of them
-/// overflows.
+/// Returns pairs of 16-bit values of at most 2^12, so that the sum of 32 of their products stays
+/// within 2^29.
 fn operands() -> ([[i16; 2]; COUNT], [[i16; 2]; COUNT]) {
     let mut word = 0x2545_f491_u32;
     let mut next = || {
@@ -319,20 +319,24 @@ mod special {
 
     use super::{COUNT, LINE_WORDS, TABLE_WORDS};
 
+    // From a count of 32 in a register, `rep` takes only one pass and leaves 31, so each loop
+    // goes back until nothing is left.
+
     /// Returns the sum of the first values of at most 32 pairs, of which there is at least one.
     #[inline(never)]
     pub(super) fn sum_with_rep(values: &[[i16; 2]]) -> i32 {
         assert!((1..=COUNT).contains(&values.len()));
         let sum;
-        // SAFETY: The loop runs once for each of the 1 to 32 pairs of the slice and reads its
-        // first two bytes. It writes to no memory and uses no stack.
+        // SAFETY: Both passes of the loop together run once for each of the 1 to 32 pairs of
+        // the slice and read its first two bytes. They write to no memory and use no stack.
         unsafe {
             asm!(
                 "r0 = 0",
-                "rep r3 {{",
+                "1: rep r3 {{",
                 "r1 = h[r2 ++= 4] (s)",
                 "r0 = r0 + r1",
                 "}}",
+                "if (r3 != 0) goto 1b",
                 inout("r2") values.as_ptr() => _,
                 inout("r3") values.len() => _,
                 out("r0") sum,
@@ -348,19 +352,20 @@ mod special {
     pub(super) fn products_with_rep(left: &[[i16; 2]], right: &[[i16; 2]]) -> [i32; 2] {
         assert!((1..=COUNT).contains(&left.len()) && left.len() == right.len());
         let (first, second);
-        // SAFETY: The loop runs once for each of the 1 to 32 pairs of both slices and reads
-        // its 4 bytes, which are aligned, because every caller starts at the first pair of an
-        // array that `operands` returned. The chip reads words at any even address too. It
-        // writes to no memory and uses no stack.
+        // SAFETY: Both passes of the loop together run once for each of the 1 to 32 pairs of
+        // both slices and read its 4 bytes, which are aligned, because every caller starts at
+        // the first pair of an array that `operands` returned. The chip reads words at any even
+        // address too. They write to no memory and use no stack.
         unsafe {
             asm!(
                 "r0 = 0",
                 "r1 = 0",
-                "rep {count} {{",
+                "1: rep {count} {{",
                 "r2 = [{left} ++= 4]",
                 "r3 = [{right} ++= 4]",
                 "r1_r0 += r2.h,r2.l *|* r3.h,r3.l (ssat)",
                 "}}",
+                "if ({count} != 0) goto 1b",
                 left = inout(reg) left.as_ptr() => _,
                 right = inout(reg) right.as_ptr() => _,
                 count = inout(reg) left.len() => _,

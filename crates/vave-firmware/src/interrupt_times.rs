@@ -5,8 +5,8 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use fm1::time::cycles;
 
 /// The parts of the interrupt whose times it notes: the scan of the panel, the USB
-/// device, and the recovery core.
-pub(crate) const PARTS: usize = 3;
+/// device, the recovery core, and the interrupt that only blanks the lights.
+pub(crate) const PARTS: usize = 4;
 
 /// The times of one part since the start. Only the interrupt writes them.
 struct PartTimes {

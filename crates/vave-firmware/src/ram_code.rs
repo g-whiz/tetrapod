@@ -46,7 +46,7 @@ pub(crate) fn load() -> Result<Loaded, CodeWindows> {
 }
 
 #[cfg(all(target_os = "none", feature = "recovery-test"))]
-pub(crate) use section::windows;
+pub(crate) use section::{WINDOWS, windows};
 
 /// Stands for windows that hold nothing.
 #[cfg(all(not(target_os = "none"), feature = "recovery-test"))]
@@ -72,7 +72,8 @@ mod section {
     use vave_recovery::CodeWindows;
 
     /// The first and the last address of each window.
-    const WINDOWS: [[usize; 2]; 2] = [[0x01ee_e384, 0x01ee_e380], [0x01ee_e38c, 0x01ee_e388]];
+    pub(crate) const WINDOWS: [[usize; 2]; 2] =
+        [[0x01ee_e384, 0x01ee_e380], [0x01ee_e38c, 0x01ee_e388]];
 
     unsafe extern "C" {
         /// The section in RAM, and its place in the flash.

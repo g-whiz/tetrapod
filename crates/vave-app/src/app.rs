@@ -177,6 +177,13 @@ impl App {
         }
     }
 
+    /// Notes the setting of the counters of stalls that the start found, which is the fourth
+    /// value of every report outside of a measurement.
+    #[cfg(feature = "measurement")]
+    pub const fn note_counter_setting(&mut self, setting: u32) {
+        self.load.note_counter_setting(setting);
+    }
+
     fn is_measuring(&self) -> bool {
         #[cfg(feature = "measurement")]
         if self.split.is_some() {

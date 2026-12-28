@@ -37,7 +37,7 @@ NUMBER = re.compile(r"(?<![\w<+-])(0x[0-9A-Fa-f]+|\d+)\b")
 JUMP = re.compile(r"\b(call|goto) (-?\d+)\b(?: <)?")
 # A section without a type, such as .comment, is not in the image. llvm-objdump prints the
 # load address only if it differs from the other one in some section.
-SECTION = re.compile(r"\s*\d+ \S+\s+([0-9a-f]{8}) ([0-9a-f]{8})(?: [0-9a-f]{8})? \S")
+SECTION = re.compile(r"\s*\d+ \S+\s+([0-9a-f]{8}) ([0-9a-f]{8})(?: [0-9a-f]{8})? (?:TEXT|DATA|BSS)\b")
 
 
 # The function that reads the settings of the flash controller, and the registers with them.

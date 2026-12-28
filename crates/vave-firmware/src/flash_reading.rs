@@ -14,9 +14,12 @@ impl FlashSetting {
     const EXPECTED_PAUSE: u32 = 9;
 
     /// Returns whether the divider and the pause between two accesses belong to the clock of
-    /// 320 MHz.
+    /// 320 MHz, and the read mode is one that M-Bootloader can set: output over four lines,
+    /// also with the address over four lines, and also without a command for each read.
     pub(crate) const fn is_expected(self) -> bool {
-        self.divider == Self::EXPECTED_DIVIDER && self.control >> 20 & 0xf == Self::EXPECTED_PAUSE
+        self.divider == Self::EXPECTED_DIVIDER
+            && self.control >> 20 & 0xf == Self::EXPECTED_PAUSE
+            && matches!(self.control >> 8 & 0xf, 3 | 5 | 7)
     }
 }
 

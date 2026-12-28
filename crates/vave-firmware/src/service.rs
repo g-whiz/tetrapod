@@ -90,7 +90,7 @@ impl Service {
         let start = cycles();
         let has_scanned = self.scanner.run(&mut self.alarm);
         #[cfg(feature = "recovery-test")]
-        note(0, start);
+        note(if has_scanned { 0 } else { 3 }, start);
         if !has_scanned {
             return;
         }

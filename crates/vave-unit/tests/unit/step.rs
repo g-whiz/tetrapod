@@ -1,7 +1,8 @@
 extern crate alloc;
 
-use alloc::rc::Rc;
+use alloc::{collections::BTreeSet, rc::Rc};
 use core::{cell::RefCell, time::Duration};
+use std::io::ErrorKind;
 
 use vave_recovery::{SecondCoreAnswer, SecondCoreStart, Step, StepOutcome, StepReport};
 use vave_unit::{Computer as _, Outcome};
@@ -17,6 +18,10 @@ const FIRST_COMMAND: u8 = 0x18;
 
 /// A unit that carries steps out.
 #[derive(Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each one is a way in which a unit can behave by itself"
+)]
 struct Unit {
     cause: u8,
     count: u8,
@@ -29,6 +34,13 @@ struct Unit {
     restarts: bool,
     counts: bool,
     leaves: bool,
+    /// Whether the build knows the request for the state of the second processor.
+    has_steps: bool,
+    has_failed_hold: bool,
+    /// The number of the next report of times, and which status answers get lost.
+    next_report: u8,
+    loses: fn(u32) -> bool,
+    answers: u32,
 }
 
 impl Unit {
@@ -43,18 +55,24 @@ impl Unit {
             restarts: true,
             counts: true,
             leaves: true,
+            has_steps: true,
+            has_failed_hold: false,
+            next_report: 7,
+            loses: |_| false,
+            answers: 0,
         }
     }
 }
 
 type Shared = Rc<RefCell<Unit>>;
 
-fn status(uptime: Duration) -> [u8; 44] {
+fn status(uptime: Duration, report: u8) -> [u8; 44] {
     let mut answer = TEST_STATUS;
     let seconds = uptime.as_secs().to_le_bytes()[0];
     answer[12] = 0;
     answer[13] = seconds >> 7;
     answer[14] = seconds & 0x7f;
+    answer[27..31].copy_from_slice(&[0, 0, 4, report]);
     answer
 }
 
@@ -74,7 +92,7 @@ fn restart(unit: &Shared, world: &mut World, step: Step) {
                 ..StepReport::begun(step)
             }),
             has_mailbox: true,
-            has_failed_hold: false,
+            has_failed_hold: unit.has_failed_hold,
         };
     });
 }
@@ -86,13 +104,21 @@ fn fake(unit: Unit) -> (Fake, Shared) {
         let mut state = unit.borrow_mut();
         if message == STATUS_REQUEST {
             let uptime = state.earlier + world.now().saturating_sub(state.started);
-            world.answer_after(3, &status(uptime));
+            let report = state.next_report;
+            state.next_report = (report + 1) % 20;
+            state.answers += 1;
+            if !(state.loses)(state.answers) {
+                world.answer_after(3, &status(uptime, report));
+            }
         } else if message == KEEP_ALIVE {
             let mut answer = ALIVE;
             answer[6] = state.cause;
             answer[8] = state.count;
             world.answer_after(3, &answer);
         } else if let Some(half) = HALVES.iter().position(|request| *request == message) {
+            if !state.has_steps {
+                return;
+            }
             if half == 0
                 && state.counts
                 && let Some(report) = &mut state.answer.report
@@ -226,7 +252,76 @@ fn step_8_prints_the_reports_after_its_end() {
     let (fake, _) = fake(Unit::ending(StepOutcome::Passed));
     let (result, output) = fake.run(&["step", "8"]);
     result.expect("the step passes");
-    assert!(output.matches("\nvalues = ").count() >= 40, "{output}");
+    assert_eq!(reports(&output), (0..20).collect());
+}
+
+/// Returns the numbers of the reports that the output holds.
+fn reports(output: &str) -> BTreeSet<u32> {
+    let numbers = output.lines().filter_map(|line| {
+        let (first, _) = line.strip_prefix("values = ")?.split_once(' ')?;
+        first.parse::<u32>().ok()
+    });
+    numbers.map(|number| number & 0xff).collect()
+}
+
+#[test]
+fn step_8_asks_again_for_the_reports_whose_answers_get_lost() {
+    let mut unit = Unit::ending(StepOutcome::Passed);
+    unit.loses = |answer| answer.is_multiple_of(7);
+    let (lossy, _) = fake(unit);
+    let (result, output) = lossy.run(&["step", "8"]);
+    result.expect("the step passes");
+    assert_eq!(reports(&output), (0..20).collect());
+
+    unit.loses = |answer| answer.is_multiple_of(2);
+    let (never, _) = fake(unit);
+    fails(
+        &never,
+        "8",
+        17,
+        "the step passed, but its times are incomplete",
+    );
+}
+
+#[test]
+fn a_failed_hold_stops_every_step() {
+    let mut unit = Unit::ending(StepOutcome::Passed);
+    unit.has_failed_hold = true;
+    let (after, _) = fake(unit);
+    fails(&after, "3", 15, "a hold of CPU1 that failed");
+    assert!(after.sent().iter().any(|message| message[4] == 0x19));
+
+    unit.answer.has_failed_hold = true;
+    let (before, _) = fake(unit);
+    fails(&before, "3", 15, "a hold of CPU1 that failed");
+    assert!(
+        before
+            .sent()
+            .iter()
+            .all(|message| message[4] < FIRST_COMMAND)
+    );
+}
+
+#[test]
+fn a_build_without_steps_gets_no_command() {
+    let mut unit = Unit::ending(StepOutcome::Passed);
+    unit.has_steps = false;
+    let (fake, _) = fake(unit);
+    fails(&fake, "3", 8, "this test build has no steps");
+    assert!(fake.sent().iter().all(|message| message[4] < FIRST_COMMAND));
+}
+
+#[test]
+fn a_failure_of_the_computer_after_the_command_passes_or_leaves_the_step_undecided() {
+    let (short, _) = fake(Unit::ending(StepOutcome::Passed));
+    let failing = |world: &mut World| world.open_error = Some(ErrorKind::PermissionDenied);
+    short.world().after(9_900, failing);
+    short.world().after(20_000, |world| world.open_error = None);
+    short.run(&["step", "3"]).0.expect("the step passes");
+
+    let (lasting, _) = fake(Unit::ending(StepOutcome::Passed));
+    lasting.world().after(9_900, failing);
+    fails(&lasting, "3", 16, "cannot open the MIDI device");
 }
 
 /// A person switches the unit off for `off` milliseconds.
