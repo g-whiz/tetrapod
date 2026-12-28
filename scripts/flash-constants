@@ -23,6 +23,9 @@ One function of a test build may read the control register and the clock registe
 flash controller. There, each address may stand once, and only directly before a load
 through the register that holds it.
 
+The compiler puts tables of jumps between the instructions, and llvm-objdump decodes them too.
+Their leading words that are addresses in the sections are no instructions here.
+
 Finds nothing that code computes, not even a register from a base and an offset,
 and no address of the ROM in a register, because no source gives these addresses."""
 
@@ -40,12 +43,30 @@ SECTION = re.compile(r"\s*\d+ .*\s([0-9a-f]{8}) ([0-9a-f]{8}) [0-9a-f]{8} \S")
 READER = re.compile(r"_RNvNt(?:Cs\w+_)13vave_firmware13flash_reading18read_flash_setting")
 READ = (0x40200, 0x40204)
 FLASH_WINDOW = 0x02000000
+# The label of a table of the targets of a jump.
+TABLE = re.compile(r"\.Ljta\d+")
 CONSTANT = re.compile(r"(r\d+) = (\d+|0x[0-9A-Fa-f]+)")
 
 
 def register(value):
     """The name of the range, if value is the address of a register, which has 32 bits."""
     return next((name for (start, end), name in REGISTERS if start <= value < end and value % 4 == 0), None)
+
+
+def table_ends(lines, sections):
+    """Returns where each table of jumps ends, by its label."""
+    tables = {}
+    for function, place, _, code, _ in lines:
+        if TABLE.fullmatch(function):
+            tables.setdefault(function, (place, bytearray()))[1].extend(code)
+    ends = {}
+    for function, (end, content) in tables.items():
+        for (target,) in struct.iter_unpack("<I", content[: len(content) & ~3]):
+            if target % 2 or not any(start <= target < start + size for start, size in sections):
+                break
+            end += 4
+        ends[function] = end
+    return ends
 
 
 def findings(disassembly, sections, image):
@@ -60,21 +81,22 @@ def findings(disassembly, sections, image):
         code, _, text = rest.partition("\t")
         try:
             place = int(address, 16)
-            end = place + len(bytes.fromhex(code))
+            content = bytes.fromhex(code)
         except ValueError:
             continue
-        lines.append((function, place, end, text.strip()))
+        lines.append((function, place, place + len(content), content, text.strip()))
+    tables = table_ends(lines, sections)
     allowed = {}
-    for (function, place, end, text), (_, _, _, following) in zip(lines, lines[1:]):
+    for (function, place, end, _, text), (*_, following) in zip(lines, lines[1:]):
         held = CONSTANT.fullmatch(text)
         if not held or not READER.fullmatch(function):
             continue
         value = int(held[2], 0)
         if value in READ and value not in allowed and re.fullmatch(rf"r\d+ = \[{held[1]}\+0\]", following):
             allowed[value] = place, end
-    for function, place, end, text in lines:
+    for function, place, end, _, text in lines:
         instructions += 1
-        if (place, end) in allowed.values():
+        if (place, end) in allowed.values() or end <= tables.get(function, 0):
             continue
         jumps = [int(offset) for _, offset in JUMP.findall(text)]
         for offset in jumps:

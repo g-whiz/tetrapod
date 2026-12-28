@@ -71,7 +71,7 @@ def read_cases():
     many of them, which come first, also have a smallest time."""
     source = PROBES.read_text()
     cases = []
-    for group in re.findall(r"\w+", re.search(r"const GROUPS: .* = \[(.*?)\];", source, re.S)[1]):
+    for group in re.findall(r"\w+", re.search(r"const GROUPS: .*? = \[(.*?)\];", source, re.S)[1]):
         body = re.search(rf"const {group}: &\[Probe\] = &\[\n(.*?)\n\];", source, re.S)[1]
         for order, case in re.findall(r"^    (again|first)\((.*)\),$", body, re.M):
             name = re.sub(r"\w+::(?=\w)", "", case)

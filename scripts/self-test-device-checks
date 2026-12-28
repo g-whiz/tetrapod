@@ -479,6 +479,18 @@ assemble_reader "${work}/flash-write.elf" <<<"${flash_reads/r1 = \[r2+0\]/[r2+0]
 assemble_reader "${work}/flash-other-register.elf" <<<"${flash_reads/r1 = \[r2+0\]/r1 = [r3+0]}"
 assemble_reader "${work}/flash-other-address.elf" <<<"${flash_reads/0x40204/0x40208}"
 
+# Links an image with a table of jumps, whose words are given. As an instruction, each would
+# call an address outside the image.
+assemble_table() {
+    {
+        printf '    .globl other\n    .type other,@function\nother:\n    rts\n    .zero 0xbe\n.Ljta0:\n'
+        printf '    .long %s\n' "${@:2}"
+    } | assemble "$1.o"
+    link_at 0x0204ea00 "$1"
+}
+assemble_table "${work}/jump-table.elf" 0x0204eaac 0x0204eaac
+assemble_table "${work}/jump-table-end.elf" 0x0204eaac 0x0304eaac
+
 # Links an image with one function of the engine, which holds the lines on standard input.
 assemble_engine() {
     {
@@ -719,6 +731,8 @@ for register in "${registers[@]}"; do
 done
 "${root}/scripts/check-flash-code" "${work}/other-constants.elf" >/dev/null
 "${root}/scripts/check-flash-code" "${work}/flash-reads.elf" >/dev/null
+"${root}/scripts/check-flash-code" "${work}/jump-table.elf" >/dev/null
+expect_failure "which is outside the image" "${root}/scripts/check-flash-code" "${work}/jump-table-end.elf"
 for file in elsewhere:0x40200 twice:0x40200 write:0x40204 other-register:0x40204 other-address:0x40208; do
     path="${work}/flash-reads-${file%:*}.elf"
     [[ -f "${path}" ]] || path="${work}/flash-${file%:*}.elf"
