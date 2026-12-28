@@ -98,6 +98,7 @@ case "$1" in
         }
         [[ "${unit}" == download ]]
         printf 'Connecting to /dev/sg0\n'
+        cp -- "${FAKE_DIRECTORY}/write-marker" "${FAKE}/marker-at-restart" 2>/dev/null || true
         case "$(value restart-delay none)" in
             none) ;;
             number)

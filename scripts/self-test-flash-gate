@@ -3367,6 +3367,26 @@ case_unattended_write_that_fails_is_not_repeated() {
     lacks "${FAKE_DIRECTORY}/bootstrap" "unattended = "
 }
 
+case_unattended_write_that_ends_early() {
+    stop="${FAKE_DIRECTORY}/stopped"
+    approve
+    fake write terminated
+    unattended 1 flash-gate bootstrap-unattended "${approved}"
+    contains output "failed: flash-unit ended early"
+    contains output "The session stops here."
+    contains output "Only the owner goes on, first with just flash-forget-failure"
+    contains "${stop}" "reason = the write ended early"
+    lacks "${marker}" "session = stopped"
+}
+
+# The script can be killed there, and only the marker holds back an older version.
+case_unattended_write_shows_the_stop_to_older_versions_until_the_restart() {
+    approve
+    unattended 0 flash-gate bootstrap-unattended "${approved}"
+    contains fake/marker-at-restart "session = stopped"
+    [[ ! -e "${marker}" ]] || fail "the marker is still there"
+}
+
 case_unattended_write_whose_unit_does_not_return() {
     stop="${FAKE_DIRECTORY}/stopped"
     approve
@@ -3502,7 +3522,7 @@ case_new_session_after_a_stop() {
         lift_the_stop
         attended 0 @digits yes yes yes -- flash-gate bootstrap
         same "$(<fake/unit)" running
-        same "$(find "${FAKE_DIRECTORY}" -maxdepth 1 -name 'proof-*' -o -maxdepth 1 -name 'step-?' -o -maxdepth 1 -name stopped)" ""
+        same "$(find "${FAKE_DIRECTORY}" -maxdepth 1 -name 'proof-*' -o -maxdepth 1 -name 'step-?' -o -maxdepth 1 -name 'stop*')" ""
         lacks "${FAKE_DIRECTORY}/bootstrap" "unattended = "
         attended 1 1 -- flash-gate step 1
         contains output "refused: watchdog is not proven in this session, so run: just unit-prove watchdog"
@@ -3584,6 +3604,13 @@ case_unattended_wait_for_a_unit_that_stays_away() {
         unattended "${status}" flash-gate unit wait
         [[ ! -e "${stop}" ]] || fail "a stop is stored"
     done
+    for status in 5 6 7 8; do
+        fake wait-exit "${status}"
+        unattended 1 flash-gate unit wait
+        contains output "failed: the unit has not returned, and vave-unit ended with status ${status}"
+        [[ -e "${stop}" ]] || fail "no stop is stored"
+        lift_the_stop
+    done
     rm fake/set/wait-exit
     printf 'gone\n' >fake/unit
     unattended 1 flash-gate unit wait
@@ -3633,6 +3660,65 @@ case_unattended_restart_after_the_owner_has_lifted_the_stop() {
     rm "${FAKE_DIRECTORY}/stop-lifted"
     rm -f fake/restarted
     unattended 0 flash-gate restart
+}
+
+# The unit has failed to start since the owner lifted the stop, so nobody restarts it.
+restart_needs_the_owner_again() {
+    [[ ! -e "${FAKE_DIRECTORY}/stop-lifted" ]] || fail "the owner still counts as present"
+    printf 'download\n' >fake/unit
+    fake boot-reason 2
+    unattended 1 flash-gate restart
+    same "$(count 'm-flasher restart')" 0
+    has_stopped "failed: the boot record does not show an expected way into download mode"
+}
+
+stop_is_lifted() {
+    unattended_is_ready
+    build_unit_tool
+    build_ram_reader
+    printf 'name = session\nreason = a step failed\n' >"${stop}"
+    lift_the_stop
+    [[ -e "${FAKE_DIRECTORY}/stop-lifted" ]] || fail "the owner does not count as present"
+}
+
+case_restart_after_a_lifted_stop_and_step_9() {
+    stop_is_lifted
+    attended 0 9 -- flash-gate step 9
+    restart_needs_the_owner_again
+}
+
+case_restart_after_a_lifted_stop_and_an_answer() {
+    local command
+    for command in wait status "test play-demo" keep-alive; do
+        printf 'running\n' >fake/unit
+        touch fake/restarted
+        fake keep-alive-lasts 1
+        stop_is_lifted
+        # The words are the arguments.
+        # shellcheck disable=SC2086
+        unattended 0 flash-gate unit ${command}
+        restart_needs_the_owner_again
+    done
+}
+
+case_restart_after_a_lifted_stop_and_a_step() {
+    stop_is_lifted
+    unattended 0 flash-gate step-unattended 1
+    restart_needs_the_owner_again
+}
+
+case_restart_after_a_lifted_stop_of_a_unit_that_runs() {
+    stop_is_lifted
+    unattended 0 flash-gate restart
+    contains output "The unit is already running"
+    restart_needs_the_owner_again
+}
+
+case_owner_stays_present_until_the_unit_answers() {
+    stop_is_lifted
+    printf 'download\n' >fake/unit
+    unattended 3 flash-gate unit status
+    [[ -e "${FAKE_DIRECTORY}/stop-lifted" ]] || fail "the owner does not count as present"
 }
 
 case_attest_reads_nothing_after_a_stop() {
