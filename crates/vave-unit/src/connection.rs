@@ -1,11 +1,11 @@
 use core::time::Duration;
 use std::io::{self, ErrorKind, Read as _, Write as _};
 
-use vave_recovery::MESSAGE_BYTES;
+use vave_recovery::{MESSAGE_BYTES, SecondCoreAnswer};
 
 use crate::{
     Computer, Error, MidiDevice,
-    message::{Answer, Damaged, Status},
+    message::{Answer, Damaged, Half, Status},
     sysex::MessageReader,
 };
 
@@ -90,6 +90,14 @@ impl<'computer, C: Computer> Connection<'computer, C> {
             }
         }
         Err(failure)
+    }
+
+    /// Asks for both halves of the answer about the test of the second processor. Its counter
+    /// can move between them, but only the first half holds the counter.
+    pub(crate) fn ask_second_core(&mut self) -> Result<SecondCoreAnswer, Error> {
+        let Half(first) = self.ask::<Half<0>>()?;
+        let Half(second) = self.ask::<Half<1>>()?;
+        SecondCoreAnswer::from_messages([first, second]).ok_or(Error::DamagedAnswer)
     }
 
     pub(crate) fn send(&mut self, message: [u8; MESSAGE_BYTES]) -> Result<(), Error> {

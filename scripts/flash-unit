@@ -20,6 +20,7 @@ usage: flash-unit prepare DIRECTORY
        flash-unit forget DIRECTORY CODE
        flash-unit identity DIRECTORY M_FLASHER SHA256 LOCATION PORT PROGRAMS
        flash-unit restart DIRECTORY M_FLASHER SHA256 LOCATION PORT PROGRAMS
+       flash-unit step DIRECTORY M_FLASHER SHA256 LOCATION PORT NUMBER PROGRAMS
        flash-unit session DIRECTORY
        flash-unit prove DIRECTORY M_FLASHER SHA256 LOCATION PORT NAME
        flash-unit timing DIRECTORY M_FLASHER SHA256 LOCATION PORT LEVEL PROGRAM_SHA256 PROGRAMS FLASH_UNIT_SHA256 ARGUMENT ...
@@ -60,6 +61,10 @@ copied into DIRECTORY.
                   Stores the records of the unit first.
   restart         restart the unit from download mode, print its records first,
                   and wait until it answers
+  step            carry out the step NUMBER of the test of the second processor with
+                  vave-unit. Step 5 ends in download mode. There, it reads the
+                  records and twice the counter of that processor, which has to
+                  stand still, and restarts the unit only then.
   session         check the programs of the bootstrap session whose build is on the
                   unit, and print the path of its flash-unit, which runs prove
   prove           trigger the recovery function NAME of the build of a bootstrap
@@ -103,6 +108,7 @@ download_mode_limit=200
 keep_alive_limit=150
 restart_limit=300
 restart_is_open="M-Flasher has not sent the restart within 30 s. It still runs and may still send it. Change nothing, and tell the owner"
+start_with_rec="Switch the unit off for at least 10 s, hold REC, switch it on, and keep REC held for about 3 s"
 keep_alive_restarts=3
 keep_alive_tries=3
 normal_start_limit=3
@@ -395,7 +401,7 @@ check_battery() {
 # M-Flasher and a restart may destroy them. A unit that stops answering must not hold
 # the lock for ever.
 read_records() {
-    if timeout "${records_limit_s}" "${m_flasher}" run-ram "${run}/ram-reader.bin" --addr 0x01C30000 --read 0x01C7F000:268 \
+    if timeout "${records_limit_s}" "${m_flasher}" run-ram "${run}/ram-reader.bin" --addr 0x01C30000 --read 0x01C7F000:332 \
         -o "${attempt}/records-$1.bin" </dev/null >"${attempt}/records-$1.log" 2>&1 \
         && unit_tool records "${attempt}/records-$1.bin" >"${attempt}/records-$1.txt"; then
         say "records of the unit:"
@@ -415,6 +421,22 @@ read_records_before() {
     else
         read_records before
     fi
+}
+
+# A second processor that still runs could write into the RAM that the loader of M-Flasher
+# uses. After the message for download mode, only a record of that very moment shows that it
+# is held. A record from before that says only whether a hold has failed.
+check_held() {
+    local text="${attempt}/records-before.txt" by_message="$1" state=unknown
+    [[ ! -s "${text}" ]] || state="$(value_in boot_record "${text}"):$(value_in boot_reason "${text}"):$(value_in boot_hold_failed "${text}")"
+    case "${by_message}:${state}" in
+        yes:valid:1:no) ;;
+        no:*:yes | yes:*)
+            in_download_mode=""
+            refuse "the boot record does not show that the second processor is held, so nothing is written. ${start_with_rec}"
+            ;;
+        no:*) ;;
+    esac
 }
 
 # M-Flasher uploads its loader to read or write the flash, and a restart needs none.
@@ -768,6 +790,7 @@ write() {
             await_flasher
             check_one_unit
             read_records before
+            check_held no
         fi
         check_battery
     fi
@@ -777,6 +800,10 @@ write() {
     fi
     await_flasher
     check_one_unit
+    if [[ "${kind}" == write && "${before}" -eq 0 ]]; then
+        read_records before
+        check_held yes
+    fi
     logs=("${attempt}/plan.txt" "${attempt}/plan-errors.txt")
     "${m_flasher}" firmware "${package}" --backup-dir "${expected[backup_directory]}" \
         </dev/null >"${attempt}/plan.txt" 2>"${attempt}/plan-errors.txt" || wrong_plan "could not be made"
@@ -1167,6 +1194,63 @@ prove() {
     fi
 }
 
+# Stops without a restart. A person has to start the unit, because the second processor may
+# still run.
+stop_step() {
+    in_download_mode=""
+    fail "$1. The step is stopped and undecided. Send nothing more to the unit. ${start_with_rec}"
+}
+
+# Reads the counter of the endless work, the time of its last pass, and the marker of the
+# mailbox.
+read_counter() {
+    timeout "${records_limit_s}" "${m_flasher}" run-ram "${run}/ram-reader.bin" --addr 0x01C30000 --read 0x01C7F700:12 \
+        -o "${attempt}/counter-$1.bin" </dev/null >"${attempt}/counter-$1.log" 2>&1 \
+        || stop_step "the counter of the second processor could not be read"
+}
+
+# The unit has entered download mode while the second processor had work without an end.
+check_hold() {
+    local text="${attempt}/records-after.txt"
+    await_flasher
+    check_one_unit
+    read_records after
+    [[ -s "${text}" ]] || stop_step "the boot record could not be read"
+    [[ "$(value_in boot_reason "${text}")" == 1 ]] || stop_step "the boot record gives another reason"
+    [[ "$(value_in boot_found_cpu1_running "${text}")" == yes ]] \
+        || stop_step "the second processor was held before the message came, so the hold was not tested"
+    [[ "$(value_in boot_hold_failed "${text}")" == no && "$(value_in step_mark "${text}")" == none ]] \
+        || stop_step "the boot record names a failed hold, or a step is still to come"
+    read_counter first
+    sleep 2
+    read_counter second
+    [[ "$(tail -c 4 "${attempt}/counter-first.bin")" == VBMB ]] || stop_step "the mailbox holds no counter"
+    cmp --silent -- "${attempt}/counter-first.bin" "${attempt}/counter-second.bin" \
+        || stop_step "the second processor still runs"
+    say "the second processor stands still in download mode"
+}
+
+carry_out_step() {
+    local number="$1" status
+    begin_attempt "step-${number}" "$2"
+    take_programs vave-unit "$3" ram-reader.bin "$4"
+    [[ "${number}" != 5 ]] || keep_power_off
+    # The step goes on when the connection to this computer ends.
+    trap '' PIPE
+    set +e
+    unit_tool step "${number}" 2>&7 | tee --output-error=warn -- "${attempt}/step.txt" 2>&7
+    status="${PIPESTATUS[0]}"
+    set -e
+    say "the output of the step is in ${attempt}/step.txt"
+    [[ "${status}" -eq 0 ]] || fail "step ${number} ended with status ${status}, so the test stops"
+    if [[ "${number}" == 5 ]]; then
+        check_hold
+        restart_unit "the second processor is held, but "
+        say "the unit answers"
+    fi
+    say "step ${number} has passed"
+}
+
 proofs() {
     local name line build="" first=""
     local -A titles=([watchdog]=watchdog [failed-starts]=failed_boot_counter [usb-recovery]=usb_recovery_command
@@ -1290,6 +1374,10 @@ main() {
         8:restart)
             directory="$2" m_flasher="$3" location="$5" port="$6"
             restart "$4" "$7" "$8"
+            ;;
+        9:step)
+            directory="$2" m_flasher="$3" location="$5" port="$6"
+            carry_out_step "$7" "$4" "$8" "$9"
             ;;
         2:session)
             directory="$2"

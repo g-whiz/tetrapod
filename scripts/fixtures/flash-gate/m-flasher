@@ -66,8 +66,20 @@ case "$1" in
             printf 'Refused: cannot open /dev/sg0\n' >&2
             exit 1
         fi
-        [[ "$3 $4 $5 $6 $7" == "--addr 0x01C30000 --read 0x01C7F000:268 -o" ]]
-        head -c 268 /dev/zero >"$8"
+        [[ "$3 $4 $5" == "--addr 0x01C30000 --read" && "$7" == -o ]]
+        case "$6" in
+            0x01C7F000:332) head -c 332 /dev/zero >"$8" ;;
+            0x01C7F700:12)
+                [[ "$(value counter still)" != unreadable ]] || exit 1
+                if [[ "$(value counter still)" == moves && "$8" == *second* ]]; then
+                    printf '1235tick' >"$8"
+                else
+                    printf '1234tick' >"$8"
+                fi
+                value mailbox VBMB | head -c 4 >>"$8"
+                ;;
+            *) exit 1 ;;
+        esac
         ;;
     info)
         [[ "${unit}" == download ]]

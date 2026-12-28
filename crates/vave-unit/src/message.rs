@@ -2,8 +2,8 @@ use core::fmt::{self, Display, Formatter};
 
 use vave_recovery::{
     KEEP_ALIVE_ANSWER, KEEP_ALIVE_MESSAGE, LoadReport, MESSAGE_BYTES, MESSAGE_HEADER, Reason,
-    Record, STATUS_ANSWER, STATUS_MESSAGE, STATUS_VERSION, StatusReport, SupplyFlags, TestCommand,
-    interface,
+    Record, SECOND_CORE_ANSWERS, SECOND_CORE_MESSAGES, STATUS_ANSWER, STATUS_MESSAGE,
+    STATUS_VERSION, SecondCoreAnswer, StatusReport, Step, SupplyFlags, TestCommand, interface,
 };
 
 const KEEP_ALIVE_VERSION: u8 = interface::VERSION.to_le_bytes()[0];
@@ -25,10 +25,12 @@ pub(crate) trait Answer: Sized {
     fn read(message: &[u8]) -> Option<Result<Self, Damaged>>;
 }
 
-/// Finds a test command by the name that the command line uses.
+/// Finds a test command by the name that the command line uses. The steps with the second
+/// processor have a command of their own, which checks what the unit does.
 pub(crate) fn test_command(name: &str) -> Option<TestCommand> {
     TestCommand::ALL
         .into_iter()
+        .filter(|command| !matches!(command, TestCommand::SecondCore(_)))
         .find(|command| test_command_name(*command) == name)
 }
 
@@ -42,6 +44,13 @@ pub(crate) const fn test_command_name(command: TestCommand) -> &'static str {
         TestCommand::FailStartsStopped => "fail-starts-stopped",
         TestCommand::FailStartsWithoutUsb => "fail-starts-without-usb",
         TestCommand::PlayDemo => "play-demo",
+        TestCommand::SecondCore(Step::Retention) => "second-core-1",
+        TestCommand::SecondCore(Step::Hold) => "second-core-3",
+        TestCommand::SecondCore(Step::Reset) => "second-core-4",
+        TestCommand::SecondCore(Step::EndlessWork) => "second-core-5",
+        TestCommand::SecondCore(Step::Fault) => "second-core-7",
+        TestCommand::SecondCore(Step::BothCores) => "second-core-8",
+        TestCommand::TimeInstructions => "time-instructions",
     }
 }
 
@@ -168,6 +177,11 @@ impl KeepAlive {
         self.reset_cause & 1 << 2 != 0
     }
 
+    /// Returns whether the cause of the last reset names power-on.
+    pub(crate) const fn is_power_on(self) -> bool {
+        self.reset_cause & 1 != 0
+    }
+
     fn from_body(body: &[u8]) -> Option<Self> {
         match *body {
             [
@@ -231,6 +245,19 @@ impl Display for KeepAlive {
             "boot_record_written = {}",
             yes_or_no(self.record_written)
         )
+    }
+}
+
+/// One half of the answer about the test of the second processor.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Half<const NUMBER: usize>(pub(crate) [u8; SecondCoreAnswer::BYTES]);
+
+impl<const NUMBER: usize> Answer for Half<NUMBER> {
+    const REQUEST: [u8; MESSAGE_BYTES] = SECOND_CORE_MESSAGES[NUMBER];
+
+    fn read(message: &[u8]) -> Option<Result<Self, Damaged>> {
+        body(message, SECOND_CORE_ANSWERS[NUMBER])?;
+        Some(message.as_array().copied().map(Self).ok_or(Damaged))
     }
 }
 

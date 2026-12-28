@@ -97,6 +97,10 @@ impl World {
         self.events.push((due, Box::new(event)));
     }
 
+    pub(crate) const fn now(&self) -> Duration {
+        self.now
+    }
+
     fn advance(&mut self, time: Duration) {
         let end = self.now + time;
         loop {

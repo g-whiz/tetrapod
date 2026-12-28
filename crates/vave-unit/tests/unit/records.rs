@@ -1,6 +1,8 @@
 use std::{fs, path::PathBuf};
 
-use vave_recovery::{Reason, Record};
+use vave_recovery::{
+    Hold, Phase, Reason, Record, SecondCoreStart, Step, StepMark, StepOutcome, StepReport,
+};
 
 use crate::fake::Fake;
 
@@ -8,6 +10,9 @@ const CLOCK: usize = 0x80;
 const CODE: usize = 0xc0;
 const SECOND_CORE: usize = 0xe0;
 const TEST: usize = 0x100;
+const MARK: usize = 0x110;
+const STEP: usize = 0x120;
+const DUMP: usize = 332;
 
 const ALL_UNKNOWN: &str = "\
 boot_record = unknown
@@ -15,6 +20,8 @@ clock_record = unknown
 code_record = unknown
 second_core_record = unknown
 test_record = unknown
+step_mark = none
+step_record = unknown
 ";
 
 const CLOCK_REGISTERS: [u32; 7] = [
@@ -51,9 +58,13 @@ fn code_record(last: u32) -> Vec<u32> {
     ])
 }
 
-fn second_core_record(control: u32) -> [u32; 3] {
-    let check = control.rotate_left(16) ^ 0x69c3_5a96;
-    [u32::from_le_bytes(*b"VBSC"), control, check]
+fn second_core_record(control: u32) -> [u32; 8] {
+    let found = SecondCoreStart {
+        controls: [control; 2],
+        counters: [7, 8],
+        timer: [0x80a8, 9],
+    };
+    found.to_words()
 }
 
 fn with_check_word(mut words: Vec<u32>) -> Vec<u32> {
@@ -66,13 +77,24 @@ fn with_check_word(mut words: Vec<u32>) -> Vec<u32> {
     words
 }
 
-fn whole_dump() -> [u8; 268] {
-    let mut dump = [0xa5; 268];
+fn whole_dump() -> [u8; DUMP] {
+    let mut dump = [0xa5; DUMP];
     let boot = Record::entering_download_mode(Reason::FailedStarts);
     put(&mut dump, 0, &boot.to_words());
     put(&mut dump, CLOCK, &clock_record(1, 2457));
     put(&mut dump, CODE, &code_record(0x07ff_ffff));
     put(&mut dump, SECOND_CORE, &second_core_record(0x0100_0002));
+    let mark = StepMark {
+        step: Step::Fault,
+        phase: Phase::Check,
+    };
+    put(&mut dump, MARK, &mark.to_words());
+    let step = StepReport {
+        step: Step::Hold,
+        outcome: StepOutcome::HoldLost,
+        values: [1, 2, 3, 4, 5, 6, 7, 8],
+    };
+    put(&mut dump, STEP, &step.to_words());
     let starts = 2_u32;
     let check = starts.rotate_left(16) ^ 0x3c5a_a5c3;
     put(
@@ -107,6 +129,8 @@ boot_record = valid
 boot_count = 0
 boot_reason = 2
 boot_reason_text = three starts in a row failed
+boot_hold_failed = no
+boot_found_cpu1_running = no
 clock_record = valid
 clock_result = 0x01
 clock_result_text = the firmware switched the clock to 320 MHz
@@ -125,17 +149,25 @@ code_window_0 = 0x00000000..=0x07ffffff
 code_window_1 = 0x02000120..=0x0208ffff
 code_allowed = yes
 second_core_record = valid
-second_core_control = 0x01000002
+second_core_control = 0x01000002 0x01000002
 second_core_held = yes
+second_core_counter = 7 8
+timer4_before = 0x000080a8 9
 test_record = valid
 test_failure = without-usb
 test_failure_text = the starts fail by running without USB
 test_starts_left = 2
+step_mark = 7
+step_record = valid
+step = 3
+step_outcome = HoldLost
+step_outcome_text = the hold of CPU1 did not read back
+step_values = 1 2 3 4 5 6 7 8
 "
     );
 }
 
-fn with_starts(marker: [u8; 4], starts: u32) -> [u8; 268] {
+fn with_starts(marker: [u8; 4], starts: u32) -> [u8; DUMP] {
     let mut dump = whole_dump();
     let check = starts.rotate_left(16) ^ 0x3c5a_a5c3;
     put(
@@ -149,7 +181,7 @@ fn with_starts(marker: [u8; 4], starts: u32) -> [u8; 268] {
 #[test]
 fn starts_that_fail_by_stopping_are_named() {
     let output = decode("stopped", &with_starts(*b"VBFS", 3));
-    assert!(output.ends_with(
+    assert!(output.contains(
         "\
 test_record = valid
 test_failure = stopped
@@ -161,29 +193,50 @@ test_starts_left = 3
 
 #[test]
 fn windows_that_leave_out_the_code_in_ram_are_named() {
-    let mut dump = [0; 268];
+    let mut dump = [0; DUMP];
     put(&mut dump, CODE, &code_record(0x01c6_6c2a));
     assert!(decode("closed", &dump).contains("code_allowed = no\n"));
 }
 
 #[test]
 fn a_second_core_that_ran_is_named() {
-    let mut dump = [0; 268];
+    let mut dump = [0; DUMP];
     put(&mut dump, SECOND_CORE, &second_core_record(0x0100_0000));
     let output = decode("ran", &dump);
-    assert!(output.contains("second_core_control = 0x01000000\nsecond_core_held = no\n"));
+    assert!(
+        output.contains("second_core_control = 0x01000000 0x01000000\nsecond_core_held = no\n")
+    );
+}
+
+#[test]
+fn a_hold_that_failed_is_named() {
+    let mut dump = [0; DUMP];
+    let boot = Record::entering_download_mode(Reason::Message).with_hold(Hold {
+        has_failed: true,
+        found_running: true,
+    });
+    put(&mut dump, 0, &boot.to_words());
+    let output = decode("hold", &dump);
+    assert!(output.contains(
+        "\
+boot_reason = 1
+boot_reason_text = a host sent the message for download mode
+boot_hold_failed = yes
+boot_found_cpu1_running = yes
+"
+    ));
 }
 
 #[test]
 fn more_starts_than_a_command_makes_fail_are_no_record() {
     let output = decode("four", &with_starts(*b"VBFS", 4));
-    assert!(output.ends_with("test_record = unknown\n"));
+    assert!(output.contains("\ntest_record = unknown\n"));
 }
 
 #[test]
 fn random_ram_holds_no_record() {
     for (name, byte) in [("zeros", 0), ("ones", 0xff), ("pattern", 0xa5)] {
-        assert_eq!(decode(name, &[byte; 268]), ALL_UNKNOWN);
+        assert_eq!(decode(name, &[byte; DUMP]), ALL_UNKNOWN);
     }
 }
 
@@ -195,10 +248,12 @@ fn a_change_of_any_byte_makes_only_its_record_unknown() {
         (CLOCK..CLOCK + 48, "clock_record = unknown"),
         (CODE..CODE + 32, "code_record = unknown"),
         (
-            SECOND_CORE..SECOND_CORE + 12,
+            SECOND_CORE..SECOND_CORE + 32,
             "second_core_record = unknown",
         ),
         (TEST..TEST + 12, "test_record = unknown"),
+        (MARK..MARK + 12, "step_mark = none"),
+        (STEP..STEP + 44, "step_record = unknown"),
     ];
     for index in 0..whole.len() {
         let mut dump = whole;
@@ -206,7 +261,7 @@ fn a_change_of_any_byte_makes_only_its_record_unknown() {
         let output = decode("changed", &dump);
         let unknown: Vec<_> = output
             .lines()
-            .filter(|line| line.ends_with("unknown"))
+            .filter(|line| line.ends_with("unknown") || line.ends_with("none"))
             .collect();
         let expected: Vec<_> = records
             .iter()
@@ -251,7 +306,7 @@ fn every_clock_result_has_its_text() {
         (0x51, "not a known result"),
     ];
     for (result, text) in results {
-        let mut dump = [0; 268];
+        let mut dump = [0; DUMP];
         put(&mut dump, CLOCK, &clock_record(result, 0));
         let output = decode("result", &dump);
         let expected = format!("clock_result = 0x{result:02x}\nclock_result_text = {text}\n");
@@ -262,7 +317,7 @@ fn every_clock_result_has_its_text() {
 
 #[test]
 fn an_extreme_tick_count_is_printed() {
-    let mut dump = [0; 268];
+    let mut dump = [0; DUMP];
     put(&mut dump, CLOCK, &clock_record(0x50, u32::MAX));
     assert!(decode("extreme", &dump).contains("clock_ticks = 4294967295\n"));
 }

@@ -485,6 +485,16 @@ song-times-model FILE CODE="32:8:64:lru:746/484" DATA="32:8:64:lru:473/473" INTE
     @scripts/emulator-runner run -- song-times-with-caches target/device/vave-firmware-test.bin target/device/song-times-model.txt "$2" "$3" "$4"
     @scripts/song-times-table --model "$1" target/device/song-times-model.txt
 
+# Print what both cores of the unit take for the songs together, beside one alone, and how the work of one slows the other one down. FILE holds the output of just unit-step 8, and the source has to be that of the image
+[group('device')]
+core-times FILE:
+    @scripts/song-times-table --cores "$1"
+
+# Print the times of single instructions, of the interrupt, and what the counters of stalls count. FILE holds the answers to at least 6 status requests, some seconds after just unit test time-instructions
+[group('device')]
+instruction-times FILE:
+    @scripts/song-times-table --instructions "$1"
+
 # Estimate the cycles that each screen of the interface needs, for a whole picture, for a later one, and for the slowest step, from the instructions that the emulator runs. The four scenes of the demo play, then full clips, and then clips with long notes. Fails when a step needs more than 20 % of a block of audio
 [group('device')]
 device-drawing-cost: (device-build "vave-drawing-cost")
@@ -639,6 +649,11 @@ unit-restart: unit-build ram-reader-build
 [group('unit')]
 unit-prove NAME:
     @scripts/flash-gate prove "$1"
+
+# Carry out one step of the test of the second processor with the test build on the unit: 1, 3, 4, 5, 7, 8, or 9. Only the owner may do it, at a terminal and beside the unit. Step 5 also checks the hold in download mode, and step 8 stores its times on the recovery computer
+[group('unit')]
+unit-step NUMBER: unit-build ram-reader-build
+    @scripts/flash-gate step "$1"
 
 # Build and check the timing program with the optimization level s or 3 from a clean commit, run it in the RAM of the unit in download mode, start the firmware of the unit again, and print each measured cost beside the published one and the estimate. It writes no flash. If the unit hangs, a person has to switch it off and on
 [group('unit')]

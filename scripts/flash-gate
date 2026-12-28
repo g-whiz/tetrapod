@@ -12,6 +12,7 @@ usage: flash-gate check IMAGE
        flash-gate unit COMMAND [ARGUMENT]
        flash-gate restart
        flash-gate prove NAME
+       flash-gate step NUMBER
        flash-gate timing LEVEL
 
 Checks a build of this project and writes it to the unit, through the recovery
@@ -34,6 +35,9 @@ vave-firmware-test.
              The recipe unit-build must have built it. Exits with its status.
   restart    restart the unit from download mode and wait until it answers. The
              recipes unit-build and ram-reader-build must have run.
+  step       carry out the step NUMBER of the test of the second processor: 1, 3,
+             4, 5, 7, 8, or 9. Needs the owner at a terminal. Step 5 holds step 6,
+             the check of the hold in download mode. The unit must run a test build.
   prove      in a bootstrap session, trigger the recovery function NAME, check
              what the unit did, and store the result there for flash-attest.
              Uses only the programs that bootstrap has copied there.
@@ -72,6 +76,7 @@ case "$#:${action}" in
     1:bootstrap) image=vave-firmware-test ;;
     1:repeat | 1:restart) ;;
     2:prove) [[ "$2" =~ ^(watchdog|failed-starts|usb-recovery|keep-alive|rec)$ ]] || wrong_usage ;;
+    2:step) [[ "$2" =~ ^[1345789]$ ]] || wrong_usage ;;
     2:timing) [[ "$2" == s || "$2" == 3 ]] || wrong_usage ;;
     2:power) [[ "$2" == on || "$2" == off ]] || wrong_usage ;;
     2:unit) [[ "$2" =~ ^(status|keep-alive|wait|download-mode)$ ]] || wrong_usage ;;
@@ -410,6 +415,17 @@ unit_command() {
     remote_unit unit "${settings[host_directory]}" "${copied[vave-unit]}" "$@"
 }
 
+# A step starts the second processor, so only the owner can start it.
+step_command() {
+    local number="$1"
+    open_terminal
+    printf '\n%s\n' "Step ${number} of the test of the second processor" >&3
+    ask "Type the number of the step:"
+    # shellcheck disable=SC2154
+    [[ "${answer}" == "${number}" ]] || refuse "the number is not that of the step"
+    flasher_command step "${number}"
+}
+
 # Runs a command of flash-unit that needs M-Flasher and restarts the unit. A proof
 # uses the programs of the bootstrap session, so no other commit can give one.
 flasher_command() {
@@ -546,5 +562,6 @@ case "${action}" in
         ;;
     unit) unit_command "${@:2}" ;;
     restart | prove) flasher_command "$@" ;;
+    step) step_command "$2" ;;
     timing) timing "$2" ;;
 esac

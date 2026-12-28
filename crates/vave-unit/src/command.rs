@@ -14,6 +14,7 @@ use crate::{
     message::{KeepAlive, Status, test_command, test_command_name},
     prove::{Proof, prove},
     records::{DUMP_BYTES, Records},
+    step::{self, Task},
 };
 
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(60);
@@ -38,7 +39,7 @@ Talks to the FM-1 that is connected to this computer over USB MIDI.
   test NAME      send a test command to a test build, once its status says that it is
                  one. The names are stop-main-loop, hold-main-loop,
                  stop-audio, stop-masked, panic, fail-starts-stopped,
-                 fail-starts-without-usb, and play-demo
+                 fail-starts-without-usb, play-demo, and time-instructions
   prove NAME     trigger one recovery function of a test build, and end well only
                  if the unit did what it must do. The names are:
                  watchdog       wait until the count of starts is 0, stop the
@@ -55,8 +56,16 @@ Talks to the FM-1 that is connected to this computer over USB MIDI.
                                 on again with REC held, and it is in download mode.
                                 Needs a count of 0, like the first two, and a
                                 boot reason of 0, 1, or 3
+  step NUMBER    carry out a step of the test of the second processor, CPU1, and
+                 end well only if the test may go on. Waits until the count of
+                 starts is 0, sends the command, and prints the result. NUMBER is
+                 1, 3, 4, 5, 7, 8, or 9. Step 5 watches CPU1 for 14 s, sends the
+                 message that asks for download mode, and leaves the unit there.
+                 Step 8 takes some minutes and prints its times as answers to
+                 status requests. Step 9 waits until a person has switched the
+                 unit off for at least 10 s and on again
   download-mode  send the message that asks for download mode
-  records FILE   decode the 268 bytes of RAM from 0x01C7F000 in FILE
+  records FILE   decode the 332 bytes of RAM from 0x01C7F000 in FILE
 
 Prints lines of the form \"name = value\". A time is in seconds since 1970.
 
@@ -72,13 +81,16 @@ Exit status:
   8   the unit runs other firmware than vave-breaker, or for test and prove, no
       test build that says so in its status
   9   another program uses the unit
-  10  the unit is in download mode, for wait and prove
+  10  the unit is in download mode, for wait, prove, and step
   11  prove did not see what the unit must do. Except for 13, every other
       error of prove means that it did not trigger the function
-  12  nobody switched the unit off for prove rec
+  12  nobody switched the unit off for prove rec or step 9
   13  the unit started normally during prove rec, so REC was not held
   14  the boot record could not show whether REC works, so prove
       usb-recovery or keep-alive before rec
+  15  the step did not end as the test needs it, so the test stops
+  16  the unit stopped answering during a step, or it is in download mode without
+      a request. The message says what to do
 ";
 
 /// How a command that worked ended.
@@ -142,6 +154,13 @@ pub fn run<C: Computer>(
                 .and_then(Proof::from_name)
                 .ok_or(Error::Usage)?;
             prove(proof, computer, output)?;
+        }
+        ("step", [name]) => {
+            let task = name
+                .to_str()
+                .and_then(Task::from_name)
+                .ok_or(Error::Usage)?;
+            step::carry_out(task, computer, output)?;
         }
         ("download-mode", []) => {
             Connection::open(computer, Firmware::Any)?.send(DOWNLOAD_MESSAGE)?;

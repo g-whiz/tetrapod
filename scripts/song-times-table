@@ -5,6 +5,8 @@ from pathlib import Path
 
 USAGE = """usage: song-times-table [--emulator] TIMES COST
        song-times-table --model TIMES MODEL
+       song-times-table --cores TIMES
+       song-times-table --instructions TIMES
 
 Prints what the songs of the real engine take, beside the estimate. TIMES holds the
 answers of vave-unit to at least 109 status requests, after the test command play-demo was
@@ -23,6 +25,14 @@ case takes no more instructions than a smaller one of the same kind.
 
 With --model, MODEL holds the same reports from the emulator with a model of the caches.
 The program prints both beside each other.
+
+With --cores, TIMES holds the output of step 8 of the test of the second processor. The
+program prints what one core alone and both together take for each song, and how long
+work from the flash takes on CPU0 beside work of CPU1.
+
+With --instructions, TIMES holds the answers to at least 6 status requests, some seconds
+after the test command time-instructions. The program prints the times of the instructions,
+the parts of the interrupt, and what the counters of stalls count.
 
 Exits 1 when a report is missing or a file holds something else."""
 
@@ -74,9 +84,9 @@ def read_cases():
     return cases, count
 
 
-def read_times(path, cases, with_smallest):
-    """Returns the finished rounds, the three values of every group of the songs, and the
-    mean and the smallest time of every case, or None where no smallest one is taken."""
+def read_values(path, count, source):
+    """Returns the finished rounds and the `count` values of the reports, whose number and
+    order `source` sets."""
     names = "block_mean_permille", "block_slowest_permille", "blocks"
     reports = {}
     held = {}
@@ -92,8 +102,6 @@ def read_times(path, cases, with_smallest):
             first, *values = numbers
             reports[first & 0xFF] = (first >> 8, [*values, blocks, mean << 14 | slowest])
             held = {}
-    means = GROUPS * 3 + len(cases)
-    count = means + with_smallest
     missing = [number for number in range(-(-count // PER_REPORT)) if number not in reports]
     if missing:
         fail(f"{path} lacks the reports {missing}")
@@ -102,7 +110,16 @@ def read_times(path, cases, with_smallest):
         fail(f"{path} holds a report from before the end of the first round")
     values = [value for number in range(len(reports)) for value in reports[number][1]]
     if len(reports) * PER_REPORT - count not in range(PER_REPORT) or any(values[count:]):
-        fail(f"{path} holds other cases than {PROBES.name}")
+        fail(f"{path} holds other cases than {source}")
+    return rounds, values
+
+
+def read_times(path, cases, with_smallest):
+    """Returns the finished rounds, the three values of every group of the songs, and the
+    mean and the smallest time of every case, or None where no smallest one is taken."""
+    means = GROUPS * 3 + len(cases)
+    count = means + with_smallest
+    rounds, values = read_values(path, count, PROBES.name)
     groups = [values[place : place + 3] for place in range(0, GROUPS * 3, 3)]
     smallest = values[means:count] + [None] * (len(cases) - with_smallest)
     return rounds, groups, list(zip(values[GROUPS * 3 : means], smallest))
@@ -174,9 +191,97 @@ def compare(measured_path, model_path):
     return 0
 
 
+def cycles_of(ticks):
+    return ticks * 320 / CRYSTAL_MHZ
+
+
+def show_cores(path):
+    """Prints the measurement of both processors beside each other."""
+    parts = "one core", "both cores", "CPU0", "CPU1", "mixer"
+    works = "code 20 KiB", "code 12 KiB", "constants 20 KiB", "constants 12 KiB"
+    others = "no work", "reads RAM", "the same", "other"
+    of_songs = len(SONGS) * len(parts) * 3
+    of_pairs = len(others) * len(works) * 2
+    rounds, values = read_values(path, of_songs + of_pairs + len(works) + 1, "both_cores.rs")
+    wrong = values[of_songs + of_pairs + len(works)]
+    print(f"thousands of cycles for a block of 128 frames, {rounds} rounds, {wrong} wrong blocks")
+    print(f"{'song':<8} {'part':<11} {'mean':>7} {'slowest':>7} {'largest':>7} {'of block':>8} {'gain':>5}")
+    for number, song in enumerate(SONGS):
+        alone = None
+        for place, part in enumerate(parts):
+            start = (number * len(parts) + place) * 3
+            mean, slowest, largest = values[start : start + 3]
+            mean, slowest = cycles_of(mean / FRACTION), cycles_of(slowest / FRACTION)
+            alone = alone or slowest
+            gain = f" {alone / slowest:5.2f}" if place == 1 and slowest else ""
+            print(
+                f"{song:<8} {part:<11} {mean / 1000:7.1f} {slowest / 1000:7.1f}"
+                f" {cycles_of(largest) / 1000:7.1f} {slowest / BLOCK_CYCLES:8.2f}{gain}"
+            )
+    print("\nthousands of cycles of a run on CPU0, and the runs of CPU1 meanwhile")
+    print(f"{'CPU0':<17} {'CPU1':<10} {'time':>7} {'runs':>7} {'factor':>6}")
+    for place, work in enumerate(works):
+        alone = values[of_songs + of_pairs + place]
+        rows = [("held", alone, 0)]
+        for number, other in enumerate(others):
+            start = of_songs + (number * len(works) + place) * 2
+            rows.append((other, *values[start : start + 2]))
+        for other, time, runs in rows:
+            factor = f"{time / alone:6.2f}" if alone else f"{'-':>6}"
+            print(
+                f"{work:<17} {other:<10} {cycles_of(time / FRACTION**2) / 1000:7.2f}"
+                f" {runs / FRACTION**2:7.2f} {factor}"
+            )
+    if wrong:
+        fail(f"both cores computed {wrong} blocks in another way than one")
+    return 0
+
+
+def show_instructions(path):
+    """Prints the times of single instructions and the counts of the counters of stalls."""
+    cases = (
+        ("nothing", 16 * 32),
+        ("sum of 16 bits, compiler", 16 * 32),
+        ("sum of 16 bits, rep", 16 * 32),
+        ("two sums of products, compiler", 16 * 32),
+        ("two sums of products, rep", 16 * 32),
+        ("copex", 16 * 32),
+        ("64 bytes of flash, miss", 32),
+        ("pfetch", 32),
+        ("64 bytes of flash after pfetch", 32),
+    )
+    parts = "scan of the panel", "USB", "recovery core"
+    counters = "code", "reads", "writes", "cycles"
+    kinds = "additions", "64 lines of constants", "128 lines of code"
+    wrong_place = len(cases)
+    settings = wrong_place + 1 + 2 * len(parts)
+    count = settings + 2 + len(counters) * len(kinds)
+    rounds, values = read_values(path, count, "instruction_cases.rs")
+    print(f"smallest cycles for each element, {rounds} rounds, {values[wrong_place]} wrong results")
+    for (name, elements), ticks in zip(cases, values):
+        print(f"{name:<32} {cycles_of(ticks) / elements:8.2f}")
+    print("\ncycles of each part of an interrupt, mean and largest")
+    for number, part in enumerate(parts):
+        mean, largest = values[wrong_place + 1 + 2 * number :][:2]
+        print(f"{part:<32} {cycles_of(mean / FRACTION):8.0f} {cycles_of(largest):8.0f}")
+    before, meanwhile = values[settings : settings + 2]
+    print(f"\nthe control of the counters held 0x{before:07x}, and 0x{meanwhile:07x} while they counted")
+    print(f"{'work':<22}" + "".join(f" {counter:>9}" for counter in counters))
+    for number, kind in enumerate(kinds):
+        found = values[settings + 2 + number * len(counters) :][: len(counters)]
+        print(f"{kind:<22}" + "".join(f" {value:9}" for value in found))
+    if values[wrong_place]:
+        fail(f"{values[wrong_place]} results are wrong")
+    return 0
+
+
 def main(argv):
     if argv[:1] == ["--model"] and len(argv) == 3:
         return compare(*argv[1:])
+    if argv[:1] == ["--cores"] and len(argv) == 2:
+        return show_cores(argv[1])
+    if argv[:1] == ["--instructions"] and len(argv) == 2:
+        return show_instructions(argv[1])
     emulated = argv[:1] == ["--emulator"]
     paths = argv[emulated:]
     if len(paths) != 2 or paths[0] in ("-h", "--help"):

@@ -2070,6 +2070,98 @@ case_restart_goes_on_without_the_connection() {
     same "$(<fake/unit)" running
 }
 
+case_flash_after_the_message_needs_a_held_processor() {
+    local reason
+    for reason in 2 lost; do
+        fake boot-reason "${reason}"
+        printf 'running\n' >fake/unit
+        refuses "the boot record does not show that the second processor is held, so nothing is written. Switch the unit off for at least 10 s, hold REC"
+        lacks output "just unit-restart"
+    done
+    rm fake/set/boot-reason
+    fake hold-failed yes
+    printf 'running\n' >fake/unit
+    refuses "the boot record does not show that the second processor is held"
+    rm fake/set/hold-failed
+    fake run-ram fails
+    printf 'running\n' >fake/unit
+    refuses "the boot record does not show that the second processor is held"
+}
+
+case_flash_in_download_mode_needs_a_record_without_a_failed_hold() {
+    mkdir state/vave-breaker
+    printf 'time = %s\nbattery = 700\n' "$(date +%s)" >state/vave-breaker/status
+    printf 'download\n' >fake/unit
+    fake hold-failed yes
+    refuses "the boot record does not show that the second processor is held"
+}
+
+take_step() {
+    build_unit_tool
+    build_ram_reader
+    attended "$1" "$2" -- flash-gate step "$2"
+}
+
+case_step_needs_the_owner_at_a_terminal() {
+    unattended 1 flash-gate step 3
+    contains output "refused: there is no terminal at which the owner can answer"
+    attended 1 4 -- flash-gate step 3
+    contains output "refused: the number is not that of the step"
+    same "$(count 'ssh ')" 0
+    unattended 2 flash-gate step 2
+    unattended 2 flash-gate step 6
+}
+
+case_step_that_passes() {
+    take_step 0 3
+    contains output "sent = second-core-3"
+    contains output "step 3 has passed"
+    same "$(count 'm-flasher run-ram')" 0
+    same "$(count 'uhubctl off')" 0
+}
+
+case_step_that_stops() {
+    fake step-exit 16
+    take_step 1 4
+    contains output "stopped and undecided"
+    contains output "failed: step 4 ended with status 16, so the test stops"
+    same "$(count 'm-flasher run-ram')" 0
+}
+
+case_step_5_checks_the_hold_and_restarts() {
+    take_step 0 5
+    in_order "uhubctl off" "vave-unit step 5" "0x01C7F000:332" "0x01C7F700:12" "sleep 2" "0x01C7F700:12" "m-flasher restart" "vave-unit wait"
+    contains output "the second processor stands still in download mode"
+    contains output "step 5 has passed"
+}
+
+step_5_stops() {
+    printf 'running\n' >fake/unit
+    take_step 1 5
+    contains output "failed: $1"
+    contains output "The step is stopped and undecided. Send nothing more to the unit. Switch the unit off for at least 10 s, hold REC"
+    same "$(count 'm-flasher restart')" 0
+}
+
+case_step_5_stops_without_a_proof_of_the_hold() {
+    fake counter moves
+    step_5_stops "the second processor still runs"
+    fake counter unreadable
+    step_5_stops "the counter of the second processor could not be read"
+    rm fake/set/counter
+    fake mailbox 0000
+    step_5_stops "the mailbox holds no counter"
+    fake found-running no
+    step_5_stops "the second processor was held before the message came"
+    fake found-running yes
+    fake hold-failed yes
+    step_5_stops "the boot record names a failed hold"
+    fake boot-reason 3
+    step_5_stops "the boot record gives another reason"
+    fake run-ram fails
+    step_5_stops "the boot record could not be read"
+}
+
 case_restart_goes_on_when_the_records_take_too_long() {
     build_unit_tool
     build_ram_reader
@@ -2412,7 +2504,8 @@ case_timing_needs_a_unit() {
 case_timing_needs_a_whole_write() {
     write_fails failed "failed: the write is not verified"
     timing_fails "refused: a write is incomplete, so nothing may restart the unit"
-    same "$(count 'm-flasher run-ram')" 0
+    # The write has read the records.
+    same "$(count 'm-flasher run-ram')" 1
 }
 
 case_timing_leaves_a_bootstrap_session_alone() {
