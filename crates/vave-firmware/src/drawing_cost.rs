@@ -435,8 +435,7 @@ impl Device {
                 self.tap(Control::Button(Button::Fx));
                 self.tap(edit);
                 if let Some(screen) = screen {
-                    self.play_whole();
-                    self.measure(screen);
+                    self.measure_fast(screen);
                 }
             }
             self.tap(home);
@@ -461,13 +460,23 @@ impl Device {
         self.tap(home);
     }
 
-    /// Plays every block of about a third of a second, so that the screen sees how fast its
-    /// values move.
-    fn play_whole(&mut self) {
-        for _ in 0..FAST_BLOCKS {
+    /// Measures a screen as [`measure`](Self::measure) does, but plays every block, so that the
+    /// screen sees how fast its values move.
+    fn measure_fast(&mut self, screen: &str) {
+        self.play_whole(FAST_BLOCKS);
+        name(SCREEN, screen);
+        self.picture.forget();
+        for _ in 0..=LATER_PICTURES {
+            self.measure_picture();
+            self.play_whole(BLOCKS_BETWEEN);
+        }
+    }
+
+    fn play_whole(&mut self, blocks: u32) {
+        for _ in 0..blocks {
             self.sound.render(self.session, self.block);
         }
-        self.blocks += FAST_BLOCKS;
+        self.blocks += blocks;
         self.interface.advance(self.session, self.now());
     }
 

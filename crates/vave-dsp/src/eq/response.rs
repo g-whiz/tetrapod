@@ -59,9 +59,26 @@ impl Response {
     /// Returns the level at a frequency from 1 to 21,000 Hz.
     #[must_use]
     pub fn decibels(&self, hertz: f32) -> f32 {
-        /// The decibels of a power that doubles.
-        const DOUBLED: f32 = 3.010_3;
-        let angle = tan(PI / SAMPLE_RATE * hertz);
+        DOUBLED * log2(self.power(angle(hertz)))
+    }
+
+    /// Returns the lowest and the highest level of all these responses at a frequency from 1 to
+    /// 21,000 Hz, or 0 dB twice if there is none.
+    ///
+    /// It takes far less time than a call of [`decibels`](Self::decibels) for each of them.
+    #[must_use]
+    pub fn range(responses: &[Self], hertz: f32) -> (f32, f32) {
+        let angle = angle(hertz);
+        let powers = responses.iter().map(|response| response.power(angle));
+        let ends = powers.fold(None, |ends: Option<(f32, f32)>, power| {
+            let (low, high) = ends.unwrap_or((power, power));
+            Some((low.min(power), high.max(power)))
+        });
+        let (low, high) = ends.unwrap_or((1.0, 1.0));
+        (DOUBLED * log2(low), DOUBLED * log2(high))
+    }
+
+    fn power(&self, angle: f32) -> f32 {
         let [low, first, second, high] = self.inverses.map(|inverse| {
             let ratio = angle * inverse;
             ratio * ratio
@@ -74,6 +91,13 @@ impl Response {
             let distance = (1.0 - square) * (1.0 - square);
             power *= (distance + square * boost) / (distance + square * cut);
         }
-        DOUBLED * log2(power)
+        power
     }
+}
+
+/// The decibels of a power that doubles.
+const DOUBLED: f32 = 3.010_3;
+
+fn angle(hertz: f32) -> f32 {
+    tan(PI / SAMPLE_RATE * hertz)
 }

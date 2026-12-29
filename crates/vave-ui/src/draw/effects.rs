@@ -116,7 +116,7 @@ pub(super) fn insert_page(canvas: &mut Canvas<'_>, interface: &Interface, sessio
         if live.is_blurred {
             blurred_picture(canvas, &live, area, full);
         } else {
-            insert_picture(canvas, &live.at(0.5), area, (full, theme::PANEL));
+            insert_picture(canvas, &live.effect, area, (full, theme::PANEL));
         }
     }
     let place = Place::Insert(interface.slot());
@@ -354,28 +354,48 @@ impl LiveEffect {
 
 /// The heights that the picture of an effect reaches while its values move.
 struct Way {
-    heights: [Height; Way::CURVES],
+    heights: Heights,
     /// The peaks of each curve, which are narrower than the steps from one curve to the next.
-    crests: [[Option<(f32, f32)>; 2]; Way::CURVES],
+    crests: [[Option<(f32, f32)>; 2]; CURVES],
+}
+
+/// The curves that stand for the whole way of the values.
+const CURVES: usize = 5;
+
+enum Heights {
+    /// The curves of an equalizer share most of their work.
+    Eq([eq::Response; CURVES]),
+    Other([Height; CURVES]),
 }
 
 impl Way {
-    const CURVES: usize = 5;
-
     fn new(live: &LiveEffect) -> Self {
-        const PARTS: [f32; Way::CURVES] = [0.0, 0.25, 0.5, 0.75, 1.0];
+        const PARTS: [f32; CURVES] = [0.0, 0.25, 0.5, 0.75, 1.0];
         let effects = PARTS.map(|part| live.at(part));
-        let heights = effects.map(|effect| Height::of(&effect));
-        let mut crests = [[None; 2]; Self::CURVES];
-        for ((crests, height), effect) in crests.iter_mut().zip(&heights).zip(&effects) {
-            *crests = height.crests(effect);
+        let mut crests = [[None; 2]; CURVES];
+        for (crests, effect) in crests.iter_mut().zip(&effects) {
+            *crests = Height::of(effect).crests(effect);
         }
+        let heights = if live.effect.kind() == Some(EffectKind::Eq) {
+            Heights::Eq(effects.each_ref().map(equalizer))
+        } else {
+            Heights::Other(effects.each_ref().map(Height::of))
+        };
         Self { heights, crests }
     }
 
     /// Returns the lowest and the highest place of the picture above a place.
     fn at(&self, place: f32) -> (f32, f32) {
-        let heights = self.heights.iter().map(|height| height.at(place));
+        let ends = match &self.heights {
+            Heights::Eq(responses) => {
+                let (low, high) = eq::Response::range(responses, hertz(place));
+                (level_height(low), level_height(high))
+            }
+            Heights::Other(heights) => {
+                let heights = heights.iter().map(|height| height.at(place));
+                heights.fold((1.0, 0.0), widened)
+            }
+        };
         let pairs = self.crests.iter().zip(self.crests.iter().skip(1));
         let crests = pairs
             .flat_map(|(from, to)| from.iter().zip(to))
@@ -386,30 +406,27 @@ impl Way {
                     .contains(&part)
                     .then(|| first + part * (last - first))
             });
-        heights
-            .chain(crests)
-            .fold((1.0, 0.0), |(low, high), height| {
-                (height.min(low), height.max(high))
-            })
+        crests.fold(ends, widened)
     }
+}
+
+fn widened((low, high): (f32, f32), height: f32) -> (f32, f32) {
+    (height.min(low), height.max(high))
 }
 
 /// Draws the picture of an effect whose values move too fast for the display, as the area that
 /// its curve crosses.
 fn blurred_picture(canvas: &mut Canvas<'_>, live: &LiveEffect, area: Area, colour: Colour) {
     const STEP: usize = 4;
+    const CYCLES: u32 = 5 * PLACE_CYCLES;
     let back = theme::PANEL;
-    let way = Way::new(live);
-    let cycles_of_curve = match live.effect.kind() {
-        Some(EffectKind::Eq) => 2 * PLACE_CYCLES,
-        _ => PLACE_CYCLES,
-    };
-    let cycles = (STEP, 6 * cycles_of_curve);
+    let mut way = None;
+    let mut at = |place| way.get_or_insert_with(|| Way::new(live)).at(place);
     let crossed = [Layer::Below(back.mixed(colour, 150))];
     let [below, _] = filled(colour, back);
-    dear_curve(canvas, area, cycles, &crossed, |place| way.at(place).1);
+    dear_curve(canvas, area, (STEP, CYCLES), &crossed, |place| at(place).1);
     let below = [Layer::Below(back), below];
-    dear_curve(canvas, area, cycles, &below, |place| way.at(place).0);
+    dear_curve(canvas, area, (STEP, CYCLES), &below, |place| at(place).0);
 }
 
 /// The height of the picture of an insert effect at each place, both from 0 to 1.
@@ -461,12 +478,7 @@ impl Height {
         match self {
             Self::Filter(response) => response.at(place),
             Self::Distortion(wave) => wave.at(place),
-            Self::Eq(response) => {
-                /// The decibels between the middle and an edge of the picture.
-                const RANGE: f32 = 24.0;
-                let hertz = LOWEST_HERTZ * exp2(Response::OCTAVES * place);
-                0.5 + response.decibels(hertz) / (2.0 * RANGE)
-            }
+            Self::Eq(response) => level_height(response.decibels(hertz(place))),
             Self::Compressor => place.min(0.5) + 0.25 * (place - 0.5).max(0.0),
             Self::Gate if place < 0.25 => 0.0,
             Self::Gate if place < 0.6 => 0.9,
@@ -479,6 +491,18 @@ impl Height {
 
 /// The frequency at the left edge of the pictures of filters.
 const LOWEST_HERTZ: f32 = 20.0;
+
+/// Returns the frequency at a place of the picture of an equalizer.
+fn hertz(place: f32) -> f32 {
+    LOWEST_HERTZ * exp2(Response::OCTAVES * place)
+}
+
+/// Returns the height of a level in the picture of an equalizer.
+fn level_height(decibels: f32) -> f32 {
+    /// The decibels between the middle and an edge of the picture.
+    const RANGE: f32 = 24.0;
+    0.5 + decibels / (2.0 * RANGE)
+}
 
 /// Returns what an equalizer does to each frequency.
 fn equalizer(effect: &Effect) -> eq::Response {
@@ -511,7 +535,7 @@ fn insert_picture(
     };
     let line = [Layer::Line(LINE, colour)];
     let filled = filled(colour, back);
-    let height = Height::of(effect);
+    let mut height = None;
     let (step, cycles) = match kind {
         EffectKind::Filter => (3, PLACE_CYCLES),
         EffectKind::Eq => (3, 2 * PLACE_CYCLES),
@@ -523,6 +547,7 @@ fn insert_picture(
         EffectKind::Filter | EffectKind::Eq | EffectKind::Compressor | EffectKind::Gate => &filled,
     };
     dear_curve(canvas, area, (step, cycles), layers, |place| {
+        let height = height.get_or_insert_with(|| Height::of(effect));
         height.at(place)
     });
 }

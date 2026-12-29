@@ -593,6 +593,11 @@ fn the_picture_of_an_equalizer_has_its_analytic_response() {
                 (level - expected).abs() < 0.05,
                 "{bands:?} at {hertz} Hz: {level} instead of {expected}"
             );
+            let quiet = eq::Response::new(shelf(FLAT), peak(FLAT), peak(FLAT), shelf(FLAT));
+            let (lowest, highest) = eq::Response::range(&[quiet, response], hertz);
+            let level = response.decibels(hertz);
+            assert!((lowest - level.min(0.0)).abs() < 0.001);
+            assert!((highest - level.max(0.0)).abs() < 0.001);
         }
     }
 }
