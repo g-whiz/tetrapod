@@ -6,11 +6,7 @@ use core::{f32::consts::PI, mem};
 mod fixed;
 
 use crate::{
-    SAMPLE_RATE, TICK_FRAMES,
-    gain::{FADE_SHAPE, POINT_FRAMES},
-    parameter::parameter,
-    ramp::Ramps,
-    tan,
+    SAMPLE_RATE, TICK_FRAMES, choice_fade::ChoiceFade, parameter::parameter, ramp::Ramps, tan,
 };
 
 pub use fixed::{BandPass, FixedFilter, HighPass};
@@ -71,7 +67,7 @@ pub struct Filter {
     shape: Ramps<2, TICK_FRAMES>,
     /// The parameters from which the targets of `shape` come.
     parameters: (Cutoff, Resonance),
-    output: OutputFade,
+    output: ChoiceFade<Output>,
     states: [[f32; 2]; 2],
 }
 
@@ -82,7 +78,7 @@ impl Filter {
         Self {
             shape: Ramps::new(shape(cutoff, resonance)),
             parameters: (cutoff, resonance),
-            output: OutputFade::new(output),
+            output: ChoiceFade::new(output),
             states: [[0.0; 2]; 2],
         }
     }
@@ -135,7 +131,7 @@ impl Filter {
             if fading == 0 {
                 break;
             }
-            let line = self.output.old_share.line();
+            let line = self.output.old_share();
             let (new, old) = (self.output.new, self.output.old);
             self.run_with(fading, &mut channels, |frame| {
                 let mut line = line.after(frame);
@@ -145,7 +141,7 @@ impl Filter {
                     new + old_share * (pick(old, input, low, band) - new)
                 }
             });
-            self.output.old_share.skip(fading);
+            self.output.skip(fading);
             resting -= fading;
         }
         match self.output.new {
@@ -178,56 +174,6 @@ impl Filter {
             }
             done += count;
         }
-    }
-}
-
-/// The output of a filter, and the change to it from another one.
-#[derive(Clone, Debug)]
-struct OutputFade {
-    old: Output,
-    new: Output,
-    /// The output that follows when the change is over.
-    wanted: Output,
-    /// The number of points of [`FADE_SHAPE`] that have begun.
-    points: usize,
-    old_share: Ramps<1, POINT_FRAMES>,
-}
-
-impl OutputFade {
-    const fn new(output: Output) -> Self {
-        Self {
-            old: output,
-            new: output,
-            wanted: output,
-            points: FADE_SHAPE.len(),
-            old_share: Ramps::new([0.0]),
-        }
-    }
-
-    /// Returns how many of the next `limit` frames belong to one straight part of a change,
-    /// or 0 without a change. It starts the next part or the next change if one is due.
-    fn moving_frames(&mut self, limit: usize) -> usize {
-        let moving = self.old_share.moving_frames(limit);
-        if moving > 0 || limit == 0 {
-            return moving;
-        }
-        if self.points >= FADE_SHAPE.len() {
-            if self.wanted == self.new {
-                return 0;
-            }
-            *self = Self {
-                old: self.new,
-                new: self.wanted,
-                wanted: self.wanted,
-                points: 0,
-                old_share: Ramps::new([1.0]),
-            };
-        }
-        if let Some(share) = FADE_SHAPE.get(self.points) {
-            self.old_share.set_target([*share]);
-            self.points += 1;
-        }
-        self.old_share.moving_frames(limit)
     }
 }
 

@@ -55,11 +55,23 @@ impl State {
     }
 }
 
+/// Which parameters of an insert move, of those that a modulator can move.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Moves {
+    /// None of them.
+    Nothing,
+    /// The usual ones, which leave a distortion its plain curve.
+    Usual,
+    /// All of them.
+    Everything,
+}
+
 /// What the first slot holds in a kernel, while the others are empty.
 pub(super) struct Single {
     module: Option<&'static ModuleDescriptor>,
-    /// Whether every parameter that a modulator can move moves.
-    moves: bool,
+    moves: Moves,
+    /// Values of parameters by their numbers, over those that every kernel sets.
+    settings: &'static [(u8, Norm)],
     /// The largest sample.
     level: f32,
 }
@@ -75,7 +87,8 @@ impl Single {
 
 pub(super) const NONE: Single = Single {
     module: None,
-    moves: true,
+    moves: Moves::Usual,
+    settings: &[],
     level: 1.0,
 };
 
@@ -87,8 +100,37 @@ pub(super) const ONE_DISTORTION: Single = Single {
     ..Single::moving(&DISTORTION)
 };
 
+/// The entries of the list of types that a distortion has.
+const DISTORTION_TYPES: u8 = 8;
+
+/// A distortion with other settings.
+const fn one_distortion_of(settings: &'static [(u8, Norm)]) -> Single {
+    Single {
+        settings,
+        ..ONE_DISTORTION
+    }
+}
+
+pub(super) const TUBE: Single = one_distortion_of(&[(1, Norm::for_choice(1, DISTORTION_TYPES))]);
+pub(super) const HARD: Single = one_distortion_of(&[(1, Norm::for_choice(2, DISTORTION_TYPES))]);
+pub(super) const FOLD: Single = one_distortion_of(&[(1, Norm::for_choice(3, DISTORTION_TYPES))]);
+pub(super) const SINE_FOLD: Single =
+    one_distortion_of(&[(1, Norm::for_choice(4, DISTORTION_TYPES))]);
+pub(super) const RECTIFY: Single = one_distortion_of(&[(1, Norm::for_choice(5, DISTORTION_TYPES))]);
+pub(super) const BITS: Single = one_distortion_of(&[(1, Norm::for_choice(6, DISTORTION_TYPES))]);
+pub(super) const RATE: Single = one_distortion_of(&[(1, Norm::for_choice(7, DISTORTION_TYPES))]);
+pub(super) const BIASED: Single = one_distortion_of(&[(3, AT_REST)]);
+pub(super) const TILTED: Single = one_distortion_of(&[(4, AT_REST)]);
+pub(super) const MIXED: Single = one_distortion_of(&[(5, AT_REST)]);
+
+/// A distortion whose parameters all move, with the curve that takes the longest.
+pub(super) const DISTORTION_MOVING: Single = Single {
+    moves: Moves::Everything,
+    ..SINE_FOLD
+};
+
 pub(super) const ONE_EQ_AT_REST: Single = Single {
-    moves: false,
+    moves: Moves::Nothing,
     ..ONE_EQ
 };
 
@@ -100,13 +142,24 @@ pub(super) const ONE_RING_MODULATOR: Single = Single::moving(&RING_MODULATOR);
 /// Reports two blocks of one insert, after the block in which it enters the slot.
 pub(super) fn run_single(memory: &mut Memory, single: &Single, emit: &mut dyn FnMut(Event)) {
     let state = start(memory);
-    load(&mut state.modulation, [single.module, None, None]);
+    load(
+        &mut state.modulation,
+        [single.module, None, None],
+        single.moves,
+    );
+    let place = InsertIndex::all().map(Place::Insert).next();
+    for (number, value) in single.settings {
+        if let Some(place) = place
+            && let Some(target) = state.modulation.patch().parameter(place, *number)
+        {
+            change(&mut state.modulation, &PatchChange::Base(target, *value));
+        }
+    }
     follow(state);
-    if !single.moves {
+    if single.moves == Moves::Nothing {
         for index in ConnectionIndex::all() {
             change(&mut state.modulation, &PatchChange::Connection(index, None));
         }
-        let place = InsertIndex::all().map(Place::Insert).next();
         if let Some((place, module)) = place.zip(single.module) {
             for number in numbers(module) {
                 if let Some(target) = state.modulation.patch().parameter(place, number) {
@@ -148,7 +201,7 @@ pub(super) fn run(memory: &mut Memory, emit: &mut dyn FnMut(Event)) {
     for block in 0..BLOCKS {
         for (start, modules) in &CHANGES {
             if *start == block {
-                load(&mut state.modulation, *modules);
+                load(&mut state.modulation, *modules, Moves::Usual);
                 if let Some(inserts) = &mut state.inserts {
                     InsertIndex::all().for_each(|index| inserts.renew(index));
                 }
@@ -167,6 +220,11 @@ fn change(modulation: &mut TrackModulation, change: &PatchChange) {
     debug_assert!(result.is_ok(), "{change:?} gave {result:?}");
 }
 
+/// Returns whether a kernel with the usual patch sets this parameter of an insert.
+fn is_usual(module: &ModuleDescriptor, number: u8) -> bool {
+    module.kind() != DISTORTION.kind() || matches!(number, 2 | 6)
+}
+
 /// Returns the numbers of all parameters of an insert, except its switch.
 fn numbers(module: &ModuleDescriptor) -> impl Iterator<Item = u8> {
     let parameters = module.parameters().iter();
@@ -175,9 +233,13 @@ fn numbers(module: &ModuleDescriptor) -> impl Iterator<Item = u8> {
         .filter(|number| *number != 0)
 }
 
-/// Gives the slots their modules and moves every parameter that a modulator can move.
+/// Gives the slots their modules and moves the parameters that a modulator can move.
 #[inline(never)]
-fn load(modulation: &mut TrackModulation, modules: [Option<&'static ModuleDescriptor>; INSERTS]) {
+fn load(
+    modulation: &mut TrackModulation,
+    modules: [Option<&'static ModuleDescriptor>; INSERTS],
+    moves: Moves,
+) {
     for index in ConnectionIndex::all() {
         change(modulation, &PatchChange::Connection(index, None));
     }
@@ -186,7 +248,11 @@ fn load(modulation: &mut TrackModulation, modules: [Option<&'static ModuleDescri
         let place = Place::Insert(index);
         change(modulation, &PatchChange::Module(place, module));
         let slots = iter::repeat_with(SlotIndex::all).flatten();
-        for (number, slot) in module.into_iter().flat_map(numbers).zip(slots) {
+        let numbers = module.into_iter().flat_map(|module| {
+            numbers(module)
+                .filter(move |number| moves == Moves::Everything || is_usual(module, *number))
+        });
+        for (number, slot) in numbers.zip(slots) {
             let Some(target) = modulation.patch().parameter(place, number) else {
                 continue;
             };

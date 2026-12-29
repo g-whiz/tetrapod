@@ -426,6 +426,10 @@ fn inserts(kernels: &[KernelCycles]) -> Result<Vec<CostFigure>, CostTableError> 
     for (name, kind) in [
         ("insert-filter", InsertKind::Filter),
         ("insert-distortion", InsertKind::Distortion),
+        (
+            "insert-distortion-moving",
+            InsertKind::DistortionWithOptions,
+        ),
         ("insert-eq-at-rest", InsertKind::EqAtRest),
         ("insert-eq", InsertKind::Eq),
         ("insert-compressor", InsertKind::Compressor),

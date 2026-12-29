@@ -93,12 +93,12 @@ macro_rules! moved {
     ($($number:literal)*) => {
         &[
             $((Part::Instrument, $number),)*
-            (Part::Insert(0), 1),
             (Part::Insert(0), 2),
+            (Part::Insert(0), 6),
             (Part::Insert(1), 2),
             (Part::Insert(1), 3),
-            (Part::Insert(2), 1),
             (Part::Insert(2), 2),
+            (Part::Insert(2), 6),
             (Part::Channel, 4),
             (Part::Channel, 5),
             (Part::Channel, 6),
@@ -444,7 +444,7 @@ fn set_up(patch: &mut Patch, sound: &Sound) {
     for (number, value) in sound.settings {
         set(patch, Place::Instrument, *number, *value);
     }
-    let of_inserts = [(0, 1, Norm::HALF), (1, 2, Norm::HALF), (2, 1, Norm::HALF)];
+    let of_inserts = [(0, 2, Norm::HALF), (1, 2, Norm::HALF), (2, 2, Norm::HALF)];
     for (index, number, value) in of_inserts {
         if let Ok(index) = InsertIndex::new(index) {
             set(patch, Place::Insert(index), number, value);

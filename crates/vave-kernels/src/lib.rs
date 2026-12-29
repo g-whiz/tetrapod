@@ -183,7 +183,7 @@ const GENERAL: &[Kernel] = &[
     Kernel::from_state(
         "store-usual",
         project::run_usual,
-        (56, 0xd1bc_c92a_8ed8_071f),
+        (56, 0xc180_63ef_6087_9e38),
     ),
     Kernel::from_state(
         "store-largest",

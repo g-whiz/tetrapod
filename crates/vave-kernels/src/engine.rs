@@ -82,6 +82,61 @@ pub(crate) const KERNELS: &[Kernel] = &[
         (20, 0x1783_cd03_a489_de0d),
     ),
     Kernel::from_state(
+        "insert-distortion-tube",
+        |memory, emit| inserts::run_single(memory, &inserts::TUBE, emit),
+        (20, 0xeef6_11cc_18c6_944c),
+    ),
+    Kernel::from_state(
+        "insert-distortion-hard",
+        |memory, emit| inserts::run_single(memory, &inserts::HARD, emit),
+        (20, 0x0710_c110_b1a3_059d),
+    ),
+    Kernel::from_state(
+        "insert-distortion-fold",
+        |memory, emit| inserts::run_single(memory, &inserts::FOLD, emit),
+        (20, 0x0710_c110_b1a3_059d),
+    ),
+    Kernel::from_state(
+        "insert-distortion-sine-fold",
+        |memory, emit| inserts::run_single(memory, &inserts::SINE_FOLD, emit),
+        (20, 0x8855_48b9_9751_5176),
+    ),
+    Kernel::from_state(
+        "insert-distortion-rectify",
+        |memory, emit| inserts::run_single(memory, &inserts::RECTIFY, emit),
+        (20, 0x0b8c_115a_8ab9_c728),
+    ),
+    Kernel::from_state(
+        "insert-distortion-bits",
+        |memory, emit| inserts::run_single(memory, &inserts::BITS, emit),
+        (20, 0xbb5a_77d2_977b_2ef9),
+    ),
+    Kernel::from_state(
+        "insert-distortion-rate",
+        |memory, emit| inserts::run_single(memory, &inserts::RATE, emit),
+        (20, 0x43bc_5328_ef61_49ec),
+    ),
+    Kernel::from_state(
+        "insert-distortion-bias",
+        |memory, emit| inserts::run_single(memory, &inserts::BIASED, emit),
+        (20, 0xfb30_8caa_836a_527f),
+    ),
+    Kernel::from_state(
+        "insert-distortion-tone",
+        |memory, emit| inserts::run_single(memory, &inserts::TILTED, emit),
+        (20, 0x008d_d409_88f2_8bdb),
+    ),
+    Kernel::from_state(
+        "insert-distortion-mix",
+        |memory, emit| inserts::run_single(memory, &inserts::MIXED, emit),
+        (20, 0x41cd_358a_8673_314d),
+    ),
+    Kernel::from_state(
+        "insert-distortion-moving",
+        |memory, emit| inserts::run_single(memory, &inserts::DISTORTION_MOVING, emit),
+        (20, 0x1644_2610_f860_16c8),
+    ),
+    Kernel::from_state(
         "insert-eq-at-rest",
         |memory, emit| inserts::run_single(memory, &inserts::ONE_EQ_AT_REST, emit),
         (20, 0xa154_07fb_8c3e_1542),

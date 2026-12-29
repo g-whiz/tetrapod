@@ -1,12 +1,13 @@
 use vave_dsp::{
     Frequency, compressor,
     compressor::Compressor,
+    distortion::{Bias, Distortion, Drive, Kind, Mix as DistortionMix, Options, Tone},
     eq::{BandFrequency, Eq, Gain, Peak, Quality, Shelf},
     gate,
     gate::Gate,
     ring_modulator::{Mix, RingModulator},
 };
-use vave_engine::{COMPRESSOR, EQ, GATE, RING_MODULATOR};
+use vave_engine::{COMPRESSOR, DISTORTION, EQ, GATE, RING_MODULATOR};
 use vave_mod::{ModuleDescriptor, Norm};
 
 use super::{ALL, Rack, TICK, Tick, bits, tone};
@@ -148,6 +149,34 @@ fn silence_stays_silent_at_any_setting() {
         for _ in 0..5 {
             let output = rack.process([[0.0; TICK]; 2]);
             assert_eq!(output, [[0.0; TICK]; 2], "change {change}");
+        }
+    }
+}
+
+#[test]
+fn a_distortion_gives_the_bits_of_its_kernel_with_each_type() {
+    for (entry, kind) in (0..).zip(Kind::ALL) {
+        let mut rack = Rack::new(Some(&DISTORTION));
+        rack.set(1, Norm::for_choice(entry, 8));
+        rack.set(2, Norm::HALF);
+        rack.set(3, Norm::saturating(20_000));
+        rack.set(4, Norm::saturating(10_000));
+        rack.set(5, Norm::saturating(25_000));
+        rack.process([[0.0; TICK]; 2]);
+        let options = Options::new(
+            kind,
+            Bias::new(rack.value(3)).unwrap(),
+            Tone::new(rack.value(4)).unwrap(),
+            DistortionMix::new(rack.value(5)).unwrap(),
+        );
+        let mut distortion = Distortion::with_options(Drive::new(rack.value(2)).unwrap(), options);
+        let [mut left, mut right] = [[0.0; TICK]; 2];
+        distortion.process(&mut left, &mut right);
+        for tick in 0..40 {
+            let input = tone(110.0, 0.1, tick);
+            let [mut left, mut right] = input;
+            distortion.process(&mut left, &mut right);
+            assert_eq!(bits(rack.process(input)), bits([left, right]), "{kind:?}");
         }
     }
 }

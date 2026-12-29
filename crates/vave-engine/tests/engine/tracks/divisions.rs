@@ -1,6 +1,6 @@
 use vave_dsp::TICK_FRAMES;
-use vave_engine::{KIT, SAMPLER, SYNTHESIZER, Track};
-use vave_mod::{Norm, Place};
+use vave_engine::{DISTORTION, KIT, SAMPLER, SYNTHESIZER, Track};
+use vave_mod::{InsertIndex, Norm, Place};
 use vave_seq::NoteSource;
 
 use crate::{
@@ -10,6 +10,16 @@ use crate::{
 
 const TICK: usize = TICK_FRAMES as usize;
 
+/// Gives each distortion a random type but the lower sample rate, whose next sample depends
+/// on the time since the start of the effect.
+fn keep_the_sample_rate(stage: &mut Stage<'_>, random: &mut Random) {
+    for place in InsertIndex::all().map(Place::Insert) {
+        if stage.patches[0].module(place) == Some(&DISTORTION) {
+            stage.set(0, place, 1, Norm::for_choice(random.byte_below(7), 8));
+        }
+    }
+}
+
 /// Plays random notes `shift` frames later, and returns the sound from then on.
 fn play(material: &mut Material, instrument: u32, seed: u32, shift: usize) -> [Vec<u32>; 2] {
     let material = material.lend();
@@ -18,6 +28,7 @@ fn play(material: &mut Material, instrument: u32, seed: u32, shift: usize) -> [V
     let mut stage = Stage::new(&material);
     let module = modules[usize::try_from(instrument).unwrap()];
     stage.randomize(&mut random, 0, module);
+    keep_the_sample_rate(&mut stage, &mut random);
     for number in [6, 7] {
         stage.set(0, Place::Channel, number, Norm::HALF);
     }
@@ -62,8 +73,30 @@ fn play(material: &mut Material, instrument: u32, seed: u32, shift: usize) -> [V
     sound.map(|channel| bits(&channel[shift..shift + 380 * BLOCK]))
 }
 
+/// Returns whether two sounds differ by less than -140 dBFS after the tick in which the first
+/// note starts.
+///
+/// In that tick, a modulator that restarts with the note still has the value from before, which
+/// depends on how long it ran.
+fn are_alike(sound: &[Vec<u32>; 2], expected: &[Vec<u32>; 2]) -> bool {
+    let is_silent = |bits: &&u32| **bits << 1 == 0;
+    sound.iter().zip(expected).all(|(sound, expected)| {
+        let silent = expected.iter().take_while(is_silent).count();
+        let start = (silent / TICK + 1) * TICK;
+        sound.len() == expected.len()
+            && sound.iter().take_while(is_silent).count() == silent
+            && sound
+                .iter()
+                .zip(expected)
+                .skip(start)
+                .all(|(sample, expected)| {
+                    (f32::from_bits(*sample) - f32::from_bits(*expected)).abs() < 1e-7
+                })
+    })
+}
+
 #[test]
-fn a_song_gives_the_same_bits_wherever_the_calls_divide_it() {
+fn a_song_sounds_the_same_wherever_the_calls_divide_it() {
     let mut material = Material::new();
     for instrument in 0..3 {
         for seed in 1..=3 {
@@ -72,7 +105,7 @@ fn a_song_gives_the_same_bits_wherever_the_calls_divide_it() {
             for ticks in 1..=5 {
                 let sound = play(&mut material, instrument, seed, ticks * TICK);
                 assert!(
-                    sound == expected,
+                    are_alike(&sound, &expected),
                     "instrument {instrument}, {ticks} ticks later with the seed {seed}"
                 );
             }

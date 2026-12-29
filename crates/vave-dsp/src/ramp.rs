@@ -227,6 +227,26 @@ impl<const COUNT: usize, const FRAMES: u16, const GROUP: u16> Ramps<COUNT, FRAME
         limit.min(self.remaining.into())
     }
 
+    /// Moves to other values, and goes on with a change that already leads to them.
+    #[expect(
+        clippy::float_cmp,
+        reason = "a value that differs at all is another one"
+    )]
+    pub(crate) fn change(&mut self, target: [f32; COUNT]) {
+        if self.target != target {
+            self.set_target(target);
+        }
+    }
+
+    /// Returns whether the values stay at `values`.
+    #[expect(
+        clippy::float_cmp,
+        reason = "a value that differs at all is another one"
+    )]
+    pub(crate) fn rest_at(&self, values: [f32; COUNT]) -> bool {
+        self.target == values && self.moving_frames(1) == 0
+    }
+
     /// Returns the values for each of the next frames, of which no more may be used
     /// than [`moving_frames`](Self::moving_frames) allows.
     ///
@@ -320,5 +340,12 @@ impl<const COUNT: usize> Line<COUNT> {
     pub(crate) fn advance(&mut self) -> [f32; COUNT] {
         self.remaining -= 1.0;
         array::from_fn(|place| self.target[place] - self.step[place] * self.remaining)
+    }
+
+    /// The same, and stays at the end of the ramps after they have reached it.
+    #[inline]
+    pub(crate) fn advance_or_rest(&mut self) -> [f32; COUNT] {
+        self.remaining = self.remaining.max(1.0);
+        self.advance()
     }
 }

@@ -424,7 +424,16 @@ fn the_synthesizer_has_its_parameters() {
 fn the_inserts_have_their_parameters() {
     let filter = [(0, "On"), (1, "Type"), (2, "Cutoff"), (3, "Resonance")];
     assert_eq!(names(&FILTER), filter);
-    assert_eq!(names(&DISTORTION), [(0, "On"), (1, "Drive"), (2, "Level")]);
+    let distortion = [
+        (0, "On"),
+        (1, "Type"),
+        (2, "Drive"),
+        (3, "Bias"),
+        (4, "Tone"),
+        (5, "Mix"),
+        (6, "Level"),
+    ];
+    assert_eq!(names(&DISTORTION), distortion);
     for module in INSERTS {
         assert_eq!(choices(module, 0), ["On", "Off"]);
         assert_choice(module, 0, "On");
@@ -433,8 +442,23 @@ fn the_inserts_have_their_parameters() {
     assert_choice(&FILTER, 1, "Low");
     assert_curve(&FILTER, 2, [20.0, 20_000.0, 20_000.0]);
     assert_curve(&FILTER, 3, [0.5, 40.0, 0.7]);
-    assert_curve(&DISTORTION, 1, [0.0, 36.0, 0.0]);
-    assert_curve(&DISTORTION, 2, LEVEL);
+    let types = [
+        "Soft",
+        "Tube",
+        "Hard",
+        "Fold",
+        "Sine fold",
+        "Rectify",
+        "Bits",
+        "Rate",
+    ];
+    assert_eq!(choices(&DISTORTION, 1), types);
+    assert_choice(&DISTORTION, 1, "Soft");
+    assert_curve(&DISTORTION, 2, [0.0, 36.0, 0.0]);
+    assert_curve(&DISTORTION, 3, [-1.0, 1.0, 0.0]);
+    assert_curve(&DISTORTION, 4, [-12.0, 12.0, 0.0]);
+    assert_curve(&DISTORTION, 5, [0.0, 1.0, 1.0]);
+    assert_curve(&DISTORTION, 6, LEVEL);
 }
 
 #[test]
@@ -642,9 +666,27 @@ fn the_filter_the_distortion_and_the_equalizer_reach_the_limits_of_their_kernels
         (&FILTER, 3, filter::Resonance::MIN.value(), resonance),
         (
             &DISTORTION,
-            1,
+            2,
             distortion::Drive::MIN.decibels(),
             distortion::Drive::MAX.decibels(),
+        ),
+        (
+            &DISTORTION,
+            3,
+            distortion::Bias::MIN.value(),
+            distortion::Bias::MAX.value(),
+        ),
+        (
+            &DISTORTION,
+            4,
+            distortion::Tone::MIN.decibels(),
+            distortion::Tone::MAX.decibels(),
+        ),
+        (
+            &DISTORTION,
+            5,
+            distortion::Mix::MIN.share(),
+            distortion::Mix::MAX.share(),
         ),
     ]);
     for number in [1, 3, 6, 9] {

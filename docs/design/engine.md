@@ -1244,8 +1244,12 @@ The numbers from 24 to 127 are free. Section 4.4 proposes 24 for the key trackin
 | Filter | 1 | `Type` | Choice of `Low`, `Band`, `High` | `Low` |
 | Filter | 2 | `Cutoff` | As in the synthesizer, once per track | 20,000 Hz |
 | Filter | 3 | `Resonance` | As in the synthesizer, once per track | 0.7 |
-| Distortion | 1 | `Drive` | `Linear`, 0 to 36 dB | 0 dB |
-| Distortion | 2 | `Level` | `Decibels`, -60 to 0 dB | 0 dB |
+| Distortion | 1 | `Type` | Choice of `Soft`, `Tube`, `Hard`, `Fold`, `Sine fold`, `Rectify`, `Bits`, `Rate` | `Soft` |
+| Distortion | 2 | `Drive` | `Linear`, 0 to 36 dB | 0 dB |
+| Distortion | 3 | `Bias` | `Linear`, -1 to 1 | 0 |
+| Distortion | 4 | `Tone` | `Linear`, -12 to 12 dB | 0 dB |
+| Distortion | 5 | `Mix` | `Linear`, 0 to 1 | 1 |
+| Distortion | 6 | `Level` | `Decibels`, -60 to 0 dB | 0 dB |
 | EQ | 1, 3, 6, 9 | `Low freq`, `Mid 1 freq`, `Mid 2 freq`, `High freq` | `Exponential`, 40 to 16,000 Hz | 100, 500, 2,500, and 8,000 Hz |
 | EQ | 2, 4, 7, 10 | `Low gain`, `Mid 1 gain`, `Mid 2 gain`, `High gain` | `Linear`, -18 to 18 dB | 0 dB |
 | EQ | 5, 8 | `Mid 1 Q`, `Mid 2 Q` | `Exponential`, 0.25 to 4 | 1 |
@@ -1277,30 +1281,40 @@ The kinds are 1 for the filter, 2 for the distortion, 3 for the EQ, 4 for the co
 - The EQ uses 11 of the 12 places that `INSERT_PARAMETERS` allows.
 - Decibels that are no level have a `Linear` curve and no unit in their descriptor, as `Drive` does.
 
-The channel uses all 8 places that `CHANNEL_PARAMETERS` allows, so a further one needs a larger count. The distortion has no mix with the dry signal today, because its antialiasing delays the sound by half a sample and the sum would lose treble.
+The channel uses all 8 places that `CHANNEL_PARAMETERS` allows, so a further one needs a larger count.
 
 The owner named three wishes for the inserts:
 
-- More options for the distortion (OD-207). The project proposes them below.
+- More options for the distortion (OD-207). They exist and are described below.
 - A choice of the filter's slope, if the computing power allows it (OD-208). Section 8.1 proposes how and estimates the cost.
 - An equalizer with 3 or 4 fixed bands (OD-209). The EQ of the table has a low shelf, two peaks, and a high shelf, so only its screen is missing.
 
-After a review of the distortions of Bitwig Studio [BITWIG-DEST], the project proposes these parameters for the distortion. This document has no source for other plug-ins, which the owner also named.
+The project took the parameters of the distortion from a review of the distortions of Bitwig Studio [BITWIG-DEST]. This document has no source for other plug-ins, which the owner also named. The order of the signal is `Drive`, `Bias`, `Type`, `Tone`, `Mix`, and `Level`:
 
-| Parameter | Content | In the engine |
-| --- | --- | --- |
-| Type | Soft, tube, hard, fold, sine fold, rectify, fewer bits, lower rate | Soft only, without a choice |
-| Drive | The gain ahead of the curve | Yes |
-| Bias | An offset ahead of the curve | No |
-| Tone | The balance of bass and treble | No |
-| Mix | The share of the distorted signal against the dry one | No |
-| Level | The level at the output | Yes |
+| Parameter | Content |
+| --- | --- |
+| `Drive` | The gain ahead of the curve. `Bits` loses one of its 8 bits for every 6 dB, down to 2, and `Rate` divides the sample rate by this gain, down to 699 Hz. |
+| `Bias` | An offset after the drive. The output that it gives alone is taken away again, so silence stays silent. It moves the steps of `Bits` by up to half of one, and `Rate` ignores it. |
+| `Type` | The curve, or the way in which `Bits` and `Rate` make the signal coarser. |
+| `Tone` | A filter that raises the treble and lowers the bass by the same amount, or the other way round. 1 kHz keeps its level. |
+| `Mix` | The share of the distorted signal. The rest is the input. |
+| `Level` | The gain at the end, for both signals |
 
-With `On`, these are 7 of the 12 places that `INSERT_PARAMETERS` allows. The ranges, the defaults, and the costs are open.
+With the defaults, the distortion computes the same samples as the one without these options, and it skips the tone, the bias, and the mix. All ranges are proposals. These are the curves, where x is the driven signal:
 
-- The antialiasing of the present kernel uses the integral of its curve, so each further curve needs an integral of its own.
-- A mix needs the dry signal delayed by the same half sample as the distorted one. The mean of each sample and the one before gives this delay. It also dampens the treble by 0.6 dB at 5 kHz and 2.4 dB at 10 kHz (calculated), as the kernel does for a small signal.
-- A type that does not use this antialiasing can have another delay, and the delay of the dry signal has to match it.
+| Type | Curve |
+| --- | --- |
+| `Soft` | x - 4x^3/27 up to 1.5, and 1 beyond |
+| `Tube` | x - x^2/4 up to 2 and 1 beyond, and for the lower half x + x^2/2.4 down to -1.2 and -0.6 beyond |
+| `Hard` | x, cut off at -1 and 1 |
+| `Fold` | A triangle that turns back at 1 and -1, again and again |
+| `Sine fold` | The same with the curve of `Soft` in each part, which is close to a sine. It differs from `Soft` only above 1.5. |
+| `Rectify` | The size of x, up to 1 |
+
+- Every curve is antialiased with its integral. The aliases of each type are in Section 3.3 of `docs/design/benchmark.md`. `Bits` and `Rate` have no antialiasing, because their aliases are their sound.
+- The mean of each sample and the one before it delays the input for the mix by half a sample, as the antialiasing does. It also dampens the treble by 0.6 dB at 5 kHz and 2.4 dB at 10 kHz (calculated), as the kernel does for a small signal. Both signals therefore fit together. `Bits` and `Rate` have no such delay, so their mix loses up to 2.4 dB at 10 kHz.
+- A new type fades in over 256 frames in the kernel, and both types run during this time.
+- `Rectify` and a bias give a loud sound a DC offset, which the DC blocker of the master removes (Section 8.2).
 
 ### 7.4. From a Tick to the Kernels
 
@@ -1337,7 +1351,7 @@ A new insert needs its table, its type, and a variant with its arms in `Insert`.
 - A new slot takes the insert of the patch in its first tick without a crossfade, so the first note of a project already has its effect (proposal).
 - `PatchChange::Module` crossfades also to a module of the same kind. The slot cannot see this in the patch, so the track calls `InsertSlot::renew`.
 - A `load` crossfades only the slots whose kind changes. In the others, the new values of the whole patch move over one tick, which can click (question 19 in Section 16).
-- A new value of a parameter moves over a tick and starts no crossfade, whether a knob, a lane, or a modulator causes it. The `Type` of the filter is the exception, because the kernel fades from one output to the other over 256 frames. A crossfade of the slot for `Type` was rejected. With the filter of the click test, it clicks 0 to 4 dB less, but it needs a second filter, and it adds 18,000 cycles in place of 10,400 for the length of the fade. Other filters turn this around: of 792 cases at a high resonance, 12 miss the limit of -48.5 dB with the fade in the kernel, and 159 with the crossfade of the slot (measured in a review).
+- A new value of a parameter moves over a tick and starts no crossfade, whether a knob, a lane, or a modulator causes it. The `Type` of the filter and that of the distortion are the exceptions, because their kernels fade from the old one to the new one over 256 frames. A crossfade of the slot for `Type` was rejected. With the filter of the click test, it clicks 0 to 4 dB less, but it needs a second filter, and it adds 18,000 cycles in place of 10,400 for the length of the fade. Other filters turn this around: of 792 cases at a high resonance, 12 miss the limit of -48.5 dB with the fade in the kernel, and 159 with the crossfade of the slot (measured in a review).
 - A module of an unknown kind acts as none and counts one `UnknownModule` when it enters the slot.
 
 A slot takes 452 bytes on the device with both states and the crossfade, of the 512 that Section 11 allows. The EQ is the largest insert.
@@ -1354,11 +1368,30 @@ A slot takes 452 bytes on the device with both states and the crossfade, of the 
 | Gate | 8,452 | 8,452 | 18,564 | 20,986 |
 | Ring modulator | 9,936 | 11,234 | 20,048 | 22,376 |
 
-All these figures come from an earlier build. The kernels `insert-*` gave the empty slots, the moving cases, and the EQ at rest, and trial kernels the other cases at rest. In the present image, these kernels take 1,707 for the slots without an insert and 30,477 for the EQ at rest. A moving distortion takes 23,719, which is 2,497 more than the table says. Its code is made for sounds in which the driven input changes by at least 0.01 from one frame to the next, and a quiet input takes longer. The slots of each other moving case take between 977 less and 360 more than the table. The code around the kernels shifts the figures by a few hundred cycles. The costs add up: distortion, compressor, and EQ need 55,778 still and 71,868 moving, and three EQs 88,328 and 127,652 (calculated). Section 5.6 of `docs/design/benchmark.md` says which mixes fit into a song.
+All these figures come from an earlier build. The kernels `insert-*` gave the empty slots, the moving cases, and the EQ at rest, and trial kernels the other cases at rest. In the present image, these kernels take 1,707 for the slots without an insert and 30,477 for the EQ at rest. A moving distortion takes 24,718, which is 3,496 more than the table says. Its code is made for sounds in which the driven input changes by at least 0.01 from one frame to the next, and a quiet input takes longer. The options of the distortion have a table of their own below. The slots of each other moving case take between 977 less and 360 more than the table. The code around the kernels shifts the figures by a few hundred cycles. The costs add up: distortion, compressor, and EQ need 55,778 still and 71,868 moving, and three EQs 88,328 and 127,652 (calculated). Section 5.6 of `docs/design/benchmark.md` says which mixes fit into a song.
 
 - EQ: a moving parameter of any band makes the kernel compute all four bands again, twice in each tick, and once more at its start. A filter that follows an envelope is therefore cheaper as a `Filter` than as a band of the EQ.
 - Compressor and gate: a moving parameter costs nothing in the kernel, because both compute their settings in each tick in any case.
 - Quiet input: a distortion took 3,200 more than with loud noise, because it uses another path when the driven input changes by less than 0.01 from one frame to the next. The difference of the present code, which favours loud input, has not been estimated. A gate takes 180 more, and the others the same (both estimated in an earlier build).
+
+These are the costs of the types and options of the distortion in one block, without the 1,707 of the empty slots. `Drive` and `Level` move in each tick, and the input is quiet noise (estimated with `just device-cost`):
+
+| Distortion | Cycles | Beside the plain one |
+| --- | --- | --- |
+| `Soft`, without an option | 23,011 | - |
+| `Tube` | 31,459 | +8,448 |
+| `Hard` | 22,178 | -833 |
+| `Fold` | 30,696 | +7,685 |
+| `Sine fold` | 35,801 | +12,790 |
+| `Rectify` | 22,738 | -273 |
+| `Bits` | 10,232 | -12,779 |
+| `Rate` | 7,730 | -15,281 |
+| `Soft` with a resting `Bias` | 33,256 | +10,245 |
+| `Soft` with a resting `Tone` | 33,980 | +10,969 |
+| `Soft` with a resting `Mix` below 1 | 37,674 | +14,663 |
+| `Sine fold` with every parameter moving | 79,881 | +56,870 |
+
+An option costs nothing while it is at its default. The four kernels `song-*` that play the real engine take less than 0.1% more than before the options, although each track has two distortions. The plain curve therefore has loops of its own. For all other cases, one pass applies the drive and the bias, and each curve has a single loop after it. A loop for each combination of curve, bias, and movement was rejected. It saved 2,300 to 5,000 cycles for each of these cases, but its code took about 33 KB in place of 11.5 KB. The release build did not link with it, because a call from the code in RAM reaches only 2 MiB, and the functions for copying memory lie at the end of the code in the flash.
 
 The filter of the inserts and that of the synthesizer get a choice of three slopes, if there is enough computing power (OD-208). In the synthesizer, one choice sets the type and the slope together, as in "Low 6, Low 12, Low 24, Band...". The rest of this list is open. The project proposes these ways:
 
@@ -1668,7 +1701,7 @@ The table is in `overload::costs`, with the origin of each figure, and nowhere e
 - the end of a bass drum, whose ring-down costs more than that of the hits in the kernels
 - the level, the pan, and the settings of a single hit, and the start of its modulators, for which it adds a constant
 
-The fixed cost of a track is the sum of `CHANNEL` and one `InsertKind::cost` for each slot. The channel includes three empty slots. An EQ has two kinds, `EqAtRest` and `Eq`, because one whose bands move costs more than one at rest. The caller of the plan has to say which one it is.
+The fixed cost of a track is the sum of `CHANNEL` and one `InsertKind::cost` for each slot. The channel includes three empty slots. An EQ has two kinds, `EqAtRest` and `Eq`, because one whose bands move costs more than one at rest. A distortion has two as well, `Distortion` for the soft curve alone and `DistortionWithOptions` for everything else. The second one takes the figure of the dearest case, so it counts a type without other options too high. The caller of the plan has to say which one it is.
 
 The function `plan` relies on no value. The table rounds up to thousands, and to hundreds for a ring-down, for a channel, and for the plan itself. The examples below use the nearest figures of the synthesizer, which are 30 for a new voice and 25 for each later block if every parameter moves, and 25 and 20 with a usual patch.
 
@@ -1912,22 +1945,22 @@ The table takes a block of each planned load with division A and pressure 0 in w
 
 | Load | Left on CPU0 | Fewer voices | Left on CPU1 | Fewer voices |
 | --- | --- | --- | --- | --- |
-| `song-busy` with a usual patch | 12 | 0 of 5 | 25 | 0 of 8 |
-| `song-busy` with every parameter moving | -37 | 2 of 5 | -56 | 2 of 8 |
-| `song-breaks` | -56 | 3 of 5 | -123 | 3 of 8 |
-| `song-slowest` | -106 | 5 of 8 | -123 | 3 of 8 |
-| `song-synthesizers` | -106 | 5 of 8 | 12 | 0 of 8 |
+| `song-busy` with a usual patch | 10 | 0 of 5 | 23 | 0 of 8 |
+| `song-busy` with every parameter moving | -39 | 2 of 5 | -58 | 2 of 8 |
+| `song-breaks` | -58 | 3 of 5 | -125 | 3 of 8 |
+| `song-slowest` | -108 | 5 of 8 | -125 | 3 of 8 |
+| `song-synthesizers` | -108 | 5 of 8 | 10 | 0 of 8 |
 
 The kernels `song-*` play the real tracks. The table of costs gives more than they take. The sums take the notes that these kernels start (calculated from the table):
 
 | Kernel | By the table, CPU0 | By the kernel, CPU0 | By the table, CPU1 | By the kernel, CPU1 |
 | --- | --- | --- | --- | --- |
-| `song-busy` | 328 | 244 | 646 | 514 |
-| `song-slowest` | 446 | 409 | 789 | 648 |
+| `song-busy` | 330 | 244 | 648 | 514 |
+| `song-slowest` | 448 | 409 | 791 | 648 |
 
 One entry explains a part of the difference on CPU1. `MIXER` includes the EQ and the compressor of the master chain, which take 32 and which the engine does not have yet. The plan can therefore end voices in blocks that would fit by the kernels.
 
-`song-busy` with a usual patch therefore loses no voice, even in the block in which its kit replaces a cymbal and three snares and all other voices start. Four cymbals with a usual patch would take 66 more, which is 41 more than CPU1 has left, so voices would end in that block (calculated from the table).
+`song-busy` with a usual patch therefore loses no voice, even in the block in which its kit replaces a cymbal and three snares and all other voices start. Four cymbals with a usual patch would take 66 more, which is 43 more than CPU1 has left, so voices would end in that block (calculated from the table).
 
 With 44% of a block for CPU0 in place of 40%, 36 more are left there. On CPU0, `song-busy` with every parameter moving then loses 1 voice, `song-breaks` 2, and `song-slowest` 4.
 
@@ -1935,14 +1968,14 @@ An ordinary song has fewer voices than `song-busy` and does not start all of the
 
 #### What It Cannot Solve
 
-Stealing frees only voices. On CPU1, 225 for the mixer and 130 for the channels of two tracks with two distortions and a filter each are fixed, which is 48% of its limit. On CPU0, 130 are fixed, which is 35%. These costs also stay:
+Stealing frees only voices. On CPU1, 225 for the mixer and 132 for the channels of two tracks with two distortions and a filter each are fixed, which is 48% of its limit. On CPU0, 132 are fixed, which is 35%. These costs also stay:
 
 - The modulation. If all connections are used, two synthesizer tracks take 76 for it.
 - A change of an insert, in which the old and the new one both run. The dearest one, from an EQ to a new one, takes 79 in one slot, against 44 after it (Section 8.1). A movement of the reverb decay also stays.
 - The sequencer, whose cost on the unit is unknown, and cache misses.
 - Dear inserts, such as several EQs on one track.
 
-One new voice on each track, with all connections in use, brings CPU0 to 266 and, with two synthesizers there, CPU1 to 491. This exceeds the budgets of pressure 3 on both cores. The plan then starts these notes, ends every other voice, and exceeds the budget. If blocks are still late at that point, only a limit on the modules of a project or a longer control tick helps (OD-51).
+One new voice on each track, with all connections in use, brings CPU0 to 268 and, with two synthesizers there, CPU1 to 493. This exceeds the budgets of pressure 3 on both cores. The plan then starts these notes, ends every other voice, and exceeds the budget. If blocks are still late at that point, only a limit on the modules of a project or a longer control tick helps (OD-51).
 
 ### 10.2. Errors
 
@@ -2015,7 +2048,7 @@ These limits are proposals. They hold for each core on which the engine runs:
 - Large values are built in place, in the static that holds them. A function that returns a large value, or takes one by value, can put a copy into the frame of each function on the way.
 - A function that builds a large value does not call the code that renders, because its frame would stay below all of it.
 
-On CPU0 the engine shares the main stack with the main loop. Of its 16 KiB (Section 7.1 of `docs/design/architecture.md`), 1 KiB stays unused. In the release build, the deepest path of the main stack takes 12,760 bytes with the engine (calculated from the linked image, Section 5 of `docs/design/device-toolchain.md`). `Save::step`, the deepest function of the project store, takes 3,848 bytes (Section 9 of `docs/design/project-format.md`), so it must not be called from the code that renders. On CPU1, a stack of 8 KiB would hold the 6 KiB, the 1 KiB that stays unused, and 1 KiB for the worker.
+On CPU0 the engine shares the main stack with the main loop. Of its 16 KiB (Section 7.1 of `docs/design/architecture.md`), 1 KiB stays unused. In the release build, the deepest path of the main stack takes 13,032 bytes with the engine (calculated from the linked image, Section 5 of `docs/design/device-toolchain.md`). `Save::step`, the deepest function of the project store, takes 3,848 bytes (Section 9 of `docs/design/project-format.md`), so it must not be called from the code that renders. On CPU1, a stack of 8 KiB would hold the 6 KiB, the 1 KiB that stays unused, and 1 KiB for the worker.
 
 The limits leave room for what exists. These depths include every function below the named one (calculated from linked device images with the firmware profile):
 
@@ -2026,7 +2059,7 @@ The limits leave room for what exists. These depths include every function below
 | `Synthesizer::render` | 768 |
 | `Sampler::render` | 624 |
 | `Kit::render`, the deepest of the three | 1,788, through `Kit::start` |
-| `InsertSlot::play` | 1,216, through the EQ |
+| `InsertSlot::play` | 1,956, through a distortion whose type and mix change |
 | `Chain::apply_events` | 1,172 |
 | The function of the kernel `synthesizer` that makes a synthesizer in its place | 112 |
 | `Instrument::replace`, which starts a new instrument in its place | 164 |

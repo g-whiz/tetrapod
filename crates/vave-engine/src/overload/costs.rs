@@ -198,8 +198,10 @@ pub const KIT: Cycles = Cycles::thousands(6);
 pub enum InsertKind {
     /// A filter.
     Filter,
-    /// A distortion.
+    /// A distortion with the soft curve and none of its options.
     Distortion,
+    /// A distortion with any other type or with an option that is not at its default.
+    DistortionWithOptions,
     /// An equalizer whose bands rest.
     EqAtRest,
     /// An equalizer of which any band moves.
@@ -216,13 +218,14 @@ impl InsertKind {
     /// Returns what an insert of this kind costs in a slot, without its modulation.
     ///
     /// The figures come from the kernels `insert-*`. All parameters move, except those of
-    /// [`EqAtRest`](Self::EqAtRest). A distortion gets a quiet signal, which takes the
-    /// longest. While an insert changes, the old and the new one both count.
+    /// [`EqAtRest`](Self::EqAtRest) and the options of [`Distortion`](Self::Distortion). A
+    /// distortion gets a quiet signal, which takes the longest. While an insert changes, the old and the new one both count.
     #[must_use]
     pub const fn cost(self) -> Cycles {
         Cycles::new(match self {
             Self::Filter => 11_200,
-            Self::Distortion => 22_200,
+            Self::Distortion => 22_700,
+            Self::DistortionWithOptions => 80_000,
             Self::EqAtRest => 28_800,
             Self::Eq => 42_100,
             Self::Compressor => 9_700,

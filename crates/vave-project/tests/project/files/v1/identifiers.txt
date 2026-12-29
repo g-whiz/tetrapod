@@ -130,17 +130,36 @@ insert, module 1, parameter 3 Resonance: Track Exponential { min: 0.5, octaves: 
 insert, module 1, parameter 3 Resonance: takes a lane
 insert, module 1, parameter 3 Resonance: takes a connection
 insert, module 2
-insert, module 2: first parameters 0-2
+insert, module 2: first parameters 0-6
 insert, module 2, parameter 0 On: Track Choices
 insert, module 2, parameter 0 On: entry 0 On
 insert, module 2, parameter 0 On: entry 1 Off
 insert, module 2, parameter 0 On: takes a lane
-insert, module 2, parameter 1 Drive: Track Linear { min: 0.0, max: 36.0 }
-insert, module 2, parameter 1 Drive: takes a lane
-insert, module 2, parameter 1 Drive: takes a connection
-insert, module 2, parameter 2 Level: Track Decibels { min: -60.0, max: 0.0 }
-insert, module 2, parameter 2 Level: takes a lane
-insert, module 2, parameter 2 Level: takes a connection
+insert, module 2, parameter 1 Type: Track Choices
+insert, module 2, parameter 1 Type: entry 0 Soft
+insert, module 2, parameter 1 Type: entry 1 Tube
+insert, module 2, parameter 1 Type: entry 2 Hard
+insert, module 2, parameter 1 Type: entry 3 Fold
+insert, module 2, parameter 1 Type: entry 4 Sine fold
+insert, module 2, parameter 1 Type: entry 5 Rectify
+insert, module 2, parameter 1 Type: entry 6 Bits
+insert, module 2, parameter 1 Type: entry 7 Rate
+insert, module 2, parameter 1 Type: takes a lane
+insert, module 2, parameter 2 Drive: Track Linear { min: 0.0, max: 36.0 }
+insert, module 2, parameter 2 Drive: takes a lane
+insert, module 2, parameter 2 Drive: takes a connection
+insert, module 2, parameter 3 Bias: Track Linear { min: -1.0, max: 1.0 }
+insert, module 2, parameter 3 Bias: takes a lane
+insert, module 2, parameter 3 Bias: takes a connection
+insert, module 2, parameter 4 Tone: Track Linear { min: -12.0, max: 12.0 }
+insert, module 2, parameter 4 Tone: takes a lane
+insert, module 2, parameter 4 Tone: takes a connection
+insert, module 2, parameter 5 Mix: Track Linear { min: 0.0, max: 1.0 }
+insert, module 2, parameter 5 Mix: takes a lane
+insert, module 2, parameter 5 Mix: takes a connection
+insert, module 2, parameter 6 Level: Track Decibels { min: -60.0, max: 0.0 }
+insert, module 2, parameter 6 Level: takes a lane
+insert, module 2, parameter 6 Level: takes a connection
 insert, module 3
 insert, module 3: first parameters 0-10
 insert, module 3, parameter 0 On: Track Choices

@@ -17,11 +17,31 @@ static FILTER_PARAMETERS: [Descriptor; 4] = [
 pub static DISTORTION: ModuleDescriptor =
     ModuleDescriptor::declare(ModuleKind::new(2), &DISTORTION_PARAMETERS);
 
-static DISTORTION_PARAMETERS: [Descriptor; 3] = [
+static DISTORTION_PARAMETERS: [Descriptor; 7] = [
     choice(0, "On", ON_OFF, 0),
-    decibels(1, "Drive", 0.0, 36.0, Norm::ZERO),
-    level(2, "Level", Norm::ONE),
+    choice(1, "Type", DISTORTION_TYPES, 0),
+    decibels(2, "Drive", 0.0, 36.0, Norm::ZERO),
+    Descriptor::new(3, "Bias", Unit::None, BIAS, Norm::HALF),
+    decibels(4, "Tone", -12.0, 12.0, Norm::HALF),
+    Descriptor::new(5, "Mix", Unit::Percent, SHARE, Norm::ONE),
+    level(6, "Level", Norm::ONE),
 ];
+
+const DISTORTION_TYPES: &[&str] = &[
+    "Soft",
+    "Tube",
+    "Hard",
+    "Fold",
+    "Sine fold",
+    "Rectify",
+    "Bits",
+    "Rate",
+];
+
+const BIAS: Curve = Curve::Linear {
+    min: -1.0,
+    max: 1.0,
+};
 
 /// The equalizer as an insert effect: a low shelf, two peaks, and a high shelf.
 pub static EQ: ModuleDescriptor = ModuleDescriptor::declare(ModuleKind::new(3), &EQ_PARAMETERS);

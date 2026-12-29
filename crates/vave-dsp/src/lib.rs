@@ -32,6 +32,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod choice_fade;
 pub mod compressor;
 pub mod dc_blocker;
 mod decibels;

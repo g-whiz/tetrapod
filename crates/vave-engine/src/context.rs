@@ -10,6 +10,19 @@ use vave_mod::{
 
 use crate::Recording;
 
+/// Returns the item that an entry of a list of choices stands for, or `fallback` for one that
+/// the list does not have.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a value that does not fit gives an entry that the list does not have"
+)]
+#[inline]
+pub(crate) fn chosen<T: Copy>(items: &[T], entry: f32, fallback: T) -> T {
+    let place = usize::from((entry + 0.5) as u8);
+    items.get(place).copied().unwrap_or(fallback)
+}
+
 /// Returns the output that an entry of the list of filter types names.
 pub(crate) fn filter_output(entry: f32) -> Output {
     if entry < 0.5 {
