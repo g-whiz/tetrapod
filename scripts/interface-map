@@ -1,5 +1,4 @@
 #!/usr/bin/env -S python3 -I
-import json
 import re
 import subprocess
 import sys
@@ -17,13 +16,14 @@ Reads the map of the interface, a TOML file whose head describes its fields.
 check applies the rules below, and prints each violation that the map does not
 list as known, and each known entry whose count is wrong. list prints every
 violation with its known entry, and the counts. write puts the whole graph into
-DIRECTORY, as map.json with every control of every context, and as map.mmd, a
-Mermaid flowchart without the way up that HOME takes everywhere. compare asks
-PROGRAM, which runs the code of the interface, what the controls do in each
-built context, and prints each answer that differs from the map: the lights,
-also while a control is held, where a button leads, and that a control without a
-function changes nothing. A function with a condition may be on or off, but the
-light has to tell which.
+DIRECTORY as map.mmd, a Mermaid flowchart without the way up that HOME takes
+everywhere. compare asks PROGRAM, which runs the code of the interface, what the
+controls do in each built context, and prints each answer that differs from the
+map: the lights, also while a control is held, where a button leads, and that a
+control without a function changes nothing, also while a button is held. A
+function with a condition may be on or off, but the light has to tell which. A
+press or a turn that changes only what neither the picture nor the lights show
+needs `unseen` in the map.
 
  1. In a context, a button has either a function for a press or functions for a
     hold with other controls, never both. A key may have both if `dual` gives
@@ -56,11 +56,18 @@ PRESS_LIGHTS = {"solid", "beat", "fast"}
 RULES = range(1, 11)
 CONTROL_FIELDS = {
     "control", "gesture", "holding", "does", "what", "to", "light", "active", "when", "shows", "sign", "means",
-    "replaces", "safe", "feature", "source", "built", "interim",
+    "replaces", "safe", "feature", "source", "built", "interim", "unseen",
 }
 CONTEXT_FIELDS = {
-    "id", "name", "base", "level", "parent", "parents", "built", "temporary", "empty", "interim", "same_as", "looks",
-    "path", "try", "screen", "use", "rest", "dual", "only_partners", "undecided", "controls",
+    "id", "name", "base", "level", "parent", "parents", "built", "temporary", "empty", "looks",
+    "try", "screen", "use", "rest", "dual", "only_partners", "undecided", "controls",
+}
+TYPES = {
+    **dict.fromkeys(("built", "interim", "temporary", "empty"), bool),
+    **dict.fromkeys(("rest", "dual"), dict),
+    **dict.fromkeys(("parents", "use", "only_partners", "undecided", "controls"), list),
+    **dict.fromkeys(("to", "try", "screen"), (str, list)),
+    "level": int,
 }
 KNOWN_FIELDS = {"title", "reason", "decided", "solution", "covers"}
 COVER_FIELDS = {"rule", "control", "contexts", "detail", "count"}
@@ -78,6 +85,16 @@ def need(condition, message):
 
 def as_list(value):
     return value if isinstance(value, list) else [value]
+
+
+def check_types(where, table):
+    need(isinstance(table, dict), f"{where}: this is no table")
+    for field, value in table.items():
+        kind = TYPES.get(field, str)
+        is_right = isinstance(value, kind) and not (kind is int and isinstance(value, bool))
+        need(is_right, f"{where}: {field} has a wrong type")
+        if isinstance(value, list) and field != "controls":
+            need(all(isinstance(item, str) for item in value), f"{where}: {field} holds something that is no text")
 
 
 def keys_of(control):
@@ -99,6 +116,7 @@ class Binding:
     def __init__(self, where, table):
         unknown = set(table) - CONTROL_FIELDS
         need(not unknown, f"{where}: unknown fields {sorted(unknown)}")
+        check_types(where, table)
         self.table = table
         self.control = table.get("control", "")
         need(is_button(self.control) or self.control in KNOBS or keys_of(self.control), f"{where}: unknown control '{self.control}'")
@@ -140,6 +158,7 @@ class Binding:
 
 class Context:
     def __init__(self, table, groups, others):
+        check_types("a context", table)
         self.table = table
         self.id = table.get("id", "")
         where = f"context '{self.id}'"
@@ -174,7 +193,6 @@ class Context:
         need(all(keys_of(c) and reason for c, reason in self.dual.items()), f"{where}: dual needs keys with a reason")
         self.only_partners = table.get("only_partners", self.base.only_partners if self.base else [])
         need(all(keys_of(c) for c in self.only_partners), f"{where}: only_partners names something that is no key")
-        self.is_interim = table.get("interim", False)
         self.bindings = list(found.values())
         self.planned = [b for b in self.bindings if not b.is_interim and b.does != "nothing"]
         self.check_keys(where)
@@ -232,6 +250,8 @@ class Map:
         self.conditions = data.get("conditions", {})
         groups = {}
         for name, table in data.get("groups", {}).items():
+            check_types(f"group '{name}'", table)
+            need("controls" in table and set(table) <= {"controls", "rest"}, f"group '{name}': its fields are controls and rest")
             bindings = [Binding(f"group '{name}'", entry) for entry in table["controls"]]
             groups[name] = (bindings, table.get("rest", {}))
         self.contexts = {}
@@ -251,8 +271,6 @@ class Map:
         self.check_names()
         self.signed = self.distances("overview", self.is_signed)
         self.all = self.distances("overview", lambda context, binding: True)
-        for context in self.contexts.values():
-            self.check_path(context)
 
     def entry(self, table, fields):
         need(set(table) <= fields and fields - {"contexts", "detail"} <= set(table), f"an entry has wrong fields: {sorted(table)}")
@@ -264,7 +282,13 @@ class Map:
     def check_names(self):
         for context in self.contexts.values():
             where = f"context '{context.id}'"
-            names = [*context.parents, *as_list(context.table.get("same_as", []))]
+            names = [name for name in (context.parent, *context.parents) if name]
+            for control in context.undecided:
+                same = [b for b in context.planned if b.control == control or (keys_of(b.control) or set()) & (keys_of(control) or set())]
+                need(not same, f"{where}: {control} is undecided and has a function")
+            for field in ("try", "screen"):
+                need((field in context.table) == context.is_built, f"{where}: exactly the built contexts have '{field}'")
+                need(context.table.get(field) != [], f"{where}: {field} is empty")
             for binding in context.bindings:
                 names += [name for name in binding.to if name != "?"]
                 condition = binding.table.get("when")
@@ -306,23 +330,6 @@ class Map:
                         queue.append(name)
         return found
 
-    def check_path(self, context):
-        path = context.table.get("path")
-        where = f"context '{context.id}'"
-        need((path is not None) == context.is_built, f"{where}: exactly the built contexts have a path")
-        places = {"overview"}
-        for step in path or []:
-            following = set()
-            for name in places:
-                for binding in self.contexts[name].now():
-                    if binding.gesture_text() == step:
-                        following |= set(binding.to) or {name}
-            need(following, f"{where}: no built control does '{step}' in {sorted(places)}")
-            places = following
-        need(path is None or context.id in places, f"{where}: its path leads to {sorted(places)}")
-        for field in ("try", "screen"):
-            need((field in context.table) == context.is_built, f"{where}: exactly the built contexts have '{field}'")
-
     def violations(self):
         checks = [
             self.one_kind, self.light_is_true, self.nothing_is_hidden, self.hold_alone_is_quiet, self.home_goes_up,
@@ -330,7 +337,7 @@ class Map:
         ]
         found = []
         for rule, check in zip(RULES, checks, strict=True):
-            for context in (c for c in self.contexts.values() if not c.is_interim):
+            for context in self.contexts.values():
                 inherited = set(check(context.base)) if context.base else set()
                 found += [Violation(rule, context.id, *found_here) for found_here in check(context) if found_here not in inherited]
         return found
@@ -377,15 +384,12 @@ class Map:
 
     def nothing_is_hidden(self, context):
         if context.id not in self.signed:
-            if context.id in self.all and not (context.is_temporary and self.has_open_twin(context)):
+            if context.id in self.all:
                 yield "-", "every way to this screen has a step without a visible sign"
         for binding in context.planned:
             if binding.gesture != "preview" and not self.is_signed(context, binding):
                 kind = "a hidden shortcut" if self.has_signed_way(context, binding) else "a hidden function"
                 yield binding.control, f"{kind}, because nothing tells the user to {binding.gesture_text()}: {binding.table['what']}", binding.holding or binding.gesture
-
-    def has_open_twin(self, context):
-        return context.table.get("same_as") in self.signed
 
     def has_signed_way(self, context, binding):
         if binding.feature:
@@ -394,7 +398,7 @@ class Map:
                 for name in self.signed
                 for other in self.contexts[name].planned
             )
-        targets = [self.contexts[name].table.get("same_as", name) for name in binding.to if name != "?"]
+        targets = [name for name in binding.to if name != "?"]
         reached = self.distances(context.id, self.is_signed)
         return bool(targets) and all(name in reached for name in targets)
 
@@ -431,7 +435,7 @@ class Map:
                 yield binding.control, "the screen shows no value for it"
 
     def no_dead_ends(self, context):
-        if context.id not in self.all and context.id != "start":
+        if context.id not in self.all:
             yield "-", "nothing leads to this screen"
         elif not context.is_temporary and "overview" not in self.distances(context.id, self.is_signed):
             yield "-", "no way with visible signs leads from this screen to the overview"
@@ -460,8 +464,12 @@ class Map:
         return None if length is None else length + (2 if binding.holding else 1)
 
     def fewest(self, wanted):
-        same = lambda other: (other.control, other.table["what"]) == (wanted.control, wanted.table["what"])
-        found = [self.gestures_to(c, b) for c in self.contexts.values() for b in c.planned if same(b)]
+        """Two gestures have the same function if the control, its partner, and the words are the same."""
+
+        def function(binding):
+            return binding.control, binding.gesture, binding.holding, binding.does, binding.table["what"]
+
+        found = [self.gestures_to(c, b) for c in self.contexts.values() for b in c.planned if function(b) == function(wanted)]
         return min(length for length in found if length is not None)
 
     def matches(self, entry, violation):
@@ -504,47 +512,6 @@ class Map:
         lines += [f"rule {rule}: {count[rule]}" for rule in RULES]
         return "\n".join(lines)
 
-    def as_json(self):
-        contexts = []
-        for context in self.contexts.values():
-            named = [b.control for b in context.bindings]
-            covered = set().union(*(keys_of(c) for c in named if keys_of(c)), set())
-            silent = [c for c in BUTTONS + KNOBS if c not in named]
-            for colour, count in KEY_COUNTS.items():
-                silent += [f"{colour} {n}" for n in range(1, count + 1) if (colour, n) not in covered]
-            entry = {k: v for k, v in context.table.items() if k not in ("use", "controls", "rest", "undecided")}
-            entry["steps_from_overview"] = self.signed.get(context.id, self.all.get(context.id))
-            entry["is_way_visible"] = context.id in self.signed
-            entry["rest"] = context.rest
-            entry["controls"] = [
-                b.table
-                | {
-                    "gesture": b.gesture,
-                    "to": b.to,
-                    "is_now": context.exists_now(b),
-                    "is_visible": self.is_signed(context, b),
-                    "means": b.means or self.meanings.get(b.control, ""),
-                }
-                for b in context.bindings
-            ] + [
-                {"control": c, "does": self.idle(context, c), "light": context.rest.get(c, "off")}
-                for c in silent
-            ]
-            contexts.append(entry)
-        rows, _, _ = self.judged()
-        violations = [
-            {"rule": v.rule, "context": v.context, "control": v.control, "text": v.text, "solution": (k or {}).get("solution")}
-            for v, k in rows
-        ]
-        return json.dumps(
-            {"meanings": self.meanings, "conditions": self.conditions, "contexts": contexts, "violations": violations}, indent=1
-        )
-
-    def idle(self, context, control):
-        if control in context.undecided or "KEYS" in context.undecided and keys_of(control):
-            return "undecided"
-        return "is held" if context.partners(control) else "nothing"
-
     def as_mermaid(self):
         lines = ["flowchart LR"]
         for level in sorted({c.level for c in self.contexts.values()}):
@@ -574,10 +541,13 @@ class Map:
 
 
 class Answer:
-    def __init__(self, line):
+    def __init__(self, program, question, line):
         self.line = line
-        self.screen, lights, _ = line.split("|")
-        self.lights = dict(light.split("=") for light in lights.split())
+        fields = line.split("|")
+        lights = [light.split("=") for light in fields[1].split()] if len(fields) == 3 else []
+        is_whole = all(len(light) == 2 for light in lights) and sorted(light[0] for light in lights) == sorted(BUTTONS)
+        need(is_whole, f"{program} answers '{question}' with '{line}'")
+        self.screen, self.lights = fields[0], dict(lights)
 
 
 class Comparison:
@@ -604,8 +574,9 @@ class Comparison:
                 [self.program], input="\n".join(questions) + "\n", capture_output=True, text=True, check=False
             )
             lines = done.stdout.splitlines()
-            need(done.returncode == 0 and len(lines) == len(questions), f"{self.program} failed: {done.stderr.strip()}")
-            self.answers |= {question: Answer(line) for question, line in zip(questions, lines, strict=True)}
+            need(done.returncode == 0, f"{self.program} ended with {done.returncode}: {done.stderr.strip()}")
+            need(len(lines) == len(questions), f"{self.program} gave {len(lines)} answers to {len(questions)} questions")
+            self.answers |= {question: Answer(self.program, question, line) for question, line in zip(questions, lines, strict=True)}
 
     def ask(self, *steps):
         question = ", ".join(step for step in steps if step)
@@ -663,15 +634,14 @@ class Checks:
             if after.line != before.line:
                 self.report(control, f"{text}a press does something, and it should do nothing")
             return
-        if after.line == before.line and not any(b.does == "saves" or b.feature == "octave" for b in bindings):
+        if after.line == before.line and not any("unseen" in b.table for b in bindings):
             self.report(control, f"{text}a press does nothing")
         self.leads(control, bindings, after, text)
 
     def leads(self, control, bindings, after, text):
         targets = [name for b in bindings for name in b.to]
         contexts = [self.context if self.comparison.map.contexts[n].is_temporary else self.comparison.map.contexts[n] for n in targets if n != "?"]
-        if any(b.feature == "undo" for b in bindings):
-            contexts += [self.context, *(self.comparison.map.contexts[name] for name in self.context.parents)]
+        contexts += [self.context for b in bindings if b.feature == "undo"]
         screens = {s for c in contexts or [self.context] for s in as_list(c.table.get("screen", []))}
         if "?" not in targets and after.screen not in screens:
             self.report(control, f"{text}it leads to {after.screen}, and by the map to {' or '.join(sorted(map(str, screens)))}")
@@ -683,28 +653,37 @@ class Checks:
             return
         text = f"with {held[0][1:]} held, " if held else ""
         changed = [answer for answer in turned if answer.line != before.line]
-        if bindings and not changed and not all("when" in b.table for b in bindings):
+        if bindings and not changed and not all("when" in b.table or "unseen" in b.table for b in bindings):
             self.report(knob, f"{text}a turn does nothing")
         elif changed and not bindings:
             self.report(knob, f"{text}a turn does something, and it should do nothing")
         elif changed:
             self.leads(knob, bindings, changed[0], text)
 
-    def keys(self, rest):
+    def keys(self, before, held=()):
+        """Presses each key. One that plays the instrument does so while a button is held, too."""
+        holder = held[0][1:] if held else None
+        text = f"with {holder} held, " if held else ""
         for colour, count in KEY_COUNTS.items():
             for number in range(1, count + 1):
                 key = f"{colour} {number}"
                 bindings = [
                     b for b in self.now
-                    if not b.holding and b.gesture == "press" and (colour, number) in (keys_of(b.control) or ())
+                    if b.holding == holder and b.gesture == "press" and (colour, number) in (keys_of(b.control) or ())
                 ]
-                after = self.ask(key)
+                plays = held and any(
+                    b.does == "plays" and b.feature != "throw" and not b.holding and (colour, number) in (keys_of(b.control) or ())
+                    for b in self.now
+                )
+                after = self.ask(*held, key)
                 if after is None:
                     continue
                 if bindings:
-                    self.leads(key, bindings, after, "")
-                elif after.line != rest.line:
-                    self.report(key, "a press does something, and it should do nothing")
+                    self.leads(key, bindings, after, text)
+                elif plays and after.screen == before.screen:
+                    continue
+                elif after.line != before.line:
+                    self.report(key, f"{text}a press does something, and it should do nothing")
 
     def hold(self, holder):
         keys = keys_of(holder)
@@ -734,10 +713,8 @@ class Checks:
         for knob in KNOBS:
             if knob in partners or keys is None:
                 self.turn(knob, self.bindings(knob, holder), held)
-
-
-def names(bindings):
-    return ", ".join(dict.fromkeys(b.control for b in bindings))
+        if keys is None:
+            self.keys(waited, held)
 
 
 def main(argv):
@@ -753,7 +730,6 @@ def main(argv):
         if argv[0] == "write":
             directory = Path(argv[2])
             directory.mkdir(parents=True, exist_ok=True)
-            (directory / "map.json").write_text(found.as_json() + "\n", encoding="utf-8")
             (directory / "map.mmd").write_text(found.as_mermaid(), encoding="utf-8")
             return 0
         if argv[0] == "compare":

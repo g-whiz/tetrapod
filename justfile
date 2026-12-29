@@ -1,6 +1,9 @@
 set positional-arguments
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
+# The map of what each control does on each screen
+interface_map := "docs/design/interface-map.toml"
+
 # CI is set by GitHub Actions. There, ${CI:+--locked} makes a stale Cargo.lock an error instead of resolving again.
 
 # List the available recipes
@@ -554,10 +557,10 @@ music DIRECTORY:
 interface-shapes:
     @scripts/interface-shapes write
 
-# Check that docs/design/interface-map.toml, the map of what each control does on each screen, keeps the rules for the interface, apart from the problems that it lists
+# Check that the map of what each control does on each screen keeps the rules for the interface, apart from the problems that it lists
 [group('checks')]
 check-interface-map:
-    @python3 -I scripts/interface-map check docs/design/interface-map.toml
+    @python3 -I scripts/interface-map check "{{ interface_map }}"
 
 # Check with a small map and changed copies of it that check-interface-map finds a violation of each rule and refuses a map that is not valid, and with a small program that check-interface-controls finds code that does not follow the map
 [group('checks')]
@@ -567,18 +570,18 @@ check-interface-map-self-test:
 # Check that the code of the interface follows the map: the lights of the buttons on each screen, also while a control is held, where each control leads, and that a control without a function changes nothing
 [group('checks')]
 check-interface-controls:
-    @cargo build --quiet --locked --release --package vave-demo --example controls
-    @python3 -I scripts/interface-map compare docs/design/interface-map.toml target/release/examples/controls
+    @cargo build --quiet --locked --release --target-dir target --package vave-demo --example controls
+    @python3 -I scripts/interface-map compare "{{ interface_map }}" target/release/examples/controls
 
 # Print every place where the map of the interface breaks a rule, with the problem that lists it, and the counts for each rule
 [group('host')]
 interface-map-violations:
-    @python3 -I scripts/interface-map list docs/design/interface-map.toml
+    @python3 -I scripts/interface-map list "{{ interface_map }}"
 
-# Write the map of the interface into DIRECTORY, as map.mmd, a Mermaid flowchart, and as map.json, with every control of every screen
+# Write the map of the interface into DIRECTORY as map.mmd, a Mermaid flowchart
 [group('host')]
 interface-map DIRECTORY:
-    @python3 -I scripts/interface-map write docs/design/interface-map.toml "$1"
+    @python3 -I scripts/interface-map write "{{ interface_map }}" "$1"
 
 # Check that assets/breaks holds only the files of the breaks, compare the breaks, their table, and their licence note with their checksums, and decode every block
 [group('checks')]

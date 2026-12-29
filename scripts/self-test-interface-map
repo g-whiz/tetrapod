@@ -1,5 +1,4 @@
 #!/usr/bin/env -S python3 -I
-import json
 import subprocess
 import sys
 import tempfile
@@ -33,7 +32,6 @@ level = 1
 parent = ""
 built = true
 looks = "Tracks"
-path = []
 try = ""
 screen = "Overview"
 use = ["top"]
@@ -49,7 +47,6 @@ level = 2
 parent = "overview"
 built = true
 looks = "Hits"
-path = ["press EDIT"]
 try = "EDIT"
 screen = "Track"
 use = ["top"]
@@ -103,6 +100,8 @@ SEQ_PRESS = '{ control = "SEQ", does = "changes", light = "solid", what = "a", s
 ENTER = 'does = "enters", light = "content"'
 DUAL = 'dual = { "WHITE 1-8" = "a" }\n'
 SEL_PRESS = '{ control = "SEL", does = "saves", light = "solid", what = "a", source = "a" },'
+EFFECTS_HOME = 'controls = [{ control = "HOME", does = "opens", to = "track", light = "solid", what = "Up", source = "a" }]'
+SAME_WORDS = '{ control = "KNOB 1", holding = "SEQ", does = "changes", shows = "a", what = "Changes", source = "a" }'
 VIOLATIONS = [
     ({1}, more(SEQ_PRESS)),
     ({1}, swap(DUAL, "")),
@@ -130,6 +129,7 @@ VIOLATIONS = [
     ({8}, swap('looks = "Hits"', 'looks = "Hits"\nempty = true')),
     ({9}, swap(SELECT, LOSES)),
     ({10}, swap("limit = 3", "limit = 2")),
+    ({10}, swap(EFFECTS_HOME, 'use = ["top"]\n' + EFFECTS_HOME.replace("}]", "}, " + SAME_WORDS + "]"))),
 ]
 UNREACHABLE = """
 [[context]]
@@ -144,8 +144,17 @@ controls = [{ control = "HOME", does = "opens", to = "overview", light = "solid"
 INVALID = [
     ("unknown control 'SHIFT'", swap('control = "EDIT"', 'control = "SHIFT"')),
     ("unknown context 'nowhere'", swap('to = "track"', 'to = "nowhere"')),
-    ("no built control does 'press SEL'", swap('path = ["press EDIT"]', 'path = ["press SEL"]')),
-    ("its path leads to ['overview']", swap('path = ["press EDIT"]', "path = []")),
+    ("unknown context 'nowhere'", swap('parent = "track"', 'parent = "nowhere"\nparents = ["track"]')),
+    ("try is empty", swap('try = "EDIT"', "try = []")),
+    ("exactly the built contexts have 'try'", swap('try = "EDIT"\n', "")),
+    ("interim has a wrong type", swap("interim = true", 'interim = "false"')),
+    ("built has a wrong type", swap("built = false", 'built = "false"')),
+    ("level has a wrong type", swap("level = 2", 'level = "2"')),
+    ("level has a wrong type", swap("level = 2", "level = true")),
+    ("control has a wrong type", swap('control = "EDIT"', "control = 3")),
+    ("use holds something that is no text", swap('use = ["top"]\ndual', "use = [1]\ndual")),
+    ("its fields are controls and rest", swap("[[context]]\nid = \"overview\"", "[groups.empty]\n\n[[context]]\nid = \"overview\"")),
+    ("SELECT is undecided and has a function", swap('screen = "Overview"', 'screen = "Overview"\nundecided = ["SELECT"]')),
     ("a key has two functions", more('{ control = "WHITE 8-9", does = "plays", light = "solid", what = "a", source = "a" },')),
     ("has no light at rest", swap('holding = "WHITE 1-8"', 'holding = "WHITE 9"')),
     ("no such keys", swap('"WHITE 1-8", does', '"WHITE 1-18", does')),
@@ -172,7 +181,7 @@ def answer(steps):
         if step.startswith("-") or step == "WAIT":
             held = None if step.startswith("-") else held
         elif held:
-            count += (held, name) in (("SEQ", "SAVE"), ("WHITE 1", "SEL"), ("WHITE 1", "KNOB 1 1")) and FAULT != "no partner" or FAULT == "stray" and name == "ARP"
+            count += (held, name) in (("SEQ", "SAVE"), ("WHITE 1", "SEL"), ("WHITE 1", "KNOB 1 1")) and FAULT != "no partner" or FAULT == "stray" and name == "ARP" or FAULT == "stray key" and name == "BLACK 2"
         elif step.startswith("+"):
             held = name
         elif name == "PLAY":
@@ -204,6 +213,7 @@ FAULTS = {
     "other light": "PLAY: its light is solid while SEQ is held",
     "no partner": "SEL: with WHITE 1 held, a press does nothing",
     "stray": "ARP: with SEQ held, a press does something",
+    "stray key": "BLACK 2: with SEQ held, a press does something",
     "wrong way": "`try` leads to the screen Overview",
     "active": "BLACK 3: a press does something",
     "knob": "KNOB 4: a turn does something",
@@ -247,10 +257,8 @@ def main(argv):
             result = run(work, text)
             expect(name, result[0] == 1 and "expects" in result[1], result)
         result = run(work, MAP, "write", str(work / "output"))
-        contexts = json.loads((work / "output/map.json").read_text(encoding="utf-8"))["contexts"]
         chart = (work / "output/map.mmd").read_text(encoding="utf-8")
-        named = [c["control"] for c in contexts[0]["controls"]]
-        expect("the output", len(named) == len(set(named)) == 48 and 'overview -->|"press EDIT"| track' in chart, result)
+        expect("the output", result[0] == 0 and 'overview -->|"press EDIT"| track' in chart, result)
         program = work / "program"
         program.write_text(PROGRAM % "", encoding="utf-8")
         program.chmod(0o755)
@@ -264,11 +272,15 @@ def main(argv):
             expect(f"the fault '{fault}'", result[0] == 1 and message in result[1], result)
         program.write_text("#!/usr/bin/env bash\nexit 3\n", encoding="utf-8")
         result = run(work, built, "compare", str(program))
-        expect("a program that fails", result[0] == 2 and "failed" in result[2], result)
+        expect("a program that fails", result[0] == 2 and "ended with 3" in result[2], result)
+        for body, message in [("exit 0", "gave 0 answers"), ("exec cat", "answers 'WAIT' with 'WAIT'")]:
+            program.write_text(f"#!/usr/bin/env bash\n{body}\n", encoding="utf-8")
+            result = run(work, built, "compare", str(program))
+            expect(f"the answer of '{body}'", result[0] == 2 and message in result[2], result)
     for failure in failures:
         print(f"self-test-interface-map: {failure}", file=sys.stderr)
     if not failures:
-        print(f"self-test-interface-map: {len(cases) + len(INVALID) + len(FAULTS) + 7} cases passed")
+        print(f"self-test-interface-map: {len(cases) + len(INVALID) + len(FAULTS) + 9} cases passed")
     return 1 if failures else 0
 
 
