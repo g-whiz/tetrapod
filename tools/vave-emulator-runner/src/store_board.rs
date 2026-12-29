@@ -62,8 +62,12 @@ pub(crate) struct WrongControl {
     pub(crate) reads: u32,
 }
 
-/// The commands that let the chip change something.
-pub(crate) const CHANGING_COMMANDS: [u8; 7] = [0x01, 0x02, 0x06, 0x11, 0x20, 0x31, 0x50];
+/// The only commands of a build that reads: the bytes at an address, both status registers, and
+/// the identifier.
+const READING_COMMANDS: [u8; 4] = [0x03, 0x05, 0x35, 0x9f];
+/// The only further commands of a build while it may write: the permission and its end, the
+/// erase of a sector, the program of a page, and the two that reset the chip.
+const WRITING_COMMANDS: [u8; 6] = [0x02, 0x04, 0x06, 0x20, 0x66, 0x99];
 
 /// What an image may do with the flash chip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -488,9 +492,11 @@ impl StoreBoard {
                 }
                 let command = self.port.select(is_selected, now, &mut self.memory);
                 if let Some(command) = command {
-                    if !self.may_write && CHANGING_COMMANDS.contains(&command.code) {
+                    let is_allowed = READING_COMMANDS.contains(&command.code)
+                        || self.may_write && WRITING_COMMANDS.contains(&command.code);
+                    if !is_allowed {
                         self.report(format!(
-                            "a build that only reads sends the command {:#04x} to the flash chip",
+                            "the image sends the command {:#04x}, which it may not send now",
                             command.code
                         ));
                     }
@@ -536,6 +542,84 @@ impl StoreBoard {
         match find_misuse(&log, self.has_bus_fault) {
             None => Ok(log),
             Some((index, reason)) => Err(format!("command {index}, {:x?}: {reason}", log[index])),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SPI_CONTROL: u32 = SPI.start;
+    const SPI_DATA: u32 = SPI.start + 8;
+    const CLEAR: u32 = 1 << 14;
+    const ENABLE: u32 = 1 << 3;
+
+    /// Sends a command with an address, as a routine in RAM would, and returns the complaint.
+    fn complaint(use_of_chip: Use, may_write: bool, code: u8) -> Option<String> {
+        let facts = Facts::fm1(0);
+        let port = FlashPort::new(VARIANT, facts.status);
+        let mut soc = Soc::new(0, Vec::new());
+        let mut board = StoreBoard::new(facts, use_of_chip, port, chip(&[0; 64], 64));
+        board.is_watching = true;
+        board.is_in_ram = true;
+        if may_write {
+            board.allow_writes();
+        }
+        board.write(&mut soc, FLASH_CONTROL, 0);
+        board.write(&mut soc, PORT_D_OUTPUT, 0b1100);
+        for byte in [code, 0x0d, 0x50, 0x00] {
+            board.write(&mut soc, SPI_CONTROL, CLEAR | ENABLE);
+            board.write(&mut soc, SPI_DATA, byte.into());
+        }
+        board.write(&mut soc, PORT_D_OUTPUT, 0b1101);
+        assert_eq!(board.log.last().map(|command| command.code), Some(code));
+        board.misuse()
+    }
+
+    #[test]
+    fn only_the_listed_commands_pass() {
+        for code in 0..=u8::MAX {
+            let reads = [0x03, 0x05, 0x35, 0x9f].contains(&code);
+            let writes = reads || [0x02, 0x04, 0x06, 0x20, 0x66, 0x99].contains(&code);
+            for (use_of_chip, may_write, passes) in [
+                (Use::ReadsAtStart, false, reads),
+                (Use::WritesSector, false, reads),
+                (Use::WritesSector, true, writes),
+            ] {
+                let complaint = complaint(use_of_chip, may_write, code);
+                let case = format!("{code:#04x} {use_of_chip:?} {may_write}: {complaint:?}");
+                assert_eq!(complaint.is_none(), passes, "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_erase_of_the_chip_or_of_a_block_is_named() {
+        for code in [0xc7, 0xd8] {
+            let complaint = complaint(Use::ReadsAtStart, false, code).unwrap();
+            assert!(complaint.contains(&format!("{code:#04x}")), "{complaint}");
+        }
+    }
+
+    #[test]
+    fn a_change_outside_the_places_that_an_image_may_write_is_found() {
+        for (use_of_chip, address, is_found) in [
+            (Use::ReadsAtStart, TEST_SECTOR.start, true),
+            (Use::WritesSector, TEST_SECTOR.start, false),
+            (Use::WritesSector, TEST_SECTOR.start - 1, true),
+            (Use::WritesSector, TEST_SECTOR.end, true),
+        ] {
+            let facts = Facts::fm1(0);
+            let port = FlashPort::new(VARIANT, facts.status);
+            let mut board = StoreBoard::new(facts, use_of_chip, port, chip(&[0; 64], 64));
+            assert!(!board.has_changed());
+            board.memory[index(address)] ^= 1;
+            assert_eq!(
+                board.has_changed(),
+                is_found,
+                "{use_of_chip:?} {address:#07x}"
+            );
         }
     }
 }

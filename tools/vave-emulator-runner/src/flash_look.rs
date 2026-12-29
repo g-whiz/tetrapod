@@ -112,9 +112,13 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         last.ok_or_else(|| "no case".to_owned())
     }),
     ("wrong address on the flash bus at the look", |images| {
-        let faults: [(Refusal, Fault); 6] = [
+        let faults: [(Refusal, Fault); 8] = [
             (Refusal::Window, |address| address.swap_bytes() >> 8),
             (Refusal::Window, |address| address << 1),
+            (Refusal::Window, |address| address << 8 & 0xff_ffff | 0xff),
+            (Refusal::Window, |address| {
+                address & 0xff_0000 | address >> 8 & 0xffff
+            }),
             (Refusal::Window, |address| address & 0x00_ffff),
             (Refusal::Addresses, |address| address ^ 1),
             (Refusal::Addresses, |address| address & !(1 << 12)),

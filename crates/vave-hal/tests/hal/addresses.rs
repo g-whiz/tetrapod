@@ -69,10 +69,16 @@ fn wrong_addresses_stop_the_store() {
         )*};
     }
     check_bits!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19);
-    let faults: [(&str, Fault); 15] = [
+    let faults: [(&str, Fault); 17] = [
         ("shifted to the left", |address| address << 1),
         ("shifted to the right", |address| address >> 1),
         ("the first byte lost", |address| address << 8 & 0xff_ffff),
+        ("the first byte lost, and the read following", |address| {
+            address << 8 & 0xff_ffff | 0xff
+        }),
+        ("the first byte repeated", |address| {
+            address & 0xff_0000 | address >> 8 & 0xffff
+        }),
         ("an extra first byte", |address| address >> 8),
         ("the first byte 0", |address| address & 0x00_ffff),
         ("the middle byte 0", |address| address & 0xff_00ff),
