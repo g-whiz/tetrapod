@@ -91,7 +91,7 @@ A project whose recording is missing still loads (proposal). This crate does not
 | FM, wavetable, and physical modelling (OD-13, OD-57), other inserts and filters (OD-7, OD-8) | New kinds in the catalogue |
 | Envelope follower (OD-44) and other modulators | A new `ModulatorKind` with its number |
 | More clips or scenes (OD-37) | Their numbers have room in the records. The size has to be calculated again. |
-| Wavetables, and other data of an instrument | The reserved section of each track, `0x16` to `0x46` |
+| Wavetables, and other data of an instrument | The reserved section of each track, `0x16` to `0x46`. The largest body leaves 1,506 bytes for all four tracks (Section 4), so a table itself has no room in a project. A project would name a table by its number and keep a checksum of it, so that another table under the same number is noticed (proposal). User tables need flash of their own. |
 | More chops, or more than 64 recordings | Their numbers have room in the record of a chop. The size has to be calculated again. |
 | Interface modes, performance effects (OD-34) | A new section |
 
