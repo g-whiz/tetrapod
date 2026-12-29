@@ -13,6 +13,8 @@ mod numbers;
 #[cfg(test)]
 mod patches;
 #[cfg(test)]
+mod positions;
+#[cfg(test)]
 mod random;
 #[cfg(test)]
 mod segments;
