@@ -88,7 +88,7 @@ A project whose recording is missing still loads (proposal). This crate does not
 | Akai-style time-stretch (OD-141) and the other sampler engines and features (OD-144) | New parameter numbers for the values of the track, which need no new format version (Section 8). The choice of the sampler engine is a field of the chop, together with the speed (Section 5.4). |
 | Settings of a recording (Section 6.4 of `docs/design/sequencer.md`) | Open. Fields of the settings while version 1 is not fixed, or a new section later (Section 8) |
 | Direction and loop of each chop (OD-144) | Bits that the record of a chop reserves (Section 5.4) |
-| FM, wavetable, and physical modelling (OD-13, OD-57), other inserts and filters (OD-7, OD-8) | New kinds in the catalogue |
+| Wavetable engine (OD-224), other inserts and filters (OD-7, OD-8) | New kinds in the catalogue |
 | Envelope follower (OD-44) and other modulators | A new `ModulatorKind` with its number |
 | More clips or scenes (OD-37) | Their numbers have room in the records. The size has to be calculated again. |
 | Wavetables, and other data of an instrument | The reserved section of each track, `0x16` to `0x46` |

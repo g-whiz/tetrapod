@@ -307,6 +307,12 @@ The water has the lowest priority of all drawing:
 - The selected track has a frame that reaches into the first strip of the breakwater. A change of the frame counts as a part of the picture and not as water.
 - The sound comes before both, because a step of the water has the same limit as any other step. The table in Section 3.2 has a row for the loudest hits. The computation of a move comes on top, with about 25,000 cycles or 2.7% of a block (estimated by `just device-drawing-cost`).
 
+The owner chose waves that show bass, mids, and treble in different ways (OD-222, Section 5.15 of `docs/design/interface.md`). They are not built, and this section describes the present water, which follows only the loudness. The new waves need three things that the code does not have:
+
+- Filters that split the sum of all tracks into the three parts. `Session::set_peak` gets only one loudness for each track.
+- A value of each part for the interface, in place of the loudness of the tracks.
+- A computation of the surface with random ripples. A move is estimated at 50,000 to 80,000 cycles by counting operations, which is 5% to 9% of a block.
+
 Only the tiles that differ are sent. Three of the 30 strips hold the water, so a move sends at most 24 tiles, which take 7.7 ms at 12 MHz (calculated). In the demo, a move sends 11 to 13 tiles on average, and one of quiet water about 7 (measured on the host).
 
 ### 3.5. The Battery
@@ -570,7 +576,7 @@ These conditions hold for every page that is published:
 ## 6. Open Questions
 
 1. How much of one core the interface needs on the unit is not known. The emulator counts one cycle for each instruction, and the chip needs more. In a first test on the unit, the simple sounds that `vave-demo` had until 2026-12-28 took 2.1 to 2.4 times this plain count. They left nearly no time for drawing while a song played (Section 2.4 of `docs/research/hardware.md`).
-2. The names of projects, deleting them, recordings for the hits of the drum kit, and three of the four engines of a synthesizer are planned and not built. The sampler has no levels, envelopes, or modes on the screen yet.
+2. The names of projects, deleting them, recordings for the hits of the drum kit, and the wavetable engine of a synthesizer are planned and not built. The sampler has no levels, envelopes, or modes on the screen yet.
 3. The speed of the simulation on a real phone is not measured.
 
 ## 7. Changes for the Real Firmware

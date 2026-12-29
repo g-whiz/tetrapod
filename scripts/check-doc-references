@@ -32,16 +32,16 @@ A repository with no project document passes the first check, and one
 whose documents define no rule identifier passes the last.
 With no files, checks every .rs, .toml, .yml, .yaml, and .json file, the
 justfile, and every file under scripts/ of the repository, tracked or not
-ignored, except the cases of this checker under
-scripts/fixtures/check-doc-references/, and prints paths relative to its
-root. Prints one path:line: message line per finding. Exits 1 if there
+ignored, except the files under docs/, which belong to the documents, and
+the cases of this checker under scripts/fixtures/check-doc-references/,
+and prints paths relative to its root. Prints one path:line: message line per finding. Exits 1 if there
 are findings, and 2 if a file cannot be read, is not valid UTF-8, or the
 setup is broken, after checking every readable file."""
 
 NAME = "check-doc-references"
 DOCUMENTS = ":(top)docs/*.md"
 PATTERNS = ("*.rs", "*.toml", "*.yml", "*.yaml", "*.json", "justfile", "scripts/*")
-OWN_FIXTURES = "scripts/fixtures/check-doc-references/"
+EXCEPT = ("docs/", "scripts/fixtures/check-doc-references/")
 DEFINITION = re.compile(r"^\s*\|\s*([A-Z][A-Z0-9]*)-[0-9]+\s*\|")
 SECTION = re.compile(r"\bsections?\s+[0-9]+(?:\.[0-9]+)*", re.IGNORECASE)
 DOCUMENT_BEFORE = r"(?<![A-Za-z0-9_.-])"
@@ -105,7 +105,7 @@ def main(argv):
         return 0
     try:
         names, prefixes = project_documents()
-        paths = argv or [p for p in rust_lexer.repository_files(*PATTERNS) if not p.startswith(OWN_FIXTURES)]
+        paths = argv or [p for p in rust_lexer.repository_files(*PATTERNS) if not p.startswith(EXCEPT)]
     except (rust_lexer.SetupError, DocumentError) as error:
         rust_lexer.emit(f"{NAME}: {error}", sys.stderr)
         return 2

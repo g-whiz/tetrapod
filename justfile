@@ -7,9 +7,9 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list --unsorted
 
-# Run every check: prose, shell, the self-tests of the checkers, spelling, TOML formatting, workflows, references to project documents, the tables of the interface, the Rust checks that no target affects, and the Rust checks on the host
+# Run every check: prose, shell, the self-tests of the checkers, spelling, TOML formatting, workflows, references to project documents, the map and the tables of the interface, the Rust checks that no target affects, and the Rust checks on the host
 [group('checks')]
-check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test interface-page-self-test page-files-self-test publish-page-self-test flash-gate-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-breaks check-breaks-self-test check-interface-shapes check-rust check-host
+check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-doctest-attributes-self-test check-feature-docs-self-test check-workflow-pins-self-test check-doc-references-self-test check-lint-tables-self-test merge-branch-self-test interface-page-self-test page-files-self-test publish-page-self-test flash-gate-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-interface-map check-interface-map-self-test check-breaks check-breaks-self-test check-interface-shapes check-rust check-host
 
 # Check the prose of Markdown files and of Rust documentation comments in the given files, or in every Markdown and Rust file when none are given
 [group('checks')]
@@ -553,6 +553,26 @@ music DIRECTORY:
 [group('host')]
 interface-shapes:
     @scripts/interface-shapes write
+
+# Check that docs/design/interface-map.toml, the map of what each control does on each screen, keeps the rules for the interface, apart from the problems that it lists
+[group('checks')]
+check-interface-map:
+    @python3 -I scripts/interface-map check docs/design/interface-map.toml
+
+# Check with a small map and changed copies of it that check-interface-map finds a violation of each rule and refuses a map that is not valid
+[group('checks')]
+check-interface-map-self-test:
+    @python3 -I scripts/self-test-interface-map
+
+# Print every place where the map of the interface breaks a rule, with the problem that lists it, and the counts for each rule
+[group('host')]
+interface-map-violations:
+    @python3 -I scripts/interface-map list docs/design/interface-map.toml
+
+# Write the map of the interface into DIRECTORY, as map.mmd, a Mermaid flowchart, and as map.json, with every control of every screen
+[group('host')]
+interface-map DIRECTORY:
+    @python3 -I scripts/interface-map write docs/design/interface-map.toml "$1"
 
 # Check that assets/breaks holds only the files of the breaks, compare the breaks, their table, and their licence note with their checksums, and decode every block
 [group('checks')]
