@@ -88,7 +88,8 @@ What exists:
 What does not exist:
 
 - A tested recovery dongle. Only a damaged boot area needs one.
-- Any run of an audible build, such as the release build `vave-firmware`, on the unit. The checklist for its first try is in Section 8.3 of `docs/design/instrument.md`. Both builds now stop the audio output after a panic or an exception, which nobody has heard on the unit yet. The full sound engine has run there only as timed songs in a silent test build, which does not use its sound (Section 3.2 of `docs/design/instrument.md`).
+- Any run of a build on the unit that plays the real engine or renders its sound on CPU1. The owner has heard an earlier build with the simple sounds of `vave-demo` there on 2026-12-29 (Section 5 of `docs/research/hardware.md`). The checklist for a first try is in Section 8.3 of `docs/design/instrument.md`. The full sound engine has run there only as timed songs in a silent test build, which does not use its sound (Section 3.2 there).
+- Any reading of the switch in the headphone jack on the unit. The firmware chooses between mono and stereo by it (Section 6 of `docs/design/instrument.md`), and the status message tells its raw state.
 - Anything of `docs/design/tetra.md`: the mascot Tetra, its drawings and looks, the screens for them, and the presets. `vave-project` still stores a name of up to 12 characters for each project. Projects are to have no look (OD-170) and, by the project's reading of that decision, no name, so this field is to go.
 - The owner's judgement of the strip of tetrapods on the unit. The builds of commits `5882dd4d` and `b549b84f`, which have run there, draw it on the overview.
 - The large breakwater at the start (OD-54). Only sketches exist (Section 5.15 of `docs/design/interface.md`).
