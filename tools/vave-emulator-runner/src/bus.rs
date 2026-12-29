@@ -82,6 +82,9 @@ const ADC_DONE: u32 = 1 << 7;
 
 const PORT_A_OUTPUT: u32 = 0x5_0000;
 const PORT_A_INPUT: u32 = 0x5_0004;
+const PORT_B_INPUT: u32 = 0x5_0044;
+/// The switch in the headphone jack, which a plug pulls to 0.
+const JACK_SWITCH: u32 = 1 << 5;
 const PORT_A_DIRECTION: u32 = 0x5_0008;
 const MATRIX_ENABLE: u32 = 1 << 2;
 
@@ -155,6 +158,7 @@ pub(crate) struct BoardBus {
     pub(crate) panel: PanelLog,
     /// No conversion of the ADC finishes.
     pub(crate) adc_is_stuck: bool,
+    pub(crate) jack: Jack,
     /// No transfer to the display ends after this many of them.
     pub(crate) last_display_transfer: Option<u32>,
     display_transfers: u32,
@@ -184,6 +188,13 @@ pub(crate) struct BoardBus {
     pub(crate) questions_for_work: u32,
 }
 
+/// What the switch in the headphone jack tells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Jack {
+    Empty,
+    Plugged,
+}
+
 /// Returns whether an address lies in the window through which programs see the flash.
 pub(crate) const fn is_in_flash(address: u32) -> bool {
     address >= FLASH_WINDOW && address - FLASH_WINDOW < FLASH_WINDOW_BYTES
@@ -208,6 +219,7 @@ impl BoardBus {
             host_reads: HostReads::default(),
             panel: PanelLog::default(),
             adc_is_stuck: false,
+            jack: Jack::Empty,
             last_display_transfer: None,
             display_transfers: 0,
             audio_memory: 0..0,
@@ -633,6 +645,10 @@ impl Bus for BoardBus {
                 self.hold.note_read(&mut self.soc, self.access_is_open);
                 visible_control(&mut self.soc)
             }
+            PORT_B_INPUT => match self.jack {
+                Jack::Empty => self.soc.read32(address) | JACK_SWITCH,
+                Jack::Plugged => self.soc.read32(address) & !JACK_SWITCH,
+            },
             PORT_A_INPUT if !self.matrix_is_enabled() => {
                 self.misuse =
                     Some("the image read a row of the key matrix, which is not enabled".to_owned());

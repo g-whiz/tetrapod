@@ -32,6 +32,8 @@ The sounds are the four tracks and the mixer of `vave-engine`, which `vave-demo`
 | Call | What it does |
 | --- | --- |
 | `render` | Fills the next block of 256 frames, with the `Cores` that the caller passes (Section 6.1) |
+| `set_stereo` | Chooses between the left and the right channel, and half their sum in both, which is the choice at the start (Section 6). Of the images, only `vave-prototype` calls it. |
+| `set_headphones` | Takes the raw state of the switch in the headphone jack, once a millisecond, and chooses the output by it (Section 6) |
 | `give_way` | Takes a voice away from the pads and counts a late block. No voice comes back before the next start. |
 | `take_refusal`, `has_whole_demo` | Tell whether an instrument has refused a setting, and whether the demo song fits and has all of its sounds and breaks. The builds that write to the log of the emulator ask for it. The load report tells it for every build (Section 3.1). |
 | `set_battery` | Takes the battery count and whether a USB host has a connection, once a millisecond before `advance`. The interface shows them (Section 3.5 of `docs/design/interface-code.md`). |
@@ -58,7 +60,7 @@ A version of the crate can measure instead of running the interface, without a n
 - Memory: `vave-app` defines the type `Storage`. All statics of the image together have 476 KiB. A static whose start value is not all zero is stored in the image as a whole, zeros included, and counts for the part from `0x01C40000` on, which has 220 KiB. Large values therefore start uninitialized in a `StaticCell` and are set up at run time. A value that the compiler does not build in place is first built on the stack or copied from a constant in flash. `just check-device-stack-depth` finds the first kind and `just device-size` the second.
 - Other uses of this memory: the measurement of Section 3.2 takes the tracks, the mixer, and the memory of the delay and the reverb from the instrument, which it replaces for good, and it plays the songs with the sequencer of the session, which loses its project. The code in RAM takes up to 92 KiB of both figures (Section 3.5 of `docs/design/device-toolchain.md`).
 - Values: the status message carries the blocks since the start and four numbers of 28 bits that `vave-app` chooses. `vave-app` also fills the numbers of the blocks and both times, so a measurement can use them for its results.
-- Time: `App::new` takes a function that returns the ticks of the 24 MHz crystal. The present version gives two times in these ticks as the first two values: the longest input, and the longest call of `draw_next` with its transfer to the display, each since the last answer. The third value tells what has gone wrong since the start: bit 0 means that the demo song is not whole, bit 1 that an instrument has refused a setting, and bit 2 that CPU1 does not render, so both synthesizers are silent (Section 6.1). Bit 2 is also set after a start that carries out a step of the test of CPU1. The checks of the instrument in the emulator accept only 0. The fourth value is the setting of the counters of stalls that the last reset has left, in a test build outside of a measurement (Section 5.9 of `docs/design/benchmark.md`). It is 0 in every other case.
+- Time: `App::new` takes a function that returns the ticks of the 24 MHz crystal. The present version gives two times in these ticks as the first two values: the longest input, and the longest call of `draw_next` with its transfer to the display, each since the last answer. Bits 0 to 7 of the third value tell what has gone wrong since the start: bit 0 means that the demo song is not whole, bit 1 that an instrument has refused a setting, and bit 2 that CPU1 does not render, so both synthesizers are silent (Section 6.1). Bit 2 is also set after a start that carries out a step of the test of CPU1. Bits 8 and 9 tell of the headphone jack: bit 8 is the raw state of its switch, 1 for a plug, and bit 9 is 1 while the output is stereo (Section 6). The checks of the instrument in the emulator accept only 0 while no plug is in. The fourth value is the setting of the counters of stalls that the last reset has left, in a test build outside of a measurement (Section 5.9 of `docs/design/benchmark.md`). It is 0 in every other case.
 
 ### 3.2. Measurement of the Real Engine
 
@@ -337,6 +339,16 @@ A look at the lights goes through the notes of the clip on the screen once for a
 
 The output holds two blocks of 256 frames, about 5.8 ms each.
 
+`App::render` ends with the choice of the output, after the limiter of the mix and MASTER. Without a plug in the jack, the firmware plays half the sum of the left and the right channel in both outputs, because the built-in speaker plays only the left one (Section 5 of `docs/research/hardware.md`). Half the sum is never louder than the louder channel. A sound in the middle keeps its level, and one that is panned hard to a side loses 6 dB in its own channel.
+
+With a plug in the jack, each output plays its own channel:
+
+- The main loop reads the switch of the jack once a millisecond and passes the raw state to `App::set_headphones`.
+- The switch bounces for about 150 ms, so the output becomes stereo only after a plug has been in for 250 ms without a break (proposal). It becomes mono as soon as one reading says that no plug is in.
+- Each change fades over one block, which is 5.8 ms, so that it does not click.
+- Mono is the state at the start. An input that wavers keeps the output mono, because it never stays at one level for 250 ms.
+- An input that stays at 0 without a plug would give stereo, and the speaker would lose the right channel again. The firmware sets no pull on this pin, and nobody has read it on the unit yet. The status message tells its raw state (Section 3.1), so it can be checked there first.
+
 The last stage of a block depends on the build:
 
 | Build | Last stage |
@@ -398,7 +410,7 @@ The test build enters download mode after 300 s without a keep-alive message, so
 
 ## 8. Checks
 
-Host tests cover `vave-app`, with every value of the measurement for a clock that they set, and with samples above full scale for its limit and every brightness of a pulse, and `vave-panel`. One of them compares the start-up with a second copy of the published list.
+Host tests cover `vave-app`, with every value of the measurement for a clock that they set, and with samples above full scale for its limit, with a signal in one channel and the largest samples for the mono output, and every brightness of a pulse, and `vave-panel`. One of them compares the start-up with a second copy of the published list.
 
 `just check-device-sound` and `just check-device-silence` run a script on an image in the emulator. They check this:
 
@@ -410,7 +422,7 @@ Host tests cover `vave-app`, with every value of the measurement for a clock tha
 - The keys start the song and open screens.
 - No sample is louder than a quarter of full scale, also with MASTER and the levels of all tracks at their ends. After the turn of each of the knobs 1 to 4, the overview has to show the level of its track at its end, and those of the later tracks not yet. The loudest one must then be above an eighth, so that a missing division shows. In the test build every sample is 0.
 - The song goes on when the cable is put in or pulled, and when the battery is empty.
-- Both channels play, and the song has no gap as long as a block.
+- Both channels play, they are the same in the release build, and the song has no gap as long as a block.
 - No block is late in the time of the emulator, which knows no caches, and the status message shows pictures.
 - In the release build, each of the four scenes plays on the overview without a late block and with at least 15 pictures in every second, in the time that the chip needs by the model of its caches (Section 8.2).
 
@@ -474,6 +486,8 @@ What to try:
 - [ ] The black keys 7 to 10, counted from the left, start the four scenes at the next bar. Black key 11 plays a fill while it is held.
 - [ ] Each group of four white keys starts the clips of one track: the drums, the breaks, the bass, and the pads. A second press takes back a start that waits.
 - [ ] The knobs 1 to 4 set the levels of the tracks. MASTER sets the volume.
+- [ ] Sounds that are panned hard to the right are as loud from the speaker as those panned hard to the left.
+- [ ] Before anything is in the jack, `just unit status` prints a third value in which bits 8 and 9 are 0. If they are not, the pin cannot be trusted.
 - [ ] Black key 2 opens the mixer. SELECT picks the row for the knobs. The four white keys of a track are mute, solo, and the throws into the delay and the reverb.
 - [ ] SELECT chooses a track on the overview, and a tap on EDIT opens it. Play it on the keys, while the song is stopped and while it runs. Does the sound come at once? OCT- and OCT+ shift the keys of the bass and the pads.
 - [ ] REC on the overview arms the selected track (OD-204). All keys then play only this track, also over a running song. REC again or HOME ends it.

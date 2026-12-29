@@ -1,6 +1,7 @@
 use core::{error::Error, fmt, iter::zip, ops::RangeInclusive};
 
 use crate::{
+    bus::Jack,
     machine::{NOMINAL_MHZ, power_on_firmware},
     prototype::{
         CLIP_KEYS, EDIT, ENV, HOME, MIXER_KEY, OVERVIEW_KEY, PrototypeError, SCENE_KEY, Script,
@@ -54,6 +55,18 @@ const DARK_LOOKS: RangeInclusive<usize> = 14..=18;
 const CHANGING_LOOKS: usize = 5;
 /// The difference in brightness that a look may show, because it cuts off some sweeps.
 const LOOK_ERROR: f32 = 0.08;
+
+/// How often the switch of the headphone jack opens again after a plug, and for how long it stays
+/// in each state.
+const BOUNCES: usize = 3;
+const BOUNCE_MILLIS: u64 = 25;
+/// Longer than the image waits for the switch to settle.
+const SETTLED_MILLIS: u64 = 300;
+/// The time for the fade and for the blocks that are already in the output.
+const UNPLUGGED_MILLIS: u64 = 50;
+/// The bits of the third value of the load for a plug and for a stereo output.
+const PLUG: u32 = 1 << 8;
+const STEREO: u32 = 1 << 9;
 
 /// A count far below 557, at which fm1-rust warns of a low battery.
 const EMPTY_BATTERY: u16 = 500;
@@ -201,6 +214,8 @@ pub fn check_instrument(
         )));
     }
 
+    use_headphones(&mut script, output)?;
+
     script.board.bus().soc.periph.adc_value[MASTER_CHANNEL] = MASTER_AT_END;
     for (number, knob) in LEVEL_KNOBS.into_iter().enumerate() {
         script.turn(knob, 127)?;
@@ -256,6 +271,45 @@ const fn expect_silence(loudest: u16) -> Result<(), InstrumentError> {
     }
 }
 
+/// Puts a plug into the headphone jack, whose switch bounces, and pulls it out again. Checks that
+/// the output is stereo only while the plug is in and has settled.
+fn use_headphones(script: &mut Script, output: Output) -> Result<(), InstrumentError> {
+    let expect_state = |script: &mut Script, expected: u32| {
+        let status = ask(script)?;
+        if status.load.values[2] == expected {
+            Ok(())
+        } else {
+            Err(InstrumentError::Status(format!(
+                "expected the state {expected:#x} with this plug, found {status:?}"
+            )))
+        }
+    };
+    for _ in 0..BOUNCES {
+        for jack in [Jack::Plugged, Jack::Empty] {
+            script.board.bus().jack = jack;
+            script.wait(BOUNCE_MILLIS)?;
+        }
+    }
+    script.board.bus().jack = Jack::Plugged;
+    expect_state(script, PLUG)?;
+    script.wait(SETTLED_MILLIS)?;
+    expect_state(script, PLUG | STEREO)?;
+    let step = "the song in headphones";
+    let heard = script.listen(3_000, step)?;
+    match output {
+        Output::Audible => {
+            expect(heard.loudest() <= HIGHEST, step, heard.loudest())?;
+            heard.expect_stereo(step)?;
+            heard.expect_song(LOUD, step)?;
+        }
+        Output::Silent => expect_silence(heard.loudest())?,
+    }
+    script.board.bus().jack = Jack::Empty;
+    script.wait(UNPLUGGED_MILLIS)?;
+    expect_state(script, 0)?;
+    expect_song(script, output, "the song after the headphones")
+}
+
 /// Listens for a while.
 fn expect_song(
     script: &mut Script,
@@ -267,6 +321,7 @@ fn expect_song(
     match output {
         Output::Audible => {
             expect(level <= HIGHEST, step, level)?;
+            heard.expect_mono(step)?;
             Ok(heard.expect_song(LOUD, step)?)
         }
         Output::Silent => expect_silence(level),

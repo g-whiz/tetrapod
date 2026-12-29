@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-28 |
+| Date | 2026-12-29 |
 | Applies to | The M-VAVE FM-1, for the design of the firmware and of the hardware crates |
 
 ## Abstract
@@ -851,10 +851,13 @@ The unit works with `key_mac` blank. No source that was read says whether that i
 | Block in the vendor SDK | 128 frames, which is 2.9 ms | [OPEN] | High |
 | Sample format | Interleaved stereo, signed Q23 in 32-bit words | [BSP] | High |
 | Outputs | 3.5 mm stereo jack, and a built-in speaker that a plug in the jack mutes | [MAN] | High |
-| Jack detection | PB5 reads 0 when a plug is inserted | [BSP] | High |
+| Channels of the speaker | The left one only | Observed by the owner on the unit on 2026-12-29 | High |
+| Jack detection | PB5 reads 0 when a plug is inserted, and bounces for about 150 ms | [BSP] `boards/fm1/fm1_jack.h` | High |
 | Analogue inputs | None | [OPEN] | High |
 
-With nothing plugged into the jack, the unit plays through the built-in speaker. fm1-rust states that a plug mutes the speaker ([RUST-BSP] `fm1-audio/README.md`), and an owner reports the speaker working ([WIKI-TEAR]). It was not tested here (code and web, High).
+With nothing plugged into the jack, the unit plays through the built-in speaker. fm1-rust states that a plug mutes the speaker ([RUST-BSP] `fm1-audio/README.md`), and an owner reports the speaker working ([WIKI-TEAR]) (code and web, High). That a plug mutes it was not tested here.
+
+The built-in speaker plays only the left channel. The owner heard this on 2026-12-29 with the first build with sound on the unit: sounds that were panned hard to the right could not be heard at all. No source was found that says so. Firmware therefore has to put both channels into the left one while the speaker plays (Section 6 of `docs/design/instrument.md`).
 
 Firmware can silence the speaker by sending zeros, which silences the jack too. No source shows a pin that mutes the speaker or its amplifier. PC6, which one source calls a codec reset, is the I2S data line ([WIKI-AUDIO], code, High).
 

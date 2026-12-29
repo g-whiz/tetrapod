@@ -541,7 +541,7 @@ The code is not part of the recovery core. It runs directly after the core has s
 
 ### 9.4. Analogue Output of Test Builds
 
-The unit plays through its built-in speaker when nothing is in the jack (stated by sources, not tested here). A build-time switch, on in every test build, writes zeros into the I2S buffer as the last stage. USB audio carries the sound instead.
+The unit plays through its built-in speaker when nothing is in the jack (Section 5 of `docs/research/hardware.md`). A build-time switch, on in every test build, writes zeros into the I2S buffer as the last stage. USB audio carries the sound instead.
 
 A build with the switch off is an audible build and not a test build. It applies a fixed limit to the gain (Section 6 of `docs/design/instrument.md`). Agents never flash one unattended. The owner approves each audible build in the current session and is present.
 

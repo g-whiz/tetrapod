@@ -80,7 +80,7 @@ mod test_lights;
 mod vector;
 
 use fm1::{
-    Board,
+    Board, HeadphoneJack,
     audio::{Refill, RefillInterval, StartError, Stream},
     display::Display,
     time::{Timers, cycles},
@@ -177,7 +177,7 @@ fn run() -> ! {
     let status = Status::new(clock, power, refused);
     match board.audio.into_stream_with_frames() {
         Ok(stream) => {
-            let mut device = Device::new(app, player, stream, status, display);
+            let mut device = Device::new(app, player, stream, status, display, board.headphones);
             #[cfg(feature = "recovery-test")]
             {
                 if let Some(app) = &mut device.app {
@@ -212,6 +212,7 @@ struct Device {
     stream: Stream<BLOCK_FRAMES>,
     status: Status,
     display: Option<Display>,
+    headphones: HeadphoneJack,
     reader: SysExReader,
     last_advance: Time,
     last_lights: Time,
@@ -232,6 +233,7 @@ impl Device {
         stream: Stream<BLOCK_FRAMES>,
         status: Status,
         display: Option<Display>,
+        headphones: HeadphoneJack,
     ) -> Self {
         Self {
             app,
@@ -240,6 +242,7 @@ impl Device {
             stream,
             status,
             display,
+            headphones,
             reader: SysExReader::new(),
             last_advance: now(),
             last_lights: now(),
@@ -408,6 +411,7 @@ impl Device {
             return;
         }
         self.last_advance = now;
+        app.set_headphones(self.headphones.is_inserted(), now);
         app.set_battery(scanner::battery(), service::has_host());
         app.advance(now);
         // Keys that never rest must not keep the loop from the audio.

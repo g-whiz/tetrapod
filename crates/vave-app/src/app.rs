@@ -1,3 +1,4 @@
+mod output;
 #[cfg(not(feature = "measurement"))]
 #[path = "app/no_timing.rs"]
 mod timing;
@@ -20,6 +21,7 @@ use crate::{
     cores::{Cores, Inner},
     load::{Fault, LoadMeter},
 };
+use output::Output;
 use timing::SongTimer;
 #[cfg(feature = "measurement")]
 use timing::SplitTimer;
@@ -112,6 +114,7 @@ pub struct App {
     interface: &'static mut Interface,
     /// Nothing once a measurement has taken the engine.
     sound: Option<Sound>,
+    output: Output,
     schedule: Schedule,
     /// Whether the last step prepared a waveform.
     has_prepared: bool,
@@ -166,6 +169,7 @@ impl App {
             picture: picture(&storage.picture),
             interface: interface(&storage.interface),
             sound: Some(sound),
+            output: Output::new(),
             schedule: Schedule::new(),
             has_prepared: false,
             load,
@@ -295,6 +299,25 @@ impl App {
                 self.interface.set_lost(track);
             }
         }
+        self.output.apply(block);
+    }
+
+    /// Chooses what [`App::render`] writes: the left and the right channel, or half their sum
+    /// in both, which is the choice at the start. The built-in speaker plays only the left
+    /// channel, so without headphones it needs the sum. A block fades from one to the other.
+    pub const fn set_stereo(&mut self, is_stereo: bool) {
+        self.output.set_stereo(is_stereo);
+    }
+
+    /// Takes the raw state of the switch in the headphone jack, once a millisecond, and
+    /// chooses the output by it as [`App::set_stereo`] does.
+    ///
+    /// The switch bounces, so the output is stereo only after a plug has been in for 250 ms
+    /// without a break. It is mono as soon as the switch tells that no plug is in.
+    pub fn set_headphones(&mut self, is_inserted: bool, now: Time) {
+        self.output.set_headphones(is_inserted, now);
+        self.load
+            .note_headphones(is_inserted, self.output.is_stereo());
     }
 
     /// Notes how long a block took to render, in ticks of the 24 MHz crystal.
