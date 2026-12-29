@@ -41,7 +41,8 @@ const REC: u8 = 13;
 const LIT_BUTTONS: [u8; 7] = [FX, ENV, LFO, EDIT, HOME, SEQ, REC];
 /// Longer than the 400 ms for which the pulse of LFO is dark.
 const LIGHTS_MILLIS: u64 = 1_000;
-const SELECT: u8 = 0;
+pub(crate) const SELECT: u8 = 0;
+pub(crate) const ALGORITHM: u8 = 1;
 const PRESETS: u8 = 6;
 
 /// The matrix lights each of its 11 columns in turn, so a lit LED is on for about 9 % of the

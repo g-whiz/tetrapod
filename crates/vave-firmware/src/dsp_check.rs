@@ -11,11 +11,9 @@ mod panel_lines {
     pub(crate) const fn blank() {}
 }
 
-/// This image never starts the second processor, so a panic has none to hold.
 #[cfg(target_os = "none")]
-mod recovery {
-    pub(crate) const fn hold_second_core() {}
-}
+#[path = "no_recovery.rs"]
+mod recovery;
 
 use fm1::{Board, entry};
 use static_cell::ConstStaticCell;

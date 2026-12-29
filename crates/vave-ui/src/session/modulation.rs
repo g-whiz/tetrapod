@@ -1,7 +1,7 @@
 //! The modulators in a session, with their undo.
 
 use vave_mod::{Descriptor, ModulatorPosition, Norm, Place, SLOTS, SlotIndex};
-use vave_seq::{HistoryError, OTHER_BYTES, TrackIndex};
+use vave_seq::{HistoryError, OTHER_BYTES, TRACKS, TrackIndex};
 
 use super::{Session, UndoKey, to_bytes};
 use crate::{
@@ -16,11 +16,18 @@ impl Session {
         &self.modulation
     }
 
-    /// Returns a number that changes with each change of the modulators. The function is safe
-    /// to call in the audio path.
+    /// Returns a number for each track that changes with each change of its modulators. The
+    /// function is safe to call in the audio path.
     #[must_use]
-    pub const fn modulation_changes(&self) -> u32 {
-        self.modulation_changes
+    pub const fn modulation_changes(&self) -> &[u32; TRACKS] {
+        &self.modulation_changes
+    }
+
+    /// Counts a change that may concern the modulators of every track.
+    pub(super) fn count_modulation_changes(&mut self) {
+        for count in &mut self.modulation_changes {
+            *count = count.wrapping_add(1);
+        }
     }
 
     /// Reports where the modulators of a track are, or `None` for one that does not run. The
@@ -151,7 +158,9 @@ impl Session {
             self.modulation.exchange(place, old);
             return Err(error);
         }
-        self.modulation_changes = self.modulation_changes.wrapping_add(1);
+        if let Some(count) = self.modulation_changes.get_mut(usize::from(track.number())) {
+            *count = count.wrapping_add(1);
+        }
         self.is_unsaved = true;
         self.changes = self.changes.wrapping_add(1);
         Ok(())

@@ -106,7 +106,7 @@ pub struct Session {
     chops: Chops,
     sounds: Sounds,
     modulation: Modulation,
-    modulation_changes: u32,
+    modulation_changes: [u32; TRACKS],
     modulator_positions: [[Option<ModulatorPosition>; SLOTS]; TRACKS],
     effects: Effects,
     block_start: u32,
@@ -150,7 +150,7 @@ impl Session {
             chops: Chops::new(),
             sounds: Sounds::new(),
             modulation: Modulation::new(),
-            modulation_changes: 0,
+            modulation_changes: [0; TRACKS],
             modulator_positions: [[None; SLOTS]; TRACKS],
             effects: Effects::START,
             block_start: 0,
@@ -360,7 +360,7 @@ impl Session {
             self.sequencer.command(setting);
         }
         self.changes = self.changes.wrapping_add(1);
-        self.modulation_changes = self.modulation_changes.wrapping_add(1);
+        self.count_modulation_changes();
         self.is_unsaved = false;
     }
 
@@ -424,7 +424,7 @@ impl Session {
         let changed = history.undo(song, |other| {
             exchange((chops, sounds, effects, modulation), other)
         });
-        self.modulation_changes = self.modulation_changes.wrapping_add(1);
+        self.count_modulation_changes();
         self.is_unsaved |= changed.is_some();
         changed
     }
@@ -444,7 +444,7 @@ impl Session {
         let changed = history.redo(song, |other| {
             exchange((chops, sounds, effects, modulation), other)
         });
-        self.modulation_changes = self.modulation_changes.wrapping_add(1);
+        self.count_modulation_changes();
         self.is_unsaved |= changed.is_some();
         changed
     }

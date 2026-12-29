@@ -11,8 +11,8 @@ use std::{
 
 use vave_emulator_runner::{
     BlockCost, CacheShape, ChipModel, Cost, CostFigure, ImageCost, InterruptModel, MissCycles,
-    Output, Package, RamTimingCheck, SceneLoad, ScreenCost, SongReport, Step, StopAt, check_block,
-    check_instrument, check_modulated_scenes, check_prototype, check_ram_reader, check_ram_timing,
+    Output, Package, RamTimingCheck, SceneLoad, SceneSetup, ScreenCost, SongReport, Step, StopAt,
+    check_block, check_instrument, check_prototype, check_ram_reader, check_ram_timing,
     check_recovery, check_results, check_scenes, compare_cost_table, emulator_package,
     holds_log_register, largest_stages, measure_cost, measure_drawing, measure_songs,
     measure_songs_in_time, record, record_scenes, record_songs, report_ram_timing, step_8,
@@ -32,6 +32,7 @@ const USAGE: &str = "usage: vave-emulator-runner CHECK IMAGE ...
        vave-emulator-runner record-scenes IMAGE OUTPUT CODE DATA INTERRUPT
        vave-emulator-runner sound-in-time IMAGE CODE DATA INTERRUPT
        vave-emulator-runner modulation-in-time IMAGE CODE DATA INTERRUPT
+       vave-emulator-runner effects-in-time IMAGE CODE DATA INTERRUPT
        vave-emulator-runner ram-timing-estimate PROGRAM OUTPUT
        vave-emulator-runner ram-timing-executed PROGRAM OUTPUT
        vave-emulator-runner ram-timing-arguments
@@ -97,7 +98,9 @@ proposes the functions for RAM. START is the address at which a block starts.
 record-scenes writes those that the demo song of a release build runs.
 sound-in-time plays each scene of that song in the time of the same model, and fails if
 a block comes too late or the screen shows fewer than 15 pictures in a second.
-modulation-in-time does the same after assigning four modulators on each of three tracks.
+effects-in-time does the same after the controls have put three insert effects on each
+track, and modulation-in-time after they have assigned four modulators on each track but
+the one of the sampler.
 ram-timing-estimate writes the results that PROGRAM would give if the lowest
 estimate were right, in the form that ram-timing-report reads.
 ram-timing-executed runs the check ram-timing, and writes the address of each
@@ -153,8 +156,12 @@ fn main() -> io::Result<ExitCode> {
                 Ok(lines_of_code(&words, output))
             });
         }
-        ("sound-in-time" | "modulation-in-time", [image, code, data, interrupt]) => {
-            return sound_in_time(check, image, chip_model(code, data, interrupt));
+        (
+            "sound-in-time" | "effects-in-time" | "modulation-in-time",
+            [image, code, data, interrupt],
+        ) => {
+            let setup = scene_setup(check);
+            return sound_in_time(image, chip_model(code, data, interrupt), setup);
         }
         ("ram-timing-estimate", [program, output]) => {
             return convert(program, output, |program| {
@@ -178,6 +185,7 @@ fn main() -> io::Result<ExitCode> {
             | "record-scenes"
             | "sound-in-time"
             | "modulation-in-time"
+            | "effects-in-time"
             | "ram-timing-estimate"
             | "ram-timing-executed"
             | "ram-timing-arguments",
@@ -330,21 +338,24 @@ fn lines_of_code(words: &[u32], output: &str) -> (Vec<u8>, Option<String>) {
     (bytes, Some(format!("wrote the lines of code to {output}")))
 }
 
+fn scene_setup(check: &str) -> SceneSetup {
+    match check {
+        "effects-in-time" => SceneSetup::Effects,
+        "modulation-in-time" => SceneSetup::Modulators,
+        _ => SceneSetup::Plain,
+    }
+}
+
 fn sound_in_time(
-    check: &str,
     path: &str,
     model: Result<ChipModel, String>,
+    setup: SceneSetup,
 ) -> io::Result<ExitCode> {
-    let check = if check == "modulation-in-time" {
-        check_modulated_scenes
-    } else {
-        check_scenes
-    };
     let image = match fs::read(path) {
         Ok(image) => image,
         Err(error) => return file_error(path, &error),
     };
-    let scenes = model.and_then(|model| check(&image, model));
+    let scenes = model.and_then(|model| check_scenes(&image, model, setup));
     let line = |scene: &SceneLoad| format!("\n  {scene}");
     let summary = scenes.map(|scenes| {
         let lines: String = scenes.iter().map(line).collect();

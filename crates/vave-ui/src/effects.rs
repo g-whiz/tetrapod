@@ -229,6 +229,14 @@ impl Effects {
         InsertIndex::all().zip(slots.into_iter().flatten())
     }
 
+    /// Returns whether a track has the same effects in `other`.
+    ///
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub fn is_same_track(&self, other: &Self, track: TrackIndex) -> bool {
+        self.slots(track).eq(other.slots(track))
+    }
+
     /// Returns the values of the delay and the reverb with their numbers in the mixer of the
     /// engine.
     ///
