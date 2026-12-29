@@ -223,7 +223,7 @@ impl ChipScript {
                 self.load()?;
             }
             for (turn, enc) in VALUE_KNOBS.into_iter().cycle().take(TURNS).enumerate() {
-                let clicks = if turn / VALUE_KNOBS.len() % 2 == 0 {
+                let clicks = if (turn / VALUE_KNOBS.len()).is_multiple_of(2) {
                     -1
                 } else {
                     1

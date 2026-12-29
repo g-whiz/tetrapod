@@ -180,17 +180,6 @@ fn screens() -> Vec<Stage> {
         stage.tap(button(Button::OctaveUp));
         stages.push(stage);
     }
-    let mut inserts = on_track(2);
-    inserts.tap(button(Button::Fx));
-    stages.push(inserts.fork());
-    inserts.turn(Knob::Algorithm, 1);
-    stages.push(inserts.fork());
-    inserts.tap(button(Button::Edit));
-    stages.push(inserts);
-    let mut sends = device();
-    sends.tap(black(1));
-    sends.tap(button(Button::Fx));
-    stages.push(sends);
     for kind in 0..4 {
         let mut stage = on_track(2);
         stage.chord(button(Button::Lfo), button(Button::Edit));
