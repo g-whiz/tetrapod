@@ -20,6 +20,7 @@ crates/vave-firmware/build.rs
 crates/vave-firmware/breaks.ld
 crates/vave-firmware/image.ld
 crates/vave-firmware/stacks.ld
+crates/vave-firmware/table.ld
 crates/vave-recovery-core/build.rs
 crates/vave-recovery-core/layout.ld
 crates/vave-recovery-core/block.ld

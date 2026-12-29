@@ -60,16 +60,16 @@ The packager is `fm1-cli` of fm1-rust, at the revision that pins `fm1`. Its sour
 The only input is the linked file `target/device/IMAGE.elf`. The packager writes a `.bin` and a `.fwsc` beside its input and would replace the raw image, so `scripts/device-package` first copies the file to a directory of its own. The program is called `fm1`, and the script runs this command:
 
 ```sh
-fm1 package /tmp/package/vave-firmware-test.elf --app-only --product-id FM-1_902
+fm1 package /tmp/package/vave-firmware-test.elf --product-id FM-1_902
 ```
 
 M-Flasher installs a package only if the identity names the connected model before the underscore [MF-OPS]. The release build has the identity `FM-1_901`, the default of the packager, and the test build has `FM-1_902`. M-Flasher prints the identity in its plan, so the plan shows which build it would write. The SHA-256 of the package stays the check that decides (Section 8.2).
 
-With `--app-only`, the packager refuses an application that reaches beyond physical `0x93000` and a file with separate assets [CLI-RUN]. A later build with samples needs another option and a change to this section.
+Both builds hold separate assets, and the packager refuses such a file with `--app-only` [CLI-RUN]. Section 5 of `docs/design/device-toolchain.md` describes these assets.
 
 ### 4.2. Content
 
-The package holds a header with the identity, and one entry, `flash.bin`. It has no resource, no `VM` or `USR` record, and no signature. In `flash.bin`, `0x00000..0x04000` holds only `FF` in place of the boot area. The records `app_area_head` and `app.bin` start at `0x04000`, and the application starts at `0x04120`. Both are scrambled with the chip key `0x980F`, and the end is filled to a whole sector [CLI-FWSC].
+The package holds a header with the identity, and one entry, `flash.bin`. It has no `VM` or `USR` record and no signature. In `flash.bin`, `0x00000..0x04000` holds only `FF` in place of the boot area. The records `app_area_head`, `app.bin`, and `assets.bin` start at `0x04000`, and the application starts at `0x04120`. Both are scrambled with the chip key `0x980F`, and the end is filled to a whole sector [CLI-FWSC].
 
 M-Flasher takes only the part from `0x04000` to the end of `flash.bin`, and writes the sectors that differ. Its command `firmware` never writes the boot area. Before the first write it saves a backup [MF-OPS].
 

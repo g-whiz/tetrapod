@@ -119,7 +119,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "cargo::rustc-link-arg-bin=vave-firmware=-T{}",
         script.display()
     );
-    // The test build has no recordings.
+    // The test build has no recordings, but a table that would leave too little room for code.
     if ram_code == RELEASE_RAM_CODE {
         let size = fs::metadata(Path::new(directory).join(BREAKS))
             .map_err(|error| format!("cannot read {BREAKS}: {error}"))?
@@ -128,6 +128,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("cargo::rerun-if-changed=breaks.ld");
         println!("cargo::rustc-link-arg-bin=vave-firmware=--defsym=__breaks_bytes={size}");
         println!("cargo::rustc-link-arg-bin=vave-firmware=-T{directory}/breaks.ld");
+    } else {
+        println!("cargo::rerun-if-changed=table.ld");
+        println!("cargo::rustc-link-arg-bin=vave-firmware=-T{directory}/table.ld");
     }
     println!("cargo::rustc-link-arg-bins=-Tfm1.ld");
     println!("cargo::rustc-link-arg-bins=-T{directory}/stacks.ld");
