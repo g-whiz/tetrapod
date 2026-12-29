@@ -74,10 +74,25 @@ impl EffectKind {
         }
     }
 
+    /// Returns the number of the share of the changed sound in the output.
+    pub(crate) const fn mix(self) -> u8 {
+        match self {
+            Self::RingModulator => 2,
+            Self::Filter => 5,
+            Self::Distortion => distortion::MIX,
+            Self::Gate => 6,
+            Self::Compressor => 7,
+            Self::Eq => 11,
+        }
+    }
+
     /// Returns the pages, each with the numbers of the values for knobs 1 to 4.
     pub(crate) const fn pages(self) -> &'static [Knobs] {
         match self {
-            Self::Filter => &[[Some(1), Some(2), Some(3), Some(4)]],
+            Self::Filter => &[
+                [Some(1), Some(2), Some(3), Some(4)],
+                [None, None, None, Some(5)],
+            ],
             Self::Distortion => &[
                 [Some(2), Some(3), Some(4), Some(5)],
                 [Some(6), None, None, None],
@@ -86,15 +101,15 @@ impl EffectKind {
             Self::Eq => &[
                 [Some(2), Some(4), Some(7), Some(10)],
                 [Some(1), Some(3), Some(6), Some(9)],
-                [None, Some(5), Some(8), None],
+                [None, Some(5), Some(8), Some(11)],
             ],
             Self::Compressor => &[
                 [Some(1), Some(2), Some(3), Some(6)],
-                [Some(4), Some(5), None, None],
+                [Some(4), Some(5), None, Some(7)],
             ],
             Self::Gate => &[
                 [Some(1), Some(3), Some(4), Some(5)],
-                [Some(2), None, None, None],
+                [Some(2), None, None, Some(6)],
             ],
         }
     }
@@ -114,6 +129,7 @@ pub(crate) mod distortion {
     pub(crate) const BIAS: u8 = 3;
     pub(crate) const TONE: u8 = 4;
     pub(crate) const MIX: u8 = 5;
+    pub(crate) const LEVEL: u8 = 6;
 }
 
 /// The insert effect in a slot of a track, or none.
@@ -164,6 +180,11 @@ impl Effect {
     #[must_use]
     pub fn is_on(&self) -> bool {
         self.kind.is_some() && self.stored(ON).choice(2) == 0
+    }
+
+    /// Returns the number of the mix, if the slot has an effect that is on.
+    pub(crate) fn mix(&self) -> Option<u8> {
+        self.kind.filter(|_| self.is_on()).map(EffectKind::mix)
     }
 
     pub(crate) fn stored(&self, number: u8) -> Norm {

@@ -696,6 +696,62 @@ def draw_floor(paper):
     paper.line((9, 19), (22, 19))
 
 
+def draw_filter_effect(paper):
+    """Draws the frequencies that pass, with a raised edge before the steep fall."""
+    course = []
+    for number in range(85):
+        place = number / 4
+        rise = 4.5 * math.exp(-(((place - 12) / 2.6) ** 2))
+        fall = max(0, place - 12.5)
+        course.append((1.5 + place, min(21.5, 9 - rise + 0.42 * fall**1.8)))
+    paper.fill([(1.5, 22), *course, (22.5, 22)], 115)
+    paper.line(*course)
+
+
+def draw_distortion_effect(paper):
+    """Draws a wave that is cut off flat between two rails."""
+    paper.line((1.5, 2.5), (22.5, 2.5))
+    paper.line((1.5, 21.5), (22.5, 21.5))
+    paper.line((1.5, 16.5), (4, 7.5), (9, 7.5), (15, 16.5), (20, 16.5), (22.5, 7.5))
+
+
+def draw_eq_effect(paper):
+    """Draws three faders at different heights."""
+    for x, y in ((4, 15.5), (12, 7), (20, 12.5)):
+        paper.line((x, 1.5), (x, 22.5))
+        paper.bars(((x - 2, y), (x + 2, y), (2.1 * paper.width,) * 2, 0.5 * paper.width))
+
+
+def draw_compressor_effect(paper):
+    """Draws two arrows that press on a bar from above and below."""
+    paper.line((2, 12), (22, 12))
+    for side in (-1, 1):
+        paper.line((12, 12 + side * 10.5), (12, 12 + side * 7))
+        paper.fill([(12, 12 + side * 3), (6.5, 12 + side * 7.6), (17.5, 12 + side * 7.6)])
+
+
+def draw_gate_effect(paper):
+    """Draws a gate with bars between two posts."""
+    for x in (2.5, 21.5):
+        paper.line((x, 1.5), (x, 22.5))
+    for y in (6.5, 18.5):
+        paper.line((2.5, y), (21.5, y))
+    for x in (8.8, 15.2):
+        paper.line((x, 6.5), (x, 18.5))
+
+
+def draw_ring_effect(paper):
+    """Draws the sign for a multiplication, as in the plan of a circuit."""
+    paper.ring(12, 12, 10.2, 10.2)
+    paper.line((7.4, 7.4), (16.6, 16.6))
+    paper.line((7.4, 16.6), (16.6, 7.4))
+
+
+def draw_power(paper):
+    paper.ring(12, 13, 9, 9, start=-55, end=235)
+    paper.line((12, 2), (12, 11))
+
+
 def draw_note(paper):
     paper.dot(8, 18.5, 4)
     paper.line((12, 18.5), (12, 2.5), (18.5, 7))
@@ -816,7 +872,20 @@ ICONS = [
             ("POLARITY", draw_polarity),
             ("RANGE", draw_range),
             ("STEP", draw_step),
+            ("POWER", draw_power),
         )
+    ),
+    *(
+        icon
+        for name, draw in (
+            ("FILTER_EFFECT", draw_filter_effect),
+            ("DISTORTION_EFFECT", draw_distortion_effect),
+            ("EQ_EFFECT", draw_eq_effect),
+            ("COMPRESSOR_EFFECT", draw_compressor_effect),
+            ("GATE_EFFECT", draw_gate_effect),
+            ("RING_EFFECT", draw_ring_effect),
+        )
+        for icon in ((name, draw, 22, 2), (f"LARGE_{name}", draw, 38, 3))
     ),
     ("LOUDNESS", draw_loudness, 27, 2.4),
     ("SMALL_LOUDNESS", draw_loudness, 16, 1.6),

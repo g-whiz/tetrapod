@@ -427,12 +427,36 @@ fn show_effects(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> 
         show_options(device, name)?;
         device.tap(home);
     }
-    for (slot, kind) in [(1, 3), (1, 1), (-2, -5)] {
+    for (slot, kind) in [(1, 2), (1, 3), (-2, -5)] {
         device.event(Event::Turn(Knob::Select, slot));
         device.event(Event::Turn(Knob::Algorithm, kind));
     }
-    device.event(Event::Turn(Knob::Two, -1));
     device.save("inserts")?;
+    device.event(Event::Turn(Knob::One, -40));
+    device.event(Event::Turn(Knob::Two, -25));
+    device.event(Event::Turn(Knob::Three, -90));
+    device.save("inserts-mixed")?;
+    device.event(Event::Turn(Knob::Select, 1));
+    device.event(Event::Turn(Knob::Four, -1));
+    device.save("inserts-off")?;
+    let lfo = Control::Button(Button::Lfo);
+    device.event(Event::Press(lfo));
+    device.event(Event::Turn(Knob::One, 25));
+    device.event(Event::Turn(Knob::Three, -30));
+    device.save("assign-mix")?;
+    device.event(Event::Release(lfo));
+    device.save("inserts-modulated")?;
+    device.event(Event::Turn(Knob::Four, 1));
+    for (slot, kind) in [(-1, 3), (1, 3), (1, 3)] {
+        device.event(Event::Turn(Knob::Select, slot));
+        device.event(Event::Turn(Knob::Algorithm, kind));
+    }
+    device.event(Event::Turn(Knob::Three, 60));
+    device.save("inserts-others")?;
+    device.event(Event::Turn(Knob::Select, -1));
+    device.event(Event::Turn(Knob::Algorithm, -6));
+    device.save("inserts-one-empty")?;
+    device.event(Event::Turn(Knob::Select, -1));
     for slot in [0, 1, 1] {
         device.event(Event::Turn(Knob::Select, slot));
         device.event(Event::Turn(Knob::Algorithm, -6));

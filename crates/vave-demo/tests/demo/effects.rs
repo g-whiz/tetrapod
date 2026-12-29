@@ -62,7 +62,7 @@ fn a_value_of_each_kind_of_effect_changes_the_sound() {
         assert!(peak(&turned) > 0, "kind {kind} is silent");
         assert!(plain != turned, "kind {kind} ignores its knob");
         let mut off = tapped(Button::Home).to_vec();
-        off.push(Event::Turn(Knob::One, -1));
+        off.push(Event::Turn(Knob::Four, -1));
         let mut turned_off = vec![Event::Turn(knob, detents)];
         turned_off.extend(off);
         let [_, off] = play_with_effects(0, &setup, &turned_off);
@@ -115,7 +115,9 @@ fn a_switch_and_a_new_kind_do_not_click() {
     dark.push(Event::Turn(Knob::Two, -70));
     dark.extend(tapped(Button::Home));
     let changes = [
-        Event::Turn(Knob::One, -1),
+        Event::Turn(Knob::Four, -1),
+        Event::Turn(Knob::One, -127),
+        Event::Turn(Knob::One, -60),
         Event::Turn(Knob::Algorithm, -1),
         Event::Turn(Knob::Algorithm, 1),
         Event::Turn(Knob::Algorithm, 2),

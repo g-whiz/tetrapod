@@ -55,8 +55,10 @@ fn the_chain_puts_a_kind_into_each_slot_and_switches_it() {
     let empty = (None, false);
     assert_eq!(slots(&stage, 2), [empty; 3]);
     assert!(!stage.is_lit(button(Button::Edit)), "a slot is empty");
-    stage.turn(Knob::One, -1);
-    assert_eq!(slots(&stage, 2), [empty; 3], "it has no switch");
+    for knob in KNOBS {
+        stage.turn(knob, -1);
+    }
+    assert_eq!(slots(&stage, 2), [empty; 3], "it has no values");
 
     stage.turn(Knob::Algorithm, 2);
     stage.turn(Knob::Select, 2);
@@ -64,13 +66,11 @@ fn the_chain_puts_a_kind_into_each_slot_and_switches_it() {
     let (drive, ring) = (EffectKind::Distortion, EffectKind::RingModulator);
     let both = [(Some(drive), true), empty, (Some(ring), true)];
     assert_eq!(slots(&stage, 2), both);
-    stage.turn(Knob::One, -1);
-    stage.turn(Knob::Three, -3);
-    let off = [(Some(drive), false), empty, (Some(ring), false)];
+    stage.turn(Knob::Four, -3);
+    let off = [both[0], empty, (Some(ring), false)];
     assert_eq!(slots(&stage, 2), off);
-    stage.turn(Knob::Three, 1);
     stage.turn(Knob::Four, 1);
-    assert_eq!(slots(&stage, 2)[2], both[2]);
+    assert_eq!(slots(&stage, 2), both);
     for on in [0, 1, 3] {
         assert_eq!(slots(&stage, on), [empty; 3], "track {on}");
     }
@@ -78,14 +78,58 @@ fn the_chain_puts_a_kind_into_each_slot_and_switches_it() {
     assert_eq!(slots(&stage, 2)[2], empty);
 }
 
+/// The numbers of `Mix` in the order of the kinds.
+const MIXES: [usize; 6] = [5, 5, 11, 7, 6, 2];
+
+#[test]
+fn the_chain_turns_the_mix_of_the_slot_above_each_knob() {
+    for ((kinds, slot), knob) in [[1, 4], [2, 5], [3, 6]].into_iter().zip(0..).zip(KNOBS) {
+        for kind in kinds {
+            let mut stage = chain(1);
+            stage.turn(Knob::Select, i8::try_from(slot).unwrap());
+            stage.turn(Knob::Algorithm, kind);
+            stage.turn(Knob::Select, -2);
+            let place = MIXES[usize::try_from(kind).unwrap() - 1];
+            let start = values(&stage, 1, slot);
+            stage.turn(knob, if kind == 6 { 30 } else { -30 });
+            let turned = values(&stage, 1, slot);
+            assert_ne!(turned[place], start[place]);
+            let differs = turned.iter().zip(&start).filter(|(new, old)| new != old);
+            assert_eq!(differs.count(), 1, "kind {kind}");
+
+            stage.turn(Knob::Select, i8::try_from(slot).unwrap());
+            stage.turn(Knob::Four, -1);
+            let off = values(&stage, 1, slot);
+            stage.turn(knob, 5);
+            assert_eq!(values(&stage, 1, slot), off, "it is off");
+            undo(&mut stage);
+            undo(&mut stage);
+            assert_eq!(values(&stage, 1, slot), start);
+        }
+    }
+}
+
+#[test]
+fn a_mix_shows_on_the_way_of_the_sound() {
+    let mut stage = chain(1);
+    stage.turn(Knob::Algorithm, 1);
+    let mut pictures = vec![stage.drawn_from(0)];
+    for _ in 0..4 {
+        stage.turn(Knob::One, -12);
+        pictures.push(stage.drawn_from(0));
+    }
+    pictures.dedup();
+    assert_eq!(pictures.len(), 5);
+}
+
 #[test]
 fn each_page_gives_each_knob_its_value() {
     let pages: [&[[u8; 4]]; 6] = [
-        &[[1, 2, 3, 4]],
+        &[[1, 2, 3, 4], [0, 0, 0, 5]],
         &[[2, 3, 4, 5], [6, 0, 0, 0]],
-        &[[2, 4, 7, 10], [1, 3, 6, 9], [0, 5, 8, 0]],
-        &[[1, 2, 3, 6], [4, 5, 0, 0]],
-        &[[1, 3, 4, 5], [2, 0, 0, 0]],
+        &[[2, 4, 7, 10], [1, 3, 6, 9], [0, 5, 8, 11]],
+        &[[1, 2, 3, 6], [4, 5, 0, 7]],
+        &[[1, 3, 4, 5], [2, 0, 0, 6]],
         &[[1, 2, 0, 0]],
     ];
     for ((detents, kind), pages) in (1..).zip(KINDS).zip(pages) {
@@ -200,9 +244,9 @@ fn the_undo_of_the_switch_and_of_a_whole_step_with_a_held_key_works() {
     let mut stage = chain(2);
     stage.press(white(0));
     stage.turn(Knob::Algorithm, 1);
-    stage.turn(Knob::One, -1);
+    stage.turn(Knob::Four, -1);
     stage.turn(Knob::Algorithm, 1);
-    stage.turn(Knob::One, -1);
+    stage.turn(Knob::Four, -1);
     stage.release(white(0));
     let after = slots(&stage, 2);
     assert_eq!(after[0], (Some(EffectKind::Distortion), false));
@@ -288,9 +332,9 @@ fn every_kind_has_another_picture() {
         stage.turn(Knob::Algorithm, 1);
         for _ in 0..2 {
             pictures.push(stage.drawn_from(0));
-            stage.turn(Knob::One, -1);
+            stage.turn(Knob::Four, -1);
         }
-        stage.turn(Knob::One, 1);
+        stage.turn(Knob::Four, 1);
         stage.tap(button(Button::Edit));
         pictures.push(stage.drawn_from(0));
         let is_same = stage.drawn_from(-3) == *pictures.last().unwrap();
