@@ -16,7 +16,10 @@ fn device(change: impl FnOnce(&mut SimulatedDevice)) -> StoreFlash<SimulatedDevi
     StoreFlash::new(device, FACTS, reports)
 }
 
-fn with_fault(fault: fn(u32) -> u32) -> StoreFlash<SimulatedDevice> {
+/// What the bus makes of an address.
+type Fault = fn(u32) -> u32;
+
+fn with_fault(fault: Fault) -> StoreFlash<SimulatedDevice> {
     let mut flash = device(|_| {});
     assert_eq!(flash.fault(), None);
     flash.hardware_mut().port.set_variant(Variant {
@@ -66,7 +69,7 @@ fn wrong_addresses_stop_the_store() {
         )*};
     }
     check_bits!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19);
-    let faults: [(&str, fn(u32) -> u32); 15] = [
+    let faults: [(&str, Fault); 15] = [
         ("shifted to the left", |address| address << 1),
         ("shifted to the right", |address| address >> 1),
         ("the first byte lost", |address| address << 8 & 0xff_ffff),

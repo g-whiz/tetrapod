@@ -399,7 +399,7 @@ The build writes the sector once for each command. It does not repeat the erase 
 - A place counts only if no other of the four holds the same bytes.
 - The chip holds the application scrambled, so the plain range covers one or two sectors of it during the comparison. The routine runs from RAM with interrupts closed, and puts the range back on the store and discards the lines before any code in flash runs. If it cannot do that, it resets the cores.
 - The routine refuses an address below `0x04000` or one that reaches into the store. The answer to the host holds only which places match, not what they hold.
-- If one place does not match, the driver refuses every operation until the next start, with the refusal 19.
+- If one place does not match, the driver refuses every operation until the next start, with the refusal 19. A fault that also moves the addresses of the store is found before that, if the store or the wrong place holds data. The look then ends with the refusal 17.
 
 The test finds a fault that is there at every read. It cannot exclude one that comes only now and then.
 

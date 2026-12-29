@@ -104,16 +104,16 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
         last.ok_or_else(|| "no case".to_owned())
     }),
     ("wrong address on the flash bus at the look", |images| {
-        let faults: [fn(u32) -> u32; 6] = [
-            |address| address.swap_bytes() >> 8,
-            |address| address << 1,
-            |address| address & 0x00_ffff,
-            |address| address & !(1 << 12),
-            |address| address | 1 << 19,
-            |address| address ^ 1,
+        let faults: [(Refusal, fn(u32) -> u32); 6] = [
+            (Refusal::Window, |address| address.swap_bytes() >> 8),
+            (Refusal::Window, |address| address << 1),
+            (Refusal::Window, |address| address & 0x00_ffff),
+            (Refusal::Window, |address| address ^ 1),
+            (Refusal::Addresses, |address| address & !(1 << 12)),
+            (Refusal::Addresses, |address| address | 1 << 19),
         ];
         let mut last = None;
-        for fault in faults {
+        for (refusal, fault) in faults {
             let mut unit = images.test(PATIENT);
             store(&mut unit)?.port.set_variant(Variant {
                 address_fault: Some(fault),
@@ -122,11 +122,9 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
             let mut unit = starts_normally(unit)?;
             unit.reach_main_loop()?;
             let found = ask(&mut unit)?;
-            let is_refused = (found.refusal, found.looks) == (Refusal::Addresses as u8, 0);
+            let is_refused = (found.refusal, found.looks) == (refusal as u8, 0);
             if !is_refused || found.address_matches == 0b1111 {
-                return Err(format!(
-                    "expected a refusal of the addresses, found {found:?}"
-                ));
+                return Err(format!("expected the refusal {refusal:?}, found {found:?}"));
             }
             unit.expect_unchanged_flash()?;
             last = Some(unit);

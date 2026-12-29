@@ -1,5 +1,5 @@
 use core::sync::atomic::AtomicU32;
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 
 use vave_hal::{
     Facts, HEADER_WORDS, Hardware, Job, Look, RamWord, Refusal, Register, Registers, Reporter,
@@ -76,7 +76,7 @@ pub(crate) struct SimulatedDevice {
     /// What the cache holds of the store.
     shown: Vec<u8>,
     /// The lines of the application that the cache holds without the descrambling.
-    plain_lines: BTreeSet<u32>,
+    plain_lines: HashSet<u32>,
     time: u64,
     first_time: u32,
     opened: u64,
@@ -148,7 +148,7 @@ impl SimulatedDevice {
             port,
             memory,
             shown: Vec::new(),
-            plain_lines: BTreeSet::new(),
+            plain_lines: HashSet::new(),
             time: 0,
             // The count comes round in the middle of a test.
             first_time: u32::MAX - 100 * MILLISECOND,

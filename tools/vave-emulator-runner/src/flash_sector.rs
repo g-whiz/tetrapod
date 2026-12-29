@@ -86,7 +86,7 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
             unit.exchange()?;
             unit.reach_main_loop()?;
             store(&mut unit)?.port.set_variant(Variant {
-                address_fault: Some(|address| address & 0x00_ffff),
+                address_fault: Some(|address| address | 1 << 19),
                 ..Variant::new(1, 1)
             });
             tell(&mut unit)?;
