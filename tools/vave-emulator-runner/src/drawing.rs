@@ -33,7 +33,8 @@ pub struct ScreenCost {
 /// # Errors
 ///
 /// Returns a [`RecordError`] when the image faults or does not end in time, and one with
-/// the line when the log holds an unknown one.
+/// the line when the log holds an unknown one. The log of the error begins with the
+/// screen that was drawn, and holds only the last line.
 pub fn measure_drawing(image: &[u8], limit_ms: u64) -> Result<Vec<ScreenCost>, RecordError> {
     let mut board = power_on(image);
     let mut meter = Meter::default();
@@ -41,7 +42,8 @@ pub fn measure_drawing(image: &[u8], limit_ms: u64) -> Result<Vec<ScreenCost>, R
     let mut part = String::new();
     let mut names = None;
     loop {
-        metered_step(&mut board, &mut meter, limit_ms)?;
+        metered_step(&mut board, &mut meter, limit_ms)
+            .map_err(|error| located(error, &part, &screens))?;
         let log = &board.soc().console;
         let Some(length) = log.iter().position(|byte| *byte == b'\n') else {
             continue;
@@ -82,11 +84,51 @@ pub fn measure_drawing(image: &[u8], limit_ms: u64) -> Result<Vec<ScreenCost>, R
             }
             _ => {
                 let reason = format!("the log holds an unknown line: {line:?}");
-                return Err(RecordError::Fault {
-                    reason,
-                    log: line.into_bytes(),
-                });
+                let log = line.into_bytes();
+                let error = RecordError::Fault { reason, log };
+                return Err(located(error, &part, &screens));
             }
         }
+    }
+}
+
+/// Puts the part, the last screen, and the number of its pictures in front of the log of an error.
+fn located(error: RecordError, part: &str, screens: &[ScreenCost]) -> RecordError {
+    let place = |log: Vec<u8>| {
+        let screen = screens.last().map_or_else(String::new, |screen| {
+            format!(", {}, picture {}", screen.name, screen.pictures.len())
+        });
+        [format!("in {part}{screen}: ").into_bytes(), log].concat()
+    };
+    match error {
+        RecordError::Fault { reason, log } => RecordError::Fault {
+            reason,
+            log: place(log),
+        },
+        RecordError::Timeout { limit_ms, log } => RecordError::Timeout {
+            limit_ms,
+            log: place(log),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ScreenCost, located};
+    use crate::RecordError;
+
+    #[test]
+    fn an_error_names_the_screen_that_was_drawn() {
+        let screens = [ScreenCost {
+            name: "demo: mixer".to_owned(),
+            pictures: vec![Vec::new(), Vec::new()],
+        }];
+        let log = b"sta".to_vec();
+        let error = located(RecordError::Timeout { limit_ms: 9, log }, "demo", &screens);
+        let text = error.to_string();
+        assert!(
+            text.contains("in demo, demo: mixer, picture 2: sta"),
+            "{text}"
+        );
     }
 }
