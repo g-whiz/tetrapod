@@ -8,7 +8,7 @@ use super::{
 };
 
 /// Opens the first screen of the drums, lets the sound of a new session fade in, does what
-/// `change` does, and plays a hit with its key.
+/// `change` does, and plays a hit with its key. A preview of the change has ended before the key.
 fn play_hit(hit: u8, change: impl FnOnce(&mut dyn FnMut(Event))) -> Vec<Frame> {
     let mut sound = sound();
     let mut session = Box::new(Session::new());
@@ -20,7 +20,6 @@ fn play_hit(hit: u8, change: impl FnOnce(&mut dyn FnMut(Event))) -> Vec<Frame> {
     );
     sound.render(&mut session, &mut vec![[0; 2]; SECOND / 2]);
     change(&mut |event| interface.handle(event, &mut session, time));
-    // A preview of the change has ended before the key.
     sound.render(&mut session, &mut vec![[0; 2]; 8 * SECOND]);
     let key = Control::Key(Key::white(hit).unwrap());
     interface.handle(Event::Press(key), &mut session, time);

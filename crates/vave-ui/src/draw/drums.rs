@@ -234,12 +234,15 @@ fn drum(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
     let sweep_time = hit.share(6).max(0.01);
     let pace = 0.08 * root(hit.value(4) / 52.0);
     let is_fm = hit.kit.kind(hit.number) == HitKind::Fm;
+    let modulator = is_fm.then(|| Modulator::new(hit));
     let drive = if is_fm { 0.0 } else { 8.0 * hit.share(13) };
     let mut turns = 0.0;
     let wave = |along: f32| {
         let octaves = sweep * exp2(-5.8 * along / sweep_time);
         turns += (pace * exp2(octaves)).min(0.4);
-        let bend = if is_fm { modulator(hit, turns) } else { 0.0 };
+        let bend = modulator
+            .as_ref()
+            .map_or(0.0, |modulator| modulator.bend(turns));
         let sine = sine_of(turns + bend);
         let driven = sine * (1.0 + drive) / (1.0 + drive * sine.abs());
         0.5 + 0.5 * driven * height(along)
@@ -248,14 +251,30 @@ fn drum(canvas: &mut Canvas<'_>, hit: &Hit<'_>, look: &Look) {
     curve(canvas, WHOLE, 2, &[line], wave);
 }
 
-/// Returns the turns by which the second oscillator of a tone with frequency modulation moves
-/// the first one, which has made `turns`.
-fn modulator(hit: &Hit<'_>, turns: f32) -> f32 {
-    /// The turns of an angle of 1.
-    const TURN: f32 = FRAC_1_PI / 2.0;
-    let own = turns * hit.value(7);
-    let fed_back = TURN * hit.value(13) * sine_of(own);
-    TURN * hit.value(8) * sine_of(own + fed_back)
+/// The second oscillator of a tone with frequency modulation, which moves the first one.
+struct Modulator {
+    ratio: f32,
+    /// How far it moves the first oscillator and itself, in turns.
+    index: f32,
+    feedback: f32,
+}
+
+impl Modulator {
+    fn new(hit: &Hit<'_>) -> Self {
+        /// The turns of an angle of 1.
+        const TURN: f32 = FRAC_1_PI / 2.0;
+        Self {
+            ratio: hit.value(7),
+            index: TURN * hit.value(8),
+            feedback: TURN * hit.value(13),
+        }
+    }
+
+    /// Returns the turns by which it moves the first oscillator, which has made `turns`.
+    fn bend(&self, turns: f32) -> f32 {
+        let own = turns * self.ratio;
+        self.index * sine_of(own + self.feedback * sine_of(own))
+    }
 }
 
 const FALLS: Area = Area::new(14, 18, 212, 112);
