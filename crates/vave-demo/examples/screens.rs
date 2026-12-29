@@ -58,6 +58,7 @@ impl Device {
             if self.interface.screen() == Screen::Overview {
                 let now = Time::from_millis(time(block));
                 self.interface.advance(&mut self.session, now);
+                self.interface.move_water(&self.session, now);
             }
         }
         for (track, peak) in TrackIndex::all().zip([0.7, 0.5, 0.62, 0.3]) {

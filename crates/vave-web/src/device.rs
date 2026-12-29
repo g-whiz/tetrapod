@@ -186,6 +186,8 @@ impl Device {
         if self.schedule.step(now, picture, shown, draw, show) {
             let is_new = core::mem::take(&mut self.has_changed);
             self.pictures = self.pictures.wrapping_add(is_new.into());
+            self.interface
+                .move_water(&self.session, self.schedule.round());
         }
         false
     }

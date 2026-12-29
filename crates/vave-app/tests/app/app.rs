@@ -131,6 +131,37 @@ fn the_water_moves_and_is_neither_a_picture_nor_missing_in_the_load() {
     assert_eq!(app.take_load().pictures, 25);
 }
 
+/// A display that takes a millisecond for each step is busy for most of the time. A move that is
+/// left out makes a gap of about 80 ms.
+#[test]
+fn the_water_never_skips_a_move_while_the_song_plays() {
+    const FIRST_ROW: u16 = 224;
+    const LONGEST_BREAK: u32 = 8;
+    let mut app = new_app();
+    draw(&mut app, Time::from_millis(0));
+    app.play_demo(Time::from_millis(1));
+    let (mut last, mut starts) = (0, Vec::new());
+    for millis in 1..6_000 {
+        let now = Time::from_millis(millis);
+        if millis % 6 == 0 {
+            loudest(&mut app, 1);
+        }
+        app.advance(now);
+        app.draw_next(now, |region| {
+            if region.y() >= FIRST_ROW {
+                if millis > last + LONGEST_BREAK {
+                    starts.push(millis);
+                }
+                last = millis;
+            }
+        });
+    }
+    starts.retain(|start| *start > 3_000);
+    let gaps = starts.array_windows().map(|[one, two]| two - one);
+    let longest = gaps.max().unwrap();
+    assert!(longest < 60, "{longest} ms");
+}
+
 /// Returns the bytes of the parts that change.
 fn picture(app: &mut App, now: Time) -> Vec<u8> {
     let mut bytes = Vec::new();

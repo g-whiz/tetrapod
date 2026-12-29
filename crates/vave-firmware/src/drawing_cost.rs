@@ -320,6 +320,7 @@ impl Device {
         self.press(glo);
         self.blocks += BLOCKS_OF_HOLD;
         self.interface.advance(self.session, self.now());
+        self.interface.move_water(self.session, self.now());
         self.measure("battery, one bar");
         self.set_battery(640);
         self.measure("battery, three bars");
@@ -334,6 +335,7 @@ impl Device {
         for _ in 0..READINGS {
             self.blocks += BLOCKS_OF_READING;
             self.interface.advance(self.session, self.now());
+            self.interface.move_water(self.session, self.now());
         }
     }
 
@@ -356,11 +358,13 @@ impl Device {
                 self.blocks += BLOCKS_BETWEEN;
                 if is_drawn {
                     self.interface.advance(self.session, self.now());
+                    self.interface.move_water(self.session, self.now());
                     self.measure_picture();
                 } else {
                     write_line(PICTURE);
                     write_line(START);
                     self.interface.advance(self.session, self.now());
+                    self.interface.move_water(self.session, self.now());
                     write_line(DRAWN);
                 }
             }
@@ -526,6 +530,7 @@ impl Device {
         self.sound.render(self.session, self.block);
         self.blocks += blocks;
         self.interface.advance(self.session, self.now());
+        self.interface.move_water(self.session, self.now());
     }
 
     /// Returns the page of 16 steps that plays on a track, so that the measured editor
