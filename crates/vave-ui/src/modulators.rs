@@ -1,8 +1,9 @@
 //! The modulators of the tracks and what they move, and the pages that show them.
 
 use vave_mod::{
-    Access, Amount, CONNECTIONS, Curve, Descriptor, InsertIndex, ModulatorKind, Norm, Place,
-    SLOT_PARAMETERS, SLOTS, STEPS, Scope, SlotIndex, VOICE_CONNECTIONS,
+    Access, Amount, CONNECTIONS, Connection, ConnectionIndex, Curve, Descriptor, InsertIndex,
+    ModulatorKind, Norm, Patch, Place, SLOT_PARAMETERS, SLOTS, STEPS, Scope, SlotIndex, Source,
+    VOICE_CONNECTIONS,
 };
 use vave_seq::{OTHER_BYTES, TRACKS, TrackIndex};
 
@@ -161,6 +162,23 @@ impl Assignment {
     #[must_use]
     pub const fn amount(self) -> Amount {
         self.amount
+    }
+
+    /// Returns what a connection of a patch does, or `None` for one that no screen shows.
+    fn read(connection: Connection, patch: &Patch) -> Option<Self> {
+        let Source::Slot(slot) = connection.source() else {
+            return None;
+        };
+        let target = connection.target();
+        let destination = Destination {
+            place: Place::of(target),
+            number: patch.descriptor(target)?.number(),
+        };
+        connection.scaling().is_none().then_some(Self {
+            slot,
+            destination,
+            amount: connection.amount(),
+        })
     }
 
     pub(crate) fn to_bytes(self) -> [u8; OTHER_BYTES] {
@@ -423,6 +441,44 @@ impl Modulation {
         self.0
             .get(usize::from(track.number()))
             .unwrap_or(&self.0[0])
+    }
+
+    /// Returns whether the screens show every modulator of a patch, and all that they move.
+    pub(crate) fn can_read(patch: &Patch) -> bool {
+        SlotIndex::all().all(|slot| {
+            let modulator = patch.slot(slot);
+            modulator.is_some_and(|modulator| modulator.scope() == scope(modulator.kind()))
+        }) && ConnectionIndex::all().all(|index| {
+            let connection = patch.connection(index);
+            connection.is_none_or(|connection| Assignment::read(connection, patch).is_some())
+        })
+    }
+
+    /// Takes the modulators of a track from its patch, and what they move. The kinds that are
+    /// not in use get their defaults.
+    pub(crate) fn read(&mut self, track: TrackIndex, patch: &Patch) {
+        let Some(modulators) = self.0.get_mut(usize::from(track.number())) else {
+            return;
+        };
+        modulators.clone_from(const { &Modulators::START });
+        for (slot, settings) in SlotIndex::all().zip(&mut modulators.settings) {
+            if let Some(modulator) = patch.slot(slot) {
+                settings.kind = modulator.kind();
+            }
+            let values = settings.values.get_mut(settings.kind as usize);
+            for (number, value) in (0..).zip(values.into_iter().flatten()) {
+                if let Some(parameter) = patch.parameter(Place::Slot(slot), number) {
+                    *value = patch.base(parameter);
+                }
+            }
+            if settings.kind == ModulatorKind::Steps {
+                settings.steps = *patch.steps(slot);
+            }
+        }
+        for (index, entry) in ConnectionIndex::all().zip(&mut modulators.assignments) {
+            let connection = patch.connection(index);
+            *entry = connection.and_then(|connection| Assignment::read(connection, patch));
+        }
     }
 
     /// Replaces a part and returns the old one, both as bytes. Returns `None` for bytes that

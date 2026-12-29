@@ -57,7 +57,10 @@ impl Interface {
     /// Returns the screen that FX opens, or `None` where it does nothing.
     pub(super) const fn effects_target(&self) -> Option<Screen> {
         match self.screen {
-            Screen::Projects | Screen::SaveQuestion => None,
+            Screen::Projects
+            | Screen::ProjectActions
+            | Screen::DeleteQuestion
+            | Screen::SaveQuestion => None,
             Screen::Mixer => Some(Screen::Sends),
             Screen::Sends => Some(Screen::Mixer),
             Screen::Inserts => Some(Screen::Track),

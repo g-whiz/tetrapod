@@ -1,4 +1,7 @@
 mod modulation;
+mod parts;
+
+pub use parts::SessionParts;
 
 use vave_engine::{
     Recording,
@@ -342,26 +345,10 @@ impl Session {
             self.effects = content.effects;
             content.playback
         } else {
-            let reset = self.song.apply(&Edit::Reset);
-            debug_assert!(reset.is_ok(), "a song can always be emptied");
-            self.mixer = Mixer::START;
-            self.sounds = Sounds::new();
-            self.modulation.copy_from(const { &Modulation::new() });
-            self.effects = Effects::START;
-            if !self.place_bars() {
-                self.cut_first_break();
-            }
+            self.clear_project();
             Playback::START
         };
-        for setting in [
-            Command::Tempo(playback.tempo),
-            Command::Quantization(playback.quantization),
-        ] {
-            self.sequencer.command(setting);
-        }
-        self.changes = self.changes.wrapping_add(1);
-        self.count_modulation_changes();
-        self.is_unsaved = false;
+        self.finish_opening(playback.commands());
     }
 
     /// Returns whether the project differs from what was saved or opened last. An undo
@@ -370,7 +357,8 @@ impl Session {
         self.is_unsaved
     }
 
-    pub(crate) const fn set_saved(&mut self) {
+    /// Takes the present state as the saved one, of which no change is lost.
+    pub const fn set_saved(&mut self) {
         self.is_unsaved = false;
     }
 

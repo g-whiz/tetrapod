@@ -402,7 +402,6 @@ fn a_hold_works_without_a_light() {
     stage.tap(button(Button::Home));
     assert_eq!(stage.interface.screen(), Screen::Projects);
     assert!(!stage.is_lit(button(Button::Home)));
-    assert!(!stage.is_lit(button(Button::Edit)));
     stage.press(button(Button::Home));
     stage.wait(400);
     stage.release(button(Button::Home));

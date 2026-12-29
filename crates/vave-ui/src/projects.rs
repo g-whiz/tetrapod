@@ -107,6 +107,26 @@ fn draw_clip(song: &Song, clip: ClipId, rows: &mut [u16; PICTURE_ROWS as usize])
     }
 }
 
+/// What a place for a project holds.
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a keeper of projects has to know every state"
+)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "only the four places of an interface hold one for long"
+)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StoredProject {
+    /// No project.
+    #[default]
+    Empty,
+    /// A project with this picture.
+    Ready(Miniature),
+    /// A project that nothing can open, because it is damaged or comes from a newer firmware.
+    Unreadable,
+}
+
 /// Something that the keeper of the projects is to do while the song is stopped.
 #[expect(
     clippy::exhaustive_enums,
@@ -119,6 +139,11 @@ pub enum ProjectRequest {
     /// Put the project of a place into the session, or an empty one if the place is
     /// empty.
     Open(ProjectNumber),
+    /// Save the project of the first place, as it was saved last, in the second one, which is
+    /// empty.
+    Copy(ProjectNumber, ProjectNumber),
+    /// Delete the project of a place.
+    Delete(ProjectNumber),
 }
 
 /// How a [`ProjectRequest`] ended.
@@ -128,9 +153,9 @@ pub enum ProjectRequest {
 )]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RequestOutcome {
-    /// The project is saved, or it is in the session.
+    /// The project is saved, in the session, or deleted.
     Done,
-    /// The project is not saved, or the session is as it was.
+    /// The project is not saved, the session is as it was, or the project may still be there.
     Failed,
 }
 
@@ -187,12 +212,13 @@ impl ProjectMemory {
         let first = ProjectNumber::default();
         self.save(first, session);
         session.set_saved();
-        let mut stored = [None; PROJECTS];
-        for (miniature, number) in stored.iter_mut().zip(ProjectNumber::all()) {
-            let content = self.content(number);
-            *miniature = content.map(|content| Miniature::of(&content.song));
+        let mut stored = [StoredProject::Empty; PROJECTS];
+        for (stored, number) in stored.iter_mut().zip(ProjectNumber::all()) {
+            if let Some(content) = self.content(number) {
+                *stored = StoredProject::Ready(Miniature::of(&content.song));
+            }
         }
-        interface.offer_projects(&stored, first);
+        interface.offer_projects(&stored, Some(first));
     }
 
     /// Does what the interface asks for. The caller calls this after each event.
@@ -201,6 +227,8 @@ impl ProjectMemory {
             match request {
                 ProjectRequest::Save(number) => self.save(number, session),
                 ProjectRequest::Open(number) => session.open(self.content(number)),
+                ProjectRequest::Copy(from, to) => self.copy(from, to),
+                ProjectRequest::Delete(number) => self.set_saved(number, false),
             }
             interface.finish_project_request(session, RequestOutcome::Done);
         }
@@ -215,8 +243,20 @@ impl ProjectMemory {
         if let Some(content) = self.contents.get_mut(number.index()) {
             session.copy_to(content);
         }
-        if let Some(is_saved) = self.is_saved.get_mut(number.index()) {
-            *is_saved = true;
+        self.set_saved(number, true);
+    }
+
+    fn copy(&mut self, from: ProjectNumber, to: ProjectNumber) {
+        let places = [from.index(), to.index()];
+        if let Ok([old, new]) = self.contents.get_disjoint_mut(places) {
+            new.clone_from(old);
+        }
+        self.set_saved(to, true);
+    }
+
+    fn set_saved(&mut self, number: ProjectNumber, is_saved: bool) {
+        if let Some(entry) = self.is_saved.get_mut(number.index()) {
+            *entry = is_saved;
         }
     }
 }

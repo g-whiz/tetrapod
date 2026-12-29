@@ -156,6 +156,8 @@ impl Shown {
             | Screen::Insert
             | Screen::Sends
             | Screen::Projects
+            | Screen::ProjectActions
+            | Screen::DeleteQuestion
             | Screen::SaveQuestion => Moving::Nothing,
         };
         let screen = interface.screen();
@@ -193,6 +195,8 @@ impl Shown {
                 | Screen::Modulators
                 | Screen::Inserts
                 | Screen::Projects
+                | Screen::ProjectActions
+                | Screen::DeleteQuestion
                 | Screen::SaveQuestion => None,
             }
             .map(|page| (interface.clip().clip(), page)),

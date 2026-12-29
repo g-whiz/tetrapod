@@ -23,6 +23,13 @@ pub enum MixerRow {
 
 impl MixerRow {
     pub(crate) const ALL: [Self; 4] = [Self::Level, Self::Pan, Self::Delay, Self::Reverb];
+
+    const fn lowest(self) -> i16 {
+        match self {
+            Self::Pan => -FULL,
+            Self::Level | Self::Delay | Self::Reverb => 0,
+        }
+    }
 }
 
 /// An effect that tracks send to.
@@ -49,6 +56,9 @@ pub struct Strip {
 }
 
 impl Strip {
+    /// A channel that is silent and in the middle.
+    pub const SILENT: Self = Self::new([0; MixerRow::ALL.len()]);
+
     const fn new(values: [i16; MixerRow::ALL.len()]) -> Self {
         Self {
             values,
@@ -56,6 +66,19 @@ impl Strip {
             is_solo: false,
             throws: [false; 2],
         }
+    }
+
+    /// Returns the same channel with another value in a row, which is limited to its range.
+    #[must_use]
+    pub fn with_value(mut self, row: MixerRow, value: i16) -> Self {
+        self.values[row as usize] = value.clamp(row.lowest(), FULL);
+        self
+    }
+
+    /// Returns the same channel, muted or not.
+    #[must_use]
+    pub const fn with_mute(self, is_muted: bool) -> Self {
+        Self { is_muted, ..self }
     }
 
     /// Returns the value in a row, without the throws.
@@ -102,12 +125,7 @@ impl Strip {
     }
 
     pub(crate) fn change(&mut self, row: MixerRow, difference: i16) {
-        let lowest = match row {
-            MixerRow::Pan => -FULL,
-            MixerRow::Level | MixerRow::Delay | MixerRow::Reverb => 0,
-        };
-        let value = &mut self.values[row as usize];
-        *value = value.saturating_add(difference).clamp(lowest, FULL);
+        *self = self.with_value(row, self.value(row).saturating_add(difference));
     }
 }
 
@@ -129,6 +147,12 @@ impl Mixer {
         Strip::new([92, 0, 0, 0]),
         Strip::new([72, 0, 40, 64]),
     ]);
+
+    /// Creates a mixer from the channels of the tracks.
+    #[must_use]
+    pub const fn new(strips: [Strip; TRACKS]) -> Self {
+        Self(strips)
+    }
 
     /// Returns the channel of a track.
     #[must_use]

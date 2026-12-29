@@ -60,8 +60,10 @@ pub use interface::{Interface, Screen};
 pub use mixer::{Mixer, MixerRow, Send, Strip};
 pub use modulators::{Assignment, Modulation, ModulatorSettings, Modulators};
 pub use picture::{Picture, Region, SIZE};
-pub use projects::{Miniature, ProjectMemory, ProjectNumber, ProjectRequest, RequestOutcome};
+pub use projects::{
+    Miniature, ProjectMemory, ProjectNumber, ProjectRequest, RequestOutcome, StoredProject,
+};
 pub use schedule::{Schedule, Turn};
-pub use session::{Session, TrackKind};
+pub use session::{Session, SessionParts, TrackKind};
 pub use shown::Shown;
 pub use sound::{HitIndex, HitKind, KitSound, Sounds, SynthesizerSound};

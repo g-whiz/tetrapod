@@ -2,7 +2,8 @@
 
 use vave_engine::{COMPRESSOR, DISTORTION, EQ, FILTER, GATE, MIXER, RING_MODULATOR};
 use vave_mod::{
-    Curve, Descriptor, INSERT_PARAMETERS, INSERTS, InsertIndex, ModuleDescriptor, Norm,
+    Curve, Descriptor, INSERT_PARAMETERS, INSERTS, InsertIndex, ModuleDescriptor, Norm, Patch,
+    Place,
 };
 use vave_seq::{OTHER_BYTES, TRACKS, TrackIndex};
 
@@ -243,6 +244,13 @@ impl Default for Effects {
     }
 }
 
+/// Returns the effect of a patch in a slot, if a screen shows it.
+fn kind_in(patch: &Patch, place: Place) -> Option<EffectKind> {
+    let module = patch.module(place)?.kind();
+    let mut kinds = EffectKind::ALL.into_iter();
+    kinds.find(|kind| kind.module().kind() == module)
+}
+
 impl Effects {
     /// Empty slots, and the delay and the reverb with the defaults of the engine.
     pub(crate) const START: Self = {
@@ -302,6 +310,34 @@ impl Effects {
         if let Some(place) = self.slot_mut(track, slot) {
             *place = effect;
         }
+    }
+
+    /// Returns whether each insert effect of a patch has a screen.
+    pub(crate) fn can_read(patch: &Patch) -> bool {
+        InsertIndex::all().all(|slot| {
+            let place = Place::Insert(slot);
+            patch.module(place).is_none() || kind_in(patch, place).is_some()
+        })
+    }
+
+    /// Takes the insert effects of a track from its patch.
+    pub(crate) fn read(&mut self, track: TrackIndex, patch: &Patch) {
+        for slot in InsertIndex::all() {
+            let place = Place::Insert(slot);
+            let mut effect = Effect::new(kind_in(patch, place));
+            for (descriptor, parameter) in patch.parameters(place) {
+                effect = effect.with(descriptor.number(), patch.base(parameter));
+            }
+            self.set_slot(track, slot, effect);
+        }
+    }
+
+    /// Returns the same effects with another value of the delay or the reverb. A number that
+    /// neither of them has changes nothing.
+    #[must_use]
+    pub fn with_send(mut self, number: u8, value: Norm) -> Self {
+        self.set_send(number, value);
+        self
     }
 
     /// Returns the value of the delay or the reverb with this number, and what describes it.

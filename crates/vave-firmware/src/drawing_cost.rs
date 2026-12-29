@@ -29,7 +29,7 @@ use vave_seq::{
 };
 use vave_ui::{
     Button, Control, Event, Interface, Key, Knob, Miniature, Picture, ProjectNumber, Region,
-    Session, Time,
+    Session, StoredProject, Time,
     canvas::{Canvas, TILE_WIDTH},
 };
 
@@ -249,9 +249,9 @@ impl Device {
     /// Shows the list with the demo in all four places, and the question of an unsaved
     /// change.
     fn show_projects(&mut self) {
-        let demo = Some(Miniature::of(self.session.song()));
+        let demo = StoredProject::Ready(Miniature::of(self.session.song()));
         self.interface
-            .offer_projects(&[demo; 4], ProjectNumber::default());
+            .offer_projects(&[demo; 4], Some(ProjectNumber::default()));
         self.interface.set_asks_to_save(true);
         self.turn(Knob::One, -1);
         self.tap(Control::Button(Button::Home));

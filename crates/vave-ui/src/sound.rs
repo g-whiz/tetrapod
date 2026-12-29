@@ -1,7 +1,7 @@
 //! The values that shape the sounds of the tracks, and how a knob moves them.
 
-use vave_engine::{KIT, SYNTHESIZER, kit::model_descriptor};
-use vave_mod::{Curve, Descriptor, Norm, Unit};
+use vave_engine::{KIT, SAMPLER, SYNTHESIZER, kit::model_descriptor};
+use vave_mod::{Curve, Descriptor, ModuleDescriptor, Norm, Patch, Place, Unit};
 use vave_seq::{TRACKS, TrackIndex};
 
 use crate::{Session, TrackKind};
@@ -398,6 +398,24 @@ impl Sounds {
             }
         };
         Some(core::mem::replace(old, value))
+    }
+
+    /// Returns whether a patch has the instrument of a track.
+    pub(crate) fn can_read(track: TrackIndex, patch: &Patch) -> bool {
+        let instrument = match Session::kind(track) {
+            TrackKind::Drums => &KIT,
+            TrackKind::Sampler => &SAMPLER,
+            TrackKind::Synthesizer => &SYNTHESIZER,
+        };
+        let module = patch.module(Place::Instrument);
+        module.map(ModuleDescriptor::kind) == Some(instrument.kind())
+    }
+
+    /// Takes the sound of a track from its patch.
+    pub(crate) fn read(&mut self, track: TrackIndex, patch: &Patch) {
+        for (descriptor, parameter) in patch.parameters(Place::Instrument) {
+            self.replace(track, descriptor.number(), patch.base(parameter));
+        }
     }
 
     /// Returns whether a knob changes a value. No screen lists what a hit can play yet, and

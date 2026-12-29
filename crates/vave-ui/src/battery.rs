@@ -28,6 +28,11 @@ pub(crate) struct Charge {
 }
 
 impl Charge {
+    /// Returns whether no bar is left, with which nothing writes to the flash any more.
+    pub(crate) fn is_empty(self) -> bool {
+        self.bars == Some(0)
+    }
+
     /// Returns whether the overview shows the battery indicator.
     pub(crate) fn is_on_overview(self) -> bool {
         self.bars.is_some_and(|bars| bars < 2)

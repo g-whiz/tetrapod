@@ -3,7 +3,7 @@
 
 use vave_ui::{
     Button, Control, Event, Knob, Miniature, ProjectMemory, ProjectNumber, ProjectRequest,
-    RequestOutcome, Screen,
+    RequestOutcome, Screen, StoredProject,
 };
 
 use crate::stage::{Seen, Stage, black, button, track, white};
@@ -635,7 +635,7 @@ fn a_project_that_cannot_be_opened_leaves_the_present_one() {
             assert_eq!(stage.interface.project_request(), Some(request));
             let outcome = match request {
                 ProjectRequest::Save(_) => RequestOutcome::Done,
-                ProjectRequest::Open(_) => RequestOutcome::Failed,
+                _ => RequestOutcome::Failed,
             };
             let interface = &mut stage.interface;
             interface.finish_project_request(&mut stage.session, outcome);
@@ -651,4 +651,148 @@ fn a_project_that_cannot_be_opened_leaves_the_present_one() {
         let save = ProjectRequest::Save(place(1));
         assert_eq!(stage.interface.project_request(), Some(save));
     }
+}
+
+/// Opens the actions of a place of the list, which is not open yet.
+fn open_actions(stage: &mut Stage, number: i8) {
+    stage.tap(home());
+    stage.turn(Knob::Select, -4);
+    stage.turn(Knob::Select, number);
+    stage.tap(button(Button::Edit));
+}
+
+#[test]
+fn edit_opens_the_actions_of_a_saved_project_and_home_leads_back() {
+    let mut stage = Stage::with_projects();
+    open_actions(&mut stage, 0);
+    assert_eq!(stage.interface.screen(), Screen::ProjectActions);
+    stage.turn(Knob::Select, 1);
+    stage.tap(sel());
+    assert_eq!(stage.interface.screen(), Screen::DeleteQuestion);
+    for screen in [Screen::ProjectActions, Screen::Projects] {
+        assert!(stage.is_lit(home()));
+        stage.tap(home());
+        assert_eq!(stage.interface.screen(), screen);
+    }
+    assert!(has_notes(&stage));
+}
+
+#[test]
+fn a_copy_goes_to_the_first_empty_place_and_is_selected() {
+    let mut stage = Stage::with_projects();
+    for to in 1..4 {
+        open_actions(&mut stage, 0);
+        assert!(stage.is_lit(sel()));
+        stage.tap(sel());
+        assert_eq!(stage.interface.screen(), Screen::Projects);
+        stage.tap(sel());
+        assert_eq!(stage.interface.screen(), Screen::Overview);
+        assert!(has_notes(&stage), "place {to}");
+    }
+    open_actions(&mut stage, 0);
+    assert!(!stage.is_lit(sel()), "no place is empty");
+    stage.tap(sel());
+    assert_eq!(stage.interface.screen(), Screen::ProjectActions);
+}
+
+#[test]
+fn a_copy_leaves_the_place_of_a_new_project_alone() {
+    let mut stage = Stage::with_projects();
+    stage.tap(home());
+    choose(&mut stage, 1);
+    stage.memory = None;
+    open_actions(&mut stage, 0);
+    stage.tap(sel());
+    let copy = ProjectRequest::Copy(place(0), place(2));
+    assert_eq!(stage.interface.project_request(), Some(copy));
+}
+
+#[test]
+fn deleting_the_open_project_leaves_an_empty_one() {
+    let mut stage = Stage::with_projects();
+    stage.tap(button(Button::Play));
+    open_actions(&mut stage, 0);
+    stage.turn(Knob::Select, 1);
+    stage.tap(sel());
+    stage.tap(sel());
+    assert_eq!(stage.interface.screen(), Screen::Projects);
+    assert!(!has_notes(&stage));
+    assert!(!stage.session.is_running());
+    assert!(!stage.is_lit(button(Button::Edit)), "nothing is saved");
+}
+
+#[test]
+fn a_request_that_fails_leads_from_the_actions_to_the_list() {
+    for is_deletion in [false, true] {
+        let mut stage = Stage::with_projects();
+        stage.memory = None;
+        open_actions(&mut stage, 0);
+        if is_deletion {
+            stage.turn(Knob::Select, 1);
+            stage.tap(sel());
+        }
+        stage.tap(sel());
+        let interface = &mut stage.interface;
+        interface.finish_project_request(&mut stage.session, RequestOutcome::Failed);
+        assert_eq!(stage.interface.screen(), Screen::Projects);
+        assert!(has_notes(&stage));
+        assert!(stage.is_lit(button(Button::Edit)), "it is still there");
+    }
+}
+
+#[test]
+fn without_an_open_project_the_list_shows_and_nothing_leaves_it() {
+    let mut stage = Stage::new();
+    let ready = StoredProject::Ready(Miniature::EMPTY);
+    let empty = StoredProject::Empty;
+    let stored = [empty, StoredProject::Unreadable, ready, empty];
+    stage.interface.offer_projects(&stored, None);
+    assert_eq!(stage.interface.screen(), Screen::Projects);
+    for number in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] {
+        stage.tap(black(number));
+        assert_eq!(stage.interface.screen(), Screen::Projects);
+    }
+    stage.press(home());
+    stage.wait(400);
+    stage.release(home());
+    assert_eq!(stage.interface.screen(), Screen::Projects);
+    stage.tap(sel());
+    let open = ProjectRequest::Open(place(1));
+    assert_eq!(stage.interface.project_request(), Some(open), "the first");
+}
+
+#[test]
+fn an_empty_battery_starts_no_save_and_no_deletion() {
+    let empty = |stage: &mut Stage| {
+        stage.interface.set_battery(Some(500), false);
+        stage.wait(100);
+        stage.wait(100);
+        stage.wait(100);
+    };
+    let mut stage = asked();
+    empty(&mut stage);
+    assert!(!stage.is_lit(sel()) && !stage.is_lit(button(Button::Save)));
+    stage.tap(sel());
+    stage.tap(button(Button::Save));
+    assert_eq!(stage.interface.screen(), Screen::SaveQuestion);
+    stage.turn(Knob::Select, 1);
+    assert!(stage.is_lit(sel()), "opening writes nothing");
+
+    let mut stage = Stage::with_projects();
+    add_note(&mut stage);
+    empty(&mut stage);
+    assert!(!stage.is_lit(button(Button::Save)));
+    let notes = stage.notes(0, 0);
+    stage.press(home());
+    stage.wait(400);
+    stage.release(home());
+    stage.tap(home());
+    choose(&mut stage, 1);
+    assert_eq!(stage.interface.screen(), Screen::Projects, "it stays open");
+    assert_eq!(stage.notes(0, 0), notes);
+    stage.turn(Knob::Select, -4);
+    stage.tap(button(Button::Edit));
+    assert!(!stage.is_lit(sel()));
+    stage.turn(Knob::Select, 1);
+    assert!(!stage.is_lit(sel()));
 }
