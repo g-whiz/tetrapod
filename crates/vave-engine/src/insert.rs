@@ -264,12 +264,17 @@ impl Insert {
 
     /// Adds the unchanged signal. The kernel also runs at a mix of 0, so that its filters and
     /// levels follow the signal and no mix that rises brings back an old sound.
+    ///
+    /// The copy moves several words at once, which takes a third of the time of `memcpy`. A
+    /// function that returns it would copy it twice.
     #[inline(never)]
     fn process_mixed(&mut self, left: &mut TickBuffer, right: &mut TickBuffer) {
         const STEP: f32 = 1.0 / TICK_FRAMES as f32;
-        let mut dry = [const { [[0.0; PASS]; TICK_FRAMES as usize / PASS] }; 2];
+        let mut dry = [[[0.0; PASS]; PASSES]; 2];
         for (dry, signal) in dry.iter_mut().zip([&*left, &*right]) {
-            copy(dry, signal.as_chunks().0);
+            for (dry, signal) in dry.iter_mut().zip(signal.as_chunks().0) {
+                *dry = *signal;
+            }
         }
         self.kernel.process(left, right);
         let [last, next] = self.mix;
@@ -281,16 +286,8 @@ impl Insert {
     }
 }
 
-/// Copies a channel. As a slice, it is copied by a short loop and not by one long run of
-/// instructions, which would have to be read from the flash.
-#[inline(never)]
-fn copy(to: &mut [[f32; PASS]], from: &[[f32; PASS]]) {
-    for (to, from) in to.iter_mut().zip(from) {
-        *to = *from;
-    }
-}
-
-/// Mixes a channel with the dry one, with a share that rises by `step` in each frame.
+/// Mixes a channel with the dry one, with a share that rises by `step` in each frame. As it gets
+/// slices, it stays a short loop, and the missing lines of a long one would cost more.
 #[inline(never)]
 fn add_dry(dry: &[[f32; PASS]], wet: &mut [[f32; PASS]], mut mix: f32, step: f32) {
     for (dry, wet) in dry.iter().zip(wet) {
@@ -301,6 +298,7 @@ fn add_dry(dry: &[[f32; PASS]], wet: &mut [[f32; PASS]], mut mix: f32, step: f32
 /// The frames that a pass of a loop takes, because each jump back costs as much as three
 /// additions. The compiler copies this many values without a call.
 const PASS: usize = 4;
+const PASSES: usize = TICK_FRAMES as usize / PASS;
 
 /// Returns the next frames of a mix whose share rises by `step` in each frame.
 #[inline]

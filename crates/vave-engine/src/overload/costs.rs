@@ -232,7 +232,7 @@ impl InsertKind {
             Self::Distortion => 22_900,
             Self::DistortionWithOptions => 80_000,
             Self::EqAtRest => 28_800,
-            Self::Eq => 42_100,
+            Self::Eq => 43_000,
             Self::Compressor => 9_700,
             Self::RingModulator => 9_400,
             Self::Gate => 6_500,
@@ -242,7 +242,7 @@ impl InsertKind {
 
 /// What a mix with the dry signal adds to a filter, an equalizer, a compressor, or a gate, from
 /// the kernel `insert-filter-mixed`. A mix that rests at 100% adds nothing.
-pub const INSERT_MIX: Cycles = Cycles::new(5000);
+pub const INSERT_MIX: Cycles = Cycles::new(5700);
 
 /// The channel of a track and its three slots without inserts, from the kernels `mixer` and
 /// `insert-none`.

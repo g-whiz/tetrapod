@@ -512,7 +512,7 @@ The third run has both. In addition, the four modulators of each track, the samp
 | 3 | 60.6% | 77.6% | 80.7% | 84.7% | 80.8% | 1.9% | 31.7% | 43.1% | At least 23 | 42 ms |
 | 4 | 61.3% | 76.6% | 81.3% | 84.5% | 81.8% | 0.9% | 32.2% | 44.4% | At least 24 | 42 ms |
 
-Before the modulators could move the equalizers and the sampler, the same run had a mean of 55.7% to 58.2% and a slowest block of 80.1%. An equalizer whose bands move needs 42,100 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
+Before the modulators could move the equalizers and the sampler, the same run had a mean of 55.7% to 58.2% and a slowest block of 80.1%. An equalizer whose bands move needs 43,000 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
 
 The last run also chooses the most expensive settings that the controls reach. The filters of the first slot and of both synthesizers have 24 dB per octave, and the distortion is a sine fold with a bias, a tone, and a mix (calculated by the same model):
 
@@ -561,7 +561,7 @@ What to try:
 - [ ] ENV on the bass or the pads, then the knobs. Do you hear each change?
 - [ ] On the first screen of the drums, choose a hit with a key or SELECT. Turn PRESETS for its type and ALGORITHM for its engine. Does each sound come at once, and does it fit its type? Judge the sounds of FM and Noise above all, because nobody has heard them yet. Hold EDIT and tap OCT- to bring the old sound back.
 - [ ] On a page of the bass, hold LFO and turn a knob. Does the sound move, and does the picture show it? A turn back to 0 ends it. LFO with EDIT opens the four modulators.
-- [ ] FX with a track selected opens its three effects. SELECT chooses the slot, and ALGORITHM its kind. Knobs 1 to 3 switch the slots on and off. EDIT opens the pages with the values, and OCT- and OCT+ turn them.
+- [ ] FX with a track selected opens its three effects. SELECT chooses the slot, and ALGORITHM its kind. An icon shows the kind in each slot. Knobs 1 to 3 turn the mix of the slot above them without a click, and knob 4 switches the selected slot. EDIT opens the pages with the values, and OCT- and OCT+ turn them.
 - [ ] On the page of a distortion, SELECT chooses one of 8 types. Does a change of the type, or of `Tone` from 0 dB, click?
 - [ ] On the page of a filter, knob 4 sets the slope to 6, 12, or 24 dB. On page 4 of the bass or the pads, knob 1 chooses one of seven filters. Does the curve fit what you hear?
 - [ ] LFO with EDIT, then ALGORITHM, chooses the kind of a modulator. The LFO has a polarity and no fade-in, and random has a range, a largest step, and a repeat length.
