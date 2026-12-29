@@ -642,15 +642,20 @@ pub(crate) fn moving_marks(interface: &Interface, session: &Session) -> [Option<
             mark(card.into(), (track, destination), on_card(card))
         });
     }
-    let place: fn(i16) -> (i16, i16, i16) = match screen {
-        _ if interface.is_assigning() => |column| above(value_area(column)),
-        Screen::Sound | Screen::Insert => |column| above(value_area(column)),
-        Screen::Track => in_kit,
+    let is_kit = match screen {
+        _ if interface.is_assigning() => false,
+        Screen::Sound | Screen::Insert => false,
+        Screen::Track => true,
         _ => return [None; 4],
     };
     interface.destinations(session).map(|target| {
         let column = columns.next()?.into();
-        mark(column, target?, place(column))
+        let place = if is_kit {
+            in_kit(column)
+        } else {
+            above(value_area(column))
+        };
+        mark(column, target?, place)
     })
 }
 
