@@ -30,6 +30,19 @@ pub(crate) const SCENARIOS: &[Scenario] = &[
             ends_in_download_mode(unit)
         },
     ),
+    (
+        "second processor that never starts for the sound of a release build",
+        |images| {
+            let mut unit = images.release(PATIENT);
+            unit.bus().cpu1_rules.never_starts = true;
+            let mut unit = playing(unit)?;
+            unit.soc().periph.audio.clear();
+            unit.expect_no_reset(1_000)?;
+            unit.expect_sound(LOUD)?;
+            expect_faults(&mut unit, LOST)?;
+            ends_in_download_mode(unit)
+        },
+    ),
     ("second processor that stops during the sound", |images| {
         let mut unit = playing(images.test(PATIENT))?;
         unit.bus().cpu1_rules.stops_after = Some(0);

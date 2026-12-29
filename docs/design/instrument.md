@@ -41,7 +41,7 @@ The sounds are the four tracks and the mixer of `vave-engine`, which `vave-demo`
 | `take` | Obeys an `Input`, which `Input::from_packet` reads from the packets of the panel |
 | `advance` | Lets the time pass, once a millisecond |
 | `lights` | Tells which lights are on and which ones pulse, one bit for each key and button, or that the whole panel is dark, which it is during the measurement of Section 3.2. None of them pulses yet, because the interface shows its slow pulse by switching the light on and off. |
-| `draw_next` | Prepares the next part of a waveform, or draws the next step of a picture when it is due, and passes on each region that changed. The next picture is due 40 ms after the end of the last one. When both are due, they take turns, so a knob that turns all the time does not stop the pictures. In the 40 ms, it moves the water of the overview until all of it is new. The load report counts these steps like those of a picture, and does not count the water as a picture. |
+| `draw_next` | Prepares the next part of a waveform, or draws the next step of a picture when it is due, and passes on each region that changed. The next picture is due 40 ms after the start of the last one, or once the water has been drawn if that takes longer. When both are due, they take turns, so a knob that turns all the time does not stop the pictures. In the 40 ms, it moves the water of the overview until all of it is new. The load report counts these steps like those of a picture, and does not count the water as a picture. |
 | `note_block`, `take_load` | Collect and return the figures of the load report (Section 4.1 of `docs/design/clock-and-status.md`) |
 | `play_demo` | Starts a scene as its key does, for the test command `17`. In the test build, the second call starts the measurement of Section 3.2. |
 
@@ -429,7 +429,7 @@ Host tests cover `vave-app`, with every value of the measurement for a clock tha
 - The song goes on when the cable is put in or pulled, and when the battery is empty.
 - Both channels play, they are the same in the release build, and the song has no gap as long as a block.
 - No block is late in the time of the emulator, which knows no caches, and the status message shows pictures.
-- In the release build, each of the four scenes plays on the overview without a late block and with at least 15 pictures in every second, in the time that the chip needs by the model of its caches (Section 8.2).
+- In the release build, each of the four scenes plays on the overview without a late block and with at least 15 pictures in every second, and moves the water at least every 60 ms, in the time that the chip needs by the model of its caches (Section 8.2).
 
 The tests of the runner plant a fault in each byte of the start-up, in its waits, and in its length, and send each forbidden command. `just check-device-self-test` changes the table in a whole image. The scenarios of `just check-device-recovery` cover the rest of Section 7. In some of them the display fails at the start or during a song. The song must go on, and only a failure during the song may cause a late block, one at most. In another one, a key goes up while the queue of the panel is full, and the firmware must notice the release.
 
@@ -453,16 +453,31 @@ U3 needs a start after U2, because the measurement takes no input until the next
 
 ### 8.2. Time of the Scenes in the Release Build
 
-The time of the emulator says nothing about the caches, so `just check-device-sound` also plays each scene of the demo song in the time of the model in Section 2.5.9 of `docs/research/hardware.md`. Each scene runs on a board of its own, for three looks of about a second and then with turning knobs. The check fails if a block is late, if the scene does not sound, or if any look has fewer than 15 pictures a second. The limit is a proposal.
+The time of the emulator says nothing about the caches, so `just check-device-sound` also plays each scene of the demo song in the time of the model in Section 2.5.9 of `docs/research/hardware.md`. Each scene runs on a board of its own, for three looks of about a second and then with turning knobs. The check fails if a block is late, if the scene does not sound, if any look has fewer than 15 pictures a second, or if the water skips. The limits are proposals.
 
 In this model, each core takes the time of its own instructions and of its own missing lines, and both share the caches. The release build with the engine on both cores gave these shares (calculated by the model, on 2026-12-29):
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 38.4% | 46.9% | 45.9% | 48.4% | 3.9% | 12.1% | 20.5% | At least 23 |
-| 2 | 42.2% | 53.4% | 53.0% | 55.8% | 0.2% | 12.1% | 20.4% | At least 23 |
-| 3 | 39.0% | 49.5% | 48.6% | 52.0% | 2.1% | 12.0% | 18.2% | At least 24 |
-| 4 | 39.8% | 51.7% | 51.3% | 54.9% | 0.5% | 12.2% | 18.5% | At least 23 |
+| 1 | 38.7% | 46.7% | 47.3% | 49.7% | 4.1% | 12.2% | 19.5% | At least 25 |
+| 2 | 42.4% | 53.1% | 52.3% | 58.4% | 0.2% | 12.3% | 20.1% | At least 25 |
+| 3 | 39.2% | 49.6% | 48.5% | 53.1% | 2.2% | 12.1% | 18.5% | At least 25 |
+| 4 | 40.0% | 52.6% | 51.8% | 58.1% | 0.6% | 12.4% | 19.0% | At least 25 |
+
+The number of pictures does not show whether the display skips, because it leaves out the water. The check therefore also notes each region that reaches the display, and measures the time between two moves of the water. A transfer to the display takes its real time at 12 MHz in this check. These were the longest gaps and the number of gaps above 60 ms (calculated by the model, on 2026-12-29):
+
+| Scene | Build of commit `0bf7ce70d` | Build of commit `7d7a40aad` | Water in step with the pictures |
+| --- | --- | --- | --- |
+| 1 | 53 ms, 0 | 48 ms, 0 | 45 ms, 0 |
+| 2 | 105 ms, 7 | 58 ms, 0 | 57 ms, 0 |
+| 3 | 94 ms, 3 | 86 ms, 3 | 58 ms, 0 |
+| 4 | 98 ms, 5 | 87 ms, 3 | 53 ms, 0 |
+
+- The owner saw a few skips on the unit with the build of commit `0bf7ce70d` (observed on 2026-12-29). Nobody has judged the last column on the unit.
+- The water had a clock of its own of 40 ms, and a picture followed the last one after about 42 ms. The two drifted, so a move was left out from time to time and the next one came after about 80 ms. In the first build, pictures also cut moves in two.
+- Now each round of 40 ms draws the picture and then one whole move of the water (Section 3.4 of `docs/design/interface-code.md`). The longest gaps are left where the lines of several clips change in the same picture.
+- The check fails if a gap is longer than 60 ms. This is one and a half rounds. A move that is left out makes a gap of 80 ms, and a move that only waits for a block or for many clips stays below 60 ms. The limit is a proposal.
+- The page of the drum kit is complete 110 to 119 ms after ENV goes down.
 
 - The blocks are those that CPU0 counts, with its waits. They have 256 frames. A job of CPU1 stands for 128 frames, and its share is that of these 128.
 - The breaks are the recorded ones, which the sampler reads from the flash.
