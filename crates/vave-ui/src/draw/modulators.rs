@@ -375,6 +375,7 @@ fn percent(amount: Amount) -> Label {
     let half = Amount::ONE.steps() / 2;
     let hundredths = i32::from(amount.steps()) * 100;
     let rounded = (hundredths + i32::from(half * amount.steps().signum())) / i32::from(2 * half);
+    let rounded = i16::try_from(rounded).unwrap_or_default();
     let sign = if rounded > 0 { "+" } else { "" };
     Label::new(format_args!("{sign}{rounded}"))
 }

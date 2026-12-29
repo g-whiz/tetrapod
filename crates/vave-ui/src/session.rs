@@ -319,7 +319,7 @@ impl Session {
         content.mixer = self.mixer.without_throws();
         content.chops.clone_from(&self.chops);
         content.sounds.clone_from(&self.sounds);
-        content.modulation.clone_from(&self.modulation);
+        content.modulation.copy_from(&self.modulation);
         content.effects = self.effects;
         content.playback = Playback {
             tempo: status.tempo(),
@@ -338,7 +338,7 @@ impl Session {
             self.mixer = content.mixer;
             self.chops.clone_from(&content.chops);
             self.sounds.clone_from(&content.sounds);
-            self.modulation.clone_from(&content.modulation);
+            self.modulation.copy_from(&content.modulation);
             self.effects = content.effects;
             content.playback
         } else {
@@ -346,7 +346,7 @@ impl Session {
             debug_assert!(reset.is_ok(), "a song can always be emptied");
             self.mixer = Mixer::START;
             self.sounds = Sounds::new();
-            self.modulation.clone_from(const { &Modulation::new() });
+            self.modulation.copy_from(const { &Modulation::new() });
             self.effects = Effects::START;
             if !self.place_bars() {
                 self.cut_first_break();

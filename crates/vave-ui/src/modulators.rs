@@ -373,6 +373,12 @@ impl Modulation {
         Self([Modulators::START; TRACKS])
     }
 
+    /// Takes the modulators of `other`, one track after the other, so that no copy of all of
+    /// them lies on the stack.
+    pub(crate) fn copy_from(&mut self, other: &Self) {
+        self.0.clone_from(&other.0);
+    }
+
     /// Returns the modulators of a track.
     ///
     /// The function is safe to call in the audio path.
