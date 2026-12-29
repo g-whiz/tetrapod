@@ -477,7 +477,7 @@ The number of pictures does not show whether the display skips, because it leave
 - The water had a clock of its own of 40 ms, and a picture followed the last one after about 42 ms. The two drifted, so a move was left out from time to time and the next one came after about 80 ms. In the first build, pictures also cut moves in two.
 - Now each round of 40 ms draws one whole move of the water and then the picture (Section 3.4 of `docs/design/interface-code.md`). Behind the picture, a move came later in a round in which the lines of several clips changed.
 - The check fails if a gap is longer than 60 ms. This is one and a half rounds. A move that is left out makes a gap of 80 ms, and a move that only waits for a block or for many clips stays below 60 ms. The limit is a proposal.
-- The page of the drum kit is complete 116 to 126 ms after ENV goes down, and up to 160 ms with three effects on each track.
+- The page of the drum kit is complete 116 to 126 ms after ENV goes down, and up to 177 ms with three effects and modulators.
 
 - The blocks are those that CPU0 counts, with its waits. They have 256 frames. A job of CPU1 stands for 128 frames, and its share is that of these 128.
 - The breaks are the recorded ones, which the sampler reads from the flash. The interpolation from 8 points (Section 4.2.1 of `docs/design/engine.md`) raises the cost of a chop by about 7,000 cycles in each half of a block, by the costs with which `vave-engine` plans. The list for the code in RAM comes from the scenes with effects and modulators. With the list from the scenes without them, the mean of a scene was 38.3% to 42.4%, so this table shows more than the least that is possible.
@@ -497,19 +497,19 @@ The modulators give these shares, with one of each kind on the drums and on both
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 42.8% | 53.4% | 53.3% | 62.0% | 3.6% | 15.5% | 24.9% | At least 25 | 47 ms |
-| 2 | 45.3% | 58.7% | 58.6% | 64.3% | 0.4% | 15.8% | 24.7% | At least 25 | 59 ms |
-| 3 | 43.0% | 56.1% | 57.6% | 64.9% | 1.8% | 15.5% | 23.4% | At least 25 | 54 ms |
-| 4 | 43.9% | 58.4% | 58.7% | 65.6% | 0.5% | 15.7% | 24.7% | At least 25 | 53 ms |
+| 1 | 42.9% | 54.5% | 54.9% | 60.2% | 3.6% | 15.6% | 24.5% | At least 25 | 41 ms |
+| 2 | 45.4% | 59.7% | 61.1% | 63.5% | 0.4% | 15.9% | 25.0% | At least 25 | 42 ms |
+| 3 | 43.2% | 56.4% | 57.6% | 61.8% | 1.8% | 15.6% | 23.5% | At least 25 | 41 ms |
+| 4 | 44.1% | 58.4% | 58.4% | 64.7% | 0.5% | 15.8% | 24.5% | At least 25 | 42 ms |
 
 The third run has both. The modulators then also move values of the instruments while all three slots of each track play. This is the largest load that the controls of this build can make (calculated by the same model):
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 55.2% | 66.2% | 66.6% | 74.3% | 3.5% | 27.3% | 38.3% | At least 25 | 47 ms |
-| 2 | 57.8% | 71.9% | 77.5% | 77.4% | 0.4% | 27.7% | 39.3% | At least 25 | 65 ms |
-| 3 | 55.4% | 69.2% | 70.3% | 76.7% | 1.7% | 27.3% | 36.8% | At least 25 | 64 ms |
-| 4 | 56.5% | 70.4% | 74.1% | 81.5% | 0.5% | 27.6% | 38.2% | At least 25 | 62 ms |
+| 1 | 55.2% | 65.9% | 67.4% | 74.2% | 3.5% | 27.4% | 38.1% | At least 25 | 41 ms |
+| 2 | 57.9% | 72.5% | 77.3% | 77.7% | 0.4% | 27.8% | 39.3% | At least 25 | 41 ms |
+| 3 | 55.5% | 69.1% | 70.3% | 77.5% | 1.7% | 27.3% | 36.6% | At least 25 | 41 ms |
+| 4 | 56.5% | 71.4% | 74.3% | 79.9% | 0.5% | 27.6% | 38.7% | At least 25 | 41 ms |
 
 The modulators cannot move the values of the effects yet. An equalizer whose bands move needs 42,100 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
 
