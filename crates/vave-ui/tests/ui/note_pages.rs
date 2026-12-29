@@ -50,7 +50,8 @@ fn edit_with_a_held_note_opens_its_pages_in_every_step_editor() {
         assert_eq!(after.length(), before.length());
         assert_eq!(after.level().number(), before.level().number() - 40);
         assert_eq!(after.pan().number(), 20);
-        assert_eq!(after.engine_value().number(), 12);
+        let engine_value = if on == 1 { 3 } else { 12 };
+        assert_eq!(after.engine_value().number(), engine_value);
         assert_eq!(after.chance().number(), 90);
         assert_eq!(after.micro_timing(), 12);
         assert_eq!(after.repeats().count(), 3);

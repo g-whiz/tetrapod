@@ -528,7 +528,7 @@ fn env_opens_the_page_of_a_held_hit() {
 }
 
 #[test]
-fn env_opens_the_second_page_of_a_chop() {
+fn env_opens_the_last_page_of_a_chop() {
     for from_editor in [false, true] {
         let mut stage = on_track(1);
         stage.press(white(4));
@@ -543,8 +543,9 @@ fn env_opens_the_second_page_of_a_chop() {
         let mut stage = on_track(1);
         stage.press(white(4));
         stage.release(white(4));
-        stage.tap(button(Button::OctaveUp));
-        stage.tap(button(Button::OctaveUp));
+        for _ in 0..3 {
+            stage.tap(button(Button::OctaveUp));
+        }
         assert_eq!(stage.interface.screen(), Screen::Sound);
         assert!(stage.drawn_from(0) == by_env, "OCT+ leads to the same page");
     }
