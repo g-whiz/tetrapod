@@ -239,7 +239,14 @@ fn overview(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, n
         let is_selected = track == interface.track();
         card(canvas, area, PANEL_RADIUS, is_selected, theme::PANEL);
         let icon = (area.x + TRACK_ICON.0, area.y + TRACK_ICON.1);
-        canvas.icon(track_icon(Session::kind(track)), icon, colour);
+        let icon_colour = if interface.armed() == Some(track) {
+            let (x, y) = icon;
+            canvas.rounded(Area::new(x - 4, y - 3, 26, 24), CLIP_RADIUS, theme::TEXT);
+            theme::INK
+        } else {
+            colour
+        };
+        canvas.icon(track_icon(Session::kind(track)), icon, icon_colour);
         let level = session.mixer().strip(track).value(MixerRow::Level);
         let (x, y) = (area.x + TRACK_LEVEL.0, area.y + TRACK_LEVEL.1);
         slider(

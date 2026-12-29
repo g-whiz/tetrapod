@@ -164,6 +164,7 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     device.tap(white(1)?);
     device.now = 2_000;
     device.save("overview")?;
+    show_armed_tracks(&mut device)?;
 
     device.tap(black(1)?);
     device.event(Event::Turn(Knob::Two, -8));
@@ -245,6 +246,21 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     show_projects(&mut device, &mut projects)?;
     show_notes(&mut device)?;
     show_battery(&mut device)
+}
+
+/// Shows an armed drum kit, an armed synthesizer, and an armed track beside the highlighted
+/// one.
+fn show_armed_tracks(device: &mut Device) -> io::Result<()> {
+    let arm = Control::Button(Button::Rec);
+    for (name, detents) in [("drums", -1), ("synth", 2)] {
+        device.event(Event::Turn(Knob::Select, detents));
+        device.tap(arm);
+        device.save(&format!("overview-armed-{name}"))?;
+    }
+    device.event(Event::Turn(Knob::Select, -1));
+    device.save("overview-armed-other")?;
+    device.tap(Control::Button(Button::Home));
+    Ok(())
 }
 
 /// A note as step, row, level, steps, repeats, micro-timing, chance, and pan.

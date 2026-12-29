@@ -32,7 +32,7 @@ const FILLED_AT_END: usize = 67;
 const SILENCE: u16 = 2;
 
 /// A button whose light no build switches on.
-const REC: u8 = 13;
+const ARP: u8 = 10;
 
 /// The buttons whose light a test build lets pulse, and blink slowly.
 const PULSING: u8 = 2;
@@ -288,7 +288,7 @@ fn expect_in_time(status: &StatusAnswer) -> Result<(), InstrumentError> {
     Ok(())
 }
 
-/// Checks that the light of a clip is on, and that of REC is off.
+/// Checks that the light of a clip is on, and that of ARP is off.
 fn expect_lights(
     script: &mut Script,
     clip: usize,
@@ -297,7 +297,7 @@ fn expect_lights(
     script.board.bus().soc.periph.led_take();
     script.wait(100)?;
     let lit = script.board.bus().soc.periph.led_take();
-    if lit[usize::from(CLIP_KEYS[clip])] > 0.0 && lit[usize::from(REC)] == 0.0 {
+    if lit[usize::from(CLIP_KEYS[clip])] > 0.0 && lit[usize::from(ARP)] == 0.0 {
         Ok(())
     } else {
         Err(InstrumentError::Light(name))
