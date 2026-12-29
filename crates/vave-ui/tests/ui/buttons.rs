@@ -62,13 +62,14 @@ fn state(stage: &Stage) -> Vec<String> {
             .map(|(on, place)| stage.raw_notes(on, place))
             .collect();
         seen.push(format!(
-            "{:?} {:?} {:?} {:?} {:?} {:?} {notes:?}",
+            "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {notes:?}",
             stage.interface.screen(),
             session.status(&stage.patches),
             stage.interface.project_request(),
             session.mixer(),
             session.chops(),
             session.sounds(),
+            session.effects(),
         ));
     }
     seen
@@ -76,14 +77,14 @@ fn state(stage: &Stage) -> Vec<String> {
 
 /// Checks for each button that its light is on exactly if a short press changes anything.
 ///
-/// Every press uses up a held HOME, so the comparison is with a press of FX in that case,
+/// Every press uses up a held HOME, so the comparison is with a press of ARP in that case,
 /// which has no function of its own.
 fn check_buttons(stage: &Stage, name: &str) {
     let [low, high] = lights_over_time(stage).map(u64::from);
     let lit = high << 32 | low;
     let mut untouched = stage.fork();
     if stage.held.contains(&button(Button::Home)) {
-        untouched.tap(button(Button::Fx));
+        untouched.tap(button(Button::Arp));
     } else {
         untouched.wait(50);
     }
@@ -165,6 +166,21 @@ fn screens() -> Vec<Stage> {
     stages.push(engines.fork());
     engines.turn(Knob::Algorithm, 1);
     stages.push(engines);
+    let mut slots = on_track(2);
+    slots.tap(button(Button::Fx));
+    stages.push(slots.fork());
+    slots.turn(Knob::Algorithm, 3);
+    stages.push(slots.fork());
+    slots.tap(button(Button::Edit));
+    stages.push(slots.fork());
+    slots.tap(button(Button::OctaveUp));
+    stages.push(slots);
+    let mut sends = device();
+    sends.tap(black(1));
+    sends.tap(button(Button::Fx));
+    stages.push(sends.fork());
+    sends.tap(button(Button::OctaveUp));
+    stages.push(sends);
     let mut list = device();
     list.tap(button(Button::Home));
     stages.push(list.fork());
@@ -201,7 +217,7 @@ fn a_button_is_lit_exactly_where_a_short_press_does_something() {
             seen.push(screen);
         }
     }
-    assert_eq!(seen.len(), 14, "{seen:?}");
+    assert_eq!(seen.len(), 17, "{seen:?}");
     for (name, way) in ways {
         for stage in &screens {
             let mut stage = stage.fork();

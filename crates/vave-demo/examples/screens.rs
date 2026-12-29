@@ -179,6 +179,8 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
         device.save(name)?;
     }
 
+    show_effects(&mut device)?;
+
     device.tap(home);
     device.open(white(0)?);
     device.event(Event::Turn(Knob::Select, 1));
@@ -246,6 +248,56 @@ fn main() -> Result<(), Box<dyn core::error::Error>> {
     show_projects(&mut device, &mut projects)?;
     show_notes(&mut device)?;
     show_battery(&mut device)
+}
+
+/// Shows the slots of a synthesizer, the pages of each kind of effect, and the sends. The project
+/// has no effects afterwards.
+fn show_effects(device: &mut Device) -> Result<(), Box<dyn core::error::Error>> {
+    let [home, fx, edit, next] =
+        [Button::Home, Button::Fx, Button::Edit, Button::OctaveUp].map(Control::Button);
+    device.tap(home);
+    device.event(Event::Turn(Knob::Select, 1));
+    device.tap(fx);
+    device.save("inserts-empty")?;
+    let kinds = [
+        ("filter", 1),
+        ("distortion", 1),
+        ("eq", 3),
+        ("compressor", 2),
+        ("gate", 2),
+        ("ring", 1),
+    ];
+    for (name, pages) in kinds {
+        device.event(Event::Turn(Knob::Algorithm, 1));
+        device.tap(edit);
+        device.event(Event::Turn(Knob::Two, -24));
+        for page in 1..=pages {
+            device.save(&format!("insert-{name}-{page}"))?;
+            device.tap(next);
+        }
+        device.tap(home);
+    }
+    for (slot, kind) in [(1, 3), (1, 1), (-2, -5)] {
+        device.event(Event::Turn(Knob::Select, slot));
+        device.event(Event::Turn(Knob::Algorithm, kind));
+    }
+    device.event(Event::Turn(Knob::Two, -1));
+    device.save("inserts")?;
+    for slot in [0, 1, 1] {
+        device.event(Event::Turn(Knob::Select, slot));
+        device.event(Event::Turn(Knob::Algorithm, -6));
+    }
+    device.tap(home);
+    device.tap(home);
+    device.event(Event::Turn(Knob::Select, -1));
+
+    device.tap(Key::black(1).map(Control::Key).ok_or("no such key")?);
+    device.tap(fx);
+    device.save("sends-delay")?;
+    device.tap(next);
+    device.save("sends-reverb")?;
+    device.tap(home);
+    Ok(())
 }
 
 /// Shows an armed drum kit, an armed synthesizer, and an armed track beside the highlighted

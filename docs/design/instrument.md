@@ -215,7 +215,7 @@ A pulse uses only the 15 fractions from 1/4 to 1 whose denominator is at most 7,
 
 The alternative was a pattern of 4 sweeps with 1 to 4 lit ones, and a mixture of neighbouring patterns for the levels between them. It has finer steps, but the mixture adds slow changes. At a level of 21/64 it changes the brightness by 41% of its mean, up and down, at 36 Hz, and at 19/64 by 30% at 21 Hz (calculated). The eye sees changes at these rates.
 
-While the panel shows lights, the test build adds some for a comparison on five buttons. The interface leaves FX, LFO, and GLO dark on every screen. Where it switches SEL on, for example in the choice of an engine, SEL is solid and does not blink. ENV has the brightness of the comparison also where the interface switches it on:
+While the panel shows lights, the test build adds some for a comparison on five buttons. The interface leaves LFO and GLO dark on every screen. Where it switches SEL on, for example in the choice of an engine, SEL is solid and does not blink. ENV and FX have the look of the comparison also where the interface switches them on:
 
 | Button | Light |
 | --- | --- |
@@ -381,8 +381,8 @@ There is one hand-over for each block, and CPU1 never sees the mixer, so a failu
 The changes reach the tracks as follows:
 
 - Notes, launches, and lanes come from the sequencer with their frames.
-- Values of a sound, levels, pans, and sends become changes of a patch. Each track takes at most 16 of them in a block, and the rest follows in the next blocks. No patch is loaded while the instrument plays, because a load makes a block expensive.
-- Mutes, solos, throws, and MASTER go to the mixer of the engine, which fades them.
+- Values of a sound, levels, pans, sends, and insert effects become changes of a patch. A new kind of insert comes with all of its values in one block, and its slot fades from the old effect to the new one. Each track takes at most 16 of them in a block, and the rest follows in the next blocks. No patch is loaded while the instrument plays, because a load makes a block expensive.
+- Mutes, solos, throws, and MASTER go to the mixer of the engine, which fades them. So do the settings of the delay and the reverb.
 - Chops belong to the session. The sampler reads them in the block that comes next.
 
 The image starts CPU1 at every start, before the board, because the ROM can start it only early and once after a reset. A test build that was told to carry out a step of the test of CPU1 does not start it for the instrument. The core holds CPU1 at each start and on every way into download mode (Section 8 of `docs/design/recovery-core.md`), and a panic holds it too.
@@ -422,7 +422,7 @@ Host tests cover `vave-app`, with every value of the measurement for a clock tha
 - The display gets the six commands of the driver, the whole start-up with its waits, and then a picture. Nothing else comes between them.
 - No command `FA`, `FC`, or `FE` ever goes out. The runner checks this in every scenario.
 - The light of a clip is on, and the light of ARP is off, because ARP has no function yet.
-- In the test build, the light of FX pulses twice in 4.1 s, that of SEL blinks, and those of ENV, LFO, and GLO have their steady brightness. In the release build, ENV is fully lit, because it works on the overview, and the other four are dark.
+- In the test build, the light of FX pulses twice in 4.1 s, that of SEL blinks, and those of ENV, LFO, and GLO have their steady brightness. In the release build, ENV and FX are fully lit, because they work on the overview, and the other three are dark.
 - While the test build measures (`just check-device-song-times`), and when it may not run code from RAM (`just check-device-recovery`), the whole panel is dark.
 - The keys start the song and open screens.
 - No sample is louder than a quarter of full scale, also with MASTER and the levels of all tracks at their ends. After the turn of each of the knobs 1 to 4, the overview has to show the level of its track at its end, and those of the later tracks not yet. The loudest one must then be above an eighth, so that a missing division shows. In the test build every sample is 0.
@@ -442,7 +442,7 @@ These checks belong to the bootstrap session of the test of CPU1 (Section 5.9 of
 | Check | What the owner does | What is right | What we do if it is wrong |
 | --- | --- | --- | --- |
 | U1: keys, before any song | On the overview, turn SELECT to the last track and tap EDIT. Hold each of the 27 keys for a second. | The light of the held key comes on, and no other light changes, apart from the test lights (Section 5.1). | Write down which key lit what. A whole column that is wrong means that an edge is too short. Stop, and correct it in a new build with a new session. |
-| U1: buttons | Tap OCT+, OCT-, SEQ, SEQ, and HOME. Then hold FX, SEL, LFO, GLO, SAVE, ARP, REC, and ENV one after another. For each, the agent runs `status` before and while the button is held. HOME and PLAY come last. | The first five change the screen or their light. GLO shows the battery while it is held, and ENV opens the page with the envelope. REC arms the last track, whose icon the overview then shows on a white square, and its light pulses. The other five change nothing. For all eight, the first number of `values` is 0 before and above 0 while the button is held. PLAY starts the song. | As for the keys. |
+| U1: buttons | Tap OCT+, OCT-, SEQ, SEQ, and HOME. Then hold FX, and tap HOME twice after it. Hold SEL, LFO, GLO, SAVE, ARP, REC, and ENV one after another. For each, the agent runs `status` before and while the button is held. HOME and PLAY come last. | The first five change the screen or their light. FX opens the insert slots of the selected track, GLO shows the battery while it is held, and ENV opens the page with the envelope. REC arms the last track, whose icon the overview then shows on a white square, and its light pulses. The other four change nothing. For all eight, the first number of `values` is 0 before and above 0 while the button is held. PLAY starts the song. | As for the keys. |
 | U1: knobs | On the overview, turn SELECT and the knobs 1 to 4 by five clicks to the right and back. On the last track, tap EDIT and SEQ, turn PRESETS by three clicks to the right and back, and turn ALGORITHM. Turn MASTER while the agent runs `status`. | SELECT moves by one track for each click, and the knobs 1 to 4 return to their old level. PRESETS moves the view by 16 steps for each click, and ALGORITHM moves the notes by one row. MASTER gives a first number above 0. | Count the clicks that were lost or doubled. This does not stop the session. |
 | U2: first run from RAM | Watch the unit. The agent runs `status`, then `test play-demo` twice, and collects for 4 minutes. | `ram_code_refused = no`. After the second command every light goes dark, also PLAY and the test lights, and the agent gets reports whose numbers go on. | If the status says `yes`, the windows are closed, and the panel and the display stay dark from the start: keep the four `values`, and go on with the proofs. If the unit restarts or does not answer, do not repeat it. The agent reads the records in download mode, and the engine goes back into the flash. |
 | U2: restart without a power cycle | Leave the power switch alone. The agent runs `test stop-masked`, waits for the restart, and repeats the row above. | The same, and the keep-alive answer names the watchdog | As above. A failure only here points to old code in a cache (Section 3.5 of `docs/design/device-toolchain.md`). |
@@ -505,8 +505,8 @@ What to try:
 
 What does nothing yet:
 
-- SAVE, ARP, FX, LFO, and a tap on GLO, which only shows the battery while it is held. The tempo and the key of the song cannot be changed.
-- The screens for effects and macros are empty.
+- SAVE, ARP, LFO, and a tap on GLO, which only shows the battery while it is held. The tempo and the key of the song cannot be changed.
+- The screens for performance effects and macros are empty.
 - PRESETS loads no presets, and ALGORITHM finds only one engine.
 
 What is lost when the unit is switched off, and also after a reset by the watchdog: everything. Each start begins with the demo song again, so write down what you want to keep.
