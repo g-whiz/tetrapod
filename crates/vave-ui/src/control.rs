@@ -242,7 +242,8 @@ pub(crate) enum Light {
     Off,
     /// The button works here.
     Solid,
-    /// The screen of the button is open, or its function is on.
+    /// The screen of the button is open, its function is on, or the button works while it is
+    /// held.
     Pulse,
     /// The song plays, and the light follows its beat.
     Beat,

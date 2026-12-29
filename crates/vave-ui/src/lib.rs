@@ -18,7 +18,9 @@
 //! and `vave-seq`, uses only `core`, allocates nothing, and holds no unsafe code. Nothing in
 //! it is meant for the audio path except [`Session::next_block`], [`Session::tempo`],
 //! [`Session::mixer`], [`Session::chops`], [`Session::sounds`] with the functions of
-//! [`Sounds`], and [`Session::set_peak`].
+//! [`Sounds`], [`Session::modulation`] with the functions of [`Modulation`],
+//! [`Session::modulation_changes`], [`Session::set_modulator_positions`], and
+//! [`Session::set_peak`].
 //!
 //! # Features
 //!
@@ -36,6 +38,7 @@ mod demo;
 mod draw;
 mod interface;
 mod mixer;
+mod modulators;
 mod notes;
 mod pages;
 mod picture;
@@ -53,6 +56,7 @@ pub use control::{Button, Control, Event, Key, Knob, Lights, Time};
 pub use demo::fill_with_demo;
 pub use interface::{Interface, Screen};
 pub use mixer::{Mixer, MixerRow, Send, Strip};
+pub use modulators::{Assignment, Modulation, ModulatorSettings, Modulators};
 pub use picture::{Picture, Region, SIZE};
 pub use projects::{Miniature, ProjectMemory, ProjectNumber, ProjectRequest, RequestOutcome};
 pub use schedule::{Schedule, Turn};

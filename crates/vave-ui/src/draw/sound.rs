@@ -2,15 +2,18 @@
 
 use vave_dsp::{exp2, log2};
 use vave_mod::Norm;
+use vave_seq::TrackIndex;
 
 use super::{
     CARD_RADIUS, CARD_SIZE, COLUMN, COLUMN_WIDTH, GAP, PANEL_RADIUS, card, card_place, drums,
+    modulators,
     plot::{LINE, curve, fall, fraction, root},
     text_around, text_before, value,
 };
 use crate::{
     Interface, Session,
     canvas::{Area, Canvas, Colour, Icon, LARGE, Layer, NARROW, SMALL},
+    modulators::Destination,
     pages::{CARDS, MAIN_VALUES, Picture, SynthesizerPicture},
     shapes,
     sound::{LEGATO, Sounds, SynthesizerSound},
@@ -71,6 +74,9 @@ pub(super) fn synthesizer(canvas: &mut Canvas<'_>, interface: &Interface, sessio
                 let end = (end.0 - SMALL.width(unit) - 4, end.1);
                 text_before(canvas, label.as_str(), end, text);
             }
+            let destination = Destination::of_instrument(value_number);
+            let place = (x + 11, y + 33, 92);
+            modulators::range(canvas, session, track, destination, place);
         }
         let inside = Area::new(x + 11, y + 40, 92, 62);
         let look = Look { shades, back };
@@ -524,10 +530,29 @@ fn has_effect(sound: &SynthesizerSound, number: u8) -> bool {
 }
 
 /// What stands above a value.
-enum Symbol {
+pub(super) enum Symbol {
     Icon(&'static Icon),
     /// The shape of a wave, which also stands for the value itself.
     Wave,
+}
+
+/// Draws the icon of a value on its card.
+pub(super) fn draw_symbol(canvas: &mut Canvas<'_>, symbol: &Symbol, area: Area, colour: Colour) {
+    match symbol {
+        Symbol::Icon(icon) => canvas.icon(icon, (area.x + 16, area.y + 7), colour),
+        Symbol::Wave => canvas.icon(&shapes::SAW, (area.x + 10, area.y + 20), colour),
+    }
+}
+
+/// Returns what stands for a value of the sound of a track, and whether a turn of it changes
+/// the sound at present.
+pub(super) fn value_of(session: &Session, track: TrackIndex, number: u8) -> (Option<Symbol>, bool) {
+    if let Some(sound) = session.sounds().synthesizer(track) {
+        (symbol(number), has_effect(sound, number))
+    } else {
+        let icon = drums::icon(session.sounds().kit(), number);
+        (icon.map(Symbol::Icon), Sounds::can_turn(track, number))
+    }
 }
 
 /// Returns what stands for a value of a synthesizer.
@@ -574,16 +599,10 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
             Some((number, descriptor, stored))
         });
         let Some((number, descriptor, stored)) = parameter else {
-            canvas.rounded(area, CARD_RADIUS, theme::EMPTY_OUTLINE);
-            canvas.rounded(area.inset(1), CARD_RADIUS - 1, theme::BACKGROUND);
+            empty_card(canvas, column);
             continue;
         };
-        let (symbol, has_effect) = if let Some(sound) = session.sounds().synthesizer(track) {
-            (symbol(number), has_effect(sound, number))
-        } else {
-            let icon = drums::icon(session.sounds().kit(), number);
-            (icon.map(Symbol::Icon), Sounds::can_turn(track, number))
-        };
+        let (symbol, has_effect) = value_of(session, track, number);
         let (back, front, text) = if has_effect {
             (theme::PANEL, colour, theme::TEXT)
         } else {
@@ -591,6 +610,9 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
             (back, back.mixed(colour, QUIET_SHARE), theme::QUIET_TEXT)
         };
         value_card(canvas, column, back);
+        let destination = Destination::of_instrument(number);
+        let place = modulators::above(area);
+        modulators::range(canvas, session, track, destination, place);
         match symbol {
             Some(Symbol::Wave) => {
                 let shape = if stored.choice(2) == 1 {
@@ -607,6 +629,13 @@ fn values(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
         let (label, unit) = value::text(&descriptor, stored);
         value_text(canvas, area, (label.as_str(), unit), text);
     }
+}
+
+/// Draws the outline above a knob without a function.
+pub(super) fn empty_card(canvas: &mut Canvas<'_>, column: i16) {
+    let area = value_area(column);
+    canvas.rounded(area, CARD_RADIUS, theme::EMPTY_OUTLINE);
+    canvas.rounded(area.inset(1), CARD_RADIUS - 1, theme::BACKGROUND);
 }
 
 /// Returns the area of the card above a knob.

@@ -1,8 +1,10 @@
+mod modulation;
+
 use vave_engine::{
     Recording,
     chops::{Chop, ChopLength, Chops},
 };
-use vave_mod::{Norm, Patch};
+use vave_mod::{ModulatorPosition, Norm, Patch, SLOTS};
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, Changed, ClipId, ClipIndex, ClipPosition, ClipView, Command, Edit,
     EditError, Frames, History, HistoryError, Launch, LaunchQuantization, Level, LiveNote,
@@ -10,7 +12,7 @@ use vave_seq::{
     TRACKS, Tempo, TrackIndex,
 };
 
-use crate::{Key, Mixer, Sounds, Strip, chop, mixer::FULL, sound};
+use crate::{Key, Mixer, Modulation, Sounds, Strip, chop, mixer::FULL, modulators::Part, sound};
 
 /// Stands for the sound where it makes no difference, such as for the position in a
 /// clip.
@@ -51,6 +53,7 @@ pub(crate) struct Content {
     mixer: Mixer,
     chops: Chops,
     sounds: Sounds,
+    modulation: Modulation,
     playback: Playback,
 }
 
@@ -77,6 +80,7 @@ impl Content {
             mixer: Mixer::START,
             chops: Chops::new(),
             sounds: Sounds::new(),
+            modulation: Modulation::new(),
             playback: Playback::START,
         }
     }
@@ -93,6 +97,9 @@ pub struct Session {
     breaks: &'static [Recording<'static>],
     chops: Chops,
     sounds: Sounds,
+    modulation: Modulation,
+    modulation_changes: u32,
+    modulator_positions: [[Option<ModulatorPosition>; SLOTS]; TRACKS],
     block_start: u32,
     /// The loudest sample of each track in its last blocks, from 0 to 128.
     peaks: [u8; TRACKS],
@@ -133,6 +140,9 @@ impl Session {
             breaks: &[],
             chops: Chops::new(),
             sounds: Sounds::new(),
+            modulation: Modulation::new(),
+            modulation_changes: 0,
+            modulator_positions: [[None; SLOTS]; TRACKS],
             block_start: 0,
             peaks: [0; TRACKS],
             loudness: [0; TRACKS],
@@ -251,6 +261,7 @@ impl Session {
         content.mixer = self.mixer.without_throws();
         content.chops.clone_from(&self.chops);
         content.sounds.clone_from(&self.sounds);
+        content.modulation.clone_from(&self.modulation);
         content.playback = Playback {
             tempo: status.tempo(),
             quantization: status.quantization(),
@@ -268,12 +279,14 @@ impl Session {
             self.mixer = content.mixer;
             self.chops.clone_from(&content.chops);
             self.sounds.clone_from(&content.sounds);
+            self.modulation.clone_from(&content.modulation);
             content.playback
         } else {
             let reset = self.song.apply(&Edit::Reset);
             debug_assert!(reset.is_ok(), "a song can always be emptied");
             self.mixer = Mixer::START;
             self.sounds = Sounds::new();
+            self.modulation.clone_from(const { &Modulation::new() });
             if !self.place_bars() {
                 self.cut_first_break();
             }
@@ -286,6 +299,7 @@ impl Session {
             self.sequencer.command(setting);
         }
         self.changes = self.changes.wrapping_add(1);
+        self.modulation_changes = self.modulation_changes.wrapping_add(1);
         self.is_unsaved = false;
     }
 
@@ -345,9 +359,11 @@ impl Session {
             song,
             chops,
             sounds,
+            modulation,
             ..
         } = self;
-        let changed = history.undo(song, |other| exchange(chops, sounds, other));
+        let changed = history.undo(song, |other| exchange((chops, sounds, modulation), other));
+        self.modulation_changes = self.modulation_changes.wrapping_add(1);
         self.is_unsaved |= changed.is_some();
         changed
     }
@@ -360,9 +376,11 @@ impl Session {
             song,
             chops,
             sounds,
+            modulation,
             ..
         } = self;
-        let changed = history.redo(song, |other| exchange(chops, sounds, other));
+        let changed = history.redo(song, |other| exchange((chops, sounds, modulation), other));
+        self.modulation_changes = self.modulation_changes.wrapping_add(1);
         self.is_unsaved |= changed.is_some();
         changed
     }
@@ -542,19 +560,36 @@ pub(crate) enum UndoKey {
     Chop(u8),
     /// The value with this number in the sound of a track.
     Sound(TrackIndex, u8),
+    /// A part of the modulators of a track.
+    Modulation(TrackIndex, Part),
 }
+
+/// The first byte of the keys for the modulators.
+const FIRST_MODULATION: u8 = 128;
 
 impl UndoKey {
     fn entry(self, value: [u8; OTHER_BYTES]) -> Other {
         let key = match self {
             Self::Chop(number) => [0, number],
             Self::Sound(track, number) => [track.number() + 1, number],
+            Self::Modulation(track, part) => {
+                let [first, second] = part.to_bytes();
+                [
+                    FIRST_MODULATION + track.number() * Part::CODES + first,
+                    second,
+                ]
+            }
         };
         Other::new(u16::from_be_bytes(key), value)
     }
 
     pub(crate) fn from_number(key: u16) -> Option<Self> {
         let [track, number] = key.to_be_bytes();
+        if let Some(code) = track.checked_sub(FIRST_MODULATION) {
+            let track = TrackIndex::new(code / Part::CODES).ok()?;
+            let part = Part::from_bytes([code % Part::CODES, number])?;
+            return Some(Self::Modulation(track, part));
+        }
         Some(match track.checked_sub(1) {
             None => Self::Chop(number),
             Some(track) => Self::Sound(TrackIndex::new(track).ok()?, number),
@@ -569,7 +604,10 @@ fn to_bytes(value: Norm) -> [u8; OTHER_BYTES] {
 }
 
 /// Puts back what the undo kept, and returns what it replaces.
-fn exchange(chops: &mut Chops, sounds: &mut Sounds, other: Other) -> [u8; OTHER_BYTES] {
+fn exchange(
+    (chops, sounds, modulation): (&mut Chops, &mut Sounds, &mut Modulation),
+    other: Other,
+) -> [u8; OTHER_BYTES] {
     let old = match UndoKey::from_number(other.key()) {
         Some(UndoKey::Chop(number)) => {
             let present = chops.get(number).map(chop::to_bytes);
@@ -581,6 +619,7 @@ fn exchange(chops: &mut Chops, sounds: &mut Sounds, other: Other) -> [u8; OTHER_
             let value = Norm::saturating(u16::from_le_bytes([low, high]));
             sounds.replace(track, number, value).map(to_bytes)
         }
+        Some(UndoKey::Modulation(track, part)) => modulation.exchange((track, part), other.value()),
         None => None,
     };
     debug_assert!(old.is_some(), "the undo keeps only what existed");

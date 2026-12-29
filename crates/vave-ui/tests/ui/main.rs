@@ -23,6 +23,8 @@ mod looks;
 #[cfg(test)]
 mod melodies;
 #[cfg(test)]
+mod modulators;
+#[cfg(test)]
 mod note_looks;
 #[cfg(test)]
 mod note_pages;

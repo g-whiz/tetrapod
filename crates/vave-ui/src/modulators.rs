@@ -1,0 +1,617 @@
+//! The modulators of the tracks and what they move, and the pages that show them.
+
+use vave_mod::{
+    Access, Amount, CONNECTIONS, Curve, Descriptor, InsertIndex, ModulatorKind, Norm, Place,
+    SLOT_PARAMETERS, SLOTS, STEPS, Scope, SlotIndex, VOICE_CONNECTIONS,
+};
+use vave_seq::{OTHER_BYTES, TRACKS, TrackIndex};
+
+const KINDS: usize = ModulatorKind::ALL.len();
+
+/// The amount that a detent adds to a connection, and to a step.
+const ASSIGNED: i16 = Amount::ONE.steps() / 100;
+const STEP: i16 = Amount::ONE.steps() / 20;
+
+type Values = [Norm; SLOT_PARAMETERS];
+
+/// One of the four modulators of a track.
+///
+/// Each kind keeps its own values, so that a change of the kind loses nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModulatorSettings {
+    kind: ModulatorKind,
+    values: [Values; KINDS],
+    steps: [Amount; STEPS],
+}
+
+impl ModulatorSettings {
+    const START: Self = Self {
+        kind: ModulatorKind::Lfo,
+        values: {
+            let mut values = [[Norm::ZERO; SLOT_PARAMETERS]; KINDS];
+            let mut kind = 0;
+            while kind < KINDS {
+                let parameters = ModulatorKind::ALL[kind].descriptor().parameters();
+                let mut place = 0;
+                while place < parameters.len() {
+                    values[kind][place] = parameters[place].default_value();
+                    place += 1;
+                }
+                kind += 1;
+            }
+            values
+        },
+        steps: [Amount::ZERO; STEPS],
+    };
+
+    /// Returns the kind of the modulator.
+    ///
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub const fn kind(&self) -> ModulatorKind {
+        self.kind
+    }
+
+    /// Returns whether the modulator runs for each voice, which only an envelope does.
+    ///
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub const fn scope(&self) -> Scope {
+        scope(self.kind)
+    }
+
+    /// Returns the values of the parameters of its kind, in the order of their table.
+    ///
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub fn values(&self) -> &[Norm; SLOT_PARAMETERS] {
+        const NONE: &Values = &[Norm::ZERO; SLOT_PARAMETERS];
+        self.values.get(self.kind as usize).unwrap_or(NONE)
+    }
+
+    /// Returns the values of the steps, which only the steps modulator plays.
+    ///
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub const fn steps(&self) -> &[Amount; STEPS] {
+        &self.steps
+    }
+
+    /// Returns the entry of a list that the parameter with this name selects, or 0.
+    pub(crate) fn choice(&self, name: &str) -> u8 {
+        parameter(self.kind, name).map_or(0, |descriptor| match descriptor.curve() {
+            Curve::Choices(names) => {
+                let count = u8::try_from(names.len()).unwrap_or(u8::MAX);
+                self.value(descriptor).choice(count)
+            }
+            _ => 0,
+        })
+    }
+
+    pub(crate) fn value(&self, parameter: &Descriptor) -> Norm {
+        let value = self.values().get(usize::from(parameter.number()));
+        value.copied().unwrap_or_default()
+    }
+}
+
+const fn scope(kind: ModulatorKind) -> Scope {
+    match kind {
+        ModulatorKind::Envelope => Scope::Voice,
+        ModulatorKind::Lfo | ModulatorKind::Steps | ModulatorKind::Random => Scope::Track,
+    }
+}
+
+/// A parameter in the patch of a track.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Destination {
+    pub(crate) place: Place,
+    /// The number of the parameter in the table of its module.
+    pub(crate) number: u8,
+}
+
+impl Destination {
+    pub(crate) const fn of_instrument(number: u8) -> Self {
+        Self {
+            place: Place::Instrument,
+            number,
+        }
+    }
+}
+
+/// Returns whether a modulator can move a parameter.
+pub(crate) fn is_movable(parameter: &Descriptor) -> bool {
+    parameter.access() == Access::Modulated && !matches!(parameter.curve(), Curve::Choices(_))
+}
+
+/// The movement of a parameter by a modulator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Assignment {
+    slot: SlotIndex,
+    destination: Destination,
+    amount: Amount,
+}
+
+impl Assignment {
+    /// Returns the modulator.
+    ///
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub const fn slot(self) -> SlotIndex {
+        self.slot
+    }
+
+    /// Returns the place of the module whose parameter moves, and the number of the parameter.
+    ///
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub const fn target(self) -> (Place, u8) {
+        (self.destination.place, self.destination.number)
+    }
+
+    /// Returns how far the parameter moves, as a part of its range.
+    ///
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub const fn amount(self) -> Amount {
+        self.amount
+    }
+
+    pub(crate) fn to_bytes(self) -> [u8; OTHER_BYTES] {
+        let [low, high] = self.amount.steps().to_le_bytes();
+        let mut bytes = [0; OTHER_BYTES];
+        [bytes[0], bytes[1], bytes[2]] = [1, self.slot.number(), code(self.destination.place)];
+        [bytes[3], bytes[4], bytes[5]] = [self.destination.number, low, high];
+        bytes
+    }
+
+    fn from_bytes(bytes: [u8; OTHER_BYTES]) -> Option<Self> {
+        let [1, slot, place, number, low, high, ..] = bytes else {
+            return None;
+        };
+        Some(Self {
+            slot: SlotIndex::new(slot).ok()?,
+            destination: Destination {
+                place: place_of(place)?,
+                number,
+            },
+            amount: Amount::new(i16::from_le_bytes([low, high])).ok()?,
+        })
+    }
+}
+
+const FIRST_INSERT: u8 = 3;
+const FIRST_SLOT: u8 = 8;
+
+const fn code(place: Place) -> u8 {
+    match place {
+        Place::Instrument => 0,
+        Place::NoteEffects => 1,
+        Place::Channel => 2,
+        Place::Insert(insert) => FIRST_INSERT + insert.number(),
+        Place::Slot(slot) => FIRST_SLOT + slot.number(),
+    }
+}
+
+fn place_of(code: u8) -> Option<Place> {
+    Some(match code {
+        0 => Place::Instrument,
+        1 => Place::NoteEffects,
+        2 => Place::Channel,
+        FIRST_INSERT..FIRST_SLOT => Place::Insert(InsertIndex::new(code - FIRST_INSERT).ok()?),
+        _ => Place::Slot(SlotIndex::new(code - FIRST_SLOT).ok()?),
+    })
+}
+
+/// The four modulators of a track and what they move.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Modulators {
+    settings: [ModulatorSettings; SLOTS],
+    assignments: [Option<Assignment>; CONNECTIONS],
+}
+
+impl Modulators {
+    const START: Self = Self {
+        settings: [ModulatorSettings::START; SLOTS],
+        assignments: [None; CONNECTIONS],
+    };
+
+    /// Returns a modulator.
+    ///
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub fn get(&self, slot: SlotIndex) -> &ModulatorSettings {
+        let settings = self.settings.get(usize::from(slot.number()));
+        settings.unwrap_or(&self.settings[0])
+    }
+
+    /// Returns what the modulators move, in the order of the connections in a patch.
+    ///
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub const fn assignments(&self) -> &[Option<Assignment>; CONNECTIONS] {
+        &self.assignments
+    }
+
+    /// Returns the amount by which a modulator moves a parameter, which is 0 without an
+    /// assignment.
+    pub(crate) fn amount(&self, slot: SlotIndex, destination: Destination) -> Amount {
+        let found = self.place(slot, destination);
+        found.map_or(Amount::ZERO, |(_, assignment)| assignment.amount)
+    }
+
+    fn place(&self, slot: SlotIndex, destination: Destination) -> Option<(u8, Assignment)> {
+        let mut assignments = (0..).zip(self.assignments);
+        assignments.find_map(|(index, assignment)| {
+            let assignment = assignment?;
+            let is_same = (assignment.slot, assignment.destination) == (slot, destination);
+            is_same.then_some((index, assignment))
+        })
+    }
+
+    /// Returns how many parameters a modulator moves.
+    pub(crate) fn count(&self, slot: SlotIndex) -> usize {
+        let assignments = self.assignments.iter().flatten();
+        assignments
+            .filter(|assignment| assignment.slot == slot)
+            .count()
+    }
+
+    /// Returns how far below and above its value all modulators together can move a parameter,
+    /// or `None` if nothing moves it.
+    pub(crate) fn reach(&self, destination: Destination) -> Option<(f32, f32)> {
+        let assignments = self.assignments.iter().flatten();
+        assignments
+            .filter(|assignment| assignment.destination == destination)
+            .fold(None, |reach, assignment| {
+                let (low, high) = reach.unwrap_or_default();
+                let amount = assignment.amount.to_f32();
+                Some(match self.get(assignment.slot).kind {
+                    ModulatorKind::Envelope => (low + amount.min(0.0), high + amount.max(0.0)),
+                    ModulatorKind::Lfo | ModulatorKind::Steps | ModulatorKind::Random => {
+                        (low - amount.abs(), high + amount.abs())
+                    }
+                })
+            })
+    }
+
+    /// Returns how many assignments run for each voice if the modulator in `slot` has this kind.
+    fn voice_assignments(&self, slot: SlotIndex, kind: ModulatorKind) -> usize {
+        SlotIndex::all()
+            .filter(|other| {
+                let kind = if *other == slot {
+                    kind
+                } else {
+                    self.get(*other).kind
+                };
+                scope(kind) == Scope::Voice
+            })
+            .map(|other| self.count(other))
+            .sum()
+    }
+
+    /// Returns the place of an assignment and what it holds after a turn, or `None` if nothing
+    /// changes or no more assignment fits.
+    pub(crate) fn assigned(
+        &self,
+        slot: SlotIndex,
+        destination: Destination,
+        detents: i8,
+    ) -> Option<(u8, Option<Assignment>)> {
+        let found = self.place(slot, destination);
+        let old = found.map_or(Amount::ZERO, |(_, assignment)| assignment.amount);
+        let amount = moved(old, detents, ASSIGNED);
+        if amount == old {
+            return None;
+        }
+        let index = if let Some((index, _)) = found {
+            index
+        } else {
+            let kind = self.get(slot).kind;
+            if scope(kind) == Scope::Voice
+                && self.voice_assignments(slot, kind) >= VOICE_CONNECTIONS
+            {
+                return None;
+            }
+            let mut assignments = (0..).zip(&self.assignments);
+            assignments.find(|(_, other)| other.is_none())?.0
+        };
+        let assignment = Assignment {
+            slot,
+            destination,
+            amount,
+        };
+        Some((index, (amount != Amount::ZERO).then_some(assignment)))
+    }
+
+    /// Returns the kind after a turn, or `None` if it stays or has no room for its assignments.
+    pub(crate) fn turned_kind(&self, slot: SlotIndex, detents: i8) -> Option<ModulatorKind> {
+        let old = self.get(slot).kind;
+        let last = KINDS - 1;
+        let place = (old as usize)
+            .saturating_add_signed(detents.into())
+            .min(last);
+        let kind = *ModulatorKind::ALL.get(place)?;
+        let fits = self.voice_assignments(slot, kind) <= VOICE_CONNECTIONS;
+        (kind != old && fits).then_some(kind)
+    }
+}
+
+/// Moves an amount by a number of steps. It stops at 0 on the way through.
+pub(crate) fn moved(amount: Amount, detents: i8, step: i16) -> Amount {
+    let old = i32::from(amount.steps());
+    let limit = i32::from(Amount::ONE.steps());
+    let new = (old + i32::from(detents) * i32::from(step)).clamp(-limit, limit);
+    let new = if old.signum() * new.signum() < 0 {
+        0
+    } else {
+        new
+    };
+    let new = if new.abs() < i32::from(step) { 0 } else { new };
+    i16::try_from(new).map_or(amount, |steps| Amount::new(steps).unwrap_or(amount))
+}
+
+pub(crate) fn moved_step(amount: Amount, detents: i8) -> Amount {
+    moved(amount, detents, STEP)
+}
+
+/// The modulators of the four tracks of a project.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Modulation([Modulators; TRACKS]);
+
+impl Default for Modulation {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Modulation {
+    /// Creates four LFOs for each track, which move nothing.
+    ///
+    /// A constant or a static holds the result without a temporary copy on the stack.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self([Modulators::START; TRACKS])
+    }
+
+    /// Returns the modulators of a track.
+    ///
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub fn track(&self, track: TrackIndex) -> &Modulators {
+        self.0
+            .get(usize::from(track.number()))
+            .unwrap_or(&self.0[0])
+    }
+
+    /// Replaces a part and returns the old one, both as bytes. Returns `None` for bytes that
+    /// stand for nothing.
+    pub(crate) fn exchange(
+        &mut self,
+        (track, part): (TrackIndex, Part),
+        value: [u8; OTHER_BYTES],
+    ) -> Option<[u8; OTHER_BYTES]> {
+        let track = self.0.get_mut(usize::from(track.number()))?;
+        let number = u16::from_le_bytes([value[0], value[1]]);
+        let (slot, item) = match part {
+            Part::Assignment(index) => {
+                let entry = track.assignments.get_mut(usize::from(index))?;
+                let old = core::mem::replace(entry, Assignment::from_bytes(value));
+                return Some(old.map_or([0; OTHER_BYTES], Assignment::to_bytes));
+            }
+            Part::Item(slot, item) => (slot, item),
+        };
+        let settings = track.settings.get_mut(usize::from(slot.number()))?;
+        let old = match item {
+            Item::Kind => {
+                let kind = *ModulatorKind::ALL.get(usize::from(number))?;
+                [core::mem::replace(&mut settings.kind, kind) as u8, 0]
+            }
+            Item::Value(kind, number_of_value) => {
+                let values = settings.values.get_mut(usize::from(kind))?;
+                let entry = values.get_mut(usize::from(number_of_value))?;
+                let old = core::mem::replace(entry, Norm::saturating(number));
+                old.steps().to_le_bytes()
+            }
+            Item::Step(step) => {
+                let entry = settings.steps.get_mut(usize::from(step))?;
+                let new = Amount::new(number.cast_signed()).ok()?;
+                core::mem::replace(entry, new).steps().to_le_bytes()
+            }
+        };
+        let mut bytes = [0; OTHER_BYTES];
+        [bytes[0], bytes[1]] = old;
+        Some(bytes)
+    }
+}
+
+/// A part of the modulators of a track that changes as a whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Part {
+    /// The assignment at this place.
+    Assignment(u8),
+    Item(SlotIndex, Item),
+}
+
+/// A part of one modulator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Item {
+    Kind,
+    /// The value of a kind of modulator with this number.
+    Value(u8, u8),
+    Step(u8),
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a track has 4 modulators with fewer than 64 values each"
+)]
+impl Part {
+    /// The number of different first bytes that [`to_bytes`](Self::to_bytes) gives.
+    pub(crate) const CODES: u8 = SLOTS as u8 + 1;
+
+    const FIRST_STEP: u8 = (KINDS * SLOT_PARAMETERS) as u8;
+    const KIND: u8 = Self::FIRST_STEP + STEPS as u8;
+
+    pub(crate) const fn to_bytes(self) -> [u8; 2] {
+        match self {
+            Self::Assignment(index) => [SLOTS as u8, index],
+            Self::Item(slot, item) => {
+                let item = match item {
+                    Item::Value(kind, number) => kind * SLOT_PARAMETERS as u8 + number,
+                    Item::Step(step) => Self::FIRST_STEP + step,
+                    Item::Kind => Self::KIND,
+                };
+                [slot.number(), item]
+            }
+        }
+    }
+
+    pub(crate) fn from_bytes([slot, item]: [u8; 2]) -> Option<Self> {
+        if usize::from(slot) == SLOTS {
+            return Some(Self::Assignment(item));
+        }
+        let parameters = SLOT_PARAMETERS as u8;
+        let item = match item.checked_sub(Self::FIRST_STEP) {
+            None => Item::Value(item / parameters, item % parameters),
+            Some(_) if item == Self::KIND => Item::Kind,
+            Some(step) => Item::Step(step),
+        };
+        Some(Self::Item(SlotIndex::new(slot).ok()?, item))
+    }
+}
+
+/// What a knob changes on the page of a modulator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Field {
+    /// The parameter with this name.
+    Parameter(&'static str),
+    /// The selected step.
+    Step,
+}
+
+pub(crate) type Fields = [Option<Field>; 4];
+
+/// Returns the pages of a modulator, with a field for each of knobs 1 to 4.
+pub(crate) const fn pages(kind: ModulatorKind) -> &'static [Fields] {
+    const LFO: &[Fields] = &[
+        [
+            Some(Field::Parameter("Shape")),
+            Some(Field::Parameter("Rate")),
+            Some(Field::Parameter("Phase")),
+            Some(Field::Parameter("Skew")),
+        ],
+        [
+            Some(Field::Parameter("Restart")),
+            None,
+            Some(Field::Parameter("Division")),
+            None,
+        ],
+    ];
+    const ENVELOPE: &[Fields] = &[
+        [
+            Some(Field::Parameter("Attack")),
+            Some(Field::Parameter("Decay")),
+            Some(Field::Parameter("Sustain")),
+            Some(Field::Parameter("Release")),
+        ],
+        [
+            Some(Field::Parameter("Hold")),
+            Some(Field::Parameter("Bend")),
+            None,
+            None,
+        ],
+    ];
+    const STEPS: &[Fields] = &[
+        [
+            Some(Field::Step),
+            Some(Field::Parameter("Length")),
+            Some(Field::Parameter("Rate")),
+            Some(Field::Parameter("Slew")),
+        ],
+        [
+            Some(Field::Parameter("Restart")),
+            None,
+            Some(Field::Parameter("Division")),
+            None,
+        ],
+    ];
+    const RANDOM: &[Fields] = &[
+        [
+            Some(Field::Parameter("Rate")),
+            Some(Field::Parameter("Slew")),
+            Some(Field::Parameter("Repeat")),
+            None,
+        ],
+        [
+            Some(Field::Parameter("Restart")),
+            None,
+            Some(Field::Parameter("Division")),
+            None,
+        ],
+    ];
+    match kind {
+        ModulatorKind::Lfo => LFO,
+        ModulatorKind::Envelope => ENVELOPE,
+        ModulatorKind::Steps => STEPS,
+        ModulatorKind::Random => RANDOM,
+    }
+}
+
+/// Finds a parameter of a modulator by its name.
+pub(crate) fn parameter(kind: ModulatorKind, name: &str) -> Option<&'static Descriptor> {
+    let mut parameters = kind.descriptor().parameters().iter();
+    parameters.find(|descriptor| descriptor.name() == name)
+}
+
+#[cfg(test)]
+mod tests {
+    use vave_mod::{Amount, ModulatorKind, SlotIndex};
+
+    use super::{Field, Item, Part, code, moved, pages, parameter, place_of};
+
+    #[test]
+    fn the_pages_show_every_parameter_except_the_fade_in() {
+        for kind in ModulatorKind::ALL {
+            let fields = pages(kind).iter().flatten().flatten();
+            let names = fields.filter_map(|field| match field {
+                Field::Parameter(name) => Some(*name),
+                Field::Step => None,
+            });
+            assert!(names.clone().all(|name| parameter(kind, name).is_some()));
+            for descriptor in kind.descriptor().parameters() {
+                let is_shown = names.clone().any(|name| name == descriptor.name());
+                assert_eq!(is_shown, descriptor.name() != "Fade-in", "{descriptor:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_amount_stops_at_zero_and_at_its_ends() {
+        let amount = |steps| Amount::new(steps).unwrap();
+        assert_eq!(moved(amount(163), -1, 163), Amount::ZERO);
+        assert_eq!(moved(amount(163), -5, 163), Amount::ZERO);
+        assert_eq!(moved(Amount::ZERO, -1, 163), amount(-163));
+        assert_eq!(moved(amount(16_300), 1, 163), Amount::ONE);
+        assert_eq!(moved(amount(-16_300), -9, 163), amount(-16_384));
+    }
+
+    #[test]
+    fn the_codes_of_parts_and_places_lead_back() {
+        for slot in SlotIndex::all() {
+            let items = (0..4).flat_map(|kind| (0..8).map(move |number| Item::Value(kind, number)));
+            let items = items.chain((0..16).map(Item::Step)).chain([Item::Kind]);
+            for part in items.map(|item| Part::Item(slot, item)) {
+                assert_eq!(Part::from_bytes(part.to_bytes()), Some(part));
+            }
+        }
+        let part = Part::Assignment(31);
+        assert_eq!(Part::from_bytes(part.to_bytes()), Some(part));
+        let places = (0..12).filter_map(|number| Some((number, place_of(number)?)));
+        let mut count = 0;
+        for (number, place) in places {
+            assert_eq!(code(place), number);
+            count += 1;
+        }
+        assert_eq!(count, 10);
+    }
+}

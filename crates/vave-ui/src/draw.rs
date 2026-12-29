@@ -3,6 +3,7 @@
 mod drums;
 mod engines;
 mod large;
+mod modulators;
 mod note;
 mod note_page;
 mod plot;
@@ -19,6 +20,7 @@ use vave_seq::{
     TrackIndex, TrackStatus,
 };
 
+pub(crate) use self::modulators::{MovingPoint, moving_points};
 use self::{
     large::{Look, Panel},
     note::{MARK_HEIGHT, Place},
@@ -140,6 +142,10 @@ pub(crate) fn screen(canvas: &mut Canvas<'_>, interface: &Interface, session: &S
 }
 
 fn content(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, now: Time) {
+    if interface.is_assigning() {
+        modulators::assignments(canvas, interface, session);
+        return;
+    }
     match interface.screen() {
         Screen::Overview => overview(canvas, interface, session, now),
         Screen::Mixer => mixer(canvas, interface, session),
@@ -150,6 +156,8 @@ fn content(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, no
         Screen::Chop => chop(canvas, interface, session),
         Screen::Sound => sound::page(canvas, interface, session),
         Screen::Engines => engines::draw(canvas, interface),
+        Screen::Modulators => modulators::list(canvas, interface, session),
+        Screen::Modulator => modulators::page(canvas, interface, session),
         Screen::Projects => projects(canvas, interface),
         Screen::SaveQuestion => save_question(canvas, interface.discards()),
         Screen::Steps => match Session::kind(interface.track()) {
