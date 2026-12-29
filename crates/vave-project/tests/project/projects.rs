@@ -142,7 +142,8 @@ pub(crate) fn largest() -> Project {
         edit(&mut project, Edit::SceneMode(scene, mode));
     }
     for on in 0..4 {
-        add_module(&mut project, on, Place::Instrument, &SYNTHESIZER);
+        let instrument = if on == 1 { &SAMPLER } else { &SYNTHESIZER };
+        add_module(&mut project, on, Place::Instrument, instrument);
         for number in 0..3 {
             add_module(&mut project, on, insert(number), &FILTER);
         }
@@ -162,6 +163,7 @@ pub(crate) fn largest() -> Project {
             fill_clip(&mut project, clip(on, place), random);
         }
     }
+    fill_chops(&mut project, 1);
     set_values(&mut project, random);
     project
 }
@@ -174,8 +176,10 @@ fn fill_connections(project: &mut Project, on: u8, random: &mut Random) {
         } else {
             Source::Macro(MacroIndex::new(index.number() % 4).unwrap())
         };
-        let target = patch.parameter(Place::Instrument, 8 * index.number() % 128 % 120);
-        let connection = Connection::new(source, target.unwrap(), random.amount())
+        let count = patch.parameters(Place::Instrument).count().min(120);
+        let number = 8 * usize::from(index.number()) % 128 % count;
+        let (_, target) = patch.parameters(Place::Instrument).nth(number).unwrap();
+        let connection = Connection::new(source, target, random.amount())
             .scaled_by(Source::Macro(MacroIndex::new(0).unwrap()));
         let connection = PatchChange::Connection(index, Some(connection));
         change(project, on, connection);

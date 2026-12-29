@@ -326,13 +326,13 @@ fn modules_and_parameters_that_do_not_exist_are_refused() {
 
 /// The chops of a track with the sampler.
 fn chops(records: &[[u8; 8]]) -> Result<(), (LoadFault, usize)> {
-    let records: Vec<u8> = records.iter().flat_map(whole_chop).collect();
+    let records: Vec<u8> = records.iter().copied().flat_map(whole_chop).collect();
     refuse_chops(&records)
 }
 
 /// Returns the record of a chop that begins with these bytes.
-fn whole_chop(start: &[u8; 8]) -> Vec<u8> {
-    [*start, [0; 8]].concat()
+fn whole_chop(start: [u8; 8]) -> Vec<u8> {
+    [start, [0; 8]].concat()
 }
 
 fn refuse_chops(content: &[u8]) -> Result<(), (LoadFault, usize)> {
@@ -361,7 +361,7 @@ fn chops_outside_their_limits_are_refused() {
     }
     let chop = [3, 0, 0, 0, 0, 0, 1, 0];
     assert_eq!(chops(&[chop; 2]), Err((LoadFault::Order, 16)));
-    let mut whole = whole_chop(&chop);
+    let mut whole = whole_chop(chop);
     assert_eq!(refuse_chops(&whole[..7]), Err((LoadFault::Truncated, 5)));
     assert_eq!(refuse_chops(&whole[..15]), Err((LoadFault::Truncated, 8)));
     for place in 8..16 {
@@ -373,7 +373,7 @@ fn chops_outside_their_limits_are_refused() {
 
 #[test]
 fn chops_on_a_track_without_a_sampler_are_refused() {
-    let chop = whole_chop(&[0, 0, 0, 0, 0, 0, 1, 0]);
+    let chop = whole_chop([0, 0, 0, 0, 0, 0, 1, 0]);
     let without_modules = error(&with(0x15, &chop));
     let expected = (LoadFault::RefusedChops, Some((0x15, 14)));
     assert_eq!(
