@@ -5,9 +5,9 @@ use vave_dsp::decoder::{Decoder, Samples, Speed};
 use crate::{Kernel, LINE_SAMPLES, Process};
 
 pub(crate) const KERNELS: &[Kernel] = &[
-    Kernel::from_blocks("decoder", set_up_fast, (2560, 0x1c98_2416_b8b8_8dca)),
-    Kernel::from_blocks("decoder-slow", set_up_slow, (2560, 0xd9f1_73c2_8d96_c559)),
-    Kernel::from_blocks("decoder-end", set_up_ends, (2560, 0xb7d4_6047_d0ad_0ddf)),
+    Kernel::from_blocks("decoder", set_up_fast, (2560, 0x20e7_3459_4a7f_2ae3)),
+    Kernel::from_blocks("decoder-slow", set_up_slow, (2560, 0x1f46_2b10_3bee_42b8)),
+    Kernel::from_blocks("decoder-end", set_up_ends, (2560, 0x38b0_48c0_30e7_2f0c)),
 ];
 
 const START: u32 = 1000;

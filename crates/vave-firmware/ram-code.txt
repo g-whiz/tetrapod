@@ -63,7 +63,9 @@
 8vave_dsp6reverb*4Line5write
 8vave_dsp6reverb*4Tank5cross*4Rest*
 8vave_dsp6reverb5gains
-8vave_dsp7decoder*3End15silence_surplus
+8vave_dsp8playback*8PlaybackKjc0_Kj3_E4skip*
+8vave_dsp8playback11interpolate
+8vave_dsp8playback15silence_surplus
 8vave_dsp7limiter*7Limiter7process
 8vave_dsp8dynamics*8Follower7advance*10compressor*10Compressor7process*
 8vave_dsp8envelope*8Envelope3set

@@ -52,7 +52,8 @@ fn features() -> String {
 }
 
 /// Returns the linker script that moves the functions of `names`, which the file `list` holds,
-/// into RAM.
+/// into RAM. A name can also be that of a table in a static, which then leaves the cache for
+/// constants to others.
 ///
 /// The section is not part of what the start-up code of `fm1` copies, because the watchdog
 /// does not run yet at that time. The firmware copies it from `__ram_code_load` on to
@@ -69,7 +70,7 @@ fn ram_code_script(list: &str, names: &str) -> Result<String, String> {
         }
         writeln!(
             script,
-            "    __ram_code_mark = .;\n    *(.text._R*{name})\n    ASSERT(. > __ram_code_mark, \"{list} holds {name}, and the image holds no other function of this name\")"
+            "    __ram_code_mark = .;\n    *(.text._R*{name} .rodata._R*{name})\n    ASSERT(. > __ram_code_mark, \"{list} holds {name}, and the image holds no other function of this name\")"
         )
         .map_err(|error| error.to_string())?;
     }

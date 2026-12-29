@@ -459,13 +459,13 @@ In this model, each core takes the time of its own instructions and of its own m
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 38.4% | 46.9% | 45.9% | 48.4% | 3.9% | 12.1% | 20.5% | At least 23 |
-| 2 | 42.2% | 53.4% | 53.0% | 55.8% | 0.2% | 12.1% | 20.4% | At least 23 |
-| 3 | 39.0% | 49.5% | 48.6% | 52.0% | 2.1% | 12.0% | 18.2% | At least 24 |
-| 4 | 39.8% | 51.7% | 51.3% | 54.9% | 0.5% | 12.2% | 18.5% | At least 23 |
+| 1 | 38.3% | 46.5% | 45.8% | 51.6% | 3.5% | 12.1% | 19.0% | At least 25 |
+| 2 | 42.5% | 52.9% | 52.2% | 56.7% | 0.1% | 12.1% | 20.3% | At least 25 |
+| 3 | 39.2% | 50.1% | 49.7% | 52.6% | 1.8% | 12.0% | 17.6% | At least 25 |
+| 4 | 40.0% | 51.8% | 50.7% | 54.8% | 0.3% | 12.2% | 19.1% | At least 25 |
 
 - The blocks are those that CPU0 counts, with its waits. They have 256 frames. A job of CPU1 stands for 128 frames, and its share is that of these 128.
-- The breaks are the recorded ones, which the sampler reads from the flash.
+- The breaks are the recorded ones, which the sampler reads from the flash. The interpolation from 8 points (Section 4.2.1 of `docs/design/engine.md`) adds less than half a point to the mean of each scene.
 - For the two columns with knobs, one of the four value knobs turns by one step every 20 ms, for about a second on each screen. The check also fails if a block is late then.
 - Scene 2 is the slowest one. CPU0 is the core that decides, because it plays the drums and the breaks and mixes the tracks.
 - The demo song uses two simple synthesizer sounds. The songs of the benchmark load CPU1 much more (Section 5.6 of `docs/design/benchmark.md`).

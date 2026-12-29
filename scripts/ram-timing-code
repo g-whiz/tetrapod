@@ -36,6 +36,8 @@ NUMBERS = {
     0x10000: ["<vave_mod::track::TrackModulation>::tick"],
     # 2^32 / 44,117.6, the step of an oscillator at its lowest frequency, 1 Hz.
     0x17C48: [START_OF_LOAD, TRACK],
+    # Half of 2^24 / 64, which rounds a position of the decoder to the closest of 64 phases.
+    0x20000: ["<vave_dsp::decoder::Decoder>::render"],
     # 2^32 / 22,058.8, the step of the moving diffusers of the reverb at 1 Hz.
     0x2F891: ["<vave_dsp::reverb::Movement>::new", REVERB + "Glide>", REVERB + "Rest>"],
     # The mask for the bytes of all whole groups of 4 samples in the filter.
@@ -44,8 +46,6 @@ NUMBERS = {
     0x40000: [START_OF_LOAD, TRACK],
     # 500.25 * 2^16, the delay of the full load in frames of its line.
     0x01F44000: [START_OF_LOAD],
-    # 2^25 - 1, the last position in a part of the decoder.
-    0x01FFFFFF: ["<vave_dsp::decoder::Decoder>::render"],
 }
 # Tables whose words look like addresses, with the SHA-256 of their content. Any other
 # content is checked word by word.
