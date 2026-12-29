@@ -323,7 +323,7 @@ The owner heard "some weird ringing / harmonics" in the computed breaks, and nam
 | --- | --- |
 | Echo | Its four delays feed back and ring at fixed pitches. The strongest one below 500 Hz is at 445 Hz, with a gain of 9.4 dB and a decay of 60 dB in 0.64 s. From 200 to 300 ms after the kick, the echo is 3.5 dB louder than the kick itself, and from 300 to 400 ms 14 dB. |
 | 3 bits | The noise lies 19 dB below the kick in its first 50 ms, and 32 dB or more below it from 50 to 300 ms. |
-| Interpolation | The error lies 37 dB or more below the kick up to 300 ms, and 33 dB from 300 to 400 ms. |
+| Interpolation | With the straight line of that build, the error lies 37 dB or more below the kick up to 300 ms, and 33 dB from 300 to 400 ms. The present filter has a smaller error (Section 4.2.1 of `docs/design/engine.md`). |
 | Drive | It raises the band from 200 to 600 Hz by about 18 dB against the lowest band, which are harmonics of the kick. The echo raises the same band by another 5 to 11 dB. |
 
 With 11 bars of breaks, `fill_with_demo` puts one bar on each of the first 11 chops, the quarters of the first bar on the next 4, and its first half on the last one (proposal). The sampler follows the tempo of the song. The cuts are even divisions, and the owner makes the final ones by hand (OD-91).

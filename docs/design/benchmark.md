@@ -44,7 +44,7 @@ All kernels are written from the cited descriptions, and no code is copied. The 
 | Ring modulator | Product of the signal and a sine from `sine` of `vave-dsp`, mixed with the signal | 32 bytes | Stereo |
 | Delay | 16-bit line at half the rate, with a half-band filter, interpolation from 8 points, and feedback | 128 bytes | Stereo, plus `line: &mut [i16]` |
 | Reverb | Four all-pass diffusers into a recirculating tank [PLATE], 16-bit at half the rate | 256 bytes, and at most 32 KiB lent | As the delay |
-| Decoder | 4-bit mono IMA ADPCM [IMA] in 256-byte blocks of 505 samples [RIFF], with linear interpolation | 32 bytes | `render(&mut self, data: &[u8], output: &mut [f32]) -> Result<(), DecodeError>` |
+| Decoder | 4-bit mono IMA ADPCM [IMA] in 256-byte blocks of 505 samples [RIFF], with an interpolation from 8 points | 52 bytes | `render(&mut self, data: &[u8], output: &mut [f32]) -> Result<(), DecodeError>` |
 | FM pair | Phase modulation of one sine by another, with feedback, on a sine of its own with a polynomial of degree 5 [FM] | 48 bytes | `render(&mut self, output: &mut [f32])` |
 | Noise | Linear congruential generator into the band-pass output of the filter, with a gain that keeps the level (Section 4.3 of `docs/design/engine.md`) | 96 bytes | `render(&mut self, output: &mut [f32])` |
 | Drum models | `Kick`, `Snare`, `Metal`, and `Clap`, and the loops and oscillators of `Metal` (Section 4.3.1 of `docs/design/engine.md`) | 328 bytes, 12 for the oscillators, and 14,784 bytes lent for the loops | `render(&mut self, output: &mut [f32])`. `Metal` also takes the square waves. |
@@ -112,7 +112,7 @@ Both effects compute several samples in one pass, step by step, because short lo
 
 The delay line clips at 4 times the full scale, which is +12 dBFS. The output of the reverb is not limited. Full-scale noise at the longest decay gave a peak of 3.1 (measured on the host), so the caller has to scale the send or the output of the reverb.
 
-The decoder reads one code byte with its two samples at a time, because decoding a whole ADPCM block at once would make one audio block cost more than the next (RT-6). It stores its place and the last three samples and has no buffer. A table of 4 KiB in flash gives the step and the next index for each code, so no code needs a branch or a multiplication. The decoder plays at up to 4 times the speed, so it reads at most 512 samples per audio block. A slice that starts inside an ADPCM block adds up to 504 samples to its first audio block, because an ADPCM block can only be decoded from its start.
+The decoder reads groups of 8 codes, as many as the next 32 frames need, because decoding a whole ADPCM block at once would make one audio block cost more than the next (RT-6). It stores its place and up to 16 samples that the next frames need again. The samples for 32 frames lie in a buffer on the stack, from which the filter of Section 4.2.1 of `docs/design/engine.md` reads them, so no read has to look for a border. A table of 4 KiB in flash gives the step and the next index for each code, so no code needs a branch or a multiplication. The decoder plays at up to 4 times the speed, so it reads at most 512 samples per audio block. A slice that starts inside an ADPCM block adds up to 507 samples to its first audio block, because an ADPCM block can only be decoded from its start and the filter also reads the three samples before the slice.
 
 A recording can end inside its last block. The type `Samples` holds checked data with the number of its samples, and `Decoder::render_samples` plays silence after the last one. Up to there it gives the same results as `render`. By the calibrated estimate, it costs about 120 cycles more per audio block than `render`, which takes about 9,000 for a drum hit and 24,000 for a break at four times the speed. From the last sample until at most one ADPCM block later, silencing the surplus costs up to about 2,000 cycles more per audio block.
 
@@ -528,14 +528,24 @@ One track costs this much, with its modulation, its three inserts, and its level
 
 The two slices read up to 16 lines of 64 bytes from flash in the block in which they start. If none of them is cached, these add 8 to 12 (calculated). A break track then still costs less than a synthesizer track.
 
-The loads play breaks with the 4-bit decoder. The decoder for the 3-bit format of OD-64 costs this much by the calibrated value at `"s"`, in cycles per frame and voice, without the start of a slice. `just device-cost` prints these figures after the loads:
+The loads play breaks with the 4-bit decoder. The decoder for the 3-bit format of OD-64 costs this much by the calibrated value with the profile of the firmware, in cycles per frame and voice, without the start of a slice. `just device-cost` prints these figures after the loads. The straight line is the interpolation that the decoders had before:
 
-| Speed of the recording | 4 bits | 3 bits |
-| --- | --- | --- |
-| 0.6 | 52 | 56 |
-| 3.9 | 140 | 154 |
+| Speed of the recording | 4 bits | 3 bits | 4 bits, straight line | 3 bits, straight line |
+| --- | --- | --- | --- | --- |
+| 0.6 | 104 | 106 | 47 | 60 |
+| 3.9 | 205 | 210 | 130 | 142 |
 
-With 3 bits, two slices in the slowest block, of which one starts, take about 6 thousand cycles more (calculated).
+About 68 of these cycles belong to the loop of the filter (calculated from its instructions). It loads 16 words for each frame, which takes 32 cycles, and half of its products and additions run beside these loads. Several forms were tried, all for a speed of 0.6 with 3 bits:
+
+| Form | Cycles per frame |
+| --- | --- |
+| Samples and factors of 16 bits, with a buffer that each call clears | 117 |
+| Factors of 32 bits, sums of 64 bits, and a buffer without a call of `memset` or `memcpy` | 100 |
+| As built: samples and factors of 32 bits, sums of 32 bits | 106 |
+
+The form with sums of 64 bits is not used, because such multiplications beside loads can fail on the chip (Section 9 of `docs/research/hardware.md`). This is no proof of a limit in the sense of Section 5.7. The instruction for two products of 16 bits would take about 34 cycles for the 8 points (calculated from Section 2.5.12 of `docs/research/hardware.md`), but it needs assembly, which `vave-dsp` cannot hold because it is unsafe code.
+
+With 3 bits, two slices in the slowest block, of which one starts, take a few thousand cycles more (estimated).
 
 The loads play drum hits with a recording and a tone, and none with a drum model. The kernels `hit-*` time one hit of each model for an audio block, without its level and pan and without the kit. In the kernels with settings that move, a new hit starts in every fourth block, and `just device-cost` prints that block, because it is the slowest one. The other columns hold the blocks without a start. The calibrated values in thousands of cycles are:
 

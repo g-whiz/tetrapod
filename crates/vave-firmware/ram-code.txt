@@ -44,7 +44,6 @@
 8vave_dsp4ramp*5Ramps*10each_frame*4gain14multiply_frame*
 8vave_dsp5delay*5Delay3run
 8vave_dsp5drums5metal*11Oscillators3new
-8vave_dsp5drums5metal*5Metal3new
 8vave_dsp5drums5metal*5Metal6render
 8vave_dsp5drums5snare*5Snare6render
 8vave_dsp5noise*5Noise6render
@@ -58,7 +57,8 @@
 8vave_dsp6reverb*4Tank5cross*4Rest*
 8vave_dsp6reverb*6Reverb3run
 8vave_dsp6reverb5gains
-8vave_dsp7decoder*3End15silence_surplus
+8vave_dsp8playback11interpolate
+8vave_dsp8playback15silence_surplus
 8vave_dsp7limiter*7Limiter7process
 8vave_dsp8dynamics*8Follower7advance*10compressor*10Compressor7process*
 8vave_dsp8envelope*8Envelope3set

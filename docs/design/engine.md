@@ -158,15 +158,25 @@ The proposal is one type of decoder for each instrument, so that no voice needs 
 
 Breaks are made with noise shaping of 0.5 and without added treble (`--shaping 0.5`), which the owner weakly preferred (OD-64). Shaping moves noise from high to low frequencies. Drum hits in 4 bits have neither, because nobody has heard them with it (question 12 in Section 16).
 
-Between two samples, both decoders interpolate in a straight line. This leaves images above half the rate of the recording. At 165 BPM and `Follow tempo`, they lie 22 to 37 dB below the seven breaks, in the range up to 22 kHz (calculated on the host against a long windowed sinc). Two better ways were compared for breaks. The table gives the worst of the seven, the cycles that a voice adds in a block of 256 frames at a speed of 0.5, and the load of the slowest scene with a release build of 2026-12-29, whose straight line took a little more time than the present one (all calculated):
+Between two samples, both decoders interpolate with a filter that reads 4 samples on each side. It has 64 phases, whose factors have 14 bits after the point. The factors have the least squared error for sounds with the mean spectrum of the seven breaks, and a gain of 1 at 0 Hz. At a phase of 0, the filter passes the sample on as it is, so a sound at its original speed does not change.
 
-| Interpolation | Images | Added cycles | Mean of scene 2 | Fewest pictures in a second |
+The table compares the ways that were tried, as the mean of the seven breaks at 165 BPM with `Follow tempo` (calculated on the host against a long windowed sinc). Images are what the filter leaves above half the rate of the recording. The gains show what it does to the band below that. Both kinds of error together are the last column, below the ideal signal:
+
+| Interpolation | Images | Worst images | Gain up to 5 kHz, 8 kHz, 11 kHz | Whole error |
 | --- | --- | --- | --- | --- |
-| Straight line, as built | -22 dB | 0 | 81.4% | 17 |
-| Cubic through 4 points | -22 dB | Not measured | Not measured | Not measured |
-| FIR with 8 points, 32 phases, and an edge at 0.8 of half the rate | -49 dB | 17,300 | 83.1% | 15 |
+| Straight line | -28.7 dB | -22.3 dB | 0.0, -1.3, -2.7 dB | -22.1 dB |
+| Cubic through 4 points | -28.8 dB | -21.8 dB | 0.0, -0.3, -1.2 dB | -25.6 dB |
+| Least squares, 4 points | -32.6 dB | -25.8 dB | 0.0, 0.7, 0.1 dB | -27.5 dB |
+| Least squares, 6 points | -36.6 dB | -31.9 dB | 0.0, 0.0, 0.5 dB | -31.6 dB |
+| Least squares, 8 points, as built | -40.0 dB | -36.5 dB | 0.0, -0.2, 0.2 dB | -35.6 dB |
+| Least squares, 12 points | -43.5 dB | -39.7 dB | Not listed | -39.5 dB |
 
-The FIR is not built. It was tried without the changes that the ends of chops and the tests need. It costs 2 of the 3 pictures that are left above the limit (Section 8.2 of `docs/design/instrument.md`), and the model may be up to 5% too low. It can return once the sound has a core of its own (proposal).
+The straight line dulls the sound more than its images disturb it: for the Amen, the loss of treble is an error of -20.7 dB, and the images are at -26.1 dB. The owner compared sound files of the straight line and of better filters on 2026-12-29 and found the better ones to have "noticeably higher fidelity". 8 points were chosen because they come close to the ideal signal, and 10 points gain only 2 dB more. 64 phases lose 0.1 dB against 256.
+
+- The filter reads the 3 samples before the start of a chop too, so a chop starts in the block before if it begins with one of the first 3 samples of a block. Silence stands before the first sample of a recording and after its last block.
+- Above a speed of 1, the filter leaves in what lies above half the output rate, and it folds back, as with the straight line. A second table with a lower edge would take 2 KiB more and no more time for each frame, but 8 points give it a wide edge, so it would also dull the band that stays. The fastest break reaches a speed of 1 only at 203 BPM, so there is no such table (proposal).
+- The filter can give values above full scale between two loud samples, by a factor of at most 2.
+- The products stay in 32 bits. A sum of 64 bits took fewer instructions in a trial, but such multiplications beside loads can fail on the chip (Section 9 of `docs/research/hardware.md`).
 
 The recipe `just samples` turns a part of a WAV file into either format. It sums the channels, fades the end of the part, and sets its loudest sample to -1 dBFS. Two bars that are cut one by one, such as those of Think, therefore lose their relative level. The recipe prints the gain, so that a level in the instrument can restore it.
 
@@ -2049,7 +2059,7 @@ The tests of whole tracks drive the engine with a real `Sequencer`, because only
 - Rules of a plan: the quieter one of two ended voices ends at once, and the louder one waits for the new note. A leaving voice waits only if the limit has room for it, also when the limit falls within the block. If the new note is dropped, the voice sounds on. The modulators of an ended voice start anew with the next note.
 - Ends by a plan: a voice of the synthesizer that a plan ends stays below -37.5 dB in the measure of Section 5.3, also shortly after a takeover, and a chop below -49.5 dB. Voices that end together ring down like each one alone. A voice that ends in the block of its start rings down without the samples of the note before it, and a chop in its last fade from the gain of that fade.
 - Noise: two notes of a hit give different noise, and two runs with the same project seed give the same bits.
-- Plain rules: a second kit in the tests follows the rules of Sections 4.3 and 5 without any sharing of work. It has one kernel for each hit, which it drives with `set`, and one ring-down for each hit that ends. For random notes, settings, chokes, and recordings, and for each entry with settings that change in every tick, both kits give the same sound to within 0.5% of the peak, and drop the same notes.
+- Plain rules: a second kit in the tests follows the rules of Sections 4.3 and 5 without any sharing of work. It has one kernel for each hit, which it drives with `set`, and one ring-down for each hit that ends. For random notes, settings, chokes, and recordings, and for each entry with settings that change in every tick, both kits give the same sound to within 1% of the peak, and drop the same notes. The largest difference comes from recordings, because a tiny difference in place can lead to another one of the 64 filters (inferred).
 - Ends of hits: each entry frees its voice when it has died away, below the levels that Section 4.3 names, and leaves no step. A recording ends its hit. A connection or a lane on a level keeps a silent hit, and one on another parameter does not.
 - Choke: a hit ends every other sounding hit of its group and none outside it or on another track. A choked hit leaves the same bits as a replaced one, also if it has just started. At `Off`, nothing is choked.
 - Glide: both curves start and end at the exact pitches, a changed time causes no jump, and a takeover during a glide goes on from the present pitch. For the stairs of a glide of 2 octaves in 20 ms, a listening test decides (question 3 in Section 16).
