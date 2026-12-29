@@ -301,8 +301,7 @@ impl Decoder {
     #[must_use]
     pub fn has_played(&self, samples: &Samples<'_>) -> bool {
         let blocks = samples.data.len() / BLOCK_BYTES;
-        let whole = self.playback.whole_samples_behind(blocks, samples.last);
-        whole > 0 || whole == 0 && self.playback.fraction() > 0
+        self.playback.is_behind(blocks, samples.last)
     }
 }
 
