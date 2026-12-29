@@ -97,6 +97,7 @@ const WORKER: [Range<u32>; 3] = [
 /// The memory of the image whose start value is zero begins here, and it ends below the code of
 /// the program that waits for work, which the linker puts first behind it.
 const IMAGE_RAM: u32 = 0x01c0_0000;
+const RAM: Range<u32> = IMAGE_RAM..0x01c8_0000;
 /// The stack of the main loop, which waits while a piece of work that lies there runs. That of
 /// its interrupts lies directly below.
 const MAIN_STACK: Range<u32> = 0x01c7_8000..0x01c7_c000;
@@ -151,6 +152,9 @@ pub(crate) struct Cpu1 {
     /// The instructions that it has run.
     ran: u64,
     has_stopped: bool,
+    /// The words of RAM and their values, while the processor repeats a loop that only reads
+    /// them. Until one of them changes, running the loop changes nothing.
+    waits_for: Option<Vec<(u32, u32)>>,
     /// What TIMER4 shows it until something starts the timer again after a reset.
     pub(crate) stopped_count: u32,
 }
@@ -192,6 +196,7 @@ impl Cpu1 {
             allowed: Some(allowed),
             ran: 0,
             has_stopped: false,
+            waits_for: None,
             stopped_count: 0,
         }
     }
@@ -236,41 +241,130 @@ impl Cpu1 {
         if self.has_stopped {
             return Ok(());
         }
+        if let Some(words) = &self.waits_for {
+            if words
+                .iter()
+                .all(|(address, value)| soc.read32(*address) == *value)
+            {
+                if rules.ignores_hold || !Self::is_held(soc) {
+                    self.ran += u64::from(instructions);
+                }
+                return Ok(());
+            }
+            self.waits_for = None;
+        }
         let mut left = instructions;
+        let mut is_silent = true;
         while left > 0
             && (rules.ignores_hold || !Self::is_held(soc))
             && !soc.reset_due()
             && !soc.cpu1_idle
         {
-            let causes = core::mem::take(&mut soc.emu_cause);
-            let was_pending = soc.periph.exc_pending;
-            let mut bus = Core1Bus {
-                soc,
-                budget: u64::from(left) + 1,
-                until: None,
-                spent: 0,
-            };
-            let ran = self.advance(&mut bus, left)?;
-            self.ran += u64::from(ran);
+            let (ran, reads) = self.turn(soc, left, rules, false)?;
+            is_silent &= reads.is_some();
             left = left.saturating_sub(ran);
-            let raised = core::mem::replace(&mut soc.emu_cause, causes);
-            if raised != 0 && rules.misses_faults {
-                soc.periph.exc_pending = was_pending;
-            } else if raised != 0 {
-                if !rules.faults_reach_cpu0 {
-                    soc.periph.exc_pending = was_pending;
-                }
-                self.fault(soc, raised)?;
-            }
             if core::mem::take(&mut soc.periph.core1_polls) || soc.waits[1].take().is_some() {
                 break;
             }
         }
+        if left == 0 && is_silent && self.allowed.is_some() && !Self::is_held(soc) {
+            self.waits_for = self.find_wait(soc, rules)?;
+        }
         Ok(())
     }
 
-    /// Runs at least one instruction, and stops after one that raises an exception.
-    fn advance(&mut self, bus: &mut Core1Bus<'_>, left: u32) -> Result<u32, String> {
+    /// Runs at least one instruction and takes the exception that the last one raises. Also
+    /// returns the words that were read if `notes_reads` is set, or nothing after a write or an
+    /// exception.
+    fn turn(
+        &mut self,
+        soc: &mut Soc,
+        left: u32,
+        rules: Rules,
+        notes_reads: bool,
+    ) -> Result<(u32, Option<Vec<u32>>), String> {
+        let causes = core::mem::take(&mut soc.emu_cause);
+        let was_pending = soc.periph.exc_pending;
+        let mut bus = Core1Bus {
+            soc,
+            budget: u64::from(left) + 1,
+            until: None,
+            spent: 0,
+        };
+        let (ran, reads) = self.advance(&mut bus, left, notes_reads)?;
+        self.ran += u64::from(ran);
+        let raised = core::mem::replace(&mut soc.emu_cause, causes);
+        if raised == 0 {
+            return Ok((ran, reads));
+        }
+        if rules.misses_faults || !rules.faults_reach_cpu0 {
+            soc.periph.exc_pending = was_pending;
+        }
+        if !rules.misses_faults {
+            self.fault(soc, raised)?;
+        }
+        Ok((ran, None))
+    }
+
+    /// Runs a few more instructions and returns the words that they read, with their values, if
+    /// the processor comes back to the state from before, has written nothing, and has read
+    /// nothing but RAM.
+    fn find_wait(
+        &mut self,
+        soc: &mut Soc,
+        rules: Rules,
+    ) -> Result<Option<Vec<(u32, u32)>>, String> {
+        /// The longest loop, in instructions.
+        const LONGEST: u32 = 32;
+        let before = self.state();
+        let mut words = Vec::new();
+        for _ in 0..LONGEST {
+            let (_, reads) = self.turn(soc, 1, rules, true)?;
+            let Some(reads) = reads else {
+                return Ok(None);
+            };
+            if !reads.iter().all(|address| RAM.contains(address)) {
+                return Ok(None);
+            }
+            words.extend(
+                reads
+                    .into_iter()
+                    .map(|address| (address, soc.read32(address))),
+            );
+            if self.state() == before {
+                return Ok(Some(words));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Returns everything in the processor that decides what it does next.
+    fn state(&self) -> impl PartialEq + use<> {
+        let Cpu {
+            pc,
+            regs,
+            sp,
+            rets,
+            flags,
+            rep_end,
+            rep_count,
+            ..
+        } = self.cpu;
+        (
+            [pc, sp, rets, flags, rep_end, rep_count],
+            regs,
+            self.cpu.pred_skips.clone(),
+        )
+    }
+
+    /// Runs at least one instruction, and stops after one that raises an exception. Also
+    /// returns the words that were read if `notes_reads` is set and nothing was written.
+    fn advance(
+        &mut self,
+        bus: &mut Core1Bus<'_>,
+        left: u32,
+        notes_reads: bool,
+    ) -> Result<(u32, Option<Vec<u32>>), String> {
         let Self {
             cpu,
             allowed,
@@ -278,9 +372,12 @@ impl Cpu1 {
             ..
         } = self;
         let Some(allowed) = allowed else {
-            return Self::advance_on(cpu, bus, left);
+            return Ok((Self::advance_on(cpu, bus, left)?, None));
         };
         let mut watched = WatchedBus::new(bus, allowed, *stopped_count);
+        if notes_reads {
+            watched.note_reads();
+        }
         let ran = Self::advance_on(cpu, &mut watched, left)?;
         if let Some(address) = watched.forbidden_write() {
             return Err(format!(
@@ -288,7 +385,7 @@ impl Cpu1 {
                 cpu.pc
             ));
         }
-        Ok(ran)
+        Ok((ran, watched.into_silent_reads()))
     }
 
     fn advance_on(cpu: &mut Cpu, bus: &mut impl Bus, left: u32) -> Result<u32, String> {
@@ -447,6 +544,43 @@ mod tests {
                 (0x01ee_e240, ACCESS_TOGGLE),
             ],
         );
+    }
+
+    /// `1: r2 = [r1+0]` and `if (r2 == 0) goto 1b`.
+    const WAIT: [u8; 4] = [0x12, 0x60, 0x72, 0x5e];
+
+    #[test]
+    fn a_wait_ends_when_the_word_that_it_reads_changes() {
+        const FLAG: u32 = MARK_ADDRESS + 4;
+        let mut soc = Soc::new(RAM_BYTES, Vec::new());
+        let rules = Rules {
+            work_shares_ram: true,
+            ..Rules::default()
+        };
+        let program = [
+            // `r1 = FLAG; 1: r2 = [r1+0]; if (r2 == 0) goto 1b`
+            &[0xc1, 0xff][..],
+            &FLAG.to_le_bytes(),
+            &WAIT,
+            &store(MARK_ADDRESS, MARK),
+            &ENDLESS_LOOP,
+        ]
+        .concat();
+        for (place, byte) in (PROGRAM_ADDRESS..).zip(program) {
+            soc.write8(place, byte);
+        }
+        soc.write32(FLAG, 0);
+        soc.write32(CPU1_CONTROL, 0);
+        let mut cpu1 = Cpu1::at(&mut soc, PROGRAM_ADDRESS, rules);
+        cpu1.run(&mut soc, 100, rules).unwrap();
+        assert_eq!(cpu1.waits_for.as_deref(), Some(&[(FLAG, 0)][..]));
+        let ran = cpu1.ran;
+        cpu1.run(&mut soc, 1_000, rules).unwrap();
+        assert_eq!(cpu1.ran, ran + 1_000);
+        assert_eq!(soc.read32(MARK_ADDRESS), 0);
+        soc.write32(FLAG, 1);
+        cpu1.run(&mut soc, 100, rules).unwrap();
+        assert_eq!(soc.read32(MARK_ADDRESS), MARK);
     }
 
     #[test]

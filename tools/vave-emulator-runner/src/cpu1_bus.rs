@@ -15,6 +15,9 @@ pub(crate) struct WatchedBus<'bus, 'soc> {
     allowed: &'bus [Range<u32>],
     stopped_count: u32,
     forbidden: Option<u32>,
+    has_written: bool,
+    /// The words that were read, if somebody asked for them.
+    reads: Option<Vec<u32>>,
 }
 
 impl<'bus, 'soc> WatchedBus<'bus, 'soc> {
@@ -28,6 +31,28 @@ impl<'bus, 'soc> WatchedBus<'bus, 'soc> {
             allowed,
             stopped_count,
             forbidden: None,
+            has_written: false,
+            reads: None,
+        }
+    }
+
+    /// Notes the address of each word that is read from now on.
+    pub(crate) fn note_reads(&mut self) {
+        self.reads = Some(Vec::new());
+    }
+
+    /// Returns the words that were read, or nothing after a write.
+    pub(crate) fn into_silent_reads(self) -> Option<Vec<u32>> {
+        if self.has_written {
+            None
+        } else {
+            Some(self.reads.unwrap_or_default())
+        }
+    }
+
+    fn note(&mut self, address: u32) {
+        if let Some(reads) = &mut self.reads {
+            reads.push(address & !3);
         }
     }
 
@@ -36,6 +61,7 @@ impl<'bus, 'soc> WatchedBus<'bus, 'soc> {
     }
 
     fn allows(&mut self, address: u32) -> bool {
+        self.has_written = true;
         let is_allowed = self.allowed.iter().any(|place| place.contains(&address));
         if !is_allowed {
             self.forbidden.get_or_insert(address);
@@ -46,12 +72,15 @@ impl<'bus, 'soc> WatchedBus<'bus, 'soc> {
 
 impl Bus for WatchedBus<'_, '_> {
     fn read8(&mut self, address: u32) -> u8 {
+        self.note(address);
         self.bus.read8(address)
     }
     fn read16(&mut self, address: u32) -> u16 {
+        self.note(address);
         self.bus.read16(address)
     }
     fn read32(&mut self, address: u32) -> u32 {
+        self.note(address);
         if address == TIMER4_COUNT && self.bus.read32(TIMER4_CONTROL) == 0 {
             return self.stopped_count;
         }
@@ -91,6 +120,7 @@ impl Bus for WatchedBus<'_, '_> {
         self.bus.add_ticks(ticks);
     }
     fn hw_lock(&mut self, core: u32, set: bool) -> bool {
+        self.has_written = true;
         self.bus.hw_lock(core, set)
     }
     fn spin(&mut self, core: u32, address: u32) {
