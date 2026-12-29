@@ -261,6 +261,14 @@ On 2026-12-29, the release build of commit `7d7a40aad` ran on the unit. It is th
 
 No value was read while the song played.
 
+On the same day, the release build of commit `d65a4c5c6` ran on the unit. It adds the insert effects with their options, the modulators, the 8-point interpolation of the breaks, and a list for the code in RAM from the scenes with all of this. In the first 34 s after its start, with no song playing, the status message gave these values (measured):
+
+- The mean block took 30.3% to 30.4% of its length and the slowest one 32.8%. No block was late.
+- The display had 25 pictures per second.
+- The clock was 320.1 MHz, and no fault was set.
+
+This is about 3 points more than the build before it needed at rest. No measurement says which of the changes causes it. No value was read while the song played.
+
 ### 2.5. The Sound Engine Compared With the Estimate and With a Model of the Cache
 
 On 2026-12-27, this project timed the songs of the real engine on its unit. The build was the silent test build of commit `1e7c2bbe`, whose package has a SHA-256 that starts with `87be2845`. Section 3.2 of `docs/design/instrument.md` describes the method. This build had only the songs, the loop, and the stages in a row, in 54 reports with three values each. The unit ran 109 rounds at 319.9 MHz, by the status message. The interrupts took 15.9% of the time (calculated from the loop of known length).
