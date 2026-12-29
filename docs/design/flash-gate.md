@@ -65,7 +65,7 @@ fm1 package /tmp/package/vave-firmware-test.elf --product-id FM-1_902
 
 M-Flasher installs a package only if the identity names the connected model before the underscore [MF-OPS]. The release build has the identity `FM-1_901`, the default of the packager, and the test build has `FM-1_902`. M-Flasher prints the identity in its plan, so the plan shows which build it would write. The SHA-256 of the package stays the check that decides (Section 8.2).
 
-With `--app-only`, the packager refuses an application that reaches beyond physical `0x93000` and a file with separate assets [CLI-RUN]. The script therefore leaves this option out for both builds, because each of them holds data in the section `.fm1_assets` behind the code (Section 5 of `docs/design/device-toolchain.md`). The code of both builds still has to end before `0x93000`, because the linker gives it no more room. The written range has to end at `0xDC000` at the latest, which `flash-gate` and `check-package` check for both.
+With `--app-only`, the packager refuses an application that reaches beyond physical `0x93000` and a file with separate assets [CLI-RUN]. The script therefore leaves this option out for both builds, because each of them holds data in the section `.fm1_assets` behind the code (Section 5 of `docs/design/device-toolchain.md`). The code of both builds may therefore reach beyond `0x93000` too. Code and data together have to end before `0xC4000`, because the linker gives them no more room. The written range has to end at `0xDC000` at the latest, which `flash-gate` and `check-package` check for both.
 
 ### 4.2. Content
 

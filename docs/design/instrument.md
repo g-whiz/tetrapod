@@ -455,59 +455,65 @@ U3 needs a start after U2, because the measurement takes no input until the next
 
 The time of the emulator says nothing about the caches, so `just check-device-sound` also plays each scene of the demo song in the time of the model in Section 2.5.9 of `docs/research/hardware.md`. Each scene runs on a board of its own, for three looks of about a second and then with turning knobs. The check fails if a block is late, if the scene does not sound, if any look has fewer than 15 pictures a second, or if the water skips. The limits are proposals.
 
-In this model, each core takes the time of its own instructions and of its own missing lines, and both share the caches. The release build with the engine on both cores gave these shares (calculated by the model, on 2026-12-29):
-
-| Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 38.3% | 46.2% | 45.6% | 48.8% | 3.5% | 12.1% | 19.1% | At least 25 |
-| 2 | 42.4% | 52.6% | 52.5% | 57.9% | 0.1% | 12.1% | 20.4% | At least 25 |
-| 3 | 39.2% | 49.8% | 49.1% | 52.3% | 1.9% | 12.0% | 17.7% | At least 25 |
-| 4 | 40.0% | 51.8% | 50.7% | 57.4% | 0.3% | 12.2% | 19.1% | At least 25 |
-
-The number of pictures does not show whether the display skips, because it leaves out the water. The check therefore also notes each region that reaches the display, and measures the time between two moves of the water. A transfer to the display takes its real time at 12 MHz in this check. These were the longest gaps and the number of gaps above 60 ms (calculated by the model, on 2026-12-29):
-
-| Scene | Build of commit `0bf7ce70d` | Build of commit `7d7a40aad` | Water in step with the pictures |
-| --- | --- | --- | --- |
-| 1 | 53 ms, 0 | 48 ms, 0 | 45 ms, 0 |
-| 2 | 105 ms, 7 | 58 ms, 0 | 57 ms, 0 |
-| 3 | 94 ms, 3 | 86 ms, 3 | 58 ms, 0 |
-| 4 | 98 ms, 5 | 87 ms, 3 | 53 ms, 0 |
-
-- The owner saw a few skips on the unit with the build of commit `0bf7ce70d` (observed on 2026-12-29). Nobody has judged the last column on the unit.
-- The water had a clock of its own of 40 ms, and a picture followed the last one after about 42 ms. The two drifted, so a move was left out from time to time and the next one came after about 80 ms. In the first build, pictures also cut moves in two.
-- Now each round of 40 ms draws the picture and then one whole move of the water (Section 3.4 of `docs/design/interface-code.md`). The longest gaps are left where the lines of several clips change in the same picture.
-- The check fails if a gap is longer than 60 ms. This is one and a half rounds. A move that is left out makes a gap of 80 ms, and a move that only waits for a block or for many clips stays below 60 ms. The limit is a proposal.
-- The page of the drum kit is complete 110 to 117 ms after ENV goes down.
-
-- The blocks are those that CPU0 counts, with its waits. They have 256 frames. A job of CPU1 stands for 128 frames, and its share is that of these 128.
-- The breaks are the recorded ones, which the sampler reads from the flash. The interpolation from 8 points (Section 4.2.1 of `docs/design/engine.md`) did not raise the mean of a scene, because the list for the code in RAM changed with it.
-- For the two columns with knobs, one of the four value knobs turns by one step every 20 ms, for about a second on each screen. The check also fails if a block is late then.
-- The slots for insert effects are empty, and the four LFOs of each track move nothing.
-
-`just check-device-effects` plays the scenes again with a filter, a distortion, and an equalizer on each track, all with their defaults. These are the most expensive kinds, and the controls of the front panel put them there. The check fails for the same reasons, but allows a gap of 70 ms between two moves of the water (calculated by the same model):
+In this model, each core takes the time of its own instructions and of its own missing lines, and both share the caches. The release build with empty effect slots gave these shares (calculated by the model, on 2026-12-29):
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 53.3% | 63.1% | 67.5% | 69.3% | 3.7% | 25.0% | 37.2% | At least 25 | 46 ms |
-| 2 | 56.5% | 68.0% | 73.9% | 74.9% | 0.4% | 25.6% | 38.3% | At least 24 | 62 ms |
-| 3 | 53.7% | 66.2% | 64.6% | 70.6% | 2.3% | 25.2% | 35.7% | At least 24 | 64 ms |
-| 4 | 55.0% | 67.1% | 66.7% | 75.6% | 1.0% | 25.7% | 37.1% | At least 24 | 58 ms |
+| 1 | 41.7% | 51.7% | 52.4% | 56.0% | 3.2% | 14.2% | 22.2% | At least 25 | 41 ms |
+| 2 | 46.2% | 58.4% | 61.2% | 65.4% | 0.1% | 14.3% | 21.7% | At least 25 | 42 ms |
+| 3 | 42.7% | 55.6% | 57.4% | 57.0% | 1.7% | 14.2% | 20.2% | At least 25 | 41 ms |
+| 4 | 43.6% | 58.1% | 60.1% | 60.5% | 0.3% | 14.4% | 21.4% | At least 25 | 41 ms |
 
-With these effects, single moves of the water come late, but none is left out, which would make a gap of 80 ms. The limit of 70 ms is a proposal.
+The number of pictures does not show whether the display skips, because it leaves out the water. The check therefore also notes each region that reaches the display, and measures the time between two moves of the water. A transfer to the display takes its real time at 12 MHz in this check. These were the longest gaps and the number of gaps above 60 ms (calculated by the model, on 2026-12-29):
+
+| Scene | Build of commit `0bf7ce70d` | Build of commit `7d7a40aad` | Water behind the picture | Water before the picture |
+| --- | --- | --- | --- | --- |
+| 1 | 53 ms, 0 | 48 ms, 0 | 45 ms, 0 | 41 ms, 0 |
+| 2 | 105 ms, 7 | 58 ms, 0 | 57 ms, 0 | 42 ms, 0 |
+| 3 | 94 ms, 3 | 86 ms, 3 | 58 ms, 0 | 41 ms, 0 |
+| 4 | 98 ms, 5 | 87 ms, 3 | 53 ms, 0 | 41 ms, 0 |
+
+- The owner saw a few skips on the unit with the build of commit `0bf7ce70d` (observed on 2026-12-29). Nobody has judged the last column on the unit.
+- The water had a clock of its own of 40 ms, and a picture followed the last one after about 42 ms. The two drifted, so a move was left out from time to time and the next one came after about 80 ms. In the first build, pictures also cut moves in two.
+- Now each round of 40 ms draws one whole move of the water and then the picture (Section 3.4 of `docs/design/interface-code.md`). Behind the picture, a move came later in a round in which the lines of several clips changed.
+- The check fails if a gap is longer than 60 ms. This is one and a half rounds. A move that is left out makes a gap of 80 ms, and a move that only waits for a block or for many clips stays below 60 ms. The limit is a proposal.
+- The page of the drum kit is complete 116 to 126 ms after ENV goes down, and up to 177 ms with three effects and modulators.
+
+- The blocks are those that CPU0 counts, with its waits. They have 256 frames. A job of CPU1 stands for 128 frames, and its share is that of these 128.
+- The breaks are the recorded ones, which the sampler reads from the flash. The interpolation from 8 points (Section 4.2.1 of `docs/design/engine.md`) raises the cost of a chop by about 7,000 cycles in each half of a block, by the costs with which `vave-engine` plans. The list for the code in RAM comes from the scenes with effects and modulators. With the list from the scenes without them, the mean of a scene was 38.3% to 42.4%, so this table shows more than the least that is possible.
+- For the two columns with knobs, one of the four value knobs turns by one step every 20 ms, for about a second on each screen. The check also fails if a block is late then.
+- The slots for insert effects are empty, and the four LFOs of each track move nothing.
+
+`just check-device-effects` plays the scenes again with a filter, a distortion, and an equalizer on each track, all with their defaults. These are the most expensive kinds, and the controls of the front panel put them there. The check fails for the same reasons (calculated by the same model):
+
+| Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 53.8% | 64.2% | 65.0% | 70.4% | 3.0% | 25.9% | 35.2% | At least 25 | 41 ms |
+| 2 | 58.6% | 71.2% | 76.2% | 78.8% | 0.1% | 26.1% | 37.4% | At least 25 | 42 ms |
+| 3 | 54.9% | 68.1% | 70.3% | 74.2% | 1.5% | 26.0% | 33.1% | At least 25 | 41 ms |
+| 4 | 56.2% | 70.6% | 72.0% | 79.6% | 0.3% | 26.3% | 35.2% | At least 25 | 41 ms |
 
 The modulators give these shares, with one of each kind on the drums and on both synthesizers. Each one moves another value by 25%, and the insert slots are empty (measured in the same model). The sampler has no value that a modulator can move:
 
-| Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 42.9% | 53.2% | 53.8% | 58.2% | 4.4% | 15.8% | 25.7% | At least 23 |
-| 2 | 44.8% | 58.3% | 59.2% | 60.6% | 0.8% | 16.1% | 26.0% | At least 23 |
-| 3 | 43.1% | 54.5% | 55.3% | 61.4% | 2.3% | 15.8% | 24.4% | At least 23 |
-| 4 | 43.7% | 56.8% | 56.5% | 62.1% | 1.0% | 16.0% | 25.2% | At least 23 |
+| Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 42.9% | 54.5% | 54.9% | 60.2% | 3.6% | 15.6% | 24.5% | At least 25 | 41 ms |
+| 2 | 45.4% | 59.7% | 61.1% | 63.5% | 0.4% | 15.9% | 25.0% | At least 25 | 42 ms |
+| 3 | 43.2% | 56.4% | 57.6% | 61.8% | 1.8% | 15.6% | 23.5% | At least 25 | 41 ms |
+| 4 | 44.1% | 58.4% | 58.4% | 64.7% | 0.5% | 15.8% | 24.5% | At least 25 | 42 ms |
 
-No run has both effects and modulators.
+The third run has both. The modulators then also move values of the instruments while all three slots of each track play. This is the largest load that the controls of this build can make (calculated by the same model):
 
-The runs with effects are older than the modulators and do not move the values of the effects. An equalizer whose bands move needs 42,100 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
-- Scene 2 is the slowest one. CPU0 is the core that decides, because it plays the drums and the breaks and mixes the tracks.
+| Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 55.2% | 65.9% | 67.4% | 74.2% | 3.5% | 27.4% | 38.1% | At least 25 | 41 ms |
+| 2 | 57.9% | 72.5% | 77.3% | 77.7% | 0.4% | 27.8% | 39.3% | At least 25 | 41 ms |
+| 3 | 55.5% | 69.1% | 70.3% | 77.5% | 1.7% | 27.3% | 36.6% | At least 25 | 41 ms |
+| 4 | 56.5% | 71.4% | 74.3% | 79.9% | 0.5% | 27.6% | 38.7% | At least 25 | 41 ms |
+
+The modulators cannot move the values of the effects yet. An equalizer whose bands move needs 42,100 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
+
+- Scene 2 has the slowest block in every run. CPU0 is the core that decides, because it plays the drums and the breaks and mixes the tracks.
 - The demo song uses two simple synthesizer sounds. The songs of the benchmark load CPU1 much more (Section 5.6 of `docs/design/benchmark.md`).
 
 The model was compared with the only measurement of this kind, the silent test build of commit `520f8086`, which had all of its code in the flash (Section 2.4 of `docs/research/hardware.md`):
@@ -540,6 +546,10 @@ What to try:
 - [ ] REC on the overview arms the selected track (OD-204). All keys then play only this track, also over a running song. REC again or HOME ends it.
 - [ ] ENV on the bass or the pads, then the knobs. Do you hear each change?
 - [ ] On a page of the bass, hold LFO and turn a knob. Does the sound move, and does the picture show it? A turn back to 0 ends it. LFO with EDIT opens the four modulators.
+- [ ] FX with a track selected opens its three effects. SELECT chooses the slot, and ALGORITHM its kind. Knobs 1 to 3 switch the slots on and off. EDIT opens the pages with the values, and OCT- and OCT+ turn them.
+- [ ] On the page of a distortion, SELECT chooses one of 8 types. Does a change of the type, or of `Tone` from 0 dB, click?
+- [ ] On the page of a filter, knob 4 sets the slope to 6, 12, or 24 dB. On page 4 of the bass or the pads, knob 1 chooses one of seven filters. Does the curve fit what you hear?
+- [ ] LFO with EDIT, then ALGORITHM, chooses the kind of a modulator. The LFO has a polarity and no fade-in, and random has a range, a largest step, and a repeat length.
 - [ ] SEQ opens the steps of a clip. Tap steps in and out while the song plays. Hold a step and turn SELECT and the knobs 1 to 4 for its length, level, pan, pitch, and chance.
 - [ ] The sampler plays the recorded breaks. Do their kicks still ring?
 - [ ] EDIT on the track of the breaks opens the chop editor. Hold EDIT and tap OCT- to undo, or OCT+ to redo.
