@@ -1,6 +1,6 @@
 /* Puts the table that the small cases read into a segment of its own, at the first sector
    behind the last byte that the start-up code or the firmware loads from the flash. The
-   packager takes it from there. The code alone keeps the smaller limit. It leaves out the
+   packager takes it from there. It leaves out the
    last 24 sectors of the application area, as the breaks of the release build do. */
 __table_limit = 0x020C0000;
 MEMORY {

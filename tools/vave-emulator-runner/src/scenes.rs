@@ -429,7 +429,7 @@ pub fn check_scenes(
 /// Returns a description of an instruction whose cost no source gives, or of a fault.
 pub fn record_scenes(image: &[u8], model: ChipModel) -> Result<Vec<u32>, String> {
     let scenes = for_each_scene(|_, key| {
-        let mut script = ChipScript::playing(image, model, key, SceneSetup::Plain)?;
+        let mut script = ChipScript::playing(image, model, key, SceneSetup::Everything)?;
         let [first, second] = RECORDED_MILLIS;
         Ok([script.record(first)?, script.record(second)?])
     })?;

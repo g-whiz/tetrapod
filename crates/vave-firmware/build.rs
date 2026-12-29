@@ -5,11 +5,15 @@
 use core::{error::Error, fmt::Write as _};
 use std::{env, fs, path::Path};
 
-/// The end of the application area in the flash window. The linker script of `fm1`
-/// leaves the last third of this area out by default, and the image with the
-/// results of all kernels and the prototype need it. The firmware keeps the smaller limit, which the packager
-/// has too.
-const APPLICATION_END: u32 = 0x020D_8000;
+/// The images and where the code of each one has to end in the flash window. The linker
+/// script of `fm1` leaves the last third of the application area out by default. Those that
+/// only the emulator runs may take all of it, and the firmware leaves the last 24 sectors to
+/// the presets and the projects.
+const CODE_ENDS: [(&str, u32); 3] = [
+    ("vave-dsp-check", 0x020D_8000),
+    ("vave-prototype", 0x020D_8000),
+    ("vave-firmware", 0x020C_0000),
+];
 
 /// The file with the recorded breaks, which the release build holds.
 const BREAKS: &str = "../../assets/breaks/breaks.bin";
@@ -126,7 +130,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "cargo::rustc-link-arg-bin=vave-firmware=-T{}",
         script.display()
     );
-    // The test build has no recordings, but a table that would leave too little room for code.
+    // The test build has no recordings, but a table, which leaves its place to code this way.
     if ram_code == RELEASE_RAM_CODE {
         let size = fs::metadata(Path::new(directory).join(BREAKS))
             .map_err(|error| format!("cannot read {BREAKS}: {error}"))?
@@ -141,10 +145,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     println!("cargo::rustc-link-arg-bins=-Tfm1.ld");
     println!("cargo::rustc-link-arg-bins=-T{directory}/stacks.ld");
-    for image in ["vave-dsp-check", "vave-prototype"] {
-        println!(
-            "cargo::rustc-link-arg-bin={image}=--defsym=__fm1_assets_xip_end={APPLICATION_END:#x}"
-        );
+    for (image, end) in CODE_ENDS {
+        println!("cargo::rustc-link-arg-bin={image}=--defsym=__fm1_assets_xip_end={end:#x}");
     }
     for script in ["../vave-recovery-core/layout.ld", "image.ld"] {
         println!("cargo::rerun-if-changed={script}");
