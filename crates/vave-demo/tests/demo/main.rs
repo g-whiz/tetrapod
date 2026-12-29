@@ -644,5 +644,5 @@ fn many_changes_at_once_arrive_like_changes_one_by_one() {
     };
     let one_by_one = play(1);
     assert!(peak(&one_by_one) > 1 << 14);
-    assert!(play(0) == one_by_one);
+    assert_eq!(play(0), one_by_one);
 }

@@ -359,10 +359,10 @@ fn a_lost_processor_is_reported_and_shown_and_the_drums_play_on() {
     assert_eq!(app.take_load().values[2], 0b100, "the fault stays");
     let mut red = [0; 4];
     draw_each(&mut app, Time::from_millis(200), |region| {
-        for (place, pixel) in region.bytes().chunks_exact(2).enumerate() {
+        for (place, pixel) in region.bytes().as_chunks::<2>().0.iter().enumerate() {
             let column = usize::from(region.x()) + place % usize::from(region.width());
             let row = usize::from(region.y()) + place / usize::from(region.width());
-            if pixel == RED && row < 216 {
+            if *pixel == RED && row < 216 {
                 red[row / 108 * 2 + column / 120] += 1;
             }
         }
