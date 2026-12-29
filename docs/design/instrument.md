@@ -488,28 +488,28 @@ The number of pictures does not show whether the display skips, because it leave
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 53.8% | 64.2% | 65.0% | 70.4% | 3.0% | 25.9% | 35.2% | At least 25 | 41 ms |
-| 2 | 58.6% | 71.2% | 76.2% | 78.8% | 0.1% | 26.1% | 37.4% | At least 25 | 42 ms |
-| 3 | 54.9% | 68.1% | 70.3% | 74.2% | 1.5% | 26.0% | 33.1% | At least 25 | 41 ms |
-| 4 | 56.2% | 70.6% | 72.0% | 79.6% | 0.3% | 26.3% | 35.2% | At least 25 | 41 ms |
+| 1 | 54.4% | 64.6% | 65.1% | 73.1% | 3.1% | 26.1% | 35.7% | At least 25 | 41 ms |
+| 2 | 58.8% | 72.5% | 76.6% | 79.6% | 0.2% | 26.4% | 37.9% | At least 25 | 42 ms |
+| 3 | 55.1% | 69.9% | 69.8% | 74.6% | 1.7% | 26.1% | 34.2% | At least 25 | 41 ms |
+| 4 | 56.4% | 70.3% | 72.5% | 79.5% | 0.4% | 26.5% | 36.5% | At least 25 | 42 ms |
 
 The modulators give these shares, with one of each kind on the drums and on both synthesizers. Each one moves another value by 25%, and the insert slots are empty (measured in the same model). The sampler has none there, although a modulator can move the pitch, level, and pan of all its chops:
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 42.9% | 54.5% | 54.9% | 60.2% | 3.6% | 15.6% | 24.5% | At least 25 | 41 ms |
-| 2 | 45.4% | 59.7% | 61.1% | 63.5% | 0.4% | 15.9% | 25.0% | At least 25 | 42 ms |
-| 3 | 43.2% | 56.4% | 57.6% | 61.8% | 1.8% | 15.6% | 23.5% | At least 25 | 41 ms |
-| 4 | 44.1% | 58.4% | 58.4% | 64.7% | 0.5% | 15.8% | 24.5% | At least 25 | 42 ms |
+| 1 | 42.9% | 55.3% | 54.4% | 59.2% | 3.7% | 15.6% | 24.1% | At least 25 | 41 ms |
+| 2 | 45.4% | 60.0% | 62.4% | 63.4% | 0.5% | 15.8% | 25.1% | At least 25 | 41 ms |
+| 3 | 43.1% | 56.5% | 57.8% | 62.6% | 1.8% | 15.5% | 23.0% | At least 25 | 42 ms |
+| 4 | 44.0% | 58.0% | 59.8% | 65.1% | 0.5% | 15.7% | 24.5% | At least 25 | 41 ms |
 
 The third run has both. The modulators then also move values of the instruments while all three slots of each track play. This is the largest load that the controls of this build can make (calculated by the same model):
 
 | Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second | Longest gap of the water |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 55.2% | 65.9% | 67.4% | 74.2% | 3.5% | 27.4% | 38.1% | At least 25 | 41 ms |
-| 2 | 57.9% | 72.5% | 77.3% | 77.7% | 0.4% | 27.8% | 39.3% | At least 25 | 41 ms |
-| 3 | 55.5% | 69.1% | 70.3% | 77.5% | 1.7% | 27.3% | 36.6% | At least 25 | 41 ms |
-| 4 | 56.5% | 71.4% | 74.3% | 79.9% | 0.5% | 27.6% | 38.7% | At least 25 | 41 ms |
+| 1 | 55.7% | 67.3% | 67.3% | 74.8% | 3.7% | 27.6% | 38.6% | At least 25 | 41 ms |
+| 2 | 58.2% | 73.3% | 76.8% | 78.3% | 0.6% | 28.1% | 39.5% | At least 25 | 41 ms |
+| 3 | 56.0% | 71.9% | 70.2% | 77.1% | 1.9% | 27.5% | 37.4% | At least 24 | 41 ms |
+| 4 | 56.9% | 70.9% | 74.6% | 80.1% | 0.8% | 27.9% | 39.0% | At least 25 | 41 ms |
 
 The modulators cannot move the values of the effects yet. An equalizer whose bands move needs 42,100 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
 
