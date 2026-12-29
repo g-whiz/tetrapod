@@ -11,11 +11,11 @@ use std::{
 
 use vave_emulator_runner::{
     BlockCost, CacheShape, ChipModel, Cost, CostFigure, ImageCost, InterruptModel, MissCycles,
-    Output, Package, RamTimingCheck, ScreenCost, SongReport, Step, StopAt, check_block,
+    Output, Package, RamTimingCheck, SceneLoad, ScreenCost, SongReport, Step, StopAt, check_block,
     check_instrument, check_prototype, check_ram_reader, check_ram_timing, check_recovery,
-    check_results, compare_cost_table, emulator_package, holds_log_register, largest_stages,
-    measure_cost, measure_drawing, measure_songs, measure_songs_in_time, record, record_songs,
-    report_ram_timing, step_8, time_instructions,
+    check_results, check_scenes, compare_cost_table, emulator_package, holds_log_register,
+    largest_stages, measure_cost, measure_drawing, measure_songs, measure_songs_in_time, record,
+    record_scenes, record_songs, report_ram_timing, step_8, time_instructions,
 };
 use vave_kernels::{BLOCK_FRAMES, RESULTS_END, load::Stage};
 use vave_ram_timing::{CASES, FIRST_COMMAND, IMAGE_START, RESULT_WORDS, RESULTS_START, Results};
@@ -28,6 +28,8 @@ const USAGE: &str = "usage: vave-emulator-runner CHECK IMAGE ...
        vave-emulator-runner time-instructions IMAGE OUTPUT
        vave-emulator-runner song-times-with-caches IMAGE OUTPUT CODE DATA INTERRUPT
        vave-emulator-runner record-songs IMAGE OUTPUT CODE DATA INTERRUPT START
+       vave-emulator-runner record-scenes IMAGE OUTPUT CODE DATA INTERRUPT
+       vave-emulator-runner sound-in-time IMAGE CODE DATA INTERRUPT
        vave-emulator-runner ram-timing-estimate PROGRAM OUTPUT
        vave-emulator-runner ram-timing-executed PROGRAM OUTPUT
        vave-emulator-runner ram-timing-arguments
@@ -90,6 +92,9 @@ TENTHS:LINES, the time of the instructions of an interrupt in tenths of the usua
 one, and the lines of code that it uses besides those that the emulator sees.
 record-songs writes the lines of code that the songs run, for the program that
 proposes the functions for RAM. START is the address at which a block starts.
+record-scenes writes those that the demo song of a release build runs.
+sound-in-time plays each scene of that song in the time of the same model, and fails if
+a block comes too late or the screen shows fewer than 15 pictures in a second.
 ram-timing-estimate writes the results that PROGRAM would give if the lowest
 estimate were right, in the form that ram-timing-report reads.
 ram-timing-executed runs the check ram-timing, and writes the address of each
@@ -136,9 +141,17 @@ fn main() -> io::Result<ExitCode> {
             return convert(image, output, |image| {
                 let start = u32::from_str_radix(start, 16).map_err(|error| error.to_string())?;
                 let words = record_songs(image, chip_model(code, data, interrupt)?, start)?;
-                let bytes = words.iter().flat_map(|word| word.to_le_bytes()).collect();
-                Ok((bytes, Some(format!("wrote the lines of code to {output}"))))
+                Ok(lines_of_code(&words, output))
             });
+        }
+        ("record-scenes", [image, output, code, data, interrupt]) => {
+            return convert(image, output, |image| {
+                let words = record_scenes(image, chip_model(code, data, interrupt)?)?;
+                Ok(lines_of_code(&words, output))
+            });
+        }
+        ("sound-in-time", [image, code, data, interrupt]) => {
+            return sound_in_time(image, chip_model(code, data, interrupt));
         }
         ("ram-timing-estimate", [program, output]) => {
             return convert(program, output, |program| {
@@ -159,6 +172,8 @@ fn main() -> io::Result<ExitCode> {
             | "time-instructions"
             | "song-times-with-caches"
             | "record-songs"
+            | "record-scenes"
+            | "sound-in-time"
             | "ram-timing-estimate"
             | "ram-timing-executed"
             | "ram-timing-arguments",
@@ -303,6 +318,26 @@ fn song_times(reports: Vec<SongReport>) -> Converted {
         lines,
         Some("times the songs and reports every part".to_owned()),
     ))
+}
+
+/// Returns the contents of a recording, and what to print about it.
+fn lines_of_code(words: &[u32], output: &str) -> (Vec<u8>, Option<String>) {
+    let bytes = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    (bytes, Some(format!("wrote the lines of code to {output}")))
+}
+
+fn sound_in_time(path: &str, model: Result<ChipModel, String>) -> io::Result<ExitCode> {
+    let image = match fs::read(path) {
+        Ok(image) => image,
+        Err(error) => return file_error(path, &error),
+    };
+    let scenes = model.and_then(|model| check_scenes(&image, model));
+    let line = |scene: &SceneLoad| format!("\n  {scene}");
+    let summary = scenes.map(|scenes| {
+        let lines: String = scenes.iter().map(line).collect();
+        format!("plays every scene without a late block in the time of the model{lines}")
+    });
+    report(path, summary)
 }
 
 fn ram_timing_arguments() -> String {
