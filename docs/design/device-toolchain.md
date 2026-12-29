@@ -224,7 +224,7 @@ The recorded breaks do not count toward it. `breaks.ld` of `vave-firmware` puts 
 - The package gets a second record, `assets.bin`, beside `app.bin` in the same `flash.bin`. `device-package` leaves out `--app-only` for the release build only. M-Flasher writes `flash.bin` from `0x4000` to its end and checks the CRC of both records before that. It refuses a package only if it reaches the factory data of the unit from `0xFF000` on, and has no limit for the application at `0x93000` ([FLASHER-32], `src/ops.rs` and `src/formats.rs` at 428481d, code).
 - `check-package` accepts this second record only directly behind the application, with the right CRC and with erased bytes around it. It still accounts for every byte of the file and still refuses a package that ends beyond `0xDC000`.
 
-No image that ends beyond `0x93000` has run on the unit yet. The application of stock V16 ends at `0xA9000` (Section 4 of `docs/research/hardware.md`), so the bootloader of the chip starts such images (inferred).
+The release build of commit `7d7a40aad`, which ends at `0x9D000`, is the first image of this project beyond `0x93000` that has run on the unit (observed on 2026-12-29).
 
 The runner accepts an image that keeps the stack pointers it found at power-on, or one whose stacks lie where `crates/vave-firmware/stacks.ld` puts them. It rejects every other place, because it cannot tell which bytes to check there. It checks the stacks in two ways:
 
