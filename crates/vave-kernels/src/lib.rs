@@ -61,7 +61,7 @@ pub use digest::Digest;
 pub use engine::song::{PlayedSong, SongPlayer, SongSequencer, SongState, SplitTimes};
 pub use memory::{EngineMemory, Memory};
 pub use probe::{Beside, Misses, Probes};
-pub use two_cores::{Cores, Job};
+pub use two_cores::Job;
 pub use vave_engine::{Track, mixer::Mixer};
 pub use vave_seq::BlockOutput;
 

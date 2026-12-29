@@ -106,7 +106,7 @@ The times are proposals. No button flashes fast yet, because SAVE and HOME are s
 - While EDIT is held, OCT- is lit if there is a step to undo, and OCT+ if there is one to redo. HOME is dark then, and so is EDIT while HOME is held.
 - A press of any other button uses up a held HOME, EDIT, or SEQ, also if the pressed button is dark. The held button then does nothing when it goes up, and HOME no longer leads to the overview. A light stands only for what a short press of its own button does, so it does not show this. OCT- and OCT+ still undo and redo while EDIT stays down.
 - A press of a dark button still counts as another control for a held note, which then stays. While GLO is held, the other buttons and the knobs do not count, but the press of GLO itself has kept the notes that were held before it.
-- FX is solid wherever it works, also on the screens that it closes, because a slow pulse stands for a function of a held button (OD-217).
+- FX is solid wherever it works, also on the screens that it closes, because a slow pulse stands for a function that needs a held button.
 - LFO and ARP are dark, because their screens and functions do not exist. REC is dark on every screen but the overview, because no screen records yet. GLO is dark, because only holding it does anything.
 - All 14 are dark while a request for a project waits, and while GLO is held.
 - PLAY/STOP is green when its light is on, and shows its warm LED when it is off (Section 5 of `docs/design/instrument.md`). The emulator shows only the warm LED, so there the button is lit when its light should be off. `just check-device-prototype` checks which of the other buttons are lit on the overview.
@@ -312,7 +312,7 @@ FX opens the three slots of the selected track, one below the other. A line show
 | --- | --- |
 | SELECT | Selects a slot |
 | ALGORITHM | Changes the kind: none, filter, distortion, EQ, compressor, gate, ring modulator |
-| Knobs 1 to 3 | Switch slots 1 to 3 on with a turn to the right, and off with one to the left (OD-215). They do nothing for an empty slot. |
+| Knobs 1 to 3 | Switch slots 1 to 3 on with a turn to the right, and off with one to the left. They do nothing for an empty slot. |
 | EDIT | Opens the page of the effect in the selected slot |
 | Keys | Play the instrument |
 
@@ -344,7 +344,7 @@ The curve of the filter follows its values, as do the pictures of the delay and 
 
 ## 4. The Image `vave-prototype`
 
-The image runs the `App` of `vave-app`, as the firmware does (Section 3 of `docs/design/instrument.md`), and adds the notice on its first screen and lines in the log. It plays in stereo, unlike the firmware, because it is heard through the speakers or headphones of a computer. One core renders the sound and draws. The main loop hands over a finished block of 256 frames, renders the next one, and uses the time that is left to draw one step of a picture after another. An interrupt scans the panel every 200 us with the same source file as the firmware (Section 5 of `docs/design/instrument.md`). The lights and the handling of a full queue are therefore the same too. When a block comes late, the image writes a line to the log and takes one voice from the pads.
+The image runs the `App` of `vave-app`, as the firmware does (Section 3 of `docs/design/instrument.md`), and adds the notice on its first screen and lines in the log. It always plays in stereo, because it is heard through the speakers or headphones of a computer. The firmware does so only with a plug in its jack (Section 6 of `docs/design/instrument.md`). One core renders the sound and draws. The main loop hands over a finished block of 256 frames, renders the next one, and uses the time that is left to draw one step of a picture after another. An interrupt scans the panel every 200 us with the same source file as the firmware (Section 5 of `docs/design/instrument.md`). The lights and the handling of a full queue are therefore the same too. When a block comes late, the image writes a line to the log and takes one voice from the pads.
 
 The image is for the emulator only. It has no recovery core, starts no watchdog, and does not switch the clock. These things keep it away from the unit:
 

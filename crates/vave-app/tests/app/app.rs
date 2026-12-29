@@ -1,7 +1,7 @@
 use core::cell::Cell;
 
 use vave_app::{
-    App, BLOCK_FRAMES, Block, Cores, Input, Job, OneCore, PacketKind, Region, Storage, Time,
+    App, BLOCK_FRAMES, Block, Cores, Input, OneCore, PacketKind, Region, Storage, Time,
 };
 use vave_ui::ProjectMemory;
 
@@ -296,8 +296,8 @@ fn a_late_block_takes_a_voice_from_the_pads() {
 /// Never starts its second processor.
 struct Lost;
 
-impl Cores for Lost {
-    fn join(&mut self, here: impl FnOnce(), _: &mut Job<'_, '_>) -> bool {
+impl<J> Cores<J> for Lost {
+    fn join(&mut self, here: impl FnOnce(), _: &mut J) -> bool {
         here();
         false
     }

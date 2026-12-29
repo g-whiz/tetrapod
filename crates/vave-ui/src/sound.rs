@@ -90,7 +90,12 @@ impl SynthesizerSound {
         (0..).zip(self.0)
     }
 
-    pub(crate) fn stored(&self, number: u8) -> Norm {
+    /// Returns the value of the parameter with this number as a patch keeps it, or 0 if the
+    /// instrument has no such parameter.
+    ///
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub fn stored(&self, number: u8) -> Norm {
         self.0.get(usize::from(number)).copied().unwrap_or_default()
     }
 
@@ -243,7 +248,12 @@ impl KitSound {
         self.stored(place(hit, 0)).choice(SAMPLES)
     }
 
-    pub(crate) fn stored(&self, number: u8) -> Norm {
+    /// Returns the value of the parameter with this number as a patch keeps it, or 0 if the
+    /// instrument has no such parameter.
+    ///
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub fn stored(&self, number: u8) -> Norm {
         self.0.get(usize::from(number)).copied().unwrap_or_default()
     }
 
@@ -341,6 +351,18 @@ impl Sounds {
     pub fn synthesizer(&self, track: TrackIndex) -> Option<&SynthesizerSound> {
         let number = usize::from(track.number()).checked_sub(TRACKS - self.synthesizers.len())?;
         self.synthesizers.get(number)
+    }
+
+    /// Returns whether a track has the same sound in `other`. This holds for every sampler.
+    ///
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub fn is_same_track(&self, other: &Self, track: TrackIndex) -> bool {
+        match Session::kind(track) {
+            TrackKind::Drums => self.kit == other.kit,
+            TrackKind::Sampler => true,
+            TrackKind::Synthesizer => self.synthesizer(track) == other.synthesizer(track),
+        }
     }
 
     /// Returns the value with this number in the sound of a track, and what describes it. A

@@ -345,7 +345,7 @@ impl SecondCore {
     }
 }
 
-impl Cores for SecondCore {
+impl Cores<Job<'_, '_>> for SecondCore {
     fn join(&mut self, here: impl FnOnce(), there: &mut Job<'_, '_>) -> bool {
         if self.is_over {
             here();

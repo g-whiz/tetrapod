@@ -1,7 +1,8 @@
 use vave_dsp::drums::metal::Loops;
-use vave_engine::{Recording, Track, TrackInput, chops::Chops};
+use vave_engine::{Recording, Track, TrackInput, Work, chops::Chops};
 use vave_mod::Patch;
 use vave_seq::{BlockOutput, TRACKS, TrackIndex};
+use vave_ui::{Session, TrackKind};
 
 use crate::changes::Changes;
 
@@ -10,44 +11,10 @@ pub(crate) const FIRST_TRACKS: usize = 2;
 
 /// The track with the sampler, which alone reads recordings.
 const SAMPLER_TRACK: usize = 1;
-
-/// Two processors that work at the same time.
-///
-/// # Examples
-///
-/// ```
-/// use vave_demo::{Cores, Job};
-///
-/// /// Has no second processor, so two tracks are silent.
-/// struct Alone;
-///
-/// impl Cores for Alone {
-///     fn join(&mut self, here: impl FnOnce(), _: &mut Job<'_>) -> bool {
-///         here();
-///         false
-///     }
-/// }
-/// ```
-pub trait Cores {
-    /// Runs `here` on this processor in any case, and `there` on the other one.
-    ///
-    /// Returns when nothing uses what `there` borrows any more. The result is `false` when the
-    /// other processor has not finished `there` and never will.
-    fn join(&mut self, here: impl FnOnce(), there: &mut Job<'_>) -> bool;
-}
-
-/// One processor, which does all the work.
-#[derive(Clone, Copy, Debug)]
-#[expect(clippy::exhaustive_structs, reason = "it never holds anything")]
-pub struct OneCore;
-
-impl Cores for OneCore {
-    fn join(&mut self, here: impl FnOnce(), there: &mut Job<'_>) -> bool {
-        here();
-        there.run();
-        true
-    }
-}
+const _: () = assert!(
+    matches!(Session::KINDS[SAMPLER_TRACK], TrackKind::Sampler),
+    "the recordings go to another track than the one with the sampler"
+);
 
 /// The part of a block that another processor can render, which is both synthesizers.
 ///
@@ -66,6 +33,12 @@ impl Job<'_> {
         for (number, track) in (FIRST_TRACKS..).zip(&mut self.tracks) {
             self.shared.render(number, track);
         }
+    }
+}
+
+impl Work for Job<'_> {
+    fn run_here(&mut self) {
+        self.run();
     }
 }
 

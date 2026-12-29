@@ -4,10 +4,12 @@ use core::iter;
 
 use vave_dsp::log2;
 use vave_engine::{
-    CHANNEL, KIT, SAMPLER, SYNTHESIZER,
+    CHANNEL, KIT, MIXER, SAMPLER, SYNTHESIZER,
     mixer::{MixerChange, Performance},
 };
-use vave_mod::{Curve, INSERT_PARAMETERS, ModuleDescriptor, Norm, Patch, PatchChange, Place};
+use vave_mod::{
+    Curve, INSERT_PARAMETERS, ModuleDescriptor, Norm, ParameterIndex, Patch, PatchChange, Place,
+};
 use vave_seq::{MELODIC_EFFECTS, TRACKS, TrackIndex};
 use vave_ui::{EffectKind, Effects, Mixer, MixerRow, Send, Session, Sounds, Strip, TrackKind};
 
@@ -27,11 +29,68 @@ const MASTER_LEVEL: u8 = 6;
 /// The number of the parameter that mutes the first track.
 const FIRST_MUTE: u8 = 8;
 
+/// The numbers of the parameters of a channel.
+const LEVEL: u8 = 4;
+const PAN: u8 = 5;
+const DELAY: u8 = 6;
+const REVERB: u8 = 7;
+
 /// The decibels of a level between its lowest value above 0 and its highest one.
-const LEVEL_RANGE: f32 = match CHANNEL.parameters()[4].curve() {
-    Curve::Decibels { min, max } => max - min,
-    _ => panic!("a level is even in decibels"),
+const LEVEL_RANGE: f32 = decibels(&CHANNEL, LEVEL);
+
+const _: () = {
+    assert!(
+        matches!(curve(&SYNTHESIZER, VOICES), Curve::Choices(counts) if counts.len() == VOICE_COUNTS as usize),
+        "another parameter has the number of the voices"
+    );
+    assert!(
+        matches!(curve(&CHANNEL, PAN), Curve::Linear { .. }),
+        "another parameter has the number of the position"
+    );
+    assert!(
+        decibels(&CHANNEL, DELAY) == LEVEL_RANGE
+            && decibels(&CHANNEL, REVERB) == LEVEL_RANGE
+            && decibels(&MIXER, MASTER_LEVEL) == LEVEL_RANGE,
+        "the levels have different ranges"
+    );
+    let mut track = 0;
+    let mut number = FIRST_MUTE;
+    while track < TRACKS {
+        assert!(
+            matches!(curve(&MIXER, number), Curve::Choices(states) if states.len() == 2),
+            "another parameter has the number of a mute"
+        );
+        track += 1;
+        number += 1;
+    }
 };
+
+/// Returns the curve of the parameter with this number.
+#[expect(
+    clippy::panic,
+    reason = "only constants call it, so it can stop nothing but the build"
+)]
+const fn curve(module: &ModuleDescriptor, number: u8) -> Curve {
+    let mut rest = module.parameters();
+    while let [parameter, after @ ..] = rest {
+        if parameter.number() == number {
+            return parameter.curve();
+        }
+        rest = after;
+    }
+    panic!("the module has no parameter with this number")
+}
+
+#[expect(
+    clippy::panic,
+    reason = "only constants call it, so it can stop nothing but the build"
+)]
+const fn decibels(module: &ModuleDescriptor, number: u8) -> f32 {
+    match curve(module, number) {
+        Curve::Decibels { min, max } => max - min,
+        _ => panic!("a level is even in decibels"),
+    }
+}
 
 /// The changes that a track makes before a block.
 #[derive(Clone, Copy, Debug)]
@@ -76,8 +135,9 @@ impl Changes {
 #[derive(Clone, Copy, Debug)]
 enum Setting {
     Module(Place, Option<&'static ModuleDescriptor>),
-    /// The value of the parameter with this number. A place without the parameter has no value.
-    Value(Place, u8, Norm),
+    Value(ParameterIndex, Norm),
+    /// The value of a module that may not be there yet, with the number of its parameter.
+    NewValue(Place, u8, Norm),
 }
 
 impl Setting {
@@ -89,9 +149,9 @@ impl Setting {
                 let is_there = patch.module(place).map(ModuleDescriptor::kind) == kind;
                 (!is_there).then_some(PatchChange::Module(place, module))
             }
-            Self::Value(place, number, value) => {
-                let parameter = patch.parameter(place, number)?;
-                (patch.base(parameter) != value).then_some(PatchChange::Base(parameter, value))
+            Self::Value(parameter, value) => change_of(patch, parameter, value),
+            Self::NewValue(place, number, value) => {
+                change_of(patch, patch.parameter(place, number)?, value)
             }
         }
     }
@@ -101,9 +161,14 @@ impl Setting {
     fn changes(self) -> usize {
         match self {
             Self::Module(_, module) => 1 + module.map_or(0, |module| module.parameters().len()),
-            Self::Value(..) => 1,
+            Self::Value(..) | Self::NewValue(..) => 1,
         }
     }
+}
+
+/// Returns the change that gives a parameter this value, or `None` if it has the value already.
+fn change_of(patch: &Patch, parameter: ParameterIndex, value: Norm) -> Option<PatchChange> {
+    (patch.base(parameter) != value).then_some(PatchChange::Base(parameter, value))
 }
 
 /// The values of the screens that reach the patches.
@@ -158,7 +223,7 @@ pub(crate) fn set_up(
         let change = PatchChange::Base(parameter, FOLLOWS_TEMPO);
         is_accepted &= patch.apply(&change).is_ok();
     }
-    for setting in wanted(track, screens, voices) {
+    for setting in wanted(patch, track, screens, voices) {
         if let Some(change) = setting.missing_in(patch) {
             is_accepted &= patch.apply(&change).is_ok();
         }
@@ -177,7 +242,7 @@ pub(crate) fn follow(
     voices: u8,
 ) -> Progress {
     let mut progress = Progress::Done;
-    for setting in wanted(track, screens, voices) {
+    for setting in wanted(patch, track, screens, voices) {
         let Some(change) = setting.missing_in(patch) else {
             continue;
         };
@@ -191,41 +256,50 @@ pub(crate) fn follow(
     progress
 }
 
-/// Returns everything that the screens can change in the patch of a track. The numbers of a kit
-/// have gaps, for which a patch has no parameter.
-fn wanted(track: TrackIndex, screens: Screens<'_>, voices: u8) -> impl Iterator<Item = Setting> {
+/// Returns everything that the screens can change in the patch of a track. One pass through the
+/// tables of the modules finds all of it.
+fn wanted<'a>(
+    patch: &Patch,
+    track: TrackIndex,
+    screens: Screens<'a>,
+    voices: u8,
+) -> impl Iterator<Item = Setting> + use<'a> {
     let Screens {
         sounds,
         mixer,
         effects,
     } = screens;
-    let is_kit = Session::KINDS.get(usize::from(track.number())) == Some(&TrackKind::Drums);
-    let kit = is_kit.then(|| sounds.kit().parameters());
-    let synthesizer = sounds.synthesizer(track).map(|sound| {
-        sound.parameters().map(move |(number, value)| {
-            let most = Norm::for_choice(voices.saturating_sub(1), VOICE_COUNTS);
-            let value = if number == VOICES {
-                value.min(most)
-            } else {
-                value
-            };
-            (number, value)
-        })
-    });
-    let of_instrument = kit
-        .into_iter()
-        .flatten()
-        .chain(synthesizer.into_iter().flatten())
-        .map(|(number, value)| Setting::Value(Place::Instrument, number, value));
-    let of_channel = channel(mixer.strip(track))
-        .into_iter()
-        .map(|(number, value)| Setting::Value(Place::Channel, number, value));
+    let kind = Session::KINDS.get(usize::from(track.number()));
+    let kit = (kind == Some(&TrackKind::Drums)).then(|| sounds.kit());
+    let synthesizer = sounds.synthesizer(track);
+    let most = Norm::for_choice(voices.saturating_sub(1), VOICE_COUNTS);
+    let of_instrument =
+        patch
+            .parameters(Place::Instrument)
+            .filter_map(move |(descriptor, parameter)| {
+                let number = descriptor.number();
+                let value = match (kit, synthesizer) {
+                    (Some(kit), _) => kit.stored(number),
+                    (None, Some(sound)) if number == VOICES => sound.stored(number).min(most),
+                    (None, Some(sound)) => sound.stored(number),
+                    (None, None) => return None,
+                };
+                Some(Setting::Value(parameter, value))
+            });
+    let channel = channel(mixer.strip(track));
+    let of_channel = patch
+        .parameters(Place::Channel)
+        .filter_map(move |(descriptor, parameter)| {
+            let has_number = |(number, _): &&(u8, Norm)| *number == descriptor.number();
+            let (_, value) = channel.iter().find(has_number)?;
+            Some(Setting::Value(parameter, *value))
+        });
     let of_inserts = effects.slots(track).flat_map(|(slot, effect)| {
         let place = Place::Insert(slot);
         let module = Setting::Module(place, effect.kind().map(EffectKind::module));
         let values = effect.parameters();
         iter::once(module)
-            .chain(values.map(move |(number, value)| Setting::Value(place, number, value)))
+            .chain(values.map(move |(number, value)| Setting::NewValue(place, number, value)))
     });
     of_instrument.chain(of_channel).chain(of_inserts)
 }
@@ -234,10 +308,10 @@ fn wanted(track: TrackIndex, screens: Screens<'_>, voices: u8) -> impl Iterator<
 fn channel(strip: &Strip) -> [(u8, Norm); 4] {
     let share = |row| f32::from(strip.value(row)) / 128.0;
     [
-        (4, level(share(MixerRow::Level))),
-        (5, norm(0.5 + share(MixerRow::Pan) / 2.0)),
-        (6, level(share(MixerRow::Delay))),
-        (7, level(share(MixerRow::Reverb))),
+        (LEVEL, level(share(MixerRow::Level))),
+        (PAN, norm(0.5 + share(MixerRow::Pan) / 2.0)),
+        (DELAY, level(share(MixerRow::Delay))),
+        (REVERB, level(share(MixerRow::Reverb))),
     ]
 }
 

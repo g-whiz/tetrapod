@@ -3,10 +3,12 @@
 use core::fmt;
 use std::thread;
 
+use fm1_soc::periph::Action;
+
 use crate::{
     chip_model::{ChipModel, ChipTime},
     machine::power_on_firmware,
-    prototype::{ALGORITHM, FIRST_KEY, FX, HOME, Heard, PrototypeError, SELECT, Script},
+    prototype::{ALGORITHM, ENV, FIRST_KEY, FX, HOME, Heard, PrototypeError, SELECT, Script},
     unit::Load,
 };
 
@@ -30,6 +32,11 @@ const LOOK_MILLIS: u64 = 1_050;
 const PIECE_CYCLES: u64 = 128 * 240_000_000 / 44_100;
 /// The time for the answer to a status request.
 const ANSWER_MILLIS: u64 = 30;
+/// The knobs that change a value on the overview and on the page of a sound.
+const VALUE_KNOBS: [u8; 4] = [2, 3, 4, 5];
+/// The time between two turns of a knob, which is faster than a hand turns one.
+const TURN_MILLIS: u64 = 20;
+const TURNS: usize = 50;
 /// The parts of a recording. The first one only fills the simulated cache.
 const RECORDED_MILLIS: [u64; 2] = [100, 700];
 /// Fewer pictures in a second look like a display that stands still.
@@ -40,7 +47,7 @@ const LEAST_LEVEL: u16 = 500;
 /// The turns of ALGORITHM from an empty slot that lead to a filter, a distortion, and an
 /// equalizer. These are the most expensive kinds, and each one goes into a slot of its own.
 const EFFECTS: [i32; 3] = [1, 2, 3];
-const TRACKS: usize = 4;
+const TRACKS: i32 = 4;
 
 /// Whether the tracks have insert effects while a scene plays.
 #[expect(
@@ -55,7 +62,8 @@ pub enum SceneEffects {
     Three,
 }
 
-/// Puts three effects on each track, with the controls that a user has.
+/// Puts three effects on each track, with the controls that a user has, and selects the first
+/// track again.
 fn add_effects(script: &mut Script) -> Result<(), PrototypeError> {
     for track in 0..TRACKS {
         if track > 0 {
@@ -71,7 +79,7 @@ fn add_effects(script: &mut Script) -> Result<(), PrototypeError> {
         script.tap(HOME)?;
         script.tap(HOME)?;
     }
-    Ok(())
+    script.turn(SELECT, 1 - TRACKS)
 }
 
 /// What a scene needs while it plays on the overview.
@@ -94,20 +102,25 @@ pub struct SceneLoad {
     /// The longest piece of work of the second processor, in thousandths of the time that it
     /// stands for.
     pub longest: u64,
+    /// The time of the slowest block while knobs are turned on the overview and on the page of
+    /// a sound of the drum kit, in thousandths of its length.
+    pub turning: [u16; 2],
 }
 
 impl fmt::Display for SceneLoad {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "scene {}: a block takes {} thousandths of its length, the slowest {}, with at least {} pictures a second, CPU0 waits for {} thousandths of the time, and CPU1 works for {}, its longest piece for {} of its length",
+            "scene {}: a block takes {} thousandths of its length, the slowest {}, with at least {} pictures a second, CPU0 waits for {} thousandths of the time, and CPU1 works for {}, its longest piece for {} of its length. The slowest block takes {} while knobs turn on the overview, and {} on a page of the drum kit",
             self.scene,
             self.mean,
             self.slowest,
             self.pictures,
             self.waiting,
             self.second,
-            self.longest
+            self.longest,
+            self.turning[0],
+            self.turning[1]
         )
     }
 }
@@ -136,7 +149,7 @@ impl ChipScript {
         let time = ChipTime::new(model);
         let mut playing = Self { script, time };
         for (is_down, millis) in [(true, PRESS_MILLIS), (false, LAUNCH_MILLIS)] {
-            let key = fm1_soc::periph::Action::Key {
+            let key = Action::Key {
                 id: key,
                 down: is_down,
             };
@@ -162,6 +175,40 @@ impl ChipScript {
         Ok(self.script.take_status()?.load)
     }
 
+    /// Turns the knobs one after the other on the overview, and then on the first page of the
+    /// drum kit. Returns the slowest block of both.
+    fn turn_knobs(&mut self, scene: usize) -> Result<[u16; 2], String> {
+        let mut slowest = [0; 2];
+        for (number, slowest) in slowest.iter_mut().enumerate() {
+            if number > 0 {
+                for down in [true, false] {
+                    let key = Action::Key { id: ENV, down };
+                    self.script.board.bus().soc.periph.apply(&key);
+                    self.wait(PRESS_MILLIS, |_| ())?;
+                }
+                self.load()?;
+            }
+            for (turn, enc) in VALUE_KNOBS.into_iter().cycle().take(TURNS).enumerate() {
+                let clicks = if turn / VALUE_KNOBS.len() % 2 == 0 {
+                    -1
+                } else {
+                    1
+                };
+                let action = Action::Enc { enc, clicks };
+                self.script.board.bus().soc.periph.apply(&action);
+                self.wait(TURN_MILLIS, |_| ())?;
+            }
+            let load = self.load()?;
+            if load.late > 0 {
+                return Err(format!(
+                    "scene {scene} plays with late blocks while knobs turn, {load:?}"
+                ));
+            }
+            *slowest = load.slowest;
+        }
+        Ok(slowest)
+    }
+
     fn measure(&mut self, scene: usize) -> Result<SceneLoad, String> {
         self.load()?;
         let first = self.script.board.soc().periph.audio.len();
@@ -173,6 +220,7 @@ impl ChipScript {
             waiting: 0,
             second: 0,
             longest: 0,
+            turning: [0; 2],
         };
         self.time.take_work();
         for _ in 0..LOOKS {
@@ -190,6 +238,7 @@ impl ChipScript {
             result.second = result.second.max(share(work.second));
             result.longest = result.longest.max(work.longest * 1000 / PIECE_CYCLES);
         }
+        result.turning = self.turn_knobs(scene)?;
         let samples = &self.script.board.soc().periph.audio;
         let loudest = Heard::of(samples.get(first..).unwrap_or_default()).loudest();
         if loudest < LEAST_LEVEL {

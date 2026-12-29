@@ -402,7 +402,7 @@ These need a test on the unit. Sections 4.9 to 4.11 of `docs/research/device-saf
 | `0x11800`, `0x11804` | USB0 control, both set to 0 to disconnect | [BSP-USB0] |
 | `0x12E00` | ALNK0 control, run bit 11 | [BSP-AUDIO] |
 | `0x50000` | GPIO bank A | [MBOOT-SPEC] |
-| `0x01EEE380` to `0x01EEE38C` | Windows of the addresses from which code may run. The glue reads them. The start of CPU1 in a test build opens them and then restores them. | [BSP-GUARD] |
+| `0x01EEE380` to `0x01EEE38C` | Windows of the addresses from which code may run. The glue reads them. The start of CPU1 opens them and then restores them. | [BSP-GUARD] |
 | `0x51000` | USB0 pads, set to `0x0C` to disconnect, which clears the D+ pull-up in bit 6 | [BSP-USB0], [BSP-USB] |
 | `0x01EEE004` | CPU1 control: hold bit 1, run bit 3 | [BSP-HOLD], [ISA-APP4] |
 | `0x01EEE240`, `0x01EEE348` | Access key and write limit of CPU0 | [BSP-HOLD], [BSP-FLASH] |
