@@ -18,7 +18,7 @@ use crate::{
     battery::{Battery, Charge},
     breakwater::Breakwater,
     canvas::Canvas,
-    chop::{self, Edge, View},
+    chop::{self, ChopValue, Edge, View},
     control::{Light, Place},
     draw,
     notes::{self, NotePlace, PAGE_STEPS, PAGES, ValuePage},
@@ -827,7 +827,10 @@ impl Interface {
         };
         Some(match kind {
             TrackKind::Drums => knobs.map(|number| Some(place(self.hit(), number?))),
-            TrackKind::Sampler => knobs.map(|number| Some(chop::place(self.sound(), number?))),
+            TrackKind::Sampler => knobs.map(|number| {
+                let (chop, setting) = (self.sound(), number?);
+                Some(ChopValue { chop, setting }.number())
+            }),
             TrackKind::Synthesizer => knobs,
         })
     }
@@ -2464,26 +2467,24 @@ impl Interface {
 
     /// Shows a value of the sound of the present track.
     fn show_value(&mut self, number: u8, session: &Session) {
-        let number = if Session::kind(self.track) == TrackKind::Sampler {
-            let (chop, number) = chop::of_value(number);
-            self.select_sound(chop);
-            number
-        } else {
-            number
+        let (sound, on_page) = match Session::kind(self.track) {
+            TrackKind::Sampler => {
+                let ChopValue { chop, setting } = ChopValue::from_number(number);
+                (Some(chop), setting)
+            }
+            TrackKind::Drums if number != KIT_PITCH => HitIndex::of_value(number)
+                .map_or((None, number), |(hit, of_hit)| (Some(hit.number()), of_hit)),
+            TrackKind::Drums | TrackKind::Synthesizer => (None, number),
         };
-        let of_hit = (Session::kind(self.track) == TrackKind::Drums && number != KIT_PITCH)
-            .then(|| HitIndex::of_value(number))
-            .flatten();
-        if let Some((hit, _)) = of_hit {
-            self.select_sound(hit.number());
+        if let Some(sound) = sound {
+            self.select_sound(sound);
         }
         let knobs = self.sound_knobs(session);
         if self.screen != Screen::Sound || knobs.is_some_and(|knobs| knobs.contains(&Some(number)))
         {
             return;
         }
-        let number = of_hit.map_or(number, |(_, number)| number);
-        if let Some(page) = self.page_of(number, session) {
+        if let Some(page) = self.page_of(on_page, session) {
             self.show_page(page);
         }
     }

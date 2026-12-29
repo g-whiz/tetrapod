@@ -1,6 +1,9 @@
+use vave_dsp::{SAMPLE_RATE, decoder::Speed, exp2};
 use vave_mod::{Norm, Sum};
 
-use crate::tables::CHOP;
+use crate::{Recording, tables::CHOP};
+
+const QUARTER_NOTES_PER_BAR: f32 = 4.0;
 
 /// What decides how fast a chop plays.
 #[non_exhaustive]
@@ -11,6 +14,29 @@ pub enum ChopSpeed {
     /// The bars of the recording last as long as those of the song, which changes the pitch,
     /// too.
     Tempo,
+}
+
+impl ChopSpeed {
+    /// Returns the speed at which a chop of `recording` plays at a tempo, with a change of the
+    /// pitch in semitones. A speed outside the range of [`Speed`] becomes the nearest one in
+    /// it. The function is safe to call in the audio path.
+    #[must_use]
+    pub fn playback(
+        self,
+        recording: &Recording<'_>,
+        quarter_notes_per_frame: f32,
+        semitones: f32,
+    ) -> Speed {
+        let original = match self {
+            Self::Fixed => recording.sample_rate() / SAMPLE_RATE,
+            Self::Tempo => {
+                to_f32(recording.samples()) * quarter_notes_per_frame
+                    / (QUARTER_NOTES_PER_BAR * f32::from(recording.bars()))
+            }
+        };
+        let speed = original * exp2(semitones * (1.0 / 12.0));
+        Speed::new(speed.clamp(Speed::MIN.value(), Speed::MAX.value())).unwrap_or(Speed::MIN)
+    }
 }
 
 /// What ends a chop, beside its last sample and the next chop.
@@ -27,8 +53,8 @@ pub enum ChopMode {
     Envelope,
 }
 
-/// A value from 0 to 1 in a byte. The number of steps makes half a decibel, a hundredth of a
-/// position, and the default of the attack whole numbers.
+/// A value from 0 to 1 in a byte. The number of steps makes half a decibel, the centre of
+/// the pan, and the default of the attack whole numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Share(u8);
 
@@ -141,11 +167,11 @@ impl ChopSettings {
     #[must_use]
     pub fn value(self, number: u8) -> Norm {
         match number {
-            Self::SPEED => Norm::for_choice(self.speed as u8, 2),
+            Self::SPEED => Norm::for_choice(self.speed as u8, count(&Self::SPEEDS)),
             Self::PITCH => self.pitch,
             Self::LEVEL => self.level.norm(),
             Self::PAN => self.pan.norm(),
-            Self::MODE => Norm::for_choice(self.mode as u8, 2),
+            Self::MODE => Norm::for_choice(self.mode as u8, count(&Self::MODES)),
             Self::FADE_OUT => self.fade_out.norm(),
             Self::ATTACK => self.attack.norm(),
             Self::RELEASE => self.release.norm(),
@@ -156,18 +182,24 @@ impl ChopSettings {
     /// Returns the same settings with another value. An unknown number changes nothing.
     #[must_use]
     pub fn with(mut self, number: u8, value: Norm) -> Self {
-        let place = usize::from(value.choice(2));
         match number {
-            Self::SPEED => self.speed = *Self::SPEEDS.get(place).unwrap_or(&self.speed),
+            Self::SPEED => self.speed = chosen(&Self::SPEEDS, value).unwrap_or(self.speed),
             Self::PITCH => self.pitch = value,
             Self::LEVEL => self.level = Share::new(value),
             Self::PAN => self.pan = Share::new(value),
-            Self::MODE => self.mode = *Self::MODES.get(place).unwrap_or(&self.mode),
+            Self::MODE => self.mode = chosen(&Self::MODES, value).unwrap_or(self.mode),
             Self::FADE_OUT => self.fade_out = Share::new(value),
             Self::ATTACK => self.attack = Share::new(value),
             Self::RELEASE => self.release = Share::new(value),
             _ => {}
         }
+        self
+    }
+
+    /// Returns the same settings with another speed.
+    #[must_use]
+    pub const fn with_speed(mut self, speed: ChopSpeed) -> Self {
+        self.speed = speed;
         self
     }
 
@@ -190,7 +222,6 @@ impl ChopSettings {
             Self::PITCH => self.pitch.to_f32(),
             Self::LEVEL => self.level.to_f32(),
             Self::PAN => self.pan.to_f32(),
-            Self::FADE_OUT => self.fade_out.to_f32(),
             Self::ATTACK => self.attack.to_f32(),
             Self::RELEASE => self.release.to_f32(),
             _ => self.value(number).to_f32(),
@@ -260,11 +291,36 @@ impl ChopSettings {
         })
     }
 
+    /// Returns whether settings in bytes hold a speed, a loop, or a direction that only a later
+    /// version of this crate knows.
+    #[must_use]
+    pub const fn are_of_later_version(bytes: [u8; Self::BYTES]) -> bool {
+        let [first, ..] = bytes;
+        first & Self::UNUSED_BIT == 0 && (first & !Self::SHOT_BIT) as usize >= Self::SPEEDS.len()
+    }
+
     const SHOT_BIT: u8 = 1 << 6;
+    const UNUSED_BIT: u8 = 1 << 7;
 }
 
-impl Default for ChopSettings {
-    fn default() -> Self {
-        Self::DEFAULT
-    }
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "each list has only a few choices"
+)]
+const fn count<T, const COUNT: usize>(_: &[T; COUNT]) -> u8 {
+    COUNT as u8
+}
+
+fn chosen<T: Copy, const COUNT: usize>(choices: &[T; COUNT], value: Norm) -> Option<T> {
+    choices
+        .get(usize::from(value.choice(count(choices))))
+        .copied()
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a relative error of 2 to the power of -24 changes no pitch that can be heard"
+)]
+const fn to_f32(samples: u32) -> f32 {
+    samples as f32
 }

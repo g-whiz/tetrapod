@@ -1,13 +1,13 @@
 //! The modulators of the tracks and what they move, and the pages that show them.
 
-use vave_engine::chops::ChopSettings;
+use vave_engine::{SAMPLER_LEVEL, SAMPLER_PAN, SAMPLER_PITCH, chops::ChopSettings};
 use vave_mod::{
     Access, Amount, CONNECTIONS, Curve, Descriptor, InsertIndex, ModulatorKind, Norm, Place,
     SLOT_PARAMETERS, SLOTS, STEPS, Scope, SlotIndex, VOICE_CONNECTIONS,
 };
 use vave_seq::{OTHER_BYTES, TRACKS, TrackIndex};
 
-use crate::{Session, TrackKind, chop};
+use crate::{Session, TrackKind, chop::ChopValue};
 
 const KINDS: usize = ModulatorKind::ALL.len();
 
@@ -134,11 +134,14 @@ impl Destination {
         if Session::kind(track) != TrackKind::Sampler {
             return Some(Self::of_instrument(number));
         }
-        let (_, number) = chop::of_value(number);
-        let number = [ChopSettings::LEVEL, ChopSettings::PITCH, ChopSettings::PAN]
-            .iter()
-            .position(|other| *other == number)?;
-        u8::try_from(number).ok().map(Self::of_instrument)
+        Some(Self::of_instrument(
+            match ChopValue::from_number(number).setting {
+                ChopSettings::LEVEL => SAMPLER_LEVEL,
+                ChopSettings::PITCH => SAMPLER_PITCH,
+                ChopSettings::PAN => SAMPLER_PAN,
+                _ => return None,
+            },
+        ))
     }
 }
 
