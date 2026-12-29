@@ -49,7 +49,7 @@ There is one FM-1, called the unit, and no spare. An agent MUST read `docs/desig
 
 ## Project Status
 
-As of 2026-12-28, milestones M1, M2 and M3 of `docs/design/roadmap.md` are done. The recovery core, the switch to 320 MHz, and the status message exist, and their emulator checks pass locally and in CI. M4 has begun. Four bootstrap sessions have been held. In the third one, on 2026-12-28, all five proofs succeeded and the test of CPU1 then stopped. The fourth one, on the same day, succeeded with every step of that test. The recovery functions have therefore worked on the unit with four builds, and both cores have rendered songs there. The benchmark image and full answers to the questions of M4 are missing (Section 4 of `docs/design/roadmap.md`).
+As of 2026-12-29, milestones M1, M2 and M3 of `docs/design/roadmap.md` are done. The recovery core, the switch to 320 MHz, and the status message exist, and their emulator checks pass locally and in CI. M4 has begun. Four bootstrap sessions have been held. In the third one, on 2026-12-28, all five proofs succeeded and the test of CPU1 then stopped. The fourth one, on the same day, succeeded with every step of that test. The recovery functions have therefore worked on the unit with four builds, and both cores have rendered songs there. The benchmark image and full answers to the questions of M4 are missing (Section 4 of `docs/design/roadmap.md`).
 
 What exists:
 
