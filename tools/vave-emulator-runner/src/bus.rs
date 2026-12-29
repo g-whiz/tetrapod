@@ -10,8 +10,8 @@ use crate::{
     bridge::Bridge,
     clock::{BUS_DIVIDERS, ClockWatch, START_CPU1},
     cpu1::{
-        CPU1_CONTROL, CPU1_HOLD, CPU1_RUN, Cpu1, ENTRY_WORD, EXCEPTION_CAUSES, Program, Rules,
-        visible_control,
+        CPU1_CONTROL, CPU1_HOLD, CPU1_RUN, Cpu1, ENTRY_WORD, EXCEPTION_CAUSES, FINISHED_WORK,
+        Program, Rules, visible_control,
     },
     hold::{ENABLED_FAULTS, FAULTS_ENABLE, HoldWatch},
     host_reads::{ENDPOINT_ACCESS, HostReads},
@@ -180,6 +180,8 @@ pub(crate) struct BoardBus {
     misuse: Option<String>,
     /// The first and the last address of each read of a constant in flash, if wanted.
     pub(crate) flash_reads: Option<Vec<(u32, u32)>>,
+    /// How often the first processor has asked which piece of work the second one has finished.
+    pub(crate) questions_for_work: u32,
 }
 
 /// Returns whether an address lies in the window through which programs see the flash.
@@ -227,6 +229,7 @@ impl BoardBus {
             stopped_count: 0,
             misuse: None,
             flash_reads: None,
+            questions_for_work: 0,
         }
     }
 
@@ -613,6 +616,7 @@ impl Bus for BoardBus {
     fn read32(&mut self, address: u32) -> u32 {
         self.clock.note_read(address);
         self.note_flash_read(address, 4);
+        self.questions_for_work += u32::from(address == FINISHED_WORK);
         match address {
             ADC_CONTROL if self.adc_is_stuck => self.soc.read32(address) & !ADC_DONE,
             DISPLAY_CONTROL if self.display_is_stuck() => self.soc.read32(address) & !TRANSFER_DONE,

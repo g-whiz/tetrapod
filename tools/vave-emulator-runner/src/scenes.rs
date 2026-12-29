@@ -25,6 +25,9 @@ const LAUNCH_MILLIS: u64 = 1_700;
 /// The image counts its pictures in each second, so each of these looks takes a bit longer.
 const LOOKS: usize = 3;
 const LOOK_MILLIS: u64 = 1_050;
+/// The 128 frames that a piece of work of the second processor stands for, at 44,100 frames in a
+/// second and 240 emulated cycles in a microsecond.
+const PIECE_CYCLES: u64 = 128 * 240_000_000 / 44_100;
 /// The time for the answer to a status request.
 const ANSWER_MILLIS: u64 = 30;
 /// The parts of a recording. The first one only fills the simulated cache.
@@ -46,14 +49,28 @@ pub struct SceneLoad {
     pub slowest: u16,
     /// The fewest pictures in a second.
     pub pictures: u8,
+    /// The largest part of a second in which the first processor waited for the second one, in
+    /// thousandths.
+    pub waiting: u64,
+    /// The largest part of a second in which the second processor worked, in thousandths.
+    pub second: u64,
+    /// The longest piece of work of the second processor, in thousandths of the time that it
+    /// stands for.
+    pub longest: u64,
 }
 
 impl fmt::Display for SceneLoad {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "scene {}: a block takes {} thousandths of its length, the slowest {}, with at least {} pictures a second",
-            self.scene, self.mean, self.slowest, self.pictures
+            "scene {}: a block takes {} thousandths of its length, the slowest {}, with at least {} pictures a second, CPU0 waits for {} thousandths of the time, and CPU1 works for {}, its longest piece for {} of its length",
+            self.scene,
+            self.mean,
+            self.slowest,
+            self.pictures,
+            self.waiting,
+            self.second,
+            self.longest
         )
     }
 }
@@ -108,7 +125,11 @@ impl ChipScript {
             mean: 0,
             slowest: 0,
             pictures: u8::MAX,
+            waiting: 0,
+            second: 0,
+            longest: 0,
         };
+        self.time.take_work();
         for _ in 0..LOOKS {
             self.wait(LOOK_MILLIS, |_| ())?;
             let load = self.load()?;
@@ -118,6 +139,11 @@ impl ChipScript {
             result.mean = result.mean.max(load.mean);
             result.slowest = result.slowest.max(load.slowest);
             result.pictures = result.pictures.min(load.pictures);
+            let work = self.time.take_work();
+            let share = |time: u64| time * 1000 / work.passed.max(1);
+            result.waiting = result.waiting.max(share(work.waited));
+            result.second = result.second.max(share(work.second));
+            result.longest = result.longest.max(work.longest * 1000 / PIECE_CYCLES);
         }
         let samples = &self.script.board.soc().periph.audio;
         let loudest = Heard::of(samples.get(first..).unwrap_or_default()).loudest();

@@ -62,12 +62,10 @@ pub struct ChipModel {
     pub interrupt: InterruptModel,
 }
 
-/// The state of a [`ChipModel`] while an image runs.
-pub(crate) struct ChipTime {
+/// The time of one processor, and what it did last.
+#[derive(Default)]
+pub(crate) struct CoreTime {
     pub(crate) meter: Meter,
-    model: ChipModel,
-    code: Cache,
-    data: Option<Cache>,
     /// The line of the last instruction, and the constants that were missing last.
     last: [Option<u32>; 2],
     /// Whether the last instruction belonged to an interrupt.
@@ -78,47 +76,141 @@ pub(crate) struct ChipTime {
     rest: i64,
 }
 
+/// The caches, which both processors share.
+struct Caches {
+    model: ChipModel,
+    code: Cache,
+    data: Option<Cache>,
+}
+
+/// What both processors did in a while, in emulated cycles.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Work {
+    pub(crate) passed: u64,
+    /// The time in which the first processor waited for the end of a piece of work.
+    pub(crate) waited: u64,
+    /// The time in which the second processor worked.
+    pub(crate) second: u64,
+    /// The longest piece of work of the second processor.
+    pub(crate) longest: u64,
+}
+
+/// The state of a [`ChipModel`] while an image runs.
+pub(crate) struct ChipTime {
+    pub(crate) first: CoreTime,
+    pub(crate) second: CoreTime,
+    caches: Caches,
+    /// How far the second processor is behind the first one, in emulated cycles.
+    behind: i64,
+    work: Work,
+    /// The time of the present piece of work so far.
+    piece: u64,
+    is_waiting: bool,
+}
+
 impl ChipTime {
     pub(crate) fn new(model: ChipModel) -> Self {
         Self {
-            meter: Meter::default(),
-            model,
-            code: Cache::new(model.code),
-            data: model.data.map(Cache::new),
-            last: [None; 2],
-            was_interrupted: false,
-            counted: 0,
-            rest: 0,
+            first: CoreTime::default(),
+            second: CoreTime::default(),
+            caches: Caches {
+                model,
+                code: Cache::new(model.code),
+                data: model.data.map(Cache::new),
+            },
+            behind: 0,
+            work: Work::default(),
+            piece: 0,
+            is_waiting: false,
         }
     }
 
-    /// Returns the emulated cycles that pass after an instruction, beyond the one that the
-    /// emulator counts itself.
-    ///
-    /// The instruction lies at `code` in flash, if it does, and it reads the constants at
-    /// the addresses `data` there.
+    /// Returns the emulated cycles that pass after an instruction of the first processor, as
+    /// [`CoreTime::pass`] does.
     pub(crate) fn pass(
         &mut self,
         code: Option<(u32, u32)>,
         data: &[(u32, u32)],
         is_interrupted: bool,
     ) -> u64 {
+        let Self { first, caches, .. } = self;
+        first.pass(caches, code, data, is_interrupted)
+    }
+
+    /// Lets the second processor take the time of an instruction, which includes the cycle that
+    /// the emulator counts itself.
+    pub(crate) fn pass_on_second(&mut self, code: Option<(u32, u32)>, data: &[(u32, u32)]) {
+        let Self { second, caches, .. } = self;
+        let passed = 1 + second.pass(caches, code, data, false);
+        self.behind = self.behind.saturating_sub_unsigned(passed);
+        self.piece += passed;
+    }
+
+    /// Lets the time of the first processor pass for the second one.
+    pub(crate) const fn follow(&mut self, passed: u64) {
+        self.work.passed += passed;
+        self.behind = self.behind.saturating_add_unsigned(passed);
+        if self.is_waiting {
+            self.work.waited += passed;
+        }
+    }
+
+    pub(crate) const fn is_behind(&self) -> bool {
+        self.behind > 0
+    }
+
+    /// Lets the second processor rest until the first one goes on.
+    pub(crate) const fn rest(&mut self) {
+        self.behind = 0;
+    }
+
+    /// Notes whether a piece of work is under way, and whether the first processor has just
+    /// asked for its end.
+    pub(crate) fn note_work(&mut self, is_under_way: bool, asks: bool) {
+        self.is_waiting = is_under_way && (self.is_waiting || asks);
+        if !is_under_way {
+            self.work.second += self.piece;
+            self.work.longest = self.work.longest.max(self.piece);
+            self.piece = 0;
+        }
+    }
+
+    /// Returns the work since the last call.
+    pub(crate) fn take_work(&mut self) -> Work {
+        core::mem::take(&mut self.work)
+    }
+}
+
+impl CoreTime {
+    /// Returns the emulated cycles that pass after an instruction, beyond the one that the
+    /// emulator counts itself.
+    ///
+    /// The instruction lies at `code` in flash, if it does, and it reads the constants at
+    /// the addresses `data` there.
+    fn pass(
+        &mut self,
+        caches: &mut Caches,
+        code: Option<(u32, u32)>,
+        data: &[(u32, u32)],
+        is_interrupted: bool,
+    ) -> u64 {
         let mut cycles = 0;
         if is_interrupted && !self.was_interrupted {
-            cycles += self.begin_interrupt();
+            cycles += caches.begin_interrupt();
         }
         self.was_interrupted = is_interrupted;
+        let [last_code, last_data] = &mut self.last;
         if let Some((first, last)) = code {
-            cycles += self.use_code(first, last);
+            cycles += caches.use_code(first, last, last_code);
         }
         for (first, last) in data {
-            cycles += self.use_constants(*first, *last);
+            cycles += caches.use_constants(*first, *last, last_data);
         }
         let now = self.meter.chip_tenths();
         let mut tenths = now - self.counted;
         self.counted = now;
         if is_interrupted {
-            tenths = tenths * u64::from(self.model.interrupt.tenths) / TENTHS;
+            tenths = tenths * u64::from(caches.model.interrupt.tenths) / TENTHS;
         }
         let tenths = tenths + u64::from(cycles) * TENTHS;
         self.rest += i64::try_from(tenths * EMULATED_MHZ).unwrap_or(0);
@@ -127,7 +219,9 @@ impl ChipTime {
         self.rest -= passed * UNITS;
         u64::try_from(passed).unwrap_or(0)
     }
+}
 
+impl Caches {
     fn begin_interrupt(&mut self) -> u32 {
         let lines = self.code.lines(INTERRUPT_CODE, u32::MAX);
         let count = usize::try_from(self.model.interrupt.lines).unwrap_or(usize::MAX);
@@ -136,26 +230,26 @@ impl ChipTime {
         missing * self.model.code_miss.in_order
     }
 
-    fn use_code(&mut self, first: u32, last: u32) -> u32 {
+    fn use_code(&mut self, first: u32, last: u32, last_line: &mut Option<u32>) -> u32 {
         let mut cycles = 0;
         for line in self.code.lines(first, last) {
-            let is_in_order = self.last[0].is_some_and(|last| line == last + 1);
+            let is_in_order = last_line.is_some_and(|last| line == last + 1);
             if !self.code.finds(line) {
                 cycles += self.model.code_miss.of(is_in_order);
             }
-            self.last[0] = Some(line);
+            *last_line = Some(line);
         }
         cycles
     }
 
-    fn use_constants(&mut self, first: u32, last: u32) -> u32 {
+    fn use_constants(&mut self, first: u32, last: u32, last_missing: &mut Option<u32>) -> u32 {
         let cache = self.data.as_mut().unwrap_or(&mut self.code);
         let mut cycles = 0;
         for line in cache.lines(first, last) {
             if !cache.finds(line) {
-                let is_in_order = self.last[1].is_some_and(|last| line == last + 1);
+                let is_in_order = last_missing.is_some_and(|last| line == last + 1);
                 cycles += self.model.data_miss.of(is_in_order);
-                self.last[1] = Some(line);
+                *last_missing = Some(line);
             }
         }
         cycles
@@ -217,8 +311,8 @@ mod tests {
     #[test]
     fn a_line_behind_the_last_one_has_its_own_cost() {
         let mut time = with(Some("4:1:64:lru"), PLAIN);
-        time.model.code_miss.in_order = 40;
-        time.model.data_miss.in_order = 80;
+        time.caches.model.code_miss.in_order = 40;
+        time.caches.model.data_miss.in_order = 80;
         assert_eq!(time.pass(Some((0, 3)), &[(0, 3)], false), 899);
         assert_eq!(time.pass(Some((64, 67)), &[(64, 67)], false), 89);
         assert_eq!(time.pass(Some((256, 259)), &[(256, 259)], false), 899);
@@ -236,11 +330,37 @@ mod tests {
         let mut time = with(None, interrupt);
         for (is_interrupted, tenths) in [(false, 10), (true, 20), (false, 10)] {
             for _ in 0..RUNS {
-                time.meter.add(0x100, 0x102, || OPERATION).unwrap();
+                time.first.meter.add(0x100, 0x102, || OPERATION).unwrap();
             }
             let expected = u64::from(RUNS) * tenths * 3 / 40 - 1;
             assert_eq!(time.pass(None, &[], is_interrupted), expected);
         }
+    }
+
+    #[test]
+    fn a_line_that_one_processor_has_loaded_is_there_for_the_other_one() {
+        let mut time = with(None, PLAIN);
+        assert_eq!(time.pass(Some((0, 3)), &[], false), 299);
+        time.follow(300);
+        time.pass_on_second(Some((0, 3)), &[]);
+        assert_eq!(time.behind, 299);
+        time.pass_on_second(Some((64, 67)), &[]);
+        assert!(!time.is_behind(), "{}", time.behind);
+        time.note_work(false, false);
+        assert_eq!(time.take_work().second, 300);
+    }
+
+    #[test]
+    fn only_a_question_during_a_piece_of_work_begins_a_wait() {
+        let mut time = with(None, PLAIN);
+        for (is_under_way, asks) in [(false, true), (true, false), (true, true), (true, false)] {
+            time.note_work(is_under_way, asks);
+            time.follow(10);
+        }
+        time.note_work(false, true);
+        time.follow(10);
+        let work = time.take_work();
+        assert_eq!([work.passed, work.waited], [50, 20]);
     }
 
     #[test]

@@ -139,6 +139,8 @@ pub(crate) struct Board {
     bus: BoardBus,
     ticked: bool,
     steps_singly: bool,
+    /// Whether the second processor runs in a time of its own and not beside each instruction.
+    paces_cpu1: bool,
     /// The address of the last single step.
     stepped: Option<u32>,
     found: StackPointers,
@@ -170,6 +172,7 @@ impl Board {
             bus: BoardBus::new(soc),
             ticked: false,
             steps_singly: false,
+            paces_cpu1: false,
             stepped: None,
         }
     }
@@ -214,6 +217,7 @@ impl Board {
             bus,
             ticked,
             steps_singly,
+            paces_cpu1,
             stepped,
             found,
             ..
@@ -287,7 +291,9 @@ impl Board {
             {
                 *cpu1 = Some(Cpu1::at(&mut bus.soc, entry, bus.cpu1_rules));
             }
-            if let Some(cpu1) = cpu1 {
+            if let Some(cpu1) = cpu1
+                && !*paces_cpu1
+            {
                 cpu1.run(&mut bus.soc, ran, bus.cpu1_rules)?;
             }
         }
@@ -356,20 +362,38 @@ impl Board {
     ///
     /// Returns a description as [`step`](Self::step) does.
     pub(crate) fn step_in_time(&mut self, time: &mut ChipTime) -> Result<(), String> {
+        let before = self.bus.soc.periph.cycles;
         self.bus.flash_reads.get_or_insert_default().clear();
+        self.bus.questions_for_work = 0;
         self.stepped = None;
         self.steps_singly = true;
+        self.paces_cpu1 = true;
         let stop = self.advance(1);
         self.steps_singly = false;
+        self.paces_cpu1 = false;
         let is_interrupted = !self.cpu.user;
         let reads = self.bus.flash_reads.take().unwrap_or_default();
-        self.meter_step(stop?, &mut time.meter)?;
+        self.meter_step(stop?, &mut time.first.meter)?;
         if let Some(address) = self.stepped {
-            let in_flash = is_in_flash(address).then_some((address, time.meter.end() - 1));
+            let in_flash = is_in_flash(address).then_some((address, time.first.meter.end() - 1));
             let passed = time.pass(in_flash, &reads, is_interrupted);
             self.bus.soc.add_ticks(passed);
         }
         self.bus.flash_reads = Some(reads);
+        let passed = self.bus.soc.periph.cycles - before;
+        self.follow_with_cpu1(time, passed)
+    }
+
+    fn follow_with_cpu1(&mut self, time: &mut ChipTime, passed: u64) -> Result<(), String> {
+        let Self { cpu1, bus, .. } = self;
+        let Some(cpu1) = cpu1 else {
+            return Ok(());
+        };
+        time.note_work(Cpu1::is_at_work(&mut bus.soc), bus.questions_for_work > 0);
+        time.follow(passed);
+        while time.is_behind() {
+            cpu1.step_in_time(&mut bus.soc, bus.cpu1_rules, time)?;
+        }
         Ok(())
     }
 
