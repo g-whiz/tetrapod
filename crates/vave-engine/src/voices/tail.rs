@@ -71,6 +71,7 @@ impl Tail {
     ///
     /// Nothing after the end of the chop sounds. The tail falls silent if its recording is
     /// missing or has another format. The function is safe to call in the audio path.
+    #[inline(never)]
     pub fn add(
         &mut self,
         recordings: &[Recording<'_>],
