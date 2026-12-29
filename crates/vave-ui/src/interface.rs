@@ -642,8 +642,9 @@ impl Interface {
                 shows_whole: is_editor,
             })
         });
-        let progress = self.waves.prepare(session, view);
-        if progress == Some(Progress::Finished) && (self.shows_chops() || view.is_some()) {
+        let shows_grid = self.shows_chops();
+        let progress = self.waves.prepare(session, view, shows_grid);
+        if progress == Some(Progress::Finished) && (shows_grid || view.is_some()) {
             self.events = self.events.wrapping_add(1);
         }
         progress.is_some()
