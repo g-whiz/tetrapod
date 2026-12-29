@@ -299,6 +299,10 @@ impl TrackModulation {
     pub fn voice_value(&self, parameter: ParameterIndex, voice: VoiceIndex) -> f32;
     pub fn voice_values(&self, parameter: ParameterIndex) -> [f32; VOICES];
     pub fn next_choice(&self, parameter: ParameterIndex) -> Option<u8>;
+    pub fn modulator_position(&self, index: SlotIndex) -> Option<ModulatorPosition>;
+}
+impl ModulatorCurve {
+    pub fn output(&self, position: ModulatorPosition) -> f32;
 }
 pub fn hash(seed: u32, words: &[u32]) -> u32;
 ```
@@ -307,7 +311,7 @@ pub fn hash(seed: u32, words: &[u32]) -> u32;
 - It reports each start of a clip with the position of its first step, and it announces each jump with `set_position` before the events of the tick. Start, Continue, and the first position of a new track are jumps too.
 - `declare` is for constants and statics, where an invalid table is a compile error. `vave-engine` declares descriptors that way, chooses voices, calls `tick`, reads the values, and sets its ramps. It ends a voice that has become silent, because only the engine knows when that is.
 - `vave-project` stores identities, `Norm`, `Amount`, slots, connections, and the seed, and builds a `Patch` only through checked functions.
-- The screen reads names, units, and values as text. CPU1 returns the effective values of up to 8 shown parameters per block.
+- The screen reads names, units, and values as text. CPU1 returns the effective values of up to 8 shown parameters per block. The track also returns the position of each modulator, and `ModulatorCurve` gives the output there with the functions of the sound, for the picture of its curve.
 
 CPU0 owns the `Patch`, and changing a module removes the connections and lanes to its parameters. Emptying a slot also removes the connections that read it. CPU1 runs `TrackModulation`, which holds a copy of the `Patch` and applies the same changes in the same order, so both reach the same state. CPU1 receives them as events in the job of a block (Section 6.1 of `docs/design/architecture.md`).
 

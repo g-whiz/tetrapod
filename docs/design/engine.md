@@ -1953,6 +1953,8 @@ These sizes were measured with `size_of` on a target with addresses of 32 bits:
 | `TrackReport`, `Channel` | 64 and 104 |
 | `Mixer`, without the lines of the delay and the reverb | 5,900 |
 
+The table is older than the positions of the modulators in the report. With them, `TrackReport` takes 128 bytes, `Track` 11,528, and `Engine` 52,012 (calculated).
+
 A track has one instrument, because the old one fades out before the new one starts (Section 9). The second instrument of the table is therefore free. The fade and what waits for its end take 272 bytes of the track (calculated).
 
 The largest parts of the kit are the last two ticks of its 4 voices, with 1,024 bytes, and the state of 4 hits, with 372 each. The largest model, `Metal`, takes 328 bytes. A hit shares its memory between a model and the parts of a hybrid hit, because it never has both, and the noise shares the memory of the decoder. The kit needs no `ParameterTable`, because its parameters follow each other in the patch.
@@ -2288,7 +2290,7 @@ pub fn check_instruments(kinds: [Option<ModuleKind>; TRACKS]) -> Result<(), Inst
 - `Sampler`, `Chops`, and `Waveform` are described in Sections 4.2.2 to 4.2.5.
 - `MixerChange` names a parameter by its number in Section 8.2. `Mixer::apply` returns `MixerError::UnknownParameter` for any other number and then changes nothing.
 - `Pressure` has the levels 0 to 3 and is in the module `overload`, whose other types Section 10.1 describes. `raised` and `lowered` move it by one level and stop at the ends.
-- `TrackReport` holds the counters of Section 10.2, the peak of each channel, and the values of up to 8 shown parameters. `record` raises the counter of a `Fault`, which stays at its largest value once it is full. The peaks are those of the last block.
+- `TrackReport` holds the counters of Section 10.2, the peak of each channel, the values of up to 8 shown parameters, and the position of each modulator after the last block, for its picture. `record` raises the counter of a `Fault`, which stays at its largest value once it is full. The peaks are those of the last block.
 - `SOUNDING_HITS` and `SYNTHESIZER_VOICES` are the constant `VOICES` of `vave-mod`, so the number 4 is stated once, there.
 - `Recording::new` checks that the data consists of whole blocks of its format (Section 4.2.1), that the last stated sample lies in the last block, that every step index is at most 88, that the rate is above 0 and finite, and that there are 1 to 4 bars. It refuses a recording without samples and one with whole surplus blocks (proposal). The type `Samples` of each decoder reads the blocks, so that only the decoder knows their layout. `Recording::new` runs when a project or a sample set is loaded and not in the audio path.
 - The last block can hold up to 504 surplus samples, because a block has a fixed size. `render_three_bit` and `render_four_bit` play silence in their place. They are the only way to the samples of a `Recording`, so no instrument needs code for the end (proposal). `has_played` tells the sampler that the recording has ended, so that its voice becomes free. Finding the end takes up to about 2,000 cycles more in the block in which a recording ends. All 8 hits of the two kits need them in one block only if their recordings end in the same block.

@@ -39,7 +39,7 @@ The font Rubik was shown to the owner, who did not object. That is not a decisio
 | Part | Content |
 | --- | --- |
 | `Interface` | The present screen, the held controls, and the notes that wait for a second tap. It takes an `Event` with its time and changes the session. |
-| `Session` | The song, its history, and the sequencer of `vave-seq`, a mixer, the peaks of the tracks, the breaks, the 16 chops, and the sounds of the drum kit and of the two synthesizers |
+| `Session` | The song, its history, and the sequencer of `vave-seq`, a mixer, the peaks of the tracks, the breaks, the 16 chops, the sounds of the drum kit and of the two synthesizers, the insert effects and sends, and the four modulators of each track with what they move |
 | `Shown` | What the display shows, as numbers: the counts of changes, and the parts that move by themselves |
 | `Picture` | Goes through the strips that can differ and passes on only the regions that changed |
 | `Schedule` | Decides whether the next step of the display belongs to a picture, to the decoration, or to nothing. `vave-app` and `vave-web` both use it. |
@@ -61,9 +61,9 @@ These controls lead from screen to screen:
 
 | Control | Function |
 | --- | --- |
-| HOME, tapped | Goes one level up: from the pages of a note to the step editor, from the editor of a chop, the pages of a sound, and the choice of an engine to the first screen of the track, from the question about unsaved changes to the list of projects, and from every other screen to the overview. On the overview, it ends the arming of a track, or else opens the list if the caller has offered one (Section 3.3). A tap does nothing on the list. |
+| HOME, tapped | Goes one level up: from the pages of a note to the step editor, from the editor of a chop, the pages of a sound, the choice of an engine, and the modulators to the first screen of the track, from the pages of a modulator to the four modulators, from the question about unsaved changes to the list of projects, and from every other screen to the overview. On the overview, it ends the arming of a track, or else opens the list if the caller has offered one (Section 3.3). A tap does nothing on the list. |
 | HOME, held for 350 ms | Leads to the overview |
-| EDIT, when it goes up | Goes one level down, into the clip, chop, or note whose key was held, or else into the selected track, card, hit, or chop. It does nothing on the other screens. On the list of projects, it is kept for the actions of a project, which do not exist yet. |
+| EDIT, when it goes up | Goes one level down, into the clip, chop, or note whose key was held, or else into the selected track, card, hit, chop, or modulator. It does nothing on the other screens. On the list of projects, it is kept for the actions of a project, which do not exist yet. |
 | EDIT with OCT- or OCT+ | Undoes a step, or redoes it. EDIT then opens nothing. |
 | SEQ | Opens the step editor of the selected clip, also from the overview, because the screen for the scenes (OD-157) does not exist yet. In a step editor, it leads to the first screen of the track when it goes up. Any other press and any turn in the meantime uses it up, so its release then does nothing. The press that opened the editor does not leave it either. On the pages of a note, it leads back to the steps. |
 | SEQ with OCT- or OCT+ | In the step editor of a melody, changes the octave of the keys. In that of the sampler, shows the other 8 chops. OCT- and OCT+ do the same alone. |
@@ -71,9 +71,10 @@ These controls lead from screen to screen:
 | OCT- and OCT+ | Turn the pages of a note and of a sound. Change the octave of a synthesizer on its first screen and in the step editor of a melody. On the overview, change the octave of an armed synthesizer. In the step editor of the sampler, show the first and the second 8 chops (OD-202). In that of the drums, both are dark. |
 | REC | On the overview, arms the highlighted track in place of any other one, or ends this if it is armed. It does nothing on the other screens. |
 | PRESETS | In a step editor, turns the pages of 16 steps (OD-201, OD-202). While a note is held there, turns between the two pages of its values. In the editor of a chop, takes another break. |
-| ALGORITHM | Opens the choice of an engine from the first screen of a synthesizer, and moves the frame there. In a melody, it scrolls. |
+| LFO, held | Does nothing alone. With EDIT, it opens the four modulators of the track (proposal). With knobs 1 to 4 on the first screen or a page of a synthesizer or of a hit, it assigns the selected modulator, and with ALGORITHM, it selects one (Section 3.6). |
+| ALGORITHM | Opens the choice of an engine from the first screen of a synthesizer, and moves the frame there. In a melody, it scrolls. On both screens of the modulators, it changes the kind of the selected one. |
 | GLO, held for 350 ms | Shows the battery page over the present screen until it goes up (Section 3.5). A tap does nothing yet. |
-| SEL | Takes the engine in the frame if it exists, and leads back to the first screen. Section 3.3 gives its functions for the projects. It does nothing on the other screens. |
+| SEL | Takes the engine in the frame if it exists, and leads back to the first screen. Opens the selected modulator. Section 3.3 gives its functions for the projects. It does nothing on the other screens. |
 
 Section 5.11 of `docs/design/interface.md` describes the first screens of the drum kit and of a synthesizer, the pages of their sounds, and the choice of an engine. In this code, a synthesizer has 7 pages, by OD-176 and OD-178. The cards on the first screen follow the order of the pages: the waves, the loudness, the filter, and the voices. Knobs 1 to 4 change `Mix`, `Release`, `Cutoff`, and `Detune` there. The place of the output and of the pages after it is a proposal:
 
@@ -89,27 +90,27 @@ Section 5.11 of `docs/design/interface.md` describes the first screens of the dr
 
 - EDIT opens the first page of the selected card: page 1, 3, 4, or 6. HOME leads back to the card of the page in view.
 - Legato is the opposite of the parameter `Retrigger` (OD-178). It is on when `Retrigger` is off, and the loudness then carries on from one connected note to the next. A turn to the right switches it on. The engine and stored values keep the meaning of `Retrigger`.
-- The screens and the sounds of `vave-demo` have no filter envelope. Such an envelope is to come with the presets, as one of the four modulators of the track.
+- The sounds of `vave-demo` have no filter envelope. A user can make one of a modulator (Section 3.6), and presets are to bring theirs with them.
 
 The function `Interface::light` decides for each of the 14 buttons whether a short press does anything and what its light shows. `press_button` asks it first, so the light and the function cannot disagree. A test compares both on every screen and after random events. The owner decided what the buttons open (OD-157) and what the lights mean (OD-158, Section 3.20 of `docs/design/interface.md`). Section 5.4 of that document proposes the details that OD-158 leaves open, and this table gives those of the code:
 
 | Light | Time | Buttons |
 | --- | --- | --- |
 | Solid | - | Each button that works here, and PLAY/STOP while the song is stopped |
-| Slow pulse | On for 1.6 s of every 2 s | SEQ in a step editor and on the pages of a note, ENV on the page that it opens, and REC on the overview while a track is armed. On the list of projects, the white key of the selected one pulses in the same way (Section 3.3), and so do the black keys of the selected row and set in the step editors of drums and chops. |
+| Slow pulse | On for 1.6 s of every 2 s | SEQ in a step editor and on the pages of a note, ENV on the page that it opens, and REC on the overview while a track is armed. LFO pulses on the overview and on the screens where it assigns, because it works there only while it is held. On the list of projects, the white key of the selected one pulses in the same way (Section 3.3), and so do the black keys of the selected row and set in the step editors of drums and chops. |
 | Flash with the beat | On for the first half of each beat | PLAY/STOP while the song plays |
 
 The times are proposals. No button flashes fast yet, because SAVE and HOME are solid on the question about unsaved changes (OD-172). These rules complete the table:
 
 - A function that needs a hold does not light the button. HOME is therefore dark on the list, although holding it leads to the overview, and EDIT is dark in the editors while no note is held, although it gives the undo.
-- While EDIT is held, OCT- is lit if there is a step to undo, and OCT+ if there is one to redo. HOME is dark then, and so is EDIT while HOME is held.
+- While EDIT is held, OCT- is lit if there is a step to undo, and OCT+ if there is one to redo. HOME is dark then, and so is EDIT while HOME is held. While LFO is held, only LFO and EDIT are lit, and both are solid.
 - A press of any other button uses up a held HOME, EDIT, or SEQ, also if the pressed button is dark. The held button then does nothing when it goes up, and HOME no longer leads to the overview. A light stands only for what a short press of its own button does, so it does not show this. OCT- and OCT+ still undo and redo while EDIT stays down.
 - A press of a dark button still counts as another control for a held note, which then stays. While GLO is held, the other buttons and the knobs do not count, but the press of GLO itself has kept the notes that were held before it.
-- FX, LFO, and ARP are dark, because their screens and functions do not exist. REC is dark on every screen but the overview, because no screen records yet. GLO is dark, because only holding it does anything.
+- ARP is dark, because its screens and functions do not exist. REC is dark on every screen but the overview, because no screen records yet. GLO is dark, because only holding it does anything.
 - All 14 are dark while a request for a project waits, and while GLO is held.
 - PLAY/STOP is green when its light is on, and shows its warm LED when it is off (Section 5 of `docs/design/instrument.md`). The emulator shows only the warm LED, so there the button is lit when its light should be off. `just check-device-prototype` checks which of the other buttons are lit on the overview.
 
-The undo covers notes, the lengths of clips, chops, and the values of the sounds. It covers neither the mixer nor launches (proposal). A step of the undo lasts while any key is down. With every key up, it lasts while one knob turns without a pause of 1 s. A note that a single tap removes after the wait for a second one is a step of its own.
+The undo covers notes, the lengths of clips, chops, the values of the sounds, the effects, and the modulators with what they move. It covers neither the mixer nor launches (proposal). A step of the undo lasts while any key is down. With every key up, it lasts while one knob turns without a pause of 1 s. A note that a single tap removes after the wait for a second one is a step of its own.
 
 An undo or a redo shows what it changed if the present editor can show it. A step editor opens the clip, and the editor of a chop opens the chop. The screens of a sound show a value only if it belongs to their track. The pages turn to the page with the value, and the first screen of the drum kit selects its hit. `Session::edit` goes past the undo and empties it, which the demo song needs.
 
@@ -300,6 +301,30 @@ These are the sources of the count:
 | `vave-drawing-cost` | 540 for one bar and 640 for three | Always on the measured battery screens |
 | `just interface-screens` | None, 620, 575, 545, and 515, so that each state has pictures | On two of the pictures of each place |
 
+### 3.6. The Modulators
+
+Each track has four modulators, and `Modulation` in the session holds their kinds, their values, and up to 32 connections. A change of the kind keeps the values of the other kinds and what the modulator moves. The tables of `vave-mod` give the names, ranges, and defaults, so no value is copied by hand.
+
+`Screen::Modulators` shows the four modulators of the selected track, and `Screen::Modulator` the pages of one. The place of each value is a proposal:
+
+| Kind | Page 1, knobs 1 to 4 | Page 2, knobs 1 to 4 |
+| --- | --- | --- |
+| LFO | `Shape`, `Rate`, `Phase`, `Skew` | `Restart`, free, `Division`, free |
+| Envelope | `Attack`, `Decay`, `Sustain`, `Release` | `Delay`, `Curve`, free, free |
+| Steps | The value of the selected step, `Length`, `Rate`, `Smooth` | `Restart`, free, `Division`, free |
+| Random | `Rate`, `Smooth`, `Loop`, free | `Restart`, free, `Division`, free |
+
+- An envelope runs for each voice, and the other kinds run once for the track (proposal).
+- The white keys select a step on page 1 of the steps, and play the instrument on every other page.
+- LFO pressed alone draws nothing. After the first turn of a knob while it is held, the screen shows the curve of the selected modulator and the amounts in place of the values.
+- One detent changes an amount by 1%. An amount of 0 removes the connection. A connection that finds no free place is refused without a sign on the screen.
+- A yellow bar over each value that a modulator moves shows the range that the modulators can reach together.
+- Only parameters that `vave-mod` lets a modulator move can be assigned, so choices cannot. `Interface::destinations` returns the parameters of a screen, and `Session::parameter` their values, so a further screen needs an entry in both.
+- `ModulatorCurve` of `vave-mod` draws each curve with the functions that the sound uses. After each block, the track reports the position of its modulators, and `Session::set_modulator_positions` takes them for the moving point. A point that moves redraws only its rows.
+- `vave-demo` never sets the seed, so the random values of a track are always those of the seed 0, as in the curve.
+
+These parts are missing: the switch between one direction and both, the screen with all connections of a modulator, an assignment on the screens of the effects, the mixer, and the chops, and the values in a stored project.
+
 ## 4. The Image `vave-prototype`
 
 The image runs the `App` of `vave-app`, as the firmware does (Section 3 of `docs/design/instrument.md`), and adds the notice on its first screen and lines in the log. It plays in stereo, unlike the firmware, because it is heard through the speakers or headphones of a computer. One core renders the sound and draws. The main loop hands over a finished block of 256 frames, renders the next one, and uses the time that is left to draw one step of a picture after another. An interrupt scans the panel every 200 us with the same source file as the firmware (Section 5 of `docs/design/instrument.md`). The lights and the handling of a full queue are therefore the same too. When a block comes late, the image writes a line to the log and takes one voice from the pads.
@@ -317,13 +342,13 @@ These points do not stop a person who makes a package of the plain image with an
 
 ### 4.1. The Sounds
 
-The crate `vave-demo` connects the session of `vave-ui` with `vave-engine`. `Sound` holds the four tracks, their patches, and the mixer. Its patches hold a drum kit, a sampler, and two synthesizers, which have the note effects of a melodic track. The slots for inserts and modulators are empty.
+The crate `vave-demo` connects the session of `vave-ui` with `vave-engine`. `Sound` holds the four tracks, their patches, and the mixer. Its patches hold a drum kit, a sampler, and two synthesizers, which have the note effects of a melodic track. The slots for inserts start empty, and each track starts with four LFOs that move nothing.
 
 Every value that a screen can change changes the sound, and a test turns each knob of each page of a hit and a synthesizer. A level or a send of the mixer has the gain of its value squared. The table lists what the engine has and no screen reaches:
 
 | Part | State in this version |
 | --- | --- |
-| Inserts, modulators, macros, and note effects | None in the patches |
+| Macros and note effects | None in the patches |
 | Delay and reverb | The defaults of the mixer (Section 8 of `docs/design/engine.md`) |
 | What a hit of the kit plays, and the levels, envelopes, and modes of the sampler | Fixed |
 | Plan under overload | Not used. After a late block, the pads lose a voice. |

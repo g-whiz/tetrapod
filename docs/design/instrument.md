@@ -215,7 +215,7 @@ A pulse uses only the 15 fractions from 1/4 to 1 whose denominator is at most 7,
 
 The alternative was a pattern of 4 sweeps with 1 to 4 lit ones, and a mixture of neighbouring patterns for the levels between them. It has finer steps, but the mixture adds slow changes. At a level of 21/64 it changes the brightness by 41% of its mean, up and down, at 36 Hz, and at 19/64 by 30% at 21 Hz (calculated). The eye sees changes at these rates.
 
-While the panel shows lights, the test build adds some for a comparison on five buttons. The interface leaves FX, LFO, and GLO dark on every screen. Where it switches SEL on, for example in the choice of an engine, SEL is solid and does not blink. ENV has the brightness of the comparison also where the interface switches it on:
+While the panel shows lights, the test build adds some for a comparison on five buttons. The interface leaves GLO dark on every screen. FX and LFO show the lights of the comparison also where the interface switches them on. Where it switches SEL on, for example in the choice of an engine, SEL is solid and does not blink. ENV has the brightness of the comparison also where the interface switches it on:
 
 | Button | Light |
 | --- | --- |
@@ -422,7 +422,7 @@ Host tests cover `vave-app`, with every value of the measurement for a clock tha
 - The display gets the six commands of the driver, the whole start-up with its waits, and then a picture. Nothing else comes between them.
 - No command `FA`, `FC`, or `FE` ever goes out. The runner checks this in every scenario.
 - The light of a clip is on, and the light of ARP is off, because ARP has no function yet.
-- In the test build, the light of FX pulses twice in 4.1 s, that of SEL blinks, and those of ENV, LFO, and GLO have their steady brightness. In the release build, ENV is fully lit, because it works on the overview, and the other four are dark.
+- In the test build, the light of FX pulses twice in 4.1 s, that of SEL blinks, and those of ENV, LFO, and GLO have their steady brightness. In the release build, ENV and FX are fully lit, because they work on the overview, LFO is on for 1.6 s of every 2 s, and the other two are dark.
 - While the test build measures (`just check-device-song-times`), and when it may not run code from RAM (`just check-device-recovery`), the whole panel is dark.
 - The keys start the song and open screens.
 - No sample is louder than a quarter of full scale, also with MASTER and the levels of all tracks at their ends. After the turn of each of the knobs 1 to 4, the overview has to show the level of its track at its end, and those of the later tracks not yet. The loudest one must then be above an eighth, so that a missing division shows. In the test build every sample is 0.
@@ -453,7 +453,7 @@ U3 needs a start after U2, because the measurement takes no input until the next
 
 ### 8.2. Time of the Scenes in the Release Build
 
-The time of the emulator says nothing about the caches, so `just check-device-sound` also plays each scene of the demo song in the time of the model in Section 2.5.9 of `docs/research/hardware.md`. Each scene runs on a board of its own, for three looks of about a second. The check fails if a block is late, if the scene does not sound, or if any look has fewer than 15 pictures a second. The limit is a proposal.
+The time of the emulator says nothing about the caches, so `just check-device-sound` also plays each scene of the demo song in the time of the model in Section 2.5.9 of `docs/research/hardware.md`. Each scene runs on a board of its own, for three looks of about a second. The check fails if a block is late, if the scene does not sound, or if any look has fewer than 15 pictures a second. The limit is a proposal. A second run first assigns four modulators, one of each kind, on the drums and on both synthesizers through the controls.
 
 In this model, each core takes the time of its own instructions and of its own missing lines, and both share the caches. The release build with the engine on both cores gave these shares (calculated by the model, on 2026-12-29):
 
@@ -505,7 +505,7 @@ What to try:
 
 What does nothing yet:
 
-- SAVE, ARP, FX, LFO, and a tap on GLO, which only shows the battery while it is held. The tempo and the key of the song cannot be changed.
+- SAVE, ARP, and a tap on GLO, which only shows the battery while it is held. The tempo and the key of the song cannot be changed.
 - The screens for effects and macros are empty.
 - PRESETS loads no presets, and ALGORITHM finds only one engine.
 
