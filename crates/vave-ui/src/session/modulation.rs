@@ -2,7 +2,7 @@
 
 use vave_engine::SAMPLER;
 use vave_mod::{
-    Descriptor, ModulatorCurve, ModulatorPosition, Norm, Place, SLOTS, SlotIndex, hash,
+    Descriptor, ModulatorCurve, ModulatorPosition, Norm, Place, SLOTS, SlotIndex, Sum, hash,
 };
 use vave_seq::{HistoryError, OTHER_BYTES, TRACKS, TrackIndex};
 
@@ -109,10 +109,11 @@ impl Session {
             .filter(|assignment| assignment.target() == target)
             .peekable();
         assignments.peek()?;
-        let sum = assignments.fold(stored.to_f32(), |sum, assignment| {
-            sum + assignment.amount().to_f32() * output(assignment.slot())
+        let sum = assignments.fold(Sum::from(stored), |sum, assignment| {
+            let output = output(assignment.slot());
+            sum.connection(assignment.amount().to_f32(), output, None)
         });
-        Some(sum.clamp(0.0, 1.0))
+        Some(sum.limited())
     }
 
     /// Returns the present output of a modulator, which is 0 for one that does not run.
