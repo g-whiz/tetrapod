@@ -1372,6 +1372,7 @@ The kernels of the distortion and of the ring modulator apply their own `Mix`. F
 - The share moves in a straight line over each tick, so neither a knob nor a modulator makes it click. The tests of Section 8.1.1 cover it as they do every other value.
 - While the share rests at 1, `Insert` calls the kernel alone and copies nothing. The only cost is one comparison in each tick.
 - At any other share, also at 0, the kernel runs too. Its filters and its levels therefore follow the signal, and a share that rises again brings back no old sound. An effect at 0 costs as much as one at 0.5. The switch `On` is there to save the time.
+- Any share below 1 adds about 5,000 cycles to a block, which is 0.5% of what a core has (estimated with `just device-cost`). The first version needed 7,900, because it copied the input with `memcpy` and took one frame in a pass. `costs::INSERT_MIX` holds this cost, and the kernel `insert-filter-mixed` measures it. The other kernels `insert-*` leave these four mixes at 1, and their results have not changed by a bit.
 
 The input and the changed signal have different phases behind a filter, so a mix of both can cancel a part of the sound. The table gives the deepest place of a mix against the quieter one of both signals there, for a low-pass at 1 kHz (measured in the host tests). The high-pass gives the same depths on the other side of the cutoff:
 
@@ -1396,7 +1397,7 @@ A new insert needs its table, its type, and a variant with its arms in `Kernel`.
 - A new value of a parameter moves over a tick and starts no crossfade, whether a knob, a lane, or a modulator causes it. The `Type` and the `Slope` of the filter and the `Type` of the distortion are the exceptions, because their kernels fade from the old one to the new one over 256 frames. A crossfade of the slot for `Type` was rejected. With the filter of the click test, it clicks 0 to 4 dB less, but it needs a second filter, and it adds 18,000 cycles in place of 10,400 for the length of the fade. Other filters turn this around: of 792 cases at a high resonance, 12 miss the limit of -48.5 dB with the fade in the kernel, and 159 with the crossfade of the slot (measured in a review).
 - A module of an unknown kind acts as none and counts one `UnknownModule` when it enters the slot.
 
-A slot takes 452 bytes on the device with both states and the crossfade, of the 512 that Section 11 allows. The EQ is the largest insert.
+A slot takes 468 bytes on the device with both states, their mixes, and the crossfade (calculated from 452 bytes without the mixes), of the 512 that Section 11 allows. The EQ is the largest insert.
 
 `just device-cost` estimates these costs of the slots in one block, by the calibrated value at `opt-level = 3`. One slot holds the insert, and the other two are empty. The input is noise, and for the distortion quiet noise, which costs it the most. "Still" means that no parameter moves, and "moving" that every parameter that a modulator can move changes in each tick:
 
@@ -2071,7 +2072,7 @@ These sizes hold for a target with addresses of 32 bits. They were measured with
 | `Track` | 11,800, of the 15,360 that the limits allow without the reserved rows |
 | `TrackModulation` | 6,080 |
 | `Kit`, `Synthesizer`, `Sampler` | 2,796, 2,620, and 1,068 |
-| `InsertSlot` | 452 |
+| `InsertSlot` | 468, calculated |
 | `TrackAudio` | 1,056 |
 | `TrackReport`, `Channel` | 128 (calculated) and 104 |
 | `Mixer`, without the lines of the delay and the reverb | 5,900 |

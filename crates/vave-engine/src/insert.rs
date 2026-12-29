@@ -277,18 +277,44 @@ impl Insert {
     #[inline(never)]
     fn process_mixed(&mut self, left: &mut TickBuffer, right: &mut TickBuffer) {
         const STEP: f32 = 1.0 / TICK_FRAMES as f32;
-        let (dry_left, dry_right) = (*left, *right);
+        let mut dry = [const { [[0.0; PASS]; TICK_FRAMES as usize / PASS] }; 2];
+        for (dry, signal) in dry.iter_mut().zip([&*left, &*right]) {
+            for (dry, signal) in dry.iter_mut().zip(signal.as_chunks().0) {
+                *dry = *signal;
+            }
+        }
         self.kernel.process(left, right);
         let [last, next] = self.mix;
-        let (mut mix, step) = (last, (next - last) * STEP);
-        let frames = left.iter_mut().zip(right);
-        for ((left, right), (dry_left, dry_right)) in frames.zip(dry_left.iter().zip(&dry_right)) {
-            mix += step;
-            *left = dry_left + mix * (*left - dry_left);
-            *right = dry_right + mix * (*right - dry_right);
+        let step = (next - last) * STEP;
+        for (dry, signal) in dry.iter().zip([left, right]) {
+            let mut mix = last;
+            for (dry, signal) in dry.iter().zip(signal.as_chunks_mut().0) {
+                *signal = mixed(dry, signal, &mut mix, step);
+            }
         }
         self.mix[0] = next;
     }
+}
+
+/// The frames that a pass of a loop takes, because each jump back costs as much as three
+/// additions. The compiler copies this many values without a call.
+const PASS: usize = 4;
+
+/// Returns the next frames of a mix whose share rises by `step` in each frame.
+#[inline]
+fn mixed(dry: &[f32; PASS], wet: &[f32; PASS], mix: &mut f32, step: f32) -> [f32; PASS] {
+    let [dry_0, dry_1, dry_2, dry_3] = *dry;
+    let [wet_0, wet_1, wet_2, wet_3] = *wet;
+    let mut next = |dry: f32, wet: f32| {
+        *mix += step;
+        dry + *mix * (wet - dry)
+    };
+    [
+        next(dry_0, wet_0),
+        next(dry_1, wet_1),
+        next(dry_2, wet_2),
+        next(dry_3, wet_3),
+    ]
 }
 
 impl Kernel {

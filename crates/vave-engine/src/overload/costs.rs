@@ -220,7 +220,7 @@ pub enum InsertKind {
 impl InsertKind {
     /// Returns what an insert of this kind costs in a slot, without its modulation.
     ///
-    /// The figures come from the kernels `insert-*`. All parameters move, except those of
+    /// The figures come from the kernels `insert-*`, without [`INSERT_MIX`]. All parameters move, except those of
     /// [`EqAtRest`](Self::EqAtRest) and the options of [`Distortion`](Self::Distortion). A
     /// distortion gets a quiet signal, which takes the longest. While an insert changes, the
     /// old and the new one both count.
@@ -239,6 +239,10 @@ impl InsertKind {
         })
     }
 }
+
+/// What a mix with the dry signal adds to a filter, an equalizer, a compressor, or a gate, from
+/// the kernel `insert-filter-mixed`. A mix that rests at 100% adds nothing.
+pub const INSERT_MIX: Cycles = Cycles::new(5000);
 
 /// The channel of a track and its three slots without inserts, from the kernels `mixer` and
 /// `insert-none`.
