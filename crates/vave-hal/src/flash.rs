@@ -71,6 +71,35 @@ enum State {
     Open,
 }
 
+/// What the last look at the flash chip has found. A part that the look did not reach is 0.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    /// The identifier.
+    pub identifier: [u8; 3],
+    /// Both status registers.
+    pub status: [u8; 2],
+    /// The control word of the controller of the window, before the look.
+    pub control: u32,
+    /// The CRC-32 of the first 256 bytes of each place, one after the other, as the chip gave
+    /// them without the window.
+    pub pages_crc: u32,
+    /// One bit for each place whose first 256 bytes are erased.
+    pub blank_places: u8,
+    /// How long the look took, in ticks of the 24 MHz crystal.
+    pub ticks: u32,
+}
+
+/// Returns the CRC-32 of ISO-HDLC, which many programs calculate.
+#[must_use]
+pub fn crc32<'a>(bytes: impl Iterator<Item = &'a u8>) -> u32 {
+    !bytes.fold(u32::MAX, |crc, byte| {
+        (0..8).fold(crc ^ u32::from(*byte), |crc, _| {
+            crc >> 1 ^ if crc & 1 == 0 { 0 } else { 0xedb8_8320 }
+        })
+    })
+}
+
 /// The flash with the projects, as [`Store`](vave_project::Store) uses it.
 ///
 /// Reading needs nothing else. Before the first step of a save or a deletion, the caller stops
@@ -89,6 +118,7 @@ pub struct StoreFlash<H> {
     refusal: Option<Refusal>,
     /// When the last operation ended, or when the flash was opened.
     last_end: Option<u32>,
+    found: Found,
 }
 
 impl<H: Hardware> StoreFlash<H> {
@@ -105,13 +135,28 @@ impl<H: Hardware> StoreFlash<H> {
             state: State::Closed,
             refusal: None,
             last_end: None,
+            found: Found::default(),
         };
-        if let Err(refusal) = flash.check() {
-            flash.hardware.remove_writer();
-            flash.state = State::Off(refusal);
-            flash.refusal = Some(refusal);
-        }
+        flash.hardware.remove_writer();
+        flash.look_again();
         flash
+    }
+
+    /// Makes the checks of [`new`](Self::new) once more, under the same conditions, unless one
+    /// has failed already.
+    pub fn look_again(&mut self) {
+        if self.fault().is_none()
+            && let Err(refusal) = self.check()
+        {
+            self.state = State::Off(refusal);
+            self.refusal = Some(refusal);
+        }
+    }
+
+    /// Returns what the last look at the chip has found.
+    #[must_use]
+    pub const fn found(&self) -> Found {
+        self.found
     }
 
     /// Returns why the store cannot be used until the next start.
@@ -183,11 +228,28 @@ impl<H: Hardware> StoreFlash<H> {
         }
         let mut look = Look {
             facts: self.facts,
+            control: 0,
             identifier: [0; 3],
             status: [0; 2],
             pages: [[0; PAGE_BYTES]; routine::PLACES],
         };
-        into_result(self.hardware.look(&mut look))?;
+        let start = self.hardware.ticks();
+        let code = self.hardware.look(&mut look);
+        let ticks = self.hardware.ticks().wrapping_sub(start);
+        let is_blank = |page: &[u8; PAGE_BYTES]| page.iter().all(|byte| *byte == 0xff);
+        self.found = Found {
+            identifier: look.identifier,
+            status: look.status,
+            control: look.control,
+            pages_crc: crc32(look.pages.as_flattened().iter()),
+            blank_places: look
+                .pages
+                .iter()
+                .rev()
+                .fold(0, |blank, page| blank << 1 | u8::from(is_blank(page))),
+            ticks,
+        };
+        into_result(code)?;
         if look.identifier != self.facts.identifier {
             return Err(Refusal::Chip);
         }

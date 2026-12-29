@@ -1,7 +1,10 @@
-use vave_hal::simulated::{Command, Extent, find_misuse};
+use vave_hal::{
+    Refusal,
+    simulated::{Command, Extent, find_misuse},
+};
 
 use crate::{
-    device::{SimulatedDevice, USUAL_STATUS},
+    device::{CONTROL, FACTS, SimulatedDevice, USUAL_STATUS},
     unit::{Unit, can_change, project},
 };
 
@@ -12,6 +15,33 @@ fn the_start_only_reads() {
     let log = unit.take_log();
     assert!(!log.is_empty() && !log.iter().any(can_change));
     assert!(!unit.device().has_writer);
+}
+
+#[test]
+fn a_look_tells_what_the_chip_holds() {
+    let mut device = SimulatedDevice::new();
+    let digits = b"123456789".iter().chain([0xff; 247].iter());
+    for (byte, digit) in device.memory[0xd_0000..].iter_mut().zip(digits) {
+        *byte = *digit;
+    }
+    let mut unit = Unit::start(device.restart(Extent::Full));
+    unit.take_log();
+    for _ in 0..3 {
+        unit.flash().look_again();
+        let found = unit.flash().found();
+        assert_eq!(found.identifier, FACTS.identifier);
+        assert_eq!(found.status, USUAL_STATUS);
+        assert_eq!(found.control, CONTROL);
+        assert_eq!(found.blank_places, 0b1_1011);
+        // Python's zlib.crc32 of the same 1280 bytes.
+        assert_eq!(found.pages_crc, 0x6d94_c782);
+        assert!(found.ticks > 0);
+        assert!(!unit.take_log().iter().any(can_change));
+    }
+    unit.device().port.set_status([0x04, 0x02]);
+    unit.flash().look_again();
+    assert_eq!(unit.flash().found().status, [0x04, 0x02]);
+    assert_eq!(unit.flash().fault(), Some(Refusal::Status));
 }
 
 #[test]

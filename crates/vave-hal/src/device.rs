@@ -240,6 +240,7 @@ impl Hardware for Device {
         routine::check_before_write(&mut Direct, facts, last_feed)
     }
 
+    #[inline(never)]
     fn look(&mut self, look: &mut Look) -> u32 {
         let overlay = Overlay::look();
         overlay.load();
@@ -267,6 +268,7 @@ impl Hardware for Device {
     }
 
     #[cfg(feature = "flash-sector")]
+    #[inline(never)]
     fn write(&mut self, job: &mut Job<'_>) -> u32 {
         if !self.has_writer() {
             return Refusal::Routine as u32;

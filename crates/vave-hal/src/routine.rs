@@ -112,6 +112,22 @@ pub struct Facts {
     pub exception_entry: u32,
 }
 
+impl Facts {
+    /// Returns what is known about the FM-1. The control word was read on one unit, and only the
+    /// bits that turn the controller on and choose how it reads have to stay. The identifier
+    /// and the status are those of the data sheet.
+    #[must_use]
+    pub const fn fm1(exception_entry: u32) -> Self {
+        Self {
+            identifier: [0xb3, 0x60, 0x14],
+            status: [0x00, 0x02],
+            control: 0x0098_03b5,
+            stable_control: 0x0000_0f01,
+            exception_entry,
+        }
+    }
+}
+
 /// What the writing routine does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -139,6 +155,8 @@ pub struct Job<'a> {
 #[repr(C)]
 pub struct Look {
     pub(crate) facts: Facts,
+    /// The control word of the controller, as code in RAM reads it.
+    pub(crate) control: u32,
     pub(crate) identifier: [u8; 3],
     pub(crate) status: [u8; 2],
     /// The first page of each place.
@@ -286,6 +304,7 @@ pub(crate) fn write(registers: &mut impl Registers, job: &Job<'_>) -> u32 {
 pub(crate) fn look(registers: &mut impl Registers, look: &mut Look) -> u32 {
     let gates = registers.close_gates();
     let facts = look.facts;
+    look.control = registers.read(Register::FLASH_CONTROL);
     let result = if registers.processor() == 0 {
         check_surroundings(registers, &facts)
             .map_err(Trouble::Refused)
