@@ -744,8 +744,7 @@ impl Interface {
         let changes = [self.events, session.changes()];
         if self.wanted_for != Some(changes) {
             self.wanted_for = Some(changes);
-            let wanted = self.wanted_values(session);
-            session.want_values(&wanted);
+            self.want_values(session);
         }
         let is_due = |sampled: Time| now.millis_since(sampled) >= PICTURE_MILLIS;
         if self.sampled.is_none_or(is_due) {

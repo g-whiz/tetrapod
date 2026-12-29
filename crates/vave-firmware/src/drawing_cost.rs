@@ -473,6 +473,7 @@ impl Device {
     }
 
     fn play_whole(&mut self, blocks: u32) {
+        self.interface.advance(self.session, self.now());
         for _ in 0..blocks {
             self.sound.render(self.session, self.block);
         }

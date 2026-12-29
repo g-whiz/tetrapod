@@ -373,13 +373,19 @@ impl Way {
         const PARTS: [f32; CURVES] = [0.0, 0.25, 0.5, 0.75, 1.0];
         let effects = PARTS.map(|part| live.at(part));
         let mut crests = [[None; 2]; CURVES];
-        for (crests, effect) in crests.iter_mut().zip(&effects) {
-            *crests = Height::of(effect).crests(effect);
-        }
+        let places = crests.iter_mut().zip(&effects);
         let heights = if live.effect.kind() == Some(EffectKind::Eq) {
-            Heights::Eq(effects.each_ref().map(equalizer))
+            let responses = effects.each_ref().map(equalizer);
+            for ((crests, effect), response) in places.zip(responses) {
+                *crests = Height::Eq(response).crests(effect);
+            }
+            Heights::Eq(responses)
         } else {
-            Heights::Other(effects.each_ref().map(Height::of))
+            let heights = effects.each_ref().map(Height::of);
+            for ((crests, effect), height) in places.zip(&heights) {
+                *crests = height.crests(effect);
+            }
+            Heights::Other(heights)
         };
         Self { heights, crests }
     }

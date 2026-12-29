@@ -166,6 +166,7 @@ impl Live {
     }
 
     /// Takes the present places for the next picture, so that all of its parts agree.
+    #[inline(never)]
     pub(crate) fn sample(&mut self) {
         for value in self.values.as_flattened_mut().iter_mut().flatten() {
             value.sampled = value.movement.map(|movement| {

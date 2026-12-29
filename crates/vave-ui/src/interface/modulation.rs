@@ -145,9 +145,18 @@ impl Interface {
         }
     }
 
+    /// Asks for the values that the present screen draws and that a modulator moves.
+    ///
+    /// It is a function of its own, because its caller runs from RAM, and this part is rare.
+    #[inline(never)]
+    pub(super) fn want_values(&self, session: &mut Session) {
+        let wanted = self.wanted_values(session);
+        session.want_values(&wanted);
+    }
+
     /// Returns the values that the present screen draws and that a modulator moves. The engine
     /// adds the movement of a chop to the settings of each chop, so it has no value to report.
-    pub(crate) fn wanted_values(&self, session: &Session) -> Wanted {
+    fn wanted_values(&self, session: &Session) -> Wanted {
         let mut wanted: Wanted = [[None; SHOWN_PARAMETERS]; TRACKS];
         let mut want = |track: TrackIndex, destination: Destination| {
             if Session::kind(track) == TrackKind::Sampler && destination.place == Place::Instrument
