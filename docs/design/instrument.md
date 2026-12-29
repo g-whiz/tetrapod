@@ -433,7 +433,7 @@ The model was compared with the only measurement of this kind, the silent test b
 
 ### 8.3. First Try With Sound
 
-This list is for the owner, for the first session with the release build. The owner writes the build with `just flash vave-firmware` in a plain terminal window and answers its questions (Section 7.1 of `docs/design/flash-gate.md`). No bootstrap session comes before it (owner decision, Section 5.2 of `docs/design/device-access.md`). If the build misbehaves, REC held at power-on leads to download mode. Before the first sound, nothing is in the jack, so the unit plays through its built-in speaker. No headphones or other speakers are connected in that session (Section 4 of `docs/design/device-access.md`). Turn MASTER down before the start, and then up slowly.
+This list is for the owner, for the first session with the release build. The owner writes the build with `just flash vave-firmware` in a plain terminal window and answers its questions (Section 7.1 of `docs/design/flash-gate.md`), or approves in the chat that the coordinating agent writes it with `just flash-approved` (OD-223). No bootstrap session comes before it (owner decision, Section 5.2 of `docs/design/device-access.md`). If the build misbehaves, REC held at power-on leads to download mode. Before the first sound, nothing is in the jack, so the unit plays through its built-in speaker. No headphones or other speakers are connected in that session (Section 4 of `docs/design/device-access.md`). Turn MASTER down before the start, and then up slowly.
 
 What to try:
 

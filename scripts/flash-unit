@@ -890,6 +890,7 @@ write() {
             || refuse "the owner permitted one unattended session on ${permission_date}, and it has begun already. The next session needs the owner: just flash-bootstrap"
         say "This session runs unattended, by the permission of the owner of ${permission_date}."
     fi
+    [[ "${expected[owner]}" != chat ]] || say "Nobody answered at a terminal. The caller says that the owner approved this write in the chat."
     boot_id="$(</proc/sys/kernel/random/boot_id)"
     if [[ "${kind}" == write ]]; then
         check_no_marker

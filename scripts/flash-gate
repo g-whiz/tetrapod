@@ -6,6 +6,7 @@ usage() {
     cat <<'EOT'
 usage: flash-gate check IMAGE
        flash-gate flash IMAGE
+       flash-gate approved IMAGE PACKAGE_SHA256
        flash-gate bootstrap
        flash-gate bootstrap-unattended PACKAGE_SHA256
        flash-gate repeat
@@ -26,6 +27,11 @@ vave-firmware-test.
   flash      check IMAGE, compare its recovery core and its features with the
              attestation, and write it. The owner has to answer at a terminal for an
              audible build and for one that differs from the attestation.
+  approved   the same without questions, after the owner has approved the write in
+             the chat of the current session. Nothing here can check that approval.
+             The package must have the SHA-256 that check has printed for this
+             commit in this worktree, and the unit must have told its battery count
+             in the last 10 minutes. No answer replaces either.
   bootstrap  the same for the test build, without comparing it with the
              attestation. Always needs the owner at a terminal.
   bootstrap-unattended
@@ -35,8 +41,8 @@ vave-firmware-test.
              minutes. No answer replaces either.
   repeat     write the package of an incomplete write once more, with the same
              permission or answers as before. After a restart of the recovery
-             computer, or a write of bootstrap-unattended, it needs the owner at a
-             terminal, who lifts the stop first.
+             computer, or a write of approved or bootstrap-unattended, it needs the
+             owner at a terminal, who first lifts the stop that the last one leaves.
   power      switch the 5 V of the USB ports on, to charge the unit, or off
   unit       run a command of vave-unit there: status, keep-alive, wait, test
              NAME, download-mode, or records FILE, where FILE is a path on that
@@ -87,6 +93,10 @@ case "$#:${action}" in
         ;;
     2:check | 2:flash)
         [[ "$2" == vave-firmware || "$2" == vave-firmware-test ]] || wrong_usage
+        image="$2"
+        ;;
+    3:approved)
+        [[ "$2" =~ ^vave-firmware(-test)?$ && "$3" =~ ^[0-9a-f]{64}$ ]] || wrong_usage
         image="$2"
         ;;
     1:bootstrap) image=vave-firmware-test ;;
@@ -291,19 +301,21 @@ read_owner_files() {
 
 # The permission of the attestation covers only builds with its recovery core and its
 # features. For any other build the owner answers in confirm_write, so without a terminal
-# it ends here, before the long checks.
+# it ends here, before the long checks. A write that the owner approved in the chat needs
+# neither.
 check_permission() {
     unattested=""
     [[ "${mode}" == normal ]] || return 0
     compare_with_attestation
-    [[ -z "${unattested}" ]] || (open_terminal) \
+    [[ -z "${unattested}" || -n "${approved_sha256}" ]] || (open_terminal) \
         || refuse "not attested, so the build needs the owner at a terminal: ${unattested}"
 }
 
 # The owner's answers count only for this run. Sets owner to yes after a write
 # that the owner approved. With restarted, the recovery computer has restarted
 # since the first write, so it cannot show whether the supply held.
-# In the unattended session, the SHA-256 has taken the place of the answers.
+# In the unattended session, and for a write that the owner approved in the chat, the
+# SHA-256 has taken the place of the answers. With chat, the first write was such a one.
 confirm_write() {
     local -a question=(write "${commit}" "${kind}" "${features}" "0x04000..${written_end}" "${package_sha256}")
     local -a battery=()
@@ -313,6 +325,10 @@ confirm_write() {
     if [[ "${mode}" == unattended ]]; then
         owner=no
         [[ "$1" == no-battery ]] || refuse "${battery_message}"
+    elif [[ -n "${approved_sha256}" ]]; then
+        owner=chat
+        [[ "$1" == no-battery ]] || refuse "${battery_message}"
+        step "no answers at a terminal, because the caller says that the owner approved this write in the chat"
     elif [[ "${mode}" == bootstrap ]]; then
         "${scripts}/flash-confirm" "${question[@]}" "${battery[@]}" \
             || refuse "a bootstrap session needs the owner at a terminal"
@@ -322,6 +338,9 @@ confirm_write() {
     elif [[ -n "${unattested}" ]]; then
         "${scripts}/flash-confirm" "${question[@]}" "${battery[@]}" \
             || refuse "this test build needs the owner at a terminal"
+    elif [[ "$1" == chat ]]; then
+        "${scripts}/flash-confirm" "${question[@]}" \
+            || refuse "the owner approved only the first write in the chat, so the repetition needs the owner at a terminal"
     elif [[ "$1" == restarted ]]; then
         "${scripts}/flash-confirm" "${question[@]}" \
             || refuse "the recovery computer restarted since the first write, so the repetition needs the owner at a terminal"
@@ -423,7 +442,7 @@ flash() {
     check_build
     check_permission
     make_package
-    [[ "${mode}" != unattended || "${package_sha256}" == "${approved_sha256}" ]] \
+    [[ -z "${approved_sha256}" || "${package_sha256}" == "${approved_sha256}" ]] \
         || refuse "the package of this commit has another SHA-256 than the argument: ${package_sha256}"
     check_image
     collect_programs
@@ -563,16 +582,19 @@ repeat() {
     # The permission for a session without the owner covers no repetition.
     [[ "${mode}" != unattended ]] || mode=bootstrap
     check_permission
-    if [[ "${boot}" == same ]]; then
-        confirm_write no-battery
-    else
+    if [[ "${boot}" != same ]]; then
         confirm_write restarted
+    elif [[ "${earlier[owner]:-}" == chat ]]; then
+        confirm_write chat
+    else
+        confirm_write no-battery
     fi
     write_expected repeat
     copy_to "${attempt}" "${work}/expected"
     start_and_wait repeat
 }
 
+approved_sha256=""
 case "${action}" in
     check)
         build_images
@@ -588,6 +610,10 @@ case "${action}" in
         ;;
     flash)
         mode=normal
+        flash
+        ;;
+    approved)
+        mode=normal approved_sha256="$3"
         flash
         ;;
     bootstrap)

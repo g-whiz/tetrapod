@@ -45,7 +45,7 @@ Section 3 of `docs/design/device-access.md` defines the unit, download mode, the
 | `crates/vave-unit` | Rust | Raspberry Pi 2 | Sends messages, and decodes answers and records (Section 9) |
 | `tools/ram-reader/` | Assembly | The unit, from RAM | Answers reads of the records (Section 10) |
 
-`scripts/flash-common.bash` holds what `flash-gate`, `flash-confirm`, `flash-attest`, and `flash-forget-failure` share. The scripts call the Raspberry Pi 2 the recovery computer. The recipes are `flash-check IMAGE`, `flash IMAGE`, `flash-bootstrap`, `flash-bootstrap-unattended PACKAGE_SHA256`, `flash-repeat`, `flash-attest`, `flash-forget-failure`, `unit-power on|off`, `unit COMMAND`, `unit-restart`, `unit-prove NAME`, `unit-step NUMBER`, `unit-step-unattended NUMBER`, and `unit-timing LEVEL`.
+`scripts/flash-common.bash` holds what `flash-gate`, `flash-confirm`, `flash-attest`, and `flash-forget-failure` share. The scripts call the Raspberry Pi 2 the recovery computer. The recipes are `flash-check IMAGE`, `flash IMAGE`, `flash-approved IMAGE PACKAGE_SHA256`, `flash-bootstrap`, `flash-bootstrap-unattended PACKAGE_SHA256`, `flash-repeat`, `flash-attest`, `flash-forget-failure`, `unit-power on|off`, `unit COMMAND`, `unit-restart`, `unit-prove NAME`, `unit-step NUMBER`, `unit-step-unattended NUMBER`, and `unit-timing LEVEL`.
 
 `flash-check` makes only the checks of the build and the package, and it prints the two hashes of the recovery core and the features. It contacts neither the Raspberry Pi 2 nor the unit, and it reads neither the settings nor the attestation, so that it also works before a bootstrap session.
 
@@ -239,11 +239,18 @@ The normal mode asks the same in these cases:
 - For an audible build.
 - For a test build whose core hash, dependency hash, or features the attestation does not name (owner decision, Section 5.2 of `docs/design/device-access.md`). `flash-gate` prints one line before the questions, for example `not attested, so the owner decides: the core hash, the dependency hash`. An audible build gets the same line. Without a terminal, the gate refuses such a build before the emulator checks.
 
-For any other test build, the normal mode asks only about the battery, and only if a recent count is missing. Apart from the one session of Section 7.4, whose permission is used, no other build is written without the owner. The battery question shows the last stored count and its age, so an old low count is visible. A recent count below 565 refuses, and no answer replaces it.
+For any other test build, the normal mode asks only about the battery, and only if a recent count is missing. Apart from `just flash-approved`, and from the one session of Section 7.4, whose permission is used, no other build is written without the owner's answers. The battery question shows the last stored count and its age, so an old low count is visible. A recent count below 565 refuses, and no answer replaces it.
 
 The script reads `/dev/tty` and ignores standard input, so a pipe cannot answer, and a shell without a controlling terminal refuses. This assumes that the shell tool of an agent has no such terminal. The script also refuses inside `tmux`, `screen`, and `herdr`, because another process can type into them, and it asks for a plain terminal window.
 
 The script discards what was typed before a question appears. No option or environment variable replaces an answer. An agent that opens a pseudo-terminal on purpose can still answer. SAFE-16 forbids that, and no program here can detect it.
+
+`just flash-approved IMAGE PACKAGE_SHA256` is the normal mode without questions, for the coordinating agent after the owner's approval in the chat (OD-223, Section 5.2 of `docs/design/device-access.md`). It differs from `just flash` in these points:
+
+- The argument is the whole SHA-256 that `just flash-check IMAGE` printed for the same commit in the same worktree. Another package refuses with `the package of this commit has another SHA-256 than the argument` before any contact.
+- Without a recent battery count it refuses, and no answer replaces the count.
+- The list of expected values holds `owner = chat`, and the output of the gate and of `flash-unit` says that nobody answered at a terminal.
+- `just flash-repeat` needs the owner's answers after such a write, also for an attested test build.
 
 ### 7.2. Bootstrap Session
 
@@ -472,7 +479,7 @@ After any other end of the write, the marker stays, and the script prints the st
 
 While the marker exists, every recipe that would write another package or restart the unit refuses. These include `unit test`, `unit download-mode`, `unit-restart`, and `unit-prove`. A marker that cannot be read counts as a marker.
 
-`just flash-repeat` is the one repetition that Section 5.3 allows, and someone has to start it on purpose. It accepts only the package that the marker names, and leaves out the battery check of step 2, because nothing can read the battery in download mode. It still ends the keep-alive session and takes the lock of the keep-alive program. It reads the settings and the attestation again and needs the same permission as the first attempt: the two hashes and the features of the attestation, or the questions of Section 7.1.
+`just flash-repeat` is the one repetition that Section 5.3 allows, and someone has to start it on purpose. It accepts only the package that the marker names, and leaves out the battery check of step 2, because nothing can read the battery in download mode. It still ends the keep-alive session and takes the lock of the keep-alive program. It reads the settings and the attestation again and needs the same permission as the first attempt: the two hashes and the features of the attestation, or the questions of Section 7.1. After a write of `just flash-approved`, it always asks these questions.
 
 If the marker records undervoltage, `flash-repeat` refuses with `undervoltage during the write`. The marker also holds the start of the count in the kernel log, so an event counts even if the script died before it could record one. After a restart of the Raspberry Pi 2 the old log is gone, and nobody can tell whether the supply held, so the repetition then needs the owner's answers for a test build too.
 
@@ -594,6 +601,7 @@ A flash write in the same session should work afterwards, because the loader ins
 - A start that arrives after the cancellation must not write, and an open outcome must not look like a refusal.
 - One case runs the whole session of Section 7.2, from the first attestation to the first unattended write. `unit-prove` must store a proof only with the exit status of `vave-unit` and the reason in the boot record. A failure or an unclear end must block the rest of the session, the attestation, and another write of that recovery core, and a check that could not be made must store nothing. Two starts without REC must store nothing either, and the third must count as a failure. For `rec`, only an unchanged or lost boot record may give a proof. Other programs in the worktree must have no effect, and a changed program of the session must refuse. A check has to go on after its connection has ended, and it must trigger nothing if the failure cannot be stored.
 - `flash` has to write an audible build and a test build with foreign hashes or features only after the owner's answers, also with the first part of the attestation alone. With one foreign hash, it has to refuse without a terminal, with piped answers, with variables that name the owner, inside `tmux`, and after each wrong answer. With a stored failure, it has to refuse in each case, also if the failure cannot be read.
+- `flash-approved` has to write an audible build and a test build with foreign hashes, and to record `owner = chat`. It has to refuse a wrong SHA-256, a missing, old, or low battery count, a worktree with changes, a failed check, a stored failure, and an incomplete write. The repetition of its write has to refuse without the owner.
 - `flash-attest` has to write the file only after the last `yes`, and to replace one only after another. Without a terminal, inside `tmux`, with two different backups, with a missing proof, with proofs of another build, or with a wrong value it has to refuse.
 - `flash-forget-failure` has to delete the failure and every proof of its build, and nothing of another build. Without a terminal, inside `tmux` or `herdr`, with a wrong code, without the `yes`, or during a check it has to change nothing.
 - A step has to refuse without the four proofs, out of order, with a stored failure, and while a stop exists. A step that does not pass has to leave the stop, and then no write, restart, proof, or message may reach the unit. Times that are incomplete leave none.

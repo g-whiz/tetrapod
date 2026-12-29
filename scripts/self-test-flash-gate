@@ -3321,7 +3321,7 @@ case_attest_needs_the_owner() {
 
 # Sets approved to the SHA-256 that the check names for the package of this commit.
 approve() {
-    unattended 0 flash-gate check vave-firmware-test
+    unattended 0 flash-gate check "${1:-vave-firmware-test}"
     approved="$(sed -n 's/^ *package SHA-256 *\([0-9a-f]\{64\}\)$/\1/p' output)"
     [[ -n "${approved}" ]] || fail "the check names no SHA-256"
 }
@@ -3332,6 +3332,118 @@ unattended_refuses() {
     unattended 1 flash-gate bootstrap-unattended "${approved}"
     contains output "refused: $1"
     nothing_written
+}
+
+# $1 is the message, and $2 the image.
+approved_refuses() {
+    approve "${2:-vave-firmware}"
+    : >fake/commands
+    unattended 1 flash-gate approved "${2:-vave-firmware}" "${approved}"
+    contains output "refused: $1"
+    same "$(count --yes)" 0
+    same "$(count 'm-flasher restart')" 0
+}
+
+case_approved_writes_an_audible_build_that_is_not_attested() {
+    forget_second_part
+    approve vave-firmware
+    unattended 0 flash-gate approved vave-firmware "${approved}"
+    contains output "not attested, so the owner decides: the core hash, the dependency hash"
+    contains output "no answers at a terminal, because the caller says that the owner approved this write in the chat"
+    contains output "done: the package is written and the unit answers"
+    contains "$(compgen -G "${FAKE_DIRECTORY}/runs/*/write/messages")" "Nobody answered at a terminal."
+    contains "$(compgen -G "${FAKE_DIRECTORY}/runs/*/write/expected")" "owner = chat"
+    contains "$(compgen -G "${FAKE_DIRECTORY}/runs/*/write/expected")" "kind = audible"
+    same "$(hash_of "$(newest_package)")" "${approved}"
+    in_order "check silence raw vave-firmware-test" "check sound application of vave-firmware," \
+        "check recovery application of vave-firmware,raw vave-firmware-test," "uhubctl off" "m-flasher firmware"
+    same "$(count --yes)" 1
+    [[ ! -e "${FAKE_DIRECTORY}/bootstrap" ]] || fail "there is a record of a session"
+}
+
+case_approved_writes_a_test_build_with_other_hashes() {
+    attest core_hash "$(hash_of unit/m-flasher)"
+    approve
+    unattended 0 flash-gate approved vave-firmware-test "${approved}"
+    contains "$(compgen -G "${FAKE_DIRECTORY}/runs/*/write/expected")" "owner = chat"
+    # The approval was for one write.
+    unattended 1 flash-gate flash vave-firmware-test
+    contains output "refused: not attested, so the build needs the owner at a terminal: the core hash"
+    same "$(count --yes)" 1
+}
+
+case_approved_refuses_another_package() {
+    unattended 1 flash-gate approved vave-firmware "$(hash_of unit/first.bin)"
+    contains output "refused: the package of this commit has another SHA-256 than the argument: "
+    nothing_written
+    same "$(count 'ssh ')" 0
+    approve vave-firmware-test
+    unattended 1 flash-gate approved vave-firmware "${approved}"
+    contains output "refused: the package of this commit has another SHA-256 than the argument: "
+    unattended 2 flash-gate approved vave-firmware
+    unattended 2 flash-gate approved vave-firmware "${approved:0:8}"
+    unattended 2 flash-gate approved vave-prototype "${approved}"
+    nothing_written
+}
+
+case_approved_refuses_without_a_recent_battery_count() {
+    stop_clock
+    fake battery unknown
+    approved_refuses "no battery count from the last 10 minutes"
+    fake battery 700
+    fake status-age 601
+    approved_refuses "no battery count from the last 10 minutes. The last count was 700, 601 s ago"
+    # No answer replaces the count either.
+    attended 1 yes yes yes -- flash-gate approved vave-firmware "${approved}"
+    contains output "refused: no battery count from the last 10 minutes"
+    nothing_written
+}
+
+case_approved_refuses_a_low_battery_count() {
+    fake battery 564
+    approved_refuses "the battery count is below 565"
+    nothing_written
+}
+
+case_approved_refuses_a_worktree_with_changes() {
+    approve vave-firmware
+    printf 'a change\n' >>repository/tone
+    unattended 1 flash-gate approved vave-firmware "${approved}"
+    contains output "refused: the worktree has changes"
+    nothing_written
+}
+
+case_approved_refuses_a_failed_check() {
+    approve vave-firmware
+    fake check-sound "the wrong level"
+    unattended 1 flash-gate approved vave-firmware "${approved}"
+    contains output "refused: the emulator check sound failed"
+    fake check-sound ""
+    printf 'other\n' >unit/first.bin
+    unattended 1 flash-gate approved vave-firmware "${approved}"
+    contains output "refused: backup 1 does not match the attestation"
+    nothing_written
+}
+
+case_approved_refuses_a_stored_failure() {
+    has_failed
+    printf 'running\n' >fake/unit
+    approved_refuses "usb-recovery has failed on the unit with this recovery core"
+    approved_refuses "usb-recovery has failed on the unit with this recovery core" vave-firmware-test
+}
+
+case_approved_write_that_fails_needs_the_owner() {
+    approve
+    fake write failed
+    unattended 1 flash-gate approved vave-firmware-test "${approved}"
+    contains output "failed: the write is not verified"
+    same "$(count 'm-flasher restart')" 0
+    [[ -e "${marker}" ]] || fail "there is no write marker"
+    unattended 1 flash-gate approved vave-firmware-test "${approved}"
+    contains output "refused: an earlier write is incomplete"
+    repeat_refuses "the owner approved only the first write in the chat, so the repetition needs the owner at a terminal"
+    fake write good
+    attended 0 @digits yes yes -- flash-gate repeat
 }
 
 # The build of an unattended session on the unit, with every proof but that of REC.
