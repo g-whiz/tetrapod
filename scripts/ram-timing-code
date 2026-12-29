@@ -27,6 +27,7 @@ START, END = 0x01C31000, 0x01C7F000
 REGISTERS = {0x10800, 0x10804, 0x10808, 0x01EEE218, 0x01EEE344}
 START_OF_LOAD = "<vave_kernels::load::FullLoad>::start_with"
 TRACK = "<vave_kernels::load::track::Track>::render"
+DRIVE = "<vave_dsp::distortion::Input>::drive"
 REVERB = "<vave_dsp::reverb::Tank>::cross::<vave_dsp::reverb::"
 # Constants of the kernels that look like an address and are none, each with the
 # functions that may hold it. A new one needs a look at the instructions around it
@@ -40,8 +41,11 @@ NUMBERS = {
     0x20000: ["<vave_dsp::decoder::Decoder>::render"],
     # 2^32 / 22,058.8, the step of the moving diffusers of the reverb at 1 Hz.
     0x2F891: ["<vave_dsp::reverb::Movement>::new", REVERB + "Glide>", REVERB + "Rest>"],
-    # The mask for the bytes of all whole groups of 4 samples in the filter.
-    0x3FFF0: ["<vave_dsp::filter::Filter>::process", TRACK],
+    # The mask for the bytes of all whole groups of 4 samples in the filter, and in the drive
+    # of the distortion.
+    0x3FFF0: ["<vave_dsp::filter::Filter>::process", TRACK, DRIVE],
+    # The mask for the bytes of all whole pairs of samples ahead of a curve.
+    0x3FFF8: [DRIVE],
     # 2^24 / 64, the step of the decoder at its lowest speed.
     0x40000: [START_OF_LOAD, TRACK],
     # 500.25 * 2^16, the delay of the full load in frames of its line.
@@ -68,6 +72,8 @@ LEAVES = re.compile(r"goto\b|rts\b|\{[^}]*\bpc\b[^}]*\} = \[sp\+\+\]|pc = ")
 CONDITION = re.compile(r"if.*\{$")
 # More instructions than one condition can cover.
 CONDITIONAL = 16
+# A jump to an address from a table: its place, the address in it, and the jump.
+ADDRESS_JUMP = re.compile(r"(r\d+) = (\d+)\n(r\d+) = \[\1\+r\d+<<2\]\ngoto \3")
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 NUMBER = re.compile(r"(?<![\w])-?(?:0x[0-9A-Fa-f]+|\d+)\b")
 # Every word that an instruction may hold. No interrupt, special register, cache,
@@ -239,7 +245,7 @@ class Code:
         reached, tables = {}, []
         paths = list(self.starts)
         while paths:
-            address, since_condition = paths.pop(), CONDITIONAL
+            address, since_condition, last = paths.pop(), CONDITIONAL, []
             while address not in reached:
                 instruction, after = self.decode(address)
                 reached[address] = instruction
@@ -252,6 +258,11 @@ class Code:
                     tables.append((after, table[1]))
                 since_condition = 0 if CONDITION.match(code) else since_condition + 1
                 if table or LEAVES.match(code) and since_condition >= CONDITIONAL:
+                    break
+                last = [*last[-2:], code]
+                # Behind such a jump lies its table, so no condition can let a path go on there.
+                address_jump = ADDRESS_JUMP.fullmatch("\n".join(last))
+                if address_jump and int(address_jump[2]) == (after + 3) & ~3:
                     break
                 address = after
             while not paths and tables:
