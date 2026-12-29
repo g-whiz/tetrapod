@@ -89,7 +89,7 @@ On 2026-12-22 the owner approved M-Bootloader in place of the recovery dongle. M
 
 ### 5.2. Bootstrap Rule
 
-The owner decided on 2026-12-29 that a flash with the owner at the terminal needs no bootstrap session, no proofs, and no new attestation, whatever hash has changed: "enough with the safety proofs. that's why we're using rust" (OD-221 in Section 3 of `docs/design/architecture.md`). The way back does not depend on the firmware, because M-Bootloader answers REC at power-on and lies outside the application area. `just flash` says what differs from the attestation, and then asks the owner the same questions for a test build as for an audible build.
+The owner decided on 2026-12-29 that a flash with the owner at the terminal needs no bootstrap session, no proofs, and no new attestation, whatever hash has changed (OD-221 in Section 3 of `docs/design/architecture.md`, with the reason). `just flash` says what differs from the attestation, and then asks the owner the same questions for a test build as for an audible build.
 
 The rest of this section is a proposal for unattended flashing. Nobody can hold REC then, so the way back rests on the recovery functions. Only the unit can show that they work. Agents flash a build unattended only if a bootstrap session has proven its recovery core. A new session is needed for that in these cases:
 
@@ -127,7 +127,7 @@ On 2026-12-28 the owner asked the coordinating agent: "Can you relax the rules a
 
 The permission was used on 2026-12-28, so every later bootstrap session needs the owner again. The second session of that day had the owner at the unit (Section 4.11 of `docs/research/device-safety.md`). Section 7.4 of `docs/design/flash-gate.md` describes the commands.
 
-If a function fails, the session ends. The failure is stored for the two hashes of that build, and the attestation does not get them. Before agents flash the corrected build unattended, it needs a new bootstrap session. `just flash` shows a stored failure to the owner, who decides at the terminal whether to write a build with these hashes all the same (OD-221). An unclear result counts as a failure.
+If a function fails, the session ends. The failure is stored for the two hashes of that build, and the attestation does not get them. Before agents flash the corrected build unattended, it needs a new bootstrap session. No build with these hashes is written, also not with the owner at the terminal, until the owner clears the failure (Section 8.2). An unclear result counts as a failure.
 
 If a check could not be made because nothing had triggered the function yet, nothing is stored, and the step can be repeated. The exception is a count of starts that does not return to 0 before the trigger. That is a fault of the recovery core, so the function counts as failed. The step can also be repeated, at most twice in a session, if the unit starts normally because REC was not held. Section 7.2 of `docs/design/flash-gate.md` lists these cases.
 
@@ -187,7 +187,7 @@ Repeating a failed or interrupted write (Section 5.3) is also a write. After an 
 | Enter download mode and read the flash | Allowed after the first session |
 | Run the RAM reader of Section 10 of `docs/design/flash-gate.md` in download mode | Allowed (proposal), because it only reads and is gone after a restart |
 | Run the timing program of `docs/design/ram-timing.md` in download mode with `just unit-timing` | Allowed by the owner on 2026-12-23, as described below |
-| Flash a test build whose core hash, dependency hash, or features are not attested, or whose recovery core has a stored failure | The owner's answers at the terminal, beside the unit (OD-221, Section 5.2) |
+| Flash a test build whose core hash, dependency hash, or features are not attested | The owner's answers at the terminal, beside the unit (OD-221, Section 5.2) |
 | `m-flasher restore --keep-bootloader` | Approval, because it can write unit data |
 | `m-flasher restore` without that option | Approval that names the boot area. A backup from before the installation of M-Bootloader removes it, so every other restore uses the option. |
 | Install a factory or third-party package | Approval |
@@ -410,7 +410,7 @@ The origin "Owner" marks a condition of Section 5.1. The others are proposals.
 | The emulator tests pass | Owner | The recipe runs the package: it boots, answers MIDI, and plays sound with no fault. The sound is recorded from the USB audio output, or from the mix before the silence stage. `fm1-live --usb` records USB audio to the file that `FM1_USB_WAV` names, in its `--bench` and `--shot` modes. | Speed, and faults that only the chip shows |
 | The recovery functions are present and work | Owner | Emulator tests trigger the watchdog and the failed-boot counter | Entry into download mode. The emulator ignores the core reset, and no model of the ROM's download mode was found. |
 | The recovery core is the one proven on the unit, or the owner approves the write | Owner, for the second case (OD-221) | The core hash and the dependency hash equal the attested ones, and the attestation names the date of each trigger in Section 5.2. Otherwise the owner confirms the write at the keyboard. Bootstrap mode leaves the comparison out. | The triggers themselves, and that the owner is the one who confirms |
-| No recovery function has failed with this recovery core, or the owner accepts the failure | Owner, for the second case (OD-221) | The recovery computer holds the stored failures. In normal mode the recipe shows the one for these two hashes, and the owner confirms at the keyboard. Every other flash refuses. | That the owner is the one who confirms |
+| No recovery function has failed with this recovery core | Proposal | The recovery computer holds the stored failures, and the recipe refuses a build with the two hashes of one, in both modes | Whether a stored failure is false |
 | The hashes cover all unsafe code | Proposal | The compiler reports each file with unsafe code, and Cargo each crate and feature. The recipe refuses a file or a crate that the hashes do not cover, in both modes. In normal mode, a feature that the attestation does not name needs the owner's confirmation (Section 5.1 of `docs/design/flash-gate.md`). | Unsafe code from a macro of an outside crate, and a listed function that is safe only by its name |
 | The parameters of the recovery core are right | Proposal | Read the three parameters from the package, and compare them with the table in Section 9.1. Every audible build has the values of a release build. | - |
 | The build comes from a clean commit and the pinned toolchain | Proposal | Compare with git, and compare versions and checksums | - |
@@ -449,7 +449,7 @@ The owner confirms the second part after a successful bootstrap session, whose s
 
 Without the first part, the recipe refuses to flash in either mode. The second part serves only unattended flashing. Without one that matches the build, the recipe writes the build only with the owner's answers at the terminal (owner decision of 2026-12-29, OD-221). After each later bootstrap session that succeeds, the owner replaces the second part.
 
-A recovery function that failed blocks unattended flashes and bootstrap sessions of every build with the same two hashes until the owner clears the stored failure with `just flash-forget-failure` (Section 7.2 of `docs/design/flash-gate.md`). An agent MUST NOT run this recipe, answer its questions, or delete or change the stored failures and proofs in another way, because they decide whether an attestation may be written.
+A recovery function that failed blocks every build with the same two hashes until the owner clears the stored failure with `just flash-forget-failure` (Section 7.2 of `docs/design/flash-gate.md`). An agent MUST NOT run this recipe, answer its questions, or delete or change the stored failures and proofs in another way, because they decide whether an attestation may be written.
 
 Neither the attestation nor its values enter the repository.
 

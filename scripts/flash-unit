@@ -17,7 +17,6 @@ usage: flash-unit prepare DIRECTORY
        flash-unit hash-backups FILE FILE
        flash-unit proofs DIRECTORY
        flash-unit failures DIRECTORY
-       flash-unit failure DIRECTORY CORE DEPENDENCIES
        flash-unit forget DIRECTORY CODE
        flash-unit identity DIRECTORY M_FLASHER SHA256 LOCATION PORT PROGRAMS
        flash-unit restart DIRECTORY M_FLASHER SHA256 LOCATION PORT PROGRAMS
@@ -55,8 +54,6 @@ copied into DIRECTORY.
                   session, and the date on which each function was proven in it
   failures        print each stored failure of a recovery function, and the stop of
                   a session, after a line with its code
-  failure         print the stored failure of the recovery core with these two
-                  hashes, or nothing
   forget          delete the failure with this code, the proofs of its build, and
                   the note that the build is on the unit in a bootstrap session.
                   For the code of a stop, delete only the stop. Print what comes
@@ -286,7 +283,7 @@ read_expected() {
     while IFS=' ' read -r name _ value; do
         expected[${name}]="${value}"
     done <"${attempt}/expected"
-    for name in failure commit kind core_hash dependency_hash features product_id package_sha256 written_end mode battery flash_chip m_bootloader_version \
+    for name in commit kind core_hash dependency_hash features product_id package_sha256 written_end mode battery flash_chip m_bootloader_version \
         backup_1 backup_1_sha256 backup_2 backup_2_sha256 backup_directory \
         m_flasher m_flasher_sha256 uhubctl_location uhubctl_port owner; do
         [[ -n "${expected[${name}]:-}" ]] || refuse "the expected value ${name} is missing"
@@ -758,12 +755,11 @@ failure_file() {
     printf '%s/failed-%s-%s\n' "${directory}" "$1" "$2"
 }
 
-# $3 is the code of a failure that the owner has accepted.
 check_not_failed() {
     local file
     file="$(failure_file "$1" "$2")"
-    [[ ! -e "${file}" || "$(failure_code "${file}")" == "${3:-}" ]] \
-        || refuse "$(value_in name "${file}") has failed on the unit with this recovery core. Only the owner can write the build all the same, with just flash at a terminal, or clear a false failure, with just flash-forget-failure"
+    [[ ! -e "${file}" ]] \
+        || refuse "$(value_in name "${file}") has failed on the unit with this recovery core, so a build with it is neither written nor proven. A corrected build has another one. Only the owner can clear a false failure, with just flash-forget-failure"
 }
 
 # Sets run to that of the bootstrap session whose build is on the unit. Its
@@ -897,7 +893,7 @@ write() {
     boot_id="$(</proc/sys/kernel/random/boot_id)"
     if [[ "${kind}" == write ]]; then
         check_no_marker
-        check_not_failed "${expected[core_hash]}" "${expected[dependency_hash]}" "${expected[failure]}"
+        check_not_failed "${expected[core_hash]}" "${expected[dependency_hash]}"
     else
         check_repetition
         [[ "${marker[run]}" == "${run}" && "${marker[package_sha256]}" == "${expected[package_sha256]}" ]] \
@@ -1529,17 +1525,13 @@ failure_code() {
     sha256sum <"$1" | cut -c 1-8
 }
 
-print_failures() {
+failures() {
     local file
-    for file in "$@"; do
+    for file in "${directory}"/failed-* "${directory}/stopped"; do
         [[ -e "${file}" && "${file}" != *.part ]] || continue
         printf 'code = %s\n' "$(failure_code "${file}")"
         cat -- "${file}"
     done
-}
-
-failures() {
-    print_failures "${directory}"/failed-* "${directory}/stopped"
 }
 
 forget() {
@@ -1563,7 +1555,7 @@ forget() {
     rm -f -- "${directory}/normal-starts"
     # The last step, so an interrupted run still blocks the build.
     rm -- "${failed}"
-    printf 'The next step is: just flash-bootstrap\n'
+    printf 'To prove the functions again, the next step is: just flash-bootstrap\n'
 }
 
 power() {
@@ -1718,10 +1710,6 @@ main() {
         2:failures)
             directory="$2"
             failures
-            ;;
-        4:failure)
-            directory="$2"
-            print_failures "$(failure_file "$3" "$4")"
             ;;
         3:forget)
             directory="$2"

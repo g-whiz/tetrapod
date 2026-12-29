@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-28 |
+| Date | 2026-12-29 |
 | Applies to | The crate `vave-ram-timing`, its checks, and the recipe `unit-timing` |
 
 ## Abstract

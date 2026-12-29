@@ -25,8 +25,7 @@ vave-firmware-test.
              computer. Reads neither the settings nor the attestation.
   flash      check IMAGE, compare its recovery core and its features with the
              attestation, and write it. The owner has to answer at a terminal for an
-             audible build, for one that differs from the attestation, and for one
-             whose recovery core has a stored failure.
+             audible build and for one that differs from the attestation.
   bootstrap  the same for the test build, without comparing it with the
              attestation. Always needs the owner at a terminal.
   bootstrap-unattended
@@ -301,19 +300,6 @@ check_permission() {
         || refuse "not attested, so the build needs the owner at a terminal: ${unattested}"
 }
 
-# Sets failure to the code of the stored failure that the owner accepts, or to none.
-confirm_failure() {
-    local report
-    failure=none
-    report="$(remote_unit failure "${settings[host_directory]}" "${core_hash}" "${dependency_hash}")" \
-        || refuse "the recovery computer cannot say whether a recovery function has failed"
-    [[ -n "${report}" ]] || return 0
-    "${scripts}/flash-confirm" failure "${report}" \
-        || refuse "a recovery function has failed on the unit with this recovery core, so the build needs the owner at a terminal"
-    failure="${report#code = }"
-    failure="${failure%%$'\n'*}"
-}
-
 # The owner's answers count only for this run. Sets owner to yes after a write
 # that the owner approved. With restarted, the recovery computer has restarted
 # since the first write, so it cannot show whether the supply held.
@@ -321,12 +307,9 @@ confirm_failure() {
 confirm_write() {
     local -a question=(write "${commit}" "${kind}" "${features}" "0x04000..${written_end}" "${package_sha256}")
     local -a battery=()
-    owner=yes failure=none
+    owner=yes
     [[ "$1" != battery ]] || battery=(battery "${battery_message}")
-    if [[ "${mode}" == normal ]]; then
-        [[ -z "${unattested}" ]] || step "not attested, so the owner decides: ${unattested}"
-        confirm_failure
-    fi
+    [[ -z "${unattested}" ]] || step "not attested, so the owner decides: ${unattested}"
     if [[ "${mode}" == unattended ]]; then
         owner=no
         [[ "$1" == no-battery ]] || refuse "${battery_message}"
@@ -336,7 +319,7 @@ confirm_write() {
     elif [[ "${kind}" == audible ]]; then
         "${scripts}/flash-confirm" "${question[@]}" "${battery[@]}" \
             || refuse "an audible build needs the owner at a terminal"
-    elif [[ -n "${unattested}" || "${failure}" != none ]]; then
+    elif [[ -n "${unattested}" ]]; then
         "${scripts}/flash-confirm" "${question[@]}" "${battery[@]}" \
             || refuse "this test build needs the owner at a terminal"
     elif [[ "$1" == restarted ]]; then
@@ -355,13 +338,13 @@ check_attempt() {
         || refuse "the recovery computer named no directory for the run"
 }
 
-expected_names=(commit kind mode battery owner failure core_hash dependency_hash features product_id package_sha256 written_end
+expected_names=(commit kind mode battery owner core_hash dependency_hash features product_id package_sha256 written_end
     flash_chip m_bootloader_version backup_1 backup_1_sha256 backup_2 backup_2_sha256 backup_directory
     m_flasher m_flasher_sha256 uhubctl_location uhubctl_port)
 
 write_expected() {
     printf '%s = %s\n' \
-        commit "${commit}" kind "${kind}" mode "${mode}" battery "$1" owner "${owner}" failure "${failure}" \
+        commit "${commit}" kind "${kind}" mode "${mode}" battery "$1" owner "${owner}" \
         core_hash "${core_hash}" dependency_hash "${dependency_hash}" features "${features}" product_id "${product_ids[${kind}]}" \
         package_sha256 "${package_sha256}" written_end "${written_end}" \
         flash_chip "${attested[flash_chip]}" m_bootloader_version "${attested[m_bootloader_version]}" \

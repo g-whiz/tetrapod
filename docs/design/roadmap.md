@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Draft |
-| Date | 2026-12-28 |
+| Date | 2026-12-29 |
 | Applies to | The order of the work, from the repository to the full feature set |
 
 ## Abstract
@@ -41,7 +41,7 @@ The owner and the agents plan the screens and controls together (OD-48), and `do
 
 The owner judges the interface on the unit and not on the published page (OD-133). The project therefore proposes to build a firmware with the interface for the unit before further work on the page. It takes the drivers for the screen and the controls from M5, and waits for neither the rest of M4 nor the rest of M5.
 
-The owner can flash this firmware at the terminal without a bootstrap session (OD-221). A build with sound is an audible build, so the owner has to approve each one in the current session and be present (SAFE-20 in Section 4 of the same document).
+The owner can flash this firmware at the terminal without a bootstrap session (OD-221). A build with sound is an audible build, so the owner has to approve each one in the current session and be present (SAFE-20 in Section 4 of `docs/design/device-access.md`).
 
 The sampler of the page shows filled chops (OD-134) and plays the real recordings (OD-137). Section 5.3 of `docs/design/interface-code.md` lists what has to be true before this page is published.
 
