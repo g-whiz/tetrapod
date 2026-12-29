@@ -453,18 +453,32 @@ U3 needs a start after U2, because the measurement takes no input until the next
 
 ### 8.2. Time of the Scenes in the Release Build
 
-The time of the emulator says nothing about the caches, so `just check-device-sound` also plays each scene of the demo song in the time of the model in Section 2.5.9 of `docs/research/hardware.md`. Each scene runs on a board of its own, for three looks of about a second. The check fails if a block is late, if the scene does not sound, or if any look has fewer than 15 pictures a second. The limit is a proposal. A second run first assigns four modulators, one of each kind, on the drums and on both synthesizers through the controls.
+The time of the emulator says nothing about the caches, so `just check-device-sound` also plays each scene of the demo song in the time of the model in Section 2.5.9 of `docs/research/hardware.md`. Each scene runs on a board of its own, for three looks of about a second and then with turning knobs. The check fails if a block is late, if the scene does not sound, or if any look has fewer than 15 pictures a second. The limit is a proposal. A further run first assigns four modulators, one of each kind, on the drums and on both synthesizers through the controls.
 
 In this model, each core takes the time of its own instructions and of its own missing lines, and both share the caches. The release build with the engine on both cores gave these shares (calculated by the model, on 2026-12-29):
 
-| Scene | Mean block | Slowest block | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | 38.8% | 49.8% | 4.1% | 12.2% | 19.0% | At least 23 |
-| 2 | 42.2% | 53.3% | 0.2% | 12.3% | 19.5% | At least 22 |
-| 3 | 39.2% | 49.7% | 2.3% | 12.2% | 17.5% | At least 23 |
-| 4 | 40.2% | 52.7% | 0.7% | 12.4% | 18.5% | At least 23 |
+| Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 38.4% | 46.9% | 45.9% | 48.4% | 3.9% | 12.1% | 20.5% | At least 23 |
+| 2 | 42.2% | 53.4% | 53.0% | 55.8% | 0.2% | 12.1% | 20.4% | At least 23 |
+| 3 | 39.0% | 49.5% | 48.6% | 52.0% | 2.1% | 12.0% | 18.2% | At least 24 |
+| 4 | 39.8% | 51.7% | 51.3% | 54.9% | 0.5% | 12.2% | 18.5% | At least 23 |
 
 - The blocks are those that CPU0 counts, with its waits. They have 256 frames. A job of CPU1 stands for 128 frames, and its share is that of these 128.
+- The breaks are the recorded ones, which the sampler reads from the flash.
+- For the two columns with knobs, one of the four value knobs turns by one step every 20 ms, for about a second on each screen. The check also fails if a block is late then.
+- The slots for insert effects are empty.
+
+The recipe then plays the scenes again with a filter, a distortion, and an equalizer on each track, all with their defaults. These are the most expensive kinds, and the controls of the front panel put them there. The check fails for the same reasons (measured in the same model):
+
+| Scene | Mean block | Slowest block | Slowest block while knobs turn on the overview | Slowest block while knobs turn on a page of the drum kit | CPU0 waits for CPU1 | CPU1 works | Longest job of CPU1 | Pictures a second |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 52.8% | 62.7% | 67.9% | 69.3% | 3.7% | 25.1% | 36.3% | At least 22 |
+| 2 | 56.4% | 71.1% | 73.7% | 73.7% | 0.4% | 25.7% | 37.5% | At least 22 |
+| 3 | 53.4% | 68.4% | 69.7% | 68.2% | 2.2% | 25.3% | 37.6% | At least 23 |
+| 4 | 54.4% | 69.0% | 71.6% | 75.4% | 1.0% | 25.8% | 37.3% | At least 23 |
+
+These runs do not move the values of the effects. An equalizer whose bands move needs 42,100 cycles in a block in place of 28,800, by the costs with which `vave-engine` plans.
 - Scene 2 is the slowest one. CPU0 is the core that decides, because it plays the drums and the breaks and mixes the tracks.
 - The demo song uses two simple synthesizer sounds. The songs of the benchmark load CPU1 much more (Section 5.6 of `docs/design/benchmark.md`).
 

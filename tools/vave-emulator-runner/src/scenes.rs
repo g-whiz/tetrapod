@@ -49,6 +49,9 @@ const LEAST_LEVEL: u16 = 500;
 /// The turns of ALGORITHM from an empty slot that lead to a filter, a distortion, and an
 /// equalizer. These are the most expensive kinds, and each one goes into a slot of its own.
 const EFFECTS: [i32; 3] = [1, 2, 3];
+/// The turns of SELECT from the first slot to the last one. The screen opens with the slot that
+/// was selected last.
+const LAST_SLOT: i32 = 2;
 const TRACKS: i32 = 4;
 
 /// What the controls of the front panel do before a scene plays.
@@ -72,6 +75,7 @@ fn add_effects(script: &mut Script) -> Result<(), PrototypeError> {
             script.turn(SELECT, 1)?;
         }
         script.tap(FX)?;
+        script.turn(SELECT, -LAST_SLOT)?;
         for (slot, kind) in EFFECTS.into_iter().enumerate() {
             if slot > 0 {
                 script.turn(SELECT, 1)?;

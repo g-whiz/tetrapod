@@ -113,6 +113,7 @@ Exits 1 when a file fails the check, and 2 when one cannot be read or written.
 const START_LOG: &[u8] = b"vave-firmware: started\n";
 const LIMIT_MS: u64 = 10_000;
 const DRAWING_LIMIT_MS: u64 = 60_000;
+const IN_TIME: [&str; 3] = ["sound-in-time", "effects-in-time", "modulation-in-time"];
 const HOLDS_LOG_REGISTER: &str = "the image holds the address of the log register";
 
 fn main() -> io::Result<ExitCode> {
@@ -156,12 +157,8 @@ fn main() -> io::Result<ExitCode> {
                 Ok(lines_of_code(&words, output))
             });
         }
-        (
-            "sound-in-time" | "effects-in-time" | "modulation-in-time",
-            [image, code, data, interrupt],
-        ) => {
-            let setup = scene_setup(check);
-            return sound_in_time(image, chip_model(code, data, interrupt), setup);
+        (check, [image, code, data, interrupt]) if IN_TIME.contains(&check) => {
+            return sound_in_time(image, chip_model(code, data, interrupt), check);
         }
         ("ram-timing-estimate", [program, output]) => {
             return convert(program, output, |program| {
@@ -338,19 +335,16 @@ fn lines_of_code(words: &[u32], output: &str) -> (Vec<u8>, Option<String>) {
     (bytes, Some(format!("wrote the lines of code to {output}")))
 }
 
-fn scene_setup(check: &str) -> SceneSetup {
-    match check {
-        "effects-in-time" => SceneSetup::Effects,
-        "modulation-in-time" => SceneSetup::Modulators,
-        _ => SceneSetup::Plain,
-    }
-}
-
 fn sound_in_time(
     path: &str,
     model: Result<ChipModel, String>,
-    setup: SceneSetup,
+    check: &str,
 ) -> io::Result<ExitCode> {
+    let setup = match check {
+        "effects-in-time" => SceneSetup::Effects,
+        "modulation-in-time" => SceneSetup::Modulators,
+        _ => SceneSetup::Plain,
+    };
     let image = match fs::read(path) {
         Ok(image) => image,
         Err(error) => return file_error(path, &error),

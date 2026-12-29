@@ -106,6 +106,15 @@ const PAGES: [&str; 7] = [
     "page 6, knobs",
     "page 7, knobs",
 ];
+/// The kinds of insert effects, in the order in which ALGORITHM finds them.
+const EFFECTS: [&str; 6] = [
+    "filter",
+    "distortion",
+    "EQ",
+    "compressor",
+    "gate",
+    "ring modulator",
+];
 /// The white key of a hit of each kind.
 const HITS: [(u8, &str); 6] = [
     (0, "kick"),
@@ -205,6 +214,8 @@ impl Device {
             name(PART, sound);
             self.show_pages(0, hit);
         }
+        name(PART, "effects");
+        self.show_effects();
         name(PART, "demo");
         self.show_chop();
         self.tap(home);
@@ -289,6 +300,47 @@ impl Device {
             self.tap(next);
         }
         self.tap(Control::Button(Button::Home));
+    }
+
+    /// Puts each kind of insert effect into the first slot of a synthesizer and turns the knobs
+    /// on its pages and on those of the delay and the reverb. The slots are empty afterwards.
+    fn show_effects(&mut self) {
+        let [home, fx, edit] = [Button::Home, Button::Fx, Button::Edit].map(Control::Button);
+        self.open(8);
+        self.tap(fx);
+        for kind in EFFECTS {
+            name(SCREEN, "slots");
+            self.turn(Knob::Algorithm, 1);
+            self.measure_picture();
+            name(SCREEN, kind);
+            self.tap(edit);
+            self.turn_effect_pages();
+            self.tap(home);
+        }
+        self.turn(Knob::Algorithm, -6);
+        self.tap(home);
+        self.tap(home);
+        self.tap(black(1));
+        self.tap(fx);
+        name(SCREEN, "sends");
+        self.turn_effect_pages();
+        self.tap(home);
+        self.tap(home);
+    }
+
+    fn turn_effect_pages(&mut self) {
+        for _ in PAGES {
+            self.picture.forget();
+            self.measure_picture();
+            for (knob, detents) in TURNS {
+                self.turn(knob, detents);
+                self.measure_picture();
+            }
+            if !self.is_lit(Button::OctaveUp) {
+                break;
+            }
+            self.tap(Control::Button(Button::OctaveUp));
+        }
     }
 
     fn show_chop(&mut self) {
