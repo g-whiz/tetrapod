@@ -13,7 +13,7 @@ use vave_seq::{
 use crate::{
     Catalogue, LoadError, LoadFault, Project, Settings, SharedModule, SharedPlace,
     code::{self, Section},
-    counts::{PAGE_BYTES, SECTION_HEADER},
+    counts::{CHOP_RESERVED, PAGE_BYTES, SECTION_HEADER},
     value::{self, NO_VALUE},
 };
 
@@ -745,6 +745,9 @@ impl Reader<'_> {
                 input.code(|recording| (recording < Chop::MAX_RECORDINGS).then_some(recording))?;
             let (start, end) = (input.three_bytes()?, input.three_bytes()?);
             let chop = input.in_range(Chop::new(recording, start, end).ok())?;
+            if input.take()? != [0; CHOP_RESERVED] {
+                return Err(input.error(LoadFault::LaterFeature));
+            }
             self.target.set_chop(track, number, chop);
         }
         Ok(())

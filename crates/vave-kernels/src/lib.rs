@@ -179,21 +179,21 @@ const GENERAL: &[Kernel] = &[
     Kernel::new("log2", filters::log2_sweep, (1005, 0x838c_3938_1dfa_9786)),
     Kernel::from_state("modulation", modulation::run, (433, 0x76b5_9fbd_b19c_8ac4)),
     Kernel::from_state("sequencer", sequencer::run, (2509, 0x4a46_e0ec_a7bc_4eb9)),
-    Kernel::from_state("project", project::run, (107, 0x6d7e_c6a0_7e2b_3d91)),
+    Kernel::from_state("project", project::run, (107, 0xb84f_e20e_2328_4e34)),
     Kernel::from_state(
         "store-usual",
         project::run_usual,
-        (57, 0xf2a3_737a_2cfd_5924),
+        (59, 0x1498_78b6_f898_0cff),
     ),
     Kernel::from_state(
         "store-largest",
         project::run_largest,
-        (126, 0x5d92_b93f_d7e2_5e23),
+        (127, 0xcdce_b570_8d97_715c),
     ),
     Kernel::from_state(
         "store-faults",
         project::run_faults,
-        (779, 0x4401_5686_2780_7b45),
+        (798, 0x1ffc_4160_5677_ebb7),
     ),
     Kernel::new(
         "saturating",

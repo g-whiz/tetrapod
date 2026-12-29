@@ -140,7 +140,12 @@ fn clip(random: &mut Random, clip: u8) -> Vec<u8> {
 fn chop(random: &mut Random, number: u8) -> Vec<u8> {
     let recording = small(random, 64);
     let length = u8::from(!is_faulty(random));
-    vec![number, recording, 0, 0, 9, 0, length, 9]
+    let last = u8::from(is_faulty(random));
+    [
+        [number, recording, 0, 0, 9, 0, length, 9],
+        [0, 0, 0, 0, 0, 0, 0, last],
+    ]
+    .concat()
 }
 
 fn records(

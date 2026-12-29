@@ -28,7 +28,8 @@ fn chops_have_their_bytes() {
         Chop::new(5, 0x01_0203, 0x04_0506).unwrap(),
     );
     set_chop(&mut project, 1, 15, Chop::new(63, 0, 256).unwrap());
-    let expected = [2, 5, 3, 2, 1, 6, 5, 4, 15, 63, 0, 0, 0, 0, 1, 0];
+    let chops = [[2, 5, 3, 2, 1, 6, 5, 4], [15, 63, 0, 0, 0, 0, 1, 0]];
+    let expected = chops.map(|chop| [chop, [0; 8]].concat()).concat();
     assert_eq!(section(&project, 0x25), expected);
     assert_eq!(section(&project, 0x21), whole);
 }
