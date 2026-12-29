@@ -390,6 +390,13 @@ pub(crate) fn applied(curve: Curve, value: Norm) -> f32 {
     curve.apply(vave_mod::Sum::new(value.to_f32()))
 }
 
+/// Returns whether a value without a unit is a difference or a threshold in decibels, which a
+/// share or a side never exceeds.
+pub(crate) fn is_decibels(parameter: &Descriptor) -> bool {
+    parameter.unit() == Unit::None
+        && matches!(parameter.curve(), Curve::Linear { min, max } if max - min > 2.0)
+}
+
 /// Moves a value by a number of detents.
 ///
 /// A detent is an entry of a list, a semitone of a pitch or of a frequency, 2 % of a share,
@@ -412,6 +419,8 @@ pub(crate) fn turned(parameter: &Descriptor, value: Norm, detents: i8) -> Norm {
         Curve::Linear { min, max } => {
             let step = if parameter.unit() == Unit::Semitones {
                 1.0
+            } else if is_decibels(parameter) {
+                0.5
             } else {
                 PERCENT_STEP
             };

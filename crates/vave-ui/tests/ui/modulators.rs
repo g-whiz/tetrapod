@@ -141,16 +141,16 @@ fn lfo_that_is_only_held_changes_no_pixel() {
     let before = stage.display.clone();
     stage.press(button(LFO));
     stage.draw();
-    assert!(stage.display == before);
+    assert_eq!(stage.display, before);
     stage.turn(Knob::Three, 9);
     stage.draw();
-    assert!(stage.display != before);
+    assert_ne!(stage.display, before);
     stage.release(button(LFO));
     stage.draw();
     assert!(stage.display != before, "the range shows at the value");
     assign(&mut stage, &[(Knob::Three, -9)]);
     stage.draw();
-    assert!(stage.display == before);
+    assert_eq!(stage.display, before);
 }
 
 #[test]

@@ -15,6 +15,15 @@ pub(super) fn text(parameter: &Descriptor, value: Norm) -> (Label, &'static str)
                 "",
             )
         }
+        _ if sound::is_decibels(parameter) => {
+            let label = match parameter.curve() {
+                Curve::Linear { min, max } if min < 0.0 && max > 0.0 && number > 0.04 => {
+                    Label::new(format_args!("+{}", tenths(number).as_str()))
+                }
+                _ => tenths(number),
+            };
+            (label, "dB")
+        }
         (Unit::Hertz, _) if number >= 999.5 => (tenths(number / 1_000.0), "kHz"),
         (Unit::Hertz, _) if number < 0.995 => (hundredths(number), "Hz"),
         (Unit::Hertz, _) if number < 9.95 => (tenths(number), "Hz"),

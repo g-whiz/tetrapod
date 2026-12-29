@@ -69,7 +69,7 @@ fn state(stage: &Stage) -> Vec<String> {
             session.mixer(),
             session.chops(),
             session.sounds(),
-            session.modulation(),
+            (session.modulation(), session.effects()),
         ));
     }
     seen
@@ -78,14 +78,14 @@ fn state(stage: &Stage) -> Vec<String> {
 /// Checks for each button that its light is on exactly if a short press changes anything, and
 /// for LFO, which works only while it is held, that it is on exactly if it can be held.
 ///
-/// Every press uses up a held HOME, so the comparison is with a press of FX in that case,
+/// Every press uses up a held HOME, so the comparison is with a press of ARP in that case,
 /// which has no function of its own.
 fn check_buttons(stage: &Stage, name: &str) {
     let [low, high] = lights_over_time(stage).map(u64::from);
     let lit = high << 32 | low;
     let mut untouched = stage.fork();
     if stage.held.contains(&button(Button::Home)) {
-        untouched.tap(button(Button::Fx));
+        untouched.tap(button(Button::Arp));
     } else {
         untouched.wait(50);
     }
@@ -180,6 +180,17 @@ fn screens() -> Vec<Stage> {
         stage.tap(button(Button::OctaveUp));
         stages.push(stage);
     }
+    let mut inserts = on_track(2);
+    inserts.tap(button(Button::Fx));
+    stages.push(inserts.fork());
+    inserts.turn(Knob::Algorithm, 1);
+    stages.push(inserts.fork());
+    inserts.tap(button(Button::Edit));
+    stages.push(inserts);
+    let mut sends = device();
+    sends.tap(black(1));
+    sends.tap(button(Button::Fx));
+    stages.push(sends);
     for kind in 0..4 {
         let mut stage = on_track(2);
         stage.chord(button(Button::Lfo), button(Button::Edit));
@@ -231,7 +242,7 @@ fn a_button_is_lit_exactly_where_a_short_press_does_something() {
             seen.push(screen);
         }
     }
-    assert_eq!(seen.len(), 16, "{seen:?}");
+    assert_eq!(seen.len(), 19, "{seen:?}");
     for (name, way) in ways {
         for stage in &screens {
             let mut stage = stage.fork();

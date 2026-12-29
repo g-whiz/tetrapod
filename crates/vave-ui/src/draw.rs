@@ -1,6 +1,7 @@
 //! What each screen shows.
 
 mod drums;
+mod effects;
 mod engines;
 mod large;
 mod modulators;
@@ -158,6 +159,9 @@ fn content(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, no
         Screen::Engines => engines::draw(canvas, interface),
         Screen::Modulators => modulators::list(canvas, interface, session),
         Screen::Modulator => modulators::page(canvas, interface, session),
+        Screen::Inserts => effects::chain(canvas, interface, session),
+        Screen::Insert => effects::insert_page(canvas, interface, session),
+        Screen::Sends => effects::send_page(canvas, interface, session),
         Screen::Projects => projects(canvas, interface),
         Screen::SaveQuestion => save_question(canvas, interface.discards()),
         Screen::Steps => match Session::kind(interface.track()) {

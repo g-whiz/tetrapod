@@ -10,7 +10,7 @@ use super::{
     plot::{curve, root},
     sound::{
         Look, PANEL, QUIET_SHARE, VALUES_HEIGHT, VALUES_TOP, disc, dot, draw_symbol, empty_card,
-        marks, point, value_card, value_of, value_text,
+        marks, point, value_area, value_card, value_of, value_text,
     },
     text_around, value,
 };
@@ -311,7 +311,7 @@ pub(super) fn page(canvas: &mut Canvas<'_>, interface: &Interface, session: &Ses
         for (column, field) in (0..).zip(interface.modulator_fields(session)) {
             let (icon, label, unit) = match field {
                 None => {
-                    empty_card(canvas, column);
+                    empty_card(canvas, value_area(column));
                     continue;
                 }
                 Some(Field::Step) => {
@@ -392,7 +392,7 @@ pub(super) fn assignments(canvas: &mut Canvas<'_>, interface: &Interface, sessio
         let parameter = destination
             .and_then(|destination| Some((destination, session.parameter(track, destination)?)));
         let Some((destination, (descriptor, _))) = parameter else {
-            empty_card(canvas, column);
+            empty_card(canvas, value_area(column));
             continue;
         };
         let is_movable = is_movable(&descriptor);

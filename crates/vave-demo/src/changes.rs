@@ -1,18 +1,26 @@
 //! Brings the values of the screens into the patches of the tracks and into the mixer.
 
+use core::iter;
+
 use vave_dsp::log2;
 use vave_engine::{
     CHANNEL, KIT, SAMPLER, SYNTHESIZER,
     mixer::{MixerChange, Performance},
 };
-use vave_mod::{Curve, ModuleDescriptor, Norm, Patch, PatchChange, Place};
+use vave_mod::{Curve, INSERT_PARAMETERS, ModuleDescriptor, Norm, Patch, PatchChange, Place};
 use vave_seq::{MELODIC_EFFECTS, TRACKS, TrackIndex};
-use vave_ui::{Mixer, MixerRow, Modulation, Send, Session, Sounds, Strip, TrackKind};
+use vave_ui::{
+    EffectKind, Effects, Mixer, MixerRow, Modulation, Send, Session, Sounds, Strip, TrackKind,
+};
 
 use crate::modulators;
 
 /// The most changes that a track gets in a block. The rest follows in the next ones.
 const CHANGES: usize = 16;
+const _: () = assert!(
+    CHANGES > INSERT_PARAMETERS,
+    "an insert effect arrives with all of its values"
+);
 
 /// The number of the parameter of a synthesizer that sets how many voices it has.
 const VOICES: u8 = 14;
@@ -50,6 +58,10 @@ impl Changes {
         self.count = 0;
     }
 
+    const fn room(&self) -> usize {
+        CHANGES - self.count
+    }
+
     /// Adds a change, and returns whether there was room for it.
     fn add(&mut self, change: PatchChange) -> bool {
         let Some(place) = self.list.get_mut(self.count) else {
@@ -59,6 +71,52 @@ impl Changes {
         self.count += 1;
         true
     }
+}
+
+/// Something in the patch of a track that the screens set.
+///
+/// The iterator of [`wanted`] names a module before its values, because a new module starts with
+/// its defaults.
+#[derive(Clone, Copy, Debug)]
+enum Setting {
+    Module(Place, Option<&'static ModuleDescriptor>),
+    /// The value of the parameter with this number. A place without the parameter has no value.
+    Value(Place, u8, Norm),
+}
+
+impl Setting {
+    /// Returns the change that a patch needs for this setting, or `None` if it has it already.
+    fn missing_in(self, patch: &Patch) -> Option<PatchChange> {
+        match self {
+            Self::Module(place, module) => {
+                let kind = module.map(ModuleDescriptor::kind);
+                let is_there = patch.module(place).map(ModuleDescriptor::kind) == kind;
+                (!is_there).then_some(PatchChange::Module(place, module))
+            }
+            Self::Value(place, number, value) => {
+                let parameter = patch.parameter(place, number)?;
+                (patch.base(parameter) != value).then_some(PatchChange::Base(parameter, value))
+            }
+        }
+    }
+
+    /// Returns how many changes belong into one block: a new module comes with all of its
+    /// values, so that nobody hears its defaults.
+    fn changes(self) -> usize {
+        match self {
+            Self::Module(_, module) => 1 + module.map_or(0, |module| module.parameters().len()),
+            Self::Value(..) => 1,
+        }
+    }
+}
+
+/// The values of the screens that reach the patches.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Screens<'a> {
+    pub(crate) sounds: &'a Sounds,
+    pub(crate) mixer: &'a Mixer,
+    pub(crate) effects: &'a Effects,
+    pub(crate) modulation: &'a Modulation,
 }
 
 /// How far the changes of a track have come.
@@ -78,7 +136,7 @@ pub(crate) enum Progress {
 pub(crate) fn set_up(
     patch: &mut Patch,
     track: TrackIndex,
-    (sounds, mixer, modulation): (&Sounds, &Mixer, &Modulation),
+    screens: Screens<'_>,
     voices: u8,
 ) -> bool {
     /// Stretches the bars of a break to the tempo of the song by their speed.
@@ -105,15 +163,12 @@ pub(crate) fn set_up(
         let change = PatchChange::Base(parameter, FOLLOWS_TEMPO);
         is_accepted &= patch.apply(&change).is_ok();
     }
-    for (place, number, value) in wanted(track, sounds, mixer, voices) {
-        if let Some(parameter) = patch.parameter(place, number)
-            && patch.base(parameter) != value
-        {
-            let change = PatchChange::Base(parameter, value);
+    for setting in wanted(track, screens, voices) {
+        if let Some(change) = setting.missing_in(patch) {
             is_accepted &= patch.apply(&change).is_ok();
         }
     }
-    let is_whole = modulators::follow(patch, modulation.track(track), |patch, change| {
+    let is_whole = modulators::follow(patch, screens.modulation.track(track), |patch, change| {
         is_accepted &= patch.apply(&change).is_ok();
         true
     });
@@ -127,26 +182,22 @@ pub(crate) fn follow(
     patch: &mut Patch,
     changes: &mut Changes,
     track: TrackIndex,
-    (sounds, mixer, modulation): (&Sounds, &Mixer, &Modulation),
+    screens: Screens<'_>,
     voices: u8,
 ) -> Progress {
     let mut progress = Progress::Done;
-    for (place, number, value) in wanted(track, sounds, mixer, voices) {
-        let Some(parameter) = patch.parameter(place, number) else {
+    for setting in wanted(track, screens, voices) {
+        let Some(change) = setting.missing_in(patch) else {
             continue;
         };
-        if patch.base(parameter) == value {
-            continue;
-        }
-        let change = PatchChange::Base(parameter, value);
-        if !changes.add(change) {
+        if changes.room() < setting.changes() || !changes.add(change) {
             return Progress::Partial;
         }
         if patch.apply(&change).is_err() {
             progress = Progress::Refused;
         }
     }
-    let is_whole = modulators::follow(patch, modulation.track(track), |patch, change| {
+    let is_whole = modulators::follow(patch, screens.modulation.track(track), |patch, change| {
         if !changes.add(change) {
             return false;
         }
@@ -162,14 +213,15 @@ pub(crate) fn follow(
     }
 }
 
-/// Returns every value that the screens can change, with its place and its number in the patch
-/// of a track. The numbers of a kit have gaps, for which a patch has no parameter.
-fn wanted(
-    track: TrackIndex,
-    sounds: &Sounds,
-    mixer: &Mixer,
-    voices: u8,
-) -> impl Iterator<Item = (Place, u8, Norm)> {
+/// Returns everything that the screens can change in the patch of a track. The numbers of a kit
+/// have gaps, for which a patch has no parameter.
+fn wanted(track: TrackIndex, screens: Screens<'_>, voices: u8) -> impl Iterator<Item = Setting> {
+    let Screens {
+        sounds,
+        mixer,
+        effects,
+        modulation: _,
+    } = screens;
     let is_kit = Session::KINDS.get(usize::from(track.number())) == Some(&TrackKind::Drums);
     let kit = is_kit.then(|| sounds.kit().parameters());
     let synthesizer = sounds.synthesizer(track).map(|sound| {
@@ -187,11 +239,18 @@ fn wanted(
         .into_iter()
         .flatten()
         .chain(synthesizer.into_iter().flatten())
-        .map(|(number, value)| (Place::Instrument, number, value));
+        .map(|(number, value)| Setting::Value(Place::Instrument, number, value));
     let of_channel = channel(mixer.strip(track))
         .into_iter()
-        .map(|(number, value)| (Place::Channel, number, value));
-    of_instrument.chain(of_channel)
+        .map(|(number, value)| Setting::Value(Place::Channel, number, value));
+    let of_inserts = effects.slots(track).flat_map(|(slot, effect)| {
+        let place = Place::Insert(slot);
+        let module = Setting::Module(place, effect.kind().map(EffectKind::module));
+        let values = effect.parameters();
+        iter::once(module)
+            .chain(values.map(move |(number, value)| Setting::Value(place, number, value)))
+    });
+    of_instrument.chain(of_channel).chain(of_inserts)
 }
 
 /// Returns the values of a channel with their numbers. The mixer of the engine adds the throws.
@@ -224,6 +283,12 @@ fn level(share: f32) -> Norm {
 )]
 fn norm(share: f32) -> Norm {
     Norm::saturating((share.clamp(0.0, 1.0) * f32::from(Norm::ONE.steps()) + 0.5) as u16)
+}
+
+/// Returns the changes that set the delay and the reverb as the session does.
+pub(crate) fn sends(effects: &Effects) -> impl Iterator<Item = MixerChange> {
+    let values = effects.sends();
+    values.map(|(number, value)| MixerChange::new(number, value))
 }
 
 /// Returns the changes that mute the tracks as the session does.

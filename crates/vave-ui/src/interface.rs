@@ -1,5 +1,6 @@
 //! The state of the screens, and what each control does on them.
 
+mod effects;
 mod modulation;
 
 use vave_engine::{Recording, chops::Chop};
@@ -92,6 +93,12 @@ pub enum Screen {
     Modulators,
     /// The pages with the values of a modulator.
     Modulator,
+    /// The three slots of the selected track for insert effects.
+    Inserts,
+    /// The pages with the values of an insert effect.
+    Insert,
+    /// The pages with the values of the delay and the reverb.
+    Sends,
     /// The list of projects.
     Projects,
     /// The question whether to save before another project opens.
@@ -102,7 +109,11 @@ impl Screen {
     /// Returns the screen one level up. The list of projects is the highest one.
     const fn above(self) -> Self {
         match self {
-            Self::Chop | Self::Sound | Self::Engines | Self::Modulators => Self::Track,
+            Self::Chop | Self::Sound | Self::Engines | Self::Inserts | Self::Modulators => {
+                Self::Track
+            }
+            Self::Insert => Self::Inserts,
+            Self::Sends => Self::Mixer,
             Self::Modulator => Self::Modulators,
             Self::Note => Self::Steps,
             Self::Overview | Self::Projects | Self::SaveQuestion => Self::Projects,
@@ -272,6 +283,7 @@ pub struct Interface {
     /// The engine with the frame in the choice of an engine.
     engine: u8,
     modulation: ModulationView,
+    effects: effects::View,
     /// The selected step of a melody.
     step: ClipStep,
     /// The number of the note in the top row of a melody.
@@ -368,6 +380,8 @@ enum OctaveMove {
     Chop(u8),
     /// Shows this page of a sound.
     SoundPage(u8),
+    /// Shows this page of an insert effect or of the sends.
+    EffectPage(u8),
     /// Shows this page of a note.
     NotePage(ValuePage),
     /// Shows this page of a modulator.
@@ -403,6 +417,7 @@ impl Interface {
             sound_page: 0,
             engine: ENGINE_IN_USE,
             modulation: ModulationView::new(),
+            effects: effects::View::default(),
             step: notes::step(0),
             top: 72,
             value_page: ValuePage::Sound,
@@ -906,6 +921,9 @@ impl Interface {
                 | Screen::Engines
                 | Screen::Modulators
                 | Screen::Modulator
+                | Screen::Inserts
+                | Screen::Insert
+                | Screen::Sends
                 | Screen::SaveQuestion => true,
             }),
             Button::Save => Light::solid_if(
@@ -926,9 +944,12 @@ impl Interface {
                 | Screen::Note
                 | Screen::Chop
                 | Screen::Modulator
-                | Screen::Sound => false,
+                | Screen::Sound
+                | Screen::Inserts
+                | Screen::Insert
+                | Screen::Sends => false,
             }),
-            Button::Edit => Light::solid_if(self.edit_target().is_some()),
+            Button::Edit => Light::solid_if(self.edit_target(session).is_some()),
             Button::Seq | Button::Env | Button::OctaveDown | Button::OctaveUp if is_question => {
                 Light::Off
             }
@@ -962,7 +983,8 @@ impl Interface {
             {
                 Light::Pulse
             }
-            Button::Fx | Button::Lfo | Button::Glo | Button::Arp | Button::Rec => Light::Off,
+            Button::Fx => Light::solid_if(self.effects_target().is_some()),
+            Button::Lfo | Button::Glo | Button::Arp | Button::Rec => Light::Off,
         }
     }
 
@@ -1059,6 +1081,8 @@ impl Interface {
                 Screen::Track
                 | Screen::Sound
                 | Screen::Chop
+                | Screen::Inserts
+                | Screen::Insert
                 | Screen::Modulators
                 | Screen::Modulator,
             ) => plays(),
@@ -1080,6 +1104,7 @@ impl Interface {
                 | Screen::FirstFree
                 | Screen::SecondFree
                 | Screen::Engines
+                | Screen::Sends
                 | Screen::Projects
                 | Screen::SaveQuestion,
             ) => is_down,
@@ -1172,9 +1197,15 @@ impl Interface {
                 self.select_modulator_step(number);
                 Action::Nothing
             }
-            (_, Screen::Track | Screen::Sound | Screen::Modulators | Screen::Modulator) => {
-                self.press_instrument_key(self.track, key, session)
-            }
+            (
+                _,
+                Screen::Track
+                | Screen::Sound
+                | Screen::Inserts
+                | Screen::Insert
+                | Screen::Modulators
+                | Screen::Modulator,
+            ) => self.press_instrument_key(self.track, key, session),
             (_, Screen::Chop) => self.press_chop_key(key, session),
             (_, Screen::Steps) => match (Session::kind(self.track), place) {
                 (TrackKind::Synthesizer, _) => self.press_melody_key(key, session),
@@ -1194,6 +1225,7 @@ impl Interface {
                 | Screen::SecondFree
                 | Screen::Note
                 | Screen::Engines
+                | Screen::Sends
                 | Screen::Projects
                 | Screen::SaveQuestion,
             ) => Action::Nothing,
@@ -1355,7 +1387,10 @@ impl Interface {
                 | Screen::Note
                 | Screen::Chop
                 | Screen::Modulator
-                | Screen::Sound => {}
+                | Screen::Sound
+                | Screen::Inserts
+                | Screen::Insert
+                | Screen::Sends => {}
             },
             Button::Lfo => self.hold_lfo(),
             Button::Save if self.screen == Screen::SaveQuestion => {
@@ -1363,7 +1398,12 @@ impl Interface {
             }
             Button::Save => self.save(session),
             Button::Rec => self.armed = (self.armed != Some(self.track)).then_some(self.track),
-            Button::Home | Button::Edit | Button::Fx | Button::Glo | Button::Arp => {}
+            Button::Fx => {
+                if let Some(screen) = self.effects_target() {
+                    self.show(screen, session);
+                }
+            }
+            Button::Home | Button::Edit | Button::Glo | Button::Arp => {}
         }
     }
 
@@ -1380,7 +1420,7 @@ impl Interface {
     }
 
     /// Returns what EDIT opens on the present screen, if anything.
-    fn edit_target(&self) -> Option<Target> {
+    fn edit_target(&self, session: &Session) -> Option<Target> {
         if let Some((clip, _)) = self.held_clip() {
             return Some(Target::Clip(clip));
         }
@@ -1400,7 +1440,8 @@ impl Interface {
             )
         });
         let is_overview = self.screen == Screen::Overview;
-        let is_sound = self.shows_sound() || self.screen == Screen::Modulators;
+        let shows_effect = self.screen == Screen::Inserts && self.effect(session).kind().is_some();
+        let is_sound = self.shows_sound() || shows_effect || self.screen == Screen::Modulators;
         (is_sound || is_free && (is_overview || self.shows_chops())).then_some(Target::Selection)
     }
 
@@ -1408,7 +1449,7 @@ impl Interface {
     /// clip did.
     fn press_edit(&mut self, session: &mut Session) {
         self.edit = self
-            .edit_target()
+            .edit_target(session)
             .map_or(EditButton::Used, EditButton::Down);
         if let Some((clip, undo)) = self.held_clip() {
             match undo {
@@ -1469,6 +1510,7 @@ impl Interface {
                 self.show(Screen::Track, session);
             }
             Target::Selection if self.screen == Screen::Modulators => self.open_modulator(session),
+            Target::Selection if self.screen == Screen::Inserts => self.open_effect(session),
             Target::Selection if self.shows_chops() => self.open_chop(session),
             Target::Selection if self.shows_sound() => {
                 self.sound_page = match Session::kind(self.track) {
@@ -1491,6 +1533,7 @@ impl Interface {
         self.mixer_row = MixerRow::Level;
         self.sounds = [0; TRACKS];
         self.octaves = OCTAVES;
+        self.effects = effects::View::default();
         self.peek = None;
         self.replay = None;
         self.tapped = None;
@@ -1618,11 +1661,13 @@ impl Interface {
                 };
                 Some(OctaveMove::NotePage(page))
             }
+            (Screen::Insert | Screen::Sends, _) => self.turn_effect_page(direction, session),
             (Screen::Track, TrackKind::Drums | TrackKind::Sampler)
             | (
                 Screen::Chop
                 | Screen::Engines
                 | Screen::Modulators
+                | Screen::Inserts
                 | Screen::Projects
                 | Screen::SaveQuestion
                 | Screen::Overview
@@ -1645,6 +1690,7 @@ impl Interface {
             }
             Some(OctaveMove::Chop(number)) => self.show_sound(number, session),
             Some(OctaveMove::SoundPage(page)) => self.show_page(page),
+            Some(OctaveMove::EffectPage(page)) => self.show_effect_page(page),
             Some(OctaveMove::NotePage(page)) => self.value_page = page,
             Some(OctaveMove::ModulatorPage(page)) => self.show_modulator_page(page),
         }
@@ -1711,6 +1757,8 @@ impl Interface {
                     self.engine = moved(self.engine, detents, ENGINES.into());
                 } else if matches!(self.screen, Screen::Modulators | Screen::Modulator) {
                     self.turn_modulator_kind(detents, session);
+                } else if matches!(self.screen, Screen::Inserts | Screen::Insert) {
+                    self.change_effect(detents, session);
                 } else if self.screen == Screen::Track
                     && Session::kind(self.track) == TrackKind::Synthesizer
                 {
@@ -1731,6 +1779,9 @@ impl Interface {
             Screen::Chop => self.turn_chop(number, detents, session, now),
             Screen::Track | Screen::Sound => self.turn_sound(number.into(), detents, session),
             Screen::Modulator => self.turn_field(number.into(), detents, session),
+            Screen::Inserts | Screen::Insert | Screen::Sends => {
+                self.turn_effect(number, detents, session);
+            }
             Screen::Effects
             | Screen::Macros
             | Screen::FirstFree
@@ -1845,6 +1896,7 @@ impl Interface {
             (Screen::Track, TrackKind::Drums) => {
                 self.select_sound(moved(self.sound(), detents, HITS.into()));
             }
+            (Screen::Inserts, _) => self.select_slot(detents),
             (Screen::Track, TrackKind::Sampler)
             | (
                 Screen::Effects
@@ -1854,7 +1906,9 @@ impl Interface {
                 | Screen::Note
                 | Screen::Sound
                 | Screen::Modulator
-                | Screen::Engines,
+                | Screen::Engines
+                | Screen::Insert
+                | Screen::Sends,
                 _,
             ) => {}
         }
@@ -2292,6 +2346,7 @@ impl Interface {
     fn go_back(&mut self, is_redo: bool, session: &mut Session) {
         self.finish_tap(session);
         self.let_go_of_notes(session);
+        let before = *session.effects();
         let changed = if is_redo {
             session.redo()
         } else {
@@ -2336,10 +2391,14 @@ impl Interface {
                 | Screen::Engines
                 | Screen::Modulators
                 | Screen::Modulator
+                | Screen::Inserts
+                | Screen::Insert
+                | Screen::Sends
                 | Screen::Projects
                 | Screen::SaveQuestion,
             ) => {}
         }
+        self.show_changed_effects(&before, session);
         let opened = self.opened_note();
         if opened.is_some_and(|place| notes::get(session, place).is_none()) {
             self.show(Screen::Steps, session);

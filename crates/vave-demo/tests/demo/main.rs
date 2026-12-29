@@ -5,6 +5,9 @@
     reason = "a failed step should stop the test at its line"
 )]
 
+#[cfg(test)]
+mod effects;
+
 use vave_demo::{Breaks, ComputedBreaks, Cores, Frame, Job, Memory, OneCore, Sound};
 use vave_dsp::{decoder::Speed, three_bit::Decoder};
 use vave_engine::Recording;
